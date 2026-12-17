@@ -1223,3 +1223,41 @@ fn all_schema_text_arg_controls_rewrite_text_children() {
         );
     }
 }
+
+#[test]
+fn path_text_and_sidebar_row_u16_depth_compile_in_sfc() {
+    let vue = r#"<script setup lang="rust">
+use std::sync::Arc;
+
+let path = signal(Arc::<str>::from("/tmp/initial.rs"));
+let depth = signal(3u16);
+</script>
+<template>
+  <Column>
+    <PathText value="/var/log/nana.log" />
+    <PathText :value="path" />
+    <SidebarRow label="Workspace" depth="1" />
+    <SidebarRow label="Nested" :depth="depth" />
+  </Column>
+</template>"#;
+
+    let out = compile(&[("AuthoringParity.vue", vue)])
+        .expect("PathText and SidebarRow u16 depth should compile in SFC");
+    let code = squash(&out.code);
+    assert!(
+        code.contains("view::path_text(\"/var/log/nana.log\")"),
+        "expected static PathText constructor in SFC output: {code}"
+    );
+    assert!(
+        code.contains("view::path_text(path)"),
+        "expected reactive PathText constructor in SFC output: {code}"
+    );
+    assert!(
+        code.contains("view::fields::__el::sidebar_row(\"Workspace\").depth(1_u16)"),
+        "expected SidebarRow static u16 depth in SFC output: {code}"
+    );
+    assert!(
+        code.contains("view::fields::__el::sidebar_row(\"Nested\").depth(depth)"),
+        "expected SidebarRow signal u16 depth in SFC output: {code}"
+    );
+}

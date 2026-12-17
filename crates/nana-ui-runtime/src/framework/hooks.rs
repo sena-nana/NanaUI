@@ -1520,20 +1520,20 @@ impl CapabilityRegistry {
     }
 
     pub fn set_code_editor_ops(&mut self, ops: &'static CodeEditorOps) {
-        self.set(ops);
+        self.set(*ops);
     }
 
     pub fn set_rich_editor_ops(&mut self, ops: &'static RichEditorOps) {
-        self.set(ops);
+        self.set(*ops);
     }
 
     pub fn set_rich_text_measure_ops(&mut self, ops: &'static RichTextMeasureOps) {
         crate::world::presentation::register_rich_text_selection_bounds(ops.text_selection_bounds);
-        self.set(ops);
+        self.set(*ops);
     }
 
     pub fn set_auto_overlay_ops(&mut self, ops: &'static AutoOverlayOps) {
-        self.set(ops);
+        self.set(*ops);
     }
 
     pub fn set_color_picker_ops(&mut self, ops: ColorPickerOps) {
@@ -1556,7 +1556,7 @@ impl CapabilityRegistry {
     }
 
     pub fn set_menu_bar_ops(&mut self, ops: &'static MenuBarOps) {
-        self.set(ops);
+        self.set(*ops);
     }
 
     pub fn add_pointer_hooks<C: View>(&mut self, hooks: &'static NodePointerHooks<C>) {

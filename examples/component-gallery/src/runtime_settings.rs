@@ -74,6 +74,7 @@ impl GallerySettingsRuntime {
             RuntimeDocument::new(DocumentId::new(SETTINGS_DOCUMENT).expect("settings document id"));
         let document_id = document.document();
         let context = document.context_mut();
+        nana_ui::runtime::register_builtins(context);
         let _ = context.set_preset_theme(state.theme);
 
         let sidebar_collapsed = state

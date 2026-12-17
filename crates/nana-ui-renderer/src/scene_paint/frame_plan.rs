@@ -30,7 +30,6 @@ use super::clip::{
     self, FragmentClip, LogicalRect, PaintOrigin, intersect_clips, local_rect, paint_transform,
     physical_bounds, physical_scissor, transformed_aabb_projective,
 };
-use super::core::EncodeScratch;
 use super::damage;
 use super::dest::{DestPassCounts, DestTarget, GroupSlot};
 use super::frame_key::{FrameKey, ResourceVersion};
@@ -40,13 +39,14 @@ use super::surface_cursor::{SurfaceCursor, SurfaceKind, next_lineage};
 use super::text;
 use super::validate::{ResolvedCustomNodes, ScenePaintError};
 use super::{
-    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, OpaqueCoverQuad, PainterCore,
-    PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport, ScenePresentationColorSpace,
-    ScenePresentationParameters, TargetResources, clear_color_is_extended, clip_dests_cutting,
-    clip_dests_into, custom_paint_bounds, encode_ordered, explicit_text_color, mesh_affine,
-    pack_paint_color, painted_bounds, placed_points, polyline_bounds, push_icon, push_mesh_draw,
-    push_path_draw, push_quad, push_text_run, quad_painted_bounds, quad_paints_nothing,
-    rect_meets_target, wrap_drawn_with_clip_dests,
+    AlphaEncoding, BLACK, BatchView, DrawCommand, EncodeOrdered, EncodeScratch, OpaqueCoverQuad,
+    PainterCore, PrefixUse, PreparedBatch, ScenePaintOptions, ScenePaintViewport,
+    ScenePresentationColorSpace, ScenePresentationParameters, TargetResources,
+    clear_color_is_extended, clip_dests_cutting, clip_dests_into, custom_paint_bounds,
+    encode_ordered, explicit_text_color, mesh_affine, pack_paint_color, painted_bounds,
+    placed_points, polyline_bounds, push_icon, push_mesh_draw, push_path_draw, push_quad,
+    push_text_run, quad_painted_bounds, quad_paints_nothing, rect_meets_target,
+    sync_opacity_groups, wrap_drawn_with_clip_dests,
 };
 use crate::gpu_view::{contains_physical, intersect_physical};
 use crate::gpu_work::{GpuStageTimings, GpuWorkSink};
@@ -481,7 +481,7 @@ pub(super) struct EmittedOpMeta {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_single_operation(
-    operation: nana_ui_scene::RenderOperation,
+    operation: &nana_ui_scene::RenderOperation,
     core: &mut PainterCore,
     target_res: &mut TargetResources,
     scene: &UiScene,
@@ -492,10 +492,107 @@ pub(super) fn emit_single_operation(
     scratch: &mut EncodeScratch,
     state: &mut EmitLoopState,
 ) -> Result<Option<EmittedOpMeta>, ScenePaintError> {
+    emit_operation_core::<false>(
+        operation,
+        core,
+        target_res,
+        scene,
+        frame,
+        host_textures,
+        gpu_renderers,
+        gpu_work,
+        scratch,
+        state,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_operations_direct(
+    operations: &[nana_ui_scene::RenderOperation],
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    frame: &FrameParams,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    gpu_work: &GpuWorkSink,
+) -> Result<(), ScenePaintError> {
+    let origin = frame.origin;
+    let scale = frame.scale;
+    let mut scratch = std::mem::take(&mut core.encode_scratch);
+    scratch.begin_build();
+    let mut state = EmitLoopState {
+        group_depth: 0,
+        group_slots: 0,
+        skipped_layer: None,
+        allow_opaque_cover: true,
+        extra_layer_depth: 0,
+        skip_text: false,
+    };
+    let mut result = Ok(());
+    for operation in operations {
+        if let Err(err) = emit_operation_core::<true>(
+            operation,
+            core,
+            target_res,
+            scene,
+            frame,
+            host_textures,
+            gpu_renderers,
+            gpu_work,
+            &mut scratch,
+            &mut state,
+        ) {
+            result = Err(err);
+            break;
+        }
+    }
+    if result.is_ok() {
+        if !scratch.painter_layers.is_empty() {
+            scratch.batching.close_all();
+            while scratch.painter_layers.pop().is_some() {
+                state.group_depth = state.group_depth.saturating_sub(1);
+                scratch.commands.push(DrawCommand::PopGroup);
+            }
+        }
+        if sync_opacity_groups(
+            &mut scratch.commands,
+            &mut scratch.group_stack,
+            &mut state.group_depth,
+            &mut state.group_slots,
+            &mut scratch.max_group_depth,
+            &mut scratch.group_slots,
+            &[],
+            scene,
+            origin,
+            scale,
+        ) {
+            scratch.batching.close_all();
+        }
+    }
+    core.encode_scratch = scratch;
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_operation_core<const DIRECT: bool>(
+    operation: &nana_ui_scene::RenderOperation,
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    frame: &FrameParams,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    gpu_work: &GpuWorkSink,
+    scratch: &mut EncodeScratch,
+    state: &mut EmitLoopState,
+) -> Result<Option<EmittedOpMeta>, ScenePaintError> {
+    let viewport = frame.viewport;
     let scale = frame.scale;
     let dest_physical = frame.dest_physical;
     let origin = frame.origin;
     let viewport_clip = frame.viewport_clip;
+    let corner_exponent = frame.corner_exponent;
     let clear = frame.clear;
     let allow_opaque_cover = state.allow_opaque_cover;
     let whole_dest = PhysicalRect {
@@ -505,13 +602,15 @@ pub(super) fn emit_single_operation(
         height: dest_physical[1],
     };
 
-    scratch.commands.clear();
-    scratch.batching.clear();
-    scratch.group_slots.clear();
-    scratch.opaque_cover_quad = None;
-    scratch.max_group_depth = 0;
+    if !DIRECT {
+        scratch.commands.clear();
+        scratch.batching.clear();
+        scratch.group_slots.clear();
+        scratch.opaque_cover_quad = None;
+        scratch.max_group_depth = 0;
+    }
 
-    let id = match operation {
+    let id = match *operation {
         RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => id,
     };
     let Some(primitive) = scene.draw_primitive(id) else {
@@ -557,8 +656,16 @@ pub(super) fn emit_single_operation(
         .last()
         .is_some_and(|node| *node != primitive.node)
     {
-        while scratch.painter_layers.pop().is_some() {
-            prefix_pops += 1;
+        if DIRECT {
+            scratch.batching.close_all();
+            while scratch.painter_layers.pop().is_some() {
+                state.group_depth = state.group_depth.saturating_sub(1);
+                scratch.commands.push(DrawCommand::PopGroup);
+            }
+        } else {
+            while scratch.painter_layers.pop().is_some() {
+                prefix_pops += 1;
+            }
         }
     }
 
@@ -580,8 +687,29 @@ pub(super) fn emit_single_operation(
         _ => None,
     };
 
-    let mut group_depth = opacity_depth + scratch.painter_layers.len() + state.extra_layer_depth;
-    let mut group_slots = 0u32;
+    if DIRECT
+        && sync_opacity_groups(
+            &mut scratch.commands,
+            &mut scratch.group_stack,
+            &mut state.group_depth,
+            &mut state.group_slots,
+            &mut scratch.max_group_depth,
+            &mut scratch.group_slots,
+            &opacity_groups,
+            scene,
+            origin,
+            scale,
+        )
+    {
+        scratch.batching.close_all();
+    }
+
+    let mut group_depth = if DIRECT {
+        state.group_depth
+    } else {
+        opacity_depth + scratch.painter_layers.len() + state.extra_layer_depth
+    };
+    let mut group_slots = if DIRECT { state.group_slots } else { 0u32 };
     let mut skipped_layer = state.skipped_layer;
     let skipped_text = state.skip_text && matches!(primitive.kind, ScenePrimitiveKind::Text { .. });
     if !skipped_text {
@@ -1331,7 +1459,7 @@ pub(super) fn emit_single_operation(
                         texture.fit,
                     );
                     scratch.batching.close_all();
-                    let clear_premul = if frame.viewport.clear {
+                    let clear_premul = if viewport.clear {
                         [
                             clear.r as f32,
                             clear.g as f32,
@@ -1392,7 +1520,7 @@ pub(super) fn emit_single_operation(
                             affine: chart_affine,
                             opacity,
                             frag_clip,
-                            corner_exponent: frame.corner_exponent,
+                            corner_exponent,
                             dest_physical,
                             scale,
                             scissor,
@@ -1471,6 +1599,9 @@ pub(super) fn emit_single_operation(
     state.skipped_layer = skipped_layer;
     state.group_depth = group_depth;
     state.group_slots = group_slots;
+    if DIRECT {
+        return Ok(None);
+    }
     Ok(Some(EmittedOpMeta {
         prefix_pops,
         opacity_groups,

@@ -840,6 +840,11 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         popup_focus: popup::LightDismissTimers::default(),
         startup_messages: std::collections::VecDeque::new(),
     };
+    let _ = ready
+        .program
+        .with_document_mut(WindowId::PRIMARY, |document| {
+            crate::runtime_host::register_hosted_builtins(document.context_mut());
+        });
     ready
         .program
         .sync_animation_clock(ready.driver.clock.epoch());

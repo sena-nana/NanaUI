@@ -1061,34 +1061,6 @@ pub fn persist_live_window_geometry(
     persisted.save(store, key)
 }
 
-/// Persistence helpers for [`nana_ui_core::AppearanceSettings`].
-pub trait AppearanceSettingsStoreExt {
-    /// Write this appearance into the application settings namespace.
-    fn save_to_store(&self, store: &AppSettings, key: &str) -> Result<(), StoreError>;
-
-    /// Restore from the application settings namespace. Returns `false` when absent.
-    fn restore_from_store(&mut self, store: &AppSettings, key: &str) -> Result<bool, StoreError>;
-}
-
-impl AppearanceSettingsStoreExt for nana_ui_core::AppearanceSettings {
-    fn save_to_store(&self, store: &AppSettings, key: &str) -> Result<(), StoreError> {
-        let json = self
-            .to_json()
-            .map_err(|error| StoreError::new(error.to_string()))?;
-        store.set(key, json)
-    }
-
-    fn restore_from_store(&mut self, store: &AppSettings, key: &str) -> Result<bool, StoreError> {
-        let Some(restored) =
-            store.restore_appearance(key, |raw| serde_json::from_str::<Self>(raw).ok())?
-        else {
-            return Ok(false);
-        };
-        *self = restored;
-        Ok(true)
-    }
-}
-
 #[cfg(test)]
 mod core_persist_tests {
     use super::*;
@@ -1595,31 +1567,5 @@ mod tests {
         assert_eq!(fs::read(&dest).unwrap(), b"new");
         assert!(!tmp.exists());
         let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn appearance_settings_roundtrip_through_store() {
-        use nana_ui_core::AppearanceSettings;
-        let store = AppSettings::new(memory_store());
-        let original = AppearanceSettings::default();
-        original
-            .save_to_store(&store, "gallery")
-            .expect("appearance saves");
-        let mut restored = AppearanceSettings::new(4.0);
-        assert!(
-            restored
-                .restore_from_store(&store, "gallery")
-                .expect("appearance restores")
-        );
-        assert_eq!(
-            restored.to_json().unwrap(),
-            original.to_json().unwrap(),
-            "store roundtrip must preserve appearance JSON"
-        );
-        assert!(
-            !restored
-                .restore_from_store(&store, "missing")
-                .expect("missing key")
-        );
     }
 }

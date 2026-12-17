@@ -530,4 +530,68 @@ mod tests {
         assert_eq!(terminal.required_feature, Some("terminal"));
         assert_eq!(terminal.compiled, cfg!(feature = "terminal"));
     }
+
+    #[test]
+    fn register_builtins_resolves_extracted_descriptors_and_capabilities() {
+        use nana_ui_runtime::__framework::cx_capabilities;
+        #[cfg(feature = "rich-text")]
+        use nana_ui_runtime::__framework::hooks::TouchTextDragOps;
+        use nana_ui_runtime::__framework::hooks::{
+            CodeEditorOps, MenuBarOps, NoteRichEditorScrollHook, RichEditorOps,
+        };
+
+        let rich = crate::runtime::component_descriptors::builtin_component("rich-text-editor")
+            .expect("rich-text-editor descriptor");
+        assert_eq!(rich.type_id, "nana.rich-text-editor");
+        assert!(rich.compiled);
+
+        let find = crate::runtime::component_descriptors::builtin_component("find-replace-bar")
+            .expect("find-replace-bar descriptor");
+        assert_eq!(find.type_id, "nana.find-replace-bar");
+        assert!(find.compiled);
+
+        let area = crate::runtime::component_descriptors::builtin_component("area-layout")
+            .expect("area-layout descriptor");
+        assert_eq!(area.type_id, "nana.area-layout");
+        assert_eq!(area.compiled, cfg!(feature = "area-layout"));
+
+        let mut cx = crate::runtime::AppContext::new();
+        crate::runtime::register_builtins(&mut cx);
+
+        assert_eq!(
+            cx.resolve_component_tag("rich-text-editor")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.rich-text-editor")
+        );
+        assert_eq!(
+            cx.resolve_component_tag("find-replace-bar")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.find-replace-bar")
+        );
+        assert_eq!(
+            cx.resolve_component_tag("area-layout")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            cfg!(feature = "area-layout").then_some("nana.area-layout")
+        );
+
+        let caps = cx_capabilities(&cx);
+        assert!(caps.get::<MenuBarOps>().is_some(), "MenuBarOps registered");
+        assert!(
+            caps.get::<NoteRichEditorScrollHook>().is_some(),
+            "NoteRichEditorScrollHook registered"
+        );
+        assert!(
+            caps.get::<CodeEditorOps>().is_some(),
+            "CodeEditorOps registered"
+        );
+        assert!(
+            caps.get::<RichEditorOps>().is_some(),
+            "RichEditorOps registered"
+        );
+        #[cfg(feature = "rich-text")]
+        assert!(
+            caps.get::<TouchTextDragOps>().is_some(),
+            "TouchTextDragOps registered when rich-text is enabled"
+        );
+    }
 }

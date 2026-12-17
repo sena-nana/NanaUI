@@ -796,10 +796,6 @@ impl BackdropPipeline {
         index
     }
 
-    pub(super) fn pop_last_pushed(target: &mut BackdropPipelineTarget) -> Option<BackdropRequest> {
-        target.pending.pop()
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push(
         target: &mut BackdropPipelineTarget,

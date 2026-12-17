@@ -1902,6 +1902,7 @@ impl ComponentView for NativeMarkdown {
 
     const BEHAVIOR: nana_ui_runtime::scene_contract::TypeBehavior<Self> =
         nana_ui_runtime::scene_contract::TypeBehavior {
+            capabilities: Some(install_rich_text_capabilities),
             pointer_ops: Some(&RICH_TEXT_POINTER_OPS),
             slot_assembler: Some(Self::assemble),
             park: Some(|markdown| {
@@ -2174,6 +2175,34 @@ pub(crate) static RICH_TEXT_POINTER_OPS: nana_ui_runtime::__framework::hooks::Po
         }),
         ..nana_ui_runtime::__framework::hooks::PointerOps::EMPTY
     };
+
+pub(crate) fn install_rich_text_capabilities(
+    caps: &mut nana_ui_runtime::__framework::hooks::CapabilityRegistry,
+) {
+    static RICH_TEXT_MEASURE_OPS: nana_ui_runtime::__framework::hooks::RichTextMeasureOps =
+        nana_ui_runtime::__framework::hooks::RichTextMeasureOps {
+            text_selection_bounds: rich_text_selection_bounds,
+            focused_selected_text,
+        };
+    caps.set_rich_text_measure_ops(&RICH_TEXT_MEASURE_OPS);
+    caps.set_touch_text_drag_ops(nana_ui_runtime::__framework::hooks::TouchTextDragOps {
+        has_drag: has_rich_text_drag,
+        end_drag: end_rich_text_pointer,
+    });
+}
+
+fn has_rich_text_drag(
+    cx: &AppContext,
+    document: DocumentId,
+    pointer: u64,
+    owner: StableNodeId,
+) -> bool {
+    nana_ui_runtime::__framework::cx_side_table::<
+        nana_ui_runtime::__framework::PointerNodeTable<crate::internal::RichTextPressTag>,
+    >(cx)
+    .and_then(|table| table.get(&(document, pointer)))
+        == Some(&owner)
+}
 
 pub(crate) fn rich_text_selection_bounds(world: &UiWorld, id: StableNodeId) -> Option<LayoutBox> {
     let selection = if let Some(layout) = NativeMarkdown::layout_in(world, id) {
@@ -2886,6 +2915,7 @@ impl SelectableRichText {
 impl ComponentView for SelectableRichText {
     const BEHAVIOR: nana_ui_runtime::scene_contract::TypeBehavior<Self> =
         nana_ui_runtime::scene_contract::TypeBehavior {
+            capabilities: Some(install_rich_text_capabilities),
             pointer_ops: Some(&RICH_TEXT_POINTER_OPS),
             park: Some(|text| {
                 text.clear_selection();
@@ -5013,5 +5043,81 @@ mod tests {
                 source: Arc::from("<div>hi</div>"),
             })
         );
+    }
+
+    #[test]
+    fn mounting_native_markdown_registers_rich_text_capabilities() {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        assert!(
+            nana_ui_runtime::__framework::cx_capabilities(&context)
+                .get::<nana_ui_runtime::__framework::hooks::RichTextMeasureOps>()
+                .is_none()
+        );
+        assert!(
+            nana_ui_runtime::__framework::cx_capabilities(&context)
+                .get::<nana_ui_runtime::__framework::hooks::TouchTextDragOps>()
+                .is_none()
+        );
+
+        let _markdown = context
+            .create_component(document, NativeMarkdown::parse("hello **world**"))
+            .unwrap();
+
+        let caps = nana_ui_runtime::__framework::cx_capabilities(&context);
+        assert!(
+            caps.get::<nana_ui_runtime::__framework::hooks::RichTextMeasureOps>()
+                .is_some(),
+            "mounting NativeMarkdown must register RichTextMeasureOps automatically"
+        );
+        assert!(
+            caps.get::<nana_ui_runtime::__framework::hooks::TouchTextDragOps>()
+                .is_some(),
+            "mounting NativeMarkdown must register TouchTextDragOps automatically"
+        );
+    }
+
+    #[test]
+    fn mounting_selectable_rich_text_registers_capabilities_and_touch_drag_ops() {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let mut style = NodeStyle::default();
+        Arc::make_mut(&mut style.layout).min_height = Some(LengthSpec::Px(LINE_HEIGHT));
+        let rich = context
+            .create_component(
+                document,
+                SelectableRichText::new(vec![RichSpan::plain("alpha beta gamma")]).style(style),
+            )
+            .unwrap();
+
+        let caps = nana_ui_runtime::__framework::cx_capabilities(&context);
+        assert!(
+            caps.get::<nana_ui_runtime::__framework::hooks::RichTextMeasureOps>()
+                .is_some(),
+            "mounting SelectableRichText must register RichTextMeasureOps automatically"
+        );
+        let ops = *caps
+            .get::<nana_ui_runtime::__framework::hooks::TouchTextDragOps>()
+            .expect("mounting SelectableRichText must register TouchTextDragOps automatically");
+
+        context
+            .layout_document(document, nana_ui_runtime::LayoutViewport::new(400.0, 200.0))
+            .unwrap();
+        context.rebuild_hit_test(document);
+        let layout = context.world().layout_box(rich.stable_id()).unwrap();
+        let start_x = layout.x + 2.0;
+        let start_y = layout.y + 4.0;
+        let mut input = nana_ui_runtime::HeadlessInput::bind(&mut context, document);
+        input
+            .pointer(
+                &mut context,
+                nana_ui_input::PointerPhase::Down,
+                start_x,
+                start_y,
+            )
+            .unwrap();
+        assert!((ops.has_drag)(&context, document, 1, rich.stable_id()));
+        assert!((ops.end_drag)(&mut context, document, 1, start_x, start_y, true).unwrap());
+        assert!(!(ops.has_drag)(&context, document, 1, rich.stable_id()));
     }
 }

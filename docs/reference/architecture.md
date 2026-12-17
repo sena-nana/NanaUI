@@ -142,7 +142,7 @@ Rust 声明式视图（`nana_ui::runtime` 构建器与 `view!`）和 `.vue` 方�
 
 控件族 feature 按所属域划分并转发至 `nana-ui-widgets`、`nana-ui-shell`、`nana-ui-renderer` 与 `nana-ui-host-desktop`，并共同决定 `ComponentSupport::compiled`（完整对照表见 [应用 API](application-api.md)）：
 
-- 门面按需转发至 `nana-ui-widgets`（其中 `charts`、`rich-text` 同时转发至 `nana-ui-renderer`）：`calendar`、`charts`、`diagram`、`diff-view`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`reorder-list`（原 `controls`，`controls` 仅保留为转发别名）、`rich-text`、`terminal`、`timeline`。
+- 门面按需转发至 `nana-ui-widgets`（其中 `charts`、`rich-text` 同时转发至 `nana-ui-renderer`）：`calendar`、`charts`、`diagram`、`diff-view`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`reorder-list`（取代原 `controls`）、`rich-text`、`terminal`、`timeline`。
 - 门面按需转发至 `nana-ui-shell`（及桌面适配）：`area-layout`、`dock`（同时转发至 `nana-ui-host-desktop/dock` 与门面 `nana_ui::dock` / `runtime_dock_window_update`）。
 
 未启用的控件族及其专属依赖不参与编译，`nana_ui::runtime` 仅导出当前构建实际编入的控件；`components` 一次启用以上全部可选控件族。`component-gallery` 是独立的示例 crate，其分类导航与演示状态不属于 `nana-ui` 的公共 API。
@@ -156,7 +156,7 @@ Rust 声明式视图（`nana_ui::runtime` 构建器与 `view!`）和 `.vue` 方�
 | `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
 | `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
 
-> 说明：7 个仅 runtime 族（`area-layout`、`diff-view`、`dock`、`paint-script`、`property-grid`、`terminal`、`timeline`）共约 1.1 万行代码，与基线（约 17 万行）相比仅占单单元重编耗时的小部分，且受机器瞬时负载波动影响；而 `components` 同时拉入 `nana-ui-charts`、`nana-ui-diagram`、`pulldown-cmark`、`ratex-*`、`qrcode` 等可选依赖及 `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` 代码，整体差值稳定在 ~20%。
+> 说明：7 个仅 runtime 族（`area-layout`、`diff-view`、`dock`、`paint-script`、`property-grid`、`terminal`、`timeline`）共约 1.1 万行代码，与基线（约 17 万行）相比仅占单单元重编耗时的小部分，且受机器瞬时负载波动影响；而 `components` 同时拉入 `nana-ui-charts`、`nana-ui-diagram`、`pulldown-cmark`、`ratex-*`、`qrcode` 等可选依赖及 `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `reorder-list` 代码，整体差值稳定在 ~20%。
 
 实测 2（2026-11-25，同机 `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`，各自使用全新独立 `target` 目录，`CARGO_INCREMENTAL=0`、关闭 `sccache`；全量构建期间系统 1 分钟 load 为 18–30，wall-clock 含并行调度波动，编译单元数与目标体积为确定值）：
 

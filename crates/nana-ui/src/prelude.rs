@@ -3,8 +3,10 @@
 pub use crate::application_builder::{ApplicationSession, NanaApplication, NanaApplicationBuilder};
 pub use crate::icons::{Icon, Icons};
 pub use crate::runtime::{
-    AppContext, DocumentId, Entity, FrameworkError, RuntimeDocument, StableNodeId,
+    AppContext, DocumentId, Entity, FrameworkError, PathText, RuntimeDocument, StableNodeId,
+    component_descriptors, register_builtins,
 };
+pub use crate::settings::AppearanceSettingsStoreExt;
 pub use crate::theme::{ThemeAppearance, ThemeAppearanceExt, ThemeTokens};
 #[cfg(feature = "hosted")]
 pub use crate::{

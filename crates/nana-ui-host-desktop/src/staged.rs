@@ -181,7 +181,10 @@ impl<L: Launch> Staged<L> {
         // window's went to the placeholder: hand them to the real one.
         if let Stage::Launching(launch) = &self.stage {
             let host = HostReported::read(launch.document());
-            let _ = program.with_document_mut(WindowId::PRIMARY, |document| host.apply(document));
+            let _ = program.with_document_mut(WindowId::PRIMARY, |document| {
+                crate::runtime_host::register_hosted_builtins(document.context_mut());
+                host.apply(document);
+            });
         }
         let immediate = program.startup_takeover() == StartupTakeover::Immediate;
         self.stage = Stage::Running(program);

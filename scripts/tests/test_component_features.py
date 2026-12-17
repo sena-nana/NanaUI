@@ -37,6 +37,13 @@ class ComponentFeatureTableTests(unittest.TestCase):
         self.assertEqual(crates, {"nana-ui", "swash-like", "qrcode"})
         self.assertNotIn("swash", crates)
 
+    def test_deprecated_feature_aliases_are_rejected(self):
+        self.assertEqual(features.alias_problems({"reorder-list": ["nana-ui-widgets/reorder-list"]}), [])
+        problems = features.alias_problems({"controls": ["reorder-list"], "reorder-list": []})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("`controls`", problems[0])
+        self.assertIn("`reorder-list`", problems[0])
+
 
 if __name__ == "__main__":
     unittest.main()

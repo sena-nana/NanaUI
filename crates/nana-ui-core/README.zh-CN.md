@@ -4,7 +4,7 @@
 
 NanaUI 各层共用的基础类型，位于依赖图最底层。
 
-这里定义样式模型（`LayoutStyle`、语义色、设计 token）、主题（`ThemeDefinition`、`CompiledTheme`、`ThemeRegistry`）、逻辑像素几何、Workspace 区域模型和动效时间线（`MotionTrack`）。Rust 构建器、`view!`、`.vue` 方言和 `css!` 写出的样式最后都落到同一份数据上。组件只声明档位，比如圆角档和动效角色，具体数值由当前主题决定。
+这里定义样式模型（`LayoutStyle`、语义色、设计 token）、主题（`ThemeDefinition`、`CompiledTheme`、`ThemeRegistry`）、逻辑像素几何和动效时间线（`MotionTrack`）。Rust 构建器、`view!`、`.vue` 方言和 `css!` 写出的样式最后都落到同一份数据上。组件只声明档位，比如圆角档和动效角色，具体数值由当前主题决定。
 
 本 crate 只有数据和纯计算，不解析 CSS、不排版文字、不持有界面树。CSS 由 [`nana-ui-css`](../nana-ui-css) 在构建期映射过来，文字在 [`nana-text`](../nana-text)，界面树在 [`nana-ui-runtime`](../nana-ui-runtime)。
 

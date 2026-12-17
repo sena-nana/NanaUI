@@ -79,6 +79,7 @@ impl RuntimeAgentSession {
         }
         let document_id = document.document();
         let mut document = document;
+        crate::register_document_capabilities(document.context_mut());
         let input = HeadlessInput::bind(document.context_mut(), document_id);
         let mut session = Self {
             scale_factor,
@@ -1575,5 +1576,84 @@ mod tests {
             selected_dot > empty_ring,
             "only the selected radio fills its ring: {selected_dot} vs {empty_ring}"
         );
+    }
+
+    #[test]
+    fn runtime_session_registers_enabled_component_descriptors_and_hooks() {
+        use nana_ui_runtime::ComponentTypeId;
+        use nana_ui_widgets::RangeField;
+
+        let document_id = DocumentId::new(1).expect("document");
+        let mut document = RuntimeDocument::new(document_id);
+        let (_, range) = document
+            .context_mut()
+            .mount_view_root(document_id, || {
+                let range = entity_ref::<RangeField>();
+                let root = widget(RangeField::new(25.0, 0.0, 100.0, 5.0))
+                    .key("range")
+                    .entity_ref(range);
+                with_refs(root, range)
+            })
+            .expect("mount");
+
+        let mut session = RuntimeAgentSession::new(document, 240, 120).expect("session");
+        assert_eq!(
+            session
+                .document()
+                .context()
+                .resolve_component_tag("range-field")
+                .map(ComponentTypeId::as_str),
+            Some("nana.range-field")
+        );
+
+        let inspected = session
+            .inspect(range.stable_id().get())
+            .expect("widget inspect hook should be wired");
+        assert_eq!(inspected.control.as_deref(), Some("Slider"));
+        assert!(inspected.fields.iter().any(|field| field.name == "value"));
+
+        session
+            .set_field(range.stable_id().get(), "value", "75")
+            .expect("widget edit hook should be wired");
+        let after = session
+            .inspect(range.stable_id().get())
+            .expect("widget inspect hook should reflect edited value");
+        let value_field = after
+            .fields
+            .iter()
+            .find(|field| field.name == "value")
+            .expect("value field");
+        assert_eq!(value_field.value, "75.0");
+
+        #[cfg(feature = "components")]
+        {
+            assert_eq!(
+                session
+                    .document()
+                    .context()
+                    .resolve_component_tag("workspace")
+                    .map(ComponentTypeId::as_str),
+                Some("nana.workspace")
+            );
+            assert_eq!(
+                session
+                    .document()
+                    .context()
+                    .resolve_component_tag("area-layout")
+                    .map(ComponentTypeId::as_str),
+                Some("nana.area-layout")
+            );
+            let caps = nana_ui_runtime::__framework::cx_capabilities(session.document().context());
+            assert!(
+                caps.get::<nana_ui_runtime::__framework::hooks::MenuBarOps>()
+                    .is_some(),
+                "shell MenuBarOps capability should be wired when components/shell is enabled"
+            );
+            assert!(
+                caps.get::<nana_ui_runtime::__framework::hooks::TouchTextDragOps>()
+                    .is_some(),
+                "widget TouchTextDragOps capability should be wired when components/rich-text is enabled"
+            );
+        }
     }
 }

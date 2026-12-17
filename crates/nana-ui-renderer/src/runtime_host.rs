@@ -432,7 +432,7 @@ pub trait RuntimeProgram: Sized + 'static {
     }
 
     fn appearance_backdrop_opacity_for(&self, _id: WindowId) -> f32 {
-        nana_ui_core::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
+        nana_ui_core::DEFAULT_BACKDROP_OPACITY
     }
 
     fn host_textures(&self, _id: WindowId) -> Option<HostTextureRegistry> {

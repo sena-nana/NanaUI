@@ -14,11 +14,19 @@ The application owns business state, routing and the concrete content of each re
 
 | Crate | Core responsibility |
 | --- | --- |
-| `nana-ui-core` | Shared foundation contracts: Style Model (Tokens + Semantics + Layout), OKLCH/Color 4, theme tokens, geometry, WorkspaceModel, Motion IR |
-| `nana-ui-runtime` | Retained tree authority `UiWorld`, built-in controls, pure `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` iterative layout engine, input routing, focus, Shell, Workspace, Dock, AreaLayout |
-| `nana-ui-scene` | Drawing graph authority `UiScene` and `FramePlan` (depends on runtime, not on WGPU) |
-| `nana-ui` | Host adapter, `run_runtime` and `SceneWgpuPainter` (precompiled MSL / Naga IR pipelines, linear scRGB / HDR `Rgba16Float` compositing) |
-| `nana-ui-css` | The only stylesheet parse and cascade engine (build-time only; stays out of core / runtime / scene / nana-ui) |
+| `nana-path` | Shared path normalization, I/O canonicalization, and read-only display elision |
+| `nana-ui-core` | Shared foundation contracts: Style Model (Tokens + Semantics + Layout), OKLCH/Color 4, theme tokens, geometry, Motion IR |
+| `nana-ui-runtime` | Retained tree authority `UiWorld` / `AppContext`, built-in controls, pure `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` iterative layout engine, input routing, and focus/IME |
+| `nana-ui-accesskit` | Pure AccessKit tree projection (`AccessTreeProjector` / `AccessibilityProjector`, without `winit` or platform adapters) |
+| `nana-ui-scene` | Drawing graph authority `UiScene` and `FramePlan` (consumes `SceneIR`; zero dependency on `nana-ui-runtime` or WGPU) |
+| `nana-ui-headless` | Host-free `RuntimeDocument`, `ProgramDriver`, `NanaTextShaper`, and window/task services |
+| `nana-ui-code-editor` | Standalone code editor (`CodeEditor`, `FindReplaceBar`) and rich-text editor (`RichTextEditor`) |
+| `nana-ui-widgets` | Reusable controls, virtualization containers, and opt-in widget families (never depends on `nana-ui-shell`) |
+| `nana-ui-shell` | `AppShell`, `DesktopShell`, `AppTitleBar`, `Workspace`, `Dock`, `AreaLayout`, settings pages, and global spotlight |
+| `nana-ui-renderer` | `SceneWgpuPainter` (precompiled MSL / Naga IR pipelines, linear scRGB / HDR `Rgba16Float` compositing), `SurfaceBootstrap`, and windowless `output::PresentationDriver` |
+| `nana-ui-host-desktop` | Desktop `winit` + `nana-window` host adapter, `HostedAccessibility`, `run_runtime`, and `EmbeddedRuntime` |
+| `nana-ui` | Thin umbrella facade re-exporting the layers above and forwarding Cargo features |
+| `nana-ui-css` | The only stylesheet parse and cascade engine (build-time only; stays out of core / runtime / scene / renderer) |
 | `nana-text` | The product's only authority for text measurement, OpenType shaping and retained text layout |
 | `nana-ui-charts` | ECharts-shaped chart model, scales, layout and GPU mark arrays (depends only on `nana-ui-core`) |
 | `nana-ui-diagram` | Native Mermaid diagram engine supporting all 34 diagram kinds (depends only on `nana-ui-core` and `nana-ui-charts`) |

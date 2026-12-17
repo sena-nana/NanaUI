@@ -622,7 +622,7 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let linked = self
             .capabilities
-            .get::<&'static crate::framework::CodeEditorOps>()
+            .get::<crate::framework::CodeEditorOps>()
             .copied()
             .and_then(|ops| {
                 let prepared = (ops.prepare_snippet_edit)(&self.world, node)?;

@@ -43,7 +43,8 @@ impl ApplicationWindow {
     // to that world; WindowId handles host routing.
     const DOCUMENT: nana_ui_runtime::DocumentId = nana_ui_runtime::DocumentId::new(1).unwrap();
 
-    fn with_document(document: RuntimeDocument) -> Self {
+    fn with_document(mut document: RuntimeDocument) -> Self {
+        crate::runtime_host::register_hosted_builtins(document.context_mut());
         Self {
             document,
             textures: HostTextureRegistry::new(),
@@ -156,7 +157,7 @@ pub trait ApplicationState: Sized + 'static {
     /// Per-window backdrop opacity; foreground content keeps its own alpha.
     /// See [`RuntimeProgram::appearance_backdrop_opacity_for`].
     fn appearance_backdrop_opacity_for(&self, _id: WindowId) -> f32 {
-        nana_ui_core::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
+        nana_ui_shell::AppearanceSettings::DEFAULT_BACKDROP_OPACITY
     }
     /// The capture phase, before Runtime dispatch, with every window's
     /// document in reach. See [`RuntimeProgram::claim_input`].
@@ -858,5 +859,73 @@ mod tests {
         assert!(!program.windows.contains_key(&id));
         assert_eq!(program.state.closed_alive, Some(true));
         assert_eq!(program.state.observed_closed_alive, Some(false));
+    }
+
+    #[test]
+    fn hosted_application_window_registers_shell_and_editor_capabilities() {
+        use nana_ui_runtime::__framework::cx_capabilities;
+        use nana_ui_runtime::__framework::hooks::{
+            EditControlHook, InspectControlHook, MenuBarOps,
+        };
+        #[cfg(feature = "components")]
+        use nana_ui_runtime::__framework::hooks::{RichTextMeasureOps, TouchTextDragOps};
+
+        let window = ApplicationWindow::new();
+        let cx = window.document.context();
+
+        assert_eq!(
+            cx.resolve_component_tag("app-title-bar")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.app-title-bar")
+        );
+        assert_eq!(
+            cx.resolve_component_tag("workspace")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.workspace")
+        );
+        assert_eq!(
+            cx.resolve_component_tag("number-input")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            Some("nana.number-input")
+        );
+        assert_eq!(
+            cx.resolve_component_tag("area-layout")
+                .map(nana_ui_runtime::ComponentTypeId::as_str),
+            nana_ui_shell::component_descriptors::AREA_LAYOUT
+                .compiled
+                .then_some("nana.area-layout")
+        );
+
+        let caps = cx_capabilities(cx);
+        assert!(caps.get::<MenuBarOps>().is_some());
+        assert!(caps.handlers::<InspectControlHook>().len() >= 2);
+        assert!(caps.handlers::<EditControlHook>().len() >= 2);
+
+        #[cfg(feature = "code-editor")]
+        {
+            use nana_ui_runtime::__framework::hooks::{
+                CodeEditorOps, NoteRichEditorScrollHook, RichEditorOps,
+            };
+
+            assert_eq!(
+                cx.resolve_component_tag("rich-text-editor")
+                    .map(nana_ui_runtime::ComponentTypeId::as_str),
+                Some("nana.rich-text-editor")
+            );
+            assert_eq!(
+                cx.resolve_component_tag("find-replace-bar")
+                    .map(nana_ui_runtime::ComponentTypeId::as_str),
+                Some("nana.find-replace-bar")
+            );
+            assert!(caps.get::<CodeEditorOps>().is_some());
+            assert!(caps.get::<RichEditorOps>().is_some());
+            assert!(caps.get::<NoteRichEditorScrollHook>().is_some());
+        }
+
+        #[cfg(feature = "components")]
+        {
+            assert!(caps.get::<RichTextMeasureOps>().is_some());
+            assert!(caps.get::<TouchTextDragOps>().is_some());
+        }
     }
 }

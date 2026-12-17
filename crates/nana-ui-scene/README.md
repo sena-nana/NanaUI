@@ -6,7 +6,7 @@ Turns Scene IR extraction deltas into a drawable scene with no WGPU or `nana-ui-
 
 `UiScene` retains primitives per node and slot, rebuilds only dirty subtrees, and takes a translation fast path on pure scrolls. Compositor layers, opacity groups, and the frame plan are also decided here; all outputs are pure data.
 
-Devices, textures, and pipelines live in `SceneWgpuPainter` inside [`nana-ui`](../nana-ui) (alongside [`RuntimeDocument`](../nana-ui)), while layout and hit testing live in [`nana-ui-runtime`](../nana-ui-runtime), and shared extraction/GPU/widget-visual IR contracts live in [`nana-ui-scene-ir`](../nana-ui-scene-ir).
+Devices, textures, and pipelines live in `SceneWgpuPainter` inside [`nana-ui-renderer`](../nana-ui-renderer) (`RuntimeDocument` lives in [`nana-ui-headless`](../nana-ui-headless), and both are re-exported by [`nana-ui`](../nana-ui)), while layout and hit testing live in [`nana-ui-runtime`](../nana-ui-runtime), and shared extraction/GPU/widget-visual IR contracts live in [`nana-ui-scene-ir`](../nana-ui-scene-ir).
 
 ## Example
 

@@ -5935,4 +5935,54 @@ mod issue420_boxless_fragments {
             other => panic!("expected TransitionGroup shared-element invert, got {other:?}"),
         }
     }
+
+    #[test]
+    fn path_text_constructor_and_const_props_u16_bind_cleanly() {
+        use std::sync::Arc;
+        let (mut cx, _document, parent) = setup();
+        let path_sig = signal(Arc::<str>::from("/tmp/a.rs"));
+        cx.mount_view(parent, move || path_text(path_sig)).unwrap();
+        let child = children(&cx, parent)[0];
+        let pt: Entity<crate::PathText> = Entity::from_stable_id(child);
+        assert_eq!(
+            cx.read(pt, |p| p.value.as_ref().to_owned()).unwrap(),
+            "/tmp/a.rs"
+        );
+        path_sig.set(Arc::from("/tmp/b.rs"));
+        cx.flush_reactive().unwrap();
+        assert_eq!(
+            cx.read(pt, |p| p.value.as_ref().to_owned()).unwrap(),
+            "/tmp/b.rs"
+        );
+
+        fn check_into_prop<T: 'static, P: IntoProp<T>>(prop: P) -> PropSource<T> {
+            prop.into_source()
+        }
+        assert!(matches!(
+            check_into_prop::<u16, u16>(42),
+            PropSource::Const(42)
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<u16>, u16>(7),
+            PropSource::Const(Some(7))
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<u16>, Option<u16>>(None),
+            PropSource::Const(None)
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<usize>, usize>(3),
+            PropSource::Const(Some(3))
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<bool>, bool>(true),
+            PropSource::Const(Some(true))
+        ));
+        let _ = check_into_prop::<nana_ui_core::CardKind, _>(nana_ui_core::CardKind::Surface);
+        let _ = check_into_prop::<crate::ScrollAxes, _>(crate::ScrollAxes::Vertical);
+        let _ = check_into_prop::<nana_ui_core::DialogSize, _>(nana_ui_core::DialogSize::Medium);
+        let _ = check_into_prop::<nana_ui_core::DrawerSide, _>(nana_ui_core::DrawerSide::Right);
+        let _ = check_into_prop::<crate::RowToolsRest, _>(crate::RowToolsRest::default());
+        let _ = check_into_prop::<crate::RowToolsPresence, _>(crate::RowToolsPresence::default());
+    }
 }

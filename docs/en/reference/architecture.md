@@ -142,7 +142,7 @@ Rust declarative views (`nana_ui::runtime` builders and `view!`) and the `.vue` 
 
 Control family features are routed by domain crate (`nana-ui-widgets`, `nana-ui-shell`, `nana-ui-renderer`, `nana-ui-host-desktop`) and jointly determine `ComponentSupport::compiled` (for the full table, see [Application API](application-api.md)):
 
-- Forwarded to `nana-ui-widgets` (with `charts` and `rich-text` also forwarding to `nana-ui-renderer`): `calendar`, `charts`, `diagram`, `diff-view`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `reorder-list` (renamed from `controls`; `controls` remains only as a forwarding alias), `rich-text`, `terminal`, `timeline`.
+- Forwarded to `nana-ui-widgets` (with `charts` and `rich-text` also forwarding to `nana-ui-renderer`): `calendar`, `charts`, `diagram`, `diff-view`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `reorder-list` (replacing `controls`), `rich-text`, `terminal`, `timeline`.
 - Forwarded to `nana-ui-shell` (and desktop adapters): `area-layout`, `dock` (also forwarding to `nana-ui-host-desktop/dock` and gating `nana_ui::dock` and `runtime_dock_window_update`).
 
 Disabled control families and their dedicated dependencies are not compiled, and `nana_ui::runtime` exports only the controls compiled into the current build; `components` enables all optional families above. `component-gallery` is a separate example crate; its category navigation and demo state are not part of the public API of `nana-ui`.
@@ -156,7 +156,7 @@ Measurement 1 (2026-11-25, macOS Apple Silicon, `dev` profile, `CARGO_INCREMENTA
 | `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
 | `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
 
-> Note: the 7 runtime-only families (`area-layout`, `diff-view`, `dock`, `paint-script`, `property-grid`, `terminal`, `timeline`) total ~11k lines compared to the ~170k-line baseline, so their individual delta sits within single-unit CPU scheduling variance; `components` additionally pulls in `nana-ui-charts`, `nana-ui-diagram`, `pulldown-cmark`, `ratex-*`, `qrcode`, and the `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` modules (~20% total difference).
+> Note: the 7 runtime-only families (`area-layout`, `diff-view`, `dock`, `paint-script`, `property-grid`, `terminal`, `timeline`) total ~11k lines compared to the ~170k-line baseline, so their individual delta sits within single-unit CPU scheduling variance; `components` additionally pulls in `nana-ui-charts`, `nana-ui-diagram`, `pulldown-cmark`, `ratex-*`, `qrcode`, and the `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `reorder-list` modules (~20% total difference).
 
 Measurement 2 (2026-11-25, same host, `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`, each into a clean isolated target directory with `CARGO_INCREMENTAL=0` and `sccache` off; system 1-min load average during builds was 18–30 so wall-clock timings include parallel scheduling variance, while unit counts and target sizes are deterministic):
 

@@ -283,6 +283,7 @@ impl GalleryRuntime {
             RuntimeDocument::new(DocumentId::new(GALLERY_DOCUMENT).expect("gallery document id"));
         let document_id = document.document();
         let context = document.context_mut();
+        nana_ui::runtime::register_builtins(context);
         let _ = context.set_preset_theme(state.theme);
 
         let (sidebar, sidebar_rows, settings_footer) = mount_sidebar(context, document_id, state)?;
@@ -1118,6 +1119,7 @@ impl DockWindowRuntime {
             .expect("dock document id");
         let mut document = RuntimeDocument::new(document_id);
         let context = document.context_mut();
+        nana_ui::runtime::register_builtins(context);
         let _ = context.set_preset_theme(state.theme);
         let ids = surface.root.flatten();
         let (_, (dock, panels)) = context.mount_view_root(document_id, || {

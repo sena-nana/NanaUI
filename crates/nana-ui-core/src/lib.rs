@@ -33,9 +33,9 @@ pub mod material;
 pub mod media_query;
 pub mod style_patch;
 pub use material::{
-    DEFAULT_BACKDROP_OPACITY, MATERIAL_ABI, MAX_BACKDROP_OPACITY, MIN_BACKDROP_OPACITY,
-    MaterialInstance, MaterialProgram, MaterialRef, MaterialTexture, PresentationMask,
-    PresentationMaskSample, PresentationMaskSpace, clamp_backdrop_opacity,
+    BackdropTarget, DEFAULT_BACKDROP_OPACITY, MATERIAL_ABI, MAX_BACKDROP_OPACITY,
+    MIN_BACKDROP_OPACITY, MaterialInstance, MaterialProgram, MaterialRef, MaterialTexture,
+    PresentationMask, PresentationMaskSample, PresentationMaskSpace, clamp_backdrop_opacity,
 };
 pub mod menu;
 pub mod menu_bar;
@@ -48,7 +48,6 @@ pub mod scrollbar;
 pub mod selection;
 pub mod selection_state;
 pub mod semantics;
-pub mod settings;
 pub mod shared;
 pub mod sort;
 pub mod style_model;
@@ -176,10 +175,6 @@ pub use semantics::{
     DropdownSelection, PopoverAlignment, PopoverPlacement, RADIO_ROW_INSET, StatusTone,
     SwitchControlPosition, ToastTone, TooltipConfig, TooltipPlacement, ValidationIntent,
     WindowChrome, WindowChromeAction, WindowControlMode, XYPadEvent, XYPadValue,
-};
-pub use settings::{
-    AppearanceEvent, AppearancePreference, AppearanceSettings, BackdropTarget, SettingsError,
-    SettingsModel, SettingsState, SettingsTab, SettingsTabId, ThemePreference, WindowMaterialMode,
 };
 pub use style_model::{
     ColorOverrides, PaintColor, PaintColorSlots, SemanticColor, SemanticColorMix,

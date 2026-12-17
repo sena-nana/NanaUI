@@ -1,6 +1,6 @@
 # ToastStack
 
-A column of notifications in one corner of the window: the newest sits on the anchored bottom edge and older ones stack upward. `ToastStack::new()` creates it; toasts go in with `AppContext::push_toast` and come out with `remove_toast`. The control table has no `<ToastStack>` tag; both authoring styles call `widget(ToastStack::new())`.
+A column of notifications in one corner of the window: the newest sits on the anchored bottom edge and older ones stack upward. `ToastStack::new()` creates it; toasts go in with `ToastStack::push` and come out with `ToastStack::remove` (or chain via `ToastStack::bind(&mut cx, stack)`). The control table has no `<ToastStack>` tag; both authoring styles call `widget(ToastStack::new())`.
 
 ## Basic usage
 
@@ -33,22 +33,23 @@ let mut corner = ToastStack::new();
 corner.place_in(window, PopoverAlignment::End, 360.0, insets, 420.0);
 let stack = cx.create_component(document, corner)?;
 
-let toast = cx.push_toast(
+let toast = ToastStack::push(
+    &mut cx,
     stack,
     Toast::new("Optimizing model", ToastTone::Info)
         .progress(ToastProgress::Indeterminate)
         .dismissible(true),
 )?;
-cx.on(toast, |_, _: &ToastDismissed, _| { /* have the application call remove_toast */ })?;
+cx.on(toast, |_, _: &ToastDismissed, _| { /* have the application call ToastStack::remove */ })?;
 
 // The task reports progress: update this toast in place
 cx.update_component(toast, |toast, _| {
     toast.progress = Some(ToastProgress::Determinate(0.6));
 })?;
-cx.remove_toast(stack, toast)?;
+ToastStack::remove(&mut cx, stack, toast)?;
 ```
 
-`push_toast` first assembles the toast ([`assemble_toast`](toast.md#composite-form)), then puts it into the stack as the newest entry and returns the toast's own entity: listen on it and write updates to it. It never moves focus.
+`ToastStack::push` first assembles the toast ([`Toast::assemble`](toast.md#composite-form)), then puts it into the stack as the newest entry and returns the toast's own entity: listen on it and write updates to it. It never moves focus.
 
 ## Placement
 
@@ -96,11 +97,11 @@ The stack is a Region named by `label`, or by the framework string `toast.region
 
 | Method | Description |
 | --- | --- |
-| `AppContext::push_toast(stack, toast)` | Assembles the toast and adds it as the newest; returns the toast's entity. Measures before showing and does not move focus |
-| `AppContext::remove_toast(stack, toast)` | An on-screen toast finishes its exit before removal and the others slide to close the gap; queued toasts and ones still being measured are removed directly. Returns `false` when the stack does not hold this toast |
-| `AppContext::clear_toasts(stack)` | Removes all toasts |
-| `AppContext::shown_toasts(stack)` | Toasts on screen, newest first |
-| `AppContext::pulse_toast(stack, toast)` | Bounces back from `change_scale` to normal size after the text changed in place; returns `false` when it did not play |
+| `ToastStack::push(&mut cx, stack, toast)` | Assembles the toast and adds it as the newest; returns the toast's entity. Measures before showing and does not move focus |
+| `ToastStack::remove(&mut cx, stack, toast)` | An on-screen toast finishes its exit before removal and the others slide to close the gap; queued toasts and ones still being measured are removed directly. Returns `false` when the stack does not hold this toast |
+| `ToastStack::clear(&mut cx, stack)` | Removes all toasts |
+| `ToastStack::shown(&cx, stack)` | Toasts on screen, newest first |
+| `ToastStack::pulse(&mut cx, stack, toast)` | Bounces back from `change_scale` to normal size after the text changed in place; returns `false` when it did not play |
 | `ToastStack::place_in(..)` | See [Placement](#placement) |
 
 ## Events

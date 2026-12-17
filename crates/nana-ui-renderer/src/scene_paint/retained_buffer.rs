@@ -566,18 +566,6 @@ impl SpanArena {
         BufferSpan { start, len, cap }
     }
 
-    /// Commit `items` and simultaneously update parallel per-row vectors (e.g.
-    /// `pending_urls`, `pending_materials`).
-    pub(super) fn commit_with_tail<T: Clone>(
-        &mut self,
-        buf: &mut Vec<T>,
-        fill: T,
-        prev: BufferSpan,
-        items: &[T],
-    ) -> BufferSpan {
-        self.commit(buf, fill, prev, items)
-    }
-
     pub(super) const fn needs_compact(&self, total_len: usize) -> bool {
         self.dead_slots > 256 && (self.dead_slots as usize).saturating_mul(3) > total_len
     }

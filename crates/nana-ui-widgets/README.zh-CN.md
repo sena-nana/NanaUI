@@ -4,7 +4,7 @@
 
 基于 `nana-ui-runtime` 的可复用控件、组合控件、虚拟化容器与按需编译组件族 crate。仅依赖 `nana-ui-core`、`nana-ui-input`、`nana-ui-platform` 与 `nana-ui-runtime`，绝不依赖 `nana-ui-shell`。
 
-- 默认包含核心控件与容器：`Breadcrumb`、`Chip`、`ColorField`、`CommandPalette`、`CurveField`、`Table` / `DataTable`、`DatePicker`、`FileTab`、`InteractionRequestCard`、`MediaTransportBar`、`NumberInput`、`PathField`、`RangeField`、`RangeSpanField`、`ResizeHandle`、`ScrubField`、`SizeField`、`Toast`、`ToastStack`、`TreeView`、`Video`、`XYPad`、`GraphModel` 及 `VirtualList` / `VirtualTable` / `VirtualTree`。
+- 默认包含核心控件与容器：`Breadcrumb`、`Chip`、`ColorField`、`CommandPalette`、`CurveField`、`DataTable`（基础 `Table` / `TableCell` 原语位于 `nana-ui-runtime`）、`DatePicker`、`FileTab`、`InteractionRequestCard`、`MediaTransportBar`、`NumberInput`、`PathField`、`RangeField`、`RangeSpanField`、`ResizeHandle`、`ScrubField`、`SizeField`、`Toast`、`ToastStack`、`TreeView`、`Video`、`XYPad`、`GraphModel` 及 `VirtualList` / `VirtualTable` / `VirtualTree`。
 - 通过 `WIDGET_COMPONENTS` 与 `register_builtins` 注册内置控件行为。
 
 ## 特性

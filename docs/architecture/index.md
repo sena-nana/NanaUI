@@ -14,11 +14,19 @@ Rust 的 `view!` 宏、函数式视图以及 `.vue` 方言写的都是同一棵 
 
 | Crate | 核心职责 |
 | --- | --- |
-| `nana-ui-core` | 共享基础合同：Style Model（Tokens + Semantics + Layout）、OKLCH/Color 4、主题令牌、几何、WorkspaceModel、Motion IR |
-| `nana-ui-runtime` | 保留树权威 `UiWorld`、内置控件、纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` 迭代布局引擎、输入路由、焦点、Shell、Workspace、Dock、AreaLayout |
-| `nana-ui-scene` | 绘制图权威 `UiScene` 与 `FramePlan`（依赖 runtime，不依赖 WGPU） |
-| `nana-ui` | 宿主适配器、`run_runtime` 与 `SceneWgpuPainter`（预编译 MSL / Naga IR 管线、线性 scRGB / HDR `Rgba16Float` 合成） |
-| `nana-ui-css` | 唯一的样式表解析与级联引擎（仅构建期运行，不进入 core / runtime / scene / nana-ui） |
+| `nana-path` | 共享路径规范化、I/O 规范解析与只读显示省略 |
+| `nana-ui-core` | 共享基础合同：Style Model（Tokens + Semantics + Layout）、OKLCH/Color 4、主题令牌、几何、Motion IR |
+| `nana-ui-runtime` | 保留树权威 `UiWorld` / `AppContext`、内置控件、纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` 迭代布局引擎、输入路由与焦点/IME |
+| `nana-ui-accesskit` | 纯 AccessKit 树增量投影（`AccessTreeProjector` / `AccessibilityProjector`，不依赖 `winit` 或系统适配器） |
+| `nana-ui-scene` | 绘制图权威 `UiScene` 与 `FramePlan`（消费 `SceneIR`，零依赖 `nana-ui-runtime` 与 WGPU） |
+| `nana-ui-headless` | 无宿主 `RuntimeDocument`、`ProgramDriver`、`NanaTextShaper` 与窗口/任务服务 |
+| `nana-ui-code-editor` | 独立代码编辑器（`CodeEditor`、`FindReplaceBar`）与富文本编辑器（`RichTextEditor`） |
+| `nana-ui-widgets` | 可复用控件、虚拟化容器与按需编译组件族（不依赖 `nana-ui-shell`） |
+| `nana-ui-shell` | `AppShell`、`DesktopShell`、`AppTitleBar`、`Workspace`、`Dock`、`AreaLayout`、设置页与全局检索 |
+| `nana-ui-renderer` | `SceneWgpuPainter`（预编译 MSL / Naga IR 管线、线性 scRGB / HDR `Rgba16Float` 合成）、`SurfaceBootstrap` 与无窗口 `output::PresentationDriver` |
+| `nana-ui-host-desktop` | 桌面 `winit` + `nana-window` 宿主适配、`HostedAccessibility`、`run_runtime` 与 `EmbeddedRuntime` |
+| `nana-ui` | 面向应用层的薄伞形入口（重导出以上各层并透传 Cargo feature） |
+| `nana-ui-css` | 唯一的样式表解析与级联引擎（仅构建期运行，不进入 core / runtime / scene / renderer） |
 | `nana-text` | 产品唯一的文本测量、OpenType 整形与保留文本布局权威 |
 | `nana-ui-charts` | ECharts 风格图表模型、刻度、布局与 GPU 标记数组（仅依赖 `nana-ui-core`） |
 | `nana-ui-diagram` | 原生 Mermaid 图表引擎：支持全部 34 种图表类型（仅依赖 `nana-ui-core` 与 `nana-ui-charts`） |

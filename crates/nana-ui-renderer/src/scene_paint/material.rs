@@ -26,14 +26,20 @@ pub trait MaterialPolicy: Send + Sync {
 }
 
 static POLICY: RwLock<Option<Arc<dyn MaterialPolicy>>> = RwLock::new(None);
+static POLICY_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Install the process-wide [`MaterialPolicy`], or remove it with `None`.
 pub fn set_material_policy(policy: Option<Arc<dyn MaterialPolicy>>) {
     *POLICY.write().unwrap_or_else(|e| e.into_inner()) = policy;
+    POLICY_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
 pub(super) fn has_policy() -> bool {
     POLICY.read().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub(super) fn policy_epoch() -> u64 {
+    POLICY_EPOCH.load(std::sync::atomic::Ordering::Acquire)
 }
 
 static DEVICES: LazyLock<Mutex<HashMap<nana_gpu::DeviceGeneration, Weak<MaterialDevice>>>> =

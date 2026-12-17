@@ -90,7 +90,6 @@ components = [
 area-layout = ["nana-ui-shell/area-layout"]
 calendar = ["nana-ui-widgets/calendar"]
 charts = ["dep:nana-ui-charts", "nana-ui-widgets/charts", "nana-ui-renderer?/charts", "nana-ui-host-desktop?/charts"]
-controls = ["reorder-list"]
 reorder-list = ["nana-ui-widgets/reorder-list"]
 # `DiagramView` and the typed diagram models (`nana_ui::runtime::diagram`).
 diagram = ["nana-ui-widgets/diagram"]

@@ -2596,6 +2596,7 @@ dependencies = [
  "nana-gpu",
  "nana-text",
  "nana-ui-accesskit",
+ "nana-ui-code-editor",
  "nana-ui-core",
  "nana-ui-headless",
  "nana-ui-input",

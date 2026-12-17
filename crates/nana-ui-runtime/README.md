@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 NanaUI's retained, renderer-independent UI runtime.
 
-`UiWorld` is the single authority for the UI tree: node identity, topology, and logical state live here and expose only `StableNodeId`. Mutations are queued as `UiMutation` in a `MutationQueue`, validated in batch at the frame boundary, and committed atomically. Built on this tree are layout, input routing, focus, IME, accessibility, motion, built-in controls, and desktop components (`Shell`, `Workspace`, `Dock`, overlays). GPU content nodes (`CustomRenderNode`, `GpuView`) are declared here and participate in layout and hit testing alongside ordinary nodes.
+`UiWorld` is the single authority for the UI tree: node identity, topology, and logical state live here and expose only `StableNodeId`. Mutations are queued as `UiMutation` in a `MutationQueue`, validated in batch at the frame boundary, and committed atomically. Built on this tree are layout, input routing, focus, IME, accessibility semantics, motion, overlays, and core built-in primitives (`Stack`, `Button`, `TextInput`, `TextArea`, `Table`, `ScrollView`, and related controls). GPU content nodes (`CustomRenderNode`, `GpuView`) are declared here and participate in layout and hit testing alongside ordinary nodes.
 
 The `view` module offers declarative ergonomics: signals directly update the bound node fields without re-rendering or tree diffing.
 
-This crate holds no native window, surface, or GPU device, and does not parse CSS. Scene extraction lives in [`nana-ui-scene`](../nana-ui-scene), painting and hosting in [`nana-ui`](../nana-ui), and applications typically import these types via `nana_ui::runtime`.
+This crate holds no native window, surface, or GPU device, and does not parse CSS. Higher-level widgets, workspace shell chrome, and code editors live in [`nana-ui-widgets`](../nana-ui-widgets), [`nana-ui-shell`](../nana-ui-shell), and [`nana-ui-code-editor`](../nana-ui-code-editor); `RuntimeDocument` lives in [`nana-ui-headless`](../nana-ui-headless); scene retention lives in [`nana-ui-scene`](../nana-ui-scene); painting lives in [`nana-ui-renderer`](../nana-ui-renderer); and desktop hosting lives in [`nana-ui-host-desktop`](../nana-ui-host-desktop) (re-exported via `nana_ui`).
 
 ## Example
 
@@ -34,13 +34,10 @@ let view = cx.mount_view_root(document, counter).unwrap();
 No features are enabled by default (`default = []`).
 
 - `icu` (opt-in): formats numbers, dates, and plurals with ICU4X and compiled CLDR data; when disabled, `PlainFormatter` is used.
-- `area-layout`, `calendar`, `charts`, `controls`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, `timeline`: optional control families; `components` enables all of them. `dock` is `Dock` / `DockPanel` / `DockWorkspace`; `Workspace` and `SplitPane` belong to the Shell and are always compiled. `rich-text` includes Markdown, Mermaid diagrams, and math formulas.
-- `snippet-transforms` (opt-in): regular-expression transforms in snippets; when disabled, transforms return the input unchanged without linking `fancy-regex` and emit `runtime.snippet.transform_unavailable`.
-- `syntax-highlighting`: syntax highlighting for code blocks.
 - `view-macro`: `view!` template macro.
 - `reactive-trace`: records causal chains for reactive updates to answer "why did this update?".
 
-`layout-verify` and `benchmark` are for tests and benchmarks only.
+Optional widget and shell component families (`calendar`, `charts`, `reorder-list`, `rich-text`, `area-layout`, `dock`, etc.) live in [`nana-ui-widgets`](../nana-ui-widgets) and [`nana-ui-shell`](../nana-ui-shell), and regex snippet transforms / syntax highlighting live in [`nana-ui-code-editor`](../nana-ui-code-editor). `layout-verify` and `benchmark` are for tests and benchmarks only.
 
 ## Tests
 

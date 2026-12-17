@@ -6,7 +6,7 @@
 
 `UiScene` 按节点和槽位保留图元，只重建脏子树，纯滚动走平移快路径。合成层、透明度组和帧计划也在这里决定，产出的都是纯数据。
 
-设备、纹理和管线在绘制时由 [`nana-ui`](../nana-ui) 的 `SceneWgpuPainter` 解析（`RuntimeDocument` 也位于此），布局和命中测试在 [`nana-ui-runtime`](../nana-ui-runtime)，共享的抽取/GPU/控件视觉 IR 合同在 [`nana-ui-scene-ir`](../nana-ui-scene-ir)。
+设备、纹理和管线在绘制时由 [`nana-ui-renderer`](../nana-ui-renderer) 的 `SceneWgpuPainter` 解析（`RuntimeDocument` 位于 [`nana-ui-headless`](../nana-ui-headless)，两者均经 [`nana-ui`](../nana-ui) 重导出），布局和命中测试在 [`nana-ui-runtime`](../nana-ui-runtime)，共享的抽取/GPU/控件视觉 IR 合同在 [`nana-ui-scene-ir`](../nana-ui-scene-ir)。
 
 ## 示例
 

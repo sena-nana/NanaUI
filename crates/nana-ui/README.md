@@ -2,11 +2,11 @@
 
 English · [简体中文](README.zh-CN.md)
 
-NanaUI's facade crate and the single crate applications depend on directly.
+NanaUI's thin umbrella facade crate for applications.
 
-It provides application entry points (`NanaApplication`, `RuntimeApplication`, `RuntimeProgram`), the desktop host built on `winit` and `nana-window`, `RuntimeDocument` driving `AppContext` into `UiScene`, and `SceneWgpuPainter` for painting a `UiScene` into host WGPU frames. Controls, declarative views, and `AppContext` are re-exported through `nana_ui::runtime`, and `nana-gpu` contract types such as `GpuContext` and `FrameContext` are exposed here as well. Typed `SceneGpuNode` variants (`HostTexture`, `CustomPass`, `InlineGpu`) let GPU content enter the UI tree as ordinary nodes.
+It re-exports the layered framework crates behind cohesive feature flags: retained core and declarative views (`nana-ui-runtime`, `nana-ui-widgets`, `nana-ui-shell`, `nana-ui-code-editor` via `nana_ui::runtime`), host-free `RuntimeDocument` (`nana-ui-headless`), AccessKit projection (`nana-ui-accesskit`), WGPU `SceneWgpuPainter` and windowless `output` (`nana-ui-renderer`), and the desktop `winit` + `nana-window` host with `NanaApplication` / `RuntimeApplication` (`nana-ui-host-desktop`). `nana-gpu` contract types such as `GpuContext` and `FrameContext`, plus typed `SceneGpuNode` variants (`HostTexture`, `CustomPass`, `InlineGpu`), are re-exported here as well.
 
-The retained tree, components, and layout live in [`nana-ui-runtime`](../nana-ui-runtime), retained scenes live in [`nana-ui-scene`](../nana-ui-scene), and both share [`nana-ui-scene-ir`](../nana-ui-scene-ir); this crate wires them to native windows and the GPU.
+The retained tree and layout live in [`nana-ui-runtime`](../nana-ui-runtime), widgets/shell/editors live in [`nana-ui-widgets`](../nana-ui-widgets) / [`nana-ui-shell`](../nana-ui-shell) / [`nana-ui-code-editor`](../nana-ui-code-editor), retained scenes live in [`nana-ui-scene`](../nana-ui-scene) (sharing [`nana-ui-scene-ir`](../nana-ui-scene-ir)), rendering lives in [`nana-ui-renderer`](../nana-ui-renderer), and desktop window hosting lives in [`nana-ui-host-desktop`](../nana-ui-host-desktop).
 
 ## Example
 
@@ -46,7 +46,7 @@ No features are enabled by default (`default = []`). Desktop applications typica
 - `runtime-wgsl`: opt-in runtime WGSL compilation (`naga` / `wgpu` WGSL fallback; implied by `full`). Without it, `gpu` loads precompiled shader archives (`stages.msl.zz` on macOS 14+ / iOS 17+ and compressed Naga IR elsewhere).
 - `full`: convenience desktop bundle enabling `bundled-fonts`, `components`, `hosted`, `http-fetch`, `icu`, `image-codecs-extra`, `runtime-wgsl`, `snippet-transforms`, `svg`, `syntax-highlighting`, and `wgpu-backends`.
 - `bundled-fonts`: embeds and registers Noto Sans SC as the default UI font (about 4.2 MiB); without it, text falls back to system fonts.
-- `components`: enables `area-layout`, `calendar`, `charts`, `controls`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, and `timeline`. `dock` also carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`.
+- `components`: enables `area-layout`, `calendar`, `charts`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `reorder-list`, `rich-text`, `terminal`, and `timeline`. `dock` also carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`.
 - `syntax-highlighting`: syntax highlighting for code blocks.
 - `view-macro`: `view!`, `css!`, and `stylesheet!` macros.
 - `icons-tabler`: full Tabler icon catalog (`nana_ui::icons_tabler`).

@@ -25,6 +25,7 @@ macro_rules! descriptors {
 descriptors! {
     PANEL => { type_id: "nana.panel", tags: &["panel"] },
     DYNAMIC_FORM => { type_id: "nana.dynamic-form", tags: &["dynamic-form", "property-surface"] },
+    AREA_LAYOUT => { type_id: "nana.area-layout", tags: &["area-layout"], feature: "area-layout" },
     WORKSPACE => { type_id: "nana.workspace", tags: &["workspace"] },
     DOCK => { type_id: "nana.dock", tags: &["dock"], feature: "dock" },
     SPLIT_PANE => { type_id: "nana.split-pane", tags: &["split-pane"] },
@@ -58,4 +59,51 @@ pub fn register_builtins(cx: &mut AppContext) {
     caps.add_inspect_control(InspectControlHook(crate::view::controls::inspect_control));
     caps.add_edit_control(EditControlHook(crate::view::controls::edit_control));
     caps.add_edit_canceller(crate::DynamicForm::cancel_focused_draft);
+    caps.set_menu_bar_ops(&crate::app_menu_bar::MENU_BAR_OPS);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nana_ui_runtime::__framework::cx_capabilities;
+    use nana_ui_runtime::__framework::hooks::MenuBarOps;
+    use nana_ui_runtime::DocumentId;
+
+    #[test]
+    fn area_layout_descriptor_matches_feature_gate() {
+        assert_eq!(AREA_LAYOUT.type_id, "nana.area-layout");
+        assert_eq!(AREA_LAYOUT.tags, &["area-layout"]);
+        assert_eq!(AREA_LAYOUT.required_feature, Some("area-layout"));
+        assert_eq!(AREA_LAYOUT.compiled, cfg!(feature = "area-layout"));
+        assert_eq!(builtin_component("area-layout"), Some(&AREA_LAYOUT));
+        assert_eq!(builtin_component("nana.area-layout"), Some(&AREA_LAYOUT));
+    }
+
+    #[test]
+    fn menu_bar_ops_wired_by_register_builtins_and_component_behavior() {
+        let mut cx = AppContext::new();
+        assert!(cx_capabilities(&cx).get::<MenuBarOps>().is_none());
+        register_builtins(&mut cx);
+        let ops = cx_capabilities(&cx)
+            .get::<MenuBarOps>()
+            .copied()
+            .expect("register_builtins wires MenuBarOps");
+        assert!((ops.menu_aim_deadline)(&cx).is_none());
+
+        let mut bare = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let bar = bare
+            .create_component(
+                doc,
+                crate::AppMenuBar::new(nana_ui_core::MenuBar::default()),
+            )
+            .unwrap();
+        let behavior_ops = cx_capabilities(&bare)
+            .get::<MenuBarOps>()
+            .copied()
+            .expect("AppMenuBar::BEHAVIOR wires MenuBarOps");
+        assert!((behavior_ops.is_menu_bar_node)(&bare, bar.stable_id()));
+        (behavior_ops.cancel_alt)(&mut bare);
+        assert!((behavior_ops.menu_aim_deadline)(&bare).is_none());
+    }
 }

@@ -740,3 +740,55 @@ fn extended_controls_and_unified_style_attrs_mount_from_view_macro() {
     assert!(cx.resolve_assembly_path(root, "meter").is_some());
     assert!(cx.resolve_assembly_path(root, "dlg").is_some());
 }
+
+#[test]
+fn vue_sfc_mounts_path_text_and_sidebar_row_with_u16_depth() {
+    use std::sync::Arc;
+
+    use nana_ui::runtime::{PathText, SidebarRow};
+
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let path = signal(Arc::<str>::from("/tmp/initial.rs"));
+    let depth = signal(3u16);
+
+    let root = cx
+        .mount_view_root(document, move || test_views::authoring_parity(path, depth))
+        .unwrap()
+        .roots()[0];
+
+    let static_path = cx
+        .resolve_assembly_entity::<PathText>(root, "static-path")
+        .unwrap();
+    let dyn_path = cx
+        .resolve_assembly_entity::<PathText>(root, "dyn-path")
+        .unwrap();
+    let static_row = cx
+        .resolve_assembly_entity::<SidebarRow>(root, "static-row")
+        .unwrap();
+    let dyn_row = cx
+        .resolve_assembly_entity::<SidebarRow>(root, "dyn-row")
+        .unwrap();
+
+    assert_eq!(
+        cx.read(static_path, |p| p.value.as_ref().to_owned())
+            .unwrap(),
+        "/var/log/nana.log"
+    );
+    assert_eq!(
+        cx.read(dyn_path, |p| p.value.as_ref().to_owned()).unwrap(),
+        "/tmp/initial.rs"
+    );
+    assert_eq!(cx.read(static_row, |r| r.depth).unwrap(), 1);
+    assert_eq!(cx.read(dyn_row, |r| r.depth).unwrap(), 3);
+
+    path.set(Arc::from("/opt/reloaded.rs"));
+    depth.set(6);
+    cx.flush_reactive().unwrap();
+
+    assert_eq!(
+        cx.read(dyn_path, |p| p.value.as_ref().to_owned()).unwrap(),
+        "/opt/reloaded.rs"
+    );
+    assert_eq!(cx.read(dyn_row, |r| r.depth).unwrap(), 6);
+}

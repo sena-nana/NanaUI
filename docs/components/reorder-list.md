@@ -47,7 +47,7 @@ widget(
 - 从列表 A 拖出的行移到同组的列表 B 上时，由 B 按自己的规则算落点：被拖行的 `kind`，B 各行的 `accepts_inside`、`accepts_sibling`，B 的 `accepts_root`、`.tree_drop` 和深度，和在 B 里拖动一样，只是 B 里没有跟着走的行。用 `.drag_preview(ReorderDragPreview::LiveGap)` 时，B 也会在落点让出空位并画虚线框；默认模式下 B 画插入线或放进某一行的标记，A 不再画自己的落点，被拖行的描边和跟手照旧。指针回到 A 上，A 恢复原样。
 - 给 B 设 `.drop_zone(Some(node_id))` 可把跨列表命中范围扩展到外包容器（例如整张卡片与其内边距）；空的普通列表也能接进外框并显示落位框，而隐藏或收起状态的列表（包含其 `drop_zone`）不会截获同组或外部拖动。
 - 源列表开启 `.drag_preview(ReorderDragPreview::LiveGap)` 后，每次活跃拖动还会发出 `ReorderListEvent::Drag { source, phase, x, y, inside_group }`（窗口坐标与指针是否落在同组任一列表内），方便外层在拖出组外时接力做跨容器／跨窗口预览。
-- 从同组外的来源（如另一个窗口或候选抽屉）向列表注入预览时，调用 `AppContext::set_reorder_external_drag(list_id, Some(ReorderExternalDrag { value, kind, x, y, size }))`（清空传 `None`），松手时调用 `AppContext::finish_reorder_external_drag(list_id)` 提交并清理。
+- 从同组外的来源（如另一个窗口或候选抽屉）向列表注入预览时，调用 `ReorderList::set_external_drag(&mut cx, list_id, Some(ReorderExternalDrag { value, kind, x, y, size }))`（清空传 `None`），松手时调用 `ReorderList::finish_external_drag(&mut cx, list_id)` 提交并清理。
 - 在 B 上松手、落点有效时，事件发在 B 上：树列表是 `TreeDrop { source, intent }`，普通列表是 `Reorder { source, before }`。`source` 是被拖行在 A 里的值，`intent`、`before` 指向 B 的行；同组列表的行值要能互相区分。A 这次不发事件。B 不接受的地方不画标记，松手两边都不发事件。
 - 树列表要指在 B 的某一行上才有落点，空的树列表接不到；普通列表按纵向位置算，空列表也能放到末尾。
 - 指针一直由 A 捕获。拖动中按 Escape 或 `Cancel`，A 发 `Cancelled`，B 的标记一起收回。
@@ -55,7 +55,7 @@ widget(
 
 ## 特性
 
-这个类型在 Cargo feature `controls` 后面。`components` 会打开它。
+这个类型在 Cargo feature `reorder-list`（`nana-ui-widgets` / `nana-ui`）后面。`components` 会打开它。
 
 ## 条目
 

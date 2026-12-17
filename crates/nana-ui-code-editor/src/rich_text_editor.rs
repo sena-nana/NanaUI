@@ -840,6 +840,17 @@ impl RichTextEditor {
         clipboard::run_clipboard(cx, entity, command, services)
     }
 
+    /// Keep the scroll offset `id` was scrolled to.
+    pub fn note_scroll(
+        cx: &mut AppContext,
+        id: StableNodeId,
+        applied: ScrollOffset,
+    ) -> Result<(), FrameworkError> {
+        cx.update_component(Entity::<RichTextEditor>::from_stable_id(id), |area, _| {
+            area.scroll_offset = applied;
+        })
+    }
+
     /// The focused rich text editor of `document`.
     pub fn focused(cx: &AppContext, document: DocumentId) -> Option<Entity<RichTextEditor>> {
         let id = cx_world(cx).focused(document)?;
@@ -1666,6 +1677,7 @@ impl ComponentView for RichTextEditor {
                 RichTextEditor::advance_drag(cx, now).into_iter().collect()
             });
             caps.set_rich_editor_ops(&RICH_EDITOR_OPS);
+            caps.set_note_rich_editor_scroll(RichTextEditor::note_scroll);
         }),
         pointer_ops: Some(&RICH_EDITOR_POINTER_OPS),
         ..TypeBehavior::NONE

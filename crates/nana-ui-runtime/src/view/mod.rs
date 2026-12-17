@@ -65,9 +65,9 @@ pub use controls::__arg;
 pub use controls::{
     Px, StyledComponent, action_menu, action_menu_item, avatar, button, checkbox, column, divider,
     empty_state, fields, icon, icon_button, labeled_value, list_item, locale_resolver, localized,
-    localized_arc, localized_opt, localized_string, popover, progress, row, select, spinner,
-    status_badge, status_dot, switch, t, tabs, text, text_area, text_input, texture, theme_scope,
-    thumbnail,
+    localized_arc, localized_opt, localized_string, path_text, popover, progress, row, select,
+    spinner, status_badge, status_dot, switch, t, tabs, text, text_area, text_input, texture,
+    theme_scope, thumbnail,
 };
 pub(crate) use controls::{edit_control, inspect_control_with};
 pub use disclosure::{

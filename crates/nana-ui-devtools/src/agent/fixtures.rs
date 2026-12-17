@@ -66,6 +66,7 @@ pub fn build(name: &str) -> Option<RuntimeDocument> {
     let fixture = FIXTURES.iter().find(|fixture| fixture.name == name)?;
     let id = DocumentId::new(1).expect("document 1");
     let mut document = RuntimeDocument::new(id);
+    crate::register_document_capabilities(document.context_mut());
     (fixture.build)(&mut document, id);
     Some(document)
 }

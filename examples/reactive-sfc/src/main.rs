@@ -33,10 +33,9 @@ impl ApplicationState for Sfc {
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(), Self::Error> {
         let document = window.document.document();
-        let view = window
-            .document
-            .context_mut()
-            .mount_view_root(document, views::app)?;
+        let doc_cx = window.document.context_mut();
+        nana_ui::runtime::register_builtins(doc_cx);
+        let view = doc_cx.mount_view_root(document, views::app)?;
         self.views.insert(context.window_id(), view);
         Ok(())
     }

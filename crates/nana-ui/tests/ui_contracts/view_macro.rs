@@ -4240,3 +4240,116 @@ fn builtin_icon_and_inline_content_controls_match_hand_written_builders() {
         Some(nana_ui::runtime::InlineContent::PlainText(_))
     ));
 }
+
+#[test]
+fn path_text_and_sidebar_row_depth_match_hand_written_builders() {
+    use std::sync::Arc;
+
+    use nana_ui::runtime::view::{IntoProp, PropSource, path_text, sidebar_row};
+    use nana_ui::runtime::{PathText, SidebarRow};
+
+    let _: fn(u16) -> PropSource<u16> = <u16 as IntoProp<u16>>::into_source;
+    let _: fn(u16) -> PropSource<Option<u16>> = <u16 as IntoProp<Option<u16>>>::into_source;
+    let _: fn(Option<u16>) -> PropSource<Option<u16>> =
+        <Option<u16> as IntoProp<Option<u16>>>::into_source;
+
+    let path_sig = signal(Arc::<str>::from("/tmp/initial/file.rs"));
+    let depth_sig = signal(3u16);
+
+    let (mut cx_t, doc) = (AppContext::new(), DocumentId::new(1).unwrap());
+    let mut cx_f = AppContext::new();
+    let t = cx_t
+        .mount_view_root(doc, move || {
+            view! {
+                <Column>
+                    <PathText value="/var/log/nana.log" />
+                    <PathText value={path_sig} />
+                    <SidebarRow label="Workspace" depth=2 />
+                    <SidebarRow label="Nested" depth={depth_sig} />
+                </Column>
+            }
+        })
+        .unwrap();
+    let f = cx_f
+        .mount_view_root(doc, move || {
+            column().children((
+                path_text("/var/log/nana.log"),
+                path_text(path_sig),
+                sidebar_row("Workspace").depth(2u16),
+                sidebar_row("Nested").depth(depth_sig),
+            ))
+        })
+        .unwrap();
+
+    assert_eq!(dump(&cx_t, t.roots()[0]), dump(&cx_f, f.roots()[0]));
+
+    let kids = cx_t.world().node(t.roots()[0]).unwrap().children.clone();
+    let static_path = Entity::<PathText>::from_stable_id(kids[0]);
+    let dyn_path = Entity::<PathText>::from_stable_id(kids[1]);
+    let static_row = Entity::<SidebarRow>::from_stable_id(kids[2]);
+    let dyn_row = Entity::<SidebarRow>::from_stable_id(kids[3]);
+
+    assert_eq!(
+        cx_t.read(static_path, |p| p.value.as_ref().to_owned())
+            .unwrap(),
+        "/var/log/nana.log"
+    );
+    assert_eq!(
+        cx_t.read(dyn_path, |p| p.value.as_ref().to_owned())
+            .unwrap(),
+        "/tmp/initial/file.rs"
+    );
+    assert_eq!(cx_t.read(static_row, |r| r.depth).unwrap(), 2);
+    assert_eq!(cx_t.read(dyn_row, |r| r.depth).unwrap(), 3);
+
+    path_sig.set(Arc::from("/opt/updated/view.rs"));
+    depth_sig.set(5);
+    cx_t.flush_reactive().unwrap();
+    cx_f.flush_reactive().unwrap();
+
+    assert_eq!(dump(&cx_t, t.roots()[0]), dump(&cx_f, f.roots()[0]));
+    assert_eq!(
+        cx_t.read(dyn_path, |p| p.value.as_ref().to_owned())
+            .unwrap(),
+        "/opt/updated/view.rs"
+    );
+    assert_eq!(cx_t.read(dyn_row, |r| r.depth).unwrap(), 5);
+}
+
+#[test]
+fn builtin_component_resolves_extracted_code_editor_and_shell_descriptors() {
+    use nana_ui::runtime::component_descriptors::builtin_component;
+
+    let rich =
+        builtin_component("rich-text-editor").expect("rich-text-editor descriptor should resolve");
+    assert_eq!(rich.type_id, "nana.rich-text-editor");
+    assert!(rich.compiled);
+
+    let find =
+        builtin_component("find-replace-bar").expect("find-replace-bar descriptor should resolve");
+    assert_eq!(find.type_id, "nana.find-replace-bar");
+    assert!(find.compiled);
+
+    let area = builtin_component("area-layout").expect("area-layout descriptor should resolve");
+    assert_eq!(area.type_id, "nana.area-layout");
+    assert_eq!(area.required_feature, Some("area-layout"));
+    assert_eq!(area.compiled, cfg!(feature = "area-layout"));
+
+    let mut cx = AppContext::new();
+    nana_ui::runtime::register_builtins(&mut cx);
+    assert_eq!(
+        cx.resolve_component_tag("rich-text-editor")
+            .map(nana_ui::runtime::ComponentTypeId::as_str),
+        Some("nana.rich-text-editor")
+    );
+    assert_eq!(
+        cx.resolve_component_tag("find-replace-bar")
+            .map(nana_ui::runtime::ComponentTypeId::as_str),
+        Some("nana.find-replace-bar")
+    );
+    assert_eq!(
+        cx.resolve_component_tag("area-layout")
+            .map(nana_ui::runtime::ComponentTypeId::as_str),
+        cfg!(feature = "area-layout").then_some("nana.area-layout")
+    );
+}

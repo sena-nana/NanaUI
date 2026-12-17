@@ -1,8 +1,6 @@
 //! Builtin identity declarations and capability registration for `nana-ui-widgets`.
 
 use nana_ui_runtime::__framework::cx_capabilities_mut;
-#[cfg(feature = "rich-text")]
-use nana_ui_runtime::__framework::hooks::RichTextMeasureOps;
 use nana_ui_runtime::__framework::hooks::{EditControlHook, InspectControlHook};
 pub use nana_ui_runtime::component_descriptors::ComponentDescriptor;
 use nana_ui_runtime::{AppContext, normalize_tag};
@@ -75,13 +73,7 @@ pub fn register_builtins(cx: &mut AppContext) {
     crate::media_transport::install_media_transport_capabilities(caps);
     crate::color_field::install_color_picker_capabilities(caps);
     #[cfg(feature = "charts")]
-    caps.add_post_layout_doc(crate::charts_tooltip::position_chart_tooltips);
+    crate::charts::install_chart_capabilities(caps);
     #[cfg(feature = "rich-text")]
-    {
-        static RICH_TEXT_MEASURE_OPS: RichTextMeasureOps = RichTextMeasureOps {
-            text_selection_bounds: crate::rich_text::rich_text_selection_bounds,
-            focused_selected_text: crate::rich_text::focused_selected_text,
-        };
-        caps.set_rich_text_measure_ops(&RICH_TEXT_MEASURE_OPS);
-    }
+    crate::rich_text::install_rich_text_capabilities(caps);
 }

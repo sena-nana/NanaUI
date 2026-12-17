@@ -77,6 +77,14 @@ impl<Message: Send + 'static> DesktopProgramContextExt for RuntimeProgramContext
     }
 }
 
+/// Register built-in widget, shell, and code-editor component descriptors and
+/// runtime capability hooks on a live hosted [`AppContext`].
+pub(crate) fn register_hosted_builtins(cx: &mut nana_ui_runtime::AppContext) {
+    nana_ui_shell::register_builtins(cx);
+    #[cfg(feature = "code-editor")]
+    nana_ui_code_editor::register_capabilities(cx);
+}
+
 /// Host boundary: report failed access after the document scope has ended.
 pub(crate) trait HostDocumentAccess: RuntimeProgram {
     fn read_document<R>(

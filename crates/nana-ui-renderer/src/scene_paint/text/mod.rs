@@ -452,17 +452,15 @@ impl TextPipelineTarget {
         std::mem::take(&mut self.frame_gpu_allocations)
     }
 
-    /// Fold the run just opened by `next` into `previous`, so both draw as one
-    /// command.
+    /// Fold the run `next` into `previous`, so both draw as one command.
     pub(super) fn can_merge_runs(&self, previous: &PreparedText, next: &PreparedText) -> bool {
         next.index < self.live_runs
             && previous.index < next.index
             && previous.index >= self.flushed
             && self.runs.get(previous.index).is_some_and(|run| !run.folded)
-            && self
-                .runs
-                .get(next.index)
-                .is_some_and(|run| !run.folded && run.next == NO_RUN)
+            && self.runs.get(next.index).is_some_and(|run| {
+                !run.folded && run.next == NO_RUN && run.last as usize == next.index
+            })
     }
 
     pub(super) fn merge_runs(&mut self, previous: &PreparedText, next: &PreparedText) {

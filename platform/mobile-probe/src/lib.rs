@@ -81,6 +81,7 @@ pub struct Probe {
 
 impl Probe {
     pub fn mount(runtime: &mut MobileRuntime, state: ProbeState) -> Result<Self, FrameworkError> {
+        nana_ui_widgets::register_builtins(runtime.context_mut());
         let page_state = state.clone();
         let ready_out = Rc::new(Cell::new(None));
         let ready_in = ready_out.clone();

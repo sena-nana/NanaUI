@@ -252,6 +252,7 @@ pub fn mount_workbench(
     cx: &mut AppContext,
     document: DocumentId,
 ) -> Result<WorkbenchSession, FrameworkError> {
+    nana_ui::runtime::register_builtins(cx);
     let board_slot = std::cell::Cell::new(None);
     let draft_slot = std::cell::Cell::new(None);
     let submit_slot = std::cell::Cell::new(None);

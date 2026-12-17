@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 
 use crate::presentation::{CompositionAvailability, SurfaceHandoff};
 use crate::winit_input::WinitInputAdapter;
-use nana_ui_core::{AppearanceSettings, RESIZE_HANDLE_SIZE, TITLE_BAR_HEIGHT, ThemeAppearance};
+use nana_ui_core::{RESIZE_HANDLE_SIZE, TITLE_BAR_HEIGHT, ThemeAppearance};
 use nana_ui_headless::ProgramDriver;
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
@@ -57,6 +57,7 @@ use nana_ui_platform::{
     register_application_icon, restore_window_geometry, window_resize_edge,
 };
 use nana_ui_runtime::{AccessibilityUpdate, Entity, FrameworkError, LayoutViewport, StableNodeId};
+use nana_ui_shell::AppearanceSettings;
 #[cfg(target_os = "macos")]
 use nana_window::set_application_icon_png;
 use nana_window::{

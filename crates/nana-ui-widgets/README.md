@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Reusable widgets, composite controls, virtualization containers, and feature-gated component families built on `nana-ui-runtime`. Depends on `nana-ui-core`, `nana-ui-input`, `nana-ui-platform`, and `nana-ui-runtime`; never depends on `nana-ui-shell`.
 
-- Always includes core controls and containers such as `Breadcrumb`, `Chip`, `ColorField`, `CommandPalette`, `CurveField`, `Table`/`DataTable`, `DatePicker`, `FileTab`, `InteractionRequestCard`, `MediaTransportBar`, `NumberInput`, `PathField`, `RangeField`, `RangeSpanField`, `ResizeHandle`, `ScrubField`, `SizeField`, `Toast`, `ToastStack`, `TreeView`, `Video`, `XYPad`, `GraphModel`, and `VirtualList`/`VirtualTable`/`VirtualTree`.
+- Always includes core controls and containers such as `Breadcrumb`, `Chip`, `ColorField`, `CommandPalette`, `CurveField`, `DataTable` (while `Table`/`TableCell` primitives live in `nana-ui-runtime`), `DatePicker`, `FileTab`, `InteractionRequestCard`, `MediaTransportBar`, `NumberInput`, `PathField`, `RangeField`, `RangeSpanField`, `ResizeHandle`, `ScrubField`, `SizeField`, `Toast`, `ToastStack`, `TreeView`, `Video`, `XYPad`, `GraphModel`, and `VirtualList`/`VirtualTable`/`VirtualTree`.
 - Registers built-in component behaviors via `WIDGET_COMPONENTS` and `register_builtins`.
 
 ## Features

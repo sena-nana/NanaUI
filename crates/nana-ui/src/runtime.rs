@@ -59,20 +59,21 @@ pub mod internal {
     pub use super::view;
     pub use super::{builtin_component, register_builtins};
     pub use nana_ui_code_editor::*;
-    pub use nana_ui_core::AppearanceEvent;
     pub use nana_ui_headless::{RuntimeDocument, RuntimeFrameUpdate};
     pub use nana_ui_runtime::ListSelectionRequested;
     pub use nana_ui_runtime::*;
     pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, UiScene};
     pub use nana_ui_scene_ir::*;
+    pub use nana_ui_shell::AppearanceEvent;
     pub use nana_ui_shell::geometry;
     pub use nana_ui_shell::*;
     pub use nana_ui_widgets::*;
 }
 
-/// Merged component descriptors across `nana-ui-runtime`, `nana-ui-widgets`, and
-/// `nana-ui-shell`.
+/// Merged component descriptors across `nana-ui-runtime`, `nana-ui-widgets`,
+/// `nana-ui-shell`, and `nana-ui-code-editor`.
 pub mod component_descriptors {
+    pub use nana_ui_code_editor::{CODE_EDITOR_COMPONENTS, FIND_REPLACE_BAR, RICH_TEXT_EDITOR};
     pub use nana_ui_runtime::component_descriptors::{BUILTIN_COMPONENTS, ComponentDescriptor};
     pub use nana_ui_shell::component_descriptors::SHELL_COMPONENTS;
     pub use nana_ui_widgets::component_descriptors::WIDGET_COMPONENTS;
@@ -81,6 +82,7 @@ pub mod component_descriptors {
         nana_ui_runtime::component_descriptors::builtin_component(tag)
             .or_else(|| nana_ui_widgets::component_descriptors::builtin_component(tag))
             .or_else(|| nana_ui_shell::component_descriptors::builtin_component(tag))
+            .or_else(|| nana_ui_code_editor::builtin_component(tag))
     }
 }
 
@@ -192,7 +194,6 @@ pub mod view {
 }
 
 pub use nana_ui_code_editor::*;
-pub use nana_ui_core::AppearanceEvent;
 pub use nana_ui_headless::{RuntimeDocument, RuntimeFrameUpdate};
 pub use nana_ui_runtime::ListSelectionRequested;
 pub use nana_ui_runtime::*;
@@ -200,6 +201,7 @@ pub use nana_ui_scene::{SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDe
 pub use nana_ui_scene_ir::{
     CustomPassNode, HostTextureNode, InlineGpuNode, InlineGpuPayload, SceneGpuNode,
 };
+pub use nana_ui_shell::AppearanceEvent;
 pub use nana_ui_shell::*;
 pub use nana_ui_widgets::*;
 

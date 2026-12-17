@@ -490,5 +490,3 @@ fn valid_inset(value: f32) -> f32 {
         0.0
     }
 }
-
-pub use crate::settings::AppearanceEvent;

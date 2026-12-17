@@ -22,3 +22,19 @@ pub mod headless;
 pub mod inspect;
 #[cfg(feature = "offscreen")]
 pub mod offscreen;
+
+/// Registers built-in component descriptors and runtime capability hooks for
+/// the component crates enabled by `nana-ui-devtools`'s features into `cx`.
+#[cfg(any(feature = "components", feature = "runtime-agent"))]
+#[allow(dead_code)]
+pub(crate) fn register_document_capabilities(cx: &mut nana_ui_runtime::AppContext) {
+    #[cfg(feature = "components")]
+    {
+        // `nana_ui_shell::register_builtins` also calls `nana_ui_widgets::register_builtins`.
+        nana_ui_shell::register_builtins(cx);
+    }
+    #[cfg(all(feature = "runtime-agent", not(feature = "components")))]
+    {
+        nana_ui_widgets::register_builtins(cx);
+    }
+}

@@ -1076,6 +1076,12 @@ pub fn empty_state(title: impl IntoProp<Arc<str>>) -> El<EmptyState> {
     widget(EmptyState::new("")).title(title)
 }
 
+/// Single-line path with width-aware middle elision and a full-path tooltip.
+#[track_caller]
+pub fn path_text(value: impl IntoProp<Arc<str>>) -> El<PathText> {
+    widget(PathText::new("")).value(value)
+}
+
 /// A label and its value on one line.
 #[track_caller]
 pub fn labeled_value(label: impl IntoProp<Arc<str>>) -> El<LabeledValue> {
@@ -1358,6 +1364,10 @@ pub mod fields {
         #[track_caller]
         pub fn overlay_host() -> El<OverlayHost> {
             super::super::overlay_host()
+        }
+        #[track_caller]
+        pub fn path_text(value: impl IntoProp<Arc<str>>) -> El<crate::PathText> {
+            super::super::path_text(value)
         }
     }
 

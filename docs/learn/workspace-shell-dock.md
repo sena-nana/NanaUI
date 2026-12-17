@@ -8,17 +8,19 @@ title: 工作台：Shell、Workspace、Dock 与 Overlay
 
 ## 职责与边界
 
-- **`nana-ui-core` 持有后端中立的逻辑模型**：`WorkspaceModel` / `WorkspaceLayout` / `RegionState`（`workspace_model.rs`、`layout.rs`）、`AppearanceSettings` / `SettingsModel`（`settings.rs`）以及带版本信封的视图状态持久化 `ViewStateStore`（`persist.rs`）。它们不依赖任何窗口或渲染后端（`crates/nana-ui-core/src/workspace_model.rs:83`）。
-- **`nana-ui-runtime` 持有组件组装与交互编排**：`Workspace` / `DesktopShell` / `AppShell` / `AppTitleBar`（`workspace.rs`、`shell.rs`）、`DockNode` / `DockWorkspace` / `Dock`（`dock.rs`，在 Cargo feature `dock` 后面；`Workspace` 与 Shell 始终编入）、DCC 式切分 `AreaLayout`（`area_layout.rs`）与属性检查器 `PropertyGrid`（`property_grid.rs`）、浮层激活与路由（`framework/overlay.rs`、`framework/modal.rs`），以及侧栏、分栏与通知栈组件（`sidebar.rs`、`panel.rs`、`pane.rs`、`pane_section.rs`、`toast_stack.rs`、`overlay_surfaces.rs`）。
-- **宿主层（`nana-ui`）只做薄适配**：`WorkspaceController` 仅将 `Instant` 时钟与窗口指针事件翻译为 `WorkspaceMutation`，绝不存储第二份区域状态（`crates/nana-ui/src/workspace.rs:74`）。
-- **业务内容与序列化边界**：区域和窗格内部展示什么业务内容、如何路由导航完全归应用所有；只有纯数据逻辑模型写入存档，运行期挂载的子节点句柄与浮层激活态不进入持久化 JSON（`crates/nana-ui-runtime/src/dock.rs:555`）。
+- **`nana-ui-shell` 持有工作台、设置与外观的后端中立逻辑模型与壳层组件**：`WorkspaceModel` / `WorkspaceLayout` / `RegionState`（`workspace_model.rs`、`layout.rs`）、`AppearanceSettings` / `SettingsModel`（`settings_model.rs`），以及 `Workspace` / `DesktopShell` / `AppShell` / `AppTitleBar`、`DockNode` / `DockWorkspace` / `Dock`（`dock/`，在 Cargo feature `dock` 后面）、DCC 式切分 `AreaLayout`（`area_layout/`）、侧栏与面板组件（`sidebar.rs`、`panel.rs`、`pane.rs`、`pane_section.rs`）。
+- **`nana-ui-platform` 持有版本化视图状态持久化**：`ViewStateStore`（`crates/nana-ui-platform/src/persist.rs`）。
+- **`nana-ui-widgets` 与 `nana-ui-runtime` 持有控件与浮层路由**：属性检查器 `PropertyGrid` 与 `ToastStack` 位于 `nana-ui-widgets`，浮层激活与路由（`framework/overlay.rs`、`framework/modal.rs`）位于 `nana-ui-runtime`。
+- **桌面宿主层（`nana-ui-host-desktop`，经 `nana-ui` 重导出）只做薄适配**：`WorkspaceController`（位于 `nana-ui-shell` / `nana-ui::workspace`）仅将 `Instant` 时钟与窗口指针事件翻译为 `WorkspaceMutation`，绝不存储第二份区域状态。
+- **业务内容与序列化边界**：区域和窗格内部展示什么业务内容、如何路由导航完全归应用所有；只有纯数据逻辑模型写入存档，运行期挂载的子节点句柄与浮层激活态不进入持久化 JSON。
 
 ## 依赖与邻居
 
 | 层级 / 模块 | 提供什么能力 |
 | --- | --- |
-| `nana-ui-core` | 区域模型、外观与设置模型、`ViewStateStore`、动效时序（`MotionTiming`） |
-| `nana-ui-runtime` | 组件装配与投影、三段式拖拽缩放交互、浮层焦点事务、Dock 与 AreaLayout 树操作 |
+| `nana-ui-core` / `nana-ui-platform` | 动效时序（`MotionTiming`）、基础主题与样式合同、`ViewStateStore` |
+| `nana-ui-shell` / `nana-ui-widgets` | 区域/外观/设置模型、Shell/Workspace/Dock/AreaLayout 与 PropertyGrid 等组件装配与三段式拖拽缩放 |
+| `nana-ui-runtime` | 浮层焦点事务、保留树基建与通用输入/布局引擎 |
 | 输入链路（[输入链路](/learn/runtime-input)） | 指针按下/移动经 `dispatch.rs` 责任链进入 `begin_workspace_resize`、`begin_dock_split_resize` 等入口 |
 | 布局引擎（[布局引擎](/learn/runtime-layout)） | 求解区域网格轨道、Dock 分割条、AreaLayout 嵌套 Flex 容器与浮层遮罩几何 |
 | `nana-ui` 宿主 | 窗口创建、标题栏原生控制按钮、浮动 Dock 独立窗口对账、设置存盘时机 |
@@ -27,10 +29,10 @@ title: 工作台：Shell、Workspace、Dock 与 Overlay
 
 | 类型 | 所在文件与行号 | 作用说明 |
 | --- | --- | --- |
-| `WorkspaceMutation` | `crates/nana-ui-core/src/workspace_model.rs:13` | 区域交互的 12 种逻辑变异（`ToggleRegion` / `ResizeMove` / `SetViewport` 等） |
-| `WorkspaceModel` | `crates/nana-ui-core/src/workspace_model.rs:85` | 区域布局、折叠过渡、拖拽状态与视口事实的唯一权威 |
-| `RegionState` / `RegionId` | `crates/nana-ui-core/src/layout.rs:94` / `:15` | 单个区域的结构与持久化合同（`placement` / `scope` / 尺寸约束） |
-| `WorkspaceLayout` | `crates/nana-ui-core/src/layout.rs:386` | `Vec<RegionState>` 及标准六区域默认预设 |
+| `WorkspaceMutation` | `crates/nana-ui-shell/src/workspace_model.rs` | 区域交互的 12 种逻辑变异（`ToggleRegion` / `ResizeMove` / `SetViewport` 等） |
+| `WorkspaceModel` | `crates/nana-ui-shell/src/workspace_model.rs` | 区域布局、折叠过渡、拖拽状态与视口事实的唯一权威 |
+| `RegionState` / `RegionId` | `crates/nana-ui-shell/src/layout.rs` | 单个区域的结构与持久化合同（`placement` / `scope` / 尺寸约束） |
+| `WorkspaceLayout` | `crates/nana-ui-shell/src/layout.rs` | `Vec<RegionState>` 及标准六区域默认预设 |
 | `Workspace` | `crates/nana-ui-runtime/src/workspace.rs:114` | 树上的工作区组件，持有模型快照与轨道 chrome 槽位 |
 | `DockNode` / `DockWorkspace` | `crates/nana-ui-runtime/src/dock.rs:59` / `:296` | 递归停靠树（`Item` / `Tabs` / `Split`）与产品级多表面停靠权威 |
 | `DockDropZone` | `crates/nana-ui-runtime/src/dock.rs:49` | 拖放落区：`Left` / `Right` / `Top` / `Bottom` / `Tab` |
@@ -40,8 +42,8 @@ title: 工作台：Shell、Workspace、Dock 与 Overlay
 | `OverlayHost` | `crates/nana-ui-runtime/src/view_components.rs:3478` | 浮层挂载点组件（节点标签 `overlay-host`） |
 | `OverlayVisibility` | `crates/nana-ui-runtime/src/overlay_visibility.rs:55` | 媒体控制条与悬浮 chrome 自动隐藏状态机 |
 | `PaneTree` / `PaneSection` | `crates/nana-ui-runtime/src/pane.rs:616` / `pane_section.rs:41` | 内容分栏树与带页签行的复合面板区段 |
-| `ViewStateStore` | `crates/nana-ui-core/src/persist.rs:146` | 带 `schema_version` 版本信封的视图状态持久化存储 |
-| `AppearanceSettings` / `SettingsModel` | `crates/nana-ui-core/src/settings.rs:101` / `:572` | 圆角档位、窗口材质、毛玻璃目标等外观配置与设置页模型 |
+| `ViewStateStore` | `crates/nana-ui-platform/src/persist.rs` | 带 `schema_version` 版本信封的视图状态持久化存储 |
+| `AppearanceSettings` / `SettingsModel` | `crates/nana-ui-shell/src/settings_model.rs` | 圆角档位、窗口材质、毛玻璃目标等外观配置与设置页模型 |
 
 ## 内部结构
 
@@ -51,7 +53,7 @@ title: 工作台：Shell、Workspace、Dock 与 Overlay
 
 ### 2. 标准六区域与折叠过渡采样
 
-`WorkspaceLayout`（`crates/nana-ui-core/src/layout.rs:390`）默认提供标准六区域：
+`WorkspaceLayout`（`crates/nana-ui-shell/src/layout.rs`）默认提供标准六区域：
 
 | 区域 ID | 默认尺寸 | 最小 / 最大约束 | 说明 |
 | --- | --- | --- | --- |
@@ -89,7 +91,7 @@ title: 工作台：Shell、Workspace、Dock 与 Overlay
 
 ### 6. 版本信封持久化（`ViewStateStore`）
 
-区域布局（`WorkspaceModel::layout_json`）、Dock 树（`DockWorkspace::save_to_store`）与外观设置（`AppearanceSettings::save_to_store`）统一通过 `ViewStateStore`（`crates/nana-ui-core/src/persist.rs:146`）写入带 `schema_version` 的版本信封。读取时若遇到版本号不匹配或 JSON 损坏，会自动删除坏条目、递增 `SCHEMA_MISMATCHES` / `CORRUPTIONS` 诊断计数并优雅回退至默认布局（`:174-185`）。
+区域布局（`WorkspaceModel::layout_json`）、Dock 树（`DockWorkspace::save_to_store`）与外观设置（`AppearanceSettings::save_to_store`）统一通过 `ViewStateStore`（`crates/nana-ui-platform/src/persist.rs`）写入带 `schema_version` 的版本信封。读取时若遇到版本号不匹配或 JSON 损坏，会自动删除坏条目、递增 `SCHEMA_MISMATCHES` / `CORRUPTIONS` 诊断计数并优雅回退至默认布局。
 
 ## 协作与数据流
 
@@ -108,10 +110,10 @@ title: 工作台：Shell、Workspace、Dock 与 Overlay
 
 | 文件路径 | 核心内容 |
 | --- | --- |
-| `crates/nana-ui-core/src/workspace_model.rs` | `WorkspaceMutation`、`WorkspaceModel`、折叠过渡采样与 JSON 序列化 |
-| `crates/nana-ui-core/src/layout.rs` | `RegionId`、`RegionState`、`WorkspaceLayout`、`NarrowBehavior` |
-| `crates/nana-ui-core/src/settings.rs` | `AppearanceSettings`、`SettingsModel`、`SettingsState` |
-| `crates/nana-ui-core/src/persist.rs` | `ViewStateStore` 版本信封、`LocalStorageAdapter` |
+| `crates/nana-ui-shell/src/workspace_model.rs` | `WorkspaceMutation`、`WorkspaceModel`、折叠过渡采样与 JSON 序列化 |
+| `crates/nana-ui-shell/src/layout.rs` | `RegionId`、`RegionState`、`WorkspaceLayout`、`NarrowBehavior` |
+| `crates/nana-ui-shell/src/settings_model.rs` | `AppearanceSettings`、`SettingsModel`、`SettingsState` |
+| `crates/nana-ui-platform/src/persist.rs` | `ViewStateStore` 版本信封、`LocalStorageAdapter` |
 | `crates/nana-ui-runtime/src/shell.rs` | `AppTitleBar`、`AppShell`、`DesktopShell`、`WindowChromeAction` |
 | `crates/nana-ui-runtime/src/workspace.rs` | `Workspace` 组件、轨道组装、三段式 resize 与 hooks |
 | `crates/nana-ui-runtime/src/dock.rs` | `DockNode`、`DockWorkspace`、`Dock` 组件、拖拽/键盘分割与持久化 |

@@ -56,6 +56,7 @@ impl Fixture {
         let pending_float = Arc::new(AtomicBool::new(false));
         let document_id = DocumentId::new(1).expect("fixture document id");
         let mut document = RuntimeDocument::new(document_id);
+        nana_ui::runtime::register_builtins(document.context_mut());
 
         let pending_open_handler = Arc::clone(&pending_open);
         let pending_float_handler = Arc::clone(&pending_float);
@@ -373,6 +374,7 @@ impl RuntimeProgram for Fixture {
 
 fn tool_document(document_id: DocumentId) -> Result<RuntimeDocument, FrameworkError> {
     let mut document = RuntimeDocument::new(document_id);
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().mount_view_root(document_id, || {
         widget(List::new().label("Notes")).children((
             widget(Text::new("Scratch pad")),
@@ -384,6 +386,7 @@ fn tool_document(document_id: DocumentId) -> Result<RuntimeDocument, FrameworkEr
 
 fn floating_preview_document(document_id: DocumentId) -> Result<RuntimeDocument, FrameworkError> {
     let mut document = RuntimeDocument::new(document_id);
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().mount_view_root(document_id, || {
         widget(
             Dock::new(DockNode::item(PREVIEW_PANE, None))

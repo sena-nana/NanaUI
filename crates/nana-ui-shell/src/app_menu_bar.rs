@@ -28,7 +28,9 @@ use nana_ui_core::{
     MenuEntry, MenuShortcut, PositionSpec, SemanticColorRole, ViewportAxis,
 };
 
-use nana_ui_runtime::__framework::hooks::{OutsidePressHook, PreBarrierKeyOps, TypeBehavior};
+use nana_ui_runtime::__framework::hooks::{
+    MenuBarOps, OutsidePressHook, PreBarrierKeyOps, TypeBehavior,
+};
 use nana_ui_runtime::__framework::popover::{
     MENU_MIN_WIDTH, apply_menu_surface_recipe, menu_surface_style_in,
 };
@@ -593,6 +595,12 @@ pub fn menu_shortcut_label(shortcut: &MenuShortcut) -> String {
     ShortcutNotation::HOST.label(shortcut)
 }
 
+pub(crate) static MENU_BAR_OPS: MenuBarOps = MenuBarOps {
+    menu_aim_deadline: MenuBarAim::deadline,
+    is_menu_bar_node: MenuBarKeys::is_menu_bar_node,
+    cancel_alt: MenuBarKeys::cancel_alt,
+};
+
 pub(crate) static MENU_BAR_KEY_OPS: PreBarrierKeyOps = PreBarrierKeyOps {
     toggle_keyboard: |cx, id| AppMenuBar::toggle_keyboard(cx, Entity::from_stable_id(id)),
     route_key: MenuBarKeys::route_key,
@@ -613,6 +621,7 @@ impl ComponentView for AppMenuBar {
             caps.add_pre_barrier_key(&MENU_BAR_KEY_OPS);
             caps.add_outside_press(&MENU_BAR_OUTSIDE_PRESS);
             caps.add_frame_ticker(MenuBarAim::settle);
+            caps.set_menu_bar_ops(&MENU_BAR_OPS);
         }),
         assembler: Some(AppMenuBar::assemble),
         // a press elsewhere lets go of a bar the keyboard holds; an open menu

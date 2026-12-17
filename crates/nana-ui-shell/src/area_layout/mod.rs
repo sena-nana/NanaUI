@@ -406,6 +406,8 @@ impl AreaLayout {
 }
 
 impl ComponentView for AreaLayout {
+    const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::AREA_LAYOUT.type_id);
+
     fn fit_framework_limits(&mut self) {
         self.model.fold_past_split_depth();
     }

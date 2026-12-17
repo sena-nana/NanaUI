@@ -73,3 +73,17 @@ class LegacyCompatCallTests(unittest.TestCase):
                 "examples/demo/src/main.rs:1: forbidden extension trait impl on AppContext/UiWorld",
             ],
         )
+
+    def test_pruned_legacy_files_stay_absent(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "crates/nana-ui-core/src").mkdir(parents=True)
+        (root / "crates/nana-ui-core/src/lib.rs").write_text("pub mod material;\n", encoding="utf-8")
+        self.assertEqual(convergence.pruned_legacy_files(root), [])
+
+        (root / "crates/nana-ui-core/src/settings.rs").write_text("pub struct SettingsModel;\n", encoding="utf-8")
+        (root / "crates/nana-ui-core/src/lib.rs").write_text("pub mod settings;\n", encoding="utf-8")
+        hits = convergence.pruned_legacy_files(root)
+        self.assertEqual(len(hits), 2)
+        self.assertTrue(any("settings.rs" in h for h in hits))
+        self.assertTrue(any("mod settings;" in h for h in hits))

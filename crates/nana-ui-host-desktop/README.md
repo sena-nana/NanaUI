@@ -6,7 +6,7 @@ Desktop OS window hosting, platform AccessKit integration, and application event
 
 - Provides `ApplicationState`, `ApplicationWindow`, `RuntimeApplication`, `HostedGpuContext`, `HostedGpuSurface`, `run_runtime`, `run_runtime_with`, `EmbeddedRuntime`, `Staged`, `Launch`, `WindowChrome`, and `WindowRegistry`.
 - Extends runtime/window handles with desktop capabilities (`DesktopProgramContextExt`, `DesktopWindowHandleExt`, `DesktopWindowPresentationExt`, and `WindowsNativeSurface` on Windows).
-- Hosts platform accessibility via `HostedAccessibility` wrapping `nana_ui_accesskit::AccessibilityProjector` and `nana-window`'s `HasWindowHandle`.
+- Hosts platform accessibility via `HostedAccessibility` wrapping `nana_ui_accesskit::AccessibilityProjector` and `raw_window_handle::HasWindowHandle`.
 
 ## Features
 

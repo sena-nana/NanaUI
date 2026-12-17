@@ -313,6 +313,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         pending_native.disarm();
         let _ = self.program.with_document_mut(id, |document| {
+            crate::runtime_host::register_hosted_builtins(document.context_mut());
             document
                 .context_mut()
                 .set_theme_tokens(Arc::clone(&initial_theme))

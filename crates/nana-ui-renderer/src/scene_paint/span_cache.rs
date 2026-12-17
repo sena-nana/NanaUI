@@ -10,6 +10,7 @@
 //! into `SpanArena`s whenever capacity suffices.
 
 use std::collections::HashMap;
+use std::hash::Hash as _;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -31,7 +32,9 @@ use super::core::{
 use super::dest::GroupSlot;
 use super::encode::group_extents_into;
 use super::frame_key::{ResourceVersion, TargetConfig};
-use super::frame_plan::{EmitLoopState, FrameParams, PreparedFrameBatch, emit_single_operation};
+use super::frame_plan::{
+    EmitLoopState, FrameParams, PreparedFrameBatch, emit_operations_direct, emit_single_operation,
+};
 use super::host_texture::PreparedHostTexture;
 use super::icon::{IconBucketSpan, IconPipeline};
 use super::mesh::{MeshBucketSpan, MeshRange, PathRange};
@@ -106,11 +109,10 @@ impl DualHash {
     #[inline]
     fn write_bytes(&mut self, bytes: &[u8]) {
         self.write_u64(bytes.len() as u64);
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            self.write_u64(u64::from_le_bytes(chunk.try_into().expect("8-byte chunk")));
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.write_u64(u64::from_le_bytes(*chunk));
         }
-        let rem = chunks.remainder();
         if !rem.is_empty() {
             let mut tail = [0u8; 8];
             tail[..rem.len()].copy_from_slice(rem);
@@ -123,6 +125,31 @@ impl DualHash {
         (u128::from(self.0) << 64) | u128::from(self.1)
     }
 }
+
+impl std::hash::Hasher for DualHash {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.write_bytes(bytes);
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        DualHash::write_u64(self, v);
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        DualHash::write_u32(self, v);
+    }
+}
+
+const ZERO_PHYSICAL_RECT: PhysicalRect = PhysicalRect {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+};
 
 #[derive(Clone)]
 struct OpFingerprint {
@@ -222,13 +249,13 @@ struct RecordedOp {
     opacity_groups: Arc<[OpacityGroup]>,
     painter_opaque_backdrop: bool,
     pending_text_emit: bool,
-    cmds: Vec<RecordedCmd>,
+    cmd_range: Range<usize>,
 }
 
 struct PlannedBucket {
     anchor_node: StableNodeId,
     ops_range: Range<usize>,
-    fps: Vec<OpFingerprint>,
+    fps_range: Range<usize>,
     bucket_hash: u64,
     has_text: bool,
     has_inline_gpu: bool,
@@ -236,19 +263,52 @@ struct PlannedBucket {
 }
 
 impl PlannedBucket {
-    fn matches(&self, cached: &CachedBucket) -> bool {
+    fn matches_items<T>(
+        &self,
+        all_fps: &[OpFingerprint],
+        other_anchor: StableNodeId,
+        other_hash: u64,
+        other_items: &[T],
+        fp_of: impl Fn(&T) -> &OpFingerprint,
+    ) -> bool {
+        let fps = &all_fps[self.fps_range.clone()];
         if self.is_volatile
-            || cached.is_volatile
-            || self.bucket_hash != cached.bucket_hash
-            || self.anchor_node != cached.anchor_node
-            || self.fps.len() != cached.ops.len()
+            || self.bucket_hash != other_hash
+            || self.anchor_node != other_anchor
+            || fps.len() != other_items.len()
         {
             return false;
         }
-        self.fps
-            .iter()
-            .zip(cached.ops.iter())
-            .all(|(a, b)| a.same(&b.fp))
+        fps.iter()
+            .zip(other_items.iter())
+            .all(|(a, b)| a.same(fp_of(b)))
+    }
+
+    fn matches(&self, all_fps: &[OpFingerprint], cached: &CachedBucket) -> bool {
+        !cached.is_volatile
+            && self.matches_items(
+                all_fps,
+                cached.anchor_node,
+                cached.bucket_hash,
+                &cached.ops,
+                |op| &op.fp,
+            )
+    }
+
+    fn matches_probe(
+        &self,
+        all_fps: &[OpFingerprint],
+        probe: &Self,
+        probe_fps: &[OpFingerprint],
+    ) -> bool {
+        !probe.is_volatile
+            && self.matches_items(
+                all_fps,
+                probe.anchor_node,
+                probe.bucket_hash,
+                &probe_fps[probe.fps_range.clone()],
+                |fp| fp,
+            )
     }
 }
 
@@ -256,7 +316,6 @@ struct CachedBucket {
     anchor_node: StableNodeId,
     bucket_hash: u64,
     has_text: bool,
-    has_inline_gpu: bool,
     is_volatile: bool,
     quad_span: QuadBucketSpan,
     icon_span: IconBucketSpan,
@@ -264,6 +323,7 @@ struct CachedBucket {
     url_uses: Vec<RetainedUrlUse>,
     natural_quads: Vec<RetainedNaturalQuad>,
     ops: Vec<RecordedOp>,
+    cmds: Vec<RecordedCmd>,
     trailing_pops: usize,
 }
 
@@ -276,7 +336,7 @@ impl CachedBucket {
             if op.prefix_pops > 0 {
                 has_breaker = true;
             }
-            for cmd in &op.cmds {
+            for cmd in &self.cmds[op.cmd_range.clone()] {
                 if matches!(cmd, RecordedCmd::Text { .. }) {
                     text_count += 1;
                 } else {
@@ -296,8 +356,22 @@ pub(super) struct BucketedBatchCache {
     root: Option<RootKey>,
     text_atlas_epoch: u64,
     text_topology_sig: u64,
+    churn_streak: u8,
+    rearm_skip: u8,
+    probe_root: Option<RootKey>,
+    probe_planned: Vec<PlannedBucket>,
+    probe_fps: Vec<OpFingerprint>,
     buckets: Vec<CachedBucket>,
     op_scratch: EncodeScratch,
+    planned: Vec<PlannedBucket>,
+    fps: Vec<OpFingerprint>,
+    head_by_node: HashMap<StableNodeId, usize>,
+    next_by_node: Vec<usize>,
+    matched: Vec<Option<usize>>,
+    claimed: Vec<bool>,
+    paired: Vec<Option<usize>>,
+    prev_slots: Vec<Option<CachedBucket>>,
+    new_buckets: Vec<CachedBucket>,
 }
 
 fn feed_paint_color(h: &mut DualHash, c: nana_ui_core::PaintColor) {
@@ -335,26 +409,22 @@ fn feed_paint_color(h: &mut DualHash, c: nana_ui_core::PaintColor) {
         }
         nana_ui_core::PaintColor::LinearScRgb { channels, alpha } => {
             h.write_u32(4);
-            for v in channels {
-                h.write_f32(v);
+            for ch in channels {
+                h.write_f32(ch);
             }
             h.write_f32(alpha);
         }
         nana_ui_core::PaintColor::ThemeRole { role } => {
             h.write_u32(5);
-            h.write_u32(role as u32);
+            role.hash(h);
         }
         nana_ui_core::PaintColor::ThemeMix(mix) => {
-            let (first, second, weight) = mix.parts();
             h.write_u32(6);
-            h.write_u32(first as u32);
-            h.write_u32(second.map_or(u32::MAX, |r| r as u32));
-            h.write_u32(u32::from(weight));
+            mix.hash(h);
         }
         nana_ui_core::PaintColor::ThemePair(pair) => {
             h.write_u32(7);
-            feed_paint_color(h, pair.light());
-            feed_paint_color(h, pair.dark());
+            pair.hash(h);
         }
     }
 }
@@ -455,13 +525,13 @@ fn feed_elevation(
 }
 
 fn fingerprint_operation(
-    op: RenderOperation,
+    op: &RenderOperation,
     primitive: &SceneDraw<'_>,
     scene: &UiScene,
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
 ) -> (OpFingerprint, bool, bool, bool) {
     let mut h = DualHash::new();
-    let op_tag = match op {
+    let op_tag = match *op {
         RenderOperation::Draw(_) => 1u32,
         RenderOperation::InvokeCustom(_) => 2u32,
     };
@@ -821,87 +891,96 @@ fn partition_operations(
     scene: &UiScene,
     operations: &[RenderOperation],
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
-) -> Vec<PlannedBucket> {
-    let mut planned = Vec::new();
+    planned: &mut Vec<PlannedBucket>,
+    all_fps: &mut Vec<OpFingerprint>,
+) {
+    planned.clear();
+    all_fps.clear();
     let mut cur_start = 0usize;
+    let mut cur_fps_start = 0usize;
     let mut cur_node: Option<StableNodeId> = None;
-    let mut cur_fps: Vec<OpFingerprint> = Vec::new();
     let mut cur_has_text = false;
     let mut cur_has_inline_gpu = false;
     let mut cur_volatile = false;
 
     for (idx, op) in operations.iter().enumerate() {
-        let id = match op {
-            RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
+        let id = match *op {
+            RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => id,
         };
         let Some(primitive) = scene.draw_primitive(id) else {
             continue;
         };
         let (fp, op_text, op_inline, op_volatile) =
-            fingerprint_operation(op.clone(), &primitive, scene, gpu_renderers);
-        if cur_fps.is_empty() {
+            fingerprint_operation(op, &primitive, scene, gpu_renderers);
+        let cur_len = all_fps.len() - cur_fps_start;
+        if cur_len == 0 {
             cur_start = idx;
             cur_node = Some(primitive.node);
-            cur_fps.push(fp);
+            all_fps.push(fp);
             cur_has_text = op_text;
             cur_has_inline_gpu = op_inline;
             cur_volatile = op_volatile;
             continue;
         }
-        let same_node = Some(primitive.node) == cur_node;
-        let boundary =
-            !same_node && (cur_fps.len() >= BUCKET_MAX_OPS || cur_volatile || op_volatile);
+        let same_node = cur_node == Some(primitive.node);
+        let boundary = !same_node && (cur_len >= BUCKET_MAX_OPS || cur_volatile || op_volatile);
         if boundary {
+            let fps_end = all_fps.len();
             planned.push(seal_planned_bucket(
                 cur_start..idx,
-                std::mem::take(&mut cur_fps),
+                cur_fps_start..fps_end,
+                all_fps,
                 cur_has_text,
                 cur_has_inline_gpu,
                 cur_volatile,
             ));
             cur_start = idx;
+            cur_fps_start = fps_end;
             cur_node = Some(primitive.node);
-            cur_fps.push(fp);
+            all_fps.push(fp);
             cur_has_text = op_text;
             cur_has_inline_gpu = op_inline;
             cur_volatile = op_volatile;
         } else {
             cur_node = Some(primitive.node);
-            cur_fps.push(fp);
+            all_fps.push(fp);
             cur_has_text |= op_text;
             cur_has_inline_gpu |= op_inline;
             cur_volatile |= op_volatile;
         }
     }
-    if !cur_fps.is_empty() {
+    let fps_end = all_fps.len();
+    if fps_end > cur_fps_start {
         planned.push(seal_planned_bucket(
             cur_start..operations.len(),
-            cur_fps,
+            cur_fps_start..fps_end,
+            all_fps,
             cur_has_text,
             cur_has_inline_gpu,
             cur_volatile,
         ));
     }
-    planned
 }
 
 fn seal_planned_bucket(
     ops_range: Range<usize>,
-    fps: Vec<OpFingerprint>,
+    fps_range: Range<usize>,
+    all_fps: &[OpFingerprint],
     has_text: bool,
     has_inline_gpu: bool,
     is_volatile: bool,
 ) -> PlannedBucket {
+    let fps = &all_fps[fps_range.clone()];
     let anchor_node = fps[0].node;
     let mut bucket_hash = 0xcbf2_9ce4_8422_2325_u64;
-    for fp in &fps {
+    for fp in fps {
         bucket_hash ^= (fp.hash as u64) ^ ((fp.hash >> 64) as u64);
         bucket_hash = bucket_hash.wrapping_mul(0x0100_0000_01b3);
     }
     PlannedBucket {
         anchor_node,
         ops_range,
-        fps,
+        fps_range,
         bucket_hash,
         has_text,
         has_inline_gpu,
@@ -927,8 +1006,9 @@ fn convert_op_scratch_to_recorded_cmds(
     target_res: &mut TargetResources,
     host_slot: Option<Arc<str>>,
     pop_backdrop: bool,
-) -> Vec<RecordedCmd> {
-    let mut out = Vec::with_capacity(op_scratch.commands.len());
+    out: &mut Vec<RecordedCmd>,
+) -> Range<usize> {
+    let start = out.len();
     let mut painted_cursor = 0usize;
     let cover_quad = op_scratch.opaque_cover_quad;
     for cmd in op_scratch.commands.drain(..) {
@@ -1051,9 +1131,10 @@ fn convert_op_scratch_to_recorded_cmds(
     if pop_backdrop && let Some(backdrop) = target_res.backdrop.as_mut() {
         BackdropPipeline::begin_frame(backdrop);
     }
-    out
+    start..out.len()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stitch_buckets(
     buckets: &mut [CachedBucket],
     core: &mut PainterCore,
@@ -1099,7 +1180,7 @@ fn stitch_buckets(
             ) {
                 scratch.batching.close_all();
             }
-            for cmd in op.cmds.iter() {
+            for cmd in &bucket.cmds[op.cmd_range.clone()] {
                 match cmd {
                     RecordedCmd::PushGroup(group_slot) => {
                         scratch.batching.close_all();
@@ -1305,6 +1386,7 @@ fn stitch_buckets(
 #[allow(clippy::too_many_arguments)]
 fn build_bucket_ops(
     planned: &PlannedBucket,
+    all_fps: &[OpFingerprint],
     bucket_index: usize,
     operations: &[RenderOperation],
     core: &mut PainterCore,
@@ -1324,7 +1406,9 @@ fn build_bucket_ops(
     target_res.natural_sizes.begin_bucket_capture();
     op_scratch.painter_layers.clear();
     let mut skipped_layer: Option<(StableNodeId, usize)> = None;
+    let bucket_fps = &all_fps[planned.fps_range.clone()];
     let mut recorded_ops = Vec::with_capacity(planned.ops_range.len());
+    let mut recorded_cmds = Vec::with_capacity(planned.ops_range.len());
 
     let (q_start, iv_start, is_start, m_start, p_start) = if staged {
         target_res.quads.begin_stage();
@@ -1356,7 +1440,7 @@ fn build_bucket_ops(
             skip_text,
         };
         let meta = emit_single_operation(
-            op.clone(),
+            op,
             core,
             target_res,
             scene,
@@ -1372,12 +1456,13 @@ fn build_bucket_ops(
             continue;
         };
         let painter_opaque_backdrop = op_scratch.painter_layers.is_empty();
-        let mut cmds = convert_op_scratch_to_recorded_cmds(
+        let cmd_range = convert_op_scratch_to_recorded_cmds(
             op_scratch,
             core,
             target_res,
             meta.host_slot,
             staged,
+            &mut recorded_cmds,
         );
         // Set exact `opaque_backdrop` on recorded text runs (including enclosing opacity groups).
         let base_opacity_depth = meta
@@ -1385,7 +1470,7 @@ fn build_bucket_ops(
             .iter()
             .filter(|g| !g.is_identity())
             .count();
-        for cmd in &mut cmds {
+        for cmd in &mut recorded_cmds[cmd_range.clone()] {
             if let RecordedCmd::Text {
                 opaque_backdrop, ..
             } = cmd
@@ -1393,14 +1478,13 @@ fn build_bucket_ops(
                 *opaque_backdrop &= base_opacity_depth == 0;
             }
         }
-        if meta.prefix_pops > 0 || !cmds.is_empty() || meta.skipped_text {
+        if meta.prefix_pops > 0 || !cmd_range.is_empty() || meta.skipped_text {
             emitted_any_cmd = true;
         }
-        let fp = planned
-            .fps
+        let fp = bucket_fps
             .get(local_i)
             .cloned()
-            .unwrap_or_else(|| planned.fps[0].clone());
+            .unwrap_or_else(|| bucket_fps[0].clone());
         recorded_ops.push(RecordedOp {
             op: op.clone(),
             fp,
@@ -1408,7 +1492,7 @@ fn build_bucket_ops(
             opacity_groups: meta.opacity_groups,
             painter_opaque_backdrop,
             pending_text_emit: meta.skipped_text,
-            cmds,
+            cmd_range,
         });
     }
     let trailing_pops = op_scratch.painter_layers.len();
@@ -1421,27 +1505,25 @@ fn build_bucket_ops(
         let quad_span = target_res.quads.commit_stage(prev_q);
         let icon_span = IconPipeline::commit_stage(&mut target_res.icons, prev_i);
         let mesh_span = target_res.meshes.commit_stage(prev_m);
-        for op in &mut recorded_ops {
-            for cmd in &mut op.cmds {
-                match cmd {
-                    RecordedCmd::Quads { range, .. } => {
-                        range.start += quad_span.instances.start;
-                        range.end += quad_span.instances.start;
-                    }
-                    RecordedCmd::Backdrop(req) => {
-                        req.paint_index = remap_stage_paint(req.paint_index, quad_span);
-                    }
-                    RecordedCmd::Icon { first, .. } => {
-                        *first += icon_span.slots.start as usize;
-                    }
-                    RecordedCmd::Mesh { range, .. } => {
-                        range.first_instance += mesh_span.instances.start;
-                    }
-                    RecordedCmd::Path { range, .. } | RecordedCmd::PathMask { range, .. } => {
-                        range.instance += mesh_span.path_instances.start;
-                    }
-                    _ => {}
+        for cmd in &mut recorded_cmds {
+            match cmd {
+                RecordedCmd::Quads { range, .. } => {
+                    range.start += quad_span.instances.start;
+                    range.end += quad_span.instances.start;
                 }
+                RecordedCmd::Backdrop(req) => {
+                    req.paint_index = remap_stage_paint(req.paint_index, quad_span);
+                }
+                RecordedCmd::Icon { first, .. } => {
+                    *first += icon_span.slots.start as usize;
+                }
+                RecordedCmd::Mesh { range, .. } => {
+                    range.first_instance += mesh_span.instances.start;
+                }
+                RecordedCmd::Path { range, .. } | RecordedCmd::PathMask { range, .. } => {
+                    range.instance += mesh_span.path_instances.start;
+                }
+                _ => {}
             }
         }
         (quad_span, icon_span, mesh_span)
@@ -1473,7 +1555,6 @@ fn build_bucket_ops(
         anchor_node: planned.anchor_node,
         bucket_hash: planned.bucket_hash,
         has_text: planned.has_text,
-        has_inline_gpu: planned.has_inline_gpu,
         is_volatile: planned.is_volatile,
         quad_span,
         icon_span,
@@ -1481,6 +1562,7 @@ fn build_bucket_ops(
         url_uses,
         natural_quads,
         ops: recorded_ops,
+        cmds: recorded_cmds,
         trailing_pops,
     })
 }
@@ -1509,7 +1591,7 @@ fn replay_bucket_text(
             };
             op_scratch.painter_layers.clear();
             let meta = emit_single_operation(
-                rec_op.op.clone(),
+                &rec_op.op,
                 core,
                 target_res,
                 scene,
@@ -1520,20 +1602,21 @@ fn replay_bucket_text(
                 op_scratch,
                 &mut loop_state,
             )?;
-            let mut cmds = if let Some(meta) = meta {
-                let mut cmds = convert_op_scratch_to_recorded_cmds(
+            let new_range = if let Some(meta) = meta {
+                let cmd_range = convert_op_scratch_to_recorded_cmds(
                     op_scratch,
                     core,
                     target_res,
                     meta.host_slot,
                     true,
+                    &mut bucket.cmds,
                 );
                 let base_opacity_depth = meta
                     .opacity_groups
                     .iter()
                     .filter(|g| !g.is_identity())
                     .count();
-                for cmd in &mut cmds {
+                for cmd in &mut bucket.cmds[cmd_range.clone()] {
                     if let RecordedCmd::Text {
                         opaque_backdrop, ..
                     } = cmd
@@ -1541,18 +1624,17 @@ fn replay_bucket_text(
                         *opaque_backdrop &= base_opacity_depth == 0;
                     }
                 }
-                cmds
+                cmd_range
             } else {
-                Vec::new()
+                0..0
             };
-            rec_op.cmds.clear();
-            rec_op.cmds.append(&mut cmds);
+            rec_op.cmd_range = new_range;
             rec_op.pending_text_emit = false;
             continue;
         }
         let mut fallback_needed = false;
         let mut fallback_opaque = true;
-        for cmd in &mut rec_op.cmds {
+        for cmd in &mut bucket.cmds[rec_op.cmd_range.clone()] {
             if let RecordedCmd::Text {
                 prepared,
                 cached,
@@ -1583,7 +1665,7 @@ fn replay_bucket_text(
             };
             op_scratch.painter_layers.clear();
             let _ = emit_single_operation(
-                rec_op.op.clone(),
+                &rec_op.op,
                 core,
                 target_res,
                 scene,
@@ -1594,7 +1676,7 @@ fn replay_bucket_text(
                 op_scratch,
                 &mut loop_state,
             )?;
-            let mut cursor = 0usize;
+            let mut cursor = rec_op.cmd_range.start;
             let mut painted_idx = 0usize;
             for cmd in op_scratch.commands.drain(..) {
                 let has_painted = matches!(
@@ -1611,32 +1693,22 @@ fn replay_bucket_text(
                         .painted
                         .get(painted_idx)
                         .copied()
-                        .unwrap_or(PhysicalRect {
-                            x: 0,
-                            y: 0,
-                            width: 0,
-                            height: 0,
-                        });
+                        .unwrap_or(ZERO_PHYSICAL_RECT);
                     painted_idx += 1;
                     p
                 } else {
-                    PhysicalRect {
-                        x: 0,
-                        y: 0,
-                        width: 0,
-                        height: 0,
-                    }
+                    ZERO_PHYSICAL_RECT
                 };
                 if let DrawCommand::Text { prepared, scissor } = cmd {
                     let new_cached = core.text.take_cached_run(&mut target_res.text);
-                    while cursor < rec_op.cmds.len() {
+                    while cursor < rec_op.cmd_range.end {
                         if let RecordedCmd::Text {
                             prepared: dst_prep,
                             cached: dst_cached,
                             scissor: dst_scissor,
                             painted: dst_painted,
                             ..
-                        } = &mut rec_op.cmds[cursor]
+                        } = &mut bucket.cmds[cursor]
                         {
                             *dst_prep = prepared;
                             *dst_cached = new_cached;
@@ -1680,15 +1752,94 @@ pub(super) fn prepare_incremental_or_cold(
         .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
 
     let root_key = RootKey::of(core, target_res, frame, resolved);
-    let can_incremental = cache.root.as_ref().is_some_and(|prev| *prev == root_key)
-        && !core.text.font_generation_changed()
+    let pipelines_ready = !core.text.font_generation_changed()
         && !target_res.quads.needs_compact()
         && !IconPipeline::needs_compact(&target_res.icons)
         && !target_res.meshes.needs_compact();
+    let can_incremental =
+        cache.root.as_ref().is_some_and(|prev| *prev == root_key) && pipelines_ready;
 
     let batch_started = std::time::Instant::now();
+    if cache.rearm_skip > 0 {
+        cache.rearm_skip -= 1;
+        cache.buckets.clear();
+        cache.root = None;
+        cache.probe_root = None;
+        return build_direct_cold(
+            core,
+            target_res,
+            scene,
+            encoder,
+            frame,
+            &operations,
+            gpu_renderers,
+            host_textures,
+            gpu_work,
+            batch_started,
+        );
+    }
+
+    if cache.churn_streak > 0 {
+        if !pipelines_ready {
+            cache.churn_streak = 0;
+            cache.rearm_skip = 0;
+            cache.probe_root = None;
+        } else {
+            partition_operations(
+                scene,
+                &operations,
+                gpu_renderers,
+                &mut cache.planned,
+                &mut cache.fps,
+            );
+            if cache.probe_root.as_ref() == Some(&root_key) {
+                let matched_count = count_probe_matches(cache);
+                if !cache.planned.is_empty() && matched_count * 2 < cache.planned.len() {
+                    record_bulk_churn(cache);
+                    return build_direct_cold(
+                        core,
+                        target_res,
+                        scene,
+                        encoder,
+                        frame,
+                        &operations,
+                        gpu_renderers,
+                        host_textures,
+                        gpu_work,
+                        batch_started,
+                    );
+                }
+                cache.churn_streak = 0;
+                cache.rearm_skip = 0;
+                cache.probe_root = None;
+            } else {
+                std::mem::swap(&mut cache.planned, &mut cache.probe_planned);
+                std::mem::swap(&mut cache.fps, &mut cache.probe_fps);
+                cache.probe_root = Some(root_key);
+                return build_direct_cold(
+                    core,
+                    target_res,
+                    scene,
+                    encoder,
+                    frame,
+                    &operations,
+                    gpu_renderers,
+                    host_textures,
+                    gpu_work,
+                    batch_started,
+                );
+            }
+        }
+    }
+
     if can_incremental {
-        let planned = partition_operations(scene, &operations, gpu_renderers);
+        partition_operations(
+            scene,
+            &operations,
+            gpu_renderers,
+            &mut cache.planned,
+            &mut cache.fps,
+        );
         if let Some(batch) = try_incremental(
             cache,
             core,
@@ -1697,7 +1848,6 @@ pub(super) fn prepare_incremental_or_cold(
             encoder,
             frame,
             &operations,
-            &planned,
             host_textures,
             gpu_renderers,
             gpu_work,
@@ -1705,9 +1855,23 @@ pub(super) fn prepare_incremental_or_cold(
         )? {
             return Ok(batch);
         }
+        if cache.churn_streak > 0 {
+            return build_direct_cold(
+                core,
+                target_res,
+                scene,
+                encoder,
+                frame,
+                &operations,
+                gpu_renderers,
+                host_textures,
+                gpu_work,
+                batch_started,
+            );
+        }
     }
 
-    build_cold(
+    build_retained_cold(
         cache,
         core,
         target_res,
@@ -1723,6 +1887,60 @@ pub(super) fn prepare_incremental_or_cold(
     )
 }
 
+fn index_prev_anchors<T>(
+    items: &[T],
+    anchor_of: impl Fn(&T) -> StableNodeId,
+    head_by_node: &mut HashMap<StableNodeId, usize>,
+    next_by_node: &mut Vec<usize>,
+) {
+    head_by_node.clear();
+    next_by_node.clear();
+    next_by_node.resize(items.len(), usize::MAX);
+    for (idx, item) in items.iter().enumerate().rev() {
+        next_by_node[idx] = head_by_node
+            .insert(anchor_of(item), idx)
+            .unwrap_or(usize::MAX);
+    }
+}
+
+fn record_bulk_churn(cache: &mut BucketedBatchCache) {
+    cache.buckets.clear();
+    cache.root = None;
+    cache.probe_root = None;
+    cache.churn_streak = cache.churn_streak.saturating_add(1);
+    cache.rearm_skip = (1u8 << cache.churn_streak.min(4)).saturating_sub(1);
+}
+
+fn count_probe_matches(cache: &mut BucketedBatchCache) -> usize {
+    index_prev_anchors(
+        &cache.probe_planned,
+        |b| b.anchor_node,
+        &mut cache.head_by_node,
+        &mut cache.next_by_node,
+    );
+    cache.claimed.clear();
+    cache.claimed.resize(cache.probe_planned.len(), false);
+    let mut matched_count = 0usize;
+    for plan in &cache.planned {
+        let mut cur = cache
+            .head_by_node
+            .get(&plan.anchor_node)
+            .copied()
+            .unwrap_or(usize::MAX);
+        while cur != usize::MAX {
+            if !cache.claimed[cur]
+                && plan.matches_probe(&cache.fps, &cache.probe_planned[cur], &cache.probe_fps)
+            {
+                cache.claimed[cur] = true;
+                matched_count += 1;
+                break;
+            }
+            cur = cache.next_by_node[cur];
+        }
+    }
+    matched_count
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_incremental(
     cache: &mut BucketedBatchCache,
@@ -1732,7 +1950,6 @@ fn try_incremental(
     encoder: &mut wgpu::CommandEncoder,
     frame: &FrameParams,
     operations: &[RenderOperation],
-    planned: &[PlannedBucket],
     host_textures: Option<&HostTextureRegistry>,
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
     gpu_work: &GpuWorkSink,
@@ -1741,66 +1958,86 @@ fn try_incremental(
     let scale = frame.scale;
     let dest_physical = frame.dest_physical;
     let corner_exponent = frame.corner_exponent;
-    let mut prev_buckets = std::mem::take(&mut cache.buckets);
+    let planned_len = cache.planned.len();
+    let prev_len = cache.buckets.len();
 
-    // Build O(1) linked index by `anchor_node` over `prev_buckets` to match surviving
+    // Build O(1) linked index by `anchor_node` over `cache.buckets` to match surviving
     // static buckets across insertions/removals without shifting buffers.
-    let mut head_by_node: HashMap<StableNodeId, usize> = HashMap::with_capacity(prev_buckets.len());
-    let mut next_by_node = vec![usize::MAX; prev_buckets.len()];
-    for (idx, prev) in prev_buckets.iter().enumerate().rev() {
-        next_by_node[idx] = head_by_node
-            .insert(prev.anchor_node, idx)
-            .unwrap_or(usize::MAX);
-    }
+    index_prev_anchors(
+        &cache.buckets,
+        |b| b.anchor_node,
+        &mut cache.head_by_node,
+        &mut cache.next_by_node,
+    );
 
-    let mut matched: Vec<Option<usize>> = vec![None; planned.len()];
-    let mut claimed = vec![false; prev_buckets.len()];
-    for (pi, plan) in planned.iter().enumerate() {
-        let mut cur = head_by_node
+    cache.matched.clear();
+    cache.matched.resize(planned_len, None);
+    cache.claimed.clear();
+    cache.claimed.resize(prev_len, false);
+    let mut matched_count = 0usize;
+    for (pi, plan) in cache.planned.iter().enumerate() {
+        let mut cur = cache
+            .head_by_node
             .get(&plan.anchor_node)
             .copied()
             .unwrap_or(usize::MAX);
         while cur != usize::MAX {
-            if !claimed[cur] && plan.matches(&prev_buckets[cur]) {
-                matched[pi] = Some(cur);
-                claimed[cur] = true;
+            if !cache.claimed[cur] && plan.matches(&cache.fps, &cache.buckets[cur]) {
+                cache.matched[pi] = Some(cur);
+                cache.claimed[cur] = true;
+                matched_count += 1;
                 break;
             }
-            cur = next_by_node[cur];
+            cur = cache.next_by_node[cur];
         }
     }
+
+    // When >50% of buckets mutated in one frame (bulk animation / full-list recolor),
+    // staging individual spans and double-walking text is strictly slower than a clean
+    // single-pass cold rebuild. Bail before mutating any arena or text pipeline state.
+    if planned_len > 0 && matched_count * 2 < planned_len {
+        record_bulk_churn(cache);
+        return Ok(None);
+    }
+    cache.churn_streak = 0;
+    cache.rearm_skip = 0;
+    cache.probe_root = None;
 
     // Second pass: pair dirty buckets sharing `anchor_node` with an unclaimed old bucket
     // so `SpanArena::commit` overwrites their slots in-place without moving neighbors.
-    let mut paired_prev: Vec<Option<usize>> = vec![None; planned.len()];
-    for (pi, plan) in planned.iter().enumerate() {
-        if matched[pi].is_some() {
+    cache.paired.clear();
+    cache.paired.resize(planned_len, None);
+    for (pi, plan) in cache.planned.iter().enumerate() {
+        if cache.matched[pi].is_some() {
             continue;
         }
-        let mut cur = head_by_node
+        let mut cur = cache
+            .head_by_node
             .get(&plan.anchor_node)
             .copied()
             .unwrap_or(usize::MAX);
         while cur != usize::MAX {
-            if !claimed[cur] {
-                paired_prev[pi] = Some(cur);
-                claimed[cur] = true;
+            if !cache.claimed[cur] {
+                cache.paired[pi] = Some(cur);
+                cache.claimed[cur] = true;
                 break;
             }
-            cur = next_by_node[cur];
+            cur = cache.next_by_node[cur];
         }
     }
 
     // Determine whether Text pipeline needs rebuilding on this incremental frame.
-    let any_text_dirty = planned
+    let any_text_dirty = cache
+        .planned
         .iter()
         .enumerate()
-        .any(|(pi, plan)| matched[pi].is_none() && plan.has_text);
-    let any_text_removed = prev_buckets
+        .any(|(pi, plan)| cache.matched[pi].is_none() && plan.has_text);
+    let any_text_removed = cache
+        .buckets
         .iter()
         .enumerate()
-        .any(|(oi, prev)| !claimed[oi] && prev.has_text);
-    let any_inline_gpu = planned.iter().any(|p| p.has_inline_gpu);
+        .any(|(oi, prev)| !cache.claimed[oi] && prev.has_text);
+    let any_inline_gpu = cache.planned.iter().any(|p| p.has_inline_gpu);
     let text_atlas_moved = core.text.placement_epoch() != cache.text_atlas_epoch;
     let rebuild_text = any_text_dirty
         || any_text_removed
@@ -1808,8 +2045,8 @@ fn try_incremental(
         || TextPipeline::order_settle_due(&target_res.text);
 
     // Release truly deleted old buckets before staging new ones to maximize free-list reuse.
-    for (oi, prev) in prev_buckets.iter().enumerate() {
-        if !claimed[oi] {
+    for (oi, prev) in cache.buckets.iter().enumerate() {
+        if !cache.claimed[oi] {
             target_res.quads.release_bucket(prev.quad_span);
             IconPipeline::release_bucket(&mut target_res.icons, prev.icon_span);
             target_res.meshes.release_bucket(prev.mesh_span);
@@ -1827,11 +2064,14 @@ fn try_incremental(
     }
 
     let mut op_scratch = std::mem::take(&mut cache.op_scratch);
-    let mut new_buckets = Vec::with_capacity(planned.len());
-    let mut prev_slots: Vec<Option<CachedBucket>> = prev_buckets.drain(..).map(Some).collect();
+    let mut prev_slots = std::mem::take(&mut cache.prev_slots);
+    prev_slots.clear();
+    prev_slots.extend(cache.buckets.drain(..).map(Some));
+    let mut new_buckets = std::mem::take(&mut cache.new_buckets);
+    new_buckets.clear();
 
-    for (pi, plan) in planned.iter().enumerate() {
-        if let Some(oi) = matched[pi] {
+    for pi in 0..planned_len {
+        if let Some(oi) = cache.matched[pi] {
             let bucket = prev_slots[oi].take().expect("matched bucket");
             core.url_cache.replay_bucket_uses(&bucket.url_uses);
             target_res
@@ -1839,13 +2079,14 @@ fn try_incremental(
                 .replay_bucket(&core.url_cache, &bucket.natural_quads);
             new_buckets.push(bucket);
         } else {
-            let prev_spans = paired_prev[pi].and_then(|oi| {
+            let prev_spans = cache.paired[pi].and_then(|oi| {
                 prev_slots[oi]
                     .as_ref()
                     .map(|b| (b.quad_span, b.icon_span, b.mesh_span))
             });
             let bucket = build_bucket_ops(
-                plan,
+                &cache.planned[pi],
+                &cache.fps,
                 pi,
                 operations,
                 core,
@@ -1864,6 +2105,8 @@ fn try_incremental(
             new_buckets.push(bucket);
         }
     }
+    prev_slots.clear();
+    cache.prev_slots = prev_slots;
 
     // If an incremental dirty icon repacked the icon atlas, UV entries across static
     // buckets shifted; fall back to one clean cold pass rather than serving stale UVs.
@@ -1871,8 +2114,9 @@ fn try_incremental(
     if IconPipeline::atlas_epoch(&target_res.icons)
         != cache.root.as_ref().map_or(0, |r| r.icon_atlas_epoch)
     {
+        new_buckets.clear();
+        cache.new_buckets = new_buckets;
         cache.op_scratch = op_scratch;
-        cache.buckets.clear();
         cache.root = None;
         return Ok(None);
     }
@@ -1945,7 +2189,7 @@ fn try_incremental(
                 continue;
             }
             for op in &bucket.ops {
-                for cmd in &op.cmds {
+                for cmd in &bucket.cmds[op.cmd_range.clone()] {
                     if let RecordedCmd::Text {
                         cached: Some(cached),
                         ..
@@ -2027,7 +2271,9 @@ fn try_incremental(
         .derive(&scratch.commands, &scratch.group_slots);
 
     cache.text_topology_sig = new_sig;
-    cache.buckets = new_buckets;
+    std::mem::swap(&mut cache.buckets, &mut new_buckets);
+    new_buckets.clear();
+    cache.new_buckets = new_buckets;
 
     Ok(Some(PreparedFrameBatch {
         reused: false,
@@ -2036,25 +2282,14 @@ fn try_incremental(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_cold(
-    cache: &mut BucketedBatchCache,
+fn begin_cold_pipelines(
     core: &mut PainterCore,
     target_res: &mut TargetResources,
-    scene: &UiScene,
-    encoder: &mut wgpu::CommandEncoder,
     frame: &FrameParams,
-    mut root_key: RootKey,
-    operations: &[RenderOperation],
-    gpu_renderers: Option<&SceneGpuRendererRegistry>,
-    host_textures: Option<&HostTextureRegistry>,
-    gpu_work: &GpuWorkSink,
-    batch_started: std::time::Instant,
-) -> Result<PreparedFrameBatch, ScenePaintError> {
+) {
     let scale = frame.scale;
     let dest_physical = frame.dest_physical;
     let corner_exponent = frame.corner_exponent;
-
     core.url_cache.begin_frame();
     target_res.natural_sizes.begin_pass();
     target_res.quads.begin_frame(scale);
@@ -2070,48 +2305,21 @@ fn build_cold(
     target_res.meshes.set_corner_exponent(corner_exponent);
     target_res.text.set_corner_exponent(corner_exponent);
     core.host_textures.set_corner_exponent(corner_exponent);
+}
 
-    let planned = partition_operations(scene, operations, gpu_renderers);
-    let mut op_scratch = std::mem::take(&mut cache.op_scratch);
-    let mut buckets = Vec::with_capacity(planned.len());
-    for (pi, plan) in planned.iter().enumerate() {
-        let bucket = build_bucket_ops(
-            plan,
-            pi,
-            operations,
-            core,
-            target_res,
-            scene,
-            frame,
-            host_textures,
-            gpu_renderers,
-            gpu_work,
-            &mut op_scratch,
-            false,
-            None,
-            true,
-            false,
-        )?;
-        buckets.push(bucket);
-    }
-    cache.op_scratch = op_scratch;
-
-    target_res.quads.finish_cold_build();
-    IconPipeline::finish_cold_build(&mut target_res.icons);
-    target_res.meshes.finish_cold_build();
-
-    // Note: in cold build `BackdropPipeline::push` already pushed requests linearly during
-    // `build_bucket_ops`, so `stitch_buckets` cleanly clears & pushes them in exact scene order.
-    let _ = stitch_buckets(
-        &mut buckets,
-        core,
-        target_res,
-        scene,
-        frame,
-        host_textures,
-        true,
-        gpu_work,
-    );
+#[allow(clippy::too_many_arguments)]
+fn finish_and_upload_cold(
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &FrameParams,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_work: &GpuWorkSink,
+    batch_started: std::time::Instant,
+) -> PreparedFrameBatch {
+    let scale = frame.scale;
+    let dest_physical = frame.dest_physical;
+    let corner_exponent = frame.corner_exponent;
 
     core.text.flush_runs(&mut target_res.text);
     core.inline_gpu.finish_frame(&mut target_res.inline_gpu);
@@ -2177,15 +2385,127 @@ fn build_cold(
         .traits
         .derive(&scratch.commands, &scratch.group_slots);
 
-    root_key.icon_atlas_epoch = IconPipeline::atlas_epoch(&target_res.icons);
-    cache.root = Some(root_key);
-    cache.text_atlas_epoch = core.text.placement_epoch();
-    cache.text_topology_sig = compute_text_topology_sig(&buckets);
-    cache.buckets = buckets;
-
-    Ok(PreparedFrameBatch {
+    PreparedFrameBatch {
         reused: false,
         batch_duration,
         upload_duration,
-    })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_direct_cold(
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &FrameParams,
+    operations: &[RenderOperation],
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_work: &GpuWorkSink,
+    batch_started: std::time::Instant,
+) -> Result<PreparedFrameBatch, ScenePaintError> {
+    begin_cold_pipelines(core, target_res, frame);
+    emit_operations_direct(
+        operations,
+        core,
+        target_res,
+        scene,
+        frame,
+        host_textures,
+        gpu_renderers,
+        gpu_work,
+    )?;
+    Ok(finish_and_upload_cold(
+        core,
+        target_res,
+        encoder,
+        frame,
+        host_textures,
+        gpu_work,
+        batch_started,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_retained_cold(
+    cache: &mut BucketedBatchCache,
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &FrameParams,
+    mut root_key: RootKey,
+    operations: &[RenderOperation],
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_work: &GpuWorkSink,
+    batch_started: std::time::Instant,
+) -> Result<PreparedFrameBatch, ScenePaintError> {
+    begin_cold_pipelines(core, target_res, frame);
+    partition_operations(
+        scene,
+        operations,
+        gpu_renderers,
+        &mut cache.planned,
+        &mut cache.fps,
+    );
+    let mut op_scratch = std::mem::take(&mut cache.op_scratch);
+    cache.buckets.clear();
+    for pi in 0..cache.planned.len() {
+        let bucket = build_bucket_ops(
+            &cache.planned[pi],
+            &cache.fps,
+            pi,
+            operations,
+            core,
+            target_res,
+            scene,
+            frame,
+            host_textures,
+            gpu_renderers,
+            gpu_work,
+            &mut op_scratch,
+            false,
+            None,
+            true,
+            false,
+        )?;
+        cache.buckets.push(bucket);
+    }
+    cache.op_scratch = op_scratch;
+
+    target_res.quads.finish_cold_build();
+    IconPipeline::finish_cold_build(&mut target_res.icons);
+    target_res.meshes.finish_cold_build();
+
+    // Note: in cold build `BackdropPipeline::push` already pushed requests linearly during
+    // `build_bucket_ops`, so `stitch_buckets` cleanly clears & pushes them in exact scene order.
+    let _ = stitch_buckets(
+        &mut cache.buckets,
+        core,
+        target_res,
+        scene,
+        frame,
+        host_textures,
+        true,
+        gpu_work,
+    );
+
+    let batch = finish_and_upload_cold(
+        core,
+        target_res,
+        encoder,
+        frame,
+        host_textures,
+        gpu_work,
+        batch_started,
+    );
+
+    root_key.icon_atlas_epoch = IconPipeline::atlas_epoch(&target_res.icons);
+    cache.root = Some(root_key);
+    cache.text_atlas_epoch = core.text.placement_epoch();
+    cache.text_topology_sig = compute_text_topology_sig(&cache.buckets);
+
+    Ok(batch)
 }

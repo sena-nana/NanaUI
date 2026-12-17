@@ -23009,3 +23009,95 @@ fn material_policy_refused_program_paints_natively_and_compiles_once_admitted() 
         Some(64 * 64)
     );
 }
+
+#[cfg(feature = "runtime-wgsl")]
+#[test]
+fn material_policy_clearing_policy_compiles_previously_refused_program() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct RefuseAllPolicy(AtomicBool);
+
+    impl super::MaterialPolicy for RefuseAllPolicy {
+        fn admit(&self, _: Option<nana_gpu::DeviceGeneration>, _: u64) -> bool {
+            !self.0.load(Ordering::Relaxed)
+        }
+        fn charge(&self, _: Option<nana_gpu::DeviceGeneration>, _: u64, _: u64) {}
+    }
+
+    struct PolicyGuard;
+    impl Drop for PolicyGuard {
+        fn drop(&mut self) {
+            super::set_material_policy(None);
+        }
+    }
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let _guard = PolicyGuard;
+
+    let red = nana_ui_core::MaterialProgram::new(
+        "fn material(i: MaterialInput) -> vec4<f32> { return vec4<f32>(1., 0., 0., 1.); }",
+    );
+    let material = nana_ui_core::MaterialRef::new(red);
+    let mut node = colored_quad_node(1, 0.0, 0.0, 64.0, 64.0, [0.2, 0.2, 0.2, 1.0]);
+    node.local_layout = node.layout;
+    node.source_style = NodeStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            paint: nana_ui_core::PaintStyle {
+                background_material: Some(material),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .into();
+    let mut scene = UiScene::new();
+    scene.apply_delta([node], []);
+
+    super::set_material_policy(Some(Arc::new(RefuseAllPolicy(AtomicBool::new(true)))));
+
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 64.0],
+        physical_size: [64, 64],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        clear: true,
+    };
+    let paint_once = |p: &mut SceneWgpuPainter| {
+        let (texture, view) = test_copy_target(&device, format, 64, 64);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        p.paint_encoder(&scene, &mut encoder, &view, viewport, None, None)
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        readback_rgba(
+            &device,
+            &queue,
+            device.create_command_encoder(&Default::default()),
+            &texture,
+            64,
+            64,
+        )
+    };
+
+    let refused_pixels = paint_once(&mut painter);
+    let p_refused = pixel(&refused_pixels, 64, 32, 32);
+    assert!(
+        p_refused[0] < 70 && p_refused[1] < 70 && p_refused[2] < 70,
+        "refused program must fall back to native gray, got {p_refused:?}"
+    );
+
+    // Clearing the policy (`None`) removes refusal without toggling an active policy object:
+    // the cached native frame must still invalidate so the material compiles and shades red.
+    super::set_material_policy(None);
+    let admitted_pixels = paint_once(&mut painter);
+    let p_admitted = pixel(&admitted_pixels, 64, 32, 32);
+    assert!(
+        p_admitted[0] > 240 && p_admitted[1] < 10 && p_admitted[2] < 10,
+        "clearing policy must invalidate cache and paint red, got {p_admitted:?}"
+    );
+}

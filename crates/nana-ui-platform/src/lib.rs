@@ -70,11 +70,11 @@ pub use paths::{
     published_application_paths,
 };
 pub use persist::{
-    APP_STORAGE_PREFIX, AppSettings, AppearanceSettingsStoreExt, FileStore, FlushStats, KvBackend,
-    LocalStorageAdapter, MemoryStore, PersistedWindowGeometry, ProgramStore, RestorationKey,
-    RestorationPath, RestorationScopeId, SETTINGS_PREFIX, SharedStore, StoreError,
-    VIEW_STATE_PREFIX, ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore, app_data_dir,
-    memory_store, persist_live_window_geometry, restore_window_geometry, shared_store,
+    APP_STORAGE_PREFIX, AppSettings, FileStore, FlushStats, KvBackend, LocalStorageAdapter,
+    MemoryStore, PersistedWindowGeometry, ProgramStore, RestorationKey, RestorationPath,
+    RestorationScopeId, SETTINGS_PREFIX, SharedStore, StoreError, VIEW_STATE_PREFIX,
+    ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore, app_data_dir, memory_store,
+    persist_live_window_geometry, restore_window_geometry, shared_store,
 };
 pub use window::{
     CONTENT_ZOOM_RANGE, DisplayBounds, DisplayId, DisplayInfo, FullscreenMode, FullscreenRequest,

@@ -290,11 +290,19 @@ impl Chart {
     }
 }
 
+pub(crate) fn install_chart_capabilities(
+    caps: &mut nana_ui_runtime::__framework::hooks::CapabilityRegistry,
+) {
+    caps.add_post_layout_doc(crate::charts_tooltip::position_chart_tooltips);
+    caps.add_pointer_hooks::<Chart>(&crate::charts_tooltip::CHART_POINTER);
+}
+
 impl ComponentView for Chart {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::CHART.type_id);
 
     const BEHAVIOR: nana_ui_runtime::scene_contract::TypeBehavior<Self> =
         nana_ui_runtime::scene_contract::TypeBehavior {
+            capabilities: Some(install_chart_capabilities),
             pointer: Some(&crate::charts_tooltip::CHART_POINTER),
             park: Some(|chart| {
                 let mut changed = chart.drag.take().is_some();
@@ -932,5 +940,34 @@ mod tests {
             .collect();
         assert!(text_slots.len() > 2);
         assert!(text_slots.iter().all(|slot| *slot >= (41_u64 << 32)));
+    }
+
+    #[test]
+    fn mounting_chart_registers_post_layout_tooltip_capability() {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        assert!(
+            nana_ui_runtime::__framework::cx_capabilities(&context)
+                .handlers::<nana_ui_runtime::__framework::hooks::PostLayoutDocHook>()
+                .is_empty()
+        );
+        let option = ChartOption::new()
+            .x_axis(Axis::category(["Mon", "Tue"]))
+            .y_axis(Axis::value())
+            .series(LineSeries::new("v", [1.0, 2.0]));
+        let _chart = context
+            .create_component(document, Chart::new(option))
+            .unwrap();
+
+        let post_layout_hooks = nana_ui_runtime::__framework::cx_capabilities(&context)
+            .handlers::<nana_ui_runtime::__framework::hooks::PostLayoutDocHook>(
+        );
+        assert!(
+            post_layout_hooks.iter().any(|hook| {
+                hook.0 as usize
+                    == crate::charts_tooltip::position_chart_tooltips as *const () as usize
+            }),
+            "mounting Chart must register position_chart_tooltips via TypeBehavior::capabilities"
+        );
     }
 }

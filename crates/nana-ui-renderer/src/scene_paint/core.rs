@@ -202,6 +202,7 @@ impl PainterCore {
             natural_sizes: Default::default(),
             image_revision: self.image_revision,
             material_revision: self.material_revision,
+            policy_epoch: super::material::policy_epoch(),
             bound_fetch_host: None,
         }
     }
@@ -322,6 +323,7 @@ pub(super) struct TargetResources {
     pub(super) natural_sizes: natural_sizes::NaturalSizes,
     pub(super) image_revision: u64,
     pub(super) material_revision: u64,
+    pub(super) policy_epoch: u64,
     pub(super) bound_fetch_host: Option<SharedFetchHost>,
 }
 
@@ -1303,6 +1305,11 @@ impl SceneWgpuPainter {
         }
         if target_res.material_revision != core.material_revision {
             target_res.material_revision = core.material_revision;
+            target_res.cache.invalidate_all();
+        }
+        let policy_epoch = super::material::policy_epoch();
+        if target_res.policy_epoch != policy_epoch {
+            target_res.policy_epoch = policy_epoch;
             target_res.cache.invalidate_all();
         }
         if super::material::has_policy()

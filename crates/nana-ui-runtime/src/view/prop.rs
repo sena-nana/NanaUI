@@ -353,9 +353,13 @@ const_props! {
     f64 => f64, |v| v;
     i32 => i32, |v| v;
     i64 => i64, |v| v;
+    Option<u16> => Option<u16>, |v| v;
+    u16 => Option<u16>, |v| Some(v);
     u32 => u32, |v| v;
     u64 => u64, |v| v;
     usize => usize, |v| v;
+    Option<usize> => Option<usize>, |v| v;
+    usize => Option<usize>, |v| Some(v);
     Option<Arc<str>> => Option<Arc<str>>, |v| v;
     Option<&'static str> => Option<Arc<str>>, |v| v.map(Arc::from);
     &'static str => Option<Arc<str>>, |v| Some(Arc::from(v));

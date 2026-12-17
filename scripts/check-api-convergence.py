@@ -173,6 +173,26 @@ def runtime_extension_impls(root: Path) -> list[str]:
     return hits
 
 
+PRUNED_LEGACY_FILES = (
+    ("crates/nana-ui/src/selection.rs", "deprecated nana-ui selection.rs shim must stay removed"),
+    ("crates/nana-ui/src/virtual_list.rs", "deprecated nana-ui virtual_list.rs shim must stay removed"),
+    (
+        "crates/nana-ui-core/src/settings.rs",
+        "removed nana-ui-core/src/settings.rs must stay pruned (moved to nana-ui-shell::settings_model)",
+    ),
+)
+
+
+def pruned_legacy_files(root: Path) -> list[str]:
+    hits = [message for rel, message in PRUNED_LEGACY_FILES if (root / rel).exists()]
+    core_lib = root / "crates/nana-ui-core/src/lib.rs"
+    if core_lib.is_file():
+        stripped = _strip_rust_comments(core_lib.read_text(encoding="utf-8", errors="ignore"))
+        if re.search(r"\bmod\s+settings\s*;", stripped):
+            hits.append("crates/nana-ui-core/src/lib.rs must not declare `mod settings;`")
+    return hits
+
+
 def fail(message: str) -> None:
     print(f"API convergence: {message}", file=sys.stderr)
     raise SystemExit(1)
@@ -217,10 +237,8 @@ def main() -> int:
         fail("removed AppContext::compat_world_mut must stay removed")
     if "TypeHooks" in framework or "TypeHooks" in runtime_lib or "TypeHooks" in runtime_hooks:
         fail("removed TypeHooks placeholder must stay removed")
-    if (ROOT / "crates/nana-ui/src/selection.rs").exists() or (
-        ROOT / "crates/nana-ui/src/virtual_list.rs"
-    ).exists():
-        fail("deprecated nana-ui selection.rs / virtual_list.rs shims must stay removed")
+    for pruned_error in pruned_legacy_files(ROOT):
+        fail(pruned_error)
     if "pub struct Subscription" in framework:
         fail("removed Subscription wrapper must stay removed")
     if "pub fn typed" in framework:
