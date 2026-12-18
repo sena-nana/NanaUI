@@ -475,8 +475,6 @@ impl MeshPipeline {
             stage: MeshStage::default(),
             scratch_clip_headers: Vec::new(),
             scratch_clip_polygons: Vec::new(),
-            scratch_transforms: Vec::new(),
-            scratch_motions: Vec::new(),
             corner_exponent: 2.0,
             motion_ids: [0, 0],
             motion_origin: [0.0, 0.0],
@@ -1227,8 +1225,6 @@ pub(in crate::scene_paint) struct MeshPipelineTarget {
     pub(super) stage: MeshStage,
     scratch_clip_headers: Vec<GpuClipHeader>,
     scratch_clip_polygons: Vec<[[f32; 4]; 4]>,
-    scratch_transforms: Vec<GpuStrokeTransform>,
-    scratch_motions: Vec<GpuStrokeMotion>,
     /// The scene's corner curve exponent, set each frame before upload.
     pub(super) corner_exponent: f32,
     pub(super) motion_ids: [u32; 2],
