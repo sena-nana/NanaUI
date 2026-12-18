@@ -1546,6 +1546,7 @@ fn build_bucket_ops(
                 // Static cold rows are shared across buckets by `clip_intern`;
                 // only incremental staged rows have a bucket-owned span.
                 clips: BufferSpan::default(),
+                motions: BufferSpan::default(),
                 slots: BufferSpan::contiguous(is_start, is_end.saturating_sub(is_start)),
             },
             MeshBucketSpan {
