@@ -978,7 +978,7 @@ pub(in crate::scene_paint) mod tests {
             wgpu::TextureFormat::Bgra8UnormSrgb,
             gpu.policy(),
         )
-        .expect("build backdrop pipeline for msl regen");
+        .expect("build backdrop pipelines for msl regen");
         super::super::dest::DestPipelines::prewarm_all_for_msl_regen(device, gpu.policy());
         crate::default_gpu_view::prewarm_for_msl_regen(&gpu);
         let _t1 = crate::output::transfer::OutputTransfer::new(
