@@ -2,9 +2,25 @@
 
 一帧的工作是将已经在 `UiWorld` 里的状态变化结算并画上宿主的 Surface。路径始终唯一：应用状态进入 `nana-ui-runtime` 的 `UiWorld`，经 `flush` 抽取为 `nana-ui-scene` 的 `UiScene`，再由 `nana-ui` 的 `SceneWgpuPainter` 录制进宿主的 `FrameContext`（不另开 `Device`，也不回读 CPU）。
 
-在 `run_runtime` 内部，每扇需要重绘的窗口按以下 8 个步骤走完一帧（完整参考见 [框架如何运行](../reference/how-it-works.md)）：
+在 `run_runtime` 内部，每扇需要重绘的窗口按以下顺序走完一帧（完整参考见 [框架如何运行](/reference/how-it-works)）：
 
-![NanaUI 的一帧 8 步时序](../assets/diagrams/frame-lifecycle.zh-CN.svg)
+```mermaid
+sequenceDiagram
+  participant App as 应用
+  participant Host as 宿主调度
+  participant World as UiWorld
+  participant Scene as UiScene
+  participant GPU as FrameContext / Surface
+  Host->>App: update 与 prepare_window_frame
+  App-->>Host: 宿主消息、最新纹理或生产者状态
+  Host->>World: flush：样式、文本、布局、命中、无障碍
+  World->>Scene: apply_delta
+  Host->>GPU: 编译 FramePlan，录制界面与外部资源
+  GPU->>GPU: 一次 submit，随后 present
+  Host->>App: window_frame_presented / bind_window
+```
+
+宿主消息与实时纹理在 `flush` 前就绪；`UiWorld` 的脏工作只在这一帧事务中收敛；界面、离屏资源和自定义 GPU 内容共用同一个 `FrameContext`，并在提交后按呈现回调回收旧资源。
 
 下面按「消息与变更提交」「纹理准备」「flush 事务」「present 与回收」四个阶段说明关键约束。
 

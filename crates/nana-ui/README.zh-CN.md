@@ -4,7 +4,7 @@
 
 NanaUI 的门面 crate，也是应用直接依赖的那一个。
 
-它提供应用入口（`NanaApplication`、`RuntimeApplication`、`RuntimeProgram`）、基于 winit 和 `nana-window` 的桌面宿主，以及把 `UiScene` 画进宿主 WGPU 帧的 `SceneWgpuPainter`。控件、视图和 `AppContext` 经 `nana_ui::runtime` 重新导出，`nana-gpu` 的 `GpuContext`、`FrameContext` 等合同类型也从这里拿。宿主纹理和 `CustomRenderNode` 让 GPU 画面作为普通节点进入界面树。
+它提供应用入口（`NanaApplication`、`RuntimeApplication`、`RuntimeProgram`）、基于 winit 和 `nana-window` 的桌面宿主，以及把 `UiScene` 画进宿主 WGPU 帧的 `SceneWgpuPainter`。控件、视图和 `AppContext` 经 `nana_ui::runtime` 重新导出，`nana-gpu` 的 `GpuContext`、`FrameContext` 等合同类型也从这里拿。`GpuTextureView` 宿主纹理节点和 `CustomRenderNode` 让 GPU 画面作为普通节点进入界面树。
 
 保留树、组件和布局在 [`nana-ui-runtime`](../nana-ui-runtime)，场景在 [`nana-ui-scene`](../nana-ui-scene)，本 crate 只负责把它们接到窗口和 GPU 上。
 
@@ -35,7 +35,7 @@ cargo run -p nana-ui --example application-counter --features hosted,bundled-fon
 
 默认不开启任何 feature（`default = []`）。桌面应用通常按需启用 `hosted`（及 `bundled-fonts`、`view-macro` 等所需特性），或直接使用桌面全量集合 `full`。
 
-- `hosted`：桌面宿主，包括窗口、Surface、帧调度和平台无障碍适配，隐含 `gpu`。
+- `hosted`：桌面宿主，包括窗口、Surface、帧调度和平台无障碍适配，隐含 `gpu` 与 `accesskit-tree`。
 - `gpu`：`SceneWgpuPainter`、宿主纹理、帧交换和无窗口输出。默认仅编译平台主图形后端（Apple 为 `metal`、Windows 为 `dx12`、Unix 为 `vulkan`）；如需全套标准后端可加 `wgpu-backends`。
 - `wgpu-backends`（可选）：在启用 `gpu` 时打开全部跨平台标准 WGPU 后端（`dx12`、`vulkan`、`gles`、`metal`）。
 - `icu`（可选）：用 ICU4X 做数字、日期和复数格式化（关闭时使用 `PlainFormatter`）。

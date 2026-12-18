@@ -1,6 +1,6 @@
 # Packaging and distribution contract
 
-This page specifies the packaging configuration (`nana-package.toml`), the resource pack binary format (`.nrpack`), tiered keys and publisher signing, and the automated tamper verification of the final deliverable (Issue #226). For day-to-day quick-start steps, start with [Packaging](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/packaging.md) in the guide.
+This page specifies the packaging configuration (`nana-package.toml`), the resource pack binary format (`.nrpack`), tiered keys and publisher signing, and the automated tamper verification of the final deliverable (Issue #226). For day-to-day quick-start steps, start with [Packaging](/guide/scaling/packaging) in the guide.
 
 Distribution is mainly Steam and standalone installers: a normal launch always has **one main process and one executable**, with no resident launcher, no extra IPC, and no A/B directory switching. `nana-packager` does not call `cargo` in reverse; it takes an already built executable and completes packaging and validation:
 
@@ -28,7 +28,7 @@ nana-packager validate --run --tamper-suite
 
 ## 2. Logical locations and cross-platform install layout
 
-Business code obtains logical directories uniformly through `ApplicationPaths` (see [Diagnostics and app paths](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagnostics.md)); never hard-code relative paths such as `./runtime/...`:
+Business code obtains logical directories uniformly through `ApplicationPaths` (see [Diagnostics and app paths](/reference/diagnostics)); never hard-code relative paths such as `./runtime/...`:
 
 | Logical location | Windows / Linux | macOS (`.app` bundle) |
 | --- | --- | --- |

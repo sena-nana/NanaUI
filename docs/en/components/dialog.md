@@ -1,10 +1,24 @@
 # Dialog
 
-An overlay with a title, a body and a footer. When you only need confirm and cancel, use [ConfirmDialog](https://github.com/sena-nana/NanaUI/blob/main/docs/components/confirm-dialog.md).
+An overlay with a title, a body and a footer. When you only need confirm and cancel, use [ConfirmDialog](/components/confirm-dialog).
 
 ::: info
 The control table has no `<Dialog>` tag. Both authoring styles call `widget(Dialog::new(title))`, then add `.title_icon`, `.title_content`, `.body`, `.footer` and `.close_action` to a view that is already built.
 :::
+
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["Dialog"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
 
 ## Basic usage
 
@@ -51,7 +65,7 @@ widget(Dialog::new("Rename"))
 
 :::
 
-Slots are built before the dialog. The dialog's own assembly places them below the header, in the footer, and in the close slot. Opening, closing, the Escape key and focus restore follow the overlay conventions; see the overlay section of [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md).
+Slots are built before the dialog. The dialog's own assembly places them below the header, in the footer, and in the close slot. Opening, closing, the Escape key and focus restore follow the overlay conventions; see the overlay section of [Controls](/reference/components).
 
 ## Size
 
@@ -73,7 +87,7 @@ let export = Dialog::new("Export library").size(DialogSize::capped(560.0, 92.0))
 
 ## Tone and the title icon
 
-`.danger(true)` makes the dialog speak in a danger tone: the title takes the danger semantic color of the theme's status recipe (the built-in theme uses `Danger`), overriding the node's own text color. Body and description are unchanged. `danger` on [ConfirmDialog](https://github.com/sena-nana/NanaUI/blob/main/docs/components/confirm-dialog.md) is the same tone, except that the confirm button takes the danger color and the title changes color too. For a design that expresses danger with a title icon and a confirm button, write `danger_title: false` in the recipe: the title keeps the text color and the confirm button still takes the danger color.
+`.danger(true)` makes the dialog speak in a danger tone: the title takes the danger semantic color of the theme's status recipe (the built-in theme uses `Danger`), overriding the node's own text color. Body and description are unchanged. `danger` on [ConfirmDialog](/components/confirm-dialog) is the same tone, except that the confirm button takes the danger color and the title changes color too. For a design that expresses danger with a title icon and a confirm button, write `danger_title: false` in the recipe: the title keeps the text color and the confirm button still takes the danger color.
 
 `.title_icon(view)` puts an icon before the title. The header lays out as CSS `display: flex; align-items: center` would: `[icon] title [close slot]`, each taking one cell and vertically centered in the row, with the title starting after the icon and its wrap width giving up the icon and the close slot. The row height is the taller of the title block and the icon; the close slot does not stretch the row, so hiding the close slot on a busy confirm dialog does not move the body.
 
@@ -196,7 +210,7 @@ let theme = ThemeDefinition::NANA_DARK.with_dialog(DialogRecipe {
 
 The card's position, sections and motion belong to the theme's recipe; its shape belongs to the theme's card (`Surface` background, `Overlay` shadow, recipe radius). When the application has its own card shape — a header standing on a tab taller than the card body, a slope down to the body, an accent-colored plate behind it — paint the card surface yourself with `.surface_painter(painter)`. Both `Dialog` and `ConfirmDialog` have it.
 
-The painter is the same [`Painter`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) that attaches to nodes, except that its origin is the card's top-left corner and its size is the card's size. It paints above the scrim and below the card's title, body, dividers and slots, and fades and moves with the card. `cx.modal_sections()` gives each section's position in card-surface coordinates (`ModalSurfaceSections`):
+The painter is the same [`Painter`](/reference/components) that attaches to nodes, except that its origin is the card's top-left corner and its size is the card's size. It paints above the scrim and below the card's title, body, dividers and slots, and fades and moves with the card. `cx.modal_sections()` gives each section's position in card-surface coordinates (`ModalSurfaceSections`):
 
 | Field | What it is |
 | --- | --- |
@@ -395,4 +409,4 @@ The confirm dialog is `ConfirmDialog`. Its slots are `.title_icon`, `.body`, `.f
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [ConfirmDialog](https://github.com/sena-nana/NanaUI/blob/main/docs/components/confirm-dialog.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [ConfirmDialog](/components/confirm-dialog) · [Controls](/reference/components)

@@ -2,6 +2,20 @@
 
 `AppMenuBar` draws the application's `MenuBar` model inside the application's own UI, for example in a custom title bar or at the top of the window. It follows the theme colors. The native menu bar uses the same model (see [Windows](../reference/window.md#menu-bar)). It has no template tag; put it into a view with `widget(AppMenuBar::new(model))`.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["AppMenuBar"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 ```rust

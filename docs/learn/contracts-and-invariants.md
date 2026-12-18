@@ -2,7 +2,7 @@
 
 NanaUI 有一批**非协商架构合同（Non-negotiable Contracts）**：它们不是代码风格建议——一旦违反其中任何一条，框架就会长出第二套权威、第二棵树或第二个 GPU 设备。本章将九条核心合同逐一列出，每条配齐「是什么」「为什么」与「违反后果」，并给出可在当前仓库直接复跑的验证读数。
 
-面向框架维护者的合同参考全文见 [架构合同](/reference/architecture)；本章侧重为架构学习者剖析每一条合同背后的设计因果。
+面向框架维护者的合同参考全文见 [架构合同](/reference/architecture)；本章解释每条合同背后的设计因果。
 
 ## 合同是如何被强制执行的
 
@@ -11,6 +11,18 @@ NanaUI 有一批**非协商架构合同（Non-negotiable Contracts）**：它们
 1. **Cargo 依赖图分层**：通过单向依赖让下层 crate 在编译期根本看不见上层类型（详见 [模块与分层](/learn/modules-and-layers)）。
 2. **自动化边界守门脚本**：CI 每次必跑 `scripts/check-engine-boundary.py`、`scripts/check-api-convergence.py`、`scripts/check-package-boundary.py` 与 `scripts/audit-framework-strings.py`。
 3. **评审准则**：仓库根目录的 `AGENTS.md` 将这九条合同列为不可妥协的评审基线。
+
+```mermaid
+flowchart TD
+  Change["准备修改一个模块"] --> Question{"谁是这件事的唯一权威？"}
+  Question -->|UiWorld / UiScene / 宿主设备| Keep{"是否仍然只有一份？"}
+  Question -->|CSS / 输入 / 文本 / 窗口| Owner{"是否只在唯一 crate 实现？"}
+  Keep -->|是| Pass["继续：按脏图与合同测试验证"]
+  Owner -->|是| Pass
+  Keep -->|否| Reject["拒绝：第二棵树、第二设备或第二份状态"]
+  Owner -->|否| Reject
+  Pass --> Scripts["check-engine-boundary · component-features · package-boundary"]
+```
 
 ## 合同一：产品路径单向流动，只有一棵权威保留树
 
@@ -30,17 +42,17 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 - **违反后果**：`view!` 与 `.vue` 的样式表现不一致，`tools/css-parity` 基线失守。
 - **当前仓库实跑读数**：
   - 在 `nana-ui-runtime` 中搜索 `specificity | Selector | cascade | stylesheet | CssParser | tokenizer`：全部命中均为注释、测试事件名或 `view/style.rs` 对构建期编译产物 `Sheet` / `StylePatch` 的消费（其模块头明确声明："No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it"）。
-  - 在 `nana-ui-core` 中搜索：仅有 `SemanticColorRole::from_css_token_name`（`style_model.rs:341`，将 `--nana-*` 变量名映射为语义角色）与单值关键字解析，无样式表解析器。
+  - 在 `nana-ui-core` 中搜索：仅有 `SemanticColorRole::from_css_token_name`（将 `--nana-*` 变量名映射为语义角色）与单值关键字解析，无样式表解析器。
   - 依赖图实读：`nana-ui-css` 在 `crates/` 内的直接消费方只有 `nana-ui-view-codegen`（构建期）。
 
 ## 合同三：输入路由只有一个消费方（`AppContext::route_input`）
 
-- **是什么**：`nana-ui-input` 拥有规范输入事件（`CanonicalInputEvent`）、端点（`InputEndpoint`）、序列器（`InputSequencer`）与宿主服务（`HostServices`）合同；各平台宿主将原生事件降维为规范事件，而**路由器的唯一实现位于 `nana-ui-runtime`**——即每个 `AppContext` 的 `route_input`（`crates/nana-ui-runtime/src/framework/input.rs:397`）。
+- **是什么**：`nana-ui-input` 拥有规范输入事件（`CanonicalInputEvent`）、端点（`InputEndpoint`）、序列器（`InputSequencer`）与宿主服务（`HostServices`）合同；各平台宿主将原生事件降维为规范事件，而**路由器的唯一实现位于 `nana-ui-runtime`**——即每个 `AppContext` 的 `route_input`。
 - **为什么**：输入事件的序列号、端点代际（generation）、乱序/重复丢弃以及按键与文本抑制（`CommittedText`）必须在一处集中裁决，否则指针捕获、焦点遍历与输入法组字的组合行为无法保持确定性。
 - **违反后果**：两条路由路径对同一串事件给出不同的「按下 / 释放 / 激活」判定。
 - **当前仓库实跑读数**：
-  - `pub fn route_input` 全仓仅定义于 `crates/nana-ui-runtime/src/framework/input.rs:397`（无头测试变体 `HeadlessInput::route_shaped` 位于同模块的 `input/headless.rs:119`，内部仍调用 `context.route_input`）。
-  - `nana-ui`（`scene_host/host_services.rs`）与 `nana-ui-devtools`（`agent/runtime.rs:120`）全部只是将事件降维或转发给 `AppContext::route_input`，不存在第二套路由。
+  - `pub fn route_input` 全仓仅定义于 `crates/nana-ui-runtime/src/framework/input.rs`；无头测试变体 `HeadlessInput::route_shaped` 内部仍调用 `context.route_input`。
+  - `nana-ui` 与 `nana-ui-devtools` 只负责把事件降维或转发给 `AppContext::route_input`，不存在第二套路由。
 
 ## 合同四：全进程单一 GPU 设备与队列，只有一份 wgpu
 
@@ -89,4 +101,4 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 
 - [模块与分层](/learn/modules-and-layers)：26 个 crate 依赖图的完整实读
 - [作者入口](/learn/authoring-paths)：两条编写路径如何汇入同一棵树
-- [证据清单](/learn/evidence-checklist)：九条合同的自动化复核命令与源码行号
+- [证据清单](/learn/evidence-checklist)：九条合同的自动化复核命令

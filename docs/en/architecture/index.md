@@ -1,10 +1,26 @@
 # Architecture Overview
 
-This section is for **application authors**. It builds the core mental model you need to develop desktop products with NanaUI. For the complete boundary contracts between crates, see [Architecture contracts](../reference/architecture.md). To dig into each crate's internal sources and data flow, go to [Learn the architecture](/learn/).
+This section is for **application authors**. It builds the core mental model you need for NanaUI in a short read. For exact crate boundaries, see [Architecture contracts](/reference/architecture); for internal implementation and data flow organized by crate, see [Modules](/learn/).
 
 ## One product path
 
-![NanaUI Architecture Pipeline](../../assets/diagrams/architecture-pipeline.en.svg)
+```mermaid
+flowchart LR
+  subgraph Build["Build time"]
+    Rust["Rust builders / view!"] --> Style["Style Model"]
+    Vue[".vue dialect"] --> Codegen["nana-ui-sfc / view-codegen"]
+    CSS["nana-ui-css"] --> Codegen
+    Codegen --> Style
+  end
+  Style --> Runtime["nana-ui-runtime<br/>UiWorld"]
+  Runtime --> Scene["nana-ui-scene<br/>UiScene"]
+  Scene --> Host["nana-ui<br/>SceneWgpuPainter"]
+  Host --> Surface["Host Surface"]
+  Text["nana-text"] --> Runtime
+  Input["nana-ui-input"] --> Runtime
+  GPU["nana-gpu / frame-exchange"] --> Host
+  Window["nana-ui-platform / nana-window"] --> Host
+```
 
 Rust's `view!` macro, function views and the `.vue` dialect all build the same `UiWorld`. They are different authoring paths, not a second tree or a second painter. CSS parsing and cascade also have exactly one implementation, `nana-ui-css`: the `.vue` `<style>`, `stylesheet!` and `css!` call it at build time and compile to Style Model data.
 
@@ -60,7 +76,7 @@ NanaUI does not provide a whole-window browser DOM, a built-in business routing 
     <p class="next-step-caption">Native windows, custom title bars, system materials and multiple windows.</p>
   </a>
   <a class="next-step" href="/learn/">
-    <p class="next-step-link">Learn the architecture (source deep dive)</p>
-    <p class="next-step-caption">The framework's internal implementation and data flow, broken down by crate and subsystem.</p>
+    <p class="next-step-link">Modules</p>
+    <p class="next-step-caption">Internal implementation, cross-layer contracts, and data flows organized by crate.</p>
   </a>
 </div>

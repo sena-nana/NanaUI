@@ -2,6 +2,18 @@
 
 `chip(label)` 创建一个紧凑的可选 token，外形是 pill。`label` 是构造参数，字段类型是 `Arc<str>`。模板里的标签是 `<Chip>`。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["Chip"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 子文本和 `label` 都写成这一个字段。
@@ -83,4 +95,4 @@ Chip 不是 list item。无障碍上，本体是一个可激活的 Button，`sel
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -32,6 +32,10 @@ To view a `.nlog`, use the bundled `nana-nlog`:
 cargo run -p nana-diagnostics --bin nana-nlog -- text <file.nlog>
 ```
 
+## Features
+
+No features are enabled by default (`default = []`). `benchmark` only builds the internal hot-path benchmark binary; it does not enable a runtime API.
+
 ## Tests
 
 ```bash

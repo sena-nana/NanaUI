@@ -2,6 +2,20 @@
 
 `SettingsRow` is one row of a settings page: label and hint on the left, your control on the right. The actual setting values, such as theme, account, and paths, are still owned by your state.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["SettingsRow"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 There is no `<SettingsRow>` in the control table. The outer layer is still `settings_row`.
@@ -202,4 +216,4 @@ If settings use a separate `WorkspaceController`, it does not override the main 
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

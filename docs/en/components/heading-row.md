@@ -2,6 +2,19 @@
 
 `heading_row(title, tools)` is the heading row of a group or card: the title on the left and a set of heading tools on the right. It is a view in `view::marks`, built from `Stack`; it is not a registered control and has no template tag.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["heading_row"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 ```rust

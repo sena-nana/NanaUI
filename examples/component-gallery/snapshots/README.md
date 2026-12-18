@@ -76,10 +76,10 @@ accumulate references nobody checks.
 ### Before blessing a large set, bound what *you* changed
 
 A prefix keeps other components under verification, but it does not tell you
-whether the change inside your prefix is yours. Baselines go stale: this tree
-was recorded once at `d1ebddffb` and 338 commits later 421 of 615 snapshots
-disagreed with it, none of them from the branch that noticed. Blessing then
-means signing for two weeks of other people's work.
+whether the change inside your prefix is yours. Baselines go stale: before the
+2026-09 re-record, the tree still matched `d1ebddffb` while 338 later commits
+had changed 421 of its 615 snapshots, none of them from the branch that noticed.
+Blessing then meant signing for two weeks of other people's work.
 
 Bound your own footprint with an A/B on one machine:
 
@@ -102,7 +102,7 @@ Two traps this catches:
   only true on the machine that recorded it. The semantic tree has the same
   exposure — it is adapter-independent, not `cfg(target_os)`-independent.
 
-### Reading a large diff without opening 355 images
+### Reading a large diff without opening every image
 
 Sort by changed-pixel fraction. A convergence of spacing or type tokens lands
 around 1–2% with the bbox hugging text runs; something structural shows up as a
@@ -259,8 +259,8 @@ actually lived.
 ### Hash the tree; identical files are the cheapest defect probe there is
 
 Group the committed baselines by md5 and look at what collides. It needs no
-adapter, no build, and one read per file. Run over 615 snapshots it found, in
-one pass:
+adapter, no build, and one read per file. Run over the 615 snapshots present
+during the 2026-09 audit, it found in one pass:
 
 - **11 of 14 components rendered keyboard focus identically to another state** —
   three to their resting state, three to hover, one to selection. A focus

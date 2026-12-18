@@ -10,6 +10,16 @@ Epic #88 要把文本能力从 `cosmic-text` 和 `cryoglyph` 的 fork 上迁走�
 
 #90 是 Phase 1。`nana-text` 自有字体层。它做注册、代际、匹配、变体坐标。以及按覆盖率的 fallback。见「字体层」一节。
 
+```mermaid
+flowchart LR
+  Source["TextSource + TextStyle"] --> Font["字体注册、匹配、回退"]
+  Font --> Shape["分段与 OpenType 整形"]
+  Shape --> Layout["UAX #14 行布局"]
+  Layout --> Handle["TextLayoutStore"]
+  Handle --> Runtime["UiWorld / UiScene"]
+  Runtime --> Painter["SceneWgpuPainter::text"]
+```
+
 #91 是 Phase 2。它做分段、BiDi、HarfRust shaping 和 ShapeRun cache。见「Shaping」一节。
 
 #92 是 Phase 3。它做单行 Label fast path、断行、行内视觉序、行盒度量、对齐、省略号和 layout cache。见「Layout」一节。
@@ -1173,7 +1183,7 @@ locale 作用域有三层：
 - `{name}`：参数原样（文字照写，数字按 locale 写，日期时间用中等长度）；
 - `{name, number}`、`{name, number, integer}`、`{name, number, percent}`、`{name, number, currency}`；
 - `{name, date}`、`{name, time}`、`{name, datetime}`，可加 `short` / `medium` / `long` / `full`；
-- `{name, plural, offset:1 =0 {..} one {..} other {..}}`、`{name, selectordinal, ..}`，`#` 是减去 offset 的数；
+- `{name, plural,  =0 {..} one {..} other {..}}`、`{name, selectordinal,..}`，`#` 是减去 offset 的数；
 - `{name, select, a {..} other {..}}`；
 - `''` 是撇号；撇号后面紧跟 `{`、`}`、`#` 时，引到下一个单独的撇号为止。
 
@@ -1216,7 +1226,7 @@ locale 作用域有三层：
 
 各层的写法：
 - Rust：`Text::localized`，视图里的 `t(...)`，以及 `El::locale(...)` 声明子树的 locale 作用域
-  （见 [响应式视图](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md)）。
+  （见 [响应式视图](/reference/reactive-view)）。
 - `.vue` 编译成 Rust 视图和 `view!`：`<T id="files" :count="n" />`，以及元素上的 `locale="ar"`。
 
 `lang` 一直只管塑形语言；消息、格式和方向跟 locale 走。
@@ -1583,7 +1593,7 @@ world 镜像、`TextChanged`、presentation 三处）。现在剩下编辑本身
 
 ## 富文本 span
 
-应用把一段带样式的文本交给普通文本节点：`MutationQueue::set_rich_text(id, RichText)`，或者用 [`RichTextView`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/rich-text-view.md) 组件。值是 `nana_ui_core::RichText`，由应用持有：一个 `Arc<str>` 加一份 `Arc<AttributedRanges<RichSpanStyle>>`，克隆是两次引用计数。框架不在应用背后改它。
+应用把一段带样式的文本交给普通文本节点：`MutationQueue::set_rich_text(id, RichText)`，或者用 [`RichTextView`](/components/rich-text-view) 组件。值是 `nana_ui_core::RichText`，由应用持有：一个 `Arc<str>` 加一份 `Arc<AttributedRanges<RichSpanStyle>>`，克隆是两次引用计数。框架不在应用背后改它。
 
 ```text
 RichText（应用持有）
@@ -1782,7 +1792,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
   那篇写于 constraint-only 门禁之前。2026-09-22 的收口报告见
   [text-cutover-2026-09-22](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/performance-data/text-cutover-2026-09-22/README.md)（五道门禁。含新增的
   `gpu-scene-text-constraint-resize`）。
-- **第三方与许可证**：[third-party.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/third-party.md)。release 依赖图（全平台 normal + build 边）
+- **第三方与许可证**：[third-party.md](/reference/third-party)。release 依赖图（全平台 normal + build 边）
   586 个外部 crate 全是宽松许可证。`cryoglyph` 与 `cosmic-text` 都不在 `Cargo.lock` 里。
   照抄的片段（`SubpixelBin::split`、DirectWrite 覆盖率校正）已就地署名。
 - **依赖门禁**：`check-engine-boundary.py` 禁止任何工作区成员有通向 cosmic-text / cryoglyph /
@@ -2160,7 +2170,7 @@ run 行号同理是**每个 entry 一个固定槽**。不是画序下标。一�
 字形（`two_paints_of_one_target_before_one_submit_each_draw_their_own_text`）。这只管字形：
 run 表、presentation 表和投影仍然直接 `write_buffer`。两次画之间位置、颜色或尺寸变了的话。
 第一次画用的是第二次的值。现有宿主都是一次画一次提交（多窗口是不同 target）。所以没有把
-这两张表也挪进 ring。代价是只写一小块的帧也多一条拷贝命令：`static` 指令数多约 1%。换成持续映射、直接写进 GPU 读的缓冲的方案测过，没有做：这条路径在真实场景里不到 CPU 的 1%（[GPU](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md) §7）。
+这两张表也挪进 ring。代价是只写一小块的帧也多一条拷贝命令：`static` 指令数多约 1%。换成持续映射、直接写进 GPU 读的缓冲的方案测过，没有做：这条路径在真实场景里不到 CPU 的 1%（[GPU](/reference/gpu) §7）。
 
 一帧要写的超过 256 KiB（长列表的第一帧、整 arena 整理）不进 ring。而是临时建缓冲、拷完即弃。
 ring 不跟着长大。instance 与索引**各用一块**：一帧里每个槽最多写一次。所以每块都不大于它要
@@ -2174,7 +2184,7 @@ staging 拿不到（设备已丢失而宿主还没察觉。或显存不足）时
 （`tests/text_lost_device.rs`）。
 
 因为块和区间是在宿主的 encoder 里拷进去的。**这个 encoder 必须提交**。丢掉它。GPU 上的
-缓冲就落后于 arena 与画序的账本（契约写在 `SceneWgpuPainter::paint` 和 [GPU](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md)）。
+缓冲就落后于 arena 与画序的账本（契约写在 `SceneWgpuPainter::paint` 和 [GPU](/reference/gpu)）。
 
 缓冲区换掉时。wgpu 自己保证旧的活到引用它的命令完成为止。这一侧要保证的是**没有句柄还
 指着旧布局**。那是 arena 代际和 `GlyphAtlasEntryId` 的代际两道闸。

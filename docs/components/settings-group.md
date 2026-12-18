@@ -2,6 +2,19 @@
 
 `settings_group(title, rows)` 是一组设置：标题在上，凸起的卡片在下，行之间是缩进的细线。它是 `view::marks` 里的视图；卡片里管理行和分隔线的是 Runtime 的 `SettingsGroup`。
 
+## 工作逻辑
+
+控件只声明内容、尺寸和对齐约束；盒模型由 Runtime 求解，文本排版由唯一的 nana-text 完成。
+
+```mermaid
+flowchart LR
+  Content["应用内容与布局属性"] --> Widget["settings_group"]
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["Runtime 布局 / 命中"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## 基本用法
 
 ```rust
@@ -43,7 +56,7 @@ settings_group(Some("连接".into()), vec![
 
 ## 说明的排法
 
-`.hint_placement(HintPlacement::Help)` 让组里每一行的说明收进名称后面的问号，行只占一行；属性卡、表单这类边看边调的地方用它，设置页保持默认（说明在名称下面）。它写在组里的 `SettingsGroup` 上，往下管到里面所有的设置行，详见 [SettingsRow 的说明排法](https://github.com/sena-nana/NanaUI/blob/main/docs/components/settings-row.md#说明的排法)。一张卡里放几个分组时，在卡（`SettingsCard`）或包住它们的分组上写一次，里面的分组不用再写；行自己的排法优先。
+`.hint_placement(HintPlacement::Help)` 让组里每一行的说明收进名称后面的问号，行只占一行；属性卡、表单这类边看边调的地方用它，设置页保持默认（说明在名称下面）。它写在组里的 `SettingsGroup` 上，往下管到里面所有的设置行，详见 [SettingsRow 的说明排法](/components/settings-row#说明的排法)。一张卡里放几个分组时，在卡（`SettingsCard`）或包住它们的分组上写一次，里面的分组不用再写；行自己的排法优先。
 
 ```rust
 use nana_ui::runtime::HintPlacement;
@@ -90,4 +103,4 @@ settings_group(Some("变换".into()), rows).hint_placement(HintPlacement::Help)
 
 ## 参见
 
-[版式与组合](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md) · [SettingsRow](https://github.com/sena-nana/NanaUI/blob/main/docs/components/settings-row.md) · [Card](https://github.com/sena-nana/NanaUI/blob/main/docs/components/card.md) · [Divider](https://github.com/sena-nana/NanaUI/blob/main/docs/components/divider.md)
+[版式与组合](/guide/composition) · [SettingsRow](/components/settings-row) · [Card](/components/card) · [Divider](/components/divider)

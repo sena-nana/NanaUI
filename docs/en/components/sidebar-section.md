@@ -2,6 +2,20 @@
 
 `SidebarSection` is one section in a sidebar: a title, an optional count, tools that appear on hover, and a body. You supply the rows in the body.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["SidebarSection"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 There is no `<SidebarSection>` in the control table.
@@ -93,4 +107,4 @@ Row selection is not on this section; it is written on the `SidebarRow` below.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

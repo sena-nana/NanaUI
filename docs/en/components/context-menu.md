@@ -4,6 +4,20 @@
 
 The control table has no `<ContextMenu>`.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["ContextMenu"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 The anchor of `ContextMenu::new(anchor_x, anchor_y)` is a logical coordinate, and `open` is true at construction.
@@ -50,7 +64,7 @@ widget(
 
 `.hint`, `.icon`, `.image`, `.disabled` and `.danger` are written on the item.
 
-`.image(slot)` puts a round image in the icon's place, painting the host texture slot `slot`, with the same rules as `.leading_image` of [ActionMenu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/action-menu.md#条目): the image wins over the icon, its edge is the row height, an empty slot paints a placeholder circle, and the image is decoration only.
+`.image(slot)` puts a round image in the icon's place, painting the host texture slot `slot`, with the same rules as `.leading_image` of [ActionMenu](/components/action-menu#条目): the image wins over the icon, its edge is the row height, an empty slot paints a placeholder circle, and the image is decoration only.
 
 A value split by slashes (`parent/child`) is one level of tree.
 
@@ -131,4 +145,4 @@ Before the exit animation ends, the node is still in the tree.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -69,6 +69,7 @@ const blockPattern = /^:::api[ \t]*\n([\s\S]*?)^:::[ \t]*$/gm;
 const viewFence = /^```rust view[ \t]*$/gm;
 const rustFence = /^```rust rust[ \t]*$/gm;
 const localeFiles = markdownFiles(root);
+for (const file of localeFiles) checkRelativeLinks(file);
 
 // Every localized docs page must exist in the other language tree. The root
 // index maps to en/index.md; all other pages share the same relative path.
@@ -102,6 +103,23 @@ const zhWgpuReadme = path.join(repo, "third_party/wgpu/README.zh-CN.md");
 checkPair(wgpuReadme, zhWgpuReadme, "vendored wgpu README");
 checkRelativeLinks(wgpuReadme);
 checkRelativeLinks(zhWgpuReadme);
+const accesskitReadme = path.join(repo, "third_party/accesskit/README.md");
+const zhAccesskitReadme = path.join(repo, "third_party/accesskit/README.zh-CN.md");
+checkPair(accesskitReadme, zhAccesskitReadme, "vendored accesskit README");
+checkRelativeLinks(accesskitReadme);
+checkRelativeLinks(zhAccesskitReadme);
+for (const relative of [
+  "examples/component-gallery/snapshots/README.md",
+  "examples/web-output-bridge/README.md",
+  "perf/README.md",
+  "perf/micro/README.md",
+  "perf/sched_trace/README.md",
+  "platform/android/README.md",
+  "scripts/baselines/README.md",
+]) {
+  const file = path.join(repo, relative);
+  if (fs.existsSync(file)) checkRelativeLinks(file);
+}
 
 const crateDirectories = fs
   .readdirSync(path.join(repo, "crates"), { withFileTypes: true })
@@ -165,6 +183,38 @@ for (const file of localeFiles.filter((file) => path.dirname(file) === component
   const config = fs.readFileSync(path.join(root, ".vitepress/config.ts"), "utf8");
   if (!config.includes(`link: "/components/${slug}"`)) {
     fail(`.vitepress/config.ts: missing component sidebar link ${slug}`);
+  }
+}
+
+// The home page repeats the public crate and component counts. Derive both
+// numbers from the repository so a new crate or component cannot leave a
+// stale marketing claim behind.
+const homePath = path.join(root, ".vitepress/theme/Home.vue");
+const home = fs.readFileSync(homePath, "utf8");
+for (const [needle, label] of [
+  [`${crateCount}-crate`, "English crate count"],
+  [`${crateCount} 个 crate`, "Chinese crate count"],
+  [`${componentCount} built-in controls`, "English component count"],
+  [`${componentCount} 个内置控件`, "Chinese component count"],
+  [`${componentCount} Components`, "English component card"],
+  [`${componentCount} 个内置控件`, "Chinese component card"],
+]) {
+  if (!home.includes(needle)) {
+    fail(`${path.relative(repo, homePath)}: missing current ${label} (${needle})`);
+  }
+}
+
+// Every published page must be reachable from the module-oriented sidebar
+// that replaces the old split between Architecture and Architecture Learn.
+const config = fs.readFileSync(path.join(root, ".vitepress/config.ts"), "utf8");
+for (const file of localeFiles) {
+  const relative = path.relative(root, file).split(path.sep).join("/");
+  if (relative === "index.md" || relative.startsWith("en/") || relative === "components/index.md") {
+    continue;
+  }
+  const route = "/" + relative.replace(/\.md$/, "").replace(/(^|\/)index$/, "$1");
+  if (!config.includes(`link: "${route}"`)) {
+    fail(`${path.relative(root, file)}: page is not linked from .vitepress/config.ts (${route})`);
   }
 }
 
@@ -242,6 +292,33 @@ for (const file of localeFiles) {
       );
     }
   });
+}
+
+// Architecture, module, and component pages carry their execution model as
+// Mermaid. Enforce that coverage here; the VitePress build and browser smoke
+// test validate rendering syntax.
+const mermaidFence = /^```mermaid[ \t]*\n([\s\S]*?)^```[ \t]*$/gm;
+for (const file of localeFiles) {
+  const relative = path.relative(root, file).split(path.sep).join("/");
+  const text = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  const diagrams = [...text.matchAll(mermaidFence)];
+  if (
+    (relative.startsWith("learn/") ||
+      relative.startsWith("en/learn/") ||
+      relative.startsWith("architecture/") ||
+      relative.startsWith("en/architecture/")) &&
+    diagrams.length === 0
+  ) {
+    fail(`${path.relative(repo, file)}: module and architecture pages need a Mermaid diagram`);
+  }
+  if (
+    (path.dirname(file) === componentDir || path.dirname(file) === path.join(root, "en/components")) &&
+    path.basename(file) !== "index.md"
+  ) {
+    const expected = relative.startsWith("en/") ? "## How it works" : "## 工作逻辑";
+    if (!text.includes(expected)) fail(`${path.relative(repo, file)}: missing ${expected}`);
+    if (diagrams.length === 0) fail(`${path.relative(repo, file)}: component page needs a Mermaid diagram`);
+  }
 }
 
 if (failed) process.exit(1);

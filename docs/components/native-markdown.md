@@ -4,6 +4,18 @@
 
 控件表里没有 `<NativeMarkdown>`。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["NativeMarkdown"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 `NativeMarkdown::new()` 是空文档。
@@ -48,7 +60,7 @@ widget(NativeMarkdown::from_source("# 说明\n\n一段正文。"))
 
 ## 图和公式
 
-mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生图表引擎（见 [原生图表引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagram-engine.md)），颜色跟随主题。
+mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生图表引擎（见 [原生图表引擎](/reference/diagram-engine)），颜色跟随主题。
 
 两种围栏还各给出一个 presenter 槽，带着源码。`MERMAID_PRESENTER` 是 `"mermaid"`，`MATH_PRESENTER` 是 `"math"`。宿主要换成自己的呈现，可以按这个身份接管；图表的槽还带无障碍名称与描述。
 
@@ -113,4 +125,4 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

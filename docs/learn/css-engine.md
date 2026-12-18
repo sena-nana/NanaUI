@@ -6,6 +6,19 @@ title: CSS 引擎：nana-ui-css
 
 本章深入 `nana-ui-css`：全框架唯一的 CSS 引擎，负责严格遵循 W3C CSS Syntax Level 3 的样式表词法与语法解析、CSS Cascade 5 级联排序、将声明直接降维为强类型 `nana_ui_core::StyleOp` 操作，以及生成零开销的纯 Rust `StylePatch` 补丁代码。读完后你能搞懂：一份 CSS 如何以零外部依赖从源码一路编译为 `StylePatch` 函数指针；`@layer`、`@media`、`@container`、`@supports`、`@keyframes`、`@font-face`、伪元素与祖先交互选择器如何端到端接入运行时；运行时的严格 4 层样式合成模型；以及 `tools/css-parity` 如何用 156 组测试夹具守住引擎与浏览器盒模型的一致性。
 
+## 一图看懂
+
+```mermaid
+flowchart LR
+  Source["CSS 文本"] --> Syntax["Tokenize / Parse"]
+  Syntax --> Cascade["选择器匹配与 Cascade"]
+  Cascade --> Lower["属性解析 → StyleOp 列表"]
+  Lower --> Patch["StylePatch / HotStylePatch"]
+  Patch --> Runtime["构建产物进入 UiWorld"]
+  Syntax --> Diag["结构化 CssDiag"]
+  Cascade --> Diag
+```
+
 ## 职责与边界
 
 `crates/nana-ui-css/src/lib.rs` 明确界定了引擎的唯一权威与设计边界：

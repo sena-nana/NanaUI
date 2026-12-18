@@ -2,6 +2,19 @@
 
 `ScrollView` is a scroll container. The authority for position is Runtime's `ScrollOffset`, and the authority for size is `ScrollMetrics`. At the end of any commit that changes layout boxes, children, or style, Runtime measures again and clamps the offset into range.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["ScrollView"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 There is no `<ScrollView>` in the control table. The node is clickable but not focusable.

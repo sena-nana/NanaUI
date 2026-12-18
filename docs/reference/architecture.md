@@ -3,12 +3,26 @@
 本文面向参与 NanaUI 框架开发与维护的贡献者，固定工作区内各 crate 的职责边界与对象所有权，防止演进过程中长出第二棵树、第二套渲染器或第二个 GPU 设备。
 
 - 如果你正在使用 NanaUI 开发桌面应用，请先阅读 [框架如何运行](how-it-works.md) 与 [快速开始](../guide/quick-start.md)。
-- 如果你想按模块与源码行号深入学习各子系统的内部实现，请阅读 [架构学习](/learn/) 板块。
+- 如果你想按 crate 分类查看各子系统的内部实现与数据流，请阅读 [模块](/learn/) 板块。
 - 工作区、窗口、实时画面与内置控件的消费侧合同分别见 [工作区](workspace.md)、[窗口](window.md)、[实时画面](gpu.md) 与 [控件](components.md)。
 
-## Crate 边界与依赖方向
+```mermaid
+flowchart TB
+  App["应用 / Demo"] --> Facade["nana-ui<br/>宿主适配、run_runtime、SceneWgpuPainter"]
+  Facade --> Runtime["nana-ui-runtime<br/>UiWorld、控件、布局、输入、Shell"]
+  Facade --> Scene["nana-ui-scene<br/>UiScene、FramePlan"]
+  Scene --> Runtime
+  Facade --> GPU["nana-gpu / nana-frame-exchange"]
+  Facade --> Platform["nana-ui-platform / nana-window"]
+  Runtime --> Text["nana-text"]
+  Runtime --> Core["nana-ui-core"]
+  Scene --> Core
+  Facade --> Core
+  CSS["nana-ui-css"] --> Codegen["nana-ui-view-codegen"]
+  Codegen --> Runtime
+```
 
-![工作区依赖分层](../assets/diagrams/crate-layers.zh-CN.svg)
+## Crate 边界与依赖方向
 
 ```text
 应用 / Demo
@@ -133,23 +147,5 @@ Rust 声明式视图（`nana_ui::runtime` 构建器与 `view!`）和 `.vue` 方�
 
 控件族按实测编译成本与耦合边界划分，粒度停在能力岛，不为基础控件拆 feature。`Workspace`、`SplitPane` 与 Shell 始终编入：`assemble_desktop_shell` 自己创建 `Workspace`，拆开等于拆 Shell。`BrowserView` 只是 67 行的锚点声明，单独成族没有收益。`TerminalView` 的输入路由（键盘、指针、粘贴、IME）和 `TimelineEditor` 的删除按键只通过按 `StableNodeId` 传参或擦除后的能力回调到达，路由器不点名具体组件类型，关掉 `terminal` / `timeline` 时输入分发代码不需要条件编译。
 
-实测 1（2026-11-25，macOS Apple Silicon，`dev` 配置，`CARGO_INCREMENTAL=0`、关闭 `sccache`，依赖已就绪，每次 `touch crates/nana-ui-runtime/src/lib.rs` 后只重编 `nana-ui-runtime` 这一个单元；三组交替 3 轮、读最小值）：
 
-| `nana-ui-runtime` 单元 | 全关（`--no-default-features`） | 7 个仅 runtime 族全开 | `components`（当时 14 族全开） | 全关相对 `components` |
-| --- | --- | --- | --- | --- |
-| `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
-| `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
-
-> 说明：7 个仅 runtime 族（`area-layout`、`diff-view`、`dock`、`paint-script`、`property-grid`、`terminal`、`timeline`）共约 1.1 万行代码，与基线（约 17 万行）相比仅占单单元重编耗时的小部分，且受机器瞬时负载波动影响；而 `components` 同时拉入 `nana-ui-charts`、`nana-ui-diagram`、`pulldown-cmark`、`ratex-*`、`qrcode` 等可选依赖及 `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` 代码，整体差值稳定在 ~20%。
-
-这组编译计时记录于 2026-11-25，当时 `components` 为 14 族；`diagram` 族随后加入，当前总数为 15。上述与后面的编译数字都没有为新增族重测，当前边界以 Cargo feature 与 `scripts/check-component-features.py` 为准。
-
-实测 2（2026-11-25，同机 `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`，各自使用全新独立 `target` 目录，`CARGO_INCREMENTAL=0`、关闭 `sccache`；全量构建期间系统 1 分钟 load 为 18–30，wall-clock 含并行调度波动，编译单元数与目标体积为确定值）：
-
-| 桌面应用配置（`application-counter`） | 全量编译单元数 | 产物目录体积 | 全量 `wall-clock` | `nana-ui-runtime` 单元 | 改动 `runtime` 后增量重编（4 单元） |
-| --- | --- | --- | --- | --- | --- |
-| 最小桌面（`hosted,bundled-fonts`） | 272 | 1.5 GiB | 64.05 s | 18.58 s | 21.95 s（`runtime` 15.84 s） |
-| 桌面 + 全部组件（`hosted,bundled-fonts,components`） | 340 | 1.8 GiB | 53.73 s | 21.15 s | 77.74 s（`runtime` 64.89 s） |
-| 桌面全量（`full`） | 399 | 2.0 GiB | 71.16 s | 21.79 s | 53.77 s（`runtime` 42.82 s） |
-
-相对 `full`（399 单元），最小桌面配置省去了 127 个编译单元（−31.8%），包括 `nana-ui-diagram`、`nana-ui-charts`、`pulldown-cmark`、`ratex-*`、`qrcode`、`usvg`/`resvg`/`tiny-skia`、`icu_datetime`/`icu_calendar`、`two-face`/`syntect`、`fancy-regex` 等可选依赖图；相对 `hosted,bundled-fonts,components`（340 单元）省去了 68 个编译单元（−20.0%）。复测时 `--features` 要作为两个独立参数传给 cargo（zsh 不做单词切分），并确认 `RUSTC_WRAPPER` 为空，否则 `sccache` 命中会把重编时间压到 2 s 以内。
+编译成本取决于目标平台、工具链、缓存与启用 feature；文档不固化某次机器上的秒数。哪些 feature 存在、启用后拉入哪些 crate，以 `Cargo.toml` 和 `scripts/check-component-features.py` 的隔离检查为准。

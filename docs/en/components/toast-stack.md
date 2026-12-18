@@ -2,6 +2,20 @@
 
 A column of notifications in one corner of the window: the newest sits on the anchored bottom edge and older ones stack upward. `ToastStack::new()` creates it; toasts go in with `AppContext::push_toast` and come out with `remove_toast`. The control table has no `<ToastStack>` tag; both authoring styles call `widget(ToastStack::new())`.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["ToastStack"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 :::api

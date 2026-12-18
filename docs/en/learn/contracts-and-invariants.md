@@ -12,6 +12,18 @@ The framework holds these invariants with three lines of defense:
 2. **Automated boundary scripts**: CI always runs `scripts/check-engine-boundary.py`, `scripts/check-api-convergence.py`, `scripts/check-package-boundary.py` and `scripts/audit-framework-strings.py`.
 3. **Review criteria**: `AGENTS.md` at the repository root lists these nine contracts as the non-negotiable review baseline.
 
+```mermaid
+flowchart TD
+  Change["Prepare a module change"] --> Question{"Who is the single authority?"}
+  Question -->|UiWorld / UiScene / host device| Keep{"Is there still exactly one?"}
+  Question -->|CSS / input / text / windows| Owner{"Is it implemented in one crate?"}
+  Keep -->|Yes| Pass["Proceed: validate dirty work and contracts"]
+  Owner -->|Yes| Pass
+  Keep -->|No| Reject["Reject: second tree, device, or state"]
+  Owner -->|No| Reject
+  Pass --> Scripts["check-engine-boundary · component-features · package-boundary"]
+```
+
 ## Contract one: the product path flows one way, with one authoritative retained tree
 
 ```text
@@ -30,17 +42,17 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 - **Consequence of violation**: `view!` and `.vue` styles behave differently, and the `tools/css-parity` baseline is lost.
 - **Readings from the current repository**:
   - Searching `nana-ui-runtime` for `specificity | Selector | cascade | stylesheet | CssParser | tokenizer`: every hit is a comment, a test event name, or `view/style.rs` consuming the build-time compiled `Sheet` / `StylePatch` (its module header states explicitly: "No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it").
-  - Searching `nana-ui-core`: only `SemanticColorRole::from_css_token_name` (`style_model.rs:341`, mapping `--nana-*` variable names to semantic roles) and single-value keyword parsing; no stylesheet parser.
+  - Searching `nana-ui-core`: only `SemanticColorRole::from_css_token_name` (mapping `--nana-*` variable names to semantic roles) and single-value keyword parsing; no stylesheet parser.
   - Reading the dependency graph: the only direct consumer of `nana-ui-css` inside `crates/` is `nana-ui-view-codegen` (build time).
 
 ## Contract three: input routing has one consumer (`AppContext::route_input`)
 
-- **What**: `nana-ui-input` owns the contracts for the canonical input event (`CanonicalInputEvent`), endpoint (`InputEndpoint`), sequencer (`InputSequencer`) and host services (`HostServices`). Each platform host lowers native events into canonical events, and **the router's only implementation lives in `nana-ui-runtime`**: the `route_input` of each `AppContext` (`crates/nana-ui-runtime/src/framework/input.rs:397`).
+- **What**: `nana-ui-input` owns the contracts for the canonical input event (`CanonicalInputEvent`), endpoint (`InputEndpoint`), sequencer (`InputSequencer`) and host services (`HostServices`). Each platform host lowers native events into canonical events, and **the router's only implementation lives in `nana-ui-runtime`**: the `route_input` of each `AppContext`.
 - **Why**: input event sequence numbers, endpoint generations, dropping of out-of-order and duplicate events, and key-versus-text suppression (`CommittedText`) must be decided in one place; otherwise the combined behavior of pointer capture, focus traversal and IME composition cannot stay deterministic.
 - **Consequence of violation**: two routing paths reach different "press / release / activate" decisions for the same event sequence.
 - **Readings from the current repository**:
-  - `pub fn route_input` is defined only at `crates/nana-ui-runtime/src/framework/input.rs:397` in the whole repository (the headless test variant `HeadlessInput::route_shaped` is at `input/headless.rs:119` in the same module and still calls `context.route_input` internally).
-  - `nana-ui` (`scene_host/host_services.rs`) and `nana-ui-devtools` (`agent/runtime.rs:120`) only lower or forward events to `AppContext::route_input`; there is no second router.
+  - `pub fn route_input` is defined only in `crates/nana-ui-runtime/src/framework/input.rs`; the headless test variant `HeadlessInput::route_shaped` still calls `context.route_input` internally.
+  - `nana-ui` and `nana-ui-devtools` only lower or forward events to `AppContext::route_input`; there is no second router.
 
 ## Contract four: one GPU device and queue per process, and one wgpu
 
@@ -89,4 +101,4 @@ Contracts one through nine all point to the same architecture review question:
 
 - [Modules and layers](/learn/modules-and-layers): a full reading of the dependency graph of 26 crates
 - [Authoring paths](/learn/authoring-paths): how the two authoring paths flow into the same tree
-- [Evidence checklist](/learn/evidence-checklist): automated recheck commands and source line numbers for the nine contracts
+- [Evidence checklist](/learn/evidence-checklist): automated recheck commands for the nine contracts

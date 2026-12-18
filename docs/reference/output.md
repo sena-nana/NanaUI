@@ -24,7 +24,7 @@ let completed = driver.sample(consumer_id)?;
 
 `render_document` 返回 Runtime 的 flush 结果，不保证 GPU 已提交。若 `driver.work().output_deferred` 大于零，宿主应稍后重试呈现；可使用 `render_scene(document.scene(), ...)` 重试同一份 Scene，无需重复业务 mutation。仅 `poll` 不会补交被跳过的生产帧。`render_scene` 的返回值分别说明各组 `Submitted`、`Reused` 或 `Deferred`。
 
-所有不兼容组共用 driver 里的一个 `SceneWgpuPainter`，并录进同一个帧。每组的目标状态、uniform 与实例缓冲各自独立，共享的字形图集按录制顺序上传（见 [实时画面](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md)）；移除某组时回收它的目标与不再使用的管线集。`PresentationDriver` 固定在创建时的 `GpuContext` 代际上：`configure` 拒绝其他代际的消费方并保留旧计划，设备丢失后 `render_scene` 返回错误且不提交；宿主换到新代际时要新建 driver。
+所有不兼容组共用 driver 里的一个 `SceneWgpuPainter`，并录进同一个帧。每组的目标状态、uniform 与实例缓冲各自独立，共享的字形图集按录制顺序上传（见 [实时画面](/reference/gpu)）；移除某组时回收它的目标与不再使用的管线集。`PresentationDriver` 固定在创建时的 `GpuContext` 代际上：`configure` 拒绝其他代际的消费方并保留旧计划，设备丢失后 `render_scene` 返回错误且不提交；宿主换到新代际时要新建 driver。
 
 无窗口宿主可用 `set_resource_fetch_host` 注入与窗口相同的 policy-gated HTTP(S) 图片传输，用 `set_image_update_waker` 让异步图片完成时唤醒自己的调度器；应在首帧前安装 waker。切换或清空 fetch host 会取消旧 egress 的未完成请求，旧缓存不会跨 host 使用。
 
@@ -226,4 +226,4 @@ python3 perf/contract.py --evaluate-invariants target/performance/output/direct.
 
 ## 参见
 
-- [实时画面](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md) · [窗口](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md) · [架构合同](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/architecture.md) · [Issue #242 实施记录](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/issue242-delivery.md) · [GPU 与帧生命周期](/learn/gpu-frame)
+- [实时画面](/reference/gpu) · [窗口](/reference/window) · [架构合同](/reference/architecture) · [Issue #242 实施记录](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/issue242-delivery.md) · [GPU 与帧生命周期](/learn/gpu-frame)

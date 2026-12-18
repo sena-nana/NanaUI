@@ -71,7 +71,7 @@ button("Start").on_cx(|_button, _event: &nana_ui::runtime::Activate, cx| {
 
 In templates, writing `on:Activate={…}` as `|component, event, cx|` gives this one method. `cx.emit(event)` puts your own event in the queue. Cross-window work, GPU switches, and persistence go through `dispatch_program` and reach `update` in the next frame. Do not push the click itself into `update`.
 
-These listeners are written on the node's `EventListeners`, the authoritative list in Runtime. Extension controls must not keep a second copy outside the type. See [Extension controls](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/components/registry.md).
+These listeners are written on the node's `EventListeners`, the authoritative list in Runtime. Extension controls must not keep a second copy outside the type. See [Extension controls](/guide/components/registry).
 
 ## Next steps
 

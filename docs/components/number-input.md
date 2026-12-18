@@ -4,6 +4,19 @@
 
 模板里的标签是 `<NumberInput>`。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["NumberInput"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 :::api
@@ -54,7 +67,7 @@ number_input().label("数量").placeholder("0").model(count)
 
 ## 对齐
 
-数字默认靠起始边。样式的 `text-align`（`layout.text_align`）决定比框短的数字放在哪：`End` 靠末端（从左往右书写时是右边），`Center` 居中，`Left` / `Right` 按物理方向。光标、选区和点击都在同一处，不必另外换算。比框长的数字不受影响，照旧从起始边显示、聚焦时跟着光标滚动，和 CSS 一样。[TextInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-input.md) 单行时同样。
+数字默认靠起始边。样式的 `text-align`（`layout.text_align`）决定比框短的数字放在哪：`End` 靠末端（从左往右书写时是右边），`Center` 居中，`Left` / `Right` 按物理方向。光标、选区和点击都在同一处，不必另外换算。比框长的数字不受影响，照旧从起始边显示、聚焦时跟着光标滚动，和 CSS 一样。[TextInput](/components/text-input) 单行时同样。
 
 ## 只读
 
@@ -98,4 +111,4 @@ number_input().label("数量").placeholder("0").model(count)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

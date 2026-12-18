@@ -3,12 +3,26 @@
 This page is for contributors who develop and maintain the NanaUI framework. It fixes the responsibility boundaries and object ownership of each crate in the workspace, so that evolution does not grow a second tree, a second renderer, or a second GPU device.
 
 - If you are building a desktop application with NanaUI, read [How the framework runs](how-it-works.md) and [Quick start](../guide/quick-start.md) first.
-- To study the internal implementation of each subsystem by module and source line, read the [Architecture study](/learn/) section.
+- To study each subsystem by crate, layer, and data flow, read the [Modules](/learn/) section.
 - For the consumer-side contracts of the workspace, windows, live GPU content, and built-in controls, see [Workspace](workspace.md), [Window](window.md), [Live GPU content](gpu.md), and [Controls](components.md).
 
-## Crate boundaries and dependency direction
+```mermaid
+flowchart TB
+  App["Application / demo"] --> Facade["nana-ui<br/>host adapter, run_runtime, SceneWgpuPainter"]
+  Facade --> Runtime["nana-ui-runtime<br/>UiWorld, controls, layout, input, shell"]
+  Facade --> Scene["nana-ui-scene<br/>UiScene, FramePlan"]
+  Scene --> Runtime
+  Facade --> GPU["nana-gpu / nana-frame-exchange"]
+  Facade --> Platform["nana-ui-platform / nana-window"]
+  Runtime --> Text["nana-text"]
+  Runtime --> Core["nana-ui-core"]
+  Scene --> Core
+  Facade --> Core
+  CSS["nana-ui-css"] --> Codegen["nana-ui-view-codegen"]
+  Codegen --> Runtime
+```
 
-![Workspace Dependency Layers](../../assets/diagrams/crate-layers.en.svg)
+## Crate boundaries and dependency direction
 
 ```text
 Application / Demo
@@ -133,23 +147,5 @@ Disabled control families and their dedicated dependencies are not compiled, and
 
 Control families are split by measured compile cost and coupling boundaries at the granularity of capability islands; basic controls get no features of their own. `Workspace`, `SplitPane`, and the Shell are always compiled: `assemble_desktop_shell` creates its own `Workspace`, so splitting it out would split the Shell. `BrowserView` is a 67-line anchor declaration, and a family of its own would gain nothing. `TerminalView`'s input routing (keyboard, pointer, paste, IME) and `TimelineEditor`'s delete-key action are reached only through `StableNodeId`-parameterized routed calls or type-erased capability callbacks; the router does not name the concrete component types, so input dispatch needs no conditional compilation when `terminal` or `timeline` is off.
 
-Measurement 1 (2026-11-25, macOS Apple Silicon, `dev` profile, `CARGO_INCREMENTAL=0`, `sccache` off, dependencies already built; each run touches `crates/nana-ui-runtime/src/lib.rs` and rebuilds only the `nana-ui-runtime` unit; alternating across 3 rounds, reading the minimum):
 
-| `nana-ui-runtime` unit | All off (`--no-default-features`) | 7 runtime-only families | `components` (the 14 families at measurement time) | Off vs `components` |
-| --- | --- | --- | --- | --- |
-| `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
-| `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
-
-> Note: the 7 runtime-only families (`area-layout`, `diff-view`, `dock`, `paint-script`, `property-grid`, `terminal`, `timeline`) total ~11k lines compared to the ~170k-line baseline, so their individual delta sits within single-unit CPU scheduling variance; `components` additionally pulls in `nana-ui-charts`, `nana-ui-diagram`, `pulldown-cmark`, `ratex-*`, `qrcode`, and the `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` modules (~20% total difference).
-
-These compile timings were recorded on 2026-11-25, when `components` had 14 families. The `diagram` family was added later, bringing the current total to 15. Neither these nor the later compile numbers were re-measured for the added family; current boundaries are defined by the Cargo features and `scripts/check-component-features.py`.
-
-Measurement 2 (2026-11-25, same host, `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`, each into a clean isolated target directory with `CARGO_INCREMENTAL=0` and `sccache` off; system 1-min load average during builds was 18–30 so wall-clock timings include parallel scheduling variance, while unit counts and target sizes are deterministic):
-
-| Desktop app profile (`application-counter`) | Clean units | Target size | Clean wall-clock | `nana-ui-runtime` unit | Warm incremental rebuild (4 units) |
-| --- | --- | --- | --- | --- | --- |
-| Minimal desktop (`hosted,bundled-fonts`) | 272 | 1.5 GiB | 64.05 s | 18.58 s | 21.95 s (`runtime` 15.84 s) |
-| Desktop + components (`hosted,bundled-fonts,components`) | 340 | 1.8 GiB | 53.73 s | 21.15 s | 77.74 s (`runtime` 64.89 s) |
-| Full (`full`) | 399 | 2.0 GiB | 71.16 s | 21.79 s | 53.77 s (`runtime` 42.82 s) |
-
-Compared to `full` (399 units), the minimal desktop profile eliminates 127 compiled units (−31.8%), omitting `nana-ui-diagram`, `nana-ui-charts`, `pulldown-cmark`, `ratex-*`, `qrcode`, `usvg`/`resvg`/`tiny-skia`, `icu_datetime`/`icu_calendar`, `two-face`/`syntect`, `fancy-regex`, and the gated component families; compared to `hosted,bundled-fonts,components` (340 units), it eliminates 68 compiled units (−20.0%). When re-measuring, pass `--features` to cargo as two separate arguments (zsh does not split words) and make sure `RUSTC_WRAPPER` is empty: `sccache` hits otherwise bring a rebuild under 2 s.
+Compile time depends on target platform, toolchain, caches, and enabled features; documentation does not freeze one machine's timings. The authoritative feature list and isolation checks live in `Cargo.toml` and `scripts/check-component-features.py`.

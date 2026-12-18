@@ -6,6 +6,19 @@ This type is behind the Cargo feature `property-grid` (included in `components`)
 
 `PropertyGrid` owns only rows, labels, and sections; the application supplies each row's control as a child. When a panel can be expressed as a list of field descriptions (numbers, text, toggles, choices, colours), the inspector presentation of [DynamicForm](dynamic-form.md) is less work: it creates the controls from the descriptions and relays their events, with the same minimum row height and default label column width as here. Use `PropertyGrid` for custom controls, a draggable label column, or mixed values.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["PropertyGrid"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 ```rust
@@ -70,4 +83,4 @@ The label column is 96 px wide by default, and all rows share that width. A 6 px
 
 ## See also
 
-[ScrubField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scrub-field.md) · [DynamicForm](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dynamic-form.md) · [Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[ScrubField](/components/scrub-field) · [DynamicForm](/components/dynamic-form) · [Overview](/components/)

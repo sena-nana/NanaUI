@@ -2,6 +2,19 @@
 
 The template tag is `<Slider>`, the function is `slider(min, max, step)`, and the type is `RangeField`. All three arguments are `f64`. The start is `min`: the function uses `RangeField::new(minimum, minimum, maximum, step)` internally.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["RangeField"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 :::api
@@ -159,4 +172,4 @@ There are two events, and both handlers take an event reference: `on_input` is `
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

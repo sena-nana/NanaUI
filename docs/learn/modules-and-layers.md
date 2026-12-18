@@ -8,9 +8,18 @@
 
 `crates/` 下 26 个 crate 的普通依赖（normal dependencies）全部沿「上层 → 下层」单向流动，**严格无环**。产品渲染主线分为四层：
 
-```text
-nana-ui-core → nana-ui-runtime → nana-ui-scene → nana-ui
-  共享合同         保留树权威         保留绘制图      宿主适配 + SceneWgpuPainter
+```mermaid
+flowchart BT
+  L0["Level 0<br/>diagnostics · svg-raster · package · view-schema"]
+  L1["Level 1<br/>nana-ui-core"]
+  L2["Level 2<br/>text · css · charts · input · gpu"]
+  L3["Level 3<br/>platform · app-icon · frame-exchange · view-codegen · diagram"]
+  L4["Level 4<br/>window · view-macros · sfc"]
+  L5["Level 5<br/>nana-ui-runtime"]
+  L6["Level 6<br/>nana-ui-scene"]
+  L7["Level 7<br/>nana-ui"]
+  L8["Level 8<br/>packager · ui-dev · ui-devtools · viewport3d"]
+  L0 --> L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
 ```
 
 - `nana-ui-core` 的依赖表中没有 `runtime`、`scene` 或 `nana-ui`；
@@ -31,9 +40,16 @@ cargo metadata --format-version 1
 
 ## 依赖层级总表（Level 0 → Level 8）
 
-![工作区依赖分层](../assets/diagrams/crate-layers.zh-CN.svg)
+```mermaid
+flowchart LR
+  Core["nana-ui-core<br/>共享合同"] --> Runtime["nana-ui-runtime<br/>UiWorld"] --> Scene["nana-ui-scene<br/>UiScene"] --> Host["nana-ui<br/>宿主适配与绘制"]
+  Text["nana-text"] --> Runtime
+  Input["nana-ui-input"] --> Runtime
+  GPU["nana-gpu / frame-exchange"] --> Host
+  Platform["nana-ui-platform / nana-window"] --> Host
+```
 
-下表按依赖深度归组排布，满足一条严格的不变量：**每一条非 optional 的普通依赖边都指向层级号更小的 crate**。仅有的两条同层依赖均为 feature 门控的 optional 依赖：`nana-app-icon → nana-ui-platform`（第 3 层，`runtime` feature，`crates/nana-app-icon/Cargo.toml:14,22`）与 `nana-ui-dev → nana-ui-devtools`（第 8 层，`headless` feature，`crates/nana-ui-dev/Cargo.toml:20,36`）。
+下表按依赖深度归组排布，满足一条严格的不变量：**每一条非 optional 的普通依赖边都指向层级号更小的 crate**。仅有的两条同层依赖均为 feature 门控的 optional 依赖：`nana-app-icon → nana-ui-platform`（第 3 层，`runtime` feature，`,22`）与 `nana-ui-dev → nana-ui-devtools`（第 8 层，`headless` feature，`,36`）。
 
 | 层级 | Crate | 工作区内直接依赖（normal） | 核心角色 |
 | --- | --- | --- | --- |

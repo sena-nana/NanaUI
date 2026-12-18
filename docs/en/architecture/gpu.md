@@ -35,17 +35,21 @@ let preview = cx
 
 :::
 
-The whole data flow is four parts working together:
+The whole data flow has four cooperating parts:
 
-```text
-GpuTextureView::new("preview")   ──► node on the UI tree (takes part in layout, clipping, hit testing)
-host_textures()                  ──► registers a slot under the same string key "preview"
-HostTexture                      ──► wraps a GpuTexture with a generation and a version
-prepare_window_frame             ──► writes pixels or replaces the texture before each frame's flush
+```mermaid
+flowchart LR
+  Producer["Application / external producer"] -->|write or replace| Binding["HostTextureRegistry<br/>handle · generation · version"]
+  Binding -->|same slot name preview| View["GpuTextureView"]
+  View --> Tree["UiWorld node<br/>layout, clipping, hit testing"]
+  Tree --> Scene["flush → UiScene"]
+  Binding --> Painter["SceneWgpuPainter<br/>resolves the slot each frame"]
+  Scene --> Painter
+  Painter --> Target["Current host frame"]
 ```
 
 - **Up-front argument validation**: `GpuContext::create_texture` and `write_texture` validate the device generation, usage, size limits and row byte alignment before calling into the backend. Errors come back as a structured `GpuError`; they never trigger a WGPU validation panic.
-- **Updating content vs. replacing the texture**: you can keep a `TextureSlot` through `registry.slot("preview")`. When the content of the same texture changes, call `invalidate()`. When the texture size or the object itself changes, call `replace()` (which increments `generation`). NanaUI only rebuilds the texture binding and wakes the windows that reference the slot; **no Runtime node has to change or be rebuilt**.
+- **Updating content vs. replacing the texture**: you can keep a `TextureSlot` through `registry.slot("preview")`. When the content of the same texture changes, call `invalidate`. When the texture size or object itself changes, call `replace`. The slot binding stores handle identity, device generation, and content version; `GpuTextureView` stores only the slot name, and the painter resolves the slot each frame. NanaUI wakes windows that reference the slot; **no Runtime node has to change or be rebuilt**.
 - **Sampling in document order and device-generation protection**: textures are sampled in place in the main render pass in the order their nodes appear (renderer key `"nana.host-texture"`). Multiple layers of live GPU content just mean mounting several `GpuTextureView`s side by side. If the device is lost and rebuilt while some `HostTexture` still holds the old `device_generation()`, the painter rejects the whole frame with `ScenePaintError::StaleHostTexture` and never sends a stale handle into the new device.
 - **Reading the actual painted size on demand**: `HostTextureRegistry::painted_extent(slot)` returns, read-only, the largest physical pixel size any consuming node of that slot needed in the most recent complete paint (with `ContentFit`, node transforms and DPI scaling already applied), so the producer can prepare a texture at the real resolution.
 

@@ -1,6 +1,6 @@
 # Native Diagram Engine (nana-ui-diagram)
 
-` ```mermaid ` / ` ```mmd ` fences in `NativeMarkdown` are parsed and laid out by `nana-ui-diagram`, which produces a theme-neutral vector display list. The Runtime then records it as custom paint (`PaintRecording`) against the current theme, and the Scene tessellates it into GPU path meshes and ordinary text primitives. No SVG strings are involved at any point and there is no CPU rasterization, so diagrams are sharp at any scale factor. To show one diagram on its own, use [`DiagramView`](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/diagram-view.md) (feature `diagram`), which goes through the same pipeline.
+` ```mermaid ` / ` ```mmd ` fences in `NativeMarkdown` are parsed and laid out by `nana-ui-diagram`, which produces a theme-neutral vector display list. The Runtime then records it as custom paint (`PaintRecording`) against the current theme, and the Scene tessellates it into GPU path meshes and ordinary text primitives. No SVG strings are involved at any point and there is no CPU rasterization, so diagrams are sharp at any scale factor. To show one diagram on its own, use [`DiagramView`](/components/diagram-view) (feature `diagram`), which goes through the same pipeline.
 
 ## Pipeline and caching
 

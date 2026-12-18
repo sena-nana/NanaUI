@@ -2,6 +2,19 @@
 
 `ReorderList` 是纵向列表上的选择和拖动。它报告「被移动的值，以及它后面的值」，自己不改条目顺序。顺序、分组和存盘由你做。
 
+## 工作逻辑
+
+控件读取应用提供的模型并报告用户意图，不在内部修改数据、读取路径或持久化状态。
+
+```mermaid
+flowchart LR
+  Model["应用数据模型"] --> Widget["ReorderList"]
+  Widget --> View["可见行与布局"] --> Scene["UiScene"]
+  Input["选择 / 展开 / 排序 / 尺寸"] --> Widget
+  Widget -->|"行键或索引事件"| App["应用更新模型"]
+  App --> Model
+```
+
 ## 基本用法
 
 控件表里没有 `<ReorderList>`。
@@ -207,4 +220,4 @@ each(ids, |id| id.clone(), entry_row).container(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

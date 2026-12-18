@@ -2,6 +2,19 @@
 
 模板里的标签是 `<Slider>`，函数是 `slider(min, max, step)`，类型是 `RangeField`。三个参数都是 `f64`。起点就是 `min`：函数内部用 `RangeField::new(minimum, minimum, maximum, step)`。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["RangeField"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 :::api
@@ -159,4 +172,4 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -76,7 +76,7 @@ Only these controls register `model` in the control table. The signal type has t
 | `Curve` | `values: Vec<f64>` | `CurveInput` |
 | `Select` | `value: Option<Arc<str>>` | `SelectChanged` |
 
-Read the slider row carefully: `.model` listens to `RangeInput`, every visible value during a drag, not to the `RangeChanged` emitted on release. The signal follows the preview while dragging. For the committed value only, wire `.on_change` yourself and do not use `.model`. See [Events](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/components/events.md).
+Read the slider row carefully: `.model` listens to `RangeInput`, every visible value during a drag, not to the `RangeChanged` emitted on release. The signal follows the preview while dragging. For the committed value only, wire `.on_change` yourself and do not use `.model`. See [Events](/guide/components/events).
 
 A text field writes back through its text state: when the new value equals the current one it is not replaced, so echoing one edit back to the signal leaves the caret and selection where they were. The `value` of `TextChanged` is converted to `String` and then `set`.
 
@@ -117,7 +117,7 @@ select()
 
 `period` has the type `Signal<Option<Arc<str>>>`. The placeholder text comes from `.placeholder`, and it is not the current value.
 
-A switch's and a checkbox's label is the accessible name. A switch with an empty label goes into a settings row so the row label names it. See [Accessibility](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/accessibility.md).
+A switch's and a checkbox's label is the accessible name. A switch with an empty label goes into a settings row so the row label names it. See [Accessibility](/guide/scaling/accessibility).
 
 ## Next steps
 

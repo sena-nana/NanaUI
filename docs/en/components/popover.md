@@ -4,6 +4,20 @@
 
 There is no `<Popover>` in the control table.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["Popover"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 `Popover::new()` has empty trigger text, opens below, and is center-aligned.
@@ -83,7 +97,7 @@ When the panel closes because of the trigger, Escape, a click outside, or your w
 
 `.toggle_on_activate(false)` stops trigger activation from toggling `open`: a hover-submenu trigger can run its primary action on click and close the currently open hover menu without immediately reopening while the pointer remains there. The default is `true`.
 
-While the panel is open, the trigger (including a button with a tooltip inside `.trigger(view)`) shows no tooltip of its own, and a hover tooltip showing elsewhere does not take Escape first: one press closes the panel. See [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/tooltip.md#pointer-and-keyboard).
+While the panel is open, the trigger (including a button with a tooltip inside `.trigger(view)`) shows no tooltip of its own, and a hover tooltip showing elsewhere does not take Escape first: one press closes the panel. See [Tooltip](/components/tooltip#pointer-and-keyboard).
 
 ## Size
 
@@ -95,7 +109,7 @@ There is no "use an arbitrary node as the anchor" path; the anchor is the trigge
 
 ## Leaving the window
 
-A `Popover` panel is drawn inside the client area of its trigger's window; when it does not fit it flips and is pulled into the viewport, and it never crosses the window edge. When the window itself is smaller than the panel (an input bar, a small edge-docked window), use an [anchored popup window](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/window.md#anchored-popup-windows) instead: the panel is an auxiliary top-level window that the host flips and clamps against the display work area and keeps attached to its owner.
+A `Popover` panel is drawn inside the client area of its trigger's window; when it does not fit it flips and is pulled into the viewport, and it never crosses the window edge. When the window itself is smaller than the panel (an input bar, a small edge-docked window), use an [anchored popup window](/reference/window#anchored-popup-windows) instead: the panel is an auxiliary top-level window that the host flips and clamps against the display work area and keeps attached to its owner.
 
 | | `Popover` | Anchored popup window |
 | --- | --- | --- |
@@ -153,4 +167,4 @@ The events are `PopoverToggled` and `PopoverClosed`.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

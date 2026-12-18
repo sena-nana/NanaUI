@@ -6,6 +6,10 @@ The registry table of built-in controls recognized by declarative views, exporti
 
 Each entry specifies a control's template tag, constructor function and arguments, bindable fields, `v-model`, and events. `nana-ui-runtime` expands the table into typed setters and event methods, while [`nana-ui-view-codegen`](../nana-ui-view-codegen) expands the exact same table into accepted template tags and attributes—so adding a control updates both sides together. Control implementations live in `nana-ui-runtime`; custom application components do not need to register here.
 
+## Tests
+
+## Tests
+
 This crate has no standalone tests; table entries are verified by expansion on both sides:
 
 ```bash

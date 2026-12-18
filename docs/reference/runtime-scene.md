@@ -1,13 +1,21 @@
 # Runtime 与 Scene 渲染抽取合同
 
-本文面向修改 `nana-ui-runtime`（保留树）或 `nana-ui-scene`（绘制图抽取与合成）的框架维护者。应用层心智模型请见 [框架如何运行](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/how-it-works.md)，宿主入口签名请见 [应用 API](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/application-api.md)。
+本文面向修改 `nana-ui-runtime`（保留树）或 `nana-ui-scene`（绘制图抽取与合成）的框架维护者。应用层心智模型请见 [框架如何运行](/reference/how-it-works)，宿主入口签名请见 [应用 API](/reference/application-api)。
 
 产品主线严格保持单向：`UiWorld` → `ExtractedNode` → `UiScene` → `SceneWgpuPainter`。`nana-ui-runtime` 与 `nana-ui-scene` 均**不依赖 WGPU**；`nana-ui-scene` 不持有任何应用业务状态、窗口句柄或 GPU 设备对象。
 
-## 1. `UiWorld` 的单一权威边界
+```mermaid
+flowchart LR
+  Dirty["UiWorld 脏节点"] --> Flush["RuntimeDocument::flush"]
+  Flush --> Extracted["ExtractedNode"]
+  Extracted --> Apply["UiScene::apply_delta"]
+  Apply --> Primitive["ScenePrimitive"]
+  Primitive --> Plan["FramePlan"]
+  Plan --> Painter["SceneWgpuPainter"]
+  Apply --> Changes["SceneChanges / damage"]
+```
 
-Escape 先关闭当前活动 Panel／Dialog 内允许关闭的 Popover／ActionMenu，再关闭外层卡片。
-背景卡片里的菜单不能抢走前景模态框的 Escape；一次按键只结束当前这一层交互。
+## 1. `UiWorld` 的单一权威边界
 
 `UiWorld` 是以下全部状态的唯一权威：节点身份（`StableNodeId`）、文档归属（`DocumentId`）、父子层级、节点种类、计算样式、文本与已提交选区、未滚动的布局盒（`LayoutResult` / `LayoutBox`）、滚动偏移（`scroll_offset`）、指针 hover / press / capture 状态、事件路由表、焦点链与 IME、无障碍投影、文本呈现器（text presenter）以及自定义渲染槽声明。
 

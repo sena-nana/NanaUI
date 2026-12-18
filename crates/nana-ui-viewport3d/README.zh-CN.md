@@ -1,6 +1,6 @@
-# `nana-ui-viewport3d`
+# nana-ui-viewport3d
 
-[English](README.md)
+[English](README.md) · 简体中文
 
 NanaUI 的可选轻量 3D 预览视口。
 
@@ -10,7 +10,7 @@ NanaUI 的可选轻量 3D 预览视口。
 - `gltf`（`load_glb_bytes` / `load_glb_file`），默认开启
 - 射线拾取（`OrbitCamera`、`Ray`、`Hit3d`）
 
-本 crate 的默认 feature 集合是 `["gltf"]`。`hosted` 会为自带的 `model-viewer` 示例启用 NanaUI 桌面宿主和 `view-macro`；只需要几何与渲染核心时关闭默认特性。
+本 crate 的默认 feature 集合是 `["gltf"]`。`hosted` 会为自带的 `model-viewer` 示例启用 NanaUI 桌面宿主、内置字体和 `view-macro`；只需要几何与渲染核心时关闭默认特性。
 
 ## 测试
 

@@ -6,6 +6,19 @@
 
 This type is behind the Cargo feature `timeline` (included in `components`).
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["TimelineEditor"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 ```rust
@@ -129,4 +142,4 @@ widget(
 
 ## See also
 
-[PropertyGrid](https://github.com/sena-nana/NanaUI/blob/main/docs/components/property-grid.md) · [Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[PropertyGrid](/components/property-grid) · [Overview](/components/)

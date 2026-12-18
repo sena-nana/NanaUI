@@ -15,7 +15,7 @@ NanaUI 应用的开发期热重载，只用于开发构建。
 
 ## 示例
 
-完整的 dev 入口在 `examples/l3-dev-entry.rs`：
+完整的 dev 入口在 [`examples/l3-dev-entry.rs`](examples/l3-dev-entry.rs)：
 
 ```bash
 cargo run -p nana-ui-dev --example l3-dev-entry

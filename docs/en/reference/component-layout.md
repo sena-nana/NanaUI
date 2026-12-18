@@ -14,7 +14,7 @@ When a control hands its content to parts, it keeps only one part declaration: t
 
 A control whose label was cleared (Button, Chip, Checkbox and any box that carries its own text) gives back the old text measure, identical to the same control without text under cold layout. A box that had no text no longer enters text work with an old measure left behind, and a Button whose label was cleared keeps its original width.
 
-The page has already moved on to [InlineContent](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/inline-content.md): Text/Button/Chip/ActionMenuItem accept canonical content, ordinary retained children mix through nana-text object placement, and typed fragments carry a source range; advanced control text reuses Runtime retained layout, and atomic Text children draw independently. The compatibility label/icon fields of widget visuals (`WidgetVisual`) remain; the fallback label/note/detail of ListItem have migrated to Foundation's TextContent/Note/Detail parts, reusing Flex distribution and RTL placement; leading/content/trailing remain ordinary retained slots that read existing child placements. SidebarRow and FileTab reuse this path; a plain label does not measure note/detail separately. The remaining components and the full chrome/content split continue to migrate per the table below.
+The page has already moved on to [InlineContent](/reference/inline-content): Text/Button/Chip/ActionMenuItem accept canonical content, ordinary retained children mix through nana-text object placement, and typed fragments carry a source range; advanced control text reuses Runtime retained layout, and atomic Text children draw independently. The compatibility label/icon fields of widget visuals (`WidgetVisual`) remain; the fallback label/note/detail of ListItem have migrated to Foundation's TextContent/Note/Detail parts, reusing Flex distribution and RTL placement; leading/content/trailing remain ordinary retained slots that read existing child placements. SidebarRow and FileTab reuse this path; a plain label does not measure note/detail separately. The remaining components and the full chrome/content split continue to migrate per the table below.
 
 ## mini-layout audit
 
@@ -70,4 +70,4 @@ The Card title reuses Runtime's retained paragraph with its own single-line glyp
 
 The CPU p95 and allocator/RSS historical ratios need before/after reports on a fixed machine. The entity-count and part-count gates prove structural cost only and do not replace #188's CPU ≤5% / memory ≤8% ratio acceptance.
 
-See [Layout results](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout-result.md), [Layout](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md), [Components](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md).
+See [Layout results](/reference/layout-result), [Layout](/reference/layout), [Components](/reference/components).

@@ -16,7 +16,7 @@ nana-packager package --config nana-package.toml --exe target/dist/my-app --out 
 nana-packager validate out/app/<app-root> --trust-key ed25519:HEX --run
 ```
 
-`nana-packager inspect` and `nana-packager delta` inspect resource packs and estimate the difference between two releases; `sign` signs an app or artifacts built elsewhere, `update-manifest` writes a signed update manifest, and `android-assets` lays packs out for an APK. For the full arguments, see `USAGE` in `src/main.rs`.
+`keygen` creates content keys; `inspect` and `delta` inspect resource packs and estimate the difference between two releases; `macos-app` assembles a macOS bundle; `sign` signs an app or artifacts built elsewhere; `update-manifest` writes a signed update manifest; and `android-assets` lays packs out for an APK. For the full arguments, see `USAGE` in `src/main.rs`.
 
 ## Tests
 

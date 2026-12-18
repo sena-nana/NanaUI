@@ -11,6 +11,17 @@ This page is for looking up entry points. If you are writing your first applicat
 
 Do not depend on `nana-ui-devtools` or `nana-css-parity` directly to draw product UI. The former is headless debugging. The latter is CSS parity testing.
 
+```mermaid
+flowchart LR
+  App["ApplicationState / RuntimeProgram"] --> Host["run_runtime / EmbeddedRuntime"]
+  Host --> Docs["RuntimeDocument"]
+  Host --> GPU["GpuContext + FrameContext"]
+  Docs --> Runtime["UiWorld → UiScene"]
+  Runtime --> Painter["SceneWgpuPainter"]
+  GPU --> Painter
+  Painter --> Surface["Window or ExternalSurface"]
+```
+
 ### Input: one route
 
 For the long-term conformance matrix and reproducible commands, see [Issue 243 input conformance](input-conformance.md).
@@ -286,9 +297,9 @@ Rich text: `nana_ui::runtime::rich` is the value vocabulary (`RichText`, `RichSp
 
 `AppContext::animation_now()` is the document's animation clock: the time the compositor last used to sample animations. Presentation the application schedules itself (typewriter reveals, the start of per-glyph effects) reads it, using the same clock as the compositor instead of a wall clock that drifts.
 
-A document's presentation time can be set, played and paused (Issue #300): `set_presentation_playback(PresentationPlayback::Paused)` holds this one document at the current frame, `seek_presentation(t)` puts layout-class samples and the compositor clock at `t` together, `step_presentation(interval)` advances by a step, and `Playing { rate }` plays at a rate. At rate 1 without pausing it advances exactly as the wall clock did; input and delays keep the wall clock. A tour that stops at a step and a headless screenshot aimed at the middle of a transition both use it. See the [Runtime and Scene contract](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/runtime-scene.md#document-presentation-clock-issue-300).
+A document's presentation time can be set, played and paused (Issue #300): `set_presentation_playback(PresentationPlayback::Paused)` holds this one document at the current frame, `seek_presentation(t)` puts layout-class samples and the compositor clock at `t` together, `step_presentation(interval)` advances by a step, and `Playing { rate }` plays at a rate. At rate 1 without pausing it advances exactly as the wall clock did; input and delays keep the wall clock. A tour that stops at a step and a headless screenshot aimed at the middle of a transition both use it. See the [Runtime and Scene contract](/reference/runtime-scene#document-presentation-clock-issue-300).
 
-Video, image sequences and sprite frames sample frames at the document's time (Issue #303): give a `Video` or `GpuTextureView` `media_time(Some(MediaTimeMapping::new(origin, in_point)))`, and reversing or changing speed rewrites only that mapping; the host reads `RuntimeDocument::media_sample_requests()` in `prepare_window_frame`, publishes the frame for each `media_time`, and the window binds it with `FrameBinding::prepare_media` within half a frame. `MediaTransportBar::source(Some(node))` makes the progress bar show that node's resource time, and the application writes the `Seek` on release back into the mapping. See the [Runtime and Scene contract](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/runtime-scene.md#resources-sampled-at-presentation-time-issue-303).
+Video, image sequences and sprite frames sample frames at the document's time (Issue #303): give a `Video` or `GpuTextureView` `media_time(Some(MediaTimeMapping::new(origin, in_point)))`, and reversing or changing speed rewrites only that mapping; the host reads `RuntimeDocument::media_sample_requests()` in `prepare_window_frame`, publishes the frame for each `media_time`, and the window binds it with `FrameBinding::prepare_media` within half a frame. `MediaTransportBar::source(Some(node))` makes the progress bar show that node's resource time, and the application writes the `Seek` on release back into the mapping. See the [Runtime and Scene contract](/reference/runtime-scene#resources-sampled-at-presentation-time-issue-303).
 
 `RuntimeProgramUpdate.redraw` supports `None`, `Window(id)`, `Windows(ids)`, and `All`.
 Merging partial updates keeps the actual set of windows. `RuntimeRedraw::for_windows` sorts and deduplicates.
@@ -721,7 +732,7 @@ macOS `WKWebView` is supported. Windows/Linux are explicitly unavailable. `nana-
 
 When you need a web page as visual material (live-stream widgets, overlays), use a headless `WebSurface`:
 `RuntimeProgram::web_surface_requests` declares the pages, and frames go to the application's own sink. It is not in the
-UI tree, and it is not a WebView product shell. For the contract, see the [GPU reference](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#无头网页画面websurface).
+UI tree, and it is not a WebView product shell. For the contract, see the [GPU reference](/reference/gpu#无头网页画面websurface).
 
 
 ### Multi-document layout cache
@@ -820,7 +831,7 @@ not that the message implement `Clone`. Clones share the host GPU resources, mes
 
 ## Window service
 
-`RuntimeProgramContext::windows()` provides a thread-safe `WindowService`. `window()` provides the current window's `WindowHandle`. Window descriptions are unified as `WindowDescriptor`. A window that shows a single picture uses `content_aspect_ratio` to lock the client area's aspect ratio; the framework handles edge dragging, minimum size, and ratio changes; see [Content aspect ratio](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#内容宽高比). `ApplicationState::build` runs before each window is published. If building fails, the window is not shown. Window events can be observed in `ApplicationState::window_event`. See [Window](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#多窗口) for completion semantics, the embedded interface, and migration notes.
+`RuntimeProgramContext::windows()` provides a thread-safe `WindowService`. `window()` provides the current window's `WindowHandle`. Window descriptions are unified as `WindowDescriptor`. A window that shows a single picture uses `content_aspect_ratio` to lock the client area's aspect ratio; the framework handles edge dragging, minimum size, and ratio changes; see [Content aspect ratio](/reference/window#内容宽高比). `ApplicationState::build` runs before each window is published. If building fails, the window is not shown. Window events can be observed in `ApplicationState::window_event`. See [Window](/reference/window#多窗口) for completion semantics, the embedded interface, and migration notes.
 
 ### Claiming windows by kind (`WindowRegistry`)
 

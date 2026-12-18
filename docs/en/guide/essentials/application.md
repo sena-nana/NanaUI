@@ -1,6 +1,6 @@
 # Creating an app
 
-Behind one window there are three things: you hold one `RuntimeDocument`, you implement `RuntimeProgram`, and you hand it to `run_runtime`. The dependencies and the first piece of UI are in [Quick start](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/quick-start.md). This chapter explains what each of those parts does and gives a whole program that opens.
+Behind one window there are three things: you hold one `RuntimeDocument`, you implement `RuntimeProgram`, and you hand it to `run_runtime`. The dependencies and the first piece of UI are in [Quick start](/guide/quick-start). This chapter explains what each of those parts does and gives a whole program that opens.
 
 A desktop entry point must enable `hosted`. Without it there is no `run_runtime`. For how to write the dependency, see Quick start.
 
@@ -26,7 +26,7 @@ document
     .unwrap();
 ```
 
-`page` is a closure evaluated in the mount scope that returns `impl IntoView`. The result becomes the document root. To mount below an existing node use `mount_view`. For how the two styles write this tree, see [View syntax](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view.md).
+`page` is a closure evaluated in the mount scope that returns `impl IntoView`. The result becomes the document root. To mount below an existing node use `mount_view`. For how the two styles write this tree, see [View syntax](/guide/essentials/view).
 
 ## How the host finds this document
 
@@ -46,7 +46,7 @@ Returning `Ok(None)` means this window has no document. A reference taken inside
 
 ## RuntimeProgram
 
-The application implements this trait and gives it to the host. `Message` carries host messages across windows, GPU work and persistence; it is not a bus for every click. For changing a control or a signal on click, see [Events](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/events.md).
+The application implements this trait and gives it to the host. `Message` carries host messages across windows, GPU work and persistence; it is not a bus for every click. For changing a control or a signal on click, see [Events](/guide/essentials/events).
 
 | Method | What it does |
 | --- | --- |
@@ -72,7 +72,7 @@ fn main() -> Result<(), nana_ui::HostedRunError> {
 }
 ```
 
-`run_runtime` opens the window described by `WindowDescriptor`, creates `App`, and then runs the event loop. It does not set application paths and does not turn on diagnostics. For directories and diagnostics, use `NanaApplication::builder`, see [Application API](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/application-api.md).
+`run_runtime` opens the window described by `WindowDescriptor`, creates `App`, and then runs the event loop. It does not set application paths and does not turn on diagnostics. For directories and diagnostics, use `NanaApplication::builder`, see [Application API](/reference/application-api).
 
 ## theme
 
@@ -82,13 +82,13 @@ fn theme(&self) -> std::sync::Arc<nana_ui::CompiledTheme> {
 }
 ```
 
-Light and Dark are the two preset themes; an application can register its own `ThemeId` through `ThemeDefinition` and `ThemeRegistry`. Write semantic roles for colors that should follow the theme on controls; do not hard-code a light palette in the style, see [Classes and styles](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/class-and-style.md).
+Light and Dark are the two preset themes; an application can register its own `ThemeId` through `ThemeDefinition` and `ThemeRegistry`. Write semantic roles for colors that should follow the theme on controls; do not hard-code a light palette in the style, see [Classes and styles](/guide/essentials/class-and-style).
 
 ## When you do not implement the trait by hand
 
 An ordinary Rust application can implement `ApplicationState` and use `RuntimeApplication<State>` to implement `RuntimeProgram`. After `initialize` it calls your `build`, and `ApplicationWindow.document` on the window is that `RuntimeDocument`. `with_document` looks it up in its window table by `WindowId`. `theme` returns the built-in Dark by default.
 
-A host that manages its own windows and documents still writes `RuntimeProgram` directly. The full method table is in [Application API](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/application-api.md).
+A host that manages its own windows and documents still writes `RuntimeProgram` directly. The full method table is in [Application API](/reference/application-api).
 
 ::: warning
 Do not `mount_view_root` the whole page again inside a click handler. The tree is built once at mount; after that, change a signal or change that one control.

@@ -6,6 +6,19 @@ The document belongs to the application. Every change emits `RichTextEditorEvent
 
 There is no `<RichTextEditor>` in the control table. The tag `rich-text-editor` only creates a plain-text initial value.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["RichTextEditor"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 :::api

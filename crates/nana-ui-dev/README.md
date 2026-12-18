@@ -15,7 +15,7 @@ Builds without `debug_assertions` are rejected with `compile_error!`, so the rel
 
 ## Example
 
-The complete dev entry point is in `examples/l3-dev-entry.rs`:
+The complete dev entry point is in [`examples/l3-dev-entry.rs`](examples/l3-dev-entry.rs):
 
 ```bash
 cargo run -p nana-ui-dev --example l3-dev-entry

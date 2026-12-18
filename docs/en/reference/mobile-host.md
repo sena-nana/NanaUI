@@ -2,7 +2,7 @@
 
 The mobile host is the layer shared by the two **experimental** hosts, iOS and Android (`platform/mobile-core`, crate `nana-mobile-host`). For now it exists only to answer one question: can NanaUI plus hybrid native reach the performance and feel of a native app? It is not a product delivery target; do not promise mobile support externally on the basis of it.
 
-Platform details for the two hosts are in [iOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ios.md) and [Android](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/android.md). The iOS host is an rlib, and an app puts its own view into it through `IosApp` (see [iOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ios.md#在宿主上做一个-app)).
+Platform details for the two hosts are in [iOS](/reference/ios) and [Android](/reference/android). The iOS host is an rlib, and an app puts its own view into it through `IosApp` (see [iOS](/reference/ios#在宿主上做一个-app)).
 
 ## Layers
 
@@ -61,11 +61,11 @@ Each time the display link fires, call `prepare_frame(now)`. It polls ready view
 
 `MobileViewport` includes the physical size, the scale (UIKit's `contentScaleFactor`, Android's `densityDpi / 160`), and the four-edge safe area (`SafeArea`, in physical pixels). The `MobileRuntime` root node fills the whole surface and pads the application view by the safe area. In landscape, the left and right edges where the notch and navigation bar sit are avoided the same way.
 
-The mobile host installs the touch density `TOUCH_METRICS` by default (see [theme.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/theme.md)).
+The mobile host installs the touch density `TOUCH_METRICS` by default (see [theme.md](/reference/theme)).
 
 ## Input
 
-`push_touch` routes each active touch finger with its distinct `PointerId` concurrently through `nana-ui-input` (the finger that arrives while no other touches are active sets `is_primary = true`, and every contact keeps its `is_primary` invariant from `Down` through `Up`/`Cancel`; subsequent concurrent fingers set `is_primary = false`, enabling multi-touch pinch-zoom and two-finger pan; duplicate `Down` or unknown-pointer samples return `false`). Touch-drag scrolling, flinging, and bounce are handled by the runtime (see [runtime-scene.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md#触摸滚动与-scrollphysics)). `set_scroll_physics` selects the physics profile: the iOS host uses `Ios`, and the Android host uses `Android`. Flings and bounces run on animation deadlines, so `frame_demand` returns `At` while they are in progress and returns to `Idle` once they stop. `push_composition` receives composition events from the platform text system. When the primary touch taps outside the editor, any unfinished composition is committed first, then focus moves.
+`push_touch` routes each active touch finger with its distinct `PointerId` concurrently through `nana-ui-input` (the finger that arrives while no other touches are active sets `is_primary = true`, and every contact keeps its `is_primary` invariant from `Down` through `Up`/`Cancel`; subsequent concurrent fingers set `is_primary = false`, enabling multi-touch pinch-zoom and two-finger pan; duplicate `Down` or unknown-pointer samples return `false`). Touch-drag scrolling, flinging, and bounce are handled by the runtime (see [runtime-scene.md](/reference/runtime-scene#触摸滚动与-scrollphysics)). `set_scroll_physics` selects the physics profile: the iOS host uses `Ios`, and the Android host uses `Android`. Flings and bounces run on animation deadlines, so `frame_demand` returns `At` while they are in progress and returns to `Idle` once they stop. `push_composition` receives composition events from the platform text system. When the primary touch taps outside the editor, any unfinished composition is committed first, then focus moves.
 
 ## Measurement page
 
@@ -75,4 +75,4 @@ The mobile host installs the touch density `TOUCH_METRICS` by default (see [them
 
 - `cargo test -p nana-mobile-host -p nana-mobile-probe`: frame demand, safe area, touch density, composition, selection write-back, and the inverse relationship between the caret rectangle and point hits; in addition, under both physics profiles the grid must drag, fling, and return to Idle after stopping (`a_swipe_scrolls_the_grid_flings_and_settles_idle`). `every_preview_path_paints` actually paints both the native preview and CPU preview paths on the local GPU (skipped without a GPU); whole-frame failures such as a missing host texture can only be caught this way.
 - `scripts/check-ios-arm64.sh` and `scripts/check-android-arm64.sh`: cross-compilation.
-- Performance and feel count only on real-device data; simulator numbers do not count as evidence. Targets and the comparison method are in [iOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ios.md#验收).
+- Performance and feel count only on real-device data; simulator numbers do not count as evidence. Targets and the comparison method are in [iOS](/reference/ios#验收).

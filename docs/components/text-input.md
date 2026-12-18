@@ -1,8 +1,21 @@
 # TextInput
 
-一行文本。初始值走 `value`，不是构造参数。多行用 [TextArea](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-area.md)。
+一行文本。初始值走 `value`，不是构造参数。多行用 [TextArea](/components/text-area)。
 
 模板里的标签是 `<TextInput>`。
+
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["TextInput"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
 
 ## 基本用法
 
@@ -73,4 +86,4 @@ Rust 组件用 `TextInput::new("").character_counter(40)`；视图用
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -10,6 +10,16 @@ Epic #88 moves the text capabilities off the `cosmic-text` and `cryoglyph` forks
 
 #90 is Phase 1. `nana-text` owns its font layer. It does registration, generations, matching, and variation coordinates, plus coverage-based fallback. See the "Font layer" section.
 
+```mermaid
+flowchart LR
+  Source["TextSource + TextStyle"] --> Font["Font registration, matching, fallback"]
+  Font --> Shape["Segmentation and OpenType shaping"]
+  Shape --> Layout["UAX #14 line layout"]
+  Layout --> Handle["TextLayoutStore"]
+  Handle --> Runtime["UiWorld / UiScene"]
+  Runtime --> Painter["SceneWgpuPainter::text"]
+```
+
 #91 is Phase 2. It does segmentation, BiDi, HarfRust shaping, and the ShapeRun cache. See the "Shaping" section.
 
 #92 is Phase 3. It does the single-line Label fast path, line breaking, in-line visual order, line box metrics, alignment, ellipsis, and the layout cache. See the "Layout" section.
@@ -1141,7 +1151,7 @@ Message formatting (#270). Pattern strings are written in a common subset of ICU
 - `{name}`: the argument as is (text as written, numbers per locale, dates and times at medium length);
 - `{name, number}`, `{name, number, integer}`, `{name, number, percent}`, `{name, number, currency}`;
 - `{name, date}`, `{name, time}`, `{name, datetime}`, with an optional `short` / `medium` / `long` / `full`;
-- `{name, plural, offset:1 =0 {..} one {..} other {..}}`, `{name, selectordinal, ..}`, where `#` is the number minus offset;
+- `{name, plural,  =0 {..} one {..} other {..}}`, `{name, selectordinal,..}`, where `#` is the number minus offset;
 - `{name, select, a {..} other {..}}`;
 - `''` is an apostrophe; when an apostrophe is directly followed by `{`, `}`, or `#`, it quotes up to the next lone apostrophe.
 
@@ -1183,7 +1193,7 @@ The gates are in `world/tests/localization.rs` (five items) and `tests/perf_cont
 
 How each layer writes it:
 - Rust: `Text::localized`, `t(...)` in views, and `El::locale(...)` declaring a subtree's locale scope
-  (see [Declarative views](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md)).
+  (see [Declarative views](/reference/reactive-view)).
 - `.vue` compiles to Rust views and `view!`: `<T id="files" :count="n" />`, and `locale="ar"` on an element.
 
 `lang` only ever governs the shaping language; messages, formatting, and direction follow the locale.
@@ -1545,7 +1555,7 @@ When assistive technology is present, the AccessKit node still needs its own `St
 
 ## Rich text spans
 
-An application hands a styled run of text to an ordinary text node: `MutationQueue::set_rich_text(id, RichText)`, or the [`RichTextView`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/rich-text-view.md) component. The value is `nana_ui_core::RichText`, owned by the application: one `Arc<str>` plus one `Arc<AttributedRanges<RichSpanStyle>>`, and a clone is two reference counts. The framework never changes it behind the application's back.
+An application hands a styled run of text to an ordinary text node: `MutationQueue::set_rich_text(id, RichText)`, or the [`RichTextView`](/components/rich-text-view) component. The value is `nana_ui_core::RichText`, owned by the application: one `Arc<str>` plus one `Arc<AttributedRanges<RichSpanStyle>>`, and a clone is two reference counts. The framework never changes it behind the application's back.
 
 ```text
 RichText (application-owned)
@@ -1744,7 +1754,7 @@ Fonts that a skin and the like swap in are registered with `nana_ui::HostFontSco
   That note was written before the constraint-only gate. The 2026-09-22 closeout report is
   [text-cutover-2026-09-22](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/performance-data/text-cutover-2026-09-22/README.md) (five gates, including the new
   `gpu-scene-text-constraint-resize`).
-- **Third party and licenses**: [third-party.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/third-party.md). The release dependency graph (all-platform normal + build edges)
+- **Third party and licenses**: [third-party.md](/reference/third-party). The release dependency graph (all-platform normal + build edges)
   has 586 external crates, all permissively licensed. Neither `cryoglyph` nor `cosmic-text` is in `Cargo.lock`.
   Copied snippets (`SubpixelBin::split`, the DirectWrite coverage correction) are credited where they are.
 - **Dependency gate**: `check-engine-boundary.py` forbids any workspace member from having a non-dev edge to cosmic-text / cryoglyph /
@@ -2157,7 +2167,7 @@ the second write put there (`two_paints_of_one_target_before_one_submit_each_dra
 glyphs only: the run table, the presentation table and projections still call `write_buffer` directly. If position,
 colour or size changed between two draws, the first draw uses the second's values. Existing hosts all draw once and
 submit once (multiple windows are different targets), so those two tables were not moved into the ring either. The
-cost is one more copy command on a frame that writes only one small block: about 1% more instructions on `static`. Replacing this path with persistently mapped buffers the GPU reads directly was measured and not done: it is under 1% of CPU in real scenes ([GPU](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md) §7).
+cost is one more copy command on a frame that writes only one small block: about 1% more instructions on `static`. Replacing this path with persistently mapped buffers the GPU reads directly was measured and not done: it is under 1% of CPU in real scenes ([GPU](/reference/gpu) §7).
 
 A frame that needs to write more than 256 KiB (a long list's first frame, a whole-arena compaction) does not go into
 the ring. It builds a temporary buffer and drops it once copied. The ring does not grow with it. Instances and
@@ -2175,7 +2185,7 @@ that never received the bytes (`tests/text_lost_device.rs`).
 
 Because blocks and ranges are copied inside the host's encoder, **that encoder must be submitted**. Drop it and the
 GPU buffers fall behind the arena and draw-order ledgers (the contract is written on `SceneWgpuPainter::paint` and
-[GPU](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md)).
+[GPU](/reference/gpu)).
 
 When a buffer is replaced, wgpu itself guarantees the old one lives until the commands that reference it complete.
 What this side must guarantee is that **no handle still points at the old layout**. That is gated twice: the arena

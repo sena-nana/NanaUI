@@ -2,6 +2,20 @@
 
 `SidebarSection` 是侧栏里的一节：标题、可选的计数、悬停时出现的工具，以及一截正文。正文里的行由你给。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["SidebarSection"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 控件表里没有 `<SidebarSection>`。
@@ -93,4 +107,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

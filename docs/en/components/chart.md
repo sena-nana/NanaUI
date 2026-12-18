@@ -4,6 +4,18 @@
 
 This type is behind the Cargo feature `charts`. `components` turns it on. There is no `<Chart>` in the control table: the option is typed data and goes through Rust only.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["Chart"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 :::api
@@ -162,4 +174,4 @@ There are no slots.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Chart model and rendering](../reference/charts.md)
+[Overview](/components/) · [Controls](/reference/components) · [Chart model and rendering](../reference/charts.md)

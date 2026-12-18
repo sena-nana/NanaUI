@@ -4,6 +4,20 @@
 
 这个类型在 Cargo feature `area-layout` 后面（`components` 包含它）。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["AreaLayout"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 ```rust
@@ -102,7 +116,7 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 
 ## 和 Dock 怎么选
 
-[Dock](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dock.md) 是 IDE 式停靠：面板可以拖到边上或拖进 Tab 组，也可以浮出成独立窗口，一个位置可以叠放多个面板。`AreaLayout` 是 DCC 软件式的切分：
+[Dock](/components/dock) 是 IDE 式停靠：面板可以拖到边上或拖进 Tab 组，也可以浮出成独立窗口，一个位置可以叠放多个面板。`AreaLayout` 是 DCC 软件式的切分：
 
 - 区域永不重叠，一个区域只显示一种编辑器。
 - 改布局靠从角上切开或合并，不靠拖放面板。
@@ -140,4 +154,4 @@ widget(AreaLayout::new(model).editor_select(AreaEditorSelect::new(["outliner", "
 
 ## 参见
 
-[Dock](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dock.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/components/workspace.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[Dock](/components/dock) · [Workspace](/components/workspace) · [总览](/components/)

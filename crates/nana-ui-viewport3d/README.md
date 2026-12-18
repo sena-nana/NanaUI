@@ -1,6 +1,6 @@
-# `nana-ui-viewport3d`
+# nana-ui-viewport3d
 
-[中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md)
 
 Optional lightweight 3D preview viewport for NanaUI.
 
@@ -10,7 +10,7 @@ Optional lightweight 3D preview viewport for NanaUI.
 - `gltf` (`load_glb_bytes` / `load_glb_file`), enabled by default
 - Ray-cast picking (`OrbitCamera`, `Ray`, `Hit3d`)
 
-The crate's default feature set is `["gltf"]`. `hosted` enables NanaUI's desktop host and `view-macro` for the bundled `model-viewer` example; disable default features when only the geometry and rendering core is needed.
+The crate's default feature set is `["gltf"]`. `hosted` enables NanaUI's desktop host, bundled fonts, and `view-macro` for the bundled `model-viewer` example; disable default features when only the geometry and rendering core is needed.
 
 ## Tests
 

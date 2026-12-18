@@ -2,13 +2,13 @@
 
 Android (`platform/android`) is the repository's **experimental ARM64 host path**. It is not a current product delivery target, and not a second product rendering core — do not write it into user-facing cross-platform promises.
 
-The HarmonyOS / OpenHarmony build tier one step below it is [OHOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ohos.md): it only promises that it compiles, and has no host in the repository.
+The HarmonyOS / OpenHarmony build tier one step below it is [OHOS](/reference/ohos): it only promises that it compiles, and has no host in the repository.
 
 On the Android host the UI also enters `nana-ui-runtime` (`UiWorld`) and `nana-ui-scene` (`UiScene`) and is painted by the same `SceneWgpuPainter`; the window and the Vulkan graphics device are held by the host's Android `Activity` (it does not call the desktop `run_runtime`).
 
 ## Window content
 
-The whole Surface is one Runtime document, held by the [mobile host](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md) (`nana-mobile-host`); the iOS host uses the same layer. `GameActivity` lays the Surface under the status bar, the navigation bar and the soft keyboard. The document root fills the theme background color and keeps padding for the four insets (`WindowInsets` `systemBars | displayCutout` and `ime`); in landscape the notch and navigation bar on each side are avoided as well. Touches outside the primary window go to the system.
+The whole Surface is one Runtime document, held by the [mobile host](/reference/mobile-host) (`nana-mobile-host`); the iOS host uses the same layer. `GameActivity` lays the Surface under the status bar, the navigation bar and the soft keyboard. The document root fills the theme background color and keeps padding for the four insets (`WindowInsets` `systemBars | displayCutout` and `ime`); in landscape the notch and navigation bar on each side are avoided as well. Touches outside the primary window go to the system.
 
 The window shows an `AndroidHostApp`. This crate's own APK (the default `probe` feature) mounts the measurement page shared by both hosts (`nana-mobile-probe`): Android has no camera in the prototype, so after turning on "CPU preview" it generates and uploads 640×480 frames at 30 fps to measure the cost of the upload path.
 

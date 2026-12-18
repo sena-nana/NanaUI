@@ -4,170 +4,102 @@ title: End-to-end flows
 
 # End-to-end flows
 
-The preceding chapters took each subsystem apart vertically. This chapter does the opposite: it picks four key data flows that cross several layers and traces each from its input source all the way to screen pixels or an application callback. Every step names the crate it lives in, the core types, and a source line anchor — the best way to check that you really understand the whole framework.
+Reading the modules explains what each crate owns. Tracing four cross-layer flows shows why those owners fit together as one system. Each diagram starts at an external input and ends at an application callback or window pixel.
 
-## Flow one: how a state change becomes screen pixels
+## Flow one: a state change becomes pixels
 
-Scenario: application code modifies the retained tree, until new pixels appear on the window Surface.
-
-```text
-① Queue the change   nana-ui-runtime UiMutation (Create / Insert / Detach / SetStyle / …)
-                                     crates/nana-ui-runtime/src/mutation.rs:15
-② Frame scheduling   nana-ui         FrameDemand (OnDemand / deadline / Continuous)
-                                     crates/nana-ui/src/runtime_host.rs:1035
-                                     the host decides from demand whether this frame redraws; with
-                                     no change, flush returns without work
-③ Message digestion  nana-ui         run_runtime_with passes dispatch_program messages to
-                                     RuntimeProgram::update (open window / switch GPU / persistence)
-                                     crates/nana-ui/src/scene_host.rs:99
-④ Prepare textures   nana-ui         prepare_window_frame: the application prepares the latest
-                                     texture this frame samples
-⑤ flush transaction  nana-ui-scene   RuntimeDocument::flush: style → text shaping → layout → hit
-                                     index → accessibility projection → dirty node extraction,
-                                     converged in a single transaction
-                                     crates/nana-ui-scene/src/runtime_document.rs:109
-⑥ Acquire surface    nana-ui         acquire the window Surface; external resource producers are
-                                     compiled into FramePlan and share the host encoder with the UI
-                                     (any failure discards the whole frame and rolls back)
-⑦ Record drawing     nana-ui         SceneWgpuPainter::paint_target: visible operations recorded
-                                     into the target in document order
-                                     crates/nana-ui/src/scene_paint/mod.rs:899
-⑧ Submit on screen   nana-gpu        FrameContext::submit (merges UploadRing batches) + present
-                                     crates/nana-gpu/src/frame.rs:148
-⑨ Post-frame tidy    nana-ui         window_frame_presented: only now is it safe to release old
-                                     textures retired by the previous frame; bind_window mounts
-                                     follow-up content for newly ready windows
+```mermaid
+sequenceDiagram
+  participant App as Application
+  participant Host as nana-ui host scheduling
+  participant Doc as RuntimeDocument
+  participant Scene as UiScene
+  participant GPU as Host FrameContext
+  App->>Host: Queue UiMutation, or dispatch_program message
+  Host->>Host: RuntimeProgram::update and prepare_window_frame
+  Host->>Doc: flush(viewport, text shaper)
+  Doc->>Doc: Style → text measure → layout → hit testing and accessibility
+  Doc->>Scene: apply_delta(ExtractedNode, removals)
+  Host->>GPU: Acquire Surface, record resource preparation and SceneWgpuPainter
+  GPU->>GPU: One submit, then present
+  Host->>App: window_frame_presented and recycle retired resources
 ```
 
 Key points:
 
-- `RuntimeDocument` is defined in **`nana-ui-scene`** (`crates/nana-ui-scene/src/runtime_document.rs:18`) and holds both `AppContext` (the retained tree) and `UiScene` (the retained drawing graph) — `flush` advances the former's dirty changes into the latter.
-- Compositor animation and live GPU content wake the frame just like ordinary UI, but in isolation: `UiScene::compositor_needs_tick` only switches the current window into the lightweight `FrameDemand::Continuous` presentation and does not trigger a global style or layout recomputation.
-- Occluded or minimized windows: the host still calls `prepare_window_frame` on the beat, but skips `flush`, does not acquire the Surface, and does not `present`.
+- **One commit, one tree.** `MutationQueue` validates and atomically commits the whole batch at the frame boundary.
+- **No work without change.** A static window stays on `FrameDemand::OnDemand`; compositor animation and external texture updates wake only the windows they affect.
+- **Failures discard the frame.** `FrameContext` owns encoding, submission, and discard, so a failed paint cannot leave half-published resource state.
+- **Release follows presentation.** Replaced textures and frame leases become reusable only after `window_frame_presented`.
+- **Hidden windows do not fake presentation.** Minimized or zero-sized windows may still prepare application work, but skip UI `flush`, Surface acquisition, and `present`.
 
-## Flow two: how a click becomes an application callback
+## Flow two: a click becomes an application callback
 
-Scenario: the user presses a button in the window, from the OS native event all the way to the callback closure the application registered.
-
-```text
-① Native event   nana-window / winit OS window events (platform-specific structures)
-② Boundary       nana-ui-input       the host lowers them at the boundary into CanonicalInputEvent
-                                     (InputPayload / KeyInput / PointerInput,
-                                     crates/nana-ui-input/src/canonical.rs:44)
-③ Sequencing     nana-ui-input       InputSequencer stamps a strictly increasing sequence number and
-                                     an animation-domain timestamp
-                                     (crates/nana-ui-input/src/canonical.rs:333)
-④ Host services  nana-ui-input       HostServices: cursor, IME and clipboard capabilities call back
-                                     through this contract
-                                     (crates/nana-ui-input/src/host_services.rs:97)
-⑤ Routing        nana-ui-runtime     AppContext::route_input — the only routing implementation
-                                     in the whole repository
-                                     crates/nana-ui-runtime/src/framework/input.rs:397
-⑥ Hit and focus  nana-ui-runtime     query the incremental hit index (world/hit_test.rs) and the
-                                     focus chain to locate the target node
-⑦ Listeners      nana-ui-runtime     fire NodeStore's event_listeners side table (where event_flags
-                                     is authoritative)
-⑧ Callback       Application         cx.on(button, |_, Activate, cx| …) or .on_activate(...)
+```mermaid
+sequenceDiagram
+  participant OS as Native window
+  participant Input as nana-ui-input
+  participant Ctx as Runtime AppContext
+  participant World as UiWorld
+  participant App as Application callback
+  OS->>Input: Platform window event
+  Input->>Input: Lower to CanonicalInputEvent and add sequence and timestamp
+  Input->>Ctx: route_input(event)
+  Ctx->>World: Query incremental hit index, focus chain, and overlay rules
+  Ctx->>App: Dispatch typed Activate / Change / Drag event
+  App->>World: Write signals or commit UiMutation
 ```
 
-Key points:
+Headless tests and DevTools use the same canonical events and `route_input` path. Platform differences stay at the host boundary, so the routing rules do not diverge between test and production windows.
 
-- Headless tests use `HeadlessInput::route_shaped` (`crates/nana-ui-runtime/src/framework/input/headless.rs:119`), injecting a deterministic input sequence straight into the same `route_input`.
-- `nana-ui-devtools`'s Agent sessions reuse the same headless channel (`agent/runtime.rs:120`), so the input behavior observed by automated tests matches a production window exactly.
+## Flow three: text becomes screen pixels
 
-## Flow three: how a piece of text becomes screen pixels
-
-Scenario: a `Text` component displays a string, from style and text source to the glyph atlas on screen.
-
-```text
-① Text source       nana-ui-core       string + TextStyle (TextKind, size, variation axes, rich-text
-                                       spans) form a TextSource
-② Engine entry      nana-text          TextEngine::layout(kind, source, base, constraints, counters)
-                                       → Arc<TextLayout>
-                                       crates/nana-text/src/engine.rs:36
-③ Text shaping      nana-text          Shaper::shape(fonts: &mut FontSystem, request: &ShapeRequest)
-                                       → Arc<ShapedText>
-                                       crates/nana-text/src/shaping/shaper.rs:116
-                                       (HarfRust OpenType shaping lives in shaping/opentype.rs:73)
-④ Paragraph layout  nana-text          Layouter wraps and truncates by TextConstraints (the ellipsis
-                                       goes through the standard shaping path too), producing an
-                                       immutable TextLayout (crates/nana-text/src/layout/ir.rs:182)
-⑤ Tiered cache      nana-text          the same text and constraints return the same Arc<TextLayout>
-                                       from the cache; only a width change reruns step ④ without
-                                       rerunning step ③ shaping; FontGeneration increments on every
-                                       font-set change and invalidates old-generation layouts
-                                       automatically
-⑥ Shared engine     nana-ui            SharedTextEngine = Arc<Mutex<NativeTextEngine>>
-                                       crates/nana-text/src/engine.rs:50
-                                       one engine instance shared process-wide: one label's shaping
-                                       result is reused directly by every copy
-⑦ Layout measure    nana-ui-runtime    RuntimeLayoutEngine queries the text engine for intrinsic
-                                       size during layout and leaves the generated TextLayoutId
-                                       generational handle on the node (TextLayoutStore)
-⑧ Rasterization     nana-ui-scene → ui the retained handle enters UiScene with the ExtractedNode;
-                                       SceneWgpuPainter::text paints the retained layout directly
-                                       and rasterizes glyphs into a multi-page GPU atlas on screen
+```mermaid
+flowchart TB
+  Source["Text and TextStyle"] --> Engine["nana-text::TextEngine"]
+  Engine --> Font["Font matching and fallback"]
+  Font --> Shape["Grapheme / BiDi / OpenType shaping"]
+  Shape --> Layout["UAX #14 line breaking, alignment, ellipsis"]
+  Layout --> Store["TextLayoutStore<br/>generational handle retained on the node"]
+  Store --> Extract["Runtime extracts ExtractedNode"]
+  Extract --> Scene["UiScene text primitive"]
+  Scene --> Atlas["SceneWgpuPainter<br/>glyph raster and atlas"]
+  Atlas --> Surface["Current host frame"]
 ```
 
-Key points:
+A width or wrapping change reruns line layout only. Text color, opacity, and geometry transforms do not touch the text engine. Variable-font axis animation reshapes real glyphs instead of scaling geometry.
 
-- Text layout is **retained**: it is not relaid out from the string every frame, but reused across frames by handle and cache key; a change of plain color, opacity or geometric transform does not touch the text engine at all.
-- Variable font axis animation (`font_axis` / `font-variation-settings`) compiles into per-axis tracks and drives real glyph reshaping and rasterization from the `SHAPE_STYLE` dirty graph; it is never faked with a geometric scale.
+## Flow four: live GPU content enters the retained tree
 
-## Flow four: how a live GPU frame is attached to the tree
-
-Scenario: the application puts the output of a shader render or a video stream into the UI and wants it to take part in layout like an ordinary button, be clipped by rounded corners, be occluded by popups above it, and respond to clicks.
-
-```text
-① Frame production   app / frame-exchange  draw the frame into a sampleable GpuTexture (cross-thread
-                                           producers hand it over through nana-frame-exchange and do
-                                           not own the UI device or submission rights)
-② Slot registration  nana-ui               HostTextureRegistry::slot("preview") → TextureSlot
-                                           crates/nana-ui/src/gpu_texture.rs:555, 766
-③ Mount node         nana-ui-runtime       mount GpuTextureView::new("preview") on the UI tree
-                                           (template tag <Texture>)
-                                           crates/nana-ui-runtime/src/gpu_slots.rs:203
-④ Tree treatment     nana-ui-runtime       exactly like a Button: takes part in Flexbox/Grid layout,
-                                           is clipped by parent rounded corners and overflow, enters
-                                           the incremental hit index, and takes part in occlusion in
-                                           document order
-⑤ Update notify      nana-ui               when texture content updates, TextureSlot wakes only the
-                                           windows that reference that slot; a 0-size window still
-                                           runs prepare, and the producer is encoded only when the
-                                           size is drawable
-⑥ Scene extraction   nana-ui-scene         during flush it enters UiScene as a CustomRenderNode
-                                           (renderer = "nana.host-texture")
-⑦ Document order     nana-ui               SceneWgpuPainter::paint_target samples in place in
-                                           document order inside the current target pass; several
-                                           layers of live content just mount several GpuTextureView
-                                           nodes side by side
-⑧ Lifetime           nana-ui               old textures replaced in the previous frame are released
-                                           only at window_frame_presented (step ⑨ of flow one); when
-                                           the texture size or object changes, generation increments
-                                           and the Runtime node is not destroyed and rebuilt
+```mermaid
+flowchart TD
+  Producer["Application or independent GPU producer"] --> Texture["GpuTexture / FrameLease"]
+  Texture --> Slot["HostTextureRegistry slot<br/>string name is the stable identity"]
+  Slot --> View["GpuTextureView<br/>ordinary node in the tree"]
+  View --> World["UiWorld: layout, clipping, hit testing, document order"]
+  World --> Extract["flush extracts CustomRenderNode"]
+  Extract --> Scene["UiScene / FramePlan"]
+  Slot --> Painter["SceneWgpuPainter resolves the slot each frame"]
+  Scene --> Painter
+  Painter --> Target["Sample in document order inside the current target pass"]
 ```
 
-Key points:
+The default path renders each producer into a texture and puts only a `GpuTextureView` in the tree, so replacing frames never rebuilds nodes. Use `GpuView` with an explicitly registered `SceneGpuRenderer` only when no intermediate texture is wanted and commands must be recorded directly into the current UI pass.
 
-- Two ways to connect GPU content: the default path with an intermediate texture uses `GpuTextureView` (a string slot name); the advanced path with no intermediate texture, encoding directly into the current UI pass, uses `GpuView` (a `u64` slot number, paired with an explicitly registered `SceneGpuRenderer`).
-- Declaration and execution are decoupled: GPU slot declarations live in `nana-ui-runtime` (no WGPU dependency), while actual pipeline sampling and recording live in `nana-ui`.
+## The common structure
 
-## The common structure of the four flows
-
-Stack the four flows above and you see the same five-layer funnel across NanaUI:
-
-| Stage | Layer | Structural trait |
+| Stage | Layer | Shared action |
 | --- | --- | --- |
-| **1. External input / production** | Outermost (application, OS) | Shapes vary: native window events, strings, styled text, GPU textures |
-| **2. Canonical lowering** | Boundary crates (`input` / `text` / `gpu` / `css`) | Translated once at the boundary into framework contracts: `CanonicalInputEvent`, `TextSource`, `TextureSlot`, `LayoutStyle` |
-| **3. Authoritative convergence** | `nana-ui-runtime` (`UiWorld`) | All converge into node state on the retained tree and atomic `UiMutation` |
-| **4. Scene projection** | `nana-ui-scene` (`UiScene`) | A single bounded `flush` transaction completes layout, hit testing, accessibility and incremental drawing-graph updates |
-| **5. Presentation within the frame** | `nana-ui` (`SceneWgpuPainter`) | Recorded in document order into the host-owned `FrameContext` and submitted on screen |
+| External input | Application, OS, GPU producer | Produce business events, text, fonts, textures, or frames |
+| Boundary lowering | Input, text, CSS, GPU contracts | Translate into validated framework types |
+| Authority | `nana-ui-runtime` | Write `UiWorld` or read logical state directly |
+| Scene projection | `nana-ui-scene` | Incrementally produce pure-data `UiScene` and `FramePlan` |
+| Frame presentation | `nana-ui` / host | Record, submit, and present on the host's device and frame |
 
-**Boundary crates only translate, the authoritative state lives only in `UiWorld`, and on-screen presentation happens only in `SceneWgpuPainter`.** Hold on to that sentence and you can tell at once which layer any module sits in and who it answers to.
+One sentence captures the boundaries: **input is lowered at the edge, `UiWorld` owns state, `UiScene` describes drawing, and the host owns the device and submission.**
 
-## Read next
+## Continue reading
 
-- [Retained tree: UiWorld](/learn/runtime-tree) · [Scene extraction](/learn/scene-extraction): the internals of the convergence point and drawing-graph projection
-- [GPU and frame lifecycle](/learn/gpu-frame): `FrameContext`, the upload ring, submission order and the 35-step redraw total order
-- [How it works (reference)](/reference/how-it-works): the same runtime model for application developers
+- [Retained tree: UiWorld](/learn/runtime-tree) · [Scene extraction](/learn/scene-extraction)
+- [GPU and frame lifecycle](/learn/gpu-frame)
+- [How the framework works](/reference/how-it-works) · [A frame's lifecycle](/architecture/frame)

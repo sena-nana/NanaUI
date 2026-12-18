@@ -2,6 +2,19 @@
 
 `heading_row(title, tools)` 是分组或卡片的标题行：左边是标题，右边是一组标题工具。它是 `view::marks` 里的视图，由 `Stack` 拼成，不是注册控件，没有模板标签。
 
+## 工作逻辑
+
+控件只声明内容、尺寸和对齐约束；盒模型由 Runtime 求解，文本排版由唯一的 nana-text 完成。
+
+```mermaid
+flowchart LR
+  Content["应用内容与布局属性"] --> Widget["heading_row"]
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["Runtime 布局 / 命中"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## 基本用法
 
 ```rust
@@ -58,4 +71,4 @@ heading_row(
 
 ## 参见
 
-[版式与组合](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md) · [ScrollView](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scroll-view.md) · [IconButton](https://github.com/sena-nana/NanaUI/blob/main/docs/components/icon-button.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[版式与组合](/guide/composition) · [ScrollView](/components/scroll-view) · [IconButton](/components/icon-button) · [总览](/components/)

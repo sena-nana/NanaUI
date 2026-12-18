@@ -4,6 +4,17 @@ NanaUI 面向原生桌面软件：标题栏、系统毛玻璃材质与高 DPI �
 
 你的应用拥有 `Window` 与 `Surface`。调用 `run_runtime(WindowDescriptor::new("标题"))` 会创建主窗口、初始化进程唯一的 `GpuContext` 并启动事件循环；后续附加窗口共享同一份 `GpuContext` 与组件注册表，但每扇窗口各自独立持有 Surface、输入端点、IME 会话、文档与渲染目标。原始窗口句柄（`HWND` / `NSWindow`）严格封闭在 `nana-window` 内，普通控件永远拿不到句柄。完整技术合同见 [窗口参考](../reference/window.md)。
 
+```mermaid
+flowchart LR
+  App["应用：业务状态、路由、区域内容"] --> Platform["nana-ui-platform<br/>WindowDescriptor / Event / Command"]
+  Platform --> Window["nana-window<br/>原生窗口、材质、chrome、IME"]
+  Window --> Host["nana-ui 宿主适配"]
+  Host --> Runtime["nana-ui-runtime<br/>布局、输入路由、焦点"]
+  Host --> GPU["nana-gpu<br/>GpuContext / FrameContext"]
+  Runtime --> Scene["nana-ui-scene"]
+  Scene --> Host
+```
+
 ## 自绘标题栏与客户区 Chrome
 
 默认配置下窗口使用自绘标题栏（`AppTitleBar`，标准高度 `36 px`）：由左侧（`leading`）、中间标题（`center`）、右侧业务槽位（`trailing`）与窗口控制按钮（`controls`）组成：

@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 NanaUI's facade crate and the single crate applications depend on directly.
 
-It provides application entry points (`NanaApplication`, `RuntimeApplication`, `RuntimeProgram`), the desktop host built on `winit` and `nana-window`, and `SceneWgpuPainter` for painting a `UiScene` into host WGPU frames. Controls, declarative views, and `AppContext` are re-exported through `nana_ui::runtime`, and `nana-gpu` contract types such as `GpuContext` and `FrameContext` are exposed here as well. Host textures and `CustomRenderNode` let GPU content enter the UI tree as ordinary nodes.
+It provides application entry points (`NanaApplication`, `RuntimeApplication`, `RuntimeProgram`), the desktop host built on `winit` and `nana-window`, and `SceneWgpuPainter` for painting a `UiScene` into host WGPU frames. Controls, declarative views, and `AppContext` are re-exported through `nana_ui::runtime`, and `nana-gpu` contract types such as `GpuContext` and `FrameContext` are exposed here as well. `GpuTextureView` host-texture nodes and `CustomRenderNode` let GPU content enter the UI tree as ordinary nodes.
 
 The retained tree, components, and layout live in [`nana-ui-runtime`](../nana-ui-runtime), and scene extraction lives in [`nana-ui-scene`](../nana-ui-scene); this crate wires them to native windows and the GPU.
 
@@ -35,7 +35,7 @@ cargo run -p nana-ui --example application-counter --features hosted,bundled-fon
 
 No features are enabled by default (`default = []`). Desktop applications typically enable `hosted` (plus `bundled-fonts`, `view-macro`, or any needed optional capabilities), or use `full` for the convenience desktop bundle.
 
-- `hosted`: desktop host including windows, surfaces, frame scheduling, and platform accessibility, implying `gpu`.
+- `hosted`: desktop host including windows, surfaces, frame scheduling, and platform accessibility. It implies `gpu` and `accesskit-tree`.
 - `gpu`: `SceneWgpuPainter`, host textures, frame exchange, and windowless output. Uses the platform's primary backend (`metal` on Apple, `dx12` on Windows, `vulkan` on Unix) unless combined with `wgpu-backends` or custom `wgpu` backend features.
 - `wgpu-backends`: enables the standard cross-platform WGPU backends (`dx12`, `vulkan`, `gles`, `metal`) when `gpu` is enabled.
 - `icu`: opt-in ICU4X locale formatting for numbers, dates, and plurals (`PlainFormatter` when disabled).

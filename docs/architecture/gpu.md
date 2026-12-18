@@ -37,15 +37,19 @@ let preview = cx
 
 整条数据流由四部分配合完成：
 
-```text
-GpuTextureView::new("preview")   ──► 界面树上的节点（参与布局、裁剪、命中）
-host_textures()                  ──► 用同一个字符串键 "preview" 登记槽位
-HostTexture                      ──► 包装带代际（generation）与版本（version）的 GpuTexture
-prepare_window_frame             ──► 在每帧 flush 前写入像素或替换纹理
+```mermaid
+flowchart LR
+  Producer["应用 / 外部生产者"] -->|写入或替换| Binding["HostTextureRegistry<br/>handle · generation · version"]
+  Binding -->|同一个槽名 preview| View["GpuTextureView"]
+  View --> Tree["UiWorld 节点<br/>布局、裁剪、命中"]
+  Tree --> Scene["flush → UiScene"]
+  Binding --> Painter["SceneWgpuPainter<br/>每帧解析槽位"]
+  Scene --> Painter
+  Painter --> Target["宿主当前帧"]
 ```
 
 - **前置参数校验**：`GpuContext::create_texture` 与 `write_texture` 在调用底层后端前就会校验设备代际、usage、尺寸上限与行字节对齐，出错直接返回结构化的 `GpuError`，绝不触发 WGPU 校验 panic。
-- **更新内容 vs 替换纹理**：可以通过 `registry.slot("preview")` 保留一份 `TextureSlot`。当同一张纹理的内容更新时调用 `invalidate()`；当纹理尺寸或对象本身更换时调用 `replace()`（递增 `generation`）——NanaUI 只会重建纹理绑定并唤醒引用了该槽位的窗口，**无需改动或重建 Runtime 节点**。
+- **更新内容 vs 替换纹理**：可以通过 `registry.slot("preview")` 保留一份 `TextureSlot`。当同一张纹理的内容更新时调用 `invalidate`；当纹理尺寸或对象本身更换时调用 `replace`。槽位绑定保存句柄身份、设备代际与内容的版本；`GpuTextureView` 只保存槽名，画家每帧解析槽位。NanaUI 会唤醒引用该槽位的窗口，**无需改动或重建 Runtime 节点**。
 - **按文档顺序采样与设备代际防护**：纹理在主渲染通道中按节点出现的顺序就地采样（渲染器键为 `"nana.host-texture"`），多层实时画面只需并排挂载多张 `GpuTextureView`。若设备发生丢失重建而某张 `HostTexture` 仍停留在旧的 `device_generation()`，painter 会以 `ScenePaintError::StaleHostTexture` 拒绝整帧，绝不把过期句柄送进新设备。
 - **按需读取实际绘制尺寸**：`HostTextureRegistry::painted_extent(slot)` 只读返回该槽位在最近一次完整绘制中各消费节点所需的最大物理像素尺寸（已计入 `ContentFit`、节点变换与 DPI 缩放），供生产端按真实清晰度准备纹理。
 

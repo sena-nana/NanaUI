@@ -2,20 +2,19 @@
 
 NanaUI's text measurement, OpenType shaping and retained text layout have a single authority, `nana-text`. Glyph rasterization, atlas packing and GPU painting are done by `SceneWgpuPainter::text` in `nana-ui` (`scene_paint/text/`). Measurement and painting share one process-wide engine instance (`text_engine.rs`), and the `NanaTextShaper` that `RuntimeDocument::flush` calls is its measurement entry point.
 
-```text
-Text node in UiWorld
-    │  NanaTextShaper (flush phase)
-    ▼
-nana-text               font matching → OpenType shaping (ShapedText) → line layout (TextLayout)
-    │  TextLayoutId generational handle stays on the node
-    ▼
-UiScene                 ScenePrimitiveKind::Text (carries the retained TextLayout directly)
-    │
-    ▼
-SceneWgpuPainter::text  glyph rasterization, multi-page atlas upload, painted into the current frame in document order
+```mermaid
+flowchart TD
+  Node["UiWorld text node<br/>source, style, revisions"] --> Shaper["NanaTextShaper<br/>measure during flush"]
+  Shaper --> Font["nana-text: font matching and fallback"]
+  Font --> Shape["OpenType / BiDi shaping<br/>ShapedText"]
+  Shape --> Layout["Line breaking, alignment, ellipsis<br/>TextLayout"]
+  Layout --> Handle["TextLayoutId generational handle on the node"]
+  Handle --> Extract["UiScene text primitive"]
+  Extract --> Atlas["SceneWgpuPainter::text<br/>glyph raster and atlas"]
+  Atlas --> Frame["Current host frame"]
 ```
 
-For the full details on cache keys, CJK punctuation compression and the evaluation corpus, see the maintainer documents [Text engine](../reference/text-engine.md) and [Learn the architecture: text engine](/learn/text-engine).
+For the full details on cache keys, CJK punctuation compression and the evaluation corpus, see the maintainer documents [Text engine](../reference/text-engine.md) and [Module: text engine](/learn/text-engine).
 
 ## Engine responsibilities and the three-stage pipeline
 
@@ -23,10 +22,14 @@ For the full details on cache keys, CJK punctuation compression and the evaluati
 
 A run of text goes from style to layout through three strictly decoupled stages:
 
-```text
-1. Font matching (FontSystem)  : TextStyle → FontQuery → FontSelection → FontAssignment
-2. Text shaping (Shaper)       : segment by grapheme cluster / Script / BiDi → HarfRust shaping → immutable ShapedText
-3. Paragraph layout (Layouter) : ShapedText + TextConstraints → single-line fast path or UAX #14 wrapping → immutable TextLayout
+```mermaid
+flowchart LR
+  A["TextStyle"] --> B["Font query and fallback chain"]
+  B --> C["Grapheme / script / BiDi segmentation"]
+  C --> D["HarfRust OpenType shaping"]
+  D --> E["Immutable ShapedText"]
+  E --> F["Constraints and UAX #14 line breaking"]
+  F --> G["Immutable TextLayout"]
 ```
 
 - **Stage 1: font selection and coverage fallback**. The font layer reduces the style to one query, selects a primary font and a fallback chain, and assigns text ranges to concrete faces by `cmap` coverage. Variation axes the font does not have are skipped safely, never misreported or rewritten as `wght`. If the face chosen by coverage still produces `.notdef` missing glyphs after shaping, the shaper automatically retries with a candidate font.

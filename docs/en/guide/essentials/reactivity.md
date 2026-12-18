@@ -61,9 +61,9 @@ A signal created in a mount closure, an `each` row or a `when` branch belongs to
 
 ## Nested state
 
-When anything inside `Signal<App>` changes, every place that read it reruns. For nested state use `store`, which tracks each path separately. See [Store](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/store.md).
+When anything inside `Signal<App>` changes, every place that read it reruns. For nested state use `store`, which tracks each path separately. See [Store](/guide/scaling/store).
 
-To hand a value down to a lower view, use [Provide / inject](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/components/provide.md). To derive from a signal, use [Computed values](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/computed.md). To do one thing when a dependency changes, use [Watchers](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/watch.md).
+To hand a value down to a lower view, use [Provide / inject](/guide/components/provide). To derive from a signal, use [Computed values](/guide/essentials/computed). To do one thing when a dependency changes, use [Watchers](/guide/essentials/watch).
 
 ## Next steps
 

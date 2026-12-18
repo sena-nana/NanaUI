@@ -2,6 +2,19 @@
 
 `ScrubField` 是专业工具属性面板里那种「在数字上左右拖动改值」的字段。DCC、CAD 和音频软件的属性面板都用这种字段。它没有模板标签，用 `scrub_field(值)` 或 `widget(ScrubField::new(值))` 放进视图；需要保留超出显示精度的连续浮点值时，用 `ScrubField::continuous(值)` 或 `.continuous(true)`。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["ScrubField"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 ```rust
@@ -99,4 +112,4 @@ widget(
 
 ## 参见
 
-[NumberInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/number-input.md) · [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[NumberInput](/components/number-input) · [RangeField](/components/range-field) · [总览](/components/)

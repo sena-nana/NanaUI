@@ -12,21 +12,26 @@ For concrete function signatures, see [Application API](application-api.md). For
 
 ## Responsibilities and ownership boundaries
 
-```text
-Application
-  ├─ Application state, configuration storage, authentication, and navigation routing
-  ├─ The concrete content shown in each Region / Dock pane / AreaLayout area
-  ├─ Which texture the current frame's shader or viewport renders into
-  └─ Window and Dock layout restoration: managed by the application, or handed to the framework's ViewStateStore through persist_key (the physical backend is injected by the host)
-
-NanaUI (Runtime + Scene + Painter)
-  ├─ Control semantics, assembly, and interaction state
-  ├─ Layout solving, scrolling, hit testing, focus chain, IME, and incremental accessibility projection
-  └─ Extracts dirty nodes into the UiScene, which SceneWgpuPainter paints into the host's Surface
-
-nana-window (platform-native boundary)
-  ├─ System materials (Vibrancy / Mica / Acrylic), title bar dragging, and client-area chrome
-  └─ Isolates raw window handles (HWND / NSWindow); ordinary controls never get a native handle
+```mermaid
+flowchart LR
+  subgraph App["Application: business and content"]
+    State["Business state, configuration, navigation routing"]
+    Content["Content inside Region / Dock / AreaLayout"]
+    Producer["Texture producers for live content"]
+  end
+  subgraph Framework["NanaUI: semantics, layout, drawing"]
+    Runtime["UiWorld<br/>controls, layout, hits, focus, IME, accessibility"]
+    Scene["UiScene<br/>pure-data draw graph and FramePlan"]
+    Painter["SceneWgpuPainter<br/>records the host frame"]
+  end
+  subgraph Native["Platform-native boundary"]
+    Window["nana-window<br/>materials, title bar, scaling, IME"]
+  end
+  State --> Runtime
+  Content --> Runtime
+  Producer --> Painter
+  Runtime --> Scene --> Painter
+  Window --> Painter
 ```
 
 `Workspace`, `Dock`, `AreaLayout`, and `Settings` provide a reusable skeleton for a desktop shell (regions, splitters, collapsing, tabs), but which documents, resource lists, or preview viewports go into each region is always up to your application.
@@ -53,19 +58,20 @@ Control interactions bind directly to view nodes (such as `.on_activate(...)` or
 
 ## Execution order within a frame
 
-![One Frame in NanaUI](../../assets/diagrams/frame-lifecycle.en.svg)
-
 In `run_runtime` (`run_runtime_with` with default options), each window that needs a redraw advances through these 8 steps in order:
 
-```text
-1. Drain dispatch_program messages → RuntimeProgram::update
-2. prepare_window_frame        → the application prepares the latest textures to sample this frame
-3. RuntimeDocument::flush      → style, text shaping, layout, hit index, accessibility, and incremental Scene extraction
-4. Acquire Surface + external resource production → compile the FramePlan, sharing one host encoder (on failure the whole frame is discarded and rolled back)
-5. SceneWgpuPainter::paint_target → record visible primitives into the target in document order
-6. queue.submit + present      → one submit and present per target
-7. window_frame_presented      → only now can textures retired in the previous frame be released safely
-8. bind_window                 → bind follow-up content to newly ready windows as needed
+```mermaid
+sequenceDiagram
+  participant App as Application
+  participant Host as Host scheduling
+  participant Doc as RuntimeDocument
+  participant GPU as FrameContext / Surface
+  Host->>App: update and prepare_window_frame
+  Host->>Doc: flush
+  Doc-->>Host: UiScene delta and FramePlan inputs
+  Host->>GPU: record resources and UI in one submit
+  GPU-->>Host: present complete
+  Host->>App: window_frame_presented / bind_window
 ```
 
 - **No empty frames without changes**: when the tree has not changed, `flush` is a microsecond-level no-op, and the host does not paint empty frames. Static windows stay at `FrameDemand::OnDemand`.
@@ -99,7 +105,7 @@ The default animation class for each property is determined by `AnimatableProper
 
 ## How live content mounts into the tree
 
-The default product path renders live content into a sampleable texture, mounts a `GpuTextureView` in the tree, and registers it in `host_textures()` under **the same string slot name**. For multiple layers of content, just mount several adjacent `GpuTextureView`s. `Video` likewise uses the `video:{id}` host texture slot (with a slot, the poster is not layered on top). To change a texture's size or object, increment `generation`; never destroy and rebuild the Runtime node.
+The default product path renders live content into a sampleable texture, mounts a `GpuTextureView` in the tree, and registers it in `host_textures()` under **the same string slot name**. For multiple layers of content, just mount several adjacent `GpuTextureView`s. `Video` likewise uses the `video:{id}` host texture slot (with a slot, the poster is not layered on top). Replace or invalidate the slot when the texture changes; never destroy and rebuild the Runtime node.
 
 Use `GpuView` only when there is no intermediate texture at all and content must be drawn directly into the current UI render pass (it matches a registered `SceneGpuRenderer` by a `u64` slot number, unlike the string keys of `HostTextureRegistry`). For the detailed integration contract, see [Live GPU Content](gpu.md).
 

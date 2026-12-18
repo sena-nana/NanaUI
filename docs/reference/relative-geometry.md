@@ -2,7 +2,7 @@
 
 一棵子树换了位置，只改它根上的一个偏移：布局、命中索引、提取与 Scene、painter、无障碍都把盒子里的东西存在盒子自己的坐标里，绝对位置在读的时候沿参照系链求和得到。一次编辑的代价因此跟真正变了的东西成正比，而不是跟被挪动的节点数成正比。
 
-本文描述现在的规则：每个子系统在平移、改尺寸、改变换时处理谁，哪些情况仍按节点或整棵处理、为什么，代码在哪，以及改动时要守的冷对照。各阶段的基准数字见 [资源预算 · CPU 时间](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-时间)，演进见文末。
+本文描述现在的规则：每个子系统在平移、改尺寸、改变换时处理谁，哪些情况仍按节点或整棵处理、为什么，代码在哪，以及改动时要守的冷对照。各阶段的基准数字见 [资源预算 · CPU 时间](/reference/resource-budgets#cpu-时间)，演进见文末。
 
 ## 1. 原则
 
@@ -130,7 +130,7 @@ abs(child) = abs(frame) + local(child)
 
 发布时（`publish_layout_results`）：
 
-- 结果投影出新几何（`layout_result_projects_new_geometry`：自身盒子、内边距盒、内容盒、基线、溢出、滚动、裁剪、参与方式、自己的片段与部件，）时标 INPUT | RENDER | ACCESSIBILITY；变化超出滚动范围、溢出与基线（`layout_result_reshapes`）时另标 `DirtyMask::RESHAPED`，进 `SystemWork::layout_reshaped`，无障碍据此判断裁剪盒是否还按原来的盒子裁剪。
+- 结果投影出新几何（`layout_result_projects_new_geometry`：自身盒子、内边距盒、内容盒、基线、溢出、滚动、裁剪、参与方式、自己的片段与部件）时标 INPUT | RENDER | ACCESSIBILITY；变化超出滚动范围、溢出与基线（`layout_result_reshapes`）时另标 `DirtyMask::RESHAPED`，进 `SystemWork::layout_reshaped`，无障碍据此判断裁剪盒是否还按原来的盒子裁剪。
 - 子节点只在父级盒子里挪动（固定高度的列里首行加高）时父级的结果不变：结果不记子节点放置，`layout_result_geometry_current` 只核对被覆盖的子节点仍是本节点的、参照系是本节点、盒子仍在 `overflow` 之内，成立就沿用上一份，不重建、不标脏。子节点伸出或缩回时 `overflow` 变，按上一条投影。结果重建了却投影不出自己的新东西时仍**只标 RENDER**：提取给它的记录带着结果，否则 Scene 会一直留着旧的那份。
 
 样式写入时（`restyle`）：只由布局解析的字段里，渲染器会从记录带的样式（`ExtractedNode::source_style`）读的全集由 `record_style_read_differs` 列出：`position`（是否跟随滚动、固定在窗口或吸顶，是否脱离流）；`overflow_x` / `overflow_y`（裁什么、是否滚动、吸顶盒向上找滚动口到哪为止）；`display` 是否为 `Inline`（吸顶盒与滚动口之间的行内盒不作它的包含块）；物理 padding（`padding` 与四边：文字画在盒内何处、绕内容盒变换的支点）；以及吸顶盒（`position: sticky`）自己的 inset（`offset_*`）、margin（`margin` 与四边）和 `logical_edges`（吸在哪、离包含块边缘多远）。写入改了其中一项，就给被写的节点标 RENDER，不论盒子动没动；只标这一个节点，不标子树。非吸顶盒的 inset 与 margin 没有渲染器读——布局已经把它们解析成盒子的位置——所以逐帧写 inset 挪盒子只按移动交回，不重建图元；盒子变成吸顶时 `position` 变了，记录在那一刻带着当前的 inset 与 margin 重新提取。其余只由布局解析的字段（尺寸与约束、gap、对齐、流、网格、书写方向、`anchor`）照旧不标：盒子因此变了尺寸会在发布时另标，只挪了位置按移动沿用记录，没变就什么都不交回，记录里这些字段留着提取时的值。光标与 `inert` 同样不标 RENDER，效果相同的写入（同一布局换一种写法）什么都不标。渲染器（Scene、painter）要从记录里读名单外的布局字段时，必须先把它加进 `record_style_read_differs`，否则读到的可能是上次写入之前的值。测试与 `layout-verify` 构建里，`check_records_kept_unmarked` 把渲染器留着、这次没交回的每条记录与冷提取比对：样式逐字段比，只放行名单外的布局字段、光标、`inert`，以及 `KEPT_RECORD_UNCHECKED` 列出的字段。
@@ -392,7 +392,7 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 - 运行时的单元测试本身就是 `cfg(test)`，冷对照都在跑；Scene 的集成测试只有带 `nana-ui-runtime/layout-verify` 时才在里面跑运行时的冷对照；`rich-text` 打开 Markdown 那几页。
 - `nana-ui` 的 `scene_paint` 在 `gpu` 后面，不带 feature 时匹配 0 条也显示通过。
 - 快照预期零像素变化（`gallery-sidebar-collapsed-dark` 是已知抖动）。
-- 成本：`perf/micro/stack-depth` 下 `PRINT_STAGES=1 cargo run --release -- edits 2000 height`，以及 `width`、`transform`、`scale` 和 `CONTROLS=1`、`MIXED=1`、`SCROLLED=1`、`ROTATED=1`、`VISIBLE=1`、`OPEN_SELECT=1` 各页；与基线提交交替 8 轮、每轮交换先后读最小值，指令数取 `RUNS=240` 与 `RUNS=40` 两次 `/usr/bin/time -l` 之差除以 200。`PRINT_COUNTERS=1` 打印最后一次编辑的工作计数。结果写进 [资源预算](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-时间)。
+- 成本：`perf/micro/stack-depth` 下 `PRINT_STAGES=1 cargo run --release -- edits 2000 height`，以及 `width`、`transform`、`scale` 和 `CONTROLS=1`、`MIXED=1`、`SCROLLED=1`、`ROTATED=1`、`VISIBLE=1`、`OPEN_SELECT=1` 各页；与基线提交交替 8 轮、每轮交换先后读最小值，指令数取 `RUNS=240` 与 `RUNS=40` 两次 `/usr/bin/time -l` 之差除以 200。`PRINT_COUNTERS=1` 打印最后一次编辑的工作计数。结果写进 [资源预算](/reference/resource-budgets#cpu-时间)。
 
 ### 9.4 变异实验
 
@@ -451,4 +451,4 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 | 2572617f5 | 接回合并 3fab98a65 丢掉的 `non_scroll_hit_dirty` 判定与清空：滚动容器同帧改盒子不再走滚动快路径 |
 | 36c731159、62a76afe6 | 滚回原点时贴住过的粘性节点重新投影；粘性偏移进命中条目的 `origin`：贴住的粘性盒子只重建自己一个条目，一次滚动的命中成本不随粘性分支里的盒子数增长 |
 
-各阶段的基准见 [资源预算 · CPU 时间](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-时间)。逐项的做法与变异实验记录在各提交的提交信息里，以及当时版本的本文（`git show <提交>:docs/reference/relative-geometry.md`）。
+各阶段的基准见 [资源预算 · CPU 时间](/reference/resource-budgets#cpu-时间)。逐项的做法与变异实验记录在各提交的提交信息里，以及当时版本的本文（`git show <提交>:docs/reference/relative-geometry.md`）。

@@ -4,6 +4,18 @@
 
 模板里的标签是 `<EmptyState>`。子文本和 `title` 都写成这一个字段。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["EmptyState"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 :::api
@@ -42,7 +54,7 @@ empty_state("还没有文件")
 
 ## 空列表
 
-列表完全为空时，往往和 `v-if` 一起用；跟着数据出现或消失的写法见 [视图写法](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view.md)。
+列表完全为空时，往往和 `v-if` 一起用；跟着数据出现或消失的写法见 [视图写法](/guide/essentials/view)。
 
 ## 布局
 
@@ -77,4 +89,4 @@ empty_state("还没有文件")
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

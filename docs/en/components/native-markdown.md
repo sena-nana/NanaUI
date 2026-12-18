@@ -4,6 +4,18 @@
 
 There is no `<NativeMarkdown>` in the control table.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["NativeMarkdown"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 `NativeMarkdown::new()` is an empty document.
@@ -48,7 +60,7 @@ The source is kept in the control so you can read it again.
 
 ## Diagrams and formulas
 
-Mermaid fences and formula fences are drawn by the control itself: formulas with RaTeX, diagrams with the native diagram engine (see [Native diagram engine](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagram-engine.md)), with colours following the theme.
+Mermaid fences and formula fences are drawn by the control itself: formulas with RaTeX, diagrams with the native diagram engine (see [Native diagram engine](/reference/diagram-engine)), with colours following the theme.
 
 Both kinds of fence also offer a presenter slot carrying the source. `MERMAID_PRESENTER` is `"mermaid"` and `MATH_PRESENTER` is `"math"`. A host that wants its own presentation can take over by this identity; the diagram slot also carries an accessible name and description.
 
@@ -113,4 +125,4 @@ Selection hangs off an internal `TextSelectionGroup` and is compared by identity
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

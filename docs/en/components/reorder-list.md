@@ -2,6 +2,19 @@
 
 `ReorderList` is selection and dragging on a vertical list. It reports "the value that moved, and the value after it"; it does not change item order itself. Order, grouping and persistence are yours.
 
+## How it works
+
+The control reads the application-provided model and reports user intent. It does not reorder data, read paths, or persist state internally.
+
+```mermaid
+flowchart LR
+  Model["Application data model"] --> Widget["ReorderList"]
+  Widget --> View["Visible rows and layout"] --> Scene["UiScene"]
+  Input["Select / expand / reorder / resize"] --> Widget
+  Widget -->|"row key or index event"| App["Application updates model"]
+  App --> Model
+```
+
 ## Basic usage
 
 There is no `<ReorderList>` in the control table.
@@ -207,4 +220,4 @@ Pointer coordinates are unprojected through the list's layout coordinates before
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

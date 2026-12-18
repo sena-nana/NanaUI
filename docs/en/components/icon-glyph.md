@@ -4,6 +4,19 @@
 
 The template tag is `<Icon icon={…} />` (`view::icon(icon)`). As an inline child inside `<Button>`, `<Chip>`, `<ListItem>`, `<ActionMenuItem>`, `<Text>`, or `<Inline>`, `IconVisual` aligns by its bottom edge (`aligns_by_bottom_edge`).
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["IconGlyph"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 `IconGlyph::new(icon)` / `icon(icon)` takes a `nana_ui::runtime::Icon`.

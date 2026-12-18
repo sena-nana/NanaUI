@@ -70,7 +70,7 @@ each(items, |item| item.id, |item| text(item.title.clone())).transition(
 
 Virtual lists (`each_virtual`) are not supported. Rows scrolled out of the viewport must be reclaimed immediately anyway, and wrapping one in `<Transition>` is an error when the template compiles.
 
-Class names can be written on both tags; they land on the column container the tag wraps, not on each row. See the enter/leave section of [Declarative views](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md).
+Class names can be written on both tags; they land on the column container the tag wraps, not on each row. See the enter/leave section of [Declarative views](/reference/reactive-view).
 
 ## Next steps
 

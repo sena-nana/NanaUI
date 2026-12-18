@@ -52,7 +52,7 @@ Components compiled in the same batch match parameters by prop name, not by writ
 
 A child component declares a view parameter such as `header: impl IntoView` and places it in its template with `<slot name="header"/>`. `<slot/>` places `children`. The parent writes `<template #header>…</template>`. `#default` equals the remaining children. Slot content is passed by value, can be placed only once, and has no fallback content.
 
-`ref="name"` writes the node id into `let name = node_ref();` in the script. `on_mount(move |cx| …)` runs after the view enters the tree; use it to focus or read layout. A `key` on a component lands on its first root node. Tags not in this batch call the same-named `#[component]` Rust function under the `view!` rules, passing arguments by attribute name (see [Composing views](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view-functions.md)).
+`ref="name"` writes the node id into `let name = node_ref();` in the script. `on_mount(move |cx| …)` runs after the view enters the tree; use it to focus or read layout. A `key` on a component lands on its first root node. Tags not in this batch call the same-named `#[component]` Rust function under the `view!` rules, passing arguments by attribute name (see [Composing views](/guide/essentials/view-functions)).
 
 `<style>` is component-scoped by default whether or not `scoped` is written; use `<style global>` or a standalone `stylesheet!` for explicit global styles, all compiled at build time. Elements also support inline `style="..."` attributes (composed at Layer 2). Templates still follow Rust ownership: when the same value is passed to a component and also used by an event closure, write `todo.clone()`.
 
@@ -66,7 +66,7 @@ A signal that is never written and never passed out is folded to `constant(…)`
 
 Visible static dependencies are wrapped in `__checked`. In debug builds every run checks that the signals actually read do not exceed the declared ones, and a mismatch reports `runtime.reactive.static_deps_mismatch`. In release the closure is returned as-is, so correctness does not rest on this scan. Rerunning a node whose value did not change costs about 70 ns.
 
-When only static text or static `<style>` properties in a `.vue` file change, write `Compiler::new(..).hot(debug)` in the build script and a running window can swap the text or style patches in place. See [Hot reload](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/hot-reload.md).
+When only static text or static `<style>` properties in a `.vue` file change, write `Compiler::new(..).hot(debug)` in the build script and a running window can swap the text or style patches in place. See [Hot reload](/guide/scaling/hot-reload).
 
 ## How it compares with hand-written code
 
@@ -74,9 +74,9 @@ When only static text or static `<style>` properties in a `.vue` file change, wr
 
 Conditional classes are about 11% slower to toggle than a hand-written `FieldWrite`: a rerun has to compute the class mask and look up the `StyleSite`. In debug, `hot(true)` adds one table read per purely static text node. Measured on its own in release, that generated code adds 1 effect and about 315–330 B resident per row, and mounts about 3% slower. The build script compiles 9 `.vue` files in about 0.25 s.
 
-When building trees only from Rust types, `view!` or `.vue`, built-in controls are registered on demand by default and unused controls are tree-shaken automatically with no extra configuration. For size figures see [Extending controls](https://github.com/sena-nana/NanaUI/blob/main/docs/en/guide/components/registry.md).
+When building trees only from Rust types, `view!` or `.vue`, built-in controls are registered on demand by default and unused controls are tree-shaken automatically with no extra configuration. For size figures see [Extending controls](/guide/components/registry).
 
-The contract and measurement conditions are in [Declarative views](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/reactive-view.md).
+The contract and measurement conditions are in [Declarative views](/reference/reactive-view).
 
 ## Next steps
 

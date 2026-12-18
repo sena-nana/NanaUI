@@ -2,6 +2,18 @@
 
 `callout(icon, tone, text)` 是按 `StatusTone` 着色的提示条：一枚图标、一段文字，可选一个行尾动作。它是 `view::marks` 里的视图，不是注册控件。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["callout"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 ```rust
@@ -22,7 +34,7 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "模型还没有优化，首�
 | `callout(..)` | 浅色调底色，自带内边距，正文字号 | 需要注意但不打断操作：配置不完整、功能受限 |
 | `callout(..).quiet()` | 没有底色，不带水平内边距，字小一号、偏淡，图标对齐首行文字 | 已在内容线上的块里的一行说明 |
 
-`.quiet()` 不带水平内边距，因为它放进的块已经有内容线（见[版式与组合](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md#内容线)）。把它放在没有内边距的容器里，它会贴边。
+`.quiet()` 不带水平内边距，因为它放进的块已经有内容线（见[版式与组合](/guide/composition#内容线)）。把它放在没有内边距的容器里，它会贴边。
 
 ## 行尾动作与底部动作
 
@@ -46,4 +58,4 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "模型还没有优化，首�
 
 ## 参见
 
-[版式与组合](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md) · [Toast](https://github.com/sena-nana/NanaUI/blob/main/docs/components/toast.md) · [EmptyState](https://github.com/sena-nana/NanaUI/blob/main/docs/components/empty-state.md) · [StatusBadge](https://github.com/sena-nana/NanaUI/blob/main/docs/components/status-badge.md)
+[版式与组合](/guide/composition) · [Toast](/components/toast) · [EmptyState](/components/empty-state) · [StatusBadge](/components/status-badge)

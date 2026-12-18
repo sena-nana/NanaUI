@@ -6,6 +6,17 @@ title: Reading the Code
 
 This chapter answers a practical question: **faced with a repository of 26 crates under `crates/` (25 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
 
+```mermaid
+flowchart LR
+  Map["Module map"] --> Flow["End-to-end flows"]
+  Flow --> Tree["nana-ui-runtime<br/>UiWorld"]
+  Tree --> Scene["nana-ui-scene<br/>UiScene"]
+  Scene --> GPU["nana-gpu / nana-ui"]
+  Tree --> Text["nana-text"]
+  Tree --> Input["nana-ui-input"]
+  GPU --> Evidence["Read-only commands and tests"]
+```
+
 ## Step one: read these five short documents in order
 
 Before diving into source files thousands of lines long, spend 20 minutes building a global coordinate system in this order:
@@ -41,18 +52,18 @@ NanaUI/
 ### Route 1: the rendering path of a frame (state → pixels)
 
 1. Read "Flow 1" in [End-to-End Data Flow](/learn/flows) and the "A frame" section of [How the Framework Runs](/reference/how-it-works).
-2. Read [Scene Extraction](/learn/scene-extraction). Corresponding source: `crates/nana-ui-scene/src/runtime_document.rs:109` (`RuntimeDocument::flush`) and `crates/nana-ui-scene/src/scene.rs:1672` (`UiScene::apply_delta`).
-3. Read [GPU and Frame Lifecycle](/learn/gpu-frame). Corresponding source: `crates/nana-gpu/src/context.rs` (`GpuContext`), `crates/nana-gpu/src/frame.rs` (`FrameContext`), `crates/nana-ui/src/scene_paint/mod.rs` (`SceneWgpuPainter`), and `crates/nana-ui/src/scene_host/present.rs:114` (the 35-step total order of the host `redraw`).
+2. Read [Scene Extraction](/learn/scene-extraction). Corresponding source: `crates/nana-ui-scene/src/runtime_document.rs` (`RuntimeDocument::flush`) and `crates/nana-ui-scene/src/scene.rs` (`UiScene::apply_delta`).
+3. Read [GPU and Frame Lifecycle](/learn/gpu-frame). Corresponding source: `crates/nana-gpu/src/context.rs` (`GpuContext`), `crates/nana-gpu/src/frame.rs` (`FrameContext`), `crates/nana-ui/src/scene_paint/mod.rs` (`SceneWgpuPainter`), and `crates/nana-ui/src/scene_host/present.rs` (the 35-step total order of the host `redraw`).
 
 ### Route 2: the retained tree and incremental layout (mutation → geometry)
 
-1. Read [Retained Tree: UiWorld](/learn/runtime-tree). Start with the `UiMutation` enum at `crates/nana-ui-runtime/src/mutation.rs:15` to see the full vocabulary of operations the retained tree allows, then go to `world/mutation.rs:2915` for `UiWorld::commit`.
-2. Read [Layout Engine](/learn/runtime-layout). Start from `crates/nana-ui-runtime/src/layout_engine.rs:89` (`RuntimeLayoutEngine`) and `layout_frontier.rs` (dependency graph and incremental seed propagation) to see how incremental layout relays out only the affected subtrees.
+1. Read [Retained Tree: UiWorld](/learn/runtime-tree). Start with the `UiMutation` enum at `crates/nana-ui-runtime/src/mutation.rs` to see the full vocabulary of operations the retained tree allows, then go to `world/mutation.rs` for `UiWorld::commit`.
+2. Read [Layout Engine](/learn/runtime-layout). Start from `crates/nana-ui-runtime/src/layout_engine.rs` (`RuntimeLayoutEngine`) and `layout_frontier.rs` (dependency graph and incremental seed propagation) to see how incremental layout relays out only the affected subtrees.
 
 ### Route 3: input routing (native event → callback)
 
 1. Read [Input Path](/learn/runtime-input).
-2. Open `crates/nana-ui-input/src/canonical.rs:44` (`CanonicalInputEvent` and `InputEndpoint`), then jump straight to the repository's single routing entry point, `crates/nana-ui-runtime/src/framework/input.rs:397` (`AppContext::route_input`), and the four dispatch chains in `framework/input/dispatch.rs`.
+2. Open `crates/nana-ui-input/src/canonical.rs` (`CanonicalInputEvent` and `InputEndpoint`), then jump straight to the repository's single routing entry point, `crates/nana-ui-runtime/src/framework/input.rs` (`AppContext::route_input`), and the four dispatch chains in `framework/input/dispatch.rs`.
 
 ## Run minimal examples and watch for yourself
 

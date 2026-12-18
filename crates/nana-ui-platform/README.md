@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 The layer between NanaUI and the host platform that holds no native handles: window contracts, path spelling, application directories, and host services for clipboard, HTTP(S), WebSocket, and file persistence.
 
-`WindowDescriptor`, `WindowEvent`, and `WindowId` describe window-open requests and results, and are data only. The `path` module (`nana_ui::path` in applications) owns shared path spelling: `normalize_path` never touches the disk, `canonicalize_path` is called only on I/O threads, and the text produced by `display_path` is for display only and must never be written back into settings or used to open files. `ApplicationPaths::resolve` maps data, config, cache, log, and other directories onto the current platform. The crate also re-exports the input contract of [`nana-ui-input`](../nana-ui-input) unchanged.
+`WindowDescriptor`, `WindowEvent`, and `WindowId` describe window-open requests and results, and are data only. The `path` module (`nana_ui::path` in applications) owns shared path spelling: `normalize_path` never touches the disk, `canonicalize_path` is called only on I/O threads, and `display_path` produces display-only text that must never be written back into settings or used to open files. Width-aware read-only path summaries are Runtime `PathText`, which also carries the full value for tooltips. `ApplicationPaths::resolve` maps data, config, cache, log, and other directories onto the current platform. The crate also re-exports the input contract of [`nana-ui-input`](../nana-ui-input) unchanged.
 
 Native windows, system materials, and title bars are carried out in [`nana-window`](../nana-window); input routing is in `nana-ui-runtime`.
 

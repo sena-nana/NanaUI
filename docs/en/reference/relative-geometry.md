@@ -2,7 +2,7 @@
 
 A subtree changes position and only one offset at its root changes: layout, the hit index, extraction and Scene, the painter, and accessibility all store what is inside a box in that box's own coordinates, and absolute positions are summed along the reference frame chain when read. The cost of one edit is therefore proportional to what actually changed, not to the number of nodes that moved.
 
-This page describes the current rules: who each subsystem handles on translation, resize, and transform change, which cases are still handled per node or per whole subtree and why, where the code is, and the cold comparison to keep when changing it. Per-stage benchmark numbers are in [Resource budgets · CPU time](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-time); the evolution is at the end.
+This page describes the current rules: who each subsystem handles on translation, resize, and transform change, which cases are still handled per node or per whole subtree and why, where the code is, and the cold comparison to keep when changing it. Per-stage benchmark numbers are in [Resource budgets · CPU time](/reference/resource-budgets#cpu-time); the evolution is at the end.
 
 ## 1. Principles
 
@@ -392,7 +392,7 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 - The runtime's unit tests are already `cfg(test)`, so the cold comparisons all run; the Scene integration tests run the runtime's cold comparisons inside only with `nana-ui-runtime/layout-verify`; `rich-text` turns on the Markdown pages.
 - `nana-ui`'s `scene_paint` sits behind `gpu`; without the feature, matching 0 tests still shows as passing.
 - The snapshot expects zero pixel change (`gallery-sidebar-collapsed-dark` is a known flake).
-- Cost: under `perf/micro/stack-depth`, `PRINT_STAGES=1 cargo run --release -- edits 2000 height`, plus the `width`, `transform`, and `scale` pages with `CONTROLS=1`, `MIXED=1`, `SCROLLED=1`, `ROTATED=1`, `VISIBLE=1`, and `OPEN_SELECT=1`; alternate with the baseline commit for 8 rounds, swapping the order each round and reading the minimum, and take instruction counts as the difference between two `/usr/bin/time -l` runs, `RUNS=240` and `RUNS=40`, divided by 200. `PRINT_COUNTERS=1` prints the work counters of the last edit. Results go into [Resource budgets](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-time).
+- Cost: under `perf/micro/stack-depth`, `PRINT_STAGES=1 cargo run --release -- edits 2000 height`, plus the `width`, `transform`, and `scale` pages with `CONTROLS=1`, `MIXED=1`, `SCROLLED=1`, `ROTATED=1`, `VISIBLE=1`, and `OPEN_SELECT=1`; alternate with the baseline commit for 8 rounds, swapping the order each round and reading the minimum, and take instruction counts as the difference between two `/usr/bin/time -l` runs, `RUNS=240` and `RUNS=40`, divided by 200. `PRINT_COUNTERS=1` prints the work counters of the last edit. Results go into [Resource budgets](/reference/resource-budgets#cpu-time).
 
 ### 9.4 Mutation experiments
 
@@ -451,4 +451,4 @@ When adding a layout feature (a new positioning mode, reference frame, or clippi
 | 2572617f5 | Restore the `non_scroll_hit_dirty` decision and clearing lost in merge 3fab98a65: a scroll container changing its box in the same frame no longer takes the scroll fast path |
 | 36c731159, 62a76afe6 | A previously stuck sticky node projects again when the scroll returns to the origin; the sticky offset goes into the hit entry's `origin`: a stuck sticky box rebuilds only its own entry, and a scroll's hit cost no longer grows with the boxes in sticky branches |
 
-Benchmarks for each phase are in [Resource budgets · CPU time](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-time). How each item was done and its mutation experiments are recorded in the commit messages and in this document as it stood then (`git show <commit>:docs/reference/relative-geometry.md`).
+Benchmarks for each phase are in [Resource budgets · CPU time](/reference/resource-budgets#cpu-time). How each item was done and its mutation experiments are recorded in the commit messages and in this document as it stood then (`git show <commit>:docs/reference/relative-geometry.md`).

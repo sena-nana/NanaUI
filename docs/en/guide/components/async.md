@@ -35,7 +35,7 @@ suspense(|| text("Loading…"), move || profile(id))
 
 :::
 
-`<Profile id={id} />` calls `profile(id)` (`#[component]` lets templates pass arguments by name; see [Composing views](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view-functions.md)). The content is built immediately and hidden until the `resource` created inside completes for the first time. Later reloads do not switch back to "Loading…". For the template's `fallback` and `<template #fallback>` in `.vue`, see [Suspense](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/built-ins/suspense.md).
+`<Profile id={id} />` calls `profile(id)` (`#[component]` lets templates pass arguments by name; see [Composing views](/guide/essentials/view-functions)). The content is built immediately and hidden until the `resource` created inside completes for the first time. Later reloads do not switch back to "Loading…". For the template's `fallback` and `<template #fallback>` in `.vue`, see [Suspense](/guide/built-ins/suspense).
 
 ## `resource` remembers the latest result
 

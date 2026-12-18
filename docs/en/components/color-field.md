@@ -2,6 +2,19 @@
 
 `ColorField` is a swatch plus a hex value. It is a leaf compound: when you write its properties, `assemble_color_field` builds the swatch, the hex input and the HSV picker itself, so you do not assemble it a second time. The picker is existing controls: `XYPad` for saturation / value and `RangeField` for hue, wrapped in its own `Popover` below the swatch.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["ColorField"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Frame
 
 The whole field has one frame, the way Ant Design's ColorPicker and Mantine's ColorInput do it.
@@ -134,4 +147,4 @@ Read `ColorChanged` for a commit, `ColorSubmitted` (`on_submit`) for hex Enter c
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

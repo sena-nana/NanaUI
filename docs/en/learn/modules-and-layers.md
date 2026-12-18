@@ -8,9 +8,18 @@ Layering in NanaUI is not formalism. It uses compile-time visibility to hold thr
 
 The normal dependencies across the 26 crates under `crates/` all flow one way, from upper layer to lower layer, and are **strictly acyclic**. The product rendering path has four layers:
 
-```text
-nana-ui-core → nana-ui-runtime → nana-ui-scene → nana-ui
-  shared contracts  retained-tree authority  retained drawing graph  host adapter + SceneWgpuPainter
+```mermaid
+flowchart BT
+  L0["Level 0<br/>diagnostics · svg-raster · package · view-schema"]
+  L1["Level 1<br/>nana-ui-core"]
+  L2["Level 2<br/>text · css · charts · input · gpu"]
+  L3["Level 3<br/>platform · app-icon · frame-exchange · view-codegen · diagram"]
+  L4["Level 4<br/>window · view-macros · sfc"]
+  L5["Level 5<br/>nana-ui-runtime"]
+  L6["Level 6<br/>nana-ui-scene"]
+  L7["Level 7<br/>nana-ui"]
+  L8["Level 8<br/>packager · ui-dev · ui-devtools · viewport3d"]
+  L0 --> L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
 ```
 
 - The dependency table of `nana-ui-core` contains no `runtime`, `scene`, or `nana-ui`.
@@ -31,9 +40,16 @@ cargo metadata --format-version 1
 
 ## Dependency level table (Level 0 → Level 8)
 
-![Workspace Dependency Layers](../../assets/diagrams/crate-layers.en.svg)
+```mermaid
+flowchart LR
+  Core["nana-ui-core<br/>shared contracts"] --> Runtime["nana-ui-runtime<br/>UiWorld"] --> Scene["nana-ui-scene<br/>UiScene"] --> Host["nana-ui<br/>host adapter and painter"]
+  Text["nana-text"] --> Runtime
+  Input["nana-ui-input"] --> Runtime
+  GPU["nana-gpu / frame-exchange"] --> Host
+  Platform["nana-ui-platform / nana-window"] --> Host
+```
 
-The table below groups crates by dependency depth and satisfies one strict invariant: **every non-optional normal dependency edge points to a crate with a smaller level number**. The only two same-level dependencies are both feature-gated optional dependencies: `nana-app-icon → nana-ui-platform` (level 3, `runtime` feature, `crates/nana-app-icon/Cargo.toml:14,22`) and `nana-ui-dev → nana-ui-devtools` (level 8, `headless` feature, `crates/nana-ui-dev/Cargo.toml:20,36`).
+The table below groups crates by dependency depth and satisfies one strict invariant: **every non-optional normal dependency edge points to a crate with a smaller level number**. The only two same-level dependencies are both feature-gated optional dependencies: `nana-app-icon → nana-ui-platform` (level 3, `runtime` feature, `,22`) and `nana-ui-dev → nana-ui-devtools` (level 8, `headless` feature, `,36`).
 
 | Level | Crate | Direct in-workspace dependencies (normal) | Core role |
 | --- | --- | --- | --- |

@@ -2,6 +2,19 @@
 
 `SegmentedControl` is a horizontal segmented choice whose accessibility role is a radio group. Its options are its children, and each option has its own label, disabled state, and selection. Arrow keys move only focus, not the selection; the selection follows click, Enter, or Space, which is what screen readers expect of a radiogroup.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["SegmentedControl"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 The public view functions are `segmented` and `segmented_option`. `segmented()` is `widget(SegmentedControl::new())`. There is no `<SegmentedControl>` in the control table. Options are still `segmented_option`.
@@ -125,4 +138,4 @@ The `option` in `SegmentedSelectionRequested` is that item's `StableNodeId`. Use
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

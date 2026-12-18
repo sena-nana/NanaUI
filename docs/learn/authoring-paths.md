@@ -2,6 +2,18 @@
 
 NanaUI 提供两种编写界面的方式：Rust（`nana_ui::runtime` 构建器与 `view!` 宏）和 `.vue` 方言（脚本为 Rust 的单文件组件）。两者在构建期都变成普通的 Rust 视图函数，底层始终只有**一棵保留树（`UiWorld`）**和**一个绘制器（`SceneWgpuPainter`）**。本章拆解两条入口各自的链路、在哪里汇合，并给出「为什么不会长出第二棵树」的源码级证据。
 
+## 一图看懂
+
+```mermaid
+flowchart LR
+  Rust["Rust 构建器 / view! / css!"] --> Codegen["view-codegen"]
+  Vue[".vue 方言"] --> SFC["nana-ui-sfc"] --> Codegen
+  CSS["nana-ui-css"] --> Codegen
+  Codegen --> Patch["StylePatch + 视图函数"]
+  Patch --> Queue["MutationQueue"]
+  Queue --> World["UiWorld"]
+```
+
 ## 全局汇合图
 
 ```text
@@ -45,12 +57,12 @@ view! {
 
 源码证据：
 
-- `crates/nana-ui-runtime/src/view/mod.rs:151-162`：`stylesheet!` 宏在 Runtime 中定义并转发给 `nana_ui_view_macros`：
+- `crates/nana-ui-runtime/src/view/mod.rs`：`stylesheet!` 宏在 Runtime 中定义并转发给 `nana_ui_view_macros`：
   ```rust
   macro_rules! stylesheet { ... }
   pub use nana_ui_view_macros::stylesheet as __stylesheet;
   ```
-- 运行时拿到的是**纯数据编译产物**：`crates/nana-ui-runtime/src/view/style.rs:3-8` 模块文档明确指出 `.vue` 编译器与 `css!` 在构建时解析并匹配视图样式表，运行时不解析 CSS、不匹配选择器，本 crate 不含 CSS 引擎。
+- 运行时拿到的是**纯数据编译产物**：`crates/nana-ui-runtime/src/view/style.rs` 模块文档明确指出 `.vue` 编译器与 `css!` 在构建时解析并匹配视图样式表，运行时不解析 CSS、不匹配选择器，本 crate 不含 CSS 引擎。
 - 依赖图佐证：`nana-ui-runtime` 与 `nana-ui` 的普通依赖表中均没有 `nana-ui-css`，仅有 `view-macros` 与 `view-schema`（详见 [模块与分层](/learn/modules-and-layers)）。
 
 ## 入口二：`.vue` 方言（构建期编译为 Rust）
@@ -58,11 +70,11 @@ view! {
 `.vue` 单文件组件的脚本是 Rust（`<script setup lang="rust">`）。`nana-ui-sfc` 在应用的 `build.rs` 中把它编译为标准 Rust 视图函数（例如 `TodoList.vue` 生成 `pub fn todo_list(...) -> impl IntoView`），模板与 `<style>` 交给同一个 `nana-ui-view-codegen` 展开，产物写入 `$OUT_DIR/nana_views.rs`（详见 [作者工具链](/learn/toolchain)）：
 
 - 生成代码通过路径字符串引用 `nana_ui::runtime`，与手写 `view!` 落在同一组视图函数上；
-- `<style>` 中的 CSS 同样**在构建时**由 `nana-ui-css` 解析并匹配，运行时拿到的是 `StylePatch` 数据（`crates/nana-ui-runtime/src/view/style.rs:3-9`）。
+- `<style>` 中的 CSS 同样**在构建时**由 `nana-ui-css` 解析并匹配，运行时拿到的是 `StylePatch` 数据（`crates/nana-ui-runtime/src/view/style.rs`）。
 
 ## 汇合点：`UiMutation` 与 `UiWorld::commit`
 
-`UiMutation` 词表定义在 **`nana-ui-runtime`**（`crates/nana-ui-runtime/src/mutation.rs:15`，`MutationQueue` 位于 `:306`）：`Create`、`Insert`、`Detach`、`SetStyle`、`StartAnimation`、`RequestFocus`……视图函数与组件装配器的每一项写入都是 Runtime 已经定义好的标准变异，由 `UiWorld::commit` 整批校验后原子应用（见 [运行时保留树](/learn/runtime-tree)）。两条入口都没有属于自己的第二套树操作原语。
+`UiMutation` 词表定义在 **`nana-ui-runtime`**（`crates/nana-ui-runtime/src/mutation.rs`，`MutationQueue` 位于 ）：`Create`、`Insert`、`Detach`、`SetStyle`、`StartAnimation`、`RequestFocus`……视图函数与组件装配器的每一项写入都是 Runtime 已经定义好的标准变异，由 `UiWorld::commit` 整批校验后原子应用（见 [运行时保留树](/learn/runtime-tree)）。两条入口都没有属于自己的第二套树操作原语。
 
 ## 「只有一棵树」核查读数
 

@@ -4,7 +4,20 @@
 
 这个类型在 Cargo feature `property-grid` 后面（`components` 包含它）。
 
-`PropertyGrid` 只管行、标签和分组，每一行的控件由应用作为子节点提供。如果面板可以用一份字段描述表达（数值、文本、开关、单选、颜色），用 [DynamicForm](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dynamic-form.md) 的检查器式呈现更省事：它按描述创建控件并转发事件，行的最小高度和默认标签列宽与这里一致。需要自定义控件、拖拽标签列宽或混合值时用 `PropertyGrid`。
+`PropertyGrid` 只管行、标签和分组，每一行的控件由应用作为子节点提供。如果面板可以用一份字段描述表达（数值、文本、开关、单选、颜色），用 [DynamicForm](/components/dynamic-form) 的检查器式呈现更省事：它按描述创建控件并转发事件，行的最小高度和默认标签列宽与这里一致。需要自定义控件、拖拽标签列宽或混合值时用 `PropertyGrid`。
+
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["PropertyGrid"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
 
 ## 基本用法
 
@@ -70,4 +83,4 @@ widget(PropertyGrid::new([
 
 ## 参见
 
-[ScrubField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scrub-field.md) · [DynamicForm](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dynamic-form.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[ScrubField](/components/scrub-field) · [DynamicForm](/components/dynamic-form) · [总览](/components/)

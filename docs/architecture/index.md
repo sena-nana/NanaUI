@@ -1,10 +1,26 @@
 # 架构总览
 
-本板块面向**应用作者**，建立开发 NanaUI 桌面产品所需的核心心智模型。如果你需要查阅 crate 之间的完整边界合同，请见 [架构合同](../reference/architecture.md)；如果你想深入各个 crate 的内部源码与数据流，请进入 [架构学习](/learn/)。
+本板块面向**应用作者**，用较短的篇幅建立 NanaUI 的核心心智模型。精确的 crate 边界合同见 [架构合同](/reference/architecture)，按 crate 组织的内部实现与数据流见 [模块](/learn/)。
 
 ## 一条唯一的产品路径
 
-![NanaUI 架构总览](../assets/diagrams/architecture-pipeline.zh-CN.svg)
+```mermaid
+flowchart LR
+  subgraph Build["构建期"]
+    Rust["Rust 构建器 / view!"] --> Style["Style Model"]
+    Vue[".vue 方言"] --> Codegen["nana-ui-sfc / view-codegen"]
+    CSS["nana-ui-css"] --> Codegen
+    Codegen --> Style
+  end
+  Style --> Runtime["nana-ui-runtime<br/>UiWorld"]
+  Runtime --> Scene["nana-ui-scene<br/>UiScene"]
+  Scene --> Host["nana-ui<br/>SceneWgpuPainter"]
+  Host --> Surface["宿主 Surface"]
+  Text["nana-text"] --> Runtime
+  Input["nana-ui-input"] --> Runtime
+  GPU["nana-gpu / frame-exchange"] --> Host
+  Window["nana-ui-platform / nana-window"] --> Host
+```
 
 Rust 的 `view!` 宏、函数式视图以及 `.vue` 方言写的都是同一棵 `UiWorld`——它们是不同的作者入口，而不是第二棵树或第二套绘制器。CSS 解析与级联也只有 `nana-ui-css` 一处实现：`.vue` 的 `<style>`、`stylesheet!` 与 `css!` 在构建时调用它并编译为 Style Model 数据。
 
@@ -60,7 +76,7 @@ NanaUI 不提供整窗浏览器 DOM、内置业务路由栈或服务端渲染。
     <p class="next-step-caption">原生窗口、自绘标题栏、系统材质与多窗口。</p>
   </a>
   <a class="next-step" href="/learn/">
-    <p class="next-step-link">架构学习（深入源码）</p>
-    <p class="next-step-caption">按 crate 与子系统拆解框架内部实现与数据流。</p>
+    <p class="next-step-link">模块</p>
+    <p class="next-step-caption">按 crate 分类查看内部实现、跨层合同与数据流。</p>
   </a>
 </div>

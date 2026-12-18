@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 NanaUI's retained, renderer-independent UI runtime.
 
-`UiWorld` is the single authority for the UI tree: node identity, topology, and logical state live here and expose only `StableNodeId`. Mutations are queued as `UiMutation` in a `MutationQueue`, validated in batch at the frame boundary, and committed atomically. Built on this tree are layout, input routing, focus, IME, accessibility, motion, built-in controls, and desktop components (`Shell`, `Workspace`, `Dock`, overlays). GPU content nodes (`CustomRenderNode`, `GpuView`) are declared here and participate in layout and hit testing alongside ordinary nodes.
+`UiWorld` is the single authority for the UI tree: node identity, topology, and logical state live here and expose only `StableNodeId`. Mutations are queued as `UiMutation` in a `MutationQueue`, validated in batch at the frame boundary, and committed atomically. Built on this tree are layout, input routing, focus, IME, accessibility, motion, built-in controls, and desktop components (`Shell`, `Workspace`, `Dock`, overlays). GPU content nodes (`GpuTextureView`, `GpuView`, `CustomRenderNode`) are declared here and participate in layout and hit testing alongside ordinary nodes.
 
 The `view` module offers declarative ergonomics: signals directly update the bound node fields without re-rendering or tree diffing.
 

@@ -2,6 +2,19 @@
 
 `ScrollView` 是滚动容器。位置的权威是 Runtime 的 `ScrollOffset`，尺寸的权威是 `ScrollMetrics`。任何改了布局盒、子节点或样式的提交结束时，Runtime 会重新测量，并把偏移夹进范围。
 
+## 工作逻辑
+
+控件只声明内容、尺寸和对齐约束；盒模型由 Runtime 求解，文本排版由唯一的 nana-text 完成。
+
+```mermaid
+flowchart LR
+  Content["应用内容与布局属性"] --> Widget["ScrollView"]
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["Runtime 布局 / 命中"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## 基本用法
 
 控件表里没有 `<ScrollView>`。节点可点，不可聚焦。
@@ -65,7 +78,7 @@ widget(
 
 ## 给标题工具留空
 
-`.heading_room()` 让滚动区向上伸出 `heading_overhang()`、再把内容缩回同样的距离：顶部标题行悬出的工具不被滚动区裁掉。见 [heading_row](https://github.com/sena-nana/NanaUI/blob/main/docs/components/heading-row.md)。
+`.heading_room()` 让滚动区向上伸出 `heading_overhang()`、再把内容缩回同样的距离：顶部标题行悬出的工具不被滚动区裁掉。见 [heading_row](/components/heading-row)。
 
 ## 把滚轮转给滚动区
 
@@ -79,7 +92,7 @@ cx.set_wheel_target(header.stable_id(), Some(list));
 - 传 `None` 恢复成往 `node` 自己的祖先冒泡。两个节点都还存在就一直有效，所以可以在子树挂上之前设好；任一个被销毁，转交就自动失效。
 - 转交按节点生效，`node` 的子孙没有自己的转交时，滚轮冒泡到 `node` 就转到 `scroll`。
 
-滚动区里的节点挂了 `PointerDragged`（见 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) 的「拖动」）时，滚轮照常滚动；手指先由滚动区判断，在这个方向上能滚就滚动，拖动不开始。
+滚动区里的节点挂了 `PointerDragged`（见 [控件](/reference/components) 的「拖动」）时，滚轮照常滚动；手指先由滚动区判断，在这个方向上能滚就滚动，拖动不开始。
 
 ## 边缘渐隐
 
@@ -97,7 +110,7 @@ ScrollView::new(ScrollAxes::Vertical).edge_fade(14.0, 64.0)
 - 写 0 关掉那一条；两条都是 0 就是没有渐隐。
 - 它存在滚动区的样式上（`PaintStyle::scroll_edge_fade`，类型 `nana_ui_core::ScrollEdgeFade`），所以写在 `.style(…)` 之后；直接在样式里设这个字段也一样。只在竖向溢出裁剪的盒子上生效。
 
-背后是一块已知的实色表面、又想让渐隐只盖住一条底边时，[scroll_foot_fade](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scroll-foot-fade.md) 更便宜：它不用把滚动区隔离成一层。
+背后是一块已知的实色表面、又想让渐隐只盖住一条底边时，[scroll_foot_fade](/components/scroll-foot-fade) 更便宜：它不用把滚动区隔离成一层。
 
 ## 跟随末尾
 
@@ -177,4 +190,4 @@ ScrollView::new(ScrollAxes::Vertical).edge_fade(14.0, 64.0)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

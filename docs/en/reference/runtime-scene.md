@@ -4,10 +4,18 @@ This page is for framework maintainers changing `nana-ui-runtime` (the retained 
 
 The product path is strictly one-directional: `UiWorld` → `ExtractedNode` → `UiScene` → `SceneWgpuPainter`. Neither `nana-ui-runtime` nor `nana-ui-scene` **depends on WGPU**; `nana-ui-scene` holds no application business state, window handles, or GPU device objects.
 
-## 1. `UiWorld` as the single authority
+```mermaid
+flowchart LR
+  Dirty["Dirty UiWorld nodes"] --> Flush["RuntimeDocument::flush"]
+  Flush --> Extracted["ExtractedNode"]
+  Extracted --> Apply["UiScene::apply_delta"]
+  Apply --> Primitive["ScenePrimitive"]
+  Primitive --> Plan["FramePlan"]
+  Plan --> Painter["SceneWgpuPainter"]
+  Apply --> Changes["SceneChanges / damage"]
+```
 
-Escape first closes a dismissible Popover / ActionMenu inside the currently active Panel / Dialog, and only then closes the outer card.
-A menu in a background card cannot steal Escape from a foreground modal; one key press ends only the current layer of interaction.
+## 1. `UiWorld` as the single authority
 
 `UiWorld` is the sole authority for all of the following state: node identity (`StableNodeId`), document ownership (`DocumentId`), parent/child hierarchy, node kind, computed style, text and committed selection, unscrolled layout boxes (`LayoutResult` / `LayoutBox`), scroll offset (`scroll_offset`), pointer hover / press / capture state, the event routing table, the focus chain and IME, the accessibility projection, text presenters, and custom render slot declarations.
 

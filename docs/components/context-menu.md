@@ -4,6 +4,20 @@
 
 控件表里没有 `<ContextMenu>`。
 
+## 工作逻辑
+
+浮层的定位、层叠、关闭和焦点归还统一走 OverlayHost；应用只持有打开状态与业务内容。
+
+```mermaid
+flowchart LR
+  App["应用 open 状态"] --> Widget["ContextMenu"]
+  Widget --> Host["OverlayHost"]
+  Trigger["触发器 / 关闭请求"] --> Widget
+  Host --> Focus["模态栈与焦点归还"]
+  Host --> Scene["UiScene 文档顺序"]
+  Widget -->|"选择 / 关闭 / 动作"| App
+```
+
 ## 基本用法
 
 `ContextMenu::new(anchor_x, anchor_y)` 的锚点是逻辑坐标，构造时 `open` 为真。
@@ -50,7 +64,7 @@ widget(
 
 `.hint`、`.icon`、`.image`、`.disabled` 和 `.danger` 写在条目上。
 
-`.image(slot)` 在图标的位置放一张圆图，画的是宿主纹理槽 `slot`，规则同 [ActionMenu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/action-menu.md#条目) 的 `.leading_image`：图优先于图标，边长是行高，空槽画占位圆，图只作装饰。
+`.image(slot)` 在图标的位置放一张圆图，画的是宿主纹理槽 `slot`，规则同 [ActionMenu](/components/action-menu#条目) 的 `.leading_image`：图优先于图标，边长是行高，空槽画占位圆，图只作装饰。
 
 斜杠分开的值（`parent/child`）是一层树。
 
@@ -131,4 +145,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -6,6 +6,19 @@ title: "CSS Engine: nana-ui-css"
 
 This chapter goes deep into `nana-ui-css`: the framework's only CSS engine, responsible for W3C CSS Syntax Level 3 lexing and parsing, CSS Cascade Level 5 ordering, lowering matched declarations directly into typed `nana_ui_core::StyleOp` operations, and emitting zero-overhead pure-Rust `StylePatch` code. By the end you can answer: how CSS compiles with zero external dependencies into `StylePatch` function pointers; how `@layer`, `@media`, `@container`, `@supports`, `@keyframes`, `@font-face`, pseudo-elements, and ancestor interactive selectors are wired end to end into the runtime; how the runtime's strict 4-layer style composition works; and how `tools/css-parity` uses 156 test fixtures to hold the engine to the browser box model.
 
+## At a glance
+
+```mermaid
+flowchart LR
+  Source["CSS source"] --> Syntax["Tokenize / Parse"]
+  Syntax --> Cascade["Selector matching and Cascade"]
+  Cascade --> Lower["Property parser → Vec of StyleOp"]
+  Lower --> Patch["StylePatch / HotStylePatch"]
+  Patch --> Runtime["Build output enters UiWorld"]
+  Syntax --> Diag["Structured CssDiag"]
+  Cascade --> Diag
+```
+
 ## Responsibilities and boundaries
 
 `crates/nana-ui-css/src/lib.rs` defines the engine's single authority and hard boundaries:

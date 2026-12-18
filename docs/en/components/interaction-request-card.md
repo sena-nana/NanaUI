@@ -4,6 +4,18 @@
 
 There is no `<InteractionRequestCard>` template tag in the control table. In a declarative view, mount it with `widget(InteractionRequestCard::new(...))` together with `.child_slot` / `.children_slot`, or assemble it with the imperative API.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["InteractionRequestCard"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 Each `InteractionRequestField` has a stable `key` (non-empty, no `/`) and the node ID of a control created by the host. The component creates a `FormField` wrapper for each field automatically and keeps it by `key`: when the label, hint, or error text for the same `key` updates, the identity of the wrapper and inner control stays the same, and input focus and edit history are not lost when neighboring fields change.
@@ -73,4 +85,4 @@ Old child nodes that are removed are parked automatically, so no ghost nodes are
 
 ## See also
 
-[Card](https://github.com/sena-nana/NanaUI/blob/main/docs/components/card.md) · [FormField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/form-field.md) · [DynamicForm](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dynamic-form.md) · [Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[Card](/components/card) · [FormField](/components/form-field) · [DynamicForm](/components/dynamic-form) · [Overview](/components/)

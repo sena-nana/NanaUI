@@ -6,6 +6,20 @@
 
 这个类型在 Cargo feature `dock` 后面（`components` 包含它），宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update` 也随它编入。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["Dock"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 比例、浮动窗和命中条由框架算。
@@ -103,4 +117,4 @@ widget(Dock::new(DockNode::item("stage", None)).primary("stage").title("stage", 
 
 ## 参见
 
-[AreaLayout](https://github.com/sena-nana/NanaUI/blob/main/docs/components/area-layout.md)（区域切分，和 Dock 怎么选见那一页） · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[AreaLayout](/components/area-layout)（区域切分，和 Dock 怎么选见那一页） · [总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

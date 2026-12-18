@@ -6,6 +6,19 @@ title: 外围支撑 crate 一览
 
 在核心渲染主线（`core → runtime → scene → nana-ui`）之外，工作区还包含一组边界清晰的外围支撑 crate：图表模型、原生 Mermaid 图表引擎、可选 3D 预览视口、零 I/O 诊断底座、SVG 栅格化、应用图标、矢量图标目录、资源打包（运行时读侧与构建期写侧）、开发期热重载以及无头诊断会话（devtools）。它们不持有产品界面的保留树、也不另起 UI 渲染管线，而是各自守住一项正交职责。本章逐一拆解这 11 个支撑 crate 的内部结构与源码锚点，并在文末给出整个仓库周边生态（`examples/`、`platform/`、`tools/css-parity`、`perf/`）的全景地图。
 
+## 一图看懂
+
+```mermaid
+flowchart TD
+  Charts["nana-ui-charts<br/>图表模型"] --> Runtime["nana-ui-runtime / Scene"]
+  Diagram["nana-ui-diagram<br/>原生 Mermaid"] --> Runtime
+  Viewport["nana-ui-viewport3d<br/>离屏 3D 预览"] --> GPU["nana-gpu / nana-ui"]
+  Package["nana-package<br/>资源包读侧"] --> Packager["nana-packager<br/>打包写侧"]
+  Diagnostics["nana-diagnostics<br/>零 I/O 诊断"] --> Core["所有框架层"]
+  Dev["nana-ui-dev<br/>热重载"] --> Runtime
+  Devtools["nana-ui-devtools<br/>无头验证"] --> Runtime
+```
+
 ## 职责与边界总表
 
 | Crate | 一句话职责 | 关键架构边界 |
@@ -28,9 +41,9 @@ title: 外围支撑 crate 一览
 
 `crates/nana-ui-charts/src/lib.rs`（27 行）将图表拆为「CPU 侧布局与命中」和「GPU 侧 WGSL 标记数组」两半：
 
-- **ECharts 形状的纯 Rust 配置（`option.rs`，1,424 行）**：涵盖 `grid`、`xAxis` / `yAxis`、`series`（折线、柱状、饼环、散点、雷达、仪表盘）、`tooltip`、`legend`、`dataZoom`。尺寸支持 `Length::{Px, Percent}`，颜色支持 `ChartColor::{Role(SemanticColorRole), Palette, Rgba}`（`:35`），数值与时间标签通过 `ValueFormatter`（`:45`）与 `TimeFormatter`（`:71`）由应用提供。
-- **与 WGSL 严格对齐的 GPU 标记数组（`marks.rs`，307 行）**：头部注释明确声明这里的内存布局就是 `nana-ui` 中 `scene_paint/shader/chart.wgsl` 的二进制合同。每个标记携带目标态 `to` 与起始态 `from`（如 `GpuPoint { to, from, dist: [f32; 4] }`，编译期断言 `size_of == 48`，`:27`；形状类别 `ShapeKind { Rect = 0, Sector = 1, Symbol = 2, Needle = 3 }`，`:38`），使过渡动画直接在顶点着色器中按 `MarkTransition` 进度插值，稳态动画零 CPU 重算开销。
-- **Hover 不触发重排版（`layout/mod.rs`，276 行）**：图表布局只依赖 `ChartOption`、容器尺寸、主题、`LabelMeasure`（`:29`，由宿主文本引擎注入）与 `ChartViewState`（`:51`，图例显隐与缩放范围）；指针移动悬停直接查询已完成布局的 `ChartLayout::hover_at`，绝不因鼠标移动重排图表。
+- **ECharts 形状的纯 Rust 配置（`option.rs`，1,424 行）**：涵盖 `grid`、`xAxis` / `yAxis`、`series`（折线、柱状、饼环、散点、雷达、仪表盘）、`tooltip`、`legend`、`dataZoom`。尺寸支持 `Length::{Px, Percent}`，颜色支持 `ChartColor::{Role(SemanticColorRole), Palette, Rgba}`，数值与时间标签通过 `ValueFormatter`与 `TimeFormatter`由应用提供。
+- **与 WGSL 严格对齐的 GPU 标记数组（`marks.rs`，307 行）**：头部注释明确声明这里的内存布局就是 `nana-ui` 中 `scene_paint/shader/chart.wgsl` 的二进制合同。每个标记携带目标态 `to` 与起始态 `from`（如 `GpuPoint { to, from, dist: [f32; 4] }`，编译期断言 `size_of == 48`；形状类别 `ShapeKind { Rect = 0, Sector = 1, Symbol = 2, Needle = 3 }`），使过渡动画直接在顶点着色器中按 `MarkTransition` 进度插值，稳态动画零 CPU 重算开销。
+- **Hover 不触发重排版（`layout/mod.rs`）**：图表布局只依赖 `ChartOption`、容器尺寸、主题、`LabelMeasure`（由宿主文本引擎注入）与 `ChartViewState`（图例显隐与缩放范围）；指针移动悬停直接查询已完成布局的 `ChartLayout::hover_at`，绝不因鼠标移动重排图表。
 
 ### 2. `nana-ui-diagram` 与 `nana-ui-viewport3d`：原生图示与 3D 预览
 
@@ -42,7 +55,7 @@ title: 外围支撑 crate 一览
 
 ### 3. `nana-diagnostics`：四个宏、静态描述符与后台 Flight Recorder
 
-`crates/nana-diagnostics/src/lib.rs`（135 行）提供四个诊断原语：`event!`（`:83`）、`fault!`（`:100`）、`metric!`（`:118`）与 `span!`（`:131`）。
+`crates/nana-diagnostics/src/lib.rs`（135 行）提供四个诊断原语：`event!`、`fault!`、`metric!`与 `span!`。
 
 | 宏名称 | 写入通道 | 核心语义与约束 |
 | --- | --- | --- |
@@ -55,20 +68,20 @@ title: 外围支撑 crate 一览
 
 ### 4. `nana-svg-raster`、`nana-app-icon` 与 `nana-icons-tabler`
 
-- **`nana-svg-raster`（`crates/nana-svg-raster/src/lib.rs`，243 行）**：基于 `resvg 0.48.1` 将 SVG 栅格化为 `RasterizedSvg { width, height, rgba: Arc<[u8]> }`（`:7`），按消费场景提供四个入口：`rasterize_stretch`（`:21`，独立拉伸到目标宽高）、`rasterize_white_mask`（`:42`，图标图集白色遮罩，自动将 `currentColor` 替换为纯白）、`rasterize_document`（`:58`，按文档尺寸输出直通 alpha）与 `rasterize_document_capped`（`:71`，带最大边长限制的 URL SVG 解码）。它只在 `nana-ui` 的 `svg` feature 打开时链接：SVG 图片要用它，图标不用。它自己不找字体：`<text>` 用哪些字体文件、通用字体族叫什么，由调用方通过 `SvgFonts` 给出（`nana-ui` 给的是字体集 `resolve_font_faces` 的结果，字节共享不复制），不给就不画文字。`rasterize_white_mask` 只剩一个用处：宿主包了一个只有 SVG、没有 shapes 的图标。
-- **`nana-app-icon`（`crates/nana-app-icon/src/lib.rs`，140 行）**：提供 PNG / ICO / ICNS 编码、Windows PE 资源嵌入（`embed` feature）以及运行时默认图标与 macOS Dock `828 / 1024` 网格内缩适配（`runtime` feature，`with_system_grid:32`）。
+- **`nana-svg-raster`（`crates/nana-svg-raster/src/lib.rs`）**：基于 `resvg 0.48.1` 将 SVG 栅格化为 `RasterizedSvg { width, height, rgba: Arc<[u8]> }`，按消费场景提供四个入口：`rasterize_stretch`（独立拉伸到目标宽高）、`rasterize_white_mask`（图标图集白色遮罩，自动将 `currentColor` 替换为纯白）、`rasterize_document`（按文档尺寸输出直通 alpha）与 `rasterize_document_capped`（带最大边长限制的 URL SVG 解码）。它只在 `nana-ui` 的 `svg` feature 打开时链接：SVG 图片要用它，图标不用。它自己不找字体：`<text>` 用哪些字体文件、通用字体族叫什么，由调用方通过 `SvgFonts` 给出（`nana-ui` 给的是字体集 `resolve_font_faces` 的结果，字节共享不复制），不给就不画文字。`rasterize_white_mask` 只剩一个用处：宿主包了一个只有 SVG、没有 shapes 的图标。
+- **`nana-app-icon`（`crates/nana-app-icon/src/lib.rs`）**：提供 PNG / ICO / ICNS 编码、Windows PE 资源嵌入（`embed` feature）以及运行时默认图标与 macOS Dock `828 / 1024` 网格内缩适配（`runtime` feature，`with_system_grid`）。
 - **`nana-icons-tabler`（`crates/nana-icons-tabler/src/lib.rs`）**：由 `scripts/generate_tabler_catalog.py` 从 `@tabler/icons 3.46.0` 生成的静态常量表。每个图标导出为 `pub static *_ICON: IconData { name, shapes, svg: "" }`；图集画的是 `shapes`（`nana-ui/src/scene_paint/icon_raster.rs`）：每个形状是 2 个网格单位宽、圆头圆角的轮廓，`IconShape::Fill` 是填充，用的是给字形做栅格的同一个栅格器（`nana_text::raster::path_coverage`），已生成 `shapes` 的图标不再保留原始 `svg` 字符串；由于声明为独立静态常量，链接器会自动剔除所有未被应用引用的图标，不会膨胀最终二进制体积。
 
 ### 5. `nana-package` 与 `nana-packager`：打包契约的读侧与写侧
 
 打包系统（Issue #226，详见 [打包与分发合同](/reference/packaging)）严格拆分为运行时读侧与构建期写侧：
 
-- **运行时只读侧 `nana-package`（`crates/nana-package/src/lib.rs`）**：仅使用纯 Rust 依赖（`blake3` pure 后端、纯 Rust `ruzstd` 解码与 `XChaCha20-Poly1305` / `Ed25519`）。定义三级启动资源类别 `ResourceClass { EarlySplash = 0, BootstrapUi = 1, Protected = 2 }`（`pack/mod.rs:30`）、首屏包上限 `EARLY_SPLASH_MAX_PACK_BYTES = 4 MiB`（`:25`）以及开窗前自检协议 `SELF_CHECK_ENV = "NANA_PACKAGE_VALIDATE"`（`lib.rs:42`）。
+- **运行时只读侧 `nana-package`（`crates/nana-package/src/lib.rs`）**：仅使用纯 Rust 依赖（`blake3` pure 后端、纯 Rust `ruzstd` 解码与 `XChaCha20-Poly1305` / `Ed25519`）。定义三级启动资源类别 `ResourceClass { EarlySplash = 0, BootstrapUi = 1, Protected = 2 }`（`pack/mod.rs`）、首屏包上限 `EARLY_SPLASH_MAX_PACK_BYTES = 4 MiB`以及开窗前自检协议 `SELF_CHECK_ENV = "NANA_PACKAGE_VALIDATE"`（`lib.rs`）。
 - **构建期写侧 `nana-packager`（`crates/nana-packager/src/main.rs`）**：提供 `package`、`validate`（含 `--run` 与 `--tamper-suite` 六项破坏性篡改测试）、`keygen`、`inspect`、`delta`、`macos-app`、`sign`、`update-manifest`、`android-assets` 九个子命令，支持基于上一版产物的 SteamPipe 增量块复用（`--baseline` / `--cache`），完整参数以 `USAGE` 为准。
 
 ### 6. `nana-ui-dev` 与 `nana-ui-devtools`：开发期热重载与无头验证
 
-- **`nana-ui-dev`（`crates/nana-ui-dev/src/lib.rs`，87 行）**：封装路径级静默防抖器 `Debouncer`（`watch.rs:25`）以及两档重载请求 `ReloadRequest { Full, Template }`（`lib.rs:46`）。第 `:22` 行的 `#[cfg(not(debug_assertions))] compile_error!(...)` 从编译期杜绝它进入发布包（详见 [开发期热重载合同](/reference/hot-reload)）。
+- **`nana-ui-dev`（`crates/nana-ui-dev/src/lib.rs`）**：封装路径级静默防抖器 `Debouncer`（`watch.rs`）以及两档重载请求 `ReloadRequest { Full, Template }`（`lib.rs`）。文件顶部的 `#[cfg(not(debug_assertions))] compile_error!(...)` 从编译期杜绝它进入发布包（详见 [开发期热重载合同](/reference/hot-reload)）。
 - **`nana-ui-devtools`（`crates/nana-ui-devtools/src/lib.rs`）**：提供按 feature 逐层递进的无头自动化会话（`offscreen` ⊂ `runtime-agent`，见 `lib.rs` 头部与 `agent/mod.rs`）：纯 Rust 的 `RuntimeAgentSession` 通过标准输入输出 JSON 协议执行指针点击、键盘输入、无障碍树导出与离屏 PNG 截图比对。`headless-host` 在 `runtime-agent` 之上加 `HeadlessHost<P>`：用 `nana_ui::headless::HeadlessRuntime` 按原生宿主的钩子顺序跑整个 `RuntimeProgram`（含它开的辅助窗口），再画出、回读各窗口。**全仓唯一的 GPU → CPU 像素回读严格限制在 `offscreen` 模块内**，产品 `run_runtime` 呈现路径绝不调用它。独立的 `inspect-overlay` feature（只依赖 Runtime，可单独搭配 `reactive-trace` 而不拉入 `offscreen`/GPU）提供 `inspect::InspectOverlay`：开发期宿主每帧在 `RuntimeDocument::flush`（保留 `AppContext::last_layout_scope`）之后调用 `update`，拿到悬停节点的盒模型矩形与尺寸标签、最近一次布局重算的节点高亮和绑定/布局原因文字，自己画在产品帧之上；关闭时 `update` 零分配、不做命中测试、不产生任何绘制数据。
 
 ## 仓库周边生态全景

@@ -2,6 +2,18 @@
 
 `texture()` shows a host texture inside a layout box. The template tag is `<Texture>` and the type is `GpuTextureView`. It takes no constructor arguments.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["Texture"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 Use it for video frames and previews; it does not load web pages. The fields are `resource: TextureSlotName`, `opacity: f32` and `corner_radius: f32`. There are no events and no `model`. `resource` is the slot name the host registered the texture under; a decimal id also works, as long as the host registered it under that key.
@@ -62,4 +74,4 @@ There are no slots. The picture comes from the host texture `resource` points at
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

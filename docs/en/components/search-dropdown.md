@@ -2,6 +2,19 @@
 
 `SearchDropdown` is a single-value field with a query. The query uses committed `TextInput` state, not a separate input field. You still supply the options; the control matches them against the query by substring.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["SearchDropdown"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 There is no `<SearchDropdown>` in the control table.
@@ -62,7 +75,7 @@ After a selection, the control writes `value` itself and closes the menu. While 
 
 ## Screen reader
 
-The open menu is a list box under the field, like [Select's screen reader support](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#读屏), but lists only options matched by the query: position and total count are computed over matching items, and options hidden by the query have no node. Options are identified by value, so option nodes that remain when the query changes stay the same. Activating an item from the screen reader selects the option that row shows.
+The open menu is a list box under the field, like [Select's screen reader support](/components/select#读屏), but lists only options matched by the query: position and total count are computed over matching items, and options hidden by the query have no node. Options are identified by value, so option nodes that remain when the query changes stay the same. Activating an item from the screen reader selects the option that row shows.
 
 ## Properties
 
@@ -80,7 +93,7 @@ The `value` of `SearchDropdown::new(value)` is the currently selected value and 
 | `invalid` | — | Field |
 | `menu.opened` | — | Field |
 | `menu.highlighted` | — | Field. `set_query` moves the highlight to the first item; `close` clears the highlight when open |
-| `menu.scroll` | — | Field. The menu's scroll position; `set_query` returns the menu to the first match. For menu placement, scrolling, and scrollbar, see [Select's menu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
+| `menu.scroll` | — | Field. The menu's scroll position; `set_query` returns the menu to the first match. For menu placement, scrolling, and scrollbar, see [Select's menu](/components/select#菜单) |
 
 ## Events
 
@@ -101,4 +114,4 @@ The event is `SearchDropdownEvent`: typing a query emits `Search`, selecting emi
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

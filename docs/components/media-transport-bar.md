@@ -4,6 +4,20 @@
 
 控件表里没有 `<MediaTransportBar>`。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["MediaTransportBar"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 `MediaTransportBar::new()` 默认常规密度、贴在父级底边、音量 100、可以拖动进度。
@@ -68,7 +82,7 @@ widget(MediaTransportBar::new().mini().show_play(false).icons(icons))
 
 `.placement` 是 `MediaTransportPlacement::Overlay` 或 `Inline`。
 
-Overlay 沿包含块底边绝对定位，只有铬接命中；Inline 参与父级排版，`max_width` 不用。Overlay 的条挂在最近的定位祖先上，所以画面区域那个父级要写 `position: relative`（见[布局的定位](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md#能用的)）。
+Overlay 沿包含块底边绝对定位，只有铬接命中；Inline 参与父级排版，`max_width` 不用。Overlay 的条挂在最近的定位祖先上，所以画面区域那个父级要写 `position: relative`（见[布局的定位](/reference/layout#能用的)）。
 
 ## 显隐
 
@@ -126,7 +140,7 @@ view! {
 }
 ```
 
-条放在画面的同一个父节点下，指针在整扇窗口上都算「在画面上」。标题栏用 [`over_media(true)`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/app-title-bar.md#叠在媒体上)，浅色主题下按钮和标题在画面上也看得清。窗口的宽高比交给 [`content_aspect_ratio`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#内容宽高比)。
+条放在画面的同一个父节点下，指针在整扇窗口上都算「在画面上」。标题栏用 [`over_media(true)`](/components/app-title-bar#叠在媒体上)，浅色主题下按钮和标题在画面上也看得清。窗口的宽高比交给 [`content_aspect_ratio`](/reference/window#内容宽高比)。
 
 ## 时间读数
 
@@ -186,4 +200,4 @@ view! {
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

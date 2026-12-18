@@ -4,6 +4,19 @@
 
 The template tag is `<NumberInput>`.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["NumberInput"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 :::api
@@ -54,7 +67,7 @@ When the unit follows the language, bind `unit` in the view. The label no longer
 
 ## Alignment
 
-The number sits at the start edge by default. The style's `text-align` (`layout.text_align`) decides where a number shorter than the box goes: `End` at the end edge (the right in left-to-right writing), `Center` centered, `Left` / `Right` by physical direction. Caret, selection and clicks are all in the same place, with no conversion elsewhere. A number longer than the box is unaffected: it still shows from the start edge and scrolls with the caret when focused, as in CSS. [TextInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-input.md) behaves the same when single-line.
+The number sits at the start edge by default. The style's `text-align` (`layout.text_align`) decides where a number shorter than the box goes: `End` at the end edge (the right in left-to-right writing), `Center` centered, `Left` / `Right` by physical direction. Caret, selection and clicks are all in the same place, with no conversion elsewhere. A number longer than the box is unaffected: it still shows from the start edge and scrolls with the caret when focused, as in CSS. [TextInput](/components/text-input) behaves the same when single-line.
 
 ## Read-only
 
@@ -98,4 +111,4 @@ The change event is `on_change`, of type `NumberChanged`. Enter confirmation emi
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

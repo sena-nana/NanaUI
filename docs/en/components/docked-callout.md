@@ -4,6 +4,20 @@ A guide card that rests in one corner of a safe area, plus beacon rings that fol
 
 `DockedCallout` is the headless policy: which corner, when to change corners, when to shrink to a capsule, when the scrim stops coming back, and where the card and beacons slide from on a step change. The card's content, its nodes, the steps and what advances them, which corner each step prefers, where the keep-clear rects come from, and the motion that plays a slide all belong to the application.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["DockedCallout"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Choosing a corner
 
 ```rust

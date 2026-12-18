@@ -4,6 +4,20 @@
 
 There is no `<ActionMenu>` in the control table: controls in templates are leaves, but a menu's items are its children. The item `<ActionMenuItem>` is in the control table (`label`, `accessible_name`, `leading_image`, `disabled`, `danger`, `active`, `@activate`). The Rust authoring style has `action_menu(label)`; the trigger text, accessible name and open state are `label`, `accessible_name` and `open` in `fields::action_menu`. When `label` is an empty string the menu closes and the trigger is not shown.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["ActionMenu"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 `ActionMenu::new()` takes no title argument. Use `ActionMenu::trigger` for a text trigger and `trigger_icon` for an icon. In views, items go into the menu with `.children`.

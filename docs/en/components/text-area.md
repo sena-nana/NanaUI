@@ -2,6 +2,19 @@
 
 `text_area()` creates a multi-line input. The template tag is `<TextArea>`. It takes no constructor arguments; the initial text comes from `value`.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["TextArea"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 The fields are `value: String`, `label: Option<Arc<str>>`, `placeholder: Arc<str>`, `disabled: bool`, `read_only: bool`. `model` binds `value`, converting `event.value` to `String` and writing it back.
@@ -76,4 +89,4 @@ There are no slots.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

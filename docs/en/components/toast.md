@@ -4,6 +4,20 @@ A passive notification: a title, an optional description, and the tone it speaks
 
 A toast comes in two forms. A bare toast is one painted node, with one line each for the title and description. [`AppContext::assemble_toast`](#composite-form) permanently replaces it with a composite form built from child nodes: the text wraps, and it gains a progress bar, an action button, a pressable close button, and its own icon. For a notification corner use [ToastStack](toast-stack.md), which assembles every toast pushed into it.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["Toast"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 :::api

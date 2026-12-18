@@ -2,6 +2,19 @@
 
 `Table` is a table retained in the tree. It does not compare data itself. The sort indicator on a column header and the column order are recorded by the adjacent `VirtualTableLayout`; the row order is sorted by you, because only you know how two rows compare.
 
+## How it works
+
+The control reads the application-provided model and reports user intent. It does not reorder data, read paths, or persist state internally.
+
+```mermaid
+flowchart LR
+  Model["Application data model"] --> Widget["Table"]
+  Widget --> View["Visible rows and layout"] --> Scene["UiScene"]
+  Input["Select / expand / reorder / resize"] --> Widget
+  Widget -->|"row key or index event"| App["Application updates model"]
+  App --> Model
+```
+
 ## Basic usage
 
 The visible controls are three types. `Table::new()` has the accessible role table, and `.label` gives the whole table a name. `TableRow::new()` is one row, and `.selected` marks the current row. `TableCell::new(value)` is one cell, whose text is that value. `.column_header(true)` projects the cell as a column header, and otherwise it is a data cell. Cells are clickable and focusable by default. The table and its rows take no pointer input themselves.
@@ -76,7 +89,7 @@ Which rows are selected is your state, usually a `SelectionState<RowKey>` (see b
 
 ## SelectionState
 
-`nana_ui::runtime::SelectionState<K>` is pure-data selection state tied to no control, shared by `each_virtual`, `List`, grids, virtual tables and `TreeView` (see [TreeView's Selection](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/tree-view.md#selection)) alike. It stores only your business keys: the selected set, the current item (where the keyboard is) and the anchor (where a Shift range starts). It stores no positions, rows or nodes, so a row scrolled out of view and never built stays selected.
+`nana_ui::runtime::SelectionState<K>` is pure-data selection state tied to no control, shared by `each_virtual`, `List`, grids, virtual tables and `TreeView` (see [TreeView's Selection](/components/tree-view#selection)) alike. It stores only your business keys: the selected set, the current item (where the keyboard is) and the anchor (where a Shift range starts). It stores no positions, rows or nodes, so a row scrolled out of view and never built stays selected.
 
 Operations that need order (Shift ranges, arrow keys, select all, cleanup after the data changes) read it from a `SelectionOrder` you pass in: a slice of keys, or `keyed_order(&items, |item| item.id)`, narrowed with `.selectable(..)` to leave out disabled items. The order is never copied into the state.
 
@@ -122,4 +135,4 @@ There are no named slots. Rows and cells are child nodes; see basic usage.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -2,6 +2,18 @@
 
 `DiagramView` shows one read-only diagram: a state diagram from a typed model, or any other diagram from Mermaid source. Some nodes and edges can be emphasised by id. It takes no pointer input, is not focusable, and its accessibility role is image. It needs the `diagram` feature (`rich-text` includes it).
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["DiagramView"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 There is no `<DiagramView>` in the control table.
@@ -52,7 +64,7 @@ Construction returns a `Result`. A broken model (a transition to a state that do
 
 ## Typed models
 
-`StateDiagram` is states, transitions and a direction. A state's `id` is what transitions and emphasis refer to; its `label` is shown in place of the id; `StateKind` picks a start, end, choice, fork or join mark. A transition's `id` is optional, and only transitions with one can be emphasised. Labels are shown as written, with no Mermaid markup. See [the diagram engine](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/diagram-engine.md#typed-models-and-emphasis) for the model and what it is for.
+`StateDiagram` is states, transitions and a direction. A state's `id` is what transitions and emphasis refer to; its `label` is shown in place of the id; `StateKind` picks a start, end, choice, fork or join mark. A transition's `id` is optional, and only transitions with one can be emphasised. Labels are shown as written, with no Mermaid markup. See [the diagram engine](/reference/diagram-engine#typed-models-and-emphasis) for the model and what it is for.
 
 `DiagramView::mermaid(source)` takes any Mermaid source; in a state diagram, emphasis works by state id there too.
 
@@ -91,4 +103,4 @@ The accessible name is `.label`, else a Mermaid diagram's own title, else "diagr
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/index.md) · [Diagram engine](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/diagram-engine.md) · [NativeMarkdown](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/native-markdown.md)
+[Overview](/components/) · [Diagram engine](/reference/diagram-engine) · [NativeMarkdown](/components/native-markdown)

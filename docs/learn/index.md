@@ -1,115 +1,117 @@
-# 架构学习
+---
+title: 模块
+---
 
-本板块面向**希望读懂 NanaUI 框架内部实现与设计取舍**的读者：它按模块（全部 26 个 crate：25 个工作区成员与独立 `nana-icons-tabler`）和核心子系统（保留树、布局、样式、文本、Scene 提取、GPU 与帧、输入、窗口、工具链）将整个仓库拆开剖析，并一路下钻到源码级的数据结构与行号锚点。
+# 模块
 
-![NanaUI 架构管线](../assets/diagrams/architecture-pipeline.zh-CN.svg)
+这里是 NanaUI 的模块地图。它回答三个问题：**一个功能属于哪个 crate**、**它处在唯一产品路径的哪一段**、**修改它会影响谁**。应用怎么用控件请从 [指南](/guide/introduction) 开始；要直接查签名与约束，请进 [参考](/reference/how-it-works)。
 
-它与文档站其他板块的分工如下：
+## 整体结构
 
-| 板块 | 视角与适用读者 |
-| --- | --- |
-| [指南](/guide/introduction) | 应用开发者入门与进阶：从零搭窗口、响应式、组件组合、热重载、打包与无障碍 |
-| [组件](/components/) | 91 个内置控件的目录、用法示例（支持 `view!` / 函数双切换）、属性表与事件表 |
-| [架构](/architecture/) | 应用作者需要建立的心智模型（一帧、实时画面、文本、窗口） |
-| **架构学习（本板块）** | 面向架构学习者与框架贡献者：全 26 个 crate 覆盖 + 子系统内部下钻 + 端到端数据流 + 核查清单 |
-| [参考](/reference/how-it-works) | 面向查阅的完整技术合同（应用 API、声明式视图、CSS/Rust 布局、窗口/GPU/无窗口输出、维护者笔记） |
-
-## 一张图先立住全局主线
-
-```text
-Rust / `.vue` 方言输入
-    -> nana-ui-core        共享合同：Style Model、主题、几何、Workspace、Motion IR
-    -> nana-ui-runtime     UiWorld：保留树、控件、布局、输入、焦点、Shell、Dock、AreaLayout
-    -> nana-ui-scene       抽取出的保留绘制图（不依赖 WGPU）
-    -> nana-ui             宿主适配器 + SceneWgpuPainter
+```mermaid
+flowchart TB
+  Core["nana-ui-core<br/>共享数据合同"] --> Runtime["nana-ui-runtime<br/>UiWorld"]
+  Runtime --> Scene["nana-ui-scene<br/>UiScene / FramePlan"]
+  Scene --> Host["nana-ui<br/>宿主适配与 SceneWgpuPainter"]
+  Host --> Frame["宿主 FrameContext → Surface"]
 ```
 
-产品渲染路径只有这一条：`UiWorld → ExtractedNode → UiScene → SceneWgpuPainter`。各支撑引擎（CSS 引擎、文本引擎、输入合同、平台与窗口、GPU 合同）在全仓各自只有一处权威实现，详见 [模块与分层](/learn/modules-and-layers) 与 [合同与不变量](/learn/contracts-and-invariants)。
+构建期的 Rust、`view!`、`css!` 和 `.vue` 最终只产出一份 Style Model 补丁与视图函数，在运行期汇入同一个 `nana-ui-runtime`。主线只有四层运行期权威：`nana-ui-runtime` 持有 `UiWorld`，`nana-ui-scene` 持有 `UiScene`，`nana-ui` 把 Scene 录进宿主帧，`nana-gpu` 规定宿主设备和帧的生命周期。`nana-text` 向 Runtime 提供唯一的文本测量与排版，`nana-ui-input` 提供规范输入，`nana-ui-charts` / `nana-ui-diagram` 提供领域模型，`nana-ui-platform` / `nana-window` 由宿主侧接入。CSS、文本、输入、图表、平台各自只有一个权威实现。
 
-## 章节地图
+## 按任务进入
 
-### 全局视角
+| 你想完成的事 | 先读 | 再读 |
+| --- | --- | --- |
+| 第一次运行应用 | [快速开始](/guide/quick-start) | [框架如何运行](/reference/how-it-works) |
+| 写界面和响应式状态 | [指南](/guide/introduction) | [组件目录](/components/) |
+| 理解状态怎样变成像素 | [端到端数据流](/learn/flows) | [一帧的生命周期](/architecture/frame) |
+| 改保留树、布局或输入 | [保留树](/learn/runtime-tree) | [布局](/learn/runtime-layout) · [输入](/learn/runtime-input) |
+| 接实时 GPU 画面 | [运行原理：实时画面](/architecture/gpu) | [GPU 与帧生命周期](/learn/gpu-frame) |
+| 改 CSS、文本或工具链 | [模块与分层](/learn/modules-and-layers) | [CSS](/learn/css-engine) · [文本](/learn/text-engine) · [作者工具链](/learn/toolchain) |
+| 查完整边界合同 | [合同与不变量](/learn/contracts-and-invariants) | [架构合同](/reference/architecture) |
 
-| 章节 | 核心内容 |
-| --- | --- |
-| [模块与分层](/learn/modules-and-layers) | 26 个 crate 的层位分组、64 条普通依赖边清单、分层规则与验证命令 |
-| [合同与不变量](/learn/contracts-and-invariants) | 九条非协商架构合同：每条配「为什么这样设计」与违反后果 |
-| [端到端数据流](/learn/flows) | 四条核心流：状态变更→像素、点击→回调、文字→像素、GPU 实时画面挂树 |
-| [代码阅读指南](/learn/reading-the-code) | 仓库地形图、推荐阅读路线、最小可运行示例与调试手段 |
+## 模块分类
 
-### 基础合同层
+### 产品主线
 
-| 章节 | 核心内容 |
-| --- | --- |
-| [核心合同：nana-ui-core](/learn/core-contracts) | Style Model（Tokens + Semantics + Layout）、主题令牌、几何、WorkspaceModel、Motion IR |
-| [CSS 引擎：nana-ui-css](/learn/css-engine) | W3C CSS Syntax Level 3 零依赖解析、CSS Cascade 5、直接 `StyleOp` 降维与纯 Rust `StylePatch` 代码生成 |
-| [文本引擎：nana-text](/learn/text-engine) | 字体选择 → OpenType 整形 → 保留文本布局三段解耦管线与代际缓存 |
+```mermaid
+flowchart LR
+  Core["nana-ui-core<br/>数据合同"] --> Runtime["nana-ui-runtime<br/>UiWorld"] --> Scene["nana-ui-scene<br/>UiScene"] --> Host["nana-ui<br/>宿主适配与绘制"]
+```
 
-### Runtime 内部
+| 模块 | 负责 | 明确不负责 | 深入阅读 |
+| --- | --- | --- | --- |
+| `nana-ui-core` | Style Model、主题、几何、Workspace 模型、Motion IR | CSS 解析、布局求解、节点状态 | [核心模型](/learn/core-contracts) |
+| `nana-ui-runtime` | `UiWorld`、布局、命中、焦点、IME、无障碍、内置控件和壳层 | GPU 设备、窗口句柄、绘制 API | [Runtime 章节](/learn/runtime-tree) |
+| `nana-ui-scene` | 从 `UiWorld` 增量抽取 `UiScene` 与 `FramePlan` | WGPU、窗口、业务状态 | [Scene 提取](/learn/scene-extraction) |
+| `nana-ui` | 宿主适配、`SceneWgpuPainter`、`run_runtime`、窗口与 GPU 连接 | 第二棵 UI 树、第二套设备 | [GPU 与帧](/learn/gpu-frame) |
 
-| 章节 | 核心内容 |
-| --- | --- |
-| [保留树：UiWorld](/learn/runtime-tree) | 稠密节点表与稀疏侧表、原子批式提交、`ComponentRegistry`、三套代际号 |
-| [布局引擎：RuntimeLayoutEngine](/learn/runtime-layout) | 格式化上下文、内蕴测量与计划重放、`LayoutFrontier` 依赖图、滚动范围 |
-| [输入链路](/learn/runtime-input) | `nana-ui-input` 规范事件、端点合并、`route_input` 唯一路由、焦点、IME 与无障碍投影 |
-| [工作台：Shell、Workspace、Dock 与 Overlay](/learn/workspace-shell-dock) | 桌面壳层、区域缩放、Dock 递归树、AreaLayout、浮层同事务焦点迁移与状态持久化 |
+### 唯一权威引擎与合同
 
-### 渲染与宿主面
+| 模块 | 唯一权威 | 消费方 | 深入阅读 |
+| --- | --- | --- | --- |
+| `nana-text` | 字体匹配、OpenType 整形、行布局、字形落位 | Runtime 测量、Painter 绘制 | [文本引擎](/learn/text-engine) |
+| `nana-ui-css` | CSS 解析、选择器匹配、级联和 Style Model 映射 | 仅构建期 `view-codegen` | [CSS 引擎](/learn/css-engine) |
+| `nana-ui-input` | 规范输入事件、序列器、端点和 `HostServices` | Runtime 的唯一输入路由 | [输入链路](/learn/runtime-input) |
+| `nana-gpu` | `GpuContext`、`FrameContext`、`GpuTexture` | 宿主、Painter、帧交换 | [GPU 与帧](/learn/gpu-frame) |
+| `nana-frame-exchange` | 有界最新帧池、跨线程租约与载荷 | 独立 GPU 生产者、窗口侧绑定 | [GPU 与帧](/learn/gpu-frame) |
+| `nana-ui-charts` | ECharts 形状的图表模型、布局、命中和 GPU 标记 | Runtime `Chart`、Painter 管线 | [外围 crate](/learn/supporting-crates) |
+| `nana-ui-diagram` | Mermaid 解析、布局和主题无关矢量显示列表 | Markdown、`DiagramView`、Scene 自绘 | [外围 crate](/learn/supporting-crates) |
+| `nana-diagnostics` | 零 I/O 的静态诊断描述符与记录合同 | 所有框架层 | [外围 crate](/learn/supporting-crates) |
 
-| 章节 | 核心内容 |
-| --- | --- |
-| [Scene 提取](/learn/scene-extraction) | `UiScene` 绘制图结构、`apply_delta` 增量失效、`FramePlan` 编译、为何不依赖 WGPU |
-| [GPU 与帧生命周期](/learn/gpu-frame) | `nana-gpu` 合同、提交顺序、帧槽、上传环、`SceneWgpuPainter`、一帧 35 步全序 |
-| [窗口与平台](/learn/window-platform) | `nana-ui-platform` 中立合同、`nana-window` 原生执行、材质回退语义、无头 `WebSurface` |
+### 作者工具链
 
-### 作者入口与工具链
+```mermaid
+flowchart LR
+  Schema["nana-ui-view-schema<br/>唯一控件表"] --> Codegen["nana-ui-view-codegen"]
+  CSS["nana-ui-css"] --> Codegen
+  Codegen --> Macros["nana-ui-view-macros<br/>view! / css! / stylesheet!"]
+  Codegen --> SFC["nana-ui-sfc<br/>.vue 编译器"]
+  Macros --> Runtime["nana-ui-runtime"]
+  SFC --> Runtime
+```
 
-| 章节 | 核心内容 |
-| --- | --- |
-| [作者入口](/learn/authoring-paths) | Rust `view!` 宏链与 `.vue` 方言如何汇入同一棵 `UiWorld` |
-| [作者工具链](/learn/toolchain) | `view-macros` / `view-schema` / `view-codegen`、`.vue` SFC 编译器 |
-| [外围支撑 crate 一览](/learn/supporting-crates) | 图表、原生图示、3D 预览、诊断、SVG 栅格化、图标、打包读写两侧、热重载、devtools 及周边生态 |
+- [作者入口](/learn/authoring-paths)：Rust 与 `.vue` 两条写法在哪里汇合。
+- [编译工具链](/learn/toolchain)：schema、codegen、宏和 SFC 编译器各自负责什么。
+- `nana-ui-view-schema`、`nana-ui-view-codegen`、`nana-ui-view-macros`、`nana-ui-sfc` 都只服务构建期，不进入产品运行时。
 
-### 附录
+### 平台、窗口与宿主
 
-| 章节 | 核心内容 |
-| --- | --- |
-| [26 crate 覆盖矩阵](/learn/coverage-matrix) | 每个 crate 的职责、依赖方向、关键入口类型与归属章节四要素速查 |
-| [证据清单](/learn/evidence-checklist) | 关键架构断言的只读核查命令、当前工作区实跑读数与源码行号锚点 |
+- `nana-ui-platform` 定义平台中立的窗口、路径、剪贴板和服务合同，并再导出输入合同。
+- `nana-window` 封装原生窗口、材质、客户区 chrome、辅助窗口、IME 与 `WebSurface`；原始句柄不会进入普通控件。
+- `nana-app-icon` 负责应用图标编码与嵌入。
+- 详细关系见 [窗口与平台](/learn/window-platform) 与 [窗口参考](/reference/window)。
 
-## 26 个 Crate 的章节归属
+### 资产、打包与开发工具
 
-| Crate | 归属章节 |
-| --- | --- |
-| `nana-ui-core` | [核心合同](/learn/core-contracts) |
-| `nana-ui-css` | [CSS 引擎](/learn/css-engine) |
-| `nana-text` | [文本引擎](/learn/text-engine) |
-| `nana-ui-runtime` | [保留树](/learn/runtime-tree) · [布局引擎](/learn/runtime-layout) · [输入链路](/learn/runtime-input) · [工作台层](/learn/workspace-shell-dock) |
-| `nana-ui-input` | [输入链路](/learn/runtime-input) |
-| `nana-ui-scene` | [Scene 提取](/learn/scene-extraction) |
-| `nana-gpu` | [GPU 与帧生命周期](/learn/gpu-frame) |
-| `nana-frame-exchange` | [GPU 与帧生命周期](/learn/gpu-frame) |
-| `nana-ui` | [GPU 与帧生命周期](/learn/gpu-frame) · [作者入口](/learn/authoring-paths) |
-| `nana-ui-platform` | [窗口与平台](/learn/window-platform) |
-| `nana-window` | [窗口与平台](/learn/window-platform) |
-| `nana-ui-sfc` | [作者工具链](/learn/toolchain) |
-| `nana-ui-view-macros` | [作者工具链](/learn/toolchain) |
-| `nana-ui-view-schema` | [作者工具链](/learn/toolchain) |
-| `nana-ui-view-codegen` | [作者工具链](/learn/toolchain) |
-| `nana-ui-charts` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-ui-diagram` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-ui-viewport3d` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-diagnostics` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-svg-raster` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-app-icon` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-icons-tabler` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-package` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-packager` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-ui-dev` | [外围支撑 crate 一览](/learn/supporting-crates) |
-| `nana-ui-devtools` | [外围支撑 crate 一览](/learn/supporting-crates) |
+- `nana-svg-raster`、`nana-icons-tabler`、`nana-ui-viewport3d` 提供可选的资产与 3D 能力。
+- `nana-package` 是资源包的运行时读侧；`nana-packager` 是构建期写侧和校验 CLI。
+- `nana-ui-dev`、`nana-ui-devtools` 只服务开发期热重载、无头验证和诊断，不成为产品 UI 的壳。
+- 逐项职责见 [外围 crate](/learn/supporting-crates) 与 [26 crate 覆盖矩阵](/learn/coverage-matrix)。
 
-## 三条推荐阅读路线
+## 文档分工
 
-- **从全局鸟瞰入手**：[模块与分层](/learn/modules-and-layers) → [合同与不变量](/learn/contracts-and-invariants) → 挑感兴趣的子系统章节 → [端到端数据流](/learn/flows)。
-- **从一帧的渲染入手**：[端到端数据流](/learn/flows)（流程一：状态→像素）→ [保留树](/learn/runtime-tree) → [Scene 提取](/learn/scene-extraction) → [GPU 与帧生命周期](/learn/gpu-frame)。
-- **从特定 Crate 入手**：在 [26 crate 覆盖矩阵](/learn/coverage-matrix) 中查到它的职责与关键入口类型，跳到归属主章，再沿数据流查看它的上下游协作。
+| 板块 | 主要读者 | 回答的问题 |
+| --- | --- | --- |
+| [指南](/guide/introduction) | 应用开发者 | 怎么写界面、状态、样式和打包配置 |
+| [组件](/components/) | 应用开发者 | 每个内置控件接受什么、发出什么、归谁持有状态 |
+| **模块（本板块）** | 框架贡献者与进阶读者 | 26 个 crate 的边界、内部流程和跨层数据流 |
+| [运行原理](/architecture/) | 应用开发者 | 用较短篇幅理解一帧、GPU、文本和窗口 |
+| [参考](/reference/how-it-works) | 所有人 | 精确 API、边界合同、预算和验证要求 |
+
+## 继续阅读
+
+<div class="next-steps">
+  <a class="next-step" href="/learn/modules-and-layers">
+    <p class="next-step-link">模块与分层</p>
+    <p class="next-step-caption">查看 26 个 crate 的依赖层级和 64 条普通依赖边。</p>
+  </a>
+  <a class="next-step" href="/learn/flows">
+    <p class="next-step-link">端到端数据流</p>
+    <p class="next-step-caption">用四张图串起变更、输入、文本与 GPU 画面。</p>
+  </a>
+  <a class="next-step" href="/learn/contracts-and-invariants">
+    <p class="next-step-link">合同与不变量</p>
+    <p class="next-step-caption">记住不能破坏的边界，以及每条规则的强制方式。</p>
+  </a>
+</div>

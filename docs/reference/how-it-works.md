@@ -12,21 +12,26 @@
 
 ## 职责与所有权边界
 
-```text
-应用（Application）
-  ├─ 业务状态、配置存储、鉴权与导航路由
-  ├─ 每个 Region / Dock 窗格 / AreaLayout 区域内展示的具体内容
-  ├─ 当前帧着色器或视口渲染到哪张纹理
-  └─ 窗口与 Dock 布局恢复：可由应用自管，或通过 persist_key 交给框架的 ViewStateStore（物理后端由宿主注入）
-
-NanaUI（Runtime + Scene + Painter）
-  ├─ 控件语义、组装与交互状态
-  ├─ 布局求解、滚动、命中测试、焦点链、IME 与无障碍增量投影
-  └─ 将脏节点抽取为 UiScene，并由 SceneWgpuPainter 画进宿主的 Surface
-
-nana-window（平台原生边界）
-  ├─ 系统材质（Vibrancy / Mica / Acrylic）、标题栏拖拽与客户区 chrome
-  └─ 隔离原始窗口句柄（HWND / NSWindow），普通控件永远拿不到原生句柄
+```mermaid
+flowchart LR
+  subgraph App["应用：业务与内容"]
+    State["业务状态、配置、导航路由"]
+    Content["Region / Dock / AreaLayout 内的内容"]
+    Producer["实时画面的纹理生产者"]
+  end
+  subgraph Framework["NanaUI：语义、布局与绘制"]
+    Runtime["UiWorld<br/>控件语义、布局、命中、焦点、IME、无障碍"]
+    Scene["UiScene<br/>纯数据绘制图与 FramePlan"]
+    Painter["SceneWgpuPainter<br/>录制宿主帧"]
+  end
+  subgraph Native["平台原生边界"]
+    Window["nana-window<br/>材质、标题栏、缩放、IME"]
+  end
+  State --> Runtime
+  Content --> Runtime
+  Producer --> Painter
+  Runtime --> Scene --> Painter
+  Window --> Painter
 ```
 
 `Workspace`、`Dock`、`AreaLayout` 与 `Settings` 提供桌面壳层的可复用骨架（区域、分隔条、折叠、页签），而每个区域里放什么文档、资源列表或预览视口，始终由你的应用决定。
@@ -53,19 +58,20 @@ scene_gpu_renderers / scene_resource_producers
 
 ## 一帧的执行顺序
 
-![NanaUI 的一帧 8 步时序](../assets/diagrams/frame-lifecycle.zh-CN.svg)
-
 在 `run_runtime`（即默认选项的 `run_runtime_with`）中，每一扇需要重绘的窗口按以下 8 步顺序推进：
 
-```text
-1. 消化 dispatch_program 消息  → RuntimeProgram::update
-2. prepare_window_frame        → 应用准备好本帧要采样的最新纹理
-3. RuntimeDocument::flush      → 样式、文本整形、布局、命中索引、无障碍与 Scene 增量抽取
-4. 获取 Surface + 外部资源生产  → 编译 FramePlan，共用同一宿主 encoder（失败则整帧丢弃并回滚）
-5. SceneWgpuPainter::paint_target → 按文档顺序将可见图元录制进目标
-6. queue.submit + present      → 每个目标一次提交并上屏
-7. window_frame_presented      → 此时才可安全释放上一帧退役的纹理
-8. bind_window                 → 按需为新就绪窗口绑定后续内容
+```mermaid
+sequenceDiagram
+  participant App as 应用
+  participant Host as 宿主调度
+  participant Doc as RuntimeDocument
+  participant GPU as FrameContext / Surface
+  Host->>App: update 与 prepare_window_frame
+  Host->>Doc: flush
+  Doc-->>Host: UiScene 增量与 FramePlan 输入
+  Host->>GPU: 录制外部资源与界面，单次 submit
+  GPU-->>Host: present 完成
+  Host->>App: window_frame_presented / bind_window
 ```
 
 - **无变更不空刷**：当树没有变化时，`flush` 是微秒级空转，宿主不会空刷帧。静态窗口保持 `FrameDemand::OnDemand`。
@@ -99,7 +105,7 @@ scene_gpu_renderers / scene_resource_producers
 
 ## 实时画面如何挂入树中
 
-默认产品路径是将实时画面渲染到可采样纹理，在树上挂载 `GpuTextureView`，并使用**同一个字符串槽位名**在 `host_textures()` 中登记。多层画面只需挂载相邻的多张 `GpuTextureView`；`Video` 同样走 `video:{id}` 宿主纹理槽（有槽位时不叠加 poster）。更换纹理尺寸或对象时递增 `generation` 即可，切勿销毁重建 Runtime 节点。
+默认产品路径是将实时画面渲染到可采样纹理，在树上挂载 `GpuTextureView`，并使用**同一个字符串槽位名**在 `host_textures()` 中登记。多层画面只需挂载相邻的多张 `GpuTextureView`；`Video` 同样走 `video:{id}` 宿主纹理槽（有槽位时不叠加 poster）。纹理内容或对象变化时替换或失效该槽位即可，切勿销毁重建 Runtime 节点。
 
 只有在完全没有中间纹理、必须直接画进当前 UI 渲染通道时，才使用 `GpuView`（以 `u64` 槽位号匹配已注册的 `SceneGpuRenderer`，不同于 `HostTextureRegistry` 的字符串键）。详细接入规范见 [实时画面](gpu.md)。
 

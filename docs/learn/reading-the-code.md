@@ -6,6 +6,17 @@ title: 代码阅读指南
 
 本章回答一个实际问题：**面对 `crates/` 下 26 个 crate（25 个工作区成员 + 独立 `nana-icons-tabler`）的仓库，应该从哪个文件开始读、按什么顺序读、怎么跑最小验证、读到哪一步算真正掌握了主干**。
 
+```mermaid
+flowchart LR
+  Map["模块地图"] --> Flow["端到端数据流"]
+  Flow --> Tree["nana-ui-runtime<br/>UiWorld"]
+  Tree --> Scene["nana-ui-scene<br/>UiScene"]
+  Scene --> GPU["nana-gpu / nana-ui"]
+  Tree --> Text["nana-text"]
+  Tree --> Input["nana-ui-input"]
+  GPU --> Evidence["只读命令与测试验证"]
+```
+
 ## 第一步：按顺序读完这五份短文档
 
 在一头扎进几千行的源码文件之前，先按以下顺序花 20 分钟建立全局坐标系：
@@ -41,18 +52,18 @@ NanaUI/
 ### 路线一：一帧的渲染主线（状态 → 像素）
 
 1. 先读 [端到端数据流](/learn/flows) 的「流程一」与 [框架如何运行](/reference/how-it-works) 的「一帧」章节；
-2. 读 [Scene 提取](/learn/scene-extraction)，对应源码：`crates/nana-ui-scene/src/runtime_document.rs:109`（`RuntimeDocument::flush`）与 `crates/nana-ui-scene/src/scene.rs:1672`（`UiScene::apply_delta`）；
-3. 读 [GPU 与帧生命周期](/learn/gpu-frame)，对应源码：`crates/nana-gpu/src/context.rs`（`GpuContext`）、`crates/nana-gpu/src/frame.rs`（`FrameContext`）、`crates/nana-ui/src/scene_paint/mod.rs`（`SceneWgpuPainter`）以及 `crates/nana-ui/src/scene_host/present.rs:114`（宿主 `redraw` 35 步全序）。
+2. 读 [Scene 提取](/learn/scene-extraction)，对应源码：`crates/nana-ui-scene/src/runtime_document.rs`（`RuntimeDocument::flush`）与 `crates/nana-ui-scene/src/scene.rs`（`UiScene::apply_delta`）；
+3. 读 [GPU 与帧生命周期](/learn/gpu-frame)，对应源码：`crates/nana-gpu/src/context.rs`（`GpuContext`）、`crates/nana-gpu/src/frame.rs`（`FrameContext`）、`crates/nana-ui/src/scene_paint/mod.rs`（`SceneWgpuPainter`）以及 `crates/nana-ui/src/scene_host/present.rs`（宿主 `redraw` 35 步全序）。
 
 ### 路线二：保留树与增量布局主线（变异 → 几何）
 
-1. 读 [保留树：UiWorld](/learn/runtime-tree)，从 `crates/nana-ui-runtime/src/mutation.rs:15` 的 `UiMutation` 枚举开始，看清保留树允许的全部操作词表，再到 `world/mutation.rs:2915` 看 `UiWorld::commit`；
-2. 读 [布局引擎](/learn/runtime-layout)，从 `crates/nana-ui-runtime/src/layout_engine.rs:89`（`RuntimeLayoutEngine`）与 `layout_frontier.rs`（依赖图与增量种子传播）看增量布局如何只重排受影响的子树。
+1. 读 [保留树：UiWorld](/learn/runtime-tree)，从 `crates/nana-ui-runtime/src/mutation.rs` 的 `UiMutation` 枚举开始，看清保留树允许的全部操作词表，再到 `world/mutation.rs` 看 `UiWorld::commit`；
+2. 读 [布局引擎](/learn/runtime-layout)，从 `crates/nana-ui-runtime/src/layout_engine.rs`（`RuntimeLayoutEngine`）与 `layout_frontier.rs`（依赖图与增量种子传播）看增量布局如何只重排受影响的子树。
 
 ### 路线三：输入路由主线（原生事件 → 回调）
 
 1. 读 [输入链路](/learn/runtime-input)；
-2. 打开 `crates/nana-ui-input/src/canonical.rs:44`（`CanonicalInputEvent` 与 `InputEndpoint`），然后直接跳到全仓唯一的路由入口 `crates/nana-ui-runtime/src/framework/input.rs:397`（`AppContext::route_input`）与四条分发链 `framework/input/dispatch.rs`。
+2. 打开 `crates/nana-ui-input/src/canonical.rs`（`CanonicalInputEvent` 与 `InputEndpoint`），然后直接跳到全仓唯一的路由入口 `crates/nana-ui-runtime/src/framework/input.rs`（`AppContext::route_input`）与四条分发链 `framework/input/dispatch.rs`。
 
 ## 运行最小示例亲自观察
 

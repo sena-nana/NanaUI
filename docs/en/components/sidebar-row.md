@@ -2,6 +2,20 @@
 
 `SidebarRow` is one navigation row in a sidebar. It draws itself by reusing the list item's slots, but its identity remains a sidebar row. Links, routing and selection are yours to supply; NanaUI ships no product navigation.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["SidebarRow"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 The control table has no `<SidebarRow>`.
@@ -46,7 +60,7 @@ Use `Active` for the current page, and `AncestorActive` for an ancestor row whil
 
 ## Tone and tools
 
-`.tone` is a `SidebarRowTone`: `Default`, `Warning`, `Error`. `.tools(…)` are the tools at the end of the row, shown while the pointer is over this row or keyboard focus is on this row or inside it, replacing the trailing slot; so Tab stops on the row first and then on the tools. When collapsed they leave the layout by default, and a long label uses the whole row; `.tools_rest(RowToolsRest::Reserve)` instead keeps their width and only stops painting them, so the tools always hold the trailing position. `.keep_tools(true)` shows them normally too. The rules are the same as the inline tools of a [ListItem](https://github.com/sena-nana/NanaUI/blob/main/docs/components/list-item.md).
+`.tone` is a `SidebarRowTone`: `Default`, `Warning`, `Error`. `.tools(…)` are the tools at the end of the row, shown while the pointer is over this row or keyboard focus is on this row or inside it, replacing the trailing slot; so Tab stops on the row first and then on the tools. When collapsed they leave the layout by default, and a long label uses the whole row; `.tools_rest(RowToolsRest::Reserve)` instead keeps their width and only stops painting them, so the tools always hold the trailing position. `.keep_tools(true)` shows them normally too. The rules are the same as the inline tools of a [ListItem](/components/list-item).
 
 ## Activation
 
@@ -78,4 +92,4 @@ It draws itself by reusing the list item's slots, but its identity remains a sid
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

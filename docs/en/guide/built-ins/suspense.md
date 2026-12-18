@@ -2,7 +2,7 @@
 
 `suspense` shows a fallback until the content is ready for the first time. The content is built immediately, just hidden at first. The fallback is removed only after every `resource` created inside has completed its first load. Later reloads keep the old content and do not switch back.
 
-For loading itself, see [Async](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/components/async.md). `profile` creates a `resource` while the content is built.
+For loading itself, see [Async](/guide/components/async). `profile` creates a `resource` while the content is built.
 
 :::api
 
@@ -64,7 +64,7 @@ when(move || user.loading(), || text("Refreshing…")).otherwise(|| text(name))
 
 For optimistic updates use `user.set(new_value)`. A fetch already in flight still overwrites it when it completes. This has nothing to do with the fallback: the content is already showing.
 
-Without host polling, the first load never completes and the fallback stays forever. Window hosts call `set_task_wake` and `poll_tasks()`. Tests and embedders must poll themselves. See [Async](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/components/async.md).
+Without host polling, the first load never completes and the fallback stays forever. Window hosts call `set_task_wake` and `poll_tasks()`. Tests and embedders must poll themselves. See [Async](/guide/components/async).
 
 ## Next steps
 

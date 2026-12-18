@@ -11,7 +11,7 @@ perf/
 ├── schema/                  # JSON Schema for Scenario and run reports
 ├── scenarios/               # shared workload definitions
 ├── runners/{nana,iced,gpui}/
-├── micro/                   # reserved; not #8 DoD (no micro suite)
+├── micro/                   # standalone stack/taffy benchmarks; not #8 DoD
 ├── baselines/               # reserved; do not invent a history database
 └── reports/                 # generated runner output (gitignored)
 ```
@@ -123,8 +123,8 @@ Runtime samples/frame: 0
 `nana-dirty-frame-benchmark --shape layout --position head` 的 2k / 4k / 8k 三格是
 Issue #33 的原始 workload，Epic #88 把它保留为 `nana-text` 的迁移基准。
 
-它**不在** `catalog.json` 的任何 id 列表里，**没有时间门禁**，是人工前后对比：接进
-scenario 合同需要新的 `kind`、extractor 和签入 fixture，等 `nana-text` 真有引擎可测再做。
+它**不在** `catalog.json` 的任何 id 列表里，**没有时间门禁**，是人工前后对比；若要接入
+Scenario 合同，需要新增相应的 `kind`、extractor 和签入 fixture。
 CI 只保证它还在、还能编译、网格还没被收窄（`ci.yml` 的
 `cargo check -p nana-ui-scene --features benchmark` 与
 `the_migration_grid_still_spans_two_four_and_eight_thousand_nodes`）。

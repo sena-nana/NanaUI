@@ -2,6 +2,19 @@
 
 `divider()` creates a horizontal divider. The template tag is `<Divider>`. A group title is still a nearby `Text`; do not put the title into the line.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["Divider"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 It takes no constructor arguments and has no fields. Internally it is `Divider::horizontal()`. There are no events and no `model`.
@@ -74,4 +87,4 @@ To align the inset with content that is indented by step, use `inset_step(Spacin
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

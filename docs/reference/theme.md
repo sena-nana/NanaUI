@@ -11,7 +11,7 @@ Phase 0 的章节保留成**当时**的审计记录。不回头重写。那份�
 
 **没有改任何一个已有像素。** 新增的 29 个 fixture。拍的是以前没拍过的状态。语义基线逐文件确认。是纯追加。token 收敛在默认主题下逐字节不变。语义基线是 146/146 MATCH。变的是「数值从哪里来」。
 
-你写应用。请看 [视觉](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/look.md) 和 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)。这篇是给要动 Theme 架构的人看的。
+你写应用。请看 [视觉](/reference/look) 和 [控件](/reference/components)。这篇是给要动 Theme 架构的人看的。
 
 ## 主题注册与持久化
 
@@ -240,7 +240,7 @@ runtime crate 里 `const NAME: f32/u16/u64 = <数字>` 共 217 个（`ROW_HEIGHT
 - 内边距放宽，树每层缩进加大，键帽高 32。
 - 颜色、字号和圆角不变。
 
-移动宿主（`platform/mobile-core`）默认安装这套密度，见 [mobile-host.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)。钉住它的测试：`touch_metrics_keep_every_target_at_the_touch_minimum`。
+移动宿主（`platform/mobile-core`）默认安装这套密度，见 [mobile-host.md](/reference/mobile-host)。钉住它的测试：`touch_metrics_keep_every_target_at_the_touch_minimum`。
 
 ### 键帽的几何并入主题（#345）
 

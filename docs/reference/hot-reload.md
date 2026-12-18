@@ -1,6 +1,6 @@
 # 开发期热重载合同
 
-本文说明开发期热重载（`nana-ui-dev`）的响应延迟、状态交接机制以及为什么 Rust L3 采用进程重执（re-exec）而非 dylib 热替换。快速配置步骤见指南中的 [热重载](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/hot-reload.md)。
+本文说明开发期热重载（`nana-ui-dev`）的响应延迟、状态交接机制以及为什么 Rust L3 采用进程重执（re-exec）而非 dylib 热替换。快速配置步骤见指南中的 [热重载](/guide/scaling/hot-reload)。
 
 ## 各层改动方式与实测延迟
 

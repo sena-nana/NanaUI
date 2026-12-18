@@ -2,6 +2,19 @@
 
 `SearchDropdown` 是带查询的单值字段。查询走已提交的 `TextInput` 状态，不是另一套输入框。选项仍由你提供，控件按查询做子串匹配。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["SearchDropdown"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 控件表里没有 `<SearchDropdown>`。
@@ -62,7 +75,7 @@ widget(
 
 ## 读屏
 
-打开的菜单和 [Select 的读屏](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#读屏) 一样，是字段下的列表框，但只列查询匹配到的选项：位置和总数按匹配项算，查询藏起来的选项没有节点。选项按值认，查询变化时留下来的选项节点不变。读屏激活一项选中的就是这一行显示的选项。
+打开的菜单和 [Select 的读屏](/components/select#读屏) 一样，是字段下的列表框，但只列查询匹配到的选项：位置和总数按匹配项算，查询藏起来的选项没有节点。选项按值认，查询变化时留下来的选项节点不变。读屏激活一项选中的就是这一行显示的选项。
 
 ## 属性
 
@@ -80,7 +93,7 @@ widget(
 | `invalid` | — | 字段 |
 | `menu.opened` | — | 字段 |
 | `menu.highlighted` | — | 字段。`set_query` 把高亮移到第一项；`close` 在开着时清掉高亮 |
-| `menu.scroll` | — | 字段。菜单的滚动位置；`set_query` 让菜单回到第一个匹配项。菜单的展开、滚动和滚动条见 [Select 的菜单](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
+| `menu.scroll` | — | 字段。菜单的滚动位置；`set_query` 让菜单回到第一个匹配项。菜单的展开、滚动和滚动条见 [Select 的菜单](/components/select#菜单) |
 
 ## 事件
 
@@ -101,4 +114,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

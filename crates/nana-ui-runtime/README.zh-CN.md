@@ -4,7 +4,7 @@
 
 NanaUI 的保留式运行时，与渲染后端无关。
 
-`UiWorld` 是界面树的唯一权威：节点身份、拓扑和逻辑状态都在这里，对外只暴露 `StableNodeId`。修改以 `UiMutation` 排进 `MutationQueue`，在帧边界整批校验、原子提交。在这棵树上，本 crate 实现了布局、输入路由、焦点、IME、无障碍、动效，以及全部内置控件和 Shell、Workspace、Dock、浮层等桌面组件。`CustomRenderNode`、`GpuView` 这类 GPU 内容节点也在这里声明，和其他节点一样参与布局和命中测试。
+`UiWorld` 是界面树的唯一权威：节点身份、拓扑和逻辑状态都在这里，对外只暴露 `StableNodeId`。修改以 `UiMutation` 排进 `MutationQueue`，在帧边界整批校验、原子提交。在这棵树上，本 crate 实现了布局、输入路由、焦点、IME、无障碍、动效，以及全部内置控件和 Shell、Workspace、Dock、浮层等桌面组件。`GpuTextureView`、`GpuView`、`CustomRenderNode` 这类 GPU 内容节点也在这里声明，和其他节点一样参与布局和命中测试。
 
 `view` 模块提供声明式写法：信号直接更新它绑定的节点字段，不重新渲染，也不做 diff。
 

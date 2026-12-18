@@ -6,10 +6,26 @@ title: Input Path
 
 An input event travels from a native operating system window (or a headless test session) to a control in the retained tree through two contracts with a strict division of labor: **`nana-ui-input` defines "what canonical events and host services look like"**, and **`framework/input.rs` in `nana-ui-runtime` decides "which node an event is routed and dispatched to"**. This chapter follows the complete path: canonical events and sequence numbers, bounded endpoints and coalescing, the five-step validation and pointer localization of `AppContext::route_input`, the four ordered dispatch chains for pointer, wheel, key, and IME, focus and roving focus, IME and `HostServices` state write-back, and incremental accessibility projection.
 
+## At a glance
+
+```mermaid
+sequenceDiagram
+  participant OS as Native window or headless input
+  participant Contract as nana-ui-input
+  participant Router as AppContext::route_input
+  participant Tree as UiWorld
+  participant App as Application listener
+  OS->>Contract: CanonicalInputEvent
+  Contract->>Router: Input with sequence and endpoint
+  Router->>Tree: Query hit, focus, capture, modal, and overlays
+  Router->>App: Typed event
+  App->>Tree: Write signals or commit UiMutation
+```
+
 ## Responsibilities and boundaries
 
-- **`nana-ui-input` (canonical input contract)**: defines the shape, identity, monotonic sequence numbers, bounded inbox endpoints (`InputEndpoint`), and host service callbacks (`HostServices`) of canonical input events. It contains no platform-specific code (`crates/nana-ui-input/src/lib.rs:5`). `nana-ui-platform` re-exports the whole contract unchanged.
-- **`nana-ui-runtime` (the single input router)**: each `AppContext` holds its own routing state (`crates/nana-ui-runtime/src/framework/input.rs:1`). It is the **only path** by which host input events enter the retained world. Different windows bind their own input sources and never share pointer capture, IME focus, or cursor state.
+- **`nana-ui-input` (canonical input contract)**: defines the shape, identity, monotonic sequence numbers, bounded inbox endpoints (`InputEndpoint`), and host service callbacks (`HostServices`) of canonical input events. It contains no platform-specific code (`crates/nana-ui-input/src/lib.rs`). `nana-ui-platform` re-exports the whole contract unchanged.
+- **`nana-ui-runtime` (the single input router)**: each `AppContext` holds its own routing state (`crates/nana-ui-runtime/src/framework/input.rs`). It is the **only path** by which host input events enter the retained world. Different windows bind their own input sources and never share pointer capture, IME focus, or cursor state.
 - **Host adapter layer (lowering and write-back)**: native windows stamp winit events and push them into endpoints in `crates/nana-ui/src/scene_host/input.rs`.
 
 ## Dependencies and neighbors
@@ -27,31 +43,31 @@ An input event travels from a native operating system window (or a headless test
 
 | Type | File and line | Purpose |
 | --- | --- | --- |
-| `CanonicalInputEvent` | `crates/nana-ui-input/src/canonical.rs:44` | Unified event envelope: source ID, device ID, endpoint generation, sequence number, timestamp, and payload |
-| `InputPayload` | `crates/nana-ui-input/src/canonical.rs:209` | 13 canonical payloads: pointer, wheel, key, committed text, IME composition, file drop, focus, disconnect, and more |
-| `CommittedText` | `crates/nana-ui-input/src/canonical.rs:269` | Committed text payload; carries the sequence number of the key that produced the text (used to suppress character insertion after a shortcut fires) |
-| `CompositionInput` | `crates/nana-ui-input/src/canonical.rs:191` | IME composition lifecycle payload (`Start` / `Update` / `Commit` / `End` / `DeleteSurrounding`) |
-| `InputSequencer` | `crates/nana-ui-input/src/canonical.rs:333` | Stamps events with strictly increasing sequence numbers and animation-clock-domain timestamps; manages endpoint generation advancement |
-| `InputEndpoint` | `crates/nana-ui-input/src/canonical.rs:410` | Bounded single-source inbox queue that coalesces adjacent pointer move and wheel events |
-| `HostServices` | `crates/nana-ui-input/src/host_services.rs:97` | Callback contract for cursor style, IME text input context, and the system clipboard |
-| `InputRouteOutcome` / `InputRouteError` | `crates/nana-ui-runtime/src/framework/input.rs:36` / `:74` | Per-event routing result and the five validation rejection reasons |
-| `KeyStroke` | `crates/nana-ui-runtime/src/framework/input/dispatch.rs:55` | Key-chain dispatch carrier shared by key presses and `CommittedText` |
-| `SourceEffects` | `crates/nana-ui-runtime/src/framework/input/effects.rs:43` | Latest-value slots for cursor and IME context (the host is notified only when state actually changes) |
-| `InputState` / `SourceState` | `crates/nana-ui-runtime/src/framework/input.rs:247` / `:167` | Router global state and independent per-input-source state |
-| `HeadlessInput` | `crates/nana-ui-runtime/src/framework/input/headless.rs:19` | Deterministic input source used by headless tests and Agent sessions |
+| `CanonicalInputEvent` | `crates/nana-ui-input/src/canonical.rs` | Unified event envelope: source ID, device ID, endpoint generation, sequence number, timestamp, and payload |
+| `InputPayload` | `crates/nana-ui-input/src/canonical.rs` | 13 canonical payloads: pointer, wheel, key, committed text, IME composition, file drop, focus, disconnect, and more |
+| `CommittedText` | `crates/nana-ui-input/src/canonical.rs` | Committed text payload; carries the sequence number of the key that produced the text (used to suppress character insertion after a shortcut fires) |
+| `CompositionInput` | `crates/nana-ui-input/src/canonical.rs` | IME composition lifecycle payload (`Start` / `Update` / `Commit` / `End` / `DeleteSurrounding`) |
+| `InputSequencer` | `crates/nana-ui-input/src/canonical.rs` | Stamps events with strictly increasing sequence numbers and animation-clock-domain timestamps; manages endpoint generation advancement |
+| `InputEndpoint` | `crates/nana-ui-input/src/canonical.rs` | Bounded single-source inbox queue that coalesces adjacent pointer move and wheel events |
+| `HostServices` | `crates/nana-ui-input/src/host_services.rs` | Callback contract for cursor style, IME text input context, and the system clipboard |
+| `InputRouteOutcome` / `InputRouteError` | `crates/nana-ui-runtime/src/framework/input.rs` | Per-event routing result and the five validation rejection reasons |
+| `KeyStroke` | `crates/nana-ui-runtime/src/framework/input/dispatch.rs` | Key-chain dispatch carrier shared by key presses and `CommittedText` |
+| `SourceEffects` | `crates/nana-ui-runtime/src/framework/input/effects.rs` | Latest-value slots for cursor and IME context (the host is notified only when state actually changes) |
+| `InputState` / `SourceState` | `crates/nana-ui-runtime/src/framework/input.rs` | Router global state and independent per-input-source state |
+| `HeadlessInput` | `crates/nana-ui-runtime/src/framework/input/headless.rs` | Deterministic input source used by headless tests and Agent sessions |
 
 ## Internal structure
 
 ### 1. Canonical events: identity, sequence numbers, and bounded coalescing endpoints
 
-`canonical.rs` (`crates/nana-ui-input/src/canonical.rs:1`) sets three hard rules: the host lowers native messages once, at the boundary; event timestamps all use nanoseconds in the Runtime animation clock domain (so hover throttling, double-click detection, and animation share one clock); and sequence numbers increase strictly monotonically across devices within one endpoint generation (`EndpointGeneration`).
+`canonical.rs` (`crates/nana-ui-input/src/canonical.rs`) sets three hard rules: the host lowers native messages once, at the boundary; event timestamps all use nanoseconds in the Runtime animation clock domain (so hover throttling, double-click detection, and animation share one clock); and sequence numbers increase strictly monotonically across devices within one endpoint generation (`EndpointGeneration`).
 
-- **Keys and text suppression (`CommittedText`)**: a key payload carries both the layout-independent physical key `PhysicalKey` and the logical key `LogicalKey`. `CommittedText` (`:269`) also records the sequence number of the key that produced it. When Runtime has consumed a key as a shortcut, a Tab focus move, or an Enter submit, `SourceState::handled_key` records that sequence number. When the router later receives a `CommittedText` carrying the same sequence number, it suppresses and drops it (counted in `text_suppressed`). This matches the browser semantics of skipping the `input` event after `keydown.preventDefault()`.
-- **Bounded endpoints and safe coalescing (`InputEndpoint`)**: the native window endpoint has a capacity of `ENDPOINT_EVENTS = 1024` and `ENDPOINT_PAYLOAD_BYTES = 1 MiB` (`crates/nana-ui/src/scene_host/host_services.rs:22`). When the queue is full, the event is returned to the caller, which drains first and then retries. Keys, buttons, and IME state transitions are never silently dropped. `coalesce` (`canonical.rs:470`) merges only adjacent `PointerMove` and `Wheel` events (wheel deltas are summed, position takes the latest), and only when the new event's sequence number is strictly greater and its timestamp does not go backward, so coalescing cannot mask an ordering error.
+- **Keys and text suppression (`CommittedText`)**: a key payload carries both the layout-independent physical key `PhysicalKey` and the logical key `LogicalKey`. `CommittedText` also records the sequence number of the key that produced it. When Runtime has consumed a key as a shortcut, a Tab focus move, or an Enter submit, `SourceState::handled_key` records that sequence number. When the router later receives a `CommittedText` carrying the same sequence number, it suppresses and drops it (counted in `text_suppressed`). This matches the browser semantics of skipping the `input` event after `keydown.preventDefault()`.
+- **Bounded endpoints and safe coalescing (`InputEndpoint`)**: the native window endpoint has a capacity of `ENDPOINT_EVENTS = 1024` and `ENDPOINT_PAYLOAD_BYTES = 1 MiB` (`crates/nana-ui/src/scene_host/host_services.rs`). When the queue is full, the event is returned to the caller, which drains first and then retries. Keys, buttons, and IME state transitions are never silently dropped. `coalesce` (`canonical.rs`) merges only adjacent `PointerMove` and `Wheel` events (wheel deltas are summed, position takes the latest), and only when the new event's sequence number is strictly greater and its timestamp does not go backward, so coalescing cannot mask an ordering error.
 
 ### 2. Routing entry: five-step validation and pointer ID localization
 
-The host first calls `bind_input_source` to bind an input source to a document, then routes events through the repository's single `AppContext::route_input` (`crates/nana-ui-runtime/src/framework/input.rs:397`) or the batched `drain_input` (`:430`). `route_validated` (`:508`) runs five validation steps in a fixed order. If any step fails, it returns the matching `InputRouteError` (`:74`):
+The host first calls `bind_input_source` to bind an input source to a document, then routes events through the repository's single `AppContext::route_input` (`crates/nana-ui-runtime/src/framework/input.rs`) or the batched `drain_input`. `route_validated` runs five validation steps in a fixed order. If any step fails, it returns the matching `InputRouteError`:
 
 | Validation order and error variant | Rejection condition |
 | --- | --- |
@@ -61,29 +77,29 @@ The host first calls `bind_input_source` to bind an input source to a document, 
 | 4. `OutOfOrder` | The event's sequence number is not strictly greater than the last processed event of that source |
 | 5. `TimestampRegression` | The event's timestamp is less than that of the last processed event of that source |
 
-After validation, pointer events first go through `localize` (`:64`), which maps the platform pointer ID to an `AppContext`-local pointer ID, then enter the dispatch chains. At the end of handling each event, `flush_reactive()` is called immediately to settle signal writes, and `pending_work_revision` determines whether frame work was marked dirty (`InputRouteOutcome::invalidated_work`). When there are no new input events but scrolling, layout, or animation has moved UI elements, the host calls `refresh_input_effects` (`:478`) after the frame to rederive hover and cursor state at the stationary pointer position.
+After validation, pointer events first go through `localize`, which maps the platform pointer ID to an `AppContext`-local pointer ID, then enter the dispatch chains. At the end of handling each event, `flush_reactive()` is called immediately to settle signal writes, and `pending_work_revision` determines whether frame work was marked dirty (`InputRouteOutcome::invalidated_work`). When there are no new input events but scrolling, layout, or animation has moved UI elements, the host calls `refresh_input_effects` after the frame to rederive hover and cursor state at the stationary pointer position.
 
 ### 3. Four ordered dispatch chains (`dispatch.rs`)
 
 `crates/nana-ui-runtime/src/framework/input/dispatch.rs` splits events into four chains of responsibility with explicit priority (once an earlier link consumes an event, later links do not respond):
 
-1. **Pointer chain (`dispatch_pointer:88`)**: each move of an uncaptured pointer runs **1** hit query (`UiWorld::hit_test`); a captured pointer runs **0** hit queries. A press (Down) passes through, in order: dismiss on outside click for overlays → scrollbar lane interception → reachable handles → `focus_node_in_place` (focuses in place without triggering auto-scroll, so content does not scroll away at the moment of the press and leave the release landing elsewhere) → text editor and document selection press → pointer hooks of compound component nodes (TreeView / AreaLayout / ScrubField / TimelineEditor / PropertyGrid / charts / Dock / SplitPane / Workspace, and others) → generic `press_pointer`.
-2. **Wheel chain (`dispatch_wheel:690`)**: line wheel deltas count notches; for a scroll container they are multiplied by the system's lines per notch (`AppContext::wheel_scroll_lines`, see [Wheel scroll amount](../reference/window.md#wheel-scroll-amount)) and by `LINE_SCROLL_EXTENT = 60.0`, for a wheel hook by `LINE_SCROLL_EXTENT` only, and passed from the hit node to the nearest scrollable ancestor container that can still change its target, advancing with a 180 ms ease-out cubic transition. Pixel wheel deltas commit the offset directly and cancel that container's transition. Overlays still bound the ancestor walk, and dedicated wheel hooks such as charts keep priority.
-3. **Key and text chain (`dispatch_keystroke:800`)**: menu bar key routing (`Alt` / `F10` and arrow keys for `AppMenuBar`) and modal blocking overlays → application-level key policy → focused terminal / rich text editor / plain text editor (including TreeView inline rename and ScrubField typing) → Tab-order focus traversal (`navigate_sequential_focus`) → segmented controls and undo/redo → clipboard shortcuts (through `HostServices`) → the focused control's own key handling → arrow-key navigation for tables and roving focus (`roving_focus_key`) → keyboard triggering of popup menus (`keyboard_menu_key`). With `Ctrl` / `Cmd` combinations, `shortcut_key` (`framework/input.rs:214`) maps non-Latin keyboard layouts such as Cyrillic, Greek, and Hebrew back to Latin letters by physical key position, so shortcuts work consistently across keyboard layouts.
-4. **IME composition chain (`dispatch_composition:1252`)**: routes to the editable field that currently owns the IME session (`Start` → `set_ime_preedit("")`, `Update` → update the preedit overlay, `Commit` → commit text through the component, `DeleteSurrounding` → delete characters around the caret).
+1. **Pointer chain (`dispatch_pointer`)**: each move of an uncaptured pointer runs **1** hit query (`UiWorld::hit_test`); a captured pointer runs **0** hit queries. A press (Down) passes through, in order: dismiss on outside click for overlays → scrollbar lane interception → reachable handles → `focus_node_in_place` (focuses in place without triggering auto-scroll, so content does not scroll away at the moment of the press and leave the release landing elsewhere) → text editor and document selection press → pointer hooks of compound component nodes (TreeView / AreaLayout / ScrubField / TimelineEditor / PropertyGrid / charts / Dock / SplitPane / Workspace, and others) → generic `press_pointer`.
+2. **Wheel chain (`dispatch_wheel`)**: line wheel deltas count notches; for a scroll container they are multiplied by the system's lines per notch (`AppContext::wheel_scroll_lines`, see [Wheel scroll amount](../reference/window.md#wheel-scroll-amount)) and by `LINE_SCROLL_EXTENT = 60.0`, for a wheel hook by `LINE_SCROLL_EXTENT` only, and passed from the hit node to the nearest scrollable ancestor container that can still change its target, advancing with a 180 ms ease-out cubic transition. Pixel wheel deltas commit the offset directly and cancel that container's transition. Overlays still bound the ancestor walk, and dedicated wheel hooks such as charts keep priority.
+3. **Key and text chain (`dispatch_keystroke`)**: menu bar key routing (`Alt` / `F10` and arrow keys for `AppMenuBar`) and modal blocking overlays → application-level key policy → focused terminal / rich text editor / plain text editor (including TreeView inline rename and ScrubField typing) → Tab-order focus traversal (`navigate_sequential_focus`) → segmented controls and undo/redo → clipboard shortcuts (through `HostServices`) → the focused control's own key handling → arrow-key navigation for tables and roving focus (`roving_focus_key`) → keyboard triggering of popup menus (`keyboard_menu_key`). With `Ctrl` / `Cmd` combinations, `shortcut_key` (`framework/input.rs`) maps non-Latin keyboard layouts such as Cyrillic, Greek, and Hebrew back to Latin letters by physical key position, so shortcuts work consistently across keyboard layouts.
+4. **IME composition chain (`dispatch_composition`)**: routes to the editable field that currently owns the IME session (`Start` → `set_ime_preedit("")`, `Update` → update the preedit overlay, `Commit` → commit text through the component, `DeleteSurrounding` → delete characters around the caret).
 
 ### 4. `HostServices` state slots and incremental accessibility projection (including virtual nodes)
 
-- **`HostServices` is a latest-state slot, not a request queue**: `HostServices` (`crates/nana-ui-input/src/host_services.rs:97`) and `SourceEffects` (`framework/input/effects.rs:43`) model the mouse cursor and the IME `TextInputContext` as "latest-value slots". The router notifies the host only when state actually changes, and the native window's `NativeWindowServices` syncs to the system window once at the end of each drain. Input is never blocked by a backlog of stale cursor requests.
-- **Incremental accessibility projection and virtual children**: `project_accessibility_delta` (`crates/nana-ui-runtime/src/world/accessibility.rs:630`) produces an incremental accessibility transaction with tombstones after layout converges each frame. For self-painted single-node controls such as `TreeView` and open menus, the projector uses **virtual node IDs** marked in the top two bits to project each visible row as an accessibility child of the parent control: menu rows use `virtual_menu_item_id` (bit 63 is `1`, bit 62 is `0`), and tree rows use `virtual_tree_item_id` (`0xC000_0000_0000_0000 | (tree << 16) | slot`, bits 63 and 62 both `1`, role `AccessibilityRole::TreeItem`, carrying `level`, `expanded`, `selected`, `disabled`, and the row's geometry rectangle). An `apply_accessibility_action` (`Click` / `Focus` / `Expand` / `Collapse`) issued by a screen reader first decodes the virtual row ID and then hands off to the same component logic, so screen reader operations produce exactly the same event sequence as mouse clicks and arrow keys.
+- **`HostServices` is a latest-state slot, not a request queue**: `HostServices` (`crates/nana-ui-input/src/host_services.rs`) and `SourceEffects` (`framework/input/effects.rs`) model the mouse cursor and the IME `TextInputContext` as "latest-value slots". The router notifies the host only when state actually changes, and the native window's `NativeWindowServices` syncs to the system window once at the end of each drain. Input is never blocked by a backlog of stale cursor requests.
+- **Incremental accessibility projection and virtual children**: `project_accessibility_delta` (`crates/nana-ui-runtime/src/world/accessibility.rs`) produces an incremental accessibility transaction with tombstones after layout converges each frame. For self-painted single-node controls such as `TreeView` and open menus, the projector uses **virtual node IDs** marked in the top two bits to project each visible row as an accessibility child of the parent control: menu rows use `virtual_menu_item_id` (bit 63 is `1`, bit 62 is `0`), and tree rows use `virtual_tree_item_id` (`0xC000_0000_0000_0000 | (tree << 16) | slot`, bits 63 and 62 both `1`, role `AccessibilityRole::TreeItem`, carrying `level`, `expanded`, `selected`, `disabled`, and the row's geometry rectangle). An `apply_accessibility_action` (`Click` / `Focus` / `Expand` / `Collapse`) issued by a screen reader first decodes the virtual row ID and then hands off to the same component logic, so screen reader operations produce exactly the same event sequence as mouse clicks and arrow keys.
 
 ## Collaboration and data flow
 
 The complete loop for one native window input:
 
-1. A winit native window event enters `handle_window_event` (`crates/nana-ui/src/scene_host/input.rs:54`).
-2. `push_input` (`:475`) stamps a sequence number and timestamp with that window source's `InputSequencer` and pushes it into the `InputEndpoint` (if the queue is full, it drains once and retries).
-3. `drain_window_input` (`:509`) calls `AppContext::route_input` to complete validation, pointer localization, and dispatch through the four chains. Signals and tree changes produced by event callbacks are settled at the end through `flush_reactive()`.
+1. A winit native window event enters `handle_window_event` (`crates/nana-ui/src/scene_host/input.rs`).
+2. `push_input` stamps a sequence number and timestamp with that window source's `InputSequencer` and pushes it into the `InputEndpoint` (if the queue is full, it drains once and retries).
+3. `drain_window_input` calls `AppContext::route_input` to complete validation, pointer localization, and dispatch through the four chains. Signals and tree changes produced by event callbacks are settled at the end through `flush_reactive()`.
 4. At the frame boundary, `RuntimeDocument::flush` drains pending system work (see [Retained Tree: UiWorld](/learn/runtime-tree)). The host then calls `refresh_input_effects` and applies the latest cursor and IME state once in `NativeWindowServices`.
 
 ## Code map
