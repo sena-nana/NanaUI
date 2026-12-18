@@ -1,0 +1,32 @@
+[package]
+name = "nana-ui-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Application shell, workspace, dock, and settings UI for NanaUI"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "ui", "shell", "workspace", "nanaui"]
+categories = ["gui"]
+
+[features]
+default = []
+area-layout = []
+dock = []
+components = ["area-layout", "dock", "nana-ui-widgets/components"]
+
+[dependencies]
+nana-diagnostics.workspace = true
+nana-ui-core.workspace = true
+nana-ui-input.workspace = true
+nana-ui-platform.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-scene-ir.workspace = true
+nana-ui-view-schema.workspace = true
+nana-ui-widgets.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["test-support"] }

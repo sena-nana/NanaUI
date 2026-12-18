@@ -14,9 +14,9 @@ use nana_ui::runtime::{
     view::widget,
 };
 use nana_ui::{
-    DocumentAccessError, PopupAnchor, PopupDismissReason, PopupLightDismiss, PopupPlacement,
-    RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate, WindowDescriptor, WindowHandle,
-    WindowRequest, run_runtime,
+    DesktopWindowHandleExt, DocumentAccessError, PopupAnchor, PopupDismissReason,
+    PopupLightDismiss, PopupPlacement, RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate,
+    WindowDescriptor, WindowHandle, WindowRequest, run_runtime,
 };
 use nana_ui_platform::{WindowEvent, WindowGeometry, WindowId, host::WindowCommand};
 use std::{

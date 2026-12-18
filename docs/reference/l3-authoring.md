@@ -48,7 +48,7 @@ let (view, start) = cx.mount_view_root(document_id, || {
 | 控件字段随响应式状态变化 | 直接绑定信号或闭包：`.label(sig)`、`.bind(\|c\| …)`、`text!("{count}")` |
 | 在消息循环（`RuntimeProgram::update`）中改单个控件 | 挂载时用 `entity_ref` / `with_refs` 留住句柄，随后调用 `update_component(entity, \|v, _\| …)` |
 | 动态增删子项或切换分支 | 使用 `each` / `when`（底层命令式 `cx.mount(parent, …)` 仍可用于复合控件内部装配） |
-| 大规模长列表 / 树 / 表格 | 使用 `each_virtual`（底层对应 `materialize_virtual_*_retained`） |
+| 大规模长列表 / 树 / 表格 | 使用 `each_virtual`（底层对应 `VirtualList::materialize_retained_in` 等，位于 `nana-ui-widgets`） |
 
 ::: warning
 切勿在 `RuntimeProgram::update` 或点击回调里卸载再重新 `mount_view_root` 整棵树。如果需要开发期改代码后快速预览，请参考 [开发期热重载](/reference/hot-reload)。
@@ -60,7 +60,7 @@ let (view, start) = cx.mount_view_root(document_id, || {
 | --- | --- |
 | 声明式视图（`view!` / 函数式视图） | **产品默认作者面**：应用界面与复合视图首选 |
 | `create_component` / `append_child` / `on` | 底层原语：用于单元测试、基准测试或单节点命令式补丁 |
-| `mount`（`AssemblyScope`） | 命令式 keyed 装配：供框架内置复合控件的 `assemble_*` 使用 |
+| `mount`（`AssemblyScope`） | 命令式 keyed 装配：供框架内置复合控件的装配函数（如 `Workspace::assemble`、`Dock::assemble`）使用 |
 | `bind_component` | 仅供已有固定 ID 的桥接层使用 |
 | `RuntimeProgram` / `ApplicationState` | 宿主生命周期与跨窗口/GPU 消息编排，与声明式视图配合使用 |
 

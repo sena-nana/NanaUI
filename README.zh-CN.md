@@ -67,11 +67,11 @@ flowchart LR
   Window["nana-ui-platform / nana-window"] --> Host
 ```
 
-- **单一产品路径：** `nana-ui-core`（共享合同）→ `nana-ui-runtime`（`UiWorld`、布局、输入、控件）→ `nana-ui-scene`（与图形后端无关的 `UiScene` 与 `FramePlan`）→ `nana-ui`（`SceneWgpuPainter` 与宿主适配器）。
+- **单一产品路径：** `nana-ui-core`（共享合同）→ `nana-ui-runtime`（`UiWorld`、布局、输入、核心原语）与 `nana-ui-widgets` / `nana-ui-shell` / `nana-ui-code-editor` → `nana-ui-scene`（与图形后端及 `nana-ui-runtime` 无关的 `UiScene` 与 `FramePlan`）→ `nana-ui-renderer`（`SceneWgpuPainter`、`SurfaceBootstrap`、窗口外 `output`）→ `nana-ui-host-desktop`（`winit` / `nana-window` / AccessKit 桌面宿主）→ `nana-ui`（薄伞状门面）。与渲染和窗口解耦的 `nana-ui-headless`（`RuntimeDocument`、`ProgramDriver`、`HeadlessRuntime`）与 `nana-ui-accesskit` 让无头与移动端宿主不再拉入桌面窗口和 WGPU。
 - **仅构建期 CSS：** `nana-ui-css` 只在 `view!`、`css!`、`stylesheet!` 与 `.vue` 构建期运行并编译为 Style Model 补丁；运行时 crate 零 CSS 解析。
 - **宿主所有权边界：** 应用持有 `Window`、`Surface`、`GpuContext` 与 `FrameContext`；普通控件永远拿不到原生句柄（`nana-window` 隔离材质、客户区 chrome 与屏幕吸色）。
 
-应用作者心智模型见 [运行原理](https://sena-nana.github.io/NanaUI/zh/architecture/)，26 个 crate 的分类、依赖层级与端到端数据流见 [模块](https://sena-nana.github.io/NanaUI/zh/learn/)。
+应用作者心智模型见 [运行原理](https://sena-nana.github.io/NanaUI/zh/architecture/)，35 个 crate 的分类、依赖层级与端到端数据流见 [模块](https://sena-nana.github.io/NanaUI/zh/learn/)。
 
 ## 功能
 
@@ -300,7 +300,7 @@ cargo build --profile dist
 | `gpu` | `SceneWgpuPainter`、`GpuTextureView` 宿主纹理节点、`FrameExchange` 与无窗口输出（仅主后端与预编译着色器归档） |
 | `bundled-fonts` | 内置 Noto Sans SC 作为默认 UI 字体（约 4.2 MiB）；不开则回落到系统字体 |
 | `view-macro` | 编译期 `view!`、`css!` 与 `stylesheet!` 宏 |
-| `components` | 开启 `area-layout`、`calendar`、`charts`、`controls`、`diagram`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`rich-text`、`terminal` 与 `timeline` |
+| `components` | 开启 `area-layout`、`calendar`、`charts`、`diagram`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`reorder-list`、`rich-text`、`terminal` 与 `timeline` |
 | `wgpu-backends` | 在启用 `gpu` 时同时编入全部跨平台标准 WGPU 后端（`dx12`、`vulkan`、`gles`、`metal`） |
 | `runtime-wgsl` | 运行时 WGSL 编译（`naga` / `wgpu` WGSL 回退），供自定义用户 `MaterialProgram` 使用 |
 | `wgpu-interop` | 逃生口：暴露 `GpuContext` 与 `FrameContext` 背后的原始 WGPU 对象 |
@@ -339,25 +339,34 @@ cargo build --profile dist
 
 ## 项目结构
 
-应用通常只直接依赖 `nana-ui`。`crates/` 下全部 26 个 crate（25 个工作区成员 + 独立的 `nana-icons-tabler`，共 64 条无环普通依赖边）以及内建 `third_party/wgpu` fork 详见 [架构合同](https://sena-nana.github.io/NanaUI/zh/reference/architecture) 与 [模块与分层](https://sena-nana.github.io/NanaUI/zh/learn/modules-and-layers)。
+应用通常只直接依赖 `nana-ui`。`crates/` 下全部 35 个 crate（34 个工作区成员 + 独立的 `nana-icons-tabler`）以及内建 `third_party/wgpu` fork 详见 [架构合同](https://sena-nana.github.io/NanaUI/zh/reference/architecture) 与 [模块与分层](https://sena-nana.github.io/NanaUI/zh/learn/modules-and-layers)。
 
 <details>
-<summary><b>按架构分层查看全部 26 个 crate</b></summary>
+<summary><b>按架构分层查看全部 35 个 crate</b></summary>
 <br>
 
 | 分层 | Crate | 说明 |
 | --- | --- | --- |
-| 核心管线 | [`nana-ui`](crates/nana-ui) | 门面 crate：应用入口、桌面宿主、WGPU 绘制器 |
-| 核心管线 | [`nana-ui-scene`](crates/nana-ui-scene) | 与 GPU 无关的保留绘制图（`UiScene`、`FramePlan`） |
-| 核心管线 | [`nana-ui-runtime`](crates/nana-ui-runtime) | 保留树权威（`UiWorld`）、组件、迭代布局、输入、无障碍 |
-| 核心管线 | [`nana-ui-core`](crates/nana-ui-core) | 共享基础合同：Style Model、OKLCH/Color 4、主题、几何、Motion IR |
+| 核心管线 | [`nana-ui`](crates/nana-ui) | 薄伞状门面：feature 转发、`NanaApplicationBuilder`、门面 `runtime`/`view!` 与统一再导出 |
+| 核心管线 | [`nana-ui-host-desktop`](crates/nana-ui-host-desktop) | 桌面宿主：`winit` 事件循环、`nana-window` 材质/chrome、`HostedAccessibility` |
+| 核心管线 | [`nana-ui-renderer`](crates/nana-ui-renderer) | `SceneWgpuPainter`、`SurfaceBootstrap`、`output`（`PresentationDriver`、`ExternalSurface`）与 `RuntimeProgram` |
+| 核心管线 | [`nana-ui-scene`](crates/nana-ui-scene) | 与 GPU 及 `nana-ui-runtime` 无关的保留绘制图（`UiScene`、`FramePlan`） |
+| 核心管线 | [`nana-ui-scene-ir`](crates/nana-ui-scene-ir) | 共享的抽取、GPU 槽位与控件视觉 IR 合同 |
+| 核心管线 | [`nana-ui-headless`](crates/nana-ui-headless) | 后端中立的 `RuntimeDocument`、`ProgramDriver`、`HeadlessRuntime` 及文本/任务/窗口合同 |
+| 核心管线 | [`nana-ui-accesskit`](crates/nana-ui-accesskit) | 后端中立的 AccessKit 树投影（`AccessibilityProjector`、`AccessTreeProjector`） |
+| 核心管线 | [`nana-ui-shell`](crates/nana-ui-shell) | 桌面壳层（`AppShell`、`DesktopShell`、`Workspace`、`Dock`、`AreaLayout`、`SplitPane`、设置页） |
+| 核心管线 | [`nana-ui-widgets`](crates/nana-ui-widgets) | 高层控件与数据模型（`Chart`、`DiagramView`、`GraphCanvas`、`ReorderList`、`ToastStack`、虚拟化） |
+| 核心管线 | [`nana-ui-code-editor`](crates/nana-ui-code-editor) | 代码编辑器、语法高亮、查找替换栏、代码片段与 `RichTextEditor` |
+| 核心管线 | [`nana-ui-runtime`](crates/nana-ui-runtime) | 保留树权威（`UiWorld`）、核心原语、迭代布局、输入路由、焦点、IME 与无障碍 IR |
+| 核心管线 | [`nana-ui-core`](crates/nana-ui-core) | 精简共享合同：Style Model、OKLCH/Color 4、主题、几何、Motion IR |
 | 引擎与平台 | [`nana-text`](crates/nana-text) | 自研文本塑形、排版与字形栅格化引擎 |
 | 引擎与平台 | [`nana-ui-css`](crates/nana-ui-css) | 构建期 CSS 解析、选择器匹配与级联引擎 |
 | 引擎与平台 | [`nana-ui-input`](crates/nana-ui-input) | 规范输入事件、序列器与 `HostServices` 合同 |
 | 引擎与平台 | [`nana-gpu`](crates/nana-gpu) | GPU 后端中立合同（`GpuContext`、`FrameContext`、`GpuTexture`） |
 | 引擎与平台 | [`nana-frame-exchange`](crates/nana-frame-exchange) | 跨线程有界无锁 GPU 帧交换池 |
 | 引擎与平台 | [`nana-window`](crates/nana-window) | 原生窗口、系统材质、自绘 chrome、`ColorSampler` 与 `WebSurface` |
-| 引擎与平台 | [`nana-ui-platform`](crates/nana-ui-platform) | 平台中立的窗口、剪贴板、fetch 与路径合同 |
+| 引擎与平台 | [`nana-ui-platform`](crates/nana-ui-platform) | 平台中立的窗口、剪贴板、fetch、持久化与材质/启动画面合同 |
+| 引擎与平台 | [`nana-path`](crates/nana-path) | 纯 `std` 文件路径规范化、词法归一化与展示格式化 |
 | 引擎与平台 | [`nana-diagnostics`](crates/nana-diagnostics) | 帧路径零 I/O 结构化诊断与 `.nlog` 记录器 |
 | 作者工具链 | [`nana-ui-sfc`](crates/nana-ui-sfc) | `.vue` 单文件组件编译器（Rust 脚本） |
 | 作者工具链 | [`nana-ui-view-macros`](crates/nana-ui-view-macros) | `view!`、`css!` 与 `stylesheet!` 过程宏 |

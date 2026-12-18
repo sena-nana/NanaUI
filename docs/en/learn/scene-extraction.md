@@ -4,7 +4,7 @@ title: Scene Extraction
 
 # Scene extraction: from `UiWorld` to the retained drawing graph
 
-This chapter goes into `nana-ui-scene`: **how a batch of dirty nodes in the retained tree becomes `UiScene`, a retained drawing graph that updates incrementally and is completely neutral to the graphics backend**. After reading it you will understand: what an `ExtractedNode` contains, and who maintains each of the four elements of a `ScenePrimitive` (position, transform, shared clip chain, total-order key); why the three-tier incremental invalidation rules of `apply_delta` are designed the way they are; how the `FramePlan` frame graph compiles one frame's render program without depending on any GPU type; and why hit testing and accessibility stay in `UiWorld` instead of moving into Scene. This chapter follows the `flush` transaction in [Retained Tree: UiWorld](/learn/runtime-tree) and is the direct upstream of [GPU and Frame Lifecycle](/learn/gpu-frame).
+This chapter goes into `nana-ui-scene`: `nana-ui-headless` drives the bounded `flush`, Runtime projects dirty nodes into `nana-ui-scene-ir`, and Scene turns those deltas into `UiScene`, a retained drawing graph that updates incrementally and remains neutral to the graphics backend. After reading it you will understand: what an `ExtractedNode` contains, who maintains each element of a `ScenePrimitive`, why `apply_delta` has three invalidation tiers, how `FramePlan` compiles without any GPU type, and why hit testing and accessibility stay in `UiWorld`. This chapter follows the `flush` transaction in [Retained Tree: UiWorld](/learn/runtime-tree) and is the direct upstream of [GPU and Frame Lifecycle](/learn/gpu-frame).
 
 ## At a glance
 
@@ -20,28 +20,28 @@ flowchart LR
 
 ## Responsibilities and boundaries
 
-- **The backend-neutral drawing graph authority**: `lib.rs` of `nana-ui-scene` (`crates/nana-ui-scene/src/lib.rs`) positions it as a "Backend-neutral render scene and frame plan". It holds no application business state, window handles, GPU devices, or render pipeline objects. Actual GPU painting is done by `SceneWgpuPainter` in `nana-ui`.
+- **The backend-neutral drawing graph authority**: `nana-ui-scene` turns `nana-ui-scene-ir` deltas into `UiScene` and `FramePlan`. It holds no application business state, window handles, GPU devices, or render pipeline objects. Actual GPU painting is done by `SceneWgpuPainter` in `nana-ui-renderer`.
 - **Why `nana-ui-scene` does not depend on WGPU**: this is a core architecture contract. All outputs of the drawing graph (`ScenePrimitive`, `FramePlan`) are pure data structures: no texture handles, no render pass objects, no hardware pixel format enums. Resource contents and bindings are resolved by the painter only at consumption time ("a texture update does not compile a graph", `composition.rs`). This keeps GPU-free unit tests, scene snapshot comparison, and cross-backend evolution entirely free of any graphics API.
 - **Retained incremental structure**: `UiScene` retains all primitives in a `BTreeMap` keyed by `PrimitiveId`. Each frame it rebuilds primitives only for dirty subtrees, and pure scroll changes take a linear translation fast path (`crates/nana-ui-scene/src/scene.rs`).
 - **What it explicitly does not do**: it does not parse CSS, does not touch WGPU, and **does not do pointer hit testing or accessibility tree projection** (both need the layout and component semantics authority and are already done by `UiWorld` in the first half of `RuntimeDocument::flush`).
 
 ## Dependencies and neighbors
 
-In the dependency levels: `core(L1) → text/css/charts/input/gpu(L2) → diagram/platform(L3) → window(L4) → runtime(L5) → scene(L6) → nana-ui(L7)`. `nana-ui-scene` depends on `nana-ui-runtime`, `nana-ui-core`, and `nana-diagnostics` (plus optional `nana-text` under `benchmark`). It **does not depend** on `nana-gpu`, `nana-ui-css`, or `nana-ui-charts`:
+`nana-ui-scene` depends only on `nana-ui-scene-ir`, `nana-ui-core`, and `nana-diagnostics`. It does not depend on `nana-ui-runtime`, `nana-text`, `nana-ui-css`, `nana-ui-charts`, or any GPU crate. Runtime produces the shared IR, `nana-ui-headless` drives the document transaction, and Renderer sits downstream:
 
 | Neighbor crate | Relationship |
 | --- | --- |
-| `nana-ui-runtime` | `UiWorld::extract_nodes` produces `ExtractedNode`s (`crates/nana-ui-runtime/src/world/extraction.rs`) |
-| `nana-ui` | `SceneWgpuPainter` consumes the `UiScene` primitive sequence, `frame_plan()`, and the `instance` generation number (see [GPU and Frame Lifecycle](/learn/gpu-frame)) |
-| `nana-ui-core` | Provides low-level geometry primitives and packed Motion descriptor data |
-| `nana-text` | Retained text layout handles are already loaded into `ExtractedNode.text_layout` (`crates/nana-ui-runtime/src/components.rs`) |
+| `nana-ui-scene-ir` | Defines shared `ExtractedNode`, `SceneGpuNode`, `PaintRecording`, and `WidgetPaintOutput` IR |
+| `nana-ui-runtime` (producer, not a dependency) | `UiWorld::extract_nodes` produces `ExtractedNode` values without owning Scene |
+| `nana-ui-headless` (orchestrator, not a dependency) | `RuntimeDocument::flush` calls Runtime extraction and passes deltas to `UiScene::apply_delta` |
+| `nana-ui-renderer` (consumer, not a dependency) | `SceneWgpuPainter` consumes the primitive sequence, `frame_plan()`, and `instance` generation |
 | `nana-diagnostics` | `flush` records extraction and `apply_delta` time under `FrameStage::Extract`; failing to converge in 8 rounds is recorded as `FLUSH_DID_NOT_SETTLE` (`runtime_document.rs`) |
 
 ## Key types and data
 
 | Type | File and line | Purpose |
 | --- | --- | --- |
-| `ExtractedNode` | `crates/nana-ui-runtime/src/components.rs` | Per-node extraction snapshot (shared `Arc<NodeKind>` and `Arc<ComputedStyle>`, layout box, text layout handle, custom recording, and more) |
+| `ExtractedNode` | `crates/nana-ui-scene-ir/src/extracted.rs` | Shared extraction IR for one node: identity, layout, text handles, paint output, and custom recordings |
 | `UiScene` | `crates/nana-ui-scene/src/scene.rs` | Retained drawing graph: node table + primitive table + total-order table + visibility and frame plan caches, with a monotonically increasing `instance` |
 | `ScenePrimitive` | `crates/nana-ui-scene/src/scene.rs` | A single drawing primitive: `id`, `bounds`, `transform`, shared clip chain `clips`, `paint_opacity`, `z_index`, `document_order`, `kind` |
 | `ScenePrimitiveKind` | `crates/nana-ui-scene/src/scene.rs` | Enum of concrete primitive kinds: `Quad` / `Mesh` / `Icon` / `Text` / `Chart` / `HostTexture` / `Custom`, and more |
@@ -51,7 +51,7 @@ In the dependency levels: `core(L1) → text/css/charts/input/gpu(L2) → diagra
 | `SceneOrderKey` | `crates/nana-ui-scene/src/scene.rs` | Primitive total-order key: stacking context stack prefix `stack` + `paint_layer` + `slot` + `node` |
 | `SceneDelta` / `SceneDeltaStats` | `crates/nana-ui-scene/src/scene.rs` | The incremental change set of one `apply_delta` and its rebuild statistics counters |
 | `DrawAttributes` / `SceneDraw` | `crates/nana-ui-scene/src/scene/attributes.rs` | Painter-facing inherited attribute cache and per-primitive draw query snapshot |
-| `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-scene/src/runtime_document.rs` | Single-document transaction owner for the canonical host and the per-frame update receipt |
+| `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-headless/src/runtime_document.rs` | Single-document transaction owner for the canonical host and the per-frame update receipt |
 | `FramePlan` | `crates/nana-ui-scene/src/scene/composition.rs` | Structured frame program: `RenderOperation` sequence + offscreen `preparations` + `custom_nodes` |
 | `RenderOperation` / `FramePlanError` | `crates/nana-ui-scene/src/plan.rs` | The operations of a frame plan (`Draw`, `InvokeCustom`) and the one reason a scene is refused |
 | `VisibilityIndex` | `crates/nana-ui-scene/src/scene/visibility.rs` | Ordered bounding-box hierarchy index (nodes with projective transforms use a conservative containment strategy) |
@@ -60,7 +60,7 @@ In the dependency levels: `core(L1) → text/css/charts/input/gpu(L2) → diagra
 
 ### 1. When extraction happens: the bounded convergence transaction of `RuntimeDocument::flush`
 
-Extraction is driven by `RuntimeDocument::flush` (`crates/nana-ui-scene/src/runtime_document.rs`). The internal `flush_loop` runs at most `MAX_FRAME_PASSES = 8` rounds of system work draining, and after each layout allows at most `POST_LAYOUT_SHAPE_PASSES = 4` rounds  of "wrapping changes box width → reshape → layout again" feedback.
+Extraction is driven by `RuntimeDocument::flush` (`crates/nana-ui-headless/src/runtime_document.rs`). The internal `flush_loop` runs at most `MAX_FRAME_PASSES = 8` rounds of system work draining, and after each layout allows at most `POST_LAYOUT_SHAPE_PASSES = 4` rounds  of "wrapping changes box width → reshape → layout again" feedback.
 
 Once the loop settles, `flush` shares the same `layout_generation` **within the same bounded transaction** and runs four finishing steps in order:
 
@@ -69,7 +69,7 @@ Once the loop settles, `flush` shares the same `layout_generation` **within the 
 3. **Extract dirty nodes and update the drawing graph**: call `world().extract_nodes(&render_dirty)` (hidden nodes stay in the returned list with `visible = false` so that `UiScene` removes their old primitives, `world/extraction.rs`), then call `Arc::make_mut(&mut self.scene).apply_delta(extracted, render_removed)` (updates in place when no one shares the snapshot; the time is counted under `FrameStage::Extract` as well).
 4. Bind the compositor presentation layer (`apply_presentation`).
 
-`ExtractedNode` (`crates/nana-ui-runtime/src/components.rs`) makes wide use of `Arc` sharing: `kind: Arc<NodeKind>` and `style: Arc<ComputedStyle>` clone references directly; node-local paint output projected on demand by each control's `WidgetVisual::paint` is carried in `widget_paint: Option<Arc<WidgetPaintOutput>>`; `chrome_radii: ChromeRadii` carries corner radii already resolved against the current theme; `compositor: ExtractedCompositor` carries only layer promotion hints, and transient presentation values are not baked into logical style.
+`ExtractedNode` (`crates/nana-ui-scene-ir/src/extracted.rs`) is the shared snapshot contract between Runtime and Scene: layout, style, retained text handles, widget paint output, GPU nodes, and compositor hints cross the boundary as IR, while transient presentation values never write back into logical style.
 
 ### 2. Primitive expansion and the slot namespace (`PrimitiveId`)
 
@@ -79,7 +79,7 @@ Once the loop settles, `flush` shares the same `layout_generation` **within the 
 - **Collection namespace slots (`namespace << 32 | index`, `collection_slot`)**: text line labels (1), diagnostic markers (2), document text selection (6), inline objects (7), editor caret (8), dropdown menu items (9–13), and so on.
 - **Special global slots & `OverlayMount` (`core/src/overlay.rs`, `scene/slots.rs`)**: `MODAL_SCRIM_SLOT = 10` (modal scrim isolated outside its own card's opacity group), `TRIGGERED_OVERLAY_SURFACE = 0xFFFF_FFE0` (popup menus and bubble surfaces resolved via `resolve_scene_overlay_mount` using `OverlayMount::{NearestModal, TopLayer, Inline}`, escaping ancestor opacity and scroll-edge-fade groups by default), and `SCROLLBAR_CHROME = 0xFFFF_FFF8` (scrollbars are always drawn after all of the container's descendants).
 
-Custom vector paths that an application records through the `Painter` API (`PaintRecording`, Issue #217) go through `i_overlay` boolean/fill solving and `lyon` tessellation (tolerance `TOLERANCE = 0.05` logical pixels, `MITER_LIMIT = 4.0`) in `crates/nana-ui-scene/src/scene/custom_paint.rs` to produce a retained `PathMesh`. When the node is translated or scrolled, the cached mesh is reissued directly without retriangulation.
+Custom vector paths that an application records through the `Painter` API (`PaintRecording`, Issue #217) go through `i_overlay` boolean/fill solving and `lyon` tessellation (tolerance `TOLERANCE = 0.05` logical pixels, `MITER_LIMIT = 4.0`) in `crates/nana-ui-scene/src/scene/custom_paint/mod.rs` to produce a retained `PathMesh`. When the node is translated or scrolled, the cached mesh is reissued directly without retriangulation.
 
 ### 3. Ancestor transform composition, shared clip chains, and the total-order key (`SceneOrderKey`)
 
@@ -121,14 +121,14 @@ SceneWgpuPainter reads the Arc<UiScene> from shared_scene(), frame_plan(), and r
 
 | File path | Core content |
 | --- | --- |
-| `crates/nana-ui-scene/src/lib.rs` | Crate boundary declaration and public export list |
-| `crates/nana-ui-scene/src/runtime_document.rs` | `RuntimeDocument`, `RuntimeFrameUpdate`, and the 8-pass bounded `flush` transaction |
+| `crates/nana-ui-scene/src/lib.rs` | Public Scene exports; shared extraction, GPU, and widget-visual IR live under `crates/nana-ui-scene-ir/src/` |
+| `crates/nana-ui-headless/src/runtime_document.rs` | `RuntimeDocument`, `RuntimeFrameUpdate`, and the 8-pass bounded `flush` transaction |
 | `crates/nana-ui-scene/src/scene.rs` | `UiScene`, `ScenePrimitive`, `SceneOrderKey`, `apply_delta`, ancestor transform and clip composition |
 | `crates/nana-ui-scene/src/scene/order.rs` | `sort_primitives` and retained document order rebuild |
 | `crates/nana-ui-scene/src/scene/visibility.rs` | `VisibilityIndex` ordered bounding-box hierarchy and conservative containment culling |
 | `crates/nana-ui-scene/src/scene/composition.rs` | `FramePlan` construction and external resource conflict detection |
-| `crates/nana-ui-scene/src/scene/compositor.rs` | Compositor layer promotion/demotion hysteresis (`16 ms / 120 ms`) and `CompositorPaintEncode` |
-| `crates/nana-ui-scene/src/scene/custom_paint.rs` | `PaintRecording` vector boolean operations and `lyon` mesh tessellation (`PathMesh`) |
+| `crates/nana-ui-scene/src/scene/compositor/mod.rs` | Compositor layer promotion/demotion hysteresis (`16 ms / 120 ms`) and `CompositorPaintEncode` |
+| `crates/nana-ui-scene/src/scene/custom_paint/mod.rs` | `PaintRecording` vector boolean operations and `lyon` mesh tessellation (`PathMesh`) |
 | `crates/nana-ui-scene/src/scene/attributes.rs` | The `DrawAttributes` and `SceneDraw` incremental draw query layer |
 | `crates/nana-ui-scene/src/scene/primitives/` | `ScenePrimitiveKind` primitive expansion for each control family |
 | `crates/nana-ui-scene/src/plan.rs` | Frame plan operation and error types |

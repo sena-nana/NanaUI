@@ -1,12 +1,14 @@
-use nana_ui::runtime::chart::hit::{ANY_SERIES, ItemRegion};
-use nana_ui::runtime::chart::{
+use nana_ui_core::ThemeAppearance;
+use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{DocumentId, LengthSpec, NodeStyle, Stack};
+use nana_ui_widgets::Chart;
+use nana_ui_widgets::chart::hit::{ANY_SERIES, ItemRegion};
+use nana_ui_widgets::chart::{
     Animation, AreaStyle, Axis, BarSeries, ChartColor, ChartOption, GaugeSeries, Legend,
     LineSeries, PieItem, PieLabelPosition, PieSeries, RadarCoord, RadarIndicator, RadarItem,
     RadarSeries,
 };
-use nana_ui::runtime::{Chart, DocumentId, LengthSpec, NodeStyle, RuntimeDocument, Stack};
-use nana_ui_core::ThemeAppearance;
-use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
 use std::sync::Arc;
 
 fn sized(width: Option<f32>, height: f32) -> NodeStyle {
@@ -132,11 +134,7 @@ fn charts_render_and_hover_in_both_themes() {
             .world()
             .layout_box(trend.stable_id())
             .unwrap();
-        let plot = session
-            .document()
-            .context()
-            .world()
-            .chart_layout(trend.stable_id())
+        let plot = Chart::layout(session.document().context().world(), trend.stable_id())
             .expect("chart geometry")
             .plot
             .unwrap();
@@ -236,10 +234,7 @@ fn a_translucent_ring_has_no_join_cracks_or_overdraw() {
         let (size, pixels) = session.screenshot_rgba().unwrap();
         let cx = session.document().context();
         let bounds = cx.world().layout_box(chart.stable_id()).unwrap();
-        let layout = cx
-            .world()
-            .chart_layout(chart.stable_id())
-            .expect("chart geometry");
+        let layout = Chart::layout(cx.world(), chart.stable_id()).expect("chart geometry");
         let slice_at = |x: f32, y: f32| {
             layout.hit.items.iter().position(|item| match item.region {
                 ItemRegion::Sector {
@@ -253,7 +248,7 @@ fn a_translucent_ring_has_no_join_cracks_or_overdraw() {
                     start,
                     end,
                     inner,
-                    outer: outer - nana_ui::runtime::chart::hit::EMPHASIS_GROWTH,
+                    outer: outer - nana_ui_widgets::chart::hit::EMPHASIS_GROWTH,
                 }
                 .contains([x - bounds.x, y - bounds.y]),
                 region => region.contains([x - bounds.x, y - bounds.y]),

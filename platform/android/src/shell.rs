@@ -111,7 +111,7 @@ impl AndroidShellStub {
         primary_rect(self.physical_size, self.insets)
     }
 
-    /// Whether Nana [`nana_ui::runtime::DesktopShell`] rendering is wired on this target.
+    /// Whether Nana [`nana_ui_shell::DesktopShell`] rendering is wired on this target.
     pub const fn desktop_shell_available() -> bool {
         false
     }

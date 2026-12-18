@@ -2,7 +2,7 @@
 //! slop, press cancellation, axis lock, nested handoff, and each platform's
 //! fling and edge checked against its formula.
 use super::*;
-use crate::{Activate, Button, HeadlessInput, LayoutBox, RangeChanged, RangeField, Text};
+use crate::{Activate, Button, HeadlessInput, LayoutBox, Text};
 use nana_ui_input::{InputPayload, PointerId, PointerInput, PointerPhase, PointerType};
 use std::sync::{Arc, Mutex};
 
@@ -414,86 +414,6 @@ fn the_dominant_axis_locks_a_two_axis_view() {
     touch.send(&mut cx, 20, PointerPhase::Move, 30.0, 20.0);
     assert_eq!(offset(&cx, scroll), ScrollOffset { x: 0.0, y: 30.0 });
     touch.send(&mut cx, 300, PointerPhase::Up, 30.0, 20.0);
-}
-
-fn range_list() -> (
-    AppContext,
-    StableNodeId,
-    Entity<RangeField>,
-    Arc<Mutex<u32>>,
-) {
-    let mut cx = AppContext::new();
-    let scroll = cx
-        .create_component(
-            doc(),
-            ScrollView::new(ScrollAxes::Vertical)
-                .scrollbars(nana_ui_core::ScrollbarVisibility::Hidden),
-        )
-        .unwrap();
-    let filler = cx.create_component(doc(), Text::new("tail")).unwrap();
-    let range = cx
-        .create_component(doc(), RangeField::new(0.5, 0.0, 1.0, 0.0))
-        .unwrap();
-    cx.append_child(scroll, filler).unwrap();
-    cx.append_child(scroll, range).unwrap();
-    let changes = Arc::new(Mutex::new(0));
-    let count = changes.clone();
-    cx.on(range, move |_range, _event: &RangeChanged, _cx| {
-        *count.lock().unwrap() += 1;
-    })
-    .unwrap();
-    layout(
-        &mut cx,
-        &[
-            (scroll.id, [0.0, 0.0, 300.0, 100.0]),
-            (filler.id, [0.0, 0.0, 300.0, 1000.0]),
-            (range.id, [0.0, 10.0, 300.0, 32.0]),
-        ],
-    );
-    (cx, scroll.id, range, changes)
-}
-
-#[test]
-fn a_sideways_drag_moves_the_range_and_not_the_list() {
-    let (mut cx, scroll, range, changes) = range_list();
-    let track = cx
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry expected")
-        .track;
-    let start = track.x + track.width * 0.5;
-    let mut touch = Touch::new(&mut cx);
-    touch.send(&mut cx, 0, PointerPhase::Down, start, 26.0);
-    touch.send(&mut cx, 10, PointerPhase::Move, start + 20.0, 28.0);
-    touch.send(&mut cx, 20, PointerPhase::Move, start + 60.0, 22.0);
-    assert_eq!(cx.world.pointer_capture(doc(), 1), Some(range.stable_id()));
-    touch.send(&mut cx, 30, PointerPhase::Up, start + 60.0, 22.0);
-    assert_eq!(offset(&cx, scroll), ScrollOffset::default());
-    assert!(cx.read(range, |range| range.value).unwrap() > 0.6);
-    assert_eq!(*changes.lock().unwrap(), 1);
-}
-
-#[test]
-fn an_upward_drag_on_the_range_scrolls_the_list_and_restores_the_range() {
-    let (mut cx, scroll, range, changes) = range_list();
-    let track = cx
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry expected")
-        .track;
-    // Pressing off-centre jumps the value, as a press on a track does.
-    let start = track.x + track.width * 0.8;
-    let mut touch = Touch::new(&mut cx);
-    touch.send(&mut cx, 0, PointerPhase::Down, start, 26.0);
-    assert!(cx.read(range, |range| range.value).unwrap() > 0.7);
-    touch.send(&mut cx, 10, PointerPhase::Move, start + 2.0, 14.0);
-    touch.send(&mut cx, 20, PointerPhase::Move, start + 5.0, -6.0);
-    assert_eq!(cx.world.pointer_capture(doc(), 1), Some(scroll));
-    assert_eq!(cx.read(range, |range| range.value).unwrap(), 0.5);
-    assert_eq!(offset(&cx, scroll).y, 20.0);
-    touch.send(&mut cx, 300, PointerPhase::Up, start + 5.0, -6.0);
-    assert_eq!(*changes.lock().unwrap(), 0);
-    assert_eq!(cx.read(range, |range| range.value).unwrap(), 0.5);
 }
 
 /// A 100×100 outer list over 400 px holding, at its top, a 100×50 inner

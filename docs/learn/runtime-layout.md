@@ -50,7 +50,7 @@ flowchart TD
 | `LayoutFrontier` | `crates/nana-ui-runtime/src/layout_frontier.rs` | 单次增量遍的 `measure` / `placement` / `context` / `writing` / `scroll` 工作集 |
 | `RetainedLayoutCache` | `crates/nana-ui-runtime/src/layout_engine.rs` | 跨帧布局记忆：每文档的盒子快照、内蕴度量缓存、容器放置计划与测量计划 |
 | `LayoutResult` | `crates/nana-ui-runtime/src/layout_result.rs` | 单节点规范几何快照（border/padding/content box、基线、滚动范围、子片段、裁剪引用、代际） |
-| `TextLayoutKey` / `TextLayoutCache` | `crates/nana-ui-runtime/src/text_layout_cache.rs` | 容量为 2,048 条的有界 FIFO 文本度量缓存（键内包含宿主 `FontGeneration`） |
+| `LayoutKey` / `LayoutCache`（`nana-text` 内部） | `crates/nana-text/src/layout/cache.rs` | 有界 LRU，默认最多 4,096 项或 8 MiB；Runtime 复用保留测量，不维护第二份文本布局引擎 |
 | `Extent` / `MaxTree` | `crates/nana-ui-runtime/src/world/scroll_bounds.rs` | 滚动容器内容范围的区间并集与 $O(n)$ 线段树聚合 |
 
 ## 内部结构
@@ -87,7 +87,7 @@ flowchart TD
 
 布局定出容器宽度后可能改变多行文本的折行结果，进而改变容器高度。`RuntimeDocument::flush` 将这一「布局 → scoped 重整形 → 再布局」的反馈环限制在至多 `POST_LAYOUT_SHAPE_PASSES = 4` 轮（`runtime_document.rs`），一旦没有产生新的布局种子即刻收敛。
 
-对于滚动容器（`world/scroll_bounds.rs`）：**可滚动内容范围（scroll extent）是纯布局产物（由 `MaxTree` 线段树以 $O(n)$ 聚合后代盒子并集），而滚动偏移（`scroll_offset`）是绘制与命中变换**。调用 `scroll_to_clamped`（`world/mutation.rs`）只更新 `NodeRecord.scroll_offset` 与命中索引滚动偏移，并标记 `DirtyMask::INPUT | DirtyMask::RENDER`，**完全不改写后代节点的 `LayoutBox` 或 `LayoutResult`**。
+对于滚动容器（`world/scroll_bounds.rs`）：**可滚动内容范围（scroll extent）是纯布局产物（由 `MaxTree` 线段树以 $O(n)$ 聚合后代盒子并集），而滚动偏移（`scroll_offset`）是绘制与命中变换**。调用 `scroll_to_clamped`（`world/mutation/mod.rs`）只更新 `NodeRecord.scroll_offset` 与命中索引滚动偏移，并标记 `DirtyMask::INPUT | DirtyMask::RENDER`，**完全不改写后代节点的 `LayoutBox` 或 `LayoutResult`**。
 
 ## 协作与数据流
 
@@ -114,7 +114,7 @@ RuntimeDocument::flush ──调用──▶ AppContext::layout_document_with_fr
 | `crates/nana-ui-runtime/src/layout_engine/{flow,flex,grid,inline,overlay,dynamic}.rs` | 流内收集、Flexbox、二维 Grid / 独立 `subgrid`、行内换行、`Overlay` 与动态自适应求解器 |
 | `crates/nana-ui-runtime/src/layout_frontier.rs` | `LayoutFrontierSeed`、`LayoutDependencyGraph` 与 `LayoutFrontier` |
 | `crates/nana-ui-runtime/src/intrinsic_cache.rs` | `IntrinsicMetrics`、`UsedSize` 与跨上下文共享缓存键 |
-| `crates/nana-ui-runtime/src/text_layout_cache.rs` | 有界 FIFO 文本度量缓存 |
+| `crates/nana-text/src/layout/cache.rs` | `nana-text` 的有界布局缓存（内部实现，按条目与字节双重限额） |
 | `crates/nana-ui-runtime/src/layout_result.rs` | `LayoutResult`、`LayoutFragment` 与 `metric_delta` |
 | `crates/nana-ui-runtime/src/world/scroll_bounds.rs` | `Extent` 与 `MaxTree` 滚动内容范围聚合 |
 

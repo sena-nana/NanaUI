@@ -5,6 +5,7 @@ pub mod graph;
 pub mod grid;
 pub mod lanes;
 pub mod layered;
+pub mod scale;
 pub mod squarify;
 pub mod tree;
 

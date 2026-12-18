@@ -13,8 +13,10 @@ spec.loader.exec_module(publish_crates)
 
 
 class PublishCratesTests(unittest.TestCase):
-    def test_all_37_crates_resolve_non_empty_versions(self):
-        self.assertEqual(len(publish_crates.ALL_CRATES), 37)
+    def test_all_46_crates_resolve_non_empty_versions(self):
+        self.assertEqual(len(publish_crates.ALL_CRATES), 46)
+        self.assertEqual(len(publish_crates.LEAF_VERIFY_CRATES), 7)
+        self.assertIn("nana-path", publish_crates.LEAF_VERIFY_CRATES)
         ws_version = publish_crates.read_workspace_version()
         by_name = {crate.name: crate for crate in publish_crates.ALL_CRATES}
         for crate in publish_crates.ALL_CRATES:
@@ -22,6 +24,10 @@ class PublishCratesTests(unittest.TestCase):
             self.assertTrue(crate.manifest.is_file(), f"missing manifest: {crate.manifest}")
         self.assertEqual(by_name["nana-ui"].version, ws_version)
         self.assertEqual(by_name["nana-icons-tabler"].version, ws_version)
+        crates_dirs = {
+            p.name for p in (publish_crates.ROOT / "crates").iterdir() if p.is_dir() and (p / "Cargo.toml").is_file()
+        }
+        self.assertTrue(crates_dirs.issubset(by_name.keys()), f"missing crates: {sorted(crates_dirs - by_name.keys())}")
 
     def test_topological_layers_respect_all_non_dev_dependencies(self):
         root_manifest = tomllib.loads((publish_crates.ROOT / "Cargo.toml").read_text(encoding="utf-8"))

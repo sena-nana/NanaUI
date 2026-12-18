@@ -1,11 +1,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use nana_ui::runtime::view::{entity_ref, widget, with_refs};
-use nana_ui::runtime::{Activate, Button, Entity, TextChanged, TextInput};
 use nana_ui_platform::{
     CompositionInput, SharedClipboardHost, TextInputContext, UnsupportedClipboard, shared_clipboard,
 };
+use nana_ui_runtime::view::{entity_ref, widget, with_refs};
+use nana_ui_runtime::{Activate, Button, Entity, StableNodeId, TextChanged, TextInput};
 
 use super::*;
 use crate::viewport::SafeArea;
@@ -92,7 +92,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     /// The centre of `id`'s box in physical px.
-    fn centre(&self, id: nana_ui::runtime::StableNodeId) -> (f32, f32) {
+    fn centre(&self, id: StableNodeId) -> (f32, f32) {
         let layout = self
             .runtime
             .document()
@@ -463,7 +463,7 @@ fn a_passthrough_root_paints_no_background_and_reports_the_theme_one() {
         runtime
             .document()
             .context()
-            .read(root, |root| root.style.background)
+            .read(root, |root| root.style.background_role())
             .unwrap()
     };
     assert_eq!(
@@ -509,7 +509,7 @@ fn an_installed_theme_replaces_the_built_in_one() {
         runtime
             .document()
             .context()
-            .read(root, |root| root.style.background)
+            .read(root, |root| root.style.background_role())
             .unwrap()
     };
     // The page paints the role the theme names, in that theme's colour.
@@ -692,4 +692,187 @@ fn mobile_shell_routes_utilities_and_defaults_safely() {
     assert_eq!(app.demand(), FrameDemand::Idle);
     app.lifecycle(&mut fixture.runtime, Lifecycle::Paused);
     app.on_touch_activity(&mut fixture.runtime, TouchPhase::Down);
+}
+
+#[test]
+fn flush_updates_media_viewport_and_recomputes_media_rules() {
+    use nana_ui_core::{MediaCondition, MediaFeature, MediaQuery, MediaQueryList};
+    use nana_ui_runtime::view::{
+        Class, Sheet, SheetMediaQuery, SheetRule, StylePatch, media_env_signal,
+    };
+
+    static BASE_PATCH: StylePatch = StylePatch::new(|layout| {
+        layout.width = Some(LengthSpec::Px(100.0));
+        layout.height = Some(LengthSpec::Px(40.0));
+    });
+    static WIDE_PATCH: StylePatch = StylePatch::new(|layout| {
+        layout.width = Some(LengthSpec::Px(480.0));
+    });
+    static MQ_WIDE: SheetMediaQuery = SheetMediaQuery::new(|| MediaQueryList {
+        queries: vec![MediaQuery::from_condition(MediaCondition::feature(
+            MediaFeature::min_width(720.0),
+        ))],
+    });
+    static RULES: [SheetRule; 2] = [
+        SheetRule {
+            classes: &[0],
+            pseudo: 0,
+            patch: &BASE_PATCH,
+            query: None,
+        },
+        SheetRule {
+            classes: &[0],
+            pseudo: 0,
+            patch: &WIDE_PATCH,
+            query: None,
+        },
+    ];
+    static GUARDS: [(usize, &SheetMediaQuery); 1] = [(1, &MQ_WIDE)];
+    static SHEET: Sheet = Sheet::new(&RULES, &[]).with_media(&GUARDS);
+
+    let portrait = MobileViewport::new((1179, 2556), 3.0, SafeArea::default());
+    let mut runtime = MobileRuntime::new(
+        portrait,
+        MobileAppearance::default(),
+        Box::new(TestPlatform(Arc::new(Mutex::new(Recorded::default())))),
+    )
+    .expect("mobile runtime");
+
+    let c_card = Class::new(&SHEET, 0);
+    let mut env_sig = None;
+    let (_, card) = runtime
+        .mount(|| {
+            let card = entity_ref();
+            env_sig = Some(media_env_signal());
+            with_refs(
+                widget(List::new())
+                    .key("media-card")
+                    .entity_ref(card)
+                    .class(c_card),
+                card,
+            )
+        })
+        .expect("mount");
+    let card_id = card.stable_id();
+    let env_sig = env_sig.expect("media_env_signal");
+
+    // Portrait logical size is 393x852: below 720px breakpoint.
+    assert_eq!(env_sig.get_untracked().width, 393.0);
+    assert_eq!(env_sig.get_untracked().height, 852.0);
+    assert_eq!(
+        runtime
+            .document()
+            .context()
+            .world()
+            .node_style(card_id)
+            .unwrap()
+            .layout
+            .width,
+        Some(LengthSpec::Px(100.0))
+    );
+
+    // Rotate to landscape (852x393): flush sets media viewport and activates @media rule.
+    let landscape = MobileViewport::new((2556, 1179), 3.0, SafeArea::default());
+    runtime.set_viewport(landscape).unwrap();
+    runtime.prepare_frame(Instant::now()).unwrap();
+    assert_eq!(env_sig.get_untracked().width, 852.0);
+    assert_eq!(env_sig.get_untracked().height, 393.0);
+    assert_eq!(
+        runtime
+            .document()
+            .context()
+            .world()
+            .node_style(card_id)
+            .unwrap()
+            .layout
+            .width,
+        Some(LengthSpec::Px(480.0))
+    );
+
+    // Rotate back to portrait: @media rule deactivates again during flush.
+    runtime.set_viewport(portrait).unwrap();
+    runtime.prepare_frame(Instant::now()).unwrap();
+    assert_eq!(env_sig.get_untracked().width, 393.0);
+    assert_eq!(
+        runtime
+            .document()
+            .context()
+            .world()
+            .node_style(card_id)
+            .unwrap()
+            .layout
+            .width,
+        Some(LengthSpec::Px(100.0))
+    );
+}
+
+#[test]
+fn flush_drains_and_ingests_pending_font_face_rules() {
+    use base64::Engine as _;
+    use nana_ui_core::{FontFaceRule, FontFaceSource};
+    use nana_ui_runtime::view::{Sheet, SheetRule, StylePatch};
+
+    fn font_data_url() -> String {
+        let bytes = include_bytes!("../../../../crates/nana-text/fonts/nana-test-vf.ttf");
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        format!("data:font/ttf;base64,{encoded}")
+    }
+
+    static PAD_PATCH: StylePatch = StylePatch::new(|_| {});
+    static FONT_RULES: [SheetRule; 1] = [SheetRule {
+        classes: &[0],
+        pseudo: 0,
+        patch: &PAD_PATCH,
+        query: None,
+    }];
+    static FONT_SHEET: Sheet = Sheet::new(&FONT_RULES, &[]).with_font_faces(|| {
+        vec![FontFaceRule::new(
+            "NanaMobileFlushFace",
+            vec![FontFaceSource::url(font_data_url())],
+        )]
+    });
+
+    let mut fixture = fixture();
+    fixture
+        .runtime
+        .mount(|| widget(List::new()).key("font-host").sheet(&FONT_SHEET))
+        .expect("mount");
+
+    assert!(
+        fixture
+            .runtime
+            .context_mut()
+            .take_pending_font_faces()
+            .is_empty(),
+        "mount flush must drain pending @font-face rules"
+    );
+    let mounted_families = nana_ui_headless::shaped_face_families("NanaMobileFlushFace", "A");
+    assert!(
+        mounted_families.iter().any(|f| f == "NanaMobileFlushFace"),
+        "flush must ingest sheet @font-face rule into host font system; got {mounted_families:?}"
+    );
+
+    // Late-registered @font-face rules are also drained and ingested on prepare_frame -> flush.
+    let late = FontFaceRule::new(
+        "NanaMobileLateFlushFace",
+        vec![FontFaceSource::url(font_data_url())],
+    );
+    assert_eq!(
+        fixture.runtime.context_mut().register_font_faces(&[late]),
+        1
+    );
+    fixture.runtime.prepare_frame(Instant::now()).unwrap();
+    assert!(
+        fixture
+            .runtime
+            .context_mut()
+            .take_pending_font_faces()
+            .is_empty(),
+        "prepare_frame flush must drain late @font-face rules"
+    );
+    let late_families = nana_ui_headless::shaped_face_families("NanaMobileLateFlushFace", "A");
+    assert!(
+        late_families.iter().any(|f| f == "NanaMobileLateFlushFace"),
+        "flush must ingest late @font-face rule into host font system; got {late_families:?}"
+    );
 }

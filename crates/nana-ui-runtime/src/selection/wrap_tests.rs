@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AppContext, DocumentId, Entity, LayoutBox, LayoutViewport, TextMetrics, TextShapeConstraints,
-    TextShaper,
+    AppContext, DocumentId, Entity, Icons, LayoutBox, LayoutViewport, TextMetrics,
+    TextShapeConstraints, TextShaper,
 };
 
 struct Shaper;
@@ -170,7 +170,7 @@ fn segmented_equal_wrap_uses_widest_label_and_wraps_at_the_exact_threshold() {
 #[test]
 fn segmented_equal_wrap_tracks_icons_hidden_disabled_labels_and_dynamic_options() {
     let (mut cx, doc, control, options) = fixture(&["A", "Code", "Disabled"], true);
-    cx.update_component(options[1], |option, _| option.icon = Some(Icon::File))
+    cx.update_component(options[1], |option, _| option.icon = Some(Icons::File))
         .unwrap();
     cx.set_segmented_option_disabled(control, options[2], true)
         .unwrap();

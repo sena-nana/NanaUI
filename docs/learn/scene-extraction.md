@@ -4,7 +4,7 @@ title: Scene 提取
 
 # Scene 提取：从 `UiWorld` 到保留绘制图
 
-本章深入 `nana-ui-scene`：**保留树的一批脏节点如何转化为一份可增量更新、对图形后端完全中立的保留绘制图 `UiScene`**。读完后你能搞懂：`ExtractedNode` 里装了什么、`ScenePrimitive` 的四要素（位置、变换、共享裁剪链、全序键）分别由谁维护；`apply_delta` 的三档增量失效规则为什么这样设计；`FramePlan` 帧图如何在不依赖任何 GPU 类型的前提下编译出一帧的渲染程序；以及为什么命中测试与无障碍留在 `UiWorld` 而不放进 Scene。本章承接 [保留树：UiWorld](/learn/runtime-tree) 的 `flush` 事务，是 [GPU 与帧生命周期](/learn/gpu-frame) 的直接上游。
+本章深入 `nana-ui-scene`：`nana-ui-headless` 驱动有界 `flush`，Runtime 把脏节点投影为 `nana-ui-scene-ir`，Scene 再把这些增量变成可绘制、对图形后端完全中立的保留绘制图 `UiScene`。读完后你能搞懂：`ExtractedNode` 里装了什么、`ScenePrimitive` 的四要素（位置、变换、共享裁剪链、全序键）分别由谁维护；`apply_delta` 的三档增量失效规则为什么这样设计；`FramePlan` 帧图如何在不依赖任何 GPU 类型的前提下编译出一帧的渲染程序；以及为什么命中测试与无障碍留在 `UiWorld` 而不放进 Scene。本章承接 [保留树：UiWorld](/learn/runtime-tree) 的 `flush` 事务，是 [GPU 与帧生命周期](/learn/gpu-frame) 的直接上游。
 
 ## 一图看懂
 
@@ -20,28 +20,28 @@ flowchart LR
 
 ## 职责与边界
 
-- **后端中立的绘制图权威**：`nana-ui-scene` 的 `lib.rs`（`crates/nana-ui-scene/src/lib.rs`）定位为 "Backend-neutral render scene and frame plan"，不持有任何应用业务状态、窗口句柄、GPU 设备或渲染管线对象；实际的 GPU 绘制由 `nana-ui` 中的 `SceneWgpuPainter` 完成。
+- **后端中立的绘制图权威**：`nana-ui-scene` 的 `lib.rs`（`crates/nana-ui-scene/src/lib.rs`）只把 `nana-ui-scene-ir` 的抽取增量变成 `UiScene` 与 `FramePlan`，不持有任何应用业务状态、窗口句柄、GPU 设备或渲染管线对象；实际的 GPU 绘制由 `nana-ui-renderer` 中的 `SceneWgpuPainter` 完成。
 - **为什么 `nana-ui-scene` 不依赖 WGPU**：这是核心架构合同。绘制图的全部输出（`ScenePrimitive`、`FramePlan`）都是纯数据结构——没有纹理句柄、没有渲染通道对象、没有硬件像素格式枚举；资源内容与绑定在消费期才由 painter 解析（"a texture update does not compile a graph"，`composition.rs`）。这使无 GPU 单元测试、场景快照比对与跨后端演进完全不被图形 API 绑架。
 - **保留式增量结构**：`UiScene` 按 `PrimitiveId` 在 `BTreeMap` 中保留全部图元，每帧只对脏子树重建图元，纯滚动变化直接走线性平移快路径（`crates/nana-ui-scene/src/scene.rs`）。
 - **明确不做的事**：不解析 CSS；不触碰 WGPU；**不做指针命中测试与无障碍树投影**（这两者需要布局与组件语义权威，已在 `RuntimeDocument::flush` 的前半段由 `UiWorld` 完成）。
 
 ## 依赖与邻居
 
-在依赖层级上：`core(L1) → text/css/charts/input/gpu(L2) → diagram/platform(L3) → window(L4) → runtime(L5) → scene(L6) → nana-ui(L7)`。`nana-ui-scene` 依赖 `nana-ui-runtime`、`nana-ui-core` 与 `nana-diagnostics`（`benchmark` feature 下可选 `nana-text`），**不依赖** `nana-gpu`、`nana-ui-css` 或 `nana-ui-charts`：
+`nana-ui-scene` 只依赖 `nana-ui-scene-ir`、`nana-ui-core` 与 `nana-diagnostics`；它不依赖 `nana-ui-runtime`、`nana-text`、`nana-ui-css`、`nana-ui-charts` 或任何 GPU crate。Runtime 负责产生共享 IR，`nana-ui-headless` 负责驱动文档事务，Renderer 位于下游：
 
 | 邻居 Crate | 协作关系 |
 | --- | --- |
-| `nana-ui-runtime` | `UiWorld::extract_nodes` 产出 `ExtractedNode`（`crates/nana-ui-runtime/src/world/extraction.rs`） |
-| `nana-ui` | `SceneWgpuPainter` 消费 `UiScene` 的图元序列、`frame_plan()` 与 `instance` 代际号（见 [GPU 与帧生命周期](/learn/gpu-frame)） |
-| `nana-ui-core` | 提供底层几何原语与 Motion 描述符打包数据 |
-| `nana-text` | 保留文本布局句柄已装入 `ExtractedNode.text_layout`（`crates/nana-ui-runtime/src/components.rs`） |
+| `nana-ui-scene-ir` | 定义 `ExtractedNode`、`SceneGpuNode`、`PaintRecording` 与 `WidgetPaintOutput` 等共享 IR |
+| `nana-ui-runtime`（生产者，非依赖） | `UiWorld::extract_nodes` 产出 `ExtractedNode` 并写入而不再拥有 Scene |
+| `nana-ui-headless`（编排者，非依赖） | `RuntimeDocument::flush` 调用 Runtime 抽取，再把增量交给 `UiScene::apply_delta` |
+| `nana-ui-renderer`（消费者，非依赖） | `SceneWgpuPainter` 消费 `UiScene` 的图元序列、`frame_plan()` 与 `instance` 代际号 |
 | `nana-diagnostics` | `flush` 以 `FrameStage::Extract` 记录抽取与 `apply_delta` 耗时；8 轮未收敛记入 `FLUSH_DID_NOT_SETTLE`（`runtime_document.rs`） |
 
 ## 关键类型与数据
 
 | 类型 | 所在文件与行号 | 作用说明 |
 | --- | --- | --- |
-| `ExtractedNode` | `crates/nana-ui-runtime/src/components.rs` | 单节点抽取快照（共享 `Arc<NodeKind>` 与 `Arc<ComputedStyle>`、布局盒、文本布局句柄、自定义录制等） |
+| `ExtractedNode` | `crates/nana-ui-scene-ir/src/extracted.rs` | 单节点共享抽取 IR（节点身份、布局、文本句柄、绘制输出与自定义录制） |
 | `UiScene` | `crates/nana-ui-scene/src/scene.rs` | 保留绘制图：节点表 + 图元表 + 全序表 + 可见性与帧计划缓存，单调递增 `instance` |
 | `ScenePrimitive` | `crates/nana-ui-scene/src/scene.rs` | 单条绘制图元：`id`、`bounds`、`transform`、共享裁剪链 `clips`、`paint_opacity`、`z_index`、`document_order`、`kind` |
 | `ScenePrimitiveKind` | `crates/nana-ui-scene/src/scene.rs` | 图元具体类别枚举：`Quad` / `Mesh` / `Icon` / `Text` / `Chart` / `HostTexture` / `Custom` 等 |
@@ -51,7 +51,7 @@ flowchart LR
 | `SceneOrderKey` | `crates/nana-ui-scene/src/scene.rs` | 图元全序键：层叠上下文栈前缀 `stack` + `paint_layer` + `slot` + `node` |
 | `SceneDelta` / `SceneDeltaStats` | `crates/nana-ui-scene/src/scene.rs` | 单次 `apply_delta` 的增量变更集与重建统计计数 |
 | `DrawAttributes` / `SceneDraw` | `crates/nana-ui-scene/src/scene/attributes.rs` | 面向绘制器的继承属性缓存与单图元绘制问答快照 |
-| `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-scene/src/runtime_document.rs` | 规范宿主的单文档事务所有者与单帧更新回执 |
+| `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-headless/src/runtime_document.rs` | 规范宿主的单文档事务所有者与单帧更新回执 |
 | `FramePlan` | `crates/nana-ui-scene/src/scene/composition.rs` | 结构化帧程序：`RenderOperation` 序列 + 离屏 `preparations` + `custom_nodes` |
 | `RenderOperation` / `FramePlanError` | `crates/nana-ui-scene/src/plan.rs` | 帧计划的操作（`Draw`、`InvokeCustom`）与唯一的拒绝原因 |
 | `VisibilityIndex` | `crates/nana-ui-scene/src/scene/visibility.rs` | 有序包围盒层级索引（射影变换节点采用保守包含策略） |
@@ -60,7 +60,7 @@ flowchart LR
 
 ### 1. 抽取时机：`RuntimeDocument::flush` 的有界收敛事务
 
-抽取由 `RuntimeDocument::flush`（`crates/nana-ui-scene/src/runtime_document.rs`）驱动。内部的 `flush_loop`最多执行 `MAX_FRAME_PASSES = 8` 轮系统工作排空，并在每轮布局后允许最多 `POST_LAYOUT_SHAPE_PASSES = 4` 轮「换行改变盒宽 → 重整形 → 再布局」反馈。
+抽取由 `RuntimeDocument::flush`（`crates/nana-ui-headless/src/runtime_document.rs`）驱动。内部的 `flush_loop`最多执行 `MAX_FRAME_PASSES = 8` 轮系统工作排空，并在每轮布局后允许最多 `POST_LAYOUT_SHAPE_PASSES = 4` 轮「换行改变盒宽 → 重整形 → 再布局」反馈。
 
 当循环收敛（settle）后，`flush` 在**同一个有界事务内**共享同一个 `layout_generation`，依次执行四步收尾：
 
@@ -69,7 +69,7 @@ flowchart LR
 3. **抽取脏节点并更新绘制图**：调用 `world().extract_nodes(&render_dirty)`（隐藏节点仍保留在返回列表中且 `visible = false`，以便 `UiScene` 移除其旧图元，`world/extraction.rs`），随后调用 `Arc::make_mut(&mut self.scene).apply_delta(extracted, render_removed)`（无人共享快照时原地更新，耗时一并计入 `FrameStage::Extract`）；
 4. 绑定合成器呈现层（`apply_presentation`）。
 
-`ExtractedNode`（`crates/nana-ui-runtime/src/components.rs`）广泛采用 `Arc` 共享与按需封装：`kind: Arc<NodeKind>` 与 `style: Arc<ComputedStyle>` 直接克隆引用；各控件通过 `WidgetVisual::paint` 按需投影出的节点本地绘制输出放入 `widget_paint: Option<Arc<WidgetPaintOutput>>`；`chrome_radii: ChromeRadii` 携带已按当前主题解析的圆角；`compositor: ExtractedCompositor` 仅携带层提升提示，瞬态呈现值不烤入逻辑样式。
+`ExtractedNode`（`crates/nana-ui-scene-ir/src/extracted.rs`）定义 Runtime 与 Scene 共享的快照：布局框、样式、文本布局句柄、控件视觉输出、GPU 节点和合成器提示都只通过共享 IR 交接；瞬态呈现值不写回逻辑样式。
 
 ### 2. 图元展开与槽位命名空间（`PrimitiveId`）
 
@@ -79,7 +79,7 @@ flowchart LR
 - **集合命名空间槽位（`namespace << 32 | index`，`collection_slot`）**：文本行标签（1）、诊断标记（2）、文档文本选区（6）、内联对象（7）、编辑器光标（8）、下拉菜单项（9–13）等；
 - **特殊全局槽位与 `OverlayMount`（`core/src/overlay.rs`、`scene/slots.rs`）**：`MODAL_SCRIM_SLOT = 10`（模态遮罩与卡片隔离组分离）、`TRIGGERED_OVERLAY_SURFACE = 0xFFFF_FFE0`（弹出菜单与气泡表面通过 `OverlayMount::{NearestModal, TopLayer, Inline}` 经 `resolve_scene_overlay_mount` 决定挂载层级，默认脱离祖先不透明度与滚动边缘渐隐组）、`SCROLLBAR_CHROME = 0xFFFF_FFF8`（滚动条始终排在容器全部后代之后绘制）。
 
-应用通过 `Painter` API 录制的自定义矢量路径（`PaintRecording`，Issue #217）在 `crates/nana-ui-scene/src/scene/custom_paint.rs` 中经 `i_overlay` 布尔/填充求解与 `lyon` 曲面细分（容差 `TOLERANCE = 0.05` 逻辑像素，`MITER_LIMIT = 4.0`）生成保留的 `PathMesh`——节点平移或滚动时直接重发缓存网格，无需重新三角化。
+应用通过 `Painter` API 录制的自定义矢量路径（`PaintRecording`，Issue #217）在 `crates/nana-ui-scene/src/scene/custom_paint/mod.rs` 中经 `i_overlay` 布尔/填充求解与 `lyon` 曲面细分（容差 `TOLERANCE = 0.05` 逻辑像素，`MITER_LIMIT = 4.0`）生成保留的 `PathMesh`——节点平移或滚动时直接重发缓存网格，无需重新三角化。
 
 ### 3. 祖先变换合成、共享裁剪链与全序键（`SceneOrderKey`）
 
@@ -121,14 +121,14 @@ SceneWgpuPainter 读取 shared_scene() 的 Arc<UiScene>、frame_plan() 与 Scene
 
 | 文件路径 | 核心内容 |
 | --- | --- |
-| `crates/nana-ui-scene/src/lib.rs` | Crate 边界声明与公开导出清单 |
-| `crates/nana-ui-scene/src/runtime_document.rs` | `RuntimeDocument`、`RuntimeFrameUpdate` 与 8-pass 有界 `flush` 事务 |
+| `crates/nana-ui-scene/src/lib.rs` | Scene 公开导出；共享抽取、GPU 与控件视觉 IR 位于 `crates/nana-ui-scene-ir/src/` |
+| `crates/nana-ui-headless/src/runtime_document.rs` | `RuntimeDocument`、`RuntimeFrameUpdate` 与 8-pass 有界 `flush` 事务 |
 | `crates/nana-ui-scene/src/scene.rs` | `UiScene`、`ScenePrimitive`、`SceneOrderKey`、`apply_delta`、祖先变换与裁剪合成 |
 | `crates/nana-ui-scene/src/scene/order.rs` | `sort_primitives` 与保留文档顺序重建 |
 | `crates/nana-ui-scene/src/scene/visibility.rs` | `VisibilityIndex` 有序包围盒层级与保守包含裁剪 |
 | `crates/nana-ui-scene/src/scene/composition.rs` | `FramePlan` 构建与外部资源冲突检测 |
-| `crates/nana-ui-scene/src/scene/compositor.rs` | 合成器层提升/降级滞回（`16 ms / 120 ms`）与 `CompositorPaintEncode` |
-| `crates/nana-ui-scene/src/scene/custom_paint.rs` | `PaintRecording` 矢量布尔运算与 `lyon` 网格细分（`PathMesh`） |
+| `crates/nana-ui-scene/src/scene/compositor/mod.rs` | 合成器层提升/降级滞回（`16 ms / 120 ms`）与 `CompositorPaintEncode` |
+| `crates/nana-ui-scene/src/scene/custom_paint/mod.rs` | `PaintRecording` 矢量布尔运算与 `lyon` 网格细分（`PathMesh`） |
 | `crates/nana-ui-scene/src/scene/attributes.rs` | `DrawAttributes` 与 `SceneDraw` 增量绘制问答层 |
 | `crates/nana-ui-scene/src/scene/primitives/` | 各控件族的 `ScenePrimitiveKind` 图元展开实现 |
 | `crates/nana-ui-scene/src/plan.rs` | 帧计划的操作类型与错误类型 |

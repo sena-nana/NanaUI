@@ -60,7 +60,7 @@ Within one document, lists with the same `.transfer_group("…")` accept drags f
 - When a row dragged out of list A moves over list B in the same group, B computes the target by its own rules: the dragged row's `kind`, the `accepts_inside` and `accepts_sibling` of B's rows, and B's `accepts_root`, `.tree_drop` and depth, exactly as when dragging inside B, except that no row travels with the drag in B. With `.drag_preview(ReorderDragPreview::LiveGap)`, B opens a live gap with a dashed Accent slot; by default B draws the insertion line or the marker for dropping into a row. A no longer draws its own target, and the dragged row's outline and pointer following stay as before. When the pointer returns to A, A returns to normal.
 - Setting `.drop_zone(Some(node_id))` on B extends cross-list transfer hit testing to an enclosing container node (such as an entire group card and its padding), so even an empty flat list opens its landing slot inside the card; hidden or collapsed lists (and their `drop_zone`) never intercept transfers or external drags.
 - With `.drag_preview(ReorderDragPreview::LiveGap)`, the source list also emits `ReorderListEvent::Drag { source, phase, x, y, inside_group }` (in window coordinates, plus whether the pointer is over any list/drop zone in its `transfer_group`) so outer UI can take over when dragging into external containers or other windows.
-- To feed an external drag (such as from another window or drawer) into a list, call `AppContext::set_reorder_external_drag(list_id, Some(ReorderExternalDrag { value, kind, x, y, size }))` (or `None` to clear), and call `AppContext::finish_reorder_external_drag(list_id)` on release to emit/return the drop and clear state.
+- To feed an external drag (such as from another window or drawer) into a list, call `ReorderList::set_external_drag(&mut cx, list_id, Some(ReorderExternalDrag { value, kind, x, y, size }))` (or `None` to clear), and call `ReorderList::finish_external_drag(&mut cx, list_id)` on release to emit/return the drop and clear state.
 - On release over B, when the target is valid, the event is emitted on B: tree lists emit `TreeDrop { source, intent }`, ordinary lists emit `Reorder { source, before }`. `source` is the dragged row's value in A; `intent` and `before` point at rows in B; row values in the same group must be distinguishable from each other. A emits nothing this time. Where B does not accept, no marker is drawn, and release sends nothing on either side.
 - A tree list needs the pointer over one of B's rows to have a target; an empty tree list accepts nothing. Ordinary lists compute by vertical position, so an empty list can still drop at the end.
 - A keeps the pointer capture throughout. Escape or `Cancel` during the drag makes A emit `Cancelled`, and B's marker retracts with it.
@@ -68,7 +68,7 @@ Within one document, lists with the same `.transfer_group("…")` accept drags f
 
 ## Features
 
-This type is behind the Cargo feature `controls`. `components` turns it on.
+This type is behind the Cargo feature `reorder-list` (`nana-ui-widgets` / `nana-ui`). `components` turns it on.
 
 ## Items
 

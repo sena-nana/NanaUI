@@ -50,7 +50,7 @@ flowchart TD
 | `LayoutFrontier` | `crates/nana-ui-runtime/src/layout_frontier.rs` | The `measure` / `placement` / `context` / `writing` / `scroll` work sets for one incremental pass |
 | `RetainedLayoutCache` | `crates/nana-ui-runtime/src/layout_engine.rs` | Cross-frame layout memory: per-document box snapshots, intrinsic metric cache, container placement plans, and measure plans |
 | `LayoutResult` | `crates/nana-ui-runtime/src/layout_result.rs` | Per-node canonical geometry snapshot (border/padding/content box, baselines, scroll extent, child fragments, clip references, generation) |
-| `TextLayoutKey` / `TextLayoutCache` | `crates/nana-ui-runtime/src/text_layout_cache.rs` | Bounded FIFO text metrics cache with a capacity of 2,048 entries (the key includes the host `FontGeneration`) |
+| `LayoutKey` / `LayoutCache` (private to `nana-text`) | `crates/nana-text/src/layout/cache.rs` | Bounded LRU, defaulting to at most 4,096 entries or 8 MiB; Runtime reuses retained measurements instead of maintaining a second text-layout engine |
 | `Extent` / `MaxTree` | `crates/nana-ui-runtime/src/world/scroll_bounds.rs` | Interval union of a scroll container's content extent and $O(n)$ segment-tree aggregation |
 
 ## Internal structure
@@ -87,7 +87,7 @@ The incremental entry point `layout_document_with_frontier` (`layout_engine.rs`)
 
 Once layout settles a container's width, it may change how multi-line text wraps, which in turn changes the container's height. `RuntimeDocument::flush` limits this "layout → scoped reshape → layout again" feedback loop to at most `POST_LAYOUT_SHAPE_PASSES = 4` rounds (`runtime_document.rs`), and converges as soon as no new layout seeds are produced.
 
-For scroll containers (`world/scroll_bounds.rs`): **the scrollable content range (scroll extent) is a pure layout product (the union of descendant boxes aggregated by the `MaxTree` segment tree in $O(n)$), while the scroll offset (`scroll_offset`) is a paint and hit-test transform**. Calling `scroll_to_clamped` (`world/mutation.rs`) updates only `NodeRecord.scroll_offset` and the hit index scroll offset, and marks `DirtyMask::INPUT | DirtyMask::RENDER`. **It never rewrites descendants' `LayoutBox` or `LayoutResult`**.
+For scroll containers (`world/scroll_bounds.rs`): **the scrollable content range (scroll extent) is a pure layout product (the union of descendant boxes aggregated by the `MaxTree` segment tree in $O(n)$), while the scroll offset (`scroll_offset`) is a paint and hit-test transform**. Calling `scroll_to_clamped` (`world/mutation/mod.rs`) updates only `NodeRecord.scroll_offset` and the hit index scroll offset, and marks `DirtyMask::INPUT | DirtyMask::RENDER`. **It never rewrites descendants' `LayoutBox` or `LayoutResult`**.
 
 ## Collaboration and data flow
 
@@ -114,7 +114,7 @@ Output: immutable LayoutResult (consumed jointly by Scene extraction, hit testin
 | `crates/nana-ui-runtime/src/layout_engine/{flow,flex,grid,inline,overlay,dynamic}.rs` | In-flow collection, Flexbox, 2D Grid / standalone `subgrid`, inline wrapping, `Overlay`, and dynamic adaptive solvers |
 | `crates/nana-ui-runtime/src/layout_frontier.rs` | `LayoutFrontierSeed`, `LayoutDependencyGraph`, and `LayoutFrontier` |
 | `crates/nana-ui-runtime/src/intrinsic_cache.rs` | `IntrinsicMetrics`, `UsedSize`, and the cross-context shared cache key |
-| `crates/nana-ui-runtime/src/text_layout_cache.rs` | Bounded FIFO text metrics cache |
+| `crates/nana-text/src/layout/cache.rs` | The bounded `nana-text` layout cache (internal, limited by both entries and bytes) |
 | `crates/nana-ui-runtime/src/layout_result.rs` | `LayoutResult`, `LayoutFragment`, and `metric_delta` |
 | `crates/nana-ui-runtime/src/world/scroll_bounds.rs` | `Extent` and `MaxTree` scroll content extent aggregation |
 

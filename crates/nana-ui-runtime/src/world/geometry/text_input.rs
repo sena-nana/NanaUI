@@ -4,39 +4,7 @@ use crate::world::text::*;
 use crate::world::*;
 
 impl UiWorld {
-    /// Derives public [`crate::TextInputGeometry`] in page coordinates (including
-    /// cursor blinking state untouched for IME/hit callers; paint hides blink).
-    pub fn text_input_geometry(&self, id: StableNodeId) -> Option<crate::TextInputGeometry> {
-        let visual = self.widget_visual_as::<crate::TextInputVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        if previous.is_some() {
-            self.invalidation.geometry_read_page.set(true);
-        }
-        let geometry = visual.geometry_for(self, id, &style);
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    pub(crate) fn local_text_overlay_panels(
-        &self,
-        id: StableNodeId,
-    ) -> Option<[Option<LayoutBox>; 3]> {
-        let visual = self.widget_visual_as::<crate::TextInputVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(Some(id));
-        let geometry = visual.geometry_for(self, id, &style);
-        self.invalidation.geometry_frame.set(previous);
-        geometry.map(|geometry| {
-            [
-                geometry.completion_popup.map(|popup| popup.panel),
-                geometry.hover_popup.map(|popup| popup.panel),
-                geometry.signature_popup.map(|popup| popup.panel),
-            ]
-        })
-    }
-
-    fn text_overlay_viewport(&self, id: StableNodeId, fallback: LayoutBox) -> LayoutBox {
+    pub(crate) fn text_overlay_viewport(&self, id: StableNodeId, fallback: LayoutBox) -> LayoutBox {
         let document = self.node(id).map(|node| node.document);
         document
             .and_then(|document| self.invalidation.document_viewports.get(&document).copied())
@@ -231,13 +199,13 @@ impl crate::TextInputVisual {
             for (slot, icon, box_rect, color) in [
                 (
                     8,
-                    nana_ui_core::Icon::ChevronUp,
+                    crate::Icons::ChevronUp,
                     steppers.increment,
                     steppers.increment_color,
                 ),
                 (
                     9,
-                    nana_ui_core::Icon::ChevronDown,
+                    crate::Icons::ChevronDown,
                     steppers.decrement,
                     steppers.decrement_color,
                 ),
@@ -505,7 +473,7 @@ impl crate::TextInputVisual {
                 WidgetPaintOp::IconBatch {
                     bounds: rects_bounds(&close_rects),
                     rects: close_rects,
-                    icon: nana_ui_core::Icon::Close,
+                    icon: crate::Icons::Close,
                     color: Some(chip_fg),
                 },
             )));
@@ -631,7 +599,7 @@ impl crate::TextInputVisual {
                     WidgetPaintOp::IconBatch {
                         bounds: rects_bounds(&arrows),
                         rects: arrows,
-                        icon: nana_ui_core::Icon::ArrowRight,
+                        icon: crate::Icons::ArrowRight,
                         color: Some(geometry.whitespace_color.into()),
                     },
                 )));
@@ -1069,6 +1037,32 @@ impl crate::WidgetVisual for crate::TextInputVisual {
         crate::VisualRole::TEXT_INPUT
     }
 
+    fn offered_code_folds(&self) -> Option<Arc<[crate::TextCodeFold]>> {
+        (!self.folds.is_empty()).then(|| Arc::clone(&self.folds))
+    }
+
+    fn keeps_floating_overlay(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        overlay: Option<crate::SceneReuseOverlay>,
+    ) -> bool {
+        let Some(crate::SceneReuseOverlay::EditorPopupPanels(Some(held_panels))) = overlay else {
+            return false;
+        };
+        let Some(current_panels) = world.local_text_overlay_panels(id) else {
+            return false;
+        };
+        held_panels
+            .into_iter()
+            .zip(current_panels)
+            .all(|(a, b)| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => crate::world::extraction::same_box(a, b),
+                _ => false,
+            })
+    }
+
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let Some(mut geometry) = self.geometry_for(ctx.world, ctx.id, ctx.style) else {
             return crate::WidgetPaintOutput::with_node_text();
@@ -1106,7 +1100,7 @@ impl UiWorld {
             editor_options,
             ..
         } = visual;
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let bounds = self.component_layout_box(id)?;
         let mut source = NodeStyle::clone(&self.nodes.get(id)?.style);
         source.layout = Arc::clone(&self.record(id).resolved_layout);
@@ -1774,6 +1768,7 @@ impl UiWorld {
                 color: Some(if presentation.placeholder {
                     text_input_placeholder_color(
                         &source.layout,
+                        style_model,
                         style_model
                             .color(input_recipe.field.placeholder)
                             .as_rgba_array(),

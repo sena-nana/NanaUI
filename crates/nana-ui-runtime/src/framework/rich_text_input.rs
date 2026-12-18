@@ -114,7 +114,7 @@ impl AppContext {
             queue.capture_pointer(pointer, target);
             self.commit_mutations(queue)?;
             self.component_lifecycle
-                .rich_text_presses
+                .table_mut::<super::PointerNodeTable<super::RichTextPressTag>>()
                 .insert((document, pointer), target);
             self.begin_active_drag(document, pointer, target, &RICH_TEXT_DRAG_OPS);
         }
@@ -130,8 +130,8 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let Some(target) = self
             .component_lifecycle
-            .rich_text_presses
-            .get(&(document, pointer))
+            .table::<super::PointerNodeTable<super::RichTextPressTag>>()
+            .and_then(|table| table.get(&(document, pointer)))
             .copied()
         else {
             return Ok(false);
@@ -157,7 +157,7 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let Some(target) = self
             .component_lifecycle
-            .rich_text_presses
+            .table_mut::<super::PointerNodeTable<super::RichTextPressTag>>()
             .remove(&(document, pointer))
         else {
             return Ok(false);

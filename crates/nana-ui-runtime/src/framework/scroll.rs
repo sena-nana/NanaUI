@@ -331,6 +331,9 @@ impl AppContext {
                 }
                 revealed = id;
             }
+            if self.world.hangs_from_viewport(id, None) {
+                break;
+            }
             current = parent;
         }
         Ok(())
@@ -527,9 +530,48 @@ impl AppContext {
             if self.scroll_node_by(id, delta)? {
                 return Ok(Some(id));
             }
+            if self.world.hangs_from_viewport(id, None) {
+                break;
+            }
             current = next;
         }
         Ok(None)
+    }
+
+    pub(crate) fn triggered_menu_wheel_context(
+        &self,
+        hit: Option<StableNodeId>,
+        x: f32,
+        y: f32,
+    ) -> (Option<StableNodeId>, bool) {
+        let Some(hit_id) = hit else {
+            return (None, false);
+        };
+        let menu_overflows = |menu_id| {
+            self.menu_scroll_port(menu_id)
+                .and_then(|port| self.world.scroll_metrics(port))
+                .is_some_and(|m| m.max_offset().x > 0.0 || m.max_offset().y > 0.0)
+        };
+        let mut cur = Some(hit_id);
+        while let Some(id) = cur {
+            if let Some(menu_id) = self.world.parent_triggered_overlay_id(id) {
+                return (Some(hit_id), menu_overflows(menu_id));
+            }
+            if id == hit_id && self.world.hangs_from_viewport(id, Some((x, y))) {
+                return (
+                    self.menu_scroll_port(id).or(Some(hit_id)),
+                    menu_overflows(id),
+                );
+            }
+            if self.world.hangs_from_viewport(id, None) {
+                if self.menu_scroll_port(id).is_some() {
+                    return (Some(hit_id), menu_overflows(id));
+                }
+                break;
+            }
+            cur = self.world.parent_id(id);
+        }
+        (Some(hit_id), false)
     }
 
     /// Send the wheel turns over `node` that nothing inside it takes to
@@ -646,7 +688,11 @@ impl AppContext {
             .store
             .views
             .get(&id)
-            .is_some_and(|view| view.is::<TextArea>() || view.is::<crate::RichTextEditor>());
+            .is_some_and(|view| view.is::<TextArea>())
+            || self
+                .behavior(id)
+                .and_then(|b| b.pointer_ops)
+                .is_some_and(|p| p.is_scrollable_editor);
         let (x, y) = if editor {
             // An editor scrolls once it has shaped a value to scroll over.
             if self.world.text_scroll_metrics(id).is_none() {
@@ -714,21 +760,9 @@ impl AppContext {
         })
     }
 
-    /// A rich text editor keeps the offset it was scrolled to.
-    pub(crate) fn note_rich_editor_scroll(
-        &mut self,
-        id: StableNodeId,
-        applied: ScrollOffset,
-    ) -> Result<(), FrameworkError> {
-        self.update_component(
-            Entity::<crate::RichTextEditor>::from_stable_id(id),
-            |area, _| area.scroll_offset = applied,
-        )
-    }
-
     /// An explicit position, a pixel wheel or a grabbed bar ends any line
     /// wheel glide and touch fling on `id`.
-    pub(super) fn stop_scroll_motion(&mut self, id: StableNodeId) {
+    pub(crate) fn stop_scroll_motion(&mut self, id: StableNodeId) {
         self.component_lifecycle.wheel_scrolls.remove(&id);
         self.stop_touch_fling(id);
     }
@@ -789,8 +823,8 @@ impl AppContext {
     ) -> Option<nana_ui_core::ScrollbarAxis> {
         let shown = self
             .world
-            .widget_visual_as::<crate::ScrollbarVisual>(id)
-            .is_some_and(crate::ScrollbarVisual::is_shown);
+            .widget_visual_ref(id)
+            .is_some_and(|v| v.is(crate::VisualRole::SHOWN_SCROLLBAR));
         if !shown {
             return None;
         }
@@ -833,9 +867,11 @@ impl AppContext {
         x: f32,
         y: f32,
     ) -> Option<(StableNodeId, nana_ui_core::ScrollbarAxis)> {
+        let target = self.pointer_target(document, x, y);
         self.capabilities
-            .scrollbar
-            .and_then(|s| (s.near_hit)(self, x, y, self.pointer_target(document, x, y)))
+            .handlers::<&'static crate::framework::ChromeLaneOps>()
+            .iter()
+            .find_map(|s| (s.near_hit)(self, x, y, target))
     }
 
     /// [`Self::scrollbar_target_near`] with the point already hit-tested.
@@ -1056,7 +1092,9 @@ impl AppContext {
             return Ok(());
         }
         let until = self.component_lifecycle.now.saturating_add(delay);
-        self.component_lifecycle.scrollbar_holds.insert(id, until);
+        self.component_lifecycle
+            .table_mut::<super::NodeSideMap<super::ScrollbarHold>>()
+            .insert(id, super::ScrollbarHold(until));
         if !self.read(entity, |scroll| scroll.held)? {
             self.update_scroll_view_visual(entity, |scroll, _| scroll.held = true)?;
         }
@@ -1066,26 +1104,32 @@ impl AppContext {
     /// The earliest moment a scroll view's hold on its bars runs out.
     pub(super) fn scrollbar_hold_deadline(&self) -> Option<Duration> {
         self.component_lifecycle
-            .scrollbar_holds
+            .table::<super::NodeSideMap<super::ScrollbarHold>>()?
             .iter()
             .filter(|(id, _)| self.world.is_mounted(**id))
-            .map(|(_, until)| *until)
+            .map(|(_, until)| until.0)
             .min()
     }
 
     /// Let go of the holds that ran out by `now`, so those bars fade out
     /// unless something else still shows them. Returns the views released.
     pub(crate) fn release_scrollbar_holds(&mut self, now: Duration) -> Vec<StableNodeId> {
-        let due: Vec<_> = self
+        let Some(holds) = self
             .component_lifecycle
-            .scrollbar_holds
+            .table::<super::NodeSideMap<super::ScrollbarHold>>()
+        else {
+            return Vec::new();
+        };
+        let due: Vec<_> = holds
             .iter()
-            .filter(|(id, until)| **until <= now || !self.world.is_mounted(**id))
+            .filter(|(id, until)| until.0 <= now || !self.world.is_mounted(**id))
             .map(|(id, _)| *id)
             .collect();
         let mut released = Vec::with_capacity(due.len());
         for id in due {
-            self.component_lifecycle.scrollbar_holds.remove(&id);
+            self.component_lifecycle
+                .table_mut::<super::NodeSideMap<super::ScrollbarHold>>()
+                .remove(&id);
             if !self.world.is_mounted(id) || !self.is_scroll_view(id) {
                 continue;
             }

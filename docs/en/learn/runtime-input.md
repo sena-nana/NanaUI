@@ -26,7 +26,7 @@ sequenceDiagram
 
 - **`nana-ui-input` (canonical input contract)**: defines the shape, identity, monotonic sequence numbers, bounded inbox endpoints (`InputEndpoint`), and host service callbacks (`HostServices`) of canonical input events. It contains no platform-specific code (`crates/nana-ui-input/src/lib.rs`). `nana-ui-platform` re-exports the whole contract unchanged.
 - **`nana-ui-runtime` (the single input router)**: each `AppContext` holds its own routing state (`crates/nana-ui-runtime/src/framework/input.rs`). It is the **only path** by which host input events enter the retained world. Different windows bind their own input sources and never share pointer capture, IME focus, or cursor state.
-- **Host adapter layer (lowering and write-back)**: native windows stamp winit events and push them into endpoints in `crates/nana-ui/src/scene_host/input.rs`.
+- **Host adapter layer (lowering and write-back)**: native windows stamp winit events and push them into endpoints in `crates/nana-ui-host-desktop/src/scene_host/input.rs`.
 
 ## Dependencies and neighbors
 
@@ -63,7 +63,7 @@ sequenceDiagram
 `canonical.rs` (`crates/nana-ui-input/src/canonical.rs`) sets three hard rules: the host lowers native messages once, at the boundary; event timestamps all use nanoseconds in the Runtime animation clock domain (so hover throttling, double-click detection, and animation share one clock); and sequence numbers increase strictly monotonically across devices within one endpoint generation (`EndpointGeneration`).
 
 - **Keys and text suppression (`CommittedText`)**: a key payload carries both the layout-independent physical key `PhysicalKey` and the logical key `LogicalKey`. `CommittedText` also records the sequence number of the key that produced it. When Runtime has consumed a key as a shortcut, a Tab focus move, or an Enter submit, `SourceState::handled_key` records that sequence number. When the router later receives a `CommittedText` carrying the same sequence number, it suppresses and drops it (counted in `text_suppressed`). This matches the browser semantics of skipping the `input` event after `keydown.preventDefault()`.
-- **Bounded endpoints and safe coalescing (`InputEndpoint`)**: the native window endpoint has a capacity of `ENDPOINT_EVENTS = 1024` and `ENDPOINT_PAYLOAD_BYTES = 1 MiB` (`crates/nana-ui/src/scene_host/host_services.rs`). When the queue is full, the event is returned to the caller, which drains first and then retries. Keys, buttons, and IME state transitions are never silently dropped. `coalesce` (`canonical.rs`) merges only adjacent `PointerMove` and `Wheel` events (wheel deltas are summed, position takes the latest), and only when the new event's sequence number is strictly greater and its timestamp does not go backward, so coalescing cannot mask an ordering error.
+- **Bounded endpoints and safe coalescing (`InputEndpoint`)**: the native window endpoint has a capacity of `ENDPOINT_EVENTS = 1024` and `ENDPOINT_PAYLOAD_BYTES = 1 MiB` (`crates/nana-ui-host-desktop/src/scene_host/host_services.rs`). When the queue is full, the event is returned to the caller, which drains first and then retries. Keys, buttons, and IME state transitions are never silently dropped. `coalesce` (`canonical.rs`) merges only adjacent `PointerMove` and `Wheel` events (wheel deltas are summed, position takes the latest), and only when the new event's sequence number is strictly greater and its timestamp does not go backward, so coalescing cannot mask an ordering error.
 
 ### 2. Routing entry: five-step validation and pointer ID localization
 
@@ -97,7 +97,7 @@ After validation, pointer events first go through `localize`, which maps the pla
 
 The complete loop for one native window input:
 
-1. A winit native window event enters `handle_window_event` (`crates/nana-ui/src/scene_host/input.rs`).
+1. A winit native window event enters `handle_window_event` (`crates/nana-ui-host-desktop/src/scene_host/input.rs`).
 2. `push_input` stamps a sequence number and timestamp with that window source's `InputSequencer` and pushes it into the `InputEndpoint` (if the queue is full, it drains once and retries).
 3. `drain_window_input` calls `AppContext::route_input` to complete validation, pointer localization, and dispatch through the four chains. Signals and tree changes produced by event callbacks are settled at the end through `flush_reactive()`.
 4. At the frame boundary, `RuntimeDocument::flush` drains pending system work (see [Retained Tree: UiWorld](/learn/runtime-tree)). The host then calls `refresh_input_effects` and applies the latest cursor and IME state once in `NativeWindowServices`.
@@ -114,8 +114,8 @@ The complete loop for one native window input:
 | `crates/nana-ui-runtime/src/framework/input/headless.rs` | `HeadlessInput` deterministic headless input source |
 | `crates/nana-ui-runtime/src/world/hit_test.rs` | Incremental hit index and transform-aware hit queries |
 | `crates/nana-ui-runtime/src/world/accessibility.rs` | Incremental accessibility projection, tombstones, and virtual row node encoding for menus and trees |
-| `crates/nana-ui/src/scene_host/input.rs` | Native window event enqueueing, drain, and cleanup on document rebind |
-| `crates/nana-ui/src/scene_host/host_services.rs` | The native window's `HostServices` implementation and endpoint capacity constants |
+| `crates/nana-ui-host-desktop/src/scene_host/input.rs` | Native window event enqueueing, drain, and cleanup on document rebind |
+| `crates/nana-ui-host-desktop/src/scene_host/host_services.rs` | The native window's `HostServices` implementation and endpoint capacity constants |
 
 ## Further reading
 

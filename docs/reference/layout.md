@@ -527,7 +527,7 @@ fit 只有一份数学：`ContentFit::fitted_size`（`nana-ui-core`）。fit 是
 - H：行盒都在后代里的 `inline-flex` 原子以首个后代行盒的基线落在行的基线上：标签在空子容器下面的固定盒子、容器里折成多行的标签（取首行，不取第二行）、两个各占一行的行内标签（取第一个）、固定尺寸子容器里的标签。后代字号变大、上方的子容器变高、固定尺寸子容器里的字号变大都重新摆放这一行；不移动首行的文字改动不移动任何盒子。每一步与冷布局逐项相同。
 - I：行内流的行盒从容器的 strut 起算：`line-height` 等于字号时空行内原子下面留出字体的 descent，默认行高再加半个 leading；很矮的原子顶不高于 strut 的 ascent；非行内容器子项（`Flex` / `Grid` / `Layers`）独占的行没有 strut；原生段落的行同样在原子下面留出空隙。
 
-`nana-ui` 的 `scene_paint/replaced_context_tests.rs` 另有两项：host texture 跨 context 移动不重新绑定纹理；五种 fit 下 `url()` 路径与 host-texture 路径给出相同的目标矩形。
+`nana-ui-renderer` 的 `scene_paint/replaced_context_tests.rs` 另有两项：host texture 跨 context 移动不重新绑定纹理；五种 fit 下 `url()` 路径与 host-texture 路径给出相同的目标矩形。
 
 基线：替换内容（含 `IconVisual`）按底边对齐（`aligns_by_bottom_edge`），由布局决定，不由画家修正 y。行内格式化上下文（原生段落 `InlineFlow` 的行盒，和 `Inline` 上下文里与行内原子同行的行盒）支持 CSS `vertical-align`（`baseline`、`sub`、`super`、`text-top`、`text-bottom`、`middle`、`top`、`bottom` 与带符号的 `<length>` / `<percentage>`，其中 `%` 相对元素自身 `line-height`，并按 `sub`/`super`/`text-top`/`text-bottom`/`middle` 读取父级 strut 字体上升/下降与 x-height），两者读同一个函数 `LayoutInputMap::atom_line_metrics` -> `resolve_atom_vertical_align`：
 - 仅 `uses_own_baseline()` 为真的取向（`baseline`、`sub`、`super` 及显式偏移 `<length>` / `<percentage>`）读取节点自身基线；`top`、`bottom`、`text-top`、`text-bottom` 与 `middle` 仅看盒子边界，不触发后代基线推导（`atom_sits_on_line_box` / `atom_baseline_reads_content`）。带流内行盒或流内项目的 `inline-flex` / `inline-grid` 原子以**首个**基线落在行的基线上（Flexbox §9.8、Grid §11.8：flex / grid 容器的末基线也取首基线），基线值取 `baseline_metrics` 的首基线；`overflow` 非 visible 不抑制这条基线。首个项目没有行盒时，按它的边框盒底边合成基线（见下文 flex、grid 容器的基线）。不是 flex / grid 容器的原子（`display: inline` 原子）仍按 CSS 2.1 §10.8.1 取末行基线。行盒都在后代里的原子（`UiWorld::line_boxes_are_descendants_in`：没有自己的文字、控件或段落，只在流里有）从后代推导首末两条基线，flex / grid 原子取首个行盒所在的位置：`inline::descendant_baselines` 从子项在它内容盒里量出的尺寸，读 placement 会把它们放在哪里：placement 排行、分配主轴空余、交叉轴对齐并转到页面上的那一段是 `placement::arrange_flow`，placement 自己和推导都调它（#394），推导不另排一遍。首（末）个行盒要么是原子所在的一行（`ArrangedLine` 的 `atom_baseline`），要么是独占一行的子容器，后者再取它自己的首（末）基线（行盒也在后代里就递归）。同一趟推导正着找首个行盒、倒着找末个行盒（#382）。找首末行盒的顺序是流的顺序。每趟按节点和所用尺寸记在 `LayoutInputMap::derived_baselines`，读原子 ascent 的每一处（`Inline` 测量与 placement、measure plan 的比对与增量、原生段落）先 `prime_atom_baselines`，`baseline_metrics` 再读它，所以只有这一份推导。`justify-content`、反向、换行成列、自动 margin 和等宽分行都按 placement 的结果，不再有退回近似的情形。竖排模式（`vertical-rl` / `vertical-lr`）同样按 CSS Writing Modes 基线模型（默认 `central` 对齐列中心，或随 `text-orientation` / `dominant-baseline` 取 `alphabetic` / `ideographic`）执行原子行内对齐与后代基线推导（#395）；flex、grid 容器的基线见下文，仅 `subgrid` 仍是自身字体首行的近似；
@@ -562,7 +562,7 @@ grid 容器的基线（CSS Grid 2 §11.8，按 Chrome 实测）同样从项目�
 - 远程图片按文档的 fetch host 分桶加载，尺寸只交给画它的那个目标的文档，一个文档的策略放行的
   图片不会把尺寸透给另一个文档。窗口隐藏、只有输出在画时，取输出目标的记录。
 
-宿主侧的门禁在 `nana-ui` 的 `scene_paint/natural_size_tests.rs`：data URL 和本地 HTTP 图片各一例。
+宿主侧的门禁在 `nana-ui-renderer` 的 `scene_paint/natural_size_tests.rs`：data URL 和本地 HTTP 图片各一例。
 没写尺寸的盒子先没有面积；图片就绪、宿主提交后按解码尺寸布局并画出；之后不再上报。
 
 `GpuTextureView` 的 HostTexture 不上报。这种纹理默认按 `painted_extent` 准备，那是布局定下的绘制
@@ -881,7 +881,7 @@ grid 的列是 inline 轴上的轨道。行是 block 轴上的轨道。这是 CS
 
 整值 `subgrid`（可跟可选 `[line-name]` 线名分组）继承父网格在该项跨越范围内已经解析的轨道尺寸和 gap，并按 subgrid 自身的 `border` / `padding` / `margin` 缩进首尾边界轨道及补偿子网格自定义 `gap` 的差值。父级没有轨道时，计算为 `none`。不臆造 auto 轨。
 
-把 `subgrid` 当作轨道列表里的混合 token 来写（例如 `subgrid 80px`）会在构建期 CSS 编译器触发迁移告警，并在运行期记 [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout.rs)。
+把 `subgrid` 当作轨道列表里的混合 token 来写（例如 `subgrid 80px`）会在构建期 CSS 编译器触发迁移告警，并在运行期记 [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout/mod.rs)。
 
 直接构造 `LayoutStyle { display: Grid }`、不经 `nana-ui-css` 属性解析时，`align-items` 默认 `start`。手写测试依赖此项。Default 无法按 display 区分「未写」和显式 `start`。经 `display:grid` 解析，会写成 `stretch`。
 
@@ -1083,7 +1083,7 @@ mask 在节点的布局盒上求值，只作用于节点自己画的东西，不
 
 正文上限取 8MB 与 `FetchPolicy.max_response_bytes` 的较小值。
 
-相对路径优先相对文档或宿主设置的 base。见 [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/scene_paint/image_url.rs)。未设置时，安装版和便携版相对 `ApplicationPaths::runtime_resources()`。开发布局，以及没有应用路径的嵌入宿主，相对进程 cwd。
+相对路径优先相对文档或宿主设置的 base。见 [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/scene_paint/image_url.rs)。未设置时，安装版和便携版相对 `ApplicationPaths::runtime_resources()`。开发布局，以及没有应用路径的嵌入宿主，相对进程 cwd。
 
 绝对路径和 `file:` 的 jail 不变。有宿主 base 就用宿主 base，否则用 cwd。
 
@@ -1222,9 +1222,9 @@ CSS `url()` 的帧仍走 4× MSAA。它和 HostTexture、backdrop 的 interleave
 
 构建期由 `nana-ui-css` 降维为后端中立的 `nana_ui_core::MediaQueryList`，按 CSS Media Queries Level 4 强 Kleene 三值逻辑（`Some(true)` / `Some(false)` / `None`）求值，并通过 `Sheet::with_media` 与 `SheetMediaQuery` 挂入样式表；运行时通过 `media_env_signal()` 对当前 `MediaEnv`（视口宽高、缩放/分辨率、深浅色方案、减少动效、对比度、悬停与指针能力）响应式求值，换视口或切主题不重扫 CSS 文本。
 
-**`@font-face`。** 支持 `font-family`、`src`（`url(...)`、`local(...)` 及可选 `format(...)`）、`font-weight`（单值或 `200 700` 范围）与 `font-style`。构建期降维为 `nana_ui_core::FontFaceRule` 并经 `Sheet::with_font_faces`（附于根元素 `El::sheet(&SHEET)`）带入视图；宿主通过 [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs) / `drain_world_font_faces` 从 jail 内本机文件、`nana://res/` 资源包或 `data:` 解码并注册进共享 `FontSystem`。
+**`@font-face`。** 支持 `font-family`、`src`（`url(...)`、`local(...)` 及可选 `format(...)`）、`font-weight`（单值或 `200 700` 范围）与 `font-style`。构建期降维为 `nana_ui_core::FontFaceRule` 并经 `Sheet::with_font_faces`（附于根元素 `El::sheet(&SHEET)`）带入视图；宿主通过 [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs) / `drain_world_font_faces` 从 jail 内本机文件、`nana://res/` 资源包或 `data:` 解码并注册进共享 `FontSystem`。
 
-手动注册字体仍可直接在宿主中调用 [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/nana_text.rs)（支持 `HostFontScope` 成组替换）或 [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs)。单个字体文件的读取上限为 8 MiB（`MAX_FONT_FACE_BYTES`），所有注册字体的累计上限为 16 MiB（`MAX_REGISTERED_FONT_BYTES`）。
+手动注册字体仍可直接在宿主中调用 [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-headless/src/nana_text.rs)（支持 `HostFontScope` 成组替换）或 [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs)。单个字体文件的读取上限为 8 MiB（`MAX_FONT_FACE_BYTES`），所有注册字体的累计上限为 16 MiB（`MAX_REGISTERED_FONT_BYTES`）。
 
 **`@supports`。** 在解析期依据引擎的 `is_supported_declaration` 求值。匹配，就把内部规则并进同一份 cascade，所以视图里块内的规则照样编译；未知或不支持的谓词 fail-closed，按三值逻辑不命中。
 

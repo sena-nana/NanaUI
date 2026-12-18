@@ -138,7 +138,7 @@ Files matched under `resources.root` must belong to exactly one pack (duplicate 
 
 ### SteamPipe delta update optimization
 
-When packaging with `--baseline <previous out>` or `--cache <DIR>`, the ciphertext blocks of unchanged entries (including their original nonces) stay as they are at their original file offsets (extents); an entry that changed but still fits is overwritten in place and its tail zero-filled; new or grown entries fill free holes (first-fit) or are appended at the end (compactification only when the free ratio exceeds `max_free_ratio` or `--compact` is passed). Changing one small resource therefore only touches the Header, that entry's extent and the few 1 MiB blocks holding the TOC, maximizing reuse of SteamPipe delta patches (guarded by the gate in `crates/nana-packager/tests/steam_delta.rs`).
+When packaging with `--baseline <previous out>` or `--cache <DIR>`, the ciphertext blocks of unchanged entries (including their original nonces) stay as they are at their original file offsets (extents); an entry that changed but still fits is overwritten in place and its tail zero-filled; new or grown entries fill free holes (first-fit) or are appended at the end (compactification only when the free ratio exceeds `max_free_ratio` or `--compact` is passed). Changing one small resource therefore only touches the Header, that entry's extent and the few 1 MiB blocks holding the TOC, maximizing reuse of SteamPipe delta patches (guarded by the gate in `crates/nana-packager/tests/packager/steam_delta.rs`).
 
 ## 5. Application-side mounting and final-artifact tamper validation (`validate`)
 

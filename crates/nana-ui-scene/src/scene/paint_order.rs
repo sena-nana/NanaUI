@@ -19,22 +19,23 @@ pub(super) struct SceneOrderKey {
     pub(super) node: StableNodeId,
 }
 
-fn is_stacking_group(nodes: &SceneNodes, node: &KeptNode) -> bool {
-    // A painted node keeps its children between its two paint phases, so it
-    // has to own their order the way a stacking context does. Modal frames
-    // establish a stacking boundary for overlays mounted with
-    // `OverlayMount::NearestModal`.
-    node.custom_paint.is_some()
+impl SceneOrderKey {
+    pub(super) fn default_for_suppressed() -> Self {
+        Self {
+            stack: Arc::from(Vec::new()),
+            paint_layer: 0,
+            slot: 0,
+            node: StableNodeId::new(1).expect("nonzero"),
+        }
+    }
+}
+
+fn is_stacking_group(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
+    node.has_custom_paint()
         || is_opacity_group(nodes, node)
         || SceneTraits::has(node, SceneTraits::STACKING_BOUNDARY)
         || (has_extracted_child(nodes, node)
-            && (nana_ui_runtime::scene_contract::forms_stacking_context(
-                &node.source_style.layout,
-                node.z_index,
-            )
-                // Its bars paint over everything it holds: see
-                // `SCROLLBAR_CHROME`. Whether they show right now does not
-                // matter, so revealing them never re-sorts the subtree.
+            && (node.flags.contains(NodeMetaFlags::FORMS_STACKING_CONTEXT)
                 || has_scrollbar_chrome(node)))
 }
 
@@ -54,26 +55,25 @@ fn visual_node_z_and_stops(nodes: &SceneNodes, vn: VisualNode) -> (i32, bool) {
                 return (0, true);
             };
             let attached_popup = node
-                .widget_paint
-                .as_deref()
+                .widget_meta()
                 .and_then(|w| w.floating_overlay.as_ref())
                 .is_some_and(|overlay| overlay.kind.is_attached_popup());
             let base_z = if attached_popup {
-                node.z_index.max(nana_ui_runtime::MENU_OVERLAY_Z_INDEX)
+                node.z_index.max(nana_ui_scene_ir::MENU_OVERLAY_Z_INDEX)
             } else {
-                nana_ui_runtime::MENU_OVERLAY_Z_INDEX
+                nana_ui_scene_ir::MENU_OVERLAY_Z_INDEX
             };
             match effective_overlay_visual_parent(nodes, node) {
-                nana_ui_runtime::scene_contract::VisualParent::Root => (base_z, true),
-                nana_ui_runtime::scene_contract::VisualParent::TopLayer => {
-                    (base_z.max(nana_ui_runtime::TOP_LAYER_Z_INDEX), true)
+                nana_ui_scene_ir::VisualParent::Root => (base_z, true),
+                nana_ui_scene_ir::VisualParent::TopLayer => {
+                    (base_z.max(nana_ui_scene_ir::TOP_LAYER_Z_INDEX), true)
                 }
-                nana_ui_runtime::scene_contract::VisualParent::Modal(modal_id) => {
+                nana_ui_scene_ir::VisualParent::Modal(modal_id) => {
                     let modal_z = nodes.get(&modal_id).map_or(0, |modal| modal.z_index);
                     (modal_z.saturating_add(base_z), false)
                 }
-                nana_ui_runtime::scene_contract::VisualParent::Node(_)
-                | nana_ui_runtime::scene_contract::VisualParent::Overlay(_) => (base_z, false),
+                nana_ui_scene_ir::VisualParent::Node(_)
+                | nana_ui_scene_ir::VisualParent::Overlay(_) => (base_z, false),
             }
         }
         VisualNode::Node(id) => {
@@ -81,21 +81,21 @@ fn visual_node_z_and_stops(nodes: &SceneNodes, vn: VisualNode) -> (i32, bool) {
                 return (0, true);
             };
             match effective_visual_parent(nodes, node) {
-                Some(nana_ui_runtime::scene_contract::VisualParent::Root) => (
-                    node.z_index.max(nana_ui_runtime::MENU_OVERLAY_Z_INDEX),
+                Some(nana_ui_scene_ir::VisualParent::Root) => (
+                    node.z_index.max(nana_ui_scene_ir::MENU_OVERLAY_Z_INDEX),
                     true,
                 ),
-                Some(nana_ui_runtime::scene_contract::VisualParent::TopLayer) => {
-                    (node.z_index.max(nana_ui_runtime::TOP_LAYER_Z_INDEX), true)
+                Some(nana_ui_scene_ir::VisualParent::TopLayer) => {
+                    (node.z_index.max(nana_ui_scene_ir::TOP_LAYER_Z_INDEX), true)
                 }
-                Some(nana_ui_runtime::scene_contract::VisualParent::Modal(modal_id)) => {
+                Some(nana_ui_scene_ir::VisualParent::Modal(modal_id)) => {
                     let modal_z = nodes.get(&modal_id).map_or(0, |modal| modal.z_index);
-                    let base_z = node.z_index.max(nana_ui_runtime::MENU_OVERLAY_Z_INDEX);
+                    let base_z = node.z_index.max(nana_ui_scene_ir::MENU_OVERLAY_Z_INDEX);
                     (modal_z.saturating_add(base_z), false)
                 }
                 Some(
-                    nana_ui_runtime::scene_contract::VisualParent::Node(_)
-                    | nana_ui_runtime::scene_contract::VisualParent::Overlay(_),
+                    nana_ui_scene_ir::VisualParent::Node(_)
+                    | nana_ui_scene_ir::VisualParent::Overlay(_),
                 ) => (node.z_index, false),
                 None => (node.z_index, SceneTraits::has(node, SceneTraits::FIXED)),
             }
@@ -201,13 +201,11 @@ pub(super) fn group_prefix_memo(
 }
 
 pub(super) fn has_custom_paint(nodes: &SceneNodes, node: StableNodeId) -> bool {
-    nodes
-        .get(&node)
-        .is_some_and(|node| node.custom_paint.is_some())
+    nodes.get(&node).is_some_and(|node| node.has_custom_paint())
 }
 
 pub(super) fn primitive_paint_layer(slot: u64) -> u64 {
-    nana_ui_runtime::scene_contract::slot_paint_layer(slot)
+    nana_ui_scene_ir::slot_paint_layer(slot)
 }
 
 pub(super) fn order_key(
@@ -251,9 +249,13 @@ fn order_stack_reusing(
                 return extended_prefix(prefix, (i32::MAX, usize::MAX), retained);
             }
             // A painted node splits its own paint around its children.
-            if let Some(entry) = node.custom_paint.as_deref().and_then(|recording| {
-                custom_paint::custom_paint_stack(recording, primitive.id.slot)
-            }) {
+            if node.has_custom_paint()
+                && let Some(entry) = custom_paint::custom_paint_stack(
+                    node.flags
+                        .contains(NodeMetaFlags::CUSTOM_PAINT_DEFAULT_OVER_CHILDREN),
+                    primitive.id.slot,
+                )
+            {
                 return extended_prefix(prefix, entry, retained);
             }
         }
@@ -340,8 +342,7 @@ fn splits_paint(
         || nodes.get(&node).is_some_and(|node| {
             has_scrollbar_chrome(node)
                 || node
-                    .widget_paint
-                    .as_deref()
+                    .widget_meta()
                     .is_some_and(|w| w.floating_overlay.is_some())
         })
 }

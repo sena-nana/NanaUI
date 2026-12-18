@@ -824,23 +824,7 @@ impl UiWorld {
     }
 }
 
-/// Shared physical text anchor. Layout parts and the painter consume the same
-/// vertical alignment; they do not independently adjust labels or atomic nodes.
-pub fn text_layout_origin(
-    bounds: LayoutBox,
-    vertical: crate::TextVerticalAlignment,
-    height: f32,
-) -> [f32; 2] {
-    use crate::TextVerticalAlignment::*;
-    [
-        bounds.x,
-        match vertical {
-            Top => bounds.y,
-            Center => bounds.y + (bounds.height - height) * 0.5,
-            Bottom => bounds.y + bounds.height - height,
-        },
-    ]
-}
+pub use nana_ui_scene_ir::text_layout_origin;
 
 pub(crate) fn project_inline_content(
     id: StableNodeId,
@@ -1044,7 +1028,7 @@ impl crate::AppContext {
 
 /// Plain controls stay on their existing fast path; only styled/mixed content
 /// or a transition out of it needs reconciliation.
-pub(crate) fn project_control_content(
+pub fn project_control_content(
     id: StableNodeId,
     world: &UiWorld,
     label: &str,

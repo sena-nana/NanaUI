@@ -104,11 +104,13 @@ fn checkbox_indicator_label_and_check_follow_the_theme_without_losing_focus_or_t
     };
     assert_eq!(*border_width, 3.0);
     assert_eq!(*corner_radius, [10.0; 4]);
-    let ScenePrimitiveKind::Text { weight, .. } = &primitive(&scene, checkbox.stable_id(), 4).kind
+    let ScenePrimitiveKind::Text {
+        fallback: Some(fb), ..
+    } = &primitive(&scene, checkbox.stable_id(), 4).kind
     else {
         panic!("check glyph");
     };
-    assert_eq!(*weight, Some(800));
+    assert_eq!(fb.weight, Some(800));
     let label_paint = primitive(&scene, checkbox.stable_id(), 2);
     assert!((label_paint.bounds.x - label_bounds.x).abs() < 0.5);
     let mut input = HeadlessInput::bind(&mut cx, doc);
@@ -225,18 +227,18 @@ fn switch_thumb_and_range_rail_paint_their_resolved_theme_geometry() {
         assert_eq!(*border_width, 3.0);
         assert_eq!(*corner_radius, [16.0; 4]);
         let ScenePrimitiveKind::Text {
-            line_height, size, ..
+            fallback: Some(fb), ..
         } = &primitive(&scene, switch.stable_id(), 3).kind
         else {
             panic!("switch hint text");
         };
         assert_eq!(
-            *line_height,
+            fb.line_height,
             Some(nana_ui_core::LineHeightSpec::Absolute(
                 hint_op.bounds.height
             ))
         );
-        assert_eq!(*size, hint_op.font_size);
+        assert_eq!(fb.size, hint_op.font_size);
         assert!(
             label_op.bounds.x + label_op.bounds.width <= control.x - 16.0 + 0.5
                 || label_op.bounds.x >= control.x + control.width + 16.0 - 0.5
@@ -244,10 +246,7 @@ fn switch_thumb_and_range_rail_paint_their_resolved_theme_geometry() {
     }
     let RangeGeometry {
         track, track_girth, ..
-    } = cx
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry");
+    } = RangeField::geometry(cx.world(), range.stable_id()).expect("range geometry");
     assert_eq!(track_girth, 8.0);
     assert_eq!(
         primitive(&scene, range.stable_id(), 3).bounds.height,
@@ -261,10 +260,7 @@ fn switch_thumb_and_range_rail_paint_their_resolved_theme_geometry() {
     assert_eq!(*border_width, 3.0);
     let RangeGeometry {
         track, track_girth, ..
-    } = cx
-        .world()
-        .range_geometry(rail.stable_id())
-        .expect("rail-only geometry");
+    } = RangeField::geometry(cx.world(), rail.stable_id()).expect("rail-only geometry");
     assert_eq!(track_girth, 2.0);
     assert_eq!(primitive(&scene, rail.stable_id(), 3).bounds.height, 2.0);
     assert_eq!(

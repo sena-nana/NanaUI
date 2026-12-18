@@ -11,54 +11,20 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["gui", "scene", "rendering", "retained-mode", "nanaui"]
 categories = ["gui", "rendering"]
+
 [features]
-calendar = ["nana-ui-runtime/calendar"]
-charts = ["nana-ui-runtime/charts"]
-controls = ["nana-ui-runtime/controls"]
-graph-canvas = ["nana-ui-runtime/graph-canvas"]
-image-viewer = ["nana-ui-runtime/image-viewer"]
-rich-text = ["nana-ui-runtime/rich-text"]
-components = ["calendar", "charts", "controls", "graph-canvas", "image-viewer", "rich-text"]
 default = []
-icu = ["nana-ui-runtime/icu"]
-benchmark = ["dep:serde", "dep:serde_json", "dep:nana-text", "nana-ui-core/bundled-font-regular", "nana-ui-runtime/benchmark"]
+test-counters = []
 
 [dependencies]
 nana-diagnostics.workspace = true
 nana-ui-core.workspace = true
-nana-ui-runtime.workspace = true
-lyon_tessellation.workspace = true
+nana-ui-scene-ir.workspace = true
+i_triangle.workspace = true
 i_overlay.workspace = true
 # Grapheme ordinals of per-glyph presentation.
 unicode-segmentation.workspace = true
-# Benchmark only: `nana-dirty-frame-benchmark --engine nana-text`.
-nana-text = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 nana-text.workspace = true
-nana-ui-input.workspace = true
 nana-ui-core = { workspace = true, features = ["bundled-font-regular"] }
-
-[[bin]]
-name = "nana-dirty-frame-benchmark"
-path = "src/bin/nana-dirty-frame-benchmark.rs"
-required-features = ["benchmark"]
-
-[[bin]]
-name = "nana-card-update-benchmark"
-path = "src/bin/nana-card-update-benchmark.rs"
-required-features = ["benchmark"]
-test = false
-
-[[bin]]
-name = "nana-text-edit-benchmark"
-path = "src/bin/nana-text-edit-benchmark.rs"
-required-features = ["benchmark"]
-
-[[bin]]
-name = "nana-scene-benchmark"
-path = "src/bin/nana-scene-benchmark.rs"
-required-features = ["benchmark"]
-test = false

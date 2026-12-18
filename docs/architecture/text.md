@@ -1,6 +1,6 @@
 # 文本测量、整形与绘制
 
-NanaUI 的文本测量、OpenType 整形与保留文本布局由单一权威 `nana-text` 负责；字形栅格化、图集打包与 GPU 绘制由 `nana-ui` 的 `SceneWgpuPainter::text`（`scene_paint/text/`）完成。测量与绘制共享同一个进程级引擎实例（`text_engine.rs`），`RuntimeDocument::flush` 调用的 `NanaTextShaper` 正是它的测量入口。
+NanaUI 的文本测量、OpenType 整形与保留文本布局由单一权威 `nana-text` 负责；测量桥接位于 `nana-ui-headless`，字形栅格化、图集打包与 GPU 绘制由 `nana-ui-renderer` 的 `SceneWgpuPainter::text`（`scene_paint/text/`）完成。两者围绕同一份 `nana-text` 保留布局工作，`RuntimeDocument::flush` 调用的 `NanaTextShaper` 是测量入口。
 
 ```mermaid
 flowchart TD

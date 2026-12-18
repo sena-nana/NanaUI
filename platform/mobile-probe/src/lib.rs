@@ -15,19 +15,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use nana_mobile_host::MobileRuntime;
-use nana_ui::runtime::view::{El, Signal, entity_ref, signal, widget, with_refs};
-use nana_ui::runtime::{
-    Activate, Button, Entity, FrameworkError, GpuTextureView, List, RangeChanged, RangeField,
-    ScrollAxes, ScrollView, Switch, Text, TextChanged, TextInput, ToggleChanged,
-};
-use nana_ui::{
+use nana_gpu::{
     GpuContext, GpuError, GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureRegion,
-    GpuTextureUsages, HostTexture, HostTextureAlphaMode, HostTextureRegistry,
+    GpuTextureUsages,
 };
+use nana_mobile_host::MobileRuntime;
 use nana_ui_core::{
     ButtonKind, ContentFit, FlexDirection, FlexWrap, LayoutStyle, LengthSpec, LogicalRect,
 };
+use nana_ui_renderer::{HostTexture, HostTextureAlphaMode, HostTextureRegistry};
+use nana_ui_runtime::view::{El, Signal, entity_ref, signal, widget, with_refs};
+use nana_ui_runtime::{
+    Activate, Button, Entity, FrameworkError, GpuTextureView, List, RangeChanged, ScrollAxes,
+    ScrollView, Switch, Text, TextChanged, TextInput, ToggleChanged,
+};
+use nana_ui_widgets::RangeField;
 
 /// Host texture slot the CPU preview uploads into.
 pub const PREVIEW_SLOT: &str = "probe-camera";
@@ -79,6 +81,7 @@ pub struct Probe {
 
 impl Probe {
     pub fn mount(runtime: &mut MobileRuntime, state: ProbeState) -> Result<Self, FrameworkError> {
+        nana_ui_widgets::register_builtins(runtime.context_mut());
         let page_state = state.clone();
         let ready_out = Rc::new(Cell::new(None));
         let ready_in = ready_out.clone();
@@ -358,7 +361,7 @@ mod tests {
     /// an offscreen target.
     fn paint(
         gpu: &GpuContext,
-        painter: &mut nana_ui::SceneWgpuPainter,
+        painter: &mut nana_ui_renderer::SceneWgpuPainter,
         runtime: &MobileRuntime,
         textures: &HostTextureRegistry,
     ) -> Result<(), String> {
@@ -382,15 +385,15 @@ mod tests {
                 view_formats: &[],
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let target = nana_ui::GpuRenderTarget::from_wgpu(gpu, view, format, [width, height]);
+        let target = nana_gpu::GpuRenderTarget::from_wgpu(gpu, view, format, [width, height]);
         let mut recording = gpu.begin_frame("probe test frame");
         painter
             .paint(
-                nana_ui::PaintRequest::new(
+                nana_ui_renderer::PaintRequest::new(
                     runtime.document().scene(),
                     &mut recording,
                     &target,
-                    nana_ui::ScenePaintViewport {
+                    nana_ui_renderer::ScenePaintViewport {
                         logical_size: [width as f32, height as f32],
                         physical_size: [width, height],
                         scale_factor: 1.0,
@@ -421,7 +424,8 @@ mod tests {
         let probe = Probe::mount(&mut runtime, ProbeState::default()).unwrap();
         let textures = HostTextureRegistry::new();
         let mut uploader = PreviewUploader::default();
-        let mut painter = nana_ui::SceneWgpuPainter::new(&gpu, GpuTextureFormat::BGRA8_UNORM_SRGB);
+        let mut painter =
+            nana_ui_renderer::SceneWgpuPainter::new(&gpu, GpuTextureFormat::BGRA8_UNORM_SRGB);
         let mut frame = |runtime: &mut MobileRuntime, uploader: &mut PreviewUploader| {
             probe.sync_preview(uploader, &textures);
             runtime.prepare_frame(Instant::now()).unwrap();

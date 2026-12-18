@@ -1009,7 +1009,7 @@ pub enum SurfaceRole {
 /// Whether a surface is allowed to let the desktop through.
 ///
 /// Semantic only. The theme says "this surface may be translucent"; whether it
-/// *is* translucent is [`crate::WindowMaterialMode`] policy, and the blur
+/// *is* translucent is the host's window material mode policy, and the blur
 /// itself is the platform's. No platform object is held here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SurfaceMaterial {

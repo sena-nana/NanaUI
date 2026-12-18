@@ -282,6 +282,36 @@ class EngineBoundaryTests(unittest.TestCase):
         packages = {"host": {"targets": [{"name": "gpu", "kind": ["bin"]}], "features": {"gpu": []}}}
         self.assertEqual(boundary.check_cargo_commands("cargo run -p host --features gpu --bin gpu", packages, "ci"), [])
         self.assertEqual(len(boundary.check_cargo_commands("cargo run -p host --features live2d --bin removed", packages, "ci")), 2)
+    def test_layer_reverse_dependencies_are_rejected(self):
+        self.assertTrue(
+            boundary.check_dependency_graph(
+                self.graph({"nana-ui-scene": ["nana-ui-runtime"]}, root="nana-ui-scene")
+            )
+        )
+        self.assertTrue(
+            boundary.check_dependency_graph(
+                self.graph({"nana-ui-runtime": ["nana-ui-widgets"]}, root="nana-ui-runtime")
+            )
+        )
+        self.assertTrue(
+            boundary.check_dependency_graph(
+                self.graph({"nana-ui-widgets": ["nana-ui-shell"]}, root="nana-ui-widgets")
+            )
+        )
+    def test_headless_and_accesskit_isolation_rejects_window_gpu_and_platform_adapters(self):
+        for root in ("nana-ui-headless", "nana-ui-accesskit"):
+            for forbidden in ("wgpu", "nana-gpu", "winit", "nana-window", "accesskit_windows", "nana-accesskit-windows"):
+                failures = boundary.check_dependency_graph(self.graph({root: [forbidden]}, root=root))
+                self.assertTrue(failures, f"{root} -> {forbidden} must fail")
+        # `accesskit` itself is allowed in nana-ui-accesskit.
+        self.assertEqual(
+            boundary.check_dependency_graph(self.graph({"nana-ui-accesskit": ["accesskit"]}, root="nana-ui-accesskit")),
+            [],
+        )
+    def test_devtools_headless_host_tree_rejects_winit_and_nana_window(self):
+        self.assertEqual(boundary.check_headless_host_tree_output("nana-ui-devtools v0.1.0\nnana-ui-headless v0.1.0\n"), [])
+        failures = boundary.check_headless_host_tree_output("nana-ui-devtools v0.1.0\nwinit v0.31.0\nnana-window v0.1.0\n")
+        self.assertEqual(len(failures), 2)
 
 if __name__ == "__main__":
     unittest.main()

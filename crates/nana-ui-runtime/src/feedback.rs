@@ -2,12 +2,14 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
+use crate::Icons;
 use crate::widget_visual::widget_text_region;
 use crate::{
     AccessibilityRole, AccessibilityState, AlignSpec, AnimationDirection, AnimationFillMode,
     AnimationIteration, AnimationPlayState, AnimationPlayback, AnimationSpec, ComponentTextRegion,
-    ComponentView, Easing, Entity, FlexDirection, InteractionState, JustifySpec, LayoutBox,
-    LayoutPartKind, LengthSpec, MutationQueue, NodeKind, NodeStyle, SemanticColorRole,
+    ComponentView, ComputedStyle, Easing, Entity, FlexDirection, InteractionState, JustifySpec,
+    LayoutBox, LayoutPartKind, LengthSpec, MutationQueue, NodeKind, NodeStyle, SemanticColorRole,
     StableNodeId, TextContent, TextHorizontalAlignment, TextValue, TextVerticalAlignment, UiWorld,
     WidgetIcon, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetRootSurface,
     WidgetTaggedOp, WidgetVisual, WidgetVisualContent, component_animation_id,
@@ -28,12 +30,257 @@ fn status_dot_lane(compact: bool, id: StableNodeId, world: &UiWorld, badge: bool
     }
 }
 
+/// A status dot's row: the dot centred in its `slot`, then the label, which
+/// takes the rest of the row. The space either side of the dot is a spacer
+/// before it and part of its gap after it, so the published
+/// `LeadingContent` is the dot itself.
+fn status_dot_parts(
+    slot: f32,
+    diameter: f32,
+    gap: f32,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::FlexPart;
+    let inset = ((slot - diameter) / 2.0).max(0.0);
+    let lead = FlexPart::new(LayoutPartKind::ComponentContent, Size::new(inset, 0.0));
+    let mut dot = FlexPart::new(
+        LayoutPartKind::LeadingContent,
+        Size::new(diameter, diameter),
+    );
+    dot.gap_after = inset + gap;
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = 1.0;
+    label.shrink = 1.0;
+    label.align = AlignSpec::Stretch;
+    [Some(lead), Some(dot), Some(label)]
+}
+
 fn status_dot_flex_parts(
     slot: f32,
     gap: f32,
     text: crate::layout_engine::Size,
 ) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
-    crate::layout_engine::parts::status_dot_parts(slot, slot * STATUS_DOT_FRACTION, gap, text)
+    status_dot_parts(slot, slot * STATUS_DOT_FRACTION, gap, text)
+}
+
+/// An empty state's text block before placement: an optional icon over its
+/// title over an optional message, the parts it lays out before its action
+/// (#385).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct EmptyStateInputs {
+    pub icon: Option<f32>,
+    pub gap: f32,
+    pub centred: bool,
+    pub action: Option<f32>,
+}
+
+impl EmptyStateInputs {
+    fn column(
+        &self,
+        title: crate::layout_engine::Size,
+        message: Option<crate::layout_engine::Size>,
+    ) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+        use crate::LayoutPartKind;
+        use crate::layout_engine::Size;
+        use crate::layout_engine::parts::FlexPart;
+        let item = |kind, size: Size, gap_after| {
+            let mut part = FlexPart::new(kind, size);
+            part.align = if self.centred {
+                AlignSpec::Center
+            } else {
+                AlignSpec::Start
+            };
+            part.gap_after = gap_after;
+            part
+        };
+        [
+            self.icon.map(|icon| {
+                item(
+                    LayoutPartKind::LeadingContent,
+                    Size::new(icon, icon),
+                    self.gap,
+                )
+            }),
+            Some(item(
+                LayoutPartKind::Header,
+                title,
+                if message.is_some() { self.gap } else { 0.0 },
+            )),
+            message.map(|message| item(LayoutPartKind::Detail, message, 0.0)),
+        ]
+    }
+
+    pub fn block_height(
+        &self,
+        title: crate::layout_engine::Size,
+        message: Option<crate::layout_engine::Size>,
+    ) -> f32 {
+        let mut height = title.height;
+        if let Some(icon) = self.icon {
+            height += icon + self.gap;
+        }
+        if let Some(message) = message {
+            height += self.gap + message.height;
+        }
+        if let Some(lead) = self.action {
+            height += self.gap + lead;
+        }
+        height
+    }
+}
+
+fn empty_state_parts(
+    content: LayoutBox,
+    inputs: EmptyStateInputs,
+    title: crate::layout_engine::Size,
+    message: Option<crate::layout_engine::Size>,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{content_parts, flex_parts};
+    let band = content;
+    let fit = |size: Size| Size::new(size.width.clamp(0.0, band.width), size.height);
+    let column = inputs.column(fit(title), message.map(fit));
+    let height = column
+        .iter()
+        .flatten()
+        .map(|part| part.preferred.height.max(0.0) + part.gap_after.max(0.0))
+        .sum::<f32>();
+    content_parts(flex_parts(
+        LayoutBox {
+            height: height + 1.0,
+            ..band
+        },
+        FlexDirection::Column,
+        JustifySpec::Start,
+        false,
+        column,
+    ))
+}
+
+fn paired_text_parts(
+    bounds: LayoutBox,
+    label: crate::layout_engine::Size,
+    value: crate::layout_engine::Size,
+    gap: f32,
+    min_value_width: f32,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{
+        FlexPart, content_parts, flex_parts, priority_secondary_width,
+    };
+    let value_width =
+        priority_secondary_width(bounds.width, label.width, value.width, gap, min_value_width);
+    let label_width = label.width.min((bounds.width - value_width - gap).max(0.0));
+    let mut spacer = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
+    spacer.grow = 1.0;
+    spacer.gap_after = gap.min((bounds.width - value_width - label_width).max(0.0));
+    let solved = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [
+            Some(FlexPart::new(
+                LayoutPartKind::Label,
+                Size::new(label_width, label.height),
+            )),
+            Some(spacer),
+            Some(FlexPart::new(
+                LayoutPartKind::Value,
+                Size::new(value_width, value.height),
+            )),
+        ],
+    );
+    content_parts([solved[0], solved[2]])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ProgressInputs {
+    pub label: Option<f32>,
+    pub cancel: Option<f32>,
+    pub cancel_gap: f32,
+    pub gap: f32,
+    pub thickness: f32,
+}
+
+impl ProgressInputs {
+    fn heading(&self) -> f32 {
+        self.label
+            .unwrap_or(0.0)
+            .max(self.cancel.unwrap_or(0.0))
+            .max(0.0)
+    }
+
+    pub fn extent(&self) -> f32 {
+        let heading = self.heading();
+        if heading > 0.0 {
+            heading + self.gap.max(0.0) + self.thickness.max(0.0)
+        } else {
+            self.thickness.max(0.0)
+        }
+    }
+}
+
+fn progress_parts(
+    content: LayoutBox,
+    inputs: ProgressInputs,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, NO_CONTENT_PARTS, content_parts, flex_parts};
+    let heading = inputs.heading();
+    if heading <= 0.0 {
+        return NO_CONTENT_PARTS;
+    }
+    let row = LayoutBox {
+        height: heading.min(content.height),
+        ..content
+    };
+    let label = inputs.label.map(|line| {
+        let mut part = FlexPart::new(LayoutPartKind::Label, Size::new(0.0, line));
+        part.grow = 1.0;
+        part.shrink = 1.0;
+        part.gap_after = if inputs.cancel.is_some() {
+            inputs.cancel_gap
+        } else {
+            0.0
+        };
+        part
+    });
+    let cancel = inputs
+        .cancel
+        .map(|cancel| FlexPart::new(LayoutPartKind::TrailingContent, Size::new(cancel, cancel)));
+    let [label, cancel] = flex_parts(
+        row,
+        FlexDirection::Row,
+        JustifySpec::End,
+        false,
+        [label, cancel],
+    );
+    content_parts([label, cancel])
+}
+
+fn progress_track(content: LayoutBox, inputs: ProgressInputs) -> LayoutBox {
+    let thickness = inputs.thickness.max(0.0);
+    let heading = inputs.heading();
+    if heading > 0.0 {
+        let y = content.y + heading + inputs.gap.max(0.0);
+        LayoutBox {
+            y,
+            height: thickness.min((content.y + content.height - y).max(0.0)),
+            ..content
+        }
+    } else {
+        LayoutBox {
+            y: content.y + (content.height - thickness).max(0.0) / 2.0,
+            height: thickness.min(content.height),
+            ..content
+        }
+    }
 }
 
 fn status_dot_intrinsic(
@@ -184,9 +431,9 @@ impl StatusBadge {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(status_foreground(self.tone));
-        style.background = Some(status_background(self.tone));
-        style.border = None;
+        style.set_foreground(Some(status_foreground(self.tone)));
+        style.set_background(Some(status_background(self.tone)));
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         // The dot and its gap are content parts (#205); the padding is the
         // pill's own inset on both sides.
@@ -398,6 +645,143 @@ impl WidgetVisual for StatusBadgeVisual {
     }
 }
 
+/// Standalone semantic status indicator dot without a text pill.
+///
+/// Defaults to [`SpacingStep::Sm`](nana_ui_core::SpacingStep::Sm) diameter and
+/// uses the theme's status tone foreground role with [`RadiusTier::Full`](nana_ui_core::RadiusTier::Full).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusDot {
+    pub tone: nana_ui_core::StatusTone,
+    pub size: Option<f32>,
+    pub label: Option<Arc<str>>,
+    pub style: NodeStyle,
+}
+
+impl StatusDot {
+    pub fn new(tone: nana_ui_core::StatusTone) -> Self {
+        Self {
+            tone,
+            size: None,
+            label: None,
+            style: NodeStyle::default(),
+        }
+    }
+
+    pub fn tone(mut self, tone: nana_ui_core::StatusTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub fn size(mut self, diameter: Option<f32>) -> Self {
+        self.size = diameter;
+        self
+    }
+
+    pub fn label(mut self, label: Option<Arc<str>>) -> Self {
+        self.label = label;
+        self
+    }
+
+    pub fn style(mut self, style: NodeStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    fn effective_style(&self) -> NodeStyle {
+        let mut style = self.style.clone();
+        style.set_background(Some(status_foreground(self.tone)));
+        style.set_border(None);
+        let layout = Arc::make_mut(&mut style.layout);
+        if let Some(diameter) = self.size {
+            let clamped = diameter.max(f32::default());
+            layout.width = Some(LengthSpec::Px(clamped));
+            layout.height = Some(LengthSpec::Px(clamped));
+            layout.theme.width = None;
+            layout.theme.height = None;
+        } else {
+            layout.width = Some(LengthSpec::Px(nana_ui_core::space::SM));
+            layout.height = Some(LengthSpec::Px(nana_ui_core::space::SM));
+            let step = crate::theme_intent::space(nana_ui_core::SpacingStep::Sm);
+            layout.theme.width = Some(step.clone());
+            layout.theme.height = Some(step);
+        }
+        layout.flex_shrink = Some(f32::default());
+        layout.border_width = Some(f32::default());
+        layout.border_radius = Some(nana_ui_core::FULL_RADIUS);
+        layout.theme.border_radius =
+            Some(nana_ui_core::ThemeToken::Radius(nana_ui_core::RadiusTier::Full).into());
+        style
+    }
+}
+
+impl ComponentView for StatusDot {
+    const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::STATUS_DOT.type_id);
+
+    fn share_layouts(
+        &mut self,
+        share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),
+    ) {
+        share(&mut self.style.layout);
+    }
+
+    fn node_kind(&self) -> NodeKind {
+        NodeKind::Element {
+            tag: "status-dot".into(),
+        }
+    }
+
+    fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        project_widget_visual(
+            id,
+            world,
+            mutations,
+            "",
+            self.effective_style(),
+            StatusDotVisual {
+                tone: self.tone,
+                size: self.size,
+            },
+            false,
+            AccessibilityState {
+                role: AccessibilityRole::Text,
+                label: self.label.clone(),
+                ..AccessibilityState::default()
+            },
+        );
+    }
+}
+
+/// Visual state for [`StatusDot`] nodes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusDotVisual {
+    pub tone: nana_ui_core::StatusTone,
+    pub size: Option<f32>,
+}
+
+impl WidgetVisual for StatusDotVisual {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn dyn_eq(&self, other: &dyn Any) -> bool {
+        other.downcast_ref::<Self>().is_some_and(|rhs| self == rhs)
+    }
+
+    fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::PALETTE
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_STATUS)
+            .union(nana_ui_core::ThemeDependencyMask::METRICS)
+    }
+
+    fn visual_parts_read_theme(&self) -> bool {
+        true
+    }
+
+    fn paint(&self, _ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
+        WidgetPaintOutput::new()
+    }
+}
+
 /// Inline validation feedback whose semantic intent is available to every backend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidationMessage {
@@ -434,10 +818,10 @@ impl ValidationMessage {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(match self.intent {
+        style.set_foreground(Some(match self.intent {
             nana_ui_core::ValidationIntent::Warning => SemanticColorRole::Warning,
             nana_ui_core::ValidationIntent::Danger => SemanticColorRole::Danger,
-        });
+        }));
         let layout = Arc::make_mut(&mut style.layout);
         // The dot and its gap are content parts (#205); the message keeps
         // no left inset of its own.
@@ -677,8 +1061,8 @@ impl EmptyState {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = None;
-        style.border = None;
+        style.set_background(None);
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Percent(100.0));
         // A flex column: icon, title, message and action keep their own
@@ -862,6 +1246,83 @@ impl WidgetVisual for EmptyStateVisual {
         crate::VisualRole::CLIPS_DESCENDANTS.union(crate::VisualRole::OWNS_INTRINSIC_TEXT)
     }
 
+    fn layout_theme_invalidation_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG
+    }
+
+    fn shape_intrinsic_text(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        style: &ComputedStyle,
+        layout_pass: bool,
+        shaper: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> Result<crate::TextMetrics, crate::UiWorldError>,
+    ) -> Result<Option<Box<dyn FnOnce(&mut UiWorld, bool) -> bool>>, crate::UiWorldError> {
+        let max_width = if layout_pass {
+            let Some(layout) = world.component_layout_box(id) else {
+                return Ok(None);
+            };
+            Some(
+                world
+                    .component_content_box(id)
+                    .map_or(layout.width, |content| content.width),
+            )
+        } else {
+            None
+        };
+        let typography = world.node_theme(id).typography();
+        let mut title_style = style.clone();
+        title_style.font_size = if self.compact {
+            typography.meta
+        } else {
+            typography.body
+        };
+        title_style.font_weight = Some(typography.semibold);
+        title_style.line_height = None;
+        let mut message_style = style.clone();
+        message_style.font_size = if self.compact {
+            typography.hint
+        } else {
+            typography.meta
+        };
+        message_style.font_weight = None;
+        message_style.line_height = None;
+        let constraints = crate::TextShapeConstraints {
+            max_width,
+            wrap: max_width.is_some(),
+            shaping: crate::TextShaping::Auto,
+            ..crate::TextShapeConstraints::default()
+        };
+        let title = shaper(
+            &crate::TextContent {
+                value: self.title.to_string().into(),
+            },
+            &title_style,
+            constraints,
+        )?;
+        let message = match self.message.as_ref() {
+            Some(message) => Some(shaper(
+                &crate::TextContent {
+                    value: message.to_string().into(),
+                },
+                &message_style,
+                constraints,
+            )?),
+            None => None,
+        };
+        let intrinsic = crate::components::EmptyStateTextPresentation { title, message };
+        Ok(Some(Box::new(
+            move |world: &mut UiWorld, is_layout_pass| {
+                let updated = world.apply_empty_state_text_presentation(id, intrinsic);
+                is_layout_pass && updated
+            },
+        )))
+    }
+
     fn text_visual_key(&self) -> Option<(std::any::TypeId, u64)> {
         Some((std::any::TypeId::of::<Self>(), 0))
     }
@@ -884,7 +1345,7 @@ impl WidgetVisual for EmptyStateVisual {
             .message
             .as_ref()
             .map(|_| size(presentation.message.unwrap_or_default()));
-        Some(crate::layout_engine::parts::empty_state_parts(
+        Some(empty_state_parts(
             content,
             inputs,
             size(presentation.title),
@@ -1079,7 +1540,7 @@ impl LabeledValue {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Percent(100.0));
         layout.direction = Some(FlexDirection::Row);
@@ -1198,6 +1659,13 @@ pub struct LabeledValueVisual {
     pub action: Option<StableNodeId>,
 }
 
+#[cfg(test)]
+impl LabeledValueVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl WidgetVisual for LabeledValueVisual {
     fn as_any(&self) -> &dyn Any {
         self
@@ -1214,6 +1682,10 @@ impl WidgetVisual for LabeledValueVisual {
 
     fn measures_text(&self) -> bool {
         true
+    }
+
+    fn auto_tooltip(&self) -> Option<Arc<str>> {
+        (self.value_is_path && !self.value.is_empty()).then(|| Arc::clone(&self.value))
     }
 
     fn content_layout_changed(&self, prev: Option<&dyn Any>) -> bool {
@@ -1294,7 +1766,7 @@ impl WidgetVisual for LabeledValueVisual {
         } else {
             area
         };
-        let mut parts = crate::layout_engine::parts::paired_text_parts(
+        let mut parts = paired_text_parts(
             top_area,
             crate::layout_engine::Size::new(
                 if self.label.is_empty() {
@@ -1601,9 +2073,9 @@ impl Progress {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(self.track.unwrap_or(SemanticColorRole::Subtle));
-        style.border = None;
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(self.track.unwrap_or(SemanticColorRole::Subtle)));
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         // A bar fills its row unless its style says how wide it is.
         layout.width.get_or_insert(LengthSpec::Fill);
@@ -1765,24 +2237,17 @@ pub struct ProgressVisual {
 
 impl ProgressVisual {
     #[cfg_attr(not(test), allow(dead_code))]
-    fn inputs(&self, world: &UiWorld) -> crate::layout_engine::parts::ProgressInputs {
+    fn inputs(&self, world: &UiWorld) -> ProgressInputs {
         self.inputs_with_theme(world.theme())
     }
 
-    fn inputs_for(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> crate::layout_engine::parts::ProgressInputs {
+    fn inputs_for(&self, id: StableNodeId, world: &UiWorld) -> ProgressInputs {
         self.inputs_with_theme(world.node_theme(id))
     }
 
-    fn inputs_with_theme(
-        &self,
-        theme: &nana_ui_core::CompiledTheme,
-    ) -> crate::layout_engine::parts::ProgressInputs {
+    fn inputs_with_theme(&self, theme: &nana_ui_core::CompiledTheme) -> ProgressInputs {
         let spacing = theme.spacing();
-        crate::layout_engine::parts::ProgressInputs {
+        ProgressInputs {
             label: self.label.as_ref().map(|_| theme.typography().meta),
             cancel: self.cancellable.then_some(spacing.page),
             cancel_gap: spacing.md,
@@ -1828,6 +2293,23 @@ impl WidgetVisual for ProgressVisual {
         true
     }
 
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if kind != crate::component_animation_kinds::PROGRESS
+            || !matches!(self.mode, ProgressMode::Sweep { .. })
+        {
+            return None;
+        }
+        let mut next = self.clone();
+        next.mode = ProgressMode::Sweep {
+            phase: sample.progress,
+        };
+        Some(crate::WidgetVisualHandle::new(next))
+    }
+
     fn content_layout_changed(&self, prev: Option<&dyn Any>) -> bool {
         match prev.and_then(|any| any.downcast_ref::<Self>()) {
             Some(old) => {
@@ -1862,15 +2344,12 @@ impl WidgetVisual for ProgressVisual {
         _writing: nana_ui_core::WritingContext,
         _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
-        Some(crate::layout_engine::parts::progress_parts(
-            content,
-            self.inputs_for(id, world),
-        ))
+        Some(progress_parts(content, self.inputs_for(id, world)))
     }
 
     fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         let inputs = self.inputs_for(ctx.id, ctx.world);
-        let track = crate::layout_engine::parts::progress_track(ctx.content, inputs);
+        let track = progress_track(ctx.content, inputs);
         let corner_radius = (inputs.thickness / 2.0).max(0.0);
         let ratio = self.value_ratio.clamp(0.0, 1.0);
         let fill = match self.mode {
@@ -2068,9 +2547,9 @@ impl Spinner {
     fn effective_style(&self) -> NodeStyle {
         let size = self.resolved_size();
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Muted);
-        style.background = None;
-        style.border = None;
+        style.set_foreground(Some(SemanticColorRole::Muted));
+        style.set_background(None);
+        style.set_border(None);
         style.text_vertical_alignment = TextVerticalAlignment::Center;
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Shrink);
@@ -2137,6 +2616,19 @@ impl crate::WidgetVisual for SpinnerVisual {
 
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
+    }
+
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if kind != crate::component_animation_kinds::SPINNER {
+            return None;
+        }
+        let mut next = self.clone();
+        next.phase = sample.progress;
+        Some(crate::WidgetVisualHandle::new(next))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
@@ -2266,6 +2758,43 @@ impl ComponentView for Spinner {
     }
 }
 
+impl UiWorld {
+    /// Page-space geometry of a [`EmptyStateVisual`] node, matching extraction.
+    pub fn empty_state_geometry(&self, id: StableNodeId) -> Option<EmptyStateGeometry> {
+        self.query_visual_geometry::<EmptyStateVisual, _>(id, true, None, false, |visual, _| {
+            let bounds = self.component_layout_box(id)?;
+            let content = self.component_content_box(id)?;
+            let style_model = self.node_style_model(id);
+            let secondary = self.secondary_text_color(id);
+            Some(visual.geometry_in(id, self, bounds, content, style_model, secondary))
+        })
+    }
+
+    pub(crate) fn empty_state_text(
+        &self,
+        id: StableNodeId,
+    ) -> Option<&crate::components::EmptyStateTextPresentation> {
+        self.nodes().empty_state_text(id)
+    }
+
+    pub(crate) fn empty_state_inputs(&self, id: StableNodeId) -> Option<EmptyStateInputs> {
+        let EmptyStateVisual {
+            icon,
+            compact,
+            action,
+            ..
+        } = self.widget_visual_as::<EmptyStateVisual>(id)?;
+        let spacing = self.node_theme(id).spacing();
+        let gap = if *compact { spacing.xxs } else { spacing.sm };
+        Some(EmptyStateInputs {
+            icon: icon.map(|_| spacing.page_tight + spacing.xxs),
+            gap,
+            centred: !*compact,
+            action: action.map(|_| spacing.xs),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2359,7 +2888,7 @@ mod tests {
 
         assert_eq!(context.world().text(id), Some("Offline"));
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Danger)
         );
         assert_eq!(
@@ -2454,6 +2983,49 @@ mod tests {
     }
 
     #[test]
+    fn status_dot_projects_tone_circular_radius_and_optional_size() {
+        let mut context = AppContext::new();
+        let dot = context
+            .create_component(
+                document(),
+                StatusDot::new(nana_ui_core::StatusTone::Success).label(Some("在线".into())),
+            )
+            .unwrap();
+        let id = dot.stable_id();
+
+        let style = context.world().node_style(id).unwrap();
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Success));
+        assert_eq!(
+            style.layout.width,
+            Some(LengthSpec::Px(nana_ui_core::space::SM))
+        );
+        assert_eq!(
+            style.layout.height,
+            Some(LengthSpec::Px(nana_ui_core::space::SM))
+        );
+        assert_eq!(style.layout.border_radius, Some(nana_ui_core::FULL_RADIUS));
+        assert_eq!(
+            context.world().accessibility(id).unwrap().label.as_deref(),
+            Some("在线")
+        );
+
+        let sized = context
+            .create_component(
+                document(),
+                StatusDot::new(nana_ui_core::StatusTone::Warning).size(Some(10.0)),
+            )
+            .unwrap()
+            .stable_id();
+        let sized_style = context.world().node_style(sized).unwrap();
+        assert_eq!(sized_style.layout.width, Some(LengthSpec::Px(10.0)));
+        assert_eq!(sized_style.layout.height, Some(LengthSpec::Px(10.0)));
+        assert_eq!(
+            sized_style.background_role(),
+            Some(SemanticColorRole::Warning)
+        );
+    }
+
+    #[test]
     fn validation_message_projects_intent_and_invalid_semantics() {
         let mut context = AppContext::new();
         let message = context
@@ -2468,7 +3040,7 @@ mod tests {
         let id = message.stable_id();
 
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Warning)
         );
         let accessibility = context.world().accessibility(id).unwrap();
@@ -2525,7 +3097,7 @@ mod tests {
                 document(),
                 EmptyState::new("没有可显示的项目👩‍💻请稍后再试")
                     .message("较长的说明文字会根据最终内容宽度自动换行🙂")
-                    .icon(Icon::Folder),
+                    .icon(Icons::Folder),
             )
             .unwrap();
         context
@@ -2713,7 +3285,7 @@ mod tests {
             .create_component(
                 document(),
                 EmptyState::new("标题")
-                    .icon(Icon::Folder)
+                    .icon(Icons::Folder)
                     .message("包含 emoji 🎉 的窄宽消息"),
             )
             .unwrap();
@@ -2904,7 +3476,7 @@ mod tests {
             .create_component(
                 document(),
                 EmptyState::new("No projects")
-                    .icon(Icon::Folder)
+                    .icon(Icons::Folder)
                     .message("Create the first project"),
             )
             .unwrap();
@@ -2938,7 +3510,7 @@ mod tests {
         else {
             panic!("empty state visual");
         };
-        assert_eq!(icon, Some(Icon::Folder));
+        assert_eq!(icon, Some(Icons::Folder));
         assert_eq!(message.as_deref(), Some("Create the first project"));
         assert!(
             context
@@ -3025,7 +3597,7 @@ mod tests {
         let Some((kind, _, _)) = icon else {
             panic!("empty state icon");
         };
-        assert_eq!(kind, Icon::Folder);
+        assert_eq!(kind, Icons::Folder);
         assert_eq!(title.font_size, 13.0);
         assert_eq!(message.unwrap().font_size, 12.0);
         assert!(action.is_none());
@@ -3630,7 +4202,7 @@ mod tests {
         assert!(accessibility.busy);
         assert_eq!(accessibility.label.as_deref(), Some("Loading"));
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Muted)
         );
         assert_eq!(
@@ -3736,7 +4308,7 @@ mod tests {
             .unwrap();
         let id = progress.stable_id();
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::BorderSoft));
         // Measure, not the style, makes it as tall as the thickness (#384).
         assert_eq!(style.layout.height, None);
         let extent = |context: &AppContext, id| {
@@ -3779,7 +4351,7 @@ mod tests {
             .unwrap();
         let plain_id = plain.stable_id();
         let style = context.world().node_style(plain_id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Subtle));
         assert_eq!(style.layout.height, None);
         assert_eq!(extent(&context, plain_id), 6.0);
         layout(&mut context, plain_id, 100.0, 6.0);

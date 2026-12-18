@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -190,6 +190,8 @@ pub(crate) const MODAL_OVERLAY_BEHAVIOR: crate::framework::OverlayBehavior =
         open_hover_card: None,
         close_hover_card: None,
         modal: None,
+        focus_on_open: None,
+        close_on_escape: None,
     };
 
 /// The overlay behaviour of a modal surface with slots: a dialog, a
@@ -396,9 +398,9 @@ fn tooltip_surface_style(max_width: f32) -> NodeStyle {
     layout.text_ext.overflow_wrap = Some(nana_ui_core::OverflowWrapSpec::Anywhere);
     NodeStyle {
         layout: Arc::new(layout),
-        background: Some(nana_ui_core::SemanticColorRole::Surface),
-        border: Some(nana_ui_core::SemanticColorRole::BorderSoft),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
         ..NodeStyle::default()
     }
+    .with_background(Some(nana_ui_core::SemanticColorRole::Surface))
+    .with_border_role(Some(nana_ui_core::SemanticColorRole::BorderSoft))
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
 }

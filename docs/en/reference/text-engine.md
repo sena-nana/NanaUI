@@ -50,7 +50,7 @@ corpus/golden/TX-*.layout.json  checked-in baseline (recorded by the cosmic refe
 
 "cosmic reference" in those file names refers to **where these goldens came from**, not to an engine that still runs.
 
-Product text **measurement** goes through `crates/nana-ui/src/nana_text.rs`, which is now only a shell around `NanaTextEngineShaper`. **Drawing** goes through `crates/nana-ui/src/scene_paint/text/`. Both ask the single process-wide engine in `crates/nana-ui/src/text_engine.rs`.
+Product text **measurement** goes through `crates/nana-ui-headless/src/nana_text.rs`, which is now only a shell around `NanaTextEngineShaper`. **Drawing** goes through `crates/nana-ui-renderer/src/scene_paint/text/`. Both ask the single process-wide engine in `crates/nana-ui-headless/src/text_engine.rs`.
 
 ## What nana-text owns, and what stays on mature crates
 
@@ -74,7 +74,7 @@ Product text **measurement** goes through `crates/nana-ui/src/nana_text.rs`, whi
 | System font directory scanning, name / OS/2 metadata reading | **Mature crate** (`fontdb`, only in `font/discovery.rs`) | Its query and fallback are not used |
 | Axes, named instances, color tables, `cmap`, and glyph outline / bitmap strike reading | **Mature crate** (`skrifa`, only in `font/face.rs`) | Same `read-fonts` line as `harfrust` 0.12 in Phase 2 |
 | Glyph placement (`TextLayout::glyph_placements`), raster keys, CPU glyph rasterization (`raster` feature) | **nana-text** (`layout/placement.rs`, `raster` module) | Everyone who draws text must use the same pen positions and rounding, and rasterization must use the font instance from layout; see the "Glyph placement and CPU rasterization" section |
-| Glyph IR, raster cache, atlas policy and lifecycle, uploads, text pipeline | **SceneWgpuPainter::text** (`scene_paint/text/` in `nana-ui`) | #97: a renderer-side contract, see the next section; it does not belong in `nana-text` because it is device state |
+| Glyph IR, raster cache, atlas policy and lifecycle, uploads, text pipeline | **SceneWgpuPainter::text** (`scene_paint/text/` in `nana-ui-renderer`) | #97: a renderer-side contract, see the next section; it does not belong in `nana-text` because it is device state |
 | Glyph outline rasterization and color bitmap strike decoding | **Mature crates** (`zeno` + `png`, only behind `raster/outline.rs` in `nana-text`) | #97 explicitly lists rewriting a path rasterizer as a non-goal; outline scaling uses `skrifa` in `font/face.rs`, replacing `swash` |
 | Rectangle packing | **Mature crate** (`etagere`, only behind `scene_paint/text/atlas.rs`) | Same; Nana owns the atlas policy, not the packing algorithm |
 
@@ -391,7 +391,7 @@ The coverage cache stores folded code point ranges per `FontId` (a CJK face's ro
   landed on Segoe UI / Microsoft YaHei UI / Malgun Gothic / Segoe UI Emoji respectively, with no `Missing`.
   Cold start (reading from disk) about 110–140 ms. Hot path about 40 µs.
 
-The product path has sat on this layer since #99: `crates/nana-ui/src/text_engine.rs` holds the process's single
+The product path has sat on this layer since #99: `crates/nana-ui-headless/src/text_engine.rs` holds the process's single
 `FontSystem`. `@font-face`, `local()` aliases, and `sans-serif` overrides all land on it. The painter's rasterizer also
 fetches font data by the `FontId`s it issues.
 
@@ -1287,7 +1287,7 @@ does not overwrite these counters, consistent with `last_work_counters`. A faile
 
 ### Tests
 
-`crates/nana-ui-scene/tests/retained_text_node.rs` runs everything through `RuntimeDocument::flush`:
+`crates/nana-ui/tests/scene_contracts/retained_text_node.rs` runs everything through `RuntimeDocument::flush`:
 the label's retained layout is the same measurement that enters the scene; changing only alignment / only line-clamp also lays the retained layout out again; a non-Text
 element that empties its text releases the layout; everything is released when the host no longer provides an engine; a language change makes component text re-measure under the engine host; in a frame that moves every label without changing sizes, every label is a candidate and there is zero text
 work; handles stay unchanged, and re-resolving under the same constraints and getting the same layout reuses the handle; color / semantic foreground / opacity /
@@ -1435,7 +1435,7 @@ caret_geometry_queries          caret queries against retained geometry
 editor_text_bytes_compared      bytes compared one by one when syncing geometry to confirm the text is unchanged (#182; 0 when a stamp is present)
 ```
 
-Structural gate (`crates/nana-text/tests/editable_text.rs`): while caret blink repeatedly queries the caret, the engine's
+Structural gate (`crates/nana-text/tests/text_contracts/editable_text.rs`): while caret blink repeatedly queries the caret, the engine's
 `shape_cache_misses` / `shape_cache_hits` / `layout_created` do not change. A series of selection-only moves leaves them unchanged too.
 
 ### Runtime integration and staged gates
@@ -1445,7 +1445,7 @@ Structural gate (`crates/nana-text/tests/editable_text.rs`): while caret blink r
 | 1. Internal fixtures | `EditSession` + `EditorGeometry` cover Latin typing and deletion, Pinyin composition and commit, Japanese target segments, Korean jamo composition, emoji / skin-tone modifier deletion, moving across combining marks, caret inside a ligature, Arabic mixed-direction visual movement / affinity / selection, multi-line selection across newlines, click and drag selection, blur during composition, canceling composition, clipboard |
 | 2–4. TextInput / TextArea / editor | **Semantics delegate to `nana-text`**: grapheme / word / line navigation, selection validity, IME delete-surrounding (keeping the selection the preedit replaces while composing) and the surrounding-text window reported to the host (`clip_ime_surrounding`: a selection that fits is reported whole, and the two sides share the budget) all follow `nana-text`'s rules; **storage is `EditSession`** (#182, see "Editor storage: EditSession"): Runtime's `SetTextInput` / `SetTextSelection` / `ReplaceTextSelection` / `SetIme` all land on the session, and edit counts come straight from the session (reported with the next text pass). **Geometry is staged per host**: `NanaTextEngineShaper` (the engine host that can paint retained layouts) keeps one `EditorGeometry` per editor node, which answers `text_position` / `text_caret_position` / `text_highlights` / the new `TextShaper::text_hit_at_point` and editor metrics; on hosts that support point hits, up/down movement and paging resolve with "caret position + last-line position + one point hit" (the target y is 0.5px inside the adjacent line, so differing line heights do not skip lines), instead of bisecting position probes. Geometry is retained per node: a probe batch over one text snapshot (`with_text_probes`) syncs once; a single probe outside a batch (up/down movement, left/right visual movement, click, each metrics pass) confirms by the text's **stamp** (`TextStamp`) that the geometry is still for this text, comparing no bytes (`EditorGeometry::sync_stamped`; only anonymous text without a stamp falls back to per-paragraph comparison, and `editor_text_bytes_compared` records how much was compared); probes always ask with the presentation's constraints (`text_input_presentation_constraints`) — asking with other constraints means asking about a geometry the editor did not paint, and a host that retains geometry would also lay out two layouts for one node; editor shaping does not go through Runtime's content-addressed layout cache (`retains_measurement`); `TextShaper::horizontal_offset` lays out a single line independently and does not touch editor geometry; since #99 the product `NanaTextShaper` is a shell over `NanaTextEngineShaper`, so measurement and painting share a source and editor geometry also takes this path |
 
-Engine host guarantees (`crates/nana-ui-scene/tests/editable_text_node.rs`, through `RuntimeDocument::flush`):
+Engine host guarantees (`crates/nana-ui/tests/scene_contracts/editable_text_node.rs`, through `RuntimeDocument::flush`):
 caret / selection moves give `layouts_created == 0` for the whole frame and engine shape misses do not change. Typing one character in the middle of a 30-paragraph TextArea creates only
 1 layout (`paragraphs_relayout_from_edit == 1`). Each preedit update creates only 1 layout. A preedit does not count toward
 `editable_mutations`. A click hits through `text_hit_at_point` without layout. At the end of a soft-wrapped line (`"中" * 120`), one click inside the line and one click at the start of the next line get the same offset, and the caret draws on each line respectively.
@@ -1674,7 +1674,7 @@ Ruby (kana, pinyin) is a line of small text above the base characters. `TextSour
 
 On the application side is `RichText`'s ruby table: `RichTextBuilder::ruby(base, annotation)` / `styled_ruby`, `RichText::set_ruby(range, text)` replaces every ruby it touches, `clear_ruby(range)` deletes, `ruby_at(offset)` looks up. `slice` takes only rubies that fall entirely inside the range, and `replace_with` pastes them back. `source_for` hands the table to `TextSource::set_rubies`; in `classify_rich_change`, a changed ruby is `SHAPE_STYLE`. The editor's `RichEditCommand::SetRuby(Some(text))` adds ruby to the selection and `SetRuby(None)` deletes the ruby the selection touches; both can be undone.
 
-Tests: `nana-text` `tests/ruby.rs` (centered above the base and the line grows, a wide ruby spreads the base and shifts the following text, no break inside the base, editing shifts and drops, dropped in vertical); `nana-ui-core` `rich_text::tests`; `nana-ui-scene` `tests/rich_text_editor.rs` (ruby added by the editor, the editor and the display box break at identical positions, undoable); `nana-ui` `scene_paint::text` (ruby glyphs drawn above the base and smaller than it).
+Tests: `nana-text` `tests/ruby.rs` (centered above the base and the line grows, a wide ruby spreads the base and shifts the following text, no break inside the base, editing shifts and drops, dropped in vertical); `nana-ui-core` `rich_text::tests`; `nana-ui-scene` `tests/rich_text_editor.rs` (ruby added by the editor, the editor and the display box break at identical positions, undoable); `nana-ui-renderer` `scene_paint::text` (ruby glyphs drawn above the base and smaller than it).
 
 ### Emphasis marks
 
@@ -1690,7 +1690,7 @@ An emphasis mark (CSS `text-emphasis`) is a small mark above or below each chara
 
 On the application side: the node style is `LayoutStyle.text_emphasis_style` / `text_emphasis_position` / `text_emphasis_color`, all three inherited; a rich span uses `RichSpanStyle::emphasis(style)`, `emphasis_position(pos)` (`RichEmphasisStyle`; `TextEmphasisStyle::None` on the span turns off the node's mark) and `emphasis_color(color)` (in the paint layer). `source_for` composes the spans over the node value into the `EmphasisSpan` table. Invalidation: a style or position change is `CONSTRAINT` (re-layout, no reshape), a color-only change is `PAINT` (no shape, no layout, only the painter fingerprint).
 
-Tests: `nana-text` `tests/emphasis.rs` (grows above and the baseline shifts down, grows below and the baseline stays, skips punctuation and whitespace, a string mark takes only its first grapheme and is half size, a large span gets a larger mark, changing position does not reshape, a mark over ruby stands on the ruby, follows edits, dropped in vertical); `nana-ui-css` `css_paint`'s `text_emphasis_*`; `nana-ui-runtime` `text_node` (`emphasis_relays_out_and_its_colour_only_repaints`); `nana-ui-scene` `tests/rich_text_spans.rs` (a color change neither shapes nor lays out, CSS emphasis grows the line, changing position only re-lays out); `nana-ui` `scene_paint::text` (the mark is drawn above or below the character and is smaller than it); the component-gallery snapshot `component-migration/text`'s `emphasis` state (Chinese below, Japanese above).
+Tests: `nana-text` `tests/emphasis.rs` (grows above and the baseline shifts down, grows below and the baseline stays, skips punctuation and whitespace, a string mark takes only its first grapheme and is half size, a large span gets a larger mark, changing position does not reshape, a mark over ruby stands on the ruby, follows edits, dropped in vertical); `nana-ui-css` `css_paint`'s `text_emphasis_*`; `nana-ui-runtime` `text_node` (`emphasis_relays_out_and_its_colour_only_repaints`); `nana-ui-scene` `tests/rich_text_spans.rs` (a color change neither shapes nor lays out, CSS emphasis grows the line, changing position only re-lays out); `nana-ui-renderer` `scene_paint::text` (the mark is drawn above or below the character and is smaller than it); the component-gallery snapshot `component-migration/text`'s `emphasis` state (Chinese below, Japanese above).
 
 ### Rich text editor
 
@@ -1717,7 +1717,7 @@ Per-glyph effects and typewriter reveals are **presentation**, not text: they en
 - **Direction.** Waves, jumps and the rise of an intro go along the line's cross axis, toward the line-over side: the top of the page for `horizontal-tb`, and the right for both `vertical-rl` and `vertical-lr` (CSS Writing Modes §6.4; sideways glyphs in vertical text are rotated 90° clockwise, so their tops face right too). A page displacement `(0, dy)` becomes `(-dy, 0)` in vertical text, so a column of characters is not unevenly spaced and an intro does not run into the previous character. The writing direction comes from the node's own computed style: extraction writes it into `SceneGlyphPresentation::writing_mode`, it is packed as word 11 of the glyph table header (`glyph_over`), and the CPU side goes through `evaluate_glyph_chain_in` / `SceneGlyphPresentation::sample`. Callers pass no extra argument; `evaluate_glyph` / `evaluate_glyph_chain` still give the horizontal answer. Shake, rainbow, pulse, flicker and the pop scale have no direction and do not change.
 - **Frames.** The scene records until when each presenting node still moves: looping effects forever, a reveal until the last grapheme finishes entering. `compositor_needs_tick` requests frames from that; once a reveal finishes it returns to on-demand frames. The painter does not reuse the previous frame's dest while a presentation is active.
 
-Tests: `nana-ui-core` `motion::glyph::tests` (reveal, limit, determinism, wave crests, cross-axis displacement in vertical); `nana-ui-scene` `tests/glyph_presentation.rs` (a reveal does no text work, frames are requested only while it plays, looping effects keep going, they stop after clearing, a sticker reveals with its own grapheme, a vertical sticker waves to the right); `nana-ui` `scene_paint::text` (the shader puts glyphs where the CPU evaluator says: wave crest displacement, unrevealed glyphs not drawn, the pop scale, waves / jumps / rise going crosswise in vertical; the header carries the writing direction; 60 frames of an active presentation rebuild nothing and upload no glyph or instance).
+Tests: `nana-ui-core` `motion::glyph::tests` (reveal, limit, determinism, wave crests, cross-axis displacement in vertical); `nana-ui-scene` `tests/glyph_presentation.rs` (a reveal does no text work, frames are requested only while it plays, looping effects keep going, they stop after clearing, a sticker reveals with its own grapheme, a vertical sticker waves to the right); `nana-ui-renderer` `scene_paint::text` (the shader puts glyphs where the CPU evaluator says: wave crest displacement, unrevealed glyphs not drawn, the pop scale, waves / jumps / rise going crosswise in vertical; the header carries the writing direction; 60 frames of an active presentation rebuild nothing and upload no glyph or instance).
 
 ### Font decoration-line metrics
 
@@ -1737,7 +1737,7 @@ Fonts that a skin and the like swap in are registered with `nana_ui::HostFontSco
 - `nana-text` `tests/block_objects.rs`: a block object takes a line of its own and the source bytes are unchanged, with no extra empty lines in any combination of line breaks; a block boundary is `Wrap` and the boundary byte has a caret on each of the two lines; `fit_width` scales proportionally and hit testing, carets and selection all read the scaled box, never scaling up and not scaling without a budget; an inline scalable object wraps with the text; the space available subtracts the envelope spacing; `min-content` does not count a scalable object and `max-content` counts its original width; changing a placement only re-lays out, no reshape, and the same revision with different placements does not share a layout; placements shift with edits and go with a deleted object; a source with collapsed line breaks keeps its placements; old serialized data without placements still loads.
 - `nana-text` `tests/object_labels.rs`: a label object takes the label's width and puts the run inside it; an icon label reserves a square before the text, the object widens with it, and the ink enters `PlacedLabel`; labels shape at their own `scale` and typeface.
 - `nana-ui-scene` `tests/rich_text_spans.rs`: a `Label` with an avatar takes the line width, draws a pill and a square image inside the pill, and re-lays out and widens as the name grows longer; a sticker takes the line width and draws as an image; a scalable block image takes a line of its own in a 400px column, shrinks to the column width and keeps its ratio; in a flex row a scalable image lets the node narrow to the row width, and a non-scalable one holds its original width; changing a sticker's size only re-lays out, no reshape; a texture object goes through the host texture renderer; a chip takes no width and the display box does not draw it; with only the paint layer changed, `text_nodes_shaped == 0` and the retained layout handle is unchanged; with only effect indices changed the whole frame is idle; a large span grows the line box; strokes, shadows and decoration lines enter the scene and no longer emit a full-box `Stroke`; CSS is the span's base.
-- `nana-ui` `scene_paint::text`: changing a stroke rebuilds instances without re-laying out, and changing color rasterizes nothing new; a steady-state frame with blurred shadows neither rasterizes nor uploads; instances of one paragraph are ordered by draw order in one entry; a paragraph with a large span is drawn from the Runtime handle; a stroke bitmap is wider than the fill and concentric; blur preserves coverage.
+- `nana-ui-renderer` `scene_paint::text`: changing a stroke rebuilds instances without re-laying out, and changing color rasterizes nothing new; a steady-state frame with blurred shadows neither rasterizes nor uploads; instances of one paragraph are ordered by draw order in one entry; a paragraph with a large span is drawn from the Runtime handle; a stroke bitmap is wider than the fill and concentric; blur preserves coverage.
 
 ### Not done in this phase
 
@@ -1771,7 +1771,7 @@ After the cutover a few paths still did not measure text through `nana-text`. Or
 | Single-character fast path (`NanaTextEngineShaper::shape_cached`) | Returned a cached advance and `ascent: None` for a seen character: the same "A" had ascent 13.57 with a cold cache and fell back to a 0.8em baseline with a warm one | Deleted. The engine's own layout cache already answers repeated strings; `GlyphCache` is left to the engine-less test shaper |
 | `RuntimeLayoutEngine::layout_style_tree` (css-parity) | Hard-coded `MeasureTextShaper` | The caller passes the shaper |
 
-The behavior tests are in `crates/nana-ui/tests/rich_text_measurement.rs` and `a_measurement_does_not_depend_on_what_was_measured_before` in `nana_text.rs`. Each was A/B'd against the old implementation (which reported 134.7 vs 121.0 px and ascent `None`).
+The behavior tests are in `crates/nana-ui/tests/ui_contracts/rich_text_measurement.rs` and `a_measurement_does_not_depend_on_what_was_measured_before` in `nana_text.rs`. Each was A/B'd against the old implementation (which reported 134.7 vs 121.0 px and ascent `None`).
 
 **Not changed**:
 
@@ -1801,7 +1801,7 @@ There is no GPU here: upload, atlas and compositing belong to the caller. The re
 ## SceneWgpuPainter::text (Phase 6, #97)
 
 The drawing half moved from cryoglyph to NanaUI's own subsystem. The directory is
-`crates/nana-ui/src/scene_paint/text/`:
+`crates/nana-ui-renderer/src/scene_paint/text/`:
 
 ```text
 shaped paragraph
@@ -1932,7 +1932,7 @@ in the process-level engine. `bump_surface_generation` only changes the scene ge
 extract. So the first frame on the new device rasterizes and uploads each glyph it uses once. **No layout, no
 shaping.**
 
-`crates/nana-ui/tests/text_device_recreation.rs` pins this down: draw the same scene on device A, `destroy()` A,
+`crates/nana-ui/tests/ui_gpu/text_device_recreation.rs` pins this down: draw the same scene on device A, `destroy()` A,
 draw again on a newly created device B with a new painter. `text_retained_layouts_drawn` equals the number of
 paragraphs. The painter's own paragraph cache has 0 hits and 0 misses. The rasterize and upload counts match the
 first device. The read-back pixels are byte-identical. Then the same painter switches to 2× and draws again: it

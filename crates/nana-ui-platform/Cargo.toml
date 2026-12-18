@@ -11,13 +11,9 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["gui", "platform", "clipboard", "ime", "nanaui"]
 categories = ["gui"]
-[lints]
-
 [features]
-default = ["clipboard"]
-clipboard = ["dep:arboard", "dep:objc2-app-kit", "dep:windows-sys"]
+default = []
 fetch = ["dep:url", "dep:ureq"]
-ws = ["dep:url", "dep:tungstenite"]
 experimental-android = []
 
 [lib]
@@ -25,6 +21,7 @@ name = "nana_ui_platform"
 path = "src/lib.rs"
 
 [dependencies]
+nana-path.workspace = true
 nana-ui-core.workspace = true
 nana-ui-input.workspace = true
 nana-diagnostics.workspace = true
@@ -33,22 +30,6 @@ serde_json.workspace = true
 sys-locale.workspace = true
 url = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
-tungstenite = { workspace = true, optional = true }
-
-# Desktop OS clipboard only. Android does not compile arboard; the Android
-# host uses JNI ClipboardManager ([`AndroidClipboard`]). OHOS (`target_os` is
-# `linux`) and iOS (arboard falls through to X11 there) do not either; their
-# hosts inject the pasteboard (docs/reference/ohos.md, docs/reference/ios.md).
-[target.'cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))'.dependencies]
-arboard = { version = "3.6", default-features = false, optional = true }
-
-# The clipboard's change count, which arboard does not expose: what tells a
-# paste whether the clipboard still holds this process's own copy.
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { workspace = true, features = ["NSPasteboard"], optional = true }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_DataExchange"], optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

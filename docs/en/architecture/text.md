@@ -1,6 +1,6 @@
 # Text Measurement, Shaping and Painting
 
-NanaUI's text measurement, OpenType shaping and retained text layout have a single authority, `nana-text`. Glyph rasterization, atlas packing and GPU painting are done by `SceneWgpuPainter::text` in `nana-ui` (`scene_paint/text/`). Measurement and painting share one process-wide engine instance (`text_engine.rs`), and the `NanaTextShaper` that `RuntimeDocument::flush` calls is its measurement entry point.
+NanaUI's text measurement, OpenType shaping and retained text layout have a single authority, `nana-text`. The measurement bridge lives in `nana-ui-headless`; glyph rasterization, atlas packing, and GPU painting live in `nana-ui-renderer`'s `SceneWgpuPainter::text` (`scene_paint/text/`). Both use the retained `nana-text` layouts, and the `NanaTextShaper` called by `RuntimeDocument::flush` is the measurement entry point.
 
 ```mermaid
 flowchart TD

@@ -57,13 +57,13 @@ While the menu is open and the query is empty, the surface shows the placeholder
 
 ## Options
 
-An option is `SearchDropdownOption::new(value, label)`; `.hint` adds a line of supplementary text: in the menu it is drawn at the end of the row in the secondary color, and in the collapsed field it runs on the same line as the label. The value in the select event is the option's `value`.
+An option is `SearchDropdownOption::new(value, label)`. `.hint` adds supplementary text (drawn at the end of the menu row in the secondary color and inline in the collapsed field), `.icon(icon)` attaches a leading icon, `.disabled(true)` marks non-selectable rows, and `.keywords("alias1 alias2")` (`impl Into<Arc<str>>`) adds hidden search terms. The value in the select event is the option's `value`.
 
 ## Query
 
 `.query(...)` initializes the query; `set_query` changes both the input state and highlights the first item. The query string follows the committed input; read the current value with `query_text()`.
 
-Matching is case-insensitive and looks at the label, the value, and `hint`. With an empty query all options are visible. `visible_indices` are the indices still visible under the current query.
+Matching is case-insensitive and looks at the label, the value, `hint`, and `keywords`. With an empty query all options are visible. `visible_indices` are the indices still visible under the current query, and `min_search_items(n)` hides the search box when there are fewer than `n` options.
 
 The filtering rule lives in the control. To use a different ordering or remote results, change `options`.
 
@@ -84,7 +84,9 @@ The `value` of `SearchDropdown::new(value)` is the currently selected value and 
 | Property | Type | Description |
 | --- | --- | --- |
 | `value` | — | `SearchDropdown::new(value)`. Currently selected value, can be `None`. The control writes it after a selection |
-| Options | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`; `.hint` adds a line of supplementary text |
+| Options | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`, with optional `.hint`, `.icon`, `.disabled`, `.keywords` |
+| `.min_search_items` | `usize` | Hides the built-in search input when fewer than `n` options are present (`search_enabled()` reports whether search is active) |
+| `.trigger(view)` / `trigger_content` | slot | Custom trigger display content when the menu is closed |
 | `.query(...)` | — | Initializes the query; `query_text()` reads the current value, which follows the committed `TextInput` |
 | `placeholder` | — | Field. While the menu is open and the query is empty, the surface shows the placeholder |
 | `size` | — | Field |

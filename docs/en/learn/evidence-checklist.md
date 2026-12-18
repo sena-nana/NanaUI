@@ -17,7 +17,7 @@ flowchart LR
 
 ## A. Layering and dependency direction
 
-### A1. Dependencies flow one way along `core → runtime → scene → nana-ui` and are strictly acyclic
+### A1. Dependencies flow one way along `core → runtime → scene-ir → scene / renderer → host → facade` and are strictly acyclic
 
 **Why it matters**: once a reverse dependency edge appears, the lower-layer contract starts to see implementation details of the upper tree or the renderer, and one-way layering collapses (see [Contracts and invariants](/learn/contracts-and-invariants)).
 
@@ -27,12 +27,12 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 # How to read it: walk dependencies[] of every member package; an entry whose path falls inside crates/ and whose kind is empty (normal) is one normal dependency edge
 ```
 
-**Current reading**: `crates/` holds **64 normal dependency edges**: the 25 workspace members declare 63 normal edges into `crates/` (62 among members plus 1 optional `nana-ui → nana-icons-tabler` edge), and the standalone `nana-icons-tabler` adds 1 edge to `nana-ui-core`; **all are strictly forward**. The core mainline: `nana-ui-core` depends only on `nana-diagnostics`; `nana-ui-runtime` depends on `{core, text, input, view-schema, diagnostics}` plus optional `{charts, diagram, view-macros}`; `nana-ui-scene` depends on `{runtime, core, diagnostics, text (optional benchmark)}` with `nana-ui-charts` removed; `nana-ui` depends on `{scene, runtime, core, input, …}`. Not one normal edge points from a lower layer back to an upper one. The 13 `dev-dependencies` (across eight crates) used only for test hosts are listed separately in [Modules and layers](/learn/modules-and-layers#dev-edges-and-exceptions) and never enter the product binary.
+**Current reading**: the 34 root-workspace crates under `crates/` declare **142 normal path-dependency edges** (including optional dependencies); the standalone `nana-icons-tabler → nana-ui-core` edge adds one more, for **143 total**, all strictly forward and acyclic. Core mainline: `nana-ui-core` depends only on `nana-diagnostics`; `nana-ui-runtime` depends on `{core, text, input, scene-ir, view-schema, diagnostics}` plus optional `view-macros`; `nana-ui-scene` depends only on `{core, scene-ir, diagnostics}` and no longer on Runtime, chart models, or WGPU; `nana-ui-renderer` sits above Scene, `nana-ui-host-desktop` integrates windows and AccessKit, and `nana-ui` is only a facade. Test-only `dev-dependencies` are excluded from product edges; see [Modules and layers](/learn/modules-and-layers) for the full list.
 
-### A2. None of the four main UI crates depends on the CSS engine
+### A2. No product-spine crate depends on the CSS engine
 
 ```powershell
-rg "nana-ui-css" crates/nana-ui-core/Cargo.toml crates/nana-ui-runtime/Cargo.toml crates/nana-ui-scene/Cargo.toml crates/nana-ui/Cargo.toml
+rg "nana-ui-css" crates/nana-ui-core/Cargo.toml crates/nana-ui-runtime/Cargo.toml crates/nana-ui-scene-ir/Cargo.toml crates/nana-ui-scene/Cargo.toml crates/nana-ui-renderer/Cargo.toml crates/nana-ui-host-desktop/Cargo.toml crates/nana-ui/Cargo.toml
 ```
 
 **Current reading**: `0` hits. The only consumer of `nana-ui-css` inside `crates/` is `nana-ui-view-codegen` (build time); see B1.
@@ -47,7 +47,7 @@ rg -i "selector|cascade" crates/nana-ui-runtime/src -g '!tests'  # every hit is 
 rg "nana_ui_css" crates/*/src                                # only view-codegen (build time)
 ```
 
-**Current reading**: the module docs at `crates/nana-ui-runtime/src/view/style.rs` state `"No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it"`; `nana-ui-core` has no stylesheet parser, selector matching or cascade implementation (it only provides single-value enum keyword parsing, the `calc()` AST and the `--nana-*` semantic color token name mapping in `box_layout.rs` / `geometry.rs` / `style_model.rs`); `nana-ui-scene` has a single benchmark comment; `nana-ui` has `0` hits.
+**Current reading**: the module docs at `crates/nana-ui-runtime/src/view/style.rs` state `"No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it"`; `nana-ui-core` has no stylesheet parser, selector matching or cascade implementation (it only provides single-value enum keyword parsing, the `calc()` AST and the `--nana-*` semantic color token name mapping in `box_layout/mod.rs` / `geometry.rs` / `style_model.rs`); `nana-ui-scene` has a single benchmark comment; `nana-ui` has `0` hits.
 
 ### B2. The only consumer of input routing is `AppContext::route_input` in Runtime
 
@@ -73,8 +73,8 @@ python3 scripts/check-engine-boundary.py                     # automated gate sc
 
 | Architecture claim | Source anchor | What to check |
 | --- | --- | --- |
-| Changes commit atomically at the frame boundary | `crates/nana-ui-scene/src/runtime_document.rs` (`flush`) | Bounded 8-pass convergence; layout, extraction, hit testing and accessibility share one `layout_generation` |
-| Scrolling does not rewrite Runtime layout boxes | `crates/nana-ui-runtime/src/world/mutation.rs` (`scroll_to_clamped`) | Only `scroll_offset` and the hit-test scroll offset change; the `LayoutBox` stays the same |
+| Changes commit atomically at the frame boundary | `crates/nana-ui-headless/src/runtime_document.rs` (`flush`) | Bounded 8-pass convergence; layout, extraction, hit testing and accessibility share one `layout_generation` |
+| Scrolling does not rewrite Runtime layout boxes | `crates/nana-ui-runtime/src/world/mutation/mod.rs` (`scroll_to_clamped`) | Only `scroll_offset` and the hit-test scroll offset change; the `LayoutBox` stays the same |
 | One `Device` / `Queue`, cross-generation resources rejected | `crates/nana-gpu/src/context.rs` (`DeviceGeneration`),  (`check_device`) | Device loss records the first cause stickily; a texture or target from an old generation returns `DeviceMismatch` at the entry point |
 | No CPU readback on the product present path | `crates/nana-ui-devtools/src/offscreen.rs` (agent session) | CPU readback exists only in the devtools offscreen snapshot; the `present` path of `run_runtime` never goes through it |
 | Zero string formatting and zero file I/O on the frame path | `crates/nana-diagnostics/src/framework.rs` | `event!` / `metric!` are both based on static descriptors, and IDs are append-only |
@@ -84,11 +84,11 @@ python3 scripts/check-engine-boundary.py                     # automated gate sc
 The full 35-step order of one frame, from scheduling and draining input messages to `present`, is in [GPU and frame lifecycle](/learn/gpu-frame); the four cross-layer end-to-end flows are in [End-to-end flows](/learn/flows). The source entry anchor is:
 
 ```powershell
-rg "fn redraw" crates/nana-ui/src/scene_host/present.rs      # locate the host redraw
+rg "fn redraw" crates/nana-ui-host-desktop/src/scene_host/present.rs      # locate the host redraw
 ```
 
 ## Read next
 
 - [Contracts and invariants](/learn/contracts-and-invariants): why the nine core contracts are designed this way and what violating them costs
-- [Modules and layers](/learn/modules-and-layers): the full list of 64 normal dependency edges and the dev edges explained
-- [26-crate coverage matrix](/learn/coverage-matrix): the four-part quick-reference table for each crate
+- [Modules and layers](/learn/modules-and-layers): the full list of 143 normal dependency edges and the layered diagram
+- [35-crate coverage matrix](/learn/coverage-matrix): the four-part quick-reference table for each crate

@@ -401,18 +401,49 @@ mod tests {
     /// glyph follows the tone.
     #[test]
     fn the_indicator_takes_its_square_and_a_glyph_follows_the_tone() {
+        use crate::icon::{IconData, IconShape};
+
+        static INFO_SHAPES: &[IconShape] = &[IconShape::Circle {
+            center: [12.0, 12.0],
+            radius: 8.0,
+        }];
+        static INFO_DATA: IconData = IconData {
+            name: "info",
+            shapes: INFO_SHAPES,
+            svg: "<svg/>",
+        };
+        static SUCCESS_DATA: IconData = IconData {
+            name: "success",
+            shapes: INFO_SHAPES,
+            svg: "<svg/>",
+        };
+        static WARNING_DATA: IconData = IconData {
+            name: "warning",
+            shapes: INFO_SHAPES,
+            svg: "<svg/>",
+        };
+        static DANGER_DATA: IconData = IconData {
+            name: "danger",
+            shapes: INFO_SHAPES,
+            svg: "<svg/>",
+        };
+        let info = Icon::from_data(&INFO_DATA);
+        let success = Icon::from_data(&SUCCESS_DATA);
+        let warning = Icon::from_data(&WARNING_DATA);
+        let danger = Icon::from_data(&DANGER_DATA);
+
         assert_eq!(ToastIndicator::None.size(), 0.0);
         let glyphs = ToastGlyphs {
-            info: Icon::About,
-            success: Icon::ShieldCheck,
-            warning: Icon::Eye,
-            danger: Icon::Close,
+            info,
+            success,
+            warning,
+            danger,
         };
         let glyph = ToastIndicator::Glyph { size: 16.0, glyphs };
         assert_eq!(glyph.size(), 16.0);
-        assert_eq!(glyphs.get(ToastTone::Info), Icon::About);
-        assert_eq!(glyphs.get(ToastTone::Success), Icon::ShieldCheck);
-        assert_eq!(glyphs.get(ToastTone::Warning), Icon::Eye);
-        assert_eq!(glyphs.get(ToastTone::Danger), Icon::Close);
+        assert_eq!(glyphs.get(ToastTone::Info), info);
+        assert_eq!(glyphs.get(ToastTone::Success), success);
+        assert_eq!(glyphs.get(ToastTone::Warning), warning);
+        assert_eq!(glyphs.get(ToastTone::Danger), danger);
     }
 }

@@ -4,7 +4,7 @@
 use super::*;
 
 /// Empty strip between trigger and overlay surface on the axis that separates them.
-fn overlay_connector_box(trigger: LayoutBox, surface: LayoutBox) -> Option<LayoutBox> {
+pub fn overlay_connector_box(trigger: LayoutBox, surface: LayoutBox) -> Option<LayoutBox> {
     const MIN: f32 = 0.5;
     let x = trigger.x.min(surface.x);
     let y = trigger.y.min(surface.y);
@@ -74,9 +74,11 @@ impl UiWorld {
             && self.tree.detached_mounted.is_empty()
             && !self.nodes.has_widget_visuals()
             && self.overlays_a11y.triggered_overlays.is_empty()
-            && self.invalidation.menu_surfaces == 0
-            && self.invalidation.modal_frames == 0
-            && self.invalidation.list_leading_visuals == 0
+            && !self.has_visual_role(
+                crate::VisualRole::MENU_SURFACE
+                    .union(crate::VisualRole::MODAL_FRAME)
+                    .union(crate::VisualRole::LONE_TRAILING_SLOTS),
+            )
         {
             let record = self.record(id);
             if record.mount == crate::MountState::Mounted
@@ -89,7 +91,7 @@ impl UiWorld {
         self.motion_layout(id, &self.effective_layout_style(id))
     }
 
-    fn first_hittable_overlay_descendant(
+    pub(crate) fn first_hittable_overlay_descendant(
         &self,
         owner: StableNodeId,
         trigger_content: Option<StableNodeId>,
@@ -127,53 +129,22 @@ impl UiWorld {
     /// Gap between a hover-tracked trigger (`HoverCard` or hover-intent `Popover`)
     /// and its overlay; that strip is outside the subtree.
     fn overlay_connector_hit(&self, id: StableNodeId) -> Option<LayoutBox> {
-        if let Some(visual) = self.widget_visual_as::<crate::MenuSurfaceVisual>(id)
-            && visual.open
-            && !self.surface_closing(id)
-            && let Some(overlay) = visual.overlay
-            && (visual.kind == crate::MenuSurfaceKind::HoverCard || overlay.hover_bridge)
-            && self
-                .first_hittable_overlay_descendant(id, overlay.trigger_content)
-                .is_none()
+        if let Some(visual) = self.widget_visual_ref(id)
+            && let Some(connector) = visual.overlay_connector_box(id, self, None)
         {
-            let trigger = self.component_layout_box(id)?;
-            return overlay_connector_box(
-                self.project_input_bounds(id, trigger).unwrap_or(trigger),
-                crate::popover::overlay_surface_from_items(self, id, Some(&overlay)),
-            );
+            return Some(connector);
         }
 
         let mut child = id;
-        let owner = loop {
+        loop {
             let parent = self.parent_id(child)?;
-            if let Some(visual) = self.widget_visual_as::<crate::MenuSurfaceVisual>(parent) {
-                if !visual.open || self.surface_closing(parent) {
-                    return None;
-                }
-                let overlay = visual.overlay?;
-                if (visual.kind != crate::MenuSurfaceKind::HoverCard && !overlay.hover_bridge)
-                    || Some(child) == overlay.trigger_content
-                {
-                    return None;
-                }
-                if self.first_hittable_overlay_descendant(parent, overlay.trigger_content)
-                    != Some(id)
-                {
-                    return None;
-                }
-                break (parent, overlay);
+            if let Some(visual) = self.widget_visual_ref(parent)
+                && visual.is(crate::VisualRole::MENU_SURFACE)
+            {
+                return visual.overlay_connector_box(parent, self, Some(child));
             }
             child = parent;
-        };
-        let (parent, overlay) = owner;
-        // The card is viewport-fixed; the trigger is wherever the
-        // scroll offsets above it put its layout box.
-        let trigger = self.component_layout_box(parent)?;
-        overlay_connector_box(
-            self.project_input_bounds(parent, trigger)
-                .unwrap_or(trigger),
-            crate::popover::overlay_surface_from_items(self, parent, Some(&overlay)),
-        )
+        }
     }
 
     /// Build hit entries for `seeds` and their visible descendants. Each seed
@@ -361,7 +332,7 @@ impl UiWorld {
                 && parent_persp.is_none()
                 && !parent_backface_hidden
                 && !painted
-                && self.invalidation.confirm_modals == 0
+                && !self.has_visual_role(crate::VisualRole::DESCENDANT_ACTION_EFFECT)
             {
                 let used_pe = PointerEventsSpec::inherit_from(specified_pointer, parent_used_pe);
                 let hittable = visible
@@ -614,8 +585,8 @@ impl UiWorld {
             {
                 let overlay_menu = !self.overlays_a11y.triggered_overlays.is_empty()
                     && self
-                        .widget_visual_as::<crate::MenuSurfaceVisual>(id)
-                        .is_some_and(|v| v.open && v.overlay.is_some());
+                        .widget_visual_ref(id)
+                        .is_some_and(|v| v.triggered_menu_overlay(false).is_some());
                 if !overlay_menu {
                     child_clips.push((
                         LayoutBox {
@@ -635,20 +606,20 @@ impl UiWorld {
                 {
                     child_clips.push((layout, transform));
                 }
-                let modal_frames = self.invalidation.modal_frames != 0;
+                let modal_frames = self.has_visual_role(crate::VisualRole::MODAL_FRAME);
                 if modal_frames
-                    && let Some(crate::ModalFrameGeometry { surface, .. }) =
-                        self.modal_frame_geometry(id)
+                    && let Some(surface) = self
+                        .widget_visual_ref(id)
+                        .and_then(|v| v.surface_bounds_override(id, self))
                 {
                     reads_page = true;
                     child_clips.push((own_space(surface, page_origin()), transform));
                 }
                 if modal_frames
                     && let Some(parent_id) = self.parent_id(id)
-                    && let Some(modal) = self.widget_visual_as::<crate::ModalFrameVisual>(parent_id)
-                    && modal.slots.body == Some(id)
-                    && let Some(crate::ModalFrameGeometry { body, .. }) =
-                        self.modal_frame_geometry(parent_id)
+                    && let Some((_, Some(body))) = self
+                        .widget_visual_ref(parent_id)
+                        .and_then(|v| v.descendant_clip_rects(parent_id, self, id))
                 {
                     reads_page = true;
                     // Tested past the origin, which holds the sticky offset

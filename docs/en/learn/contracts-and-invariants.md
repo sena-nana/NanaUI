@@ -30,7 +30,7 @@ flowchart TD
 UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 ```
 
-- **What**: the single authority for tree topology, computed style, unscrolled layout, hit testing, focus, IME and accessibility is `UiWorld` (`nana-ui-runtime`); the single authority for the draw graph is `UiScene` (`nana-ui-scene`); the only on-screen painter is `SceneWgpuPainter` (`nana-ui`). The layout output `LayoutResult` is only a projection and is not a second tree authority; scroll offsets are never written back to Runtime layout boxes.
+- **What**: the single authority for tree topology, computed style, unscrolled layout, hit testing, focus, IME, and accessibility is `UiWorld` (`nana-ui-runtime`); shared extraction and paint IR belong to `nana-ui-scene-ir`; the draw graph belongs to `UiScene` (`nana-ui-scene`); the only on-screen painter is `SceneWgpuPainter` (`nana-ui-renderer`). `LayoutResult` is a projection, not a second tree authority, and scroll offsets never write back to Runtime layout boxes.
 - **Why**: once a "second tree" exists, layout, hit testing, animation, focus and accessibility must be synchronized both ways across two trees. That adds fixed overhead and can never fully line up under asynchronous input and transitions.
 - **Consequence of violation**: the guarantee that changes commit atomically through `MutationQueue` at the frame boundary breaks; queried geometry boxes diverge from the real hit and paint areas.
 - **How to verify**: the normal dependency graph from `cargo metadata` is strictly forward and acyclic (see [Modules and layers](/learn/modules-and-layers)); how the two authoring paths flow into the same tree is in [Authoring paths](/learn/authoring-paths).
@@ -99,6 +99,6 @@ Contracts one through nine all point to the same architecture review question:
 
 ## Read next
 
-- [Modules and layers](/learn/modules-and-layers): a full reading of the dependency graph of 26 crates
+- [Modules and layers](/learn/modules-and-layers): a full reading of the dependency graph of 35 crates
 - [Authoring paths](/learn/authoring-paths): how the two authoring paths flow into the same tree
 - [Evidence checklist](/learn/evidence-checklist): automated recheck commands for the nine contracts

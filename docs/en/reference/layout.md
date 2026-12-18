@@ -532,7 +532,7 @@ Gates in `world/tests/layout_foundations.rs`:
 - H: an `inline-flex` atom whose line boxes are all in descendants sits with the baseline of its first descendant line box on the line's baseline: a fixed box with a label below an empty container, a label wrapped into several lines inside a container (takes the first line, not the second), two inline labels each on its own line (takes the first), and a label inside a fixed-size container. A larger descendant font, the container above getting taller, and a larger font inside a fixed-size container each place the line again; a text change that does not move the first line moves no box. Each step matches cold layout item by item.
 - I: line boxes of an `Inline` flow start from the container's strut: when `line-height` equals the font size, an empty inline atom leaves the font's descent below it, and the default line height adds half a leading; a very short atom's top is no higher than the strut's ascent; a line occupied by a non-inline container child (`Flex` / `Grid` / `Layers`) alone has no strut; lines of a native paragraph likewise leave a gap below atoms.
 
-`nana-ui`'s `scene_paint/replaced_context_tests.rs` has two more: a host texture moving across contexts does not rebind
+`nana-ui-renderer`'s `scene_paint/replaced_context_tests.rs` has two more: a host texture moving across contexts does not rebind
 its texture; under all five fits the `url()` path and the host-texture path give the same target rect.
 
 Baseline: replaced content (including `IconVisual`) aligns by its bottom edge (`aligns_by_bottom_edge`), decided by layout, not by the painter correcting y. Inline formatting contexts (the line boxes of a native paragraph `InlineFlow`, and line boxes in an `Inline` context sharing a line with inline atoms) support CSS `vertical-align` (`baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, and signed `<length>` / `<percentage>` against the child's `line-height`, reading parent font ascent, descent, and x-height from the strut), and both read the same function `LayoutInputMap::atom_line_metrics` -> `resolve_atom_vertical_align`:
@@ -593,7 +593,7 @@ The host reports the sizes decoded from images. How big a `url(...)` image is, o
 - Remote images are loaded in buckets by the document's fetch host, and a size is handed only to the document of the target that painted it; an image one document's policy allows
   does not leak its size to another document. When the window is hidden and only an output is painting, the output target's records are taken.
 
-The host-side gates are in `nana-ui`'s `scene_paint/natural_size_tests.rs`: one case each for a data URL and a local HTTP image.
+The host-side gates are in `nana-ui-renderer`'s `scene_paint/natural_size_tests.rs`: one case each for a data URL and a local HTTP image.
 A box with no size set first has no area; once the image is ready and the host commits, it is laid out and painted at the decoded size; after that nothing more is reported.
 
 `GpuTextureView`'s HostTexture does not report. Such a texture is prepared by `painted_extent` by default, which is the paint
@@ -887,7 +887,7 @@ For a form such as `repeat(3, repeat(2, 1fr))`, the whole axis fails closed and 
 
 A whole-value `subgrid` (with optional `[line-name]` groups) inherits the resolved track sizes and gaps from the parent grid across the item's span, adjusting boundary tracks for the subgrid's own `border` / `padding` / `margin` and compensating for custom subgrid `gap` deltas. When the parent has no tracks it computes to `none`. No auto tracks are invented.
 
-Mixing `subgrid` with explicit track tokens, such as `subgrid 80px`, emits a build-time CSS migration warning and records [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout.rs).
+Mixing `subgrid` with explicit track tokens, such as `subgrid 80px`, emits a build-time CSS migration warning and records [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout/mod.rs).
 
 When you build `LayoutStyle { display: Grid }` directly, without going through `nana-ui-css` property lowering, `align-items` defaults to `start`. Hand-written tests rely on this. `Default` cannot tell "not written" from an explicit `start` by display. Parsed through `display:grid`, it writes `stretch`.
 
@@ -1089,7 +1089,7 @@ Cancellation fires when the painter is dropped and when an image goes 120 consec
 
 The body cap is the smaller of 8 MB and `FetchPolicy.max_response_bytes`.
 
-A relative path prefers the document or a host-set base. See [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/scene_paint/image_url.rs). When unset, the installed and portable builds are relative to `ApplicationPaths::runtime_resources()`. A development layout, and an embedding host with no application paths, is relative to the process cwd.
+A relative path prefers the document or a host-set base. See [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/scene_paint/image_url.rs). When unset, the installed and portable builds are relative to `ApplicationPaths::runtime_resources()`. A development layout, and an embedding host with no application paths, is relative to the process cwd.
 
 The jail for an absolute path and for `file:` is unchanged. A host base is used when there is one, otherwise the cwd.
 
@@ -1228,9 +1228,9 @@ Cycles and depth are capped at 16. Imported rules merge into the same cascade. A
 
 At build time `nana-ui-css` lowers `@media` preludes into backend-neutral `nana_ui_core::MediaQueryList` values evaluated under CSS Media Queries Level 4 strong Kleene 3-valued logic (`Some(true)` / `Some(false)` / `None`), attached via `Sheet::with_media` and `SheetMediaQuery`. At runtime, `media_env_signal()` reacts to `MediaEnv` updates (viewport size, resolution, color scheme, reduced motion, contrast, hover/pointer) without ever rescanning CSS text.
 
-**`@font-face`.** Supports `font-family`, `src` (`url(...)`, `local(...)`, and optional `format(...)`), `font-weight` (single weight or range such as `200 700`), and `font-style`. At build time it lowers into `nana_ui_core::FontFaceRule` carried on `Sheet::with_font_faces` (attached to the root via `El::sheet(&SHEET)`); the host loads and registers faces into the shared `FontSystem` via [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs) / `drain_world_font_faces` from local files inside the jail, `nana://res/` packages, or `data:` URLs.
+**`@font-face`.** Supports `font-family`, `src` (`url(...)`, `local(...)`, and optional `format(...)`), `font-weight` (single weight or range such as `200 700`), and `font-style`. At build time it lowers into `nana_ui_core::FontFaceRule` carried on `Sheet::with_font_faces` (attached to the root via `El::sheet(&SHEET)`); the host loads and registers faces into the shared `FontSystem` via [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs) / `drain_world_font_faces` from local files inside the jail, `nana://res/` packages, or `data:` URLs.
 
-Direct host registration also remains available via [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/nana_text.rs) (with `HostFontScope` for grouped replacement) or [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs). The per-file cap is 8 MiB (`MAX_FONT_FACE_BYTES`) and the cumulative cap across registered faces is 16 MiB (`MAX_REGISTERED_FONT_BYTES`).
+Direct host registration also remains available via [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-headless/src/nana_text.rs) (with `HostFontScope` for grouped replacement) or [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs). The per-file cap is 8 MiB (`MAX_FONT_FACE_BYTES`) and the cumulative cap across registered faces is 16 MiB (`MAX_REGISTERED_FONT_BYTES`).
 
 **`@supports`.** Evaluated at parse time against the engine's `is_supported_declaration`. When a branch matches, its inner rules merge into the cascade and compile normally in views; unknown or unsupported predicates fail closed.
 

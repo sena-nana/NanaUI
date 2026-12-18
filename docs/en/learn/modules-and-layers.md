@@ -1,166 +1,158 @@
-# Modules and Layers
+# Modules and layers
 
-This chapter answers three basic questions: **which layer each of the 26 crates under `crates/` (25 workspace members + standalone `nana-icons-tabler`) sits in**, **how dependency edges flow in one direction**, and **how to verify the layering yourself with a single command**. After reading it you should be able to draw the dependency map of the whole repository in your head and decide at once whether a new dependency should be added.
-
-Layering in NanaUI is not formalism. It uses compile-time visibility to hold three lines: **there is only one authoritative retained tree**, **each supporting engine has only one implementation**, and **the core tree and the scene are neutral to the graphics backend**. Once a dependency direction is inverted, a second authority follows.
-
-## Key conclusions
-
-The normal dependencies across the 26 crates under `crates/` all flow one way, from upper layer to lower layer, and are **strictly acyclic**. The product rendering path has four layers:
+This chapter answers three basic questions: **what each of the 35 crates under `crates/` owns**, **why dependencies flow in only one direction**, and **how to verify the current graph with one command**. Thirty-four crates belong to the root workspace; `nana-icons-tabler` is a standalone workspace.
 
 ```mermaid
-flowchart BT
-  L0["Level 0<br/>diagnostics · svg-raster · package · view-schema"]
-  L1["Level 1<br/>nana-ui-core"]
-  L2["Level 2<br/>text · css · charts · input · gpu"]
-  L3["Level 3<br/>platform · app-icon · frame-exchange · view-codegen · diagram"]
-  L4["Level 4<br/>window · view-macros · sfc"]
-  L5["Level 5<br/>nana-ui-runtime"]
-  L6["Level 6<br/>nana-ui-scene"]
-  L7["Level 7<br/>nana-ui"]
-  L8["Level 8<br/>packager · ui-dev · ui-devtools · viewport3d"]
-  L0 --> L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
+flowchart TB
+  App["Application"] --> Facade["nana-ui<br/>thin umbrella facade"]
+  Facade --> Host["nana-ui-host-desktop<br/>desktop host"]
+  Facade --> Renderer["nana-ui-renderer<br/>WGPU paint and output"]
+  Facade --> Shell["nana-ui-shell<br/>shell and workspace"]
+  Facade --> Widgets["nana-ui-widgets<br/>composite controls"]
+  Facade --> Editor["nana-ui-code-editor<br/>code and rich-text editors"]
+
+  Host --> Renderer
+  Host --> AccessKit["nana-ui-accesskit<br/>AccessKit projection"]
+  Host --> Window["nana-window<br/>native windows"]
+  Renderer --> Scene["nana-ui-scene<br/>UiScene and FramePlan"]
+  Renderer --> Headless["nana-ui-headless<br/>document and program driver"]
+  Renderer --> GPU["nana-gpu<br/>GPU contracts"]
+
+  Headless --> Runtime["nana-ui-runtime<br/>UiWorld retained tree"]
+  Headless --> Scene
+  Scene --> IR["nana-ui-scene-ir<br/>shared extraction and paint IR"]
+  Shell --> Widgets
+  Widgets --> Runtime
+  Editor --> Runtime
+  Runtime --> IR
+  Runtime --> Core["nana-ui-core<br/>style, theme, geometry, motion"]
+  Runtime --> Text["nana-text<br/>single text engine"]
+  Runtime --> Input["nana-ui-input<br/>canonical input"]
+  IR --> Core
+  IR --> Text
+  AccessKit --> Runtime
 ```
 
-- The dependency table of `nana-ui-core` contains no `runtime`, `scene`, or `nana-ui`.
-- The dependency table of `nana-ui-scene` contains no `nana-ui`, no `nana-ui-charts`, and no GPU crate.
-- The whole dependency graph sorts topologically; there are no cycles.
+## Three architectural invariants
 
-`dev-dependencies` used only for unit tests and benchmarks have a few edges that point "up" to the host layer. They are listed separately in [Dev edges and exceptions](#dev-edges-and-exceptions) at the end and take no part in the layering of product binaries.
+- **One authoritative retained tree**: `UiWorld` lives in `nana-ui-runtime`. Controls, text, input, focus, IME, and accessibility semantics all work around it; upper crates never keep a second tree.
+- **One scene and text authority**: Runtime emits `nana-ui-scene-ir`, Scene builds `UiScene`, and `nana-text` is the only measurement, shaping, and text-layout engine.
+- **Boundaries are enforced by dependency direction**: Scene never depends on Runtime or WGPU; Runtime never depends back on widgets, shell, or code-editor; CSS enters only at build time through `view-codegen`.
 
-## How to verify with a command
+## Five responsibility groups
 
-All layering readings come from one standard command run at the workspace root:
+### 1. Product spine (12)
+
+`nana-ui`, `nana-ui-host-desktop`, `nana-ui-renderer`, `nana-ui-scene`, `nana-ui-scene-ir`, `nana-ui-headless`, `nana-ui-accesskit`, `nana-ui-shell`, `nana-ui-widgets`, `nana-ui-code-editor`, `nana-ui-runtime`, `nana-ui-core`.
+
+These crates split one retained UI product into reusable host boundaries: Core owns shared data; Runtime owns the tree; Widgets/Shell/Editor compose controls; Scene IR and Scene emit pure data; Renderer and Host connect GPU and desktop windows; AccessKit and Headless support headless and non-desktop hosts.
+
+### 2. Engines and platform contracts (9)
+
+`nana-text`, `nana-ui-css`, `nana-ui-input`, `nana-gpu`, `nana-frame-exchange`, `nana-window`, `nana-ui-platform`, `nana-path`, `nana-diagnostics`.
+
+They own text, CSS, input, GPU, frame exchange, native windows, platform services, path spelling, and diagnostics. Upper layers call these contracts instead of copying their implementations.
+
+### 3. Authoring toolchain (4)
+
+`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` / `nana-ui-sfc`.
+
+`view!` and `.vue` share one control table and one code generator. The CSS parser runs at build time and emits ordinary Style Model data and view-function calls.
+
+### 4. Rich content and assets (8)
+
+`nana-ui-charts`, `nana-ui-diagram`, `nana-ui-viewport3d`, `nana-svg-raster`, `nana-icons-tabler`, `nana-app-icon`, `nana-package`, `nana-packager`.
+
+These crates provide charts, Mermaid, 3D, SVG, icon catalogs, application icons, and packaging. None owns a UI tree or a second product paint pipeline.
+
+### 5. Development and testing (2)
+
+`nana-ui-dev` owns debug-only hot reload. `nana-ui-devtools` owns headless sessions, inspection, and offscreen snapshots. CPU pixel readback is allowed only in devtools' offscreen path.
+
+## How dependencies flow
+
+The 34 root-workspace crates under `crates/` declare **142 normal path-dependency edges** (including optional dependencies). The standalone `nana-icons-tabler → nana-ui-core` adds one more, for **143 total**. Every edge points from an upper layer to a lower layer and the graph is acyclic. `dev-dependencies` are not product edges.
+
+Verify the graph with:
 
 ```bash
-cargo metadata --format-version 1
+cargo metadata --format-version 1 --no-deps --locked
 ```
 
-`resolve.nodes` and package manifests in the output list each package's declared and resolved dependencies along with `dep_kinds` (which distinguish `normal`, `dev`, and `build` precisely). Filtering the `normal` dependency edges from the 25 workspace members to path packages inside `crates/` yields **63 member-declared normal edges** (62 among the 25 members plus 1 optional edge `nana-ui → nana-icons-tabler`); the standalone `nana-icons-tabler/Cargo.toml` adds 1 edge to `nana-ui-core`, for **64** across all 26 crates.
-
-## Dependency level table (Level 0 → Level 8)
-
-```mermaid
-flowchart LR
-  Core["nana-ui-core<br/>shared contracts"] --> Runtime["nana-ui-runtime<br/>UiWorld"] --> Scene["nana-ui-scene<br/>UiScene"] --> Host["nana-ui<br/>host adapter and painter"]
-  Text["nana-text"] --> Runtime
-  Input["nana-ui-input"] --> Runtime
-  GPU["nana-gpu / frame-exchange"] --> Host
-  Platform["nana-ui-platform / nana-window"] --> Host
-```
-
-The table below groups crates by dependency depth and satisfies one strict invariant: **every non-optional normal dependency edge points to a crate with a smaller level number**. The only two same-level dependencies are both feature-gated optional dependencies: `nana-app-icon → nana-ui-platform` (level 3, `runtime` feature, `,22`) and `nana-ui-dev → nana-ui-devtools` (level 8, `headless` feature, `,36`).
-
-| Level | Crate | Direct in-workspace dependencies (normal) | Core role |
-| --- | --- | --- | --- |
-| 0 | `nana-diagnostics` | — | Framework diagnostics foundation: `event!` / `metric!` / `fault!` / `span!` |
-| 0 | `nana-svg-raster` | — | CPU-side SVG rasterization utility |
-| 0 | `nana-package` | — | Runtime read-only model of resource packs (`.nrpack`) and manifests |
-| 0 | `nana-ui-view-schema` | — | The single schema table of built-in controls for declarative views |
-| 1 | `nana-ui-core` | `nana-diagnostics` | Shared foundation contracts: Style Model, theme, geometry, WorkspaceModel, Motion IR, `WorkCounters` |
-| 2 | `nana-text` | `nana-ui-core`; optional `nana-svg-raster` (`svg` feature) | Text measurement, OpenType shaping, glyph placement/optional rasterization, and retained text layout (the product's single layout authority for text) |
-| 2 | `nana-ui-css` | `nana-ui-core` | The single implementation of CSS parsing, selector matching, and cascade |
-| 2 | `nana-ui-charts` | `nana-ui-core` | Chart model, scales, and GPU mark arrays |
-| 2 | `nana-ui-input` | `nana-ui-core`, `nana-diagnostics` | Canonical input events, sequencer, bounded endpoints, and `HostServices` |
-| 2 | `nana-gpu` | `nana-diagnostics` | GPU backend contract: `GpuContext` / `FrameContext` / `GpuTexture` |
-| 2 (standalone) | `nana-icons-tabler` | `nana-ui-core` (path dependency, not a workspace member) | Generated catalog of Tabler vector icon constants |
-| 3 | `nana-ui-platform` | `nana-ui-core`, `nana-ui-input`, `nana-diagnostics` | Platform-neutral window, path normalization, and screen color-sampler contract (also re-exports input) |
-| 3 | `nana-app-icon` | `nana-ui-platform` (optional, `runtime` feature) | Default application icon and icon encoding for three platforms |
-| 3 | `nana-frame-exchange` | `nana-gpu` | Cross-thread bounded latest-frame exchange pool |
-| 3 | `nana-ui-view-codegen` | `nana-ui-core`, `nana-ui-css`, `nana-ui-view-schema` | Code generator for `view!` and `.vue` (invokes the CSS engine at build time) |
-| 3 | `nana-ui-diagram` | `nana-ui-core`, `nana-ui-charts` | Native Mermaid diagram engine: 34 families (`DiagramKind::ALL`) parsing, layered layout, and theme-neutral vector display lists |
-| 4 | `nana-window` | `nana-ui-core`, `nana-ui-platform`, `nana-diagnostics` | Native window handles, system materials, client-area chrome, scaling, parented auxiliary windows, `WebSurface` |
-| 4 | `nana-ui-view-macros` | `nana-ui-view-codegen` | `view!` / `css!` / `stylesheet!` procedural macros |
-| 4 | `nana-ui-sfc` | `nana-ui-view-codegen` | Build-time compiler for `.vue` single-file components (Rust script) |
-| 5 | `nana-ui-runtime` | `nana-diagnostics`, `nana-ui-core`, `nana-text`, `nana-ui-input`, `nana-ui-view-schema`, optional `nana-ui-charts` / `nana-ui-diagram` / `nana-ui-view-macros` | **The `UiWorld` retained-tree authority**, built-in controls, 5-context layout engine, input routing, Shell/Dock/AreaLayout |
-| 6 | `nana-ui-scene` | `nana-diagnostics`, `nana-ui-core`, `nana-ui-runtime`, optional `nana-text` (benchmark) | `UiScene` retained drawing graph and `FramePlan` (no WGPU, no `nana-ui-charts`) |
-| 7 | `nana-ui` | Required: `nana-diagnostics`, `nana-text`, `nana-ui-core`, `nana-ui-input`, `nana-ui-platform`, `nana-ui-runtime`, `nana-ui-scene`; Optional: `nana-app-icon`, `nana-frame-exchange`, `nana-gpu`, `nana-icons-tabler`, `nana-package`, `nana-svg-raster`, `nana-ui-charts`, `nana-window` | Host adapter, `SceneWgpuPainter`, `run_runtime` (`default = []`) |
-| 8 | `nana-packager` | `nana-app-icon`, `nana-package` | CLI for application packaging and tamper-check verification |
-| 8 | `nana-ui-dev` | `nana-ui`, `nana-ui-core`, optional `nana-ui-devtools` / `nana-ui-sfc` | Development-time hot reload tool (debug builds only) |
-| 8 | `nana-ui-devtools` | `nana-ui-core`, optional `nana-gpu` / `nana-ui` / `nana-ui-platform` / `nana-ui-scene` | Development-time structured diagnostic recording and headless Agent sessions |
-| 8 | `nana-ui-viewport3d` | `nana-gpu`, `nana-ui` | Optional 3D preview viewport: orbit camera, glTF, lighting, ray picking, and `TextureSlot` output |
-
-::: tip The level number is dependency depth, not "importance"
-`nana-ui-core` sits at level 1, yet it is the most central data contract in the framework. A larger level number means the crate is closer to the host assembly layer and the application entry point.
-:::
-
-## Five functional groups
-
-1. **Product rendering path (the skeleton of a frame)**: `input (Rust / .vue dialect) → nana-ui-core → nana-ui-runtime → nana-ui-scene → nana-ui → host Surface`.
-2. **Supporting engines and domain models (each a single authority)**:
-   - Text engine: `nana-text` (measured by `runtime`, painted/rasterized by `nana-ui`).
-   - CSS engine: `nana-ui-css` (consumed only by the build-time `view-codegen`; `runtime`, `scene`, and `nana-ui` do not depend on it).
-   - Chart model: `nana-ui-charts` (consumed by `runtime`, `diagram`, and the `nana-ui` pipelines; removed from `scene`).
-   - Mermaid diagram engine: `nana-ui-diagram` (pure CPU parsing/layout/vector display lists, consumed on demand by `runtime` under `rich-text` / `diagram`).
-   - Input contract: `nana-ui-input` (re-exported through `platform`, routed by `runtime` as its only consumer).
-   - GPU contract: `nana-gpu` (consumed by `nana-ui`, `frame-exchange`, and `devtools`).
-   - Native windows: `nana-window` (built on `core` + `platform` at L4, called only by the `nana-ui` host layer).
-3. **Declarative view compilation toolchain**: `nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` and `nana-ui-sfc` (see [Authoring Toolchain](/learn/toolchain)).
-4. **Assets, icons, 3D, and packaging for distribution**: `nana-svg-raster`, `nana-app-icon`, `nana-icons-tabler`, `nana-ui-viewport3d`, `nana-package` (runtime read side), `nana-packager` (build-time write side).
-5. **Development and automated verification tools**: `nana-ui-dev` (hot reload), `nana-ui-devtools` (headless Agent sessions and pixel/semantic snapshots).
-
-## Complete list of the 64 normal dependency edges
+In `packages[].dependencies`, entries with a local `path` and `kind = null` are normal dependencies; `kind = "dev"` belongs only to tests.
 
 ```text
-nana-diagnostics     → (no workspace dependencies)
-nana-svg-raster      → (no workspace dependencies)
-nana-package         → (no workspace dependencies)
-nana-ui-view-schema  → (no workspace dependencies)
-nana-icons-tabler    → nana-ui-core (standalone package; trimmed by the linker on reference)
-nana-ui-core         → nana-diagnostics
-nana-text            → nana-ui-core; optional nana-svg-raster (`svg` feature)
-nana-ui-css          → nana-ui-core
-nana-ui-charts       → nana-ui-core
-nana-ui-input        → nana-ui-core, nana-diagnostics
-nana-gpu             → nana-diagnostics
-nana-ui-platform     → nana-ui-core, nana-ui-input, nana-diagnostics
-nana-app-icon        → nana-ui-platform (optional, feature `runtime`)
-nana-frame-exchange  → nana-gpu
-nana-ui-view-codegen → nana-ui-core, nana-ui-css, nana-ui-view-schema
-nana-ui-diagram      → nana-ui-core, nana-ui-charts
-nana-window          → nana-ui-core, nana-ui-platform, nana-diagnostics
-nana-ui-view-macros  → nana-ui-view-codegen
-nana-ui-sfc          → nana-ui-view-codegen
-nana-ui-runtime      → nana-diagnostics, nana-ui-core, nana-text, nana-ui-input, nana-ui-view-schema,
-                       nana-ui-charts (optional), nana-ui-diagram (optional), nana-ui-view-macros (optional)
-nana-ui-scene        → nana-diagnostics, nana-ui-core, nana-ui-runtime,
-                       nana-text (benchmark feature, optional)
-nana-ui              → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input, nana-ui-platform,
-                       nana-ui-runtime, nana-ui-scene,
-                       nana-app-icon (optional), nana-frame-exchange (optional), nana-gpu (optional),
-                       nana-icons-tabler (optional), nana-package (optional), nana-svg-raster (optional),
-                       nana-ui-charts (optional), nana-window (optional)
-nana-ui-viewport3d   → nana-gpu, nana-ui
-nana-packager        → nana-app-icon, nana-package
-nana-ui-dev          → nana-ui, nana-ui-core, nana-ui-devtools (optional, feature `headless`),
-                       nana-ui-sfc (optional, feature `templates`)
-nana-ui-devtools     → nana-ui-core, nana-gpu (optional), nana-ui (optional),
-                       nana-ui-platform (optional), nana-ui-scene (optional)
+nana-app-icon          → nana-ui-platform [optional]
+nana-diagnostics       → (no workspace dependency)
+nana-frame-exchange    → nana-gpu
+nana-gpu               → nana-diagnostics
+nana-icons-tabler      → nana-ui-core (standalone workspace)
+nana-package           → (no workspace dependency)
+nana-packager          → nana-app-icon, nana-package
+nana-path              → (no workspace dependency)
+nana-svg-raster        → (no workspace dependency)
+nana-text              → nana-ui-core, nana-svg-raster [optional]
+nana-ui                → nana-diagnostics, nana-frame-exchange [optional], nana-gpu [optional],
+                         nana-package [optional], nana-text, nana-ui-accesskit [optional],
+                         nana-ui-charts [optional], nana-ui-code-editor, nana-ui-core,
+                         nana-ui-headless, nana-ui-host-desktop [optional], nana-ui-input,
+                         nana-ui-platform, nana-ui-renderer [optional], nana-ui-runtime,
+                         nana-ui-scene, nana-ui-scene-ir, nana-ui-shell, nana-ui-widgets,
+                         nana-window [optional]
+nana-ui-accesskit      → nana-ui-core, nana-ui-runtime
+nana-ui-charts         → nana-ui-core
+nana-ui-code-editor    → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input,
+                         nana-ui-runtime, nana-ui-scene-ir
+nana-ui-core           → nana-diagnostics
+nana-ui-css            → nana-ui-core
+nana-ui-dev            → nana-ui, nana-ui-core, nana-ui-sfc [optional]
+nana-ui-devtools       → nana-gpu [optional], nana-text, nana-ui-accesskit [optional],
+                         nana-ui-core, nana-ui-headless [optional], nana-ui-platform [optional],
+                         nana-ui-renderer [optional], nana-ui-runtime, nana-ui-scene [optional],
+                         nana-ui-scene-ir [optional], nana-ui-shell [optional], nana-ui-widgets [optional]
+nana-ui-diagram        → nana-ui-core
+nana-ui-headless       → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input,
+                         nana-ui-platform, nana-ui-runtime, nana-ui-scene, nana-ui-scene-ir
+nana-ui-host-desktop   → nana-app-icon, nana-diagnostics, nana-frame-exchange, nana-gpu,
+                         nana-text, nana-ui-accesskit, nana-ui-code-editor [optional],
+                         nana-ui-core, nana-ui-headless, nana-ui-input, nana-ui-platform,
+                         nana-ui-renderer, nana-ui-runtime, nana-ui-scene, nana-ui-scene-ir,
+                         nana-ui-shell, nana-window
+nana-ui-input          → nana-diagnostics, nana-ui-core
+nana-ui-platform       → nana-diagnostics, nana-path, nana-ui-core, nana-ui-input
+nana-ui-renderer       → nana-diagnostics, nana-frame-exchange, nana-gpu, nana-package [optional],
+                         nana-svg-raster [optional], nana-text, nana-ui-charts [optional],
+                         nana-ui-core, nana-ui-headless, nana-ui-input, nana-ui-platform,
+                         nana-ui-runtime, nana-ui-scene, nana-ui-scene-ir
+nana-ui-runtime        → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input,
+                         nana-ui-scene-ir, nana-ui-view-macros [optional], nana-ui-view-schema
+nana-ui-scene          → nana-diagnostics, nana-ui-core, nana-ui-scene-ir
+nana-ui-scene-ir       → nana-text, nana-ui-core
+nana-ui-sfc            → nana-ui-view-codegen
+nana-ui-shell          → nana-diagnostics, nana-ui-core, nana-ui-input, nana-ui-platform,
+                         nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema, nana-ui-widgets
+nana-ui-view-codegen   → nana-ui-core, nana-ui-css, nana-ui-view-schema
+nana-ui-view-macros    → nana-ui-view-codegen
+nana-ui-view-schema    → (no workspace dependency)
+nana-ui-viewport3d     → nana-gpu, nana-ui-core, nana-ui-host-desktop [optional],
+                         nana-ui-renderer, nana-ui-runtime
+nana-ui-widgets        → nana-diagnostics, nana-text, nana-ui-charts [optional], nana-ui-core,
+                         nana-ui-diagram [optional], nana-ui-input, nana-ui-platform,
+                         nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema
+nana-window            → nana-diagnostics, nana-ui-core, nana-ui-platform
 ```
 
-## Dev edges and exceptions
+## Three questions before adding a dependency
 
-The following `dev-dependencies` serve only each crate's own integration tests and benchmarks and never enter any product build artifact:
+1. Would it introduce a second retained tree, text engine, CSS engine, or GPU owner?
+2. Would the arrow reverse an established boundary, such as Runtime depending on widgets or Scene depending on WGPU?
+3. Could the capability stay in the consumer, build tool, or upper host instead of moving into a shared contract?
 
-```text
-nana-text           → nana-ui-core (dev, bundled-fonts test corpus)
-nana-ui-scene       → nana-text, nana-ui-core, nana-ui-input (dev, building benchmarks and scene tests)
-nana-packager       → nana-ui-platform (dev)
-nana-ui-dev         → nana-ui-platform, nana-ui-runtime, nana-ui-scene (dev)
-nana-ui-devtools    → nana-ui, nana-ui-platform (dev)
-nana-ui             → nana-ui-platform (dev)
-nana-ui-diagram     → nana-ui-core (dev)
-nana-ui-viewport3d  → nana-ui-platform (dev)
-```
+If all three answers are no, check whether it belongs in an existing capability island; otherwise draw the boundary in Mermaid before changing `Cargo.toml`.
 
-## Three rules of thumb for learners
+## Continue reading
 
-1. **To find the authoritative implementation of something, look at the dependency table first**: `nana-ui-runtime` depends on `nana-text` and not the other way around, so the text layout authority is `nana-text`. `nana-ui` sits at level 7 and depends on every subsystem, so it is the host assembly layer, not the authority for the tree or for style.
-2. **A reverse dependency breeds a second authority**: if `nana-ui-core` ever depended on `nana-ui-runtime`, the foundation contract layer would couple to the internal structure of the retained tree and the layering barrier would fail.
-3. **A crate's level determines what it can see**: `nana-ui-css` at level 2 cannot see the tree or windows, so it cannot quietly measure containers inside the CSS engine. `nana-ui-scene` at level 6 cannot see `nana-gpu`, so the drawing graph is decoupled from WGPU by construction.
-
-## Read next
-
-- [Contracts and Invariants](/learn/contracts-and-invariants): the nine core architecture contracts that the layering protects
-- [26-Crate Coverage Matrix](/learn/coverage-matrix): quick reference for each crate's key entry types and source anchors
-- [Architecture Contracts (Reference)](/reference/architecture): the full boundary contracts for maintainers
+- [35-crate coverage matrix](/learn/coverage-matrix): responsibility, primary chapter, and key entry points for each crate.
+- [Contracts and invariants](/learn/contracts-and-invariants): the architecture guarded by these layers.
+- [Runtime overview](/architecture/): the end-to-end flow from input to pixels.
+- [Architecture contracts](/reference/architecture): the maintainer-facing boundary specification.

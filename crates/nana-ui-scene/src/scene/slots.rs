@@ -20,14 +20,13 @@ pub(super) fn collection_slot(namespace: u32, index: usize) -> u64 {
 /// `::selection` fills share the custom-render slot's paint layer so they stay
 /// behind the glyphs, but live in their own namespace so the two cannot
 /// overwrite each other's key.
-pub(super) const DOCUMENT_TEXT_SELECTION: u32 =
-    nana_ui_runtime::scene_contract::DOCUMENT_TEXT_SELECTION_NS;
+pub(super) const DOCUMENT_TEXT_SELECTION: u32 = nana_ui_scene_ir::DOCUMENT_TEXT_SELECTION_NS;
 
 /// Inline objects of a rich text node, one slot per object in text order.
-pub(super) const TEXT_INLINE_OBJECTS: u32 = nana_ui_runtime::scene_contract::TEXT_INLINE_OBJECTS_NS;
+pub(super) const TEXT_INLINE_OBJECTS: u32 = nana_ui_scene_ir::TEXT_INLINE_OBJECTS_NS;
 
 /// A rich text editor's caret, over its glyphs.
-pub(super) const TEXT_EDITOR_CARET: u32 = nana_ui_runtime::scene_contract::TEXT_EDITOR_CARET_NS;
+pub(super) const TEXT_EDITOR_CARET: u32 = nana_ui_scene_ir::TEXT_EDITOR_CARET_NS;
 
 /// Rich text span backgrounds share the document selection's paint layer
 /// below every selection: one batch per span, indices up to the document
@@ -66,10 +65,8 @@ pub(super) fn is_scrollbar_chrome_slot(slot: u64) -> bool {
 }
 
 /// A scroll view whose bars can show; it paints them over its descendants.
-pub(super) fn has_scrollbar_chrome(node: &ExtractedNode) -> bool {
-    node.widget_paint
-        .as_deref()
-        .is_some_and(|paint| paint.role.contains(VisualRole::SCROLLBAR_CHROME))
+pub(super) fn has_scrollbar_chrome(node: &SceneNodeMeta) -> bool {
+    node.flags.contains(NodeMetaFlags::HAS_SCROLLBAR_CHROME)
 }
 
 pub(super) fn is_triggered_overlay_surface(id: PrimitiveId) -> bool {
@@ -77,13 +74,11 @@ pub(super) fn is_triggered_overlay_surface(id: PrimitiveId) -> bool {
 }
 
 /// Whether `child` draws the trigger of the triggered menu `menu`.
-pub(super) fn is_trigger_content(menu: &ExtractedNode, child: StableNodeId) -> bool {
-    menu.widget_paint
-        .as_deref()
+pub(super) fn is_trigger_content(menu: &SceneNodeMeta, child: StableNodeId) -> bool {
+    menu.widget_meta()
         .and_then(|w| w.floating_overlay.as_ref())
         .is_some_and(|overlay| {
-            overlay.kind
-                == nana_ui_runtime::scene_contract::WidgetFloatingOverlayKind::TriggeredSurface
+            overlay.kind == nana_ui_scene_ir::WidgetFloatingOverlayKind::TriggeredSurface
                 && overlay.trigger_content == Some(child)
         })
 }
@@ -104,8 +99,11 @@ impl VisualNode {
 
 pub(super) fn primitive_visual_node(nodes: &SceneNodes, primitive: &ScenePrimitive) -> VisualNode {
     let is_overlay = nodes.get(&primitive.node).is_some_and(|node| {
-        if let Some(paint) = node.widget_paint.as_deref()
-            && nana_ui_runtime::scene_contract::is_floating_overlay_slot(paint, primitive.id.slot)
+        if let Some(kind) = node
+            .widget_meta()
+            .and_then(|w| w.floating_overlay.as_ref())
+            .map(|o| o.kind)
+            && is_floating_overlay_kind_slot(kind, primitive.id.slot)
         {
             return true;
         }
@@ -118,15 +116,30 @@ pub(super) fn primitive_visual_node(nodes: &SceneNodes, primitive: &ScenePrimiti
     }
 }
 
+fn is_floating_overlay_kind_slot(
+    kind: nana_ui_scene_ir::WidgetFloatingOverlayKind,
+    slot: u64,
+) -> bool {
+    match kind {
+        nana_ui_scene_ir::WidgetFloatingOverlayKind::TriggeredSurface => {
+            slot == TRIGGERED_OVERLAY_SURFACE_SLOT
+        }
+        nana_ui_scene_ir::WidgetFloatingOverlayKind::AttachedPopup => {
+            nana_ui_scene_ir::is_select_menu_slot(slot)
+        }
+        nana_ui_scene_ir::WidgetFloatingOverlayKind::EditorPopup => {
+            nana_ui_scene_ir::is_editor_overlay_slot(slot)
+        }
+    }
+}
+
 fn resolve_scene_overlay_mount(
     nodes: &SceneNodes,
-    node: &ExtractedNode,
+    node: &SceneNodeMeta,
     mount: nana_ui_core::OverlayMount,
-) -> nana_ui_runtime::scene_contract::VisualParent {
+) -> nana_ui_scene_ir::VisualParent {
     match mount {
-        nana_ui_core::OverlayMount::TopLayer => {
-            nana_ui_runtime::scene_contract::VisualParent::TopLayer
-        }
+        nana_ui_core::OverlayMount::TopLayer => nana_ui_scene_ir::VisualParent::TopLayer,
         nana_ui_core::OverlayMount::NearestModal => {
             let mut cursor = node.parent;
             let mut depth = 0usize;
@@ -139,25 +152,25 @@ fn resolve_scene_overlay_mount(
                     break;
                 };
                 if SceneTraits::has(ancestor, SceneTraits::STACKING_BOUNDARY) {
-                    return nana_ui_runtime::scene_contract::VisualParent::Modal(ancestor_id);
+                    return nana_ui_scene_ir::VisualParent::Modal(ancestor_id);
                 }
                 cursor = ancestor.parent;
             }
-            nana_ui_runtime::scene_contract::VisualParent::Root
+            nana_ui_scene_ir::VisualParent::Root
         }
         nana_ui_core::OverlayMount::Inline => {
             let Some(parent_id) = node.parent else {
-                return nana_ui_runtime::scene_contract::VisualParent::Root;
+                return nana_ui_scene_ir::VisualParent::Root;
             };
             let Some(parent) = nodes.get(&parent_id) else {
-                return nana_ui_runtime::scene_contract::VisualParent::Root;
+                return nana_ui_scene_ir::VisualParent::Root;
             };
             if SceneTraits::has(parent, SceneTraits::SPLITS_CHILDREN)
                 && !is_trigger_content(parent, node.id)
             {
-                nana_ui_runtime::scene_contract::VisualParent::Overlay(parent_id)
+                nana_ui_scene_ir::VisualParent::Overlay(parent_id)
             } else {
-                nana_ui_runtime::scene_contract::VisualParent::Node(parent_id)
+                nana_ui_scene_ir::VisualParent::Node(parent_id)
             }
         }
     }
@@ -165,29 +178,23 @@ fn resolve_scene_overlay_mount(
 
 pub(super) fn effective_visual_parent(
     nodes: &SceneNodes,
-    node: &ExtractedNode,
-) -> Option<nana_ui_runtime::scene_contract::VisualParent> {
-    node.visual_parent.or_else(|| {
+    node: &SceneNodeMeta,
+) -> Option<nana_ui_scene_ir::VisualParent> {
+    node.visual_parent().or_else(|| {
         let parent_id = node.parent?;
         let parent = nodes.get(&parent_id)?;
         (SceneTraits::has(parent, SceneTraits::SPLITS_CHILDREN)
             && !is_trigger_content(parent, node.id))
-        .then_some(nana_ui_runtime::scene_contract::VisualParent::Overlay(
-            parent_id,
-        ))
+        .then_some(nana_ui_scene_ir::VisualParent::Overlay(parent_id))
     })
 }
 
 pub(super) fn effective_overlay_visual_parent(
     nodes: &SceneNodes,
-    node: &ExtractedNode,
-) -> nana_ui_runtime::scene_contract::VisualParent {
-    node.overlay_visual_parent.unwrap_or_else(|| {
-        if let Some(overlay) = node
-            .widget_paint
-            .as_deref()
-            .and_then(|w| w.floating_overlay.as_ref())
-        {
+    node: &SceneNodeMeta,
+) -> nana_ui_scene_ir::VisualParent {
+    node.overlay_visual_parent().unwrap_or_else(|| {
+        if let Some(overlay) = node.widget_meta().and_then(|w| w.floating_overlay.as_ref()) {
             return resolve_scene_overlay_mount(nodes, node, overlay.overlay_mount);
         }
         resolve_scene_overlay_mount(nodes, node, nana_ui_core::OverlayMount::NearestModal)
@@ -195,14 +202,14 @@ pub(super) fn effective_overlay_visual_parent(
 }
 
 pub(super) const fn visual_parent_to_node(
-    vp: nana_ui_runtime::scene_contract::VisualParent,
+    vp: nana_ui_scene_ir::VisualParent,
 ) -> Option<VisualNode> {
     match vp {
-        nana_ui_runtime::scene_contract::VisualParent::Root
-        | nana_ui_runtime::scene_contract::VisualParent::TopLayer => None,
-        nana_ui_runtime::scene_contract::VisualParent::Modal(id)
-        | nana_ui_runtime::scene_contract::VisualParent::Node(id) => Some(VisualNode::Node(id)),
-        nana_ui_runtime::scene_contract::VisualParent::Overlay(id) => Some(VisualNode::Overlay(id)),
+        nana_ui_scene_ir::VisualParent::Root | nana_ui_scene_ir::VisualParent::TopLayer => None,
+        nana_ui_scene_ir::VisualParent::Modal(id) | nana_ui_scene_ir::VisualParent::Node(id) => {
+            Some(VisualNode::Node(id))
+        }
+        nana_ui_scene_ir::VisualParent::Overlay(id) => Some(VisualNode::Overlay(id)),
     }
 }
 
@@ -231,7 +238,7 @@ pub(super) fn visual_parent_of(nodes: &SceneNodes, vn: VisualNode) -> Option<Vis
 pub(super) fn visual_ancestor_nodes(
     nodes: &SceneNodes,
     start: VisualNode,
-) -> impl Iterator<Item = (VisualNode, &KeptNode)> {
+) -> impl Iterator<Item = (VisualNode, &SceneNodeMeta)> {
     let mut current = Some(start);
     let mut depth = 0usize;
     std::iter::from_fn(move || {

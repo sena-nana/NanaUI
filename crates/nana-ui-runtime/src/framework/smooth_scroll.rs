@@ -26,13 +26,18 @@ impl AppContext {
     }
 
     fn wheel_scroll_live(&self, id: StableNodeId) -> bool {
+        let is_editor = self
+            .store
+            .views
+            .get(&id)
+            .is_some_and(|view| view.is::<TextArea>())
+            || self
+                .behavior(id)
+                .and_then(|b| b.pointer_ops)
+                .is_some_and(|p| p.is_scrollable_editor);
         self.world.is_mounted(id)
             && self.world.is_overlay_reachable(id)
-            && (self.is_scroll_view(id)
-                || self.overflow_scrolls(id)
-                || self.store.views.get(&id).is_some_and(|view| {
-                    view.is::<TextArea>() || view.is::<crate::RichTextEditor>()
-                }))
+            && (self.is_scroll_view(id) || self.overflow_scrolls(id) || is_editor)
     }
 
     /// Wheel-only routing; the public pixel-offset APIs keep their immediate
@@ -84,7 +89,7 @@ impl AppContext {
             if self.wheel_scroll_node(id, delta, now)? {
                 return Ok(Some(id));
             }
-            if Some(id) == root {
+            if Some(id) == root || self.world.hangs_from_viewport(id, None) {
                 break;
             }
             current = next;
@@ -105,7 +110,11 @@ impl AppContext {
             .store
             .views
             .get(&id)
-            .is_some_and(|view| view.is::<TextArea>() || view.is::<crate::RichTextEditor>());
+            .is_some_and(|view| view.is::<TextArea>())
+            || self
+                .behavior(id)
+                .and_then(|b| b.pointer_ops)
+                .is_some_and(|p| p.is_scrollable_editor);
         if area && self.world.text_scroll_metrics(id).is_none() {
             return Ok(false);
         }

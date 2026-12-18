@@ -24,7 +24,7 @@ impl UiScene {
     /// is why the index carries the flag. Order and plan are still checked.
     #[cfg(debug_assertions)]
     pub(super) fn audit_retained_projection(&self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         let _quiet = super::derived_counts::quiet();
         if self.nodes.len() > RETAINED_AUDIT_LIMIT {
             return;
@@ -58,7 +58,7 @@ impl UiScene {
             self.custom_paint.keys().all(|id| self
                 .nodes
                 .get(id)
-                .is_some_and(|node| node.custom_paint.is_some())),
+                .is_some_and(|node| node.has_custom_paint())),
             "painted geometry held for a node that no longer paints"
         );
         assert!(
@@ -145,7 +145,7 @@ impl UiScene {
     /// Rebuilds the whole scene, so it runs on the trees unit tests build.
     #[cfg(debug_assertions)]
     pub(super) fn audit_moved_primitives(&self, roots: &[StableNodeId]) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         let _quiet = super::derived_counts::quiet();
         if self.nodes.len() > RETAINED_AUDIT_LIMIT {
             return;

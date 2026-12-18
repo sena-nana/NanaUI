@@ -47,11 +47,20 @@ class PackageBoundaryTests(unittest.TestCase):
         self.assertTrue(any("pure" in f for f in boundary.check(data)))
 
     def test_embeddable_runtime_must_not_reach_packaging(self):
-        data = self.graph(
-            {"nana-ui-runtime": ["nana-package"]},
-            members=("nana-package", "nana-packager", "nana-ui-runtime"),
-        )
-        self.assertTrue(any("nana-ui-runtime -> nana-package" in f for f in boundary.check(data)))
+        for crate in (
+            "nana-path",
+            "nana-ui-runtime",
+            "nana-ui-accesskit",
+            "nana-ui-headless",
+            "nana-ui-code-editor",
+            "nana-ui-widgets",
+            "nana-ui-shell",
+        ):
+            data = self.graph(
+                {crate: ["nana-package"]},
+                members=("nana-package", "nana-packager", crate),
+            )
+            self.assertTrue(any(f"{crate} -> nana-package" in f for f in boundary.check(data)))
 
     def test_packager_only_as_a_dev_dependency(self):
         members = ("nana-package", "nana-packager", "app")

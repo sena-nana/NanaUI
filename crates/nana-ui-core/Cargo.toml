@@ -26,6 +26,8 @@ bundled-font-regular = []
 # theme hosts register with the text engine; embeds nothing more. The Android
 # host deliberately does not.
 bundled-fonts = ["bundled-font-regular"]
+# Test-only StyleOp sample generators and layout path extraction helpers.
+test-support = []
 
 [dependencies]
 nana-diagnostics = { workspace = true }

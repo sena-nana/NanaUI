@@ -62,7 +62,7 @@ An exemption that no longer matches produces an `advisory-not-detected` warning;
 
 ### 1. `cryoglyph` (old GPU text renderer)
 
-Fully removed from the product and from `Cargo.lock`. `SceneWgpuPainter::text` (in `crates/nana-ui/src/scene_paint/text/`) independently implements the whole glyph IR, the rasterization boundary, the raster cache, the generation-refcounted multi-page GPU atlas (`atlas.rs`), the upload queue, and the WGSL text pipeline (`text_atlas.wgsl`). This repository **copies no source code from `cryoglyph`** (the `0.04045 / 12.92 / 1.055 / 2.4` coefficients both share come from the standard sRGB EOTF formula in IEC 61966-2-1).
+Fully removed from the product and from `Cargo.lock`. `SceneWgpuPainter::text` (in `crates/nana-ui-renderer/src/scene_paint/text/`) independently implements the whole glyph IR, the rasterization boundary, the raster cache, the generation-refcounted multi-page GPU atlas (`atlas.rs`), the upload queue, and the WGSL text pipeline (`text_atlas.wgsl`). This repository **copies no source code from `cryoglyph`** (the `0.04045 / 12.92 / 1.055 / 2.4` coefficients both share come from the standard sRGB EOTF formula in IEC 61966-2-1).
 
 ### 2. `cosmic-text` (old shaping and layout engine)
 
@@ -72,9 +72,9 @@ Fully removed from the product and dev dependencies. The reference engine used f
 
 Only the following two algorithm fragments in the repository are ported from external open-source projects. Both keep the full original copyright notice and license in the header of the corresponding source file:
 
-1. **`SubpixelBin::split` (`crates/nana-ui/src/scene_paint/text/glyph.rs`)**:
+1. **`SubpixelBin::split` (`crates/nana-ui-renderer/src/scene_paint/text/glyph.rs`)**:
    Ported from `SubpixelBin::new` in `cosmic-text` (`https://github.com/pop-os/cosmic-text`). It deliberately keeps the same quantization thresholds, branch order, and carry-to-whole-pixel logic, so that the same glyph lands in exactly the same subpixel bin before and after the engine switch. Original copyright: `Copyright (c) 2022 System76`, licensed `MIT OR Apache-2.0`.
-2. **DirectWrite grayscale / ClearType coverage gamma correction (`crates/nana-ui/src/scene_paint/text/gamma.rs` and `shader/text_atlas.wgsl`)**:
+2. **DirectWrite grayscale / ClearType coverage gamma correction (`crates/nana-ui-renderer/src/scene_paint/text/gamma.rs` and `shader/text_atlas.wgsl`)**:
    The `GAMMA_INCORRECT_TARGET_RATIOS` coefficient table, the `gamma_ratios` normalization, and the shader's `enhance_contrast`, `apply_alpha_correction`, and light-on-dark contrast attenuation (`corrected_coverage`) are ported from `dwrite.cpp` and `dwrite.hlsl` in the Windows Terminal AtlasEngine (`https://github.com/microsoft/terminal`). Original copyright: `Copyright (c) Microsoft Corporation`, licensed `MIT`. The subsequent step that converts the gamma-space result into the coverage needed for linear blending is this repository's own implementation.
 
 In addition, the `14°` shear angle for synthetic italics (`OBLIQUE_DEGREES` in `crates/nana-text/src/raster/outline.rs`) and the design that splits the atlas into mask and color pages are common industry behavior for compatibility and a general architectural approach, not copied source code.

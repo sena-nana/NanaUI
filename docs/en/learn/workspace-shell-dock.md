@@ -21,17 +21,19 @@ flowchart LR
 
 ## Responsibilities and boundaries
 
-- **`nana-ui-core` holds the backend-neutral logical models**: `WorkspaceModel` / `WorkspaceLayout` / `RegionState` (`workspace_model.rs`, `layout.rs`), `AppearanceSettings` / `SettingsModel` (`settings.rs`) and the versioned-envelope view state persistence `ViewStateStore` (`persist.rs`). They depend on no window or rendering backend (`crates/nana-ui-core/src/workspace_model.rs`).
-- **`nana-ui-runtime` holds component assembly and interaction orchestration**: `Workspace` / `DesktopShell` / `AppShell` / `AppTitleBar` (`workspace.rs`, `shell.rs`), `DockNode` / `DockWorkspace` / `Dock` (`dock.rs`, behind the Cargo feature `dock`; `Workspace` and the Shell are always compiled), the DCC-style split `AreaLayout` (`area_layout.rs`) and the property inspector `PropertyGrid` (`property_grid.rs`), overlay activation and routing (`framework/overlay.rs`, `framework/modal.rs`), plus the sidebar, split-pane and notification-stack components (`sidebar.rs`, `panel.rs`, `pane.rs`, `pane_section.rs`, `toast_stack.rs`, `overlay_surfaces.rs`).
-- **The host layer (`nana-ui`) only does a thin adaptation**: `WorkspaceController` only translates the `Instant` clock and window pointer events into `WorkspaceMutation` and never stores a second copy of region state (`crates/nana-ui/src/workspace.rs`).
-- **Business content and the serialization boundary**: what business content a region or pane shows and how navigation is routed belong entirely to the application; only the pure-data logical model is written to the save file, and child node handles mounted at runtime, together with overlay activation state, never enter the persisted JSON (`crates/nana-ui-runtime/src/dock.rs`).
+- **`nana-ui-shell` holds the backend-neutral workspace, settings, and appearance logical models plus shell components**: `WorkspaceModel` / `WorkspaceLayout` / `RegionState` (`workspace_model.rs`, `layout.rs`), `AppearanceSettings` / `SettingsModel` (`settings_model.rs`), as well as `Workspace` / `DesktopShell` / `AppShell` / `AppTitleBar`, `DockNode` / `DockWorkspace` / `Dock` (`dock/`, behind the Cargo feature `dock`), the DCC-style split `AreaLayout` (`area_layout/`), and sidebar/pane components (`sidebar.rs`, `panel.rs`, `pane.rs`, `pane_section.rs`).
+- **`nana-ui-platform` holds versioned view-state persistence**: `ViewStateStore` (`crates/nana-ui-platform/src/persist.rs`).
+- **`nana-ui-widgets` and `nana-ui-runtime` hold widgets and overlay routing**: the property inspector `PropertyGrid` and `ToastStack` live in `nana-ui-widgets`, while overlay activation and routing (`framework/overlay.rs`, `framework/modal.rs`) live in `nana-ui-runtime`.
+- **The facade adaptation layer (`nana-ui::workspace`) only does a thin adaptation**: `WorkspaceController` (`crates/nana-ui/src/workspace.rs`) only translates the `Instant` clock and window pointer events into `WorkspaceMutation` and never stores a second copy of region state.
+- **Business content and the serialization boundary**: what business content a region or pane shows and how navigation is routed belong entirely to the application; only the pure-data logical model is written to the save file, and child node handles mounted at runtime, together with overlay activation state, never enter the persisted JSON.
 
 ## Dependencies and neighbors
 
 | Layer / Module | What it provides |
 | --- | --- |
-| `nana-ui-core` | Region model, appearance and settings models, `ViewStateStore`, motion timing (`MotionTiming`) |
-| `nana-ui-runtime` | Component assembly and projection, three-phase drag-resize interaction, overlay focus transactions, Dock and AreaLayout tree operations |
+| `nana-ui-core` / `nana-ui-platform` | Motion timing (`MotionTiming`), core theme and style contracts, `ViewStateStore` |
+| `nana-ui-shell` / `nana-ui-widgets` | Workspace/appearance/settings models, Shell/Workspace/Dock/AreaLayout/PropertyGrid assembly, and three-phase drag-resize interaction |
+| `nana-ui-runtime` | Overlay focus transactions, retained tree primitives, and core input/layout engine |
 | Input path ([Input path](/learn/runtime-input)) | Pointer press/move enters entries such as `begin_workspace_resize` and `begin_dock_split_resize` through the `dispatch.rs` chain of responsibility |
 | Layout engine ([Layout engine](/learn/runtime-layout)) | Solves region grid tracks, Dock splitters, AreaLayout nested Flex containers and overlay scrim geometry |
 | `nana-ui` host | Window creation, native title-bar control buttons, floating Dock window reconciliation, when settings are saved |
@@ -40,31 +42,31 @@ flowchart LR
 
 | Type | File and line | Purpose |
 | --- | --- | --- |
-| `WorkspaceMutation` | `crates/nana-ui-core/src/workspace_model.rs` | The 12 kinds of logical region mutation (`ToggleRegion` / `ResizeMove` / `SetViewport`, etc.) |
-| `WorkspaceModel` | `crates/nana-ui-core/src/workspace_model.rs` | The only authority for region layout, collapse transitions, drag state and viewport facts |
-| `RegionState` / `RegionId` | `crates/nana-ui-core/src/layout.rs` | The structure and persistence contract of a single region (`placement` / `scope` / size constraints) |
-| `WorkspaceLayout` | `crates/nana-ui-core/src/layout.rs` | `Vec<RegionState>` and the default preset of the standard six regions |
-| `Workspace` | `crates/nana-ui-runtime/src/workspace.rs` | The workspace component in the tree, holding the model snapshot and the track chrome slots |
-| `DockNode` / `DockWorkspace` | `crates/nana-ui-runtime/src/dock.rs` | The recursive dock tree (`Item` / `Tabs` / `Split`) and the product-level multi-surface dock authority |
-| `DockDropZone` | `crates/nana-ui-runtime/src/dock.rs` | Drop zones: `Left` / `Right` / `Top` / `Bottom` / `Tab` |
-| `AreaLayout` / `AreaLayoutModel` | `crates/nana-ui-runtime/src/area_layout.rs` | DCC-style non-overlapping recursive region split component and its pure-data model |
-| `PropertyGrid` / `PropertySection` | `crates/nana-ui-runtime/src/property_grid.rs` | Inspector-style dense two-column property panel (collapsible groups + label column width dragged in sync across the grid) |
+| `WorkspaceMutation` | `crates/nana-ui-shell/src/workspace_model.rs` | The 12 kinds of logical region mutation (`ToggleRegion` / `ResizeMove` / `SetViewport`, etc.) |
+| `WorkspaceModel` | `crates/nana-ui-shell/src/workspace_model.rs` | The only authority for region layout, collapse transitions, drag state and viewport facts |
+| `RegionState` / `RegionId` | `crates/nana-ui-shell/src/layout.rs` | The structure and persistence contract of a single region (`placement` / `scope` / size constraints) |
+| `WorkspaceLayout` | `crates/nana-ui-shell/src/layout.rs` | `Vec<RegionState>` and the default preset of the standard six regions |
+| `Workspace` | `crates/nana-ui-shell/src/workspace.rs` | The workspace component in the tree, holding the model snapshot and the track chrome slots |
+| `DockNode` / `DockWorkspace` | `crates/nana-ui-shell/src/dock/model.rs` | The recursive dock tree (`Item` / `Tabs` / `Split`) and the product-level multi-surface dock authority |
+| `DockDropZone` | `crates/nana-ui-shell/src/dock/model.rs` | Drop zones: `Left` / `Right` / `Top` / `Bottom` / `Tab` |
+| `AreaLayout` / `AreaLayoutModel` | `crates/nana-ui-shell/src/area_layout/{mod,model}.rs` | DCC-style non-overlapping recursive region split component and its pure-data model |
+| `PropertyGrid` / `PropertySection` | `crates/nana-ui-widgets/src/property_grid.rs` | Inspector-style dense two-column property panel (collapsible groups + label column width dragged in sync across the grid) |
 | `RuntimeOverlayKind` | `crates/nana-ui-runtime/src/framework/overlay.rs` | The five overlay interaction behaviors `Dialog` / `Panel` / `Menu` / `Tooltip` / `Status` |
-| `OverlayHost` | `crates/nana-ui-runtime/src/view_components.rs` | The overlay mount point component (node tag `overlay-host`) |
+| `OverlayHost` | `crates/nana-ui-runtime/src/view_components/controls/overlay.rs` | The overlay mount point component (node tag `overlay-host`) |
 | `OverlayVisibility` | `crates/nana-ui-runtime/src/overlay_visibility.rs` | The auto-hide state machine for media control bars and floating chrome |
-| `PaneTree` / `PaneSection` | `crates/nana-ui-runtime/src/pane.rs` / `pane_section.rs` | The content split-pane tree and a compound pane section with a tab row |
-| `ViewStateStore` | `crates/nana-ui-core/src/persist.rs` | View state persistence store with a `schema_version` version envelope |
-| `AppearanceSettings` / `SettingsModel` | `crates/nana-ui-core/src/settings.rs` | Appearance configuration (radius tiers, window material, frosted-glass targets) and the settings page model |
+| `PaneTree` / `PaneSection` | `crates/nana-ui-shell/src/pane.rs` / `pane_section.rs` | The content split-pane tree and a compound pane section with a tab row |
+| `ViewStateStore` | `crates/nana-ui-platform/src/persist.rs` | View state persistence store with a `schema_version` version envelope |
+| `AppearanceSettings` / `SettingsModel` | `crates/nana-ui-shell/src/settings_model.rs` | Appearance configuration (radius tiers, window material, frosted-glass targets) and the settings page model |
 
 ## Internal structure
 
 ### 1. Separating logical state from presentation
 
-The type documentation of the `Workspace` component (`crates/nana-ui-runtime/src/workspace.rs`) spells out the core rule: **"Snapshot the model; `project` never owns a clock"** — region visibility, overlay state, current width and drag highlight are all queried directly from `Self::model`, with no mirror cache maintained. Every interaction calls `Workspace::apply(mutation, now)` uniformly, and the `now` timestamp is passed in from outside. When `Workspace` is mounted under the page-level desktop shell `DesktopShell` (`crates/nana-ui-runtime/src/shell.rs`), each successful mutation syncs the latest model snapshot back to the parent Shell through `write_back_shell_model` (`workspace.rs`).
+The type documentation of the `Workspace` component (`crates/nana-ui-shell/src/workspace.rs`) spells out the core rule: **"Snapshot the model; `project` never owns a clock"** — region visibility, overlay state, current width and drag highlight are all queried directly from `Self::model`, with no mirror cache maintained. Every interaction calls `Workspace::apply(mutation, now)` uniformly, and the `now` timestamp is passed in from outside. When `Workspace` is mounted under the page-level desktop shell `DesktopShell` (`crates/nana-ui-shell/src/shell/mod.rs`), each successful mutation syncs the latest model snapshot back to the parent Shell through `write_back_shell_model` (`workspace.rs`).
 
 ### 2. The standard six regions and collapse transition sampling
 
-`WorkspaceLayout` (`crates/nana-ui-core/src/layout.rs`) provides the standard six regions by default:
+`WorkspaceLayout` (`crates/nana-ui-shell/src/layout.rs`) provides the standard six regions by default:
 
 | Region ID | Default size | Min / max constraints | Description |
 | --- | --- | --- | --- |
@@ -86,7 +88,7 @@ Every drag-resize interaction in the workspace layer follows the same `begin / u
 | Workspace region resize | `begin_workspace_resize`, `update`, `end` (`workspace.rs`) | Applies `ResizeStart` + `ResizeMove`, and runs `request_focus` + `capture_pointer` in the same transaction |
 | Dock splitter drag | `begin_dock_split_resize`, `update`, `end` (`dock.rs`) | The single split-ratio formula `dock_split_ratio_from_pointer`, clamped to `0.05..=0.95` |
 | Dock pane cross-region drag and drop | `dock.rs` | `DockDropZone` (`Left/Right/Top/Bottom/Tab`) decides whether to split or merge into a Tab |
-| AreaLayout splitters and corner-block splits | `crates/nana-ui-runtime/src/area_layout.rs` | A `2 px` gap owns a grab hot zone of at least `6 px`; dragging inward from the top-left/top-right corner block of a region header splits off a new region, while dragging toward a sibling half absorbs and merges |
+| AreaLayout splitters and corner-block splits | `crates/nana-ui-shell/src/area_layout/mod.rs` | A `2 px` gap owns a grab hot zone of at least `6 px`; dragging inward from the top-left/top-right corner block of a region header splits off a new region, while dragging toward a sibling half absorbs and merges |
 
 ### 4. The Dock recursion tree, split-pane slots and DCC region splitting
 
@@ -96,13 +98,13 @@ Every drag-resize interaction in the workspace layer follows the same `begin / u
 
 ### 5. Overlays: focus migration in the same transaction and auto-hide
 
-`AppShell` (`crates/nana-ui-runtime/src/shell.rs`) assembles the custom-drawn title bar `AppTitleBar` (`shell.rs`, whose window buttons emit the typed `WindowChromeAction`), the filling body and the `OverlayHost` (`view_components.rs`).
+`AppShell` (`crates/nana-ui-shell/src/shell/mod.rs`) assembles the custom-drawn title bar `AppTitleBar` (`shell.rs`, whose window buttons emit the typed `WindowChromeAction`), the filling body and the `OverlayHost` (`view_components.rs`).
 
 `overlay_kind_for_role` (`framework/overlay.rs`) maps an overlay to one of five `RuntimeOverlayKind` values according to its accessibility role: `Dialog` and `Menu` block pointer input to the layers below and trap Tab focus; `Panel` receives pointers only for itself and does not lock the layers below; `Tooltip` and `Status` are entirely passive and never take focus (`ToastStack` lives in `toast_stack.rs`, shows only after layout completes, and pauses its countdown while hovered or focused). Activating an overlay always calls `AppContext::activate_overlay` (`framework/modal.rs`): **it activates the overlay and moves focus into its subtree within the same Runtime transaction**, completely removing the intermediate frame where "the dialog is shown but focus is still in the input below".
 
 ### 6. Version-envelope persistence (`ViewStateStore`)
 
-Region layout (`WorkspaceModel::layout_json`), the Dock tree (`DockWorkspace::save_to_store`) and appearance settings (`AppearanceSettings::save_to_store`) are all written through `ViewStateStore` (`crates/nana-ui-core/src/persist.rs`) into a version envelope carrying a `schema_version`. When reading, a version mismatch or corrupt JSON automatically deletes the bad entry, increments the `SCHEMA_MISMATCHES` / `CORRUPTIONS` diagnostic counters and falls back gracefully to the default layout.
+Region layout (`WorkspaceModel::layout_json`), the Dock tree (`DockWorkspace::save_to_store`) and appearance settings (`AppearanceSettings::save_to_store`) are all written through `ViewStateStore` (`crates/nana-ui-platform/src/persist.rs`) into a version envelope carrying a `schema_version`. When reading, a version mismatch or corrupt JSON automatically deletes the bad entry, increments the `SCHEMA_MISMATCHES` / `CORRUPTIONS` diagnostic counters and falls back gracefully to the default layout.
 
 ## Collaboration and data flow
 
@@ -121,15 +123,15 @@ Pointer press → the input dispatch chain hits the handle → begin_workspace_r
 
 | File path | Core content |
 | --- | --- |
-| `crates/nana-ui-core/src/workspace_model.rs` | `WorkspaceMutation`, `WorkspaceModel`, collapse transition sampling and JSON serialization |
-| `crates/nana-ui-core/src/layout.rs` | `RegionId`, `RegionState`, `WorkspaceLayout`, `NarrowBehavior` |
-| `crates/nana-ui-core/src/settings.rs` | `AppearanceSettings`, `SettingsModel`, `SettingsState` |
-| `crates/nana-ui-core/src/persist.rs` | `ViewStateStore` version envelope, `LocalStorageAdapter` |
-| `crates/nana-ui-runtime/src/shell.rs` | `AppTitleBar`, `AppShell`, `DesktopShell`, `WindowChromeAction` |
-| `crates/nana-ui-runtime/src/workspace.rs` | The `Workspace` component, track assembly, three-phase resize and hooks |
-| `crates/nana-ui-runtime/src/dock.rs` | `DockNode`, `DockWorkspace`, the `Dock` component, drag/keyboard splitting and persistence |
-| `crates/nana-ui-runtime/src/area_layout.rs` | `AreaLayout` and `AreaLayoutModel` (DCC-style region splitting, merging and preset switching) |
-| `crates/nana-ui-runtime/src/property_grid.rs` | `PropertyGrid`, `PropertySection`, `PropertyRow` (inspector-style property panel) |
+| `crates/nana-ui-shell/src/workspace_model.rs` | `WorkspaceMutation`, `WorkspaceModel`, collapse transition sampling and JSON serialization |
+| `crates/nana-ui-shell/src/layout.rs` | `RegionId`, `RegionState`, `WorkspaceLayout`, `NarrowBehavior` |
+| `crates/nana-ui-shell/src/settings_model.rs` | `AppearanceSettings`, `SettingsModel`, `SettingsState` |
+| `crates/nana-ui-platform/src/persist.rs` | `ViewStateStore` version envelope, `LocalStorageAdapter` |
+| `crates/nana-ui-shell/src/shell/mod.rs` | `AppTitleBar`, `AppShell`, `DesktopShell`, `WindowChromeAction` |
+| `crates/nana-ui-shell/src/workspace.rs` | The `Workspace` component, track assembly, three-phase resize and hooks |
+| `crates/nana-ui-shell/src/dock/mod.rs` | `DockNode`, `DockWorkspace`, the `Dock` component, drag/keyboard splitting and persistence |
+| `crates/nana-ui-shell/src/area_layout/mod.rs` | `AreaLayout` and `AreaLayoutModel` (DCC-style region splitting, merging and preset switching) |
+| `crates/nana-ui-widgets/src/property_grid.rs` | `PropertyGrid`, `PropertySection`, `PropertyRow` (inspector-style property panel) |
 | `crates/nana-ui-runtime/src/framework/{overlay,modal,auto_overlay}.rs` | `RuntimeOverlayKind`, same-transaction focus migration in `activate_overlay`, auto-hide routing |
 | `crates/nana-ui-runtime/src/{overlay_surfaces,overlay_visibility,panel,pane,pane_section,sidebar,toast_stack}.rs` | Dialog/drawer, media bar auto-hide, named panels, the split-pane tree, the sidebar and the notification stack |
 | `crates/nana-ui/src/workspace.rs` | The `WorkspaceController` host adapter |

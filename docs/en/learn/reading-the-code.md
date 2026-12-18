@@ -4,7 +4,7 @@ title: Reading the Code
 
 # Reading the Code
 
-This chapter answers a practical question: **faced with a repository of 26 crates under `crates/` (25 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
+This chapter answers a practical question: **faced with a repository of 35 crates under `crates/` (34 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ Before diving into source files thousands of lines long, spend 20 minutes buildi
 | 1 | `AGENTS.md` (repository root) | The most condensed form of the repository's architecture contracts: the single product path, supporting boundaries, and the nine non-negotiable red lines |
 | 2 | [`docs/reference/how-it-works.md`](/reference/how-it-works) | The core runtime model: one retained tree, the host owns the GPU, the 8-step lifecycle of a frame |
 | 3 | [`docs/reference/architecture.md`](/reference/architecture) | Crate boundaries, the Motion IR routing table, and the ownership table for global objects |
-| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 26 crates and an actual reading of the 64 normal dependency edges |
+| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 35 crates and an actual reading of the 143 normal dependency edges |
 | 5 | [Contracts and Invariants](/learn/contracts-and-invariants) | The design rationale behind the nine non-negotiable contracts, with read-only verification commands |
 
 Keep `AGENTS.md` at hand while reading the source. Nearly every design in the repository of the "why is this done in two steps, why not just pass the handle" kind ultimately maps to one of its non-negotiable contracts.
@@ -35,9 +35,9 @@ Keep `AGENTS.md` at hand while reading the source. Nearly every design in the re
 
 ```text
 NanaUI/
-├── Cargo.toml                  Workspace root manifest: 25 crate members + tools + platform + 7 examples + fork tests
+├── Cargo.toml                  Workspace root manifest: 34 framework crate members + tools + platform + examples + fork tests
 ├── AGENTS.md                   Architecture contracts and development rules (the most important root document)
-├── crates/                     All 26 framework crates (25 members + nana-icons-tabler; full table at /learn/coverage-matrix)
+├── crates/                     All 35 framework crates (34 members + nana-icons-tabler; full table at /learn/coverage-matrix)
 ├── examples/                   7 workspace example packages (gallery, task workbench, SFC, and acceptance fixtures)
 ├── crates/nana-ui/examples/    30 single-file minimal topic examples (counter, GPU view, transparent window, Splash, accessibility, and more)
 ├── docs/                       VitePress docs site source (including the :::api dual-authoring check script)
@@ -52,12 +52,12 @@ NanaUI/
 ### Route 1: the rendering path of a frame (state → pixels)
 
 1. Read "Flow 1" in [End-to-End Data Flow](/learn/flows) and the "A frame" section of [How the Framework Runs](/reference/how-it-works).
-2. Read [Scene Extraction](/learn/scene-extraction). Corresponding source: `crates/nana-ui-scene/src/runtime_document.rs` (`RuntimeDocument::flush`) and `crates/nana-ui-scene/src/scene.rs` (`UiScene::apply_delta`).
-3. Read [GPU and Frame Lifecycle](/learn/gpu-frame). Corresponding source: `crates/nana-gpu/src/context.rs` (`GpuContext`), `crates/nana-gpu/src/frame.rs` (`FrameContext`), `crates/nana-ui/src/scene_paint/mod.rs` (`SceneWgpuPainter`), and `crates/nana-ui/src/scene_host/present.rs` (the 35-step total order of the host `redraw`).
+2. Read [Scene Extraction](/learn/scene-extraction). Corresponding source: `crates/nana-ui-headless/src/runtime_document.rs` (`RuntimeDocument::flush`) and `crates/nana-ui-scene/src/scene.rs` (`UiScene::apply_delta`).
+3. Read [GPU and Frame Lifecycle](/learn/gpu-frame). Corresponding source: `crates/nana-gpu/src/context.rs` (`GpuContext`), `crates/nana-gpu/src/frame.rs` (`FrameContext`), `crates/nana-ui-renderer/src/scene_paint/mod.rs` (`SceneWgpuPainter`), and `crates/nana-ui-host-desktop/src/scene_host/present.rs` (the 35-step total order of the host `redraw`).
 
 ### Route 2: the retained tree and incremental layout (mutation → geometry)
 
-1. Read [Retained Tree: UiWorld](/learn/runtime-tree). Start with the `UiMutation` enum at `crates/nana-ui-runtime/src/mutation.rs` to see the full vocabulary of operations the retained tree allows, then go to `world/mutation.rs` for `UiWorld::commit`.
+1. Read [Retained Tree: UiWorld](/learn/runtime-tree). Start with the `UiMutation` enum at `crates/nana-ui-runtime/src/mutation.rs` to see the full vocabulary of operations the retained tree allows, then go to `world/mutation/mod.rs` for `UiWorld::commit`.
 2. Read [Layout Engine](/learn/runtime-layout). Start from `crates/nana-ui-runtime/src/layout_engine.rs` (`RuntimeLayoutEngine`) and `layout_frontier.rs` (dependency graph and incremental seed propagation) to see how incremental layout relays out only the affected subtrees.
 
 ### Route 3: input routing (native event → callback)
@@ -109,5 +109,5 @@ After reading this section, use these three questions as a quick self-check (the
 ## Read next
 
 - [End-to-End Data Flow](/learn/flows): four complete paths that tie all subsystems together
-- [26-Crate Coverage Matrix](/learn/coverage-matrix): four-point quick reference for all 26 crates under `crates/`
+- [35-Crate Coverage Matrix](/learn/coverage-matrix): four-point quick reference for all 35 crates under `crates/`
 - [Evidence Checklist](/learn/evidence-checklist): verify every architecture claim yourself with read-only commands

@@ -44,6 +44,7 @@ use super::variations::{
 use crate::id::{FontGeneration, FontId, FontSourceId};
 use crate::metrics::RunMetrics;
 use crate::shape::ScriptTag;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -58,8 +59,9 @@ pub fn font_blob(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> FontBlob {
 }
 
 /// Where a registration came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum FontOrigin {
     /// The platform font directories.
     System,
@@ -84,15 +86,16 @@ impl FontOrigin {
 /// A declared `family` **replaces** the face's own names for matching, as
 /// `@font-face` does: the face answers to the declared family only. Ranges are
 /// inclusive; a single value is a one-point range.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FaceDescriptor {
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub family: Option<Arc<str>>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub weight: Option<(f32, f32)>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub stretch: Option<(f32, f32)>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub style: Option<FontStyle>,
 }
 
@@ -131,7 +134,8 @@ impl std::fmt::Display for FontError {
 impl std::error::Error for FontError {}
 
 /// What one registration produced.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontRegistration {
     pub source: FontSourceId,
     /// In collection-index order.
@@ -173,7 +177,8 @@ impl std::fmt::Debug for FontData {
 }
 
 /// Everything the font system knows about one face, for diagnostics.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FaceDescription {
     pub id: FontId,
     pub source: FontSourceId,
@@ -194,7 +199,8 @@ pub struct FaceDescription {
 }
 
 /// The family list resolved against the database.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontSelection {
     pub query: FontQuery,
     /// The first face any family resolved to. `None` only when nothing in the
@@ -218,7 +224,8 @@ impl FontSelection {
 }
 
 /// One family name tried while resolving a selection.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FamilyResolution {
     pub requested: FamilyName,
     /// The concrete family name looked up (a generic expands to several).
@@ -231,7 +238,8 @@ pub struct FamilyResolution {
 /// `font_faces_registered` and `font_generation` are gauges read at the time
 /// [`FontSystem::counters`] is called; everything else accumulates until
 /// [`FontSystem::reset_counters`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontCounters {
     pub font_faces_registered: usize,
     pub font_generation: u64,

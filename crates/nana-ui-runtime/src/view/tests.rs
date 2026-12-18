@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AppContext, Button, Checkbox, DocumentId, Entity, LayoutViewport, LengthSpec, RangeField,
-    StableNodeId, Stack, Text, TextChanged, TextInput,
+    AppContext, Button, Checkbox, DocumentId, Entity, LayoutViewport, LengthSpec, StableNodeId,
+    Stack, Text, TextChanged, TextInput,
 };
 
 fn setup() -> (AppContext, DocumentId, StableNodeId) {
@@ -418,29 +418,17 @@ fn models_write_back_through_their_signal() {
     let signals = std::cell::Cell::new(None);
     let view = cx
         .mount_view(parent, || {
-            let volume = signal(0.25);
             let name = signal(String::new());
             let agreed = signal(false);
-            signals.set(Some((volume, name, agreed)));
+            signals.set(Some((name, agreed)));
             column().children((
-                slider(0.0, 1.0, 0.05).model(volume).key("volume"),
                 text_input().model(name).key("name"),
                 checkbox("同意").model(agreed).key("agreed"),
             ))
         })
         .unwrap();
-    let (volume, name, agreed) = signals.get().unwrap();
+    let (name, agreed) = signals.get().unwrap();
     let root = view.roots()[0];
-    let range = node::<RangeField>(&cx, root, "volume");
-    assert_eq!(cx.read(range, |r| r.value).unwrap(), 0.25);
-
-    cx.set_range_value(range, 0.5).unwrap();
-    cx.flush_reactive().unwrap();
-    assert_eq!(volume.get_untracked(), 0.5);
-
-    volume.set(0.75);
-    cx.flush_reactive().unwrap();
-    assert_eq!(cx.read(range, |r| r.value).unwrap(), 0.75);
 
     let input = node::<TextInput>(&cx, root, "name");
     cx.update_component(input, |field, cx| {
@@ -851,96 +839,9 @@ fn focus_first_in_focuses_the_first_stop_of_a_view_as_it_mounts() {
     );
 }
 
-#[derive(Clone)]
-struct VirtualRow {
-    id: u32,
-    title: String,
-}
-
-/// Rows built under the list, in order.
-fn virtual_rows(cx: &AppContext, scroll: StableNodeId) -> Vec<String> {
-    let list = children(cx, scroll)[0];
-    children(cx, list)
-        .into_iter()
-        .map(|slot| {
-            // placement container → row slot → the row's text
-            let row_slot = children(cx, slot)[0];
-            let text = children(cx, row_slot)[0];
-            text_of(cx, Entity::from_stable_id(text))
-        })
-        .collect()
-}
-
-#[test]
-fn each_virtual_builds_only_the_rows_in_view() {
-    let (mut cx, document, parent) = setup();
-    let items_flag = std::cell::Cell::new(None);
-    let before = reactive_stats();
-    let view = cx
-        .mount_view(parent, || {
-            let items = signal(
-                (0..10_000)
-                    .map(|id| VirtualRow {
-                        id,
-                        title: format!("行 {id}"),
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            items_flag.set(Some(items));
-            each_virtual(items, |row| row.id, 20.0, |row| text(row.title))
-                .overscan(0.0)
-                .height(200.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    // The first layout announces the viewport; the window follows it.
-    cx.layout_document(document, viewport).unwrap();
-    cx.flush_reactive().unwrap();
-    let rows = virtual_rows(&cx, scroll);
-    assert_eq!(rows.first().map(String::as_str), Some("行 0"));
-    assert!(
-        (10..=12).contains(&rows.len()),
-        "a 200 px viewport of 20 px rows: {} rows",
-        rows.len()
-    );
-    assert!(
-        reactive_stats().scopes - before.scopes < 20,
-        "only built rows own scopes"
-    );
-
-    cx.layout_document(document, viewport).unwrap();
-    cx.scroll_to(
-        Entity::from_stable_id(scroll),
-        crate::ScrollOffset { x: 0.0, y: 2_000.0 },
-    )
-    .unwrap();
-    cx.flush_reactive().unwrap();
-    let rows = virtual_rows(&cx, scroll);
-    assert!(rows.contains(&"行 100".to_owned()), "{rows:?}");
-    assert!(
-        !rows.contains(&"行 0".to_owned()),
-        "scrolled away: {rows:?}"
-    );
-
-    // A data change moves the window's rows with it.
-    items_flag.get().unwrap().update(|items| {
-        items.retain(|row| row.id % 2 == 0);
-    });
-    cx.flush_reactive().unwrap();
-    let rows = virtual_rows(&cx, scroll);
-    assert!(
-        rows.iter()
-            .all(|row| { row.trim_start_matches("行 ").parse::<u32>().unwrap() % 2 == 0 }),
-        "{rows:?}"
-    );
-}
-
 #[test]
 fn table_controls_bind_their_fields_and_model_both_ways() {
-    use crate::{
-        NumberChanged, NumberInput, Select, SelectChanged, SelectOption, Switch, ToggleChanged,
-    };
+    use crate::{Select, SelectChanged, SelectOption, Switch, ToggleChanged};
     let (mut cx, _, parent) = setup();
     let signals = std::cell::Cell::new(None);
     let view = cx
@@ -952,7 +853,6 @@ fn table_controls_bind_their_fields_and_model_both_ways() {
             signals.set(Some((on, amount, choice, activated)));
             column().children((
                 switch("通知").model(on).key("switch"),
-                number_input().model(amount).key("number"),
                 select()
                     .options(vec![
                         SelectOption::new("a", "甲"),
@@ -980,11 +880,6 @@ fn table_controls_bind_their_fields_and_model_both_ways() {
             .unwrap()
     );
     assert_eq!(
-        cx.read(node::<NumberInput>(&cx, root, "number"), |n| n.value())
-            .unwrap(),
-        7.0
-    );
-    assert_eq!(
         cx.read(node::<Select>(&cx, root, "select"), |s| s.value.clone())
             .unwrap()
             .as_deref(),
@@ -1001,10 +896,6 @@ fn table_controls_bind_their_fields_and_model_both_ways() {
         cx.emit(ToggleChanged { checked: false })
     })
     .unwrap();
-    cx.update_component(node::<NumberInput>(&cx, root, "number"), |_, cx| {
-        cx.emit(NumberChanged { value: 3.0 })
-    })
-    .unwrap();
     cx.update_component(node::<Select>(&cx, root, "select"), |_, cx| {
         cx.emit(SelectChanged { value: "a".into() })
     })
@@ -1013,7 +904,6 @@ fn table_controls_bind_their_fields_and_model_both_ways() {
         .unwrap();
     cx.flush_reactive().unwrap();
     assert!(!on.get_untracked());
-    assert_eq!(amount.get_untracked(), 3.0);
     assert_eq!(choice.get_untracked().as_deref(), Some("a"));
     assert_eq!(activated.get_untracked(), 1);
 }
@@ -1099,59 +989,6 @@ fn value_events_hand_their_handler_the_event_without_annotation() {
         .unwrap();
     cx.flush_reactive().unwrap();
     assert_eq!(seen.get().unwrap().get_untracked(), Some(true));
-}
-
-#[test]
-fn a_measured_virtual_list_places_rows_at_their_laid_out_heights() {
-    let (mut cx, document, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            let items = signal(
-                (0..1_000)
-                    .map(|id| VirtualRow {
-                        id,
-                        title: format!("行 {id}"),
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            // Rows are 40 px; 20 is only the estimate.
-            each_virtual(
-                items,
-                |row| row.id,
-                20.0,
-                |row| {
-                    widget(
-                        Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(40.0))),
-                    )
-                    .children(text(row.title))
-                },
-            )
-            .measured()
-            .overscan(0.0)
-            .height(200.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    let list = |cx: &AppContext| children(cx, children(cx, scroll)[0]).len();
-    // Layout announces the viewport; the estimate fills it with ten rows.
-    cx.layout_document(document, viewport).unwrap();
-    cx.flush_reactive().unwrap();
-    assert!(
-        (10..=12).contains(&list(&cx)),
-        "{} rows by estimate",
-        list(&cx)
-    );
-    // The next layout measures them at 40 px: half as many fill it.
-    for _ in 0..3 {
-        cx.layout_document(document, viewport).unwrap();
-        cx.flush_reactive().unwrap();
-    }
-    assert!(
-        (5..=7).contains(&list(&cx)),
-        "{} rows once measured",
-        list(&cx)
-    );
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -2452,107 +2289,6 @@ fn shape(cx: &AppContext, id: StableNodeId) -> String {
     )
 }
 
-fn shell_view() -> impl IntoView {
-    widget(crate::DesktopShell::new().title("T"))
-        .title_leading(text("L"))
-        .title_trailing(row().gap(6.0).children((text("A"), text("B"))))
-        .navigation(text("nav"))
-        .primary(text("page"))
-}
-
-#[test]
-fn slots_build_the_shell_the_builder_and_its_assembler_build() {
-    let (mut cx, document, _) = setup();
-    let built = cx
-        .build(document, |ui| {
-            let leading = ui.detached(Text::new("L"));
-            let trailing = ui.detached(Stack::row(6.0));
-            ui.nest(trailing, |ui| {
-                ui.child("a", Text::new("A"));
-                ui.child("b", Text::new("B"));
-            });
-            let navigation = ui.detached(Text::new("nav"));
-            let primary = ui.detached(Text::new("page"));
-            ui.child(
-                "shell",
-                crate::DesktopShell::new()
-                    .title("T")
-                    .title_leading(leading.stable_id())
-                    .title_trailing(trailing.stable_id())
-                    .navigation(navigation.stable_id())
-                    .primary(primary.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_desktop_shell(built).unwrap();
-
-    let view = cx.mount_view_root(document, shell_view).unwrap();
-    assert_eq!(shape(&cx, view.roots()[0]), shape(&cx, built.stable_id()));
-    assert!(shape(&cx, built.stable_id()).contains("\"nav\""));
-}
-
-#[test]
-fn a_binding_that_changes_the_shell_assembles_it_again() {
-    use nana_ui_core::{RegionId, WorkspaceModel, WorkspaceMutation};
-    let model = |size: f32| {
-        let mut model = WorkspaceModel::new();
-        model.update(
-            WorkspaceMutation::SetRegionSize(RegionId::Resources, size),
-            std::time::Duration::ZERO,
-        );
-        model
-    };
-    let (mut cx, document, _) = setup();
-    let size = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view_root(document, || {
-            let width = signal(240.0f32);
-            size.set(Some(width));
-            widget(crate::DesktopShell::new())
-                .bind(move |shell| shell.model = model(width.get()))
-                .navigation(text("nav"))
-        })
-        .unwrap();
-    let shell = Entity::<crate::DesktopShell>::from_stable_id(view.roots()[0]);
-    let workspace_model = |cx: &AppContext| {
-        let workspace = cx.read(shell, |shell| shell.workspace).unwrap().unwrap();
-        cx.read(Entity::<crate::Workspace>::from_stable_id(workspace), |w| {
-            w.model.clone()
-        })
-        .unwrap()
-    };
-    assert_eq!(workspace_model(&cx), model(240.0));
-
-    size.get().unwrap().set(320.0);
-    cx.flush_reactive().unwrap();
-    assert_ne!(model(240.0), model(320.0));
-    assert_eq!(workspace_model(&cx), model(320.0));
-}
-
-#[test]
-fn a_child_slot_comes_before_the_children_and_names_itself_to_its_parent() {
-    let (mut cx, _, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            widget(crate::SidebarFrame::new())
-                .child_slot(text("footer"), crate::SidebarFrame::footer)
-                .children(text("body"))
-        })
-        .unwrap();
-    let frame = view.roots()[0];
-    let kids = children(&cx, frame);
-    assert_eq!(kids.len(), 2);
-    assert_eq!(cx.world().text(kids[0]), Some("footer"));
-    assert_eq!(cx.world().text(kids[1]), Some("body"));
-    let footer = cx
-        .read(Entity::<crate::SidebarFrame>::from_stable_id(frame), |f| {
-            f.footer
-        })
-        .unwrap();
-    assert_eq!(footer, Some(kids[0]));
-    assert_eq!(children(&cx, parent), vec![frame]);
-}
-
 #[test]
 fn keys_inside_a_view_resolve_from_its_root_not_from_the_mount_parent() {
     let (mut cx, _, parent) = setup();
@@ -2572,344 +2308,6 @@ fn keys_inside_a_view_resolve_from_its_root_not_from_the_mount_parent() {
     cx.mount(Entity::<Stack>::from_stable_id(parent), |_| Ok(()))
         .unwrap();
     assert!(cx.world().contains(page));
-}
-
-#[test]
-fn a_slot_must_have_one_root() {
-    let (mut cx, document, _) = setup();
-    let before = cx.world().len();
-    let error = cx
-        .mount_view_root(document, || {
-            widget(crate::DesktopShell::new()).primary((text("a"), text("b")))
-        })
-        .err();
-    assert_eq!(error, Some(crate::FrameworkError::InvalidInput));
-    assert_eq!(cx.world().len(), before);
-}
-
-#[test]
-fn a_composite_in_a_slot_assembles_before_the_composite_that_takes_it() {
-    use crate::SettingsPage;
-    use nana_ui_core::{RadiusTier, SettingsModel, SettingsState, SettingsTab};
-    let (mut cx, document, _) = setup();
-    let model = SettingsModel::new("appearance", [SettingsTab::new("appearance", "外观")]).unwrap();
-    let state = SettingsState::new(&model);
-    let (_, page) = cx
-        .mount_view_root(document, || {
-            let page = entity_ref::<SettingsPage>();
-            let shell = widget(crate::DesktopShell::new())
-                .navigation(text("导航"))
-                .primary(
-                    widget(SettingsPage::new(model, state))
-                        .entity_ref(page)
-                        .content(text("页面")),
-                );
-            with_refs(shell, page)
-        })
-        .unwrap();
-    // The shell rounds the content of its primary region. Were the page
-    // assembled after the shell, its projection would take that back.
-    assert_eq!(
-        cx.world()
-            .node_style(page.stable_id())
-            .and_then(|style| style.radius),
-        Some(RadiusTier::Lg)
-    );
-}
-
-#[test]
-fn unmounting_a_shell_view_removes_its_slots_and_chrome() {
-    let (mut cx, document, _) = setup();
-    let before = cx.world().len();
-    let view = cx.mount_view_root(document, shell_view).unwrap();
-    assert!(cx.world().len() > before + 5);
-    view.unmount(&mut cx).unwrap();
-    assert_eq!(cx.world().len(), before);
-}
-
-#[test]
-fn a_leaf_composite_a_view_builds_is_assembled() {
-    let (mut cx, _, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            widget(crate::Chip::new("附件").dismissible(true))
-        })
-        .unwrap();
-    let chip = Entity::<crate::Chip>::from_stable_id(view.roots()[0]);
-    let close = cx.read(chip, |chip| chip.close).unwrap();
-    assert!(close.is_some());
-    assert_eq!(children(&cx, chip.stable_id()).len(), 1);
-}
-
-/// A section built by hand with all its chrome, rows in its body.
-fn hand_built_section(cx: &mut AppContext, document: DocumentId) -> StableNodeId {
-    use crate::SidebarSection;
-    let mut spec = SidebarSection::new("资源").count(2).collapsible(true);
-    let disclosure = cx
-        .create_detached_component(document, spec.disclosure_mark())
-        .unwrap();
-    let title = cx
-        .create_detached_component(document, spec.title_label())
-        .unwrap();
-    let count = cx
-        .create_detached_component(document, spec.count_label())
-        .unwrap();
-    let header = cx
-        .create_detached_component(document, spec.header_item())
-        .unwrap();
-    cx.append_child(header, disclosure).unwrap();
-    cx.append_child(header, title).unwrap();
-    cx.append_child(header, count).unwrap();
-    let body = cx
-        .create_detached_component(document, SidebarSection::body_port())
-        .unwrap();
-    for row in ["行一", "行二"] {
-        let row = cx
-            .create_detached_component(document, Text::new(row))
-            .unwrap();
-        cx.append_child(body, row).unwrap();
-    }
-    spec = spec
-        .disclosure(disclosure.stable_id())
-        .title_slot(title.stable_id())
-        .count_slot(count.stable_id())
-        .header(header.stable_id())
-        .body(body.stable_id());
-    let section = cx.create_component(document, spec).unwrap();
-    cx.append_child(section, header).unwrap();
-    cx.append_child(section, body).unwrap();
-    section.stable_id()
-}
-
-#[test]
-fn a_view_section_builds_the_chrome_a_hand_built_one_has() {
-    let (mut cx, document, _) = setup();
-    let built = hand_built_section(&mut cx, document);
-    let view = cx
-        .mount_view_root(document, || {
-            widget(
-                crate::SidebarSection::new("资源")
-                    .count(2)
-                    .collapsible(true),
-            )
-            .children((text("行一"), text("行二")))
-        })
-        .unwrap();
-    assert_eq!(shape(&cx, view.roots()[0]), shape(&cx, built));
-}
-
-#[test]
-fn a_section_keeps_its_chrome_and_takes_rows_that_come_later() {
-    let (mut cx, document, _) = setup();
-    let state = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view_root(document, || {
-            let count = signal(1usize);
-            let rows = signal(vec![1u32]);
-            state.set(Some((count, rows)));
-            widget(crate::SidebarSection::new("资源").count(1))
-                .bind(move |section| section.count = Some(count.get()))
-                .tools(text("工具"))
-                .children(rows.each(|r| *r, |r| text(format!("行 {r}"))))
-        })
-        .unwrap();
-    let section = Entity::<crate::SidebarSection>::from_stable_id(view.roots()[0]);
-    let (header, body) = cx
-        .read(section, |s| (s.header.unwrap(), s.body.unwrap()))
-        .unwrap();
-    assert_eq!(children(&cx, section.stable_id()), vec![header, body]);
-    let header_texts: Vec<_> = children(&cx, header)
-        .into_iter()
-        .map(|id| cx.world().text(id).unwrap_or("").to_owned())
-        .collect();
-    assert_eq!(header_texts, ["资源", "1", "工具"]);
-    let nodes = cx.world().len();
-
-    let (count, rows) = state.get().unwrap();
-    let first = children(&cx, body);
-    assert_eq!(first.len(), 1, "the section body holds the row directly");
-    assert_eq!(cx.world().text(first[0]), Some("行 1"));
-
-    count.set(2);
-    rows.update(|list| list.push(2));
-    cx.flush_reactive().unwrap();
-    assert_eq!(children(&cx, section.stable_id()), vec![header, body]);
-    let count_label = children(&cx, header)[1];
-    assert_eq!(cx.world().text(count_label), Some("2"));
-    let after = children(&cx, body);
-    assert_eq!(after.len(), 2);
-    assert_eq!(after[0], first[0], "the first row kept its node");
-    assert_eq!(
-        cx.world().text(after[1]),
-        Some("行 2"),
-        "the new row is the one that was pushed"
-    );
-    assert_eq!(cx.world().len(), nodes + 1, "one new row, no new chrome");
-}
-
-#[test]
-fn a_frame_takes_its_top_body_and_footer_in_order() {
-    let (mut cx, document, _) = setup();
-    let view = cx
-        .mount_view_root(document, || {
-            widget(crate::SidebarFrame::new())
-                .top(text("顶部"))
-                .body(text("内容"))
-                .footer(text("底部"))
-        })
-        .unwrap();
-    let frame = Entity::<crate::SidebarFrame>::from_stable_id(view.roots()[0]);
-    let (top, body, footer) = cx
-        .read(frame, |f| {
-            (f.top.unwrap(), f.body.unwrap(), f.footer.unwrap())
-        })
-        .unwrap();
-    assert_eq!(children(&cx, frame.stable_id()), vec![top, body, footer]);
-    assert!(
-        cx.read(Entity::<crate::ScrollView>::from_stable_id(body), |_| ())
-            .is_ok(),
-        "the body is the frame's scrollport"
-    );
-    assert_eq!(cx.world().text(children(&cx, body)[0]), Some("内容"));
-}
-
-#[test]
-fn app_shell_and_workspace_slots_build_what_their_assemblers_build() {
-    use crate::{AppShell, Workspace};
-    use nana_ui_core::RegionId;
-    let (mut cx, document, _) = setup();
-    let shell = cx
-        .build(document, |ui| {
-            let body = ui.detached(Text::new("正文"));
-            let overlay = ui.detached(Stack::column(0.0));
-            ui.child(
-                "shell",
-                AppShell::new()
-                    .body(body.stable_id())
-                    .overlay(overlay.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_app_shell(shell).unwrap();
-    let workspace = cx
-        .build(document, |ui| {
-            let primary = ui.detached(Text::new("主区"));
-            let resources = ui.detached(Text::new("资源"));
-            ui.child(
-                "workspace",
-                Workspace::new()
-                    .slot(RegionId::Primary, primary.stable_id())
-                    .slot(RegionId::Resources, resources.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_workspace(workspace).unwrap();
-
-    let views = cx
-        .mount_view_root(document, || {
-            (
-                widget(AppShell::new())
-                    .body(text("正文"))
-                    .overlay(widget(Stack::column(0.0))),
-                widget(Workspace::new())
-                    .region(RegionId::Primary, text("主区"))
-                    .region(RegionId::Resources, text("资源")),
-            )
-        })
-        .unwrap();
-    assert_eq!(shape(&cx, views.roots()[0]), shape(&cx, shell.stable_id()));
-    assert_eq!(
-        shape(&cx, views.roots()[1]),
-        shape(&cx, workspace.stable_id())
-    );
-}
-
-/// An AppShell's overlay region takes the pointer only while it holds
-/// content, and follows it when a structural block placed as the region
-/// swaps its branch, kept alive or not: closed, the body gets the pointer
-/// back.
-#[test]
-fn an_app_shells_overlay_region_follows_the_branch_a_block_swaps_in() {
-    use crate::AppShell;
-    let (mut cx, document, _) = setup();
-    let open = std::cell::Cell::new(None);
-    let (_view, shells) = cx
-        .mount_view_root(document, || {
-            let shown = signal(false);
-            open.set(Some(shown));
-            let shells = (entity_ref::<AppShell>(), entity_ref::<AppShell>());
-            with_refs(
-                (
-                    widget(AppShell::new())
-                        .entity_ref(shells.0)
-                        .body(text("正文"))
-                        .overlay(when(shown, || text("浮层"))),
-                    widget(AppShell::new())
-                        .entity_ref(shells.1)
-                        .body(text("正文"))
-                        .overlay(when(shown, || text("浮层")).keep_alive()),
-                ),
-                shells,
-            )
-        })
-        .unwrap();
-    let open = open.get().unwrap();
-    let takes_pointer = |cx: &AppContext, shell: Entity<crate::AppShell>| {
-        let region = cx.read(shell, |shell| shell.overlay).unwrap().unwrap();
-        cx.world().interaction(region).unwrap().pointer_events
-    };
-    for shell in [shells.0, shells.1] {
-        assert!(
-            !takes_pointer(&cx, shell),
-            "empty, it lets the pointer through"
-        );
-    }
-    open.set(true);
-    cx.flush_reactive().unwrap();
-    for shell in [shells.0, shells.1] {
-        assert!(takes_pointer(&cx, shell), "the branch is content");
-    }
-    open.set(false);
-    cx.flush_reactive().unwrap();
-    for shell in [shells.0, shells.1] {
-        assert!(
-            !takes_pointer(&cx, shell),
-            "swapped out, the body gets it back"
-        );
-    }
-}
-
-/// A hidden child is not content: the region lets the pointer through
-/// while its only child is hidden, and takes it when the child shows.
-#[test]
-fn a_hidden_child_is_not_content_of_an_app_shells_overlay_region() {
-    use crate::AppShell;
-    let (mut cx, document, _) = setup();
-    let shown = std::cell::Cell::new(None);
-    let (_view, shell) = cx
-        .mount_view_root(document, || {
-            let visible = signal(false);
-            shown.set(Some(visible));
-            let shell = entity_ref::<AppShell>();
-            with_refs(
-                widget(AppShell::new())
-                    .entity_ref(shell)
-                    .body(text("正文"))
-                    .overlay(column().children((text("浮层").visible(visible),))),
-                shell,
-            )
-        })
-        .unwrap();
-    let shown = shown.get().unwrap();
-    let region = cx.read(shell, |shell| shell.overlay).unwrap().unwrap();
-    let takes_pointer = |cx: &AppContext| cx.world().interaction(region).unwrap().pointer_events;
-    assert!(!takes_pointer(&cx));
-    shown.set(true);
-    cx.flush_reactive().unwrap();
-    assert!(takes_pointer(&cx), "shown, it is content");
-    shown.set(false);
-    cx.flush_reactive().unwrap();
-    assert!(!takes_pointer(&cx), "hidden again, it is not");
 }
 
 /// `each(..).container(element)` builds the rows straight into the element,
@@ -2963,278 +2361,6 @@ fn a_keyed_list_builds_its_rows_straight_into_the_container_it_is_given() {
             .is_some_and(|style| style.layout.omits_box()),
         "the element's own binding still holds"
     );
-}
-
-/// A `ReorderList` with live rows reads each row's box from its own
-/// children: given to a keyed list as its container, its rows are those
-/// children.
-#[cfg(feature = "controls")]
-#[test]
-fn a_keyed_list_inside_a_reorder_list_puts_its_rows_straight_into_it() {
-    use crate::{ReorderItem, ReorderList};
-    let (mut cx, document, _) = setup();
-    let (_view, list) = cx
-        .mount_view_root(document, || {
-            let items = signal(vec!["a".to_string(), "b".to_string()]);
-            let list = entity_ref::<ReorderList>();
-            let rows = ["a", "b"].map(|id| ReorderItem::new(id, id));
-            with_refs(
-                each(items, |id: &String| id.clone(), |id: String| text(id))
-                    .container(widget(ReorderList::new(rows).live_rows(true)).entity_ref(list)),
-                list,
-            )
-        })
-        .unwrap();
-    let rows = children(&cx, list.stable_id())
-        .into_iter()
-        .map(|row| cx.world().text(row).unwrap_or("?").to_string())
-        .collect::<Vec<_>>();
-    assert_eq!(rows, ["a", "b"]);
-}
-
-#[cfg(feature = "dock")]
-fn dock_layout(
-    files: Option<StableNodeId>,
-    preview: Option<StableNodeId>,
-    log: Option<StableNodeId>,
-) -> crate::DockNode {
-    use crate::{DockAxis, DockNode};
-    DockNode::split(
-        DockAxis::Horizontal,
-        0.3,
-        DockNode::item("files", files),
-        DockNode::tabs(
-            ["preview", "log"],
-            "preview",
-            [("preview", preview), ("log", log)],
-        ),
-    )
-}
-
-#[test]
-#[cfg(feature = "dock")]
-fn dock_panels_are_the_children_keyed_with_their_ids() {
-    use crate::Dock;
-    let (mut cx, document, _) = setup();
-    let built = cx
-        .build(document, |ui| {
-            let files = ui.detached(Text::new("文件"));
-            let preview = ui.detached(Text::new("预览"));
-            let log = ui.detached(Text::new("日志"));
-            ui.child(
-                "dock",
-                Dock::new(dock_layout(
-                    Some(files.stable_id()),
-                    Some(preview.stable_id()),
-                    Some(log.stable_id()),
-                )),
-            )
-        })
-        .unwrap();
-    cx.assemble_dock(built).unwrap();
-
-    let tabs = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view_root(document, || {
-            let stacked = signal(false);
-            tabs.set(Some(stacked));
-            widget(Dock::new(dock_layout(None, None, None)))
-                .bind(move |dock| {
-                    if stacked.get() {
-                        dock.root = crate::DockNode::tabs(
-                            ["files", "preview", "log"],
-                            "files",
-                            [("files", None), ("preview", None), ("log", None)],
-                        );
-                    }
-                })
-                .children((
-                    text("文件").key("files"),
-                    text("预览").key("preview"),
-                    text("日志").key("log"),
-                ))
-        })
-        .unwrap();
-    let dock = view.roots()[0];
-    assert_eq!(shape(&cx, dock), shape(&cx, built.stable_id()));
-
-    let nodes = cx.world().len();
-    tabs.get().unwrap().set(true);
-    cx.flush_reactive().unwrap();
-    let root = cx
-        .read(Entity::<Dock>::from_stable_id(dock), |d| d.root.clone())
-        .unwrap();
-    assert!(
-        matches!(&root, crate::DockNode::Tabs { contents, .. }
-            if contents.iter().all(|(_, content)| content.is_some())),
-        "every tab keeps its content: {root:?}"
-    );
-    assert!(cx.world().len() <= nodes + 4, "no panel is rebuilt");
-}
-
-#[test]
-fn panes_and_leaf_composites_assemble_in_a_view_as_by_hand() {
-    use crate::{ConfirmDialog, DatePicker, PaneSection, SplitPane};
-    use nana_ui_core::{CivilDate, SplitAxis, SplitPaneModel};
-    let (mut cx, document, _) = setup();
-    let model = SplitPaneModel::new(SplitAxis::Horizontal, 200.0, 100.0, 400.0);
-    let date = CivilDate::new(2026, 9, 29).unwrap();
-
-    let split = cx
-        .build(document, |ui| {
-            let first = ui.detached(Text::new("左"));
-            let second = ui.detached(Text::new("右"));
-            ui.child(
-                "split",
-                SplitPane::from_model(&model, first.stable_id(), second.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_split_pane(split).unwrap();
-    let section = cx
-        .build(document, |ui| {
-            let header = ui.detached(Text::new("标题"));
-            let body = ui.detached(Text::new("内容"));
-            ui.child(
-                "section",
-                PaneSection::new()
-                    .header(header.stable_id())
-                    .body(body.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_pane_section(section).unwrap();
-    let dialog = cx
-        .create_component(document, ConfirmDialog::new("删除？", "不能撤销"))
-        .unwrap();
-    cx.assemble_confirm_dialog(dialog).unwrap();
-    let picker = cx
-        .create_component(document, DatePicker::new(date))
-        .unwrap();
-    cx.assemble_date_picker(picker).unwrap();
-
-    let views = cx
-        .mount_view_root(document, || {
-            (
-                widget(SplitPane::new(&model))
-                    .first(text("左"))
-                    .second(text("右")),
-                widget(PaneSection::new())
-                    .header(text("标题"))
-                    .body(text("内容")),
-                widget(ConfirmDialog::new("删除？", "不能撤销")),
-                widget(DatePicker::new(date)),
-            )
-        })
-        .unwrap();
-    let roots = views.roots();
-    for (view, hand) in roots.iter().zip([
-        split.stable_id(),
-        section.stable_id(),
-        dialog.stable_id(),
-        picker.stable_id(),
-    ]) {
-        assert_eq!(shape(&cx, *view), shape(&cx, hand));
-        assert!(!children(&cx, *view).is_empty(), "{}", shape(&cx, *view));
-    }
-}
-
-#[cfg(feature = "rich-text")]
-#[test]
-fn markdown_in_a_view_gets_its_fence_children() {
-    use crate::NativeMarkdown;
-    let (mut cx, document, _) = setup();
-    let source = "文字\n\n```rust\nfn main() {}\n```\n";
-    let hand = cx
-        .create_component(document, NativeMarkdown::from_source(source))
-        .unwrap();
-    cx.assemble_markdown(hand).unwrap();
-    let view = cx
-        .mount_view_root(document, || widget(NativeMarkdown::from_source(source)))
-        .unwrap();
-    assert_eq!(shape(&cx, view.roots()[0]), shape(&cx, hand.stable_id()));
-    assert!(!children(&cx, hand.stable_id()).is_empty());
-}
-
-#[test]
-fn settings_composites_assemble_in_a_view_as_by_hand() {
-    use crate::{
-        AboutMetadata, AboutSection, AppearanceSection, SettingsCollapsibleCard, SettingsPage,
-        SettingsSidebar,
-    };
-    use nana_ui_core::{
-        AppearanceSettings, SettingsModel, SettingsState, SettingsTab, ThemeAppearance,
-    };
-    let (mut cx, document, _) = setup();
-    let model = SettingsModel::new("appearance", [SettingsTab::new("appearance", "外观")]).unwrap();
-    let state = SettingsState::new(&model);
-    let metadata = AboutMetadata::new("产品", "1.0.0");
-
-    let appearance = cx
-        .create_component(
-            document,
-            AppearanceSection::new(ThemeAppearance::Dark, AppearanceSettings::default()),
-        )
-        .unwrap();
-    cx.assemble_appearance_section(appearance).unwrap();
-    let about = cx
-        .create_component(document, AboutSection::new(metadata.clone()))
-        .unwrap();
-    cx.assemble_about_section(about).unwrap();
-    let sidebar = cx
-        .create_component(document, SettingsSidebar::new(model.clone(), state.clone()))
-        .unwrap();
-    cx.assemble_settings_sidebar(sidebar).unwrap();
-    let card = cx
-        .build(document, |ui| {
-            let summary = ui.detached(Text::new("摘要"));
-            let details = ui.detached(Text::new("详情"));
-            ui.child(
-                "card",
-                SettingsCollapsibleCard::new(true)
-                    .summary(summary.stable_id())
-                    .details(details.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_settings_collapsible_card(card).unwrap();
-    let page = cx
-        .build(document, |ui| {
-            let content = ui.detached(Text::new("页面"));
-            ui.child(
-                "page",
-                SettingsPage::new(model.clone(), state.clone()).content(content.stable_id()),
-            )
-        })
-        .unwrap();
-    cx.assemble_settings_page(page).unwrap();
-
-    let views = cx
-        .mount_view_root(document, || {
-            (
-                widget(AppearanceSection::new(
-                    ThemeAppearance::Dark,
-                    AppearanceSettings::default(),
-                )),
-                widget(AboutSection::new(metadata.clone())),
-                widget(SettingsSidebar::new(model.clone(), state.clone())),
-                widget(SettingsCollapsibleCard::new(true))
-                    .summary(text("摘要"))
-                    .details(text("详情")),
-                widget(SettingsPage::new(model.clone(), state.clone())).content(text("页面")),
-            )
-        })
-        .unwrap();
-    for (view, hand) in views.roots().iter().zip([
-        appearance.stable_id(),
-        about.stable_id(),
-        sidebar.stable_id(),
-        card.stable_id(),
-        page.stable_id(),
-    ]) {
-        assert_eq!(shape(&cx, *view), shape(&cx, hand));
-        assert!(!children(&cx, *view).is_empty(), "{}", shape(&cx, *view));
-    }
 }
 
 #[test]
@@ -3470,409 +2596,11 @@ fn texts_under(cx: &AppContext, id: StableNodeId) -> Vec<String> {
     out
 }
 
-fn virtual_items(n: u32) -> Vec<VirtualRow> {
-    (0..n)
-        .map(|id| VirtualRow {
-            id,
-            title: format!("行 {id}"),
-        })
-        .collect()
-}
-
 fn settle(cx: &mut AppContext, document: DocumentId, viewport: LayoutViewport) {
     for _ in 0..4 {
         cx.layout_document(document, viewport).unwrap();
         cx.flush_reactive().unwrap();
     }
-}
-
-#[test]
-fn a_virtual_list_within_a_page_builds_the_rows_the_page_shows() {
-    let (mut cx, document, parent) = setup();
-    let header_shown = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let page = node_ref();
-            let header = signal(true);
-            header_shown.set(Some(header));
-            widget(
-                crate::ScrollView::new(crate::ScrollAxes::Vertical).with_layout(|l| {
-                    l.height = Some(LengthSpec::Px(300.0));
-                }),
-            )
-            .node_ref(page)
-            .children(
-                column().key("content").children((
-                    widget(
-                        Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(500.0))),
-                    )
-                    .visible(header),
-                    each_virtual(
-                        signal(virtual_items(10_000)),
-                        |row| row.id,
-                        20.0,
-                        |row| text(row.title),
-                    )
-                    .within(page)
-                    .overscan(0.0)
-                    .key("rows"),
-                )),
-            )
-        })
-        .unwrap();
-    let page = view.roots()[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    settle(&mut cx, document, viewport);
-    let list = cx.resolve_assembly_path(page, "content/rows").unwrap();
-    assert_eq!(
-        cx.world().node(list).unwrap().parent,
-        cx.resolve_assembly_path(page, "content"),
-        "the list sits in the page's content, not in a scroll area of its own"
-    );
-    // Below the page's viewport: nothing past the list's first row.
-    assert!(
-        texts_under(&cx, list).len() <= 1,
-        "{:?}",
-        texts_under(&cx, list)
-    );
-
-    // 600 px down, the list's first 100 px are above the viewport.
-    cx.scroll_to(
-        Entity::from_stable_id(page),
-        crate::ScrollOffset { x: 0.0, y: 600.0 },
-    )
-    .unwrap();
-    settle(&mut cx, document, viewport);
-    let rows = texts_under(&cx, list);
-    assert_eq!(rows.first().map(String::as_str), Some("行 5"), "{rows:?}");
-    assert!((15..=16).contains(&rows.len()), "{rows:?}");
-
-    // Content above the list goes away with no scroll event: the window
-    // follows where the list now sits.
-    header_shown.get().unwrap().set(false);
-    settle(&mut cx, document, viewport);
-    let rows = texts_under(&cx, list);
-    assert_eq!(rows.first().map(String::as_str), Some("行 30"), "{rows:?}");
-}
-
-#[test]
-fn a_virtual_grid_fits_columns_to_its_width() {
-    let (mut cx, document, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            each_virtual(
-                signal(virtual_items(100)),
-                |row| row.id,
-                50.0,
-                |row| text(row.title),
-            )
-            .grid(100.0, 10.0)
-            .overscan(0.0)
-            .height(200.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let list = children(&cx, scroll)[0];
-    let columns_at = |cx: &mut AppContext, width: f32| {
-        settle(cx, document, LayoutViewport::new(width, 600.0));
-        let list_width = cx.world().layout_box(list).unwrap().width;
-        let expected = (((list_width + 10.0) / 110.0).floor() as usize).max(1);
-        let rows = children(cx, list);
-        (expected, rows.len(), texts_under(cx, rows[0]))
-    };
-
-    let (columns, rows, first) = columns_at(&mut cx, 360.0);
-    assert!(columns >= 3, "{columns} columns in 360 px");
-    assert_eq!(
-        first,
-        (0..columns)
-            .map(|at| format!("行 {at}"))
-            .collect::<Vec<_>>()
-    );
-    // 60 px a row (50 and the gap) in a 200 px viewport.
-    assert!((4..=5).contains(&rows), "{rows} grid rows built");
-
-    let (columns, _, first) = columns_at(&mut cx, 150.0);
-    assert_eq!(columns, 1);
-    assert_eq!(first, ["行 0"]);
-}
-
-/// A measured grid measures each cell at its column's width: a square cell
-/// is as tall as the column is wide, and the rows do not overlap.
-#[test]
-fn a_measured_virtual_grid_measures_cells_at_their_column_width() {
-    let (mut cx, document, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            each_virtual(
-                signal(virtual_items(40)),
-                |row| row.id,
-                30.0,
-                |_| {
-                    widget(Stack::column(0.0).with_layout(|l| {
-                        l.width = Some(LengthSpec::Fill);
-                        l.aspect_ratio = Some(1.0);
-                    }))
-                },
-            )
-            .grid(100.0, 10.0)
-            .measured()
-            .overscan(0.0)
-            .height(400.0)
-            .width(340.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let list = children(&cx, scroll)[0];
-    settle(&mut cx, document, LayoutViewport::new(400.0, 600.0));
-    // Three columns of (340 - 2 * 10) / 3 in 340 px.
-    let column = (340.0 - 20.0) / 3.0;
-    let mut placed = children(&cx, list)
-        .into_iter()
-        .map(|row| cx.world().layout_box(row).unwrap())
-        .collect::<Vec<_>>();
-    placed.sort_by(|a, b| a.y.total_cmp(&b.y));
-    assert!(placed.len() >= 2, "{placed:?}");
-    for pair in placed.windows(2) {
-        assert!(
-            (pair[0].height - (column + 10.0)).abs() < 0.5,
-            "a grid row is a cell tall plus the gap: {placed:?}"
-        );
-        assert!(
-            (pair[1].y - (pair[0].y + pair[0].height)).abs() < 0.5,
-            "rows follow each other: {placed:?}"
-        );
-    }
-}
-
-/// A measured row whose content grows after it was measured -- nothing
-/// scrolled, the items did not change -- moves the rows below it: the list
-/// reads its rows back after every layout pass (Issue #262).
-#[test]
-fn a_measured_row_that_grows_later_moves_the_rows_below_it() {
-    let (mut cx, document, parent) = setup();
-    let grown = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let extra = signal(false);
-            grown.set(Some(extra));
-            each_virtual(
-                signal(virtual_items(40)),
-                |row| row.id,
-                30.0,
-                move |row| {
-                    let id = row.id;
-                    column().children((
-                        widget(
-                            Stack::column(0.0)
-                                .with_layout(|l| l.height = Some(LengthSpec::Px(30.0))),
-                        ),
-                        when(
-                            move || id == 2 && extra.get(),
-                            || {
-                                widget(
-                                    Stack::column(0.0)
-                                        .with_layout(|l| l.height = Some(LengthSpec::Px(20.0))),
-                                )
-                            },
-                        ),
-                    ))
-                },
-            )
-            .measured()
-            .overscan(0.0)
-            .height(400.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let list = children(&cx, scroll)[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    settle(&mut cx, document, viewport);
-    let rows = |cx: &AppContext| {
-        let mut rows = children(cx, list)
-            .into_iter()
-            .map(|slot| cx.world().layout_box(slot).unwrap())
-            .collect::<Vec<_>>();
-        rows.sort_by(|a, b| a.y.total_cmp(&b.y));
-        rows
-    };
-    let before = rows(&cx);
-    assert!((before[3].y - before[2].y - 30.0).abs() < 0.5, "{before:?}");
-
-    grown.get().unwrap().set(true);
-    cx.flush_reactive().unwrap();
-    settle(&mut cx, document, viewport);
-    let after = rows(&cx);
-    assert!((after[2].height - 50.0).abs() < 0.5, "{after:?}");
-    assert!(
-        (after[3].y - (after[2].y + 50.0)).abs() < 0.5,
-        "the row below follows the grown row: {after:?}"
-    );
-}
-
-/// A measured row is as tall as its content: something in it that fills
-/// its parent's height has nothing definite to fill (the row's height is
-/// the content's), instead of the list's height, which the rows' heights
-/// make, so it grew every pass and the frame never settled.
-#[test]
-fn a_fill_height_inside_a_measured_row_does_not_feed_back_into_the_list() {
-    let (mut cx, document, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            each_virtual(
-                signal(virtual_items(40)),
-                |row| row.id,
-                30.0,
-                |_| {
-                    column().children((
-                        widget(Stack::column(0.0).with_layout(|l| {
-                            l.height = Some(LengthSpec::Fill);
-                        })),
-                        widget(Stack::column(0.0).with_layout(|l| {
-                            l.height = Some(LengthSpec::Px(24.0));
-                        })),
-                    ))
-                },
-            )
-            .grid(100.0, 10.0)
-            .measured()
-            .overscan(0.0)
-            .height(400.0)
-            .width(340.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let list = children(&cx, scroll)[0];
-    let viewport = LayoutViewport::new(400.0, 600.0);
-    settle(&mut cx, document, viewport);
-    let heights = |cx: &AppContext| {
-        children(cx, list)
-            .into_iter()
-            .map(|row| cx.world().layout_box(row).unwrap().height)
-            .collect::<Vec<_>>()
-    };
-    let settled = heights(&cx);
-    assert!(
-        settled.iter().all(|height| (*height - 34.0).abs() < 0.5),
-        "a cell 24 tall and the gap: {settled:?}"
-    );
-    settle(&mut cx, document, viewport);
-    assert_eq!(heights(&cx), settled, "and it stays that tall");
-}
-
-/// A row 40 px tall keyed `row`, holding a text keyed `title`.
-fn keyed_row(row: VirtualRow) -> impl IntoView {
-    widget(Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(40.0))))
-        .key("row")
-        .children(text(row.title).key("title"))
-}
-
-/// A branch a `dynamic` builds when it switches is keyed where the first
-/// one was: inside a virtual row, `a/b` resolves to the branch shown, before
-/// and after the switch, and after switching back to a kept branch.
-#[test]
-fn keys_in_a_switched_branch_resolve_by_path_inside_a_virtual_row() {
-    let (mut cx, document, parent) = setup();
-    let rows = virtual_list_ref::<u32>();
-    let list_ref = rows.clone();
-    let modes = std::cell::Cell::new(None);
-    let shared = &modes;
-    cx.mount_view(parent, move || {
-        let mode = signal(0u32);
-        shared.set(Some(mode));
-        each_virtual(
-            signal(virtual_items(100)),
-            |row| row.id,
-            40.0,
-            move |row| {
-                let title = row.title.clone();
-                dynamic(mode, move |mode: &u32| {
-                    text(format!("{title} {mode}")).key("b")
-                })
-                .key("a")
-            },
-        )
-        .overscan(0.0)
-        .height(200.0)
-        .list_ref(list_ref.clone())
-    })
-    .unwrap();
-    settle(&mut cx, document, LayoutViewport::new(320.0, 600.0));
-    let mode = modes.get().unwrap();
-    let shown = |cx: &AppContext| {
-        let row = rows.row(&0).expect("row 0 is built");
-        let id = cx
-            .resolve_assembly_path(row, "a/b")
-            .expect("a/b resolves in the row");
-        text_of(cx, Entity::from_stable_id(id))
-    };
-    assert_eq!(shown(&cx), "行 0 0");
-    mode.set(1);
-    cx.flush_reactive().unwrap();
-    assert_eq!(shown(&cx), "行 0 1", "the rebuilt branch is keyed too");
-    mode.set(2);
-    cx.flush_reactive().unwrap();
-    assert_eq!(shown(&cx), "行 0 2");
-}
-
-/// A settings group puts an inset divider between rows, and a hidden row
-/// takes its divider with it, the first row too; keycaps and a chord name
-/// their roles.
-#[test]
-fn a_settings_group_divides_its_rows_and_hides_a_hidden_rows_divider() {
-    let (mut cx, _, parent) = setup();
-    let shown = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let first = signal(true);
-            let second = signal(true);
-            shown.set(Some((first, second)));
-            settings_group(
-                Some("Group".into()),
-                vec![
-                    group_row(text("first")).visible(first),
-                    group_row(text("second")).visible(second),
-                    group_row(chord("Ctrl+B")),
-                ],
-            )
-        })
-        .unwrap();
-    let (first, second) = shown.get().unwrap();
-    let root = view.roots()[0];
-    let [title, card] = children(&cx, root)[..] else {
-        panic!("title and card");
-    };
-    assert_eq!(children(&cx, title).len(), 1);
-    let painter = cx.world().node_style(card).unwrap().painter.clone();
-    assert!(painter.is_some(), "the card is a raised surface");
-    let [group] = children(&cx, card)[..] else {
-        panic!("one group in the card");
-    };
-    let members = children(&cx, group);
-    assert_eq!(members.len(), 5, "three rows with a divider between each");
-    let hidden = |cx: &AppContext, id| cx.world().node_style(id).unwrap().layout.hidden;
-    let dividers = |cx: &AppContext| [hidden(cx, members[1]), hidden(cx, members[3])];
-    assert_eq!(dividers(&cx), [false, false]);
-
-    second.set(false);
-    cx.flush_reactive().unwrap();
-    assert!(hidden(&cx, members[2]));
-    assert_eq!(dividers(&cx), [true, false], "one divider between two rows");
-
-    first.set(false);
-    cx.flush_reactive().unwrap();
-    assert_eq!(dividers(&cx), [true, true], "no divider above the only row");
-
-    second.set(true);
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        dividers(&cx),
-        [true, false],
-        "none above the first shown row"
-    );
-
-    let chord = children(&cx, members[4])[0];
-    assert_eq!(children(&cx, chord).len(), 3, "two keys and the joiner");
 }
 
 /// A callout says what its text says and hides while that is empty; a quiet
@@ -3886,18 +2614,10 @@ fn a_callout_follows_its_text_and_keeps_its_trailing_view() {
             let note = signal(String::new());
             state.set(Some(note));
             column().children((
-                callout(
-                    nana_ui_core::Icon::Add,
-                    nana_ui_core::StatusTone::Warning,
-                    note,
-                )
-                .quiet()
-                .trailing(button("打开")),
-                callout(
-                    nana_ui_core::Icon::Add,
-                    nana_ui_core::StatusTone::Warning,
-                    "固定",
-                ),
+                callout(crate::Icons::Add, nana_ui_core::StatusTone::Warning, note)
+                    .quiet()
+                    .trailing(button("打开")),
+                callout(crate::Icons::Add, nana_ui_core::StatusTone::Warning, "固定"),
             ))
         })
         .unwrap();
@@ -3946,28 +2666,28 @@ fn a_callout_wraps_trailing_when_needed_and_places_actions_below() {
             callout_text.set(Some(action_note));
             column().width(LengthSpec::Fill).gap(8.0).children((
                 callout(
-                    nana_ui_core::Icon::Add,
+                    crate::Icons::Add,
                     nana_ui_core::StatusTone::Warning,
                     "未开启",
                 )
                 .quiet()
                 .trailing(button("打开")),
                 callout(
-                    nana_ui_core::Icon::Add,
+                    crate::Icons::Add,
                     nana_ui_core::StatusTone::Warning,
                     "現在の環境では複数の出力先が同時に有効になっているため、設定を確認して不要な項目を整理してください",
                 )
                 .quiet()
                 .trailing(button("開く")),
                 callout(
-                    nana_ui_core::Icon::Add,
+                    crate::Icons::Add,
                     nana_ui_core::StatusTone::Warning,
                     "確認が必要です",
                 )
                 .quiet()
                 .trailing(button("NDI Runtime を今すぐダウンロードして確認する")),
                 callout(
-                    nana_ui_core::Icon::Add,
+                    crate::Icons::Add,
                     nana_ui_core::StatusTone::Warning,
                     action_note,
                 )
@@ -4113,10 +2833,7 @@ fn a_heading_row_keeps_its_tools_and_a_foot_fade_takes_no_input() {
             column().children((
                 heading_row(
                     text("很长的分组标题"),
-                    heading_tools(widget(crate::IconButton::tool(
-                        nana_ui_core::Icon::Add,
-                        "添加",
-                    ))),
+                    heading_tools(widget(crate::IconButton::tool(crate::Icons::Add, "添加"))),
                 ),
                 scroll_foot_fade(12.0, nana_ui_core::SemanticColorRole::Surface),
             ))
@@ -4159,14 +2876,14 @@ fn a_labelled_heading_tool_is_as_tall_as_an_icon_tool() {
                 text("面捕来源"),
                 heading_tools(
                     crate::view::row().children((
-                        widget(crate::IconButton::tool(nana_ui_core::Icon::Close, "关闭")),
+                        widget(crate::IconButton::tool(crate::Icons::Close, "关闭")),
                         widget(
                             Button::tool("添加")
-                                .icon(nana_ui_core::Icon::Add)
+                                .icon(crate::Icons::Add)
                                 .kind(nana_ui_core::ButtonKind::Primary),
                         ),
                         widget(crate::ActionMenu::new().trigger_tool(
-                            nana_ui_core::Icon::Add,
+                            crate::Icons::Add,
                             "添加对象",
                             nana_ui_core::ButtonKind::Subtle,
                         )),
@@ -4227,7 +2944,7 @@ fn a_compact_segmented_control_is_as_tall_as_an_icon_tool() {
             heading_row(
                 text("优先级"),
                 heading_tools(crate::view::row().children((
-                    widget(crate::IconButton::tool(nana_ui_core::Icon::Add, "添加")),
+                    widget(crate::IconButton::tool(crate::Icons::Add, "添加")),
                     choice(true),
                     choice(false),
                 ))),
@@ -4268,88 +2985,6 @@ fn a_compact_segmented_control_is_as_tall_as_an_icon_tool() {
         |option| assert_eq!(option.step(), nana_ui_core::ControlSize::Small),
     )
     .unwrap();
-}
-
-/// A settings group marks its first and last shown row, whichever rows are
-/// shown, reading through a keyed list and a conditional block to their
-/// rows; other content takes a place without being marked.
-#[test]
-fn a_settings_group_marks_its_shown_edges() {
-    let (mut cx, document, parent) = setup();
-    let state = std::cell::Cell::new(None);
-    cx.mount_view(parent, || {
-        let lead = signal(true);
-        let items = signal(vec![1u32, 2]);
-        let tail = signal(true);
-        state.set(Some((lead, items, tail)));
-        widget(crate::SettingsGroup::new()).children((
-            // Its label moves with its visibility, so the row is written
-            // (and out of reach) when the group looks.
-            settings_row(move || std::sync::Arc::<str>::from(if lead.get() { "lead" } else { "" }))
-                .visible(lead),
-            each(
-                items,
-                |item| *item,
-                |item| settings_row(format!("item {item}")),
-            ),
-            text("note"),
-            when(tail, || settings_row("tail")),
-        ))
-    })
-    .unwrap();
-    let (lead, items, tail) = state.get().unwrap();
-    // Shown rows in document order: label, first, last.
-    let edges = |cx: &AppContext| -> Vec<(String, bool, bool)> {
-        cx.world()
-            .document_order(document)
-            .into_iter()
-            .filter(|id| cx.world().node_style(*id).is_some_and(|s| !s.layout.hidden))
-            .filter_map(|id| {
-                cx.read(Entity::<crate::SettingsRow>::from_stable_id(id), |row| {
-                    (row.label.to_string(), row.first_in_group, row.last_in_group)
-                })
-                .ok()
-            })
-            .collect()
-    };
-    let row = |label: &str, first, last| (label.to_owned(), first, last);
-    assert_eq!(
-        edges(&cx),
-        [
-            row("lead", true, false),
-            row("item 1", false, false),
-            row("item 2", false, false),
-            row("tail", false, true),
-        ]
-    );
-
-    lead.set(false);
-    tail.set(false);
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        edges(&cx),
-        [row("item 1", true, false), row("item 2", false, false)],
-        "the note after the list is the last shown member"
-    );
-
-    items.set(vec![2]);
-    tail.set(true);
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        edges(&cx),
-        [row("item 2", true, false), row("tail", false, true)]
-    );
-
-    lead.set(true);
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        edges(&cx),
-        [
-            row("lead", true, false),
-            row("item 2", false, false),
-            row("tail", false, true),
-        ]
-    );
 }
 
 /// A keycap is as tall as the installed theme's keycap, so a compact theme
@@ -4405,7 +3040,7 @@ fn a_stack_takes_mixes_and_a_full_radius_from_its_builder() {
     assert_eq!(style.interaction.base.background_mix, Some(wash));
     assert_eq!(style.interaction.base.border_mix, Some(rim));
     assert_eq!(style.layout.border_width, Some(1.0));
-    assert_eq!(style.radius, Some(RadiusTier::Full));
+    assert_eq!(style.radius_tier(), Some(RadiusTier::Full));
     assert_eq!(
         RadiusTier::Full.resolve(nana_ui_core::UI_METRICS),
         nana_ui_core::FULL_RADIUS
@@ -4493,481 +3128,6 @@ fn keys_of_branches_and_rows_built_after_mount_resolve_by_path() {
     cx.flush_reactive().unwrap();
     assert_eq!(at(&cx, "kept/b"), "0", "the kept branch, shown again");
     assert_eq!(at(&cx, "switch/b"), "0");
-}
-
-/// `.visible` on a virtual list hides its box and keeps it: the scroll area
-/// it owns, or the list itself when it scrolls `within` a page.
-#[test]
-fn a_virtual_list_is_shown_and_hidden_on_its_container() {
-    let (mut cx, document, parent) = setup();
-    let state = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let (own, within) = (signal(true), signal(true));
-            let page = node_ref();
-            state.set(Some((own, within)));
-            column().children((
-                each_virtual(signal(virtual_items(100)), |row| row.id, 40.0, keyed_row)
-                    .height(200.0)
-                    .visible(own)
-                    .key("own"),
-                widget(
-                    crate::ScrollView::new(crate::ScrollAxes::Vertical)
-                        .with_layout(|l| l.height = Some(LengthSpec::Px(200.0))),
-                )
-                .node_ref(page)
-                .key("page")
-                .children(
-                    each_virtual(signal(virtual_items(100)), |row| row.id, 40.0, keyed_row)
-                        .within(page)
-                        .visible(within)
-                        .key("list"),
-                ),
-            ))
-        })
-        .unwrap();
-    settle(&mut cx, document, LayoutViewport::new(320.0, 600.0));
-    let (own, within) = state.get().unwrap();
-    let root = view.roots()[0];
-    let hidden = |cx: &AppContext, path: &str| {
-        let id = cx.resolve_assembly_path(root, path).unwrap();
-        cx.world().layout_style(id).unwrap().hidden
-    };
-    let scroll = cx.resolve_assembly_path(root, "own").unwrap();
-    assert!(
-        cx.read(Entity::<crate::ScrollView>::from_stable_id(scroll), |_| ())
-            .is_ok(),
-        "the list's own container is its scroll area"
-    );
-    assert!(!hidden(&cx, "own") && !hidden(&cx, "page/list"));
-    own.set(false);
-    within.set(false);
-    settle(&mut cx, document, LayoutViewport::new(320.0, 600.0));
-    assert!(hidden(&cx, "own"), "its own scroll area");
-    assert!(hidden(&cx, "page/list"), "the list inside the page");
-    assert!(!hidden(&cx, "page"), "the page it scrolls within stays");
-    own.set(true);
-    settle(&mut cx, document, LayoutViewport::new(320.0, 600.0));
-    assert!(!hidden(&cx, "own"));
-}
-
-/// The list's ref answers where every item is, built or not, and which node
-/// a built item is in: its key scope, where what the row keys is found.
-#[test]
-fn a_virtual_list_ref_knows_every_item_and_each_built_row() {
-    let (mut cx, document, parent) = setup();
-    let rows = virtual_list_ref::<u32>();
-    let list_ref = rows.clone();
-    cx.mount_view(parent, move || {
-        each_virtual(signal(virtual_items(1_000)), |row| row.id, 40.0, keyed_row)
-            .overscan(0.0)
-            .height(200.0)
-            .list_ref(list_ref.clone())
-    })
-    .unwrap();
-    settle(&mut cx, document, LayoutViewport::new(320.0, 600.0));
-    assert_eq!(
-        rows.item(&700),
-        Some(VirtualItem {
-            offset: 28_000.0,
-            extent: 40.0
-        }),
-        "an item never built is placed by its estimate"
-    );
-    assert_eq!(rows.item(&1_000), None);
-    assert_eq!(rows.row(&700), None, "not built");
-    // Every built row is its own key scope: `row/title` is that row's.
-    for id in 0..5 {
-        let row = rows.row(&id).expect("built");
-        let title = cx.resolve_assembly_path(row, "row/title").unwrap();
-        assert_eq!(cx.world().text(title), Some(format!("行 {id}").as_str()));
-    }
-    assert_eq!(rows.first_visible(), Some((0, 0.0)));
-}
-
-/// Scrolling to a key builds the rows around it and puts it where asked;
-/// the reading position it leaves is the one to come back to.
-#[test]
-fn a_virtual_list_scrolls_to_an_item_by_key() {
-    let (mut cx, document, parent) = setup();
-    let rows = virtual_list_ref::<u32>();
-    let list_ref = rows.clone();
-    let view = cx
-        .mount_view(parent, move || {
-            each_virtual(signal(virtual_items(1_000)), |row| row.id, 20.0, keyed_row)
-                .measured()
-                .overscan(0.0)
-                .height(200.0)
-                .list_ref(list_ref.clone())
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let list = children(&cx, scroll)[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    settle(&mut cx, document, viewport);
-
-    rows.scroll_to(&500, VirtualAlignment::Start);
-    settle(&mut cx, document, viewport);
-    let shown = texts_under(&cx, list);
-    assert_eq!(
-        shown.first().map(String::as_str),
-        Some("行 500"),
-        "{shown:?}"
-    );
-    assert_eq!(rows.first_visible(), Some((500, 0.0)));
-    let row = rows.row(&500).unwrap();
-    let offset = cx.world().scroll_offset(scroll).unwrap().y;
-    let top = cx.world().layout_box(row).unwrap().y - cx.world().layout_box(scroll).unwrap().y;
-    assert!(
-        (top - offset).abs() < 0.5,
-        "item 500 at the top: {top} vs {offset}"
-    );
-
-    rows.scroll_to(&900, VirtualAlignment::End);
-    settle(&mut cx, document, viewport);
-    let (first, _) = rows.first_visible().unwrap();
-    assert!(
-        (896..=897).contains(&first),
-        "item 900 at the bottom: {first}"
-    );
-
-    rows.scroll_to_inset(&500, 10.0);
-    settle(&mut cx, document, viewport);
-    assert_eq!(rows.first_visible(), Some((500, 10.0)));
-}
-
-/// Items inserted above the one at the top of the viewport keep it where
-/// it is (loading older messages above a chat), measured or not; items
-/// added below do not move anything.
-#[test]
-fn a_virtual_list_keeps_its_reading_position_when_items_are_inserted_above() {
-    for measured in [false, true] {
-        let (mut cx, document, parent) = setup();
-        let rows = virtual_list_ref::<u32>();
-        let list_ref = rows.clone();
-        let items = std::cell::Cell::new(None);
-        let view = cx
-            .mount_view(parent, || {
-                let data = signal(
-                    (1_000..1_100)
-                        .map(|id| VirtualRow {
-                            id,
-                            title: format!("行 {id}"),
-                        })
-                        .collect::<Vec<_>>(),
-                );
-                items.set(Some(data));
-                let list = each_virtual(data, |row| row.id, 20.0, keyed_row)
-                    .overscan(0.0)
-                    .height(200.0)
-                    .list_ref(list_ref.clone());
-                if measured { list.measured() } else { list }
-            })
-            .unwrap();
-        let scroll = view.roots()[0];
-        let viewport = LayoutViewport::new(320.0, 600.0);
-        settle(&mut cx, document, viewport);
-        rows.scroll_to_inset(&1_050, 7.0);
-        settle(&mut cx, document, viewport);
-        let on_screen = |cx: &AppContext| {
-            let row = rows.row(&1_050).expect("the anchor stays built");
-            cx.world().layout_box(row).unwrap().y
-                - cx.world().layout_box(scroll).unwrap().y
-                - cx.world().scroll_offset(scroll).unwrap().y
-        };
-        let before = on_screen(&cx);
-        assert!((before + 7.0).abs() < 0.5, "{before}");
-
-        // A page of older items arrives above.
-        items.get().unwrap().update(|data| {
-            let older = (800..1_000).map(|id| VirtualRow {
-                id,
-                title: format!("行 {id}"),
-            });
-            data.splice(0..0, older);
-        });
-        settle(&mut cx, document, viewport);
-        assert_eq!(
-            rows.first_visible(),
-            Some((1_050, 7.0)),
-            "measured {measured}"
-        );
-        assert!((on_screen(&cx) - before).abs() < 0.5, "measured {measured}");
-
-        // Newer items below move nothing.
-        let offset = cx.world().scroll_offset(scroll).unwrap().y;
-        items.get().unwrap().update(|data| {
-            data.extend((1_100..1_110).map(|id| VirtualRow {
-                id,
-                title: format!("行 {id}"),
-            }))
-        });
-        settle(&mut cx, document, viewport);
-        assert_eq!(cx.world().scroll_offset(scroll).unwrap().y, offset);
-    }
-}
-
-/// Reordering the items moves nothing: the viewport neither follows the
-/// item at its top to where it went nor, for a list starting below the top
-/// of a page's viewport, scrolls the page to bring the list's first row up
-/// (a row dragged above the first in one card of many).
-#[test]
-fn a_virtual_list_keeps_the_viewport_still_when_its_items_are_reordered() {
-    for measured in [false, true] {
-        // A list in a page, under a 100 px header.
-        let (mut cx, document, parent) = setup();
-        let items = std::cell::Cell::new(None);
-        let view = cx
-            .mount_view(parent, || {
-                let page = node_ref();
-                let data = signal(virtual_items(40));
-                items.set(Some(data));
-                let list = each_virtual(data, |row| row.id, 20.0, keyed_row)
-                    .within(page)
-                    .overscan(0.0);
-                let list = if measured { list.measured() } else { list };
-                widget(
-                    crate::ScrollView::new(crate::ScrollAxes::Vertical).with_layout(|l| {
-                        l.height = Some(LengthSpec::Px(300.0));
-                    }),
-                )
-                .node_ref(page)
-                .children(column().children((
-                    widget(
-                        Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(100.0))),
-                    ),
-                    list,
-                )))
-            })
-            .unwrap();
-        let page = view.roots()[0];
-        let viewport = LayoutViewport::new(320.0, 600.0);
-        settle(&mut cx, document, viewport);
-        for at in [0.0, 60.0] {
-            cx.scroll_to(
-                Entity::from_stable_id(page),
-                crate::ScrollOffset { x: 0.0, y: at },
-            )
-            .unwrap();
-            settle(&mut cx, document, viewport);
-            // The third row goes first, above the one that was.
-            items.get().unwrap().update(|data| {
-                let row = data.remove(2);
-                data.insert(0, row);
-            });
-            settle(&mut cx, document, viewport);
-            assert_eq!(
-                cx.world().scroll_offset(page).unwrap().y,
-                at,
-                "within, measured {measured}"
-            );
-        }
-
-        // A list of its own, scrolled into it: the item at the top moves
-        // to the end.
-        let (mut cx, document, parent) = setup();
-        let rows = virtual_list_ref::<u32>();
-        let list_ref = rows.clone();
-        let items = std::cell::Cell::new(None);
-        let view = cx
-            .mount_view(parent, || {
-                let data = signal(virtual_items(100));
-                items.set(Some(data));
-                let list = each_virtual(data, |row| row.id, 20.0, keyed_row)
-                    .overscan(0.0)
-                    .height(200.0)
-                    .list_ref(list_ref.clone());
-                if measured { list.measured() } else { list }
-            })
-            .unwrap();
-        let scroll = view.roots()[0];
-        settle(&mut cx, document, viewport);
-        rows.scroll_to_inset(&50, 7.0);
-        settle(&mut cx, document, viewport);
-        let offset = cx.world().scroll_offset(scroll).unwrap().y;
-        assert!(offset > 0.0);
-        items.get().unwrap().update(|data| {
-            let at = data.iter().position(|row| row.id == 50).unwrap();
-            let row = data.remove(at);
-            data.push(row);
-        });
-        settle(&mut cx, document, viewport);
-        assert_eq!(
-            cx.world().scroll_offset(scroll).unwrap().y,
-            offset,
-            "own, measured {measured}"
-        );
-    }
-}
-
-/// A list scrolling with an ancestor follows its ref to another scroll
-/// area when it moves there (a sidebar list moved between layouts), and
-/// lets go of the first.
-#[test]
-fn a_virtual_list_within_follows_its_ref_to_another_scroll_area() {
-    let (mut cx, document, parent) = setup();
-    let refs = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let (a, b, page) = (node_ref(), node_ref(), node_ref());
-            refs.set(Some((a, b, page)));
-            let area = |r| {
-                widget(
-                    crate::ScrollView::new(crate::ScrollAxes::Vertical)
-                        .with_layout(|l| l.height = Some(LengthSpec::Px(200.0))),
-                )
-                .node_ref(r)
-                .children(column().key("content"))
-            };
-            (
-                area(a),
-                area(b),
-                teleport(
-                    page,
-                    each_virtual(
-                        signal(virtual_items(1_000)),
-                        |row| row.id,
-                        20.0,
-                        |row| text(row.title),
-                    )
-                    .within(page)
-                    .overscan(0.0)
-                    .key("rows"),
-                ),
-            )
-        })
-        .unwrap();
-    let (a, b, page) = refs.get().unwrap();
-    let viewport = LayoutViewport::new(320.0, 900.0);
-    page.set(a.get_untracked());
-    settle(&mut cx, document, viewport);
-    let area_a = Entity::<crate::ScrollView>::from_stable_id(a.get_untracked().unwrap());
-    let area_b = Entity::<crate::ScrollView>::from_stable_id(b.get_untracked().unwrap());
-    // Teleported, the list is already `view.roots()[2]`.
-    let list = view.roots()[2];
-    let first = |cx: &AppContext| texts_under(cx, list).first().cloned();
-    cx.scroll_to(area_a, crate::ScrollOffset { x: 0.0, y: 2_000.0 })
-        .unwrap();
-    settle(&mut cx, document, viewport);
-    assert_eq!(first(&cx).as_deref(), Some("行 100"));
-
-    // The list moves to the other area: that one's scrolling moves the
-    // window now, and the first area's no longer does.
-    page.set(b.get_untracked());
-    settle(&mut cx, document, viewport);
-    cx.scroll_to(area_b, crate::ScrollOffset { x: 0.0, y: 400.0 })
-        .unwrap();
-    settle(&mut cx, document, viewport);
-    assert_eq!(first(&cx).as_deref(), Some("行 20"));
-    cx.scroll_to(area_a, crate::ScrollOffset { x: 0.0, y: 0.0 })
-        .unwrap();
-    settle(&mut cx, document, viewport);
-    assert_eq!(
-        first(&cx).as_deref(),
-        Some("行 20"),
-        "the first area is let go of"
-    );
-}
-
-#[test]
-fn a_measured_virtual_list_keeps_measured_heights_when_rows_are_added() {
-    let (mut cx, document, parent) = setup();
-    let items = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let list = signal(virtual_items(100));
-            items.set(Some(list));
-            each_virtual(
-                list,
-                |row| row.id,
-                20.0,
-                |row| {
-                    widget(
-                        Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(40.0))),
-                    )
-                    .children(text(row.title))
-                },
-            )
-            .measured()
-            .overscan(0.0)
-            .height(200.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    let first = |cx: &AppContext| texts_under(cx, children(cx, scroll)[0]).first().cloned();
-    settle(&mut cx, document, viewport);
-    // Ten 40 px rows down: rows 0–9 were measured and are scrolled away.
-    cx.scroll_to(
-        Entity::from_stable_id(scroll),
-        crate::ScrollOffset { x: 0.0, y: 400.0 },
-    )
-    .unwrap();
-    settle(&mut cx, document, viewport);
-    assert_eq!(first(&cx).as_deref(), Some("行 10"));
-
-    // A page of rows arrives. The rows above keep their measured 40 px, so
-    // the same rows stay in view instead of those 400 px of 20 px estimates
-    // would reach.
-    items
-        .get()
-        .unwrap()
-        .update(|list| list.extend(virtual_items(120).into_iter().skip(100)));
-    settle(&mut cx, document, viewport);
-    assert_eq!(first(&cx).as_deref(), Some("行 10"));
-}
-
-#[test]
-fn a_virtual_row_scrolled_away_releases_its_scope() {
-    let (mut cx, document, parent) = setup();
-    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
-    let live = std::sync::Arc::new(AtomicI32::new(0));
-    let rows = std::sync::Arc::clone(&live);
-    let view = cx
-        .mount_view(parent, move || {
-            each_virtual(
-                signal(virtual_items(1_000)),
-                |row| row.id,
-                20.0,
-                move |row| {
-                    rows.fetch_add(1, SeqCst);
-                    let rows = std::sync::Arc::clone(&rows);
-                    on_cleanup(move || {
-                        rows.fetch_sub(1, SeqCst);
-                    });
-                    text(row.title)
-                },
-            )
-            .overscan(0.0)
-            .height(200.0)
-        })
-        .unwrap();
-    let scroll = view.roots()[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    settle(&mut cx, document, viewport);
-    let list = children(&cx, scroll)[0];
-    assert_eq!(
-        cx.world().layout_box(list).unwrap().width,
-        cx.world().layout_box(scroll).unwrap().width,
-        "the list is as wide as its scroll area, so rows wrap to it"
-    );
-    let built = live.load(SeqCst);
-    assert!((10..=12).contains(&built), "{built} rows live");
-
-    cx.scroll_to(
-        Entity::from_stable_id(scroll),
-        crate::ScrollOffset {
-            x: 0.0,
-            y: 10_000.0,
-        },
-    )
-    .unwrap();
-    settle(&mut cx, document, viewport);
-    assert_eq!(
-        live.load(SeqCst),
-        texts_under(&cx, list).len() as i32,
-        "rows scrolled away were cleaned up, not kept alive"
-    );
 }
 
 #[test]
@@ -5322,87 +3482,6 @@ fn a_confirm_dialog_places_the_actions_it_is_given_and_makes_the_rest() {
 }
 
 #[test]
-fn a_pane_chrome_lays_out_its_tabs_actions_and_body() {
-    use crate::{PaneChrome, PaneChromeAction, PaneChromeActionKind};
-    let (mut cx, document, _) = setup();
-    let split_shown = signal(true);
-    let (view, (chrome, tabs, split, close, body)) = cx
-        .mount_view_root(document, || {
-            let refs = (
-                entity_ref::<PaneChrome>(),
-                entity_ref::<Text>(),
-                entity_ref::<Button>(),
-                entity_ref::<Button>(),
-                entity_ref::<Text>(),
-            );
-            let (chrome, tabs, split, close, body) = refs;
-            let view = widget(PaneChrome::new())
-                .entity_ref(chrome)
-                .tabs(text("main.rs").entity_ref(tabs))
-                .action(
-                    PaneChromeAction::new(PaneChromeActionKind::SplitHorizontal, "分栏"),
-                    button("分栏").entity_ref(split),
-                )
-                .action(
-                    PaneChromeAction::new(PaneChromeActionKind::CloseItem, "关闭")
-                        .icon(nana_ui_core::Icon::Close),
-                    button("关闭").entity_ref(close),
-                )
-                .body(text("编辑器").entity_ref(body))
-                .bind(move |chrome: &mut PaneChrome| {
-                    if !split_shown.get() {
-                        chrome
-                            .actions
-                            .retain(|action| action.kind != PaneChromeActionKind::SplitHorizontal);
-                    }
-                });
-            with_refs(view, refs)
-        })
-        .unwrap();
-    let chrome_id = chrome.stable_id();
-    assert_eq!(view.roots(), [chrome_id]);
-    let [header, body_id] = children(&cx, chrome_id)[..] else {
-        panic!("{}", shape(&cx, chrome_id));
-    };
-    assert_eq!(body_id, body.stable_id());
-    assert_eq!(
-        children(&cx, header),
-        [tabs.stable_id(), split.stable_id(), close.stable_id()]
-    );
-    assert_eq!(cx.read(chrome, |c| c.header).unwrap(), Some(header));
-
-    // An action a binding drops leaves the row; its control stays alive.
-    split_shown.set(false);
-    cx.flush_reactive().unwrap();
-    assert_eq!(children(&cx, header), [tabs.stable_id(), close.stable_id()]);
-    assert!(cx.world().contains(split.stable_id()));
-    assert_eq!(children(&cx, chrome_id)[0], header);
-}
-
-#[test]
-fn a_pane_chrome_leaves_the_children_of_a_header_it_is_given() {
-    use crate::PaneChrome;
-    let (mut cx, document, _) = setup();
-    let view = cx
-        .mount_view_root(document, || {
-            widget(PaneChrome::new())
-                .header(row().children((text("甲"), text("乙"))))
-                .tabs(text("另建"))
-                .body(text("正文"))
-        })
-        .unwrap();
-    let chrome = view.roots()[0];
-    let [header, _] = children(&cx, chrome)[..] else {
-        panic!("{}", shape(&cx, chrome));
-    };
-    let texts = children(&cx, header)
-        .into_iter()
-        .map(|id| cx.world().text(id).unwrap_or("").to_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(texts, ["甲", "乙"]);
-}
-
-#[test]
 fn a_modal_focuses_a_control_it_was_given_in_a_slot() {
     use crate::{ConfirmDialog, ModalInitialFocus};
     let (mut cx, document, _) = setup();
@@ -5423,56 +3502,6 @@ fn a_modal_focuses_a_control_it_was_given_in_a_slot() {
             .unwrap(),
         ModalInitialFocus::Target(accept.stable_id())
     );
-}
-
-#[test]
-fn a_page_scrolled_past_its_list_stays_put_when_its_items_change() {
-    let (mut cx, document, parent) = setup();
-    let items = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let page = node_ref();
-            let list = signal(virtual_items(100));
-            items.set(Some(list));
-            widget(
-                crate::ScrollView::new(crate::ScrollAxes::Vertical).with_layout(|l| {
-                    l.height = Some(LengthSpec::Px(300.0));
-                }),
-            )
-            .node_ref(page)
-            .children(
-                column().key("content").children((
-                    each_virtual(list, |row| row.id, 20.0, |row| text(row.title))
-                        .within(page)
-                        .overscan(0.0)
-                        .key("rows"),
-                    // Content after the list: the page scrolls past the list's end.
-                    widget(
-                        Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(120.0))),
-                    ),
-                )),
-            )
-        })
-        .unwrap();
-    let page = view.roots()[0];
-    let viewport = LayoutViewport::new(320.0, 600.0);
-    settle(&mut cx, document, viewport);
-    cx.scroll_to(
-        Entity::from_stable_id(page),
-        crate::ScrollOffset {
-            x: 0.0,
-            y: 1_000_000.0,
-        },
-    )
-    .unwrap();
-    settle(&mut cx, document, viewport);
-    let bottom = cx.world().scroll_offset(page).unwrap().y;
-
-    // Two rows far above swap places: the list is as long as before and the
-    // page scrolled past its end stays where it is.
-    items.get().unwrap().update(|list| list.swap(0, 1));
-    settle(&mut cx, document, viewport);
-    assert_eq!(cx.world().scroll_offset(page).unwrap().y, bottom);
 }
 
 /// A container that listens for `SizeChanged` hears the size layout gave it,
@@ -5567,37 +3596,6 @@ fn a_leaving_branch_hears_no_size_changes() {
     assert!(!cx.world().contains(branch));
 }
 
-/// A title bar is shown and hidden from a view like any styled element (a
-/// fullscreen player hides the window's bar).
-#[test]
-fn a_title_bar_shows_and_hides_from_a_view() {
-    let (mut cx, document, parent) = setup();
-    let flag = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let shown = signal(true);
-            flag.set(Some(shown));
-            column().children((
-                widget(crate::AppTitleBar::new("Nana").native_controls(false))
-                    .visible(shown)
-                    .key("bar"),
-                widget(Stack::column(0.0).with_layout(|l| l.height = Some(LengthSpec::Px(40.0))))
-                    .key("page"),
-            ))
-        })
-        .unwrap();
-    let root = view.roots()[0];
-    let page = cx.resolve_assembly_path(root, "page").unwrap();
-    let viewport = LayoutViewport::new(800.0, 400.0);
-    cx.layout_document(document, viewport).unwrap();
-    let below_bar = cx.world().layout_box(page).unwrap().y;
-    assert!(below_bar > 0.0);
-    flag.get().unwrap().set(false);
-    cx.flush_reactive().unwrap();
-    cx.layout_document(document, viewport).unwrap();
-    assert_eq!(cx.world().layout_box(page).unwrap().y, 0.0);
-}
-
 /// The fields an application binds beyond the plain setters: named writers,
 /// hidden-while-empty, and the rules some fields carry.
 mod control_fields {
@@ -5651,49 +3649,27 @@ mod control_fields {
         let state = std::cell::Cell::new(None);
         let view = cx
             .mount_view(parent, || {
-                let number = signal(0.0f64);
                 let tab = signal(Arc::<str>::from("a"));
                 let message = signal(String::new());
-                let level = signal(f64::NAN);
                 let label = signal(Arc::<str>::from("更多"));
-                let slot = signal(crate::TextureSlotName::from(""));
-                state.set(Some((number, tab, message, level, label, slot)));
+                state.set(Some((tab, message, label)));
                 column().children((
-                    number_input().value(number),
                     tabs().selected(tab),
                     empty_state("出错了").prop::<_, fields::empty_state::message>(message),
-                    slider(10.0, 20.0, 1.0).value(level),
                     action_menu(label).open(true),
-                    thumbnail().resource(slot),
-                    color_field().value([1.0, 0.0, 0.0, 1.0]),
                     button("删除").kind(nana_ui_core::ButtonKind::Danger),
                 ))
             })
             .unwrap();
         let nodes = children(&cx, view.roots()[0]);
-        let (number, tab, message, level, label, slot) = state.get().unwrap();
+        let (tab, message, label) = state.get().unwrap();
 
-        number.set(12.0);
         tab.set("b".into());
         message.set("网络断开".into());
-        level.set(99.0);
         label.set("".into());
-        slot.set("model.cover".into());
         cx.flush_reactive().unwrap();
 
-        cx.read(
-            Entity::<crate::NumberInput>::from_stable_id(nodes[0]),
-            |field| {
-                assert_eq!(field.value(), 12.0);
-                assert_eq!(
-                    field.state.selection,
-                    crate::TextSelection::caret(field.state.value.len()),
-                    "a new value puts the caret after it"
-                );
-            },
-        )
-        .unwrap();
-        cx.read(Entity::<crate::Tabs>::from_stable_id(nodes[1]), |strip| {
+        cx.read(Entity::<crate::Tabs>::from_stable_id(nodes[0]), |strip| {
             assert_eq!(strip.selected.as_deref(), Some("b"));
             assert_eq!(
                 strip.focus.as_deref(),
@@ -5703,50 +3679,28 @@ mod control_fields {
         })
         .unwrap();
         cx.read(
-            Entity::<crate::EmptyState>::from_stable_id(nodes[2]),
+            Entity::<crate::EmptyState>::from_stable_id(nodes[1]),
             |state| assert_eq!(state.message.as_deref(), Some("网络断开")),
         )
         .unwrap();
-        cx.read(Entity::<RangeField>::from_stable_id(nodes[3]), |range| {
-            assert_eq!(range.value, 20.0, "held inside the range")
-        })
-        .unwrap();
         cx.read(
-            Entity::<crate::ActionMenu>::from_stable_id(nodes[4]),
+            Entity::<crate::ActionMenu>::from_stable_id(nodes[2]),
             |menu| {
                 assert!(!menu.popover.open, "a menu without a trigger closes");
             },
         )
         .unwrap();
-        cx.read(
-            Entity::<crate::Thumbnail>::from_stable_id(nodes[5]),
-            |thumb| assert_eq!(thumb.state, crate::ThumbnailState::Ready),
-        )
-        .unwrap();
-        cx.read(
-            Entity::<crate::ColorField>::from_stable_id(nodes[6]),
-            |well| {
-                assert_eq!(well.hue, 0.0);
-                assert_eq!(well.sat, 1.0, "the picker's coordinates follow the colour");
-            },
-        )
-        .unwrap();
-        cx.read(Entity::<Button>::from_stable_id(nodes[7]), |button| {
+        cx.read(Entity::<Button>::from_stable_id(nodes[3]), |button| {
             assert_eq!(button.kind, nana_ui_core::ButtonKind::Danger)
         })
         .unwrap();
 
         message.set(String::new());
-        level.set(f64::NAN);
         cx.flush_reactive().unwrap();
         cx.read(
-            Entity::<crate::EmptyState>::from_stable_id(nodes[2]),
+            Entity::<crate::EmptyState>::from_stable_id(nodes[1]),
             |state| assert_eq!(state.message, None, "an empty message is none"),
         )
-        .unwrap();
-        cx.read(Entity::<RangeField>::from_stable_id(nodes[3]), |range| {
-            assert_eq!(range.value, 10.0, "no value yet is the minimum")
-        })
         .unwrap();
     }
 
@@ -5845,40 +3799,6 @@ fn an_effect_over_a_signal_and_its_computed_runs_once_per_write() {
     count.set(3);
     cx.flush_reactive().unwrap();
     assert_eq!(runs.get(), 3);
-}
-
-/// A row may ask its list where it is while it is built: the ref answers
-/// from the last sync and never waits on the sync building the row.
-#[test]
-fn a_row_reads_its_list_ref_while_it_is_built() {
-    let (mut cx, document, parent) = setup();
-    let rows = virtual_list_ref::<u32>();
-    let list_ref = rows.clone();
-    let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let counted = asked.clone();
-    cx.mount_view(parent, move || {
-        let (rows, counted) = (list_ref.clone(), counted.clone());
-        each_virtual(
-            signal(virtual_items(100)),
-            |row| row.id,
-            40.0,
-            move |row: VirtualRow| {
-                let _ = rows.item(&row.id);
-                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                keyed_row(row)
-            },
-        )
-        .overscan(0.0)
-        .height(200.0)
-        .list_ref(list_ref.clone())
-    })
-    .unwrap();
-    settle(&mut cx, document, LayoutViewport::new(320.0, 600.0));
-    assert!(
-        asked.load(std::sync::atomic::Ordering::Relaxed) > 0,
-        "rows were built"
-    );
-    assert!(rows.row(&0).is_some());
 }
 
 /// A reader of one row, outside the list, follows the row out of the list
@@ -6191,7 +4111,7 @@ fn composer_action_slot_keeps_identity_and_occupies_only_reserved_trailing_space
                     .submit_on_enter(true),
             )
             .key("input")
-            .trailing_action(icon_button(nana_ui_core::Icon::Close, "Send").key("send"))
+            .trailing_action(icon_button(crate::Icons::Close, "Send").key("send"))
         })
         .unwrap();
     let field = view.roots()[0];
@@ -6276,7 +4196,7 @@ fn composer_action_slot_is_retained_replaces_content_and_stays_hidden_after_remo
     let action = cx
         .create_detached_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Close, "Send"),
+            crate::IconButton::new(crate::Icons::Close, "Send"),
         )
         .unwrap();
     let area = cx
@@ -6299,7 +4219,7 @@ fn composer_action_slot_is_retained_replaces_content_and_stays_hidden_after_remo
     let replacement = cx
         .create_detached_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Close, "Other"),
+            crate::IconButton::new(crate::Icons::Close, "Other"),
         )
         .unwrap();
     cx.update_component(area, |area, _| {
@@ -6344,48 +4264,6 @@ fn composer_action_slot_is_retained_replaces_content_and_stays_hidden_after_remo
             .iter()
             .any(|node| node.id == replacement.stable_id())
     );
-}
-
-/// A row the flush shows is out of date in the views until the flush has
-/// installed it; the group marks it after that, not before, so the flush
-/// does not project the row back hidden.
-#[test]
-fn a_settings_group_marks_a_row_its_flush_shows() {
-    let mut cx = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let group = cx
-        .create_component(document, crate::SettingsGroup::new())
-        .unwrap()
-        .stable_id();
-    let state = std::cell::Cell::new(None);
-    cx.mount_view(group, || {
-        let remote = signal(false);
-        state.set(Some(remote));
-        (settings_row("a"), settings_row("b").visible(remote))
-    })
-    .unwrap();
-    let remote = state.get().unwrap();
-    // Hidden, first, last, for each row.
-    let rows = |cx: &AppContext| -> Vec<(bool, bool, bool)> {
-        children(cx, group)
-            .into_iter()
-            .map(|id| {
-                let row = Entity::<crate::SettingsRow>::from_stable_id(id);
-                let view = cx
-                    .read(row, |row| (row.first_in_group, row.last_in_group))
-                    .unwrap();
-                let hidden = cx.world().node_style(id).unwrap().layout.hidden;
-                (hidden, view.0, view.1)
-            })
-            .collect()
-    };
-    assert_eq!(rows(&cx), [(false, true, true), (true, false, false)]);
-    remote.set(true);
-    cx.flush_reactive().unwrap();
-    assert_eq!(rows(&cx), [(false, true, false), (false, false, true)]);
-    remote.set(false);
-    cx.flush_reactive().unwrap();
-    assert_eq!(rows(&cx), [(false, true, true), (true, false, true)]);
 }
 
 fn fixed(width: Option<f32>, height: f32) -> Stack {
@@ -6608,60 +4486,6 @@ fn a_scroll_gutter_and_a_content_line_keep_content_on_the_line() {
     assert_eq!(row.x, line.x + nana_ui_core::space::XXXL);
     assert_eq!(row.y, line.y);
     assert_eq!(line.height, 20.0);
-}
-
-/// A group's hairlines and its rows' content share one content line under a
-/// theme whose spacing differs from the default metrics, whether the theme is
-/// installed before the group mounts or switched in after.
-#[test]
-fn a_groups_hairlines_follow_its_rows_under_a_custom_spacing_theme() {
-    fn group() -> impl IntoView {
-        settings_group(
-            None,
-            vec![
-                group_row_on_line(widget(fixed(None, 20.0))),
-                group_row_on_line(widget(fixed(None, 20.0))),
-            ],
-        )
-    }
-    // (row content x, hairline x, hairline right), from the card's edges.
-    fn offsets(cx: &mut AppContext, document: DocumentId, root: StableNodeId) -> [f32; 3] {
-        let work = cx.take_system_work();
-        cx.resolve_styles(&work.style).unwrap();
-        cx.layout_document(document, LayoutViewport::new(400.0, 600.0))
-            .unwrap();
-        let rect = |id| cx.world().layout_box(id).unwrap();
-        let card = *children(cx, root).last().unwrap();
-        let members = children(cx, children(cx, card)[0]);
-        let leaf = children(cx, children(cx, members[0])[0])[0];
-        let (card, divider) = (rect(card), rect(members[1]));
-        [
-            rect(leaf).x - card.x,
-            divider.x - card.x,
-            card.x + card.width - (divider.x + divider.width),
-        ]
-    }
-    let mut definition = nana_ui_core::ThemeDefinition::NANA_DARK.clone();
-    definition.tokens.spacing.xxxl = 28.0;
-
-    let (mut cx, document, parent) = setup();
-    let root = cx.mount_view(parent, group).unwrap().roots()[0];
-    assert_eq!(offsets(&mut cx, document, root), [16.0; 3]);
-    cx.set_theme_definition(&definition).unwrap();
-    assert_eq!(
-        offsets(&mut cx, document, root),
-        [28.0; 3],
-        "switched in after mounting"
-    );
-
-    let (mut cold, document, parent) = setup();
-    cold.set_theme_definition(&definition).unwrap();
-    let root = cold.mount_view(parent, group).unwrap().roots()[0];
-    assert_eq!(
-        offsets(&mut cold, document, root),
-        [28.0; 3],
-        "installed before mounting"
-    );
 }
 
 /// A divider's step inset rides the theme along its own direction, and a
@@ -6923,327 +4747,6 @@ fn an_explicit_trailing_align_wins_over_auto_height() {
     assert!((middle(slot) - middle(row)).abs() < 0.5, "{slot:?} {row:?}");
 }
 
-/// An inset group: the title on the rows' text line and a role's step above
-/// the block, the group's own actions as close under it, and the rows on
-/// the block's inset without a second one.
-#[test]
-fn an_inset_settings_group_attaches_its_title_and_footer() {
-    let (mut cx, document, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            settings_group(
-                Some("甲".into()),
-                vec![
-                    group_row(widget(fixed(None, 30.0))),
-                    group_row(widget(fixed(None, 30.0))),
-                ],
-            )
-            .inset()
-            .footer(widget(fixed(Some(60.0), 20.0)))
-        })
-        .unwrap();
-    let root = view.roots()[0];
-    cx.layout_document(document, LayoutViewport::new(320.0, 400.0))
-        .unwrap();
-    let rect = |id| cx.world().layout_box(id).unwrap();
-    let [title, block, footer] = children(&cx, root)[..] else {
-        panic!("title, block and footer");
-    };
-    let text = children(&cx, title)[0];
-    let attach = nana_ui_core::space::role(nana_ui_core::SpacingRole::Attach);
-    let (title_box, text, block_box, footer) = (rect(title), rect(text), rect(block), rect(footer));
-    assert!((text.x - (block_box.x + nana_ui_core::space::XL)).abs() < 0.5);
-    assert!((block_box.y - (title_box.y + title_box.height) - attach).abs() < 0.5);
-    assert!((footer.y - (block_box.y + block_box.height) - attach).abs() < 0.5);
-    let group = children(&cx, block)[0];
-    let first = children(&cx, group)[0];
-    assert!((rect(first).x - (block_box.x + nana_ui_core::space::XL)).abs() < 0.5);
-}
-
-#[test]
-fn settings_group_divided_false_omits_dividers_and_pads_card() {
-    let (mut cx_div, doc_div, parent_div) = setup();
-    let v_div = cx_div
-        .mount_view(parent_div, || {
-            settings_group(
-                None,
-                vec![
-                    group_row(widget(fixed(None, 28.0))),
-                    group_row(widget(fixed(None, 28.0))),
-                ],
-            )
-        })
-        .unwrap();
-    let root_div = v_div.roots()[0];
-    cx_div
-        .layout_document(doc_div, LayoutViewport::new(320.0, 200.0))
-        .unwrap();
-    let card_div = children(&cx_div, root_div)[0];
-    let group_div = children(&cx_div, card_div)[0];
-    assert_eq!(children(&cx_div, group_div).len(), 3);
-
-    let (mut cx_plain, doc_plain, parent_plain) = setup();
-    let v_plain = cx_plain
-        .mount_view(parent_plain, || {
-            settings_group(
-                None,
-                vec![
-                    group_row(widget(fixed(None, 28.0))),
-                    group_row(widget(fixed(None, 28.0))),
-                ],
-            )
-            .divided(false)
-        })
-        .unwrap();
-    let root_plain = v_plain.roots()[0];
-    cx_plain
-        .layout_document(doc_plain, LayoutViewport::new(320.0, 200.0))
-        .unwrap();
-    let card_plain = children(&cx_plain, root_plain)[0];
-    let group_plain = children(&cx_plain, card_plain)[0];
-    assert_eq!(children(&cx_plain, group_plain).len(), 2);
-    let card_box = cx_plain.world().layout_box(card_plain).unwrap();
-    assert!((card_box.height - (28.0 * 2.0 + 2.0 * nana_ui_core::space::XS)).abs() < 0.5);
-}
-
-/// A footer bar: a hairline over its buttons, which stand a button's gap
-/// apart; an expansion body stands its content on the lead it is given.
-#[test]
-fn a_footer_bar_and_an_expansion_body_keep_their_lines() {
-    let (mut cx, document, parent) = setup();
-    let view = cx
-        .mount_view(parent, || {
-            column().children((
-                widget(footer_bar()).children((
-                    widget(fixed(Some(40.0), 20.0)),
-                    widget(fixed(Some(40.0), 20.0)),
-                )),
-                expansion_body(24.0, widget(fixed(None, 20.0))),
-            ))
-        })
-        .unwrap();
-    let root = view.roots()[0];
-    cx.layout_document(document, LayoutViewport::new(320.0, 400.0))
-        .unwrap();
-    let rect = |id| cx.world().layout_box(id).unwrap();
-    let [bar, body] = children(&cx, root)[..] else {
-        panic!("a bar and a body");
-    };
-    let [one, two] = children(&cx, bar)[..] else {
-        panic!("two buttons");
-    };
-    let (bar_box, one, two) = (rect(bar), rect(one), rect(two));
-    let style = cx.world().node_style(bar).unwrap();
-    assert_eq!(
-        style.layout.border_sides.top_width,
-        Some(nana_ui_core::HAIRLINE)
-    );
-    assert_eq!(
-        style.border,
-        Some(nana_ui_core::SemanticColorRole::BorderSoft)
-    );
-    assert!((one.y - (bar_box.y + nana_ui_core::space::XL + nana_ui_core::HAIRLINE)).abs() < 0.5);
-    let buttons = nana_ui_core::space::role(nana_ui_core::SpacingRole::Buttons);
-    assert!((two.x - (one.x + one.width) - buttons).abs() < 0.5);
-    let group = children(&cx, body)[0];
-    let content = children(&cx, group)[0];
-    assert!((rect(content).x - (rect(root).x + 24.0)).abs() < 0.5);
-}
-
-/// A divided row under other content (a value, a list, a notice) rules its
-/// top edge as well, so the line between settings rows and other content
-/// shows whichever side the rows are on; hiding that content takes the line
-/// away again.
-#[test]
-fn a_settings_group_rules_a_row_under_other_content() {
-    let (mut cx, document, parent) = setup();
-    let state = std::cell::Cell::new(None);
-    cx.mount_view(parent, || {
-        let value = signal(true);
-        state.set(Some(value));
-        widget(crate::SettingsGroup::new()).children((
-            settings_row("a").divided(true),
-            text("value").visible(value),
-            settings_row("b").divided(true),
-            settings_row("c").divided(true),
-        ))
-    })
-    .unwrap();
-    let value = state.get().unwrap();
-    let rules = |cx: &AppContext| -> Vec<(String, bool, Option<f32>, Option<f32>)> {
-        cx.world()
-            .document_order(document)
-            .into_iter()
-            .filter_map(|id| {
-                let row = cx
-                    .read(Entity::<crate::SettingsRow>::from_stable_id(id), |row| {
-                        (row.label.to_string(), row.rule_above)
-                    })
-                    .ok()?;
-                let layout = &cx.world().node_style(id)?.layout;
-                Some((
-                    row.0,
-                    row.1,
-                    layout.border_sides.top_width,
-                    layout.border_sides.bottom_width,
-                ))
-            })
-            .collect()
-    };
-    let line = Some(nana_ui_core::HAIRLINE);
-    assert_eq!(
-        rules(&cx),
-        [
-            ("a".to_owned(), false, None, line),
-            ("b".to_owned(), true, line, line),
-            ("c".to_owned(), false, None, None),
-        ]
-    );
-
-    value.set(false);
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        rules(&cx),
-        [
-            ("a".to_owned(), false, None, line),
-            ("b".to_owned(), false, None, line),
-            ("c".to_owned(), false, None, None),
-        ],
-        "with the value hidden, b is just the next row"
-    );
-}
-
-/// A row's error stands on its notice line, under the row: a Danger notice
-/// the row reads as invalid, with the hint staying where it is; once it
-/// clears the line hides and the row reads as before.
-#[test]
-fn a_settings_rows_error_shows_on_its_notice_line() {
-    let (mut cx, _document, parent) = setup();
-    let state = std::cell::Cell::new(None);
-    cx.mount_view(parent, || {
-        let error = signal(None::<std::sync::Arc<str>>);
-        state.set(Some(error));
-        settings_row("port")
-            .hint("The editor listens here")
-            .error(move || error.get())
-    })
-    .unwrap();
-    let error = state.get().unwrap();
-    let row = cx.world().node(parent).unwrap().children[0];
-    let row = Entity::<crate::SettingsRow>::from_stable_id(row);
-    let hidden =
-        |cx: &AppContext, id: StableNodeId| cx.world().node_style(id).unwrap().layout.hidden;
-    let hint = cx.read(row, |row| row.hint_slot.unwrap()).unwrap();
-    let slot = cx
-        .assembled_slot::<crate::settings::SettingsRowAssembled>(row.stable_id())
-        .and_then(|s| s.notice_slot);
-    assert_eq!(slot, None, "no error, no notice line");
-    assert!(!hidden(&cx, hint));
-
-    error.set(Some("Another app uses this port".into()));
-    cx.flush_reactive().unwrap();
-    let assembled = cx
-        .assembled_slot::<crate::settings::SettingsRowAssembled>(row.stable_id())
-        .copied()
-        .unwrap();
-    let (slot, text, main) = (
-        assembled.notice_slot.expect("a notice line"),
-        assembled.notice_text_slot.unwrap(),
-        assembled.main_slot.unwrap(),
-    );
-    assert_eq!(
-        cx.world().node(slot).unwrap().parent,
-        Some(row.stable_id()),
-        "under the row, not in its copy"
-    );
-    assert_eq!(
-        cx.world().node(row.stable_id()).unwrap().children,
-        [main, slot]
-    );
-    assert_eq!(cx.world().text(text), Some("Another app uses this port"));
-    assert_eq!(
-        cx.world().node_style(text).unwrap().foreground,
-        Some(nana_ui_core::SemanticColorRole::Danger)
-    );
-    assert!(!hidden(&cx, hint), "the hint stays");
-    assert!(!hidden(&cx, slot));
-    let spoken = cx.world().accessibility(row.stable_id()).unwrap();
-    assert!(spoken.invalid);
-    assert_eq!(spoken.value.as_deref(), Some("Another app uses this port"));
-
-    error.set(None);
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        cx.assembled_slot::<crate::settings::SettingsRowAssembled>(row.stable_id())
-            .and_then(|s| s.notice_slot),
-        Some(slot),
-        "kept"
-    );
-    assert!(hidden(&cx, slot));
-    assert!(!hidden(&cx, hint));
-    let spoken = cx.world().accessibility(row.stable_id()).unwrap();
-    assert!(!spoken.invalid);
-    assert_eq!(spoken.value.as_deref(), Some("The editor listens here"));
-}
-
-/// A reason that appears on a row takes the focus to the row's field, from
-/// the button that submitted it: the user lands where the fix goes. A row
-/// built with its error, or a document without focus, keeps the focus put.
-#[test]
-fn a_settings_rows_new_error_takes_the_focus_to_its_field() {
-    let (mut cx, document, parent) = setup();
-    let state = std::cell::Cell::new(None);
-    cx.mount_view(parent, || {
-        let error = signal(None::<std::sync::Arc<str>>);
-        state.set(Some(error));
-        (
-            settings_row("password")
-                .error(move || error.get())
-                .control(text_input()),
-            button("Create"),
-            settings_row("already")
-                .error(Some(std::sync::Arc::from("Wrong")))
-                .control(text_input()),
-        )
-    })
-    .unwrap();
-    let error = state.get().unwrap();
-    let children = cx.world().node(parent).unwrap().children;
-    let (row, submit, already) = (children[0], children[1], children[2]);
-    let field = |cx: &AppContext, row: StableNodeId| {
-        cx.read(Entity::<crate::SettingsRow>::from_stable_id(row), |row| {
-            row.control
-        })
-        .unwrap()
-        .unwrap()
-    };
-    assert_ne!(
-        cx.world().focused(document),
-        Some(field(&cx, already)),
-        "a row built with its error takes no focus"
-    );
-
-    error.set(Some("Type a password".into()));
-    cx.flush_reactive().unwrap();
-    assert_eq!(cx.world().focused(document), None, "nothing had the focus");
-    error.set(None);
-    cx.flush_reactive().unwrap();
-
-    cx.focus_node(document, submit).unwrap();
-    error.set(Some("Type a password".into()));
-    cx.flush_reactive().unwrap();
-    assert_eq!(cx.world().focused(document), Some(field(&cx, row)));
-
-    cx.focus_node(document, submit).unwrap();
-    error.set(Some("Still empty".into()));
-    cx.flush_reactive().unwrap();
-    assert_eq!(
-        cx.world().focused(document),
-        Some(submit),
-        "a reason that only changes words stays where it is"
-    );
-}
-
 /// `depth` columns inside one another around a text, mounted as a document
 /// root and laid out; returns how many levels the mounted tree has.
 fn mount_nested(depth: usize) -> usize {
@@ -7428,7 +4931,7 @@ fn focused_list_item_moves_muted_descendants_to_focus_text_unless_plated() {
             let note = entity_ref::<Text>();
             let seal = entity_ref::<Text>();
             let mut plate = Stack::row(0.0).node_style();
-            plate.background = Some(SemanticColorRole::Subtle);
+            plate.set_background(Some(SemanticColorRole::Subtle));
             let view = list_item("双机直播").children((
                 widget(Text::new("说明").color(SemanticColorRole::Muted)).entity_ref(note),
                 widget(Stack::row(0.0).style(plate))
@@ -7519,58 +5022,6 @@ fn shrinking_store_list_unmounts_rows_before_running_row_computeds_watchers_and_
     board.tasks().update(|list| list.retain(|t| t.id != 2));
     cx.flush_reactive().unwrap();
     assert_eq!(children(&cx, list).len(), 2);
-}
-
-#[test]
-fn zero_width_virtual_grid_unmounts_removed_store_items_immediately() {
-    let (mut cx, document, parent) = setup();
-    let board = std::cell::Cell::new(None);
-    let view = cx
-        .mount_view(parent, || {
-            let state = store(Board {
-                tasks: (1..=4).map(task).collect(),
-            });
-            board.set(Some(state));
-            state
-                .tasks()
-                .keyed(|task| task.id)
-                .each_virtual(40.0, |task| {
-                    let upper = computed(move || task.title().get().to_uppercase());
-                    watch_effect(move || {
-                        let _ = task.done().get();
-                    });
-                    text(upper)
-                })
-                .grid(80.0, 4.0)
-                .overscan(0.0)
-                .height(200.0)
-        })
-        .unwrap();
-    let board = board.get().unwrap();
-    let scroll = view.roots()[0];
-    let list = children(&cx, scroll)[0];
-    let tasks = board.tasks().keyed(|task| task.id);
-
-    settle(&mut cx, document, LayoutViewport::new(300.0, 300.0));
-    assert!(!children(&cx, list).is_empty());
-
-    // Collapse the grid to zero width while rows remain mounted.
-    settle(&mut cx, document, LayoutViewport::new(0.0, 300.0));
-    assert_eq!(cx.world().layout_box(list).unwrap().width, 0.0);
-
-    // Removing an item while width is still zero must unmount its stale unit
-    // immediately rather than leaving row observers alive on the removed item.
-    tasks.at(&2).title().set(String::from("updated"));
-    tasks.at(&2).done().set(true);
-    board.tasks().update(|list| list.retain(|t| t.id != 2));
-    cx.flush_reactive().unwrap();
-
-    tasks.at(&1).title().set(String::from("still here"));
-    cx.flush_reactive().unwrap();
-
-    board.tasks().set(Vec::new());
-    cx.flush_reactive().unwrap();
-    assert!(children(&cx, list).is_empty());
 }
 
 #[test]
@@ -7884,251 +5335,6 @@ mod issue420_boxless_fragments {
         assert_eq!(rel_grid[0], (0.0, 0.0, 210.0, 20.0));
         assert_eq!(rel_grid[1], (0.0, 30.0, 100.0, 30.0));
         assert_eq!(rel_grid[2], (110.0, 30.0, 100.0, 30.0));
-    }
-
-    #[test]
-    #[cfg(feature = "dock")]
-    fn ac3_composites_penetrate_boxless_control_flow() {
-        let (mut cx, document, parent) = setup();
-        let controls = std::cell::Cell::new(None);
-        let view = cx
-            .mount_view(parent, || {
-                let show_lead = signal(false);
-                let items = signal(vec![1u32, 2]);
-                let show_menu_extra = signal(false);
-                let show_panel = signal(false);
-                let show_li = signal(false);
-                let seg_choice = signal(0u32);
-                controls.set(Some((
-                    show_lead,
-                    items,
-                    show_menu_extra,
-                    show_panel,
-                    show_li,
-                    seg_choice,
-                )));
-                let dock_root = crate::DockNode::split(
-                    crate::DockAxis::Horizontal,
-                    0.5,
-                    crate::DockNode::item("fixed", None),
-                    crate::DockNode::item("dyn", None),
-                );
-                #[cfg(feature = "controls")]
-                let reorder =
-                    crate::ReorderList::new(Vec::<crate::ReorderItem>::new()).live_rows(true);
-                column().children((
-                    widget(crate::SettingsGroup::new())
-                        .children((
-                            when(show_lead, || settings_row("lead")),
-                            each(items, |i| *i, |i| settings_row(format!("s{i}"))),
-                        ))
-                        .key("settings"),
-                    widget(crate::SidebarSection::new("Section"))
-                        .children((
-                            text("sb_before"),
-                            when(show_lead, move || {
-                                each(items, |i| *i, |i| text(format!("sb_{i}")))
-                            }),
-                            text("sb_after"),
-                        ))
-                        .key("sidebar"),
-                    segmented()
-                        .children((
-                            when(show_lead, || segmented_option("opt0")),
-                            each(
-                                items,
-                                |i| *i,
-                                move |i| {
-                                    segmented_option(format!("opt{i}"))
-                                        .selected(move || seg_choice.get() == i)
-                                },
-                            ),
-                            dynamic(seg_choice, |choice| {
-                                if *choice == 0 {
-                                    segmented_option("dyn_a")
-                                } else {
-                                    segmented_option("dyn_b")
-                                }
-                            }),
-                        ))
-                        .key("seg"),
-                    action_menu("Actions")
-                        .open(true)
-                        .children((
-                            action_menu_item("m0"),
-                            when(show_menu_extra, || action_menu_item("m_dyn")),
-                            each(items, |i| *i, |i| action_menu_item(format!("m_{i}"))),
-                        ))
-                        .key("menu"),
-                    list_item("Item")
-                        .leading(text("lead_slot"))
-                        .trailing(text("trail_slot"))
-                        .children((text("li_static"), when(show_li, || text("li_dyn"))))
-                        .key("list_item"),
-                    widget(crate::Dock::new(dock_root))
-                        .children((
-                            text("fixed content").key("fixed"),
-                            when(show_panel, || text("dyn content").key("dyn")),
-                        ))
-                        .key("dock"),
-                    {
-                        #[cfg(feature = "controls")]
-                        {
-                            widget(reorder)
-                                .children(each(items, |i| *i, |i| text(format!("rl_{i}"))))
-                                .key("reorder")
-                                .into_any()
-                        }
-                        #[cfg(not(feature = "controls"))]
-                        {
-                            ().into_any()
-                        }
-                    },
-                ))
-            })
-            .unwrap();
-        let (show_lead, items, show_menu_extra, show_panel, show_li, _seg_choice) =
-            controls.get().unwrap();
-        let root = view.roots()[0];
-
-        // SettingsGroup edges & zero wrapper children.
-        let settings_id = cx.resolve_assembly_path(root, "settings").unwrap();
-        let row_edges = |cx: &AppContext| -> Vec<(String, bool, bool)> {
-            children(cx, settings_id)
-                .into_iter()
-                .filter_map(|id| {
-                    cx.read(Entity::<crate::SettingsRow>::from_stable_id(id), |r| {
-                        (r.label.to_string(), r.first_in_group, r.last_in_group)
-                    })
-                    .ok()
-                })
-                .collect()
-        };
-        assert_eq!(
-            row_edges(&cx),
-            vec![("s1".into(), true, false), ("s2".into(), false, true)]
-        );
-        assert_eq!(children(&cx, settings_id).len(), 2);
-
-        // SidebarSection penetrates retargeted fragments into body with anchors intact.
-        let sb_id = cx.resolve_assembly_path(root, "sidebar").unwrap();
-        let sb_body = cx
-            .read(
-                Entity::<crate::SidebarSection>::from_stable_id(sb_id),
-                |s| s.body.unwrap(),
-            )
-            .unwrap();
-        let texts_in = |cx: &AppContext, parent: StableNodeId| -> Vec<String> {
-            children(cx, parent)
-                .into_iter()
-                .filter_map(|id| cx.world().text(id).map(str::to_owned))
-                .collect()
-        };
-        assert_eq!(texts_in(&cx, sb_body), ["sb_before", "sb_after"]);
-
-        // SegmentedControl sees dynamic options and boxed `.key("grp")` children.
-        let seg_id = cx.resolve_assembly_path(root, "seg").unwrap();
-        let seg_labels = |cx: &AppContext| -> Vec<String> {
-            let ids = cx
-                .read(
-                    Entity::<crate::SegmentedControl>::from_stable_id(seg_id),
-                    |s| s.options.clone(),
-                )
-                .unwrap();
-            ids.into_iter()
-                .map(|id| {
-                    cx.read(Entity::<crate::SegmentedOption>::from_stable_id(id), |o| {
-                        o.label.to_string()
-                    })
-                    .unwrap()
-                })
-                .collect()
-        };
-        assert_eq!(seg_labels(&cx), ["opt1", "opt2", "dyn_a"]);
-
-        // ActionMenu receives items directly as children.
-        let menu_id = cx.resolve_assembly_path(root, "menu").unwrap();
-        assert_eq!(children(&cx, menu_id).len(), 3);
-
-        // Dock initially has "fixed" bound and "dyn" unbound.
-        let dock_id = cx.resolve_assembly_path(root, "dock").unwrap();
-        let dock_bound = |cx: &AppContext| -> (bool, bool) {
-            cx.read(Entity::<crate::Dock>::from_stable_id(dock_id), |d| {
-                let crate::DockNode::Split { first, second, .. } = &d.root else {
-                    panic!("expected DockNode::Split");
-                };
-                let fixed_ok = matches!(
-                    first.as_ref(),
-                    crate::DockNode::Item {
-                        content: Some(_),
-                        ..
-                    }
-                );
-                let dyn_ok = matches!(
-                    second.as_ref(),
-                    crate::DockNode::Item {
-                        content: Some(_),
-                        ..
-                    }
-                );
-                (fixed_ok, dyn_ok)
-            })
-            .unwrap()
-        };
-        assert_eq!(dock_bound(&cx), (true, false));
-
-        #[cfg(feature = "controls")]
-        {
-            let reorder_id = cx.resolve_assembly_path(root, "reorder").unwrap();
-            assert_eq!(texts_in(&cx, reorder_id), ["rl_1", "rl_2"]);
-        }
-
-        // ListItem initial children contain leading + copy + li_static + trailing.
-        let li_id = cx.resolve_assembly_path(root, "list_item").unwrap();
-        assert_eq!(
-            texts_in(&cx, li_id),
-            ["lead_slot", "li_static", "trail_slot"]
-        );
-
-        // Mutate every composite's fragment simultaneously and re-verify!
-        show_lead.set(true);
-        items.set(vec![2, 3]);
-        show_menu_extra.set(true);
-        show_panel.set(true);
-        show_li.set(true);
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document, LayoutViewport::new(500.0, 500.0))
-            .unwrap();
-
-        assert_eq!(
-            row_edges(&cx),
-            vec![
-                ("lead".into(), true, false),
-                ("s2".into(), false, false),
-                ("s3".into(), false, true),
-            ]
-        );
-        assert_eq!(
-            texts_in(&cx, sb_body),
-            ["sb_before", "sb_2", "sb_3", "sb_after"]
-        );
-        assert_eq!(seg_labels(&cx), ["opt0", "opt2", "opt3", "dyn_a"]);
-        assert_eq!(children(&cx, menu_id).len(), 4);
-        assert_eq!(
-            texts_in(&cx, li_id),
-            ["lead_slot", "li_static", "li_dyn", "trail_slot"]
-        );
-        assert_eq!(dock_bound(&cx), (true, true));
-        #[cfg(feature = "controls")]
-        {
-            let reorder_id = cx.resolve_assembly_path(root, "reorder").unwrap();
-            assert_eq!(texts_in(&cx, reorder_id), ["rl_2", "rl_3"]);
-        }
-
-        // Turning off Dock's dynamic panel clears its stale node id from DockNode!
-        show_panel.set(false);
-        cx.flush_reactive().unwrap();
-        assert_eq!(dock_bound(&cx), (true, false));
     }
 
     #[test]
@@ -8460,7 +5666,7 @@ mod issue420_boxless_fragments {
 
     #[test]
     fn icon_and_inline_children_controls_match_canonical_inline_content() {
-        use nana_ui_core::Icon;
+        use crate::Icons;
 
         let (mut cx_a, document_a, root_a) = setup();
         let (mut cx_b, document_b, root_b) = setup();
@@ -8468,19 +5674,18 @@ mod issue420_boxless_fragments {
 
         cx_a.mount_view(root_a, move || {
             column().children((
-                icon(Icon::Add).size(14.0),
+                icon(Icons::Add).size(14.0),
                 button("").inline_children(
                     inline_pieces()
-                        .child(icon(Icon::Search).size(14.0))
+                        .child(icon(Icons::Search).size(14.0))
                         .text(suffix),
                 ),
-                chip("").inline_children(inline_pieces().child(icon(Icon::Close)).text("Tag")),
-                list_item("").inline_children(inline_pieces().child(icon(Icon::Add)).text("Row")),
+                list_item("").inline_children(inline_pieces().child(icon(Icons::Add)).text("Row")),
                 list_item("")
-                    .leading(icon(Icon::Search))
-                    .inline_children(inline_pieces().child(icon(Icon::Add)).text("Slotted")),
+                    .leading(icon(Icons::Search))
+                    .inline_children(inline_pieces().child(icon(Icons::Add)).text("Slotted")),
                 action_menu_item("")
-                    .inline_children(inline_pieces().child(icon(Icon::Add)).text("Open")),
+                    .inline_children(inline_pieces().child(icon(Icons::Add)).text("Open")),
                 button("Plain"),
             ))
         })
@@ -8489,9 +5694,9 @@ mod issue420_boxless_fragments {
         let btn_icon_ref = node_ref();
         cx_b.mount_view(root_b, || {
             column().children((
-                widget(crate::IconGlyph::new(Icon::Add).size(14.0)),
+                widget(crate::IconGlyph::new(Icons::Add).size(14.0)),
                 widget(Button::new("")).child_slot(
-                    widget(crate::IconGlyph::new(Icon::Search).size(14.0)).node_ref(btn_icon_ref),
+                    widget(crate::IconGlyph::new(Icons::Search).size(14.0)).node_ref(btn_icon_ref),
                     |btn, id| {
                         btn.content(
                             crate::InlineContent::builder()
@@ -8501,13 +5706,12 @@ mod issue420_boxless_fragments {
                         )
                     },
                 ),
-                chip("").inline_children(inline_pieces().child(icon(Icon::Close)).text("Tag")),
-                list_item("").inline_children(inline_pieces().child(icon(Icon::Add)).text("Row")),
+                list_item("").inline_children(inline_pieces().child(icon(Icons::Add)).text("Row")),
                 list_item("")
-                    .leading(icon(Icon::Search))
-                    .inline_children(inline_pieces().child(icon(Icon::Add)).text("Slotted")),
+                    .leading(icon(Icons::Search))
+                    .inline_children(inline_pieces().child(icon(Icons::Add)).text("Slotted")),
                 action_menu_item("")
-                    .inline_children(inline_pieces().child(icon(Icon::Add)).text("Open")),
+                    .inline_children(inline_pieces().child(icon(Icons::Add)).text("Open")),
                 button("Plain"),
             ))
         })
@@ -8548,19 +5752,18 @@ mod issue420_boxless_fragments {
         let col_b = children(&cx_b, root_b)[0];
         let kids_a = children(&cx_a, col_a);
         let kids_b = children(&cx_b, col_b);
-        assert_eq!(kids_a.len(), 7);
+        assert_eq!(kids_a.len(), 6);
         assert_eq!(
             cx_a.world().inline_content(kids_a[1]),
             cx_b.world().inline_content(kids_b[1])
         );
         assert!(cx_a.world().inline_record(kids_a[2]).is_some());
-        assert!(cx_a.world().inline_record(kids_a[3]).is_some());
-        assert!(cx_a.world().inline_record(kids_a[4]).is_none());
-        assert!(cx_a.world().inline_record(kids_a[5]).is_some());
+        assert!(cx_a.world().inline_record(kids_a[3]).is_none());
+        assert!(cx_a.world().inline_record(kids_a[4]).is_some());
         // Plain button keeps zero inline records/atoms.
-        assert!(cx_a.world().inline_record(kids_a[6]).is_none());
+        assert!(cx_a.world().inline_record(kids_a[5]).is_none());
         assert!(
-            cx_b.read(Entity::<Button>::from_stable_id(kids_b[6]), |b| b
+            cx_b.read(Entity::<Button>::from_stable_id(kids_b[5]), |b| b
                 .content
                 .is_none())
                 .unwrap()
@@ -8734,88 +5937,52 @@ mod issue420_boxless_fragments {
     }
 
     #[test]
-    fn settings_collapsible_card_reactive_chrome_placement_highlight_and_a11y() {
-        use crate::view::settings_row;
-        use crate::{
-            CollapsibleHeaderChrome, DisclosurePlacement, SemanticColorRole,
-            SettingsCollapsibleCard,
-        };
+    fn path_text_constructor_and_const_props_u16_bind_cleanly() {
         use std::sync::Arc;
-
-        let (mut cx, document, parent) = setup();
-        let expanded = signal(false);
-        let highlighted = signal(false);
-        let placement = signal(DisclosurePlacement::Leading);
-        let name = signal(Some(Arc::<str>::from("Display options")));
-
-        cx.mount_view(parent, move || {
-            widget(SettingsCollapsibleCard::new(false))
-                .expanded(expanded)
-                .header_chrome(CollapsibleHeaderChrome::Band)
-                .disclosure_placement(placement)
-                .highlighted(highlighted)
-                .accessible_name(name)
-                .summary(text("Display options"))
-                .accessory(button("Add"))
-                .details(settings_row("Grid opacity").control(switch("").checked(true)))
-        })
-        .unwrap();
+        let (mut cx, _document, parent) = setup();
+        let path_sig = signal(Arc::<str>::from("/tmp/a.rs"));
+        cx.mount_view(parent, move || path_text(path_sig)).unwrap();
+        let child = children(&cx, parent)[0];
+        let pt: Entity<crate::PathText> = Entity::from_stable_id(child);
+        assert_eq!(
+            cx.read(pt, |p| p.value.as_ref().to_owned()).unwrap(),
+            "/tmp/a.rs"
+        );
+        path_sig.set(Arc::from("/tmp/b.rs"));
         cx.flush_reactive().unwrap();
-        cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
-            .unwrap();
-
-        let card_id = children(&cx, parent)[0];
-        let card = Entity::<SettingsCollapsibleCard>::from_stable_id(card_id);
-        let (header, disclosure, body) = cx
-            .read(card, |c| {
-                (c.header.unwrap(), c.disclosure.unwrap(), c.body.unwrap())
-            })
-            .unwrap();
-        assert_eq!(children(&cx, header)[0], disclosure);
-        assert!(cx.world().node_style(body).unwrap().layout.hidden);
         assert_eq!(
-            cx.world().accessibility(card_id).unwrap().label.as_deref(),
-            Some("Display options")
-        );
-        assert_eq!(
-            cx.world().accessibility(card_id).unwrap().expanded,
-            Some(false)
+            cx.read(pt, |p| p.value.as_ref().to_owned()).unwrap(),
+            "/tmp/b.rs"
         );
 
-        let before = cx.world().canonical_layout_box(card_id).unwrap();
-        highlighted.set(true);
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
-            .unwrap();
-        assert_eq!(
-            cx.world().node_style(card_id).unwrap().border,
-            Some(SemanticColorRole::Accent)
-        );
-        assert_eq!(cx.world().canonical_layout_box(card_id).unwrap(), before);
-
-        expanded.set(true);
-        placement.set(DisclosurePlacement::Trailing);
-        name.set(Some(Arc::<str>::from("Display options active")));
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
-            .unwrap();
-        assert_eq!(children(&cx, header).last().copied(), Some(disclosure));
-        assert!(!cx.world().node_style(body).unwrap().layout.hidden);
-        assert_eq!(
-            cx.world().accessibility(card_id).unwrap().label.as_deref(),
-            Some("Display options active")
-        );
-        assert_eq!(
-            cx.world().accessibility(card_id).unwrap().expanded,
-            Some(true)
-        );
-
-        // Keyboard Space activation on focused card toggles expanded.
-        cx.focus_node(document, card_id).unwrap();
-        assert!(cx.activate_settings_collapsible_card(card).unwrap());
-        assert_eq!(
-            cx.world().accessibility(card_id).unwrap().expanded,
-            Some(false)
-        );
+        fn check_into_prop<T: 'static, P: IntoProp<T>>(prop: P) -> PropSource<T> {
+            prop.into_source()
+        }
+        assert!(matches!(
+            check_into_prop::<u16, u16>(42),
+            PropSource::Const(42)
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<u16>, u16>(7),
+            PropSource::Const(Some(7))
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<u16>, Option<u16>>(None),
+            PropSource::Const(None)
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<usize>, usize>(3),
+            PropSource::Const(Some(3))
+        ));
+        assert!(matches!(
+            check_into_prop::<Option<bool>, bool>(true),
+            PropSource::Const(Some(true))
+        ));
+        let _ = check_into_prop::<nana_ui_core::CardKind, _>(nana_ui_core::CardKind::Surface);
+        let _ = check_into_prop::<crate::ScrollAxes, _>(crate::ScrollAxes::Vertical);
+        let _ = check_into_prop::<nana_ui_core::DialogSize, _>(nana_ui_core::DialogSize::Medium);
+        let _ = check_into_prop::<nana_ui_core::DrawerSide, _>(nana_ui_core::DrawerSide::Right);
+        let _ = check_into_prop::<crate::RowToolsRest, _>(crate::RowToolsRest::default());
+        let _ = check_into_prop::<crate::RowToolsPresence, _>(crate::RowToolsPresence::default());
     }
 }

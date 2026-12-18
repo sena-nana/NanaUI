@@ -372,7 +372,7 @@ impl Host {
                 SurfaceOptions::default(),
             )
         }?;
-        let ax = SlotAccessibility::new(app, &runtime)
+        let ax = SlotAccessibility::new(app, &mut runtime)
             .inspect_err(|error| {
                 log::warn!("nana-android-host: accessibility attach failed: {error}")
             })
@@ -420,7 +420,12 @@ impl Host {
             return FrameDemand::Idle;
         };
         let mut demand = document.runtime.frame_demand().merge(self.app.demand());
-        if document.renderer.host_textures_changed() {
+        if document.renderer.host_textures_changed()
+            || document
+                .ax
+                .as_ref()
+                .is_some_and(SlotAccessibility::needs_initial_sync)
+        {
             demand = demand.merge(FrameDemand::Now);
         }
         demand
@@ -447,10 +452,16 @@ impl Host {
                     log::warn!("nana-android-host: render: {error}");
                 }
                 if let Some(ax) = document.ax.as_mut() {
-                    ax.push(&document.runtime);
+                    ax.push(&mut document.runtime);
                 }
             }
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some(ax) = document.ax.as_mut()
+                    && ax.needs_initial_sync()
+                {
+                    ax.push(&mut document.runtime);
+                }
+            }
             Err(error) => log::warn!("nana-android-host: frame: {error}"),
         }
     }

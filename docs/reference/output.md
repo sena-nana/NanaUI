@@ -1,6 +1,6 @@
 # 窗口外输出（ExternalSurface）
 
-`nana_ui::output` 是 `UiScene` 之后的呈现边界，启用 `gpu` 即可使用，不要求 `hosted`、winit 或 OS Window。设备、帧和提交继续由宿主的同一份 `GpuContext` / `FrameContext` 管理，所有 UI 绘制仍使用 `SceneWgpuPainter`。
+`nana-ui-renderer::output`（通过 `nana-ui` 的 `gpu` feature 以 `nana_ui::output` 重导出）是 `UiScene` 之后的呈现边界，不要求 `nana-ui-host-desktop`（`hosted`）、winit 或 OS Window。设备、帧和提交继续由宿主的同一份 `GpuContext` / `FrameContext` 管理，所有 UI 绘制仍使用 `SceneWgpuPainter`。
 
 普通 Window-only presentation 保持直接画入宿主取得的 Surface 目标。增加兼容消费方时，共享一个持久 canonical 输出；尺寸、像素密度、文字抗锯齿、alpha 或颜色合同不兼容时形成独立绘制组。框架没有隐式 CPU readback/upload 回退，也不为了启用输出能力给普通窗口增加目标纹理、pass、copy 或 submit。
 
@@ -82,7 +82,7 @@ for _ in 0..frames {
 
 合同测试（`output::driver_tests::presentation_time`，#322）按这一顺序在无窗口 Surface、无编码器的情况下覆盖自由图层、隔离组滤镜与按时间取样的资源：没有对齐帧时明确报错；偏离 15 ms 的帧在 40 ms 步长下对齐；下一步换帧且组滤镜按新时间变暗。
 
-原 `ApplicationState` / `RuntimeApplication` / `RuntimeProgramContext` 仍是窗口应用的兼容入口。无窗口应用通过 `RuntimeDocument` + `PresentationDriver` 驱动；不应把仍依赖 winit Window 的 `EmbeddedRuntime` 当作此入口。
+原 `nana-ui-host-desktop` 中的 `ApplicationState` / `RuntimeApplication` 以及 `nana-ui-renderer` 中的 `RuntimeProgramContext` 仍是窗口应用的兼容入口。无窗口应用通过 `nana-ui-headless::RuntimeDocument` + `nana-ui-renderer::output::PresentationDriver` 驱动；不应把仍依赖 winit Window 的 `nana-ui-host-desktop::EmbeddedRuntime` 当作此入口。
 
 ## 持久资源、版本与租约
 
@@ -200,7 +200,7 @@ Windows CI 以 `NANA_REQUIRE_DX12_NATIVE_TESTS=1` 执行 native-export 测试：
 七类实际 GPU fixture 是 `output-static`、`output-multi`、`output-nested`、`output-conversion`、`output-slow`、`output-recovery`、`output-incompatible`（SDR 组与其 float working 组共用一个 painter、每帧一次提交，并报告共享 painter 的纹素字节 `painter_resources`）；另由真实原生 Window/Surface probe 验收 `output-direct`。后者还运行 attach/detach、兼容/不兼容输出、resize 与 hidden/static 阶段。headless target 不得冒充 direct Surface，resize recovery 不得冒充实际设备丢失。
 
 ```bash
-cargo test --locked -p nana-ui --features hosted,bundled-fonts --lib output:: -- --test-threads=1
+cargo test --locked -p nana-ui-renderer --features bundled-fonts --lib output:: -- --test-threads=1
 cargo run --release --locked -p nana-ui --features gpu --bin nana-output-benchmark -- --output target/performance/output/live.json
 cargo run --release --locked -p nana-ui --example presentation-output-probe --features hosted,bundled-fonts -- --output target/performance/output/window.json
 python3 perf/runners/nana/run.py --scenario output-direct --from-report target/performance/output/window.json --output target/performance/output/direct.json

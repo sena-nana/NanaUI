@@ -7,10 +7,11 @@
 //! into the tags and attributes it accepts, so a misspelled attribute is a
 //! template error at its line, and a control added here gains both at once.
 //!
-//! [`for_each_control!`] calls back a macro with the table:
+//! [`for_each_control!`] calls back a macro with the table (`for_each_runtime_core_control!`,
+//! `for_each_widget_control!`, and `for_each_shell_control!` expose the three crate subsets separately):
 //!
 //! ```text
-//! Tag => element_function(argument: kind, …) for RustType {
+//! Tag => element_function(argument: kind, …) [children, extended] for RustType {
 //!     field: FieldType = write,
 //!     …
 //! }
@@ -50,11 +51,28 @@
 //! `expr` (any Rust expression, such as an icon). A `text` argument is also
 //! the field of the same name.
 
-/// Call `$callback!` with the control table; see the crate docs.
+#[doc(hidden)]
 #[macro_export]
-macro_rules! for_each_control {
+macro_rules! __dispatch_table {
+    (only, $callback:path, $next:path, $($items:tt)*) => {
+        $callback! { $($items)* }
+    };
+    (chain, $callback:path, $next:path, $($items:tt)*) => {
+        $next! { @append $callback, $($items)* }
+    };
+}
+
+/// Call `$callback!` with the core runtime control table (`nana-ui-runtime`, including `Tabs` and `StatusDot`).
+#[macro_export]
+macro_rules! for_each_runtime_core_control {
     ($callback:path) => {
-        $callback! {
+        $crate::for_each_runtime_core_control! { @mode only, $callback, $crate::for_each_runtime_core_control }
+    };
+    (@chain $callback:path, $next:path) => {
+        $crate::for_each_runtime_core_control! { @mode chain, $callback, $next }
+    };
+    (@mode $mode:ident, $callback:path, $next:path) => {
+        $crate::__dispatch_table! { $mode, $callback, $next,
             Text => text(value: text) for Text {
                 content: InlineContent = inline,
                 value: String = set,
@@ -89,45 +107,6 @@ macro_rules! for_each_control {
             }
             with { on_change: ToggleChanged }
             model checked: bool => ToggleChanged |event| event.checked;
-            Slider => slider(min: f64, max: f64, step: f64) for RangeField {
-                value: f64 = clamp,
-                indicator: Option<f64> = set,
-                ticks: Arc<[RangeTick]> = set,
-                label: Option<Arc<str>> = name,
-                show_label: bool = set,
-                accessible_name: Option<Arc<str>> = set,
-                accessible_description: Option<Arc<str>> = set,
-                unit: Option<Arc<str>> = set,
-                default_value: Option<f64> = set,
-                value_thumb: bool = set,
-                show_bounds: bool = set,
-                disabled: bool = set,
-            }
-            with { on_input: RangeInput, on_change: RangeChanged }
-            model value: f64 => RangeInput |event| event.value;
-            RangeSpan => range_span(min: f64, max: f64, step: f64) for RangeSpanField {
-                low: f64 = span_low,
-                high: f64 = span_high,
-                span: (f64, f64) = span,
-                indicator: Option<f64> = set,
-                label: Option<Arc<str>> = set,
-                low_label: Option<Arc<str>> = set,
-                high_label: Option<Arc<str>> = set,
-                orientation: RangeSpanOrientation = set,
-                disabled: bool = set,
-                value_thumbs: bool = set,
-            }
-            with { on_input: RangeSpanInput, on_change: RangeSpanChanged, on_enter: RangeSpanEntered }
-            model span: (f64, f64) => RangeSpanInput |event| (event.low, event.high);
-            Curve => curve(step: f64) for CurveField {
-                values: Vec<f64> = curve,
-                ends: Option<(f64, f64)> = set,
-                label: Option<Arc<str>> = set,
-                point_labels: Vec<Arc<str>> = set,
-                disabled: bool = set,
-            }
-            with { on_input: CurveInput, on_change: CurveChanged }
-            model values: Vec<f64> => CurveInput |event| event.values.clone();
             TextInput => text_input() for TextInput {
                 value: String = text_state,
                 character_counter: Option<usize> = set,
@@ -153,18 +132,6 @@ macro_rules! for_each_control {
             }
             with { on_input: TextChanged, on_submit: TextSubmitted }
             model value: String => TextChanged |event| event.value.to_string();
-            NumberInput => number_input() for NumberInput {
-                value: f64 = assign,
-                label: Option<Arc<str>> = name,
-                placeholder: Arc<str> = set,
-                unit: Option<Arc<str>> = set,
-                disabled: bool = set,
-                read_only: bool = set,
-                invalid: bool = set,
-                steppers: bool = set,
-            }
-            with { on_change: NumberChanged, on_submit: NumberSubmitted }
-            model value: f64 => NumberChanged |event| event.value;
             Select => select() for Select {
                 value: Option<Arc<str>> = set,
                 options: Vec<SelectOption> = set,
@@ -237,18 +204,15 @@ macro_rules! for_each_control {
                 has_popup: bool = set,
             }
             on { on_activate: Activate };
-            Chip => chip(label: text) for Chip {
-                content: InlineContent = inline,
-                label: Arc<str> = set,
-                accessible_name: Option<Arc<str>> = set,
-                selected: bool = set,
-                disabled: bool = set,
-            }
-            on { on_activate: Activate };
             StatusBadge => status_badge(label: text) for StatusBadge {
                 label: Arc<str> = set,
                 tone: StatusTone = set,
                 compact: bool = set,
+            };
+            StatusDot => status_dot() for StatusDot {
+                tone: StatusTone = set,
+                size: Option<f32> = set,
+                label: Option<Arc<str>> = set,
             };
             EmptyState => empty_state(title: text) for EmptyState {
                 title: Arc<str> = set,
@@ -270,6 +234,176 @@ macro_rules! for_each_control {
                 label: Option<Arc<str>> = set,
             }
             with { on_change: TabsEvent };
+            ActionMenuItem => action_menu_item(label: text) for ActionMenuItem {
+                content: InlineContent = inline,
+                label: Arc<str> = set,
+                accessible_name: Arc<str> = set,
+                hint: Option<Arc<str>> = set,
+                mark: MenuItemMark = set,
+                leading_image: Option<TextureSlotName> = set,
+                disabled: bool = set,
+                danger: bool = set,
+                active: bool = set,
+            }
+            on { on_activate: Activate };
+            Card => card() [children, extended] for Card {
+                title: Option<Arc<str>> = set,
+                accessible_name: Option<Arc<str>> = set,
+                accessible_role: Option<AccessibilityRole> = set,
+                kind: CardKind = set,
+                loading: bool = set,
+            };
+            ScrollView => scroll_view() [children, extended] for ScrollView {
+                axes: ScrollAxes = set,
+                label: Option<Arc<str>> = set,
+                scrollbars: Option<ScrollbarVisibility> = set,
+                follow_end: bool = set,
+                wheel_cross_axis: bool = set,
+            }
+            with { on_scroll: ScrollChanged };
+            ValidationMessage => validation_message(message: text) [extended] for ValidationMessage {
+                message: Arc<str> = set,
+                intent: ValidationIntent = set,
+                compact: bool = set,
+            };
+            Skeleton => skeleton(width: expr, height: f32) [extended] for Skeleton {};
+            Tooltip => tooltip(label: text) [extended] for Tooltip {
+                label: Arc<str> = set,
+                config: TooltipConfig = set,
+            };
+            List => list() [children, extended] for List {
+                label: Option<Arc<str>> = set,
+                multiselectable: bool = set,
+            }
+            with { on_select: ListSelectionRequested };
+            Toolbar => toolbar() [children, extended] for Toolbar {
+                label: Option<Arc<str>> = set,
+                chrome: bool = set,
+            };
+            ToolGroup => tool_group() [children, extended] for ToolGroup {
+                label: Option<Arc<str>> = set,
+                orientation: SelectionOrientation = set,
+                mode: ToolGroupMode = set,
+            };
+            InteractiveCard => interactive_card() [children, extended] for InteractiveCard {
+                selected: bool = set,
+                disabled: bool = set,
+            }
+            on { on_activate: Activate };
+            FormField => form_field(label: text) [children, extended] for FormField {
+                label: Arc<str> = set,
+                hint: Option<Arc<str>> = set,
+                error: Option<Arc<str>> = set,
+                size: ControlSize = set,
+            };
+            StatusBar => status_bar() [children, extended] for StatusBar {
+                label: Option<Arc<str>> = set,
+                chrome: bool = set,
+            };
+            GpuView => gpu_view(slot_id: u64) [extended] for GpuView {
+                mode: GpuViewMode = set,
+                generation: u64 = set,
+                version: u64 = set,
+                palette: GpuViewPalette = set,
+                seed: f32 = set,
+            };
+            Dialog => dialog(title: text) [children, extended] for Dialog {
+                title: Arc<str> = set,
+                description: Option<Arc<str>> = set,
+                size: DialogSize = set,
+                danger: bool = set,
+                close_policy: DialogClosePolicy = set,
+                initial_focus: ModalInitialFocus = set,
+                surface_painter: Option<NodePainter> = set,
+            }
+            on { on_close: DialogCloseRequested }
+            with { on_toggle: DialogToggled };
+            Drawer => drawer(title: text) [children, extended] for Drawer {
+                title: Arc<str> = set,
+                description: Option<Arc<str>> = set,
+                side: DrawerSide = set,
+            };
+            LevelMeter => level_meter() [extended] for LevelMeter {
+                value: f32 = set,
+                tone: StatusTone = set,
+            };
+            OverlayHost => overlay_host() [children, extended] for OverlayHost {}
+            with { on_overlay_change: OverlayChanged, on_overlay_closing: OverlayClosing };
+        }
+    };
+}
+
+/// Call `$callback!` with the widget control table (`nana-ui-widgets`).
+#[macro_export]
+macro_rules! for_each_widget_control {
+    ($callback:path) => {
+        $crate::for_each_widget_control! { @emit $callback, }
+    };
+    (@append $callback:path, $($prefix:tt)*) => {
+        $crate::for_each_widget_control! { @chain_shell $callback, $($prefix)* }
+    };
+    (@emit $callback:path, $($prefix:tt)*) => {
+        $callback! {
+            $($prefix)*
+            Slider => slider(min: f64, max: f64, step: f64) for RangeField {
+                value: f64 = clamp,
+                indicator: Option<f64> = set,
+                ticks: Arc<[RangeTick]> = set,
+                label: Option<Arc<str>> = name,
+                show_label: bool = set,
+                accessible_name: Option<Arc<str>> = set,
+                accessible_description: Option<Arc<str>> = set,
+                unit: Option<Arc<str>> = set,
+                default_value: Option<f64> = set,
+                value_thumb: bool = set,
+                show_bounds: bool = set,
+                disabled: bool = set,
+            }
+            with { on_input: RangeInput, on_change: RangeChanged }
+            model value: f64 => RangeInput |event| event.value;
+            RangeSpan => range_span(min: f64, max: f64, step: f64) for RangeSpanField {
+                low: f64 = span_low,
+                high: f64 = span_high,
+                span: (f64, f64) = span,
+                indicator: Option<f64> = set,
+                label: Option<Arc<str>> = set,
+                low_label: Option<Arc<str>> = set,
+                high_label: Option<Arc<str>> = set,
+                orientation: RangeSpanOrientation = set,
+                disabled: bool = set,
+                value_thumbs: bool = set,
+            }
+            with { on_input: RangeSpanInput, on_change: RangeSpanChanged, on_enter: RangeSpanEntered }
+            model span: (f64, f64) => RangeSpanInput |event| (event.low, event.high);
+            Curve => curve(step: f64) for CurveField {
+                values: Vec<f64> = curve,
+                ends: Option<(f64, f64)> = set,
+                label: Option<Arc<str>> = set,
+                point_labels: Vec<Arc<str>> = set,
+                disabled: bool = set,
+            }
+            with { on_input: CurveInput, on_change: CurveChanged }
+            model values: Vec<f64> => CurveInput |event| event.values.clone();
+            NumberInput => number_input() for NumberInput {
+                value: f64 = assign,
+                label: Option<Arc<str>> = name,
+                placeholder: Arc<str> = set,
+                unit: Option<Arc<str>> = set,
+                disabled: bool = set,
+                read_only: bool = set,
+                invalid: bool = set,
+                steppers: bool = set,
+            }
+            with { on_change: NumberChanged, on_submit: NumberSubmitted }
+            model value: f64 => NumberChanged |event| event.value;
+            Chip => chip(label: text) for Chip {
+                content: InlineContent = inline,
+                label: Arc<str> = set,
+                accessible_name: Option<Arc<str>> = set,
+                selected: bool = set,
+                disabled: bool = set,
+            }
+            on { on_activate: Activate };
             TreeView => tree_view() for TreeView {
                 nodes: Vec<TreeNode<Arc<str>>> = set,
                 selection: TreeSelection = set,
@@ -295,18 +429,240 @@ macro_rules! for_each_control {
                 inline: bool = set,
             }
             with { on_change: ColorChanged, on_submit: ColorSubmitted };
-            ActionMenuItem => action_menu_item(label: text) for ActionMenuItem {
+            Breadcrumb => breadcrumb() [extended] for Breadcrumb {
+                items: Vec<BreadcrumbItem> = set,
+            }
+            with { on_select: BreadcrumbEvent };
+            Video => video() [extended] for Video {
+                resource: TextureSlotName = set,
+                opacity: f32 = set,
+                corner_radius: f32 = set,
+                fit: ContentFit = set,
+                pointer_events: bool = set,
+                autoplay: bool = set,
+                loop_: bool = set,
+                muted: bool = set,
+                media_time: Option<MediaTimeMapping> = set,
+            };
+            MediaTransportBar => media_transport_bar() [extended] for MediaTransportBar {
+                playing: bool = set,
+                live: bool = set,
+                fullscreen: bool = set,
+                muted: bool = set,
+                disabled: bool = set,
+                seekable: bool = set,
+                position: f64 = set,
+                duration: f64 = set,
+                markers: Arc<[RangeMarker]> = set,
+                volume: f64 = set,
+                density: MediaTransportDensity = set,
+                placement: MediaTransportPlacement = set,
+                show_play: Option<bool> = set,
+                show_settings: Option<bool> = set,
+                show_fullscreen: Option<bool> = set,
+                auto_hide: bool = set,
+                icons: MediaTransportIcons = set,
+                play_label: Option<Arc<str>> = set,
+                pause_label: Option<Arc<str>> = set,
+                volume_label: Option<Arc<str>> = set,
+                mute_label: Option<Arc<str>> = set,
+                unmute_label: Option<Arc<str>> = set,
+                settings_label: Option<Arc<str>> = set,
+                fullscreen_label: Option<Arc<str>> = set,
+                fullscreen_exit_label: Option<Arc<str>> = set,
+            }
+            with { on_action: MediaTransportEvent };
+        }
+    };
+    (@chain_shell $callback:path, $($prefix:tt)*) => {
+        $crate::for_each_shell_control! {
+            @append $callback,
+            $($prefix)*
+            Slider => slider(min: f64, max: f64, step: f64) for RangeField {
+                value: f64 = clamp,
+                indicator: Option<f64> = set,
+                ticks: Arc<[RangeTick]> = set,
+                label: Option<Arc<str>> = name,
+                show_label: bool = set,
+                accessible_name: Option<Arc<str>> = set,
+                accessible_description: Option<Arc<str>> = set,
+                unit: Option<Arc<str>> = set,
+                default_value: Option<f64> = set,
+                value_thumb: bool = set,
+                show_bounds: bool = set,
+                disabled: bool = set,
+            }
+            with { on_input: RangeInput, on_change: RangeChanged }
+            model value: f64 => RangeInput |event| event.value;
+            RangeSpan => range_span(min: f64, max: f64, step: f64) for RangeSpanField {
+                low: f64 = span_low,
+                high: f64 = span_high,
+                span: (f64, f64) = span,
+                indicator: Option<f64> = set,
+                label: Option<Arc<str>> = set,
+                low_label: Option<Arc<str>> = set,
+                high_label: Option<Arc<str>> = set,
+                orientation: RangeSpanOrientation = set,
+                disabled: bool = set,
+                value_thumbs: bool = set,
+            }
+            with { on_input: RangeSpanInput, on_change: RangeSpanChanged, on_enter: RangeSpanEntered }
+            model span: (f64, f64) => RangeSpanInput |event| (event.low, event.high);
+            Curve => curve(step: f64) for CurveField {
+                values: Vec<f64> = curve,
+                ends: Option<(f64, f64)> = set,
+                label: Option<Arc<str>> = set,
+                point_labels: Vec<Arc<str>> = set,
+                disabled: bool = set,
+            }
+            with { on_input: CurveInput, on_change: CurveChanged }
+            model values: Vec<f64> => CurveInput |event| event.values.clone();
+            NumberInput => number_input() for NumberInput {
+                value: f64 = assign,
+                label: Option<Arc<str>> = name,
+                placeholder: Arc<str> = set,
+                unit: Option<Arc<str>> = set,
+                disabled: bool = set,
+                read_only: bool = set,
+                invalid: bool = set,
+                steppers: bool = set,
+            }
+            with { on_change: NumberChanged, on_submit: NumberSubmitted }
+            model value: f64 => NumberChanged |event| event.value;
+            Chip => chip(label: text) for Chip {
                 content: InlineContent = inline,
                 label: Arc<str> = set,
-                accessible_name: Arc<str> = set,
-                hint: Option<Arc<str>> = set,
-                mark: MenuItemMark = set,
-                leading_image: Option<TextureSlotName> = set,
+                accessible_name: Option<Arc<str>> = set,
+                selected: bool = set,
                 disabled: bool = set,
-                danger: bool = set,
-                active: bool = set,
             }
             on { on_activate: Activate };
+            TreeView => tree_view() for TreeView {
+                nodes: Vec<TreeNode<Arc<str>>> = set,
+                selection: TreeSelection = set,
+                label: Option<Arc<str>> = set,
+            }
+            with { on_select: TreeSelectionRequested };
+            SizeField => size_field() for SizeField {
+                value: [f64; 2] = builder,
+                presets: Vec<SizePreset> = set,
+                label: Option<Arc<str>> = set,
+                width_label: Option<Arc<str>> = set,
+                height_label: Option<Arc<str>> = set,
+                presets_label: Option<Arc<str>> = set,
+                disabled: bool = set,
+                invalid: bool = set,
+            }
+            with { on_change: SizeFieldChanged, on_submit: SizeFieldSubmitted };
+            ColorField => color_field() for ColorField {
+                value: [f32; 4] = color_value,
+                label: Option<Arc<str>> = set,
+                disabled: bool = set,
+                eyedropper: bool = set,
+                inline: bool = set,
+            }
+            with { on_change: ColorChanged, on_submit: ColorSubmitted };
+            Breadcrumb => breadcrumb() [extended] for Breadcrumb {
+                items: Vec<BreadcrumbItem> = set,
+            }
+            with { on_select: BreadcrumbEvent };
+            Video => video() [extended] for Video {
+                resource: TextureSlotName = set,
+                opacity: f32 = set,
+                corner_radius: f32 = set,
+                fit: ContentFit = set,
+                pointer_events: bool = set,
+                autoplay: bool = set,
+                loop_: bool = set,
+                muted: bool = set,
+                media_time: Option<MediaTimeMapping> = set,
+            };
+            MediaTransportBar => media_transport_bar() [extended] for MediaTransportBar {
+                playing: bool = set,
+                live: bool = set,
+                fullscreen: bool = set,
+                muted: bool = set,
+                disabled: bool = set,
+                seekable: bool = set,
+                position: f64 = set,
+                duration: f64 = set,
+                markers: Arc<[RangeMarker]> = set,
+                volume: f64 = set,
+                density: MediaTransportDensity = set,
+                placement: MediaTransportPlacement = set,
+                show_play: Option<bool> = set,
+                show_settings: Option<bool> = set,
+                show_fullscreen: Option<bool> = set,
+                auto_hide: bool = set,
+                icons: MediaTransportIcons = set,
+                play_label: Option<Arc<str>> = set,
+                pause_label: Option<Arc<str>> = set,
+                volume_label: Option<Arc<str>> = set,
+                mute_label: Option<Arc<str>> = set,
+                unmute_label: Option<Arc<str>> = set,
+                settings_label: Option<Arc<str>> = set,
+                fullscreen_label: Option<Arc<str>> = set,
+                fullscreen_exit_label: Option<Arc<str>> = set,
+            }
+            with { on_action: MediaTransportEvent };
         }
+    };
+}
+
+/// Call `$callback!` with the shell control table (`nana-ui-shell`).
+#[macro_export]
+macro_rules! for_each_shell_control {
+    ($callback:path) => {
+        $crate::for_each_shell_control! { @append $callback, }
+    };
+    (@append $callback:path, $($prefix:tt)*) => {
+        $callback! {
+            $($prefix)*
+            Panel => panel(label: text) [children, extended] for Panel {
+                label: Arc<str> = set,
+                kind: CardKind = set,
+                edge: PanelEdge = set,
+                resize_bounds: Option<(f32, f32)> = set,
+                close_on_escape: bool = set,
+                focus_on_open: bool = set,
+            }
+            with { on_resize: PanelResized };
+            SettingsCard => settings_card(title: text) [children, extended] for SettingsCard {
+                title: Arc<str> = set,
+                hint_placement: Option<HintPlacement> = set,
+                raised: bool = set,
+            };
+            SettingsGroup => settings_group() [children, extended] for SettingsGroup {
+                hint_placement: Option<HintPlacement> = set,
+            };
+            SidebarRow => sidebar_row(label: text) [extended] for SidebarRow {
+                label: Arc<str> = set,
+                depth: u16 = set,
+                size: ControlSize = set,
+                gap: f32 = set,
+                state: SidebarRowState = set,
+                tone: SidebarRowTone = set,
+                disclosure: Option<bool> = set,
+                tools_rest: RowToolsRest = set,
+                keep_tools: bool = set,
+                tools_presence: RowToolsPresence = set,
+            };
+            AppTitleBar => app_title_bar(title: text) [extended] for AppTitleBar {
+                title: Arc<str> = set,
+                drag_enabled: bool = set,
+                center_width: f32 = set,
+                native_controls: bool = set,
+                show_window_controls: bool = set,
+                maximized: bool = set,
+            };
+        }
+    };
+}
+
+/// Call `$callback!` with the complete control table (runtime core + widgets + shell); see the crate docs.
+#[macro_export]
+macro_rules! for_each_control {
+    ($callback:path) => {
+        $crate::for_each_runtime_core_control! { @chain $callback, $crate::for_each_widget_control }
     };
 }

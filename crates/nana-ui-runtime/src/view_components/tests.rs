@@ -21,10 +21,7 @@ mod hosted_textarea_tests {
                 .and_then(|style| style.layout.opacity)
         };
         let button = context
-            .create_component(
-                document,
-                IconButton::new(nana_ui_core::Icon::Close, "Close"),
-            )
+            .create_component(document, IconButton::new(crate::Icons::Close, "Close"))
             .unwrap();
         assert_eq!(opacity(&context, button.stable_id()), None);
         context
@@ -49,7 +46,7 @@ mod hosted_textarea_tests {
                 .node_style(id)
                 .and_then(|style| style.layout.opacity)
         };
-        let mut own = IconButton::new(nana_ui_core::Icon::Close, "Close").colors_from_style();
+        let mut own = IconButton::new(crate::Icons::Close, "Close").colors_from_style();
         own.style.interaction.disabled.foreground_mix = Some(nana_ui_core::SemanticColorMix::new(
             nana_ui_core::SemanticColorRole::Text,
             nana_ui_core::SemanticColorRole::Surface,
@@ -66,125 +63,6 @@ mod hosted_textarea_tests {
             })
             .unwrap();
         assert_eq!(opacity(&context, button.stable_id()), Some(0.8));
-    }
-
-    #[test]
-    fn continuous_number_input_preserves_fractions_through_commit_step_and_revert() {
-        let mut context = crate::AppContext::new();
-        let document = DocumentId::new(1).unwrap();
-        let input = context
-            .create_component(
-                document,
-                NumberInput::continuous(0.5)
-                    .range(-1.0, 1.0)
-                    .step(0.25)
-                    .precision(0),
-            )
-            .unwrap();
-        assert_eq!(context.read(input, NumberInput::value).unwrap(), 0.5);
-        assert!(context.set_number_value(input, 0.123456789123).unwrap());
-        assert_eq!(
-            context
-                .read(input, |field| field.state.value.clone())
-                .unwrap(),
-            "0.123456789123"
-        );
-        assert!(!context.step_number_input(input, 0).unwrap());
-        assert!(context.step_number_input(input, 1).unwrap());
-        assert_eq!(
-            context.read(input, NumberInput::value).unwrap(),
-            0.373456789123
-        );
-        assert_eq!(
-            context
-                .world()
-                .accessibility(input.stable_id())
-                .unwrap()
-                .numeric_step,
-            Some(0.25)
-        );
-        context
-            .update_component(input, |field, _| {
-                field.state.replace_value("0.000000123456789");
-            })
-            .unwrap();
-        assert!(context.commit_number_input(input).unwrap());
-        assert_eq!(
-            context.read(input, NumberInput::value).unwrap(),
-            0.000000123456789
-        );
-        context
-            .update_component(input, |field, _| {
-                field.state.replace_value("-");
-            })
-            .unwrap();
-        context.commit_number_input(input).unwrap();
-        assert_eq!(
-            context
-                .read(input, |field| field.state.value.parse::<f64>().unwrap())
-                .unwrap(),
-            0.000000123456789
-        );
-        let mut focus = MutationQueue::new();
-        focus.request_focus(document, Some(input.stable_id()));
-        context.commit_mutations(focus).unwrap();
-        context
-            .update_component(input, |field, _| {
-                field.state.replace_value("uncommitted");
-            })
-            .unwrap();
-        assert!(context.revert_focused_number_input(document).unwrap());
-        assert_eq!(
-            context
-                .read(input, |field| field.state.value.parse::<f64>().unwrap())
-                .unwrap(),
-            0.000000123456789
-        );
-        context.set_number_value(input, 2.0).unwrap();
-        assert_eq!(context.read(input, NumberInput::value).unwrap(), 1.0);
-        assert_eq!(
-            NumberInput::new(0.5).value(),
-            1.0,
-            "discrete defaults remain compatible"
-        );
-    }
-
-    #[test]
-    fn a_number_input_builder_normalizes_against_its_finished_rules() {
-        let tenth = NumberInput::new(0.0).range(0.1, 5.0).step(0.1).precision(1);
-        assert_eq!((tenth.value(), tenth.state.value.as_ref()), (0.1, "0.1"));
-        let quarter = NumberInput::new(0.0)
-            .range(0.25, 1.0)
-            .step(0.25)
-            .precision(2);
-        assert_eq!(
-            (quarter.value(), quarter.state.value.as_ref()),
-            (0.25, "0.25")
-        );
-    }
-
-    #[test]
-    fn number_input_steps_from_the_value_published_by_the_application() {
-        let mut context = crate::AppContext::new();
-        let document = DocumentId::new(1).unwrap();
-        let input = context
-            .create_component(
-                document,
-                NumberInput::new(1.0)
-                    .range(0.0, 10.0)
-                    .step(0.5)
-                    .precision(1),
-            )
-            .unwrap();
-        context
-            .update_component(input, |input, _| {
-                input.assign(7.0);
-            })
-            .unwrap();
-        assert!(context.step_number_input(input, 1).unwrap());
-        assert_eq!(context.read(input, NumberInput::value).unwrap(), 7.5);
-        let nodes = context.world().project_accessibility(document);
-        assert_eq!(nodes[0].numeric_value, Some(7.5));
     }
 
     #[test]
@@ -496,7 +374,7 @@ mod tests {
             .effective_style()
             .layout;
         assert_eq!(
-            ListItem::new("行").style.control_padding_x,
+            ListItem::new("行").style.control_padding_x_step(),
             Some(nana_ui_core::ControlPadding::ListItem)
         );
         assert_eq!(bled.margin_left, Some(px(-inset)));
@@ -747,15 +625,6 @@ mod stack_preset_tests {
         );
         assert_eq!(
             spoken(&|| project_one(
-                &RangeField::new(0.5, 0.0, 1.0, 0.1)
-                    .label("Volume")
-                    .accessible_name("Mute")
-                    .accessible_description("Silences alerts")
-            )),
-            named
-        );
-        assert_eq!(
-            spoken(&|| project_one(
                 &TextInput::new("")
                     .placeholder("Search…")
                     .accessible_name("Mute")
@@ -795,19 +664,6 @@ mod stack_preset_tests {
             )),
             named
         );
-        assert_eq!(
-            spoken(&|| project_one(
-                &crate::RichTextEditor::new("")
-                    .accessible_name("Mute")
-                    .accessible_description("Silences alerts")
-            )),
-            named
-        );
-        // An empty name is none: the editor stays named by whatever names it.
-        assert_eq!(
-            spoken(&|| project_one(&crate::RichTextEditor::new("").accessible_name(""))),
-            (None, None)
-        );
     }
 
     #[test]
@@ -839,7 +695,7 @@ mod stack_preset_tests {
         let layout_label_x = |align: TextHorizontalAlignment| {
             let mut context = crate::AppContext::new();
             let document = crate::DocumentId::new(1).unwrap();
-            let mut button = Button::new("会话").icon(nana_ui_core::Icon::Add);
+            let mut button = Button::new("会话").icon(crate::Icons::Add);
             Arc::make_mut(&mut button.style.layout).width =
                 Some(nana_ui_core::LengthSpec::Px(300.0));
             let button = context
@@ -1011,25 +867,26 @@ mod stack_preset_tests {
 
     #[test]
     fn textarea_bare_iconbutton_round_scroll_fill_stack_shrinkable_and_utf16_diagnostics() {
+        use crate::Icons;
         use crate::{ScrollAxes, TextDiagnosticSeverity, TextDiagnosticSpan};
         use nana_ui_core::{
-            FULL_RADIUS, FlexDirection, Icon, LengthSpec, OverflowSpec, SpacingStep, SquareSize,
+            FULL_RADIUS, FlexDirection, LengthSpec, OverflowSpec, SpacingStep, SquareSize,
             ThemeToken,
         };
 
         let (world, bare_id) = project_one(&TextArea::new("hello").bare(true));
         let bare_style = world.node_style(bare_id).unwrap();
-        assert_eq!(bare_style.background, None);
-        assert_eq!(bare_style.border, None);
-        assert_eq!(bare_style.control_padding_x, None);
-        assert_eq!(bare_style.control_padding_y, None);
+        assert_eq!(bare_style.background_role(), None);
+        assert_eq!(bare_style.border_role(), None);
+        assert_eq!(bare_style.control_padding_x_step(), None);
+        assert_eq!(bare_style.control_padding_y_step(), None);
         assert_eq!(bare_style.layout.border_width, Some(0.0));
         assert!(bare_style.interaction.focused.is_empty());
 
-        let (world, round_id) = project_one(&IconButton::new(Icon::ArrowUp, "send").round(true));
+        let (world, round_id) = project_one(&IconButton::new(Icons::ArrowUp, "send").round(true));
         let round_style = world.node_style(round_id).unwrap();
         assert_eq!(
-            round_style.square,
+            round_style.square_size(),
             Some(SquareSize::Control(nana_ui_core::ControlSize::Medium))
         );
         assert_eq!(round_style.layout.border_radius, Some(FULL_RADIUS));

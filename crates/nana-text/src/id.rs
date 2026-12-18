@@ -9,12 +9,14 @@
 //! where a `TextLayoutId` is expected, so this is a macro rather than a generic
 //! `Handle<T>`.
 
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 
 macro_rules! generational_id {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
         pub struct $name {
             index: u32,
             generation: u32,
@@ -89,7 +91,8 @@ generational_id!(
 /// Comparable **only within a single source**: two unrelated sources may both
 /// sit at revision 7. A cache key must pair this with the caller's own identity
 /// for the text node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextRevision(u64);
 
 impl TextRevision {
@@ -119,9 +122,8 @@ impl Default for TextRevision {
 /// alias change, fallback-chain change, default-family override. A layout
 /// carries the generation it was produced under, so staleness is an O(1)
 /// comparison instead of a re-fingerprint of the text.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontGeneration(u64);
 
 impl FontGeneration {

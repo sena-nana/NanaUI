@@ -109,7 +109,7 @@ An item is `ActionMenuItem::new(label)`. For actions registered in `ActionRegist
 
 `.placement` and `.width` are passed to the inner popover.
 
-As with popover, the menu surface is pinned to where the trigger is shown, and near a viewport edge it flips and then tucks back in.
+As with popover, the menu surface is pinned to where the trigger is shown, and near a viewport edge it flips and then tucks back in. When long item lists exceed available viewport height, the surface chooses the taller side, caps to the viewport, and scrolls inside a framework-managed vertical scroll container: arrow keys / Home / End scroll the focused item into view, wheel events isolate background scrolling even at clamped edges, and `keep_open` submenu replacements reset scroll to the top while in-place toggles keep position.
 
 If the page scrolls after opening, the surface stays where it is until the next layout.
 

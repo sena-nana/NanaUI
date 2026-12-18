@@ -3,18 +3,11 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use nana_ui::runtime::view::{
-    Mount, Signal, entity_ref, provide, signal, use_context, widget, with_refs,
-};
-use nana_ui::runtime::{
-    AccessibilityAction, AccessibilityActionRequest, AppContext, DocumentId, Entity,
-    FrameworkError, LayoutViewport, List, RuntimeDocument, ScrollPhysics, TextSelection,
-};
-use nana_ui::{AccessibilityNode, NanaTextShaper, RuntimeAnimationClock};
 use nana_ui_core::{
     CompiledTheme, FlexDirection, LengthSpec, LogicalRect, SemanticColorRole, TOUCH_METRICS,
     ThemeAppearance, ThemeDefinition,
 };
+use nana_ui_headless::{NanaTextShaper, RuntimeAnimationClock, RuntimeDocument};
 use nana_ui_platform::{
     CanonicalInputEvent, CommittedText, CompositionInput, CursorIcon, DataTransfer, DeviceId,
     EndpointGeneration, HostServiceError, HostServices, InputModifiers, InputPayload,
@@ -22,6 +15,14 @@ use nana_ui_platform::{
     PointerType, SharedClipboardHost, TextInputContext, read_shared_clipboard,
     read_shared_clipboard_transfer, shared_clipboard_change_count, write_shared_clipboard,
     write_shared_clipboard_transfer,
+};
+use nana_ui_runtime::view::{
+    Mount, Signal, entity_ref, provide, signal, use_context, widget, with_refs,
+};
+use nana_ui_runtime::{
+    AccessibilityAction, AccessibilityActionRequest, AccessibilityDelta, AccessibilityNode,
+    AccessibilityUpdate, AppContext, DocumentId, Entity, FrameworkError, InputRouteError,
+    LayoutViewport, List, ScrollPhysics, TextSelection,
 };
 
 use crate::schedule::FrameDemand;
@@ -153,6 +154,8 @@ impl HostServices for Services {
 /// The shell's one input source.
 const SOURCE: InputSourceId = InputSourceId(1);
 
+const MAX_PENDING_ACCESSIBILITY_UPDATES: usize = 64;
+
 /// One retained NanaUI document filling the surface. The application mounts
 /// its view with [`Self::mount`] inside a root padded by the safe area.
 pub struct MobileRuntime {
@@ -179,6 +182,8 @@ pub struct MobileRuntime {
     ime_enabled: bool,
     /// Something changed that the last presented frame does not show.
     needs_present: bool,
+    pending_accessibility: Vec<AccessibilityUpdate>,
+    pending_accessibility_overflow: bool,
 }
 
 impl MobileRuntime {
@@ -234,6 +239,8 @@ impl MobileRuntime {
             last_touch_at: None,
             ime_enabled: false,
             needs_present: true,
+            pending_accessibility: Vec::new(),
+            pending_accessibility_overflow: false,
         };
         runtime.pad_root()?;
         runtime.flush()?;
@@ -373,7 +380,7 @@ impl MobileRuntime {
         self.document
             .context_mut()
             .update_component(self.root, move |root, _| {
-                root.style.background = background;
+                root.style.set_background(background);
             })?;
         self.needs_present = true;
         self.flush()?;
@@ -414,7 +421,7 @@ impl MobileRuntime {
     /// new to present; on `false` the shell skips painting.
     pub fn prepare_frame(&mut self, now: Instant) -> Result<bool, FrameworkError> {
         let mut changed = std::mem::take(&mut self.needs_present);
-        if nana_ui::runtime::view::poll_tasks() > 0 {
+        if nana_ui_runtime::view::poll_tasks() > 0 {
             changed = true;
         }
         let context = self.document.context();
@@ -521,6 +528,7 @@ impl MobileRuntime {
                 twist: 0,
                 is_primary,
                 activation_click: false,
+                click_count: u8::from(phase == PointerPhase::Down),
                 modifiers: InputModifiers::default(),
             }),
             at,
@@ -648,6 +656,58 @@ impl MobileRuntime {
         ))
     }
 
+    pub fn accessibility_enabled(&self) -> bool {
+        self.document.accessibility_enabled()
+    }
+
+    pub fn set_accessibility_enabled(&mut self, enabled: bool) {
+        self.document.set_accessibility_enabled(enabled);
+        if !enabled {
+            self.pending_accessibility.clear();
+            self.pending_accessibility_overflow = false;
+        }
+    }
+
+    /// Full semantic tree snapshot for initial platform accessibility
+    /// activation or resynchronization.
+    pub fn accessibility_snapshot(&self) -> AccessibilityUpdate {
+        AccessibilityUpdate::Full {
+            generation: Some(self.document.context().world().generation()),
+            nodes: self.accessibility_nodes(),
+        }
+    }
+
+    /// Drain accessibility updates buffered across flushes since the last call.
+    pub fn take_accessibility_updates(&mut self) -> Vec<AccessibilityUpdate> {
+        if !self.document.accessibility_enabled() {
+            self.pending_accessibility.clear();
+            self.pending_accessibility_overflow = false;
+            return Vec::new();
+        }
+        if self.pending_accessibility_overflow {
+            self.pending_accessibility.clear();
+            self.pending_accessibility_overflow = false;
+            return vec![self.accessibility_snapshot()];
+        }
+        std::mem::take(&mut self.pending_accessibility)
+    }
+
+    fn record_accessibility_delta(&mut self, delta: AccessibilityDelta) {
+        if delta.updated.is_empty() && delta.removed.is_empty() {
+            return;
+        }
+        if self.pending_accessibility_overflow {
+            return;
+        }
+        if self.pending_accessibility.len() >= MAX_PENDING_ACCESSIBILITY_UPDATES {
+            self.pending_accessibility.clear();
+            self.pending_accessibility_overflow = true;
+            return;
+        }
+        self.pending_accessibility
+            .push(AccessibilityUpdate::Delta(delta));
+    }
+
     /// Accessibility nodes the shell publishes to TalkBack through
     /// AccessKit: each node's `bounds` and `transform` are relative to its
     /// parent's space ([`AccessibilityNode::to_parent`]).
@@ -687,11 +747,20 @@ impl MobileRuntime {
     fn flush(&mut self) -> Result<bool, FrameworkError> {
         self.apply_appearance()?;
         let (width, height) = self.viewport.logical_size();
+        let context = self.document.context_mut();
+        context.set_media_viewport(width, height);
+        let pending_fonts = context.take_pending_font_faces();
+        if !pending_fonts.is_empty() {
+            let _ = nana_ui_renderer::ingest_font_face_rules(&pending_fonts);
+        }
         let update = self
             .document
             .flush(LayoutViewport::new(width, height), &mut self.shaper)?;
         let changed = !update.is_idle();
         self.needs_present |= changed;
+        if self.document.accessibility_enabled() {
+            self.record_accessibility_delta(update.accessibility);
+        }
         Ok(changed)
     }
 
@@ -752,7 +821,7 @@ impl MobileRuntime {
             Some(&mut self.shaper),
         ) {
             Ok(_) => Ok(sequence),
-            Err(nana_ui::InputRouteError::Dispatch(error)) => Err(error),
+            Err(InputRouteError::Dispatch(error)) => Err(error),
             // One source, bound once, stamped in order: a rejection is a host
             // bug, reported as invalid input.
             Err(_) => Err(FrameworkError::InvalidInput),
@@ -835,7 +904,8 @@ fn touch_theme(mode: ThemeAppearance) -> Result<Arc<CompiledTheme>, FrameworkErr
 
 fn root_host() -> List {
     let mut list = List::new();
-    list.style.background = Some(SemanticColorRole::Background);
+    list.style
+        .set_background(Some(SemanticColorRole::Background));
     let layout = Arc::make_mut(&mut list.style.layout);
     layout.direction = Some(FlexDirection::Column);
     layout.width = Some(LengthSpec::Fill);
@@ -845,3 +915,165 @@ fn root_host() -> List {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod accessibility_tests {
+    use std::sync::{Arc, Mutex};
+
+    use nana_ui_platform::{
+        SharedClipboardHost, TextInputContext, UnsupportedClipboard, shared_clipboard,
+    };
+    use nana_ui_runtime::view::{entity_ref, widget, with_refs};
+    use nana_ui_runtime::{Activate, Button, List};
+
+    use super::*;
+    use crate::viewport::SafeArea;
+
+    struct NoopPlatform;
+
+    impl MobilePlatform for NoopPlatform {
+        fn set_text_input(&mut self, _state: Option<&TextInputContext>) {}
+
+        fn clipboard(&self) -> SharedClipboardHost {
+            shared_clipboard(UnsupportedClipboard)
+        }
+    }
+
+    #[test]
+    fn accessibility_gating_drops_nothing_while_enabled_and_stays_quiet_when_disabled() {
+        let viewport = MobileViewport::new((1080, 1920), 2.0, SafeArea::default());
+        let mut runtime = MobileRuntime::new(
+            viewport,
+            MobileAppearance::default(),
+            Box::new(NoopPlatform),
+        )
+        .expect("mobile runtime");
+
+        runtime.set_accessibility_enabled(false);
+        assert!(!runtime.accessibility_enabled());
+        assert!(runtime.take_accessibility_updates().is_empty());
+
+        let clicks = Arc::new(Mutex::new(0u32));
+        let clicks_cb = Arc::clone(&clicks);
+        let (_, button) = runtime
+            .mount(move || {
+                let button = entity_ref();
+                with_refs(
+                    widget(List::new()).key("page").children(
+                        widget(Button::new("Tap")).key("btn").entity_ref(button).on(
+                            move |_: &Activate| {
+                                *clicks_cb.lock().unwrap() += 1;
+                            },
+                        ),
+                    ),
+                    button,
+                )
+            })
+            .expect("mount");
+        assert!(
+            runtime.take_accessibility_updates().is_empty(),
+            "disabled runtime must not buffer updates"
+        );
+
+        runtime.set_accessibility_enabled(true);
+        assert!(runtime.accessibility_enabled());
+        let AccessibilityUpdate::Full { generation, nodes } = runtime.accessibility_snapshot()
+        else {
+            panic!("expected full snapshot on activation");
+        };
+        assert!(generation.is_some());
+        assert!(!nodes.is_empty());
+
+        // Intermediate flushes (touch + accessibility action) buffer deltas in order.
+        let layout = runtime
+            .document()
+            .context()
+            .world()
+            .layout_box(button.stable_id())
+            .expect("button layout");
+        let scale = runtime.viewport().scale;
+        let x = (layout.x + layout.width * 0.5) * scale;
+        let y = (layout.y + layout.height * 0.5) * scale;
+        assert!(runtime.push_touch(TouchPhase::Down, x, y, 1).unwrap());
+        assert!(runtime.push_touch(TouchPhase::Up, x, y, 1).unwrap());
+        assert_eq!(*clicks.lock().unwrap(), 1);
+        assert!(
+            runtime
+                .apply_accessibility_action(AccessibilityActionRequest {
+                    target: button.stable_id(),
+                    action: AccessibilityAction::Click,
+                })
+                .unwrap()
+        );
+        assert_eq!(*clicks.lock().unwrap(), 2);
+        runtime
+            .document
+            .context_mut()
+            .update_component(button, |btn, _| {
+                btn.label = "Updated".into();
+            })
+            .unwrap();
+        runtime.prepare_frame(Instant::now()).unwrap();
+        let updates = runtime.take_accessibility_updates();
+        assert!(
+            !updates.is_empty(),
+            "intermediate flushes must preserve deltas"
+        );
+        assert!(
+            updates
+                .iter()
+                .all(|update| matches!(update, AccessibilityUpdate::Delta(_)))
+        );
+        assert!(runtime.take_accessibility_updates().is_empty());
+
+        // Disabling clears any buffered deltas.
+        runtime
+            .document
+            .context_mut()
+            .update_component(button, |btn, _| {
+                btn.label = "Changed".into();
+            })
+            .unwrap();
+        runtime.prepare_frame(Instant::now()).unwrap();
+        runtime.set_accessibility_enabled(false);
+        assert!(runtime.take_accessibility_updates().is_empty());
+    }
+
+    #[test]
+    fn buffered_accessibility_deltas_coalesce_to_full_when_over_budget() {
+        let viewport = MobileViewport::new((1080, 1920), 2.0, SafeArea::default());
+        let mut runtime = MobileRuntime::new(
+            viewport,
+            MobileAppearance::default(),
+            Box::new(NoopPlatform),
+        )
+        .expect("mobile runtime");
+        let (_, button) = runtime
+            .mount(|| {
+                let button = entity_ref();
+                with_refs(
+                    widget(Button::new("0")).key("btn").entity_ref(button),
+                    button,
+                )
+            })
+            .expect("mount");
+        let _ = runtime.take_accessibility_updates();
+
+        for i in 1..=(MAX_PENDING_ACCESSIBILITY_UPDATES + 5) {
+            runtime
+                .document
+                .context_mut()
+                .update_component(button, move |btn, _| {
+                    btn.label = format!("Label {i}").into();
+                })
+                .unwrap();
+            runtime.prepare_frame(Instant::now()).unwrap();
+        }
+        assert!(runtime.pending_accessibility.is_empty());
+        assert!(runtime.pending_accessibility_overflow);
+        let drained = runtime.take_accessibility_updates();
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(drained[0], AccessibilityUpdate::Full { .. }));
+        assert!(!runtime.pending_accessibility_overflow);
+    }
+}

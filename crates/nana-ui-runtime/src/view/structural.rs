@@ -25,14 +25,14 @@ use super::style::{ContainerStyle, container_styles};
 use super::transition::Transition;
 use crate::{AppContext, ComponentView, FrameworkError, MutationQueue, StableNodeId, Stack};
 
-pub(super) struct Built {
-    pub(super) scope: ScopeKey,
-    pub(super) items: Vec<SlotItem>,
+pub struct Built {
+    pub scope: ScopeKey,
+    pub items: Vec<SlotItem>,
 }
 
 /// Build `view` in a new child scope of `parent`, recording the scope as
 /// owned by the direct concrete roots it produced.
-pub(super) fn build_scoped(
+pub fn build_scoped(
     vb: &mut ViewBuilder<'_, '_, '_>,
     parent: Option<ScopeKey>,
     view: impl FnOnce() -> AnyView,
@@ -106,7 +106,7 @@ pub(super) fn build_detached_into<R>(
 /// become `parent`'s children, keyed under it, so `parent` is their key
 /// scope. `build` records every scope it creates so a failed commit
 /// disposes them.
-pub(super) fn build_under<P: crate::View>(
+pub fn build_under<P: crate::View>(
     cx: &mut AppContext,
     parent: crate::Entity<P>,
     build: impl FnOnce(&mut ViewBuilder<'_, '_, '_>, &mut Vec<ScopeKey>),
@@ -333,7 +333,7 @@ container_styles!(
 
 /// The container of a structural view: `container` as an element with the
 /// view's key and styles, declared where the view is.
-pub(crate) fn container<C: StyledComponent + ComponentView>(
+pub fn container<C: StyledComponent + ComponentView>(
     container: C,
     key: Option<Cow<'static, str>>,
     style: ContainerStyle,

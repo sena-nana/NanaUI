@@ -64,9 +64,12 @@ const _: () = assert!(std::mem::size_of::<Option<CalcExprRef>>() == 4);
 const PAGE_SHIFT: usize = 10;
 const PAGE_SIZE: usize = 1 << PAGE_SHIFT;
 const MAX_PAGES: usize = 1024;
+type CalcPage = [AtomicPtr<CalcExpr>; PAGE_SIZE];
 
-static CALC_PAGES: [OnceLock<Box<[AtomicPtr<CalcExpr>]>>; MAX_PAGES] =
-    [const { OnceLock::new() }; MAX_PAGES];
+/// Page directory. Null pointers are all-zero bytes, so the 8 KiB table goes
+/// to zero-fill (`.bss`) instead of shipping 24 KiB of `OnceLock` state in `.data`.
+static CALC_PAGES: [AtomicPtr<CalcPage>; MAX_PAGES] =
+    [const { AtomicPtr::new(std::ptr::null_mut()) }; MAX_PAGES];
 
 #[derive(Default)]
 struct CalcInternTable {
@@ -83,10 +86,11 @@ fn calc_intern() -> &'static Mutex<CalcInternTable> {
 impl CalcExprRef {
     pub fn inner(self) -> &'static CalcExpr {
         let idx = (self.0.get() - 1) as usize;
-        let page = CALC_PAGES[idx >> PAGE_SHIFT]
-            .get()
-            .expect("valid CalcExprRef page");
-        let ptr = page[idx & (PAGE_SIZE - 1)].load(Ordering::Acquire);
+        let page = CALC_PAGES[idx >> PAGE_SHIFT].load(Ordering::Acquire);
+        assert!(!page.is_null(), "valid CalcExprRef page");
+        // SAFETY: `intern_calc` publishes the leaked page with `Ordering::Release`
+        // before any `CalcExprRef` into it exists, and never frees or replaces it.
+        let ptr = unsafe { &*page }[idx & (PAGE_SIZE - 1)].load(Ordering::Acquire);
         // SAFETY: `intern_calc` publishes a non-null `Box::leak` `'static`
         // pointer with `Ordering::Release` before returning `CalcExprRef`.
         unsafe { &*ptr }
@@ -196,12 +200,16 @@ pub fn intern_calc(expr: Box<CalcExpr>) -> CalcExprRef {
         "calc intern table overflow ({} expressions)",
         idx
     );
-    let page = CALC_PAGES[page_idx].get_or_init(|| {
-        (0..PAGE_SIZE)
-            .map(|_| AtomicPtr::new(std::ptr::null_mut()))
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    });
+    // Pages are only created under the intern lock held here.
+    let mut page = CALC_PAGES[page_idx].load(Ordering::Acquire);
+    if page.is_null() {
+        page = Box::leak(Box::new(
+            [const { AtomicPtr::new(std::ptr::null_mut()) }; PAGE_SIZE],
+        ));
+        CALC_PAGES[page_idx].store(page, Ordering::Release);
+    }
+    // SAFETY: a published page is leaked and lives for the process.
+    let page: &'static CalcPage = unsafe { &*page };
     let leaked: &'static CalcExpr = Box::leak(expr);
     page[slot_idx].store(
         leaked as *const CalcExpr as *mut CalcExpr,

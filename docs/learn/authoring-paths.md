@@ -28,7 +28,7 @@ flowchart LR
                         ▼
         UiWorld（nana-ui-runtime，唯一权威保留树）
                         ▼
-        UiScene → SceneWgpuPainter（nana-ui，唯一绘制器）
+        UiScene → SceneWgpuPainter（nana-ui-renderer，唯一绘制器）
 ```
 
 两条入口是**两种书写形式**，而非两个独立运行时：它们的样式统一汇入同一份 Style Model（Tokens + Semantics + Layout），节点全部写入同一棵 `UiWorld`。
@@ -81,7 +81,7 @@ view! {
 | 潜在破坏条件 | 当前工作区实测结果 |
 | --- | --- |
 | 某条入口维护独立的保留树结构 | **无。** 两条入口在构建期都变成 Runtime 视图函数，写入只经 `MutationQueue` 进入 `UiWorld`。 |
-| 某条入口维护独立的绘制管线 | **无。** 绘制统一走 `nana-ui` 的 Scene 宿主（`UiWorld → UiScene → SceneWgpuPainter`）。 |
+| 某条入口维护独立的绘制管线 | **无。** 绘制统一走 `nana-ui-renderer` 的 `SceneWgpuPainter`（`UiWorld → Scene IR → UiScene → SceneWgpuPainter`）。 |
 | 存在第二套组件实例化 ABI | **无。** 内置与扩展组件统一走 `ComponentRegistry`。 |
 
 ## 给学习者的两个观察点

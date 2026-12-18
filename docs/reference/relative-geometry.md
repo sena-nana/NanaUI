@@ -220,7 +220,7 @@ abs(child) = abs(frame) + local(child)
 
 ## 6. painter
 
-`crates/nana-ui/src/scene_paint/`。painter 对每个图元：
+`crates/nana-ui-renderer/src/scene_paint/`。painter 对每个图元：
 
 1. **先放到原点**：几何加 `SceneDraw::origin`（`placed_bounds`、`place`、笔画点进复用的暂存区、`Path` / `Chart` / 图层蒙版的 `origin`）；
 2. **再变换**：之后与对页面坐标图元完全一样；
@@ -278,7 +278,7 @@ abs(child) = abs(frame) + local(child)
 | `store.rs` | `NodeRecord::space`、`note_node_space`、`space_pins` / `page_bound` 索引、`check_node_spaces` |
 | `layout_result.rs` | `LayoutFrame`、本地 `LayoutResult` |
 | `world.rs` | `layout_box`、`layout_origin`、`record_layout_origin`、`layout_box_from`、`local_widget_paint`、`publish_layout_results`、`layout_result_projects_new_geometry`、`layout_result_reshapes` |
-| `world/mutation.rs` | `write_local_layout`、`reframe_layouts`、`settle_layout_moves`、`mark_transform_kept` |
+| `world/mutation/mod.rs` | `write_local_layout`、`reframe_layouts`、`settle_layout_moves`、`mark_transform_kept` |
 | `world/extraction.rs` | `extract_nodes_reusing`、`keeps_select_menu`、`check_records_kept_under_moves` |
 | `world/geometry.rs` | `local_select_menu_room`、`local_select_menu_surface` |
 | `world/scroll_bounds.rs` | `ContentBoundsIndex`、`MaxTree` |
@@ -337,8 +337,8 @@ abs(child) = abs(frame) + local(child)
 | `text_effects.rs`、`text_primitives.rs` | 文字效果与字形呈现；span 背景、编辑器标记、行内对象 |
 | `visual_quads.rs` | 方块、图片、对比环、焦点环、描边与批量图元 |
 | `presentation.rs` | 行内对象动画与图表 / 字形呈现是否在播 |
-| `custom_paint.rs` | `Painter` 录制转成图元 |
-| `composition.rs`、`compositor.rs`、`sticky.rs` | 合成投影、合成层、粘性 |
+| `custom_paint/mod.rs` | `Painter` 录制转成图元 |
+| `composition.rs`、`compositor/mod.rs`、`sticky.rs` | 合成投影、合成层、粘性 |
 
 ## 9. 校验与测试
 
@@ -368,15 +368,15 @@ abs(child) = abs(frame) + local(child)
 
 孪生页测试每帧把增量世界与只做全量重建的孪生页逐位比对：
 
-- `crates/nana-ui-scene/tests/moved_extraction.rs`：平移、同帧改颜色 / 文字 / 主题，记录与冷提取、图元与冷场景逐位比；`moved_controls_that_read_little_of_the_page_keep_what_they_built`、`an_open_select_moved_keeps_its_menu_until_it_flips`、`a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene`。
-- `crates/nana-ui-scene/tests/turned_container.rs`：容器连续改转角、缩放、原点，夹着平移、滚动、插入；命中网格、无障碍树、场景与孪生页比；`rows_moved_under_a_turn_with_a_popover_open_keep_a_cold_projection`、`rows_grown_under_a_3d_turn_keep_a_cold_projection`。
-- `crates/nana-ui-scene/tests/viewport_frames.rs`：页面根、`fixed`、`sticky`、逃逸的绝对定位连续转与缩放，`AccessibilityPlacements` 核对外接框。
-- `crates/nana-ui-scene/tests/child_placement_records.rs`：子节点在父级里挪动之后，Scene 的每条记录与新提取比。
-- `crates/nana-ui-scene/tests/select_popup_hit.rs`：图元放到页面上（`place_rect`）再与页面几何比。
+- `crates/nana-ui/tests/scene_contracts/moved_extraction.rs`：平移、同帧改颜色 / 文字 / 主题，记录与冷提取、图元与冷场景逐位比；`moved_controls_that_read_little_of_the_page_keep_what_they_built`、`an_open_select_moved_keeps_its_menu_until_it_flips`、`a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene`。
+- `crates/nana-ui/tests/scene_contracts/turned_container.rs`：容器连续改转角、缩放、原点，夹着平移、滚动、插入；命中网格、无障碍树、场景与孪生页比；`rows_moved_under_a_turn_with_a_popover_open_keep_a_cold_projection`、`rows_grown_under_a_3d_turn_keep_a_cold_projection`。
+- `crates/nana-ui/tests/scene_contracts/viewport_frames.rs`：页面根、`fixed`、`sticky`、逃逸的绝对定位连续转与缩放，`AccessibilityPlacements` 核对外接框。
+- `crates/nana-ui/tests/scene_contracts/child_placement_records.rs`：子节点在父级里挪动之后，Scene 的每条记录与新提取比。
+- `crates/nana-ui/tests/scene_contracts/select_popup_hit.rs`：图元放到页面上（`place_rect`）再与页面几何比。
 - `crates/nana-ui-runtime/src/world/hit_test/moved_turned_tests.rs`：九种转过的祖先下平移，60 × 36 指针网格与孪生页及合成层遍历（`visit_presentation_roots`）比；`boxes_moved_under_a_planar_3d_turn_answer_as_a_fresh_index`。`moved_scroll_tests.rs`：滚动列表里的平移；`stuck_sticky_boxes_are_built_again_alone`：带一行格子的粘性页眉与 body 为粘性的模态框，不整齐步长滚动，每步只重建两个粘性条目，指针网格与冷建一致，贴住的 body 只在框架排出的 body 盒子里接指针。
 - `crates/nana-ui-runtime/src/world/accessibility/relative_tests.rs`：不整齐步长、滚动、缩放、转过、钉子、Select、原地改尺寸；`placed_corners_are_the_turned_corners_of_a_cold_projection` 是等价性测试；`a_scroll_projects_the_scroller_and_its_pins_alone`：滚动列表里的粘性页眉、`fixed`、绝对定位与嵌套滚动容器，不整齐步长连续滚动、两个容器同帧滚动、滚动夹着平移、最后滚回原点，每帧增量与全量投影逐位相同，只投影容器与钉子。
 - `crates/nana-ui-runtime/src/world/line_box_memo.rs`：行盒记忆按种子类别清。
-- `crates/nana-ui/src/scene_paint/tests.rs` 的 `rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does`：1、1.1、1.2、1.75 倍下行一帧挪 0.37 px，逐像素对比冷场景。
+- `crates/nana-ui-renderer/src/scene_paint/tests.rs` 的 `rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does`：1、1.1、1.2、1.75 倍下行一帧挪 0.37 px，逐像素对比冷场景。
 
 ### 9.3 改动时必须跑的
 
@@ -390,7 +390,7 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 ```
 
 - 运行时的单元测试本身就是 `cfg(test)`，冷对照都在跑；Scene 的集成测试只有带 `nana-ui-runtime/layout-verify` 时才在里面跑运行时的冷对照；`rich-text` 打开 Markdown 那几页。
-- `nana-ui` 的 `scene_paint` 在 `gpu` 后面，不带 feature 时匹配 0 条也显示通过。
+- `nana-ui-renderer` 的 `scene_paint` 在 `gpu` 后面，不带 feature 时匹配 0 条也显示通过。
 - 快照预期零像素变化（`gallery-sidebar-collapsed-dark` 是已知抖动）。
 - 成本：`perf/micro/stack-depth` 下 `PRINT_STAGES=1 cargo run --release -- edits 2000 height`，以及 `width`、`transform`、`scale` 和 `CONTROLS=1`、`MIXED=1`、`SCROLLED=1`、`ROTATED=1`、`VISIBLE=1`、`OPEN_SELECT=1` 各页；与基线提交交替 8 轮、每轮交换先后读最小值，指令数取 `RUNS=240` 与 `RUNS=40` 两次 `/usr/bin/time -l` 之差除以 200。`PRINT_COUNTERS=1` 打印最后一次编辑的工作计数。结果写进 [资源预算](/reference/resource-budgets#cpu-时间)。
 
@@ -405,7 +405,7 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 - **3D 与透视**（`transform_3d`、`perspective`、`preserve-3d`）：命中不交出本地坐标、不原地重建（`rebuilt_hit_entry_in_place` 拒绝透视与 `space.depth()`），平移与改变换整棵修补；无障碍退回外接框，平移根下面逐个判定；剔除索引在继承的变换带透视时整棵重算。原因：透视并不进仿射，3D 上下文要把变换往下传，平台的无障碍 `transform` 只有 2D 仿射。
 - **模态框、变换动画叠加、裁剪 visual**：无障碍的平移根与原地改尺寸的转过盒子都退回逐个判定（`moved_root_hands_offsets` 不成立）。原因：变换叠加（`Transform`）能变换任何盒子，裁剪 visual 裁剪它下面的每个盒子，模态框的无障碍盒是 surface；布局长度动画（`Width` / `Height` / `Padding` / `Margin`）不改变换矩阵，因此仍走钉子 / 偏移快路径。
 - **打开的 MenuSurface**：仍按页面推导（`READS_PAGE`），它或上面的盒子平移时整节点重新提取。原因：表面是菜单项的外接框，菜单项的参照系是页面、由布局在每次平移时重新放置（贴视口翻转），本地表面是「菜单项页面盒子 − 触发器原点」，两边各挪同一个量后相减在末位不同。一次只开一个菜单。
-- **Painter 非恒等局部变换**（`origin_bound`，`custom_paint.rs`）：局部变换绕记录在页面上的角点（`about_origin`），平移量是页面坐标的函数。要改成本地，painter 得在加原点之前先过局部变换，合成矩阵的舍入顺序不同，转过的 painter 内容在末位乃至抗锯齿上与现在不同。只有非恒等局部变换的 painter 节点进集合。
+- **Painter 非恒等局部变换**（`origin_bound`，`custom_paint/mod.rs`）：局部变换绕记录在页面上的角点（`about_origin`），平移量是页面坐标的函数。要改成本地，painter 得在加原点之前先过局部变换，合成矩阵的舍入顺序不同，转过的 painter 内容在末位乃至抗锯齿上与现在不同。只有非恒等局部变换的 painter 节点进集合。
 - **参照系不是父节点的图标**（`PlacementRead::Page`）：按两边的页面原点求差。要与平移无关得沿两边的参照系链求到共同祖先再相减，图标的 `y` 会在末位变。文字宿主下的绝对定位图标、宿主是打开的 MenuSurface 时才出现。
 - **图表悬停指示线**：吸附到页面半像素是要的行为（不吸附线会发虚），只在指针悬停时存在。
 - **逐字形呈现的行内对象**：`present_inline_objects` 把绕页面中心的缩放写进图元变换，与 painter 同一个结构（变换在加原点之后），只在呈现动画进行时存在。

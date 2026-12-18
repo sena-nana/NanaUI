@@ -4,7 +4,7 @@ title: "Core Contracts: nana-ui-core"
 
 # Core contracts: `nana-ui-core`
 
-This chapter goes into `nana-ui-core`, the cornerstone of the whole framework: it defines the foundation contracts shared across the repository — the Style Model (three layers: Tokens / Semantics / Layout), the theme stack, geometry primitives, the Workspace contract and Motion IR — and explains why these definitions must be extracted to the bottom layer. After reading it you will understand: which layer a style lands on when it travels from a CSS declaration or a Rust builder into a `LayoutStyle` field; how the semantic palette serves light and dark themes and WCAG contrast at the same time; how `WorkspaceModel` manages region layout and collapse animation without depending on a window backend; and why Motion allows only one timeline authority. This chapter follows [Modules and Layers](/learn/modules-and-layers) and is the shared prerequisite for the [CSS engine](/learn/css-engine) and the [text engine](/learn/text-engine).
+This chapter goes into `nana-ui-core`, the cornerstone of the framework: it defines the shared Style Model, theme stack, logical geometry, and Motion IR, and explains why those data contracts stay at the bottom. After reading it you will understand which layer a style lands on when it travels from CSS or a Rust builder into `LayoutStyle`, how the semantic palette serves light and dark themes with WCAG contrast, and why Motion allows one timeline authority. Workspace and region models have moved to [`nana-ui-shell`](/learn/workspace-shell-dock); this page covers only the shared contracts still owned by Core.
 
 ## At a glance
 
@@ -14,17 +14,17 @@ flowchart LR
   Compiled --> Style["Style Model<br/>Tokens + Semantics + Layout"]
   Style --> Patch["StyleOp / StylePatch"]
   Motion["MotionTrack / PresentationStore"] --> Style
-  Geometry["Logical geometry and Region contracts"] --> Runtime["Runtime / Scene consumers"]
+  Geometry["Logical geometry"] --> Runtime["Runtime / Scene consumers"]
   Patch --> Runtime
 ```
 
 ## Responsibilities and boundaries
 
-`nana-ui-core` is a data contract layer neutral to the graphics and window backends (`crates/nana-ui-core/src/lib.rs`): every style path converges on the Style Model (**Tokens + Semantics + Layout**); CSS compiled at build time maps onto that model, and the Rust API is its native entry point; actual painting stays in Runtime and UiScene.
+`nana-ui-core` is a data contract layer neutral to graphics and windows (`crates/nana-ui-core/src/lib.rs`): every style path converges on the Style Model; build-time CSS maps onto it, and the Rust API is its native entry point. The retained tree lives in `nana-ui-runtime`, the scene in `nana-ui-scene`, and Workspace/settings models in `nana-ui-shell`.
 
-- **A shared model, not a parsing implementation**: `core` only defines "what style data looks like", "how a theme compiles" and "how a region is declared"; it never parses any stylesheet or script. The file header states it plainly: "This crate must **not** depend on CSS parsers, JS engines, WebView, or window backends" (`crates/nana-ui-core/src/lib.rs`).
+- **A shared model, not a parsing implementation**: `core` defines what style data looks like, how themes compile, and how geometry and motion values are represented; it never parses stylesheets or scripts. Its header states: "This crate must **not** depend on CSS parsers, JS engines, WebView, or window backends" (`crates/nana-ui-core/src/lib.rs`).
 - **A zero CSS engine boundary**: CSS parsing is fully isolated outside `core`; the non-goals list in `style_model.rs` says that CSS parsing and the CSSOM must not enter this crate (`crates/nana-ui-core/src/style_model.rs`). The only contact point between `core` and CSS is `SemanticColorRole::from_css_token_name` (`crates/nana-ui-core/src/style_model.rs`, which only maps `--nana-*` variable names to semantic color roles, and returns `None` directly for an unknown `#hex` / `rgb()`) plus a small amount of single-value enum keyword parsing.
-- **Entry-point neutrality**: the Rust builder and the build-time CSS compiler must produce the same style data, so the contract layer must sit lower than either of them; the five layer-2 workspace crates — text, CSS, charts, input, GPU (plus standalone `nana-icons-tabler`) — as well as layer-3 `nana-ui-diagram` all build on `core` (with layer-4 `nana-window` also depending on `nana-ui-platform`).
+- **Entry-point neutrality**: the Rust builder and build-time CSS compiler must produce the same style data, so the contract layer sits below both. Text, CSS, Input, GPU, Charts, Diagram, Scene IR, Runtime, and standalone `nana-icons-tabler` build on `core`, while Workspace/Shell models remain in `nana-ui-shell`.
 - **Diagnostics go through static descriptors**: it follows the static descriptor contract of `nana-diagnostics` and introduces no external logging crate — which is also one of its only three dependencies.
 
 ## Dependencies and neighbors
@@ -33,7 +33,7 @@ The dependency table in `crates/nana-ui-core/Cargo.toml` has only three entries:
 
 | Neighbor crate | Collaboration |
 | --- | --- |
-| `nana-text` / `nana-ui-css` / `nana-ui-charts` / `nana-ui-input` / `nana-gpu` | Five layer-2 workspace crates (joined by layer-3 `nana-ui-diagram` and layer-4 `nana-window`) that build directly on `core`; typography vocabulary (`LineBreakSpec`, `WritingModeSpec`, etc.) is borrowed from `core` |
+| `nana-text` / `nana-ui-css` / `nana-ui-charts` / `nana-ui-input` / `nana-gpu` / `nana-ui-scene-ir` | These engines and IR crates build directly on `core`; typography vocabulary (`LineBreakSpec`, `WritingModeSpec`, etc.) is borrowed from `core` |
 | `nana-ui-runtime` | Builds the retained tree on top of `core`; `NodeStyle` contains `LayoutStyle`, and a theme is compiled through `CompiledTheme` and attached to the world |
 | `nana-ui-css` | The only CSS engine; maps style declarations onto `core`'s `LayoutStyle` (see [internal structure](#internal-structure) below) |
 | `nana-diagnostics` | Provides `event!` / `metric!` / `fault!` static descriptors; `core` is one of the lowest consumers |
@@ -49,10 +49,8 @@ The dependency table in `crates/nana-ui-core/Cargo.toml` has only three entries:
 | `SemanticColorMix` | `crates/nana-ui-core/src/style_model.rs` | Semantic color mix weighted in ten-thousandths basis points; `resolve()` evaluates in premultiplied alpha space |
 | `SemanticColorRole` | `crates/nana-ui-core/src/style_model.rs` | About 45 semantic color roles (including the code-highlighting token roles `Function` / `Builtin` / `Type` and so on), including the `from_css_token_name` mapping |
 | `SemanticPalette` | `crates/nana-ui-core/src/style_model.rs` | Semantic palette: `dark()` / `light()` / `high_contrast()` / `for_system_contrast()` |
-| `LayoutStyle` | `crates/nana-ui-core/src/box_layout.rs` | The box-level layout slice of the Style Model: Flex / Grid / spacing / positioning / transform / writing direction and all other fields |
-| `LengthSpec` | `crates/nana-ui-core/src/box_layout.rs` | Length intent: `Px` / percentages / `calc()` expressions, resolved against the containing block during layout |
-| `RegionState` / `WorkspaceLayout` | `crates/nana-ui-core/src/layout.rs` | Workspace region contract: `placement` / `scope` / size bounds / narrow-window collapse policy |
-| `WorkspaceModel` | `crates/nana-ui-core/src/workspace_model.rs` | The only authority for region layout: persistent region table + drag-resize interaction + viewport facts + collapse transitions |
+| `LayoutStyle` | `crates/nana-ui-core/src/box_layout/mod.rs` | The box-level layout slice of the Style Model: Flex / Grid / spacing / positioning / transform / writing direction and all other fields |
+| `LengthSpec` | `crates/nana-ui-core/src/box_layout/mod.rs` | Length intent: `Px` / percentages / `calc()` expressions, resolved against the containing block during layout |
 | `MotionTrack` / `MotionGraph` | `crates/nana-ui-core/src/motion/ir.rs` | Absolute-time animation tracks; sequential and parallel composition both compile down to this |
 | `ThemeDefinition` / `CompiledTheme` / `ThemeRegistry` | `crates/nana-ui-core/src/theme/` | Theme definition → compiled artifact → registration and resolution |
 | `LogicalRect` / `LogicalPoint` | `crates/nana-ui-core/src/geometry.rs` | Logical-pixel geometry primitives (distinct from the physical device pixels of the Scene layer) |
@@ -71,11 +69,11 @@ The module header of `style_model.rs` (`crates/nana-ui-core/src/style_model.rs`)
 | --- | --- | --- |
 | **Tokens** | `ThemeMetrics` / `ThemeAppearance` / `SemanticPalette` (`crates/nana-ui-core/src/theme/`) | Installed theme definitions; a single component must not overstep to invent its own tokens |
 | **Semantics** | `crate::semantics`: component semantics such as `ButtonKind`, `ControlSize`, `CardKind` | Known semantic class names (such as `nana-btn--primary`) belong here; no new tokens are invented |
-| **Layout** | `crate::layout` (workspace shell regions) + `crate::LayoutStyle` (box-level flex layout, `box_layout.rs`) | Flex / Grid / `gap` / `padding` / size declarations |
+| **Layout** | `crate::LayoutStyle` (box-level flex layout, `box_layout/mod.rs`) | Flex / Grid / `gap` / `padding` / size declarations |
 
 The accompanying color policy (`crates/nana-ui-core/src/style_model.rs`) states: known token names or semantic class names map to `SemanticColorRole`; an unknown `#hex` / `rgb()` **must not** be mixed into the official `ThemeTokens` — it may only remain as a restricted node paint color in `PaintColorSlots` or be discarded. This guarantees that a local color in business CSS cannot contaminate the global theme palette in reverse.
 
-The two kinds of Layout slice are explicitly distinguished in the header of `layout.rs` (`crates/nana-ui-core/src/layout.rs`): `layout.rs` describes application shell regions (workspace region layout), `box_layout.rs` describes box-level Flexbox / Grid intent (`LayoutStyle`); both are input data for the painting pipeline, and neither is a browser CSSOM.
+This layer contains only box-level Flexbox / Grid intent (`LayoutStyle`), not a browser CSSOM. Application shell regions, Dock, and settings models belong to `nana-ui-shell` and are no longer defined by Core.
 
 ### 2. Semantic colors and the palette (`SemanticPalette`)
 
@@ -90,18 +88,15 @@ Two design details worth noting:
 
 The core principle of the theme system is written at the head of `theme/tokens.rs` (`crates/nana-ui-core/src/theme/tokens.rs`): **"the component names a step, the theme owns the value"** — a component only declares enum tiers (such as `RadiusTier::Md`, `MotionRole::HoverColor`), and the concrete values belong to the installed theme. Lookups are a compile-time-safe `match` over the enum rather than a runtime string hash lookup (`theme.get("radius.medium")` is strictly forbidden); bare constants (`space::*`, `type_scale::*`, `HAIRLINE`) are all derived from the `DEFAULT` struct, and `scripts/audit-theme-hardcoding.py` monitors whether component code gains new hard-coded literals.
 
-### 4. Geometry primitives and the Workspace contract
+### 4. Geometry primitives
 
 `geometry.rs` defines logical-pixel primitives and window geometry constants: `LogicalPoint`, `LogicalRect` (which clamps negative widths and heights to `0` on construction), `ContentFit` (corresponding to CSS `object-fit` and implemented by the painting side through UV sampling and clipping, without copying GPU textures), `ImageSampling` (`Resample` / `Mipmap`) and `TITLE_BAR_HEIGHT = 36.0`.
 
-The Workspace contract splits into a static description and an interaction model:
-
-- **Static region description (`crates/nana-ui-core/src/layout.rs`)**: `RegionId`, `RegionRole`, `RegionPlacement`, `RegionScope`, `NarrowBehavior` (`Shrink` / `Collapse` / `Overlay`) and `RegionState`.
-- **Interaction and transition model (`crates/nana-ui-core/src/workspace_model.rs`)**: `WorkspaceModel` manages persistent region sizes, drag-resize interaction, viewport facts and collapse transition animation in one place without depending on any window or rendering backend (`RegionTransition`, evaluated by absolute time with `EaseInOutCubic` over `WORKSPACE_REGION_TRANSITION_DURATION = 260 ms`).
+Core keeps only logical geometry shared across layers. Workspace regions, persistence, drag interaction, and collapse transitions belong to `nana-ui-shell`; see [Workspace, Shell, and Dock](/learn/workspace-shell-dock).
 
 ### 5. `LayoutStyle`: box-level flex layout intent
 
-`box_layout.rs` (about 6,300 lines) carries the box-level layout slice `LayoutStyle` of the Style Model (`crates/nana-ui-core/src/box_layout.rs`); its fields cover `paint_colors`, `direction` / `dir` / `writing_mode` / `text_orientation`, `flex_reverse` / `order` / `flex_wrap`, `display` / `position` / `z_index`, `transform` (paint-level 2D/3D transforms that do not change the Flex/Grid measurement box), `gap` / `padding` / `margin` (physical four sides TRBL + logical edges) and so on. The writing-direction enums are defined here too: `DirSpec` remaps logical edges and `text-align: start/end`; `WritingModeSpec` skips unsupported `sideways-*` in a fail-closed way; `TextOrientationSpec` follows UAX #50.
+`box_layout/mod.rs` (about 6,300 lines) carries the box-level layout slice `LayoutStyle` of the Style Model (`crates/nana-ui-core/src/box_layout/mod.rs`); its fields cover `paint_colors`, `direction` / `dir` / `writing_mode` / `text_orientation`, `flex_reverse` / `order` / `flex_wrap`, `display` / `position` / `z_index`, `transform` (paint-level 2D/3D transforms that do not change the Flex/Grid measurement box), `gap` / `padding` / `margin` (physical four sides TRBL + logical edges) and so on. The writing-direction enums are defined here too: `DirSpec` remaps logical edges and `text-align: start/end`; `WritingModeSpec` skips unsupported `sideways-*` in a fail-closed way; `TextOrientationSpec` follows UAX #50.
 
 ### 6. Motion / Motion IR: the only timeline authority
 
@@ -111,10 +106,10 @@ The IR itself lives in `crates/nana-ui-core/src/motion/ir.rs`: `MotionTrackId` (
 
 ### 7. Why these contracts must sit at the bottom layer
 
-Putting the Style Model, themes, geometry, Workspace and Motion in layer 1 comes from four hard engineering constraints:
+Putting the Style Model, themes, geometry, and Motion at the bottom comes from four hard engineering constraints:
 
 1. **Multiple entry points produce the same data**: the Rust builder and build-time codegen must produce styles that can be compared field by field, so they must share the same target struct `LayoutStyle`.
-2. **The common base of diamond dependencies**: the six layer-2 crates `text`, `css`, `charts`, `input`, `window`, `gpu` each depend only on `core`; if any one contract stayed in `runtime`, the six subsystems would be forced to depend on the retained tree in reverse or to copy the definitions each.
+2. **The common base for diamond dependencies**: Text, CSS, Charts, Input, GPU, Scene IR, and Runtime all depend on `core`; if those contracts stayed in Runtime, upper subsystems would depend back on the retained tree or copy definitions.
 3. **A single source for typography vocabulary**: `nana-text` borrows 12 typography enums from `core` directly (guarded by a whitelist), which reduces the adaptation from `UiWorld` to the text engine to a zero-cost field pass-through.
 4. **Keep it pure data and cheap to clone**: `core` has zero parsers, zero windows and zero GPU, which lets Runtime take the constant-time read strategy of "parse once when a style is written or a theme is switched, then only clone the `Arc<LayoutStyle>` when reading".
 
@@ -124,7 +119,7 @@ Taking a card's style and motion as an example, the data flow crosses this layer
 
 1. **Entry-point write**: the Rust component API or build-time `nana-ui-css` (via `StyleOp` / `StylePatch`) writes style declarations into `LayoutStyle` fields and `ControlSemantics`.
 2. **Theme resolution**: Runtime installs a theme and gets a `CompiledTheme`; `StyleModelRef` exposes the current palette, metrics and appearance per node.
-3. **Layout and painting consumption**: `RuntimeLayoutEngine` reads `LayoutStyle` and `WorkspaceModel` to compute geometry; the painting layer reads `PaintColorSlots` and `ContentFit`; Motion tracks are evaluated through `evaluate_track`, compositor-safe tracks are written into the `MotionDescriptor` table, and transient samples are never written back into the base style.
+3. **Layout and painting consumption**: `RuntimeLayoutEngine` reads `LayoutStyle` for document geometry, while `nana-ui-shell` owns the Workspace region model; the painting layer reads `PaintColorSlots` and `ContentFit`; Motion tracks are evaluated through `evaluate_track`, compositor-safe tracks enter the `MotionDescriptor` table, and transient samples never write back to base style.
 4. **Text joins in**: when a text node is measured, the font size, language and writing direction in `LayoutStyle` become `TextStyle` / `TextConstraints` for `nana-text`.
 
 ## Code map
@@ -133,15 +128,13 @@ Taking a card's style and motion as an example, the data flow crosses this layer
 | --- | --- |
 | `crates/nana-ui-core/src/style_model.rs` | Style Model overview: the three-layer ownership rule, semantic colors/roles/palette, `StyleModelRef` |
 | `crates/nana-ui-core/src/theme/` | `tokens.rs`, `definition.rs`, `compiled.rs`, `registry.rs`, `recipe.rs` (component recipes) |
-| `crates/nana-ui-core/src/box_layout.rs` | `LayoutStyle` and the box-level flex layout vocabulary (about 6,300 lines) |
-| `crates/nana-ui-core/src/layout.rs` | Workspace region contract (the boundary with box-level Flex is written in the file header) |
-| `crates/nana-ui-core/src/workspace_model.rs` | The interaction authority for region layout and the collapse transition animation |
+| `crates/nana-ui-core/src/box_layout/mod.rs` | `LayoutStyle` and the box-level flex layout vocabulary (about 6,300 lines) |
 | `crates/nana-ui-core/src/geometry.rs` | Logical geometry primitives, `ContentFit`, window geometry constants |
 | `crates/nana-ui-core/src/motion/` | `ir.rs` (Motion IR), `easing.rs`, `eval.rs`, `descriptor.rs`, `presentation.rs`, `gpu.rs` |
 
 ## Further reading
 
-- [Modules and Layers](/learn/modules-and-layers): the layer-1 position of `nana-ui-core` in the dependency graph and its layer-2 neighbors
+- [Modules and Layers](/learn/modules-and-layers): the position of `nana-ui-core` in the dependency graph and its neighbors
 - [CSS engine](/learn/css-engine): how `nana-ui-css` maps style declarations onto the `LayoutStyle` of this chapter
 - [Text engine](/learn/text-engine): the list of 12 typography vocabulary items that `nana-text` borrows from `core`
 - [Contracts and Invariants](/learn/contracts-and-invariants): non-negotiable contracts such as "single color authority" and "presentation does not write back into the base style"

@@ -6,9 +6,9 @@ publish = false
 description = "Least thread stack a layout (or a whole frame) needs at a tree depth; NanaUI and Taffy side by side. An observation, not a gate."
 
 [dependencies]
+nana-ui = { path = "../../../crates/nana-ui", default-features = false }
 nana-ui-core = { path = "../../../crates/nana-ui-core" }
 nana-ui-runtime = { path = "../../../crates/nana-ui-runtime" }
-nana-ui-scene = { path = "../../../crates/nana-ui-scene" }
 taffy = { version = "0.11.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }
 
 [profile.release]

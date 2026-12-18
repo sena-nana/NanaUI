@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -28,10 +28,6 @@ fn checkbox_style_for(size: nana_ui_core::ControlSize) -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Regular);
     NodeStyle {
         layout: Arc::new(layout),
-        control_height: Some(nana_ui_core::ControlHeight::Min(size)),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        background: Some(nana_ui_core::SemanticColorRole::Background),
-        border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
         interaction: crate::InteractionStyle {
             selected: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Accent),
@@ -75,6 +71,10 @@ fn checkbox_style_for(size: nana_ui_core::ControlSize) -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(size)))
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_background(Some(nana_ui_core::SemanticColorRole::Background))
+    .with_border_role(Some(nana_ui_core::SemanticColorRole::BorderStrong))
 }
 
 fn switch_style() -> NodeStyle {
@@ -85,8 +85,6 @@ fn switch_style() -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Medium);
     NodeStyle {
         layout: Arc::new(layout),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        radius: Some(nana_ui_core::RadiusTier::Sm),
         interaction: crate::InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Hover),
@@ -107,6 +105,8 @@ fn switch_style() -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_radius(Some(nana_ui_core::RadiusTier::Sm))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,7 +202,7 @@ impl ComponentView for Checkbox {
         }
         let mut effective_style = self.style.clone();
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
             effective_style.interaction.hovered.border =
                 Some(nana_ui_core::SemanticColorRole::Danger);
             effective_style.interaction.pressed.border =
@@ -254,13 +254,20 @@ impl CheckboxVisual {
         text: crate::layout_engine::Size,
     ) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
         let node_theme = world.node_theme(id);
-        crate::layout_engine::parts::checkbox_parts(
+        checkbox_parts(
             self.size
                 .indicator_size_in(node_theme.typography(), node_theme.spacing()),
             self.size.indicator_gap_in(node_theme.spacing()),
             world.text(id).is_some_and(|label| !label.is_empty()),
             text,
         )
+    }
+}
+
+#[cfg(test)]
+impl CheckboxVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
     }
 }
 
@@ -500,8 +507,9 @@ impl Switch {
     }
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         Arc::make_mut(&mut self.style.layout)
             .theme
             .control_typography(size);
@@ -619,9 +627,9 @@ impl ComponentView for Switch {
         // intent write the control height back over it.
         if effective_style.layout.height.is_some() || effective_style.layout.theme.height.is_some()
         {
-            effective_style.control_height = None;
-        } else if effective_style.control_height.is_none() {
-            effective_style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            effective_style.set_control_height(None);
+        } else if effective_style.control_height_step().is_none() {
+            effective_style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
         }
         // Only when the caller spent no inset of its own, the way the control
         // height right above is guarded.
@@ -642,11 +650,11 @@ impl ComponentView for Switch {
         let authored_inset = effective_style.layout.padding.is_some()
             || effective_style.layout.padding_left.is_some()
             || effective_style.layout.padding_right.is_some();
-        if effective_style.control_padding_x.is_none() && !authored_inset && !bare {
-            effective_style.control_padding_x = Some(self.size.into());
+        if effective_style.control_padding_x_step().is_none() && !authored_inset && !bare {
+            effective_style.set_control_padding_x(Some(self.size.into()));
         }
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
         }
         // A bare switch is its track, and the track already answers hover and
         // press (geometry tints its fill and border). The box wash a labelled
@@ -699,12 +707,142 @@ pub struct SwitchVisual {
     pub invalid: bool,
 }
 
+/// A checkbox's row: its `indicator` square, then its label, which takes
+/// the rest of the row so the label's own alignment has the room the old
+/// hand-placed label box gave it. The gap stands only before a label.
+fn checkbox_parts(
+    indicator: f32,
+    gap: f32,
+    labelled: bool,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::FlexPart;
+    let mut mark = FlexPart::new(
+        LayoutPartKind::Indicator,
+        crate::layout_engine::Size::new(indicator, indicator),
+    );
+    mark.gap_after = if labelled { gap } else { 0.0 };
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = 1.0;
+    label.shrink = 1.0;
+    label.align = nana_ui_core::AlignSpec::Stretch;
+    [Some(mark), Some(label), None]
+}
+
+/// A switch's content before placement: its track and, beside it, a column
+/// of its label over its hint. Intrinsic measure ([`Self::extent`]) and
+/// placement ([`switch_parts`]) both read this one declaration.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SwitchInputs {
+    pub track: crate::layout_engine::Size,
+    /// Between the track and the text column, when there is one.
+    pub gap: f32,
+    /// The track ends the row (`SwitchControlPosition::End`).
+    pub end: bool,
+    /// The row runs right to left (`direction: rtl`), so its start, and the
+    /// track's "on" end, are on the right (#388).
+    pub reverse: bool,
+    /// The switch says something beside its track: a label or a hint.
+    pub labelled: bool,
+    /// The text column's natural width: the wider of the label's and the
+    /// hint's single lines.
+    pub text: f32,
+    pub label_line: f32,
+    /// The gap above the hint and the hint's line, when it has one.
+    pub hint: Option<(f32, f32)>,
+}
+
+impl SwitchInputs {
+    fn column_height(&self) -> f32 {
+        if !self.labelled {
+            return 0.0;
+        }
+        self.label_line + self.hint.map_or(0.0, |(gap, line)| gap + line)
+    }
+
+    /// What the switch holds beside its text: the track and its gap, and the
+    /// taller of the track and the text column.
+    pub fn extent(&self) -> crate::layout_engine::Size {
+        crate::layout_engine::Size::new(
+            self.track.width.max(0.0)
+                + if self.labelled {
+                    self.gap.max(0.0)
+                } else {
+                    0.0
+                },
+            self.track.height.max(0.0).max(self.column_height()),
+        )
+    }
+}
+
+/// A switch's track, label and hint in `bounds`. The row is the track and a
+/// text column that takes the rest; a track at the end is the same row
+/// reversed, so it keeps the end edge when the box is too narrow for both.
+/// A right-to-left switch mirrors the row. The column stacks the label line
+/// over the hint, or is all label.
+fn switch_parts(
+    bounds: crate::LayoutBox,
+    inputs: SwitchInputs,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let mut track = FlexPart::new(
+        if inputs.end {
+            LayoutPartKind::TrailingContent
+        } else {
+            LayoutPartKind::LeadingContent
+        },
+        inputs.track,
+    );
+    track.gap_after = if inputs.labelled { inputs.gap } else { 0.0 };
+    let column = inputs.labelled.then(|| {
+        let mut part = FlexPart::new(
+            LayoutPartKind::Label,
+            crate::layout_engine::Size::new(0.0, inputs.column_height()),
+        );
+        part.grow = 1.0;
+        part.shrink = 1.0;
+        part.align = AlignSpec::Stretch;
+        part
+    });
+    let [track, column] = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        inputs.end != inputs.reverse,
+        [Some(track), column],
+    );
+    let Some(column) = column else {
+        return content_parts([track]);
+    };
+    let Some((gap, line)) = inputs.hint else {
+        return content_parts([track, Some(column)]);
+    };
+    let mut label = FlexPart::new(
+        LayoutPartKind::Label,
+        crate::layout_engine::Size::new(0.0, inputs.label_line),
+    );
+    label.align = AlignSpec::Stretch;
+    label.gap_after = gap;
+    let mut hint = FlexPart::new(
+        LayoutPartKind::Hint,
+        crate::layout_engine::Size::new(0.0, line),
+    );
+    hint.align = AlignSpec::Stretch;
+    let [label, hint] = flex_parts(
+        column.bounds,
+        FlexDirection::Column,
+        JustifySpec::Start,
+        false,
+        [Some(label), Some(hint)],
+    );
+    content_parts([track, label, hint])
+}
+
 impl SwitchVisual {
-    pub(crate) fn inputs(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> crate::layout_engine::parts::SwitchInputs {
+    pub(crate) fn inputs(&self, id: StableNodeId, world: &UiWorld) -> SwitchInputs {
         let node_theme = world.node_theme(id);
         let track = node_theme.metrics().switch;
         let typography = node_theme.typography();
@@ -726,7 +864,7 @@ impl SwitchVisual {
                 Some(typography.regular),
             )
         });
-        crate::layout_engine::parts::SwitchInputs {
+        SwitchInputs {
             track: crate::layout_engine::Size::new(track.track_width, track.track_height),
             gap: track.label_gap,
             end: self.control_position == nana_ui_core::SwitchControlPosition::End,
@@ -741,6 +879,13 @@ impl SwitchVisual {
                 )
             }),
         }
+    }
+}
+
+#[cfg(test)]
+impl SwitchVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
     }
 }
 
@@ -792,6 +937,22 @@ impl crate::WidgetVisual for SwitchVisual {
         true
     }
 
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if kind != crate::component_animation_kinds::SWITCH {
+            return None;
+        }
+        let mut next = self.clone();
+        next.thumb_progress = match sample.value {
+            crate::MotionValue::Scalar(value) => value.clamp(0.0, 1.0),
+            _ => sample.progress,
+        };
+        Some(crate::WidgetVisualHandle::new(next))
+    }
+
     fn is_document_select_target(&self) -> bool {
         true
     }
@@ -837,10 +998,7 @@ impl crate::WidgetVisual for SwitchVisual {
         _writing: nana_ui_core::WritingContext,
         _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
-        Some(crate::layout_engine::parts::switch_parts(
-            content,
-            self.inputs(id, world),
-        ))
+        Some(switch_parts(content, self.inputs(id, world)))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
@@ -1085,4 +1243,12 @@ impl crate::WidgetVisual for SwitchVisual {
         }
         out
     }
+}
+
+#[cfg(test)]
+pub(crate) fn switch_thumb_progress(world: &UiWorld, id: StableNodeId) -> f32 {
+    world
+        .widget_visual_as::<SwitchVisual>(id)
+        .unwrap()
+        .thumb_progress
 }

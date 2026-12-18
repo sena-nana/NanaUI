@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package and publish NanaUI's 37 crates.io packages in topological order."""
+"""Package and publish NanaUI's 46 crates.io packages in topological order."""
 
 from __future__ import annotations
 
@@ -87,6 +87,7 @@ def load_crates() -> tuple[tuple[CrateSpec, ...], tuple[CrateSpec, ...]]:
         # Layer 10 (workspace layer 0)
         _spec("nana-diagnostics", "crates/nana-diagnostics/Cargo.toml", False, 10, ws_version),
         _spec("nana-package", "crates/nana-package/Cargo.toml", False, 10, ws_version),
+        _spec("nana-path", "crates/nana-path/Cargo.toml", False, 10, ws_version),
         _spec("nana-svg-raster", "crates/nana-svg-raster/Cargo.toml", False, 10, ws_version),
         _spec("nana-ui-view-schema", "crates/nana-ui-view-schema/Cargo.toml", False, 10, ws_version),
         # Layer 11 (workspace layer 1)
@@ -105,21 +106,31 @@ def load_crates() -> tuple[tuple[CrateSpec, ...], tuple[CrateSpec, ...]]:
         _spec("nana-ui-view-codegen", "crates/nana-ui-view-codegen/Cargo.toml", False, 13, ws_version),
         # Layer 14 (workspace layer 4)
         _spec("nana-app-icon", "crates/nana-app-icon/Cargo.toml", False, 14, ws_version),
+        _spec("nana-ui-scene-ir", "crates/nana-ui-scene-ir/Cargo.toml", False, 14, ws_version),
         _spec("nana-ui-sfc", "crates/nana-ui-sfc/Cargo.toml", False, 14, ws_version),
         _spec("nana-ui-view-macros", "crates/nana-ui-view-macros/Cargo.toml", False, 14, ws_version),
         _spec("nana-window", "crates/nana-window/Cargo.toml", False, 14, ws_version),
         # Layer 15 (workspace layer 5)
         _spec("nana-packager", "crates/nana-packager/Cargo.toml", False, 15, ws_version),
         _spec("nana-ui-runtime", "crates/nana-ui-runtime/Cargo.toml", False, 15, ws_version),
+        _spec("nana-ui-scene", "crates/nana-ui-scene/Cargo.toml", False, 15, ws_version),
         # Layer 16 (workspace layer 6)
-        _spec("nana-ui-scene", "crates/nana-ui-scene/Cargo.toml", False, 16, ws_version),
+        _spec("nana-ui-accesskit", "crates/nana-ui-accesskit/Cargo.toml", False, 16, ws_version),
+        _spec("nana-ui-code-editor", "crates/nana-ui-code-editor/Cargo.toml", False, 16, ws_version),
+        _spec("nana-ui-headless", "crates/nana-ui-headless/Cargo.toml", False, 16, ws_version),
+        _spec("nana-ui-widgets", "crates/nana-ui-widgets/Cargo.toml", False, 16, ws_version),
         # Layer 17 (workspace layer 7)
-        _spec("nana-ui", "crates/nana-ui/Cargo.toml", False, 17, ws_version),
+        _spec("nana-ui-shell", "crates/nana-ui-shell/Cargo.toml", False, 17, ws_version),
         # Layer 18 (workspace layer 8)
-        _spec("nana-ui-devtools", "crates/nana-ui-devtools/Cargo.toml", False, 18, ws_version),
-        _spec("nana-ui-viewport3d", "crates/nana-ui-viewport3d/Cargo.toml", False, 18, ws_version),
+        _spec("nana-ui-renderer", "crates/nana-ui-renderer/Cargo.toml", False, 18, ws_version),
         # Layer 19 (workspace layer 9)
-        _spec("nana-ui-dev", "crates/nana-ui-dev/Cargo.toml", False, 19, ws_version),
+        _spec("nana-ui-host-desktop", "crates/nana-ui-host-desktop/Cargo.toml", False, 19, ws_version),
+        # Layer 20 (workspace layer 10)
+        _spec("nana-ui", "crates/nana-ui/Cargo.toml", False, 20, ws_version),
+        _spec("nana-ui-devtools", "crates/nana-ui-devtools/Cargo.toml", False, 20, ws_version),
+        _spec("nana-ui-viewport3d", "crates/nana-ui-viewport3d/Cargo.toml", False, 20, ws_version),
+        # Layer 21 (workspace layer 11)
+        _spec("nana-ui-dev", "crates/nana-ui-dev/Cargo.toml", False, 21, ws_version),
     )
     return fork_crates, nana_crates
 
@@ -133,6 +144,7 @@ LEAF_VERIFY_CRATES = {
     "nana-accesskit-windows",
     "nana-diagnostics",
     "nana-package",
+    "nana-path",
     "nana-svg-raster",
     "nana-ui-view-schema",
 }
@@ -281,7 +293,7 @@ def inspect_listed_package(crate: CrateSpec, ws_deps: dict) -> float:
 
 
 def run_check() -> int:
-    assert len(ALL_CRATES) == 37, f"expected 37 crates, found {len(ALL_CRATES)}"
+    assert len(ALL_CRATES) == 46, f"expected 46 crates, found {len(ALL_CRATES)}"
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
     root_manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     ws_deps = root_manifest.get("workspace", {}).get("dependencies", {})
@@ -314,7 +326,7 @@ def run_check() -> int:
         print(f"    OK ({mib:.2f} MiB)", flush=True)
 
     largest = max(sizes, key=lambda x: x[2])
-    print(f"\nAll {len(sizes)} crates audited (< 10 MiB; largest: {largest[0]} {largest[2]:.2f} MiB; 6 leaf crates packaged).")
+    print(f"\nAll {len(sizes)} crates audited (< 10 MiB; largest: {largest[0]} {largest[2]:.2f} MiB; {len(LEAF_VERIFY_CRATES)} leaf crates packaged).")
     return 0
 
 
@@ -447,14 +459,14 @@ def run_publish(allow_dirty: bool, wait_rate_limit: bool) -> int:
             print(combined, file=sys.stderr)
             return 1
 
-    print("\nAll 37 crates published successfully.")
+    print(f"\nAll {len(ALL_CRATES)} crates published successfully.")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Package all 37 crates locally and verify tarballs")
-    parser.add_argument("--publish", action="store_true", help="Publish all 37 crates to crates.io in topological order")
+    parser.add_argument("--check", action="store_true", help="Package all 46 crates locally and verify tarballs")
+    parser.add_argument("--publish", action="store_true", help="Publish all 46 crates to crates.io in topological order")
     parser.add_argument("--verify-tag", metavar="TAG", help="Verify git tag matches [workspace.package].version")
     parser.add_argument("--allow-dirty", action="store_true", help="Pass --allow-dirty to cargo publish")
     parser.add_argument("--wait-rate-limit", action="store_true", help="Sleep and retry on crates.io HTTP 429")

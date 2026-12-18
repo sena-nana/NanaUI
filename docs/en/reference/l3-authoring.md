@@ -48,7 +48,7 @@ In declarative views, `Stack` (`column()` / `row()`) is only a style and layout 
 | A control field changes with reactive state | Bind a signal or closure directly: `.label(sig)`, `.bind(\|c\| …)`, `text!("{count}")` |
 | Changing a single control in the message loop (`RuntimeProgram::update`) | Keep the handle at mount with `entity_ref` / `with_refs`, then call `update_component(entity, \|v, _\| …)` |
 | Adding or removing children dynamically, or switching branches | Use `each` / `when` (the underlying imperative `cx.mount(parent, …)` is still available for assembly inside compound controls) |
-| Large long lists / trees / tables | Use `each_virtual` (backed by `materialize_virtual_*_retained`) |
+| Large long lists / trees / tables | Use `each_virtual` (backed by `VirtualList::materialize_retained_in` and siblings in `nana-ui-widgets`) |
 
 ::: warning
 Never unmount and re-`mount_view_root` the whole tree in `RuntimeProgram::update` or a click callback. For quick previews after code changes during development, see [Hot Reload in Development](hot-reload.md).
@@ -60,7 +60,7 @@ Never unmount and re-`mount_view_root` the whole tree in `RuntimeProgram::update
 | --- | --- |
 | Declarative views (`view!` / function views) | **The default product authoring surface**: the first choice for application UI and compound views |
 | `create_component` / `append_child` / `on` | Low-level primitives: for unit tests, benchmarks, or single-node imperative patches |
-| `mount` (`AssemblyScope`) | Imperative keyed assembly: used by the `assemble_*` functions of the framework's built-in compound controls |
+| `mount` (`AssemblyScope`) | Imperative keyed assembly: used by the assemblers of the framework's built-in compound controls (such as `Workspace::assemble` and `Dock::assemble`) |
 | `bind_component` | Only for bridge layers that already have fixed IDs |
 | `RuntimeProgram` / `ApplicationState` | Host lifecycle and cross-window/GPU message orchestration, used together with declarative views |
 

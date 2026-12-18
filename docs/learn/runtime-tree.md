@@ -23,19 +23,20 @@ flowchart LR
 ## 职责与边界
 
 - **唯一保留树权威**：`UiWorld`（`crates/nana-ui-runtime/src/world.rs`）是所有保留节点的身份、拓扑与逻辑状态权威。内部节点表（`NodeStore`）刻意不暴露进公共 API，因此优化底层存储结构不会破坏诊断记录、快照或持久化数据。
-- **原子批式变异**：外部代码不能直接篡改节点表，只能将 `UiMutation` 排入 `MutationQueue`，由 `UiWorld::commit` 整批校验通过后一次性应用（`crates/nana-ui-runtime/src/world/mutation.rs`）。
+- **原子批式变异**：外部代码不能直接篡改节点表，只能将 `UiMutation` 排入 `MutationQueue`，由 `UiWorld::commit` 整批校验通过后一次性应用（`crates/nana-ui-runtime/src/world/mutation/mod.rs`）。
 - **明确区分权威与投影**：布局输出（`LayoutResult`）是投影，帧内的 `MutationQueue` 是待提交的暂存缓冲，二者都不构成第二套树权威。
 - **运行时零 CSS 解析**：`nana-ui-runtime` 的依赖表中没有 `nana-ui-css`，样式统一以 Style Model 数据（`LayoutStyle`）形式进入（见下文 [依赖与邻居](#依赖与邻居)）。
 
 ## 依赖与邻居
 
-`nana-ui-runtime` 位于第 5 层（L5），向下必选依赖 `nana-ui-core`、`nana-text`、`nana-ui-input`、`nana-ui-view-schema` 与 `nana-diagnostics`，并按 feature 可选依赖 `nana-ui-charts`、`nana-ui-diagram` 与 `nana-ui-view-macros`；**不依赖** `nana-ui-css` 或任何 GPU crate：
+`nana-ui-runtime` 向下依赖 `nana-ui-core`、`nana-text`、`nana-ui-input`、`nana-ui-scene-ir`、`nana-ui-view-schema` 与 `nana-diagnostics`，并按 feature 可选依赖 `nana-ui-view-macros`；它不依赖 `nana-ui-css`、GPU crate，也不反向依赖 `nana-ui-widgets`、`nana-ui-shell` 或 `nana-ui-code-editor`：
 
 | 邻居 Crate | 协作关系 |
 | --- | --- |
 | `nana-ui-core` | 提供节点样式、主题与几何合同（`NodeStyle` 内含的 `LayoutStyle`、`CompiledTheme` 等） |
 | `nana-text` | 提供文本节点测量与保留文本布局权威，`TextLayoutStore` 挂载在 `NodeStore` 中 |
-| `nana-ui-scene` | `RuntimeDocument` 持有 `AppContext` 与 `UiScene`，驱动单帧有界 `flush` 事务（`crates/nana-ui-scene/src/runtime_document.rs`） |
+| `nana-ui-scene-ir` | 定义 Runtime 与 Scene 共享的 `ExtractedNode`、GPU 节点、绘制录制与控件视觉 IR |
+| `nana-ui-headless` | 在 Runtime 之上持有 `RuntimeDocument`；更上层组件 crate 单向依赖 Runtime |
 
 ## 关键类型与数据
 
@@ -54,7 +55,7 @@ flowchart LR
 | `DirtyMask` | `crates/nana-ui-runtime/src/schedule.rs` | 每节点 9 位失效掩码（`STYLE`、`TEXT`、`LAYOUT`、`INPUT`、`FOCUS_IME`、`RENDER`、`ACCESSIBILITY`、`STATE`、`TRANSFORM`） |
 | `SystemWork` | `crates/nana-ui-runtime/src/schedule.rs` | 单次 `take_system_work` 产出的确定性分阶段工作列表 |
 | `AppContext` | `crates/nana-ui-runtime/src/framework.rs` | 持有类型化组件状态与事件监听器，底层权威仍为 `UiWorld` |
-| `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-scene/src/runtime_document.rs` | 文档 + 增量 `UiScene` 事务封装，以及单帧更新结果信封 |
+| `RuntimeDocument` / `RuntimeFrameUpdate`（宿主编排层） | `crates/nana-ui-headless/src/runtime_document.rs` | 文档 + 增量 `UiScene` 事务封装，以及单帧更新结果信封；位于 `nana-ui-headless` |
 
 ## 内部结构
 
@@ -77,7 +78,7 @@ flowchart LR
 - **样式、主题与文本**：`SetStyle`、`SetPresetTheme`、`SetThemeTokens`（整体携带 `Arc<CompiledTheme>`）、`SetText`、`SetRichText`、`SetLanguage`、`SetLocale`、`SetLocalizedText`。
 - **布局写回与滚动**：`WriteLayout`（仅供布局引擎写回结果与测试使用）、`PatchPlacement`、`SetScrollOffset`。
 
-`MutationQueue`收集当前帧的变异序列，调用 `UiWorld::commit`（`crates/nana-ui-runtime/src/world/mutation.rs`）时先对整批队列做完整性校验（拦截重复 ID、已退役 ID、跨文档引用、父子成环 `Cycle` 以及超过最大深度 `TreeTooDeep` 等 `UiWorldError`），**全部通过后才原子写入 `NodeStore`**，绝不留下半成品树。
+`MutationQueue`收集当前帧的变异序列，调用 `UiWorld::commit`（`crates/nana-ui-runtime/src/world/mutation/mod.rs`）时先对整批队列做完整性校验（拦截重复 ID、已退役 ID、跨文档引用、父子成环 `Cycle` 以及超过最大深度 `TreeTooDeep` 等 `UiWorldError`），**全部通过后才原子写入 `NodeStore`**，绝不留下半成品树。
 
 ### 3. 三套代际号与精确失效隔离
 
@@ -85,7 +86,7 @@ flowchart LR
 
 1. **`generation`**：任何权威状态变更均递增，宿主据此判断世界是否发生变化。
 2. **`layout_generation`（`world.rs`）**：仅当布局几何输出实际变化时才递增。纯绘制或合成器动画帧不递增它，因此依赖布局几何的消费方（Scene 几何、命中测试、无障碍边界）不会被纯颜色或透明度变化误唤醒。
-3. **`layout_source_epoch`（`world.rs`）**：仅当**布局输入**（样式、文本内容、树结构）变化时递增；布局引擎通过 `WriteLayout` 将计算出的结果写回树时**不改动它**（`world/mutation.rs`），防止「写回布局结果」被误判为「布局输入又变了」而引发死循环重排。
+3. **`layout_source_epoch`（`world.rs`）**：仅当**布局输入**（样式、文本内容、树结构）变化时递增；布局引擎通过 `WriteLayout` 将计算出的结果写回树时**不改动它**（`world/mutation/mod.rs`），防止「写回布局结果」被误判为「布局输入又变了」而引发死循环重排。
 
 ### 4. `ComponentRegistry`：内置与扩展控件的单一注册表
 
@@ -95,7 +96,7 @@ flowchart LR
 
 每次 `commit` 会在受影响节点上标记 9 位 `DirtyMask`（`crates/nana-ui-runtime/src/schedule.rs`：`STYLE`、`TEXT`、`LAYOUT`、`INPUT`、`FOCUS_IME`、`RENDER`、`ACCESSIBILITY`、`STATE`、`TRANSFORM`）。
 
-当宿主调用 `RuntimeDocument::flush`（`crates/nana-ui-scene/src/runtime_document.rs`）时，帧事务按以下严格顺序推进：
+当宿主调用 `RuntimeDocument::flush`（`crates/nana-ui-headless/src/runtime_document.rs`）时，帧事务按以下严格顺序推进：
 
 1. **排空响应式与异步任务**：`AppContext::take_system_work`（`framework/frame.rs`）先执行 `poll_tasks()` 与 `flush_reactive()`，再从 `UiWorld::take_system_work`（`world.rs`）按排序后的脏实体分拣出 `SystemWork`。
 2. **样式 → 文本整形 → 增量布局循环（上限 `MAX_FRAME_PASSES = 8`）**：依次执行 `resolve_styles` → `shape_text` → 合并文本产生的新布局种子 → `layout_document_for_viewport` / `layout_document_with_frontier`，并在需要时执行至多 `POST_LAYOUT_SHAPE_PASSES = 4` 轮「布局定宽后重整形 → 再布局」反馈直至收敛（超过 8 轮未收敛则返回 `FrameworkError::FrameDidNotSettle` 并还原脏工作）。
@@ -105,7 +106,7 @@ flowchart LR
 
 ```text
 应用 / 视图函数 / 组件     ──写入──▶ MutationQueue（帧内暂存）
-                                         │ UiWorld::commit（整批校验 + 原子应用，world/mutation.rs）
+                                         │ UiWorld::commit（整批校验 + 原子应用，world/mutation/mod.rs）
                                          ▼
                                  UiWorld（NodeStore + DirtyMask + LayoutFrontierSeed）
                                          │ RuntimeDocument::flush → AppContext::take_system_work
@@ -125,13 +126,13 @@ flowchart LR
 | `crates/nana-ui-runtime/src/store/paged.rs` | `Slots<T>` 与 64 槽位稀疏压缩分页表（空页即时释放） |
 | `crates/nana-ui-runtime/src/view/node.rs` | `ViewBuilder::run_trampoline` 堆迭代视图装配弹跳器 |
 | `crates/nana-ui-runtime/src/mutation.rs` | `UiMutation` 枚举词表与 `MutationQueue` |
-| `crates/nana-ui-runtime/src/world/mutation.rs` | `UiWorld::commit` / `commit_with_mount_lifecycle`、滚动偏移与布局结果发布 |
+| `crates/nana-ui-runtime/src/world/mutation/mod.rs` | `UiWorld::commit` / `commit_with_mount_lifecycle`、滚动偏移与布局结果发布 |
 | `crates/nana-ui-runtime/src/component_registry.rs` | `ComponentRegistry`、`RegisterableComponent`、`ComponentTypeId` |
 | `crates/nana-ui-runtime/src/schedule.rs` | `DirtyMask` 9 位失效掩码与 `SystemWork` |
 | `crates/nana-ui-runtime/src/framework.rs` | `AppContext`（类型化组件视图状态与事件表） |
 | `crates/nana-ui-runtime/src/framework/frame.rs` | 分阶段帧驱动入口：`resolve_styles`、`shape_text`、`layout_document_*` |
 | `crates/nana-ui-runtime/src/world/extraction.rs` | `extract_nodes`（增量脏节点抽取）与 `extract_document`（全量快照） |
-| `crates/nana-ui-scene/src/runtime_document.rs` | `RuntimeDocument::flush`：单帧有界收敛事务 |
+| `crates/nana-ui-headless/src/runtime_document.rs` | `RuntimeDocument::flush`：单帧有界收敛事务 |
 
 ## 延伸阅读
 

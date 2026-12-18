@@ -243,15 +243,11 @@ pub(crate) fn bound_view<C: ComponentView>(
             .map(std::borrow::Cow::Borrowed)
             .ok_or(FrameworkError::ViewType(id));
     }
-    if TypeId::of::<C>() == TypeId::of::<crate::Stack>()
-        && let Some(stack) = cx.world.elided_stack(id)
-    {
-        // SAFETY: `TypeId` matched `Stack`.
-        let cloned = unsafe { &*std::ptr::from_ref(&stack).cast::<C>() }.clone();
-        return Ok(std::borrow::Cow::Owned(cloned));
-    }
-    if cx.world.is_elided_stack(id) {
-        return Err(FrameworkError::ViewType(id));
+    if let Some(elided) = cx.world.elided_view(id) {
+        return elided
+            .downcast::<C>()
+            .map(|boxed| std::borrow::Cow::Owned(*boxed))
+            .map_err(|_| FrameworkError::ViewType(id));
     }
     Err(FrameworkError::MissingView(id))
 }
@@ -638,7 +634,11 @@ impl AppContext {
     pub fn flush_reactive(&mut self) -> Result<(), FrameworkError> {
         self.sync_interactive_style_states();
         rx::advance_epoch();
-        if self.reactive.flushing || !rx::has_pending(self.reactive.tag) {
+        if self.reactive.flushing {
+            return Ok(());
+        }
+        if !rx::has_pending(self.reactive.tag) {
+            self.lifecycle.pending_keep_open_menu_scroll_reset = None;
             return Ok(());
         }
         self.reactive.flushing = true;
@@ -646,6 +646,7 @@ impl AppContext {
         let outcome = self.flush_reactive_rounds();
         self.reactive.flushing = false;
         let outcome = outcome.and(self.run_post_flush_hooks());
+        self.lifecycle.pending_keep_open_menu_scroll_reset = None;
         nana_diagnostics::metric!(nana_diagnostics::framework::runtime::REACTIVE_FLUSHES);
         nana_diagnostics::metric!(
             nana_diagnostics::framework::runtime::REACTIVE_FLUSH_NS,
@@ -694,7 +695,7 @@ impl AppContext {
                 _ => None,
             }));
             if structural.len() > 1 {
-                structural.sort_by_key(|&(depth, _, _)| depth);
+                structural.compact_sort_by_key(|&(depth, _, _)| depth);
             }
             for &(_, effect, work) in &structural {
                 if rx::confirm(effect) {
@@ -1615,7 +1616,7 @@ impl AppContext {
     }
 
     pub(crate) fn view_is<C: 'static>(&self, node: StableNodeId) -> bool {
-        (TypeId::of::<C>() == TypeId::of::<crate::Stack>() && self.world.is_elided_stack(node))
+        self.world.elided_view_type_id(node) == Some(TypeId::of::<C>())
             || self
                 .store
                 .views
@@ -1651,11 +1652,11 @@ impl AppContext {
             .store
             .views
             .get(&node)
-            .and_then(|view| crate::view::inspect_control(&**view))
+            .and_then(|view| crate::view::inspect_control_with(&self.capabilities, &**view))
             .or_else(|| {
                 self.world
-                    .elided_stack(node)
-                    .and_then(|stack| crate::view::inspect_control(&stack))
+                    .elided_view(node)
+                    .and_then(|view| crate::view::inspect_control_with(&self.capabilities, &*view))
             })
             .map_or((None, Vec::new()), |(tag, fields)| (Some(tag), fields));
         Some(crate::view::Inspection {

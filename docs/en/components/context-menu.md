@@ -81,7 +81,8 @@ An empty query shows the current level; a query shows the matching leaves.
 Layout places the surface against the real viewport, using the size the menu measured:
 
 - when it does not fit below the anchor but fits above, it opens above;
-- when it does not fit on the right, it draws in to the left, always staying inside the window.
+- when it does not fit on the right, it draws in to the left, always staying inside the window;
+- when the list exceeds available height, layout chooses the taller side, caps the height within the boundary, and scrolls the rows internally with a scrollbar (smooth wheel gliding isolated from background scroll, draggable scrollbar lane, arrow/Home/End and accessibility focus revealing offscreen rows; filtering, submenu entry/exit and reopening reset scroll to the top).
 
 When the window is resized, layout replays directly and the component is not projected again.
 

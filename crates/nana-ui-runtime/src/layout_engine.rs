@@ -9,10 +9,10 @@ pub use plans::plan_stats;
 use plans::*;
 mod input_map;
 use crate::world::LayoutStyleRef as StyleRef;
+pub use input_map::Size;
 use input_map::*;
 pub(crate) use input_map::{
-    AffectedIndex, LayoutExecutionStats, Size, StyleFacts, may_move_line_boxes,
-    moves_line_boxes_below,
+    AffectedIndex, LayoutExecutionStats, StyleFacts, may_move_line_boxes, moves_line_boxes_below,
 };
 
 mod context;
@@ -46,7 +46,7 @@ use inline::*;
 mod flex;
 #[cfg(test)]
 mod inline_scope;
-pub(crate) mod parts;
+pub mod parts;
 use flex::*;
 // These caches use internal numeric identities/constraint bits, not external text keys.
 use hashbrown::HashMap;

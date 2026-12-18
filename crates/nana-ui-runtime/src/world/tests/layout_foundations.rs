@@ -274,8 +274,8 @@ mod context_transitions {
 
     use crate::world::reflow_oracle::{bundled_face_shaper, product_frame, styled};
     use crate::{
-        AppContext, Button, CustomRenderNode, DocumentId, FormattingContextKind, LayoutViewport,
-        MutationQueue, ParticipationKind, Stack, TextInput,
+        AppContext, Button, DocumentId, FormattingContextKind, LayoutViewport, MutationQueue,
+        ParticipationKind, SceneGpuNode, Stack, TextInput,
     };
     use nana_ui_core::{
         DisplaySpec, FlexDirection, GridTrack, LayoutStyle, LengthSpec, PositionSpec,
@@ -335,7 +335,7 @@ mod context_transitions {
                     .unwrap()
                     .stable_id();
                 let descriptor =
-                    CustomRenderNode::new("fixture-renderer", format!("resource-{n}"), 7);
+                    SceneGpuNode::custom_pass("fixture-renderer", format!("resource-{n}"), 7);
                 resources.push((node, descriptor.clone()));
                 queue.set_custom_render(node, Some(descriptor));
                 node
@@ -399,7 +399,10 @@ mod context_transitions {
             for (id, resource) in &resources {
                 let retained = cx.world().custom_render(*id).unwrap();
                 assert_eq!(retained, resource);
-                assert!(Arc::ptr_eq(&retained.resource, &resource.resource));
+                assert!(Arc::ptr_eq(
+                    &retained.as_custom_pass().unwrap().resource,
+                    &resource.as_custom_pass().unwrap().resource
+                ));
             }
         }
         for (position, part) in [
@@ -424,8 +427,13 @@ mod context_transitions {
             assert_eq!(cx.world().focused(document), Some(editor.stable_id()));
             for (id, resource) in &resources {
                 assert!(Arc::ptr_eq(
-                    &cx.world().custom_render(*id).unwrap().resource,
-                    &resource.resource
+                    &cx.world()
+                        .custom_render(*id)
+                        .unwrap()
+                        .as_custom_pass()
+                        .unwrap()
+                        .resource,
+                    &resource.as_custom_pass().unwrap().resource
                 ));
             }
         }
@@ -3561,10 +3569,9 @@ mod intrinsic_sizing {
 
     use crate::world::{DocumentId, StableNodeId, UiWorld};
     use crate::{
-        AppContext, CustomRenderNode, GPU_VIEW_RENDERER, GpuTextureView, GpuView,
-        HOST_TEXTURE_RENDERER, InlineContent, InlineFlow, LayoutContentKind, LayoutViewport,
-        MutationQueue, NanaTextEngineShaper, ParticipationKind as Part, ReplacedMetadata,
-        ReplacedResource, Video,
+        AppContext, GPU_VIEW_RENDERER, GpuTextureView, GpuView, InlineContent, InlineFlow,
+        LayoutContentKind, LayoutViewport, MutationQueue, NanaTextEngineShaper,
+        ParticipationKind as Part, ReplacedMetadata, ReplacedResource, SceneGpuNode,
     };
 
     fn viewport() -> LayoutViewport {
@@ -3742,7 +3749,7 @@ mod intrinsic_sizing {
         let render_anchor = |b: &mut Builder, id| {
             b.queue.set_custom_render(
                 id,
-                Some(CustomRenderNode::new("fixture-renderer", "anchor", 0)),
+                Some(SceneGpuNode::custom_pass("fixture-renderer", "anchor", 0)),
             );
         };
         // A flex row aligning by baseline.
@@ -3814,7 +3821,6 @@ mod intrinsic_sizing {
     #[derive(Debug, Clone, Copy)]
     enum Kind {
         Image,
-        Video,
         HostTexture,
         /// A GPU canvas: a `GpuView` render target.
         Canvas,
@@ -3822,13 +3828,7 @@ mod intrinsic_sizing {
         Anchor,
     }
 
-    const KINDS: [Kind; 5] = [
-        Kind::Image,
-        Kind::Video,
-        Kind::HostTexture,
-        Kind::Canvas,
-        Kind::Anchor,
-    ];
+    const KINDS: [Kind; 4] = [Kind::Image, Kind::HostTexture, Kind::Canvas, Kind::Anchor];
 
     impl Kind {
         fn resource(self) -> ReplacedResource {
@@ -3838,8 +3838,7 @@ mod intrinsic_sizing {
             };
             match self {
                 Self::Image => url("pic"),
-                Self::Video => render(HOST_TEXTURE_RENDERER, "video:1"),
-                Self::HostTexture => render(HOST_TEXTURE_RENDERER, "slot:7"),
+                Self::HostTexture => render("nana.host-texture", "slot:7"),
                 Self::Canvas => render(GPU_VIEW_RENDERER, "3"),
                 Self::Anchor => render("fixture.anchor", "anchor"),
             }
@@ -3866,11 +3865,11 @@ mod intrinsic_sizing {
                     let id = b.element(parent, layout);
                     b.queue.set_custom_render(
                         id,
-                        Some(CustomRenderNode::new("fixture.anchor", "anchor", 0)),
+                        Some(SceneGpuNode::custom_pass("fixture.anchor", "anchor", 0)),
                     );
                     Some(id)
                 }
-                Self::Video | Self::HostTexture | Self::Canvas => {
+                Self::HostTexture | Self::Canvas => {
                     components.push((parent, self, layout));
                     None
                 }
@@ -3890,9 +3889,6 @@ mod intrinsic_sizing {
             layout.height.get_or_insert(LengthSpec::Auto);
             let style = styled(layout);
             match self {
-                Self::Video => context
-                    .create_component(document, Video::new("video:1").style(style))
-                    .map(|entity| entity.stable_id()),
                 Self::HostTexture => context
                     .create_component(document, GpuTextureView::new("slot:7").style(style))
                     .map(|entity| entity.stable_id()),
@@ -5436,7 +5432,6 @@ mod scroll_counters {
     use crate::world::reflow_oracle::{
         Builder, FrameStats, bundled_face_shaper, fixed, product_frame, resize_frame,
     };
-    use crate::world::tests::incremental_work::virtual_scroll::{Feed, Pass, ROW};
     use crate::{
         AppContext, DocumentId, LayoutViewport, MutationQueue, NanaTextEngineShaper, ScrollOffset,
         StableNodeId,
@@ -5620,55 +5615,6 @@ mod scroll_counters {
         let after = page.cx.world().scroll_metrics(list).unwrap();
         assert_eq!(after.content_height, before.content_height + 40.0);
         assert_eq!(after.viewport_height, before.viewport_height);
-    }
-
-    /// A far scroll of a virtual list over `rows` rows, from a window at the
-    /// top: the scroll-only frame, the list's sync, the frame that lays the new
-    /// window out, and the rows the new window held.
-    fn far_scroll(rows: usize) -> (FrameStats, Pass, FrameStats, usize) {
-        let mut feed = Feed::new(rows);
-        feed.cx.rebuild_hit_test(document());
-        // Far past the window: none of its rows stays mounted.
-        feed.cx
-            .scroll_to(
-                feed.scroll,
-                ScrollOffset {
-                    x: 0.0,
-                    y: 1_000.0 * ROW,
-                },
-            )
-            .unwrap();
-        let scrolled = feed.frame();
-        for (scroller, delta) in feed.cx.take_scroll_hit_updates() {
-            feed.cx.update_hit_test_scroll(document(), scroller, delta);
-        }
-        let pass = feed.sync();
-        let placed = feed.frame();
-        (scrolled, pass, placed, feed.mounted().len())
-    }
-
-    /// A virtual list scroll: the scroll-only frame lays nothing out; the list's
-    /// sync materializes the new window and the frame lays it out at the same
-    /// cost regardless of total collection size.
-    #[test]
-    fn issue381_a_virtual_list_scroll_counts_the_window_it_mounts() {
-        let (scrolled, pass, placed, mounted) = far_scroll(10_000);
-        assert!(lays_nothing_out(&scrolled), "{scrolled:?}");
-        // Materialized rows are the new window's.
-        assert_eq!(pass.materialized, mounted, "{pass:?}");
-        assert_eq!(placed.frontier.full_document_fallbacks, 0, "{placed:?}");
-        let (_, _, larger, larger_mounted) = far_scroll(1_000_000);
-        assert_eq!(larger_mounted, mounted);
-        assert_eq!(
-            (
-                larger.execution.measure_nodes,
-                larger.execution.placement_nodes
-            ),
-            (
-                placed.execution.measure_nodes,
-                placed.execution.placement_nodes
-            )
-        );
     }
 }
 

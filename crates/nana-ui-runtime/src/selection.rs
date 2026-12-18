@@ -297,13 +297,14 @@ impl SegmentedControl {
         if compact {
             // The compact target is a spacing step, not a size step: the
             // box names it in place of a control height.
-            self.style.control_height = None;
+            self.style.set_control_height(None);
             compact_target_height(&mut self.style, wrap);
         }
         if wrap {
             // One line keeps the control's height; more lines grow it.
             if !compact {
-                self.style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+                self.style
+                    .set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
             }
             let layout = Arc::make_mut(&mut self.style.layout);
             if self.fill {
@@ -352,8 +353,8 @@ impl Default for SegmentedControl {
     }
 }
 
-pub(crate) fn install_segmented_capabilities(caps: &mut crate::framework::Capabilities) {
-    caps.segmented_navigate = Some(crate::AppContext::navigate_focused_segmented);
+pub(crate) fn install_segmented_capabilities(caps: &mut crate::framework::CapabilityRegistry) {
+    caps.add_roving_navigator(crate::AppContext::navigate_focused_segmented);
 }
 
 static SEGMENTED_OPTION_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
@@ -511,6 +512,46 @@ pub struct SelectionOptionVisual {
     pub indicator: bool,
 }
 
+/// A selection option's row (a radio row, a segmented item, a tab): the
+/// radio `ring` square and its gap, the `icon` square and its gap, then the
+/// label, which takes the rest so its own alignment has the whole lane.
+fn selection_option_parts(
+    ring: Option<(f32, f32)>,
+    icon: Option<(f32, f32)>,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::FlexPart;
+    let glyph = |kind, (extent, gap): (f32, f32)| {
+        let mut part = FlexPart::new(kind, Size::new(extent, extent));
+        part.gap_after = gap;
+        part
+    };
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = 1.0;
+    label.shrink = 1.0;
+    label.align = nana_ui_core::AlignSpec::Stretch;
+    [
+        ring.map(|ring| glyph(LayoutPartKind::Indicator, ring)),
+        icon.map(|icon| glyph(LayoutPartKind::LeadingContent, icon)),
+        Some(label),
+    ]
+}
+
+fn selection_option_row(
+    bounds: crate::LayoutBox,
+    inputs: [Option<crate::layout_engine::parts::FlexPart>; 3],
+    icon_line: Option<f32>,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    let mut parts = crate::layout_engine::parts::start_row_parts(bounds, inputs, reverse);
+    if let (Some(line), Some(icon)) = (icon_line, parts[1].as_mut()) {
+        icon.bounds.y = bounds.y + line * 0.5 - icon.bounds.height * 0.5;
+    }
+    parts
+}
+
 impl SelectionOptionVisual {
     fn parts(
         &self,
@@ -522,7 +563,7 @@ impl SelectionOptionVisual {
         let gap = if !self.indicator
             && world
                 .node_style(id)
-                .is_some_and(|style| style.shape == Some(nana_ui_core::ShapeRole::Tab))
+                .is_some_and(|style| style.shape_role() == Some(nana_ui_core::ShapeRole::Tab))
         {
             node_theme
                 .spacing()
@@ -540,7 +581,7 @@ impl SelectionOptionVisual {
             };
             (extent, gap)
         });
-        crate::layout_engine::parts::selection_option_parts(
+        selection_option_parts(
             self.indicator
                 .then(|| (self.size.indicator_size(), self.size.indicator_gap())),
             icon,
@@ -615,7 +656,7 @@ impl crate::WidgetVisual for SelectionOptionVisual {
             world,
             crate::layout_engine::Size::new(text.width, text.height),
         );
-        Some(crate::layout_engine::parts::selection_option_row(
+        Some(selection_option_row(
             content,
             inputs,
             world.selection_option_icon_line(id),
@@ -1030,16 +1071,17 @@ pub(crate) fn selection_chrome_style(
     }
     NodeStyle {
         layout: Arc::new(layout),
-        background,
-        border,
-        control_height: (!vertical).then_some(nana_ui_core::ControlHeight::Exact(size)),
         // A segmented control is a control, so by default it takes the
         // controls' step like Button and TextInput; the theme's shape recipe
         // decides (`ShapeRole::Segmented`).
-        shape: matches!(chrome, SelectionChrome::Segmented)
-            .then_some(nana_ui_core::ShapeRole::Segmented),
         ..NodeStyle::default()
     }
+    .with_background(background)
+    .with_border_role(border)
+    .with_control_height((!vertical).then_some(nana_ui_core::ControlHeight::Exact(size)))
+    .with_shape(
+        matches!(chrome, SelectionChrome::Segmented).then_some(nana_ui_core::ShapeRole::Segmented),
+    )
 }
 
 fn segmented_option_style(size: ControlSize, chrome: SelectionChrome, fill: bool) -> NodeStyle {
@@ -1104,16 +1146,6 @@ fn segmented_option_style(size: ControlSize, chrome: SelectionChrome, fill: bool
         // A tab and a radio row stand alone, so the recipe gives their step.
         // A segmented pill has no role: it is cut from its track's corner at
         // projection.
-        shape: match chrome {
-            SelectionChrome::Segmented => None,
-            SelectionChrome::Tabs => Some(nana_ui_core::ShapeRole::Tab),
-            SelectionChrome::Radio => Some(nana_ui_core::ShapeRole::RadioRow),
-        },
-        foreground: Some(if radio {
-            SemanticColorRole::Text
-        } else {
-            SemanticColorRole::Muted
-        }),
         interaction: InteractionStyle {
             selected,
             selected_hovered: SemanticPaint {
@@ -1155,10 +1187,22 @@ fn segmented_option_style(size: ControlSize, chrome: SelectionChrome, fill: bool
             TextHorizontalAlignment::Center
         },
         text_vertical_alignment: TextVerticalAlignment::Center,
-        control_height: (!matches!(chrome, SelectionChrome::Segmented))
-            .then_some(nana_ui_core::ControlHeight::Exact(size)),
         ..NodeStyle::default()
     }
+    .with_shape(match chrome {
+        SelectionChrome::Segmented => None,
+        SelectionChrome::Tabs => Some(nana_ui_core::ShapeRole::Tab),
+        SelectionChrome::Radio => Some(nana_ui_core::ShapeRole::RadioRow),
+    })
+    .with_foreground(Some(if radio {
+        SemanticColorRole::Text
+    } else {
+        SemanticColorRole::Muted
+    }))
+    .with_control_height(
+        (!matches!(chrome, SelectionChrome::Segmented))
+            .then_some(nana_ui_core::ControlHeight::Exact(size)),
+    )
 }
 
 impl ComponentView for SegmentedOption {
@@ -1326,7 +1370,7 @@ impl ComponentView for SegmentedOption {
                 let tabs_recipe = node_theme.recipes().tabs();
                 layout.font_weight = Some(node_theme.typography().weight(tabs_recipe.font_weight));
                 crate::theme_intent::weight(layout, tabs_recipe.font_weight);
-                effective_style.foreground = Some(tabs_recipe.foreground);
+                effective_style.set_foreground(Some(tabs_recipe.foreground));
                 let interaction = &mut effective_style.interaction;
                 interaction.hovered.foreground = Some(tabs_recipe.hover_foreground);
                 interaction.hovered.background = Some(tabs_recipe.hover_background);
@@ -1434,16 +1478,19 @@ mod tests {
             );
             let control = SegmentedControl::new().size(size).wrap(false);
             assert_eq!(
-                control.style.control_height,
+                control.style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Exact(size))
             );
             // Wrapping (the default) floors the height at the same step.
             assert_eq!(
-                SegmentedControl::new().size(size).style.control_height,
+                SegmentedControl::new()
+                    .size(size)
+                    .style
+                    .control_height_step(),
                 Some(nana_ui_core::ControlHeight::Min(size))
             );
             assert_eq!(
-                control.style.shape,
+                control.style.shape_role(),
                 Some(nana_ui_core::ShapeRole::Segmented)
             );
             assert_eq!(control.style.layout.border_width, Some(1.0));
@@ -1458,7 +1505,7 @@ mod tests {
         assert_eq!(tabs.size, ControlSize::Small);
         assert_eq!(tabs.style.layout.border_width, Some(0.0));
         assert_eq!(tabs.style.layout.gap, Some(LengthSpec::Px(4.0)));
-        assert!(tabs.style.background.is_none());
+        assert!(tabs.style.background_role().is_none());
         assert_eq!(tabs.node_kind(), NodeKind::Element { tag: "tabs".into() });
 
         let option = SegmentedOption::new("Preview").surface(
@@ -1467,7 +1514,7 @@ mod tests {
             false,
         );
         assert_eq!(
-            option.style.control_height,
+            option.style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small))
         );
         assert_eq!(option.node_kind(), NodeKind::Element { tag: "tab".into() });
@@ -1521,7 +1568,7 @@ mod tests {
         assert_eq!(group.style.layout.direction, Some(FlexDirection::Column));
         assert_eq!(group.style.layout.height, Some(LengthSpec::Shrink));
         assert_eq!(group.style.layout.border_width, Some(0.0));
-        assert!(group.style.background.is_none());
+        assert!(group.style.background_role().is_none());
 
         for size in [ControlSize::Small, ControlSize::Medium, ControlSize::Large] {
             let option =
@@ -1532,7 +1579,7 @@ mod tests {
                 Some(LengthSpec::Px(nana_ui_core::RADIO_ROW_INSET))
             );
             assert_eq!(
-                option.style.control_height,
+                option.style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Exact(size))
             );
             assert_eq!(option.style.layout.justify_content, JustifySpec::Start);

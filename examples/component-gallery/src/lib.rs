@@ -11,7 +11,7 @@ use nana_ui::command::{
     KeymapState,
 };
 use nana_ui::dialog::{DialogClosePolicy, DialogCloseTrigger};
-use nana_ui::icons::Icon;
+use nana_ui::icons::Icons;
 use nana_ui::layout::{
     RegionId, RegionPlacement, RegionRole, RegionScope, RegionState, WorkspaceLayout,
 };
@@ -28,8 +28,8 @@ use nana_ui::runtime::{
     PaneChromeActionKind, RuntimeDocument, UiScene,
 };
 use nana_ui::settings::{
-    AppearanceSettings, BackdropTarget, SettingsModel, SettingsState, SettingsTab, SettingsTabId,
-    WindowMaterialMode,
+    AppearanceSettings, AppearanceSettingsStoreExt as _, BackdropTarget, SettingsModel,
+    SettingsState, SettingsTab, SettingsTabId, WindowMaterialMode,
 };
 use nana_ui::theme::{ThemeAppearance, ThemeTokens};
 use nana_ui::window_chrome::{WindowChromeEvent, WindowChromeState};
@@ -1771,10 +1771,10 @@ fn gallery_calendar_model() -> CalendarHeatmapModel {
 fn gallery_context_items() -> Vec<ContextMenuItem> {
     vec![
         ContextMenuItem::new("project", "项目操作"),
-        ContextMenuItem::new("project/duplicate", "复制项目").icon(Icon::Add),
-        ContextMenuItem::new("project/rename", "重命名项目").icon(Icon::File),
+        ContextMenuItem::new("project/duplicate", "复制项目").icon(Icons::Add),
+        ContextMenuItem::new("project/rename", "重命名项目").icon(Icons::File),
         ContextMenuItem::new("remove", "移除项目")
-            .icon(Icon::Close)
+            .icon(Icons::Close)
             .danger(true),
     ]
 }
@@ -1848,9 +1848,9 @@ fn settings_model() -> SettingsModel {
     SettingsModel::new(
         "appearance",
         [
-            SettingsTab::new("appearance", "外观").icon(Icon::Appearance),
-            SettingsTab::new("workspace", "工作区").icon(Icon::Workspace),
-            SettingsTab::new("about", "关于").icon(Icon::About),
+            SettingsTab::new("appearance", "外观").icon(Icons::Appearance),
+            SettingsTab::new("workspace", "工作区").icon(Icons::Workspace),
+            SettingsTab::new("about", "关于").icon(Icons::About),
         ],
     )
     .expect("gallery settings model is valid")

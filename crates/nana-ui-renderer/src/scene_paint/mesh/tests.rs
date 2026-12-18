@@ -1,0 +1,1952 @@
+//! Unit tests for scene_paint::mesh.
+
+use scene_paint::clip::{IDENTITY_AFFINE, invert_affine, transform_point};
+
+use super::arena::*;
+use super::pipeline::*;
+use super::stroke::*;
+use super::*;
+use crate::scene_paint;
+
+fn capsule_distance(point: [f32; 2], p0: [f32; 2], p1: [f32; 2]) -> f32 {
+    let pa = [point[0] - p0[0], point[1] - p0[1]];
+    let ba = [p1[0] - p0[0], p1[1] - p0[1]];
+    let denom = ba[0] * ba[0] + ba[1] * ba[1];
+    let t = if denom <= f32::EPSILON {
+        0.0
+    } else {
+        ((pa[0] * ba[0] + pa[1] * ba[1]) / denom).clamp(0.0, 1.0)
+    };
+    let closest = [p0[0] + ba[0] * t, p0[1] + ba[1] * t];
+    (point[0] - closest[0]).hypot(point[1] - closest[1])
+}
+
+#[test]
+fn one_segment_emits_one_instance() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [10.0, 0.0]],
+        4.0,
+        &[],
+        StrokeCap::Round,
+        [1.0, 0.0, 0.0, 1.0],
+    );
+    assert_eq!(instances.len(), 1);
+    assert_eq!(instances[0].p0, [0.0, 0.0]);
+    assert_eq!(instances[0].p1, [10.0, 0.0]);
+    assert_eq!(instances[0].radii, [2.0, 2.0]);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Round)
+    );
+    assert_eq!(instances[0].affine, IDENTITY_AFFINE);
+    assert_eq!(std::mem::size_of::<MeshInstance>(), 88);
+    let pad = 2.0 + STROKE_AA_FRINGE;
+    let corner = covering_corner(
+        instances[0].p0,
+        instances[0].p1,
+        2.0,
+        2.0,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [-1.0, -1.0],
+    )
+    .expect("quad");
+    assert!(corner[0] <= -pad + 1e-4);
+    assert!(corner[1] <= -pad + 1e-4);
+}
+
+#[test]
+fn zero_length_and_empty_strokes_emit_nothing() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[3.0, 3.0], [3.0, 3.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    assert!(instances.is_empty());
+    append_stroke_instances(
+        &mut instances,
+        &[[1.0, 1.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert!(instances.is_empty());
+}
+
+#[test]
+fn two_segments_share_an_endpoint_disc() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [0.0, 0.0, 1.0, 1.0],
+    );
+    assert_eq!(instances.len(), 2);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Round)
+    );
+    assert_eq!(
+        instances[1].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    let join = [8.0, 0.0];
+    let first = capsule_distance(join, instances[0].p0, instances[0].p1);
+    assert!(first <= instances[0].radii[1] + 1e-5);
+    assert!(
+        sd_stroke(
+            join,
+            instances[1].p0,
+            instances[1].p1,
+            instances[1].radii[0],
+            instances[1].radii[1],
+            StrokeCap::Butt,
+            StrokeCap::Round,
+        ) <= 1e-5,
+        "join stays on the first segment's end disc, not a second start disc"
+    );
+}
+
+#[test]
+fn capsule_covers_midline_and_rejects_far_normal() {
+    let p0 = [0.0, 0.0];
+    let p1 = [20.0, 0.0];
+    let radius = 1.5;
+    assert!(capsule_distance([10.0, 0.0], p0, p1) < radius);
+    assert!(capsule_distance([0.0, 0.0], p0, p1) < radius);
+    assert!(capsule_distance([-0.5, 0.0], p0, p1) < radius);
+    assert!(capsule_distance([10.0, 4.0], p0, p1) > radius);
+    let outside_corner = covering_corner(
+        p0,
+        p1,
+        radius,
+        radius,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [-1.0, -1.0],
+    )
+    .expect("quad");
+    assert!(
+        capsule_distance(outside_corner, p0, p1) > radius,
+        "covering-quad corner must be discarded by the capsule, got {}",
+        capsule_distance(outside_corner, p0, p1)
+    );
+}
+
+#[test]
+fn affine_scales_radius_and_moves_endpoints() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [4.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    let affine = [2.0, 0.0, 0.0, 2.0, 5.0, 7.0];
+    apply_affine_to_instances(&mut instances, 0, affine);
+    assert_eq!(instances[0].p0, [0.0, 0.0]);
+    assert_eq!(instances[0].p1, [4.0, 0.0]);
+    assert_eq!(instances[0].radii, [1.0, 1.0]);
+    assert_eq!(instances[0].affine, affine);
+    let world0 = transform_point(affine, instances[0].p0[0], instances[0].p0[1]);
+    let world1 = transform_point(affine, instances[0].p1[0], instances[0].p1[1]);
+    assert!((world0[0] - 5.0).abs() < 1e-5);
+    assert!((world0[1] - 7.0).abs() < 1e-5);
+    assert!((world1[0] - 13.0).abs() < 1e-5);
+    let inv = invert_affine(affine).expect("invert");
+    let back = transform_point(inv, world0[0], world0[1]);
+    assert!((back[0]).abs() < 1e-5);
+    assert!((back[1]).abs() < 1e-5);
+    let world_edge = transform_point(affine, 2.0, 1.0);
+    assert!(
+        (world_edge[1] - 9.0).abs() < 1e-5,
+        "uniform scale 2 maps local radius 1 to world radius 2, got {world_edge:?}"
+    );
+}
+
+#[test]
+fn affine_non_uniform_scale_covers_the_stretched_ellipse() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [4.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    // Local disc r=1; affine maps it to ellipse 2 × 0.5, not a min-axis disc.
+    let affine = [2.0, 0.0, 0.0, 0.5, 5.0, 7.0];
+    apply_affine_to_instances(&mut instances, 0, affine);
+    assert_eq!(instances[0].p0, [0.0, 0.0]);
+    assert_eq!(instances[0].p1, [4.0, 0.0]);
+    assert_eq!(instances[0].radii, [1.0, 1.0]);
+    assert_eq!(instances[0].affine, affine);
+    let inv = invert_affine(affine).expect("invert");
+    // Local (−0.5, 0) is inside the start disc; world (4, 7) is outside a
+    // baked min-axis disc of 0.5.
+    let world_stretched = transform_point(affine, -0.5, 0.0);
+    assert!((world_stretched[0] - 4.0).abs() < 1e-5);
+    assert!((world_stretched[1] - 7.0).abs() < 1e-5);
+    let local = transform_point(inv, world_stretched[0], world_stretched[1]);
+    assert!(
+        sd_stroke(
+            local,
+            instances[0].p0,
+            instances[0].p1,
+            instances[0].radii[0],
+            instances[0].radii[1],
+            StrokeCap::Round,
+            StrokeCap::Round,
+        ) < 0.0,
+        "stretched-axis sample must stay inside the local disc SDF"
+    );
+    let local_end = covering_with_fringe(
+        instances[0].p0,
+        instances[0].p1,
+        instances[0].radii[0],
+        instances[0].radii[1],
+        StrokeCap::Round,
+        StrokeCap::Round,
+        local_aa_fringe([2.0, 0.0, 0.0, 0.5], 1.0),
+        [-1.0, 0.0],
+    )
+    .expect("quad");
+    let world_cover = transform_point(affine, local_end[0], local_end[1]);
+    let p0_world = transform_point(affine, 0.0, 0.0);
+    let ellipse_along_x = instances[0].radii[0] * 2.0;
+    assert!(
+        world_cover[0] <= p0_world[0] - ellipse_along_x + 1e-4,
+        "covering quad must enclose the stretched ellipse, cover={} p0={} extent={}",
+        world_cover[0],
+        p0_world[0],
+        ellipse_along_x
+    );
+    let fringe = local_aa_fringe([2.0, 0.0, 0.0, 0.5], 1.0);
+    assert!(
+        world_cover[0] <= p0_world[0] - ellipse_along_x - fringe * 2.0 + 1e-3,
+        "1/σ_min local pad must survive the stretch, cover={} expected<={}",
+        world_cover[0],
+        p0_world[0] - ellipse_along_x - fringe * 2.0
+    );
+}
+
+#[test]
+fn affine_rotation_does_not_change_radius() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [4.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    // 90° CCW: (x, y) -> (-y, x). Rotation lives in the affine; local
+    // radii stay 1 so isotropic scale of the disc is unchanged.
+    let affine = [0.0, 1.0, -1.0, 0.0, 0.0, 0.0];
+    apply_affine_to_instances(&mut instances, 0, affine);
+    assert_eq!(instances[0].p0, [0.0, 0.0]);
+    assert_eq!(instances[0].p1, [4.0, 0.0]);
+    assert_eq!(instances[0].radii, [1.0, 1.0]);
+    assert_eq!(instances[0].affine, affine);
+    let world1 = transform_point(affine, instances[0].p1[0], instances[0].p1[1]);
+    assert!((world1[0]).abs() < 1e-5);
+    assert!((world1[1] - 4.0).abs() < 1e-5);
+}
+
+#[test]
+fn per_point_widths_emit_tapered_radii() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0]],
+        2.0,
+        &[8.0, 2.0, 4.0],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert_eq!(instances.len(), 2);
+    assert_eq!(instances[0].radii, [4.0, 1.0]);
+    assert_eq!(instances[1].radii, [1.0, 2.0]);
+}
+
+#[test]
+fn mismatched_widths_fall_back_to_uniform_width() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [4.0, 0.0]],
+        6.0,
+        &[1.0],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert_eq!(instances[0].radii, [3.0, 3.0]);
+}
+
+#[test]
+fn variable_capsule_matches_constant_radius() {
+    let p0 = [0.0, 0.0];
+    let p1 = [16.0, 0.0];
+    let radius = 2.0;
+    for point in [[8.0, 0.0], [0.0, 0.0], [16.0, 1.0], [8.0, 3.0], [-1.0, 0.0]] {
+        let constant = capsule_distance(point, p0, p1) - radius;
+        let variable = sd_variable_capsule(point, p0, p1, radius, radius);
+        assert!(
+            (constant - variable).abs() < 2e-4,
+            "point {point:?}: constant {constant} vs variable {variable}"
+        );
+    }
+}
+
+#[test]
+fn variable_capsule_keeps_large_end_and_thins() {
+    let p0 = [0.0, 0.0];
+    let p1 = [20.0, 0.0];
+    assert!(sd_variable_capsule([0.0, 3.0], p0, p1, 4.0, 1.0) < 0.0);
+    assert!(sd_variable_capsule([20.0, 0.4], p0, p1, 4.0, 1.0) < 0.0);
+    assert!(sd_variable_capsule([20.0, 2.0], p0, p1, 4.0, 1.0) > 0.0);
+    assert!(sd_variable_capsule([10.0, 0.0], p0, p1, 4.0, 1.0) < 0.0);
+}
+
+#[test]
+fn variable_capsule_uses_external_tangents() {
+    let p0 = [0.0, 0.0];
+    let p1 = [10.0, 0.0];
+    // Naive centerline lerp at x=5 is mix(4,1,0.5)=2.5. The hull's
+    // external tangent sits farther out (~2.62), so this point is inside.
+    assert!(sd_variable_capsule([5.0, 2.55], p0, p1, 4.0, 1.0) < 0.0);
+    assert!(sd_variable_capsule([5.0, 3.5], p0, p1, 4.0, 1.0) > 0.0);
+}
+
+#[test]
+fn variable_capsule_larger_disc_contains_smaller() {
+    let p0 = [0.0, 0.0];
+    let p1 = [5.0, 0.0];
+    assert!(sd_variable_capsule([5.0, 6.0], p0, p1, 10.0, 1.0) < 0.0);
+    assert!(sd_variable_capsule([0.0, 9.5], p0, p1, 10.0, 1.0) < 0.0);
+    assert!(sd_variable_capsule([0.0, 11.0], p0, p1, 10.0, 1.0) > 0.0);
+    assert!(sd_variable_capsule([8.0, 0.0], p0, p1, 10.0, 1.0) < 0.0);
+}
+
+#[test]
+fn butt_cap_cuts_the_endpoint_disc() {
+    let p0 = [0.0, 0.0];
+    let p1 = [20.0, 0.0];
+    let radius = 2.0;
+    assert!(
+        sd_stroke(
+            [10.0, 0.0],
+            p0,
+            p1,
+            radius,
+            radius,
+            StrokeCap::Butt,
+            StrokeCap::Butt
+        ) < 0.0
+    );
+    assert!(
+        sd_stroke(
+            [0.0, 0.0],
+            p0,
+            p1,
+            radius,
+            radius,
+            StrokeCap::Butt,
+            StrokeCap::Butt
+        ) <= 1e-5
+    );
+    assert!(
+        sd_stroke(
+            [-0.5, 0.0],
+            p0,
+            p1,
+            radius,
+            radius,
+            StrokeCap::Butt,
+            StrokeCap::Butt
+        ) > 0.0,
+        "butt must reject the round-cap disc past the start"
+    );
+    assert!(capsule_distance([-0.5, 0.0], p0, p1) < radius);
+    let butt_corner = covering_corner(
+        p0,
+        p1,
+        radius,
+        radius,
+        StrokeCap::Butt,
+        StrokeCap::Butt,
+        [-1.0, 0.0],
+    )
+    .expect("quad");
+    assert!(
+        butt_corner[0] > -radius,
+        "butt covering quad must not extend a full radius past the start, got {}",
+        butt_corner[0]
+    );
+}
+
+#[test]
+fn tapered_covering_quad_contains_external_tangents() {
+    let p0 = [0.0, 0.0];
+    let p1 = [10.0, 0.0];
+    let r0 = 4.0;
+    let r1 = 1.0;
+    let thick = covering_corner(
+        p0,
+        p1,
+        r0,
+        r1,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [-1.0, 1.0],
+    )
+    .expect("quad");
+    let thin = covering_corner(
+        p0,
+        p1,
+        r0,
+        r1,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [1.0, 1.0],
+    )
+    .expect("quad");
+    assert!(
+        thick[1] >= r0 + STROKE_AA_FRINGE - 1e-4,
+        "start corner must cover the large disc, got {}",
+        thick[1]
+    );
+    let span = thin[0] - thick[0];
+    for x in [0.0, 5.0, 10.0] {
+        let t = (x - thick[0]) / span;
+        let cover_y = thick[1] + t * (thin[1] - thick[1]);
+        let distance = sd_variable_capsule([x, cover_y], p0, p1, r0, r1);
+        assert!(
+            distance >= -1e-3,
+            "covering edge at x={x} must not sit inside the hull, sd={distance}"
+        );
+    }
+    let t0 = (0.0 - thick[0]) / span;
+    let cover_at_start = thick[1] + t0 * (thin[1] - thick[1]);
+    assert!(
+        cover_at_start >= r0 + STROKE_AA_FRINGE - 1e-3,
+        "expanded start disc must stay inside the trapezoid, got {cover_at_start}"
+    );
+    let t1 = (10.0 - thick[0]) / span;
+    let cover_at_end = thick[1] + t1 * (thin[1] - thick[1]);
+    assert!(
+        cover_at_end >= r1 + STROKE_AA_FRINGE - 1e-3,
+        "expanded end disc must stay inside the trapezoid, got {cover_at_end}"
+    );
+
+    let uniform0 = covering_corner(
+        p0,
+        p1,
+        2.0,
+        2.0,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [-1.0, 1.0],
+    )
+    .expect("quad");
+    let uniform1 = covering_corner(
+        p0,
+        p1,
+        2.0,
+        2.0,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [1.0, 1.0],
+    )
+    .expect("quad");
+    assert!((uniform0[1] - (2.0 + STROKE_AA_FRINGE)).abs() < 1e-4);
+    assert!((uniform1[1] - (2.0 + STROKE_AA_FRINGE)).abs() < 1e-4);
+}
+
+#[test]
+fn covering_quad_contains_larger_disc_when_nested() {
+    let far = covering_corner(
+        [0.0, 0.0],
+        [5.0, 0.0],
+        10.0,
+        1.0,
+        StrokeCap::Round,
+        StrokeCap::Round,
+        [1.0, 1.0],
+    )
+    .expect("quad");
+    assert!(
+        far[0] >= 10.0 + STROKE_AA_FRINGE - 1e-3,
+        "nested larger disc must cover past the small end, got {}",
+        far[0]
+    );
+    assert!(
+        far[1] >= 10.0 + STROKE_AA_FRINGE - 1e-3,
+        "nested larger disc must keep its radius, got {}",
+        far[1]
+    );
+}
+
+#[test]
+fn interior_round_join_omits_the_second_start_disc() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 8.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert_eq!(instances.len(), 3);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Round)
+    );
+    assert_eq!(
+        instances[1].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    assert_eq!(
+        instances[2].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+}
+
+#[test]
+fn closed_round_polyline_shares_one_disc_at_the_close() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert_eq!(instances.len(), 3);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    assert_eq!(
+        instances[1].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    assert_eq!(
+        instances[2].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    let close = [0.0, 0.0];
+    assert!(
+        sd_stroke(
+            close,
+            instances[2].p0,
+            instances[2].p1,
+            instances[2].radii[0],
+            instances[2].radii[1],
+            StrokeCap::Butt,
+            StrokeCap::Round,
+        ) <= 1e-5,
+        "last end disc covers the close vertex"
+    );
+    assert!(
+        sd_stroke(
+            [-0.5, 0.0],
+            instances[0].p0,
+            instances[0].p1,
+            instances[0].radii[0],
+            instances[0].radii[1],
+            StrokeCap::Butt,
+            StrokeCap::Round,
+        ) > 0.0,
+        "first start is Butt: no second disc past the close"
+    );
+}
+
+#[test]
+fn closed_butt_polyline_keeps_both_close_ends_butt() {
+    let mut instances = Vec::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Butt,
+        [1.0; 4],
+    );
+    assert_eq!(instances.len(), 3);
+    let butt = pack_caps(StrokeCap::Butt, StrokeCap::Butt);
+    assert!(
+        instances
+            .iter()
+            .all(|instance| instance.packed_caps == butt)
+    );
+    assert!(
+        sd_stroke(
+            [-0.5, 0.0],
+            instances[0].p0,
+            instances[0].p1,
+            1.0,
+            1.0,
+            StrokeCap::Butt,
+            StrokeCap::Butt,
+        ) > 0.0
+    );
+    assert!(
+        sd_stroke(
+            [-0.5, 0.0],
+            instances[2].p0,
+            instances[2].p1,
+            1.0,
+            1.0,
+            StrokeCap::Butt,
+            StrokeCap::Butt,
+        ) > 0.0
+    );
+}
+
+#[test]
+fn open_polyline_keeps_two_end_caps() {
+    let mut closed = Vec::new();
+    append_stroke_instances(
+        &mut closed,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    let mut open = Vec::new();
+    append_stroke_instances(
+        &mut open,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert_eq!(open.len(), 2);
+    assert_eq!(
+        open[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Round)
+    );
+    assert_eq!(
+        open[1].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    assert_ne!(open[0].packed_caps, closed[0].packed_caps);
+}
+
+#[test]
+fn duplicate_close_vertex_is_skipped_and_still_closed() {
+    let mut closed = Vec::new();
+    append_stroke_instances(
+        &mut closed,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    let mut duplicate = Vec::new();
+    append_stroke_instances(
+        &mut duplicate,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 0.0], [0.0, 0.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    assert_eq!(duplicate, closed);
+    assert_eq!(duplicate.len(), 3);
+    assert_eq!(
+        duplicate[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    assert_eq!(
+        duplicate[2].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+}
+
+#[test]
+fn closed_square_polyline_butts_the_close_instead_of_double_expand() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 0.0]],
+        solid_style(4.0, &[], StrokeCap::Square),
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 3);
+    assert_eq!(instances[0].p0, [0.0, 0.0]);
+    assert_eq!(instances[2].p1, [0.0, 0.0]);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    assert_eq!(
+        instances[2].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Butt)
+    );
+}
+
+fn solid_style<'a>(width: f32, widths: &'a [f32], cap: StrokeCap) -> StrokeStyle<'a> {
+    StrokeStyle {
+        width,
+        widths,
+        cap,
+        dash: &[],
+        dash_offset: 0.0,
+        colors: &[],
+    }
+}
+
+#[test]
+fn unused_attributes_match_legacy_solid_emit() {
+    let points = [[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]];
+    let color = [1.0, 0.0, 0.0, 1.0];
+    let mut legacy = Vec::new();
+    append_stroke_instances(&mut legacy, &points, 2.0, &[], StrokeCap::Round, color);
+    let mut via_style = Vec::new();
+    emit_stroke_instances(
+        &mut via_style,
+        &points,
+        solid_style(2.0, &[], StrokeCap::Round),
+        color,
+        0.0,
+    );
+    assert_eq!(
+        via_style, legacy,
+        "empty dash/colors and Round must reuse the solid instance loop"
+    );
+    emit_stroke_instances(
+        &mut via_style,
+        &points,
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[-4.0, 2.0],
+            dash_offset: 3.0,
+            colors: &[[0.0, 1.0, 0.0, 1.0]],
+        },
+        color,
+        0.0,
+    );
+    assert_eq!(
+        via_style[legacy.len()..],
+        legacy,
+        "invalid dash and mismatched colors must stay on the solid emit"
+    );
+}
+
+#[test]
+fn square_cap_expands_endpoints_onto_the_butt_gpu_path() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [10.0, 0.0]],
+        solid_style(4.0, &[], StrokeCap::Square),
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 1);
+    assert!((instances[0].p0[0] + 2.0).abs() < 1e-5);
+    assert!((instances[0].p1[0] - 12.0).abs() < 1e-5);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Butt)
+    );
+    assert!(
+        sd_stroke(
+            [-1.5, 1.5],
+            [0.0, 0.0],
+            [10.0, 0.0],
+            2.0,
+            2.0,
+            StrokeCap::Square,
+            StrokeCap::Square,
+        ) < 0.0
+    );
+    assert!(
+        sd_stroke(
+            [-1.5, 1.5],
+            [0.0, 0.0],
+            [10.0, 0.0],
+            2.0,
+            2.0,
+            StrokeCap::Round,
+            StrokeCap::Round,
+        ) > 0.0
+    );
+    assert!(
+        sd_stroke(
+            [-2.5, 0.0],
+            [0.0, 0.0],
+            [10.0, 0.0],
+            2.0,
+            2.0,
+            StrokeCap::Square,
+            StrokeCap::Square,
+        ) > 0.0
+    );
+}
+
+#[test]
+fn dash_emits_only_on_segments() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [40.0, 0.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Butt,
+            dash: &[10.0, 10.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 2);
+    assert_eq!(instances[0].p0, [0.0, 0.0]);
+    assert!((instances[0].p1[0] - 10.0).abs() < 1e-4);
+    assert!((instances[1].p0[0] - 20.0).abs() < 1e-4);
+    assert!((instances[1].p1[0] - 30.0).abs() < 1e-4);
+}
+
+fn dashed_line_style() -> StrokeStyle<'static> {
+    StrokeStyle {
+        width: 2.0,
+        widths: &[],
+        cap: StrokeCap::Butt,
+        dash: &[10.0, 10.0],
+        dash_offset: 0.0,
+        colors: &[],
+    }
+}
+
+#[test]
+fn path_length_twice_geometry_halves_dash_period() {
+    // 40px line, dash 10,10 → two on-segments. path_length = 80 maps
+    // geometric s → 2s (dashes in pathLength units), so on-dashes are
+    // 5px and four on-segments cover the line.
+    let points = [[0.0, 0.0], [40.0, 0.0]];
+    let mut geometric = Vec::new();
+    emit_stroke_instances(&mut geometric, &points, dashed_line_style(), [1.0; 4], 0.0);
+    assert_eq!(geometric.len(), 2);
+    let mut scaled = Vec::new();
+    emit_stroke_instances(&mut scaled, &points, dashed_line_style(), [1.0; 4], 80.0);
+    assert_eq!(scaled.len(), 4);
+    assert_eq!(scaled[0].p0, [0.0, 0.0]);
+    assert!((scaled[0].p1[0] - 5.0).abs() < 1e-4);
+    assert!((scaled[1].p0[0] - 10.0).abs() < 1e-4);
+    assert!((scaled[1].p1[0] - 15.0).abs() < 1e-4);
+    assert!((scaled[2].p0[0] - 20.0).abs() < 1e-4);
+    assert!((scaled[2].p1[0] - 25.0).abs() < 1e-4);
+    assert!((scaled[3].p0[0] - 30.0).abs() < 1e-4);
+    assert!((scaled[3].p1[0] - 35.0).abs() < 1e-4);
+}
+
+#[test]
+fn unset_path_length_keeps_geometric_dash() {
+    let points = [[0.0, 0.0], [40.0, 0.0]];
+    let mut baseline = Vec::new();
+    emit_stroke_instances(&mut baseline, &points, dashed_line_style(), [1.0; 4], 0.0);
+    for path_length in [0.0, -8.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut instances = Vec::new();
+        emit_stroke_instances(
+            &mut instances,
+            &points,
+            dashed_line_style(),
+            [1.0; 4],
+            path_length,
+        );
+        assert_eq!(
+            instances, baseline,
+            "path_length {path_length} must match geometric dash"
+        );
+    }
+}
+
+#[test]
+fn solid_stroke_ignores_path_length() {
+    let points = [[0.0, 0.0], [40.0, 0.0]];
+    let color = [1.0; 4];
+    let mut geometric = Vec::new();
+    emit_stroke_instances(
+        &mut geometric,
+        &points,
+        solid_style(2.0, &[], StrokeCap::Round),
+        color,
+        0.0,
+    );
+    let mut scaled = Vec::new();
+    emit_stroke_instances(
+        &mut scaled,
+        &points,
+        solid_style(2.0, &[], StrokeCap::Round),
+        color,
+        80.0,
+    );
+    assert_eq!(scaled, geometric);
+}
+
+#[test]
+fn odd_dash_repeats_and_zero_pattern_emits_nothing() {
+    let mut odd = Vec::new();
+    emit_stroke_instances(
+        &mut odd,
+        &[[0.0, 0.0], [40.0, 0.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Butt,
+            dash: &[10.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(odd.len(), 2);
+    let mut empty = Vec::new();
+    emit_stroke_instances(
+        &mut empty,
+        &[[0.0, 0.0], [40.0, 0.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[0.0, 0.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert!(empty.is_empty());
+}
+
+#[test]
+fn continuous_dash_keeps_join_once_across_vertices() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[100.0, 4.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 2);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Butt)
+    );
+    assert_eq!(
+        instances[1].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+}
+
+#[test]
+fn dash_mid_segment_uses_stroke_cap() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [40.0, 0.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[10.0, 10.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 2);
+    let round = pack_caps(StrokeCap::Round, StrokeCap::Round);
+    assert_eq!(instances[0].packed_caps, round);
+    assert_eq!(instances[1].packed_caps, round);
+    assert!((instances[1].p0[0] - 20.0).abs() < 1e-4);
+    assert!((instances[1].p1[0] - 30.0).abs() < 1e-4);
+}
+
+#[test]
+fn continuous_dash_skips_zero_length_like_solid() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 0.0], [8.0, 8.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[100.0, 4.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 2);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Butt)
+    );
+    assert_eq!(
+        instances[1].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+}
+
+#[test]
+fn dash_square_cap_expands_open_ends_onto_butt() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [40.0, 0.0]],
+        StrokeStyle {
+            width: 4.0,
+            widths: &[],
+            cap: StrokeCap::Square,
+            dash: &[10.0, 10.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 2);
+    assert!((instances[0].p0[0] + 2.0).abs() < 1e-5);
+    assert!((instances[0].p1[0] - 12.0).abs() < 1e-5);
+    assert!((instances[1].p0[0] - 18.0).abs() < 1e-5);
+    assert!((instances[1].p1[0] - 32.0).abs() < 1e-5);
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Butt)
+    );
+}
+
+#[test]
+fn closed_dash_butts_once_when_on_across_the_close() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0], [0.0, 0.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[100.0, 4.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert_eq!(instances.len(), 3);
+    let butt = pack_caps(StrokeCap::Butt, StrokeCap::Butt);
+    assert!(
+        instances
+            .iter()
+            .all(|instance| instance.packed_caps == butt),
+        "ON dash wrapping the close Butt-joins like other vertices"
+    );
+}
+
+#[test]
+fn closed_dash_first_start_is_butt_when_wrap_on() {
+    // Square length 40. Pattern [9, 7] cycle 16: ON at s=0 and at s=40−
+    // (40 % 16 = 8, still in the 9 ON). First slice is 0..9 on the first
+    // edge, so start Butt is wrap, not an interior vertex join.
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [0.0, 0.0],
+        ],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[9.0, 7.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert!(
+        !instances.is_empty(),
+        "wrap-ON closed dash still emits slices"
+    );
+    assert_eq!(
+        instances[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round),
+        "first drawable start is Butt so the close shares one disc"
+    );
+    assert!((instances[0].p0[0]).abs() < 1e-4 && (instances[0].p0[1]).abs() < 1e-4);
+    assert!((instances[0].p1[0] - 9.0).abs() < 1e-4);
+    let last = instances.last().expect("last slice");
+    assert_eq!(
+        last.packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Butt),
+        "last drawable end is Butt when wrap ON"
+    );
+    assert!((last.p1[0]).abs() < 1e-4 && (last.p1[1]).abs() < 1e-4);
+}
+
+#[test]
+fn closed_dash_gap_at_close_uses_stroke_cap() {
+    // Cycle 10 on length 40: s=0 is ON, s=40− is OFF (last interval).
+    // Open dash ends at the close use Round, same as a mid-segment cut.
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [0.0, 0.0],
+        ],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[6.0, 4.0],
+            dash_offset: 0.0,
+            colors: &[],
+        },
+        [1.0; 4],
+        0.0,
+    );
+    assert!(!instances.is_empty(), "gap at close still emits ON slices");
+    let round = pack_caps(StrokeCap::Round, StrokeCap::Round);
+    assert_eq!(
+        instances[0].packed_caps, round,
+        "first start is the stroke cap when the close is a gap"
+    );
+    assert_eq!(
+        instances.last().expect("last slice").packed_caps,
+        round,
+        "last ON end is the stroke cap when it does not wrap"
+    );
+}
+
+#[test]
+fn closed_dash_offset_shifts_wrap_join() {
+    let points = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ];
+    let style = |dash_offset: f32| StrokeStyle {
+        width: 2.0,
+        widths: &[],
+        cap: StrokeCap::Round,
+        dash: &[6.0, 4.0],
+        dash_offset,
+        colors: &[],
+    };
+    let mut no_wrap = Vec::new();
+    emit_stroke_instances(&mut no_wrap, &points, style(0.0), [1.0; 4], 0.0);
+    assert_eq!(
+        no_wrap[0].packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Round)
+    );
+
+    let mut wrap = Vec::new();
+    emit_stroke_instances(&mut wrap, &points, style(2.0), [1.0; 4], 0.0);
+    assert_eq!(
+        wrap[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round),
+        "dash_offset 2 puts both close sides in ON"
+    );
+    assert_eq!(
+        wrap.last().expect("last slice").packed_caps,
+        pack_caps(StrokeCap::Round, StrokeCap::Butt)
+    );
+}
+
+#[test]
+fn path_length_scales_closed_wrap_join() {
+    // Square length 40, dash [9, 7] cycle 16: wrap ON without pathLength.
+    // path_length = 80 samples the close at 80− (OFF), so the close is a gap.
+    let points = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ];
+    let style = || StrokeStyle {
+        width: 2.0,
+        widths: &[],
+        cap: StrokeCap::Round,
+        dash: &[9.0, 7.0],
+        dash_offset: 0.0,
+        colors: &[],
+    };
+    let mut wrap = Vec::new();
+    emit_stroke_instances(&mut wrap, &points, style(), [1.0; 4], 0.0);
+    assert_eq!(
+        wrap[0].packed_caps,
+        pack_caps(StrokeCap::Butt, StrokeCap::Round)
+    );
+    let mut scaled = Vec::new();
+    emit_stroke_instances(&mut scaled, &points, style(), [1.0; 4], 80.0);
+    let round = pack_caps(StrokeCap::Round, StrokeCap::Round);
+    assert_eq!(
+        scaled[0].packed_caps, round,
+        "scaled close is OFF, so first start uses the stroke cap"
+    );
+    assert_eq!(
+        scaled.last().expect("last slice").packed_caps,
+        round,
+        "scaled close is OFF, so last ON end uses the stroke cap"
+    );
+}
+
+#[test]
+fn per_point_colors_use_the_segment_start() {
+    let mut instances = Vec::new();
+    emit_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [10.0, 0.0], [10.0, 8.0]],
+        StrokeStyle {
+            width: 2.0,
+            widths: &[],
+            cap: StrokeCap::Round,
+            dash: &[],
+            dash_offset: 0.0,
+            colors: &[
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ],
+        },
+        [0.0, 0.0, 1.0, 1.0],
+        0.0,
+    );
+    assert_eq!(instances.len(), 2);
+    assert_eq!(instances[0].color, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(instances[1].color, [0.0, 1.0, 0.0, 1.0]);
+}
+
+#[test]
+fn stamp_interns_identical_clips_once() {
+    let mut instances = Vec::new();
+    let mut clips = Vec::new();
+    let mut intern = HashMap::new();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 0.0], [8.0, 0.0], [8.0, 8.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    stamp_fragment_clip(
+        &mut instances,
+        &mut clips,
+        &mut intern,
+        0,
+        FragmentClip::PASS,
+    );
+    assert_eq!(clips.len(), 1);
+    assert!(instances.iter().all(|instance| instance.clip_index == 0));
+    let start = instances.len();
+    append_stroke_instances(
+        &mut instances,
+        &[[0.0, 8.0], [4.0, 8.0]],
+        2.0,
+        &[],
+        StrokeCap::Round,
+        [1.0; 4],
+    );
+    stamp_fragment_clip(
+        &mut instances,
+        &mut clips,
+        &mut intern,
+        start,
+        FragmentClip::PASS,
+    );
+    assert_eq!(clips.len(), 1);
+    stamp_fragment_clip(
+        &mut instances,
+        &mut clips,
+        &mut intern,
+        start,
+        FragmentClip::REJECT,
+    );
+    assert_eq!(clips.len(), 2);
+    assert_eq!(instances[start].clip_index, 1);
+    assert_eq!(instances[0].clip_index, 0);
+}
+
+#[test]
+fn intern_clip_keeps_polygon_vertices() {
+    let mut clip = FragmentClip::PASS;
+    clip.polygon_count = 3;
+    clip.polygon[0] = [0.0, 0.0];
+    clip.polygon[1] = [64.0, 0.0];
+    clip.polygon[2] = [32.0, 64.0];
+    let packed = GpuClip::from_fragment(clip);
+    assert_eq!(packed.inv_ef_radius[3], 3.0);
+    assert_eq!(packed.poly0, [0.0, 0.0, 64.0, 0.0]);
+    assert_eq!(packed.poly1[0], 32.0);
+    assert_eq!(packed.poly1[1], 64.0);
+    assert_eq!(std::mem::size_of::<GpuClip>(), 128);
+}
+
+#[test]
+fn a_path_fringe_stays_one_pixel_on_screen_under_any_scale() {
+    let length = |v: [f32; 2]| (v[0] * v[0] + v[1] * v[1]).sqrt();
+    // A vertical edge's outward normal under scaleX(0.01) and scale(3):
+    // still one pixel, still along x.
+    for m in [[0.01, 0.0, 0.0, 1.0], [3.0, 0.0, 0.0, 3.0]] {
+        let e = screen_extrude(m, [1.0, 0.0]);
+        assert!(
+            (length(e) - 1.0).abs() < 1e-5 && e[1].abs() < 1e-6,
+            "{m:?}: {e:?}"
+        );
+    }
+    // A mirror keeps it pointing out of the mirrored shape.
+    assert!(screen_extrude([-1.0, 0.0, 0.0, 1.0], [1.0, 0.0])[0] < 0.0);
+    // A skew keeps it perpendicular to the edge on screen: the edge
+    // (0,1) maps to (0.5, 1).
+    let e = screen_extrude([1.0, 0.0, 0.5, 1.0], [1.0, 0.0]);
+    assert!((e[0] * 0.5 + e[1]).abs() < 1e-5, "{e:?}");
+    // A square corner's miter under scaleX(0.01) still pushes both of
+    // its edges one pixel: (1, 1) on screen, not (1.41, 0.01).
+    let corner = screen_extrude([0.01, 0.0, 0.0, 1.0], [1.0, 1.0]);
+    assert!(
+        (corner[0] - 1.0).abs() < 1e-4 && (corner[1] - 1.0).abs() < 1e-4,
+        "{corner:?}"
+    );
+    // Collapsed to a line: no fringe rather than an infinite one.
+    assert_eq!(screen_extrude([0.0, 0.0, 0.0, 1.0], [1.0, 0.0]), [0.0, 0.0]);
+}
+
+#[test]
+fn local_aa_fringe_matches_shader_one_over_sigma_min() {
+    assert!((local_aa_fringe([1.0, 0.0, 0.0, 1.0], 1.0) - 1.0).abs() < 1e-5);
+    let squashed = local_aa_fringe([2.0, 0.0, 0.0, 0.5], 1.0);
+    assert!(
+        (squashed - 2.0).abs() < 1e-4,
+        "σ_min of scale(2, 0.5) is 0.5 so fringe is 2, got {squashed}"
+    );
+    let zoomed_out = local_aa_fringe([1.0, 0.0, 0.0, 1.0], 0.5);
+    assert!(
+        (zoomed_out - 2.0).abs() < 1e-5,
+        "viewport 0.5 must lift the 1px physical pad into 2 local px, got {zoomed_out}"
+    );
+    let zoomed_in = local_aa_fringe([1.0, 0.0, 0.0, 1.0], 2.0);
+    assert!(
+        (zoomed_in - 0.5).abs() < 1e-5,
+        "viewport 2 must keep a 1 physical px pad, got {zoomed_in}"
+    );
+    let combined = local_aa_fringe([2.0, 0.0, 0.0, 0.5], 0.5);
+    assert!(
+        (combined - 4.0).abs() < 1e-4,
+        "σ_min 0.5 and viewport 0.5 must compose, got {combined}"
+    );
+}
+
+#[test]
+fn intern_keeps_negative_zero_and_nan_payloads_distinct() {
+    let mut clips = Vec::new();
+    let mut intern = HashMap::new();
+    let mut plus_zero = FragmentClip::PASS;
+    plus_zero.rect[0] = 0.0;
+    let mut minus_zero = FragmentClip::PASS;
+    minus_zero.rect[0] = -0.0;
+    assert_eq!(intern_clip(&mut clips, &mut intern, plus_zero), 0);
+    assert_eq!(intern_clip(&mut clips, &mut intern, minus_zero), 1);
+    assert_eq!(intern_clip(&mut clips, &mut intern, plus_zero), 0);
+    let mut nan_a = FragmentClip::PASS;
+    nan_a.corner_radius = f32::from_bits(0x7fc0_0001);
+    let mut nan_b = FragmentClip::PASS;
+    nan_b.corner_radius = f32::from_bits(0x7fc0_0002);
+    assert_eq!(intern_clip(&mut clips, &mut intern, nan_a), 2);
+    assert_eq!(intern_clip(&mut clips, &mut intern, nan_a), 2);
+    assert_eq!(intern_clip(&mut clips, &mut intern, nan_b), 3);
+    assert_eq!(clips.len(), 4);
+}
+#[cfg(test)]
+mod gradient_space_tests {
+    use super::super::GpuGradient;
+    use nana_ui_runtime::{GradientExtend, GradientShape, ResolvedGradient};
+
+    fn gradient(linear: Option<Vec<(f32, [f32; 4])>>) -> ResolvedGradient {
+        let color_space = if linear.is_some() {
+            nana_ui_runtime::GradientColorSpace::LinearScRgb
+        } else {
+            nana_ui_runtime::GradientColorSpace::PremulSrgb
+        };
+        ResolvedGradient {
+            shape: GradientShape::Linear {
+                start: [0.0, 0.0],
+                end: [10.0, 0.0],
+            },
+            stops: vec![(0.0, [0.0, 0.0, 0.0, 1.0]), (1.0, [1.0, 1.0, 1.0, 1.0])],
+            linear_stops: linear,
+            extend: GradientExtend::Pad,
+            transform: nana_ui_runtime::AFFINE_IDENTITY,
+            color_space,
+        }
+    }
+
+    /// Plain sRGB stops go up as sRGB, to blend there as a browser does; the
+    /// shader decodes after interpolating. Stops written in a colour space
+    /// of their own go up linear.
+    #[test]
+    fn plain_stops_interpolate_in_srgb_and_explicit_ones_in_linear() {
+        let plain = GpuGradient::from_resolved(&gradient(None));
+        assert_eq!(plain.header[3], 0);
+        assert_eq!(plain.colors[1], [1.0, 1.0, 1.0, 1.0]);
+
+        let explicit = GpuGradient::from_resolved(&gradient(Some(vec![
+            (0.0, [0.0, 0.0, 0.0, 1.0]),
+            (1.0, [2.0, 2.0, 2.0, 1.0]),
+        ])));
+        assert_eq!(explicit.header[3], 1);
+        assert_eq!(explicit.colors[1], [2.0, 2.0, 2.0, 1.0]);
+    }
+}
+
+/// One frame of a mesh target, for [`mesh_buffer_events`].
+#[cfg(test)]
+#[derive(Clone)]
+struct MeshTraceFrame {
+    /// One-segment strokes, the first of them `tint` red.
+    strokes: usize,
+    tint: f32,
+    /// The strokes go round this many clips, the first of them `clip_width`
+    /// wide.
+    clips: usize,
+    clip_width: f32,
+    /// The translation every stroke is drawn under.
+    stroke_shift: f32,
+    /// Path meshes, each drawn once at its opacity.
+    paths: Vec<(Arc<nana_ui_scene::PathMesh>, f32)>,
+    /// The layout origin every path is drawn at.
+    path_origin: f32,
+    size: [u32; 2],
+}
+
+#[cfg(test)]
+impl Default for MeshTraceFrame {
+    fn default() -> Self {
+        Self {
+            strokes: 0,
+            tint: 0.25,
+            clips: 1,
+            clip_width: 50.0,
+            stroke_shift: 0.0,
+            paths: Vec::new(),
+            path_origin: 0.0,
+            size: [4096, 4096],
+        }
+    }
+}
+
+/// A triangle painted with a gradient of its own, whose first stop is `red`.
+#[cfg(test)]
+fn trace_path(red: f32) -> Arc<nana_ui_scene::PathMesh> {
+    use nana_ui_runtime::{GradientColorSpace, GradientExtend, GradientShape, ResolvedGradient};
+    let vertex = |x: f32, y: f32| nana_ui_scene::PathVertex {
+        position: [x, y],
+        extrude: [0.0, 0.0],
+        coverage: 1.0,
+        color: [1.0; 4],
+        paint_pos: [x, y],
+    };
+    Arc::new(nana_ui_scene::PathMesh {
+        vertices: vec![vertex(0.0, 0.0), vertex(8.0, 0.0), vertex(0.0, 8.0)],
+        indices: vec![0, 1, 2],
+        bounds: nana_ui_scene::SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 8.0,
+            height: 8.0,
+        },
+        gradient: Some(Arc::new(ResolvedGradient {
+            shape: GradientShape::Linear {
+                start: [0.0, 0.0],
+                end: [8.0, 0.0],
+            },
+            stops: vec![(0.0, [red, 0.0, 0.0, 1.0]), (1.0, [0.0, 0.0, 1.0, 1.0])],
+            linear_stops: None,
+            extend: GradientExtend::Pad,
+            transform: nana_ui_runtime::AFFINE_IDENTITY,
+            color_space: GradientColorSpace::PremulSrgb,
+        })),
+        ..Default::default()
+    })
+}
+
+/// Push `frame` and upload it through a sink; returns what the sink was asked
+/// to do to the target's buffers, in order, and whether the frame counted a
+/// rebuilt batch. A write names its buffer by usage and byte size: the
+/// replacements say which label each size is.
+#[cfg(test)]
+fn mesh_buffer_events(
+    pipeline: &MeshPipeline,
+    target: &mut MeshPipelineTarget,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    frame: &MeshTraceFrame,
+) -> Vec<String> {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+
+    target.begin_frame();
+    for index in 0..frame.strokes {
+        let (x, y) = ((index % 64) as f32 * 8.0, (index / 64) as f32 * 8.0);
+        let clip = index % frame.clips;
+        let width = if clip == 0 {
+            frame.clip_width
+        } else {
+            100.0 + clip as f32
+        };
+        target
+            .push_stroke_with_path_length(
+                &[[x, y], [x + 4.0, y]],
+                StrokeStyle {
+                    width: 2.0,
+                    widths: &[],
+                    cap: StrokeCap::Round,
+                    dash: &[],
+                    dash_offset: 0.0,
+                    colors: &[],
+                },
+                [1.0, 0.0, 0.0, 1.0, frame.stroke_shift, 0.0],
+                [if index == 0 { frame.tint } else { 0.5 }, 0.5, 0.5, 1.0],
+                1.0,
+                FragmentClip {
+                    rect: [0.0, 0.0, width, 4096.0],
+                    ..FragmentClip::PASS
+                },
+                0.0,
+            )
+            .expect("stroke pushed");
+    }
+    for (mesh, opacity) in &frame.paths {
+        target
+            .push_path(
+                mesh,
+                [frame.path_origin, 0.0],
+                scene_paint::clip::IDENTITY_AFFINE,
+                *opacity,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .expect("path pushed");
+    }
+    let sink = GpuWorkSink::new();
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    pipeline.upload(
+        target,
+        device,
+        queue,
+        &url_cache,
+        frame.size,
+        1.0,
+        Some(&sink),
+    );
+    let mut events: Vec<String> = sink
+        .buffer_events()
+        .into_iter()
+        .map(|event| match event {
+            BufferEvent::Replace { label, size } => format!("replace {label} {size}"),
+            BufferEvent::Write {
+                usage,
+                size,
+                offset,
+                len,
+            } => {
+                let kind = if usage.contains(wgpu::BufferUsages::VERTEX) {
+                    "vertex"
+                } else if usage.contains(wgpu::BufferUsages::INDEX) {
+                    "index"
+                } else if usage.contains(wgpu::BufferUsages::STORAGE) {
+                    "storage"
+                } else {
+                    "uniform"
+                };
+                format!("write {kind}/{size} {offset}+{len}")
+            }
+        })
+        .collect();
+    if sink.snapshot().batch_rebuilds > 0 {
+        events.push("batch rebuilt".to_owned());
+    }
+    events
+}
+
+/// Records the trace of a scenario: each frame's events, with runs of
+/// identical frames folded.
+#[cfg(test)]
+fn mesh_trace(frames: &[(&str, MeshTraceFrame, usize)]) -> Vec<String> {
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let mut trace = Vec::new();
+    for (name, frame, times) in frames {
+        let mut last: Option<(Vec<String>, usize)> = None;
+        let flush = |last: &mut Option<(Vec<String>, usize)>, trace: &mut Vec<String>| {
+            if let Some((events, count)) = last.take() {
+                trace.push(format!("{name} x{count}: {}", events.join("; ")));
+            }
+        };
+        for _ in 0..*times {
+            let events = mesh_buffer_events(&pipeline, &mut target, &device, &queue, frame);
+            match &mut last {
+                Some((same, count)) if *same == events => *count += 1,
+                _ => {
+                    flush(&mut last, &mut trace);
+                    last = Some((events, 1));
+                }
+            }
+        }
+        flush(&mut last, &mut trace);
+    }
+    trace
+}
+
+/// Every replacement and write the stroke instances and the clip table cost,
+/// frame by frame: growth, one row changed in either, a frame equal to the
+/// last under `==` (a zero that changed sign) and one never equal to itself
+/// (a NaN), frames that draw nothing, and the shrink window the two share.
+/// The offsets and lengths are the record.
+#[cfg(test)]
+#[test]
+fn the_stroke_and_clip_buffers_are_replaced_and_written_only_as_frames_need() {
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let idle = SHRINK_IDLE_FRAMES as usize;
+    let strokes = |strokes, clips| MeshTraceFrame {
+        strokes,
+        clips,
+        ..Default::default()
+    };
+    let changed = MeshTraceFrame {
+        tint: 0.75,
+        clip_width: 60.0,
+        size: [640, 480],
+        ..strokes(2000, 100)
+    };
+    let trace = mesh_trace(&[
+        ("grow", strokes(2000, 100), 2),
+        (
+            "tint",
+            MeshTraceFrame {
+                tint: 0.75,
+                ..strokes(2000, 100)
+            },
+            2,
+        ),
+        (
+            "clip",
+            MeshTraceFrame {
+                size: [4096, 4096],
+                ..changed.clone()
+            },
+            2,
+        ),
+        ("resized", changed.clone(), 2),
+        (
+            "minus zero",
+            MeshTraceFrame {
+                stroke_shift: -0.0,
+                ..changed.clone()
+            },
+            2,
+        ),
+        ("plus zero", changed, 1),
+        (
+            "nan",
+            MeshTraceFrame {
+                stroke_shift: f32::NAN,
+                ..strokes(2000, 100)
+            },
+            3,
+        ),
+        ("empty", strokes(0, 1), 2),
+        ("again", strokes(2000, 100), 2),
+        ("fewer clips", strokes(2000, 1), idle + 1),
+        ("fewer strokes", strokes(10, 1), idle + 1),
+        ("grow again", strokes(2000, 100), 1),
+        ("idle", strokes(0, 1), idle + 1),
+        ("after idle", strokes(10, 1), 2),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 16384; write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
+            "grow x1: ",
+            "tint x1: write vertex/180224 0+64; batch rebuilt",
+            "tint x1: ",
+            "clip x1: write storage/16384 0+64; batch rebuilt",
+            "clip x1: ",
+            "resized x1: write uniform/80 0+80",
+            "resized x1: ",
+            "minus zero x2: ",
+            "plus zero x1: ",
+            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/16384 0+64; batch rebuilt",
+            "nan x2: batch rebuilt",
+            "empty x2: ",
+            "again x1: write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
+            "again x1: ",
+            "fewer clips x1: write vertex/180224 128+175872; batch rebuilt",
+            "fewer clips x118: ",
+            "fewer clips x1: replace nana-ui.scene.triangle.clips 2048; write storage/2048 0+128; batch rebuilt",
+            "fewer clips x1: ",
+            "fewer strokes x1: batch rebuilt",
+            "fewer strokes x118: ",
+            "fewer strokes x1: replace nana-ui.scene.triangle.instances 22528; write vertex/22528 0+880; batch rebuilt",
+            "fewer strokes x1: ",
+            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 16384; write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
+            "idle x119: ",
+            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 2048",
+            "idle x1: ",
+            "after idle x1: write vertex/22528 0+880; write storage/2048 0+128; batch rebuilt",
+            "after idle x1: ",
+        ]
+    );
+}
+
+/// The same record for the gradient table and the path instances, which
+/// share another window and are each written only when `!=` the last frame's.
+#[cfg(test)]
+#[test]
+fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frames_need() {
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let idle = SHRINK_IDLE_FRAMES as usize;
+    let paths: Vec<_> = (0..40)
+        .map(|index| (trace_path(index as f32 / 64.0), 1.0 - index as f32 / 128.0))
+        .collect();
+    let with = |paths: &[(Arc<nana_ui_scene::PathMesh>, f32)]| MeshTraceFrame {
+        paths: paths.to_vec(),
+        ..Default::default()
+    };
+    let mut faded = paths.clone();
+    faded[3].1 = 0.125;
+    let mut recoloured = faded.clone();
+    recoloured[5].0 = trace_path(0.9);
+    let mut zero_stop = recoloured.clone();
+    zero_stop[0].0 = trace_path(-0.0);
+    let trace = mesh_trace(&[
+        ("grow", with(&paths), 2),
+        ("fade", with(&faded), 2),
+        ("recolour", with(&recoloured), 2),
+        (
+            "minus zero origin",
+            MeshTraceFrame {
+                path_origin: -0.0,
+                ..with(&recoloured)
+            },
+            2,
+        ),
+        ("plus zero origin", with(&recoloured), 1),
+        ("minus zero stop", with(&zero_stop), 2),
+        ("plus zero stop", with(&recoloured), 1),
+        (
+            "nan origin",
+            MeshTraceFrame {
+                path_origin: f32::NAN,
+                ..with(&recoloured)
+            },
+            3,
+        ),
+        (
+            "with strokes",
+            MeshTraceFrame {
+                strokes: 300,
+                clips: 20,
+                ..with(&recoloured)
+            },
+            2,
+        ),
+        ("empty", with(&[]), 2),
+        ("again", with(&recoloured), 2),
+        ("fewer", with(&recoloured[..2]), idle + 1),
+        ("grow again", with(&recoloured), 1),
+        ("idle", with(&[]), idle + 1),
+        ("after idle", with(&recoloured[..2]), 2),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/2048 0+128; batch rebuilt",
+            "grow x1: ",
+            "fade x1: write vertex/4096 192+64",
+            "fade x1: ",
+            "recolour x1: write storage/25600 2112+64",
+            "recolour x1: ",
+            "minus zero origin x2: ",
+            "plus zero origin x1: ",
+            "minus zero stop x2: ",
+            "plus zero stop x1: ",
+            "nan origin x1: write vertex/4096 0+2560",
+            "nan origin x2: ",
+            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 4096; write vertex/45056 0+26400; write storage/4096 0+2688; batch rebuilt",
+            "with strokes x1: ",
+            "empty x2: ",
+            "again x1: write storage/25600 0+16000; write vertex/4096 0+2560; write storage/4096 0+128; batch rebuilt",
+            "again x1: ",
+            "fewer x119: ",
+            "fewer x1: replace nana-ui.scene.mesh.gradients 1600; write storage/1600 0+800; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
+            "fewer x1: ",
+            "grow again x1: replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560",
+            "idle x119: ",
+            "idle x1: replace nana-ui.scene.mesh.gradients 1600; replace nana-ui.scene.mesh.path_instances 1024",
+            "idle x1: ",
+            "after idle x1: write storage/1600 0+800; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/4096 0+128; batch rebuilt",
+            "after idle x1: ",
+        ]
+    );
+}
+
+/// Path instances past their slack beside a gradient table at its floor: the
+/// window the gradient table keeps is counted for them too.
+#[cfg(test)]
+#[test]
+fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let plain: Vec<_> = (0..40)
+        .map(|index| {
+            let mesh = nana_ui_scene::PathMesh {
+                gradient: None,
+                ..(*trace_path(0.0)).clone()
+            };
+            (Arc::new(mesh), 1.0 - index as f32 / 128.0)
+        })
+        .collect();
+    let with = |paths: &[(Arc<nana_ui_scene::PathMesh>, f32)]| MeshTraceFrame {
+        paths: paths.to_vec(),
+        ..Default::default()
+    };
+    let trace = mesh_trace(&[
+        ("grow", with(&plain), 2),
+        ("fewer", with(&plain[..2]), SHRINK_IDLE_FRAMES as usize + 1),
+    ]);
+    assert_eq!(
+        trace,
+        [
+            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/2048 0+128; batch rebuilt",
+            "grow x1: ",
+            "fewer x119: ",
+            "fewer x1: replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
+            "fewer x1: "
+        ]
+    );
+}
+
+/// The target's bind group names the clip table and the gradient table: a
+/// frame that replaces either rebuilds it, drawing or not, and no other
+/// frame does.
+#[cfg(test)]
+#[test]
+fn the_bind_group_follows_the_clip_and_gradient_buffers() {
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let mut rebound = |frame: &MeshTraceFrame| {
+        let before = target.bind_group.clone();
+        let events = mesh_buffer_events(&pipeline, &mut target, &device, &queue, frame);
+        (target.bind_group != before, events.join("; "))
+    };
+    let strokes = |strokes, clips| MeshTraceFrame {
+        strokes,
+        clips,
+        ..Default::default()
+    };
+    let paths: Vec<_> = (0..40)
+        .map(|index| (trace_path(index as f32 / 64.0), 1.0))
+        .collect();
+    let with_paths = MeshTraceFrame {
+        paths: paths.clone(),
+        ..strokes(300, 100)
+    };
+
+    assert!(!rebound(&strokes(10, 1)).0);
+    // The instances alone are replaced.
+    let (group, events) = rebound(&strokes(300, 1));
+    assert!(!group && events.contains("replace nana-ui.scene.triangle.instances"));
+    let (group, events) = rebound(&strokes(300, 100));
+    assert!(group && events.contains("replace nana-ui.scene.triangle.clips"));
+    assert!(!rebound(&strokes(300, 100)).0);
+    // Frames that draw nothing give the clip table back when the window
+    // elapses, the gradient table still at its floor.
+    for _ in 1..SHRINK_IDLE_FRAMES {
+        assert!(!rebound(&strokes(0, 1)).0);
+    }
+    let (group, events) = rebound(&strokes(0, 1));
+    assert!(
+        group
+            && events.contains("replace nana-ui.scene.triangle.clips")
+            && !events.contains("gradients"),
+        "{events}"
+    );
+    assert!(!rebound(&strokes(0, 1)).0);
+    let (group, events) = rebound(&with_paths);
+    assert!(group && events.contains("replace nana-ui.scene.mesh.gradients"));
+    assert!(!rebound(&with_paths).0);
+    // And a gradient table shrinking under strokes that still draw.
+    rebound(&with_paths);
+    let few = MeshTraceFrame {
+        paths: paths[..1].to_vec(),
+        ..strokes(300, 100)
+    };
+    for _ in 1..SHRINK_IDLE_FRAMES {
+        assert!(!rebound(&few).0);
+    }
+    let (group, events) = rebound(&few);
+    assert!(
+        group && events.contains("replace nana-ui.scene.mesh.gradients"),
+        "{events}"
+    );
+}

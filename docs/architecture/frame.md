@@ -1,6 +1,6 @@
 # 一帧的生命周期
 
-一帧的工作是将已经在 `UiWorld` 里的状态变化结算并画上宿主的 Surface。路径始终唯一：应用状态进入 `nana-ui-runtime` 的 `UiWorld`，经 `flush` 抽取为 `nana-ui-scene` 的 `UiScene`，再由 `nana-ui` 的 `SceneWgpuPainter` 录制进宿主的 `FrameContext`（不另开 `Device`，也不回读 CPU）。
+一帧的工作是将已经在 `UiWorld` 里的状态变化结算并画上宿主的 Surface。路径始终唯一：应用状态进入 `nana-ui-runtime` 的 `UiWorld`，`nana-ui-headless` 驱动 `flush`，Runtime 产出 `nana-ui-scene-ir`，`nana-ui-scene` 更新 `UiScene`，再由 `nana-ui-renderer` 的 `SceneWgpuPainter` 录制进宿主的 `FrameContext`（不另开 `Device`，也不回读 CPU）。
 
 在 `run_runtime` 内部，每扇需要重绘的窗口按以下顺序走完一帧（完整参考见 [框架如何运行](/reference/how-it-works)）：
 
@@ -9,13 +9,17 @@ sequenceDiagram
   participant App as 应用
   participant Host as 宿主调度
   participant World as UiWorld
+  participant IR as Scene IR
   participant Scene as UiScene
+  participant Renderer as SceneWgpuPainter
   participant GPU as FrameContext / Surface
   Host->>App: update 与 prepare_window_frame
   App-->>Host: 宿主消息、最新纹理或生产者状态
   Host->>World: flush：样式、文本、布局、命中、无障碍
-  World->>Scene: apply_delta
-  Host->>GPU: 编译 FramePlan，录制界面与外部资源
+  World->>IR: extract_nodes
+  IR->>Scene: apply_delta
+  Host->>Renderer: 编译 FramePlan，录制界面与外部资源
+  Renderer->>GPU: 录制进宿主 FrameContext
   GPU->>GPU: 一次 submit，随后 present
   Host->>App: window_frame_presented / bind_window
 ```

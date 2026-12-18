@@ -176,9 +176,12 @@ pub(crate) struct Shared {
     /// Lock-free single-slot trigger for hot-path non-blocking snapshots.
     pub(crate) nonblocking_snapshot: NonblockingSnapshotSlot,
     worker: Mutex<Option<JoinHandle<()>>>,
-    /// Set once when the worker starts; unparking a finished thread is
-    /// harmless, so it is never cleared. Lock-free for the fault path.
+    /// Set once when the worker starts; used to identify whether a call runs
+    /// on the worker thread.
     worker_thread: OnceLock<std::thread::Thread>,
+    /// Bounded coalescing channel for waking the worker's `recv_timeout` wait
+    /// immediately on requests, faults, non-blocking snapshots, or shutdown.
+    wake_tx: mpsc::SyncSender<()>,
     /// False once the worker thread has exited, normally or by panic. Only
     /// changes under the `requests` lock (see `Shared::request`).
     worker_alive: AtomicBool,
@@ -378,16 +381,14 @@ impl Shared {
             pushed = unsafe { producer.faults.push(fault) };
         });
         if pushed {
-            // Faults are rare and worth persisting promptly. `unpark` never
-            // blocks on the worker.
+            // Faults are rare and worth persisting promptly. `wake` uses a
+            // non-blocking bounded channel and never blocks on the worker.
             self.wake();
         }
     }
 
     pub(crate) fn wake(&self) {
-        if let Some(thread) = self.worker_thread.get() {
-            thread.unpark();
-        }
+        let _ = self.wake_tx.try_send(());
     }
 
     /// Queue a request for the worker. Returns it (dropping any reply
@@ -537,6 +538,7 @@ impl Diagnostics {
         let marker = marker_dir
             .as_deref()
             .and_then(|dir| RunMarker::create(dir, &stem, &meta).ok());
+        let (wake_tx, wake_rx) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
             id: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             min_severity,
@@ -553,6 +555,7 @@ impl Diagnostics {
             nonblocking_snapshot: NonblockingSnapshotSlot::new(),
             worker: Mutex::new(None),
             worker_thread: OnceLock::new(),
+            wake_tx,
             worker_alive: AtomicBool::new(false),
             worker_done: (Mutex::new(!enabled), Condvar::new()),
             shutdown: AtomicBool::new(!enabled),
@@ -576,7 +579,7 @@ impl Diagnostics {
                         }
                     }
                     let exit = Exit(worker_shared.clone());
-                    worker::run(worker_shared);
+                    worker::run(worker_shared, wake_rx);
                     drop(exit);
                 }) {
                 Ok(handle) => {

@@ -12,34 +12,6 @@ readme = "README.md"
 keywords = ["gui", "ui", "layout", "retained-mode", "nanaui"]
 categories = ["gui"]
 [features]
-# `AreaLayout` / `AreaLayoutModel`: recursively splittable area grid with headers.
-area-layout = []
-calendar = []
-charts = ["dep:nana-ui-charts"]
-# `DiagramView`: a read-only diagram from a typed model or Mermaid source,
-# drawn through `nana-ui-diagram`.
-diagram = ["dep:nana-ui-diagram"]
-controls = []
-# `DiffView`: unified and side-by-side diff hunks.
-diff-view = []
-# `Dock`, `DockPanel` and `DockWorkspace`: splittable, persistable panel
-# trees with floating surfaces. `Workspace` and `SplitPane` belong to the
-# Shell and are always compiled.
-dock = []
-graph-canvas = []
-image-viewer = []
-# `PaintScript`: JSON-driven custom node painting.
-paint-script = []
-# `PropertyGrid`: collapsible two-column inspector grid.
-property-grid = []
-qr-code = ["dep:qrcode"]
-rich-text = ["dep:pulldown-cmark", "diagram", "dep:ratex-parser", "dep:ratex-layout", "dep:ratex-svg", "dep:ratex-types"]
-# `TerminalView`: a cell grid fed by the application's PTY, with its own
-# keyboard, pointer, paste and IME routing.
-terminal = []
-# `TimelineEditor`: ruler, playhead, tracks, keyframes, clips and curve editor.
-timeline = []
-components = ["area-layout", "calendar", "charts", "controls", "diagram", "diff-view", "dock", "graph-canvas", "image-viewer", "paint-script", "property-grid", "qr-code", "rich-text", "terminal", "timeline"]
 default = []
 # Locale-aware message formatting with ICU4X and its compiled CLDR data:
 # plural rules, numbers, dates and times. Without it messages format with
@@ -55,10 +27,6 @@ icu = [
     "dep:fixed_decimal",
     "dep:writeable",
 ]
-# Regular-expression transforms in snippets (`${1/(.*)/${1:/upcase}/}`,
-# `${TM_FILENAME/\\..*//}`). Without it a snippet still parses, expands and
-# links its placeholders; a transform leaves its value as it is.
-snippet-transforms = ["dep:fancy-regex"]
 benchmark = []
 # Lay the document out again from nothing after every retained pass and
 # require the same boxes (always on in this crate's tests).
@@ -67,19 +35,15 @@ layout-verify = []
 reactive-trace = []
 # The `view!` template macro over the view layer (a separate proc-macro crate).
 view-macro = ["dep:nana-ui-view-macros"]
-syntax-highlighting = ["dep:two-face"]
 
 [dependencies]
-# Snippet placeholder transforms only (`snippet-transforms`). The engine is
-# some 0.7 MiB of a hosted binary, and every text edit would otherwise link it.
-fancy-regex = { version = "0.16.2", optional = true }
 hashbrown = "0.17.1"
 # Fixed-seed hashing for cache identities (the intrinsic cache's environment).
 foldhash = "0.2.0"
 i_overlay.workspace = true
+nana-ui-scene-ir.workspace = true
 nana-ui-view-schema.workspace = true
 nana-ui-core.workspace = true
-nana-ui-charts = { workspace = true, optional = true }
 nana-diagnostics.workspace = true
 # Canonical input and the host services contract. Input routing, focus and IME
 # state are Runtime responsibilities; the contract crate has no platform deps.
@@ -88,18 +52,10 @@ nana-ui-input.workspace = true
 # keeps its layouts behind `nana-text` handles.
 nana-text.workspace = true
 nana-ui-view-macros = { workspace = true, optional = true }
-nana-ui-diagram = { workspace = true, optional = true }
-ratex-parser = { version = "=0.1.14", optional = true }
-ratex-layout = { version = "=0.1.14", optional = true }
-ratex-svg = { version = "=0.1.14", features = ["embed-fonts"], optional = true }
-ratex-types = { version = "=0.1.14", optional = true }
-pulldown-cmark = { version = "0.13.4", default-features = false, optional = true }
-qrcode = { version = "0.14.1", default-features = false, optional = true }
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"], optional = true }
 icu_calendar = { version = "2.3", optional = true }
 icu_datetime = { version = "2.3", optional = true }
 icu_decimal = { version = "2.3", features = ["ryu"], optional = true }
@@ -113,18 +69,16 @@ writeable = { version = "0.6", optional = true }
 
 # Native thread stack bounds for stack-budget instrumentation (`stack`).
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.190"
+libc.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["test-support"] }
+nana-ui-view-macros = { workspace = true, features = ["test-support"] }
 
 [[bin]]
 name = "nana-runtime-benchmark"
 path = "src/bin/nana-runtime-benchmark.rs"
 required-features = ["benchmark"]
-test = false
-
-[[bin]]
-name = "nana-framework-benchmark"
-path = "src/bin/nana-framework-benchmark.rs"
-required-features = ["benchmark", "dock"]
 test = false
 
 [[bin]]

@@ -23,19 +23,20 @@ flowchart LR
 ## Responsibilities and boundaries
 
 - **The single retained-tree authority**: `UiWorld` (`crates/nana-ui-runtime/src/world.rs`) is the authority for the identity, topology, and logical state of all retained nodes. The internal node table (`NodeStore`) is deliberately kept out of the public API, so optimizing the underlying storage does not break diagnostic records, snapshots, or persisted data.
-- **Atomic batched mutation**: outside code cannot tamper with the node table directly. It can only enqueue `UiMutation`s into a `MutationQueue`, which `UiWorld::commit` validates as a whole batch and then applies in one step (`crates/nana-ui-runtime/src/world/mutation.rs`).
+- **Atomic batched mutation**: outside code cannot tamper with the node table directly. It can only enqueue `UiMutation`s into a `MutationQueue`, which `UiWorld::commit` validates as a whole batch and then applies in one step (`crates/nana-ui-runtime/src/world/mutation/mod.rs`).
 - **A clear line between authority and projection**: layout output (`LayoutResult`) is a projection, and the in-frame `MutationQueue` is a staging buffer awaiting commit. Neither is a second tree authority.
 - **Zero CSS parsing at runtime**: the dependency table of `nana-ui-runtime` contains no `nana-ui-css`. Styles always enter as Style Model data (`LayoutStyle`) (see [Dependencies and neighbors](#dependencies-and-neighbors) below).
 
 ## Dependencies and neighbors
 
-`nana-ui-runtime` sits at level 5 (L5). Required dependencies point downward to `nana-ui-core`, `nana-text`, `nana-ui-input`, `nana-ui-view-schema`, and `nana-diagnostics`, plus optional feature-gated `nana-ui-charts`, `nana-ui-diagram`, and `nana-ui-view-macros`. It **does not depend** on `nana-ui-css` or any GPU crate:
+`nana-ui-runtime` depends on `nana-ui-core`, `nana-text`, `nana-ui-input`, `nana-ui-scene-ir`, `nana-ui-view-schema`, and `nana-diagnostics`, with optional feature-gated `nana-ui-view-macros`. It does not depend on `nana-ui-css` or a GPU crate, and never depends back on `nana-ui-widgets`, `nana-ui-shell`, or `nana-ui-code-editor`:
 
 | Neighbor crate | Relationship |
 | --- | --- |
 | `nana-ui-core` | Provides node style, theme, and geometry contracts (`LayoutStyle` inside `NodeStyle`, `CompiledTheme`, and others) |
 | `nana-text` | Provides text node measurement and the retained text layout authority; `TextLayoutStore` is attached in `NodeStore` |
-| `nana-ui-scene` | `RuntimeDocument` holds an `AppContext` and a `UiScene` and drives the bounded per-frame `flush` transaction (`crates/nana-ui-scene/src/runtime_document.rs`) |
+| `nana-ui-scene-ir` | Defines the shared `ExtractedNode`, GPU-node, paint-recording, and widget-visual IR consumed by Scene |
+| `nana-ui-headless` | Owns `RuntimeDocument` above Runtime; higher-level component crates depend on Runtime in one direction only |
 
 ## Key types and data
 
@@ -54,7 +55,7 @@ flowchart LR
 | `DirtyMask` | `crates/nana-ui-runtime/src/schedule.rs` | 9-bit per-node invalidation mask (`STYLE`, `TEXT`, `LAYOUT`, `INPUT`, `FOCUS_IME`, `RENDER`, `ACCESSIBILITY`, `STATE`, `TRANSFORM`) |
 | `SystemWork` | `crates/nana-ui-runtime/src/schedule.rs` | Deterministic phased work list produced by one `take_system_work` |
 | `AppContext` | `crates/nana-ui-runtime/src/framework.rs` | Holds typed component state and event listeners; the underlying authority is still `UiWorld` |
-| `RuntimeDocument` / `RuntimeFrameUpdate` | `crates/nana-ui-scene/src/runtime_document.rs` | Wrapper for a document + incremental `UiScene` transaction, and the envelope for a single frame's update result |
+| `RuntimeDocument` / `RuntimeFrameUpdate` (host orchestration) | `crates/nana-ui-headless/src/runtime_document.rs` | Wrapper for a document + incremental `UiScene` transaction and the envelope for a single frame's update result; it lives in `nana-ui-headless` |
 
 ## Internal structure
 
@@ -77,7 +78,7 @@ Every change to the tree is expressed as a variant of the `UiMutation` enum (`cr
 - **Style, theme, and text**: `SetStyle`, `SetPresetTheme`, `SetThemeTokens` (carries an `Arc<CompiledTheme>` as a whole), `SetText`, `SetRichText`, `SetLanguage`, `SetLocale`, `SetLocalizedText`.
 - **Layout write-back and scrolling**: `WriteLayout` (only for the layout engine writing back results and for tests), `PatchPlacement`, `SetScrollOffset`.
 
-`MutationQueue` collects the current frame's mutation sequence. When `UiWorld::commit` (`crates/nana-ui-runtime/src/world/mutation.rs`) is called, it first validates the integrity of the whole queue (catching `UiWorldError`s such as duplicate IDs, retired IDs, cross-document references, parent-child cycles `Cycle`, and exceeding the maximum depth `TreeTooDeep`). **Only when everything passes is it written atomically into `NodeStore`**. A half-built tree is never left behind.
+`MutationQueue` collects the current frame's mutation sequence. When `UiWorld::commit` (`crates/nana-ui-runtime/src/world/mutation/mod.rs`) is called, it first validates the integrity of the whole queue (catching `UiWorldError`s such as duplicate IDs, retired IDs, cross-document references, parent-child cycles `Cycle`, and exceeding the maximum depth `TreeTooDeep`). **Only when everything passes is it written atomically into `NodeStore`**. A half-built tree is never left behind.
 
 ### 3. Three generation counters and precise invalidation isolation
 
@@ -85,7 +86,7 @@ Every change to the tree is expressed as a variant of the `UiMutation` enum (`cr
 
 1. **`generation`**: incremented on any authoritative state change. The host uses it to tell whether the world has changed.
 2. **`layout_generation` (`world.rs`)**: incremented only when layout geometry output actually changes. Pure paint or compositor animation frames do not increment it, so consumers that depend on layout geometry (Scene geometry, hit testing, accessibility bounds) are not woken by pure color or opacity changes.
-3. **`layout_source_epoch` (`world.rs`)**: incremented only when **layout inputs** (style, text content, tree structure) change. When the layout engine writes computed results back to the tree through `WriteLayout`, **it is left unchanged** (`world/mutation.rs`), so "writing back layout results" is not mistaken for "layout inputs changed again", which would cause an endless relayout loop.
+3. **`layout_source_epoch` (`world.rs`)**: incremented only when **layout inputs** (style, text content, tree structure) change. When the layout engine writes computed results back to the tree through `WriteLayout`, **it is left unchanged** (`world/mutation/mod.rs`), so "writing back layout results" is not mistaken for "layout inputs changed again", which would cause an endless relayout loop.
 
 ### 4. `ComponentRegistry`: one registry for built-in and extension controls
 
@@ -95,7 +96,7 @@ Every change to the tree is expressed as a variant of the `UiMutation` enum (`cr
 
 Each `commit` marks a 9-bit `DirtyMask` on affected nodes (`crates/nana-ui-runtime/src/schedule.rs`: `STYLE`, `TEXT`, `LAYOUT`, `INPUT`, `FOCUS_IME`, `RENDER`, `ACCESSIBILITY`, `STATE`, `TRANSFORM`).
 
-When the host calls `RuntimeDocument::flush` (`crates/nana-ui-scene/src/runtime_document.rs`), the frame transaction advances in this strict order:
+When the host calls `RuntimeDocument::flush` (`crates/nana-ui-headless/src/runtime_document.rs`), the frame transaction advances in this strict order:
 
 1. **Drain reactive and async tasks**: `AppContext::take_system_work` (`framework/frame.rs`) first runs `poll_tasks()` and `flush_reactive()`, then sorts `SystemWork` out of the sorted dirty entities from `UiWorld::take_system_work` (`world.rs`).
 2. **Style → text shaping → incremental layout loop (capped at `MAX_FRAME_PASSES = 8`)**: runs `resolve_styles` → `shape_text` → merge the new layout seeds produced by text → `layout_document_for_viewport` / `layout_document_with_frontier` in order, and when needed runs at most `POST_LAYOUT_SHAPE_PASSES = 4` rounds of "reshape after layout fixes widths → layout again" feedback until it converges (if it has not converged after 8 rounds, it returns `FrameworkError::FrameDidNotSettle` and restores the dirty work).
@@ -105,7 +106,7 @@ When the host calls `RuntimeDocument::flush` (`crates/nana-ui-scene/src/runtime_
 
 ```text
 Application / view functions / components ──write──▶ MutationQueue (in-frame staging)
-                                         │ UiWorld::commit (whole-batch validation + atomic apply, world/mutation.rs)
+                                         │ UiWorld::commit (whole-batch validation + atomic apply, world/mutation/mod.rs)
                                          ▼
                                  UiWorld (NodeStore + DirtyMask + LayoutFrontierSeed)
                                          │ RuntimeDocument::flush → AppContext::take_system_work
@@ -125,13 +126,13 @@ Application / view functions / components ──write──▶ MutationQueue (in
 | `crates/nana-ui-runtime/src/store/paged.rs` | `Slots<T>` and 64-slot sparse-compressed pages (immediate empty-page reclamation) |
 | `crates/nana-ui-runtime/src/view/node.rs` | `ViewBuilder::run_trampoline` heap-iterative view mounting trampoline |
 | `crates/nana-ui-runtime/src/mutation.rs` | The `UiMutation` enum vocabulary and `MutationQueue` |
-| `crates/nana-ui-runtime/src/world/mutation.rs` | `UiWorld::commit` / `commit_with_mount_lifecycle`, scroll offsets, and layout result publishing |
+| `crates/nana-ui-runtime/src/world/mutation/mod.rs` | `UiWorld::commit` / `commit_with_mount_lifecycle`, scroll offsets, and layout result publishing |
 | `crates/nana-ui-runtime/src/component_registry.rs` | `ComponentRegistry`, `RegisterableComponent`, `ComponentTypeId` |
 | `crates/nana-ui-runtime/src/schedule.rs` | The 9-bit `DirtyMask` invalidation mask and `SystemWork` |
 | `crates/nana-ui-runtime/src/framework.rs` | `AppContext` (typed component view state and event table) |
 | `crates/nana-ui-runtime/src/framework/frame.rs` | Phased frame driver entry points: `resolve_styles`, `shape_text`, `layout_document_*` |
 | `crates/nana-ui-runtime/src/world/extraction.rs` | `extract_nodes` (incremental dirty-node extraction) and `extract_document` (full snapshot) |
-| `crates/nana-ui-scene/src/runtime_document.rs` | `RuntimeDocument::flush`: the bounded per-frame convergence transaction |
+| `crates/nana-ui-headless/src/runtime_document.rs` | `RuntimeDocument::flush`: the bounded per-frame convergence transaction |
 
 ## Further reading
 

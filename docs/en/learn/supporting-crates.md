@@ -4,17 +4,18 @@ title: Supporting crates at a glance
 
 # Supporting crates at a glance
 
-Beyond the core rendering mainline (`core → runtime → scene → nana-ui`), the workspace holds a set of supporting crates with clear boundaries: the chart model, native Mermaid diagram engine, optional 3D preview viewport, a zero-I/O diagnostics foundation, SVG rasterization, application icons, a vector icon catalog, resource packaging (runtime read side and build-time write side), development-time hot reload, and headless diagnostic sessions (devtools). None of them holds the product UI's retained tree or starts a second UI render pipeline; each guards one orthogonal responsibility. This chapter takes apart the internal structure and source anchors of these 11 supporting crates one by one, and closes with a map of the repository's surrounding ecosystem (`examples/`, `platform/`, `tools/css-parity`, `perf/`).
+Beyond the core product spine (`core → runtime → scene-ir → scene / renderer → host → facade`), the workspace holds supporting crates with clear boundaries: the chart model, native Mermaid diagram engine, optional 3D preview viewport, path normalization, a zero-I/O diagnostics foundation, SVG rasterization, application icons, a vector icon catalog, resource packaging (runtime read side and build-time write side), development-time hot reload, and headless diagnostic sessions (devtools). None holds the product UI's retained tree or starts a second UI render pipeline; each guards one orthogonal responsibility. This chapter takes apart the internal structure and source anchors of these 12 supporting crates one by one, and closes with a map of the repository's surrounding ecosystem (`examples/`, `platform/`, `tools/css-parity`, `perf/`).
 
 ## At a glance
 
 ```mermaid
 flowchart TD
-  Charts["nana-ui-charts<br/>chart model"] --> Runtime["nana-ui-runtime / Scene"]
+  Charts["nana-ui-charts<br/>chart model"] --> Runtime["nana-ui-widgets / renderer"]
   Diagram["nana-ui-diagram<br/>native Mermaid"] --> Runtime
-  Viewport["nana-ui-viewport3d<br/>offscreen 3D preview"] --> GPU["nana-gpu / nana-ui"]
+  Viewport["nana-ui-viewport3d<br/>offscreen 3D preview"] --> GPU["nana-gpu / renderer"]
   Package["nana-package<br/>resource pack reader"] --> Packager["nana-packager<br/>packaging writer"]
   Diagnostics["nana-diagnostics<br/>zero-I/O diagnostics"] --> Core["all framework layers"]
+  Path["nana-path<br/>path normalization"] --> Platform["nana-ui-platform"]
   Dev["nana-ui-dev<br/>hot reload"] --> Runtime
   Devtools["nana-ui-devtools<br/>headless verification"] --> Runtime
 ```
@@ -23,10 +24,11 @@ flowchart TD
 
 | Crate | Role in one line | Key architecture boundary |
 | --- | --- | --- |
-| `nana-ui-charts` | Chart model: ECharts-shaped `ChartOption`, scales, layout, hit testing and GPU mark arrays | Depends only on `nana-ui-core` + `bytemuck`; the `Chart` component lives in `runtime`, the WGSL pipelines in `nana-ui` |
-| `nana-ui-diagram` | Mermaid diagrams: parsing, layered layout and orthogonal routing, theme-neutral vector display lists | Depends on `nana-ui-core` and the scales from `nana-ui-charts`; pure CPU, measurement supplied by the caller; the Markdown and `DiagramView` drawing entry lives in `runtime` (`rich-text` / `diagram`), tessellation goes through the `scene` custom-paint path |
-| `nana-ui-viewport3d` | Optional lightweight 3D preview: orbit camera, primitives, PBR materials, lighting, glTF and ray picking | Reuses the shared `nana-gpu` and `nana-ui` and publishes a 4×MSAA offscreen target to a `TextureSlot`; not re-exported by `nana-ui`, so applications depend on it directly when needed |
+| `nana-ui-charts` | Chart model: ECharts-shaped `ChartOption`, scales, layout, hit testing and GPU mark arrays | Depends only on `nana-ui-core` + `bytemuck`; `Chart` lives in `nana-ui-widgets`, and WGSL pipelines live in `nana-ui-renderer` |
+| `nana-ui-diagram` | Mermaid diagrams: parsing, layered layout and orthogonal routing, theme-neutral vector display lists | Depends on `nana-ui-core`; pure CPU with caller-supplied measurement; Markdown and `DiagramView` enter through `nana-ui-widgets`, and visual IR enters Scene |
+| `nana-ui-viewport3d` | Optional lightweight 3D preview: orbit camera, primitives, PBR materials, lighting, glTF and ray picking | Reuses `nana-gpu`, `nana-ui-renderer`, and `nana-ui-runtime`, and publishes a 4×MSAA offscreen target to `TextureSlot`; applications depend on it directly when needed |
 | `nana-diagnostics` | `event!` / `metric!` / `fault!` / `span!` macros and static descriptors | On production threads: zero file I/O, zero string formatting, zero global locks, zero heap allocation after first registration |
+| `nana-path` | Pure `std` path normalization, lexical cleanup, and read-only display-text contracts | Works only with path strings and filesystem boundaries; never persists or opens elided display text |
 | `nana-svg-raster` | CPU-side SVG rasterization (`resvg → pixmap`) | A pure bitmap rasterization tool: not a painter, and it keeps no SVG DOM |
 | `nana-app-icon` | Default application icon, PNG/ICO/ICNS encoding and Windows PE resource embedding | Only icon encoding and embedding; directory packaging layout belongs to `nana-packager` |
 | `nana-icons-tabler` | Auto-generated Tabler vector icon constant table (about 323k lines) | A script-generated artifact, not a workspace member; unreferenced icons are dropped automatically by the linker |
@@ -51,7 +53,7 @@ flowchart TD
 
 - **Pure CPU with caller-supplied measurement**: the crate does not depend on the GPU, the retained tree, or font files; text metrics come from the caller's `TextMeasure` trait, and `layout()` produces a `DiagramScene` referencing semantic tones rather than resolved RGB values so theme switches re-record without re-layout (see [Native diagram engine](/reference/diagram-engine)).
 - **Integration boundary**: when `nana-ui-runtime` enables `rich-text` or `diagram`, Markdown fences and `DiagramView` lay out and record through custom paint and flow into `nana-ui-scene`'s tessellation path without introducing a WebView.
-- **`nana-ui-viewport3d` (`crates/nana-ui-viewport3d`)**: an optional lightweight 3D preview crate built on the shared `GpuContext` and `nana-ui`. `OrbitCamera` and ray picking drive `Scene3d`; the 4×MSAA + `Depth32Float` offscreen result is written to a `TextureSlot` and enters layout, clipping, and document order as an ordinary `GpuTextureView` / `HostTexture`. It owns neither a device nor a second UI tree, and `nana-ui` does not re-export it; applications that need 3D depend on it explicitly. See [`viewport-3d-demo`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/examples/viewport-3d-demo.rs) and the crate's `model-viewer` example.
+- **`nana-ui-viewport3d` (`crates/nana-ui-viewport3d`)**: an optional lightweight 3D preview crate built on the shared `GpuContext`, `nana-ui-renderer`, and `nana-ui-runtime`. `OrbitCamera` and ray picking drive `Scene3d`; the 4×MSAA + `Depth32Float` offscreen result is written to a `TextureSlot` and enters layout, clipping, and document order as an ordinary `GpuTextureView` / `HostTexture`. It owns neither a device nor a second UI tree, and `nana-ui` does not re-export it; applications that need 3D depend on it explicitly. See [`viewport-3d-demo`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/examples/viewport-3d-demo.rs) and the crate's `model-viewer` example.
 
 ### 3. `nana-diagnostics`: four macros, static descriptors and a background flight recorder
 
@@ -68,9 +70,9 @@ The framework's own descriptors live in `crates/nana-diagnostics/src/framework.r
 
 ### 4. `nana-svg-raster`, `nana-app-icon` and `nana-icons-tabler`
 
-- **`nana-svg-raster` (`crates/nana-svg-raster/src/lib.rs`, 243 lines)**: rasterizes SVG into `RasterizedSvg { width, height, rgba: Arc<[u8]> }` on top of `resvg 0.48.1`, and offers four entry points by consumer: `rasterize_stretch` (stretches independently to the target width and height), `rasterize_white_mask` (white mask for icon atlases, automatically replacing `currentColor` with pure white), `rasterize_document` (outputs at document size with straight alpha) and `rasterize_document_capped` (URL SVG decoding with a maximum edge length). It is linked only with `nana-ui`'s `svg` feature: SVG images need it, icons do not. It finds no fonts itself: which font files `<text>` is drawn with, and what the generic families are called, come from the caller in `SvgFonts` (`nana-ui` passes what the font set's `resolve_font_faces` returns, sharing the bytes rather than copying them), and without them text is not drawn. `rasterize_white_mask` has one use left: an icon a host wrapped with an SVG and no shapes.
+- **`nana-svg-raster` (`crates/nana-svg-raster/src/lib.rs`)**: rasterizes SVG into `RasterizedSvg { width, height, rgba: Arc<[u8]> }` on top of `resvg`, and offers `rasterize_stretch`, `rasterize_white_mask`, `rasterize_document`, and `rasterize_document_capped`. It is linked on demand by `nana-text` and `nana-ui-renderer` when `svg` is enabled: SVG images need it, while built-in vector icons do not. It does not search for fonts itself; callers supply `SvgFonts`, and without them `<text>` is not drawn. `rasterize_white_mask` remains for a host icon that carries only SVG and no shapes.
 - **`nana-app-icon` (`crates/nana-app-icon/src/lib.rs`)**: PNG / ICO / ICNS encoding, Windows PE resource embedding (the `embed` feature), plus the runtime default icon and macOS Dock `828 / 1024` grid inset fitting (the `runtime` feature, `with_system_grid`).
-- **`nana-icons-tabler` (`crates/nana-icons-tabler/src/lib.rs`)**: a static constant table generated from `@tabler/icons 3.46.0` by `scripts/generate_tabler_catalog.py`. Each icon is exported as `pub static *_ICON: IconData { name, shapes, svg: "" }`; the atlas draws the `shapes` (`nana-ui/src/scene_paint/icon_raster.rs`): each one is an outline two grid units wide with round caps and joins, `IconShape::Fill` is a fill, drawn by the rasterizer glyphs are scaled with (`nana_text::raster::path_coverage`), and icons with precompiled `shapes` retain no raw `svg` string; because they are declared as separate statics, the linker drops every icon the application does not reference, so the final binary does not grow.
+- **`nana-icons-tabler` (`crates/nana-icons-tabler/src/lib.rs`)**: a static constant table generated from `@tabler/icons 3.46.0` by `scripts/generate_tabler_catalog.py`. Each icon is exported as `pub static *_ICON: IconData { name, shapes, svg: "" }`; `nana-ui-renderer/src/scene_paint/icon_raster.rs` draws the `shapes` with the same `nana_text::raster::path_coverage` used for glyphs. Icons with precompiled `shapes` retain no raw `svg` string, and the linker removes unreferenced constants.
 
 ### 5. `nana-package` and `nana-packager`: the read and write sides of the packaging contract
 
@@ -86,7 +88,7 @@ The packaging system (Issue #226, detailed in [Packaging and distribution contra
 
 ## The repository ecosystem at a glance
 
-Beyond the 26 crates under `crates/` (25 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
+Beyond the 35 crates under `crates/` (34 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
 
 | Directory path | Contents and purpose |
 | --- | --- |
@@ -99,4 +101,4 @@ Beyond the 26 crates under `crates/` (25 workspace members plus standalone `nana
 
 - [GPU and frame lifecycle](/learn/gpu-frame): how the GPU mark arrays `nana-ui-charts` produces are consumed by `chart.wgsl`
 - [Authoring toolchain](/learn/toolchain): how `nana-ui-dev`'s `watch_templates` drives `nana-ui-sfc`'s static text hot replacement
-- [The 26-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)
+- [The 35-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)

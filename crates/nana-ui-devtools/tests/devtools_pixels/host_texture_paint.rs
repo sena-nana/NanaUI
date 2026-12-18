@@ -4,12 +4,13 @@
 //! binding paints the placeholder forever while every structural assertion
 //! stays green. These tests therefore assert on painted pixels.
 
-use nana_ui::runtime::{Avatar, DocumentId, GpuTextureView, RuntimeDocument, Thumbnail};
-use nana_ui::{
-    GpuTextureDescriptor, GpuTextureFormat, GpuTextureRegion, GpuTextureUsages, HostTexture,
-    HostTextureAlphaMode, HostTextureRegistry, HostTextureRgba8Format,
-};
+use nana_gpu::{GpuTextureDescriptor, GpuTextureFormat, GpuTextureRegion, GpuTextureUsages};
 use nana_ui_devtools::offscreen::{self, OffscreenSnapshots, Size};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_renderer::{
+    HostTexture, HostTextureAlphaMode, HostTextureRegistry, HostTextureRgba8Format,
+};
+use nana_ui_runtime::{Avatar, DocumentId, GpuTextureView, Thumbnail, ThumbnailState};
 
 const SLOT: &str = "test.cover";
 const W: u32 = 96;
@@ -37,7 +38,7 @@ fn fill_ratio(pixels: &[u8]) -> f32 {
 /// keys on — that is exactly the false green this file exists to avoid.
 fn paint_with(
     gpu: &mut OffscreenSnapshots,
-    scene: &nana_ui::runtime::host::UiScene,
+    scene: &nana_ui_scene::UiScene,
     registry: &HostTextureRegistry,
 ) -> Vec<u8> {
     gpu.paint_layers_scaled(
@@ -123,7 +124,7 @@ fn thumbnail_bound_after_mount_reaches_the_screen() {
         .context_mut()
         .update_component(thumbnail, |view, _| {
             view.resource = SLOT.into();
-            view.state = nana_ui::runtime::ThumbnailState::Ready;
+            view.state = ThumbnailState::Ready;
         })
         .unwrap();
     session.flush().expect("flush");
@@ -138,7 +139,7 @@ fn thumbnail_bound_after_mount_reaches_the_screen() {
 
 #[test]
 fn thumbnail_bound_after_scroll_reaches_the_screen() {
-    use nana_ui::runtime::{
+    use nana_ui_runtime::{
         LengthSpec, NodeStyle, OverflowSpec, ScrollAxes, ScrollOffset, ScrollView, Stack,
     };
     use std::sync::Arc;
@@ -156,8 +157,8 @@ fn thumbnail_bound_after_scroll_reaches_the_screen() {
         let mut scroll_style = NodeStyle::default();
         {
             let layout = Arc::make_mut(&mut scroll_style.layout);
-            layout.width = Some(nana_ui::runtime::LengthSpec::Px(W as f32));
-            layout.height = Some(nana_ui::runtime::LengthSpec::Px(H as f32));
+            layout.width = Some(LengthSpec::Px(W as f32));
+            layout.height = Some(LengthSpec::Px(H as f32));
             layout.overflow_y = OverflowSpec::Scroll;
         }
         let scroll = cx
@@ -213,7 +214,7 @@ fn thumbnail_bound_after_scroll_reaches_the_screen() {
         .context_mut()
         .update_component(thumb, |view, _| {
             view.resource = SLOT.into();
-            view.state = nana_ui::runtime::ThumbnailState::Ready;
+            view.state = ThumbnailState::Ready;
         })
         .unwrap();
     session.flush().expect("flush");
@@ -223,7 +224,7 @@ fn thumbnail_bound_after_scroll_reaches_the_screen() {
         .context()
         .read(thumb, |view| (view.state, view.resource.to_string()))
         .unwrap();
-    assert_eq!(state.0, nana_ui::runtime::ThumbnailState::Ready);
+    assert_eq!(state.0, ThumbnailState::Ready);
     assert_eq!(state.1, SLOT);
     assert!(
         session
@@ -323,7 +324,7 @@ fn solid(gpu: &OffscreenSnapshots, rgba: [u8; 4]) -> HostTexture {
 fn untouched_view(
     gpu: &mut OffscreenSnapshots,
     registry: &HostTextureRegistry,
-) -> nana_ui::runtime::host::UiScene {
+) -> nana_ui_scene::UiScene {
     let id = DocumentId::new(1).unwrap();
     let mut document = RuntimeDocument::new(id);
     document

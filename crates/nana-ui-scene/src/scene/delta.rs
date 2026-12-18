@@ -159,13 +159,12 @@ struct Standing {
 
 /// Whether a record is measured from its parent and does not stick:
 /// what [`UiScene::unfollowing`] is the index of, said once.
-pub(super) fn follows_parent(node: &ExtractedNode) -> bool {
-    node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
-        && node.source_style.layout.position != nana_ui_core::PositionSpec::Sticky
+pub(super) fn follows_parent(node: &SceneNodeMeta) -> bool {
+    node.layout_frame == LayoutFrame::Parent && node.position != nana_ui_core::PositionSpec::Sticky
 }
 
 impl Standing {
-    fn of(node: &KeptNode) -> Self {
+    fn of(node: &SceneNodeMeta) -> Self {
         Self {
             follows: follows_parent(node),
             escapes: SceneTraits::has(node, SceneTraits::ESCAPES_CLIP),
@@ -238,7 +237,7 @@ impl UiScene {
         let mut carried = self.take_derived().unwrap_or_default();
         #[cfg(debug_assertions)]
         let instance_entered = self.instance;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         let entered = super::derived_counts::Entered::of(
             super::derived_counts::Pass::Delta,
             &carried,
@@ -257,7 +256,7 @@ impl UiScene {
         let track_shifts = carried.visibility.is_some();
         let stood = self.stood(&carried, &moved, &extracted);
         self.apply_moves(&mut pass, moved);
-        self.replace_records(&mut pass, &mut carried, extracted);
+        self.replace_records(&mut pass, &mut carried, &extracted);
         self.place_records(&mut pass);
         let settled = self.settle_moves(&mut pass, &stood, track_shifts);
         let sticky_rebound = self.bind_sticky(&mut pass);
@@ -269,13 +268,15 @@ impl UiScene {
                 &settled,
                 order_rebuilt,
                 sticky_rebound,
+                &extracted,
             );
+            drop(extracted);
             self.void_derived(&mut pass, &mut carried, &rebuild);
             self.patch_culling(&mut pass, carried, &settled, &rebuild);
         } else {
             self.store_derived(carried);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         entered.left(self);
         #[cfg(test)]
         change::said(pass.seen);
@@ -351,7 +352,7 @@ impl UiScene {
                     break;
                 }
                 let old = &self.nodes[&id];
-                if matches!(*old.kind, NodeKind::Document) || !old.children.is_empty() {
+                if old.flags.contains(NodeMetaFlags::IS_DOCUMENT) || !old.children.is_empty() {
                     pass.damage.exact = false;
                 } else if let Some(rect) = pre_vis.subtree_bounds(id) {
                     pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
@@ -369,7 +370,7 @@ impl UiScene {
                 if change::Read::of(old).stands_at(m) {
                     continue;
                 }
-                if matches!(*old.kind, NodeKind::Document) {
+                if old.flags.contains(NodeMetaFlags::IS_DOCUMENT) {
                     pass.damage.exact = false;
                 } else if let Some(rect) = pre_vis.subtree_bounds(m.id) {
                     pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
@@ -395,7 +396,7 @@ impl UiScene {
                             &removed_set,
                             &added_set,
                         );
-                    if matches!(*old.kind, NodeKind::Document)
+                    if old.flags.contains(NodeMetaFlags::IS_DOCUMENT)
                         || matches!(*node.kind, NodeKind::Document)
                     {
                         if children_changed
@@ -408,8 +409,8 @@ impl UiScene {
                         }
                     } else if old.parent != node.parent
                         || old.scroll_offset != node.scroll_offset
-                        || old.source_style.layout.position != node.source_style.layout.position
-                        || clip_link(old) != clip_link(node)
+                        || old.position != node.source_style.layout.position
+                        || clip_link(old) != clip_link_extracted(node)
                         || !safe_children_edit
                     {
                         pass.damage.exact = false;
@@ -419,8 +420,7 @@ impl UiScene {
                         pass.damage.children_only.insert(node.id);
                     } else {
                         // Not kept yet, so asked what it will be.
-                        let affects_subtree =
-                            subtree_inheritance_changed(old, Classified::of(node));
+                        let affects_subtree = subtree_inheritance_changed(old, node);
                         let bounds = if affects_subtree {
                             push_once(
                                 node.id,
@@ -563,14 +563,7 @@ impl UiScene {
             // The result names the clip parent, so the record is classified
             // again with it.
             let node = Arc::make_mut(self.nodes.get_mut(&id).expect("held above"));
-            node.edit(|node| {
-                node.local_layout = moved.local_layout;
-                node.layout_frame = moved.layout_frame;
-                node.extracted_layout = moved.extracted_layout;
-                // The size it has unless the move gives it another.
-                node.layout.width = moved.layout.width;
-                node.layout.height = moved.layout.height;
-            });
+            node.apply_move(&moved);
             let standing = Standing::of(node);
             self.record_changed(pass, id, set, true, standing);
             if reframed {
@@ -656,13 +649,12 @@ impl UiScene {
         &mut self,
         pass: &mut DeltaPass,
         carried: &mut SceneDerived,
-        extracted: Vec<ExtractedNode>,
+        extracted: &[ExtractedNode],
     ) {
-        for node in extracted {
-            // Classified as it goes in, one record at a time: it compares
-            // with the record held for it by the same bits, and the records
-            // the delta was handed are never held twice over.
-            let node = KeptNode::new(node);
+        for raw_node in extracted {
+            // Materialize compact scene metadata immediately without keeping
+            // full `ExtractedNode` copies in `self.nodes`.
+            let mut node = SceneNodeMeta::from_extracted(raw_node);
             let previous = self.nodes.get(&node.id);
             // What changed, said once: everything below that depends on how
             // the record differs from the one held reads it here.
@@ -685,6 +677,9 @@ impl UiScene {
             if !set.intersects(C::CONTENT) && self.node_primitive_count(node.id) == 0 {
                 pass.kept_unpainted.push(node.id);
             }
+            if let Some(old) = previous {
+                node.slot_count = old.slot_count;
+            }
             let stands_elsewhere = previous.is_some_and(|old| old.layout != node.layout);
             let standing = Standing::of(&node);
             self.record_changed(pass, node.id, set, stands_elsewhere, standing);
@@ -695,34 +690,22 @@ impl UiScene {
                 let fixed = SceneTraits::has(old, SceneTraits::FIXED);
                 let (parent, _, _, ctx_3d) = self.compute_ancestor_state(old, false, fixed).0;
                 let transform = parent.then(node_scene_transform(
-                    &old.source_style.layout,
+                    old,
                     old.layout,
                     ctx_3d.blocks_3d,
                     ctx_3d.parent_perspective,
                 ));
-                if transform.is_projective() || old.source_style.layout.has_css_perspective() {
+                if transform.is_projective()
+                    || old
+                        .transforms()
+                        .is_some_and(TransformMeta::has_css_perspective)
+                {
                     pass.subtree_rebuild.push(node.id);
-                    // Dropped here and again by the row, which reads the bit
-                    // set beside it ([`C::SCROLL_PROJECTIVE`]).
                     carried.visibility = None;
                     pass.seen.insert(C::SCROLL_PROJECTIVE);
-                    // This drop and one term of `damage_before` cover for
-                    // each other: `old.scroll_offset != node.scroll_offset`
-                    // there has already made the damage of this delta
-                    // inexact, so neither reader of the damage gets to the
-                    // index between here and the row. Without this drop,
-                    // or without that term, every delta of the suite gives
-                    // what it gives now; without both, the damage of a
-                    // scroll under a perspective is read off bounds no
-                    // offset moved. `a_scroll_under_a_perspective_drops_
-                    // the_culling_index` (`tests::change`) holds the two
-                    // together, by the damage it reads, and neither alone.
                 } else {
                     let dx = f64::from(old.scroll_offset.x) - f64::from(node.scroll_offset.x);
                     let dy = f64::from(old.scroll_offset.y) - f64::from(node.scroll_offset.y);
-                    // The bounds to move are of what is drawn: through the
-                    // transform a layer presents, of this box or of one
-                    // above it, where it is not the style's.
                     let drawn = if self.compositor.has_presentation() {
                         let (parent, _, _, ctx_3d) =
                             self.compute_ancestor_state(old, true, fixed).0;
@@ -746,10 +729,6 @@ impl UiScene {
                     ));
                 }
             }
-            // The primitives stay where they are: every extracted node is
-            // rebuilt below, and that rebuild overwrites the slots it still
-            // has and retires the ones it does not. Dropping them here would
-            // only mean taking each one out of `ordered` and putting it back.
             #[cfg(debug_assertions)]
             pass.fresh.push(node.id);
             let candidate = may_be_dest_group(&node);
@@ -782,7 +761,7 @@ impl UiScene {
             for id in std::mem::take(&mut pass.fresh) {
                 let node = self.nodes.get(&id).expect("inserted above");
                 // The document is the page: its origin is the page's.
-                if matches!(node.kind.as_ref(), NodeKind::Document) {
+                if node.flags.contains(NodeMetaFlags::IS_DOCUMENT) {
                     continue;
                 }
                 let placed = self.placed_origin(node);
@@ -939,16 +918,17 @@ impl UiScene {
         pass.rebind_sticky.dedup();
         let sticky_rebound = !pass.rebind_sticky.is_empty();
         for id in std::mem::take(&mut pass.rebind_sticky) {
-            if self.nodes.get(&id).is_some_and(|node| {
-                node.source_style.layout.position == nana_ui_core::PositionSpec::Sticky
-            }) {
+            if self
+                .nodes
+                .get(&id)
+                .is_some_and(|node| node.position == nana_ui_core::PositionSpec::Sticky)
+            {
                 let mut cursor = self.nodes.get(&id).and_then(|node| node.parent);
                 let parents: Vec<_> = std::iter::from_fn(|| {
                     let id = cursor?;
                     let node = self.nodes.get(&id)?;
-                    let style = &node.source_style.layout;
-                    cursor = if style.overflow_x.clips()
-                        || style.overflow_y.clips()
+                    cursor = if node.overflow.0.clips()
+                        || node.overflow.1.clips()
                         || SceneTraits::has(node, SceneTraits::FIXED)
                     {
                         None
@@ -975,6 +955,7 @@ impl UiScene {
         settled: &Settled,
         order_rebuilt: bool,
         sticky_rebound: bool,
+        extracted: &[ExtractedNode],
     ) -> Vec<StableNodeId> {
         self.compositor.last_store_revision = None;
         self.compositor_projection_dirty =
@@ -1061,6 +1042,19 @@ impl UiScene {
                 }
             }
         }
+        let extracted_map: Option<NodeMap<usize>> = (extracted.len() > 16).then(|| {
+            extracted
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.id, i))
+                .collect()
+        });
+        let find_extracted = |id: StableNodeId| -> Option<&ExtractedNode> {
+            match &extracted_map {
+                Some(map) => map.get(&id).map(|&i| &extracted[i]),
+                None => extracted.iter().find(|n| n.id == id),
+            }
+        };
         // `self.nodes` is final by now and nothing below moves it, which
         // is the whole precondition for reusing what a parent projects.
         self.rebuild_scratch.begin();
@@ -1070,7 +1064,11 @@ impl UiScene {
             // the placed clip chains, each under the build of the primitive
             // it was placed for, and a rebuild gives every primitive it
             // writes another.
-            pass.rebuilt_primitives += self.rebuild_node_primitives(id, &mut pass.changes);
+            pass.rebuilt_primitives += self.rebuild_node_primitives_with_extracted(
+                id,
+                find_extracted(id),
+                &mut pass.changes,
+            );
         }
         self.rebuild_scratch.end();
         #[cfg(debug_assertions)]
@@ -1089,7 +1087,11 @@ impl UiScene {
                     continue;
                 }
                 assert_eq!(
-                    self.rebuild_node_primitives(id, &mut audit_changes),
+                    self.rebuild_node_primitives_with_extracted(
+                        id,
+                        find_extracted(id),
+                        &mut audit_changes
+                    ),
                     0,
                     "{id:?} {KEPT_UNPAINTED_PAINTS}"
                 );
@@ -1331,8 +1333,12 @@ fn children_only_add_remove(
     }
 }
 
-fn only_children_changed(old: &ExtractedNode, new: &ExtractedNode) -> bool {
-    new.eq_ignoring_children(old)
+fn only_children_changed(old: &SceneNodeMeta, new: &ExtractedNode) -> bool {
+    old.layout == new.layout
+        && old.local_layout == new.local_layout
+        && old.layout_frame == new.layout_frame
+        && old.extracted_layout == new.extracted_layout
+        && old.non_placement_hash == hash_extracted_non_placement(new)
 }
 
 fn collect_unextracted_descendants(
@@ -1379,7 +1385,7 @@ fn collect_visual_dependents(
         if inside.contains(&id) {
             continue;
         }
-        let hangs_inside = [node.visual_parent, node.overlay_visual_parent]
+        let hangs_inside = [node.visual_parent(), node.overlay_visual_parent()]
             .into_iter()
             .flatten()
             .filter_map(visual_parent_to_node)
@@ -1405,7 +1411,24 @@ pub(super) enum InheritedComponentClip {
 /// The clip `node`'s component cuts what it holds to. A record with a modal
 /// frame is the one classified as clipping each child differently
 /// ([`SceneTraits::of`]), so the frame is asked of the record itself.
-pub(super) fn inherited_component_clip(node: &ExtractedNode) -> Option<InheritedComponentClip> {
+pub(super) fn inherited_component_clip(node: &SceneNodeMeta) -> Option<InheritedComponentClip> {
+    let widget = node.widget_meta()?;
+    if let Some(modal) = widget.modal_frame.as_ref() {
+        return Some(InheritedComponentClip::ModalFrame {
+            surface: modal.surface,
+            body: modal.body,
+            body_root: modal.body_root,
+        });
+    }
+    widget
+        .role
+        .contains(VisualRole::CLIPS_DESCENDANTS)
+        .then(|| InheritedComponentClip::Descendants(UiScene::record_box(node)))
+}
+
+pub(super) fn inherited_component_clip_extracted(
+    node: &ExtractedNode,
+) -> Option<InheritedComponentClip> {
     if let Some(modal) = node
         .widget_paint
         .as_deref()
@@ -1420,34 +1443,35 @@ pub(super) fn inherited_component_clip(node: &ExtractedNode) -> Option<Inherited
     node.widget_paint
         .as_deref()
         .is_some_and(|w| w.role.contains(VisualRole::CLIPS_DESCENDANTS))
-        .then(|| InheritedComponentClip::Descendants(UiScene::record_box(node)))
-}
-
-pub(super) fn inherited_layout_changed(
-    old: &Arc<nana_ui_core::LayoutStyle>,
-    new: &Arc<nana_ui_core::LayoutStyle>,
-) -> bool {
-    !(Arc::ptr_eq(old, new) || old.eq_ignoring_opacity(new))
+        .then(|| {
+            let box_rect = if node.layout_frame == LayoutFrame::Parent {
+                node.local_layout
+            } else {
+                node.layout
+            };
+            InheritedComponentClip::Descendants(box_rect)
+        })
 }
 
 /// Whether `new` hands its subtree something `old` did not: a box, a
 /// style a descendant's projection inherits, a component clip, the branch
 /// its children hang from.
-pub(super) fn subtree_inheritance_changed(old: &KeptNode, new: Classified<'_>) -> bool {
+pub(super) fn subtree_inheritance_changed(old: &SceneNodeMeta, new: &ExtractedNode) -> bool {
     old.layout != new.layout
-        || inherited_layout_changed(&old.source_style.layout, &new.source_style.layout)
-        || inherited_component_clip(old) != inherited_component_clip(&new)
-        || old.visual_parent != new.visual_parent
-        || old.overlay_visual_parent != new.overlay_visual_parent
+        || ((!old.children.is_empty() || !new.children.is_empty())
+            && old.style_no_opacity_hash != hash_layout_style_no_opacity(&new.source_style.layout))
+        || inherited_component_clip(old) != inherited_component_clip_extracted(new)
+        || old.visual_parent() != new.visual_parent
+        || old.overlay_visual_parent() != new.overlay_visual_parent
         || old.traits().contains(SceneTraits::SPLITS_CHILDREN)
-            != new.traits().contains(SceneTraits::SPLITS_CHILDREN)
+            != SceneTraits::of(new).contains(SceneTraits::SPLITS_CHILDREN)
 }
 
 /// The opacity this node multiplies into every descendant's primitive.
 ///
 /// A group composites its subtree as one layer, so its own opacity is applied
 /// there once and never reaches a descendant's primitive.
-pub(super) fn inherited_opacity(nodes: &SceneNodes, node: &KeptNode) -> f32 {
+pub(super) fn inherited_opacity(nodes: &SceneNodes, node: &SceneNodeMeta) -> f32 {
     if is_opacity_group(nodes, node) {
         1.0
     } else {

@@ -41,18 +41,12 @@ mod claim;
 mod dispatch;
 mod hover_card;
 mod menu_keys;
-mod modal_handles;
-mod number_scrub;
 mod pointer_gestures;
 mod popover_trigger;
-mod rich_editor;
 mod router;
 mod row_tools;
 mod scrollbar_lane;
 mod select_menu;
-mod settings_help;
-#[cfg(feature = "terminal")]
-mod terminal;
 mod tooltip;
 
 /// One thing a fixture does to a document, as a host would deliver it.
@@ -111,6 +105,7 @@ impl From<PointerFixture> for Gesture {
             twist: fixture.twist,
             is_primary: fixture.is_primary,
             activation_click: fixture.activation_click,
+            click_count: u8::from(fixture.phase == PointerPhase::Down),
             modifiers: fixture.modifiers,
         }))
     }

@@ -5,7 +5,7 @@
 //! / ThemeTokens factory for arbitrary CSS paint values — see
 //! `nana_ui_core::style_model`.
 
-use nana_ui_core::{AppearanceSettings, BackdropTarget};
+use nana_ui_core::{BackdropTarget, clamp_backdrop_opacity};
 
 /// The design system, as a theme author writes it.
 ///
@@ -172,7 +172,7 @@ impl ThemeTokens {
         if !transparent_surface {
             return self;
         }
-        let opacity = AppearanceSettings::clamp_backdrop_opacity(opacity);
+        let opacity = clamp_backdrop_opacity(opacity);
         // Which palette role a backdrop thins is a surface-role question, not
         // a `match` on the target written here. This bundle carries no surface
         // roles of its own, so it reads the default ones; a host that authors

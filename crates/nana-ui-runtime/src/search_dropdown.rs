@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nana_ui_core::ControlSize;
+use nana_ui_core::{ControlSize, Icon};
 
 use crate::query::query_matches;
 use crate::select::{field_style_for_size, menu_option_label, select_option_at};
@@ -19,6 +19,9 @@ pub struct SearchDropdownOption {
     pub label: Arc<str>,
     pub content: Option<Arc<crate::InlineContent>>,
     pub hint: Option<Arc<str>>,
+    pub icon: Option<Icon>,
+    pub disabled: bool,
+    pub keywords: Option<Arc<str>>,
 }
 
 impl SearchDropdownOption {
@@ -28,12 +31,35 @@ impl SearchDropdownOption {
             label: label.into(),
             content: None,
             hint: None,
+            icon: None,
+            disabled: false,
+            keywords: None,
         }
     }
 
     pub fn hint(mut self, hint: impl Into<Arc<str>>) -> Self {
         let hint = hint.into();
         self.hint = (!hint.is_empty()).then_some(hint);
+        self
+    }
+
+    /// Leading icon displayed beside this option in the menu.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Disables selection and keyboard navigation onto this option while keeping
+    /// it visible in the dropdown list.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Extra searchable text matched alongside `label`, `value`, and `hint`.
+    pub fn keywords(mut self, keywords: impl Into<Arc<str>>) -> Self {
+        let kw = keywords.into();
+        self.keywords = (!kw.is_empty()).then_some(kw);
         self
     }
 
@@ -69,6 +95,12 @@ pub struct SearchDropdown {
     /// [`nana_ui_core::OverlayMount::NearestModal`]). The field itself
     /// remains inside its ancestor chain.
     pub overlay_mount: nana_ui_core::OverlayMount,
+    /// Minimum number of options before search filtering / editable query mode
+    /// activates (defaults to `0`, meaning search is always enabled).
+    pub min_search_items: usize,
+    /// Optional custom trigger node rendered inside the dropdown trigger in
+    /// place of the default label/arrow chrome.
+    pub trigger_content: Option<StableNodeId>,
     pub style: NodeStyle,
 }
 
@@ -93,6 +125,8 @@ impl SearchDropdown {
             menu: ListboxState::default(),
             state: TextInputState::new(""),
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
+            min_search_items: 0,
+            trigger_content: None,
             style: field_style_for_size(ControlSize::Medium),
         }
     }
@@ -119,6 +153,26 @@ impl SearchDropdown {
     pub fn overlay_mount(mut self, mount: nana_ui_core::OverlayMount) -> Self {
         self.overlay_mount = mount;
         self
+    }
+
+    /// Sets the minimum number of options required before search filtering
+    /// activates. When `options.len() < min_search_items`, the dropdown acts as
+    /// a standard non-editable selector showing all options.
+    pub fn min_search_items(mut self, min_items: usize) -> Self {
+        self.min_search_items = min_items;
+        self
+    }
+
+    /// Uses `content` as a custom trigger view inside the dropdown trigger
+    /// instead of drawing the default label/arrow chrome.
+    pub fn trigger_content(mut self, content: StableNodeId) -> Self {
+        self.trigger_content = Some(content);
+        self
+    }
+
+    /// Whether search filtering is currently enabled for this option count.
+    pub fn search_enabled(&self) -> bool {
+        self.options.len() >= self.min_search_items
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -158,16 +212,25 @@ impl SearchDropdown {
     }
 
     pub fn visible_indices(&self) -> Vec<usize> {
+        let query = if self.search_enabled() {
+            self.query_text()
+        } else {
+            ""
+        };
         self.options
             .iter()
             .enumerate()
-            .filter(|(_, option)| option_matches(option, self.query_text()))
+            .filter(|(_, option)| option_matches(option, query))
             .map(|(index, _)| index)
             .collect()
     }
 
     pub fn display_label(&self) -> (Arc<str>, bool) {
-        if self.menu.opened && !self.inactive() {
+        if self.menu.opened
+            && !self.inactive()
+            && self.search_enabled()
+            && self.trigger_content.is_none()
+        {
             if self.query_text().is_empty() {
                 return (
                     self.placeholder.clone().unwrap_or_else(|| Arc::from("")),
@@ -235,9 +298,16 @@ impl SearchDropdown {
         if self.inactive() {
             return false;
         }
-        let (options, query) = (&self.options, self.state.value.as_str());
+        let (options, query) = (
+            &self.options,
+            if self.search_enabled() {
+                self.state.value.as_str()
+            } else {
+                ""
+            },
+        );
         self.menu.step(options.len(), delta, |index| {
-            option_matches(&options[index], query)
+            !options[index].disabled && option_matches(&options[index], query)
         })
     }
 
@@ -274,7 +344,12 @@ impl SearchDropdown {
 
     pub fn select_index(&mut self, index: usize) -> Option<SearchDropdownEvent> {
         let option = self.options.get(index)?;
-        if self.inactive() || !option_matches(option, self.query_text()) {
+        let query = if self.search_enabled() {
+            self.query_text()
+        } else {
+            ""
+        };
+        if self.inactive() || option.disabled || !option_matches(option, query) {
             return None;
         }
         let value = Arc::clone(&option.value);
@@ -284,7 +359,14 @@ impl SearchDropdown {
     }
 
     fn first_visible(&self) -> Option<usize> {
-        self.visible_indices().into_iter().next()
+        let query = if self.search_enabled() {
+            self.query_text()
+        } else {
+            ""
+        };
+        self.visible_indices().into_iter().find(|&index| {
+            !self.options[index].disabled && option_matches(&self.options[index], query)
+        })
     }
 
     fn option_data(&self) -> Vec<SelectOptionData> {
@@ -300,9 +382,9 @@ impl SearchDropdown {
                     label: Arc::clone(&option.label),
                     content: option.content.clone(),
                     hint: option.hint.clone(),
-                    disabled: false,
+                    disabled: option.disabled,
                     checked: false,
-                    icon: None,
+                    icon: option.icon,
                     image: None,
                     accessible_name: None,
                     mark: crate::MenuItemMark::Radio(self.value.as_ref() == Some(&option.value)),
@@ -400,13 +482,18 @@ impl ComponentView for SearchDropdown {
             checkable: false,
             fit_options: false,
             overlay_mount: self.overlay_mount,
+            trigger_content: self.trigger_content,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
         }
         // While open the query input owns the node text; `SetTextInput`
         // rewrites it either way, so the label goes in after the input is gone.
-        if self.menu.opened && !self.inactive() {
+        let editing_query = self.menu.opened
+            && !self.inactive()
+            && self.search_enabled()
+            && self.trigger_content.is_none();
+        if editing_query {
             if world
                 .text_input(id)
                 .is_none_or(|current| current != self.state)
@@ -418,7 +505,9 @@ impl ComponentView for SearchDropdown {
             if had_input {
                 mutations.set_text_input(id, None);
             }
-            if had_input || world.text(id) != Some(label.as_ref()) {
+            if self.trigger_content.is_none()
+                && (had_input || world.text(id) != Some(label.as_ref()))
+            {
                 mutations.set_text(
                     id,
                     TextContent {
@@ -429,21 +518,21 @@ impl ComponentView for SearchDropdown {
         }
         let recipe = world.node_theme(id).recipes().select();
         let mut style = self.style.clone();
-        style.foreground = Some(if self.inactive() {
+        style.set_foreground(Some(if self.inactive() {
             recipe.field.disabled_foreground
         } else if placeholder {
             recipe.field.placeholder
         } else {
             recipe.field.foreground
-        });
-        style.background = Some(if self.inactive() {
+        }));
+        style.set_background(Some(if self.inactive() {
             recipe.inactive_background
         } else {
             recipe.field.background
-        });
+        }));
         style.apply_field_states(&recipe.field, self.invalid);
         if !self.invalid && self.menu.opened {
-            style.border = Some(recipe.open_border);
+            style.set_border(Some(recipe.open_border));
         }
         project_common(
             id,
@@ -461,7 +550,7 @@ impl ComponentView for SearchDropdown {
                 disabled: self.inactive(),
                 busy: self.loading,
                 invalid: self.invalid,
-                editable: self.menu.opened && !self.inactive(),
+                editable: editing_query,
                 selected: Some(self.menu.opened && !self.inactive()),
                 ..AccessibilityState::default()
             },
@@ -502,6 +591,10 @@ fn option_matches(option: &SearchDropdownOption, query: &str) -> bool {
             .hint
             .as_ref()
             .is_some_and(|hint| query_matches(hint, query))
+        || option
+            .keywords
+            .as_ref()
+            .is_some_and(|kw| query_matches(kw, query))
 }
 
 static SEARCH_DROPDOWN_A11Y: crate::framework::A11yBehavior = crate::framework::A11yBehavior {
@@ -597,5 +690,30 @@ mod tests {
 
         assert_eq!(dropdown.query_text(), "beta");
         assert_eq!(dropdown.visible_indices(), vec![1]);
+    }
+
+    #[test]
+    fn search_dropdown_supports_icon_disabled_keywords_and_min_search_items() {
+        let mut dropdown = SearchDropdown::new(None::<&str>)
+            .min_search_items(4)
+            .options([
+                SearchDropdownOption::new("cam", "Camera")
+                    .icon(crate::Icons::Search)
+                    .keywords("webcam capture"),
+                SearchDropdownOption::new("locked", "Locked").disabled(true),
+            ]);
+        // Only 2 options (< min_search_items 4): search is disabled, all rows stay visible.
+        assert!(!dropdown.search_enabled());
+        dropdown.set_query("webcam");
+        assert_eq!(dropdown.visible_indices(), vec![0, 1]);
+        // Disabled option cannot be selected.
+        assert_eq!(dropdown.select_index(1), None);
+
+        // Lower threshold -> keyword match filters down to `cam` and carries its icon.
+        dropdown = dropdown.min_search_items(1);
+        assert!(dropdown.search_enabled());
+        assert_eq!(dropdown.visible_indices(), vec![0]);
+        let data = dropdown.option_data();
+        assert_eq!(data[0].icon, Some(crate::Icons::Search));
     }
 }

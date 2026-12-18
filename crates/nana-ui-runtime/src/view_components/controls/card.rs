@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, replace_padding_xy,
-    shared_label, text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, replace_padding_xy, shared_label,
+    text_area_footer_extent, text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -52,10 +52,10 @@ impl Card {
             // 背景、边框按 kind 在 project 里填；圆角和 panel inset 在节点上
             // 命名档位，安装的主题决定数值。
             style: NodeStyle {
-                radius: Some(nana_ui_core::RadiusTier::Md),
-                surface_padding: Some(nana_ui_core::SurfacePadding::Panel),
                 ..NodeStyle::default()
-            },
+            }
+            .with_radius(Some(nana_ui_core::RadiusTier::Md))
+            .with_surface_padding(Some(nana_ui_core::SurfacePadding::Panel)),
         }
     }
 
@@ -94,7 +94,7 @@ impl Card {
 
     pub fn padding_xy(mut self, x: f32, y: f32) -> Self {
         replace_padding_xy(Arc::make_mut(&mut self.style.layout), x, y);
-        self.style.surface_padding = None;
+        self.style.set_surface_padding(None);
         self
     }
     pub fn height(mut self, height: f32) -> Self {
@@ -105,7 +105,7 @@ impl Card {
 
     /// Corner radius tier, over the medium one a card has by default.
     pub fn radius(mut self, radius: nana_ui_core::RadiusTier) -> Self {
-        self.style.radius = Some(radius);
+        self.style.set_radius(Some(radius));
         Arc::make_mut(&mut self.style.layout).border_radius = None;
         self
     }
@@ -115,7 +115,7 @@ impl Card {
     /// is the surface inside a thin border, which no kind draws alone
     /// (`Outlined` has the border and no fill).
     pub fn border(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style.border = Some(role);
+        self.style.set_border(Some(role));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.border_width = Some(nana_ui_core::HAIRLINE);
         layout.border_style = Some(nana_ui_core::BorderStyle::Solid);
@@ -153,17 +153,20 @@ impl Card {
                 nana_ui_core::HAIRLINE,
             ),
         };
-        if effective_style.background.is_none() {
-            effective_style.background = kind_background;
+        if effective_style.background_role().is_none() {
+            effective_style.set_background(kind_background);
         }
-        if effective_style.border.is_none() {
-            effective_style.border = kind_border;
+        if effective_style.border_role().is_none() {
+            effective_style.set_border(kind_border);
         }
-        if effective_style.radius.is_none() && effective_style.layout.border_radius.is_none() {
-            effective_style.radius = Some(nana_ui_core::RadiusTier::Md);
+        if effective_style.radius_tier().is_none() && effective_style.layout.border_radius.is_none()
+        {
+            effective_style.set_radius(Some(nana_ui_core::RadiusTier::Md));
         }
-        if effective_style.surface_padding.is_none() && effective_style.layout.padding.is_none() {
-            effective_style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
+        if effective_style.surface_padding_step().is_none()
+            && effective_style.layout.padding.is_none()
+        {
+            effective_style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
         }
         {
             let layout = Arc::make_mut(&mut effective_style.layout);
@@ -283,6 +286,70 @@ pub struct CardVisual {
     pub loading_phase: f32,
 }
 
+fn card_content_parts(
+    header: crate::LayoutBox,
+    has_title: bool,
+    loading: bool,
+    text: crate::layout_engine::Size,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::layout_engine::parts::{FlexPart, NO_CONTENT_PARTS, content_parts, flex_parts};
+    use crate::{LayoutBox, LayoutPart, LayoutPartKind};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    if !has_title && !loading {
+        return NO_CONTENT_PARTS;
+    }
+    let glyph = CARD_TITLE_SIZE
+        .min(header.width)
+        .min(header.height)
+        .max(0.0);
+    let gap = if loading {
+        (CARD_LOADING_RESERVE - CARD_TITLE_SIZE)
+            .min((header.width - glyph).max(0.0))
+            .max(0.0)
+    } else {
+        0.0
+    };
+    let budget = (header.width - if loading { glyph + gap } else { 0.0 }).max(0.0);
+    let mut ink = FlexPart::new(
+        LayoutPartKind::TextContent,
+        crate::layout_engine::Size::new(text.width.min(budget), header.height),
+    );
+    ink.align = AlignSpec::Stretch;
+    ink.gap_after = gap;
+    let spinner = loading.then(|| {
+        FlexPart::new(
+            LayoutPartKind::Spinner,
+            crate::layout_engine::Size::new(glyph, glyph),
+        )
+    });
+    let mut spacer = FlexPart::new(
+        LayoutPartKind::ComponentContent,
+        crate::layout_engine::Size::default(),
+    );
+    spacer.grow = 1.0;
+    let solved = flex_parts(
+        header,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [Some(ink), spinner, Some(spacer)],
+    );
+    let text = LayoutBox {
+        x: if reverse {
+            header.x + header.width - budget
+        } else {
+            header.x
+        },
+        width: budget,
+        ..header
+    };
+    content_parts([
+        has_title.then(|| LayoutPart::new(LayoutPartKind::Header, text)),
+        solved[1],
+    ])
+}
+
 impl crate::WidgetVisual for CardVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -397,7 +464,7 @@ impl crate::WidgetVisual for CardVisual {
             width: content.width.min((bounds.x + bounds.width - x).max(0.0)),
             height: line_tall.min((bounds.y + bounds.height - y).max(0.0)),
         };
-        Some(crate::layout_engine::parts::card_content_parts(
+        Some(card_content_parts(
             header,
             self.title.is_some(),
             self.loading,
@@ -600,8 +667,8 @@ impl Divider {
         // Patch onto the caller's style rather than replacing it: `thickness()`
         // and `inset()` must not silently discard a style set before them.
         let mut style = self.style.clone();
-        if style.background.is_none() {
-            style.background = Some(nana_ui_core::SemanticColorRole::BorderSoft);
+        if style.background_role().is_none() {
+            style.set_background(Some(nana_ui_core::SemanticColorRole::BorderSoft));
         }
         let base = (*style.layout).clone();
         let layout = Arc::new(match self.orientation {

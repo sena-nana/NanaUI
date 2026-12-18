@@ -89,3 +89,36 @@ fn list_item_with_a_tooltip_keeps_its_trailing_slot() {
         product_frame(&mut cx, document(), viewport(), &mut bundled_face_shaper());
     }
 }
+
+#[test]
+fn escape_closes_list_item_tooltip_on_tooltip_anchor_without_missing_view() {
+    let (mut cx, row, _slot) = page(true);
+    cx.set_pointer_hover_at(document(), 1, Some(row), Duration::from_millis(10))
+        .unwrap();
+    cx.advance_animations(Duration::from_millis(20));
+    let tooltip = cx
+        .component_tooltip(Entity::<ListItem>::from_stable_id(row))
+        .unwrap()
+        .unwrap()
+        .stable_id();
+    let host = cx.world().parent_id(tooltip).unwrap();
+    assert_ne!(host, row, "ListItem hosts tooltip on tooltip-anchor");
+    assert_eq!(cx.world().overlay_host(host).unwrap().active, Some(tooltip));
+
+    // Hovering tooltip closes and lets Escape continue through without MissingView(host).
+    assert!(
+        !cx.route_overlay_key(document(), crate::OverlayKey::Escape)
+            .unwrap()
+    );
+    assert_eq!(cx.world().overlay_host(host).unwrap().active, None);
+
+    // Pinned tooltip closes and consumes Escape.
+    assert!(cx.pin_tooltip(row, true).unwrap());
+    assert_eq!(cx.world().overlay_host(host).unwrap().active, Some(tooltip));
+    assert!(
+        cx.route_overlay_key(document(), crate::OverlayKey::Escape)
+            .unwrap()
+    );
+    assert_eq!(cx.world().overlay_host(host).unwrap().active, None);
+    assert!(!cx.tooltip_pinned(row));
+}

@@ -5,12 +5,13 @@
 mod part_publication {
     //! Migrated component parts are published once, then consumed by paint/input.
 
+    use crate::Icons;
     use crate::world::reflow_oracle::{bundled_face_shaper, product_frame};
     use crate::{
-        ActionMenuItem, ActionMenuItemGeometry, AppContext, Button, Chip, DocumentId,
-        LayoutPartKind, LayoutViewport, Stack,
+        ActionMenuItem, ActionMenuItemGeometry, AppContext, Button, DocumentId, LayoutPartKind,
+        LayoutViewport, Stack,
     };
-    use nana_ui_core::{Icon, LengthSpec};
+    use nana_ui_core::LengthSpec;
     use std::{sync::Arc, time::Duration};
 
     #[test]
@@ -20,7 +21,7 @@ mod part_publication {
         let mut shaper = bundled_face_shaper();
         let root = cx.create_component(document, Stack::column(0.0)).unwrap();
         let button = cx
-            .create_detached_component(document, Button::new("").icon(Icon::Add))
+            .create_detached_component(document, Button::new("").icon(Icons::Add))
             .unwrap();
         cx.append_child(root, button).unwrap();
         let viewport = LayoutViewport::new(400.0, 300.0);
@@ -48,7 +49,7 @@ mod part_publication {
         assert!(label.width > 0.0);
         assert_eq!(cx.world().extracted_text(button.stable_id()), Some("Save"));
         let fresh = cx
-            .create_detached_component(document, Button::new("Save").icon(Icon::Add))
+            .create_detached_component(document, Button::new("Save").icon(Icons::Add))
             .unwrap();
         cx.append_child(root, fresh).unwrap();
         product_frame(&mut cx, document, viewport, &mut shaper);
@@ -96,8 +97,8 @@ mod part_publication {
                 .create_detached_component(
                     document,
                     Button::new("Save document")
-                        .icon(Icon::Add)
-                        .trailing_icon(Icon::ChevronDown)
+                        .icon(Icons::Add)
+                        .trailing_icon(Icons::ChevronDown)
                         .layout(layout),
                 )
                 .unwrap();
@@ -134,7 +135,7 @@ mod part_publication {
     }
 
     #[test]
-    fn issue205_button_chip_menu_parts_follow_content_changes_without_new_entities() {
+    fn issue205_button_and_menu_parts_follow_content_changes_without_new_entities() {
         let document = DocumentId::new(1).unwrap();
         let mut cx = AppContext::new();
         let mut shaper = bundled_face_shaper();
@@ -146,26 +147,22 @@ mod part_publication {
             .create_detached_component(
                 document,
                 Button::new("Save")
-                    .icon(Icon::Close)
-                    .trailing_icon(Icon::ChevronDown),
+                    .icon(Icons::Close)
+                    .trailing_icon(Icons::ChevronDown),
             )
-            .unwrap();
-        let chip = cx
-            .create_detached_component(document, Chip::new("Beta"))
             .unwrap();
         let menu = cx
             .create_detached_component(
                 document,
                 ActionMenuItem::new("Open")
-                    .leading(Icon::Close)
+                    .leading(Icons::Close)
                     .hint("Ctrl+O"),
             )
             .unwrap();
         cx.append_child(root, button).unwrap();
-        cx.append_child(root, chip).unwrap();
         cx.append_child(root, menu).unwrap();
         product_frame(&mut cx, document, viewport, &mut shaper);
-        assert_eq!(cx.world().len(), 4);
+        assert_eq!(cx.world().len(), 3);
         let part = |cx: &AppContext, id, kind| {
             cx.world()
                 .layout_result(id)
@@ -246,7 +243,7 @@ mod part_publication {
                 .iter()
                 .any(|part| part.kind == LayoutPartKind::Spinner)
         );
-        assert_eq!(cx.world().len(), 4);
+        assert_eq!(cx.world().len(), 3);
         cx.update_component(button, |button, _| button.loading = false)
             .unwrap();
         product_frame(&mut cx, document, viewport, &mut shaper);
@@ -435,7 +432,7 @@ mod part_publication {
         let generation = cx.world().layout_generation();
         let mut q = MutationQueue::new();
         let mut style = cx.world().node_style(row.stable_id()).unwrap().clone();
-        style.foreground = Some(crate::SemanticColorRole::Danger);
+        style.set_foreground(Some(crate::SemanticColorRole::Danger));
         q.set_style(row.stable_id(), style);
         cx.commit_mutations(q).unwrap();
         let work = product_frame(&mut cx, document, viewport, &mut shaper);
@@ -900,9 +897,7 @@ mod part_publication {
                 assert_matches_cold(&mut cx, &mut cold, document);
             }
             let generation = cx.world().layout_generation();
-            let mut visual = cx
-                .world()
-                .widget_visual_as::<crate::LabeledValueVisual>(value.stable_id())
+            let mut visual = crate::LabeledValueVisual::in_world(cx.world(), value.stable_id())
                 .unwrap()
                 .clone();
             visual.value_role = crate::SemanticColorRole::Danger;
@@ -972,8 +967,7 @@ mod part_publication {
                 .as_deref(),
             Some(path)
         );
-        let stored = &world
-            .widget_visual_as::<crate::LabeledValueVisual>(value.stable_id())
+        let stored = &crate::LabeledValueVisual::in_world(world, value.stable_id())
             .unwrap()
             .value;
         assert_eq!(stored.as_ref(), path);
@@ -1761,23 +1755,17 @@ mod part_publication {
                 .create_component(document, Stack::row(4.0).width(LengthSpec::Px(400.0)))
                 .unwrap();
             let button = cx
-                .create_detached_component(document, Button::new(label).icon(Icon::Add))
-                .unwrap();
-            let chip = cx
-                .create_detached_component(document, Chip::new(label))
+                .create_detached_component(document, Button::new(label).icon(Icons::Add))
                 .unwrap();
             cx.append_child(root, button).unwrap();
-            cx.append_child(root, chip).unwrap();
             product_frame(&mut cx, document, viewport, &mut shaper);
             cx.rebuild_hit_test(document);
-            (cx, button, chip)
+            (cx, button)
         };
         let mut shaper = bundled_face_shaper();
-        let (mut cx, button, chip) = build("Save the document");
+        let (mut cx, button) = build("Save the document");
         let labelled = cx.world().layout_box(button.stable_id()).unwrap().width;
         cx.update_component(button, |view, _| view.label = "".into())
-            .unwrap();
-        cx.update_component(chip, |view, _| view.label = "".into())
             .unwrap();
         product_frame(&mut cx, document, viewport, &mut shaper);
         let (mut cold, ..) = build("");
@@ -1923,7 +1911,7 @@ mod part_publication {
             let style = world.node_style(id).unwrap();
             assert_eq!(style.layout.min_height, None);
             assert_eq!(
-                style.control_height,
+                style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Min(ControlSize::Medium))
             );
             // Paint reads the parts and nothing else.
@@ -2217,9 +2205,7 @@ mod part_publication {
                 .unwrap();
             let id = switch.stable_id();
             product_frame(&mut cx, document, viewport, &mut shaper);
-            let mut visual = cx
-                .world()
-                .widget_visual_as::<crate::SwitchVisual>(id)
+            let mut visual = crate::SwitchVisual::in_world(cx.world(), id)
                 .unwrap()
                 .clone();
             visual.thumb_progress = thumb_progress;
@@ -2916,7 +2902,7 @@ mod part_publication {
         width: Option<LengthSpec>,
     ) -> crate::SegmentedOption {
         let mut view = crate::SegmentedOption::new(label).surface(size, chrome, false);
-        view.icon = icon.then_some(Icon::File);
+        view.icon = icon.then_some(Icons::File);
         Arc::make_mut(&mut view.style.layout).width = width;
         view
     }
@@ -3109,7 +3095,7 @@ mod part_publication {
             true,
             None,
         );
-        view.style.control_height = None;
+        view.style.set_control_height(None);
         view.style.text_vertical_alignment = crate::TextVerticalAlignment::Top;
         Arc::make_mut(&mut view.style.layout).height = Some(LengthSpec::Px(60.0));
         let option = cx.create_component(document, view).unwrap();
@@ -3409,7 +3395,7 @@ mod part_publication {
     ) -> crate::EmptyState {
         let mut view = crate::EmptyState::new(title).compact(compact);
         view.message = message.map(Into::into);
-        view.icon = icon.then_some(Icon::File);
+        view.icon = icon.then_some(Icons::File);
         view
     }
 
@@ -3731,584 +3717,6 @@ mod part_publication {
         }
     }
 
-    /// Toast recipes the gates run under: the built-in dot, a glyph with a
-    /// larger title, no mark and no border, and one that moves every length the
-    /// toast's parts read but no style of the toast names.
-    fn toast_themes() -> Vec<Option<nana_ui_core::ThemeDefinition>> {
-        use nana_ui_core::{ThemeDefinition, ToastGlyphs, ToastIndicator, ToastRecipe};
-        let glyphs = ToastGlyphs {
-            info: Icon::About,
-            success: Icon::ShieldCheck,
-            warning: Icon::Eye,
-            danger: Icon::Close,
-        };
-        vec![
-            None,
-            Some(ThemeDefinition::NANA_DARK.with_toast(ToastRecipe {
-                indicator: ToastIndicator::Glyph { size: 16.0, glyphs },
-                title: nana_ui_core::RecipeText::new(13.0, Some(500)),
-                ..ToastRecipe::DEFAULT
-            })),
-            Some(ThemeDefinition::NANA_DARK.with_toast(ToastRecipe {
-                border: None,
-                indicator: ToastIndicator::None,
-                ..ToastRecipe::DEFAULT
-            })),
-            Some(toast_parts_theme()),
-        ]
-    }
-
-    /// Moves the mark, the copy gap, the description line and the dismiss
-    /// target: none of them is in the style a bare toast projects.
-    fn toast_parts_theme() -> nana_ui_core::ThemeDefinition {
-        use nana_ui_core::{ControlSize, ThemeDefinition, ToastIndicator, ToastRecipe};
-        ThemeDefinition::NANA_LIGHT.with_toast(ToastRecipe {
-            indicator: ToastIndicator::Dot { size: 9.0 },
-            copy_gap: 5.0,
-            description: nana_ui_core::RecipeText::new(13.0, None),
-            control_size: ControlSize::Medium,
-            ..ToastRecipe::DEFAULT
-        })
-    }
-
-    fn toast_view(
-        title: &str,
-        description: Option<&str>,
-        dismissible: bool,
-        width: Option<LengthSpec>,
-    ) -> crate::Toast {
-        let mut view = crate::Toast::new(title, crate::ToastTone::Success).dismissible(dismissible);
-        if let Some(description) = description {
-            view = view.description(description);
-        }
-        Arc::make_mut(&mut view.style.layout).width = width;
-        view
-    }
-
-    /// `view` in a 420px column above a button, assembled when asked, under
-    /// `theme` when given, laid out once.
-    fn toast_page(
-        view: crate::Toast,
-        assembled: bool,
-        theme: Option<&nana_ui_core::ThemeDefinition>,
-    ) -> (AppContext, crate::Entity<crate::Toast>) {
-        let document = DocumentId::new(1).unwrap();
-        let mut cx = AppContext::new();
-        if let Some(theme) = theme {
-            cx.set_theme_definition(theme).unwrap();
-        }
-        let root = cx
-            .create_component(document, Stack::column(4.0).width(LengthSpec::Px(420.0)))
-            .unwrap();
-        let toast = cx.create_detached_component(document, view).unwrap();
-        cx.append_child(root, toast).unwrap();
-        if assembled {
-            cx.assemble_toast(toast).unwrap();
-        }
-        let below = cx
-            .create_detached_component(document, Button::new("Below"))
-            .unwrap();
-        cx.append_child(root, below).unwrap();
-        product_frame(
-            &mut cx,
-            document,
-            LayoutViewport::new(700.0, 600.0),
-            &mut bundled_face_shaper(),
-        );
-        cx.rebuild_hit_test(document);
-        (cx, toast)
-    }
-
-    /// A bare toast's mark, title, description and dismiss target are Flex
-    /// parts layout publishes (#205): a row in the band the recipe's padding
-    /// leaves, the copy a nested column. Measure gives the box its height from
-    /// the same declaration (the style keeps no min-height), the title is at
-    /// most two lines shaped to its lane (#388), and paint reads the published
-    /// boxes.
-    #[test]
-    fn issue205_toast_mark_copy_and_dismiss_are_published_parts() {
-        use nana_ui_core::ToastIndicator;
-        let long =
-            "Export complete for the whole project including every stem, every bus and the master";
-        for theme in toast_themes() {
-            for dismissible in [false, true] {
-                for description in [None, Some("Master sent to disk.")] {
-                    for (title, width) in [
-                        ("Saved", None),
-                        (long, None),
-                        (long, Some(LengthSpec::Px(200.0))),
-                        ("Saved", Some(LengthSpec::FitContent)),
-                    ] {
-                        let (cx, toast) = toast_page(
-                            toast_view(title, description, dismissible, width),
-                            false,
-                            theme.as_ref(),
-                        );
-                        let id = toast.stable_id();
-                        let world = cx.world();
-                        let recipe = *world.theme().recipes().toast();
-                        let result = world.layout_result(id).unwrap();
-                        let bounds = result.bounds;
-                        let padding = recipe.padding;
-                        let band = crate::LayoutBox {
-                            x: bounds.x + padding.inline,
-                            y: bounds.y + padding.top,
-                            width: bounds.width - padding.inline * 2.0,
-                            height: bounds.height - padding.top - padding.bottom,
-                        };
-                        let mark = recipe.indicator.size();
-                        let lead = match recipe.indicator {
-                            ToastIndicator::None => 0.0,
-                            _ => mark + recipe.gap,
-                        };
-                        let dismiss = recipe.control_size.height_in(world.theme_metrics())
-                            * f32::from(dismissible);
-                        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
-                        let paint = world.widget_paint(id).expect("toast paint");
-                        let op_of =
-                            |slot| paint.ops.iter().find(|op| op.slot == slot).map(|op| &op.op);
-                        let indicator = op_of(1).map(|op| match op {
-                            crate::WidgetPaintOp::Quad(quad) => quad.rect,
-                            crate::WidgetPaintOp::Icon(icon) => icon.bounds,
-                            other => panic!("toast indicator: {other:?}"),
-                        });
-                        let painted_title = op_of(2).map(|op| match op {
-                            crate::WidgetPaintOp::Text(text) => text,
-                            other => panic!("toast title: {other:?}"),
-                        });
-                        let painted_description = op_of(3).map(|op| match op {
-                            crate::WidgetPaintOp::Text(text) => text,
-                            other => panic!("toast description: {other:?}"),
-                        });
-                        let painted_dismiss = op_of(4).map(|op| match op {
-                            crate::WidgetPaintOp::Text(text) => text.bounds,
-                            other => panic!("toast dismiss: {other:?}"),
-                        });
-                        if mark > 0.0 {
-                            let part = part_of(&cx, id, LayoutPartKind::LeadingContent);
-                            assert_eq!((part.x, part.width, part.height), (band.x, mark, mark));
-                            assert!(close(part.y, band.y + (band.height - mark) / 2.0));
-                            assert_eq!(indicator, Some(part));
-                        } else {
-                            assert_eq!(indicator, None);
-                        }
-                        if dismissible {
-                            let part = part_of(&cx, id, LayoutPartKind::TrailingContent);
-                            assert!(close(part.x, band.x + band.width - dismiss));
-                            assert_eq!((part.width, part.height), (dismiss, dismiss));
-                            assert!(close(part.y, band.y + (band.height - dismiss) / 2.0));
-                            assert_eq!(painted_dismiss, Some(part));
-                        } else {
-                            assert_eq!(painted_dismiss, None);
-                        }
-                        // The title's lane runs from the mark's gap to the
-                        // dismiss target; it wraps to at most two lines (#388),
-                        // shaped to the lane, and grows by its second line.
-                        let lane = part_of(&cx, id, LayoutPartKind::TextContent);
-                        assert!(close(lane.x, band.x + lead), "{lane:?} in {band:?}");
-                        assert!(close(lane.width, band.width - lead - dismiss));
-                        let (_, shaped) = world.text_layout(id).unwrap();
-                        assert!(shaped.lines.len() <= 2, "{title:?}");
-                        let title_height = recipe.title.size + shaped.bounds.height
-                            - shaped.lines[0].bounds.height;
-                        assert!(close(lane.height, title_height), "{lane:?}");
-                        let constraints = world.text_shape_constraints(id);
-                        assert_eq!(constraints.max_width, Some(lane.width));
-                        assert_eq!((constraints.wrap, constraints.max_lines), (true, Some(2)));
-                        let text = world.text_metrics(id).unwrap();
-                        assert_eq!(painted_title.unwrap().bounds, lane);
-                        if width == Some(LengthSpec::FitContent) {
-                            // A toast as wide as its copy gives the title the
-                            // lane its text needs, beside the mark and target.
-                            assert!(close(lane.width, text.width), "{lane:?} {text:?}");
-                        }
-                        let run = result
-                            .fragments
-                            .iter()
-                            .find(|fragment| fragment.kind == crate::LayoutFragmentKind::TextRun)
-                            .unwrap();
-                        assert!(run.bounds.x >= lane.x - 1e-3);
-                        assert!(run.bounds.x + run.bounds.width <= lane.x + lane.width + 1e-3);
-                        let copy = title_height
-                            + description
-                                .map_or(0.0, |_| recipe.copy_gap + recipe.description.size);
-                        if let Some(description) = description {
-                            assert_eq!(lane.y, band.y);
-                            let detail = part_of(&cx, id, LayoutPartKind::Detail);
-                            assert_eq!(
-                                detail,
-                                crate::LayoutBox {
-                                    y: lane.y + lane.height + recipe.copy_gap,
-                                    height: recipe.description.size,
-                                    ..lane
-                                }
-                            );
-                            let painted = painted_description.unwrap();
-                            assert_eq!(painted.bounds, detail);
-                            assert_eq!(painted.content.as_ref(), description);
-                        } else {
-                            assert!(close(lane.y, band.y + (band.height - title_height) / 2.0));
-                            assert!(painted_description.is_none());
-                        }
-                        // The box is as tall as the taller of the band's block
-                        // and the one-line title in the content box; the style
-                        // names no height of its own.
-                        let border = result.padding_box.y - bounds.y;
-                        let block = copy.max(mark).max(dismiss);
-                        assert!(
-                            close(
-                                bounds.height,
-                                (padding.top + padding.bottom + block)
-                                    .max(padding.top + padding.bottom + border * 2.0 + text.height)
-                            ),
-                            "{bounds:?} block {block} text {text:?}"
-                        );
-                        assert_eq!(world.node_style(id).unwrap().layout.min_height, None);
-                        // One entity (and the button below); its parts are the
-                        // title, the content box, the mark, the description and
-                        // the dismiss target.
-                        assert_eq!(world.len(), 3);
-                        assert_eq!(
-                            result.parts.len(),
-                            2 + usize::from(mark > 0.0)
-                                + usize::from(description.is_some())
-                                + usize::from(dismissible)
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /// An assembled toast's copy and buttons are children; it publishes its
-    /// tone mark as a part in the room its declaration keeps before them,
-    /// centred on the title's first line, and paints it there.
-    #[test]
-    fn issue205_assembled_toast_mark_is_a_published_part() {
-        for theme in toast_themes() {
-            for description in [None, Some("Master sent to disk along with every stem")] {
-                let (cx, toast) = toast_page(
-                    toast_view("Export complete", description, true, None),
-                    true,
-                    theme.as_ref(),
-                );
-                let id = toast.stable_id();
-                let world = cx.world();
-                let recipe = *world.theme().recipes().toast();
-                let result = world.layout_result(id).unwrap();
-                let mark = recipe.indicator.size();
-                let lead = if mark > 0.0 { mark + recipe.gap } else { 0.0 };
-                let padding_box = result.padding_box;
-                let content = result.content_box;
-                // The mark is laid out inside the recipe's padding, before the
-                // copy (#385).
-                assert_eq!(content.x, padding_box.x + recipe.padding.inline);
-                let copy = world.layout_box(world.child_ids(id)[0]).unwrap();
-                assert_eq!(copy.x, content.x + lead);
-                let paint = world.widget_paint(id).expect("toast paint");
-                // What the toast draws itself: its node's own text is not it.
-                let op_of = |slot| {
-                    paint
-                        .ops
-                        .iter()
-                        .find(|op| {
-                            op.slot == slot && !matches!(op.op, crate::WidgetPaintOp::NodeText(_))
-                        })
-                        .map(|op| &op.op)
-                };
-                let indicator = op_of(1).map(|op| match op {
-                    crate::WidgetPaintOp::Quad(quad) => quad.rect,
-                    crate::WidgetPaintOp::Icon(icon) => icon.bounds,
-                    other => panic!("toast indicator: {other:?}"),
-                });
-                assert!(
-                    op_of(2).is_none() && op_of(3).is_none() && op_of(4).is_none(),
-                    "assembled toast emits no text slots of its own"
-                );
-                let parts = result.parts.iter().count();
-                if mark > 0.0 {
-                    let part = part_of(&cx, id, LayoutPartKind::LeadingContent);
-                    let line = crate::toast::line_box(recipe.title.size);
-                    assert_eq!(
-                        part,
-                        crate::LayoutBox {
-                            x: padding_box.x + recipe.padding.inline,
-                            y: content.y + (line - mark) / 2.0,
-                            width: mark,
-                            height: mark,
-                        }
-                    );
-                    assert_eq!(indicator, Some(part));
-                    assert_eq!(parts, 2);
-                } else {
-                    assert_eq!(indicator, None);
-                    assert_eq!(parts, 1);
-                }
-            }
-        }
-    }
-
-    /// Title, description, dismissal and width changes to a bare toast, and a
-    /// theme that moves only what its parts read, republish what a cold layout
-    /// would; a tone change and hover paint only. An assembled toast follows a
-    /// theme that moves its mark the same way.
-    #[test]
-    fn issue205_toast_parts_follow_changes_like_a_cold_layout_and_tone_paints_only() {
-        let document = DocumentId::new(1).unwrap();
-        let viewport = LayoutViewport::new(700.0, 600.0);
-        let mut shaper = bundled_face_shaper();
-        let long =
-            "Export complete for the whole project including every stem, every bus and the master";
-        let (mut cx, toast) = toast_page(toast_view("Saved", None, false, None), false, None);
-        let steps: [(&str, Option<&str>, bool, Option<LengthSpec>); 8] = [
-            ("Saved", None, true, None),
-            ("Saved", Some("Master sent to disk."), true, None),
-            (long, Some("Master sent to disk."), true, None),
-            (
-                long,
-                Some("Master sent to disk."),
-                false,
-                Some(LengthSpec::Px(200.0)),
-            ),
-            (
-                "",
-                Some("Master sent to disk."),
-                false,
-                Some(LengthSpec::FitContent),
-            ),
-            ("Saved", None, true, Some(LengthSpec::FitContent)),
-            ("Saved", Some("Master sent to disk."), false, None),
-            ("Saved", None, false, None),
-        ];
-        for (title, description, dismissible, width) in steps {
-            cx.update_component(toast, |view, _| {
-                *view = toast_view(title, description, dismissible, width);
-            })
-            .unwrap();
-            product_frame(&mut cx, document, viewport, &mut shaper);
-            let (mut cold, cold_toast) = toast_page(
-                toast_view(title, description, dismissible, width),
-                false,
-                None,
-            );
-            assert_eq!(cold_toast.stable_id(), toast.stable_id());
-            crate::world::reflow_oracle::assert_matches_cold(&mut cx, &mut cold, document);
-        }
-        // A recipe that moves the mark, the copy gap, the description line and
-        // the dismiss target moves no style a bare toast resolves.
-        let moved = toast_parts_theme();
-        for (title, description, dismissible) in [
-            ("Saved", Some("Master sent to disk."), true),
-            (long, None, true),
-        ] {
-            let (mut cx, toast) = toast_page(
-                toast_view(title, description, dismissible, None),
-                false,
-                None,
-            );
-            cx.set_theme_definition(&moved).unwrap();
-            product_frame(&mut cx, document, viewport, &mut shaper);
-            let (mut cold, _) = toast_page(
-                toast_view(title, description, dismissible, None),
-                false,
-                Some(&moved),
-            );
-            crate::world::reflow_oracle::assert_matches_cold(&mut cx, &mut cold, document);
-            assert_eq!(
-                part_of(&cx, toast.stable_id(), LayoutPartKind::LeadingContent).width,
-                9.0
-            );
-        }
-        let (mut cx, toast) = toast_page(
-            toast_view("Saved", Some("Master sent to disk."), true, None),
-            false,
-            None,
-        );
-        let id = toast.stable_id();
-        let generation = cx.world().layout_generation();
-        let snapshot_seq = cx.world().published_layout_meta(id).unwrap().publish_seq;
-        cx.update_component(toast, |view, _| view.tone = crate::ToastTone::Danger)
-            .unwrap();
-        let toned = product_frame(&mut cx, document, viewport, &mut shaper);
-        cx.set_pointer_hover_at(document, 1, Some(id), Duration::from_millis(800))
-            .unwrap();
-        let hovered = product_frame(&mut cx, document, viewport, &mut shaper);
-        for work in [toned, hovered] {
-            assert_eq!(
-                (work.execution.measure_nodes, work.execution.placement_nodes),
-                (0, 0)
-            );
-        }
-        assert_eq!(cx.world().layout_generation(), generation);
-        assert_eq!(
-            cx.world().published_layout_meta(id).unwrap().publish_seq,
-            snapshot_seq
-        );
-        // An assembled toast under every recipe, reached by a theme change. It
-        // hides the description and progress it has none of.
-        for theme in toast_themes().into_iter().flatten() {
-            let (mut cx, _) = toast_page(toast_view("Saved", None, false, None), true, None);
-            cx.set_theme_definition(&theme).unwrap();
-            product_frame(&mut cx, document, viewport, &mut shaper);
-            let (mut cold, _) =
-                toast_page(toast_view("Saved", None, false, None), true, Some(&theme));
-            crate::world::reflow_oracle::assert_matches_cold(&mut cx, &mut cold, document);
-        }
-    }
-
-    /// Bare and assembled toasts moved between Grid, Inline and Flex parents
-    /// keep their entities and publish the parts a cold layout in that context
-    /// would.
-    #[test]
-    fn issue205_toast_parts_survive_context_transitions() {
-        use crate::MutationQueue;
-        use crate::world::reflow_oracle::assert_matches_cold;
-        use nana_ui_core::DisplaySpec;
-        let document = DocumentId::new(1).unwrap();
-        let viewport = LayoutViewport::new(500.0, 400.0);
-        let build = |display: DisplaySpec| {
-            let mut cx = AppContext::new();
-            let root = cx
-                .create_component(
-                    document,
-                    Stack::column(0.0).with_layout(|layout| {
-                        layout.width = Some(LengthSpec::Px(360.0));
-                        layout.display = Some(display);
-                    }),
-                )
-                .unwrap();
-            let mut ids = Vec::new();
-            for assembled in [false, true] {
-                let view = toast_view("Export complete", Some("Master sent to disk."), true, None);
-                let toast = cx.create_detached_component(document, view).unwrap();
-                cx.append_child(root, toast).unwrap();
-                if assembled {
-                    cx.assemble_toast(toast).unwrap();
-                }
-                ids.push(toast.stable_id());
-            }
-            product_frame(&mut cx, document, viewport, &mut bundled_face_shaper());
-            (cx, root, ids)
-        };
-        let mut shaper = bundled_face_shaper();
-        let (mut cx, root, ids) = build(DisplaySpec::Flex);
-        for display in [DisplaySpec::Grid, DisplaySpec::Inline, DisplaySpec::Flex] {
-            let mut style = cx.world().node_style(root.stable_id()).unwrap().clone();
-            Arc::make_mut(&mut style.layout).display = Some(display);
-            let mut q = MutationQueue::new();
-            q.set_style(root.stable_id(), style);
-            cx.commit_mutations(q).unwrap();
-            product_frame(&mut cx, document, viewport, &mut shaper);
-            for (index, &id) in ids.iter().enumerate() {
-                let paint = cx.world().widget_paint(id).expect("toast paint");
-                // What the toast draws itself: its node's own text is not it.
-                let op_of = |slot| {
-                    paint
-                        .ops
-                        .iter()
-                        .find(|op| {
-                            op.slot == slot && !matches!(op.op, crate::WidgetPaintOp::NodeText(_))
-                        })
-                        .map(|op| &op.op)
-                };
-                let indicator = op_of(1).map(|op| match op {
-                    crate::WidgetPaintOp::Quad(quad) => quad.rect,
-                    crate::WidgetPaintOp::Icon(icon) => icon.bounds,
-                    other => panic!("toast indicator: {other:?}"),
-                });
-                let title = op_of(2).map(|op| match op {
-                    crate::WidgetPaintOp::Text(text) => text,
-                    other => panic!("toast title: {other:?}"),
-                });
-                let description = op_of(3).map(|op| match op {
-                    crate::WidgetPaintOp::Text(text) => text,
-                    other => panic!("toast description: {other:?}"),
-                });
-                let dismiss = op_of(4).map(|op| match op {
-                    crate::WidgetPaintOp::Text(text) => text.bounds,
-                    other => panic!("toast dismiss: {other:?}"),
-                });
-                assert_eq!(
-                    indicator,
-                    Some(part_of(&cx, id, LayoutPartKind::LeadingContent))
-                );
-                if index == 0 {
-                    assert_eq!(
-                        title.unwrap().bounds,
-                        part_of(&cx, id, LayoutPartKind::TextContent)
-                    );
-                    assert_eq!(
-                        description.unwrap().bounds,
-                        part_of(&cx, id, LayoutPartKind::Detail)
-                    );
-                    assert_eq!(
-                        dismiss,
-                        Some(part_of(&cx, id, LayoutPartKind::TrailingContent))
-                    );
-                }
-            }
-            let (mut cold, ..) = build(display);
-            assert_matches_cold(&mut cx, &mut cold, document);
-        }
-    }
-
-    #[test]
-    fn issue205_ten_thousand_toasts_keep_one_entity_and_bounded_parts() {
-        let _unguarded = crate::layout_engine::verify::skip_layout_verify();
-        for count in [1_000, 10_000] {
-            let document = DocumentId::new(1).unwrap();
-            let mut cx = AppContext::new();
-            let mut shaper = bundled_face_shaper();
-            let viewport = LayoutViewport::new(600.0, 400.0);
-            let root = cx.create_component(document, Stack::column(0.0)).unwrap();
-            let children: Vec<_> = (0..count)
-                .map(|index| {
-                    cx.create_detached_component(
-                        document,
-                        toast_view(
-                            "Saved",
-                            (index % 2 == 0).then_some("Master sent to disk."),
-                            index % 3 == 0,
-                            None,
-                        ),
-                    )
-                    .unwrap()
-                    .stable_id()
-                })
-                .collect();
-            let mut q = crate::MutationQueue::new();
-            for &id in &children {
-                q.insert(root.stable_id(), id, None);
-            }
-            cx.commit_mutations(q).unwrap();
-            product_frame(&mut cx, document, viewport, &mut shaper);
-            assert_eq!(cx.world().len(), count + 1);
-            for (index, &id) in children.iter().enumerate() {
-                let result = cx.world().layout_result(id).unwrap();
-                let kinds: Vec<_> = result.parts.iter().map(|part| part.kind).collect();
-                let mut expected = vec![
-                    LayoutPartKind::TextContent,
-                    LayoutPartKind::ComponentContent,
-                    LayoutPartKind::LeadingContent,
-                ];
-                if index % 2 == 0 {
-                    expected.push(LayoutPartKind::Detail);
-                }
-                if index % 3 == 0 {
-                    expected.push(LayoutPartKind::TrailingContent);
-                }
-                assert_eq!(kinds, expected);
-            }
-            let generation = cx.world().layout_generation();
-            let idle = product_frame(&mut cx, document, viewport, &mut shaper);
-            assert_eq!(
-                (idle.execution.measure_nodes, idle.execution.placement_nodes),
-                (0, 0)
-            );
-            assert_eq!(cx.world().layout_generation(), generation);
-        }
-    }
-
     /// A triggered menu's trigger, as its kind builds it: 0 a popover, 1 an
     /// action menu, 2 a hover card; with a glyph of `icon` size when asked.
     fn menu_trigger_view(
@@ -4323,7 +3731,7 @@ mod part_publication {
         let popover = |mut popover: crate::Popover| {
             popover = match icon {
                 Some(size) => {
-                    let popover = popover.trigger_icon(Icon::Add, label);
+                    let popover = popover.trigger_icon(Icons::Add, label);
                     match size {
                         Some(size) => popover.trigger_icon_size(size),
                         None => popover,
@@ -4352,7 +3760,7 @@ mod part_publication {
             _ => {
                 let mut card = crate::HoverCard::new().trigger(label);
                 if icon.is_some() {
-                    card = card.trigger_icon(Icon::Add, label);
+                    card = card.trigger_icon(Icons::Add, label);
                 }
                 card.open = open;
                 cx.create_detached_component(document, card)
@@ -4474,7 +3882,7 @@ mod part_publication {
                                         height: extent,
                                     }
                                 );
-                                assert_eq!(trigger_icon, Some((Icon::Add, glyph)));
+                                assert_eq!(trigger_icon, Some((Icons::Add, glyph)));
                                 assert!(trigger.is_none());
                                 assert_eq!(parts, 2);
                             } else {
@@ -4545,7 +3953,7 @@ mod part_publication {
                     let next = |mut popover: crate::Popover| {
                         popover = match icon {
                             Some(size) => {
-                                let popover = popover.trigger_icon(Icon::Add, label);
+                                let popover = popover.trigger_icon(Icons::Add, label);
                                 match size {
                                     Some(size) => popover.trigger_icon_size(size),
                                     None => popover,
@@ -4698,7 +4106,7 @@ mod part_publication {
                     popover = if index % 2 == 0 {
                         popover.trigger("Menu")
                     } else {
-                        popover.trigger_icon(Icon::Add, "Menu")
+                        popover.trigger_icon(Icons::Add, "Menu")
                     };
                     cx.create_detached_component(document, popover)
                         .unwrap()
@@ -4905,10 +4313,9 @@ mod control_parts {
 
     use crate::world::reflow_oracle::{assert_matches_cold, bundled_face_shaper, product_frame};
     use crate::{
-        AppContext, DocumentId, Entity, LayoutPartKind, LayoutViewport, RangeField, StableNodeId,
-        Stack,
+        AppContext, DocumentId, Entity, LayoutPartKind, LayoutViewport, StableNodeId, Stack,
     };
-    use nana_ui_core::{ControlSize, LengthSpec};
+    use nana_ui_core::LengthSpec;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -4928,423 +4335,6 @@ mod control_parts {
             .iter()
             .find(|part| part.kind == kind)
             .map(|part| part.bounds)
-    }
-
-    /// A range's declared inputs, the ones its parts read.
-    #[derive(Clone, Debug, PartialEq)]
-    struct RangeCase {
-        value: f64,
-        minimum: f64,
-        maximum: f64,
-        step: f64,
-        label: Option<&'static str>,
-        unit: Option<&'static str>,
-        size: ControlSize,
-        show_value: bool,
-    }
-
-    const VOLUME: RangeCase = RangeCase {
-        value: 25.0,
-        minimum: 0.0,
-        maximum: 100.0,
-        step: 1.0,
-        label: Some("Volume"),
-        unit: Some("%"),
-        size: ControlSize::Medium,
-        show_value: true,
-    };
-
-    fn range_view(case: &RangeCase) -> RangeField {
-        let mut view = RangeField::new(case.value, case.minimum, case.maximum, case.step)
-            .size(case.size)
-            .show_value(case.show_value);
-        if let Some(label) = case.label {
-            view = view.label(label);
-        }
-        if let Some(unit) = case.unit {
-            view = view.unit(unit);
-        }
-        view
-    }
-
-    /// `case` in a 360px column under `theme` when given, laid out once.
-    fn range_page(
-        case: &RangeCase,
-        theme: Option<&nana_ui_core::ThemeDefinition>,
-    ) -> (AppContext, Entity<RangeField>) {
-        let mut cx = AppContext::new();
-        if let Some(theme) = theme {
-            cx.set_theme_definition(theme).unwrap();
-        }
-        let root = cx
-            .create_component(document(), Stack::column(4.0).width(LengthSpec::Px(360.0)))
-            .unwrap();
-        let range = cx
-            .create_detached_component(document(), range_view(case))
-            .unwrap();
-        cx.append_child(root, range).unwrap();
-        product_frame(&mut cx, document(), viewport(), &mut bundled_face_shaper());
-        cx.rebuild_hit_test(document());
-        (cx, range)
-    }
-
-    fn range_geometry(
-        cx: &AppContext,
-        id: StableNodeId,
-    ) -> (
-        Option<crate::ComponentTextRegion>,
-        crate::ComponentTextRegion,
-        Option<crate::ComponentTextRegion>,
-        crate::LayoutBox,
-    ) {
-        let geometry = cx.world().range_geometry(id).expect("range geometry");
-        (
-            geometry.label,
-            geometry.value,
-            geometry.unit,
-            geometry.track,
-        )
-    }
-
-    /// The formatted values a range steps through, from its minimum to its
-    /// maximum.
-    fn every_value(case: &RangeCase) -> Vec<Arc<str>> {
-        let steps = ((case.maximum - case.minimum) / case.step).round() as usize;
-        (0..=steps)
-            .map(|index| {
-                crate::view_components::format_range_value(
-                    case.minimum + index as f64 * case.step,
-                    case.step,
-                )
-            })
-            .collect()
-    }
-
-    /// Paint reads the published label, value and unit parts and runs the track
-    /// in the lane between them; the value's slot is the wider of the formatted
-    /// limits in tabular figures, and every value the range steps through fits
-    /// it as painted.
-    #[test]
-    fn issue384_range_label_value_and_unit_are_published_parts() {
-        for case in [
-            VOLUME,
-            RangeCase {
-                value: -2.5,
-                minimum: -12.0,
-                maximum: 6.0,
-                step: 0.5,
-                label: Some("Gain"),
-                unit: Some("dB"),
-                size: ControlSize::Small,
-                show_value: true,
-            },
-            RangeCase {
-                label: None,
-                unit: None,
-                size: ControlSize::Large,
-                ..VOLUME
-            },
-            RangeCase {
-                show_value: false,
-                ..VOLUME
-            },
-        ] {
-            let (cx, range) = range_page(&case, None);
-            let id = range.stable_id();
-            let world = cx.world();
-            let content = world.layout_result(id).unwrap().content_box;
-            let style = world.computed_style(id).unwrap();
-            let measure = world.chrome_text_measure(id);
-            let gap = world.range_gap(case.size);
-            let (label, value, unit, track) = range_geometry(&cx, id);
-            let label_part = part(&cx, id, LayoutPartKind::Label);
-            let value_part = part(&cx, id, LayoutPartKind::Value);
-            let unit_part = part(&cx, id, LayoutPartKind::Detail);
-            assert_eq!(label.as_ref().map(|label| label.bounds), label_part);
-            assert_eq!(label_part.is_some(), case.label.is_some(), "{case:?}");
-            assert_eq!(unit.as_ref().map(|unit| unit.bounds), unit_part);
-            assert_eq!(
-                unit_part.is_some(),
-                case.unit.is_some() && case.show_value,
-                "{case:?}"
-            );
-            if let Some(label) = label_part {
-                assert_eq!(label.x, content.x);
-                assert!(track.x >= label.x + label.width + gap - 1e-3);
-            }
-            match value_part {
-                Some(slot) => {
-                    assert!(case.show_value);
-                    assert_eq!(value.bounds, slot);
-                    let limits = [
-                        crate::view_components::format_range_value(case.minimum, case.step),
-                        crate::view_components::format_range_value(case.maximum, case.step),
-                    ];
-                    let widest = limits
-                        .iter()
-                        .map(|limit| {
-                            measure.tabular_width(limit, style.font_size, style.font_weight)
-                        })
-                        .fold(0.0, f32::max);
-                    assert_eq!(slot.width, widest, "{case:?}");
-                    for text in every_value(&case) {
-                        assert!(
-                            measure.width(&text, style.font_size, style.font_weight)
-                                <= slot.width + 0.5,
-                            "{text} overflows a {} slot",
-                            slot.width
-                        );
-                    }
-                    assert!(track.x + track.width <= slot.x - gap + 1e-3);
-                    let end = unit_part.unwrap_or(slot);
-                    assert!((end.x + end.width - (content.x + content.width)).abs() < 1e-3);
-                }
-                None => {
-                    assert!(!case.show_value);
-                    assert_eq!(value.bounds.width, 0.0);
-                }
-            }
-            // One entity: the range and the column.
-            assert_eq!(world.len(), 2);
-        }
-    }
-
-    /// Dragging a range moves its value and its thumb and lays nothing out:
-    /// every step records zero measure and placement work and keeps the
-    /// published result, and the painted value changes. Hovering does the same.
-    #[test]
-    fn issue384_range_drag_steps_record_zero_layout_work() {
-        let (mut cx, range) = range_page(&VOLUME, None);
-        let id = range.stable_id();
-        let mut shaper = bundled_face_shaper();
-        let (_, _, _, track) = range_geometry(&cx, id);
-        let generation = cx.world().layout_generation();
-        let snapshot_seq = cx.world().published_layout_meta(id).unwrap().publish_seq;
-        let parts = cx.world().layout_result(id).unwrap().parts.clone();
-        let mut painted = Vec::new();
-        for (step, share) in [0.0_f32, 0.07, 0.5, 0.93, 1.0, 0.31]
-            .into_iter()
-            .enumerate()
-        {
-            let x = track.x + track.width * share;
-            if step == 0 {
-                assert!(cx.begin_range_drag(document(), 1, id, x).unwrap());
-            } else {
-                cx.update_range_drag(document(), 1, x).unwrap();
-            }
-            let work = product_frame(&mut cx, document(), viewport(), &mut shaper);
-            assert_eq!(
-                (work.execution.measure_nodes, work.execution.placement_nodes),
-                (0, 0),
-                "drag step {step}"
-            );
-            let (_, value, _, _) = range_geometry(&cx, id);
-            painted.push(value.content.to_string());
-        }
-        cx.end_range_drag(document(), 1, false).unwrap();
-        let work = product_frame(&mut cx, document(), viewport(), &mut shaper);
-        assert_eq!(
-            (work.execution.measure_nodes, work.execution.placement_nodes),
-            (0, 0)
-        );
-        cx.set_pointer_hover_at(document(), 1, Some(id), Duration::from_millis(16))
-            .unwrap();
-        let work = product_frame(&mut cx, document(), viewport(), &mut shaper);
-        assert_eq!(
-            (work.execution.measure_nodes, work.execution.placement_nodes),
-            (0, 0)
-        );
-        assert_eq!(cx.world().layout_generation(), generation);
-        assert_eq!(
-            cx.world().published_layout_meta(id).unwrap().publish_seq,
-            snapshot_seq
-        );
-        assert_eq!(cx.world().layout_result(id).unwrap().parts, parts);
-        assert_eq!(painted, ["0", "7", "50", "93", "100", "31"]);
-        assert_eq!(cx.read(range, |range| range.value).unwrap(), 31.0);
-    }
-
-    /// Label, limits, step, unit, size and readout changes, and a theme that
-    /// moves the gaps and the type, republish the parts a cold layout of the
-    /// same range would.
-    #[test]
-    fn issue384_range_parts_follow_changes_like_a_cold_layout() {
-        let mut theme =
-            nana_ui_core::ThemeDefinition::for_appearance(nana_ui_core::ThemeAppearance::Light);
-        theme.tokens.spacing.sm += 2.0;
-        theme.tokens.spacing.md += 3.0;
-        theme.tokens.spacing.lg += 4.0;
-        theme.typography.hint += 1.0;
-        theme.typography.meta += 1.0;
-        let theme = theme.bump();
-        let mut shaper = bundled_face_shaper();
-        let (mut cx, range) = range_page(&VOLUME, None);
-        let steps = [
-            (
-                RangeCase {
-                    maximum: 1000.0,
-                    ..VOLUME
-                },
-                false,
-            ),
-            (
-                RangeCase {
-                    minimum: -1000.0,
-                    maximum: 10.0,
-                    step: 0.25,
-                    value: 3.5,
-                    ..VOLUME
-                },
-                false,
-            ),
-            (
-                RangeCase {
-                    unit: Some("Hz"),
-                    label: Some("A longer label for the frequency"),
-                    ..VOLUME
-                },
-                false,
-            ),
-            (
-                RangeCase {
-                    size: ControlSize::Large,
-                    ..VOLUME
-                },
-                true,
-            ),
-            (
-                RangeCase {
-                    show_value: false,
-                    label: None,
-                    ..VOLUME
-                },
-                true,
-            ),
-            (VOLUME, true),
-        ];
-        let mut themed = false;
-        for (case, under_theme) in steps {
-            cx.update_component(range, |view, _| *view = range_view(&case))
-                .unwrap();
-            if under_theme && !themed {
-                cx.set_theme_definition(&theme).unwrap();
-                themed = true;
-            }
-            product_frame(&mut cx, document(), viewport(), &mut shaper);
-            let (mut cold, cold_range) = range_page(&case, under_theme.then_some(&theme));
-            assert_eq!(cold_range.stable_id(), range.stable_id());
-            assert_matches_cold(&mut cx, &mut cold, document());
-            assert_eq!(
-                range_geometry(&cx, range.stable_id()),
-                range_geometry(&cold, range.stable_id()),
-                "{case:?}"
-            );
-        }
-    }
-
-    /// A focused range moved between Grid, Inline and Flex parents keeps its
-    /// entity, value and focus, and publishes the parts a cold layout in that
-    /// context would.
-    #[test]
-    fn issue384_range_parts_survive_context_transitions() {
-        use crate::MutationQueue;
-        use nana_ui_core::DisplaySpec;
-        let build = |display: DisplaySpec| {
-            let mut cx = AppContext::new();
-            let root = cx
-                .create_component(
-                    document(),
-                    Stack::column(0.0).with_layout(|layout| {
-                        layout.width = Some(LengthSpec::Px(320.0));
-                        layout.display = Some(display);
-                    }),
-                )
-                .unwrap();
-            let range = cx
-                .create_detached_component(document(), range_view(&VOLUME))
-                .unwrap();
-            cx.append_child(root, range).unwrap();
-            let mut q = MutationQueue::new();
-            q.request_focus(document(), Some(range.stable_id()));
-            cx.commit_mutations(q).unwrap();
-            product_frame(&mut cx, document(), viewport(), &mut bundled_face_shaper());
-            (cx, root, range)
-        };
-        let mut shaper = bundled_face_shaper();
-        let (mut cx, root, range) = build(DisplaySpec::Flex);
-        let id = range.stable_id();
-        for display in [DisplaySpec::Grid, DisplaySpec::Inline, DisplaySpec::Flex] {
-            let mut style = cx.world().node_style(root.stable_id()).unwrap().clone();
-            Arc::make_mut(&mut style.layout).display = Some(display);
-            let mut q = MutationQueue::new();
-            q.set_style(root.stable_id(), style);
-            cx.commit_mutations(q).unwrap();
-            product_frame(&mut cx, document(), viewport(), &mut shaper);
-            assert_eq!(cx.read(range, |range| range.value).unwrap(), 25.0);
-            assert_eq!(cx.world().focused(document()), Some(id));
-            let (label, value, unit, _) = range_geometry(&cx, id);
-            assert_eq!(
-                label.map(|label| label.bounds),
-                part(&cx, id, LayoutPartKind::Label)
-            );
-            assert_eq!(Some(value.bounds), part(&cx, id, LayoutPartKind::Value));
-            assert_eq!(
-                unit.map(|unit| unit.bounds),
-                part(&cx, id, LayoutPartKind::Detail)
-            );
-            let (mut cold, ..) = build(display);
-            assert_matches_cold(&mut cx, &mut cold, document());
-        }
-    }
-
-    /// 1k and 10k ranges keep one entity each and publish the content box and
-    /// three parts, and an idle frame lays nothing out.
-    #[test]
-    fn issue384_ten_thousand_ranges_keep_one_entity_and_bounded_parts() {
-        let _unguarded = crate::layout_engine::verify::skip_layout_verify();
-        for count in [1_000, 10_000] {
-            let mut cx = AppContext::new();
-            let mut shaper = bundled_face_shaper();
-            let root = cx
-                .create_component(document(), Stack::column(0.0).width(LengthSpec::Px(360.0)))
-                .unwrap();
-            let mut children = Vec::with_capacity(count);
-            for _ in 0..count {
-                children.push(
-                    cx.create_detached_component(document(), range_view(&VOLUME))
-                        .unwrap()
-                        .stable_id(),
-                );
-            }
-            let mut q = crate::MutationQueue::new();
-            for &id in &children {
-                q.insert(root.stable_id(), id, None);
-            }
-            cx.commit_mutations(q).unwrap();
-            product_frame(&mut cx, document(), viewport(), &mut shaper);
-            assert_eq!(cx.world().len(), count + 1);
-            for &id in &children {
-                let result = cx.world().layout_result(id).unwrap();
-                let kinds: Vec<_> = result.parts.iter().map(|part| part.kind).collect();
-                assert_eq!(
-                    kinds,
-                    [
-                        LayoutPartKind::ComponentContent,
-                        LayoutPartKind::Label,
-                        LayoutPartKind::Value,
-                        LayoutPartKind::Detail
-                    ]
-                );
-            }
-            let generation = cx.world().layout_generation();
-            let idle = product_frame(&mut cx, document(), viewport(), &mut shaper);
-            assert!(cx.take_system_work().is_empty());
-            assert_eq!(
-                (idle.execution.measure_nodes, idle.execution.placement_nodes),
-                (0, 0)
-            );
-            assert_eq!(cx.world().layout_generation(), generation);
-        }
     }
 
     /// A progress bar's declared inputs, the ones its parts read.
@@ -6116,14 +5106,14 @@ mod container_parts {
     //! where it ends and the children start past them; author padding, a theme
     //! switch and parts coming and going lay out what a cold layout does.
 
+    use crate::Icons;
     use crate::world::reflow_oracle::{assert_matches_cold, bundled_face_shaper, product_frame};
     use crate::{
         AppContext, Button, DocumentId, Entity, LayoutPartKind, LayoutViewport, StableNodeId,
         Stack, Text,
     };
     use nana_ui_core::{
-        FlexDirection, Icon, LengthSpec, ThemeAppearance, ThemeDefinition, ToastGlyphs,
-        ToastIndicator, ToastRecipe,
+        FlexDirection, LengthSpec, ThemeAppearance, ThemeDefinition, ToastIndicator, ToastRecipe,
     };
     use std::sync::Arc;
 
@@ -6148,26 +5138,6 @@ mod container_parts {
             gap: 5.0,
             ..ToastRecipe::DEFAULT
         })
-    }
-
-    /// A toast mark taller than the copy, and one with no mark at all.
-    fn toast_theme(indicator: ToastIndicator) -> ThemeDefinition {
-        ThemeDefinition::NANA_DARK.with_toast(ToastRecipe {
-            indicator,
-            ..ToastRecipe::DEFAULT
-        })
-    }
-
-    fn tall_mark() -> ToastIndicator {
-        ToastIndicator::Glyph {
-            size: 40.0,
-            glyphs: ToastGlyphs {
-                info: Icon::About,
-                success: Icon::ShieldCheck,
-                warning: Icon::Eye,
-                danger: Icon::Close,
-            },
-        }
     }
 
     /// Padding an author writes on the box.
@@ -6280,7 +5250,7 @@ mod container_parts {
     fn empty_state_view(case: EmptyCase) -> crate::EmptyState {
         let mut view = crate::EmptyState::new("No files").compact(case.compact);
         view.message = case.message.then(|| "Drop files here to share them".into());
-        view.icon = case.icon.then_some(Icon::File);
+        view.icon = case.icon.then_some(Icons::File);
         case.padding
             .apply(Arc::make_mut(&mut view.style.layout), FlexDirection::Column);
         view
@@ -6565,102 +5535,6 @@ mod container_parts {
             );
         }
     }
-
-    fn toast_view(description: bool) -> crate::Toast {
-        let mut view = crate::Toast::new("Export complete", crate::ToastTone::Success);
-        if description {
-            view = view.description("Master sent to disk");
-        }
-        view
-    }
-
-    /// An assembled toast in a 420px column above a button, under `theme`
-    /// when given, laid out once.
-    fn toast_page(
-        description: bool,
-        theme: Option<&ThemeDefinition>,
-    ) -> (AppContext, Entity<crate::Toast>) {
-        let document = DocumentId::new(1).unwrap();
-        let mut cx = AppContext::new();
-        if let Some(theme) = theme {
-            cx.set_theme_definition(theme).unwrap();
-        }
-        let root = cx
-            .create_component(document, Stack::column(4.0).width(LengthSpec::Px(420.0)))
-            .unwrap();
-        let toast = cx
-            .create_detached_component(document, toast_view(description))
-            .unwrap();
-        cx.append_child(root, toast).unwrap();
-        cx.assemble_toast(toast).unwrap();
-        let below = cx
-            .create_detached_component(document, Button::new("Below"))
-            .unwrap();
-        cx.append_child(root, below).unwrap();
-        product_frame(&mut cx, document, viewport(), &mut bundled_face_shaper());
-        (cx, toast)
-    }
-
-    /// An assembled toast through recipes that move its insets, its gap and its
-    /// mark, a mark taller than its copy and no mark at all, each reached by a
-    /// theme switch on its own, then with its description coming and going: its
-    /// padding is the recipe's alone, the mark starts where it ends and the copy
-    /// past the mark and its gap, the content box is at least as tall as the
-    /// mark, and each step lays out what a cold layout does.
-    #[test]
-    fn issue385_assembled_toast_mark_lays_out_before_its_copy_like_a_cold_layout() {
-        let document = DocumentId::new(1).unwrap();
-        let mut shaper = bundled_face_shaper();
-        let (mut cx, toast) = toast_page(false, None);
-        let themes = [
-            moved_theme(),
-            toast_theme(tall_mark()),
-            toast_theme(ToastIndicator::None),
-            toast_theme(ToastIndicator::Dot { size: 8.0 }),
-            toast_theme(ToastIndicator::Dot { size: 30.0 }),
-        ];
-        let mut description = false;
-        for theme in &themes {
-            // Consecutive recipes differ in what the parts read alone, so the
-            // switch is the only thing that can move them.
-            for switch in [true, false, false] {
-                if switch {
-                    cx.set_theme_definition(theme).unwrap();
-                } else {
-                    description = !description;
-                    cx.update_component(toast, |view, _| {
-                        view.description = toast_view(description).description;
-                    })
-                    .unwrap();
-                }
-                product_frame(&mut cx, document, viewport(), &mut shaper);
-                let (mut cold, cold_toast) = toast_page(description, Some(theme));
-                assert_eq!(cold_toast.stable_id(), toast.stable_id());
-                assert_matches_cold(&mut cx, &mut cold, document);
-                let id = toast.stable_id();
-                let world = cx.world();
-                let recipe = *world.theme().recipes().toast();
-                let mark = recipe.indicator.size();
-                let lead = if matches!(recipe.indicator, ToastIndicator::None) {
-                    0.0
-                } else {
-                    mark + recipe.gap
-                };
-                let result = world.layout_result(id).unwrap();
-                let copy = world.child_ids(id)[0];
-                assert_laid_out_before_children(
-                    &cx,
-                    id,
-                    Padding::Lead(recipe.padding.inline),
-                    (mark > 0.0).then_some(LayoutPartKind::LeadingContent),
-                    Some(copy),
-                    lead,
-                    FlexDirection::Row,
-                );
-                assert!(result.content_box.height >= mark - 1e-3, "{result:?}");
-            }
-        }
-    }
 }
 
 mod indicator_parts {
@@ -6813,8 +5687,7 @@ mod indicator_parts {
             let (cx, switch, after) = switch_row(labelled_switch(label, hint), None);
             let id = switch.stable_id();
             let world = cx.world();
-            let inputs = world
-                .widget_visual_as::<crate::SwitchVisual>(id)
+            let inputs = crate::SwitchVisual::in_world(world, id)
                 .unwrap()
                 .inputs(id, world);
             let measure = world.chrome_text_measure(id);
@@ -6880,13 +5753,11 @@ mod indicator_parts {
         Segmented,
         StatusBadge,
         Validation,
-        Toast,
-        AssembledToast,
         MenuLabel,
         MenuIcon,
     }
 
-    const CONTROLS: [Control; 11] = [
+    const CONTROLS: [Control; 9] = [
         Control::Checkbox,
         Control::Switch(nana_ui_core::SwitchControlPosition::Start),
         Control::Switch(nana_ui_core::SwitchControlPosition::End),
@@ -6894,8 +5765,6 @@ mod indicator_parts {
         Control::Segmented,
         Control::StatusBadge,
         Control::Validation,
-        Control::Toast,
-        Control::AssembledToast,
         Control::MenuLabel,
         Control::MenuIcon,
     ];
@@ -6928,7 +5797,7 @@ mod indicator_parts {
                     chrome,
                     false,
                 );
-                view.icon = Some(nana_ui_core::Icon::File);
+                view.icon = Some(crate::Icons::File);
                 cx.create_detached_component(document, view)
                     .unwrap()
                     .stable_id()
@@ -6950,26 +5819,12 @@ mod indicator_parts {
                 )
                 .unwrap()
                 .stable_id(),
-            Control::Toast | Control::AssembledToast => {
-                let toast = cx
-                    .create_detached_component(
-                        document,
-                        crate::Toast::new("Export complete", crate::ToastTone::Success)
-                            .description("Master sent to disk")
-                            .dismissible(true),
-                    )
-                    .unwrap();
-                if control == Control::AssembledToast {
-                    cx.assemble_toast(toast).unwrap();
-                }
-                toast.stable_id()
-            }
             Control::MenuLabel | Control::MenuIcon => {
                 let mut menu = crate::ActionMenu::new();
                 menu.popover = if control == Control::MenuLabel {
                     menu.popover.trigger("Options")
                 } else {
-                    menu.popover.trigger_icon(nana_ui_core::Icon::Add, "Add")
+                    menu.popover.trigger_icon(crate::Icons::Add, "Add")
                 };
                 let menu = cx
                     .create_detached_component(document, menu)
@@ -7074,20 +5929,6 @@ mod indicator_parts {
                 );
             }
             assert!(content > 0, "{control:?} publishes no content part");
-            if control == Control::AssembledToast {
-                for &child in ltr.world().child_ids(id) {
-                    let child_box = |cx: &AppContext| cx.world().layout_box(child).unwrap();
-                    // A child that generates no box (a hidden slot) is nowhere.
-                    if child_box(ltr).width == 0.0 && child_box(ltr).height == 0.0 {
-                        continue;
-                    }
-                    assert_close(
-                        child_box(rtl),
-                        mirror(child_box(ltr), left, right),
-                        &format!("{control:?} child {child:?}"),
-                    );
-                }
-            }
         }
     }
 
@@ -7119,112 +5960,6 @@ mod indicator_parts {
             assert_matches_cold(&mut cx, &mut cold, document());
         }
         assert_mirrored(&ltr, &cx, &controls);
-    }
-
-    const SHORT_TITLE: &str = "Export complete";
-    const MEDIUM_TITLE: &str = "The October session master finished exporting to disk";
-    const LONG_TITLE: &str = "The October session master finished exporting to the shared archive \
-         drive with every stem, every bus and the reference mix alongside it";
-
-    fn bare_toast(title: &str, description: bool) -> crate::Toast {
-        let mut view = crate::Toast::new(title, crate::ToastTone::Success).dismissible(true);
-        if description {
-            view = view.description("Master sent to disk");
-        }
-        view
-    }
-
-    /// A bare toast in a 300px column above a button, laid out once.
-    fn toast_column(title: &str, description: bool) -> (AppContext, StableNodeId) {
-        let mut cx = AppContext::new();
-        let root = cx
-            .create_component(document(), Stack::column(4.0).width(LengthSpec::Px(300.0)))
-            .unwrap();
-        let toast = cx
-            .create_detached_component(document(), bare_toast(title, description))
-            .unwrap();
-        cx.append_child(root, toast).unwrap();
-        let below = cx
-            .create_detached_component(document(), crate::Button::new("Below"))
-            .unwrap();
-        cx.append_child(root, below).unwrap();
-        product_frame(&mut cx, document(), viewport(), &mut bundled_face_shaper());
-        (cx, toast.stable_id())
-    }
-
-    /// The shaped title's lines, whether it ends in an ellipsis, and how much
-    /// taller than its first line it is.
-    fn title_lines(cx: &AppContext, id: StableNodeId) -> (usize, bool, f32) {
-        let (_, layout) = cx.world().text_layout(id).unwrap();
-        (
-            layout.lines.len(),
-            layout
-                .overflow
-                .contains(nana_text::OverflowFlags::ELLIPSIZED),
-            layout.bounds.height - layout.lines[0].bounds.height,
-        )
-    }
-
-    /// A bare toast's title wraps to at most two lines, then ends in an
-    /// ellipsis; the title part, and the toast, grow by the second line, and a
-    /// description sits below it. A one-line title lays out as it did. Title
-    /// edits lay out what a cold layout does.
-    #[test]
-    fn issue388_a_bare_toast_title_wraps_to_two_lines_then_ellipsis() {
-        use crate::world::reflow_oracle::assert_matches_cold;
-        for description in [false, true] {
-            let (short, short_id) = toast_column(SHORT_TITLE, description);
-            let recipe = *short.world().theme().recipes().toast();
-            assert_eq!(title_lines(&short, short_id), (1, false, 0.0));
-            let short_title = part(&short, short_id, LayoutPartKind::TextContent);
-            assert_eq!(short_title.height, recipe.title.size);
-            let short_box = short.world().layout_box(short_id).unwrap();
-            for (title, ellipsized) in [(MEDIUM_TITLE, false), (LONG_TITLE, true)] {
-                let (cx, id) = toast_column(title, description);
-                let (lines, cut, second) = title_lines(&cx, id);
-                assert_eq!((lines, cut), (2, ellipsized), "{title:?}");
-                assert!(second > 0.0);
-                let title_part = part(&cx, id, LayoutPartKind::TextContent);
-                assert!(
-                    (title_part.height - (recipe.title.size + second)).abs() < 1e-3,
-                    "{title_part:?}"
-                );
-                let (_, layout) = cx.world().text_layout(id).unwrap();
-                assert!(layout.physical_size().0 <= title_part.width + 0.5);
-                let border = cx.world().layout_box(id).unwrap();
-                assert!(
-                    border.height > short_box.height,
-                    "{title:?}: {border:?} not taller than {short_box:?}"
-                );
-                if description {
-                    let detail = part(&cx, id, LayoutPartKind::Detail);
-                    assert!(
-                        detail.y >= title_part.y + title_part.height,
-                        "{detail:?} under {title_part:?}"
-                    );
-                    assert!(detail.y + detail.height <= border.y + border.height);
-                }
-            }
-        }
-
-        let mut shaper = bundled_face_shaper();
-        let (mut cx, id) = toast_column(SHORT_TITLE, false);
-        for (title, description) in [
-            (LONG_TITLE, false),
-            (MEDIUM_TITLE, true),
-            (LONG_TITLE, true),
-            (SHORT_TITLE, true),
-            (MEDIUM_TITLE, false),
-            (SHORT_TITLE, false),
-        ] {
-            let entity = crate::Entity::<crate::Toast>::from_stable_id(id);
-            cx.update_component(entity, |view, _| *view = bare_toast(title, description))
-                .unwrap();
-            product_frame(&mut cx, document(), viewport(), &mut shaper);
-            let (mut cold, cold_id) = toast_column(title, description);
-            assert_eq!(cold_id, id);
-            assert_matches_cold(&mut cx, &mut cold, document());
-        }
     }
 }
 
@@ -8024,8 +6759,8 @@ mod modal_theme_colors {
 
     #[test]
     fn list_item_inline_content_fast_path_styled_and_slotted_projection() {
+        use crate::Icons;
         use crate::{IconGlyph, InlineContent, ListItem};
-        use nana_ui_core::Icon;
 
         let mut shaper = bundled_face_shaper();
         // 1. Plain-text `.content("Save")` matches `ListItem::new("Save")` with 0 inline overhead.
@@ -8057,7 +6792,7 @@ mod modal_theme_colors {
             .create_component(document(), Stack::column(0.0).width(LengthSpec::Px(280.0)))
             .unwrap();
         let lead = styled_cx
-            .create_detached_component(document(), IconGlyph::new(Icon::Add))
+            .create_detached_component(document(), IconGlyph::new(Icons::Add))
             .unwrap();
         let rich = InlineContent::builder()
             .styled("Save", nana_ui_core::RichSpanStyle::new().size(18.0))
@@ -8097,7 +6832,7 @@ mod modal_theme_colors {
             .create_component(document(), Stack::column(0.0).width(LengthSpec::Px(280.0)))
             .unwrap();
         let atom = slotless_cx
-            .create_detached_component(document(), IconGlyph::new(Icon::Add))
+            .create_detached_component(document(), IconGlyph::new(Icons::Add))
             .unwrap();
         let mixed = InlineContent::builder()
             .child(atom.stable_id())
@@ -8132,10 +6867,10 @@ mod modal_theme_colors {
             .create_component(document(), Stack::column(0.0).width(LengthSpec::Px(280.0)))
             .unwrap();
         let lead = slotted_cx
-            .create_detached_component(document(), IconGlyph::new(Icon::Search))
+            .create_detached_component(document(), IconGlyph::new(Icons::Search))
             .unwrap();
         let inline_atom = slotted_cx
-            .create_detached_component(document(), IconGlyph::new(Icon::Add))
+            .create_detached_component(document(), IconGlyph::new(Icons::Add))
             .unwrap();
         let mixed = InlineContent::builder()
             .child(inline_atom.stable_id())

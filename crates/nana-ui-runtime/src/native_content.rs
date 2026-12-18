@@ -1,13 +1,13 @@
 //! Layout and input identity for host-composited native content.
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, CustomRenderNode, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld,
+    AccessibilityRole, AccessibilityState, ComponentView, CustomPassNode, InteractionState,
+    MutationQueue, NodeKind, NodeStyle, SceneGpuNode, StableNodeId, UiWorld,
 };
 use nana_ui_core::{LengthSpec, OverflowSpec, SemanticColorRole};
 use std::sync::Arc;
 
-pub const NATIVE_CONTENT_RENDERER: &str = "nana.native-content";
+pub use nana_ui_scene_ir::NATIVE_CONTENT_RENDERER;
 
 /// The host binds `resource` and `generation` to a native surface. Scene owns
 /// visibility and clipping; platform handles never enter the retained tree.
@@ -70,14 +70,14 @@ impl ComponentView for NativeContent {
         }
     }
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        let custom = Some(
-            CustomRenderNode::new(
+        let custom = Some(SceneGpuNode::CustomPass(
+            CustomPassNode::new(
                 NATIVE_CONTENT_RENDERER,
                 Arc::clone(&self.resource),
                 self.generation,
             )
             .with_params([if self.attached { 1.0 } else { 0.0 }]),
-        );
+        ));
         if world.custom_render(id) != custom.as_ref() {
             mutations.set_custom_render(id, custom);
         }
@@ -113,8 +113,9 @@ mod tests {
             .update_component(view, |view, _| view.generation = 2)
             .unwrap();
         let custom = context.world().custom_render(view.stable_id()).unwrap();
-        assert_eq!(custom.resource.as_ref(), "task/tab");
-        assert_eq!(custom.revision, 2);
-        assert_eq!(custom.renderer.as_ref(), NATIVE_CONTENT_RENDERER);
+        let pass = custom.as_custom_pass().expect("custom pass node");
+        assert_eq!(pass.resource.as_ref(), "task/tab");
+        assert_eq!(pass.revision, 2);
+        assert_eq!(pass.renderer_id.as_ref(), NATIVE_CONTENT_RENDERER);
     }
 }

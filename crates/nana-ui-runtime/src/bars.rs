@@ -128,8 +128,12 @@ fn bar_style(chrome: bool, below_content: bool) -> NodeStyle {
     // declared padding close up before anything clips (Issue #212).
     layout.adaptation = Some(nana_ui_core::dynamic_layout::AdaptationProfile::shared_strip());
     if chrome {
-        style.background = Some(SemanticColorRole::Surface);
-        style.border = Some(SemanticColorRole::BorderSoft);
+        layout.paint_colors.background = Some(nana_ui_core::PaintColor::theme_role(
+            SemanticColorRole::Surface,
+        ));
+        layout.paint_colors.border = Some(nana_ui_core::PaintColor::theme_role(
+            SemanticColorRole::BorderSoft,
+        ));
         layout.border_width = Some(nana_ui_core::HAIRLINE);
         layout.theme.border_width =
             Some(nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
@@ -280,8 +284,8 @@ impl Default for ToolGroup {
 /// inside it.
 fn tool_group_style() -> NodeStyle {
     let mut style = NodeStyle::default();
-    style.background = Some(SemanticColorRole::Subtle);
-    style.radius = Some(nana_ui_core::RadiusTier::Md);
+    style.set_background(Some(SemanticColorRole::Subtle));
+    style.set_radius(Some(nana_ui_core::RadiusTier::Md));
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(FlexDirection::Row);
     layout.align_items = AlignSpec::Center;
@@ -485,7 +489,7 @@ mod tests {
         assert_eq!(direction(shelf.stable_id()), Some(FlexDirection::Column));
         assert_eq!(direction(actions.stable_id()), Some(FlexDirection::Row));
         let track = cx.world().node_style(actions.stable_id()).unwrap();
-        assert_eq!(track.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(track.background_role(), Some(SemanticColorRole::Subtle));
     }
 
     #[test]
@@ -506,7 +510,7 @@ mod tests {
 
         // Nested in a surface that already draws them, a bar takes no chrome.
         let bare = Toolbar::new().chrome(false);
-        assert_eq!(bare.style.background, None);
+        assert_eq!(bare.style.background_role(), None);
         assert_eq!(bare.style.layout.border_width, None);
     }
 }

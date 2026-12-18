@@ -26,7 +26,7 @@ flowchart LR
 - **Stage one: the font layer (#90)**: font registration, generation management, font face matching, variable-font axis coordinate resolution and missing-glyph fallback based on `cmap` coverage.
 - **Stage two: OpenType shaping (#91)**: grapheme cluster / script / bidirectional text (BiDi) segmentation, HarfRust shaping and a bounded shaping cache (`ShapeCache`).
 - **Stage three: paragraph line layout (#92)**: the single-line label fast path, greedy wrapping over UAX #14 break opportunities, per-line BiDi visual reordering, line box metrics, alignment, ellipsis truncation and a bounded layout cache (`LayoutCache`). `NativeTextEngine` gathers these three stages behind the single entry point `TextEngine::layout`.
-- **Stages four to eight: retained handles and the single product authority (#95 / #99)**: text nodes in `UiWorld` keep their layout results through `TextLayoutStore` generation handles, Rust L3 and `.vue` both measure through the same process-level engine, and `SceneWgpuPainter::text` in `nana-ui` draws the retained `TextLayout` directly.
+- **Stages four to eight: retained handles and the single product authority (#95 / #99)**: text nodes in `UiWorld` keep their layout results through `TextLayoutStore` generation handles, Rust L3 and `.vue` both measure through the same process-level engine, and `SceneWgpuPainter::text` in `nana-ui-renderer` draws the retained `TextLayout` directly.
 - **Low-level algorithm encapsulation and vocabulary borrowing**: `cosmic-text` and `cryoglyph` have been removed from the dependency graph entirely (guarded by `scripts/check-engine-boundary.py`); low-level standard libraries (`fontdb`, `memmap2`, `skrifa`, `harfrust`, `unicode-bidi`, `unicode-linebreak`, and `zeno`/`png` behind the optional `raster` feature) stay strictly sealed in their own private submodules and never leak into public signatures (`icu_properties` and `swash` are disallowed as well); typography vocabulary and shared helpers (the 12 items listed in `lib.rs` and the 19-item `NANA_TEXT_CORE_ALLOWLIST` in `scripts/check-engine-boundary.py`, such as `FontVariationSetting`, `LineBreakSpec`, `WritingModeSpec`, `dynamic_layout`, and `sort`) are imported directly from `nana-ui-core` rather than redefined.
 - **Cursor and editing are pure derivations over the IR**: cursor placement, hit testing and selection rectangles are pure functions over a completed `TextLayout` (`crates/nana-text/src/edit.rs`) and do not pollute engine cache state.
 
@@ -47,7 +47,7 @@ flowchart LR
 | `unicode-linebreak 0.1.5` (Unicode 15.0.0) | UAX #14 break opportunity table, limited to `layout/breaks.rs` |
 | `zeno 0.3` / `png 0.18` (optional `raster` feature) | Path rasterization and color bitmap strike PNG decoding, limited to `raster/outline.rs` (outline scaling uses `skrifa` in `font/face.rs`, replacing `swash`) |
 | `nana-ui-runtime` | The largest consumer: measures through `SharedTextEngine` and retains handles through `TextLayoutStore` |
-| `nana-ui` | `SceneWgpuPainter::text` draws the `TextLayout` retained by the Runtime directly |
+| `nana-ui-renderer` | `SceneWgpuPainter::text` draws the `TextLayout` retained by the Runtime directly |
 
 ## Key types and data
 

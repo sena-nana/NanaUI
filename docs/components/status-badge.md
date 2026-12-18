@@ -36,7 +36,7 @@ status_badge("已保存").tone(StatusTone::Success).compact(false)
 
 :::
 
-`StatusTone` 的变体是 `Neutral`、`Info`、`Success`、`Warning`、`Danger`。不写 `tone` 时，函数内部用 `StatusTone::Neutral`。`compact` 在组件构造时默认是真；上面的例子把它关掉，内边距和字号走非紧凑的一档。
+`StatusTone` 的变体是 `Neutral`、`Info`、`Success`、`Warning`、`Danger`。不写 `tone` 时，函数内部用 `StatusTone::Neutral`。`compact` 在组件构造时默认是真；上面的例子把它关掉，内边距和字号走非紧凑的一档。只需要纯色指示圆点而不需要胶囊底与文字时，可用独立控件 `StatusDot`（`view::status_dot().tone(...)` / `<StatusDot tone={...}/>`）。
 
 ## 色调
 

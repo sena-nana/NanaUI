@@ -47,6 +47,15 @@ function checkRelativeLinks(file) {
   }
 }
 
+function checkSourcePaths(file) {
+  const text = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  for (const match of text.matchAll(/crates\/[A-Za-z0-9_.\-\/]+\.(?:rs|toml)/g)) {
+    if (!fs.existsSync(path.join(repo, match[0]))) {
+      fail(`${path.relative(repo, file)}: source path does not exist: ${match[0]}`);
+    }
+  }
+}
+
 function outsideFences(text) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let fence = null;
@@ -69,7 +78,10 @@ const blockPattern = /^:::api[ \t]*\n([\s\S]*?)^:::[ \t]*$/gm;
 const viewFence = /^```rust view[ \t]*$/gm;
 const rustFence = /^```rust rust[ \t]*$/gm;
 const localeFiles = markdownFiles(root);
-for (const file of localeFiles) checkRelativeLinks(file);
+for (const file of localeFiles) {
+  checkRelativeLinks(file);
+  checkSourcePaths(file);
+}
 
 // Every localized docs page must exist in the other language tree. The root
 // index maps to en/index.md; all other pages share the same relative path.

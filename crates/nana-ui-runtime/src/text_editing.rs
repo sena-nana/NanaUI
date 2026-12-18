@@ -105,7 +105,7 @@ pub struct TextReplacement {
 }
 
 /// Valid, non-overlapping atoms inside `value`, sorted by start.
-pub(crate) fn atoms_in(value: &str, atoms: &[crate::TextAtomSpan]) -> Vec<crate::TextAtomSpan> {
+pub fn atoms_in(value: &str, atoms: &[crate::TextAtomSpan]) -> Vec<crate::TextAtomSpan> {
     let mut spans: Vec<_> = atoms
         .iter()
         .filter(|atom| {
@@ -129,7 +129,7 @@ pub(crate) fn atoms_in(value: &str, atoms: &[crate::TextAtomSpan]) -> Vec<crate:
 }
 
 /// Grow `range` until it covers every intersecting atom.
-pub(crate) fn expand_range_over_atoms(
+pub fn expand_range_over_atoms(
     range: std::ops::Range<usize>,
     atoms: &[crate::TextAtomSpan],
 ) -> std::ops::Range<usize> {
@@ -191,7 +191,7 @@ fn expand_replacement(
 }
 
 /// Delete backward, taking any atom that contains or ends at the caret.
-pub(crate) fn delete_backward_atoms(
+pub fn delete_backward_atoms(
     value: &str,
     selection: crate::TextSelection,
     atoms: &[crate::TextAtomSpan],
@@ -207,7 +207,7 @@ pub(crate) fn delete_backward_atoms(
 }
 
 /// Delete forward, taking any atom that contains or starts at the caret.
-pub(crate) fn delete_forward_atoms(
+pub fn delete_forward_atoms(
     value: &str,
     selection: crate::TextSelection,
     atoms: &[crate::TextAtomSpan],
@@ -222,7 +222,7 @@ pub(crate) fn delete_forward_atoms(
     delete_forward(value, selection)
 }
 
-pub(crate) fn delete_word_backward_atoms(
+pub fn delete_word_backward_atoms(
     value: &str,
     selection: crate::TextSelection,
     atoms: &[crate::TextAtomSpan],
@@ -239,7 +239,7 @@ pub(crate) fn delete_word_backward_atoms(
     ))
 }
 
-pub(crate) fn delete_word_forward_atoms(
+pub fn delete_word_forward_atoms(
     value: &str,
     selection: crate::TextSelection,
     atoms: &[crate::TextAtomSpan],
@@ -256,7 +256,7 @@ pub(crate) fn delete_word_forward_atoms(
     ))
 }
 
-pub(crate) fn delete_to_line_start_atoms(
+pub fn delete_to_line_start_atoms(
     value: &str,
     selection: crate::TextSelection,
     atoms: &[crate::TextAtomSpan],
@@ -267,7 +267,7 @@ pub(crate) fn delete_to_line_start_atoms(
     ))
 }
 
-pub(crate) fn delete_to_line_end_atoms(
+pub fn delete_to_line_end_atoms(
     value: &str,
     selection: crate::TextSelection,
     atoms: &[crate::TextAtomSpan],
@@ -279,7 +279,7 @@ pub(crate) fn delete_to_line_end_atoms(
 }
 
 /// Snap a caret that moved from `from` to `to` so it cannot rest inside an atom.
-pub(crate) fn snap_moved_caret(from: usize, to: usize, atoms: &[crate::TextAtomSpan]) -> usize {
+pub fn snap_moved_caret(from: usize, to: usize, atoms: &[crate::TextAtomSpan]) -> usize {
     if to == from {
         return snap_pointer_caret(to, atoms);
     }
@@ -306,7 +306,7 @@ pub(crate) fn snap_moved_caret(from: usize, to: usize, atoms: &[crate::TextAtomS
 }
 
 /// Pointer hits inside an atom rest on the nearer boundary.
-pub(crate) fn snap_pointer_caret(offset: usize, atoms: &[crate::TextAtomSpan]) -> usize {
+pub fn snap_pointer_caret(offset: usize, atoms: &[crate::TextAtomSpan]) -> usize {
     let Some(atom) = covering_atom(atoms, offset) else {
         return offset;
     };
@@ -615,13 +615,13 @@ pub fn vertical_caret_focus(
 }
 
 /// Logical lines paged by [`page_caret_focus_logical`].
-pub(crate) const TEXT_EDITOR_PAGE_LOGICAL_LINES: usize = 15;
+pub const TEXT_EDITOR_PAGE_LOGICAL_LINES: usize = 15;
 
 /// Resolve a PageUp/PageDown intent against the editor's viewport: the caret
 /// moves by `page_height` pixels of visual lines (the content-box height),
 /// keeping the horizontal goal column exactly like [`vertical_caret_focus`].
 /// Clamps at the document edges.
-pub(crate) fn page_caret_focus(
+pub fn page_caret_focus(
     value: &str,
     selection: crate::TextSelection,
     intent: TextCaretIntent,
@@ -754,7 +754,7 @@ pub fn vertical_caret_focus_logical(
 /// Geometry-free PageUp/PageDown fallback for hosts without a shaper:
 /// [`vertical_caret_focus_logical`] applied
 /// [`TEXT_EDITOR_PAGE_LOGICAL_LINES`] times.
-pub(crate) fn page_caret_focus_logical(
+pub fn page_caret_focus_logical(
     value: &str,
     selection: crate::TextSelection,
     intent: TextCaretIntent,

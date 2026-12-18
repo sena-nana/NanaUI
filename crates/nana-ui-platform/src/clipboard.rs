@@ -1,11 +1,10 @@
 //! Clipboard host boundary.
 //!
-//! Desktop uses the OS clipboard via `arboard` ([`OsClipboard`]) or native
-//! multi-format backends in `nana-window`. Android does not compile arboard;
-//! [`default_shared_clipboard`] installs [`AndroidClipboard`] (JNI
-//! `ClipboardManager`). OHOS does not compile it either and has no default
-//! backend: its host answers the clipboard through its own `HostServices`,
-//! and the default reports it unsupported (`docs/reference/ohos.md`).
+//! Desktop hosts use native multi-format backends in `nana-window`.
+//! Android installs [`AndroidClipboard`] (JNI `ClipboardManager`) via
+//! [`default_shared_clipboard`]. Other platforms inject their pasteboard
+//! through `HostServices`, and [`default_shared_clipboard`] returns
+//! [`UnsupportedClipboard`].
 
 use std::sync::{Arc, Mutex};
 
@@ -83,22 +82,17 @@ pub fn shared_clipboard<C: ClipboardHost + 'static>(clipboard: C) -> SharedClipb
     Arc::new(Mutex::new(Box::new(clipboard)))
 }
 
-/// Platform default: OS clipboard on desktop; JNI ClipboardManager on Android;
-/// [`UnsupportedClipboard`] on OHOS and iOS, whose hosts inject the system
-/// pasteboard.
-#[cfg(feature = "clipboard")]
+/// Platform default: JNI ClipboardManager on Android; [`UnsupportedClipboard`]
+/// elsewhere (desktop hosts install `nana_window::native_shared_clipboard`,
+/// and OHOS/iOS hosts inject their system pasteboard).
 pub fn default_shared_clipboard() -> SharedClipboardHost {
     #[cfg(target_os = "android")]
     {
         shared_clipboard(AndroidClipboard)
     }
-    #[cfg(any(target_os = "ios", target_env = "ohos"))]
+    #[cfg(not(target_os = "android"))]
     {
         shared_clipboard(UnsupportedClipboard)
-    }
-    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
-    {
-        shared_clipboard(OsClipboard::new())
     }
 }
 
@@ -180,63 +174,15 @@ impl ClipboardHost for MemoryClipboard {
     }
 }
 
-/// Desktop OS clipboard (`arboard`). Construction never panics; unavailable
-/// backends report failed reads/writes. Not compiled on Android, iOS or OHOS.
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-pub struct OsClipboard {
-    inner: Option<arboard::Clipboard>,
-}
-
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-impl std::fmt::Debug for OsClipboard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OsClipboard")
-            .field("available", &self.inner.is_some())
-            .finish()
-    }
-}
-
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-impl OsClipboard {
-    pub fn new() -> Self {
-        Self {
-            inner: arboard::Clipboard::new().ok(),
-        }
-    }
-
-    pub fn is_available(&self) -> bool {
-        self.inner.is_some()
-    }
-}
-
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-impl Default for OsClipboard {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Android system clipboard via `ClipboardManager`.
 ///
 /// Reads/writes fail honestly when the JNI Activity context is missing (unit
 /// tests, or a call before `android_main`). This is not a second pasteboard.
-#[cfg(all(feature = "clipboard", target_os = "android"))]
+#[cfg(target_os = "android")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AndroidClipboard;
 
-#[cfg(all(feature = "clipboard", target_os = "android"))]
+#[cfg(target_os = "android")]
 impl ClipboardHost for AndroidClipboard {
     fn read_text(&mut self) -> Option<String> {
         android_clipboard_text(None)
@@ -247,7 +193,7 @@ impl ClipboardHost for AndroidClipboard {
     }
 }
 
-#[cfg(all(feature = "clipboard", target_os = "android"))]
+#[cfg(target_os = "android")]
 fn android_clipboard_text(write: Option<&str>) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         android_clipboard_text_inner(write)
@@ -256,7 +202,7 @@ fn android_clipboard_text(write: Option<&str>) -> Option<String> {
     .flatten()
 }
 
-#[cfg(all(feature = "clipboard", target_os = "android"))]
+#[cfg(target_os = "android")]
 fn android_clipboard_text_inner(write: Option<&str>) -> Option<String> {
     use std::mem::ManuallyDrop;
 
@@ -362,64 +308,6 @@ fn android_clipboard_text_inner(write: Option<&str>) -> Option<String> {
     }
 }
 
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-impl ClipboardHost for OsClipboard {
-    fn is_available(&self) -> bool {
-        self.inner.is_some()
-    }
-
-    fn read_text(&mut self) -> Option<String> {
-        self.inner.as_mut()?.get_text().ok()
-    }
-
-    fn write_text(&mut self, text: &str) -> bool {
-        match self.inner.as_mut() {
-            Some(clipboard) => clipboard.set_text(text.to_owned()).is_ok(),
-            None => false,
-        }
-    }
-
-    fn change_count(&mut self) -> Option<u64> {
-        self.inner.as_ref()?;
-        os_clipboard_change_count()
-    }
-}
-
-/// `NSPasteboard.changeCount` of the general pasteboard: it advances each
-/// time an owner clears it to write.
-#[cfg(all(feature = "clipboard", target_os = "macos"))]
-fn os_clipboard_change_count() -> Option<u64> {
-    let count = objc2_app_kit::NSPasteboard::generalPasteboard().changeCount();
-    u64::try_from(count).ok()
-}
-
-/// `GetClipboardSequenceNumber`: it advances with every change of the
-/// window station's clipboard. Zero means this process cannot see it.
-#[cfg(all(feature = "clipboard", windows))]
-fn os_clipboard_change_count() -> Option<u64> {
-    // SAFETY: no arguments and no preconditions; it reads a counter.
-    let count = unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
-    (count != 0).then_some(u64::from(count))
-}
-
-/// X11 and Wayland keep no change count the clipboard can be asked for.
-#[cfg(all(
-    feature = "clipboard",
-    not(any(
-        target_os = "macos",
-        windows,
-        target_os = "android",
-        target_os = "ios",
-        target_env = "ohos"
-    ))
-))]
-fn os_clipboard_change_count() -> Option<u64> {
-    None
-}
-
 /// Clipboard calls against a shared backend. The lock is tried, never
 /// waited on: an OS or JNI clipboard call must not stall input routing.
 pub fn read_shared_clipboard(
@@ -513,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(feature = "clipboard", target_os = "android"))]
+    #[cfg(target_os = "android")]
     fn android_default_clipboard_uses_jni_backend() {
         let host = default_shared_clipboard();
         let mut clip = host.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -521,69 +409,6 @@ mod tests {
         // rather than report a successful pasteboard round-trip.
         assert!(clip.read_text().is_none());
         assert!(!clip.write_text("nana"));
-    }
-
-    #[test]
-    #[ignore = "mutates live OS desktop clipboard; run explicitly with --ignored"]
-    #[cfg(all(
-        feature = "clipboard",
-        not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-    ))]
-    fn os_clipboard_roundtrip_when_available() {
-        let mut clip = OsClipboard::new();
-        if !clip.is_available() {
-            // Headless / locked-down environments may lack a pasteboard.
-            return;
-        }
-        let marker = format!("nana-ui-clipboard-{}-{}", std::process::id(), "probe");
-        let previous = clip.read_text();
-
-        // The pasteboard is one machine-wide resource, so anything else on the
-        // machine — including a second `cargo test` — can overwrite it between
-        // our write and our read. That is interference, not a broken clipboard,
-        // so the write/read pair is retried as a unit and only a run that never
-        // round-trips is a failure. Asserting on a single attempt made this
-        // test fail whenever two test processes overlapped.
-        let mut observed = None;
-        for _ in 0..8 {
-            assert!(
-                clip.write_text(&marker),
-                "desktop OS clipboard write must succeed when available"
-            );
-            observed = clip.read_text();
-            if observed.as_deref() == Some(marker.as_str()) {
-                break;
-            }
-        }
-        assert_eq!(
-            observed.as_deref(),
-            Some(marker.as_str()),
-            "desktop OS clipboard read must return the written text"
-        );
-
-        // A write advances the change count and a read leaves it, retried
-        // as a unit for the same reason as the round trip.
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            let mut stamped = false;
-            for _ in 0..8 {
-                let before = clip
-                    .change_count()
-                    .expect("the platform keeps a change count");
-                assert!(clip.write_text(&marker));
-                let written = clip.change_count();
-                let _ = clip.read_text();
-                stamped = written != Some(before) && clip.change_count() == written;
-                if stamped {
-                    break;
-                }
-            }
-            assert!(stamped, "a write advances the count and a read does not");
-        }
-
-        if let Some(prev) = previous {
-            let _ = clip.write_text(&prev);
-        }
     }
 
     #[test]
@@ -600,8 +425,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(feature = "clipboard", target_env = "ohos"))]
-    fn ohos_default_clipboard_is_unsupported_until_the_host_injects_one() {
+    #[cfg(not(target_os = "android"))]
+    fn non_android_default_clipboard_is_unsupported_until_the_host_injects_one() {
         let clipboard = default_shared_clipboard();
         assert_eq!(
             read_shared_clipboard(&clipboard),

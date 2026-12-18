@@ -6,6 +6,7 @@ use crate::{
     retarget_track,
 };
 use nana_ui_core::motion::MotionTargetId;
+use nana_ui_core::sort::CompactSort as _;
 use std::collections::HashSet;
 
 impl UiWorld {
@@ -167,7 +168,7 @@ impl UiWorld {
             .filter(|animation| animation.spec.target == node)
             .map(|animation| animation.spec.clone())
             .collect::<Vec<_>>();
-        tracks.sort_unstable_by_key(|spec| spec.id);
+        tracks.compact_sort_by_key(|spec| spec.id);
         tracks
     }
 
@@ -279,42 +280,18 @@ impl UiWorld {
             _ => sample.progress,
         };
         match kind {
-            crate::component_animation_kinds::SWITCH => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::SwitchVisual>(sample.target)
-                    .cloned()
-                {
-                    visual.thumb_progress = scalar_01();
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
-                    self.mark(sample.target, DirtyMask::RENDER);
-                    self.account_animation_dirty(DirtyMask::RENDER);
-                    component_updates.push(sample.target);
-                }
-            }
-            k @ (crate::component_animation_kinds::SCROLLBAR_FADE
+            crate::component_animation_kinds::SWITCH
+            | crate::component_animation_kinds::SCROLLBAR_FADE
             | crate::component_animation_kinds::SCROLLBAR_EXPAND_X
-            | crate::component_animation_kinds::SCROLLBAR_EXPAND_Y) => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::ScrollbarVisual>(sample.target)
-                    .copied()
+            | crate::component_animation_kinds::SCROLLBAR_EXPAND_Y
+            | crate::component_animation_kinds::SPINNER
+            | crate::component_animation_kinds::PROGRESS => {
+                if let Some(next) = self
+                    .nodes
+                    .widget_visual(sample.target)
+                    .and_then(|visual| visual.apply_animation_sample(kind, sample))
                 {
-                    let value = scalar_01();
-                    match k {
-                        crate::component_animation_kinds::SCROLLBAR_FADE => {
-                            visual.presence = value;
-                        }
-                        crate::component_animation_kinds::SCROLLBAR_EXPAND_X => {
-                            visual.expand[0] = value;
-                        }
-                        _ => visual.expand[1] = value,
-                    }
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
+                    self.nodes.set_widget_visual(sample.target, Some(next));
                     self.mark(sample.target, DirtyMask::RENDER);
                     self.account_animation_dirty(DirtyMask::RENDER);
                     component_updates.push(sample.target);
@@ -344,41 +321,6 @@ impl UiWorld {
                     }
                 }
                 component_updates.push(sample.target);
-            }
-            crate::component_animation_kinds::SPINNER => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::SpinnerVisual>(sample.target)
-                    .cloned()
-                {
-                    visual.phase = sample.progress;
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
-                    self.mark(sample.target, DirtyMask::RENDER);
-                    self.account_animation_dirty(DirtyMask::RENDER);
-                    component_updates.push(sample.target);
-                }
-            }
-            // An indeterminate bar's sweep moves its segment and nothing
-            // else: the bar's own projection carries the phase on.
-            crate::component_animation_kinds::PROGRESS => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::ProgressVisual>(sample.target)
-                    .filter(|v| matches!(v.mode, crate::ProgressMode::Sweep { .. }))
-                    .cloned()
-                {
-                    visual.mode = crate::ProgressMode::Sweep {
-                        phase: sample.progress,
-                    };
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
-                    self.mark(sample.target, DirtyMask::RENDER);
-                    self.account_animation_dirty(DirtyMask::RENDER);
-                    component_updates.push(sample.target);
-                }
             }
             crate::component_animation_kinds::SURFACE_SCRIM => {
                 self.update_scrim_presence(sample.target, scalar_01());

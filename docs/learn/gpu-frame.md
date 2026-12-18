@@ -4,7 +4,7 @@ title: GPU 与帧生命周期
 
 # GPU 与帧生命周期：`nana-gpu` 合同与宿主的一帧
 
-本章回答三个核心问题：**`nana-gpu` 的类型合同（`GpuContext` / `FrameContext` / `GpuTexture`、设备代际与丢失、提交顺序）为什么这样设计**；**`nana-ui` 的 `SceneWgpuPainter` 如何在宿主的 GPU 上下文上组织渲染通道（pass）与保留状态**；以及**一帧从调度到 `present` 的完整 35 步生命周期经过了哪些环节**。本章承接 [Scene 提取](/learn/scene-extraction) 的 `UiScene`，向下衔接 [窗口与平台](/learn/window-platform)。
+本章回答三个核心问题：**`nana-gpu` 的类型合同（`GpuContext` / `FrameContext` / `GpuTexture`、设备代际与丢失、提交顺序）为什么这样设计**；**`nana-ui-renderer` 的 `SceneWgpuPainter` 如何在宿主的 GPU 上下文上组织渲染通道（pass）与保留状态**；以及**一帧从调度到 `present` 的完整 35 步生命周期经过了哪些环节**。本章承接 [Scene 提取](/learn/scene-extraction) 的 `UiScene`，向下衔接 [窗口与平台](/learn/window-platform)。
 
 ## 一图看懂
 
@@ -28,7 +28,7 @@ flowchart LR
 
 ## 依赖与邻居
 
-在依赖层级上：`core(L1) → gpu(L2) → frame-exchange(L3) → runtime(L5) → scene(L6) → nana-ui(L7)`。`nana-ui` 是唯一持有 `SceneWgpuPainter` 的 crate；`nana-frame-exchange` 依赖 `nana-gpu` 并再导出 `GpuContext`、`GpuTexture`、`DeviceGeneration` 与 `GpuTextureFormat`，使独立的渲染生产端无需依赖 `nana-ui`：
+`nana-ui-renderer` 是唯一持有 `SceneWgpuPainter`、`HostTextureRegistry` 与无窗口 `output` 的 crate；它依赖 `nana-gpu`、`nana-frame-exchange`、`nana-ui-scene` 与 `nana-ui-headless`，但不依赖 `winit` 或 `nana-window`。`nana-ui-host-desktop` 位于其上，把 Renderer 接到原生窗口和桌面帧调度；`nana-frame-exchange` 只依赖 `nana-gpu`，独立的渲染生产端无需依赖门面 crate：
 
 | 邻居 Crate | 协作关系 |
 | --- | --- |
@@ -49,12 +49,12 @@ flowchart LR
 | `RetainedWrites` | `crates/nana-gpu/src/frame.rs` | 跨帧保留写入账本：帧被丢弃时自动标记回滚，并拦截同一目标跨帧并发录制（`in_flight`） |
 | `GpuTexture` / `GpuRenderTarget` | `crates/nana-gpu/src/texture.rs` | 携带 `DeviceGeneration` 的 2D 纹理与可渲染表面目标 |
 | `GpuDeviceState` | `crates/nana-gpu/src/policy.rs` | 每设备策略权威：上传环形缓冲、有界帧槽、管线注册表、退役资源回收 |
-| `SceneWgpuPainter` | `crates/nana-ui/src/scene_paint/mod.rs` | 内置 WGPU 场景绘制器：设备级共享管线家族 + 每渲染目标独立状态 |
-| `RenderTargetId` | `crates/nana-ui/src/scene_paint/mod.rs` | 宿主拥有的窗口或离屏渲染目标标识（`pub u64`） |
-| `DrawCommand` | `crates/nana-ui/src/scene_paint/mod.rs` | 录制后的 GPU 绘制命令枚举（`Quads` / `Mesh` / `Text` / `Icon` / `HostTexture` / `Custom` 等） |
-| `HostTexture` / `HostTextureRegistry` | `crates/nana-ui/src/gpu_texture.rs` | 宿主纹理句柄（高 32 位代际 + 低 32 位内容版本）与共享槽位注册表 |
-| `SceneGpuRenderer` / `SceneResourceProducer` | `crates/nana-ui/src/scene_gpu.rs` | 同 pass 自定义渲染器合同与按图调度的离屏资源生产者合同 |
-| `FrameExchange` / `FrameBinding` | `crates/nana-frame-exchange/src/lib.rs` / `crates/nana-ui/src/frame_binding.rs` | 跨线程最新帧交换池与窗口消费侧槽位绑定 |
+| `SceneWgpuPainter` | `crates/nana-ui-renderer/src/scene_paint/mod.rs` | 内置 WGPU 场景绘制器：设备级共享管线家族 + 每渲染目标独立状态 |
+| `RenderTargetId` | `crates/nana-ui-renderer/src/scene_paint/mod.rs` | 宿主拥有的窗口或离屏渲染目标标识（`pub u64`） |
+| `DrawCommand` | `crates/nana-ui-renderer/src/scene_paint/mod.rs` | 录制后的 GPU 绘制命令枚举（`Quads` / `Mesh` / `Text` / `Icon` / `HostTexture` / `Custom` 等） |
+| `HostTexture` / `HostTextureRegistry` | `crates/nana-ui-renderer/src/gpu_texture.rs` | 宿主纹理句柄（高 32 位代际 + 低 32 位内容版本）与共享槽位注册表 |
+| `SceneGpuRenderer` / `SceneResourceProducer` | `crates/nana-ui-renderer/src/scene_gpu.rs` | 同 pass 自定义渲染器合同与按图调度的离屏资源生产者合同 |
+| `FrameExchange` / `FrameBinding` | `crates/nana-frame-exchange/src/lib.rs` / `crates/nana-ui-renderer/src/frame_binding.rs` | 跨线程最新帧交换池与窗口消费侧槽位绑定 |
 
 ## 内部结构
 
@@ -73,14 +73,14 @@ flowchart LR
 
 ### 3. `SceneWgpuPainter`：设备级共享管线与每目标状态
 
-`SceneWgpuPainter`（`crates/nana-ui/src/scene_paint/mod.rs`）分为两层：
+`SceneWgpuPainter`（`crates/nana-ui-renderer/src/scene_paint/mod.rs`）分为两层：
 
 - **设备级共享管线（构造一次）**：quad、motion、mesh、icon、text、host_texture、backdrop 七个管线家族在构造时通过 `beside!` 宏在 scoped 线程上**并行编译**（最慢的 quad 管线留在当前线程），`charts` 管线在首次遇到图表时惰性编译。macOS / Metal 默认从预编译 Metal 3.0 MSL 归档加载着色器（`msl_precompiled/mod.rs`），其余 WGPU 后端读取紧凑的 `b"NAGA1"` Naga IR 字节码（`naga_ir/codec.rs`），仅当显式开启 `runtime-wgsl` feature 时才在运行期解析 WGSL 源码。
-- **每目标状态（`TargetState`）、HDR/OKLCH 呈现与 ROV**：按 `RenderTargetId` 隔离存储预备批次（`PreparedBatch`）、目标纹理与各管线实例数据，通过 `swap_target_state`换入换出，并由 `RetainedWrites` 账本跟踪——若上一帧在提交前被丢弃，`begin_frame`会自动清空并重建该目标的保留状态；若同一目标已有另一帧在飞（in-flight），直接返回 `ScenePaintError::TargetInFlight` 防止乱序提交破坏状态。作者色保留 OKLCH/sRGB 精度，内部合成统一在**预乘线性 scRGB** 空间完成，`ScenePresentationProfile` 输出到 SDR sRGB、Display P3 或 HDR PQ+BT.2020；当适配器支持 `wgpu::Features::TEXTURE_STORAGE_RASTERIZER_ORDER`（`crates/nana-ui/src/hosted_context.rs`）时，背景虚化与混合通道走光栅序视图（ROV）路径。帧级 CPU/GPU 工作量分账统一汇总于 `WorkCounters`（`crates/nana-ui-core/src/work.rs`）。
+- **每目标状态（`TargetState`）、HDR/OKLCH 呈现与 ROV**：按 `RenderTargetId` 隔离存储预备批次（`PreparedBatch`）、目标纹理与各管线实例数据，通过 `swap_target_state`换入换出，并由 `RetainedWrites` 账本跟踪——若上一帧在提交前被丢弃，`begin_frame`会自动清空并重建该目标的保留状态；若同一目标已有另一帧在飞（in-flight），直接返回 `ScenePaintError::TargetInFlight` 防止乱序提交破坏状态。作者色保留 OKLCH/sRGB 精度，内部合成统一在**预乘线性 scRGB** 空间完成，`ScenePresentationProfile` 输出到 SDR sRGB、Display P3 或 HDR PQ+BT.2020；当适配器支持 `wgpu::Features::TEXTURE_STORAGE_RASTERIZER_ORDER`（`crates/nana-ui-host-desktop/src/hosted_context.rs`）时，背景虚化与混合通道走光栅序视图（ROV）路径。帧级 CPU/GPU 工作量分账统一汇总于 `WorkCounters`（`crates/nana-ui-core/src/work.rs`）。
 
 ### 4. 宿主一帧的 35 步完整序列（`scene_host/present.rs`）
 
-宿主单窗口重绘函数 `redraw`（`crates/nana-ui/src/scene_host/present.rs`）按以下精确顺序执行：
+宿主单窗口重绘函数 `redraw`（`crates/nana-ui-host-desktop/src/scene_host/present.rs`）按以下精确顺序执行：
 
 | 步骤序号 | 核心阶段 | 关键设计原因与源码细节 |
 | --- | --- | --- |
@@ -113,10 +113,10 @@ flowchart LR
 | `crates/nana-gpu/src/policy.rs` | 有界帧槽、瞬态缓冲池、`StampedCache` 管线缓存与退役资源回收 |
 | `crates/nana-gpu/src/upload.rs` | `UploadRing` 批量合并上传环 |
 | `crates/nana-gpu/src/{wgpu_interop,__framework,abi}.rs` | 显式逃生舱、框架内部通道与逻辑资源绑定 ABI |
-| `crates/nana-ui/src/scene_paint/mod.rs` | `SceneWgpuPainter` 主体、每目标状态管理与 `paint(PaintRequest) -> PaintOutcome` |
-| `crates/nana-ui/src/scene_paint/{msl_precompiled,naga_ir}/` | 预编译 Metal 3.0 MSL 归档与紧凑 `b"NAGA1"` Naga IR 编解码器 |
-| `crates/nana-ui/src/scene_host/present.rs` | 宿主 `redraw` 35 步完整生命周期与 `tick_hidden_gpu` |
-| `crates/nana-ui/src/{gpu_texture,scene_gpu,frame_binding}.rs` | `HostTextureRegistry`、`SceneGpuRenderer` / `SceneResourceProducer` 与 `FrameBinding` |
+| `crates/nana-ui-renderer/src/scene_paint/mod.rs` | `SceneWgpuPainter` 主体、每目标状态管理与 `paint(PaintRequest) -> PaintOutcome` |
+| `crates/nana-ui-renderer/src/scene_paint/{msl_precompiled,naga_ir}/` | 预编译 Metal 3.0 MSL 归档与紧凑 `b"NAGA1"` Naga IR 编解码器 |
+| `crates/nana-ui-host-desktop/src/scene_host/present.rs` | 宿主 `redraw` 35 步完整生命周期与 `tick_hidden_gpu` |
+| `crates/nana-ui-renderer/src/{gpu_texture,scene_gpu,frame_binding}.rs` | `HostTextureRegistry`、`SceneGpuRenderer` / `SceneResourceProducer` 与 `FrameBinding` |
 | `crates/nana-frame-exchange/src/lib.rs` | `FrameExchange` 跨线程有界最新帧交换池与 `FrameColorMetadata` |
 
 ## 延伸阅读

@@ -4,17 +4,18 @@ title: 外围支撑 crate 一览
 
 # 外围支撑 Crate 一览
 
-在核心渲染主线（`core → runtime → scene → nana-ui`）之外，工作区还包含一组边界清晰的外围支撑 crate：图表模型、原生 Mermaid 图表引擎、可选 3D 预览视口、零 I/O 诊断底座、SVG 栅格化、应用图标、矢量图标目录、资源打包（运行时读侧与构建期写侧）、开发期热重载以及无头诊断会话（devtools）。它们不持有产品界面的保留树、也不另起 UI 渲染管线，而是各自守住一项正交职责。本章逐一拆解这 11 个支撑 crate 的内部结构与源码锚点，并在文末给出整个仓库周边生态（`examples/`、`platform/`、`tools/css-parity`、`perf/`）的全景地图。
+在核心产品主线（`core → runtime → scene-ir → scene / renderer → host → facade`）之外，工作区还包含一组边界清晰的外围支撑 crate：图表模型、原生 Mermaid 图表引擎、可选 3D 预览视口、路径规范化、零 I/O 诊断底座、SVG 栅格化、应用图标、矢量图标目录、资源打包（运行时读侧与构建期写侧）、开发期热重载以及无头诊断会话（devtools）。它们不持有产品界面的保留树、也不另起 UI 渲染管线，而是各自守住一项正交职责。本章逐一拆解这 12 个支撑 crate 的内部结构与源码锚点，并在文末给出整个仓库周边生态（`examples/`、`platform/`、`tools/css-parity`、`perf/`）的全景地图。
 
 ## 一图看懂
 
 ```mermaid
 flowchart TD
-  Charts["nana-ui-charts<br/>图表模型"] --> Runtime["nana-ui-runtime / Scene"]
+  Charts["nana-ui-charts<br/>图表模型"] --> Runtime["nana-ui-widgets / renderer"]
   Diagram["nana-ui-diagram<br/>原生 Mermaid"] --> Runtime
-  Viewport["nana-ui-viewport3d<br/>离屏 3D 预览"] --> GPU["nana-gpu / nana-ui"]
+  Viewport["nana-ui-viewport3d<br/>离屏 3D 预览"] --> GPU["nana-gpu / renderer"]
   Package["nana-package<br/>资源包读侧"] --> Packager["nana-packager<br/>打包写侧"]
   Diagnostics["nana-diagnostics<br/>零 I/O 诊断"] --> Core["所有框架层"]
+  Path["nana-path<br/>路径规范化"] --> Platform["nana-ui-platform"]
   Dev["nana-ui-dev<br/>热重载"] --> Runtime
   Devtools["nana-ui-devtools<br/>无头验证"] --> Runtime
 ```
@@ -23,10 +24,11 @@ flowchart TD
 
 | Crate | 一句话职责 | 关键架构边界 |
 | --- | --- | --- |
-| `nana-ui-charts` | 图表模型：ECharts 形状的 `ChartOption`、刻度、布局、命中与 GPU 标记数组 | 仅依赖 `nana-ui-core` + `bytemuck`；`Chart` 组件在 `runtime`，WGSL 管线在 `nana-ui` |
-| `nana-ui-diagram` | Mermaid 图表：解析、分层布局与正交连线、主题无关的矢量显示列表 | 依赖 `nana-ui-core` 与 `nana-ui-charts` 的刻度；纯 CPU，测宽由调用方传入；Markdown 与 `DiagramView` 绘制入口在 `runtime`（`rich-text` / `diagram`），细分走 `scene` 的自绘路径 |
-| `nana-ui-viewport3d` | 可选轻量 3D 预览：轨道相机、几何体、PBR 材质、光照、glTF 与射线拾取 | 复用共享 `nana-gpu` 与 `nana-ui`，把 4×MSAA 离屏目标发布到 `TextureSlot`；不由 `nana-ui` 再导出，应用按需直接依赖 |
+| `nana-ui-charts` | 图表模型：ECharts 形状的 `ChartOption`、刻度、布局、命中与 GPU 标记数组 | 仅依赖 `nana-ui-core` + `bytemuck`；`Chart` 组件在 `nana-ui-widgets`，WGSL 管线在 `nana-ui-renderer` |
+| `nana-ui-diagram` | Mermaid 图表：解析、分层布局与正交连线、主题无关的矢量显示列表 | 依赖 `nana-ui-core`；纯 CPU，测宽由调用方传入；Markdown 与 `DiagramView` 入口在 `nana-ui-widgets`，视觉 IR 进入 Scene |
+| `nana-ui-viewport3d` | 可选轻量 3D 预览：轨道相机、几何体、PBR 材质、光照、glTF 与射线拾取 | 复用 `nana-gpu`、`nana-ui-renderer` 与 `nana-ui-runtime`，把 4×MSAA 离屏目标发布到 `TextureSlot`；应用按需直接依赖 |
 | `nana-diagnostics` | `event!` / `metric!` / `fault!` / `span!` 宏与静态描述符 | 生产线程零文件 I/O、零字符串格式化、零全局锁、首次注册后零堆分配 |
+| `nana-path` | 纯 `std` 路径规范化、词法清理与只读展示文本合同 | 只处理路径字符串与文件系统边界；不持久化或打开带省略号的展示文本 |
 | `nana-svg-raster` | CPU 侧 SVG 栅格化（`resvg → pixmap`） | 纯位图光栅化工具，不是绘制器，也不维护 SVG DOM |
 | `nana-app-icon` | 默认应用图标、PNG/ICO/ICNS 编码与 Windows PE 资源嵌入 | 只管图标编码与嵌入；目录打包布局归 `nana-packager` |
 | `nana-icons-tabler` | 自动生成的 Tabler 矢量图标常量表（约 32.3 万行） | 脚本生成物，非 workspace member；未引用图标由链接器自动剔除 |
@@ -42,7 +44,7 @@ flowchart TD
 `crates/nana-ui-charts/src/lib.rs`（27 行）将图表拆为「CPU 侧布局与命中」和「GPU 侧 WGSL 标记数组」两半：
 
 - **ECharts 形状的纯 Rust 配置（`option.rs`，1,424 行）**：涵盖 `grid`、`xAxis` / `yAxis`、`series`（折线、柱状、饼环、散点、雷达、仪表盘）、`tooltip`、`legend`、`dataZoom`。尺寸支持 `Length::{Px, Percent}`，颜色支持 `ChartColor::{Role(SemanticColorRole), Palette, Rgba}`，数值与时间标签通过 `ValueFormatter`与 `TimeFormatter`由应用提供。
-- **与 WGSL 严格对齐的 GPU 标记数组（`marks.rs`，307 行）**：头部注释明确声明这里的内存布局就是 `nana-ui` 中 `scene_paint/shader/chart.wgsl` 的二进制合同。每个标记携带目标态 `to` 与起始态 `from`（如 `GpuPoint { to, from, dist: [f32; 4] }`，编译期断言 `size_of == 48`；形状类别 `ShapeKind { Rect = 0, Sector = 1, Symbol = 2, Needle = 3 }`），使过渡动画直接在顶点着色器中按 `MarkTransition` 进度插值，稳态动画零 CPU 重算开销。
+- **与 WGSL 严格对齐的 GPU 标记数组（`marks.rs`，307 行）**：头部注释明确声明这里的内存布局就是 `nana-ui-renderer` 中 `scene_paint/shader/chart.wgsl` 的二进制合同。每个标记携带目标态 `to` 与起始态 `from`（如 `GpuPoint { to, from, dist: [f32; 4] }`，编译期断言 `size_of == 48`；形状类别 `ShapeKind { Rect = 0, Sector = 1, Symbol = 2, Needle = 3 }`），使过渡动画直接在顶点着色器中按 `MarkTransition` 进度插值，稳态动画零 CPU 重算开销。
 - **Hover 不触发重排版（`layout/mod.rs`）**：图表布局只依赖 `ChartOption`、容器尺寸、主题、`LabelMeasure`（由宿主文本引擎注入）与 `ChartViewState`（图例显隐与缩放范围）；指针移动悬停直接查询已完成布局的 `ChartLayout::hover_at`，绝不因鼠标移动重排图表。
 
 ### 2. `nana-ui-diagram` 与 `nana-ui-viewport3d`：原生图示与 3D 预览
@@ -50,8 +52,8 @@ flowchart TD
 `crates/nana-ui-diagram/src/lib.rs` 覆盖 34 个 Mermaid 图表家族（`DiagramKind::ALL`，每个家族位于 `families/` 下，统一提供 `Model`、`parse`、`layout` 与 `summary`）：
 
 - **纯粹 CPU 与调用方测宽**：crate 本身不依赖 GPU、保留树或字体文件，文字测宽通过传入的 `TextMeasure` trait 完成；`layout()` 产出的 `DiagramScene` 仅引用语义主题角色而非固定 RGB，因此切换浅色/深色主题时只需按新主题重录绘制指令而无需重新布局（详见 [原生图表引擎](/reference/diagram-engine)）。
-- **与主线协作边界**：启用 `nana-ui-runtime` 的 `rich-text` 或 `diagram` feature 后，Markdown 围栏和 `DiagramView` 在 `runtime` 完成布局并录制为自定义绘制，随后交由 `nana-ui-scene` 的 `custom_paint` 路径细分三角网；无需在核心 UI 树或宿主层引入 WebView。
-- **`nana-ui-viewport3d`（`crates/nana-ui-viewport3d`）**：可选的轻量 3D 预览 crate，建立在共享 `GpuContext` 与 `nana-ui` 之上。它用 `OrbitCamera` 和射线拾取驱动 `Scene3d`，把 4×MSAA + `Depth32Float` 的离屏结果写到 `TextureSlot`，再作为普通 `GpuTextureView`/`HostTexture` 参与布局、裁剪与文档顺序。它不拥有设备或第二个 UI 树，也不由 `nana-ui` 自动重导出；需要 3D 的应用显式依赖它。可对照 [`viewport-3d-demo`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/examples/viewport-3d-demo.rs) 与该 crate 的 `model-viewer` 示例。
+- **与主线协作边界**：启用 `nana-ui-widgets` 的 `rich-text` 或 `diagram` feature 后，Markdown 围栏和 `DiagramView` 完成布局并把主题无关的视觉 IR 写入场景；渲染器复用普通场景合成，无需在核心 UI 树或宿主层引入 WebView。
+- **`nana-ui-viewport3d`（`crates/nana-ui-viewport3d`）**：可选的轻量 3D 预览 crate，建立在共享 `GpuContext`、`nana-ui-renderer` 与 `nana-ui-runtime` 之上。它用 `OrbitCamera` 和射线拾取驱动 `Scene3d`，把 4×MSAA + `Depth32Float` 的离屏结果写到 `TextureSlot`，再作为普通 `GpuTextureView`/`HostTexture` 参与布局、裁剪与文档顺序。它不拥有设备或第二个 UI 树，也不由 `nana-ui` 自动重导出；需要 3D 的应用显式依赖它。可对照 [`viewport-3d-demo`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/examples/viewport-3d-demo.rs) 与该 crate 的 `model-viewer` 示例。
 
 ### 3. `nana-diagnostics`：四个宏、静态描述符与后台 Flight Recorder
 
@@ -68,9 +70,9 @@ flowchart TD
 
 ### 4. `nana-svg-raster`、`nana-app-icon` 与 `nana-icons-tabler`
 
-- **`nana-svg-raster`（`crates/nana-svg-raster/src/lib.rs`）**：基于 `resvg 0.48.1` 将 SVG 栅格化为 `RasterizedSvg { width, height, rgba: Arc<[u8]> }`，按消费场景提供四个入口：`rasterize_stretch`（独立拉伸到目标宽高）、`rasterize_white_mask`（图标图集白色遮罩，自动将 `currentColor` 替换为纯白）、`rasterize_document`（按文档尺寸输出直通 alpha）与 `rasterize_document_capped`（带最大边长限制的 URL SVG 解码）。它只在 `nana-ui` 的 `svg` feature 打开时链接：SVG 图片要用它，图标不用。它自己不找字体：`<text>` 用哪些字体文件、通用字体族叫什么，由调用方通过 `SvgFonts` 给出（`nana-ui` 给的是字体集 `resolve_font_faces` 的结果，字节共享不复制），不给就不画文字。`rasterize_white_mask` 只剩一个用处：宿主包了一个只有 SVG、没有 shapes 的图标。
+- **`nana-svg-raster`（`crates/nana-svg-raster/src/lib.rs`）**：基于 `resvg 0.48.1` 将 SVG 栅格化为 `RasterizedSvg { width, height, rgba: Arc<[u8]> }`，按消费场景提供四个入口：`rasterize_stretch`（独立拉伸到目标宽高）、`rasterize_white_mask`（图标图集白色遮罩，自动将 `currentColor` 替换为纯白）、`rasterize_document`（按文档尺寸输出直通 alpha）与 `rasterize_document_capped`（带最大边长限制的 URL SVG 解码）。它由 `nana-text` 与 `nana-ui-renderer` 在启用 `svg` 时按需链接：SVG 图片要用它，内置矢量图标不用。它自己不找字体：`<text>` 用哪些字体文件、通用字体族叫什么，由调用方通过 `SvgFonts` 给出，不给就不画文字。`rasterize_white_mask` 只剩一个用处：宿主包了一个只有 SVG、没有 shapes 的图标。
 - **`nana-app-icon`（`crates/nana-app-icon/src/lib.rs`）**：提供 PNG / ICO / ICNS 编码、Windows PE 资源嵌入（`embed` feature）以及运行时默认图标与 macOS Dock `828 / 1024` 网格内缩适配（`runtime` feature，`with_system_grid`）。
-- **`nana-icons-tabler`（`crates/nana-icons-tabler/src/lib.rs`）**：由 `scripts/generate_tabler_catalog.py` 从 `@tabler/icons 3.46.0` 生成的静态常量表。每个图标导出为 `pub static *_ICON: IconData { name, shapes, svg: "" }`；图集画的是 `shapes`（`nana-ui/src/scene_paint/icon_raster.rs`）：每个形状是 2 个网格单位宽、圆头圆角的轮廓，`IconShape::Fill` 是填充，用的是给字形做栅格的同一个栅格器（`nana_text::raster::path_coverage`），已生成 `shapes` 的图标不再保留原始 `svg` 字符串；由于声明为独立静态常量，链接器会自动剔除所有未被应用引用的图标，不会膨胀最终二进制体积。
+- **`nana-icons-tabler`（`crates/nana-icons-tabler/src/lib.rs`）**：由 `scripts/generate_tabler_catalog.py` 从 `@tabler/icons 3.46.0` 生成的静态常量表。每个图标导出为 `pub static *_ICON: IconData { name, shapes, svg: "" }`；图集画的是 `shapes`（`nana-ui-renderer/src/scene_paint/icon_raster.rs`）：每个形状是 2 个网格单位宽、圆头圆角的轮廓，`IconShape::Fill` 是填充，用的是给字形做栅格的同一个栅格器（`nana_text::raster::path_coverage`），已生成 `shapes` 的图标不再保留原始 `svg` 字符串；由于声明为独立静态常量，链接器会自动剔除所有未被应用引用的图标，不会膨胀最终二进制体积。
 
 ### 5. `nana-package` 与 `nana-packager`：打包契约的读侧与写侧
 
@@ -86,7 +88,7 @@ flowchart TD
 
 ## 仓库周边生态全景
 
-除 `crates/` 下的 26 个 crate（25 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
+除 `crates/` 下的 35 个 crate（34 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
 
 | 目录路径 | 包含内容与定位说明 |
 | --- | --- |
@@ -99,4 +101,4 @@ flowchart TD
 
 - [GPU 与帧生命周期](/learn/gpu-frame)：`nana-ui-charts` 生成的 GPU 标记数组如何被 `chart.wgsl` 消费
 - [作者工具链](/learn/toolchain)：`nana-ui-dev` 的 `watch_templates` 如何驱动 `nana-ui-sfc` 的静态文本热替换
-- [26 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)
+- [35 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)

@@ -17,10 +17,10 @@ mod windows_probe {
     use nana_ui::runtime::view::widget;
     use nana_ui::runtime::{DocumentId, NativeContent, RuntimeDocument, Stack, Text};
     use nana_ui::{
-        DocumentAccessError, GpuBackendPolicy, HostedSurfaceMode, NativeContentRegion,
-        RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate, SurfaceTargetFallback,
-        WindowDescriptor, WindowSurfacePreference, WindowSurfaceTarget, WindowsCompositionRect,
-        WindowsCompositionTree, WindowsNativeVisual,
+        DesktopWindowPresentationExt, DocumentAccessError, GpuBackendPolicy, HostedSurfaceMode,
+        NativeContentRegion, RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate,
+        SurfaceTargetFallback, WindowDescriptor, WindowSurfacePreference, WindowSurfaceTarget,
+        WindowsCompositionRect, WindowsCompositionTree, WindowsNativeVisual,
     };
     use nana_ui_platform::host::WindowCommand;
     use nana_ui_platform::{WindowEvent, WindowId};
@@ -499,13 +499,16 @@ mod windows_probe {
                 }
             }
         }
-        fn native_content_frame(
+        fn desktop_native_content_frame(
             &mut self,
             id: WindowId,
-            composition: &WindowsCompositionTree,
+            composition: &dyn std::any::Any,
             regions: &[NativeContentRegion],
             context: &RuntimeProgramContext<Message>,
         ) -> Result<(), String> {
+            let Some(composition) = composition.downcast_ref::<WindowsCompositionTree>() else {
+                return Err("expected WindowsCompositionTree".into());
+            };
             if regions.is_empty() {
                 return Ok(());
             }

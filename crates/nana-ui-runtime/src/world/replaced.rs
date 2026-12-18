@@ -80,10 +80,17 @@ impl UiWorld {
     /// image its style replaces it with.
     fn replaced_resource_of(&self, id: StableNodeId) -> Option<ReplacedResource> {
         if let Some(content) = self.nodes.custom_render(id) {
-            return Some(ReplacedResource::Render {
-                renderer: Arc::clone(&content.renderer),
-                resource: Arc::clone(&content.resource),
-            });
+            return match content {
+                crate::SceneGpuNode::HostTexture(host) => Some(ReplacedResource::Render {
+                    renderer: Arc::from("nana.host-texture"),
+                    resource: Arc::clone(&host.slot),
+                }),
+                crate::SceneGpuNode::CustomPass(pass) => Some(ReplacedResource::Render {
+                    renderer: Arc::clone(&pass.renderer_id),
+                    resource: Arc::clone(&pass.resource),
+                }),
+                crate::SceneGpuNode::InlineGpu(_) => None,
+            };
         }
         match self
             .nodes

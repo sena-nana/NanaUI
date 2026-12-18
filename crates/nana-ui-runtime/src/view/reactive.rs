@@ -32,7 +32,7 @@ static NEXT_FRAGMENT: AtomicU64 = AtomicU64::new(1);
 /// Identity of a reactive control-flow fragment (`when`, `each`, `dynamic`,
 /// `teleport`) inside a view tree.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct FragmentId(u64);
+pub struct FragmentId(u64);
 
 impl FragmentId {
     pub(crate) fn next() -> Self {
@@ -57,7 +57,7 @@ pub(crate) fn next_context_tag() -> u64 {
 macro_rules! key_type {
     ($name:ident) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-        pub(crate) struct $name {
+        pub struct $name {
             runtime: u32,
             index: u32,
             generation: u32,
@@ -162,7 +162,7 @@ struct SignalNode {
 
 /// What a queued effect does when its context flushes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum EffectTarget {
+pub enum EffectTarget {
     /// Re-apply the bindings of one node.
     Node(StableNodeId),
     /// Re-run a keyed list or conditional block rooted at a container.
@@ -948,7 +948,7 @@ pub(crate) fn record_flush(nodes_patched: u64, commits: u64) {
     });
 }
 
-pub(crate) fn create_effect(
+pub fn create_effect(
     context: u64,
     target: EffectTarget,
     run: Option<Box<dyn FnMut()>>,
@@ -1017,7 +1017,7 @@ pub(crate) fn dispose_effect(key: EffectKey) {
 }
 
 /// Run `f` as `effect`, making what it reads the effect's dependencies.
-pub(crate) fn run_tracked<R>(effect: EffectKey, f: impl FnOnce() -> R) -> R {
+pub fn run_tracked<R>(effect: EffectKey, f: impl FnOnce() -> R) -> R {
     with_rt(|rt| {
         if let Some(node) = rt.effect_mut(effect) {
             node.dirty = false;
@@ -1082,7 +1082,7 @@ pub(crate) fn drop_pending(context: u64) {
     take_pending(context, &mut dropped);
 }
 
-pub(crate) fn create_scope(parent: Option<ScopeKey>) -> ScopeKey {
+pub fn create_scope(parent: Option<ScopeKey>) -> ScopeKey {
     with_rt(|rt| {
         let parent_node = parent.and_then(|parent| rt.scopes.get(parent.index, parent.generation));
         let slot = parent_node.map_or(0, |parent| parent.children.len() as u32);
@@ -1111,7 +1111,7 @@ pub(crate) fn create_scope(parent: Option<ScopeKey>) -> ScopeKey {
     })
 }
 
-pub(crate) fn current_scope() -> Option<ScopeKey> {
+pub fn current_scope() -> Option<ScopeKey> {
     with_rt(|rt| rt.current_scope)
 }
 
@@ -1205,14 +1205,14 @@ pub(crate) fn without_scope<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-pub(crate) fn with_scope<R>(scope: ScopeKey, f: impl FnOnce() -> R) -> R {
+pub fn with_scope<R>(scope: ScopeKey, f: impl FnOnce() -> R) -> R {
     let previous = with_rt(|rt| rt.current_scope.replace(scope));
     let result = f();
     with_rt(|rt| rt.current_scope = previous);
     result
 }
 
-pub(crate) fn dispose_scope(key: ScopeKey) {
+pub fn dispose_scope(key: ScopeKey) {
     let mut released = Released::default();
     with_rt(|rt| {
         rt.dispose_scope(key, &mut released);

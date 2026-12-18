@@ -11,12 +11,15 @@ This is the module map for NanaUI. It answers three questions: **which crate own
 ```mermaid
 flowchart TB
   Core["nana-ui-core<br/>shared data contracts"] --> Runtime["nana-ui-runtime<br/>UiWorld"]
-  Runtime --> Scene["nana-ui-scene<br/>UiScene / FramePlan"]
-  Scene --> Host["nana-ui<br/>host adapters and SceneWgpuPainter"]
+  Runtime --> IR["nana-ui-scene-ir<br/>shared extraction and paint IR"]
+  IR --> Scene["nana-ui-scene<br/>UiScene / FramePlan"]
+  Scene --> Renderer["nana-ui-renderer<br/>SceneWgpuPainter / output"]
+  Renderer --> Host["nana-ui-host-desktop<br/>desktop window host"]
+  Host --> Facade["nana-ui<br/>thin facade"]
   Host --> Frame["Host FrameContext → Surface"]
 ```
 
-Build-time Rust, `view!`, `css!`, and `.vue` authoring produce one kind of Style Model patch and view function, all converging on `nana-ui-runtime` at runtime. The product path has four runtime authorities: `nana-ui-runtime` owns `UiWorld`, `nana-ui-scene` owns `UiScene`, `nana-ui` records the Scene into host frames, and `nana-gpu` defines the host device and frame lifecycle. `nana-text` supplies the single text measurement and layout authority to Runtime, `nana-ui-input` supplies canonical input, `nana-ui-charts` / `nana-ui-diagram` supply domain models, and `nana-ui-platform` / `nana-window` connect at the host boundary. CSS, text, input, charts, and platform integration each have one authoritative implementation.
+Build-time Rust, `view!`, `css!`, and `.vue` authoring produce Style Model patches and view functions that enter `nana-ui-runtime` at runtime. `UiWorld`, shared IR, `UiScene`, `SceneWgpuPainter`, and desktop hosting are owned by `nana-ui-runtime`, `nana-ui-scene-ir`, `nana-ui-scene`, `nana-ui-renderer`, and `nana-ui-host-desktop`; `nana-ui` is only a thin facade, while `nana-gpu` defines the host device and frame lifecycle. `nana-text` is the single text engine, `nana-ui-input` owns canonical input, Widgets/Shell/Editor compose upper controls, and CSS, text, input, charts, and platform integration each have one implementation.
 
 ## Start from a task
 
@@ -36,15 +39,17 @@ Build-time Rust, `view!`, `css!`, and `.vue` authoring produce one kind of Style
 
 ```mermaid
 flowchart LR
-  Core["nana-ui-core<br/>data contracts"] --> Runtime["nana-ui-runtime<br/>UiWorld"] --> Scene["nana-ui-scene<br/>UiScene"] --> Host["nana-ui<br/>host adapter and painter"]
+  Core["nana-ui-core"] --> Runtime["nana-ui-runtime"] --> IR["nana-ui-scene-ir"] --> Scene["nana-ui-scene"] --> Renderer["nana-ui-renderer"] --> Host["nana-ui-host-desktop"] --> Facade["nana-ui"]
 ```
 
 | Module | Owns | Does not own | Deep dive |
 | --- | --- | --- | --- |
-| `nana-ui-core` | Style Model, themes, geometry, Workspace model, Motion IR | CSS parsing, layout solving, node state | [Core models](/learn/core-contracts) |
-| `nana-ui-runtime` | `UiWorld`, layout, hit testing, focus, IME, accessibility, controls, shells and overlays | GPU device, window handle, draw API | [Runtime chapters](/learn/runtime-tree) |
-| `nana-ui-scene` | Incremental extraction of `UiScene` and `FramePlan` from `UiWorld` | WGPU, windows, business state | [Scene extraction](/learn/scene-extraction) |
-| `nana-ui` | Host adapters, `SceneWgpuPainter`, `run_runtime`, window and GPU integration | A second UI tree or device | [GPU and frames](/learn/gpu-frame) |
+| `nana-ui-core` | Style Model, themes, geometry, Motion IR | CSS parsing, layout solving, node state, Workspace | [Core models](/learn/core-contracts) |
+| `nana-ui-scene-ir` | Shared extraction, GPU-node, paint-recording, and widget-visual IR | Runtime, Scene, or WGPU ownership | [Scene extraction](/learn/scene-extraction) |
+| `nana-ui-runtime` | `UiWorld`, core primitives, layout, hit testing, focus, IME, accessibility semantics | Widgets, shell, editors, GPU, windows | [Runtime chapters](/learn/runtime-tree) |
+| `nana-ui-scene` | Turns IR deltas into `UiScene` and `FramePlan` | Runtime, WGPU, windows, business state | [Scene extraction](/learn/scene-extraction) |
+| `nana-ui-renderer` | `SceneWgpuPainter`, Surface bootstrap, and windowless output | `winit`, `nana-window`, a second tree | [GPU and frames](/learn/gpu-frame) |
+| `nana-ui-host-desktop` / `nana-ui` | Desktop window and AccessKit host / thin facade and feature forwarding | A second UI tree or device | [GPU and frames](/learn/gpu-frame) |
 
 ### Single-authority engines and contracts
 
@@ -55,8 +60,8 @@ flowchart LR
 | `nana-ui-input` | Canonical events, sequencing, endpoints, `HostServices` | Runtime's single input router | [Input pipeline](/learn/runtime-input) |
 | `nana-gpu` | `GpuContext`, `FrameContext`, `GpuTexture` | Host, painter, frame exchange | [GPU and frames](/learn/gpu-frame) |
 | `nana-frame-exchange` | Bounded latest-frame pool, cross-thread leases and payloads | GPU producers, window bindings | [GPU and frames](/learn/gpu-frame) |
-| `nana-ui-charts` | ECharts-shaped chart model, layout, hit data, GPU marks | Runtime `Chart`, painter pipelines | [Supporting crates](/learn/supporting-crates) |
-| `nana-ui-diagram` | Mermaid parsing, layout, theme-neutral vector display lists | Markdown, `DiagramView`, Scene custom paint | [Supporting crates](/learn/supporting-crates) |
+| `nana-ui-charts` | ECharts-shaped chart model, layout, hit data, GPU marks | `nana-ui-widgets`' `Chart`, Renderer pipelines | [Supporting crates](/learn/supporting-crates) |
+| `nana-ui-diagram` | Mermaid parsing, layout, theme-neutral vector display lists | Markdown / `DiagramView` in `nana-ui-widgets`, Scene custom paint | [Supporting crates](/learn/supporting-crates) |
 | `nana-diagnostics` | Zero-I/O static diagnostic descriptors | Every framework layer | [Supporting crates](/learn/supporting-crates) |
 
 ### Authoring toolchain
@@ -87,7 +92,7 @@ flowchart LR
 - `nana-svg-raster`, `nana-icons-tabler`, and `nana-ui-viewport3d` provide optional asset and 3D capabilities.
 - `nana-package` is the runtime read side of resource packages; `nana-packager` is the build-time writer and validation CLI.
 - `nana-ui-dev` and `nana-ui-devtools` serve development hot reload, headless verification, and diagnostics; they are not a product shell.
-- See [Supporting crates](/learn/supporting-crates) and the [26-crate coverage matrix](/learn/coverage-matrix).
+- See [Supporting crates](/learn/supporting-crates) and the [35-crate coverage matrix](/learn/coverage-matrix).
 
 ## Documentation layers
 
@@ -95,7 +100,7 @@ flowchart LR
 | --- | --- | --- |
 | [Guide](/guide/introduction) | Application developers | How to write views, state, styles, and packaging configuration |
 | [Components](/components/) | Application developers | What each built-in control accepts, emits, and who owns its state |
-| **Modules (this section)** | Framework contributors and advanced readers | Crate boundaries, internal processes, and cross-layer flows |
+| **Modules (this section)** | Framework contributors and advanced readers | Boundaries, internal processes, and cross-layer flows across 35 crates |
 | [Runtime walkthrough](/architecture/) | Application developers | A shorter explanation of a frame, GPU content, text, and windows |
 | [Reference](/reference/how-it-works) | Everyone | Exact APIs, contracts, budgets, and validation requirements |
 
@@ -104,7 +109,7 @@ flowchart LR
 <div class="next-steps">
   <a class="next-step" href="/learn/modules-and-layers">
     <p class="next-step-link">Modules and layers</p>
-    <p class="next-step-caption">See the 26 crates, their layers, and all 64 normal dependency edges.</p>
+    <p class="next-step-caption">See the 35 crates, their layers, and all 143 normal dependency edges.</p>
   </a>
   <a class="next-step" href="/learn/flows">
     <p class="next-step-link">End-to-end flows</p>

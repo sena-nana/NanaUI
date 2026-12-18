@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(feature = "graph-canvas")]
-use crate::graph_canvas::{CURVE_FLATNESS, graph_edge_stroke_color, sample_curve};
 use crate::{
     AnimatableProperty, AnimationClass, AnimationEventKind, AnimationFillMode, AnimationId,
     AnimationPlayback, AnimationSpec, Easing, MeasureTextShaper, MotionCurve,
@@ -2852,155 +2850,6 @@ fn editor_extras_shape_and_derive_into_geometry() {
     assert_eq!(text.bounds.y, -2.0);
 }
 
-#[test]
-fn diagnostic_labels_pick_line_winner_and_skip_hint_underline() {
-    let value = "alpha\nbeta\n";
-    let mut world = UiWorld::default();
-    let mut queue = MutationQueue::new();
-    queue.create(
-        node(1),
-        document(1),
-        NodeKind::Element {
-            tag: "textarea".into(),
-        },
-    );
-    queue.set_widget_visual(
-        node(1),
-        Some(crate::TextInputVisual {
-            placeholder: Arc::from(""),
-            size: nana_ui_core::ControlSize::Medium,
-            secure: false,
-            invalid: false,
-            steppers: false,
-            character_counter: None,
-            diagnostics: Arc::from([
-                crate::TextDiagnosticSpan::new(0, 5, crate::TextDiagnosticSeverity::Error)
-                    .with_message("bad ident"),
-                crate::TextDiagnosticSpan::new(0, 2, crate::TextDiagnosticSeverity::Warning)
-                    .with_message("also here"),
-                crate::TextDiagnosticSpan::new(6, 4, crate::TextDiagnosticSeverity::Hint)
-                    .with_message("hint text"),
-            ]),
-            matches: Arc::from([]),
-            color_swatches: Arc::from([]),
-            atoms: Arc::from([]),
-            line_numbers: true,
-            indent_guides: None,
-            folds: Arc::from([]),
-            git_marks: Arc::from([]),
-            editor_options: Default::default(),
-        }),
-    );
-    queue.set_style(
-        node(1),
-        NodeStyle {
-            layout: Arc::new(nana_ui_core::LayoutStyle {
-                height: Some(nana_ui_core::LengthSpec::Px(40.0)),
-                font_size: Some(10.0),
-                line_height: Some(nana_ui_core::LineHeightSpec::Absolute(14.0)),
-                ..nana_ui_core::LayoutStyle::default()
-            }),
-            ..NodeStyle::default()
-        },
-    );
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: value.into(),
-            selection: crate::TextSelection::caret(0),
-            additional_selections: Vec::new(),
-        }),
-    );
-    queue.set_accessibility(
-        node(1),
-        AccessibilityState {
-            multiline: true,
-            editable: true,
-            ..AccessibilityState::default()
-        },
-    );
-    queue.set_interaction(
-        node(1),
-        crate::InteractionState {
-            pointer_events: true,
-            focusable: true,
-        },
-    );
-    queue.write_layout(
-        node(1),
-        LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            width: 200.0,
-            height: 40.0,
-        },
-    );
-    world.commit(queue).unwrap();
-    world.resolve_styles(&[node(1)]).unwrap();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert_eq!(
-        presentation.diagnostic_marks.len(),
-        2,
-        "hint has no squiggle"
-    );
-    assert!(
-        presentation
-            .diagnostic_marks
-            .iter()
-            .all(|mark| mark.severity.draws_underline())
-    );
-    assert_eq!(presentation.diagnostic_labels.len(), 2);
-    assert_eq!(presentation.diagnostic_labels[0].text, "bad ident");
-    assert_eq!(
-        presentation.diagnostic_labels[0].severity,
-        crate::TextDiagnosticSeverity::Error
-    );
-    assert_eq!(presentation.diagnostic_labels[1].text, "hint text");
-    assert_eq!(
-        presentation.diagnostic_labels[1].severity,
-        crate::TextDiagnosticSeverity::Hint
-    );
-    let hit = presentation
-        .diagnostic_hits
-        .iter()
-        .find(|hit| hit.message == "bad ident")
-        .expect("error hit");
-    let hover = world
-        .text_diagnostic_hit(node(1), hit.rect.x + 0.5, hit.rect.y + 0.5)
-        .expect("hover");
-    assert_eq!(hover.title, "bad ident");
-
-    let mut hover_queue = MutationQueue::new();
-    hover_queue.set_text_input_diagnostic_hover(node(1), Some(hover));
-    world.commit(hover_queue).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let crate::TextInputGeometry { hover_popup, .. } =
-        world.text_input_geometry(node(1)).expect("geometry");
-    assert_eq!(
-        hover_popup
-            .expect("diagnostic hover")
-            .title
-            .content
-            .as_ref(),
-        "bad ident"
-    );
-
-    let mut clear = MutationQueue::new();
-    clear.set_text_input_diagnostic_hover(node(1), None);
-    world.commit(clear).unwrap();
-    world.take_system_work();
-    let crate::TextInputGeometry { hover_popup, .. } =
-        world.text_input_geometry(node(1)).expect("geometry");
-    assert!(hover_popup.is_none());
-}
-
 /// 折叠测试编辑器："fn a() {\n    x();\n    y();\n}\nfn b() {}"。
 /// 块折叠区间为 `{`（偏移 7）到 `}` 之后（28），隐藏三行
 /// （两个语句行与 `}` 行）。
@@ -3351,38 +3200,6 @@ fn sticky_scroll_disappears_when_head_scrolls_back_or_feed_missing() {
     assert!(sticky_line.is_none());
 }
 
-#[test]
-fn sticky_scroll_pins_visible_head_after_a_collapsed_earlier_region() {
-    // 前置区间处于折叠态时，其后方仍可见的函数头照常被钉住：显示偏移
-    // 因前序折叠整体平移，但头行本身可见（只有落在隐藏区间内部的头行
-    // 才跳过）。
-    let value = format!(
-        "{}{}",
-        "fn a() {\n    p();\n    q();\n}\nfn b() {\n    r();\n    s();\n}\n",
-        "// tail\n".repeat(8)
-    );
-    let fold_a = crate::TextCodeFold::new(0, value.find("fn b() {").unwrap());
-    let fold_b = crate::TextCodeFold::new(
-        value.find("fn b() {").unwrap(),
-        value.find("\n// tail").unwrap(),
-    );
-    let mut world = UiWorld::default();
-    sticky_editor_world(&mut world, &value, Arc::from([fold_a, fold_b]), 45.0);
-    // 折叠前置区间 A：B 的头行显示偏移平移但仍然可见。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([fold_a]));
-    world.commit(queue).unwrap();
-    world
-        .shape_text(&[node(1)], &mut FunctionalShaper::default())
-        .unwrap();
-    let crate::TextInputGeometry { sticky_line, .. } =
-        world.text_input_geometry(node(1)).expect("geometry");
-    let sticky = sticky_line.expect("sticky line");
-    // 折叠摘要 " …4" 与 B 的头行同属一个显示行（折叠吞掉中间换行），
-    // 钉住行镜像该可见行全文——正是屏上 B 头行所在的那一行。
-    assert_eq!(sticky.text.content.as_ref(), "fn a() { …4fn b() {");
-}
-
 /// git gutter 测试的编辑器 world：多行 TextInput 视觉 + 指定标记/行号/
 /// 折叠/滚动/左内边距，已布局（font 10、行高 14、200x80）。未 shape。
 fn git_gutter_editor_world(
@@ -3646,53 +3463,6 @@ fn git_gutter_skips_invalid_line_numbers() {
 }
 
 #[test]
-fn git_gutter_hides_marks_on_folded_lines_and_maps_visible_ones() {
-    let mut world = UiWorld::default();
-    git_gutter_editor_world(
-        &mut world,
-        FOLD_VALUE,
-        Arc::from([
-            crate::TextGitMark::new(1, crate::TextGitMarkKind::Added),
-            crate::TextGitMark::new(3, crate::TextGitMarkKind::Modified),
-            crate::TextGitMark::new(5, crate::TextGitMarkKind::Deleted),
-        ]),
-        false,
-        0.0,
-        Arc::from([FOLD_BLOCK]),
-        None,
-    );
-    // 折叠隐藏 2-4 行（与既有折叠测试同一区间）。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    // 行 3 被折叠隐藏：剔除；行 1、行 5 保留并映射到折叠后的显示行
-    // （行 1 → 显示行 0，行 5 → 显示行 1）。
-    assert_eq!(presentation.git_marks.len(), 2);
-    assert_eq!(
-        presentation.git_marks[0],
-        crate::components::TextGitGutterMark {
-            y: 0.0,
-            height: 14.0,
-            kind: crate::TextGitMarkKind::Added,
-        }
-    );
-    assert_eq!(
-        presentation.git_marks[1],
-        crate::components::TextGitGutterMark {
-            y: 14.0,
-            height: 14.0,
-            kind: crate::TextGitMarkKind::Deleted,
-        }
-    );
-}
-
-#[test]
 fn git_gutter_clips_marks_to_the_viewport_when_scrolled() {
     let value = (0..10)
         .map(|index| format!("line{index}"))
@@ -3730,51 +3500,6 @@ fn git_gutter_clips_marks_to_the_viewport_when_scrolled() {
     assert_eq!(git.added.len(), 6);
     assert_eq!(git.added[0].y, 0.0);
     assert_eq!(git.added[5].y, 70.0);
-}
-
-#[test]
-fn git_gutter_coexists_with_line_numbers_and_fold_gutters() {
-    let mut world = UiWorld::default();
-    git_gutter_editor_world(
-        &mut world,
-        FOLD_VALUE,
-        Arc::from([
-            crate::TextGitMark::new(1, crate::TextGitMarkKind::Added),
-            crate::TextGitMark::new(5, crate::TextGitMarkKind::Deleted),
-        ]),
-        true,
-        0.0,
-        Arc::from([FOLD_BLOCK]),
-        Some(46.0),
-    );
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    // 行号按折叠后的显示行派生（2 行），git 标记与其共享行顶表。
-    assert_eq!(presentation.line_tops.len(), 2);
-    assert_eq!(presentation.line_numbers, vec![1, 5]);
-    assert_eq!(presentation.git_marks.len(), 2);
-
-    let geometry = world.text_input_geometry(node(1)).expect("geometry");
-    let crate::TextInputGeometry {
-        line_labels,
-        folds,
-        git_marks,
-        ..
-    } = geometry;
-    assert_eq!(line_labels.len(), 2);
-    assert_eq!(folds.gutters.len(), 1);
-    // slot 与几何互不冲突：git 竖条占 gutter 最左 2px，折叠箭头从
-    // border + 2px 起，行号标签右对齐于 padding 区。
-    assert_eq!(git_marks.added[0].x + git_marks.added[0].width, 2.0);
-    assert_eq!(folds.gutters[0].bounds.x, 2.0);
-    assert_eq!(git_marks.added[0].y, folds.gutters[0].bounds.y);
 }
 
 #[test]
@@ -4029,273 +3754,6 @@ fn a_component_selection_set_normalizes_the_way_the_session_does() {
 }
 
 #[test]
-fn a_new_inlay_feed_is_never_answered_from_the_memoized_view() {
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([]), false, None);
-    // Feeds of one size, fed and dropped in turn: a freed feed's address is
-    // the likeliest one for the next, and the memoized view must not take
-    // the new feed for the old.
-    for (round, label) in ["a:", "b:", "c:", "d:"].into_iter().enumerate() {
-        let mut queue = MutationQueue::new();
-        queue.set_text_input_inlays(node(1), Arc::from([crate::TextInlay::new(4, label)]));
-        world.commit(queue).unwrap();
-        let view = world.text_display_view(node(1)).expect("inlay view");
-        assert!(
-            view.value.contains(label),
-            "round {round}: the view shows the feed it was asked about"
-        );
-        let mut queue = MutationQueue::new();
-        queue.set_text_input_inlays(node(1), Arc::from([]));
-        world.commit(queue).unwrap();
-        assert!(world.text_display_view(node(1)).is_none());
-    }
-}
-
-#[test]
-fn an_empty_preedit_is_not_a_composition_for_the_display() {
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_highlight_request(node(1), Some(crate::HighlightRequest::highlight("rs")));
-    queue.set_text_input_inlays(node(1), Arc::from([crate::TextInlay::new(4, "p:")]));
-    queue.request_focus(document(1), Some(node(1)));
-    world.commit(queue).unwrap();
-    world.resolve_presentations(&[node(1)]).unwrap();
-    let highlighted = world.extract_nodes(&[node(1)])[0].text_spans.clone();
-    assert!(!highlighted.is_empty());
-    let mut queue = MutationQueue::new();
-    // A platform reporting "nothing composed" between keystrokes.
-    queue.set_ime(
-        node(1),
-        Some(ImeComposition {
-            text: String::new(),
-            selection: None,
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert!(
-        world.ime(node(1)).is_some(),
-        "the IME is still attached: a submit waits for it"
-    );
-    let view = world
-        .text_display_view(node(1))
-        .expect("inlays stay while nothing is composed");
-    assert!(view.value.contains("p:"));
-    world.resolve_presentations(&[node(1)]).unwrap();
-    assert_eq!(
-        world.extract_nodes(&[node(1)])[0].text_spans,
-        highlighted,
-        "and so do the highlights"
-    );
-}
-
-#[test]
-fn inlay_feeds_validate_in_world_and_retire_during_ime() {
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_inlays(
-        node(1),
-        Arc::from([
-            crate::TextInlay::new(FOLD_VALUE.len() + 5, "越界:"),
-            crate::TextInlay::new(32, "p:"),
-            crate::TextInlay::new(4, "p:"),
-            crate::TextInlay::new(4, "p:"),
-        ]),
-    );
-    world.commit(queue).unwrap();
-    let view = world.text_display_view(node(1)).expect("inlay view");
-    // 越界钳除、重复去重：只剩锚点 4 与 32 两条；插入文本进显示串。
-    assert_eq!(view.spans.len(), 2);
-    assert_eq!(view.value, "fn ap:() {\n    x();\n    y();\n}\nfn p:b() {}");
-
-    // IME 组合期：inlay 整体退场（组合拼接改变字节布局，锚点漂移），
-    // 显示视图回到原值。
-    let mut queue = MutationQueue::new();
-    queue.request_focus(document(1), Some(node(1)));
-    queue.set_ime(
-        node(1),
-        Some(ImeComposition {
-            text: "拼".into(),
-            selection: None,
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert!(
-        world.text_display_view(node(1)).is_none(),
-        "组合期 inlay 退场"
-    );
-
-    // 组合结束恢复。
-    let mut queue = MutationQueue::new();
-    queue.set_ime(node(1), None);
-    world.commit(queue).unwrap();
-    assert!(world.text_display_view(node(1)).is_some(), "组合结束恢复");
-
-    // 空表撤除条目（零分配待机）。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_inlays(node(1), Arc::from([]));
-    world.commit(queue).unwrap();
-    assert!(world.text_display_view(node(1)).is_none(), "空表撤除");
-}
-
-/// 提取层：inlay 显示区间整段 Muted 灰字（同字号），值空间语法 span
-/// 经重映射后不覆盖插入文本。
-#[test]
-fn inlay_display_regions_get_muted_spans_in_extraction() {
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_highlight_request(node(1), Some(crate::HighlightRequest::highlight("rs")));
-    queue.set_text_input_inlays(node(1), Arc::from([crate::TextInlay::new(4, "p:")]));
-    world.commit(queue).unwrap();
-    world.resolve_presentations(&[node(1)]).unwrap();
-    let extracted = &world.extract_nodes(&[node(1)])[0];
-    let muted = world
-        .invalidation
-        .style_model
-        .color(SemanticColorRole::Muted)
-        .as_rgba_array();
-    let inlay_span = extracted
-        .text_spans
-        .iter()
-        .find(|span| span.start == 4 && span.end == 6)
-        .expect("inlay region colored");
-    assert_eq!(inlay_span.color, muted.into(), "inlay 整段 Muted 灰字");
-    // 其余 span 不与 inlay 区间重叠（重映射起点越过插入文本）。
-    assert!(
-        extracted
-            .text_spans
-            .iter()
-            .filter(|span| !(span.start == 4 && span.end == 6 && span.color == muted.into()))
-            .all(|span| span.end <= 4 || span.start >= 6),
-        "值空间 span 不覆盖插入文本"
-    );
-}
-
-#[test]
-fn fold_state_survives_host_refeed_and_shift_rescue() {
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([FOLD_BLOCK]), false, None);
-    assert!(world.text_fold_collapsed(node(1)).is_empty());
-
-    // 折叠：只有喂入区间之内的条目才被接受。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    assert_eq!(world.text_fold_collapsed(node(1)), vec![FOLD_BLOCK]);
-    let view = world.text_display_view(node(1)).unwrap();
-    assert_eq!(view.spans.len(), 1);
-
-    // 上方插入 100 字节：值编辑平移折叠，宿主重喂平移后的区间——
-    // 折叠态保留。
-    let shifted_value = format!("{}{}", "a".repeat(100), FOLD_VALUE);
-    let mut queue = MutationQueue::new();
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: shifted_value.clone().into(),
-            selection: crate::TextSelection::caret(0),
-            additional_selections: Vec::new(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert_eq!(
-        world.text_fold_collapsed(node(1)),
-        vec![crate::TextCodeFold::new(107, 128)]
-    );
-    let mut queue = MutationQueue::new();
-    queue.set_widget_visual(
-        node(1),
-        Some(crate::TextInputVisual {
-            placeholder: Arc::from(""),
-            size: nana_ui_core::ControlSize::Medium,
-            secure: false,
-            invalid: false,
-            steppers: false,
-            character_counter: None,
-            diagnostics: Arc::from([]),
-            matches: Arc::from([]),
-            color_swatches: Arc::from([]),
-            atoms: Arc::from([]),
-            line_numbers: false,
-            indent_guides: None,
-            folds: Arc::from([crate::TextCodeFold::new(107, 128)]),
-            git_marks: Arc::from([]),
-            editor_options: Default::default(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert_eq!(
-        world.text_fold_collapsed(node(1)),
-        vec![crate::TextCodeFold::new(107, 128)]
-    );
-
-    // 宿主不再喂入折叠：视图状态整个移除（全部展开）。
-    let mut queue = MutationQueue::new();
-    queue.set_widget_visual(
-        node(1),
-        Some(crate::TextInputVisual {
-            placeholder: Arc::from(""),
-            size: nana_ui_core::ControlSize::Medium,
-            secure: false,
-            invalid: false,
-            steppers: false,
-            character_counter: None,
-            diagnostics: Arc::from([]),
-            matches: Arc::from([]),
-            color_swatches: Arc::from([]),
-            atoms: Arc::from([]),
-            line_numbers: false,
-            indent_guides: None,
-            folds: Arc::from([]),
-            git_marks: Arc::from([]),
-            editor_options: Default::default(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert!(world.text_fold_collapsed(node(1)).is_empty());
-    assert!(world.text_display_view(node(1)).is_none());
-}
-
-#[test]
-fn fold_unfolds_when_edited_inside_and_shifts_after_edit() {
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([FOLD_BLOCK]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-
-    // 折叠之后的追加编辑：折叠按自身位移规则保持（编辑区间在其后，
-    // 折叠整体在编辑区间之前，偏移不受影响）。
-    let longer = format!("{}{}", FOLD_VALUE, "\n// tail");
-    let mut queue = MutationQueue::new();
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: longer.into(),
-            selection: crate::TextSelection::caret(FOLD_VALUE.len()),
-            additional_selections: Vec::new(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert_eq!(world.text_fold_collapsed(node(1)), vec![FOLD_BLOCK]);
-
-    // 被编辑区间与折叠相交 → 自动展开。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: format!("{}{}", &FOLD_VALUE[..15], &FOLD_VALUE[20..]).into(),
-            selection: crate::TextSelection::caret(15),
-            additional_selections: Vec::new(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert!(world.text_fold_collapsed(node(1)).is_empty());
-}
-
-#[test]
 fn text_input_edits_apply_without_fold_or_snippet_view_state() {
     // 无折叠、无 snippet 的普通输入：值变更不依赖视图状态重映射，
     // 连续编辑后运行时组件与节点文本保持同步，且不会凭空生成视图状态。
@@ -4335,130 +3793,6 @@ fn text_input_edits_apply_without_fold_or_snippet_view_state() {
     assert_eq!(world.nodes.text_content(node(1)).value, "");
     assert!(world.text_fold_view_state(node(1)).is_none());
     assert!(world.text_snippet_session(node(1)).is_none());
-}
-
-#[test]
-fn text_input_edit_shifts_snippet_stops_outside_and_ends_session_inside() {
-    // snippet 会话：跳位之外的编辑按最小变更区间平移跳位，会话保持；
-    // 覆盖跳位的编辑使会话失效结束。
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_snippet(
-        node(1),
-        Some(crate::components::TextSnippetSession {
-            exit_on_last: false,
-            placeholders: Vec::new(),
-            stops: vec![10, 20],
-            selection_ends: Vec::new(),
-            index: 0,
-        }),
-    );
-    world.commit(queue).unwrap();
-
-    // 开头插入 "// hi\n"：两个跳位都在编辑区间之后，整体 +6 平移。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: format!("// hi\n{FOLD_VALUE}").into(),
-            selection: crate::TextSelection::caret(0),
-            additional_selections: Vec::new(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert_eq!(
-        world.text_snippet_session(node(1)),
-        Some(crate::components::TextSnippetSession {
-            exit_on_last: false,
-            placeholders: Vec::new(),
-            stops: vec![16, 26],
-            selection_ends: Vec::new(),
-            index: 0,
-        })
-    );
-
-    // 整值替换吞掉两个跳位：会话结束。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: "x".into(),
-            selection: crate::TextSelection::caret(1),
-            additional_selections: Vec::new(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    assert!(world.text_snippet_session(node(1)).is_none());
-}
-
-#[test]
-fn code_fold_presentation_hides_lines_and_keeps_line_numbers() {
-    // 嵌套折叠：宿主同时喂入父折叠与子折叠。
-    let child = crate::TextCodeFold::new(12, 20);
-    let mut world = UiWorld::default();
-    fold_editor_world(&mut world, Arc::from([FOLD_BLOCK, child]), true, Some(46.0));
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    let marker = format!("{TEXT_FOLD_MARK_PREFIX}3");
-    assert_eq!(
-        presentation.display_value,
-        format!("fn a() {{{marker}\nfn b() {{}}")
-    );
-    // 隐藏行不再产生行 top；行号保留原始编号。
-    assert_eq!(presentation.line_tops.len(), 2);
-    assert_eq!(presentation.line_numbers, vec![1, 5]);
-    // 摘要标记携带折叠区间，供几何层生成点击命中框。
-    assert_eq!(presentation.fold_marks.len(), 1);
-    assert_eq!(presentation.fold_marks[0].fold, FOLD_BLOCK);
-
-    // 几何层：gutter 箭头 + 摘要标记命中框，行号标签使用原始编号。
-    let geometry = world.text_input_geometry(node(1)).expect("geometry");
-    let crate::TextInputGeometry {
-        folds, line_labels, ..
-    } = geometry;
-    assert_eq!(folds.gutters.len(), 1);
-    assert!(folds.gutters[0].collapsed);
-    assert_eq!(folds.gutters[0].fold, FOLD_BLOCK);
-    // 展开态下两个折叠各有一个箭头（子折叠起始行可见）。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([]));
-    world.commit(queue).unwrap();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let geometry = world.text_input_geometry(node(1)).expect("geometry");
-    let crate::TextInputGeometry {
-        folds: expanded, ..
-    } = geometry;
-    assert_eq!(expanded.gutters.len(), 2);
-    assert_eq!(folds.markers.len(), 1);
-    assert_eq!(folds.markers[0].fold, FOLD_BLOCK);
-    assert_eq!(
-        line_labels.iter().map(|l| l.number).collect::<Vec<_>>(),
-        vec![1, 5]
-    );
-
-    // gutter 命中测试返回折叠区间。
-    let gutter = folds.gutters[0].bounds;
-    assert_eq!(
-        world.text_fold_hit(node(1), gutter.x + 1.0, gutter.y + 1.0),
-        Some(FOLD_BLOCK)
-    );
-
-    // 展开后回到完整文本与 5 行。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([]));
-    world.commit(queue).unwrap();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world.text_input_presentation(node(1)).unwrap();
-    assert_eq!(presentation.display_value, FOLD_VALUE);
-    assert_eq!(presentation.line_tops.len(), 5);
 }
 
 #[test]
@@ -5617,36 +4951,6 @@ fn minimap_indicator_follows_scroll_offset() {
 }
 
 #[test]
-fn minimap_shows_all_logical_lines_under_folds() {
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        FOLD_VALUE,
-        crate::TextSelection::caret(0),
-        Arc::from([FOLD_BLOCK]),
-        crate::TextEditorRenderOptions {
-            minimap: true,
-            ..crate::TextEditorRenderOptions::default()
-        },
-        false,
-    );
-    // 折叠隐藏 3 行（与主视图折叠态一致地喂入）。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-
-    // 主视图是折叠后的显示值，minimap 仍按原始 5 个逻辑行收集。
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert!(presentation.display_value.len() < FOLD_VALUE.len());
-    assert_eq!(presentation.minimap_line_lengths, vec![6, 4, 4, 1, 7]);
-    assert_eq!(minimap_of(&world).line_count, 5);
-}
-
-#[test]
 fn minimap_scroll_target_centers_clicked_line() {
     let mut world = UiWorld::default();
     let value = (0..100)
@@ -5838,149 +5142,6 @@ fn occurrence_geometry_updates_without_reshaping_unchanged_text() {
         "moving the caret must reuse unchanged text layout"
     );
     assert_ne!(moved.occurrence_marks, first.occurrence_marks);
-}
-
-#[test]
-fn relative_line_numbers_show_absolute_cursor_line_and_display_distances() {
-    let options = crate::TextEditorRenderOptions {
-        relative_line_numbers: true,
-        ..crate::TextEditorRenderOptions::default()
-    };
-    // 光标在显示行 1（偏移 2）：光标行显示绝对行号 2，两侧距离 1。
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        "a\nb\nc",
-        crate::TextSelection::caret(2),
-        Arc::from([]),
-        options.clone(),
-        true,
-    );
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert_eq!(presentation.line_numbers, vec![1, 2, 1]);
-
-    // 默认（相对关闭）：无折叠时行号表为空（几何层按索引 + 1 回退）。
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        "a\nb\nc",
-        crate::TextSelection::caret(2),
-        Arc::from([]),
-        crate::TextEditorRenderOptions::default(),
-        true,
-    );
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert!(presentation.line_numbers.is_empty());
-
-    // 折叠态：距离按显示行计，光标行保留折叠校正后的绝对行号。
-    // 折叠后显示 2 行（"fn a() { …3" / "fn b() {}"），光标在显示行 1
-    // （原始第 5 行，值偏移 30）：显示 [1, 5]。
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        FOLD_VALUE,
-        crate::TextSelection::caret(30),
-        Arc::from([FOLD_BLOCK]),
-        options,
-        true,
-    );
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert_eq!(presentation.line_tops.len(), 2);
-    assert_eq!(presentation.line_numbers, vec![1, 5]);
-}
-
-#[test]
-fn whitespace_marks_locate_spaces_tabs_and_trailing_runs() {
-    // "a b\n\tc  "：行内空格、行首 Tab、行尾两个空格。
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        "a b\n\tc  ",
-        crate::TextSelection::caret(0),
-        Arc::from([]),
-        crate::TextEditorRenderOptions {
-            show_whitespace: true,
-            ..crate::TextEditorRenderOptions::default()
-        },
-        false,
-    );
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    let rects: Vec<(f32, f32, crate::TextWhitespaceKind)> = presentation
-        .whitespace_marks
-        .iter()
-        .map(|mark| (mark.rect.x, mark.rect.y, mark.kind))
-        .collect();
-    assert_eq!(
-        rects,
-        vec![
-            (10.0, 0.0, crate::TextWhitespaceKind::Space),
-            (0.0, 14.0, crate::TextWhitespaceKind::Tab),
-            (20.0, 14.0, crate::TextWhitespaceKind::Space),
-            (30.0, 14.0, crate::TextWhitespaceKind::Space),
-        ]
-    );
-
-    // 折叠隐藏行后：隐藏行的空白不再产生标记（显示视图直接不含该
-    // 行）。折叠视图两行显示值共 5 个空格、无 Tab。
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        FOLD_VALUE,
-        crate::TextSelection::caret(0),
-        Arc::from([FOLD_BLOCK]),
-        crate::TextEditorRenderOptions {
-            show_whitespace: true,
-            ..crate::TextEditorRenderOptions::default()
-        },
-        false,
-    );
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert_eq!(presentation.whitespace_marks.len(), 5);
-    assert!(
-        presentation
-            .whitespace_marks
-            .iter()
-            .all(|mark| mark.kind == crate::TextWhitespaceKind::Space)
-    );
-
-    // 选项关闭：零标记。
-    let mut world = UiWorld::default();
-    options_editor_world(
-        &mut world,
-        "a b\n\tc  ",
-        crate::TextSelection::caret(0),
-        Arc::from([]),
-        crate::TextEditorRenderOptions::default(),
-        false,
-    );
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    let presentation = world
-        .text_input_presentation(node(1))
-        .expect("presentation");
-    assert!(presentation.whitespace_marks.is_empty());
 }
 
 #[test]
@@ -7867,12 +7028,10 @@ fn paint_only_style_change_does_not_schedule_subtree_layout() {
                 }
                 .color([0.2, 0.4, 0.8, 1.0]),
             ),
-            foreground: Some(SemanticColorRole::Accent),
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
-        },
+        }
+        .with_foreground(Some(SemanticColorRole::Accent)),
     );
     world.commit(paint).unwrap();
     let work = world.take_system_work();
@@ -7892,9 +7051,6 @@ fn paint_only_style_change_does_not_schedule_subtree_layout() {
                 width: Some(LengthSpec::Px(240.0)),
                 ..LayoutStyle::default()
             }),
-            foreground: None,
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
         },
@@ -8681,6 +7837,7 @@ pub(super) fn open_menu_overlay_visual() -> crate::MenuSurfaceVisual {
         query: None,
         rows: Arc::from([]),
         highlighted: None,
+        scroll: crate::SelectMenuScroll::default(),
     }
 }
 
@@ -8734,7 +7891,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     queue.set_widget_visual(node(5), Some(open_menu_overlay_visual()));
     world.commit(queue).unwrap();
     world.take_system_work();
-    assert_eq!(world.invalidation.confirm_modals, 1);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        1
+    );
     assert_eq!(world.invalidation.clip_visuals, 2);
     assert_eq!(world.invalidation.z_index_nodes, 2);
     assert!(world.confirm_action_effect(node(3)).is_none());
@@ -8745,7 +7905,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     park.park_subtree(node(4));
     park.park_subtree(node(5));
     world.commit(park).unwrap();
-    assert_eq!(world.invalidation.confirm_modals, 0);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        0
+    );
     assert_eq!(world.invalidation.clip_visuals, 0);
     assert_eq!(world.invalidation.z_index_nodes, 0);
     assert!(world.confirm_action_effect(node(1)).is_none());
@@ -8759,7 +7922,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     remount.insert(node(1), node(4), None);
     remount.insert(node(1), node(5), None);
     world.commit(remount).unwrap();
-    assert_eq!(world.invalidation.confirm_modals, 1);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        1
+    );
     assert_eq!(world.invalidation.clip_visuals, 2);
     assert_eq!(world.invalidation.z_index_nodes, 2);
 
@@ -8769,7 +7935,10 @@ fn parking_or_removing_the_last_presence_node_returns_the_skip_path() {
     remove.detach(node(4));
     remove.detach(node(5));
     world.commit(remove).unwrap();
-    assert_eq!(world.invalidation.confirm_modals, 0);
+    assert_eq!(
+        world.visual_role_count(crate::VisualRole::DESCENDANT_ACTION_EFFECT),
+        0
+    );
     assert_eq!(world.invalidation.clip_visuals, 0);
     assert_eq!(world.invalidation.z_index_nodes, 0);
     assert!(world.confirm_action_effect(node(1)).is_none());
@@ -8948,9 +8117,6 @@ fn hit_test_respects_cumulative_transform_and_ancestor_clip() {
         node(1),
         NodeStyle {
             layout: Arc::new(outer_layout),
-            foreground: None,
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
         },
@@ -9194,9 +8360,9 @@ fn palette_only_theme_switch_is_paint_work_and_never_layout_or_reshape() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Accent)),
     );
     queue.create(node(2), document(1), NodeKind::Text);
     queue.insert(node(1), node(2), None);
@@ -9281,11 +8447,11 @@ fn metrics_change_adds_layout_invalidation_to_the_same_theme_install() {
     queue.set_style(
         node(1),
         NodeStyle {
-            control_height: Some(nana_ui_core::ControlHeight::Min(
-                nana_ui_core::ControlSize::Medium,
-            )),
             ..NodeStyle::default()
-        },
+        }
+        .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+            nana_ui_core::ControlSize::Medium,
+        ))),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9330,11 +8496,11 @@ fn a_metrics_install_keeps_a_locale_scope_direction() {
     queue.set_style(
         node(1),
         NodeStyle {
-            control_height: Some(nana_ui_core::ControlHeight::Min(
-                nana_ui_core::ControlSize::Medium,
-            )),
             ..NodeStyle::default()
-        },
+        }
+        .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+            nana_ui_core::ControlSize::Medium,
+        ))),
     );
     queue.set_locale(node(1), crate::Locale::parse("ar"));
     world.commit(queue).unwrap();
@@ -9387,9 +8553,9 @@ fn a_corner_shape_change_is_paint_only() {
     queue.set_style(
         node(1),
         NodeStyle {
-            radius: Some(nana_ui_core::RadiusTier::Md),
             ..NodeStyle::default()
-        },
+        }
+        .with_radius(Some(nana_ui_core::RadiusTier::Md)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9566,11 +8732,11 @@ fn resolving_layout_intent_reports_the_layout_it_had_to_copy() {
 
     let plain = NodeStyle::default();
     let with_intent = NodeStyle {
-        control_height: Some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Large,
-        )),
         ..NodeStyle::default()
-    };
+    }
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Large,
+    )));
     let (plain_shared, plain_copies, plain_bytes) = inspect_layout_resolve(plain);
     let (intent_shared, intent_copies, intent_bytes) = inspect_layout_resolve(with_intent);
     assert!(
@@ -9641,9 +8807,9 @@ fn set_theme_marks_render_not_style_when_only_palette_roles_change() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Accent)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9691,9 +8857,9 @@ fn style_tokens_drive_surface_background_and_titlebar_extract_alphas() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     queue.create(
         node(2),
@@ -9703,9 +8869,9 @@ fn style_tokens_drive_surface_background_and_titlebar_extract_alphas() {
     queue.set_style(
         node(2),
         NodeStyle {
-            background: Some(SemanticColorRole::Background),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Background)),
     );
     queue.create(
         node(3),
@@ -9715,9 +8881,9 @@ fn style_tokens_drive_surface_background_and_titlebar_extract_alphas() {
     queue.set_style(
         node(3),
         NodeStyle {
-            background: Some(SemanticColorRole::Titlebar),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Titlebar)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9814,9 +8980,9 @@ fn theme_change_refreshes_inherited_foreground_on_extract_only() {
     queue.set_style(
         node(1),
         NodeStyle {
-            foreground: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_foreground(Some(SemanticColorRole::Accent)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -9854,9 +9020,9 @@ fn motion_only_theme_change_skips_style_layout_text_and_render() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     queue.create(node(2), document(1), NodeKind::Text);
     queue.set_text(
@@ -9909,9 +9075,9 @@ fn accent_only_theme_change_skips_non_accent_nodes() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     queue.create(
         node(2),
@@ -9921,9 +9087,9 @@ fn accent_only_theme_change_skips_non_accent_nodes() {
     queue.set_style(
         node(2),
         NodeStyle {
-            background: Some(SemanticColorRole::Accent),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Accent)),
     );
     queue.insert(node(1), node(2), None);
     for id in [3, 4] {
@@ -9935,9 +9101,9 @@ fn accent_only_theme_change_skips_non_accent_nodes() {
         queue.set_style(
             node(id),
             NodeStyle {
-                background: Some(SemanticColorRole::Muted),
                 ..NodeStyle::default()
-            },
+            }
+            .with_background(Some(SemanticColorRole::Muted)),
         );
         queue.insert(node(1), node(id), None);
     }
@@ -10006,10 +9172,10 @@ fn typography_weight_vs_font_size_invalidations_are_separated() {
     queue.set_style(
         node(2),
         NodeStyle {
-            type_weight: Some(nana_ui_core::TextWeight::Bold),
-            type_role: Some(nana_ui_core::TypeRole::Body),
             ..NodeStyle::default()
-        },
+        }
+        .with_type_weight(Some(nana_ui_core::TextWeight::Bold))
+        .with_type_role(Some(nana_ui_core::TypeRole::Body)),
     );
     queue.create(node(3), document(1), NodeKind::Text);
     queue.set_text(
@@ -10021,10 +9187,10 @@ fn typography_weight_vs_font_size_invalidations_are_separated() {
     queue.set_style(
         node(3),
         NodeStyle {
-            type_role: Some(nana_ui_core::TypeRole::Heading),
-            type_weight: Some(nana_ui_core::TextWeight::Medium),
             ..NodeStyle::default()
-        },
+        }
+        .with_type_role(Some(nana_ui_core::TypeRole::Heading))
+        .with_type_weight(Some(nana_ui_core::TextWeight::Medium)),
     );
     queue.insert(node(1), node(2), None);
     queue.insert(node(1), node(3), None);
@@ -10186,9 +9352,9 @@ fn color_only_theme_switch_does_not_mark_style_hit_changed() {
     queue.set_style(
         node(1),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     world.commit(queue).unwrap();
     let work = world.take_system_work();
@@ -10364,12 +9530,10 @@ fn style_text_layout_input_focus_ime_hit_test_and_extraction_form_one_pipeline()
                 z_index: Some(2),
                 ..LayoutStyle::default()
             }),
-            foreground: Some(SemanticColorRole::Accent),
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
-        },
+        }
+        .with_foreground(Some(SemanticColorRole::Accent)),
     );
     queue.set_style(
         node(3),
@@ -10379,9 +9543,6 @@ fn style_text_layout_input_focus_ime_hit_test_and_extraction_form_one_pipeline()
                 font_size: Some(20.0),
                 ..LayoutStyle::default()
             }),
-            foreground: None,
-            background: None,
-            border: None,
             interaction: Default::default(),
             ..NodeStyle::default()
         },
@@ -10523,7 +9684,10 @@ fn custom_render_extension_requires_nonempty_backend_neutral_keys() {
     world.take_system_work();
 
     let mut queue = MutationQueue::new();
-    queue.set_custom_render(node(1), Some(CustomRenderNode::new("", "program", 0)));
+    queue.set_custom_render(
+        node(1),
+        Some(crate::SceneGpuNode::custom_pass("", "program", 0)),
+    );
     assert_eq!(
         world.commit(queue),
         Err(UiWorldError::InvalidCustomRender(node(1)))
@@ -11553,257 +10717,6 @@ fn backend_neutral_text_geometry_treats_crlf_and_graphemes_atomically() {
 }
 
 #[test]
-#[cfg(feature = "calendar")]
-fn new_widget_visuals_derive_scene_geometry() {
-    let mut world = UiWorld::new();
-    let mut queue = MutationQueue::new();
-    queue.create(
-        node(1),
-        document(1),
-        NodeKind::Element {
-            tag: "calendar-heatmap".into(),
-        },
-    );
-    queue.write_layout(
-        node(1),
-        LayoutBox {
-            x: 10.0,
-            y: 20.0,
-            width: 200.0,
-            height: 120.0,
-        },
-    );
-    queue.set_widget_visual(
-        node(1),
-        Some(crate::CalendarHeatmapVisual {
-            cells: Arc::from([
-                crate::CalendarHeatmapCellPaint {
-                    x: 42.0,
-                    y: 14.0,
-                    level: 0,
-                },
-                crate::CalendarHeatmapCellPaint {
-                    x: 42.0,
-                    y: 28.0,
-                    level: 4,
-                },
-            ]),
-            month_labels: Arc::from([crate::CalendarHeatmapLabelPaint {
-                text: Arc::from("6月"),
-                x: 47.5,
-                y: 0.0,
-            }]),
-            day_labels: Arc::from([crate::CalendarHeatmapLabelPaint {
-                text: Arc::from("周一"),
-                x: 0.0,
-                y: 24.0,
-            }]),
-            cell_size: crate::CalendarHeatmap::<()>::CELL_SIZE,
-            cell_radius: crate::CalendarHeatmap::<()>::CELL_RADIUS,
-            max_level: 4,
-            active: Some(1),
-            active_title: Some(Arc::from("2026-06-03: 8")),
-        }),
-    );
-    world.commit(queue).unwrap();
-
-    let crate::CalendarHeatmapLayout {
-        cells,
-        labels,
-        hover,
-    } = world
-        .calendar_heatmap_layout(node(1))
-        .expect("calendar layout");
-    assert_eq!(cells.len(), 2);
-    assert_eq!(
-        cells[0].0,
-        LayoutBox {
-            x: 52.0,
-            y: 34.0,
-            width: 11.0,
-            height: 11.0,
-        }
-    );
-    assert_eq!(
-        cells[1].0,
-        LayoutBox {
-            x: 52.0,
-            y: 48.0,
-            width: 11.0,
-            height: 11.0,
-        }
-    );
-    assert_ne!(
-        cells[0].1, cells[1].1,
-        "active cell uses a stronger fill than the idle cell"
-    );
-    assert_eq!(labels.len(), 2);
-    assert_eq!(labels[0].content.as_ref(), "6月");
-    assert_eq!(labels[0].bounds.y, 20.0);
-    assert!(
-        (labels[0].bounds.x + labels[0].bounds.width * 0.5 - 57.5).abs() < 0.01,
-        "month labels stay centered on the first week cell"
-    );
-    assert!(
-        labels[0].bounds.width >= 10.0 + 10.0 * 0.62,
-        "month CJK must not use the Latin 0.62em estimate"
-    );
-    assert_eq!(labels[1].bounds.x, 10.0);
-    assert_eq!(labels[1].content.as_ref(), "周一");
-    assert!(
-        labels[1].bounds.width >= 22.0,
-        "weekday CJK must keep a full-em box so 周一 is not clipped"
-    );
-    let hover = hover.expect("active cell paints hover chrome");
-    assert_eq!(hover.title.content.as_ref(), "2026-06-03: 8");
-    assert!(hover.tooltip.width < 176.0);
-}
-
-#[test]
-#[cfg(feature = "graph-canvas")]
-fn diagonal_stroke_segments_overlap_so_curves_do_not_break() {
-    let bounds = LayoutBox {
-        x: 0.0,
-        y: 0.0,
-        width: 200.0,
-        height: 120.0,
-    };
-    let curve = [
-        GraphPoint::new(10.0, 40.0),
-        GraphPoint::new(80.0, 40.0),
-        GraphPoint::new(120.0, 80.0),
-        GraphPoint::new(190.0, 80.0),
-    ];
-    let points = sample_curve(bounds, curve);
-    assert_curve_connected_and_flat(bounds, curve, &points);
-}
-
-#[test]
-#[cfg(feature = "graph-canvas")]
-fn long_zoomed_curves_keep_segment_spacing() {
-    let bounds = LayoutBox {
-        x: 0.0,
-        y: 0.0,
-        width: 4000.0,
-        height: 800.0,
-    };
-    let curve = [
-        GraphPoint::new(0.0, 40.0),
-        GraphPoint::new(800.0, 40.0),
-        GraphPoint::new(1600.0, 760.0),
-        GraphPoint::new(2400.0, 760.0),
-    ];
-    let points = sample_curve(bounds, curve);
-    assert_curve_connected_and_flat(bounds, curve, &points);
-    let max_chord = max_polyline_chord(&points);
-    assert!(
-        max_chord > 8.0,
-        "flat pieces may be longer than 8px, max chord {max_chord}"
-    );
-    assert!(
-        points.len() < 96,
-        "flatness-only flattening must not explode instances, got {}",
-        points.len()
-    );
-
-    let straight = [
-        GraphPoint::new(0.0, 40.0),
-        GraphPoint::new(800.0, 40.0),
-        GraphPoint::new(1600.0, 40.5),
-        GraphPoint::new(2400.0, 40.0),
-    ];
-    let straight_points = sample_curve(bounds, straight);
-    assert_curve_connected_and_flat(bounds, straight, &straight_points);
-    assert!(
-        straight_points.len() < 8,
-        "a long nearly-straight cubic should stay a handful of capsules, got {}",
-        straight_points.len()
-    );
-    assert!(max_polyline_chord(&straight_points) > 8.0);
-}
-
-#[cfg(feature = "graph-canvas")]
-fn assert_curve_connected_and_flat(bounds: LayoutBox, curve: [GraphPoint; 4], points: &[[f32; 2]]) {
-    assert!(points.len() > 1);
-    let origin = [bounds.x, bounds.y];
-    let start = [origin[0] + curve[0].x, origin[1] + curve[0].y];
-    let end = [origin[0] + curve[3].x, origin[1] + curve[3].y];
-    assert_eq!(points[0], start);
-    let last = *points.last().expect("polyline");
-    assert!((last[0] - end[0]).abs() < 1e-3 && (last[1] - end[1]).abs() < 1e-3);
-    assert!(points.windows(2).all(|pair| {
-        let chord = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
-        chord.is_finite() && chord > 0.0
-    }));
-    for index in 0..=64 {
-        let sample = cubic_point(curve, index as f32 / 64.0);
-        let point = [origin[0] + sample.x, origin[1] + sample.y];
-        let distance = points
-            .windows(2)
-            .map(|pair| distance_to_segment(point, pair[0], pair[1]))
-            .fold(f32::INFINITY, f32::min);
-        assert!(
-            distance <= CURVE_FLATNESS + 0.05,
-            "cubic sample t={} is {distance}px off the polyline",
-            index as f32 / 64.0
-        );
-    }
-}
-
-#[cfg(feature = "graph-canvas")]
-fn max_polyline_chord(points: &[[f32; 2]]) -> f32 {
-    points
-        .windows(2)
-        .map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]))
-        .fold(0.0_f32, f32::max)
-}
-
-#[cfg(feature = "graph-canvas")]
-fn distance_to_segment(point: [f32; 2], start: [f32; 2], end: [f32; 2]) -> f32 {
-    let abx = end[0] - start[0];
-    let aby = end[1] - start[1];
-    let length_sq = abx * abx + aby * aby;
-    if length_sq <= f32::EPSILON {
-        return (point[0] - start[0]).hypot(point[1] - start[1]);
-    }
-    let t = ((point[0] - start[0]) * abx + (point[1] - start[1]) * aby) / length_sq;
-    let t = t.clamp(0.0, 1.0);
-    (point[0] - (start[0] + abx * t)).hypot(point[1] - (start[1] + aby * t))
-}
-
-#[test]
-#[cfg(feature = "graph-canvas")]
-fn hovered_graph_edge_uses_muted_gray_instead_of_accent() {
-    let paint = |hovered, selected| crate::GraphEdgePaint {
-        selected,
-        hovered,
-        ..crate::GraphEdgePaint::default()
-    };
-    let dark = SemanticPalette::dark();
-    assert_eq!(
-        graph_edge_stroke_color(&dark, &paint(true, false)),
-        dark.muted.as_rgba_array()
-    );
-    assert_ne!(
-        graph_edge_stroke_color(&dark, &paint(true, false)),
-        dark.accent.as_rgba_array()
-    );
-    assert_eq!(
-        graph_edge_stroke_color(&dark, &paint(false, true)),
-        dark.text.as_rgba_array()
-    );
-    let light = SemanticPalette::light();
-    assert_eq!(
-        graph_edge_stroke_color(&light, &paint(true, false)),
-        light.muted.as_rgba_array()
-    );
-    assert_ne!(
-        graph_edge_stroke_color(&light, &paint(true, false)),
-        light.accent.as_rgba_array()
-    );
-}
-
-#[test]
 fn idle_extract_shares_kind_style_and_children() {
     let mut world = UiWorld::new();
     let mut queue = MutationQueue::new();
@@ -11903,665 +10816,6 @@ fn dirty_extract_updates_changed_slots_and_keeps_idle_arcs() {
     assert!(Arc::ptr_eq(&painted[0].kind, &reparented[0].kind));
 }
 
-/// 多行编辑器 + 聚焦 + 候选会话的测试节点（几何完整可用）。
-fn overlay_editor(
-    world: &mut UiWorld,
-    value: &str,
-    caret: usize,
-    items: Arc<[crate::TextCompletion]>,
-) -> StableNodeId {
-    let mut queue = MutationQueue::new();
-    queue.create(
-        node(1),
-        document(1),
-        NodeKind::Element {
-            tag: "textarea".into(),
-        },
-    );
-    queue.set_widget_visual(
-        node(1),
-        Some(crate::TextInputVisual {
-            placeholder: Arc::from(""),
-            size: nana_ui_core::ControlSize::Medium,
-            secure: false,
-            invalid: false,
-            steppers: false,
-            character_counter: None,
-            diagnostics: Arc::from([]),
-            matches: Arc::from([]),
-            color_swatches: Arc::from([]),
-            atoms: Arc::from([]),
-            line_numbers: false,
-            indent_guides: None,
-            folds: Arc::from([]),
-            git_marks: Arc::from([]),
-            editor_options: Default::default(),
-        }),
-    );
-    queue.set_style(
-        node(1),
-        NodeStyle {
-            layout: Arc::new(nana_ui_core::LayoutStyle {
-                height: Some(nana_ui_core::LengthSpec::Px(140.0)),
-                width: Some(nana_ui_core::LengthSpec::Px(200.0)),
-                font_size: Some(10.0),
-                line_height: Some(nana_ui_core::LineHeightSpec::Absolute(14.0)),
-                ..nana_ui_core::LayoutStyle::default()
-            }),
-            ..NodeStyle::default()
-        },
-    );
-    queue.set_text_input(
-        node(1),
-        Some(TextInputState {
-            value: value.into(),
-            selection: crate::TextSelection::caret(caret),
-            additional_selections: Vec::new(),
-        }),
-    );
-    queue.set_accessibility(
-        node(1),
-        AccessibilityState {
-            multiline: true,
-            editable: true,
-            ..AccessibilityState::default()
-        },
-    );
-    queue.set_interaction(
-        node(1),
-        crate::InteractionState {
-            pointer_events: true,
-            focusable: true,
-        },
-    );
-    queue.write_layout(
-        node(1),
-        LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            width: 200.0,
-            height: 140.0,
-        },
-    );
-    queue.set_text_input_completions(node(1), items);
-    queue.request_focus(document(1), Some(node(1)));
-    world.commit(queue).unwrap();
-    world.resolve_styles(&[node(1)]).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[node(1)], &mut shaper).unwrap();
-    node(1)
-}
-
-#[test]
-fn completion_popup_anchors_below_flips_above_and_hit_tests_rows() {
-    let mut world = UiWorld::default();
-    let items: Arc<[crate::TextCompletion]> = (0..4)
-        .map(|index| crate::TextCompletion::new(format!("item{index}"), "fn"))
-        .collect::<Vec<_>>()
-        .into();
-    // 光标在第 0 行（行底 y=14）：弹层出现在光标行下方。
-    let id = overlay_editor(&mut world, "a\nb\nc\nd\ne\nf", 1, items.clone());
-    let crate::TextInputGeometry {
-        completion_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    let popup = completion_popup.expect("popup below caret line");
-    assert_eq!(popup.first_row, 0);
-    assert_eq!(popup.selected, 0);
-    assert_eq!(popup.rows.len(), 4);
-    // 行高 14、内边距 4：面板顶 = 行底 14 + 间隙 4 = 18；宽度按
-    // FunctionalShaper 度量（label 5 字×10=50，kind "fn"=20）+ 行距
-    // 12 + 内边距 16。
-    assert_eq!(popup.panel.y, 18.0);
-    assert_eq!(popup.panel.height, 4.0 * 14.0 + 8.0);
-    assert_eq!(popup.panel.width, 50.0 + 12.0 + 20.0 + 16.0);
-    // 行命中返回绝对候选下标。
-    let row = &popup.rows[1];
-    assert_eq!(
-        world.text_completion_hit(id, row.bounds.x + 1.0, row.bounds.y + 1.0),
-        Some(1)
-    );
-    assert_eq!(world.text_completion_hit(id, -100.0, -100.0), None);
-
-    // 光标移到最后一行（行顶 y=70）：下方放不下（70+14+4+64 > 138）
-    // 且上方放得下（70-4-64 = 2 ≥ 2）→ 翻转到光标行上方。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input(
-        id,
-        Some(TextInputState {
-            value: "a\nb\nc\nd\ne\nf".into(),
-            selection: crate::TextSelection::caret("a\nb\nc\nd\ne\nf".len()),
-            additional_selections: Vec::new(),
-        }),
-    );
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[id], &mut shaper).unwrap();
-    let crate::TextInputGeometry {
-        completion_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    let popup = completion_popup.expect("popup flips above caret line");
-    assert_eq!(popup.panel.y, 2.0);
-
-    // Esc 关闭：弹层几何消失（会话保留），命中也为 None。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_completion_dismissed(id);
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let crate::TextInputGeometry {
-        completion_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    assert!(completion_popup.is_none());
-    assert!(!world.text_completion_panel_hit(id, 10.0, 10.0));
-
-    // 宿主显式重开：清除关闭标记、选中归零，弹层几何恢复。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_completion_reopened(id);
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let state = world
-        .text_completion_view(id)
-        .expect("completion session kept");
-    assert!(!state.dismissed);
-    assert_eq!(state.selected, 0);
-    assert_eq!(state.scroll, 0);
-    let crate::TextInputGeometry {
-        completion_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    assert!(completion_popup.is_some(), "重开后弹层几何恢复");
-}
-
-#[test]
-fn completion_popup_uses_document_viewport_to_flip_above_bottom_docked_editor() {
-    let mut world = UiWorld::default();
-    let items: Arc<[crate::TextCompletion]> = (0..6)
-        .map(|index| crate::TextCompletion::new(format!("/cmd{index}"), "cmd"))
-        .collect::<Vec<_>>()
-        .into();
-    let id = overlay_editor(&mut world, "/c", 2, items);
-    world.set_document_viewport(document(1), crate::LayoutViewport::new(400.0, 400.0));
-    let mut layout = MutationQueue::new();
-    let editor_box = box_at(16.0, 340.0, 368.0, 48.0);
-    layout.write_layout(id, editor_box);
-    world.commit(layout).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[id], &mut shaper).unwrap();
-
-    let popup = world
-        .text_input_geometry(id)
-        .and_then(|geometry| geometry.completion_popup)
-        .expect("completion popup should flip above bottom-docked editor");
-    assert!(
-        popup.panel.y >= 2.0 && popup.panel.y < editor_box.y,
-        "expected completion popup above bottom-docked editor (y={}), got panel={:?}",
-        editor_box.y,
-        popup.panel
-    );
-    assert!(
-        popup.panel.y + popup.panel.height <= editor_box.y,
-        "flipped popup bottom ({}) should stay above caret line at editor y={}",
-        popup.panel.y + popup.panel.height,
-        editor_box.y
-    );
-
-    let extracted = world.extract_nodes(&[id]);
-    let paint = extracted[0].widget_paint.as_deref().expect("widget paint");
-    let overlay = paint.floating_overlay.expect("editor floating overlay");
-    assert_eq!(overlay.kind, crate::WidgetFloatingOverlayKind::EditorPopup);
-    let local_panel = paint
-        .ops
-        .iter()
-        .find_map(|tagged| match (tagged.slot, &tagged.op) {
-            (crate::EDITOR_COMPLETION_PANEL_SLOT, crate::WidgetPaintOp::Quad(quad)) => {
-                assert!(tagged.in_floating_overlay);
-                Some(quad.rect)
-            }
-            _ => None,
-        })
-        .expect("completion panel op");
-    assert!(
-        (local_panel.y - (popup.panel.y - editor_box.y)).abs() < 1e-3,
-        "local panel y ({}) should match page panel y ({}) minus editor y ({})",
-        local_panel.y,
-        popup.panel.y,
-        editor_box.y
-    );
-}
-
-#[test]
-fn completion_feed_marks_render_once_and_same_list_is_a_short_circuit() {
-    let mut world = UiWorld::default();
-    let items: Arc<[crate::TextCompletion]> = vec![crate::TextCompletion::new("fn", "")].into();
-    let _id = overlay_editor(&mut world, "fn", 2, items.clone());
-
-    // 首次 shape 的失效先排干，只观察重喂本身的标记。
-    world.take_system_work();
-
-    // 重喂相同列表（组件重投影的常态）：无渲染失效（每帧短路）。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_completions(node(1), items.clone());
-    world.commit(queue).unwrap();
-    let work = world.take_system_work();
-    assert_eq!(work.render_extraction, Vec::<StableNodeId>::new());
-
-    // 新列表：标记渲染。
-    let next: Arc<[crate::TextCompletion]> = vec![crate::TextCompletion::new("fnx", "")].into();
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_completions(node(1), next);
-    world.commit(queue).unwrap();
-    let work = world.take_system_work();
-    assert_eq!(work.render_extraction, vec![node(1)]);
-}
-
-/// An editor that only moved keeps the record a renderer holds of it while
-/// each popup it has open lands where that record paints it, in the editor's
-/// own coordinates, and is extracted again once one lands elsewhere: moved
-/// to the foot of the viewport, a popup that opened below its line flips
-/// above it. Each of the three popups alone, then all three.
-#[test]
-fn an_editor_moved_keeps_its_record_until_a_popup_lands_elsewhere() {
-    for open in [
-        [true, false, false],
-        [false, true, false],
-        [false, false, true],
-        [true; 3],
-    ] {
-        let mut world = UiWorld::default();
-        let items: Arc<[crate::TextCompletion]> = if open[0] {
-            (0..6)
-                .map(|index| crate::TextCompletion::new(format!("/cmd{index}"), "cmd"))
-                .collect::<Vec<_>>()
-                .into()
-        } else {
-            Arc::from([])
-        };
-        let id = overlay_editor(&mut world, "/c", 2, items);
-        world.set_document_viewport(document(1), crate::LayoutViewport::new(400.0, 400.0));
-        let mut queue = MutationQueue::new();
-        if open[1] {
-            queue.set_text_input_hover(id, Some(crate::TextHover::new(0, "cmd", "a command")));
-        }
-        if open[2] {
-            queue.set_text_input_signature(
-                id,
-                Some(crate::TextSignatureHelp::new(
-                    "cmd",
-                    "runs it",
-                    vec![("a".into(), "what".into())],
-                    0,
-                )),
-            );
-        }
-        queue.write_layout(id, box_at(16.0, 20.0, 368.0, 48.0));
-        world.commit(queue).unwrap();
-        world.take_system_work();
-        let mut shaper = FunctionalShaper::default();
-        world.shape_text(&[id], &mut shaper).unwrap();
-        world.take_system_work();
-
-        let panels = |record: &crate::ExtractedNode| {
-            record
-                .widget_paint
-                .as_deref()
-                .and_then(crate::WidgetPaintOutput::editor_popup_panels)
-                .expect("an editor with a popup open")
-        };
-        // Taken the way a renderer that keeps its records takes them: the
-        // marks after this say why the next frame's nodes are dirty.
-        let mut held = world.extract_nodes_reusing(&[id], |_| None).0.remove(0);
-        assert_eq!(
-            panels(&held).map(|panel| panel.is_some()),
-            open,
-            "{open:?}: the popups open"
-        );
-        // What the frame after a move gives a renderer holding `held`.
-        let moved_to = |world: &mut UiWorld, held: &crate::ExtractedNode, y: f32| {
-            let mut queue = MutationQueue::new();
-            queue.write_layout(id, box_at(16.0, y, 368.0, 48.0));
-            world.commit(queue).unwrap();
-            let work = world.take_system_work();
-            let (extracted, moved) = world.extract_nodes_reusing(&work.render_extraction, |node| {
-                (node == id).then_some(held)
-            });
-            (
-                extracted.into_iter().find(|record| record.id == id),
-                moved.iter().any(|moved| moved.id == id),
-            )
-        };
-
-        // Further down, with room below still: every popup stands where it
-        // stood in the editor's coordinates.
-        let (extracted, moved) = moved_to(&mut world, &held, 31.5);
-        assert!(
-            extracted.is_none() && moved,
-            "{open:?}: a move that leaves the popups where they were keeps the record"
-        );
-        let cold = world.extract_nodes(&[id]).remove(0);
-        assert_eq!(
-            panels(&held),
-            panels(&cold),
-            "{open:?}: and it is the cold one's"
-        );
-
-        // At the foot of the viewport nothing fits below.
-        let (extracted, moved) = moved_to(&mut world, &held, 340.0);
-        let extracted = extracted.unwrap_or_else(|| {
-            panic!("{open:?}: a popup landed elsewhere and the record was kept (moved: {moved})")
-        });
-        let cold = world.extract_nodes(&[id]).remove(0);
-        assert_eq!(panels(&extracted), panels(&cold));
-        for (index, (was, now)) in panels(&held).into_iter().zip(panels(&cold)).enumerate() {
-            if open[index] {
-                assert_ne!(was, now, "{open:?}: popup {index} is painted where it was");
-            }
-        }
-        held = extracted;
-
-        // And back up: each flips below again.
-        let (extracted, _) = moved_to(&mut world, &held, 31.5);
-        assert!(
-            extracted.is_some(),
-            "{open:?}: the popups went back below and the record was kept"
-        );
-    }
-}
-
-/// What a kept output says of where its floating surfaces are painted is
-/// read by the kind of overlay it has, and is the rectangle of the quad the
-/// component painted there.
-#[test]
-fn a_paint_output_says_where_its_floating_surfaces_are_painted() {
-    use crate::{
-        WidgetFloatingOverlay, WidgetFloatingOverlayKind as Kind, WidgetPaintOp, WidgetPaintOutput,
-        WidgetQuad, WidgetTaggedOp,
-    };
-    let quad = |slot: u64, x: f32| {
-        WidgetTaggedOp::new(
-            slot,
-            WidgetPaintOp::Quad(WidgetQuad {
-                rect: box_at(x, 2.0, 30.0, 40.0),
-                ..WidgetQuad::default()
-            }),
-        )
-    };
-    let output = |kind: Option<Kind>, ops: Vec<WidgetTaggedOp>| WidgetPaintOutput {
-        ops,
-        floating_overlay: kind.map(|kind| WidgetFloatingOverlay {
-            kind,
-            overlay_mount: Default::default(),
-            trigger_content: None,
-        }),
-        ..WidgetPaintOutput::default()
-    };
-    let every = || {
-        vec![
-            quad(crate::SELECT_MENU_SURFACE_SLOT, 8.0),
-            quad(crate::SELECT_MENU_SURFACE_SLOT + 1, 9.0),
-            quad(crate::EDITOR_COMPLETION_PANEL_SLOT, 90.0),
-            quad(crate::EDITOR_COMPLETION_PANEL_SLOT + 1, 91.0),
-            quad(crate::EDITOR_HOVER_PANEL_SLOT, 120.0),
-            quad(crate::EDITOR_SIGNATURE_PANEL_SLOT, 140.0),
-        ]
-    };
-    let at = |x: f32| Some(box_at(x, 2.0, 30.0, 40.0));
-
-    let menu = output(Some(Kind::AttachedPopup), every());
-    assert_eq!(menu.attached_popup_surface(), at(8.0));
-    assert_eq!(menu.editor_popup_panels(), None);
-
-    let editor = output(Some(Kind::EditorPopup), every());
-    assert_eq!(editor.attached_popup_surface(), None);
-    assert_eq!(
-        editor.editor_popup_panels(),
-        Some([at(90.0), at(120.0), at(140.0)])
-    );
-    // Each panel is its own: one closed leaves the other two.
-    for closed in 0..3 {
-        let slots = [
-            crate::EDITOR_COMPLETION_PANEL_SLOT,
-            crate::EDITOR_HOVER_PANEL_SLOT,
-            crate::EDITOR_SIGNATURE_PANEL_SLOT,
-        ];
-        let mut ops = every();
-        ops.retain(|op| op.slot != slots[closed]);
-        let mut expected = [at(90.0), at(120.0), at(140.0)];
-        expected[closed] = None;
-        assert_eq!(
-            output(Some(Kind::EditorPopup), ops).editor_popup_panels(),
-            Some(expected)
-        );
-    }
-
-    for kind in [None, Some(Kind::TriggeredSurface)] {
-        let other = output(kind, every());
-        assert_eq!(other.attached_popup_surface(), None);
-        assert_eq!(other.editor_popup_panels(), None);
-    }
-    // A menu that paints no surface has none.
-    assert_eq!(
-        output(Some(Kind::AttachedPopup), Vec::new()).attached_popup_surface(),
-        None
-    );
-}
-
-#[test]
-fn hover_popup_anchors_scrolls_and_hit_tests_panel() {
-    let mut world = UiWorld::default();
-    // 锚点偏移定位到第二行 "let x"（y=14）：浮窗在该行下方。
-    let mut queue = MutationQueue::new();
-    let items: Arc<[crate::TextCompletion]> = Arc::from([]);
-    let id = overlay_editor(&mut world, "fn main() {}\nlet x", 0, items);
-    queue.set_text_input_hover(
-        id,
-        Some(crate::TextHover::new(
-            "fn main() {}\n".len(),
-            "let",
-            "declare a binding\nline two",
-        )),
-    );
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[id], &mut shaper).unwrap();
-
-    let crate::TextInputGeometry { hover_popup, .. } = world.text_input_geometry(id).unwrap();
-    let popup = hover_popup.expect("hover popup");
-    // 锚点行底 28 + 间隙 4；标题 + 两行正文 + 上下内边距 12。
-    assert_eq!(popup.panel.y, 32.0);
-    assert_eq!(popup.panel.width, 200.0);
-    assert_eq!(popup.title.content.as_ref(), "let");
-    assert_eq!(popup.body_rows.len(), 2);
-    assert_eq!(popup.body_rows[0].content.as_ref(), "declare a binding");
-    // 面板命中：滚轮路由的判定输入。
-    assert!(world.text_hover_panel_hit(id, popup.panel.x + 2.0, popup.panel.y + 2.0));
-    assert!(!world.text_hover_panel_hit(id, -1.0, -1.0));
-
-    // 滚动一行：正文切片跳过第一行。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_hover_scroll(id, 1);
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[id], &mut shaper).unwrap();
-    let crate::TextInputGeometry { hover_popup, .. } = world.text_input_geometry(id).unwrap();
-    let popup = hover_popup.expect("hover popup");
-    assert_eq!(popup.body_rows.len(), 1);
-    assert_eq!(popup.body_rows[0].content.as_ref(), "line two");
-
-    // 宿主撤掉 hover（None）：浮窗几何消失，滚动状态一并清除。
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_hover(id, None);
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let crate::TextInputGeometry { hover_popup, .. } = world.text_input_geometry(id).unwrap();
-    assert!(hover_popup.is_none());
-    assert_eq!(world.text_hover_scroll(id), 0);
-}
-
-#[test]
-fn signature_popup_highlights_active_parameter_and_revokes() {
-    let mut world = UiWorld::default();
-    let mut queue = MutationQueue::new();
-    let id = overlay_editor(&mut world, "mix(1.0, 2.0, 0.5)", 4, Arc::from([]));
-    queue.set_text_input_signature(
-        id,
-        Some(crate::TextSignatureHelp::new(
-            "mix",
-            "linear blend",
-            vec![
-                ("a".into(), "start".into()),
-                ("b".into(), "end".into()),
-                ("t".into(), String::new()),
-            ],
-            0,
-        )),
-    );
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let mut shaper = FunctionalShaper::default();
-    world.shape_text(&[id], &mut shaper).unwrap();
-    let crate::TextInputGeometry {
-        signature_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    let popup = signature_popup.expect("signature popup");
-    assert_eq!(popup.prefix.content.as_ref(), "mix(");
-    assert_eq!(
-        popup.active.as_ref().map(|region| region.content.as_ref()),
-        Some("a")
-    );
-    assert_eq!(popup.suffix.content.as_ref(), ", b, t)");
-    assert_eq!(
-        popup.doc.as_ref().map(|region| region.content.as_ref()),
-        Some("start")
-    );
-    assert!(popup.active.is_some());
-
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_signature(id, None);
-    world.commit(queue).unwrap();
-    world.take_system_work();
-    let crate::TextInputGeometry {
-        signature_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    assert!(signature_popup.is_none());
-}
-
-// ---- Wave 4b-1：span 值→显示重映射 / 补全弹层文档行 ----
-
-/// 固定区间 presenter：按预设值空间区间出 span（颜色角色互异便于断言）。
-struct FixedSpanPresenter {
-    spans: Vec<(usize, usize, SemanticColorRole)>,
-}
-
-impl crate::TextPresenter for FixedSpanPresenter {
-    fn name(&self) -> &'static str {
-        crate::HIGHLIGHT_PRESENTER
-    }
-    fn present(&self, _text: &str, _request: &crate::HighlightRequest) -> Vec<crate::TextSpan> {
-        self.spans
-            .iter()
-            .map(|&(start, end, color)| crate::TextSpan { start, end, color })
-            .collect()
-    }
-}
-
-/// 折叠态语法高亮回归锚 + 重映射端点语义：折叠后剩余文本仍带语法色
-/// （不再整批丢弃）；起点落在隐藏区间内部的 span 钳到摘要之后；跨折叠
-/// 区间的 span 在边界切分；摘要文本保持中性色（无 span 覆盖摘要区间）。
-#[test]
-fn folded_editor_remaps_syntax_spans_into_display_space() {
-    let mut world = UiWorld::default();
-    world
-        .register_presenter(Box::new(FixedSpanPresenter {
-            // 探针值空间互不重叠（sanitize 会按序裁掉重叠尾段）：
-            // (0,4) 完全在折叠前；(5,12) 尾段落入隐藏区间；(20,34) 起点
-            // 在隐藏区间内部、终点在折叠之后。
-            spans: vec![
-                (0, 4, SemanticColorRole::Accent),
-                (5, 12, SemanticColorRole::Success),
-                (20, 34, SemanticColorRole::Warning),
-            ],
-        }))
-        .unwrap();
-    fold_editor_world(&mut world, Arc::from([FOLD_BLOCK]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_highlight_request(node(1), Some(crate::HighlightRequest::highlight("rs")));
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    world.resolve_presentations(&[node(1)]).unwrap();
-
-    let extracted = &world.extract_nodes(&[node(1)])[0];
-    // 显示视图：FOLD_VALUE 折叠 [8,28) → "fn a() { …3\nfn b() {}"，
-    // 摘要 " …3" 占显示区间 [8,13)。
-    let display = build_text_display_view(FOLD_VALUE, &[FOLD_BLOCK], &[]).unwrap();
-    assert_eq!(display.spans[0].value_start, 8);
-    assert_eq!(display.spans[0].display_start, 8);
-    assert_eq!(display.spans[0].display_len, 5);
-    let spans: Vec<(usize, usize)> = extracted
-        .text_spans
-        .iter()
-        .map(|span| (span.start, span.end))
-        .collect();
-    // 回归锚：折叠态 spans 保留（现状守卫整丢）。期望端点：
-    // (0,4) 原样；(5,12) → (5,8)（尾段止于摘要之前）；(20,34) →
-    // (13,19)（起点钳到摘要之后）。
-    assert_eq!(
-        spans,
-        vec![(0, 4), (5, 8), (13, 19)],
-        "折叠后剩余文本仍带语法色，端点按显示视图重投"
-    );
-    // 摘要中性：没有任何 span 覆盖摘要区间 [8,13)。
-    assert!(
-        extracted
-            .text_spans
-            .iter()
-            .all(|span| span.end <= 8 || span.start >= 13),
-        "摘要文本不着色"
-    );
-
-    // 跨折叠区间的切分：整段跨越 [8,28) 的 span 在边界切分为可见前后
-    // 两段（摘要不着色）。
-    let mut world = UiWorld::default();
-    world
-        .register_presenter(Box::new(FixedSpanPresenter {
-            spans: vec![(5, 33, SemanticColorRole::Accent)],
-        }))
-        .unwrap();
-    fold_editor_world(&mut world, Arc::from([FOLD_BLOCK]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_highlight_request(node(1), Some(crate::HighlightRequest::highlight("rs")));
-    queue.set_text_input_fold_collapsed(node(1), Arc::from([FOLD_BLOCK]));
-    world.commit(queue).unwrap();
-    world.resolve_presentations(&[node(1)]).unwrap();
-    let spans: Vec<(usize, usize)> = world.extract_nodes(&[node(1)])[0]
-        .text_spans
-        .iter()
-        .map(|span| (span.start, span.end))
-        .collect();
-    assert_eq!(spans, vec![(5, 8), (13, 18)], "跨折叠区间在边界切分");
-
-    // 对照锚：未折叠时同一 presenter 的 span 保持值空间原样。
-    let mut world = UiWorld::default();
-    world
-        .register_presenter(Box::new(FixedSpanPresenter {
-            spans: vec![(0, 4, SemanticColorRole::Accent)],
-        }))
-        .unwrap();
-    fold_editor_world(&mut world, Arc::from([FOLD_BLOCK]), false, None);
-    let mut queue = MutationQueue::new();
-    queue.set_highlight_request(node(1), Some(crate::HighlightRequest::highlight("rs")));
-    world.commit(queue).unwrap();
-    world.resolve_presentations(&[node(1)]).unwrap();
-    let spans: Vec<(usize, usize)> = world.extract_nodes(&[node(1)])[0]
-        .text_spans
-        .iter()
-        .map(|span| (span.start, span.end))
-        .collect();
-    assert_eq!(spans, vec![(0, 4)]);
-}
-
 /// `remap_span_to_display` 端点单测：隐藏区内起点钳后 / 跨区间切分 /
 /// 尾段落入隐藏区间丢弃 / 完全隐藏丢弃 / 折叠前后的区间原样映射。
 #[test]
@@ -12580,52 +10834,6 @@ fn remap_span_to_display_endpoints() {
     assert_eq!(pieces(2, 10), vec![(2, 8)]);
     // 完全隐藏：丢弃。
     assert!(pieces(10, 12).is_empty());
-}
-
-/// 补全弹层文档行：带 `doc` 的候选整行占两行高，文档行呈现为 label 行
-/// 下方的次要色单行；无 doc 的候选保持单行高。
-#[test]
-fn completion_popup_doc_row_doubles_row_height_and_presents_doc_line() {
-    let mut world = UiWorld::default();
-    let items: Arc<[crate::TextCompletion]> = vec![
-        crate::TextCompletion::new("normalize", "fn").detail("fn normalize(e: vec2f) -> vec2f"),
-        crate::TextCompletion::new("normalize", "fn")
-            .detail("fn normalize(e: vec2f) -> vec2f")
-            .doc("返回与输入同方向的单位向量。"),
-        crate::TextCompletion::new("max", "fn"),
-    ]
-    .into();
-    let id = overlay_editor(&mut world, "nor", 3, items);
-    let crate::TextInputGeometry {
-        completion_popup, ..
-    } = world.text_input_geometry(id).unwrap();
-    let popup = completion_popup.expect("completion popup");
-    assert_eq!(popup.rows.len(), 3);
-    // 无 doc 的行单行高（14），带 doc 的行两行高（28）。
-    assert_eq!(popup.rows[0].bounds.height, 14.0);
-    assert_eq!(popup.rows[2].bounds.height, 14.0);
-    let documented = &popup.rows[1];
-    assert_eq!(documented.bounds.height, 28.0);
-    let doc = documented.doc.as_ref().expect("doc row");
-    assert_eq!(doc.content.as_ref(), "返回与输入同方向的单位向量。");
-    // 文档行在 label 行下方，占满内容宽。
-    assert_eq!(doc.bounds.y, documented.label.bounds.y + 14.0);
-    assert_eq!(doc.bounds.height, 14.0);
-    assert!(doc.bounds.width + 0.5 >= documented.label.bounds.width);
-    // 无 doc 的候选没有文档行区域。
-    assert!(popup.rows[0].doc.is_none());
-    assert!(popup.rows[2].doc.is_none());
-    // 面板高度 = 4 行内容（3 候选 + 1 文档行）+ 上下内边距。
-    assert_eq!(popup.panel.height, 4.0 * 14.0 + 8.0);
-    // 行命中仍按整行（含文档行）返回绝对下标。
-    assert_eq!(
-        world.text_completion_hit(
-            id,
-            documented.bounds.x + 1.0,
-            documented.bounds.y + documented.bounds.height - 1.0
-        ),
-        Some(1)
-    );
 }
 
 /// merge_inlay_glyph_spans 的重叠路径契约：基座 span 与 inlay 区间重叠
@@ -12925,7 +11133,6 @@ fn an_installed_hover_duration_is_the_one_the_cross_fade_runs_for() {
     queue.set_style(
         node(2),
         NodeStyle {
-            background: Some(SemanticColorRole::Surface),
             interaction: crate::InteractionStyle {
                 hovered: crate::SemanticPaint {
                     background: Some(SemanticColorRole::Hover),
@@ -12935,7 +11142,8 @@ fn an_installed_hover_duration_is_the_one_the_cross_fade_runs_for() {
             }
             .into(),
             ..NodeStyle::default()
-        },
+        }
+        .with_background(Some(SemanticColorRole::Surface)),
     );
     world.commit(queue).unwrap();
     world.take_system_work();

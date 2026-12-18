@@ -12,7 +12,7 @@ use crate::{
     View, ViewContext,
 };
 
-pub(crate) const UNBUILT: StableNodeId = match StableNodeId::new(u64::MAX) {
+pub const UNBUILT: StableNodeId = match StableNodeId::new(u64::MAX) {
     Some(id) => id,
     None => panic!("u64::MAX is a valid stable id"),
 };
@@ -253,7 +253,7 @@ impl<C: ComponentView> NodePatch for NodeBindings<C> {
 /// or conditional block rebuilding part of its container, a teleport placing
 /// its content, a node named by another ([`El::labelled_by`]) or scoped to a
 /// locale that moves ([`El::locale`]). The context keeps one per node.
-pub(crate) trait StructuralBinding: Send {
+pub trait StructuralBinding: Send {
     fn update(
         &mut self,
         cx: &mut AppContext,
@@ -264,7 +264,7 @@ pub(crate) trait StructuralBinding: Send {
 
 /// One direct entry in a host container's or fragment's child slot list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SlotItem {
+pub enum SlotItem {
     Node(StableNodeId),
     Fragment(FragmentId),
 }
@@ -406,14 +406,14 @@ pub(crate) struct SharedElementDecl {
 
 /// What a build leaves for the [`AppContext`] to own once it commits.
 #[derive(Default)]
-pub(crate) struct ViewParts {
+pub struct ViewParts {
     pub(crate) nodes: Vec<(
         StableNodeId,
         EffectKey,
         Box<dyn NodePatch>,
         Option<&'static ViewSource>,
     )>,
-    pub(crate) structural: Vec<(StableNodeId, EffectKey, Box<dyn StructuralBinding>)>,
+    pub structural: Vec<(StableNodeId, EffectKey, Box<dyn StructuralBinding>)>,
     pub(crate) fragments: Vec<FragmentDecl>,
     pub(crate) host_slots: Vec<(StableNodeId, Vec<SlotItem>)>,
     /// Scopes disposed when the node leaves the world.
@@ -465,10 +465,10 @@ enum ViewTask {
     ClearPendingKey,
 }
 
-pub(crate) struct ViewState {
-    pub(crate) tag: u64,
+pub struct ViewState {
+    pub tag: u64,
     levels: Vec<Level>,
-    pub(crate) parts: ViewParts,
+    pub parts: ViewParts,
     /// A [`keyed`] key waiting for the next unkeyed root at this level.
     pending_key: Option<Cow<'static, str>>,
     /// Where a detached build's roots are keyed: the container a structural
@@ -516,8 +516,8 @@ impl ViewState {
 /// Lowers views into a [`UiBuilder`] batch. Views reach it only through
 /// [`IntoView`].
 pub struct ViewBuilder<'u, 'a, 's> {
-    pub(crate) ui: &'u mut UiBuilder<'a>,
-    pub(crate) st: &'s mut ViewState,
+    pub ui: &'u mut UiBuilder<'a>,
+    pub st: &'s mut ViewState,
 }
 
 impl<'a> ViewBuilder<'_, 'a, '_> {
@@ -546,7 +546,8 @@ impl<'a> ViewBuilder<'_, 'a, '_> {
     /// Create `component` as a root of this level: keyed under the current
     /// parent, or, in a slot, detached for the composite that places it. A
     /// component's key ([`keyed`]) names its root over the root's own.
-    pub(crate) fn place<C: ComponentView>(
+    #[doc(hidden)]
+    pub fn place<C: ComponentView>(
         &mut self,
         key: Option<Cow<'static, str>>,
         component: C,
@@ -1854,7 +1855,8 @@ impl<C: ComponentView> El<C> {
     /// Build this element as the container of a structural view, which
     /// builds the children under it itself: the node with its classes,
     /// bindings and events, and no slots. `None` when the build failed.
-    pub(crate) fn place(self, vb: &mut ViewBuilder<'_, '_, '_>) -> Option<Entity<C>> {
+    #[doc(hidden)]
+    pub fn place(self, vb: &mut ViewBuilder<'_, '_, '_>) -> Option<Entity<C>> {
         debug_assert!(
             self.slots.is_empty()
                 && C::BEHAVIOR.slot_assembler.is_none()

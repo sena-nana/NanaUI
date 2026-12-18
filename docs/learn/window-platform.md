@@ -48,12 +48,12 @@ flowchart LR
 | `WindowSurfacePreference` | `crates/nana-ui-platform/src/window.rs` | 每窗口呈现目标偏好：`Auto` / `NativeWindow` / `Composition` / `RequireComposition` |
 | `MousePassthroughMode` | `crates/nana-ui-platform/src/window.rs` | 鼠标穿透模式：`Off` / `Passthrough`（整窗穿透）/ `Forward`（透明空白处穿透、控件处恢复） |
 | `MaterialEffect` / `MaterialOutcome` | `crates/nana-window/src/material.rs` | 系统材质申请枚举与实际生效结果（含显式回退原因 `MaterialFallback`） |
-| `NonClientRenderingStrategy` | `crates/nana-window/src/chrome.rs` | Windows 无框透明窗口策略：`StripFrameStyles`（默认）/ `SuppressNonClientRendering` |
-| `ResolvedWindowPresentation` | `crates/nana-ui/src/presentation.rs` | 单扇窗口的最终结算呈现状态：有效材质 + alpha 模式 + 呈现目标 + chrome + 阴影 |
-| `WindowHandle` | `crates/nana-ui/src/window_service.rs` | 可跨线程克隆发送的窗口控制句柄（内部通过有界通道排队回窗口线程） |
+| `NonClientRenderingStrategy` | `crates/nana-window/src/chrome/mod.rs` | Windows 无框透明窗口策略：`StripFrameStyles`（默认）/ `SuppressNonClientRendering` |
+| `ResolvedWindowPresentation` | `crates/nana-ui-renderer/src/presentation.rs` | 单扇窗口的最终结算呈现状态：有效材质 + alpha 模式 + 呈现目标 + chrome + 阴影 |
+| `WindowHandle` | `crates/nana-ui-headless/src/window_service.rs` | 可跨线程克隆发送的窗口控制句柄（内部通过有界通道排队回窗口线程） |
 | `Underlay` | `crates/nana-window/src/underlay.rs` | `WindowRole::Underlay` 贴底伴生原生窗口绑定 |
 | `WebSurface` / `WebFrame` | `crates/nana-window/src/web_surface.rs` | 无头网页引擎实例与其后台捕获的 RGBA8 帧 |
-| `NativeSplash` | `crates/nana-window/src/splash.rs` | 两阶段启动的独立原生 Splash 窗口与系统合成器动画 |
+| `NativeSplash` | `crates/nana-window/src/splash/mod.rs` | 两阶段启动的独立原生 Splash 窗口与系统合成器动画 |
 
 ## 内部结构
 
@@ -67,12 +67,12 @@ flowchart LR
 ### 2. 原生材质、Win32 无框 Chrome 守卫与贴底伴生窗口（`Underlay`）
 
 - **系统材质（`crates/nana-window/src/material.rs`）**：`MaterialEffect` 涵盖 `Solid`、`Transparent`、`Vibrancy`、`Mica`、`Acrylic`。调用 `apply_system_material`在切换材质前必定先清除旧效果，失败时立即回退至不透明实色并返回 `MaterialFallback::{PlatformDoesNotProvideNativeMaterial, NativeMaterialUnavailable}`，绝不静默改试另一种材质。
-- **Windows 无框透明窗口与样式守卫（`crates/nana-window/src/chrome.rs`）**：在 Windows 上，只要 `HWND` 保留了 `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU` 样式位，DWM 就会在客户区下方绘制原生标题栏与边框——不透明窗口能盖住它，但透明或圆角窗口就会透出底下的原生白边（`chrome.rs`）。因此默认采用 `NonClientRenderingStrategy::StripFrameStyles` 剥离这三个框架样式位，并通过 Win32 窗口子类在 `DefSubclassProc` 之后拦截 `WM_STYLECHANGING` 维持掩码不被系统操作冲掉；客户区外沿 `8 px` 缩放与标题栏拖拽则由 `LiveFrameResize` / `LiveFrameMove` 接管。macOS 侧则提供 `set_present_transaction`（将 Metal 呈现锁入 Core Animation 事务防抖）与 `place_native_window_controls`（将原生红绿灯按钮精确对齐到自绘标题栏矩形）。
+- **Windows 无框透明窗口与样式守卫（`crates/nana-window/src/chrome/mod.rs`）**：在 Windows 上，只要 `HWND` 保留了 `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU` 样式位，DWM 就会在客户区下方绘制原生标题栏与边框——不透明窗口能盖住它，但透明或圆角窗口就会透出底下的原生白边（`chrome/mod.rs`）。因此默认采用 `NonClientRenderingStrategy::StripFrameStyles` 剥离这三个框架样式位，并通过 Win32 窗口子类在 `DefSubclassProc` 之后拦截 `WM_STYLECHANGING` 维持掩码不被系统操作冲掉；客户区外沿 `8 px` 缩放与标题栏拖拽则由 `LiveFrameResize` / `LiveFrameMove` 接管。macOS 侧则提供 `set_present_transaction`（将 Metal 呈现锁入 Core Animation 事务防抖）与 `place_native_window_controls`（将原生红绿灯按钮精确对齐到自绘标题栏矩形）。
 - **贴底伴生窗口（`Underlay`，`crates/nana-window/src/underlay.rs`）**：`WindowRole::Underlay` 创建一个紧贴在父窗口正下方的普通顶层原生窗口，拥有独立的 Surface 与窗口标题，不接收输入也不抢焦点（`window.rs`），使 OBS 等录屏工具可以单独捕获底层实时画面而不录进上层透明 UI 面板。父窗口是唯一的几何权威，宿主在父窗口几何、模式、焦点或显隐变化时调用 `Underlay::sync`（不在每帧渲染时调用，避免 macOS Window Server 往返开销，`underlay.rs`）。
 
 ### 3. 单一呈现结算真相：`ResolvedWindowPresentation`
 
-`ResolvedWindowPresentation`（`crates/nana-ui/src/presentation.rs`）将材质协商结果、Surface alpha 模式、呈现目标（普通交换链 vs DirectComposition）与客户区 chrome **一次性原子结算**。若透明材质降级为实色，客户区 chrome 同步按实色衍生，绝不会出现「画面渲染以为是不透明实色，原生边框却处于透明无框状态」的撕裂。
+`ResolvedWindowPresentation`（`crates/nana-ui-renderer/src/presentation.rs`）将材质协商结果、Surface alpha 模式、呈现目标（普通交换链 vs DirectComposition）与客户区 chrome **一次性原子结算**。若透明材质降级为实色，客户区 chrome 同步按实色衍生，绝不会出现「画面渲染以为是不透明实色，原生边框却处于透明无框状态」的撕裂。
 
 ### 4. 为什么原始窗口句柄永远不出边界（三道防线）
 
@@ -86,7 +86,7 @@ flowchart LR
 
 - **菜单栏双通道**：应用声明一份 `nana_ui_core::MenuBar` 模型。在 macOS 上可通过 `WindowHandle::set_menu_bar` 安装为系统顶部原生菜单栏；在自绘标题栏或 Linux 等无原生菜单的平台上，则使用 Runtime 的 [`AppMenuBar`](/components/app-menu-bar) 组件在界面内绘制。两条通道的选中项 ID 统一汇入 `nana-ui-core` 的 `push_menu_activation` / `take_menu_activations` 队列。
 - **系统文件对话框**：`PathField` 等控件仅发出 `BrowseRequested`，宿主调用原生对话框并在完成后投递 `WindowEvent::FileDialogCompleted`（用户取消时返回空路径列表而非错误，`window.rs`）。
-- **原生启动窗（`NativeSplash`）**：位于 `crates/nana-window/src/splash.rs`，在 GPU 设备就绪前展示独立无激活窗口并由系统合成器驱动动画，待主窗口接管帧 `present` 确认后无缝撤下（详见 [两阶段启动](/reference/startup)）。
+- **原生启动窗（`NativeSplash`）**：位于 `crates/nana-window/src/splash/mod.rs`，在 GPU 设备就绪前展示独立无激活窗口并由系统合成器驱动动画，待主窗口接管帧 `present` 确认后无缝撤下（详见 [两阶段启动](/reference/startup)）。
 
 ### 6. 无头网页生产者：`WebSurface`
 
@@ -101,10 +101,10 @@ flowchart LR
 | `crates/nana-ui-platform/src/window_shadow.rs` | `WindowShadow` 窗口级阴影合同 |
 | `crates/nana-window/src/lib.rs` | 原生窗口支持导出、`skip_taskbar`、`show_without_activation`、`settle_layered_window` |
 | `crates/nana-window/src/material.rs` | `MaterialEffect`、`MaterialOutcome`、`MaterialFallback` 与平台材质能力探测 |
-| `crates/nana-window/src/chrome.rs` | 无框窗口样式剥离、`WM_STYLECHANGING` 守卫子类、红绿灯定位与边缘拖拽缩放 |
-| `crates/nana-window/src/{underlay,pointer,splash,menu,file_dialog,size_move}.rs` | 贴底伴生窗、指针安全换算、原生 Splash、菜单安装、文件对话框与实尺寸移动 |
+| `crates/nana-window/src/chrome/mod.rs` | 无框窗口样式剥离、`WM_STYLECHANGING` 守卫子类、红绿灯定位与边缘拖拽缩放 |
+| `crates/nana-window/src/{underlay,pointer,menu,file_dialog,size_move}.rs` 与 `splash/` | 贴底伴生窗、指针安全换算、原生 Splash、菜单安装、文件对话框与实尺寸移动 |
 | `crates/nana-window/src/web_surface.rs` | 无头 `WebSurface` 描述符、命令、事件与后台帧接收器 |
-| `crates/nana-ui/src/{window_service,presentation}.rs` | `WindowService` / `WindowHandle` 跨线程队列与 `ResolvedWindowPresentation` |
+| `crates/nana-ui-headless/src/window_service.rs` 与 `crates/nana-ui-renderer/src/presentation.rs` | `WindowService` / `WindowHandle` 跨线程队列与 `ResolvedWindowPresentation` |
 
 ## 延伸阅读
 

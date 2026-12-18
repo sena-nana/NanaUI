@@ -39,8 +39,8 @@ ALLOWED_TEST_BINS = {
     ("component-gallery", "ui-benchmark"),
     ("component-gallery", "ui-snapshots"),
     ("nana-ui", "nana-gpu-scene-benchmark"),
-    ("nana-ui-scene", "nana-dirty-frame-benchmark"),
-    ("nana-ui-scene", "nana-text-edit-benchmark"),
+    ("nana-ui", "nana-dirty-frame-benchmark"),
+    ("nana-ui", "nana-text-edit-benchmark"),
     ("native-rhi-probe", "native-rhi-probe"),
 }
 
@@ -50,7 +50,7 @@ ALLOWED_TEST_EXAMPLES = {
     ("nana-ui", "web-output-producer"),
 }
 
-SCAN_ROOTS = ("crates", "examples", "tools", "third_party")
+SCAN_ROOTS = ("crates", "examples", "platform", "tools", "third_party")
 
 
 def load_cargo_metadata(root: Path = ROOT) -> dict:

@@ -13,7 +13,7 @@ use super::{AppContext, FrameworkError};
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
-pub(crate) enum InlineLen {
+pub enum InlineLen {
     L0 = 0,
     L1 = 1,
     L2 = 2,
@@ -57,7 +57,7 @@ impl InlineLen {
 
 /// Compact assembly key: stores UTF-8 strings up to 14 bytes inline in 16 B total.
 #[derive(Clone)]
-pub(crate) enum AssemblyKey {
+pub enum AssemblyKey {
     Inline { len: InlineLen, buf: [u8; 14] },
     Shared(Arc<String>),
 }
@@ -66,7 +66,7 @@ const _: () = assert!(std::mem::size_of::<AssemblyKey>() == 16);
 
 impl AssemblyKey {
     #[inline]
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Inline { len, buf } => {
                 let n = (*len as usize).min(14);
@@ -76,7 +76,7 @@ impl AssemblyKey {
         }
     }
 
-    pub(crate) fn auto_kind(kind: &'static str, index: usize) -> Self {
+    pub fn auto_kind(kind: &'static str, index: usize) -> Self {
         let mut buf = [0u8; 14];
         let mut cursor = std::io::Cursor::new(&mut buf[..]);
         if write!(cursor, "#{kind}-{index}").is_ok() {
@@ -377,7 +377,6 @@ impl AppContext {
     }
 
     /// Every keyed child of `parent`, with its key, in no particular order.
-    #[cfg(any(feature = "area-layout", feature = "property-grid"))]
     pub(crate) fn assembled_children(
         &self,
         parent: StableNodeId,
@@ -704,7 +703,7 @@ fn each_once(ordered: &[StableNodeId], positions: &[Option<usize>], kept: usize)
         })
 }
 
-pub(crate) fn reconcile_child_order(
+pub fn reconcile_child_order(
     parent: StableNodeId,
     ordered: &[StableNodeId],
     world: &crate::UiWorld,

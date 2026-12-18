@@ -192,7 +192,7 @@ impl Default for DiagnosticsConfig {
             metrics: true,
             ring_capacity: 2048,
             fault_ring_capacity: 64,
-            poll_interval: Duration::from_millis(50),
+            poll_interval: Duration::from_millis(1000),
             flight_window: Duration::from_secs(60),
             flight_bytes: 4 * 1024 * 1024,
             batch_bytes: 64 * 1024,

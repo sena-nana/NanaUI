@@ -3,14 +3,11 @@ use super::{
     TextArea, TextDeleteKind, TextEditorKind, TextInputState, TextSelection, TextSelectionDrag,
 };
 use crate::text_editing::{
-    CursorEdit, TextCaretIntent, TextLineDirection, TextReplacement, atoms_in, auto_indent_newline,
-    auto_pair_edit, caret_focus, caret_offset_at_point, delete_backward_atoms,
-    delete_forward_atoms, delete_lines, delete_to_line_end_atoms, delete_to_line_start_atoms,
-    delete_word_backward_atoms, delete_word_forward_atoms, duplicate_lines,
-    expand_range_over_atoms, indent_selection, join_lines, logical_line_range,
-    matching_bracket_pair, move_lines, moved_selection, outdent_selection, page_caret_focus,
-    page_caret_focus_logical, snap_moved_caret, snap_pointer_caret, sort_lines,
-    toggle_line_comment, transform_selection_case, vertical_caret_focus,
+    CursorEdit, TextCaretIntent, TextReplacement, atoms_in, auto_indent_newline, caret_focus,
+    caret_offset_at_point, delete_backward_atoms, delete_forward_atoms, delete_to_line_end_atoms,
+    delete_to_line_start_atoms, delete_word_backward_atoms, delete_word_forward_atoms,
+    expand_range_over_atoms, logical_line_range, moved_selection, page_caret_focus,
+    page_caret_focus_logical, snap_moved_caret, snap_pointer_caret, vertical_caret_focus,
     vertical_caret_focus_logical, word_range_at,
 };
 use crate::{MutationQueue, ScrollOffset, TextAtomSpan, TextContent, TextShapeConstraints};
@@ -835,257 +832,6 @@ impl AppContext {
         )
     }
 
-    /// Apply code-editor auto-pairing for a typed character. `Ok(false)`
-    /// means the character was not consumed and should type normally.
-    pub fn code_edit_typed(
-        &mut self,
-        document: DocumentId,
-        typed: char,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if focused.code_editing.is_none() || !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Typing,
-            |value, selection, _| auto_pair_edit(value, selection, typed).map(CursorEdit::Span),
-        )
-    }
-
-    /// Indent (`Tab`) or outdent (`Shift+Tab`) the focused code editor.
-    pub fn code_edit_indent(
-        &mut self,
-        document: DocumentId,
-        outdent: bool,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        let Some(code) = focused.code_editing else {
-            return Ok(false);
-        };
-        if !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        let unit = code.indent_unit.to_string();
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = if outdent {
-                    outdent_selection(value, selection, &unit)?
-                } else {
-                    indent_selection(value, selection, &unit)?
-                };
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Toggle line comments across the selections of the focused code editor.
-    pub fn code_edit_toggle_comment(
-        &mut self,
-        document: DocumentId,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        let Some(code) = focused.code_editing else {
-            return Ok(false);
-        };
-        if !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        let prefix = code.comment_prefix.to_string();
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = toggle_line_comment(value, selection, &prefix)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Move the block of lines each selection touches up or down one line,
-    /// with each selection following its moved text. `Ok(false)` means there
-    /// is no focused multiline editor or no block can move.
-    pub fn move_focused_text_lines(
-        &mut self,
-        document: DocumentId,
-        direction: TextLineDirection,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.multiline || !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = move_lines(value, selection, direction)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Duplicate the block of lines each selection touches on the line below
-    /// and select each copy.
-    pub fn duplicate_focused_text_lines(
-        &mut self,
-        document: DocumentId,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.multiline || !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = duplicate_lines(value, selection)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Delete the block of lines each selection touches, including one
-    /// adjacent newline.
-    pub fn delete_focused_text_lines(
-        &mut self,
-        document: DocumentId,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.multiline || !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Delete,
-            |value, selection, _| {
-                let (next, selection) = delete_lines(value, selection)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Join the lines each selection touches into one line (single-space
-    /// seams, following lines' indentation removed).
-    pub fn join_focused_text_lines(
-        &mut self,
-        document: DocumentId,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.multiline || !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = join_lines(value, selection)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Uppercase (`upper`) or lowercase every selection of the focused editor.
-    pub fn transform_focused_text_case(
-        &mut self,
-        document: DocumentId,
-        upper: bool,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = transform_selection_case(value, selection, upper)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Sort the lines each selection touches by byte order, optionally
-    /// descending and dropping repeated rows. Sorting is a host command-panel
-    /// action; no default key binding routes here.
-    pub fn sort_focused_text_lines(
-        &mut self,
-        document: DocumentId,
-        descending: bool,
-        unique: bool,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.multiline || !focused.accepts_input {
-            return Ok(false);
-        }
-        self.text_edit.caret_goal_x = None;
-        self.edit_editor_multi(
-            focused.node,
-            crate::TextEditOrigin::Structural,
-            |value, selection, _| {
-                let (next, selection) = sort_lines(value, selection, descending, unique)?;
-                Some(CursorEdit::Transform { next, selection })
-            },
-        )
-    }
-
-    /// Move the caret of the focused editor onto the bracket matching the
-    /// one adjacent to the caret (`()[]{}`, nesting-aware).
-    /// Selection-only move: no change event is emitted. `Ok(false)` means
-    /// there is no focused editor or no adjacent bracket pair.
-    pub fn goto_focused_text_matching_bracket(
-        &mut self,
-        document: DocumentId,
-    ) -> Result<bool, FrameworkError> {
-        let Some(focused) = self.focused_text_editor(document) else {
-            return Ok(false);
-        };
-        if !focused.accepts_selection {
-            return Ok(false);
-        }
-        let state = self.editor_state(focused.node)?;
-        let Some((open, close)) = matching_bracket_pair(&state.value, state.selection.focus) else {
-            return Ok(false);
-        };
-        let target = if state.selection.focus <= open {
-            close
-        } else {
-            open
-        };
-        self.text_edit.caret_goal_x = None;
-        self.write_editor_selection(
-            focused.node,
-            moved_selection(state.selection, target, false),
-        )
-    }
-
     /// Place or extend the selection of the focused editor from a pointer
     /// press. Single presses set the caret, Shift extends, double clicks
     /// select the word, triple clicks select the line. An Alt+click
@@ -1118,7 +864,12 @@ impl AppContext {
         // A press on a numeric field's spinner steps the value
         // ([`Self::press_number_stepper`]). The editor still owns the press,
         // so nothing else starts a selection there, but it places no caret.
-        if focused.is_numeric() && self.on_number_stepper(node, x, y) {
+        if focused.is_numeric()
+            && self
+                .capabilities
+                .get::<crate::framework::hooks::NumericStepOps>()
+                .is_some_and(|ops| (ops.on_stepper)(self, node, x, y))
+        {
             self.text_edit.text_pointer_drag = None;
             // A spinner press between two text presses breaks their click
             // run: they are two single clicks, not a double click.
@@ -1156,7 +907,14 @@ impl AppContext {
             && let Some(row) = self.world.text_completion_hit(node, x, y)
         {
             self.text_edit.text_pointer_drag = None;
-            return self.accept_focused_text_completion(document, Some(row));
+            return match self
+                .capabilities
+                .get::<crate::framework::hooks::CodeEditorOps>()
+                .copied()
+            {
+                Some(ops) => (ops.accept_focused_completion)(self, document, Some(row)),
+                None => Ok(false),
+            };
         }
         // minimap 竖条交互：条内按下即消费（任何修饰键与连击计数）——
         // 视口滚动到点击行居中的位置并进入拖拽跟随，不移动光标、不产生
@@ -1200,7 +958,14 @@ impl AppContext {
                 .text_fold_view_state(node)
                 .map(|state| state.collapsed.contains(&fold))
                 .unwrap_or(false);
-            return self.set_node_text_fold(node, fold, !collapsed);
+            return match self
+                .capabilities
+                .get::<crate::framework::hooks::CodeEditorOps>()
+                .copied()
+            {
+                Some(ops) => (ops.set_node_text_fold)(self, node, fold, !collapsed),
+                None => Ok(false),
+            };
         }
         // 命中换算与拖选共用同一条 offset 路径（折叠视图按显示空间命中
         // 后映射回值空间）。
@@ -1702,15 +1467,16 @@ impl AppContext {
         )
     }
 
-    /// 取消拖拽移动选中（Esc）。仅当拖拽属于该文档的聚焦编辑器时消费。
-    pub fn cancel_focused_text_selection_drag(&mut self, document: DocumentId) -> bool {
-        let Some(drag) = &self.text_edit.text_selection_drag else {
+    pub(in crate::framework) fn cancel_focused_text_selection_drag(
+        &mut self,
+        document: DocumentId,
+    ) -> bool {
+        let Some(drag) = self.text_edit.text_selection_drag else {
             return false;
         };
-        let node = drag.node;
         let owns = self
             .focused_text_editor(document)
-            .is_some_and(|focused| focused.node == node);
+            .is_some_and(|focused| focused.node == drag.node);
         self.clear_text_selection_drag();
         owns
     }
@@ -1805,6 +1571,29 @@ impl AppContext {
             offset: snapped,
             affinity,
         }))
+    }
+
+    pub fn select_focused_text_range(
+        &mut self,
+        document: DocumentId,
+        start: usize,
+        end: usize,
+    ) -> Result<bool, FrameworkError> {
+        let Some(focused) = self.focused_text_editor(document) else {
+            return Ok(false);
+        };
+        let state = self.editor_state(focused.node)?;
+        let start = clamp_focus(&state.value, start);
+        let end = clamp_focus(&state.value, end);
+        self.text_edit.caret_goal_x = None;
+        if let Some(ops) = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied()
+        {
+            (ops.unfold_text_folds_containing)(self, focused.node, &[start, end])?;
+        }
+        self.write_editor_selections(focused.node, TextSelection::new(start, end), Vec::new())
     }
 
     /// The byte offset a document point lands on in the focused plain

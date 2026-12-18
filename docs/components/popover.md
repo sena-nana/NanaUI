@@ -81,7 +81,7 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 `.alignment` 用 `PopoverAlignment`。
 
-放不下首选一侧、对侧放得下时翻到对侧，再收进视口。
+放不下首选一侧、对侧放得下时翻到对侧，再收进视口；若两侧仍超出视口，选空间较大的一侧并将高度限制在可用视口内，框架自动以内部纵向滚动区承接内容（滚轮不会穿透到底层页面滚动，关后重开或整层替换会回到顶部）。
 
 `.viewport_inset(px)` 在收进视口后仍给浮层留出距各边的安全距离；负值和非有限值按 0，默认 0。`ActionMenu` 同样转发。
 
@@ -146,6 +146,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `.hover_open_delay` | `Option<Duration>` | 可选悬停意图延迟（默认 `None`，仅点击打开）；设为 `Some(delay)` 时悬停到达延迟自动打开，并沿用 `HoverCard` 跨缝隙悬停保活，同时保留点击切换与 Escape / 点外面关闭 |
 | `.hover_close_delay` | `Duration` | 悬停打开后，指针离开触发器与面板表面的关闭容差时长 |
 | `.hover_suppressed` | `bool` | 暂时抑制悬停自动打开（例如拖拽或快速甩鼠期间），不影响点击打开；视图层可用 `.hover_suppressed(..)` 绑定 |
+| `.hover_flick_velocity` | `Option<f32>` | 悬停速度阈值（`px/s`）；指针瞬时移动速度超过该阈值时抑制悬停自动打开，避免快速扫过触发误弹 |
+| `bare_surface` / `bare_trigger` / `toggle_on_activate` | `bool` | 可选去底面表面、去静息触发器底框以及点击触发器是否切换开关；同样暴露在 `view::popover()` 与 `fields::popover::*` |
 
 ## 事件
 
@@ -164,6 +166,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | --- | --- |
 | `.children` | 面板里的条目 |
 | `.trigger(view)` | 对应 `Popover::trigger_content`。触发器自己的子节点，面板关着也显示，不算面板条目。里面只做显示，不要放可按的控件 |
+
+也可以直接使用声明式入口 `nana_ui::runtime::view::popover()` 与 `fields::popover::*` 属性写入器。
 
 ## 参见
 

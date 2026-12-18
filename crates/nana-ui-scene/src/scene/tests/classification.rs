@@ -1,7 +1,7 @@
 //! What each classification of a kept record decides, one scenario a read:
 //! built cold, and again after a delta that re-extracts only part of the tree.
 
-use nana_ui_runtime::scene_contract::{
+use nana_ui_scene_ir::{
     ExtractedLayout, VisualParent, WidgetFloatingOverlay, WidgetFloatingOverlayKind,
     WidgetModalFrame, WidgetPaintOutput,
 };
@@ -57,7 +57,7 @@ fn menu(mut node: ExtractedNode, trigger_content: Option<u64>) -> ExtractedNode 
             overlay_mount: nana_ui_core::OverlayMount::TopLayer,
             trigger_content: trigger_content.map(id),
         }),
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+        ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
     }));
     node
 }
@@ -69,7 +69,7 @@ fn hung_from(mut node: ExtractedNode, clip_parent: u64) -> ExtractedNode {
         clip_parent: Some(id(clip_parent)),
         scroll_metrics: None,
         atomic_inline: false,
-        sticky_boxes: nana_ui_runtime::StickyBoxes {
+        sticky_boxes: nana_ui_scene_ir::StickyBoxes {
             padding_box: node.layout,
             content_box: node.layout,
             scroll_extent: node.layout,
@@ -333,7 +333,7 @@ fn an_inline_overlay_a_menu_places_hangs_from_the_menus_surface() {
                 overlay_mount: nana_ui_core::OverlayMount::Inline,
                 trigger_content: None,
             }),
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+            ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
         }));
         select
     };
@@ -377,7 +377,7 @@ fn a_box_that_starts_or_stops_cutting_each_child_cuts_it_in_that_delta() {
                 body: surface,
                 body_root: None,
             }),
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+            ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
         }));
         host
     };
@@ -545,7 +545,7 @@ fn a_box_a_move_lets_out_of_its_scroller_stays_put_when_the_scroller_scrolls() {
         let [_, _, held] = scrolled_tree(after, 0.0);
         scene.apply_delta_with_moves(
             [],
-            [nana_ui_runtime::scene_contract::ExtractedMove {
+            [nana_ui_scene_ir::ExtractedMove {
                 id: held.id,
                 layout: held.layout,
                 // Measured from the page, as the record's frame says.
@@ -582,9 +582,9 @@ fn framed<const N: usize>(mut nodes: [ExtractedNode; N]) -> [ExtractedNode; N] {
             Some((_, origin)) => {
                 node.local_layout.x -= origin[0];
                 node.local_layout.y -= origin[1];
-                nana_ui_runtime::LayoutFrame::Parent
+                nana_ui_scene_ir::LayoutFrame::Parent
             }
-            None => nana_ui_runtime::LayoutFrame::Page,
+            None => nana_ui_scene_ir::LayoutFrame::Page,
         };
     }
     nodes
@@ -640,7 +640,7 @@ fn a_box_moved_under_a_moved_box_is_culled_where_both_moves_leave_it() {
         let [_, outer, _, inner, _] = after();
         scene.apply_delta_with_moves(
             [],
-            [outer, inner].map(|node| nana_ui_runtime::scene_contract::ExtractedMove {
+            [outer, inner].map(|node| nana_ui_scene_ir::ExtractedMove {
                 id: node.id,
                 layout: node.layout,
                 local_layout: node.local_layout,
@@ -669,7 +669,7 @@ fn nearest_modal_menu(mut node: ExtractedNode) -> ExtractedNode {
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             trigger_content: None,
         }),
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+        ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
     }));
     node
 }
@@ -716,7 +716,7 @@ fn hung_tree(host: Host, hung: Hung) -> Vec<ExtractedNode> {
             overlay_mount: nana_ui_core::OverlayMount::TopLayer,
             trigger_content: None,
         }),
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+        ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
     }));
     let outside = raised(
         tinted(boxed(6, Some(1), &[8], [22.0, 32.0, 30.0, 20.0]), 0.7),

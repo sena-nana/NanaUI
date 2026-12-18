@@ -845,14 +845,11 @@ fn head_tree(nodes: usize, document: DocumentId) -> MutationQueue {
 
 /// An inherited paint change at the head: every descendant re-resolves.
 fn head_style(alternate: bool) -> NodeStyle {
-    NodeStyle {
-        foreground: Some(if alternate {
-            nana_ui_core::SemanticColorRole::Accent
-        } else {
-            nana_ui_core::SemanticColorRole::Muted
-        }),
-        ..NodeStyle::default()
-    }
+    NodeStyle::default().foreground(if alternate {
+        nana_ui_core::SemanticColorRole::Accent
+    } else {
+        nana_ui_core::SemanticColorRole::Muted
+    })
 }
 
 fn run_systems(context: &mut AppContext, document: DocumentId, work: &SystemWork) {

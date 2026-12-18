@@ -455,11 +455,11 @@ pub(super) fn hit_test_for_edge(edge: FrameResizeEdge) -> usize {
 const fn dwm_corner_preference(rounded_corners: bool) -> i32 {
     #[cfg(target_os = "windows")]
     {
-        use windows_sys::Win32::Graphics::Dwm::{DWMWCP_DONOTROUND, DWMWCP_ROUND};
+        use windows::Win32::Graphics::Dwm::{DWMWCP_DONOTROUND, DWMWCP_ROUND};
         if rounded_corners {
-            DWMWCP_ROUND
+            DWMWCP_ROUND.0
         } else {
-            DWMWCP_DONOTROUND
+            DWMWCP_DONOTROUND.0
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -507,9 +507,9 @@ mod tests {
     fn overlay_shape_requests_square_corners() {
         #[cfg(target_os = "windows")]
         {
-            use windows_sys::Win32::Graphics::Dwm::{DWMWCP_DONOTROUND, DWMWCP_ROUND};
-            assert_eq!(dwm_corner_preference(true), DWMWCP_ROUND);
-            assert_eq!(dwm_corner_preference(false), DWMWCP_DONOTROUND);
+            use windows::Win32::Graphics::Dwm::{DWMWCP_DONOTROUND, DWMWCP_ROUND};
+            assert_eq!(dwm_corner_preference(true), DWMWCP_ROUND.0);
+            assert_eq!(dwm_corner_preference(false), DWMWCP_DONOTROUND.0);
         }
         #[cfg(not(target_os = "windows"))]
         {

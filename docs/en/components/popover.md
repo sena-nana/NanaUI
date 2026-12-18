@@ -81,7 +81,7 @@ Popover::new().trigger_icon(Icon::Add, "More").trigger_style(round)
 
 `.alignment` takes a `PopoverAlignment`.
 
-When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport.
+When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport. If neither side can fit the full panel, layout chooses the roomier side and caps the panel to the available viewport while wrapping body content in a framework-managed vertical scroll area (wheel events do not leak to background scroll views; reopening or replacing a level resets scroll to the top).
 
 `.viewport_inset(px)` keeps a minimum safe distance from every viewport edge after that clamp; negative and non-finite values read as 0, and the default is 0. `ActionMenu` forwards it as well.
 
@@ -146,6 +146,8 @@ Use `Popover` whenever the panel fits inside the window.
 | `.hover_open_delay` | `Option<Duration>` | Optional hover-intent dwell (`None` by default, click-only); when `Some(delay)`, hovering for `delay` opens the surface with `HoverCard`-style gap bridging while preserving click-toggle, Escape, and outside-click dismissal |
 | `.hover_close_delay` | `Duration` | Grace period after the pointer leaves both trigger and surface before a hover-opened popover closes |
 | `.hover_suppressed` | `bool` | Temporarily suppresses hover-intent opening (e.g. during drags or fast pointer sweeps) without disabling click activation; bindable in views via `.hover_suppressed(..)` |
+| `.hover_flick_velocity` | `Option<f32>` | Optional pointer speed threshold (`px/s`) above which hover-intent opening is suppressed so fast pointer flicks do not accidentally open the surface |
+| `bare_surface` / `bare_trigger` / `toggle_on_activate` | `bool` | Remove resting panel surface chrome, remove resting trigger chrome, or control click-toggle behavior; also exposed on `view::popover()` and `fields::popover::*` |
 
 ## Events
 
@@ -164,6 +166,8 @@ The events are `PopoverToggled` and `PopoverClosed`.
 | --- | --- |
 | `.children` | The items inside the panel |
 | `.trigger(view)` | Corresponds to `Popover::trigger_content`. The trigger's own child node; it shows even while the panel is closed and does not count as a panel item. Put display only inside it; do not place pressable controls there |
+
+You can also construct and bind popovers directly in declarative views via `nana_ui::runtime::view::popover()` and `fields::popover::*`.
 
 ## See also
 

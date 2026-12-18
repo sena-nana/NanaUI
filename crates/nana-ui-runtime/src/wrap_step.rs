@@ -7,7 +7,7 @@
 
 /// Where a highlight goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WrapStep {
+pub enum WrapStep {
     /// The first row that can be landed on (Home).
     First,
     /// The last one (End).
@@ -18,7 +18,7 @@ pub(crate) enum WrapStep {
 
 impl WrapStep {
     /// The step Arrow Up / Down, Home and End ask for.
-    pub(crate) fn from_vertical_key(key: &str) -> Option<Self> {
+    pub fn from_vertical_key(key: &str) -> Option<Self> {
         match key {
             "ArrowDown" => Some(Self::By(1)),
             "ArrowUp" => Some(Self::By(-1)),
@@ -34,7 +34,7 @@ impl WrapStep {
 /// `from` is where the highlight is. With none, or one on a row that cannot
 /// be landed on, a forward step takes the first such row and a backward one
 /// the last. `None` when no row can be landed on.
-pub(crate) fn wrap_step(
+pub fn wrap_step(
     len: usize,
     from: Option<usize>,
     step: WrapStep,

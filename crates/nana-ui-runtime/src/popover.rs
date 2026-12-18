@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::Icons;
 #[cfg(test)]
 use nana_ui_core::UI_METRICS;
 use nana_ui_core::{
@@ -11,37 +12,36 @@ use crate::view_components::project_common;
 use crate::widget_visual::push_component_image;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, CONTEXT_MENU_HINTS,
-    CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, ComponentElevation, ComponentTextRegion,
-    ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox, MenuSurfaceKind,
-    MutationQueue, NodeKind, NodeStyle, SelectOptionData, SelectOptionGeometry, StableNodeId,
-    TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment, TextVerticalAlignment,
-    TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
-    WidgetIcon, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetTaggedOp,
-    WidgetText, WidgetVisual, widget_collection_slot,
+    CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, CONTEXT_MENU_SCROLLBAR, ComponentElevation,
+    ComponentTextRegion, ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox,
+    MenuSurfaceKind, MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData,
+    SelectOptionGeometry, StableNodeId, TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment,
+    TextVerticalAlignment, TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay,
+    WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetPaintCtx, WidgetPaintOp,
+    WidgetPaintOutput, WidgetQuad, WidgetTaggedOp, WidgetText, WidgetVisual,
+    widget_collection_slot,
 };
 
-pub(crate) const POPOVER_WIDTH: f32 = 240.0;
+pub const POPOVER_WIDTH: f32 = 240.0;
 const POPOVER_PADDING: f32 = nana_ui_core::space::LG;
 const POPOVER_GAP: f32 = nana_ui_core::space::SM;
-pub(crate) const ACTION_MENU_WIDTH: f32 = 200.0;
+pub const ACTION_MENU_WIDTH: f32 = 200.0;
 const ACTION_MENU_GAP: f32 = nana_ui_core::space::XS;
-pub(crate) const MENU_MIN_WIDTH: f32 = 120.0;
+pub const MENU_MIN_WIDTH: f32 = 120.0;
 #[cfg(test)]
 const ACTION_MENU_PADDING: f32 = nana_ui_core::space::XS;
 /// Indentation per tree level, shared by `TreeView` and sidebar tree rows.
-pub(crate) const TREE_DEPTH_STEP: f32 = nana_ui_core::space::XL;
+pub const TREE_DEPTH_STEP: f32 = nana_ui_core::space::XL;
 /// The `z-index` an open Popover, ActionMenu or HoverCard stacks at: its
 /// content is viewport-fixed at this level in the root stacking context, and
 /// its surface paints and takes the pointer there too, above the page.
-pub const MENU_OVERLAY_Z_INDEX: i32 = 1_000;
-/// Paint z-index base for floating overlays mounted at [`nana_ui_core::OverlayMount::TopLayer`].
-pub const TOP_LAYER_Z_INDEX: i32 = 100_000;
+pub use nana_ui_scene_ir::{MENU_OVERLAY_Z_INDEX, TOP_LAYER_Z_INDEX};
 /// The trigger is a real button, so it matches the compact control height
 /// rather than hugging its glyphs.
 #[cfg(test)]
 pub(crate) const TRIGGER_HEIGHT: f32 = UI_METRICS.compact_control_height;
 /// Icon triggers draw the standard control glyph size, centered in the chrome.
-pub(crate) const TRIGGER_ICON_SIZE: f32 = UI_BASE_TEXT_SIZE;
+pub const TRIGGER_ICON_SIZE: f32 = UI_BASE_TEXT_SIZE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PopoverToggled {
@@ -68,7 +68,7 @@ pub struct Popover {
     pub accessible_name: Arc<str>,
     /// Leading glyph before the trigger label (centered when unlabelled).
     pub trigger_icon: Option<Icon>,
-    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icon::ChevronDown`).
+    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icons::ChevronDown`).
     pub trigger_trailing_icon: Option<Icon>,
     /// A child that draws the trigger. It stays shown while the surface is
     /// closed and is not one of the surface's items; it is display only (the
@@ -120,6 +120,10 @@ pub struct Popover {
     /// Temporarily suppress hover-intent opening (for example during an active
     /// drag or fast pointer flick) without disabling click activation.
     pub hover_suppressed: bool,
+    /// Maximum pointer speed (in logical px/s) permitted to arm hover-intent
+    /// opening. Faster flicks across the trigger defer opening until the
+    /// pointer settles below this threshold (`None` disables velocity gating).
+    pub hover_flick_velocity: Option<f32>,
     /// Whether activating the trigger toggles `open` (default `true`). When
     /// `false`, activating emits [`crate::Activate`] on the trigger and closes any
     /// currently open hover-intent surface instead of toggling it open on click.
@@ -162,6 +166,7 @@ impl Popover {
                 crate::hover_card::DEFAULT_CLOSE_DELAY_MS,
             ),
             hover_suppressed: false,
+            hover_flick_velocity: None,
             toggle_on_activate: true,
             bare_surface: false,
             viewport_inset: 0.0,
@@ -288,7 +293,7 @@ impl Popover {
     }
 
     /// Picker trigger: optional leading icon, `label`, and a trailing
-    /// `Icon::ChevronDown` in a compact button painted as `kind`.
+    /// `Icons::ChevronDown` in a compact button painted as `kind`.
     pub fn trigger_picker(
         mut self,
         leading_icon: Option<Icon>,
@@ -297,7 +302,7 @@ impl Popover {
     ) -> Self {
         self.trigger = label.into();
         self.trigger_icon = leading_icon;
-        self.trigger_trailing_icon = Some(Icon::ChevronDown);
+        self.trigger_trailing_icon = Some(Icons::ChevronDown);
         self.trigger_kind = Some(kind);
         self.trigger_labelled = true;
         self.compact_trigger = true;
@@ -346,6 +351,14 @@ impl Popover {
         self
     }
 
+    /// Suppress hover-intent opening while pointer speed exceeds
+    /// `max_px_per_sec` logical pixels/second.
+    pub fn hover_flick_velocity(mut self, max_px_per_sec: Option<f32>) -> Self {
+        self.hover_flick_velocity =
+            max_px_per_sec.filter(|v| v.is_finite() && *v >= f32::default());
+        self
+    }
+
     /// Whether activating the trigger toggles `open` (default `true`). Set to
     /// `false` for hover-submenu triggers whose click runs a primary action and
     /// closes any open hover menu instead of toggling the submenu.
@@ -378,11 +391,11 @@ impl Default for Popover {
     }
 }
 
-pub(crate) static POPOVER_CAPABILITIES: crate::framework::PopoverCapabilities =
-    crate::framework::PopoverCapabilities {
-        dismiss_on_escape: AppContext::dismiss_popovers_on_escape,
-        close_within: AppContext::close_open_popovers_within,
-        dismiss_outside: AppContext::dismiss_popovers_outside,
+static POPOVER_OUTSIDE_PRESS: crate::framework::OutsidePressHook =
+    crate::framework::OutsidePressHook {
+        rank: 0,
+        consume_on_dismiss: true,
+        handle: AppContext::dismiss_popovers_outside,
     };
 
 static POPOVER_OVERLAY: crate::framework::OverlayBehavior = crate::framework::OverlayBehavior {
@@ -391,8 +404,10 @@ static POPOVER_OVERLAY: crate::framework::OverlayBehavior = crate::framework::Ov
     ..crate::framework::OverlayBehavior::EMPTY
 };
 
-fn install_popover_capabilities(caps: &mut crate::framework::Capabilities) {
-    caps.popover = Some(&POPOVER_CAPABILITIES);
+pub(crate) fn install_popover_capabilities(caps: &mut crate::framework::CapabilityRegistry) {
+    caps.add_outside_press(&POPOVER_OUTSIDE_PRESS);
+    caps.add_overlay_escape(AppContext::dismiss_popovers_on_escape);
+    caps.set_overlay_scope_dismiss(AppContext::close_open_popovers_within);
     caps.add_open_menu_navigator(|cx, doc, key, _| cx.navigate_open_action_menu(doc, key));
     caps.add_frame_ticker(|cx, _| {
         cx.sweep_hover_cards();
@@ -405,6 +420,8 @@ impl crate::ComponentView for Popover {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_popover_capabilities),
+        assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
+        slot_assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
         activation: Some(crate::AppContext::activate_popover),
         activate_at: Some(crate::AppContext::activate_popover_at),
         lifecycle: Some(crate::AppContext::settle_popover),
@@ -582,7 +599,7 @@ impl ActionMenu {
     }
 
     /// Compact picker trigger: optional leading icon, `label`, and trailing
-    /// `Icon::ChevronDown`, painted as [`nana_ui_core::ButtonKind::Menu`]
+    /// `Icons::ChevronDown`, painted as [`nana_ui_core::ButtonKind::Menu`]
     /// by default (use [`Self::trigger_kind`] to override).
     pub fn picker_trigger(
         mut self,
@@ -639,6 +656,8 @@ impl crate::ComponentView for ActionMenu {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_popover_capabilities),
+        assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
+        slot_assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
         activation: Some(crate::AppContext::toggle_action_menu),
         activate_at: Some(crate::AppContext::activate_action_menu_at),
         lifecycle: Some(crate::AppContext::settle_action_menu),
@@ -706,14 +725,14 @@ impl crate::ComponentView for ActionMenu {
 /// How a trigger stands in as a heading's tool: its button kind and whether
 /// it shows its label beside its glyph.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct TriggerTool {
-    pub(crate) kind: Option<nana_ui_core::ButtonKind>,
-    pub(crate) labelled: bool,
-    pub(crate) trailing_icon: Option<Icon>,
+pub struct TriggerTool {
+    pub kind: Option<nana_ui_core::ButtonKind>,
+    pub labelled: bool,
+    pub trailing_icon: Option<Icon>,
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn project_menu_surface(
+pub fn project_menu_surface(
     id: StableNodeId,
     world: &UiWorld,
     mutations: &mut MutationQueue,
@@ -794,6 +813,7 @@ pub(crate) fn project_menu_surface(
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -846,7 +866,7 @@ pub(crate) fn project_menu_surface(
         layout.padding_right = Some(LengthSpec::Px(
             inset + if has_trailing { glyph + gap } else { 0.0 },
         ));
-        style.control_padding_x = None;
+        style.set_control_padding_x(None);
         style
     } else if compact_trigger && trigger_icon.is_some() && trigger_content.is_none() {
         crate::view_components::compact_icon_style(style)
@@ -864,13 +884,13 @@ pub(crate) fn project_menu_surface(
         Some(kind) => {
             let variant = node_theme.recipes().button().variant(kind);
             let mut style = style;
-            style.foreground = Some(variant.foreground);
-            style.background = if open {
+            style.set_foreground(Some(variant.foreground));
+            style.set_background(if open {
                 Some(variant.pressed_background)
             } else {
                 variant.background
-            };
-            style.border = variant.border;
+            });
+            style.set_border(variant.border);
             if variant.border.is_none() {
                 let layout = Arc::make_mut(&mut style.layout);
                 layout.border_width = Some(0.0);
@@ -912,7 +932,7 @@ pub(crate) fn project_menu_surface(
 /// above the page, in viewport coordinates: its items' box and padding.
 /// `None` while closed, and for a menu with no trigger, whose surface is its
 /// own in-flow box.
-pub(crate) fn hanging_surface(world: &UiWorld, id: StableNodeId) -> Option<LayoutBox> {
+pub fn hanging_surface(world: &UiWorld, id: StableNodeId) -> Option<LayoutBox> {
     let MenuSurfaceVisual {
         open: true,
         overlay: Some(overlay),
@@ -927,7 +947,7 @@ pub(crate) fn hanging_surface(world: &UiWorld, id: StableNodeId) -> Option<Layou
     (has_trigger && surface.width > 0.0 && surface.height > 0.0).then_some(surface)
 }
 
-pub(crate) fn overlay_surface_from_items(
+pub fn overlay_surface_from_items(
     world: &UiWorld,
     id: StableNodeId,
     overlay: Option<&TriggeredMenuOverlay>,
@@ -1000,9 +1020,9 @@ fn triggered_menu_style(
                 overflow_y: OverflowSpec::Hidden,
                 ..nana_ui_core::LayoutStyle::default()
             }),
-            foreground: Some(menu.item_foreground),
             ..NodeStyle::default()
-        };
+        }
+        .with_foreground(Some(menu.item_foreground));
     }
     let item_gap = node_theme.spacing().resolve(menu.item_gap);
     let mut theme = nana_ui_core::ThemeLayout::default();
@@ -1020,17 +1040,17 @@ fn triggered_menu_style(
             padding_bottom: Some(LengthSpec::Px(padding)),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        foreground: Some(menu.item_foreground),
-        radius: Some(menu.surface_radius),
         ..NodeStyle::default()
     }
+    .with_foreground(Some(menu.item_foreground))
+    .with_radius(Some(menu.surface_radius))
 }
 
 /// The trigger carries the same chrome contract as [`ButtonKind::Menu`]
 /// (`Button`), so a standalone menu button and an in-place action-menu trigger
 /// read as one control; hover and press colours resolve through the usual
 /// interaction overlay.
-pub(crate) fn trigger_button_style() -> NodeStyle {
+pub fn trigger_button_style() -> NodeStyle {
     let mut style = NodeStyle {
         layout: Arc::new(nana_ui_core::LayoutStyle {
             // Keep the trigger content-sized in a stretching column without
@@ -1046,16 +1066,16 @@ pub(crate) fn trigger_button_style() -> NodeStyle {
             .into(),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        background: Some(SemanticColorRole::Subtle),
-        border: Some(SemanticColorRole::BorderSoft),
-        foreground: Some(SemanticColorRole::Text),
-        shape: Some(nana_ui_core::ShapeRole::Button),
-        control_height: Some(nana_ui_core::ControlHeight::Exact(
-            nana_ui_core::ControlSize::Small,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::Standard),
         ..NodeStyle::default()
-    };
+    }
+    .with_background(Some(SemanticColorRole::Subtle))
+    .with_border_role(Some(SemanticColorRole::BorderSoft))
+    .with_foreground(Some(SemanticColorRole::Text))
+    .with_shape(Some(nana_ui_core::ShapeRole::Button))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Exact(
+        nana_ui_core::ControlSize::Small,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::Standard));
     style.interaction.hovered.background = Some(SemanticColorRole::Hover);
     style.interaction.pressed.background = Some(SemanticColorRole::Active);
     style
@@ -1063,7 +1083,7 @@ pub(crate) fn trigger_button_style() -> NodeStyle {
 
 /// A trigger drawn by a child shares the text trigger's chrome and lays the
 /// child out inside it, centred on the cross axis.
-pub(crate) fn trigger_content_style() -> NodeStyle {
+pub fn trigger_content_style() -> NodeStyle {
     let mut style = trigger_button_style();
     let layout = Arc::make_mut(&mut style.layout);
     layout.direction = Some(FlexDirection::Row);
@@ -1076,37 +1096,37 @@ pub(crate) fn trigger_content_style() -> NodeStyle {
 /// the edge. It keeps the control corners, so the wash follows a well
 /// drawn with them.
 fn fitted_content_style(mut style: NodeStyle) -> NodeStyle {
-    style.control_height = None;
-    style.control_padding_x = None;
+    style.set_control_height(None);
+    style.set_control_padding_x(None);
     style
 }
 
 /// Icon triggers share the text trigger's chrome but take a square min box, so
 /// the glyph centers geometrically instead of riding text metrics.
-pub(crate) fn trigger_icon_button_style() -> NodeStyle {
+pub fn trigger_icon_button_style() -> NodeStyle {
     let mut style = trigger_button_style();
-    style.square = Some(nana_ui_core::SquareSize::Control(
+    style.set_square(Some(nana_ui_core::SquareSize::Control(
         nana_ui_core::ControlSize::Small,
-    ));
+    )));
     style
 }
 
 /// Resting trigger without a fill or a border. Hover and press keep the wash
 /// already on `style`. While open, the same hover wash marks the anchor.
 fn bare_trigger_style(mut style: NodeStyle, open: bool) -> NodeStyle {
-    style.background = if open {
+    style.set_background(if open {
         Some(SemanticColorRole::Hover)
     } else {
         None
-    };
-    style.border = None;
+    });
+    style.set_border(None);
     let layout = Arc::make_mut(&mut style.layout);
     layout.border_width = Some(0.0);
     layout.theme.border_width = None;
     style
 }
 
-pub(crate) fn menu_surface_style(width: f32, padding: f32) -> NodeStyle {
+pub fn menu_surface_style(width: f32, padding: f32) -> NodeStyle {
     menu_surface_style_in(
         width,
         padding,
@@ -1114,7 +1134,7 @@ pub(crate) fn menu_surface_style(width: f32, padding: f32) -> NodeStyle {
     )
 }
 
-pub(crate) fn menu_surface_style_in(
+pub fn menu_surface_style_in(
     width: f32,
     padding: f32,
     compiled: &nana_ui_core::CompiledTheme,
@@ -1145,23 +1165,20 @@ pub(crate) fn menu_surface_style_in(
             z_index: Some(MENU_OVERLAY_Z_INDEX),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        background: Some(menu.surface_background),
-        border: Some(menu.surface_border),
-        foreground: Some(menu.item_foreground),
-        radius: Some(menu.surface_radius),
         ..NodeStyle::default()
     }
+    .with_background(Some(menu.surface_background))
+    .with_border_role(Some(menu.surface_border))
+    .with_foreground(Some(menu.item_foreground))
+    .with_radius(Some(menu.surface_radius))
 }
 
-pub(crate) fn apply_menu_surface_recipe(
-    style: &mut NodeStyle,
-    theme: &nana_ui_core::CompiledTheme,
-) {
+pub fn apply_menu_surface_recipe(style: &mut NodeStyle, theme: &nana_ui_core::CompiledTheme) {
     let menu = theme.recipes().menu();
-    style.background = Some(menu.surface_background);
-    style.border = Some(menu.surface_border);
-    style.foreground = Some(menu.item_foreground);
-    style.radius = Some(menu.surface_radius);
+    style.set_background(Some(menu.surface_background));
+    style.set_border(Some(menu.surface_border));
+    style.set_foreground(Some(menu.item_foreground));
+    style.set_radius(Some(menu.surface_radius));
     let pad = theme.spacing().resolve(menu.surface_padding);
     let layout = Arc::make_mut(&mut style.layout);
     layout.gap = Some(LengthSpec::Px(theme.spacing().resolve(menu.item_gap)));
@@ -1171,7 +1188,7 @@ pub(crate) fn apply_menu_surface_recipe(
     layout.padding_bottom = Some(LengthSpec::Px(pad));
 }
 
-pub(crate) fn project_anchored_menu(
+pub fn project_anchored_menu(
     id: StableNodeId,
     world: &UiWorld,
     mutations: &mut MutationQueue,
@@ -1198,6 +1215,7 @@ pub(crate) fn project_anchored_menu(
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -1234,7 +1252,7 @@ pub struct MenuSurfaceVisual {
     pub trigger: Option<Arc<str>>,
     /// Leading glyph before the trigger label (centered when unlabelled).
     pub trigger_icon: Option<Icon>,
-    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icon::ChevronDown`).
+    /// Trailing glyph after [`Self::trigger`] on a labelled trigger (for example `Icons::ChevronDown`).
     pub trigger_trailing_icon: Option<Icon>,
     /// Host-texture trigger (hover-card avatar). Painted by the node's own
     /// custom render slot; the label never becomes a text region.
@@ -1246,6 +1264,7 @@ pub struct MenuSurfaceVisual {
     pub query: Option<Arc<str>>,
     pub rows: Arc<[SelectOptionData]>,
     pub highlighted: Option<usize>,
+    pub scroll: SelectMenuScroll,
 }
 
 /// Projected geometry for a [`MenuSurfaceVisual`].
@@ -1259,9 +1278,13 @@ pub struct MenuSurfaceGeometry {
     pub trigger_image: Option<Arc<str>>,
     pub trigger_surface: Option<ComponentTriggerSurface>,
     pub surface: LayoutBox,
+    pub viewport: LayoutBox,
     pub search: Option<ComponentTextRegion>,
     pub search_field: Option<LayoutBox>,
     pub options: Vec<SelectOptionGeometry>,
+    pub scroll: f32,
+    pub max_scroll: f32,
+    pub scrollbar: Option<crate::ScrollbarBar>,
     pub elevation: ComponentElevation,
     pub background: [f32; 4],
     pub border: [f32; 4],
@@ -1275,34 +1298,6 @@ impl MenuSurfaceGeometry {
 }
 
 impl MenuSurfaceVisual {
-    /// The overlay `visual` hangs from its trigger: an open menu surface
-    /// that has one. `None` for every other visual.
-    pub(crate) fn triggered_overlay_of(
-        visual: &crate::WidgetVisualHandle,
-    ) -> Option<TriggeredMenuOverlay> {
-        let menu = visual.downcast_ref::<Self>()?;
-        menu.open
-            .then_some(menu.overlay)
-            .flatten()
-            .filter(|_| menu.has_trigger())
-    }
-
-    /// Whether `visual` is a closed menu surface hiding `child`, which is
-    /// not its trigger.
-    pub(crate) fn closed_hides(visual: &crate::WidgetVisualHandle, child: StableNodeId) -> bool {
-        visual.downcast_ref::<Self>().is_some_and(|menu| {
-            !menu.open && menu.overlay.and_then(|overlay| overlay.trigger_content) != Some(child)
-        })
-    }
-
-    /// Whether `visual` is an open action menu, whose plain columns group
-    /// its items.
-    pub(crate) fn is_open_action_menu(visual: &crate::WidgetVisualHandle) -> bool {
-        visual
-            .downcast_ref::<Self>()
-            .is_some_and(|menu| menu.open && menu.kind == MenuSurfaceKind::ActionMenu)
-    }
-
     pub(crate) fn has_trigger(&self) -> bool {
         self.trigger.is_some()
             || self.trigger_icon.is_some()
@@ -1328,8 +1323,8 @@ impl MenuSurfaceVisual {
                 self.query.as_ref(),
                 &self.rows,
                 self.highlighted,
-                &style_model.palette,
-                style_model.metrics,
+                self.scroll,
+                style_model,
                 &world.framework_strings().menu_search,
                 world.chrome_text_measure(id),
                 theme,
@@ -1431,6 +1426,189 @@ impl WidgetVisual for MenuSurfaceVisual {
                 VisualRole::VIRTUAL_NODES
                     .when(self.open && self.kind == MenuSurfaceKind::ContextMenu),
             )
+            .union(VisualRole::HOVER_SURFACE.when(self.kind == MenuSurfaceKind::HoverCard))
+            .union(VisualRole::HOVER_TRACKED_SURFACE.when(
+                self.kind == MenuSurfaceKind::HoverCard
+                    || (self.kind == MenuSurfaceKind::Popover
+                        && self.overlay.is_some_and(|o| o.hover_bridge)),
+            ))
+            .union(VisualRole::OPEN_SURFACE.when(self.open))
+    }
+
+    fn extend_virtual_accessibility_children(
+        &self,
+        id: StableNodeId,
+        children: &mut Vec<StableNodeId>,
+    ) {
+        if self.kind == MenuSurfaceKind::ContextMenu && self.open {
+            children.extend(
+                crate::menu_row_slots(&self.rows)
+                    .into_iter()
+                    .filter_map(|slot| crate::virtual_menu_item_id(id, slot)),
+            );
+        }
+    }
+
+    fn project_virtual_accessibility(
+        &self,
+        world: &UiWorld,
+        node: &mut crate::AccessibilityNode,
+        pages: &mut Vec<LayoutBox>,
+        to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        if self.kind != MenuSurfaceKind::ContextMenu || !self.open {
+            return Vec::new();
+        }
+        let rows = &self.rows;
+        let highlighted = self.highlighted;
+        let geometry = world.menu_surface_geometry(node.id);
+        let options = geometry.as_ref().map_or(&[][..], |g| g.options.as_slice());
+        let viewport = geometry
+            .as_ref()
+            .filter(|g| g.max_scroll > 0.0 && g.viewport.height > 0.0)
+            .map(|g| g.viewport);
+        let count = rows.len().max(1) as f32;
+        let slots = crate::menu_row_slots(rows);
+        let surface = world.component_layout_box(node.id).unwrap_or(node.bounds);
+        rows.iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let id = crate::virtual_menu_item_id(node.id, slots[index])?;
+                let page = options
+                    .get(index)
+                    .map(|option| option.bounds)
+                    .unwrap_or_else(|| LayoutBox {
+                        x: surface.x,
+                        y: surface.y + surface.height * index as f32 / count,
+                        width: surface.width,
+                        height: surface.height / count,
+                    });
+                let page = match viewport {
+                    Some(viewport) => crate::world::intersect_layout_boxes(page, viewport)?,
+                    None => page,
+                };
+                let bounds = to_viewport(page).unwrap_or(page);
+                pages.push(page);
+                Some(crate::AccessibilityNode {
+                    id,
+                    parent: Some(node.id),
+                    children: Vec::new(),
+                    role: row.mark.role(),
+                    label: Some(
+                        row.accessible_name
+                            .clone()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| Arc::clone(&row.label)),
+                    ),
+                    value: None,
+                    description: row.hint.clone(),
+                    role_description: None,
+                    disabled: row.disabled,
+                    display_only: false,
+                    inert: node.inert,
+                    checked: row.mark.checked(),
+                    mixed: false,
+                    orientation: None,
+                    selected: row.mark.selected(),
+                    level: None,
+                    expanded: None,
+                    active_descendant: None,
+                    position_in_set: None,
+                    set_size: None,
+                    multiselectable: false,
+                    has_popup: false,
+                    multiline: false,
+                    editable: false,
+                    selection: None,
+                    modal: false,
+                    busy: false,
+                    invalid: false,
+                    live: None,
+                    numeric_minimum: None,
+                    numeric_maximum: None,
+                    numeric_step: None,
+                    numeric_value: None,
+                    scroll_x: None,
+                    scroll_y: None,
+                    focused: highlighted == Some(index),
+                    bounds,
+                    transform: None,
+                    scroll: [0.0, 0.0],
+                    clip: node.clip,
+                    writing: node.writing,
+                })
+            })
+            .collect()
+    }
+
+    fn virtual_menu_row_index(&self, slot: u16) -> Option<usize> {
+        crate::menu_row_index(&self.rows, slot)
+    }
+
+    fn triggered_menu_overlay(&self, require_trigger: bool) -> Option<TriggeredMenuOverlay> {
+        if !self.open {
+            return None;
+        }
+        if require_trigger && !self.has_trigger() {
+            return None;
+        }
+        self.overlay
+    }
+
+    fn is_open_action_menu(&self) -> bool {
+        self.open && self.kind == MenuSurfaceKind::ActionMenu
+    }
+
+    fn closed_hides(&self, child: StableNodeId) -> bool {
+        !self.open && self.overlay.and_then(|overlay| overlay.trigger_content) != Some(child)
+    }
+
+    fn has_triggered_overlay_chrome(&self) -> bool {
+        self.overlay.is_some() && self.has_trigger()
+    }
+
+    fn keeps_trigger_unblocked(&self, child: Option<StableNodeId>) -> bool {
+        self.has_trigger()
+            && (child.is_none() || self.overlay.and_then(|o| o.trigger_content) == child)
+    }
+
+    fn overlay_connector_box(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        child: Option<StableNodeId>,
+    ) -> Option<LayoutBox> {
+        if !self.open || world.surface_closing(id) {
+            return None;
+        }
+        let overlay = self.overlay?;
+        if self.kind != MenuSurfaceKind::HoverCard && !overlay.hover_bridge {
+            return None;
+        }
+        match child {
+            None => {
+                if world
+                    .first_hittable_overlay_descendant(id, overlay.trigger_content)
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            Some(child_id) => {
+                if Some(child_id) == overlay.trigger_content {
+                    return None;
+                }
+                if world.first_hittable_overlay_descendant(id, overlay.trigger_content)
+                    != Some(child_id)
+                {
+                    return None;
+                }
+            }
+        }
+        let trigger = world.component_layout_box(id)?;
+        let trigger_bounds = world.project_input_bounds(id, trigger).unwrap_or(trigger);
+        let surface_bounds = overlay_surface_from_items(world, id, Some(&overlay));
+        crate::world::overlay_connector_box(trigger_bounds, surface_bounds)
     }
 
     fn overlay_mount(&self) -> Option<nana_ui_core::OverlayMount> {
@@ -1723,13 +1901,13 @@ impl MenuSurfaceVisual {
                 }),
             );
         }
+        let surface_radius = theme
+            .recipes()
+            .menu()
+            .surface_radius
+            .resolve(style_model.metrics);
         let paint_outer_surface = !self.overlay.is_some_and(|overlay| overlay.bare_surface);
         if paint_outer_surface && geometry.surface.height > 1.0 && geometry.surface.width > 1.0 {
-            let surface_radius = theme
-                .recipes()
-                .menu()
-                .surface_radius
-                .resolve(style_model.metrics);
             let quad = WidgetQuad {
                 rect: geometry.surface,
                 fill: Some(geometry.background.into()),
@@ -1776,9 +1954,27 @@ impl MenuSurfaceVisual {
                 }),
             );
         }
+        let clip_rows = geometry.max_scroll > 0.0 && geometry.viewport.height > 0.0;
+        let menu_pad = theme
+            .spacing()
+            .resolve(theme.recipes().menu().surface_padding);
+        let clip_radius = (surface_radius - menu_pad).max(0.0);
+        let clip_op = |op: WidgetTaggedOp| {
+            if clip_rows {
+                op.with_rounded_extra_clip(geometry.viewport, clip_radius)
+            } else {
+                op
+            }
+        };
         for (index, option) in geometry.options.iter().enumerate() {
+            if clip_rows
+                && (option.bounds.y >= geometry.viewport.y + geometry.viewport.height
+                    || option.bounds.y + option.bounds.height <= geometry.viewport.y)
+            {
+                continue;
+            }
             if let Some(background) = option.background {
-                out.push(
+                out.push_tagged(clip_op(WidgetTaggedOp::new(
                     10u64.saturating_add(index as u64),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: option.bounds,
@@ -1786,7 +1982,7 @@ impl MenuSurfaceVisual {
                         corner_radius: [chrome_radii.menu_row; 4],
                         ..WidgetQuad::default()
                     }),
-                );
+                )));
             }
             if let Some(ref image) = option.image {
                 push_component_image(
@@ -1794,11 +1990,11 @@ impl MenuSurfaceVisual {
                     widget_collection_slot(CONTEXT_MENU_IMAGE_BACKDROPS, index),
                     widget_collection_slot(CONTEXT_MENU_IMAGES, index),
                     image,
-                    |op| op,
+                    clip_op,
                 );
             }
             if let Some((icon, icon_bounds, color)) = option.icon {
-                out.push(
+                out.push_tagged(clip_op(WidgetTaggedOp::new(
                     80u64.saturating_add(index as u64),
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
@@ -1806,9 +2002,9 @@ impl MenuSurfaceVisual {
                         color: Some(color.into()),
                         align_to_adjacent_text: false,
                     }),
-                );
+                )));
             }
-            out.push(
+            out.push_tagged(clip_op(WidgetTaggedOp::new(
                 40u64.saturating_add(index as u64),
                 WidgetPaintOp::Text(WidgetText {
                     bounds: option.label.bounds,
@@ -1825,9 +2021,9 @@ impl MenuSurfaceVisual {
                         .and_then(|c| c.rich_text().cloned()),
                     ..WidgetText::default()
                 }),
-            );
+            )));
             if let Some(ref hint) = option.hint {
-                out.push(
+                out.push_tagged(clip_op(WidgetTaggedOp::new(
                     widget_collection_slot(CONTEXT_MENU_HINTS, index),
                     WidgetPaintOp::Text(WidgetText {
                         bounds: hint.bounds,
@@ -1840,8 +2036,11 @@ impl MenuSurfaceVisual {
                         ellipsis: true,
                         ..WidgetText::default()
                     }),
-                );
+                )));
             }
+        }
+        if let Some(bar) = geometry.scrollbar.as_ref() {
+            crate::select::push_menu_scrollbar_ops(&mut out, CONTEXT_MENU_SCROLLBAR, bar, |op| op);
         }
         out
     }
@@ -1851,7 +2050,7 @@ impl MenuSurfaceVisual {
 /// its `TextContent` lane, the glyph in its `LeadingContent` square
 /// (`UiWorld::solve_content_parts_at`). Neither is placed here.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn menu_surface_geometry(
+pub fn menu_surface_geometry(
     bounds: LayoutBox,
     trigger: Option<&Arc<str>>,
     trigger_icon: Option<Icon>,
@@ -1914,9 +2113,13 @@ pub(crate) fn menu_surface_geometry(
             border: style.border_color,
         }),
         surface,
+        viewport: LayoutBox::default(),
         search: None,
         search_field: None,
         options: Vec::new(),
+        scroll: 0.0,
+        max_scroll: 0.0,
+        scrollbar: None,
         elevation: ComponentElevation::from_shadow(theme.effects().shadow(menu.surface_elevation)),
         background: style_model.color(menu.surface_background).as_rgba_array(),
         border: style_model.color(menu.surface_border).as_rgba_array(),
@@ -2074,7 +2277,6 @@ pub fn resolve_popover_origin(
 /// tooltip stands beside and above the pointer this way.
 ///
 /// Each axis is [`resolve_anchored_surface`] with the point as its anchor.
-#[cfg(feature = "charts")]
 pub fn resolve_corner_surface(
     point: (f32, f32),
     width: f32,
@@ -2102,6 +2304,24 @@ pub fn resolve_corner_surface(
         y: along(vertical).y,
         width,
         height,
+    }
+}
+
+impl UiWorld {
+    /// Page-space geometry of a [`MenuSurfaceVisual`] node, matching extraction.
+    pub fn menu_surface_geometry(&self, id: StableNodeId) -> Option<MenuSurfaceGeometry> {
+        self.query_visual_geometry::<MenuSurfaceVisual, _>(
+            id,
+            true,
+            None,
+            false,
+            |visual, style| {
+                let style = style?;
+                let bounds = self.component_layout_box(id)?;
+                let style_model = self.node_style_model(id);
+                Some(visual.geometry_for(id, self, bounds, style, style_model, self.node_theme(id)))
+            },
+        )
     }
 }
 
@@ -2198,16 +2418,16 @@ mod tests {
                 let menu = entity_ref::<ActionMenu>();
                 with_refs(
                     (
-                        widget(IconButton::new(Icon::Add, "Add").compact(true)).entity_ref(button),
+                        widget(IconButton::new(Icons::Add, "Add").compact(true)).entity_ref(button),
                         widget(
                             Popover::new()
-                                .trigger_icon(Icon::Add, "Options")
+                                .trigger_icon(Icons::Add, "Options")
                                 .compact_trigger(true),
                         )
                         .entity_ref(popover),
                         widget(
                             ActionMenu::new()
-                                .trigger_icon(Icon::Add, "More")
+                                .trigger_icon(Icons::Add, "More")
                                 .compact_trigger(true)
                                 .bare_trigger(true),
                         )
@@ -2295,7 +2515,7 @@ mod tests {
                                     .entity_ref(text),
                                 widget(
                                     Popover::new()
-                                        .trigger_icon(Icon::Add, "Icon")
+                                        .trigger_icon(Icons::Add, "Icon")
                                         .bare_trigger(bare),
                                 )
                                 .entity_ref(icon),
@@ -2448,7 +2668,7 @@ mod tests {
         let menu = context
             .create_component(
                 document(),
-                ActionMenu::new().trigger_icon(crate::Icon::Settings, "播放设置"),
+                ActionMenu::new().trigger_icon(crate::Icons::Settings, "播放设置"),
             )
             .unwrap();
         let item = context
@@ -2589,6 +2809,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -2658,7 +2879,7 @@ mod tests {
         let closed = context.world().node_style(id).unwrap();
         assert!(!closed.layout.hidden);
         assert_eq!(
-            closed.control_height,
+            closed.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(
                 nana_ui_core::ControlSize::Small
             ))
@@ -2671,8 +2892,8 @@ mod tests {
             Some(LengthSpec::Px(TRIGGER_HEIGHT))
         );
         // A closed trigger is a pressable button, not bare text.
-        assert_eq!(closed.background, Some(SemanticColorRole::Subtle));
-        assert_eq!(closed.border, Some(SemanticColorRole::BorderSoft));
+        assert_eq!(closed.background_role(), Some(SemanticColorRole::Subtle));
+        assert_eq!(closed.border_role(), Some(SemanticColorRole::BorderSoft));
         assert!(closed.interaction.hovered.background.is_some());
         assert!(closed.interaction.pressed.background.is_some());
         assert!(
@@ -2692,7 +2913,7 @@ mod tests {
                 .height,
             Some(LengthSpec::Px(TRIGGER_HEIGHT))
         );
-        assert_eq!(open.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(open.background_role(), Some(SemanticColorRole::Subtle));
         assert_eq!(open.layout.position, PositionSpec::Static);
     }
 
@@ -2705,14 +2926,14 @@ mod tests {
             .create_component(
                 document(),
                 Popover::new()
-                    .trigger_icon(Icon::Add, "更多")
+                    .trigger_icon(Icons::Add, "更多")
                     .bare_trigger(true),
             )
             .unwrap();
         let id = popover.stable_id();
         let closed = context.world().node_style(id).unwrap();
-        assert_eq!(closed.background, None);
-        assert_eq!(closed.border, None);
+        assert_eq!(closed.background_role(), None);
+        assert_eq!(closed.border_role(), None);
         assert_eq!(closed.layout.border_width, Some(0.0));
         assert_eq!(
             closed.interaction.hovered.background,
@@ -2755,7 +2976,7 @@ mod tests {
                 kind: MenuSurfaceKind::Popover,
                 open: false,
                 trigger: None,
-                trigger_icon: Some(Icon::Add),
+                trigger_icon: Some(Icons::Add),
                 trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
@@ -2763,6 +2984,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -2801,8 +3023,8 @@ mod tests {
             })
             .unwrap();
         let open = context.world().node_style(id).unwrap();
-        assert_eq!(open.background, Some(SemanticColorRole::Hover));
-        assert_eq!(open.border, None);
+        assert_eq!(open.background_role(), Some(SemanticColorRole::Hover));
+        assert_eq!(open.border_role(), None);
     }
 
     #[test]
@@ -2811,7 +3033,7 @@ mod tests {
         let menu = context
             .create_component(
                 document(),
-                ActionMenu::new().trigger_icon(Icon::Add, "添加"),
+                ActionMenu::new().trigger_icon(Icons::Add, "添加"),
             )
             .unwrap();
         let id = menu.stable_id();
@@ -2821,7 +3043,7 @@ mod tests {
                 trigger: Some(trigger),
                 trigger_icon: Some(icon),
                 ..
-            }) if trigger.as_ref() == "添加" && *icon == Icon::Add
+            }) if trigger.as_ref() == "添加" && *icon == Icons::Add
         ));
         // The label stays the accessible name only; the icon trigger measures
         // no text and its hit target is the square trigger box.
@@ -2861,7 +3083,7 @@ mod tests {
                 kind: MenuSurfaceKind::ActionMenu,
                 open: false,
                 trigger: None,
-                trigger_icon: Some(Icon::Add),
+                trigger_icon: Some(Icons::Add),
                 trigger_trailing_icon: None,
                 trigger_image: None,
                 gap: 0.0,
@@ -2869,6 +3091,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -2883,7 +3106,7 @@ mod tests {
             .expect("expected menu surface geometry");
         assert!(trigger.is_none(), "icon trigger carries no text region");
         let (icon, icon_bounds) = trigger_icon.expect("trigger glyph box");
-        assert_eq!(icon, Icon::Add);
+        assert_eq!(icon, Icons::Add);
         let chrome = trigger_surface.expect("trigger chrome").bounds;
         assert_eq!(
             icon_bounds.x + icon_bounds.width / 2.0,
@@ -2927,7 +3150,7 @@ mod tests {
                     kind: MenuSurfaceKind::ActionMenu,
                     open: false,
                     trigger: None,
-                    trigger_icon: Some(Icon::Add),
+                    trigger_icon: Some(Icons::Add),
                     trigger_trailing_icon: None,
                     trigger_image: None,
                     gap: 0.0,
@@ -2948,6 +3171,7 @@ mod tests {
                     query: None,
                     rows: Arc::from([]),
                     highlighted: None,
+                    scroll: SelectMenuScroll::default(),
                 }),
             );
             world.commit(queue).unwrap();
@@ -3105,8 +3329,9 @@ mod tests {
             open_item.y >= open_trigger.y + open_trigger.height + ACTION_MENU_GAP - 1.0,
             "panel hangs below the trigger: trigger={open_trigger:?} item={open_item:?}"
         );
-        let item_style = context.world().layout_style(item.stable_id()).unwrap();
-        assert_eq!(item_style.position, PositionSpec::Fixed);
+        let scroll_port = context.menu_scroll_port(menu.stable_id()).unwrap();
+        let scroll_style = context.world().layout_style(scroll_port).unwrap();
+        assert_eq!(scroll_style.position, PositionSpec::Fixed);
     }
 
     /// `Top` placement anchors the panel above the trigger: the trigger stays
@@ -3193,11 +3418,11 @@ mod tests {
             .unwrap();
         let style = context.world().node_style(button.stable_id()).unwrap();
         assert_eq!(
-            style.background,
+            style.background_role(),
             Some(nana_ui_core::SemanticColorRole::Subtle)
         );
         assert_eq!(
-            style.border,
+            style.border_role(),
             Some(nana_ui_core::SemanticColorRole::BorderSoft)
         );
         assert_eq!(
@@ -3346,6 +3571,7 @@ mod tests {
                 query: None,
                 rows: Arc::from([]),
                 highlighted: None,
+                scroll: SelectMenuScroll::default(),
             }),
         );
         world.commit(queue).unwrap();
@@ -3389,12 +3615,23 @@ mod tests {
             // inset and the hover and press washes.
             assert_eq!(style.layout.border_width, recipe.layout.border_width);
             assert_eq!(
-                (style.background, style.border, style.radius),
-                (recipe.background, recipe.border, recipe.radius)
+                (
+                    style.background_role(),
+                    style.border_role(),
+                    style.radius_tier()
+                ),
+                (
+                    recipe.background_role(),
+                    recipe.border_role(),
+                    recipe.radius_tier()
+                )
             );
             assert_eq!(
-                (style.control_height, style.control_padding_x),
-                (recipe.control_height, recipe.control_padding_x)
+                (style.control_height_step(), style.control_padding_x_step()),
+                (
+                    recipe.control_height_step(),
+                    recipe.control_padding_x_step()
+                )
             );
             assert_eq!(style.interaction, recipe.interaction);
             // The surface keeps its own width and padding.
@@ -3433,22 +3670,25 @@ mod tests {
         }
         let style = trigger_button_style().overlaid(&over);
         // A step would resolve over the number; the recipe's give way.
-        assert_eq!(style.radius, None);
+        assert_eq!(style.radius_tier(), None);
         // So does the recipe's hairline expression.
         assert_eq!(style.layout.border_width, Some(2.0));
         assert_eq!(style.layout.theme.border_width, None);
         assert_eq!(style.layout.border_radius, Some(18.0));
-        assert_eq!(style.control_height, None);
+        assert_eq!(style.control_height_step(), None);
         assert_eq!(style.layout.height, Some(LengthSpec::Px(36.0)));
-        assert_eq!(style.control_padding_x, None);
+        assert_eq!(style.control_padding_x_step(), None);
         // Per-corner radii take the step's place too; a step of its own wins.
         let mut corners = NodeStyle::default();
         corners.layout_mut().paint.border_radii = Some([LengthSpec::Px(2.0); 4]);
-        assert_eq!(trigger_button_style().overlaid(&corners).radius, None);
-        let mut tier = NodeStyle::default();
-        tier.radius = Some(nana_ui_core::RadiusTier::Lg);
         assert_eq!(
-            trigger_button_style().overlaid(&tier).radius,
+            trigger_button_style().overlaid(&corners).radius_tier(),
+            None
+        );
+        let mut tier = NodeStyle::default();
+        tier.set_radius(Some(nana_ui_core::RadiusTier::Lg));
+        assert_eq!(
+            trigger_button_style().overlaid(&tier).radius_tier(),
             Some(nana_ui_core::RadiusTier::Lg)
         );
     }
@@ -3460,7 +3700,7 @@ mod tests {
             .create_component(document(), crate::Stack::row(0.0))
             .unwrap();
         let mut over = NodeStyle::default();
-        over.background = Some(SemanticColorRole::Selected);
+        over.set_background(Some(SemanticColorRole::Selected));
         let popover = context
             .create_component(
                 document(),
@@ -3473,9 +3713,9 @@ mod tests {
             .unwrap();
         context.append_child(popover, well).unwrap();
         let style = context.world().node_style(popover.stable_id()).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Selected));
-        assert_eq!(style.control_height, None, "still fitted");
-        assert_eq!(style.control_padding_x, None, "still fitted");
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Selected));
+        assert_eq!(style.control_height_step(), None, "still fitted");
+        assert_eq!(style.control_padding_x_step(), None, "still fitted");
         assert_eq!(
             style.interaction.hovered.background,
             Some(SemanticColorRole::Hover)
@@ -4054,7 +4294,7 @@ mod tests {
         let with_icon = context
             .create_detached_component(
                 document(),
-                ActionMenu::new().picker_trigger(Some(Icon::Search), "Claude Sonnet"),
+                ActionMenu::new().picker_trigger(Some(Icons::Search), "Claude Sonnet"),
             )
             .unwrap();
         let without_icon = context
@@ -4077,7 +4317,7 @@ mod tests {
         let (_, lead_a) = geom_a.trigger_icon.expect("leading icon");
         let label_a = geom_a.trigger.expect("label");
         let (trail_icon_a, trail_a) = geom_a.trigger_trailing_icon.expect("trailing icon");
-        assert_eq!(trail_icon_a, Icon::ChevronDown);
+        assert_eq!(trail_icon_a, Icons::ChevronDown);
         assert!(lead_a.x >= trig_a.x);
         assert!(lead_a.x + lead_a.width < label_a.bounds.x);
         assert!(label_a.bounds.x + label_a.bounds.width < trail_a.x);
@@ -4097,5 +4337,58 @@ mod tests {
         assert!(label_b.bounds.x >= trig_b.x);
         assert!(label_b.bounds.x + label_b.bounds.width < trail_b.x);
         assert!(trail_b.x + trail_b.width <= trig_b.x + trig_b.width + 0.5);
+    }
+
+    #[test]
+    fn hover_popover_flick_velocity_suppresses_fast_flick_and_opens_after_settling() {
+        let mut cx = AppContext::new();
+        let popover = cx
+            .create_component(
+                document(),
+                Popover::new()
+                    .trigger("Info")
+                    .hover_open_delay(Some(std::time::Duration::from_millis(100)))
+                    .hover_flick_velocity(Some(500.0)),
+            )
+            .unwrap();
+        let id = popover.stable_id();
+
+        // Fast move: (0, 0) at 0ms -> (200, 0) at 50ms = 4000 px/s (> 500 px/s).
+        cx.set_pointer_hover_at(document(), 1, None, std::time::Duration::ZERO)
+            .unwrap();
+        cx.set_pointer_location(document(), 1, Some((0.0, 0.0)));
+        cx.set_pointer_hover_at(document(), 1, None, std::time::Duration::from_millis(50))
+            .unwrap();
+        cx.set_pointer_location(document(), 1, Some((200.0, 0.0)));
+        cx.set_pointer_hover_at(
+            document(),
+            1,
+            Some(id),
+            std::time::Duration::from_millis(50),
+        )
+        .unwrap();
+
+        cx.advance_animations(std::time::Duration::from_millis(200));
+        assert!(!cx.read(popover, |p| p.open).unwrap());
+
+        // Slow settle on trigger: (200, 0) -> (202, 0) over 200ms = 10 px/s (<= 500 px/s).
+        cx.set_pointer_hover_at(
+            document(),
+            1,
+            Some(id),
+            std::time::Duration::from_millis(250),
+        )
+        .unwrap();
+        cx.set_pointer_location(document(), 1, Some((202.0, 0.0)));
+        cx.set_pointer_hover_at(
+            document(),
+            1,
+            Some(id),
+            std::time::Duration::from_millis(250),
+        )
+        .unwrap();
+
+        cx.advance_animations(std::time::Duration::from_millis(360));
+        assert!(cx.read(popover, |p| p.open).unwrap());
     }
 }

@@ -950,13 +950,7 @@ fn mutate(
                 SemanticColorRole::Muted
             };
             for row in rows {
-                queue.set_style(
-                    *row,
-                    NodeStyle {
-                        foreground: Some(role),
-                        ..NodeStyle::default()
-                    },
-                );
+                queue.set_style(*row, NodeStyle::default().foreground(role));
             }
         }
         Workload::Opacity => {

@@ -28,7 +28,7 @@ Path two (.vue dialect) <script setup lang="rust"> single-file components
                         ▼
         UiWorld (nana-ui-runtime, the single authoritative retained tree)
                         ▼
-        UiScene → SceneWgpuPainter (nana-ui, the single painter)
+        UiScene → SceneWgpuPainter (nana-ui-renderer, the single painter)
 ```
 
 The two paths are **two written forms**, not two independent runtimes: their styles all flow into the same Style Model (Tokens + Semantics + Layout), and all their nodes are written into the same `UiWorld`.
@@ -81,7 +81,7 @@ The `UiMutation` vocabulary is defined in **`nana-ui-runtime`** (`crates/nana-ui
 | Potential violation | Measured result in the current workspace |
 | --- | --- |
 | A path maintains its own retained tree structure | **None.** Both paths become Runtime view functions at build time; writes enter `UiWorld` only through `MutationQueue`. |
-| A path maintains its own render pipeline | **None.** Drawing always goes through the Scene host in `nana-ui` (`UiWorld → UiScene → SceneWgpuPainter`). |
+| A path maintains its own render pipeline | **None.** Drawing always goes through `SceneWgpuPainter` in `nana-ui-renderer` (`UiWorld → Scene IR → UiScene → SceneWgpuPainter`). |
 | A second component instantiation ABI exists | **None.** Built-in and extension components all go through `ComponentRegistry`. |
 
 ## Two things for learners to notice

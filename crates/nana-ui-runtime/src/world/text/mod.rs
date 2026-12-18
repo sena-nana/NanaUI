@@ -4,8 +4,10 @@ mod editor_presentation;
 mod plain;
 mod shaper;
 
-pub(crate) use editor_presentation::TextDisplayView;
 pub(in crate::world) use editor_presentation::*;
+pub use editor_presentation::{
+    EditorFrame, TextDisplaySpan, TextDisplaySpanKind, TextDisplayView, normalize_text_inlays,
+};
 pub(in crate::world) use plain::*;
 pub(in crate::world) use shaper::*;
 
@@ -16,7 +18,8 @@ use crate::world::{
     DirtyMask, METRIC_EXPORTS, TextInputPresentation, text_intrinsic_changed, validate_text_metrics,
 };
 use crate::{
-    DocumentId, NodeKind, StableNodeId, TextContent, TextMetrics, TextShaper, UiWorld, UiWorldError,
+    ComputedStyle, DocumentId, NodeKind, StableNodeId, TextContent, TextMetrics, TextShaper,
+    UiWorld, UiWorldError,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,8 +73,7 @@ impl UiWorld {
             Vec::new()
         };
         let mut adaptive_updates = Vec::new();
-        let mut empty_shaped = Vec::new();
-        let mut modal_shaped = Vec::new();
+        let mut intrinsic_shaped: Vec<Box<dyn FnOnce(&mut UiWorld, bool) -> bool>> = Vec::new();
         let mut resolved = Vec::new();
         let mut stopped = 0usize;
         let mut max_text_id: Option<StableNodeId> = None;
@@ -107,74 +109,31 @@ impl UiWorld {
                 match pass {
                     ShapePassKind::Layout => {
                         let computed = self.record(id).resolved.0.as_ref();
-                        if let Some(empty_visual) =
-                            self.widget_visual_as::<crate::EmptyStateVisual>(id)
+                        if let Some(visual) = self
+                            .widget_visual_ref(id)
+                            .filter(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT))
                         {
                             if computed.visible {
-                                let Some(layout) = self.component_layout_box(id) else {
-                                    continue;
-                                };
-                                let width = self
-                                    .component_content_box(id)
-                                    .map_or(layout.width, |content| content.width);
                                 let runs = shaper.runs;
-                                let typography = self.node_theme(id).typography();
-                                let intrinsic = shape_empty_state_text(
+                                let mut shape_fn = |content: &TextContent,
+                                                    text_style: &ComputedStyle,
+                                                    constraints: crate::TextShapeConstraints|
+                                 -> Result<TextMetrics, UiWorldError> {
+                                    let metrics =
+                                        shaper.shape(id, content, text_style, constraints);
+                                    validate_text_metrics(id, metrics)?;
+                                    Ok(metrics)
+                                };
+                                let commit = visual.shape_intrinsic_text(
                                     id,
-                                    empty_visual,
+                                    self,
                                     computed,
-                                    Some(width),
-                                    &mut shaper,
-                                    typography,
-                                );
+                                    true,
+                                    &mut shape_fn,
+                                )?;
                                 work.record_text_pass(1, usize::from(shaper.runs > runs));
-                                validate_text_metrics(id, intrinsic.title)?;
-                                if let Some(message) = intrinsic.message {
-                                    validate_text_metrics(id, message)?;
-                                }
-                                empty_shaped.push((id, intrinsic));
-                            }
-                            continue;
-                        }
-                        if let Some(modal_visual) =
-                            self.widget_visual_as::<crate::ModalFrameVisual>(id)
-                        {
-                            if computed.visible {
-                                let Some(root) = self.component_layout_box(id) else {
-                                    continue;
-                                };
-                                let parts = self.modal_text_parts(id, root);
-                                let width = |kind| {
-                                    crate::layout_engine::parts::part_bounds(&parts, kind)
-                                        .map(|part| part.width)
-                                };
-                                let Some(wrap_width) = width(crate::LayoutPartKind::Header) else {
-                                    continue;
-                                };
-                                let body_width =
-                                    width(crate::LayoutPartKind::Note).unwrap_or(wrap_width);
-                                let runs = shaper.runs;
-                                let node_theme = self.node_theme(id);
-                                let intrinsic = shape_modal_text(
-                                    id,
-                                    modal_visual,
-                                    computed,
-                                    node_theme.recipes().dialog(),
-                                    Some(wrap_width),
-                                    Some(body_width),
-                                    &mut shaper,
-                                    node_theme.typography(),
-                                );
-                                work.record_text_pass(1, usize::from(shaper.runs > runs));
-                                validate_text_metrics(id, intrinsic.title)?;
-                                if let Some(description) = intrinsic.description {
-                                    validate_text_metrics(id, description)?;
-                                }
-                                if let Some(body) = intrinsic.body {
-                                    validate_text_metrics(id, body)?;
-                                }
-                                if self.nodes.modal_text(id) != Some(&intrinsic) {
-                                    modal_shaped.push((id, intrinsic));
+                                if let Some(commit) = commit {
+                                    intrinsic_shaped.push(commit);
                                 }
                             }
                             continue;
@@ -234,51 +193,26 @@ impl UiWorld {
                     crate::text_shape_stats::note_nonempty();
                 }
                 let mut stampable = true;
-                if pass == ShapePassKind::Scheduled {
-                    if let Some(empty_visual) = self.widget_visual_as::<crate::EmptyStateVisual>(id)
-                    {
-                        stampable = false;
-                        let runs = shaper.runs;
-                        let typography = self.node_theme(id).typography();
-                        let intrinsic = shape_empty_state_text(
-                            id,
-                            empty_visual,
-                            &style,
-                            None,
-                            &mut shaper,
-                            typography,
-                        );
-                        work.record_text_pass(1, usize::from(shaper.runs > runs));
-                        validate_text_metrics(id, intrinsic.title)?;
-                        if let Some(message) = intrinsic.message {
-                            validate_text_metrics(id, message)?;
-                        }
-                        empty_shaped.push((id, intrinsic));
-                    }
-                    if let Some(modal_visual) = self.widget_visual_as::<crate::ModalFrameVisual>(id)
-                    {
-                        stampable = false;
-                        let runs = shaper.runs;
-                        let node_theme = self.node_theme(id);
-                        let intrinsic = shape_modal_text(
-                            id,
-                            modal_visual,
-                            &style,
-                            node_theme.recipes().dialog(),
-                            None,
-                            None,
-                            &mut shaper,
-                            node_theme.typography(),
-                        );
-                        work.record_text_pass(1, usize::from(shaper.runs > runs));
-                        validate_text_metrics(id, intrinsic.title)?;
-                        if let Some(description) = intrinsic.description {
-                            validate_text_metrics(id, description)?;
-                        }
-                        if let Some(body) = intrinsic.body {
-                            validate_text_metrics(id, body)?;
-                        }
-                        modal_shaped.push((id, intrinsic));
+                if pass == ShapePassKind::Scheduled
+                    && let Some(visual) = self
+                        .widget_visual_ref(id)
+                        .filter(|w| w.is(crate::VisualRole::OWNS_INTRINSIC_TEXT))
+                {
+                    stampable = false;
+                    let runs = shaper.runs;
+                    let mut shape_fn = |content: &TextContent,
+                                        text_style: &ComputedStyle,
+                                        constraints: crate::TextShapeConstraints|
+                     -> Result<TextMetrics, UiWorldError> {
+                        let metrics = shaper.shape(id, content, text_style, constraints);
+                        validate_text_metrics(id, metrics)?;
+                        Ok(metrics)
+                    };
+                    let commit =
+                        visual.shape_intrinsic_text(id, self, &style, false, &mut shape_fn)?;
+                    work.record_text_pass(1, usize::from(shaper.runs > runs));
+                    if let Some(commit) = commit {
+                        intrinsic_shaped.push(commit);
                     }
                 }
                 let constraints =
@@ -398,10 +332,8 @@ impl UiWorld {
         if pass == ShapePassKind::Layout {
             unbreakable_moved.retain(|id| !shaped.iter().any(|item| item.id == *id));
             self.note_text_propagations_stopped(stopped.saturating_sub(unbreakable_moved.len()));
-            changed = !shaped.is_empty()
-                || !modal_shaped.is_empty()
-                || !unbreakable_moved.is_empty()
-                || inline_placement_changed;
+            changed =
+                !shaped.is_empty() || !unbreakable_moved.is_empty() || inline_placement_changed;
             for id in &unbreakable_moved {
                 self.note_layout_source_change();
                 if self.propagate_layout_from_node(*id) && scaled.contains(id) {
@@ -460,28 +392,8 @@ impl UiWorld {
             self.note_text_propagations_stopped(scheduled_stopped);
         }
         self.note_text_scale_relayouts(scaled.len(), scale_parent_reflows);
-        for (id, presentation) in empty_shaped {
-            let updated = self.apply_empty_state_text_presentation(id, presentation);
-            if pass == ShapePassKind::Layout {
-                changed |= updated;
-            }
-        }
-        for (id, presentation) in modal_shaped {
-            self.nodes.set_modal_text(id, Some(presentation));
-            if pass == ShapePassKind::Layout {
-                self.record_layout_invalidation(
-                    id,
-                    nana_ui_core::LayoutInvalidation::new(
-                        nana_ui_core::LayoutInvalidationSource::Text,
-                        nana_ui_core::InvalidationReason::TEXT,
-                        nana_ui_core::InvalidationKind::MEASURE
-                            .union(nana_ui_core::InvalidationKind::PLACEMENT),
-                        nana_ui_core::LayoutStyleChange::INTRINSIC,
-                        METRIC_EXPORTS,
-                    ),
-                );
-                self.mark(id, DirtyMask::RENDER);
-            }
+        for commit in intrinsic_shaped {
+            changed |= commit(self, pass == ShapePassKind::Layout);
         }
         if pass == ShapePassKind::Scheduled {
             self.resolve_block_struts(ids, host);
@@ -516,6 +428,29 @@ impl UiWorld {
 }
 
 impl UiWorld {
+    pub(crate) fn apply_modal_text_presentation(
+        &mut self,
+        id: StableNodeId,
+        presentation: crate::components::ModalTextPresentation,
+        layout_pass: bool,
+    ) {
+        self.nodes.set_modal_text(id, Some(presentation));
+        if layout_pass {
+            self.record_layout_invalidation(
+                id,
+                nana_ui_core::LayoutInvalidation::new(
+                    nana_ui_core::LayoutInvalidationSource::Text,
+                    nana_ui_core::InvalidationReason::TEXT,
+                    nana_ui_core::InvalidationKind::MEASURE
+                        .union(nana_ui_core::InvalidationKind::PLACEMENT),
+                    nana_ui_core::LayoutStyleChange::INTRINSIC,
+                    METRIC_EXPORTS,
+                ),
+            );
+            self.mark(id, DirtyMask::RENDER);
+        }
+    }
+
     /// Counts what a typography scale change cost this pass's text: the text
     /// it reached that laid out again, and of that the text whose metrics
     /// moved its parent.
@@ -586,18 +521,10 @@ impl UiWorld {
             .collect::<Vec<_>>();
         painted.extend(
             self.invalidation
-                .modal_surface_recordings
+                .widget_paint_recordings
                 .get_mut()
                 .iter()
-                .filter(|(_, held)| held.measured_text.is_some())
-                .map(|(id, _)| *id),
-        );
-        painted.extend(
-            self.invalidation
-                .xy_pad_backdrop_recordings
-                .get_mut()
-                .iter()
-                .filter(|(_, held)| held.measured_text.is_some())
+                .filter(|(_, entries)| entries.iter().any(|(_, held)| held.measured_text.is_some()))
                 .map(|(id, _)| *id),
         );
         for id in painted {

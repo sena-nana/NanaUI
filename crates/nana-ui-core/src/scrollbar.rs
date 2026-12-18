@@ -242,6 +242,16 @@ impl ScrollbarMetrics {
     pub fn thumb_radius(self) -> f32 {
         self.thumb_thickness.max(0.0) / 2.0
     }
+
+    /// Cross-axis width occupied by a visible scrollbar lane and its
+    /// surrounding `track_inset` clearance inside the scrollport's padding edge.
+    pub fn reserved_gutter(self) -> f32 {
+        let thickness = finite_non_negative(self.thickness);
+        if thickness <= 0.0 {
+            return 0.0;
+        }
+        thickness + 2.0 * finite_non_negative(self.track_inset)
+    }
 }
 
 /// One axis of derived scrollbar geometry, along the scrolling axis only.

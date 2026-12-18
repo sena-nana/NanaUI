@@ -2,7 +2,7 @@
 
 一条被动的通知：标题、可选的说明，和说它的口气（`ToastTone`：Info / Success / Warning / Danger）。`Toast::new(title, tone)` 创建它。控件表里没有 `<Toast>` 标签，两种写法都调用 `widget(Toast::new(..))`。外观归主题的 `ToastRecipe`，见 [主题](/reference/theme)。
 
-一条提示有两种形式。裸提示是一个画好的节点，标题和说明各一行。[`AppContext::assemble_toast`](#复合形式) 把它永久换成由子节点组成的复合形式：文案折行，多出进度条、一个动作按钮、可按的关闭按钮和自己的图标。通知角用 [ToastStack](/components/toast-stack)，它装配放进去的每一条。
+一条提示有两种形式。裸提示是一个画好的节点，标题和说明各一行。[`Toast::assemble`](#复合形式) 把它永久换成由子节点组成的复合形式：文案折行，多出进度条、一个动作按钮、可按的关闭按钮和自己的图标。通知角用 [ToastStack](/components/toast-stack)，它装配放进去的每一条。
 
 ## 工作逻辑
 
@@ -61,7 +61,7 @@ let toast = cx.create_component(
         .action("查看")
         .dismissible(true),
 )?;
-cx.assemble_toast(toast)?;
+Toast::assemble(&mut cx, toast)?;
 cx.on(toast, |_, _: &ToastAction, _| { /* 打开详情 */ })?;
 cx.on(toast, |_, _: &ToastDismissed, _| { /* 拿掉这条 */ })?;
 ```

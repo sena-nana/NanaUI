@@ -14,6 +14,9 @@ categories = ["gui", "development-tools"]
 [lib]
 proc-macro = true
 
+[features]
+test-support = ["nana-ui-view-codegen/test-support"]
+
 [dependencies]
 nana-ui-view-codegen.workspace = true
 proc-macro-crate = "3"

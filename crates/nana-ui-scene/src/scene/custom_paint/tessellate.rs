@@ -1,83 +1,27 @@
-//! Curve flattening, `i_overlay` booleans/outlines, `lyon` triangulation, and triangle clipping.
+//! Curve flattening, `i_overlay` booleans/outlines, `i_triangle` triangulation, and triangle clipping.
+
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 
 use i_overlay::core::fill_rule::FillRule as OverlayFill;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::simplify::SimplifyShape;
 use i_overlay::float::single::SingleFloatOverlay;
+use i_overlay::i_float::adapter::FloatPointAdapter;
+use i_overlay::i_float::float::rect::FloatRect;
+use i_overlay::i_shape::float::rect::RectInit;
+use i_overlay::i_shape::int::shape::IntShape;
 use i_overlay::mesh::float::outline::offset::OutlineOffset;
 use i_overlay::mesh::float::style::{LineJoin as OverlayJoin, OutlineStyle};
-use lyon_tessellation::path::iterator::PathIterator;
-use lyon_tessellation::path::{Path as LyonPath, PathEvent};
-use lyon_tessellation::{
-    BuffersBuilder, FillOptions, FillRule as LyonFill, FillTessellator, FillVertex, VertexBuffers,
-    VertexSource,
-};
+use i_triangle::float::triangulator::Triangulator;
+use i_triangle::int::triangulator::IntTriangulator;
+use i_triangle::int::validation::Validation;
 
 use super::*;
 
 // ---------------------------------------------------------------------------
 // Geometry
 // ---------------------------------------------------------------------------
-
-pub(super) fn lyon_point(p: [f32; 2]) -> lyon_tessellation::math::Point {
-    lyon_tessellation::math::point(p[0], p[1])
-}
-
-pub(super) fn lyon_path(path: &PaintPath, t: Affine) -> LyonPath {
-    let lyon_point = |p: [f32; 2]| lyon_point(affine_apply(t, p));
-    let mut builder = LyonPath::builder();
-    let mut open = false;
-    let mut cursor = [0.0f32; 2];
-    let mut start = [0.0f32; 2];
-    let ensure_open = |builder: &mut lyon_tessellation::path::path::Builder,
-                       open: &mut bool,
-                       cursor: [f32; 2]| {
-        let lyon_point = |p: [f32; 2]| lyon_point(affine_apply(t, p));
-        if !*open {
-            builder.begin(lyon_point(cursor));
-            *open = true;
-        }
-    };
-    for verb in path.verbs() {
-        match *verb {
-            PathVerb::MoveTo(p) => {
-                if open {
-                    builder.end(false);
-                }
-                builder.begin(lyon_point(p));
-                open = true;
-                cursor = p;
-                start = p;
-            }
-            PathVerb::LineTo(p) => {
-                ensure_open(&mut builder, &mut open, cursor);
-                builder.line_to(lyon_point(p));
-                cursor = p;
-            }
-            PathVerb::QuadTo(c, p) => {
-                ensure_open(&mut builder, &mut open, cursor);
-                builder.quadratic_bezier_to(lyon_point(c), lyon_point(p));
-                cursor = p;
-            }
-            PathVerb::CubicTo(a, b, p) => {
-                ensure_open(&mut builder, &mut open, cursor);
-                builder.cubic_bezier_to(lyon_point(a), lyon_point(b), lyon_point(p));
-                cursor = p;
-            }
-            PathVerb::Close => {
-                if open {
-                    builder.end(true);
-                    open = false;
-                }
-                cursor = start;
-            }
-        }
-    }
-    if open {
-        builder.end(false);
-    }
-    builder.build()
-}
 
 /// Whether every point of `path` under `t` is finite and within
 /// [`MAX_COORDINATE`]. A path with a non-finite point has no shape to draw,
@@ -98,7 +42,7 @@ pub(super) fn path_is_drawable(path: &PaintPath, t: Affine) -> bool {
 
 /// How far from the node's origin a path may reach, under its transform,
 /// and still be drawn: a million pixels is far past any screen.
-pub(super) const MAX_COORDINATE: f32 = nana_ui_runtime::MAX_PATH_COORDINATE;
+pub(super) const MAX_COORDINATE: f32 = nana_ui_scene_ir::MAX_PATH_COORDINATE;
 
 /// The longest stroke width, blur or spread drawn as asked.
 pub(super) const MAX_LENGTH: f32 = 1.0e4;
@@ -106,30 +50,19 @@ pub(super) const MAX_LENGTH: f32 = 1.0e4;
 /// Sub-paths as polylines under `t`, each with whether it was closed.
 /// `tolerance` is in the space `t` maps to.
 pub(super) fn flatten(path: &PaintPath, t: Affine, tolerance: f32) -> Vec<(Contour, bool)> {
-    if !path_is_drawable(path, t) {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut current: Contour = Vec::new();
-    for event in lyon_path(path, t).iter().flattened(tolerance) {
-        match event {
-            PathEvent::Begin { at } => {
-                current = vec![[f64::from(at.x), f64::from(at.y)]];
+    nana_ui_scene_ir::flatten_path(path, t, tolerance)
+        .into_iter()
+        .map(|(pts, close)| {
+            let mut contour: Contour = Vec::with_capacity(pts.len());
+            for p in pts {
+                push_point(&mut contour, [f64::from(p[0]), f64::from(p[1])]);
             }
-            PathEvent::Line { to, .. } => {
-                push_point(&mut current, [f64::from(to.x), f64::from(to.y)])
+            if contour.len() > 1 && same(contour[0], contour[contour.len() - 1]) {
+                contour.pop();
             }
-            PathEvent::End { close, .. } => {
-                let mut contour = std::mem::take(&mut current);
-                if contour.len() > 1 && same(contour[0], contour[contour.len() - 1]) {
-                    contour.pop();
-                }
-                out.push((contour, close));
-            }
-            PathEvent::Quadratic { .. } | PathEvent::Cubic { .. } => {}
-        }
-    }
-    out
+            (contour, close)
+        })
+        .collect()
 }
 
 pub(super) fn push_point(contour: &mut Contour, point: Point) {
@@ -189,21 +122,32 @@ pub(super) fn rounded_shapes(rect: SceneRect, radii: [f32; 4], t: Affine) -> Sha
 }
 
 pub(super) fn triangulate(shapes: &Shapes) -> Vec<[[f32; 2]; 3]> {
-    let Some(Tessellation {
-        vertices, indices, ..
-    }) = tessellate(shapes.iter().flatten())
-    else {
+    if !matches!(
+        FloatRect::with_list_of_paths(shapes.as_slice()),
+        Ok(Some(rect)) if rect.max_x > rect.min_x && rect.max_y > rect.min_y
+    ) {
         return Vec::new();
-    };
-    indices
+    }
+    let mut triangulator = Triangulator::<u32>::default();
+    let tri = triangulator.triangulate(shapes.as_slice());
+    tri.indices
         .as_chunks::<3>()
         .0
         .iter()
-        .map(|tri| {
+        .map(|tri_idx| {
             let mut tri = [
-                vertices[tri[0] as usize],
-                vertices[tri[1] as usize],
-                vertices[tri[2] as usize],
+                [
+                    tri.points[tri_idx[0] as usize][0] as f32,
+                    tri.points[tri_idx[0] as usize][1] as f32,
+                ],
+                [
+                    tri.points[tri_idx[1] as usize][0] as f32,
+                    tri.points[tri_idx[1] as usize][1] as f32,
+                ],
+                [
+                    tri.points[tri_idx[2] as usize][0] as f32,
+                    tri.points[tri_idx[2] as usize][1] as f32,
+                ],
             ];
             if cross(tri[0], tri[1], tri[2]) < 0.0 {
                 tri.swap(1, 2);
@@ -223,62 +167,74 @@ pub(super) struct Tessellation {
 
 /// Interior triangles of a set of closed contours, even-odd.
 pub(super) fn tessellate<'a>(contours: impl Iterator<Item = &'a Contour>) -> Option<Tessellation> {
-    let mut builder = LyonPath::builder();
-    // Indexed by the endpoint lyon assigned each outline point.
-    let mut endpoints = Vec::new();
-    let mut record = |id: lyon_tessellation::path::EndpointId, at: [usize; 2]| {
-        if endpoints.len() <= id.to_usize() {
-            endpoints.resize(id.to_usize() + 1, None);
-        }
-        endpoints[id.to_usize()] = Some(at);
-    };
-    for (index, contour) in contours.enumerate() {
-        let mut points = contour.iter();
-        let Some(first) = points.next() else {
-            continue;
-        };
+    let contours: Vec<&Contour> = contours.collect();
+    let rect = FloatRect::with_iter(
+        contours
+            .iter()
+            .filter(|c| c.len() >= 3)
+            .flat_map(|c| c.iter()),
+    )
+    .ok()
+    .flatten()?;
+    if rect.max_x <= rect.min_x || rect.max_y <= rect.min_y {
+        return None;
+    }
+    let adapter = FloatPointAdapter::<[f64; 2], i32>::new_conservative(rect);
+    let total_points: usize = contours
+        .iter()
+        .filter(|c| c.len() >= 3)
+        .map(|c| c.len())
+        .sum();
+    if total_points < 3 {
+        return None;
+    }
+    let mut int_shape: IntShape<i32> = Vec::with_capacity(contours.len());
+    let mut point_map: HashMap<
+        (i32, i32),
+        ([usize; 2], [f32; 2]),
+        BuildHasherDefault<super::effects::KeyHasher>,
+    > = HashMap::with_capacity_and_hasher(total_points, Default::default());
+    for (c_idx, contour) in contours.iter().enumerate() {
         if contour.len() < 3 {
             continue;
         }
-        record(
-            builder.begin(lyon_point([first[0] as f32, first[1] as f32])),
-            [index, 0],
-        );
-        for (point, p) in points.enumerate() {
-            record(
-                builder.line_to(lyon_point([p[0] as f32, p[1] as f32])),
-                [index, point + 1],
-            );
+        let mut int_contour = Vec::with_capacity(contour.len());
+        for (p_idx, p) in contour.iter().enumerate() {
+            let ip = adapter.float_to_int(p);
+            int_contour.push(ip);
+            point_map
+                .entry((ip.x, ip.y))
+                .or_insert(([c_idx, p_idx], [p[0] as f32, p[1] as f32]));
         }
-        builder.end(true);
+        int_shape.push(int_contour);
     }
-    if endpoints.is_empty() {
+    if int_shape.is_empty() {
         return None;
     }
-    let path = builder.build();
-    let mut buffers: VertexBuffers<([f32; 2], Option<[usize; 2]>), u32> = VertexBuffers::new();
-    FillTessellator::new()
-        .tessellate_with_ids(
-            path.id_iter(),
-            &path,
-            None,
-            &FillOptions::tolerance(TOLERANCE).with_fill_rule(LyonFill::EvenOdd),
-            &mut BuffersBuilder::new(&mut buffers, |vertex: FillVertex| {
-                let outline = vertex.sources().find_map(|source| match source {
-                    VertexSource::Endpoint { id } => endpoints.get(id.to_usize()).copied()?,
-                    VertexSource::Edge { .. } => None,
-                });
-                (vertex.position().to_array(), outline)
-            }),
-        )
-        .ok()?;
-    if buffers.indices.is_empty() {
+    let mut int_triangulator = IntTriangulator::<i32, u32>::new(
+        total_points.max(64),
+        Validation::with_fill_rule(OverlayFill::EvenOdd),
+        Default::default(),
+    );
+    let tri = int_triangulator.triangulate_shape(&int_shape);
+    if tri.indices.is_empty() {
         return None;
     }
-    let (vertices, outline) = buffers.vertices.into_iter().unzip();
+    let mut vertices = Vec::with_capacity(tri.points.len());
+    let mut outline = Vec::with_capacity(tri.points.len());
+    for ip in &tri.points {
+        if let Some(&(at, pos)) = point_map.get(&(ip.x, ip.y)) {
+            vertices.push(pos);
+            outline.push(Some(at));
+        } else {
+            let fp = adapter.int_to_float(ip);
+            vertices.push([fp[0] as f32, fp[1] as f32]);
+            outline.push(None);
+        }
+    }
     Some(Tessellation {
         vertices,
-        indices: buffers.indices,
+        indices: tri.indices,
         outline,
     })
 }

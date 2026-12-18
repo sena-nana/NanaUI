@@ -1,6 +1,6 @@
 # 图表模型与渲染（nana-ui-charts）
 
-`Chart` 控件背后是三层：`nana-ui-charts` 把 `ChartOption` 布局成标签、命中数据和 GPU 标记数组；`nana-ui-runtime` 的 `Chart` 管交互状态并把标记交给 Scene；`nana-ui` 的图表管线用 `chart.wgsl` 画出来。本页是这三层之间的合同。控件用法见 [Chart](../components/chart.md)。
+`Chart` 控件背后是三层：`nana-ui-charts` 把 `ChartOption` 布局成标签、命中数据和 GPU 标记数组；`nana-ui-widgets` 的 `Chart` 管交互状态并把标记交给 Scene；`nana-ui-renderer` 的图表管线用 `chart.wgsl` 画出来。本页是这三层之间的合同。控件用法见 [Chart](../components/chart.md)。
 
 ## 管线
 
@@ -8,8 +8,8 @@
 | --- | --- | --- | --- | --- |
 | 布局 | `nana_ui_charts::layout` | option、`ChartViewState`（图例、缩放）、尺寸、`ChartTheme`、`LabelMeasure` | `ChartLayout`：文字、`HitModel`、`ChartMarks`、缩放映射 | 四项输入任一变化 |
 | 过渡 | `nana_ui_charts::transition` | 新布局、上一份正在显示的布局、动效时钟 | 每个元素的 `from` | 新的 option 或图例变化；缩放立即落位 |
-| 交互 | `nana-ui-runtime` `Chart` 与 `framework/charts.rs` | 指针、滚轮、已完成的布局 | 悬停、缩放窗口、选择框、`ChartEvent` | 每个指针事件，不重新布局 |
-| 绘制 | `nana-ui` `scene_paint/chart.rs` + `chart.wgsl` | `ChartGpuPayload`（标记与悬停） | GPU 绘制 | 标记 `revision` 变化才上传 |
+| 交互 | `nana-ui-widgets` `Chart` 与交互 controller | 指针、滚轮、已完成的布局 | 悬停、缩放窗口、选择框、`ChartEvent` | 每个指针事件，不重新布局 |
+| 绘制 | `nana-ui-renderer` `scene_paint/chart.rs` + `chart.wgsl` | `ChartGpuPayload`（标记与悬停） | GPU 绘制 | 标记 `revision` 变化才上传 |
 
 `nana-ui-charts` 只依赖 `nana-ui-core`：不测量文字（由调用方给 `LabelMeasure`），不碰保留树，也不碰 GPU。
 
@@ -87,7 +87,7 @@ cargo test -p nana-ui-runtime --features charts --lib charts
 ```
 
 ```bash
-cargo test -p nana-ui --features hosted,gpu,charts --lib -- scene_paint::wgsl scene_paint::msl_precompiled scene_paint::naga_ir chart --test-threads=1
+cargo test -p nana-ui-renderer --lib -- scene_paint --test-threads=1
 ```
 
 第一条覆盖布局、K 线 / 箱线 / 热力图几何与多行提示、标线标域的位置与命中、数值轴与类目 y 轴缩放和过渡匹配；第二条覆盖框选、双击恢复、markLine/markArea 提示与 y 轴滚轮滑轨；第三条校验着色器、预编译产物以及 markLine 悬停加宽、markArea 绘制顺序与悬停加深、K 线/箱线/热力图的 GPU 绘制。

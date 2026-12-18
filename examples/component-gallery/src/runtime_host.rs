@@ -7,7 +7,7 @@ use nana_ui::runtime::{
     Workspace,
 };
 use nana_ui::{
-    ButtonKind, HeadlessInput, Icon, InputRouteOutcome, LogicalPoint, ThemeAppearance,
+    ButtonKind, HeadlessInput, Icons, InputRouteOutcome, LogicalPoint, ThemeAppearance,
     TitleBarDragTracker,
 };
 use nana_ui_platform::{
@@ -133,10 +133,7 @@ pub(super) fn labeled_text(
     weight: u16,
     width: Option<LengthSpec>,
 ) -> Text {
-    let mut style = NodeStyle {
-        foreground: Some(color),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(color);
     let layout = std::sync::Arc::make_mut(&mut style.layout);
     layout.font_size = Some(size);
     layout.font_weight = Some(weight);
@@ -145,7 +142,7 @@ pub(super) fn labeled_text(
 }
 
 pub(super) fn sidebar_toggle_button(collapsed: bool) -> IconButton {
-    IconButton::new(Icon::Sidebar, "切换侧栏")
+    IconButton::new(Icons::Sidebar, "切换侧栏")
         .size(ControlSize::Small)
         .selected(collapsed)
         .kind(if collapsed {
@@ -157,9 +154,9 @@ pub(super) fn sidebar_toggle_button(collapsed: bool) -> IconButton {
 
 pub(super) fn theme_toggle_button(theme: ThemeAppearance) -> IconButton {
     let icon = match theme {
-        ThemeAppearance::Dark => Icon::Appearance,
-        ThemeAppearance::Light => Icon::Moon,
-        ThemeAppearance::Custom => Icon::Appearance,
+        ThemeAppearance::Dark => Icons::Appearance,
+        ThemeAppearance::Light => Icons::Moon,
+        ThemeAppearance::Custom => Icons::Appearance,
     };
     IconButton::new(icon, "切换主题")
         .size(ControlSize::Small)
@@ -167,7 +164,7 @@ pub(super) fn theme_toggle_button(theme: ThemeAppearance) -> IconButton {
 }
 
 pub(super) fn search_command_button() -> IconButton {
-    IconButton::new(Icon::Search, "搜索命令")
+    IconButton::new(Icons::Search, "搜索命令")
         .size(ControlSize::Small)
         .kind(ButtonKind::Text)
 }
@@ -360,6 +357,7 @@ pub(super) fn runtime_pointer(
         twist: 0,
         is_primary: button == 0,
         activation_click: false,
+        click_count: u8::from(phase == PointerPhase::Down),
         modifiers: InputModifiers::default(),
     })
 }
@@ -555,10 +553,8 @@ impl ComponentView for HostStack {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
-        let mut style = NodeStyle {
-            background: self.background,
-            ..NodeStyle::default()
-        };
+        let mut style = NodeStyle::default();
+        style.set_background(self.background);
         let layout = std::sync::Arc::make_mut(&mut style.layout);
         // A flex line: `align` and `justify` place the children, which a
         // block container would stretch across instead.

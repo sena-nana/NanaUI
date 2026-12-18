@@ -96,13 +96,11 @@ mod windows_hook {
     use std::sync::Arc;
 
     use raw_window_handle::HasWindowHandle;
-    use windows_sys::Win32::Foundation::WPARAM;
-    use windows_sys::Win32::UI::Input::Pointer::{
-        GetPointerPenInfo, GetPointerType, POINTER_FLAG_CANCELED, POINTER_PEN_INFO,
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::Input::Pointer::{
+        GetPointerPenInfo, GetPointerType, POINTER_FLAG_CANCELED, POINTER_FLAGS, POINTER_PEN_INFO,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        PEN_MASK_PRESSURE, POINTER_INPUT_TYPE, PT_PEN,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{PEN_MASK_PRESSURE, POINTER_INPUT_TYPE, PT_PEN};
 
     use super::PenFrame;
     use crate::win32_hooks::{PenHookState, Win32WindowHooks};
@@ -156,10 +154,10 @@ mod windows_hook {
     }
 
     pub(crate) fn is_pen(wparam: WPARAM) -> bool {
-        let pointer_id = u32::from(wparam as u16);
-        let mut kind: POINTER_INPUT_TYPE = 0;
+        let pointer_id = u32::from(wparam.0 as u16);
+        let mut kind = POINTER_INPUT_TYPE::default();
         // SAFETY: a query about a pointer of the message being handled.
-        (unsafe { GetPointerType(pointer_id, &mut kind) } != 0) && kind == PT_PEN
+        (unsafe { GetPointerType(pointer_id, &mut kind) }.is_ok()) && kind == PT_PEN
     }
 
     /// `IS_POINTER_CANCELED_WPARAM`: the message's own pointer flags carry
@@ -170,11 +168,11 @@ mod windows_hook {
         if !is_pen(wparam) {
             return None;
         }
-        let pointer_id = u32::from(wparam as u16);
-        let message_canceled = (wparam >> 16) as u32 & POINTER_MESSAGE_FLAG_CANCELED != 0;
+        let pointer_id = u32::from(wparam.0 as u16);
+        let message_canceled = (wparam.0 >> 16) as u32 & POINTER_MESSAGE_FLAG_CANCELED != 0;
         let mut info = POINTER_PEN_INFO::default();
         // SAFETY: as above; `info` is a writable POINTER_PEN_INFO.
-        if unsafe { GetPointerPenInfo(pointer_id, &mut info) } == 0 {
+        if unsafe { GetPointerPenInfo(pointer_id, &mut info) }.is_err() {
             return Some(PenFrame {
                 pressure: None,
                 canceled: message_canceled,
@@ -186,7 +184,7 @@ mod windows_hook {
                 info.pressure,
             ),
             canceled: message_canceled
-                || info.pointerInfo.pointerFlags & POINTER_FLAG_CANCELED != 0,
+                || (info.pointerInfo.pointerFlags & POINTER_FLAG_CANCELED) != POINTER_FLAGS(0),
         })
     }
 }

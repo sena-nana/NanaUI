@@ -9,18 +9,20 @@
 
 use std::sync::Arc;
 
+#[cfg(test)]
+use crate::Icons;
 use nana_ui_core::{
     ContentFit, Icon, LengthSpec, OverflowSpec, PopoverAlignment, PopoverPlacement,
     SemanticColorRole,
 };
 
-use crate::gpu_slots::{HOST_TEXTURE_RENDERER, TextureSlotName};
+use crate::gpu_slots::TextureSlotName;
 use crate::popover::{MENU_OVERLAY_Z_INDEX, trigger_button_style};
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, CustomRenderNode,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentView, HostTextureNode,
     InteractionState, MenuSurfaceKind, MenuSurfaceVisual, MutationQueue, NodeKind, NodeStyle,
-    StableNodeId, TriggeredMenuOverlay, UiWorld,
+    SceneGpuNode, StableNodeId, TriggeredMenuOverlay, UiWorld,
 };
 
 pub(crate) const HOVER_CARD_WIDTH: f32 = crate::popover::POPOVER_WIDTH;
@@ -168,19 +170,14 @@ impl HoverCard {
 
     /// Image trigger resource without the placeholder check, mirroring
     /// [`crate::Avatar::custom_render`].
-    fn custom_render(&self) -> Option<CustomRenderNode> {
+    fn custom_render(&self) -> Option<SceneGpuNode> {
         let resource = self.trigger_image.as_ref()?;
         if resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(
-                HOST_TEXTURE_RENDERER,
-                Arc::from(resource.as_str().trim()),
-                0,
-            )
-            .with_fit(ContentFit::Cover),
-        )
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(Arc::from(resource.as_str().trim())).with_fit(ContentFit::Cover),
+        ))
     }
 
     fn effective_style(&self) -> NodeStyle {
@@ -210,16 +207,16 @@ impl HoverCard {
     fn icon_trigger_style(&self) -> NodeStyle {
         let size = sanitize_size(self.trigger_size);
         let mut style = NodeStyle {
-            foreground: Some(SemanticColorRole::Muted),
             ..NodeStyle::default()
-        };
+        }
+        .with_foreground(Some(SemanticColorRole::Muted));
         style.interaction.hovered.background = Some(SemanticColorRole::Hover);
         style.interaction.hovered.foreground = Some(SemanticColorRole::Text);
         style.interaction.pressed.background = Some(SemanticColorRole::Active);
         style.interaction.pressed.foreground = Some(SemanticColorRole::Text);
         let layout = Arc::make_mut(&mut style.layout);
         apply_trigger_size(layout, size);
-        style.radius = Some(nana_ui_core::RadiusTier::Sm);
+        style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
         style
     }
 
@@ -228,11 +225,11 @@ impl HoverCard {
     fn image_trigger_style(&self) -> NodeStyle {
         let size = sanitize_size(self.trigger_size);
         let mut style = NodeStyle {
-            background: Some(SemanticColorRole::Subtle),
             ..NodeStyle::default()
-        };
+        }
+        .with_background(Some(SemanticColorRole::Subtle));
         if self.custom_render().is_some() {
-            style.background = None;
+            style.set_background(None);
         }
         let layout = Arc::make_mut(&mut style.layout);
         apply_trigger_size(layout, size);
@@ -261,13 +258,17 @@ static HOVER_CARD_OVERLAY: crate::framework::OverlayBehavior = crate::framework:
 impl ComponentView for HoverCard {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.close_hover_card = Some(AppContext::close_hover_card);
-            caps.popover = Some(&crate::popover::POPOVER_CAPABILITIES);
+            caps.set(crate::framework::HoverCardCloser(
+                AppContext::close_hover_card,
+            ));
+            crate::popover::install_popover_capabilities(caps);
             caps.add_frame_ticker(|cx, _| {
                 cx.sweep_hover_cards();
                 Vec::new()
             });
         }),
+        assembler: Some(AppContext::assemble_triggered_menu_scroll::<Self>),
+        slot_assembler: Some(AppContext::assemble_triggered_menu_scroll::<Self>),
         activation: Some(crate::AppContext::activate_hover_card),
         activate_at: Some(crate::AppContext::activate_hover_card_at),
         overlay: Some(&HOVER_CARD_OVERLAY),
@@ -333,6 +334,7 @@ impl ComponentView for HoverCard {
             query: None,
             rows: Arc::from([]),
             highlighted: None,
+            scroll: crate::SelectMenuScroll::default(),
         };
         if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -455,59 +457,6 @@ mod tests {
         target
     }
 
-    fn desktop_shell_account_hover_card() -> (
-        AppContext,
-        crate::Entity<HoverCard>,
-        crate::Entity<crate::Button>,
-        crate::Entity<crate::Stack>,
-    ) {
-        let mut context = AppContext::new();
-        let card = context
-            .create_detached_component(
-                document(),
-                HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
-                    .trigger_size(28.0)
-                    .placement(PopoverPlacement::Bottom)
-                    .alignment(PopoverAlignment::End)
-                    .open_delay(0)
-                    .close_delay(120),
-            )
-            .unwrap();
-        let button = context
-            .create_detached_component(document(), crate::Button::new("退出登录"))
-            .unwrap();
-        context.append_child(card, button).unwrap();
-        let trailing = context
-            .create_detached_component(
-                document(),
-                crate::Stack::row(4.0).with_layout(|layout| {
-                    layout.height = Some(LengthSpec::Fill);
-                    layout.align_items = nana_ui_core::AlignSpec::Center;
-                }),
-            )
-            .unwrap();
-        context.append_child(trailing, card).unwrap();
-        let body = context
-            .create_detached_component(document(), crate::Stack::fill_column(0.0).hittable())
-            .unwrap();
-        let shell = context
-            .create_component(
-                document(),
-                crate::DesktopShell::new()
-                    .title("LiliaBilibili")
-                    .title_trailing(trailing.stable_id())
-                    .title_window_controls(false)
-                    .primary(body.stable_id()),
-            )
-            .unwrap();
-        context.assemble_desktop_shell(shell).unwrap();
-        context
-            .layout_document(document(), LayoutViewport::new(800.0, 600.0))
-            .unwrap();
-        (context, card, button, body)
-    }
-
     fn shell_with_titlebar_hover_card() -> (
         AppContext,
         crate::Entity<HoverCard>,
@@ -532,7 +481,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .alignment(PopoverAlignment::End)
@@ -695,10 +644,9 @@ mod tests {
         }
     }
 
-    /// DesktopShell trailing HoverCard: the gap is outside the subtree.
     #[test]
     fn pointer_path_from_titlebar_trigger_across_the_gap_keeps_the_card_open() {
-        let (mut context, card, button, body) = desktop_shell_account_hover_card();
+        let (mut context, card, button, body) = shell_with_titlebar_hover_card();
         assert_gap_path_keeps_open(&mut context, card, button, PopoverPlacement::Bottom);
         let button_id = button.stable_id();
         let content = context.world().canonical_layout_box(button_id).unwrap();
@@ -736,7 +684,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Top)
                     .open_delay(0)
@@ -774,7 +722,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .open_delay(0)
@@ -901,7 +849,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .alignment(PopoverAlignment::Start)
@@ -974,7 +922,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0)
                     .placement(PopoverPlacement::Bottom)
                     .alignment(PopoverAlignment::Start)
@@ -1053,7 +1001,8 @@ mod tests {
             .world()
             .canonical_layout_box(button.stable_id())
             .unwrap();
-        let style = context.world().layout_style(button.stable_id()).unwrap();
+        let scroll_port = context.menu_scroll_port(card_id).unwrap();
+        let style = context.world().layout_style(scroll_port).unwrap();
         assert_eq!(style.position, nana_ui_core::PositionSpec::Fixed);
         assert!(
             button_box.x >= trigger_box.x + trigger_box.width,
@@ -1141,10 +1090,13 @@ mod tests {
             .unwrap();
         let id = card.stable_id();
         let custom = context.world().custom_render(id).unwrap();
-        assert_eq!(custom.renderer.as_ref(), HOST_TEXTURE_RENDERER);
+        assert!(custom.is_host_texture());
         assert!(context.world().text(id).is_none_or(|text| text.is_empty()));
         let style = context.world().node_style(id).unwrap();
-        assert!(style.background.is_none(), "loaded avatars paint no chrome");
+        assert!(
+            style.background_role().is_none(),
+            "loaded avatars paint no chrome"
+        );
         assert_eq!(
             context
                 .read(card, |card| card.trigger.as_ref().to_owned())
@@ -1163,7 +1115,7 @@ mod tests {
         );
         let placeholder_style = context.world().node_style(placeholder.stable_id()).unwrap();
         assert_eq!(
-            placeholder_style.background,
+            placeholder_style.background_role(),
             Some(SemanticColorRole::Subtle)
         );
     }
@@ -1175,7 +1127,7 @@ mod tests {
             .create_component(
                 document(),
                 HoverCard::new()
-                    .trigger_icon(Icon::Add, "账号")
+                    .trigger_icon(Icons::Add, "账号")
                     .trigger_size(28.0),
             )
             .unwrap();
@@ -1186,8 +1138,8 @@ mod tests {
         assert_eq!(style.layout.align_self, None);
         assert_eq!(style.layout.width, Some(LengthSpec::Px(28.0)));
         assert_eq!(style.layout.height, Some(LengthSpec::Px(28.0)));
-        assert!(style.background.is_none());
-        assert!(style.border.is_none());
+        assert!(style.background_role().is_none());
+        assert!(style.border_role().is_none());
         let bounds = context
             .world()
             .canonical_layout_box(card.stable_id())
@@ -1212,6 +1164,54 @@ mod tests {
     #[test]
     fn trigger_texture_node_carries_no_revision() {
         let card = HoverCard::new().trigger_image("user.avatar", "账户");
-        assert_eq!(card.custom_render().expect("ready slot").revision, 0);
+        assert!(card.custom_render().expect("ready slot").is_host_texture());
+    }
+
+    #[test]
+    fn overflowing_hover_card_caps_height_scrolls_and_resets_on_reopen() {
+        let mut context = AppContext::new();
+        let card = context
+            .create_component(
+                document(),
+                HoverCard::new()
+                    .trigger("Details")
+                    .width(220.0)
+                    .open_delay(0),
+            )
+            .unwrap();
+        for index in 0..18 {
+            let button = context
+                .create_component(document(), crate::Button::new(format!("Item {index}")))
+                .unwrap();
+            context.append_child(card, button).unwrap();
+        }
+        let viewport = LayoutViewport::new(640.0, 260.0);
+        context.layout_document(document(), viewport).unwrap();
+        hover_at(&mut context, document(), Some(card.stable_id()), 0);
+        tick(&mut context, 50);
+        assert!(context.read(card, |c| c.open).unwrap());
+        context.layout_document(document(), viewport).unwrap();
+        context.rebuild_hit_test(document());
+
+        let surface = crate::popover::hanging_surface(context.world(), card.stable_id()).unwrap();
+        assert!(
+            surface.y + surface.height <= viewport.height + 0.01,
+            "hover card must clamp inside viewport: {surface:?}"
+        );
+        let scroll_port = context.menu_scroll_port(card.stable_id()).unwrap();
+        let metrics = context.world().scroll_metrics(scroll_port).unwrap();
+        assert!(metrics.max_offset().y > 0.0, "{metrics:?}");
+
+        context
+            .scroll_to(
+                crate::Entity::<crate::ScrollView>::from_stable_id(scroll_port),
+                crate::ScrollOffset { x: 0.0, y: 60.0 },
+            )
+            .unwrap();
+        assert!(context.world().scroll_offset(scroll_port).unwrap().y > 0.0);
+
+        context.close_hover_card(card.stable_id()).unwrap();
+        assert!(!context.read(card, |c| c.open).unwrap());
+        assert_eq!(context.world().scroll_offset(scroll_port).unwrap().y, 0.0);
     }
 }

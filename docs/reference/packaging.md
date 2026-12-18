@@ -138,7 +138,7 @@ platform = ["macos-codesign", "windows-authenticode"]
 
 ### SteamPipe 增量更新（Delta）优化
 
-通过 `--baseline <上一版 out>` 或 `--cache <DIR>` 打包时，未变化条目的密文块（含原 nonce）在原文件偏移（extent）处原样保留；修改后仍放得下的条目原地覆写并将尾部补零；新增或变大的条目填入空闲空洞（first-fit）或追加到末尾（仅当空洞率超过 `max_free_ratio` 或传入 `--compact` 时才重排紧凑化）。因此修改一个小资源只会改动 Header、该条目的 extent 与 TOC 所在的少量 1 MiB 块，最大化复用 SteamPipe 增量补丁（由 `crates/nana-packager/tests/steam_delta.rs` 门禁守卫）。
+通过 `--baseline <上一版 out>` 或 `--cache <DIR>` 打包时，未变化条目的密文块（含原 nonce）在原文件偏移（extent）处原样保留；修改后仍放得下的条目原地覆写并将尾部补零；新增或变大的条目填入空闲空洞（first-fit）或追加到末尾（仅当空洞率超过 `max_free_ratio` 或传入 `--compact` 时才重排紧凑化）。因此修改一个小资源只会改动 Header、该条目的 extent 与 TOC 所在的少量 1 MiB 块，最大化复用 SteamPipe 增量补丁（由 `crates/nana-packager/tests/packager/steam_delta.rs` 门禁守卫）。
 
 ## 5. 应用侧挂载与最终产物防篡改校验（`validate`）
 

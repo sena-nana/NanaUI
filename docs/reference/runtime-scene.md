@@ -1,17 +1,17 @@
 # Runtime 与 Scene 渲染抽取合同
 
-本文面向修改 `nana-ui-runtime`（保留树）或 `nana-ui-scene`（绘制图抽取与合成）的框架维护者。应用层心智模型请见 [框架如何运行](/reference/how-it-works)，宿主入口签名请见 [应用 API](/reference/application-api)。
+本文面向修改 `nana-ui-runtime`（保留树）、`nana-ui-scene-ir`（共享抽取 IR）、`nana-ui-scene`（绘制图）或 `nana-ui-headless`（`RuntimeDocument::flush` 编排）的框架维护者。应用层心智模型请见 [框架如何运行](/reference/how-it-works)，宿主入口签名见 [应用 API](/reference/application-api)。
 
-产品主线严格保持单向：`UiWorld` → `ExtractedNode` → `UiScene` → `SceneWgpuPainter`。`nana-ui-runtime` 与 `nana-ui-scene` 均**不依赖 WGPU**；`nana-ui-scene` 不持有任何应用业务状态、窗口句柄或 GPU 设备对象。
+产品主线严格保持单向：`UiWorld` → `ExtractedNode`（`nana-ui-scene-ir`）→ `UiScene` → `SceneWgpuPainter`（`nana-ui-renderer`）。Runtime、Scene IR 与 Scene 均**不依赖 WGPU**；Scene 也不依赖 Runtime，不持有任何应用业务状态、窗口句柄或 GPU 设备对象。
 
 ```mermaid
 flowchart LR
-  Dirty["UiWorld 脏节点"] --> Flush["RuntimeDocument::flush"]
+  Dirty["UiWorld 脏节点"] --> Flush["nana-ui-headless<br/>RuntimeDocument::flush"]
   Flush --> Extracted["ExtractedNode"]
   Extracted --> Apply["UiScene::apply_delta"]
   Apply --> Primitive["ScenePrimitive"]
   Primitive --> Plan["FramePlan"]
-  Plan --> Painter["SceneWgpuPainter"]
+  Plan --> Painter["nana-ui-renderer<br/>SceneWgpuPainter"]
   Apply --> Changes["SceneChanges / damage"]
 ```
 

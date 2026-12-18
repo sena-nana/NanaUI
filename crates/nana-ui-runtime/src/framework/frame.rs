@@ -635,9 +635,13 @@ impl AppContext {
             self.play_layout_moves(document);
             // A toast stack's new toasts were measured by this pass: what
             // shows follows from their heights.
-            for i in 0..self.capabilities.post_layout_docs.len() {
-                let hook = self.capabilities.post_layout_docs[i];
-                hook(self, document)?;
+            let mut i = 0;
+            while let Some(hook) = self
+                .capabilities
+                .handler_at::<super::hooks::PostLayoutDocHook>(i)
+            {
+                i += 1;
+                (hook.0)(self, document)?;
             }
             completed(3);
             Ok(report)
@@ -869,8 +873,8 @@ impl AppContext {
                 earliest = Some(earliest.map_or(d, |cur| cur.min(d)));
             }
         };
-        if !self.component_lifecycle.tooltips.is_empty() {
-            for (target, tooltip) in &self.component_lifecycle.tooltips {
+        if let Some(table) = self.component_lifecycle.tooltips() {
+            for (target, tooltip) in &table.tooltips {
                 if let Some(show_at) = tooltip.show_at
                     && self.world.is_mounted(*target)
                     && self.world.is_overlay_reachable(*target)
@@ -879,8 +883,11 @@ impl AppContext {
                 }
             }
         }
-        if !self.component_lifecycle.hover_cards.is_empty() {
-            for (target, lifecycle) in &self.component_lifecycle.hover_cards {
+        if let Some(hover_cards) = self
+            .component_lifecycle
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+        {
+            for (target, lifecycle) in hover_cards.iter() {
                 if let Some(deadline) = lifecycle.show_at.or(lifecycle.close_at)
                     && self.world.is_mounted(*target)
                 {
@@ -888,25 +895,28 @@ impl AppContext {
                 }
             }
         }
-        merge(self.auto_overlay_deadline());
+        merge(
+            self.capabilities
+                .get::<super::hooks::AutoOverlayOps>()
+                .and_then(|ops| (ops.deadline)(self)),
+        );
         merge(self.scrollbar_hold_deadline());
-        merge(self.menu_aim_deadline());
+        merge(
+            self.capabilities
+                .get::<super::hooks::MenuBarOps>()
+                .and_then(|ops| (ops.menu_aim_deadline)(self)),
+        );
         merge(self.wheel_scroll_deadline());
         merge(self.menu_wheel_glide_deadline());
         merge(self.touch_scroll_deadline());
         merge(self.caret_blink_deadline());
-        merge(self.rich_drag_deadline());
+        merge(
+            self.capabilities
+                .get::<super::hooks::RichEditorOps>()
+                .and_then(|ops| (ops.drag_deadline)(self)),
+        );
         merge(self.plain_drag_deadline());
         earliest
-    }
-
-    /// Whether a split handle hover probe may run now for this document;
-    /// records the probe when true. Split-pane pointermove handling gates the
-    /// probe to one per frame interval because a probe outside every handle
-    /// slop walks the whole document.
-    pub(crate) fn begin_split_hover_probe(&mut self, document: DocumentId, now: Duration) -> bool {
-        self.component_lifecycle
-            .begin_split_hover_probe(document, now)
     }
 
     pub fn advance_animations(&mut self, now: Duration) -> AnimationFrame {
@@ -1052,26 +1062,36 @@ impl AppContext {
             let _ = self.finish_surface_exit(target);
         }
         self.finish_leaves(&frame.events);
+        self.dispatch_animation_events(&frame.events);
         let tooltip_targets = self
             .component_lifecycle
-            .tooltips
-            .iter()
-            .filter_map(|(&target, tooltip)| {
-                if !self.world.is_mounted(target) {
-                    return None;
-                }
-                tooltip.show_at.filter(|deadline| *deadline <= now)?;
-                Some(target)
+            .tooltips()
+            .map(|table| {
+                table
+                    .tooltips
+                    .iter()
+                    .filter_map(|(&target, tooltip)| {
+                        if !self.world.is_mounted(target) {
+                            return None;
+                        }
+                        tooltip.show_at.filter(|deadline| *deadline <= now)?;
+                        Some(target)
+                    })
+                    .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
         for target in tooltip_targets {
             if self.open_tooltip(target).unwrap_or(false) {
                 frame.component_updates.push(target);
             }
         }
-        for i in 0..self.capabilities.frame_tickers.len() {
-            let tick = self.capabilities.frame_tickers[i];
-            for updated in tick(self, now) {
+        let mut i = 0;
+        while let Some(tick) = self
+            .capabilities
+            .handler_at::<super::hooks::FrameTickHook>(i)
+        {
+            i += 1;
+            for updated in (tick.0)(self, now) {
                 if !frame.component_updates.contains(&updated) {
                     frame.component_updates.push(updated);
                 }
@@ -1079,19 +1099,23 @@ impl AppContext {
         }
         let hover_targets = self
             .component_lifecycle
-            .hover_cards
-            .iter()
-            .filter(|(target, _)| self.world.is_mounted(**target))
-            .filter_map(|(&target, lifecycle)| {
-                if lifecycle.show_at.is_some_and(|deadline| deadline <= now) {
-                    return Some((target, true));
-                }
-                if lifecycle.close_at.is_some_and(|deadline| deadline <= now) {
-                    return Some((target, false));
-                }
-                None
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .map(|hover_cards| {
+                hover_cards
+                    .iter()
+                    .filter(|(target, _)| self.world.is_mounted(**target))
+                    .filter_map(|(&target, lifecycle)| {
+                        if lifecycle.show_at.is_some_and(|deadline| deadline <= now) {
+                            return Some((target, true));
+                        }
+                        if lifecycle.close_at.is_some_and(|deadline| deadline <= now) {
+                            return Some((target, false));
+                        }
+                        None
+                    })
+                    .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
         for (target, open) in hover_targets {
             let changed = if let Some(overlay) = self.behavior(target).and_then(|b| b.overlay) {
                 if open {
@@ -1165,6 +1189,27 @@ impl AppContext {
         }
         frame.next_deadline = self.next_animation_deadline();
         frame
+    }
+
+    fn dispatch_animation_events(&mut self, events: &[crate::AnimationEvent]) {
+        if events.is_empty() || self.lifecycle.event_handlers.is_empty() {
+            return;
+        }
+        let type_id = TypeId::of::<crate::AnimationEvent>();
+        for event in events {
+            let id = event.target;
+            if !self.lifecycle.event_handlers.contains_key(&(id, type_id)) {
+                continue;
+            }
+            let Some(emit) = self
+                .view_type_id(id)
+                .and_then(|view_type| self.store.emitters.get(&view_type))
+                .copied()
+            else {
+                continue;
+            };
+            let _ = emit_erased(self, emit, id, *event);
+        }
     }
 }
 

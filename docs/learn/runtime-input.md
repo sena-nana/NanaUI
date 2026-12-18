@@ -26,7 +26,7 @@ sequenceDiagram
 
 - **`nana-ui-input`（规范输入合同）**：定义规范输入事件的形状、身份、单调序列号、有界收件箱端点（`InputEndpoint`）与宿主服务回调（`HostServices`），不含任何平台特定代码（`crates/nana-ui-input/src/lib.rs`）；`nana-ui-platform` 原样再导出整套合同。
 - **`nana-ui-runtime`（唯一输入路由器）**：每个 `AppContext` 持有一份独立的路由状态（`crates/nana-ui-runtime/src/framework/input.rs`），是宿主输入事件进入保留世界的**唯一路径**；不同窗口绑定各自的输入源，绝不混用指针捕获、IME 焦点或光标状态。
-- **宿主适配层（降维与回写）**：原生窗口在 `crates/nana-ui/src/scene_host/input.rs` 中将 winit 事件盖章推入端点。
+- **宿主适配层（降维与回写）**：原生窗口在 `crates/nana-ui-host-desktop/src/scene_host/input.rs` 中将 winit 事件盖章推入端点。
 
 ## 依赖与邻居
 
@@ -63,7 +63,7 @@ sequenceDiagram
 `canonical.rs`（`crates/nana-ui-input/src/canonical.rs`）立下三条硬规矩：宿主在边界处一次性降维原生消息；事件时间戳统一使用 Runtime 动画时钟域的纳秒数（使悬停节流、双击判定与动画处于同一时钟）；序列号在同一个端点代际（`EndpointGeneration`）内跨设备严格单调递增。
 
 - **按键与文本抑制（`CommittedText`）**：按键载荷同时携带与键盘布局无关的物理键 `PhysicalKey` 和逻辑键 `LogicalKey`。`CommittedText`额外记录产生它的按键序列号——当某个按键已被 Runtime 作为快捷键、Tab 焦点移动或回车提交消费掉时，`SourceState::handled_key` 会记下该序列号，路由器随后收到携带相同序列号的 `CommittedText` 时会直接将其抑制丢弃（计入 `text_suppressed`），与浏览器对 `keydown.preventDefault()` 后跳过 `input` 事件的语义完全一致。
-- **有界端点与安全合并（`InputEndpoint`）**：原生窗口端点容量为 `ENDPOINT_EVENTS = 1024`、`ENDPOINT_PAYLOAD_BYTES = 1 MiB`（`crates/nana-ui/src/scene_host/host_services.rs`）。队列满时将事件退回调用方触发先 drain 再重试，绝不静默丢弃按键、按钮或 IME 状态转移。`coalesce`（`canonical.rs`）仅合并相邻的 `PointerMove` 与 `Wheel`（滚轮增量求和、位置取最新），且仅当新事件的序列号严格递增、时间戳不回退时才允许合并，防止合并操作掩盖乱序错误。
+- **有界端点与安全合并（`InputEndpoint`）**：原生窗口端点容量为 `ENDPOINT_EVENTS = 1024`、`ENDPOINT_PAYLOAD_BYTES = 1 MiB`（`crates/nana-ui-host-desktop/src/scene_host/host_services.rs`）。队列满时将事件退回调用方触发先 drain 再重试，绝不静默丢弃按键、按钮或 IME 状态转移。`coalesce`（`canonical.rs`）仅合并相邻的 `PointerMove` 与 `Wheel`（滚轮增量求和、位置取最新），且仅当新事件的序列号严格递增、时间戳不回退时才允许合并，防止合并操作掩盖乱序错误。
 
 ### 2. 路由入口：五步校验与指针 ID 本地化
 
@@ -97,7 +97,7 @@ sequenceDiagram
 
 一次原生窗口输入的完整闭环：
 
-1. winit 原生窗口事件进入 `handle_window_event`（`crates/nana-ui/src/scene_host/input.rs`）；
+1. winit 原生窗口事件进入 `handle_window_event`（`crates/nana-ui-host-desktop/src/scene_host/input.rs`）；
 2. `push_input`用该窗口源的 `InputSequencer` 盖上序列号与时间戳，推入 `InputEndpoint`（若队列满则先执行一次 drain 再重试）；
 3. `drain_window_input`调用 `AppContext::route_input` 完成校验、指针本地化与四条链分发，事件回调产生的信号与树修改在末尾通过 `flush_reactive()` 结算；
 4. 帧边界由 `RuntimeDocument::flush` 排空待处理系统工作（见 [保留树：UiWorld](/learn/runtime-tree)），宿主随后调用 `refresh_input_effects` 并在 `NativeWindowServices` 中一次性应用最新光标与 IME 状态。
@@ -114,8 +114,8 @@ sequenceDiagram
 | `crates/nana-ui-runtime/src/framework/input/headless.rs` | `HeadlessInput` 无头确定性输入源 |
 | `crates/nana-ui-runtime/src/world/hit_test.rs` | 增量命中索引与变换感知命中查询 |
 | `crates/nana-ui-runtime/src/world/accessibility.rs` | 无障碍增量投影、墓碑与菜单/树虚拟行节点编码 |
-| `crates/nana-ui/src/scene_host/input.rs` | 原生窗口事件入队、drain 与文档重绑清理 |
-| `crates/nana-ui/src/scene_host/host_services.rs` | 原生窗口的 `HostServices` 实现与端点容量常量 |
+| `crates/nana-ui-host-desktop/src/scene_host/input.rs` | 原生窗口事件入队、drain 与文档重绑清理 |
+| `crates/nana-ui-host-desktop/src/scene_host/host_services.rs` | 原生窗口的 `HostServices` 实现与端点容量常量 |
 
 ## 延伸阅读
 

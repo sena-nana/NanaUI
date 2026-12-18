@@ -6,43 +6,43 @@ use crate::{ExtractedNode, StableNodeId, layout_frontier::LayoutFrontierSeed};
 /// and TRANSFORM are independent bits; packing them into the last unused `u8`
 /// lane would leave no room for TRANSFORM.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct DirtyMask(u16);
+pub struct DirtyMask(u16);
 
 impl DirtyMask {
-    pub(crate) const STYLE: u16 = 1 << 0;
-    pub(crate) const TEXT: u16 = 1 << 1;
-    pub(crate) const LAYOUT: u16 = 1 << 2;
-    pub(crate) const INPUT: u16 = 1 << 3;
-    pub(crate) const FOCUS_IME: u16 = 1 << 4;
+    pub const STYLE: u16 = 1 << 0;
+    pub const TEXT: u16 = 1 << 1;
+    pub const LAYOUT: u16 = 1 << 2;
+    pub const INPUT: u16 = 1 << 3;
+    pub const FOCUS_IME: u16 = 1 << 4;
     /// Render extraction and paint. PAINT is not an independent bit; paint-only
     /// mutations (hover color, opacity) set RENDER without LAYOUT.
-    pub(crate) const RENDER: u16 = 1 << 5;
-    pub(crate) const ACCESSIBILITY: u16 = 1 << 6;
+    pub const RENDER: u16 = 1 << 5;
+    pub const ACCESSIBILITY: u16 = 1 << 6;
     /// Hover / press / focus / interaction authority. Does not imply STYLE.
-    pub(crate) const STATE: u16 = 1 << 7;
+    pub const STATE: u16 = 1 << 7;
     /// Paint transform (and unsupported transform diagnostics). Does not imply
     /// STYLE or LAYOUT. RENDER/INPUT are set only when extract or hit-test
     /// consume the matrix.
-    pub(crate) const TRANSFORM: u16 = 1 << 8;
+    pub const TRANSFORM: u16 = 1 << 8;
     /// Set with every INPUT mark but a layout move's: a node whose INPUT
     /// lacks it moved with its box alone ([`SystemWork::accessibility_moved`]).
-    pub(crate) const INPUT_ELSEWHERE: u16 = 1 << 9;
+    pub const INPUT_ELSEWHERE: u16 = 1 << 9;
     /// Layout wrote the box with a new origin: what it holds moved with it
     /// ([`SystemWork::layout_moved`]).
-    pub(crate) const MOVED: u16 = 1 << 10;
+    pub const MOVED: u16 = 1 << 10;
     /// Layout wrote the box with a new origin or size, or published a result
     /// whose own geometry changed beyond its scroll extent: what the box
     /// clips is cut differently ([`SystemWork::layout_reshaped`]).
-    pub(crate) const RESHAPED: u16 = 1 << 11;
+    pub const RESHAPED: u16 = 1 << 11;
     /// The box's own 2D transform changed and what it hands its children
     /// did not ([`SystemWork::transform_kept`]). Set with TRANSFORM.
-    pub(crate) const TRANSFORM_KEPT: u16 = 1 << 12;
+    pub const TRANSFORM_KEPT: u16 = 1 << 12;
     /// Set with an INPUT mark a scroll of the box makes, in place of
     /// [`Self::INPUT_ELSEWHERE`]: a node whose INPUT carries it and lacks
     /// that scrolled what it holds, and nothing else marked its INPUT but a
     /// layout move ([`SystemWork::accessibility_scrolled`]).
-    pub(crate) const INPUT_SCROLLED: u16 = 1 << 13;
-    pub(crate) const ALL: u16 = Self::STYLE
+    pub const INPUT_SCROLLED: u16 = 1 << 13;
+    pub const ALL: u16 = Self::STYLE
         | Self::TEXT
         | Self::LAYOUT
         | Self::INPUT
@@ -57,22 +57,22 @@ impl DirtyMask {
         | Self::TRANSFORM_KEPT
         | Self::INPUT_SCROLLED;
 
-    pub(crate) const fn all() -> Self {
+    pub const fn all() -> Self {
         Self(Self::ALL)
     }
 
-    pub(crate) fn insert(&mut self, bits: u16) -> bool {
+    pub fn insert(&mut self, bits: u16) -> bool {
         let before = self.0;
         self.0 |= bits;
         self.0 != before
     }
 
-    pub(crate) fn take(&mut self) -> u16 {
+    pub fn take(&mut self) -> u16 {
         std::mem::take(&mut self.0)
     }
 
     /// Whether any of `bits` is set.
-    pub(crate) const fn intersects(self, bits: u16) -> bool {
+    pub const fn intersects(self, bits: u16) -> bool {
         self.0 & bits != 0
     }
 

@@ -4,7 +4,7 @@ title: GPU and Frame Lifecycle
 
 # GPU and frame lifecycle: the `nana-gpu` contracts and one host frame
 
-This chapter answers three core questions: **why the `nana-gpu` type contracts (`GpuContext` / `FrameContext` / `GpuTexture`, device generations and loss, submission order) are designed the way they are**; **how `SceneWgpuPainter` in `nana-ui` organizes render passes and retained state on the host's GPU context**; and **which stages one frame's complete 35-step lifecycle passes through from scheduling to `present`**. This chapter follows the `UiScene` of [Scene extraction](/learn/scene-extraction) and hands over downward to [Window and platform](/learn/window-platform).
+This chapter answers three core questions: **why the `nana-gpu` type contracts (`GpuContext` / `FrameContext` / `GpuTexture`, device generations and loss, submission order) are designed the way they are**; **how `SceneWgpuPainter` in `nana-ui-renderer` organizes render passes and retained state on the host's GPU context**; and **which stages one frame's complete 35-step lifecycle passes through from scheduling to `present`**. This chapter follows the `UiScene` of [Scene extraction](/learn/scene-extraction) and hands over downward to [Window and platform](/learn/window-platform).
 
 ## At a glance
 
@@ -28,7 +28,7 @@ flowchart LR
 
 ## Dependencies and neighbors
 
-In the dependency hierarchy: `core(L1) → gpu(L2) → frame-exchange(L3) → runtime(L5) → scene(L6) → nana-ui(L7)`. `nana-ui` is the only crate that holds `SceneWgpuPainter`; `nana-frame-exchange` depends on `nana-gpu` and re-exports `GpuContext`, `GpuTexture`, `DeviceGeneration` and `GpuTextureFormat`, so an independent rendering producer does not need to depend on `nana-ui`:
+`nana-ui-renderer` is the only crate that owns `SceneWgpuPainter`, `HostTextureRegistry`, and windowless `output`. It depends on `nana-gpu`, `nana-frame-exchange`, `nana-ui-scene`, and `nana-ui-headless`, with no `winit` or `nana-window` dependency. `nana-ui-host-desktop` sits above it and connects Renderer to native windows and desktop frame scheduling; `nana-frame-exchange` depends only on `nana-gpu`, so independent rendering producers do not depend on the umbrella facade:
 
 | Neighbor crate | Collaboration |
 | --- | --- |
@@ -49,12 +49,12 @@ In the dependency hierarchy: `core(L1) → gpu(L2) → frame-exchange(L3) → ru
 | `RetainedWrites` | `crates/nana-gpu/src/frame.rs` | Cross-frame retained-write ledger: a discarded frame is automatically marked for rollback, and concurrent recording of the same target across frames is intercepted (`in_flight`) |
 | `GpuTexture` / `GpuRenderTarget` | `crates/nana-gpu/src/texture.rs` | 2D textures and renderable surface targets carrying a `DeviceGeneration` |
 | `GpuDeviceState` | `crates/nana-gpu/src/policy.rs` | Per-device policy authority: upload ring buffer, bounded frame slots, pipeline registry, retired resource reclamation |
-| `SceneWgpuPainter` | `crates/nana-ui/src/scene_paint/mod.rs` | Built-in WGPU scene painter: device-level shared pipeline families + independent state per render target |
-| `RenderTargetId` | `crates/nana-ui/src/scene_paint/mod.rs` | Host-owned window or offscreen render target identifier (`pub u64`) |
-| `DrawCommand` | `crates/nana-ui/src/scene_paint/mod.rs` | Recorded GPU draw command enum (`Quads` / `Mesh` / `Text` / `Icon` / `HostTexture` / `Custom`, etc.) |
-| `HostTexture` / `HostTextureRegistry` | `crates/nana-ui/src/gpu_texture.rs` | Host texture handles (high 32 bits generation + low 32 bits content version) and the shared slot registry |
-| `SceneGpuRenderer` / `SceneResourceProducer` | `crates/nana-ui/src/scene_gpu.rs` | The in-pass custom renderer contract and the per-graph offscreen resource producer contract |
-| `FrameExchange` / `FrameBinding` | `crates/nana-frame-exchange/src/lib.rs` / `crates/nana-ui/src/frame_binding.rs` | Cross-thread latest-frame exchange pool and the window consumer-side slot binding |
+| `SceneWgpuPainter` | `crates/nana-ui-renderer/src/scene_paint/mod.rs` | Built-in WGPU scene painter: device-level shared pipeline families + independent state per render target |
+| `RenderTargetId` | `crates/nana-ui-renderer/src/scene_paint/mod.rs` | Host-owned window or offscreen render target identifier (`pub u64`) |
+| `DrawCommand` | `crates/nana-ui-renderer/src/scene_paint/mod.rs` | Recorded GPU draw command enum (`Quads` / `Mesh` / `Text` / `Icon` / `HostTexture` / `Custom`, etc.) |
+| `HostTexture` / `HostTextureRegistry` | `crates/nana-ui-renderer/src/gpu_texture.rs` | Host texture handles (high 32 bits generation + low 32 bits content version) and the shared slot registry |
+| `SceneGpuRenderer` / `SceneResourceProducer` | `crates/nana-ui-renderer/src/scene_gpu.rs` | The in-pass custom renderer contract and the per-graph offscreen resource producer contract |
+| `FrameExchange` / `FrameBinding` | `crates/nana-frame-exchange/src/lib.rs` / `crates/nana-ui-renderer/src/frame_binding.rs` | Cross-thread latest-frame exchange pool and the window consumer-side slot binding |
 
 ## Internal structure
 
@@ -73,14 +73,14 @@ Every `FrameContext` (`crates/nana-gpu/src/frame.rs`) has only two termination p
 
 ### 3. `SceneWgpuPainter`: device-level shared pipelines and per-target state
 
-`SceneWgpuPainter` (`crates/nana-ui/src/scene_paint/mod.rs`) splits into two layers:
+`SceneWgpuPainter` (`crates/nana-ui-renderer/src/scene_paint/mod.rs`) splits into two layers:
 
 - **Device-level shared pipelines (built once)**: the seven pipeline families — quad, motion, mesh, icon, text, host_texture, backdrop — are **compiled in parallel** on scoped threads at construction through the `beside!` macro (the slowest quad pipeline stays on the current thread); the `charts` pipeline is compiled lazily the first time a chart is met. On macOS/Metal, built-in shaders load from a precompiled Metal 3.0 MSL archive (`msl_precompiled/mod.rs`), and other WGPU targets consume compacted `b"NAGA1"` Naga IR bytecode (`naga_ir/codec.rs`), eliminating runtime WGSL parsing unless the `runtime-wgsl` feature is enabled.
-- **Per-target state (`TargetState`), HDR/OKLCH presentation, and ROV**: isolates and stores the prepared batch (`PreparedBatch`), the target texture and the per-pipeline instance data by `RenderTargetId`, swapped in and out through `swap_target_state` and tracked by the `RetainedWrites` ledger — if the previous frame was discarded before submission, `begin_frame` automatically clears and rebuilds that target's retained state; if another frame is already in flight for the same target, it returns `ScenePaintError::TargetInFlight` directly to prevent out-of-order submission from corrupting state. Author colors preserve OKLCH/sRGB precision, internal compositing runs in **premultiplied linear scRGB**, and `ScenePresentationProfile` outputs to SDR sRGB, Display P3, or HDR PQ+BT.2020; when the adapter exposes `wgpu::Features::TEXTURE_STORAGE_RASTERIZER_ORDER` (`crates/nana-ui/src/hosted_context.rs`), backdrop and blending passes take the rasterizer-order-view (ROV) path. Frame-level CPU/GPU work attribution is aggregated through `WorkCounters` (`crates/nana-ui-core/src/work.rs`).
+- **Per-target state (`TargetState`), HDR/OKLCH presentation, and ROV**: isolates and stores the prepared batch (`PreparedBatch`), the target texture and the per-pipeline instance data by `RenderTargetId`, swapped in and out through `swap_target_state` and tracked by the `RetainedWrites` ledger — if the previous frame was discarded before submission, `begin_frame` automatically clears and rebuilds that target's retained state; if another frame is already in flight for the same target, it returns `ScenePaintError::TargetInFlight` directly to prevent out-of-order submission from corrupting state. Author colors preserve OKLCH/sRGB precision, internal compositing runs in **premultiplied linear scRGB**, and `ScenePresentationProfile` outputs to SDR sRGB, Display P3, or HDR PQ+BT.2020; when the adapter exposes `wgpu::Features::TEXTURE_STORAGE_RASTERIZER_ORDER` (`crates/nana-ui-host-desktop/src/hosted_context.rs`), backdrop and blending passes take the rasterizer-order-view (ROV) path. Frame-level CPU/GPU work attribution is aggregated through `WorkCounters` (`crates/nana-ui-core/src/work.rs`).
 
 ### 4. The host's complete 35-step frame sequence (`scene_host/present.rs`)
 
-The host's single-window redraw function `redraw` (`crates/nana-ui/src/scene_host/present.rs`) executes in the following exact order:
+The host's single-window redraw function `redraw` (`crates/nana-ui-host-desktop/src/scene_host/present.rs`) executes in the following exact order:
 
 | Step numbers | Core stage | Key design reason and source detail |
 | --- | --- | --- |
@@ -113,10 +113,10 @@ Why do `wgpu-interop` and `nana_gpu::__framework` (`crates/nana-gpu/src/__framew
 | `crates/nana-gpu/src/policy.rs` | Bounded frame slots, the transient buffer pool, the `StampedCache` pipeline cache and retired resource reclamation |
 | `crates/nana-gpu/src/upload.rs` | The `UploadRing` batched merged upload ring |
 | `crates/nana-gpu/src/{wgpu_interop,__framework,abi}.rs` | The explicit escape hatch, the framework-internal channel and the logical resource binding ABI |
-| `crates/nana-ui/src/scene_paint/mod.rs` | The `SceneWgpuPainter` body, per-target state management and `paint(PaintRequest) -> PaintOutcome` |
-| `crates/nana-ui/src/scene_paint/{msl_precompiled,naga_ir}/` | Precompiled Metal 3.0 MSL archive and compacted `b"NAGA1"` Naga IR codec |
-| `crates/nana-ui/src/scene_host/present.rs` | The host `redraw` 35-step full lifecycle and `tick_hidden_gpu` |
-| `crates/nana-ui/src/{gpu_texture,scene_gpu,frame_binding}.rs` | `HostTextureRegistry`, `SceneGpuRenderer` / `SceneResourceProducer` and `FrameBinding` |
+| `crates/nana-ui-renderer/src/scene_paint/mod.rs` | The `SceneWgpuPainter` body, per-target state management and `paint(PaintRequest) -> PaintOutcome` |
+| `crates/nana-ui-renderer/src/scene_paint/{msl_precompiled,naga_ir}/` | Precompiled Metal 3.0 MSL archive and compacted `b"NAGA1"` Naga IR codec |
+| `crates/nana-ui-host-desktop/src/scene_host/present.rs` | The host `redraw` 35-step full lifecycle and `tick_hidden_gpu` |
+| `crates/nana-ui-renderer/src/{gpu_texture,scene_gpu,frame_binding}.rs` | `HostTextureRegistry`, `SceneGpuRenderer` / `SceneResourceProducer`, and `FrameBinding` |
 | `crates/nana-frame-exchange/src/lib.rs` | The `FrameExchange` cross-thread bounded latest-frame exchange pool and `FrameColorMetadata` |
 
 ## Further reading

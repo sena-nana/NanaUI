@@ -2,7 +2,7 @@
 
 A passive notification: a title, an optional description, and the tone it speaks in (`ToastTone`: Info / Success / Warning / Danger). `Toast::new(title, tone)` creates it. The control table has no `<Toast>` tag; both authoring styles call `widget(Toast::new(..))`. Appearance belongs to the theme's `ToastRecipe`; see [Theme](../reference/theme.md).
 
-A toast comes in two forms. A bare toast is one painted node, with one line each for the title and description. [`AppContext::assemble_toast`](#composite-form) permanently replaces it with a composite form built from child nodes: the text wraps, and it gains a progress bar, an action button, a pressable close button, and its own icon. For a notification corner use [ToastStack](toast-stack.md), which assembles every toast pushed into it.
+A toast comes in two forms. A bare toast is one painted node, with one line each for the title and description. [`Toast::assemble`](#composite-form) permanently replaces it with a composite form built from child nodes: the text wraps, and it gains a progress bar, an action button, a pressable close button, and its own icon. For a notification corner use [ToastStack](toast-stack.md), which assembles every toast pushed into it.
 
 ## How it works
 
@@ -61,7 +61,7 @@ let toast = cx.create_component(
         .action("View")
         .dismissible(true),
 )?;
-cx.assemble_toast(toast)?;
+Toast::assemble(&mut cx, toast)?;
 cx.on(toast, |_, _: &ToastAction, _| { /* open details */ })?;
 cx.on(toast, |_, _: &ToastDismissed, _| { /* remove this toast */ })?;
 ```

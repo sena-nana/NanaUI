@@ -19,7 +19,7 @@ impl UiScene {
     /// since the last move above it this is its [`ExtractedNode::layout`]
     /// origin to the bit. A frame the scene does not hold leaves the record
     /// where it was extracted.
-    pub(super) fn placed_origin(&self, node: &ExtractedNode) -> [f32; 2] {
+    pub(super) fn placed_origin(&self, node: &SceneNodeMeta) -> [f32; 2] {
         if !self.placement_live {
             return [node.layout.x, node.layout.y];
         }
@@ -49,7 +49,7 @@ impl UiScene {
     }
 
     /// `node`'s box where it stands now, at its record's size.
-    pub(super) fn placed_layout(&self, node: &ExtractedNode) -> LayoutBox {
+    pub(super) fn placed_layout(&self, node: &SceneNodeMeta) -> LayoutBox {
         let [x, y] = self.placed_origin(node);
         LayoutBox {
             x,
@@ -61,7 +61,7 @@ impl UiScene {
     /// Where `node`'s primitives, component geometry and own clips are drawn
     /// from: its page origin, or the page's for a record that is on the page
     /// ([`record_on_page`]).
-    pub(super) fn paint_origin(&self, node: &KeptNode) -> [f32; 2] {
+    pub(super) fn paint_origin(&self, node: &SceneNodeMeta) -> [f32; 2] {
         if SceneTraits::has(node, SceneTraits::ON_PAGE) {
             [0.0, 0.0]
         } else {
@@ -79,7 +79,7 @@ impl UiScene {
 
     /// `node`'s border box in the space its record is in: at the origin, or
     /// where it was extracted for a record on the page.
-    pub(super) fn record_box(node: &ExtractedNode) -> LayoutBox {
+    pub(super) fn record_box(node: &SceneNodeMeta) -> LayoutBox {
         if record_on_page(node) {
             node.layout
         } else {
@@ -129,10 +129,8 @@ pub(super) fn offset_rect(rect: SceneRect, [x, y]: [f32; 2]) -> SceneRect {
 /// The record's own answer, for what draws from a record whoever holds it
 /// ([`UiScene::record_box`], a component's text); [`SceneTraits::ON_PAGE`]
 /// is this, kept.
-pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
-    node.widget_paint
-        .as_deref()
-        .is_some_and(|w| w.role.contains(VisualRole::READS_PAGE))
+pub(super) fn record_on_page(node: &SceneNodeMeta) -> bool {
+    SceneTraits::has(node, SceneTraits::ON_PAGE)
 }
 
 /// Uncached `placed_origin` respecting `placement_live`: returns the
@@ -140,7 +138,7 @@ pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
 pub(super) fn placed_origin_live(
     nodes: &SceneNodes,
     placement_live: bool,
-    node: &ExtractedNode,
+    node: &SceneNodeMeta,
 ) -> [f32; 2] {
     if !placement_live {
         [node.layout.x, node.layout.y]
@@ -150,11 +148,11 @@ pub(super) fn placed_origin_live(
 }
 
 /// Iterative [`UiScene::placed_origin`] fallback without shared cache.
-pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &ExtractedNode) -> [f32; 2] {
+pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &SceneNodeMeta) -> [f32; 2] {
     if is_document(node) {
         return [0.0, 0.0];
     }
-    let mut chain: Vec<&ExtractedNode> = Vec::new();
+    let mut chain: Vec<&SceneNodeMeta> = Vec::new();
     let mut cursor = node;
     let mut depth = 0usize;
     let mut origin = loop {
@@ -163,9 +161,9 @@ pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &ExtractedNode) -
         }
         depth += 1;
         let frame = match cursor.layout_frame {
-            nana_ui_runtime::LayoutFrame::Parent => cursor.parent,
-            nana_ui_runtime::LayoutFrame::Block(block) => Some(block),
-            nana_ui_runtime::LayoutFrame::Page => None,
+            nana_ui_scene_ir::LayoutFrame::Parent => cursor.parent,
+            nana_ui_scene_ir::LayoutFrame::Block(block) => Some(block),
+            nana_ui_scene_ir::LayoutFrame::Page => None,
         };
         match frame {
             None => break [cursor.local_layout.x, cursor.local_layout.y],
@@ -190,6 +188,6 @@ pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &ExtractedNode) -
     origin
 }
 
-pub(super) fn is_document(node: &ExtractedNode) -> bool {
-    matches!(node.kind.as_ref(), nana_ui_runtime::NodeKind::Document)
+pub(super) fn is_document(node: &SceneNodeMeta) -> bool {
+    node.flags.contains(NodeMetaFlags::IS_DOCUMENT)
 }

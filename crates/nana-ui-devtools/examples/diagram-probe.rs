@@ -1,17 +1,20 @@
 //! Renders Mermaid fixtures through NativeMarkdown and the real scene and GPU
 //! path, light and dark, at 1× and 2×, one PNG each.
 //!
-//! `cargo run -p nana-ui-devtools --features runtime-agent,nana-ui/components
+//! `cargo run -p nana-ui-devtools --features runtime-agent,components
 //! --example diagram-probe -- <output-dir> [fixture.mmd | dir]...`
 //!
 //! Without fixture arguments it renders every `.mmd` under
 //! `crates/nana-ui-runtime/tests/fixtures/mermaid` and
 //! `crates/nana-ui-diagram/tests/fixtures`.
-use nana_ui::runtime::*;
+use nana_ui_core::ThemeAppearance;
 use nana_ui_devtools::{
     agent::RuntimeAgentSession,
     offscreen::{self, OffscreenSnapshots, Size},
 };
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{DocumentId, StableNodeId, Stack};
+use nana_ui_widgets::NativeMarkdown;
 use std::path::{Path, PathBuf};
 
 const WIDTH: u32 = 900;
@@ -73,8 +76,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or("mermaid");
         let markdown_source = format!("```mermaid\n{}\n```", source.trim_end());
         for (theme_name, theme) in [
-            ("light", nana_ui::ThemeAppearance::Light),
-            ("dark", nana_ui::ThemeAppearance::Dark),
+            ("light", ThemeAppearance::Light),
+            ("dark", ThemeAppearance::Dark),
         ] {
             // Lay out once to learn the height the document needs.
             let id = DocumentId::new(7).unwrap();

@@ -16,28 +16,30 @@ use nana_ui_core::dynamic_layout::{
 };
 use nana_ui_core::shared::{Shared, SharedDefault};
 use nana_ui_core::{
-    AlignSpec, AnchorSpec, BackdropFilter, BackfaceVisibility, BackgroundImage, BackgroundImageFit,
-    BackgroundPosition, BackgroundRepeat, BorderImageSlice, BorderImageSpec, BorderStyle,
-    BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef, ClipCircle,
-    ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter, ContainerType,
-    ControlPadding, ControlSize, CssGradient, CursorSpec, CustomCursorSpec, CustomCursorVariant,
-    CustomCursorVector, DirSpec, DisplaySpec, DominantBaselineSpec, ElevationRole,
-    FilterDropShadow, FlexDirection, FlexWrap, FontFaceRule, FontFaceSource, FontFeatureSetting,
-    FontKerningSpec, FontStyleSpec, FontVariationSetting, GradientStop, GridAutoFlow, GridLine,
-    GridRepeatAuto, GridTemplateAreas, GridTrack, GridTrackListUnsupported, HitTestBehavior,
-    HyphensSpec, IconPathCommand, IconShape, ImageSampling, JustifySpec, LengthSpec, LineBreakSpec,
-    LineHeightSpec, LineRole, LinearGradient, MaskImage, MaterialRef, MaterialTexture,
-    MediaColorScheme, MediaComparison, MediaCondition, MediaContrast, MediaFeature, MediaHover,
-    MediaOrientation, MediaPointer, MediaQuery, MediaQueryList, MediaReducedMotion, MediaType,
-    MixBlendMode, OutlineStyle, OverflowSpec, OverflowWrapSpec, PaintColor, PaintMat4,
-    PaintTransform, PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec,
-    RadialGradient, RadiusTier, ScrollEdgeFade, ScrollbarSkin, SemanticColorMix, SemanticColorRole,
-    SpacingStep, StyleOp, SystemCursor, TextAlignSpec, TextAutospaceSpec, TextDecorationLine,
-    TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle, TextJustifySpec,
-    TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec, TextStrokeSpec, TextWeight,
-    TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeToken, TransformBox, TransformOrigin,
-    TypeRole, UserSelectSpec, VerticalAlignSpec, ViewportAxis, VisibilitySpec, WhiteSpaceSpec,
-    WindowResizeEdge, WordBreakSpec, WritingModeSpec,
+    AlignSpec, AnchorSpec, AnimatableProperty, AnimationDirection, AnimationFillMode,
+    AnimationIteration, AnimationPlayState, BackdropFilter, BackfaceVisibility, BackgroundImage,
+    BackgroundImageFit, BackgroundPosition, BackgroundRepeat, BorderImageSlice, BorderImageSpec,
+    BorderStyle, BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
+    ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
+    ContainerType, ControlPadding, ControlSize, CssGradient, CursorSpec, CustomCursorSpec,
+    CustomCursorVariant, CustomCursorVector, DecayParams, DirSpec, DisplaySpec,
+    DominantBaselineSpec, Easing, ElevationRole, FilterDropShadow, FlexDirection, FlexWrap,
+    FontFaceRule, FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec,
+    FontVariationSetting, GradientStop, GridAutoFlow, GridLine, GridRepeatAuto, GridTemplateAreas,
+    GridTrack, GridTrackListUnsupported, HitTestBehavior, HyphensSpec, IconPathCommand, IconShape,
+    ImageSampling, JustifySpec, LengthSpec, LineBreakSpec, LineHeightSpec, LineRole,
+    LinearGradient, MaskImage, MaterialRef, MaterialTexture, MediaColorScheme, MediaComparison,
+    MediaCondition, MediaContrast, MediaFeature, MediaHover, MediaOrientation, MediaPointer,
+    MediaQuery, MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode, MotionCurve,
+    OutlineStyle, OverflowSpec, OverflowWrapSpec, PaintColor, PaintMat4, PaintTransform,
+    PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient,
+    RadiusTier, ScrollEdgeFade, ScrollbarSkin, SemanticColorMix, SemanticColorRole, SpacingStep,
+    SpringParams, StepJump, StyleOp, SystemCursor, TextAlignSpec, TextAutospaceSpec,
+    TextDecorationLine, TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape,
+    TextEmphasisStyle, TextJustifySpec, TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec,
+    TextStrokeSpec, TextWeight, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeToken,
+    TransformBox, TransformOrigin, TypeRole, UserSelectSpec, VerticalAlignSpec, ViewportAxis,
+    VisibilitySpec, WhiteSpaceSpec, WindowResizeEdge, WordBreakSpec, WritingModeSpec,
 };
 
 /// Emit a single [`StyleOp`] as a Rust statement invoking
@@ -45,265 +47,35 @@ use nana_ui_core::{
 ///
 /// Exhaustive over all variants of [`StyleOp`].
 pub fn emit_style_op_rust(op: &StyleOp, patch_root: &str, out: &mut String) {
-    match op {
-        // ---- top ----
-        StyleOp::LayoutIsolation(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Direction(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Dir(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::WritingMode(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FlexReverse(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Order(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FlexWrap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::EqualWrap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Display(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BoxSizing(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Position(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Anchor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ZIndex(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Isolation(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Gap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::RowGap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ColumnGap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Padding(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PaddingTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PaddingRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PaddingBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PaddingLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Margin(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MarginTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MarginRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MarginBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MarginLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OffsetTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OffsetRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OffsetBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OffsetLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Width(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Height(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MinWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MaxWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MinHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MaxHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::AllowShrink(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::AlignItems(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::AlignSelf(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::AlignContent(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::JustifyContent(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::JustifyItems(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::JustifySelf(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FlexGrow(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FlexShrink(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FlexBasis(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Adaptation(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OverflowX(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OverflowY(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextOverflowEllipsis(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PointerEvents(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::HitTest(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Inert(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Cursor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::UserSelect(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::WhiteSpace(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::AspectRatio(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextAlign(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FontSize(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FontWeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FontItalic(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LineHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Hidden(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Opacity(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderRadius(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderStyle(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- theme ----
-        StyleOp::ThemeGap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeRowGap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeColumnGap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemePadding(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemePaddingTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemePaddingRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemePaddingBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemePaddingLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMargin(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMarginTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMarginRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMarginBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMarginLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeOffsetTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeOffsetRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeOffsetBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeOffsetLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMinWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMaxWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMinHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeMaxHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeFlexBasis(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeFontSize(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeFontWeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeLineHeight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeLetterSpacing(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeBorderWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeBorderTopWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeBorderRightWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeBorderBottomWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeBorderLeftWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeBorderRadius(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ThemeScrollbarRoom(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- paint_colors ----
-        StyleOp::Color(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Background(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderTopColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderRightColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderBottomColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderLeftColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OutlineColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::SelectionBackground(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::SelectionColor(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- transforms ----
-        StyleOp::Transform(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Transform3d(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TransformOrigin(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::CssPerspective(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PerspectiveOrigin(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Preserve3d(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackfaceVisibility(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TransformBox(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- logical_edges ----
-        StyleOp::LogicalPaddingInlineStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingInlineEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingBlockStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingBlockEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingPhysTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingPhysRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingPhysBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingPhysLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingGenerations(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingNextGen(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalPaddingDerived(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginInlineStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginInlineEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginBlockStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginBlockEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginPhysTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginPhysRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginPhysBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginPhysLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginGenerations(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginNextGen(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalMarginDerived(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetInlineStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetInlineEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetBlockStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetBlockEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetPhysTop(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetPhysRight(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetPhysBottom(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetPhysLeft(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetGenerations(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetNextGen(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LogicalInsetDerived(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- text_ext ----
-        StyleOp::FontFamily(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LetterSpacing(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LineClamp(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::WordBreak(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OverflowWrap(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextDecoration(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextEmphasisStyle(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextEmphasisPosition(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextEmphasisColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FontFeatures(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FontVariationSettings(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::FontKerning(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::LineBreak(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Hyphens(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextOrientation(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::DominantBaseline(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::VerticalAlign(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PlaceholderColor(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PlaceholderOpacity(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextSpacingTrim(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextAutospace(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextJustify(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextWrapStyle(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextJustifyLines(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- grid ----
-        StyleOp::GridColumns(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRows(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridColumnsUnsupported(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRowsUnsupported(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridAutoColumns(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridAutoRows(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridAutoFlow(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridColumnsRepeat(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRowsRepeat(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridColumnsSubgrid(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRowsSubgrid(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridTemplateAreas(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridColumnLineNames(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRowLineNames(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridColumnStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridColumnEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRowStart(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridRowEnd(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::GridArea(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- border_sides ----
-        StyleOp::BorderTopWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderRightWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderBottomWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderLeftWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderTopStyle(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderRightStyle(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderBottomStyle(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderLeftStyle(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- container ----
-        StyleOp::ContainerType(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ContainerName(v) => emit_setter(op, v, patch_root, out),
-
-        // ---- paint ----
-        StyleOp::BackgroundMaterial(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderMaterial(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextMaterial(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Visibility(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderRadii(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BoxShadows(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Elevation(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Scrollbar(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ScrollEdgeFade(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextShadows(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::TextStroke(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::PaintOrderStrokeFirst(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MixBlend(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::WideFilterBlur(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::MotionShutter(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::UnsupportedBorderImage(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BorderImage(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackgroundLayers(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackgroundSizeList(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackgroundSizeLengths(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackgroundPositionList(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackgroundRepeatList(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ContentImage(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ObjectFit(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ObjectPosition(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Mask(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::ClipPath(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::Filter(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::BackdropFilter(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OutlineWidth(v) => emit_setter(op, v, patch_root, out),
-        StyleOp::OutlineStyle(v) => emit_setter(op, v, patch_root, out),
+    macro_rules! emit_style_op_match {
+        (
+            $op:ident, $root:ident, $out_buf:ident;
+            top { $([$top_var:ident => $($top_rest:tt)*]),* $(,)? }
+            groups {
+                $(
+                    group $group:ident : $group_ty:ty, $mode:ident($mode_arg:ident) {
+                        fields { $([$g_var:ident => $($g_rest:tt)*]),* $(,)? }
+                        nested {
+                            $(
+                                $sub:ident : $sub_kind:ident $sub_ty:ty, ($($sub_chg:tt)*) {
+                                    $([$s_var:ident => $($s_rest:tt)*]),* $(,)?
+                                }
+                            )*
+                        }
+                    }
+                )*
+            }
+        ) => {
+            match $op {
+                $( StyleOp::$top_var(v) => emit_setter($op, v, $root, $out_buf), )*
+                $(
+                    $( StyleOp::$g_var(v) => emit_setter($op, v, $root, $out_buf), )*
+                    $( $( StyleOp::$s_var(v) => emit_setter($op, v, $root, $out_buf), )* )*
+                )*
+            }
+        };
     }
+    nana_ui_core::with_layout_schema!(emit_style_op_match; op, patch_root, out);
 }
 
 /// Emit a slice of [`StyleOp`]s as concatenated Rust statements targeting
@@ -330,25 +102,11 @@ pub fn emit_color_filter_rust(filter: &ColorFilter, patch_root: &str) -> String 
     out
 }
 
-/// Emit a Rust expression for a [`PaintTransform`] referencing types under `patch_root`.
-pub fn emit_paint_transform_rust(transform: &PaintTransform, patch_root: &str) -> String {
-    let mut out = String::new();
-    transform.emit_rust(patch_root, &mut out);
-    out
-}
-
 /// Emit a Rust expression for a [`MediaQueryList`] referencing types under `core_root`
 /// (e.g. `"::nana_ui_core"`).
 pub fn emit_media_query_list_rust(list: &MediaQueryList, core_root: &str) -> String {
     let mut out = String::new();
     list.emit_rust(core_root, &mut out);
-    out
-}
-
-/// Emit a Rust expression for a single [`MediaQuery`] referencing types under `core_root`.
-pub fn emit_media_query_rust(query: &MediaQuery, core_root: &str) -> String {
-    let mut out = String::new();
-    query.emit_rust(core_root, &mut out);
     out
 }
 
@@ -358,6 +116,123 @@ pub fn emit_font_face_rule_rust(rule: &FontFaceRule, core_root: &str) -> String 
     let mut out = String::new();
     rule.emit_rust(core_root, &mut out);
     out
+}
+
+/// Emit a Rust expression for a [`PaintTransform`] referencing types under `patch_root`.
+pub fn emit_paint_transform_rust(transform: &PaintTransform, patch_root: &str) -> String {
+    let mut out = String::new();
+    transform.emit_rust(patch_root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for a [`LengthSpec`] referencing types under `patch_root`.
+pub fn emit_length_spec_rust(spec: &LengthSpec, patch_root: &str) -> String {
+    let mut out = String::new();
+    spec.emit_rust(patch_root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`Easing`] referencing types under `root`.
+pub fn emit_easing_rust(easing: Easing, root: &str) -> String {
+    let mut out = String::new();
+    easing.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimatableProperty`] referencing types under `root`.
+pub fn emit_animatable_property_rust(property: AnimatableProperty, root: &str) -> String {
+    let mut out = String::new();
+    property.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for a [`MotionCurve`] referencing types under `root`.
+pub fn emit_motion_curve_rust(curve: MotionCurve, root: &str) -> String {
+    let mut out = String::new();
+    curve.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationIteration`] referencing types under `root`.
+pub fn emit_animation_iteration_rust(iterations: AnimationIteration, root: &str) -> String {
+    let mut out = String::new();
+    iterations.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationDirection`] referencing types under `root`.
+pub fn emit_animation_direction_rust(direction: AnimationDirection, root: &str) -> String {
+    let mut out = String::new();
+    direction.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationFillMode`] referencing types under `root`.
+pub fn emit_animation_fill_mode_rust(fill_mode: AnimationFillMode, root: &str) -> String {
+    let mut out = String::new();
+    fill_mode.emit_rust(root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for an [`AnimationPlayState`] referencing types under `root`.
+pub fn emit_animation_play_state_rust(play_state: AnimationPlayState, root: &str) -> String {
+    let mut out = String::new();
+    play_state.emit_rust(root, &mut out);
+    out
+}
+
+fn emit_scrollbar_opt<T: EmitRust>(
+    field: &str,
+    value: Option<T>,
+    patch_root: &str,
+    out: &mut String,
+) {
+    if let Some(v) = value {
+        out.push_str(" __nana_sb.");
+        out.push_str(field);
+        out.push_str(" = ::core::option::Option::Some(");
+        v.emit_rust(patch_root, out);
+        out.push_str(");");
+    }
+}
+
+/// Emit Rust statements merging non-`None` fields of `skin` onto
+/// `__nana_layout.paint.scrollbar` (for cascading `::-webkit-scrollbar*` rules).
+pub fn emit_scrollbar_merge_rust(skin: &ScrollbarSkin, patch_root: &str, out: &mut String) {
+    out.push_str("{ let mut __nana_sb = __nana_layout.paint.scrollbar.unwrap_or_default();");
+    emit_scrollbar_opt("thickness", skin.thickness, patch_root, out);
+    emit_scrollbar_opt("thumb_thickness", skin.thumb_thickness, patch_root, out);
+    emit_scrollbar_opt(
+        "thumb_active_thickness",
+        skin.thumb_active_thickness,
+        patch_root,
+        out,
+    );
+    emit_scrollbar_opt("track_color", skin.track_color, patch_root, out);
+    emit_scrollbar_opt("track_hot_color", skin.track_hot_color, patch_root, out);
+    emit_scrollbar_opt("thumb_color", skin.thumb_color, patch_root, out);
+    emit_scrollbar_opt("thumb_hot_color", skin.thumb_hot_color, patch_root, out);
+    emit_scrollbar_opt(
+        "track_border_color",
+        skin.track_border_color,
+        patch_root,
+        out,
+    );
+    emit_scrollbar_opt(
+        "thumb_border_color",
+        skin.thumb_border_color,
+        patch_root,
+        out,
+    );
+    if skin.over_media {
+        out.push_str(" __nana_sb.over_media = true;");
+    }
+    emit_scrollbar_opt("room", skin.room, patch_root, out);
+    out.push(' ');
+    out.push_str(patch_root);
+    out.push_str(
+        "::set::paint::scrollbar(__nana_layout, ::core::option::Option::Some(__nana_sb)); }",
+    );
 }
 
 fn emit_setter<T: EmitRust>(op: &StyleOp, value: &T, root: &str, out: &mut String) {
@@ -607,6 +482,14 @@ emit_unit_enum!(MediaContrast, "MediaContrast", { NoPreference, More, Less, Cust
 emit_unit_enum!(MediaHover, "MediaHover", { None, Hover });
 emit_unit_enum!(MediaPointer, "MediaPointer", { None, Coarse, Fine });
 emit_unit_enum!(FontStyleSpec, "FontStyleSpec", { Normal, Italic, Oblique });
+emit_unit_enum!(StepJump, "StepJump", { Start, End, None, Both });
+emit_unit_enum!(AnimationDirection, "AnimationDirection", {
+    Normal, Reverse, Alternate, AlternateReverse
+});
+emit_unit_enum!(AnimationFillMode, "AnimationFillMode", {
+    None, Forwards, Backwards, Both
+});
+emit_unit_enum!(AnimationPlayState, "AnimationPlayState", { Running, Paused });
 
 // ---- Compound types ----
 
@@ -811,6 +694,8 @@ impl EmitRust for AnchorSpec {
         self.gap.emit_rust(root, out);
         out.push_str(",room: ");
         self.room.emit_rust(root, out);
+        out.push_str(",cap: ");
+        self.cap.emit_rust(root, out);
         out.push('}');
     }
 }
@@ -2003,6 +1888,95 @@ impl EmitRust for FontFaceRule {
     }
 }
 
+impl EmitRust for Easing {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        match self {
+            Self::Linear => emit_path(root, "Easing::Linear", out),
+            Self::EaseOutCubic => emit_path(root, "Easing::EaseOutCubic", out),
+            Self::EaseInOutCubic => emit_path(root, "Easing::EaseInOutCubic", out),
+            Self::CubicBezier(pts) => {
+                emit_path(root, "Easing::CubicBezier(", out);
+                pts.emit_rust(root, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitRust for AnimatableProperty {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "AnimatableProperty::", out);
+        out.push_str(self.variant_name());
+        if let Self::FontAxis(tag) = self {
+            out.push('(');
+            tag.emit_rust(root, out);
+            out.push(')');
+        }
+    }
+}
+
+impl EmitRust for SpringParams {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "SpringParams{stiffness: ", out);
+        self.stiffness.emit_rust(root, out);
+        out.push_str(",damping: ");
+        self.damping.emit_rust(root, out);
+        out.push_str(",mass: ");
+        self.mass.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for DecayParams {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "DecayParams{time_constant: ", out);
+        self.time_constant.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for MotionCurve {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        match self {
+            Self::Easing(easing) => {
+                emit_path(root, "MotionCurve::Easing(", out);
+                easing.emit_rust(root, out);
+                out.push(')');
+            }
+            Self::Steps { count, jump } => {
+                emit_path(root, "MotionCurve::Steps{count: ", out);
+                count.emit_rust(root, out);
+                out.push_str(",jump: ");
+                jump.emit_rust(root, out);
+                out.push('}');
+            }
+            Self::Spring(params) => {
+                emit_path(root, "MotionCurve::Spring(", out);
+                params.emit_rust(root, out);
+                out.push(')');
+            }
+            Self::Decay(params) => {
+                emit_path(root, "MotionCurve::Decay(", out);
+                params.emit_rust(root, out);
+                out.push(')');
+            }
+        }
+    }
+}
+
+impl EmitRust for AnimationIteration {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        match self {
+            Self::Count(n) => {
+                emit_path(root, "AnimationIteration::Count(", out);
+                n.emit_rust(root, out);
+                out.push(')');
+            }
+            Self::Infinite => emit_path(root, "AnimationIteration::Infinite", out),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2121,5 +2095,65 @@ mod tests {
         assert!(ff_code.starts_with("::nana_ui_core::FontFaceRule{"));
         assert!(!ff_code.contains(":::"));
         assert!(delimiters_balanced(&ff_code));
+    }
+
+    #[test]
+    fn emits_motion_and_scrollbar_merge_rust() {
+        let patch_root = "::nana_ui_runtime::view::__patch";
+        let easing = emit_easing_rust(Easing::CubicBezier([0.2, 0.0, 0.0, 1.0]), patch_root);
+        assert!(easing.starts_with(patch_root));
+        assert!(delimiters_balanced(&easing));
+
+        let prop =
+            emit_animatable_property_rust(AnimatableProperty::FontAxis(*b"wght"), patch_root);
+        assert!(prop.contains("AnimatableProperty::FontAxis"));
+        assert!(delimiters_balanced(&prop));
+
+        let curve = emit_motion_curve_rust(
+            MotionCurve::Steps {
+                count: 4,
+                jump: StepJump::End,
+            },
+            patch_root,
+        );
+        assert!(curve.contains("MotionCurve::Steps"));
+        assert!(delimiters_balanced(&curve));
+
+        let xform = emit_paint_transform_rust(
+            &PaintTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                e: 8.0,
+                f: -4.0,
+            },
+            patch_root,
+        );
+        assert!(xform.contains("PaintTransform{"));
+        assert!(delimiters_balanced(&xform));
+
+        let iter = emit_animation_iteration_rust(AnimationIteration::Count(3), patch_root);
+        let dir = emit_animation_direction_rust(AnimationDirection::Alternate, patch_root);
+        let fill = emit_animation_fill_mode_rust(AnimationFillMode::Both, patch_root);
+        let play = emit_animation_play_state_rust(AnimationPlayState::Paused, patch_root);
+        for s in [&iter, &dir, &fill, &play] {
+            assert!(delimiters_balanced(s));
+            assert!(!s.contains(":::"));
+        }
+
+        let mut sb = String::new();
+        let skin = ScrollbarSkin {
+            thickness: Some(8.0),
+            thumb_color: Some([1.0, 0.5, 0.25, 1.0]),
+            over_media: true,
+            ..ScrollbarSkin::default()
+        };
+        emit_scrollbar_merge_rust(&skin, patch_root, &mut sb);
+        assert!(sb.contains("__nana_sb.thickness"));
+        assert!(sb.contains("__nana_sb.thumb_color"));
+        assert!(sb.contains("__nana_sb.over_media = true;"));
+        assert!(sb.contains("::set::paint::scrollbar(__nana_layout"));
+        assert!(delimiters_balanced(&sb));
     }
 }

@@ -1,5 +1,7 @@
-use nana_ui::runtime::{Button, DocumentId, LengthSpec, NativeMarkdown, RuntimeDocument, Stack};
 use nana_ui_devtools::agent::RuntimeAgentSession;
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{Button, DocumentId, LengthSpec, Stack};
+use nana_ui_widgets::NativeMarkdown;
 use std::sync::Arc;
 
 #[test]
@@ -35,7 +37,7 @@ fn native_markdown_wrapped_bubble_keeps_copy_below_its_drawing() {
         layout.width = Some(LengthSpec::FitContent);
         layout.max_width = Some(LengthSpec::Percent(100.0));
         let markdown = cx.create_detached_component(id, view).unwrap();
-        cx.assemble_markdown(markdown).unwrap();
+        NativeMarkdown::assemble(cx, markdown).unwrap();
         let copy = cx
             .create_detached_component(id, Button::new("复制"))
             .unwrap();
@@ -48,8 +50,7 @@ fn native_markdown_wrapped_bubble_keeps_copy_below_its_drawing() {
         let world = session.document().context().world();
         let bounds = world.layout_box(markdown.stable_id()).unwrap();
         let action = world.layout_box(copy.stable_id()).unwrap();
-        let drawing = world
-            .native_markdown_layout(markdown.stable_id())
+        let drawing = NativeMarkdown::layout_in(world, markdown.stable_id())
             .expect("expected markdown drawing")
             .drawing;
         assert!(

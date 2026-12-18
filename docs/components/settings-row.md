@@ -120,7 +120,7 @@ settings_row("水印去除")
 
 徽标、问号、附件都在同一条标签行上，彼此隔一个 `space::XS`，和标签上下居中。行变窄时标签先让：它收窄并省略，徽标与附件保持自己的宽度。横排和上下排都一样。行的无障碍名字还是标签，徽标与附件按各自的内容读。
 
-没有徽标、问号和附件的行和以前一样：标签直接在文案里，不多一层节点。只在有其中任一项时才给标签套一条行。根换成 `when(..)` 就能随状态显隐；手工建的行把 `label_mark` / `label_accessory` 写成 `None` 再 `assemble_settings_row`，标签回到文案里，那条行一起拿掉。
+没有徽标、问号和附件的行和以前一样：标签直接在文案里，不多一层节点。只在有其中任一项时才给标签套一条行。根换成 `when(..)` 就能随状态显隐；手工建的行把 `label_mark` / `label_accessory` 写成 `None` 再 `SettingsRow::assemble`，标签回到文案里，那条行一起拿掉。
 
 ## 标签列（检查器排法）
 
@@ -139,13 +139,13 @@ settings_row("不透明度")
 
 ## 闪一下
 
-用户从别处跳来看某一行时，应用把页面滚到这一行，再 `AppContext::flash_settings_row(row)` 让它闪一下：行下面出现一块强调色淡底，停一会儿再淡出，结束后什么都不留。
+用户从别处跳来看某一行时，应用把页面滚到这一行，再 `SettingsRow::flash(&mut cx, row)` 让它闪一下：行下面出现一块强调色淡底，停一会儿再淡出，结束后什么都不留。
 
 ```rust
 let row = entity_ref::<SettingsRow>();
 // 视图里：settings_row("水印去除").entity_ref(row)
 if let Some(row) = row.get() {
-    cx.flash_settings_row(row)?;
+    SettingsRow::flash(&mut cx, row)?;
 }
 ```
 
@@ -155,7 +155,7 @@ if let Some(row) = row.get() {
 
 ## 装配
 
-`assemble_settings_row` 是 `slot_assembler`。视图提交时会跑，视图里不要再调。手工放好控件槽之后要自己调一次。
+`SettingsRow::assemble` 是 `slot_assembler`。视图提交时会跑，视图里不要再调。手工放好控件槽之后要自己调一次。
 
 ## 提示
 
@@ -212,7 +212,7 @@ if let Some(row) = row.get() {
 
 | 方法 | 说明 |
 | --- | --- |
-| `AppContext::flash_settings_row(row)` | 让这一行闪一下：强调色淡底停留后淡出，结束后不留痕迹。再调一次从头开始 |
+| `SettingsRow::flash(&mut cx, row)` | 让这一行闪一下：强调色淡底停留后淡出，结束后不留痕迹。再调一次从头开始 |
 
 ## 参见
 

@@ -1,17 +1,17 @@
 # Runtime and Scene render extraction contract
 
-This page is for framework maintainers changing `nana-ui-runtime` (the retained tree) or `nana-ui-scene` (draw graph extraction and compositing). For the application-level mental model, see [How the framework works](how-it-works.md); for host entry point signatures, see [Application API](application-api.md).
+This page is for framework maintainers changing `nana-ui-runtime` (retained tree), `nana-ui-scene-ir` (shared extraction IR), `nana-ui-scene` (draw graph), or `nana-ui-headless` (`RuntimeDocument::flush` orchestration). For the application-level mental model, see [How the framework works](how-it-works.md); for host entry-point signatures, see [Application API](application-api.md).
 
-The product path is strictly one-directional: `UiWorld` → `ExtractedNode` → `UiScene` → `SceneWgpuPainter`. Neither `nana-ui-runtime` nor `nana-ui-scene` **depends on WGPU**; `nana-ui-scene` holds no application business state, window handles, or GPU device objects.
+The product path is strictly one-directional: `UiWorld` → `ExtractedNode` (`nana-ui-scene-ir`) → `UiScene` → `SceneWgpuPainter` (`nana-ui-renderer`). Runtime, Scene IR, and Scene do not depend on WGPU; Scene also does not depend on Runtime and holds no application business state, window handles, or GPU device objects.
 
 ```mermaid
 flowchart LR
-  Dirty["Dirty UiWorld nodes"] --> Flush["RuntimeDocument::flush"]
+  Dirty["Dirty UiWorld nodes"] --> Flush["nana-ui-headless<br/>RuntimeDocument::flush"]
   Flush --> Extracted["ExtractedNode"]
   Extracted --> Apply["UiScene::apply_delta"]
   Apply --> Primitive["ScenePrimitive"]
   Primitive --> Plan["FramePlan"]
-  Plan --> Painter["SceneWgpuPainter"]
+  Plan --> Painter["nana-ui-renderer<br/>SceneWgpuPainter"]
   Apply --> Changes["SceneChanges / damage"]
 ```
 

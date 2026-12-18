@@ -912,7 +912,7 @@ fn a_button_that_gains_or_loses_a_glyph_is_measured_again() {
     frame(&mut cx);
     let bare = width(&cx);
     cx.update_component(button, |button, _| {
-        button.icon = Some(nana_ui_core::Icon::Add);
+        button.icon = Some(crate::Icons::Add);
     })
     .unwrap();
     frame(&mut cx);
@@ -920,9 +920,7 @@ fn a_button_that_gains_or_loses_a_glyph_is_measured_again() {
         icon_size,
         icon_gap,
         ..
-    }) = cx
-        .world()
-        .widget_visual_as::<ButtonVisual>(button.stable_id())
+    }) = ButtonVisual::in_world(cx.world(), button.stable_id())
     else {
         panic!("button visual");
     };
@@ -6677,163 +6675,6 @@ fn scoped_layout_reveals_hidden_branch_with_new_positioned_children() {
     assert_eq!(world.layout_box(id(3)).unwrap().height, 208.0);
 }
 
-#[cfg(feature = "rich-text")]
-#[test]
-fn constrained_auto_height_contains_wrapped_markdown_and_flow_actions() {
-    use crate::{AppContext, NativeMarkdown, Stack};
-    for (maximum, sizing, declared, minimum) in [
-        (
-            LengthSpec::Percent(76.0),
-            BoxSizing::BorderBox,
-            LengthSpec::FitContent,
-            None,
-        ),
-        (
-            LengthSpec::min2(
-                nana_ui_core::LengthAtom::Percent(76.0),
-                nana_ui_core::LengthAtom::Px(620.0),
-            ),
-            BoxSizing::BorderBox,
-            LengthSpec::FitContent,
-            None,
-        ),
-        (
-            LengthSpec::Px(620.0),
-            BoxSizing::ContentBox,
-            LengthSpec::Px(50.0),
-            Some(LengthSpec::Px(100.0)),
-        ),
-        (
-            LengthSpec::Px(620.0),
-            BoxSizing::BorderBox,
-            LengthSpec::Px(50.0),
-            Some(LengthSpec::Px(100.0)),
-        ),
-    ] {
-        let document = DocumentId::new(601).unwrap();
-        let mut context = AppContext::new();
-        let root = context
-            .create_component(document, Stack::fill_column(0.0))
-            .unwrap();
-        let bubble = context
-            .create_detached_component(
-                document,
-                Stack::column(6.0)
-                    .width(declared)
-                    .padding_xy(14.0, 10.0)
-                    .with_layout(|layout| {
-                        layout.max_width = Some(maximum);
-                        layout.min_width = minimum;
-                        layout.box_sizing = sizing;
-                    }),
-            )
-            .unwrap();
-        let markdown = context
-            .create_detached_component(
-                document,
-                NativeMarkdown::parse(&"换行内容需要完整参与父容器的自然高度。".repeat(32)),
-            )
-            .unwrap();
-        context.assemble_markdown(markdown).unwrap();
-        let actions = context
-            .create_detached_component(document, Stack::row(0.0).height(LengthSpec::Px(28.0)))
-            .unwrap();
-        let following = context
-            .create_detached_component(document, Stack::row(0.0).height(LengthSpec::Px(22.0)))
-            .unwrap();
-        context.append_child(root, bubble).unwrap();
-        context.append_child(bubble, markdown).unwrap();
-        context.append_child(bubble, actions).unwrap();
-        context.append_child(root, following).unwrap();
-        for width in [1000.0, 640.0, 400.0, 1000.0] {
-            context
-                .layout_document(document, LayoutViewport::new(width, 1200.0))
-                .unwrap();
-            let world = context.world();
-            let parent = world.layout_box(bubble.stable_id()).unwrap();
-            if minimum.is_some() {
-                let expected = if sizing == BoxSizing::ContentBox {
-                    128.0
-                } else {
-                    100.0
-                };
-                assert_eq!(parent.width, expected);
-            }
-            let text = world.layout_box(markdown.stable_id()).unwrap();
-            let action = world.layout_box(actions.stable_id()).unwrap();
-            let next = world.layout_box(following.stable_id()).unwrap();
-            assert!(
-                action.y >= text.y + text.height,
-                "{parent:?} {text:?} {action:?}"
-            );
-            assert!(
-                action.y + action.height + 10.0 <= parent.y + parent.height + 0.1,
-                "flow content and padding must fit at {width}: {parent:?} {text:?} {action:?}"
-            );
-            assert!(
-                next.y >= parent.y + parent.height,
-                "following row must start after the complete bubble"
-            );
-        }
-    }
-}
-
-/// A baseline-aligned row puts markdown on the baseline of its first line of
-/// text, whatever block opens it: a box without text (an icon slot) sits on
-/// a heading's first line as it does on a paragraph's.
-#[cfg(feature = "rich-text")]
-#[test]
-fn baseline_row_aligns_markdown_on_its_first_line() {
-    use crate::{AppContext, NativeMarkdown, Stack};
-    for source in [
-        "### 时间线标题\n\n正文",
-        "正文段落第一行",
-        "```rust\nlet a = 1;\n```",
-    ] {
-        let document = DocumentId::new(602).unwrap();
-        let mut context = AppContext::new();
-        let root = context
-            .create_component(document, Stack::fill_column(0.0))
-            .unwrap();
-        let row = context
-            .create_detached_component(document, Stack::row(8.0).align(AlignSpec::Baseline))
-            .unwrap();
-        let slot = context
-            .create_detached_component(
-                document,
-                Stack::row(0.0)
-                    .width(LengthSpec::Px(28.0))
-                    .height(LengthSpec::Px(28.0)),
-            )
-            .unwrap();
-        let markdown = context
-            .create_detached_component(document, NativeMarkdown::parse(source))
-            .unwrap();
-        context.assemble_markdown(markdown).unwrap();
-        context.append_child(root, row).unwrap();
-        context.append_child(row, slot).unwrap();
-        context.append_child(row, markdown).unwrap();
-        context
-            .layout_document(document, LayoutViewport::new(800.0, 600.0))
-            .unwrap();
-        let world = context.world();
-        let slot_box = world.layout_box(slot.stable_id()).unwrap();
-        let text_box = world.layout_box(markdown.stable_id()).unwrap();
-        let blocks = world
-            .widget_visual_as::<crate::NativeMarkdownVisual>(markdown.stable_id())
-            .unwrap()
-            .blocks
-            .clone();
-        let (first, _) = world
-            .markdown_baselines(markdown.stable_id(), &blocks, text_box.width)
-            .unwrap();
-        assert!(
-            (text_box.y + first - (slot_box.y + slot_box.height)).abs() < 0.5,
-            "{source:?}: slot {slot_box:?} markdown {text_box:?} first baseline {first}"
-        );
-    }
-}
-
 /// `writing-mode` and `direction` inherit (CSS Writing Modes §3): a container
 /// that declares neither lays out in its parent's. A row inside a
 /// `vertical-rl` box runs down the page.
@@ -8353,6 +8194,7 @@ fn pass_container_plans_patch_overrides_prior_rebuild() {
         cross_independent: true,
         main_dependent: false,
         overlay: Vec::new(),
+        scrollbar_reserve_budget: None,
     };
     retained.insert(
         container,

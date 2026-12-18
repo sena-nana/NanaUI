@@ -1,7 +1,8 @@
 //! Selection options measure and paint the installed control typography.
+use nana_ui::icons::Icons;
 use nana_ui::runtime::scene_contract::{WidgetPaintOp, WidgetText};
 use nana_ui::{NanaTextShaper, runtime::*};
-use nana_ui_core::{AlignSpec, ControlSize, Icon, TextWeight, ThemeDefinition, ThemeToken};
+use nana_ui_core::{AlignSpec, ControlSize, TextWeight, ThemeDefinition, ThemeToken};
 
 fn frames(document: &mut RuntimeDocument, shaper: &mut NanaTextShaper) {
     for _ in 0..8 {
@@ -41,7 +42,7 @@ fn mounted_segmented_and_tabs_options_grow_with_typography_and_keep_complete_lab
                 .create_detached_component(id, SegmentedOption::new("暗色"))
                 .unwrap();
             let icon = cx
-                .create_detached_component(id, SegmentedOption::new("浅色").icon(Icon::Sun))
+                .create_detached_component(id, SegmentedOption::new("浅色").icon(Icons::Sun))
                 .unwrap();
             let mut reference_style = NodeStyle::default();
             let layout = std::sync::Arc::make_mut(&mut reference_style.layout);

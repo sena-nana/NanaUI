@@ -853,7 +853,7 @@ impl AnimationSpec {
     }
 }
 
-pub(crate) fn user_animation_id(
+pub fn user_animation_id(
     target: StableNodeId,
     property: AnimatableProperty,
 ) -> Option<AnimationId> {

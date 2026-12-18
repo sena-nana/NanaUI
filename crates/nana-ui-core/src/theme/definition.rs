@@ -828,17 +828,12 @@ impl ThemeDefinition {
             foreground_checked: None,
         }; ComponentRecipeId::COUNT];
         for id in ComponentRecipeId::ALL {
-            let draft = self.components.draft(id);
-            let Some(foreground) = draft.foreground else {
-                return Err(ThemeCompileError::MissingRecipe {
+            families[id.index()] = self.components.draft(id).complete().map_err(|field| {
+                ThemeCompileError::MissingRecipe {
                     theme: self.id.clone(),
-                    slot: format!("families.{}.foreground", id.name()),
-                });
-            };
-            families[id.index()] = ComponentRecipe {
-                foreground,
-                foreground_checked: draft.foreground_checked,
-            };
+                    slot: format!("families.{}.{field}", id.name()),
+                }
+            })?;
         }
 
         let mut variants = [ButtonVariantRecipe {
@@ -850,22 +845,21 @@ impl ThemeDefinition {
         }; 8];
         for kind in BUTTON_KINDS {
             let draft = self.components.button.variants[button_index(kind)];
-            let missing = |slot: &'static str| ThemeCompileError::MissingButtonSlot {
-                theme: self.id.clone(),
-                variant: button_kind_name(kind),
-                slot,
-            };
-            variants[button_index(kind)] = ButtonVariantRecipe {
-                foreground: draft.foreground.ok_or_else(|| missing("foreground"))?,
-                background: draft.background.ok_or_else(|| missing("background"))?,
-                border: draft.border.ok_or_else(|| missing("border"))?,
-                hovered_background: draft
-                    .hovered_background
-                    .ok_or_else(|| missing("hovered_background"))?,
-                pressed_background: draft
-                    .pressed_background
-                    .ok_or_else(|| missing("pressed_background"))?,
-            };
+            variants[button_index(kind)] =
+                draft
+                    .complete()
+                    .map_err(|slot| ThemeCompileError::MissingButtonSlot {
+                        theme: self.id.clone(),
+                        variant: button_kind_name(kind),
+                        slot: match slot.as_str() {
+                            "foreground" => "foreground",
+                            "background" => "background",
+                            "border" => "border",
+                            "hovered_background" => "hovered_background",
+                            "pressed_background" => "pressed_background",
+                            _ => unreachable!(),
+                        },
+                    })?;
         }
         let invalid_border =
             self.components
@@ -1639,7 +1633,7 @@ mod tests {
             expected
         );
         assert_eq!(
-            SemanticColorRole::from_css_token_name("--nana-modal-scrim"),
+            SemanticColorRole::from_token_name("modal-scrim"),
             Some(SemanticColorRole::ModalScrim)
         );
     }

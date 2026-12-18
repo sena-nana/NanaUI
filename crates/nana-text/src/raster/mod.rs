@@ -13,11 +13,93 @@
 //! where it lands and how it is tinted, never the bitmap, so they stay out of
 //! the key — otherwise one label in two colors would rasterize twice.
 
+#[cfg(target_os = "windows")]
+mod dwrite;
 mod outline;
 mod paragraph;
 
+#[cfg(target_os = "windows")]
+pub use dwrite::DWriteGlyphRasterizer;
 pub use outline::{OutlineRasterizer, PathPaint, PathStep, path_coverage};
 pub use paragraph::{RasterizedGlyph, rasterize_layout};
+
+/// The glyph rasterizer this platform draws with by default: DirectWrite on
+/// Windows (with [`OutlineRasterizer`] fallback for color, bitmap, sideways, and
+/// derived glyphs), and [`OutlineRasterizer`] everywhere else.
+#[cfg(target_os = "windows")]
+pub type PlatformRasterizer = DWriteGlyphRasterizer;
+/// The glyph rasterizer this platform draws with by default.
+#[cfg(not(target_os = "windows"))]
+pub type PlatformRasterizer = OutlineRasterizer;
+
+/// Creates the platform's default glyph rasterizer for `engine`.
+pub fn default_rasterizer(engine: crate::SharedTextEngine) -> PlatformRasterizer {
+    PlatformRasterizer::new(engine)
+}
+
+/// Common interface across [`OutlineRasterizer`] and [`PlatformRasterizer`].
+pub trait GlyphRasterizer {
+    fn intern_instance(
+        &mut self,
+        instance: &crate::font::FontInstanceKey,
+    ) -> (GlyphFontId, GlyphVariationId, GlyphSynthesis);
+
+    fn rasterize(&mut self, key: &GlyphRasterKey) -> Option<GlyphImage>;
+}
+
+impl GlyphRasterizer for OutlineRasterizer {
+    fn intern_instance(
+        &mut self,
+        instance: &crate::font::FontInstanceKey,
+    ) -> (GlyphFontId, GlyphVariationId, GlyphSynthesis) {
+        OutlineRasterizer::intern_instance(self, instance)
+    }
+
+    fn rasterize(&mut self, key: &GlyphRasterKey) -> Option<GlyphImage> {
+        OutlineRasterizer::rasterize(self, key)
+    }
+}
+
+/// The order of a panel's color subpixels, left to right.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SubpixelOrder {
+    Rgb,
+    Bgr,
+}
+
+impl SubpixelOrder {
+    /// The order the system draws its own text with, when it draws it with
+    /// subpixel coverage: ClearType's panel order on Windows while the user
+    /// has it on, `None` everywhere else. Read once per process.
+    pub fn system() -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        {
+            static ORDER: std::sync::OnceLock<Option<SubpixelOrder>> = std::sync::OnceLock::new();
+            *ORDER.get_or_init(dwrite::system_subpixel_order)
+        }
+        #[cfg(not(target_os = "windows"))]
+        None
+    }
+}
+
+/// The system's text rendering parameters: gamma and grayscale/ClearType
+/// enhanced contrast.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SystemTextContrast {
+    pub gamma: f32,
+    pub grayscale_contrast: f32,
+    pub cleartype_contrast: f32,
+}
+
+/// Reads the system's text contrast parameters on Windows; `None` elsewhere.
+pub fn system_text_contrast() -> Option<SystemTextContrast> {
+    #[cfg(target_os = "windows")]
+    {
+        dwrite::system_contrast()
+    }
+    #[cfg(not(target_os = "windows"))]
+    None
+}
 
 /// How a stroked glyph's outline turns its corners.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]

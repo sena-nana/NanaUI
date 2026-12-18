@@ -5,12 +5,14 @@ mod child_numbering;
 pub(crate) mod child_order;
 mod clip_chain;
 mod extraction;
+pub use extraction::same_box;
 mod focus_nav;
 mod focus_scope;
 mod geometry;
-pub(crate) use geometry::{PROGRESS_GIRTH, range_value_thumb_height};
+pub use geometry::{PROGRESS_GIRTH, range_value_thumb_height};
 use nana_ui_core::sort::CompactSort as _;
 mod hit_test;
+pub(crate) use hit_test::overlay_connector_box;
 pub use hit_test::{
     InputRegionBackground, WindowInteractionRegionBuilder, WindowInteractionRegionConfig,
 };
@@ -20,16 +22,17 @@ mod motion;
 mod mutation;
 mod overlay_index;
 pub(crate) mod page_origins;
-mod presentation;
+pub(crate) mod presentation;
 pub use i18n::{LocaleGenerations, LocaleScope};
-#[cfg(feature = "controls")]
 mod reorder_motion;
-#[cfg(feature = "controls")]
-pub(crate) use reorder_motion::reorder_list_paints_same;
+pub use reorder_motion::{REORDER_PREVIEW_Z_INDEX, ReorderMotionDrag};
 mod replaced;
 mod responsive;
-pub(crate) use block_reads::BlockExtentReads;
+pub use block_reads::BlockExtentReads;
 pub use replaced::{ReplacedMetadata, ReplacedResource};
+pub use text::{
+    EditorFrame, TextDisplaySpan, TextDisplaySpanKind, TextDisplayView, normalize_text_inlays,
+};
 pub(crate) mod content_parts;
 pub(crate) mod inline_content;
 mod scroll_bounds;
@@ -42,7 +45,6 @@ mod theme_inspect;
 mod theme_scope;
 use hit_test::*;
 use subsystems::*;
-pub(crate) use text::TextDisplayView;
 use text::*;
 pub use theme_inspect::{
     LastThemeInvalidation, ThemeDependencySummary, ThemeInteractionState, ThemeInvalidationTrigger,
@@ -66,23 +68,20 @@ use nana_ui_core::{
     ThemeWorkCounters,
 };
 
-#[cfg(all(test, feature = "graph-canvas"))]
-use nana_ui_core::{GraphPoint, cubic_point};
-
 use crate::{
     AccessibilityDelta, AccessibilityLive, AccessibilityNode, AccessibilityRole,
     AccessibilityState, AnimationFrame, AnimationId, AnimationSpec, ComponentTypeId, ComputedStyle,
-    CustomRenderNode, EventListeners, EventRoute, ExtractedMove, ExtractedNode, ExtractedTextSpan,
+    EventListeners, EventRoute, ExtractedMove, ExtractedNode, ExtractedStyle, ExtractedTextSpan,
     HighlightRequest, ImeComposition, InteractionState, LayoutBox, LayoutInput, MotionWorkCounters,
-    MountState, MutationQueue, NodeStyle, OverlayHostState, PointerCaptureChange, ScrollMetrics,
-    ScrollOffset, TextContent, TextMetrics, TextPresentation, TextPresenter, TextShaper,
-    TextVerticalAlignment, UiMutation, WorkCounters,
+    MountState, MutationQueue, NodeStyle, OverlayHostState, PointerCaptureChange, SceneGpuNode,
+    ScrollMetrics, ScrollOffset, TextContent, TextMetrics, TextPresentation, TextPresenter,
+    TextShaper, TextVerticalAlignment, UiMutation, WorkCounters,
     animation::ActiveAnimation,
     components::{
-        EmptyStateTextPresentation, ModalTextPresentation, TextColorSwatchSpan,
-        TextEditorRenderOptions, TextGitGutterMark, TextGitMark, TextGitMarkKind,
-        TextInputPresentation, TextMatchMark, TextMatchMarker, TextMatchSpan, TextOverlayMetrics,
-        TextSwatchMark, TextWhitespaceKind, TextWhitespaceMark,
+        EmptyStateTextPresentation, TextColorSwatchSpan, TextEditorRenderOptions,
+        TextGitGutterMark, TextGitMark, TextGitMarkKind, TextInputPresentation, TextMatchMark,
+        TextMatchMarker, TextMatchSpan, TextOverlayMetrics, TextSwatchMark, TextWhitespaceKind,
+        TextWhitespaceMark,
     },
     schedule::{DirtyMask, SystemWork, push_work},
     store::{Hierarchy, NodeRecord, NodeStore, ResolvedStyle, intern_empty_children},
@@ -94,79 +93,7 @@ fn child_number(index: usize) -> u32 {
     index as u32
 }
 
-/// Stable external node identity. Zero is reserved so missing/default IDs
-/// cannot accidentally address a live node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StableNodeId(std::num::NonZeroU64);
-
-impl StableNodeId {
-    pub const fn new(value: u64) -> Option<Self> {
-        match std::num::NonZeroU64::new(value) {
-            Some(value) => Some(Self(value)),
-            None => None,
-        }
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0.get()
-    }
-}
-
-/// Hashing for keys that are already integers: node ids, slot numbers, a hash
-/// something else computed.
-///
-/// The default hasher is SipHash — a keyed MAC, which is the right default for
-/// a map whose keys come off the wire and a poor one for a counter nobody
-/// outside the process can choose. Scene paint asks such maps several times per
-/// primitive per frame; a sampling profile of a transform animation put SipHash
-/// alone at a tenth of the painter's time.
-///
-/// The mixing step is rustc's: rotate, xor the word in, multiply by an odd
-/// constant. Ids are a dense counter, so the work is spreading them, not
-/// hiding them.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct IdHasher(u64);
-
-impl IdHasher {
-    const SEED: u64 = 0x517c_c1b7_2722_0a95;
-
-    fn add(&mut self, value: u64) {
-        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(Self::SEED);
-    }
-}
-
-impl std::hash::Hasher for IdHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.add(u64::from(*byte));
-        }
-    }
-
-    fn write_u64(&mut self, value: u64) {
-        self.add(value);
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.add(u64::from(value));
-    }
-
-    fn write_usize(&mut self, value: usize) {
-        self.add(value as u64);
-    }
-}
-
-/// What a map or set keyed by integers hashes with. See [`IdHasher`].
-pub type BuildIdHasher = std::hash::BuildHasherDefault<IdHasher>;
-
-/// [`HashMap`] keyed by node, hashed by [`IdHasher`].
-pub type NodeMap<V> = HashMap<StableNodeId, V, BuildIdHasher>;
-
-/// [`HashSet`] of nodes, hashed by [`IdHasher`].
-pub type NodeSet = HashSet<StableNodeId, BuildIdHasher>;
+pub use nana_ui_scene_ir::{BuildIdHasher, IdHasher, NodeKind, NodeMap, NodeSet, StableNodeId};
 
 pub(crate) use crate::store::{
     PublishedLayoutExt, PublishedLayoutMeta, PublishedRareGeometry, TEXT_SOURCE_MAX_LEN,
@@ -416,13 +343,7 @@ impl DocumentId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NodeKind {
-    Document,
-    Element { tag: String },
-    Text,
-    Comment,
-}
+// NodeKind re-exported above via nana_ui_scene_ir.
 
 /// Whether a menu surface with `visual` hides its child `child`: a closed
 /// surface hides its items, never the content that draws its trigger.
@@ -854,9 +775,6 @@ pub struct UiWorld {
     pub(crate) palette_epoch: u64,
     /// Shared text engine installed by host formatting/shaping for rich-text painters.
     pub(crate) paint_text_engine: Option<nana_text::SharedTextEngine>,
-    /// Diagrams recorded against the theme, keyed by palette epoch.
-    #[cfg(feature = "diagram")]
-    pub(crate) diagram_recordings: RefCell<Vec<(u64, crate::diagram_record::DiagramDrawing)>>,
 }
 
 const _: () = assert!(std::mem::size_of::<UiWorld>() < 4096);
@@ -868,6 +786,14 @@ impl Default for UiWorld {
 }
 
 impl UiWorld {
+    pub(crate) fn nodes(&self) -> &NodeStore {
+        &self.nodes
+    }
+
+    pub(crate) fn nodes_mut(&mut self) -> &mut NodeStore {
+        &mut self.nodes
+    }
+
     pub(crate) fn take_window_cursor_dirty(&mut self) -> bool {
         std::mem::take(&mut self.invalidation.cursor_style_dirty)
     }
@@ -885,9 +811,69 @@ impl UiWorld {
             overlays_a11y: Box::default(),
             palette_epoch: 1,
             paint_text_engine: None,
-            #[cfg(feature = "diagram")]
-            diagram_recordings: RefCell::new(Vec::new()),
         }
+    }
+
+    pub(crate) fn with_world_vec_cache<T: Send + 'static, R>(
+        &self,
+        f: impl FnOnce(&mut Vec<T>) -> R,
+    ) -> R {
+        let mut caches = self.invalidation.caches.borrow_mut();
+        let entry = caches
+            .entry(std::any::TypeId::of::<Vec<T>>())
+            .or_insert_with(|| Box::new(Vec::<T>::new()));
+        let vec = entry
+            .as_any_mut()
+            .downcast_mut::<Vec<T>>()
+            .expect("WorldCache Vec type mismatch");
+        f(vec)
+    }
+
+    pub(in crate::world) fn motion_attachment<T: 'static>(&self) -> Option<&T> {
+        self.motion
+            .attachments
+            .get(&std::any::TypeId::of::<T>())
+            .and_then(|att| att.as_any().downcast_ref::<T>())
+    }
+
+    pub(in crate::world) fn motion_attachment_mut<
+        T: subsystems::MotionAttachment + Default + 'static,
+    >(
+        &mut self,
+    ) -> &mut T {
+        self.motion
+            .attachments
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .as_any_mut()
+            .downcast_mut::<T>()
+            .expect("MotionAttachment type mismatch")
+    }
+
+    pub(in crate::world) fn forget_motion_attachments(&mut self, id: StableNodeId) {
+        for att in self.motion.attachments.values_mut() {
+            att.forget_node(id);
+        }
+    }
+
+    #[inline]
+    pub(in crate::world) fn has_visual_role(&self, role: crate::VisualRole) -> bool {
+        let mut bits = role.bits();
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            if self.invalidation.visual_role_counts[bit] != 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(in crate::world) fn visual_role_count(&self, role: crate::VisualRole) -> usize {
+        debug_assert_eq!(role.bits().count_ones(), 1);
+        self.invalidation.visual_role_counts[role.bits().trailing_zeros() as usize]
     }
 
     pub fn len(&self) -> usize {
@@ -1737,7 +1723,7 @@ impl UiWorld {
                 ancestor = self.parent_id(parent);
             }
         }
-        unique.sort();
+        unique.sort_unstable();
         unique.dedup();
         let boxless = self.boxless_nodes(&unique);
         let mut requested = ids.to_vec();
@@ -3857,7 +3843,7 @@ impl UiWorld {
         visual: &crate::WidgetVisualHandle,
         style: &ComputedStyle,
     ) -> Option<crate::WidgetPaintOutput> {
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let style_model = self.node_style_model(id);
         let node_theme = self.node_theme(id);
         let bounds = self.component_layout_box(id)?;
         let mut source_style = NodeStyle::clone(&self.nodes.get(id)?.style);
@@ -4108,17 +4094,16 @@ impl UiWorld {
                 self.nodes.set_text_presentation(id, None);
                 self.mark(id, DirtyMask::TEXT | DirtyMask::RENDER);
             }
-            // Markdown paints fenced code through the presenters directly.
-            #[cfg(feature = "rich-text")]
             if self
-                .widget_visual_as::<crate::NativeMarkdownVisual>(id)
-                .is_some_and(|visual| visual.code_presenter.as_ref() == name)
+                .widget_visual_ref(id)
+                .is_some_and(|visual| visual.on_presenter_invalidated(name))
             {
                 self.mark(id, DirtyMask::RENDER);
             }
         }
-        #[cfg(feature = "rich-text")]
-        self.text.code_presentations.borrow_mut().clear();
+        for cache in self.invalidation.caches.borrow_mut().values_mut() {
+            cache.clear();
+        }
     }
 
     /// Install a named text presenter. Matching [`HighlightRequest`] nodes are
@@ -4159,13 +4144,19 @@ impl UiWorld {
     /// Spans the presenter `presenter` gives `source` as `language`, or
     /// `None` when no such presenter is registered or it colors nothing.
     /// Fenced code in [`crate::NativeMarkdown`] paints through this.
-    #[cfg(feature = "rich-text")]
-    pub(crate) fn code_presentation(
+    pub fn code_presentation(
         &self,
         presenter: &str,
         language: &str,
         source: &str,
     ) -> Option<Arc<[crate::TextSpan]>> {
+        struct CodePresentationEntry {
+            hash: u64,
+            presenter: Arc<str>,
+            language: Arc<str>,
+            source: Arc<str>,
+            spans: Arc<[crate::TextSpan]>,
+        }
         let presenter_impl = self.text.presenters.get(presenter)?;
         let key = {
             use std::hash::{Hash, Hasher};
@@ -4173,28 +4164,33 @@ impl UiWorld {
             (presenter, language, source).hash(&mut hasher);
             hasher.finish()
         };
-        if let Some(entry) = self.text.code_presentations.borrow().iter().find(|entry| {
-            entry.hash == key
-                && entry.presenter.as_ref() == presenter
-                && entry.language.as_ref() == language
-                && entry.source.as_ref() == source
+        if let Some(hit) = self.with_world_vec_cache::<CodePresentationEntry, _>(|held| {
+            held.iter()
+                .find(|entry| {
+                    entry.hash == key
+                        && entry.presenter.as_ref() == presenter
+                        && entry.language.as_ref() == language
+                        && entry.source.as_ref() == source
+                })
+                .map(|entry| Arc::clone(&entry.spans))
         }) {
-            return (!entry.spans.is_empty()).then(|| Arc::clone(&entry.spans));
+            return (!hit.is_empty()).then_some(hit);
         }
         let request = HighlightRequest::new(presenter, language);
         let spans: Arc<[crate::TextSpan]> =
             crate::presentation::sanitize_spans(source, presenter_impl.present(source, &request))
                 .into();
-        let mut held = self.text.code_presentations.borrow_mut();
-        if held.len() >= 128 {
-            held.remove(0);
-        }
-        held.push(crate::world::subsystems::CodePresentationEntry {
-            hash: key,
-            presenter: Arc::from(presenter),
-            language: Arc::from(language),
-            source: Arc::from(source),
-            spans: Arc::clone(&spans),
+        self.with_world_vec_cache::<CodePresentationEntry, _>(|held| {
+            if held.len() >= 128 {
+                held.remove(0);
+            }
+            held.push(CodePresentationEntry {
+                hash: key,
+                presenter: Arc::from(presenter),
+                language: Arc::from(language),
+                source: Arc::from(source),
+                spans: Arc::clone(&spans),
+            });
         });
         (!spans.is_empty()).then_some(spans)
     }
@@ -4292,7 +4288,7 @@ impl UiWorld {
         self.nodes.ime(id)
     }
 
-    pub fn custom_render(&self, id: StableNodeId) -> Option<&CustomRenderNode> {
+    pub fn custom_render(&self, id: StableNodeId) -> Option<&SceneGpuNode> {
         self.nodes.custom_render(id)
     }
 
@@ -4397,32 +4393,73 @@ impl UiWorld {
         self.nodes.widget_visual(id)?.downcast_ref::<V>()
     }
 
-    /// Returns a cloned copy of `id`'s [`crate::TextInputVisual`] when attached.
-    pub fn text_input_visual(&self, id: StableNodeId) -> Option<crate::TextInputVisual> {
-        self.widget_visual_as::<crate::TextInputVisual>(id).cloned()
+    pub(crate) fn geometry_frame_id(&self) -> Option<StableNodeId> {
+        self.invalidation.geometry_frame.get()
     }
 
-    /// Returns a typed reference to `id`'s [`crate::TextInputVisual`] without cloning.
-    pub(crate) fn text_input_visual_ref(
+    pub(crate) fn with_geometry_frame<R>(
+        &self,
+        frame: Option<StableNodeId>,
+        mark_page_on_nested: bool,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        let previous = self.invalidation.geometry_frame.replace(frame);
+        if mark_page_on_nested && previous.is_some() {
+            self.invalidation.geometry_read_page.set(true);
+        }
+        let result = f();
+        self.invalidation.geometry_frame.set(previous);
+        result
+    }
+
+    pub(crate) fn query_visual_geometry<V: crate::WidgetVisual, R>(
         &self,
         id: StableNodeId,
-    ) -> Option<&crate::TextInputVisual> {
-        self.widget_visual_as::<crate::TextInputVisual>(id)
+        require_painted_style: bool,
+        frame: Option<StableNodeId>,
+        mark_page_on_nested: bool,
+        f: impl FnOnce(&V, Option<&Arc<ComputedStyle>>) -> Option<R>,
+    ) -> Option<R> {
+        let visual = self.widget_visual_as::<V>(id)?;
+        let style = if require_painted_style {
+            Some(self.painted_style(id)?)
+        } else {
+            None
+        };
+        self.with_geometry_frame(frame, mark_page_on_nested, || f(visual, style.as_ref()))
     }
 
-    /// Active horizontal and vertical scrollbar bars derived for `id` in page coordinates.
-    pub fn scrollbar_bars(&self, id: StableNodeId) -> Option<crate::ScrollbarBars> {
-        let visual = self.widget_visual_as::<crate::ScrollbarVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let bounds = self.component_layout_box(id);
-        let resolved = &self.record(id).resolved_layout;
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let node_theme = self.node_theme(id);
-        let bars = bounds
-            .and_then(|bounds| visual.bars_in(id, self, bounds, resolved, style_model, node_theme));
-        self.invalidation.geometry_frame.set(previous);
-        bars
+    pub(crate) fn resolved_layout_of(&self, id: StableNodeId) -> &Arc<nana_ui_core::LayoutStyle> {
+        &self.record(id).resolved_layout
+    }
+
+    /// Cross-axis width a vertical scroll container clears inside its
+    /// content box when its content overflows vertically (`0.0` unless the
+    /// node opted into [`ScrollView::clear_scrollbar_lane`] and has a visible
+    /// vertical scrollbar without an outer [`ScrollbarSkin::room`] gutter).
+    pub(crate) fn vertical_scrollbar_reserve(
+        &self,
+        id: StableNodeId,
+        style: &nana_ui_core::LayoutStyle,
+    ) -> f32 {
+        if !style.overflow_y.scrolls() || style.paint.scrollbar.and_then(|s| s.room).is_some() {
+            return 0.0;
+        }
+        let Some(visual) = self.widget_visual_as::<crate::ScrollbarVisual>(id) else {
+            return 0.0;
+        };
+        if !visual.clear_scrollbar_lane
+            || matches!(visual.visibility, nana_ui_core::ScrollbarVisibility::Hidden)
+        {
+            return 0.0;
+        }
+        let base = self.node_style_model(id).metrics.scrollbar;
+        let chrome = style
+            .paint
+            .scrollbar
+            .map(|skin| skin.metrics(base))
+            .unwrap_or(base);
+        chrome.reserved_gutter()
     }
 
     /// Projects `id`'s open widget visual in page coordinates, matching extraction.
@@ -4430,159 +4467,6 @@ impl UiWorld {
         let visual = self.nodes.widget_visual(id)?;
         let style = self.painted_style(id)?;
         self.page_widget_paint(id, visual, &style)
-    }
-
-    /// Page-space geometry of a [`crate::EmptyStateVisual`] node, matching extraction.
-    pub fn empty_state_geometry(&self, id: StableNodeId) -> Option<crate::EmptyStateGeometry> {
-        let visual = self.widget_visual_as::<crate::EmptyStateVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let bounds = self.component_layout_box(id);
-        let content = self.component_content_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let secondary = self.secondary_text_color(id);
-        let geometry = bounds.zip(content).map(|(bounds, content)| {
-            visual.geometry_in(id, self, bounds, content, style_model, secondary)
-        });
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    pub(crate) fn empty_state_text(
-        &self,
-        id: StableNodeId,
-    ) -> Option<&crate::components::EmptyStateTextPresentation> {
-        self.nodes.empty_state_text(id)
-    }
-
-    /// Page-space geometry of a [`crate::ActionMenuItemVisual`] node, matching extraction.
-    pub fn action_menu_item_geometry(
-        &self,
-        id: StableNodeId,
-    ) -> Option<crate::ActionMenuItemGeometry> {
-        let visual = self.widget_visual_as::<crate::ActionMenuItemVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let parts = self.component_content_parts(id);
-        let geometry =
-            visual.geometry_from_parts(&style, &style_model.palette, self.node_theme(id), &parts);
-        self.invalidation.geometry_frame.set(previous);
-        Some(geometry)
-    }
-
-    pub(crate) fn select_menu_paint_room(
-        &self,
-        id: StableNodeId,
-        opened: bool,
-        menu_room: Option<crate::SelectMenuRoom>,
-    ) -> (Option<crate::SelectMenuRoom>, Option<crate::LayoutViewport>) {
-        if self.invalidation.geometry_frame.get() == Some(id) {
-            (self.local_select_menu_room(id, opened, menu_room), None)
-        } else {
-            (
-                menu_room,
-                opened.then(|| self.document_viewport_of(id)).flatten(),
-            )
-        }
-    }
-
-    pub(crate) fn select_fitted_options_width(
-        &self,
-        id: StableNodeId,
-        fit_options: bool,
-    ) -> Option<f32> {
-        fit_options
-            .then(|| {
-                self.text_natural_width(id)
-                    .or_else(|| self.text_metrics(id).map(|metrics| metrics.width))
-            })
-            .flatten()
-    }
-
-    /// Page-space geometry of a [`crate::SelectVisual`] node, matching extraction.
-    pub fn select_geometry(&self, id: StableNodeId) -> Option<crate::SelectGeometry> {
-        let visual = self.widget_visual_as::<crate::SelectVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let bounds = self.component_layout_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let node_theme = self.node_theme(id);
-        let parts = self.component_content_parts(id);
-        let (menu_room, viewport) =
-            self.select_menu_paint_room(id, visual.opened, visual.menu_room);
-        let fitted = self.select_fitted_options_width(id, visual.fit_options);
-        let geometry = bounds.map(|bounds| {
-            visual.geometry_from_parts(
-                bounds,
-                menu_room,
-                viewport,
-                &style,
-                style_model,
-                node_theme,
-                &parts,
-                self.chrome_text_measure(id),
-                fitted,
-            )
-        });
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    /// Page-space geometry of a [`crate::MenuSurfaceVisual`] node, matching extraction.
-    pub fn menu_surface_geometry(&self, id: StableNodeId) -> Option<crate::MenuSurfaceGeometry> {
-        let visual = self.widget_visual_as::<crate::MenuSurfaceVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let bounds = self.component_layout_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let geometry = bounds.map(|bounds| {
-            visual.geometry_for(id, self, bounds, &style, style_model, self.node_theme(id))
-        });
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    /// Page-space geometry of a [`crate::ModalFrameVisual`] node, matching extraction.
-    pub fn modal_frame_geometry(&self, id: StableNodeId) -> Option<crate::ModalFrameGeometry> {
-        let visual = self.widget_visual_as::<crate::ModalFrameVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let bounds = self.component_layout_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let geometry = bounds.and_then(|bounds| {
-            visual.geometry_for(id, self, bounds, &style, style_model, self.node_theme(id))
-        });
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    /// Page-space geometry of a [`crate::RangeVisual`] node, matching extraction.
-    pub fn range_geometry(&self, id: StableNodeId) -> Option<crate::RangeGeometry> {
-        let visual = self.widget_visual_as::<crate::RangeVisual>(id)?;
-        let style = self.painted_style(id)?;
-        let previous = self.invalidation.geometry_frame.replace(None);
-        let content = self.component_content_box(id);
-        let style_model = self.node_style_model_with(id, style.color_scope.as_deref());
-        let secondary = self.secondary_text_color(id);
-        let geometry = content
-            .map(|content| visual.geometry_in(id, self, content, &style, style_model, secondary));
-        self.invalidation.geometry_frame.set(previous);
-        geometry
-    }
-
-    /// Computes a chart's current layout under its node box and theme without running extraction.
-    #[cfg(feature = "charts")]
-    pub fn chart_layout(&self, id: StableNodeId) -> Option<Arc<nana_ui_charts::ChartLayout>> {
-        let visual = self.widget_visual_as::<crate::ChartVisual>(id)?;
-        let bounds = self.component_layout_box(id)?;
-        Some(visual.spec.layout_for(
-            [bounds.width, bounds.height],
-            self.node_theme(id),
-            self.node_style_model(id),
-            self.chrome_text_measure(id),
-            self.animation_now(),
-        ))
     }
 
     /// The node's `min-height` / `max-height` in px, resolved the way layout
@@ -4849,7 +4733,7 @@ impl UiWorld {
     /// Whether `id` is a modal frame, whose children are placed by the modal
     /// slot contract (the Overlay formatting context).
     pub(crate) fn places_modal_slots(&self, id: StableNodeId) -> bool {
-        self.invalidation.modal_frames != 0
+        self.has_visual_role(crate::VisualRole::MODAL_FRAME)
             && self
                 .widget_visual_ref(id)
                 .is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME))
@@ -4880,13 +4764,10 @@ impl UiWorld {
     /// What a modal frame's slots lay out from: its kind, slots and the
     /// metrics of its texts. `None` for every other node.
     pub(crate) fn modal_layout_input(&self, id: StableNodeId) -> Option<crate::ModalLayoutInput> {
-        if self.invalidation.modal_frames == 0 {
+        if !self.has_visual_role(crate::VisualRole::MODAL_FRAME) {
             return None;
         }
-        Some(
-            self.widget_visual_as::<crate::ModalFrameVisual>(id)?
-                .layout_input(id, self),
-        )
+        self.widget_visual_ref(id)?.modal_layout_input(id, self)
     }
 
     /// [`Self::layout_input`] as a view of the record: the child list and,
@@ -4904,9 +4785,11 @@ impl UiWorld {
             && self.invalidation.z_index_nodes == 0
             && self.tree.detached_mounted.is_empty()
             && !self.nodes.has_widget_visuals()
-            && self.invalidation.modal_frames == 0
-            && self.invalidation.menu_surfaces == 0
-            && self.invalidation.list_leading_visuals == 0;
+            && !self.has_visual_role(
+                crate::VisualRole::MODAL_FRAME
+                    .union(crate::VisualRole::MENU_SURFACE)
+                    .union(crate::VisualRole::LONE_TRAILING_SLOTS),
+            );
         let record = self.nodes.get(id).ok_or(UiWorldError::MissingNode(id))?;
         let has_text = matches!(record.kind.as_ref(), NodeKind::Text) || record.has_text;
         // Header block space is already represented by Card's title band.
@@ -4999,20 +4882,28 @@ impl UiWorld {
     }
 
     #[inline]
-    pub(crate) fn is_elided_stack(&self, id: StableNodeId) -> bool {
-        self.nodes.elided_stack_flags(id) != 0
+    pub(crate) fn is_elided_view(&self, id: StableNodeId) -> bool {
+        self.nodes.is_elided_view(id)
     }
 
     #[inline]
-    pub(crate) fn set_elided_stack_flags(&mut self, id: StableNodeId, flags: u8) {
-        self.nodes.set_elided_stack_flags(id, flags);
+    pub(crate) fn elided_view_type_id(&self, id: StableNodeId) -> Option<std::any::TypeId> {
+        self.nodes
+            .elided_view_info(id)
+            .map(|(elision, _)| elision.type_id)
     }
 
-    pub(crate) fn elided_stack(&self, id: StableNodeId) -> Option<crate::view_components::Stack> {
-        let flags = self.nodes.elided_stack_flags(id);
-        if flags == 0 {
-            return None;
-        }
+    #[inline]
+    pub(crate) fn set_elided_view(
+        &mut self,
+        id: StableNodeId,
+        value: Option<(crate::framework::ErasedInlineElision, u8)>,
+    ) {
+        self.nodes.set_elided_view(id, value);
+    }
+
+    pub(crate) fn elided_view(&self, id: StableNodeId) -> Option<Box<dyn std::any::Any + Send>> {
+        let (elision, flags) = self.nodes.elided_view_info(id)?;
         let record = self.nodes.get(id)?;
         let style = self
             .overlays_a11y
@@ -5020,7 +4911,7 @@ impl UiWorld {
             .authored(id)
             .map(|authored| Arc::new(authored.clone()))
             .unwrap_or_else(|| Arc::clone(&record.style));
-        Some(crate::view_components::Stack::from_elided(style, flags))
+        Some((elision.reconstruct)(style, flags))
     }
 
     /// Record the formatting context layout ran for `id`'s children, or
@@ -5248,9 +5139,14 @@ impl UiWorld {
     /// Reporting false is always safe: it only costs the caller its fast path.
     pub(crate) fn children_layout_style_is_local(&self, parent: StableNodeId) -> bool {
         (self.overlays_a11y.overlay_host_nodes.is_empty() || self.overlay_host(parent).is_none())
-            && !self
-                .widget_visual_ref(parent)
-                .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
+            && (!self.has_visual_role(crate::VisualRole::MENU_SURFACE)
+                || (!self
+                    .widget_visual_ref(parent)
+                    .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
+                    && !self.record(parent).hierarchy.parent.is_some_and(|grand| {
+                        self.widget_visual_ref(grand)
+                            .is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE))
+                    })))
     }
 
     /// Whether `id` lays out with no box of its own: its style omits one, or
@@ -5284,15 +5180,18 @@ impl UiWorld {
         }
         if let Some(overlay) = self.parent_triggered_overlay(id) {
             apply_triggered_overlay(Arc::make_mut(&mut style), overlay);
-            if self.groups_action_menu_items(id, &style) {
-                // A keyed list or a conditional block of commands: its items
-                // are spaced as the menu spaces its own.
-                let menu_theme = self.node_theme(id);
-                let item_gap = menu_theme
-                    .spacing()
-                    .resolve(menu_theme.recipes().menu().item_gap);
-                Arc::make_mut(&mut style).gap = Some(LengthSpec::Px(item_gap));
-            }
+            self.set_menu_scroll_radius(id, overlay.padding, &mut style);
+        }
+        self.apply_menu_scroll_gap(id, &mut style);
+        if self.groups_action_menu_items(id, &style) {
+            // A keyed list or a conditional block of commands (directly under
+            // the menu or moved into its internal scroll container): its items
+            // are spaced as the menu spaces its own.
+            let menu_theme = self.node_theme(id);
+            let item_gap = menu_theme
+                .spacing()
+                .resolve(menu_theme.recipes().menu().item_gap);
+            Arc::make_mut(&mut style).gap = Some(LengthSpec::Px(item_gap));
         }
         style
     }
@@ -5308,8 +5207,8 @@ impl UiWorld {
             return false;
         }
         let Some((leading, content)) = self
-            .widget_visual_as::<crate::ListItemVisual>(id)
-            .and_then(crate::ListItemVisual::lone_trailing_slots)
+            .widget_visual_ref(id)
+            .and_then(crate::WidgetVisualHandle::lone_trailing_slots)
         else {
             return false;
         };
@@ -5317,20 +5216,96 @@ impl UiWorld {
         no_box(leading) && content.is_none_or(no_box)
     }
 
-    /// Whether `id`, a child of an open action menu, is a plain column that
-    /// holds menu items (the container of an `each` or `when`) rather than
-    /// an item of its own.
+    /// Whether `id`, a child of an open action menu (or its internal scroll
+    /// container), is a plain column that holds menu items rather than an item
+    /// of its own.
     fn groups_action_menu_items(
         &self,
         id: StableNodeId,
         style: &nana_ui_core::LayoutStyle,
     ) -> bool {
-        self.widget_visual_ref(id).is_none()
-            && matches!(style.direction, Some(nana_ui_core::FlexDirection::Column))
-            && self.record(id).hierarchy.parent.is_some_and(|parent| {
-                self.widget_visual_ref(parent)
-                    .is_some_and(crate::MenuSurfaceVisual::is_open_action_menu)
+        if self.widget_visual_ref(id).is_some()
+            || !matches!(style.direction, Some(nana_ui_core::FlexDirection::Column))
+        {
+            return false;
+        }
+        let Some(parent) = self.record(id).hierarchy.parent else {
+            return false;
+        };
+        if self
+            .widget_visual_ref(parent)
+            .is_some_and(crate::WidgetVisualHandle::is_open_action_menu)
+        {
+            return true;
+        }
+        self.record(parent).resolved_layout.overflow_y.scrolls()
+            && self.parent_triggered_overlay(parent).is_some()
+            && self.record(parent).hierarchy.parent.is_some_and(|menu| {
+                self.widget_visual_ref(menu)
+                    .is_some_and(crate::WidgetVisualHandle::is_open_action_menu)
             })
+    }
+
+    fn set_menu_scroll_radius(
+        &self,
+        id: StableNodeId,
+        padding: f32,
+        layout: &mut Arc<nana_ui_core::LayoutStyle>,
+    ) {
+        if !layout.overflow_y.scrolls() || layout.border_radius.is_some() {
+            return;
+        }
+        let menu_theme = self.node_theme(id);
+        let surface_radius = menu_theme
+            .recipes()
+            .menu()
+            .surface_radius
+            .resolve(self.theme_metrics());
+        Arc::make_mut(layout).border_radius = Some((surface_radius - padding).max(0.0));
+    }
+
+    fn apply_menu_scroll_gap(&self, id: StableNodeId, layout: &mut Arc<nana_ui_core::LayoutStyle>) {
+        if !self.has_visual_role(crate::VisualRole::MENU_SURFACE) || !layout.overflow_y.scrolls() {
+            return;
+        }
+        let Some(parent) = self.record(id).hierarchy.parent else {
+            return;
+        };
+        if !self.nodes.contains(parent) {
+            return;
+        }
+        let Some(menu_visual) = self.widget_visual_as::<crate::MenuSurfaceVisual>(parent) else {
+            return;
+        };
+        if !menu_visual.open {
+            return;
+        }
+        if layout.gap.is_none()
+            && !matches!(layout.direction, Some(nana_ui_core::FlexDirection::Row))
+        {
+            let menu_theme = self.node_theme(id);
+            let gap = if menu_visual.kind == crate::MenuSurfaceKind::ActionMenu {
+                menu_theme
+                    .spacing()
+                    .resolve(menu_theme.recipes().menu().item_gap)
+            } else {
+                menu_theme.spacing().xxs
+            };
+            Arc::make_mut(layout).gap = Some(LengthSpec::Px(gap));
+        }
+        if menu_visual.overlay.is_none() && layout.border_radius.is_none() {
+            let menu_theme = self.node_theme(parent);
+            let padding = self
+                .node_style(parent)
+                .and_then(|style| style.layout.padding.or(style.layout.padding_top))
+                .and_then(|spec| spec.resolve_with(None, None))
+                .unwrap_or_else(|| {
+                    menu_theme
+                        .spacing()
+                        .resolve(menu_theme.recipes().menu().surface_padding)
+                });
+            self.set_menu_scroll_radius(id, padding, layout);
+        }
     }
 
     /// The content of an open triggered menu (Popover, ActionMenu,
@@ -5342,6 +5317,7 @@ impl UiWorld {
         id: StableNodeId,
         layout: &mut Arc<nana_ui_core::LayoutStyle>,
     ) {
+        self.apply_menu_scroll_gap(id, layout);
         // Open triggered menus count among the z-index nodes; with none of
         // those there is no overlay content to find.
         if self.invalidation.z_index_nodes == 0 {
@@ -5349,6 +5325,7 @@ impl UiWorld {
         }
         if let Some(overlay) = self.parent_triggered_overlay(id) {
             apply_triggered_overlay(Arc::make_mut(layout), overlay);
+            self.set_menu_scroll_radius(id, overlay.padding, layout);
         }
     }
 
@@ -5356,7 +5333,7 @@ impl UiWorld {
         let parent = self.record(id).hierarchy.parent?;
         let overlay = self
             .widget_visual_ref(parent)
-            .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
+            .and_then(|v| v.triggered_menu_overlay(true))?;
         (overlay.trigger_content != Some(id)).then_some(overlay)
     }
 
@@ -5367,7 +5344,7 @@ impl UiWorld {
         let parent = self.record(id).hierarchy.parent?;
         let overlay = self
             .widget_visual_ref(parent)
-            .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
+            .and_then(|v| v.triggered_menu_overlay(true))?;
         (overlay.trigger_content != Some(id)).then_some(parent)
     }
 
@@ -5560,13 +5537,6 @@ impl UiWorld {
         self.record(id).resolved_layout.border_radius
     }
 
-    /// Border width carried by `id`'s resolved layout, or `0.0` when absent.
-    pub(crate) fn resolved_border_width(&self, id: StableNodeId) -> f32 {
-        self.nodes
-            .get(id)
-            .map_or(0.0, |record| record.resolved_layout.resolved_border_width())
-    }
-
     /// Resolved border edges carried by `id`'s resolved layout.
     pub(crate) fn resolved_border_edges(&self, id: StableNodeId) -> nana_ui_core::PaddingSpec {
         self.nodes.get(id).map_or_else(Default::default, |record| {
@@ -5666,18 +5636,16 @@ impl UiWorld {
                 == record.resolved_layout.depends_on_viewport()),
             "{id:?}'s cached viewport dependency went stale"
         );
-        let triggered = widget_visual
-            .is_some_and(|w| crate::MenuSurfaceVisual::triggered_overlay_of(w).is_some());
+        let triggered = widget_visual.is_some_and(|w| w.triggered_menu_overlay(true).is_some());
+        let mut visual_roles = widget_visual.map_or(crate::VisualRole::NONE, |w| w.role());
+        if widget_visual.is_some_and(|w| w.lone_trailing_slots().is_some()) {
+            visual_roles = visual_roles.union(crate::VisualRole::LONE_TRAILING_SLOTS);
+        }
         PresenceFlags {
-            confirm: widget_visual.is_some_and(crate::ModalFrameVisual::is_confirm),
-            modal_frame: widget_visual.is_some_and(|w| w.is(crate::VisualRole::MODAL_FRAME)),
-            menu_surface: widget_visual.is_some_and(|w| w.is(crate::VisualRole::MENU_SURFACE)),
+            visual_roles,
             clip: widget_visual.is_some_and(|w| {
                 w.is(crate::VisualRole::CLIPS_DESCENDANTS) || w.is(crate::VisualRole::MODAL_FRAME)
             }),
-            list_leading: widget_visual
-                .and_then(|w| w.downcast_ref::<crate::ListItemVisual>())
-                .is_some_and(|row| row.lone_trailing_slots().is_some()),
             z_index: record.is_some_and(|record| record.resolved_layout.z_index.is_some())
                 || triggered,
             inert: record.is_some_and(|record| record.style.layout.inert),
@@ -5694,27 +5662,29 @@ impl UiWorld {
         if previous == next {
             return;
         }
-        self.note_presence_counts(previous.confirm, next.confirm, previous.clip, next.clip);
+        let prev_bits = previous.visual_roles.bits();
+        let next_bits = next.visual_roles.bits();
+        let mut diff = prev_bits ^ next_bits;
+        while diff != 0 {
+            let bit = diff.trailing_zeros() as usize;
+            diff &= diff - 1;
+            let mask = 1u32 << bit;
+            bump_presence(
+                &mut self.invalidation.visual_role_counts[bit],
+                (prev_bits & mask) != 0,
+                (next_bits & mask) != 0,
+            );
+        }
         bump_presence(
-            &mut self.invalidation.modal_frames,
-            previous.modal_frame,
-            next.modal_frame,
-        );
-        bump_presence(
-            &mut self.invalidation.menu_surfaces,
-            previous.menu_surface,
-            next.menu_surface,
+            &mut self.invalidation.clip_visuals,
+            previous.clip,
+            next.clip,
         );
         self.note_z_index_presence(previous.z_index, next.z_index);
         bump_presence(
             &mut self.invalidation.inert_nodes,
             previous.inert,
             next.inert,
-        );
-        bump_presence(
-            &mut self.invalidation.list_leading_visuals,
-            previous.list_leading,
-            next.list_leading,
         );
         bump_presence(
             &mut self.invalidation.viewport_basis_nodes,
@@ -6087,21 +6057,6 @@ impl UiWorld {
         );
     }
 
-    fn note_presence_counts(
-        &mut self,
-        was_confirm: bool,
-        now_confirm: bool,
-        was_clip: bool,
-        now_clip: bool,
-    ) {
-        bump_presence(
-            &mut self.invalidation.confirm_modals,
-            was_confirm,
-            now_confirm,
-        );
-        bump_presence(&mut self.invalidation.clip_visuals, was_clip, now_clip);
-    }
-
     fn forget_visual_presence(&mut self, id: StableNodeId) {
         self.apply_presence_flags(Some(id), PresenceFlags::NONE);
     }
@@ -6118,30 +6073,16 @@ impl UiWorld {
     }
 
     pub(crate) fn confirm_action_effect(&self, id: StableNodeId) -> Option<(bool, bool, bool)> {
-        if self.invalidation.confirm_modals == 0 {
+        if !self.has_visual_role(crate::VisualRole::DESCENDANT_ACTION_EFFECT) {
             return None;
         }
         let mut current = self.parent_id(id);
         while let Some(ancestor) = current {
-            if let Some(modal) = self.widget_visual_as::<crate::ModalFrameVisual>(ancestor)
-                && matches!(modal.kind, crate::ModalSurfaceKind::Confirm(_))
+            if let Some(effect) = self
+                .widget_visual_ref(ancestor)
+                .and_then(|v| v.descendant_action_effect(self, id))
             {
-                let slots = &modal.slots;
-                let close = slots
-                    .close_action
-                    .is_some_and(|root| self.is_descendant_or_self(id, root));
-                let action = slots
-                    .actions
-                    .iter()
-                    .copied()
-                    .find(|root| self.is_descendant_or_self(id, *root));
-                if close || action.is_some() {
-                    return Some((
-                        modal.busy,
-                        modal.danger,
-                        action == slots.actions.last().copied(),
-                    ));
-                }
+                return Some(effect);
             }
             current = self.parent_id(ancestor);
         }
@@ -6149,8 +6090,8 @@ impl UiWorld {
     }
 
     pub(crate) fn has_active_scrollbar_chrome(&self, id: StableNodeId) -> bool {
-        self.widget_visual_as::<crate::ScrollbarVisual>(id)
-            .is_some_and(crate::ScrollbarVisual::is_shown)
+        self.widget_visual_ref(id)
+            .is_some_and(|v| v.is(crate::VisualRole::SHOWN_SCROLLBAR))
             && self.scrollbar_bars(id).is_some()
     }
 
@@ -6612,18 +6553,34 @@ impl UiWorld {
     /// A closed menu keeps its items in the tree but out of the frame. They
     /// would otherwise stretch the in-flow trigger they hang under.
     fn menu_branch_open(&self, id: StableNodeId) -> bool {
-        if self.invalidation.menu_surfaces == 0 {
+        if !self.has_visual_role(crate::VisualRole::MENU_SURFACE) {
             return true;
         }
-        let Some(parent) = self.record(id).hierarchy.parent else {
+        let mut child = id;
+        for hop in 0..3 {
+            let Some(parent) = self.record(child).hierarchy.parent else {
+                return true;
+            };
+            if !self.nodes.contains(parent) {
+                return true;
+            }
+            if let Some(visual) = self.widget_visual_ref(parent) {
+                if visual.closed_hides(child) {
+                    return false;
+                }
+                if self.record(parent).resolved_layout.overflow_y.scrolls() {
+                    child = parent;
+                    continue;
+                }
+                return true;
+            }
+            if hop == 0 {
+                child = parent;
+                continue;
+            }
             return true;
-        };
-        if !self.nodes.contains(parent) {
-            return true;
-        };
-        !self
-            .widget_visual_ref(parent)
-            .is_some_and(|w| crate::MenuSurfaceVisual::closed_hides(w, id))
+        }
+        true
     }
 
     /// Whether a live retained root currently belongs to this document.
@@ -7057,7 +7014,9 @@ impl UiWorld {
                         let Some(parent_style) = parent_style.as_deref() else {
                             continue;
                         };
-                        let is_icon = self.widget_visual_as::<crate::IconVisual>(child).is_some();
+                        let is_icon = self
+                            .widget_visual_ref(child)
+                            .is_some_and(|w| w.is(crate::VisualRole::COMPACT_ICON));
                         let Some(child_record) = self.nodes.get(child) else {
                             continue;
                         };
@@ -7333,7 +7292,7 @@ impl UiWorld {
         (hierarchy.children.get(index) == Some(&child)).then_some(index)
     }
 
-    fn mark(&mut self, id: StableNodeId, bits: u16) -> bool {
+    pub(crate) fn mark(&mut self, id: StableNodeId, bits: u16) -> bool {
         self.mark_with_origin(id, bits, MarkOrigin::General)
     }
 
@@ -7797,21 +7756,21 @@ fn add_pending_counts(counters: &mut WorkCounters, mut pending: WorkCounters) {
 /// What a virtual list's pass cost (Issue #262). Counted into the next
 /// drain: the frame that lays the pass's commits out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct VirtualRowCounts {
+pub struct VirtualRowCounts {
     /// Row extents that moved in the row index.
-    pub(crate) metric_updates: usize,
+    pub metric_updates: usize,
     /// Row index entries written since the list last placed its rows.
-    pub(crate) prefix_index_updates: usize,
+    pub prefix_index_updates: usize,
     /// Mounted rows the list took a new height from.
-    pub(crate) rows_remeasured: usize,
+    pub rows_remeasured: usize,
     /// Mounted rows whose placement the list patched.
-    pub(crate) rows_repositioned: usize,
+    pub rows_repositioned: usize,
     /// Logical rows looked up, by index or by key.
-    pub(crate) logical_rows_scanned: usize,
+    pub logical_rows_scanned: usize,
     /// Moves of the list's total height.
-    pub(crate) scroll_extent_updates: usize,
+    pub scroll_extent_updates: usize,
     /// Rows created for the window.
-    pub(crate) rows_materialized: usize,
+    pub rows_materialized: usize,
 }
 
 /// A typography scale text can be set at: a positive finite number.
@@ -7955,11 +7914,8 @@ const IDENTITY_AFFINE: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct PresenceFlags {
-    confirm: bool,
-    modal_frame: bool,
-    menu_surface: bool,
+    visual_roles: crate::VisualRole,
     clip: bool,
-    list_leading: bool,
     z_index: bool,
     /// The node's own style is inert.
     inert: bool,
@@ -7973,11 +7929,8 @@ struct PresenceFlags {
 
 impl PresenceFlags {
     const NONE: Self = Self {
-        confirm: false,
-        modal_frame: false,
-        menu_surface: false,
+        visual_roles: crate::VisualRole::NONE,
         clip: false,
-        list_leading: false,
         z_index: false,
         inert: false,
         triggered: false,
@@ -8129,14 +8082,10 @@ fn validate_text_metrics(id: StableNodeId, metrics: TextMetrics) -> Result<(), U
 }
 
 fn node_presentation_eq(left: &NodeStyle, right: &NodeStyle) -> bool {
-    left.foreground == right.foreground
-        && left.background == right.background
-        && left.border == right.border
-        && left.interaction == right.interaction
+    left.interaction == right.interaction
         && left.text_horizontal_alignment == right.text_horizontal_alignment
         && left.text_vertical_alignment == right.text_vertical_alignment
         && left.painter == right.painter
-        && left.color_overrides == right.color_overrides
         && left.theme_patch == right.theme_patch
 }
 

@@ -55,10 +55,10 @@ mod tests {
         BackdropFilter, BoxShadowSpec, ColorFilter, CornerShape, EffectTokens, FocusRingMetrics,
         LayoutStyle, PaintColor, PaintMat4,
     };
-    use nana_ui_runtime::scene_contract::{ExtractedMove, ExtractedNode};
-    use nana_ui_runtime::{
-        ComputedStyle, LayoutBox, LayoutFrame, NodeKind, NodeStyle, StableNodeId,
+    use nana_ui_scene_ir::{
+        ComputedStyle, ExtractedStyle, LayoutBox, LayoutFrame, NodeKind, StableNodeId,
     };
+    use nana_ui_scene_ir::{ExtractedMove, ExtractedNode};
 
     use super::*;
     use crate::UiScene;
@@ -116,8 +116,8 @@ mod tests {
             layout,
             local_layout: layout,
             layout_frame: LayoutFrame::Page,
-            scroll_offset: nana_ui_runtime::ScrollOffset::default(),
-            source_style: NodeStyle::default(),
+            scroll_offset: nana_ui_scene_ir::ScrollOffset::default(),
+            source_style: ExtractedStyle::default(),
             style: Arc::new(style),
             text: None,
             text_metrics: None,
@@ -622,8 +622,8 @@ mod tests {
     #[test]
     fn sticky_geometry_change_invalidates_damage_history() {
         use nana_ui_core::{OverflowSpec, PositionSpec};
-        use nana_ui_runtime::StickyBoxes;
-        use nana_ui_runtime::scene_contract::ExtractedLayout;
+        use nana_ui_scene_ir::ExtractedLayout;
+        use nana_ui_scene_ir::StickyBoxes;
 
         let mut scene = UiScene::new();
         let stream = scene.scene_stream_id();
@@ -871,7 +871,7 @@ mod tests {
         style.background = None;
         style.color = Some([1.0, 1.0, 1.0, 1.0]);
         style.font_size = 16.0;
-        node.text = Some(nana_ui_runtime::TextContent::new(content));
+        node.text = Some(nana_ui_scene_ir::TextContent::new(content));
         if with_layout {
             let mut counters = nana_text::TextWorkCounters::default();
             let layout = engine.layout(
@@ -887,7 +887,7 @@ mod tests {
                 },
                 &mut counters,
             );
-            node.text_layout = Some(nana_ui_runtime::RetainedTextLayout {
+            node.text_layout = Some(nana_ui_scene_ir::RetainedTextLayout {
                 id: layout.id,
                 layout,
             });
@@ -1026,9 +1026,7 @@ mod tests {
 
     #[test]
     fn spinner_records_placed_box_damage() {
-        use nana_ui_runtime::scene_contract::{
-            WidgetGlyph, WidgetIcon, WidgetPaintOp, WidgetPaintOutput,
-        };
+        use nana_ui_scene_ir::{WidgetGlyph, WidgetIcon, WidgetPaintOp, WidgetPaintOutput};
 
         let make_spinner = |phase: u8| {
             let mut n = quad_node(2, Some(1), &[], 120.0, 80.0, 24.0, 24.0, [0.0; 4]);
@@ -1098,7 +1096,7 @@ mod tests {
 
     #[test]
     fn a_node_that_starts_cutting_its_children_damages_what_it_holds() {
-        use nana_ui_runtime::scene_contract::{WidgetModalFrame, WidgetPaintOutput};
+        use nana_ui_scene_ir::{WidgetModalFrame, WidgetPaintOutput};
         // The two records differ in nothing but the frame: with it the node
         // cuts each child to its surface. The child is away from the node's
         // box and is not extracted again. The node is a stacking context
@@ -1130,7 +1128,7 @@ mod tests {
                     body: surface,
                     body_root: None,
                 }),
-                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+                ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
             }));
             host
         };

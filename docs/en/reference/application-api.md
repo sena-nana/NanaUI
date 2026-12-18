@@ -7,7 +7,7 @@ This page is for looking up entry points. If you are writing your first applicat
 | Consumer | crate / package | Entry points |
 | --- | --- | --- |
 | New desktop UI | `nana-ui` (feature `hosted`) | `nana_ui::runtime`, `ApplicationState`, `RuntimeApplication`, `NanaApplication::builder` / `run_runtime` |
-| Window settings / input types | Usually re-exported through `nana-ui`; use `nana-ui-platform` directly when needed (the input contract itself lives in `nana-ui-input`) | `WindowDescriptor`, `WindowHandle`, `CanonicalInputEvent`, `InputPayload`, `InputEndpoint`, `HostServices` |
+| Window settings / input / paths | Standalone geometry/paths live in `nana-path`; window/platform primitives in `nana-ui-platform` (re-exported via `nana_ui::path` / `nana_ui::platform`); input contract in `nana-ui-input` | `nana_path`, `WindowDescriptor`, `WindowHandle`, `CanonicalInputEvent`, `InputPayload`, `InputEndpoint`, `HostServices`, `BoundedBackgroundWorker`, `SingleflightGate`, `TtlBackgroundCache`, `DeadlineCoalescer` |
 
 Do not depend on `nana-ui-devtools` or `nana-css-parity` directly to draw product UI. The former is headless debugging. The latter is CSS parity testing.
 
@@ -38,7 +38,7 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
         → RoutedEvent → host → RuntimeProgram::input_event(RoutedInput)
 ```
 
-- **Payloads**: `Pointer`, `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
+- **Payloads**: `Pointer` (carrying host multi-click `click_count: u8`, with `PointerState::pointer_event_at` for explicit timestamps), `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
   `code`, such as `KeyA`; the logical key is the name after layout resolution), `Text(CommittedText)`, `Composition`,
   `Focus`, and device and source connect/disconnect. A key press and the text it types are two events. The text carries the key's
   sequence: when a control handles the key (shortcut, focus traversal, form submit, terminal already sent bytes), the
@@ -153,7 +153,7 @@ Each item has exactly one owner and one recommended call. Action/Menu conversion
 | --- | --- | --- | --- |
 | Component update | `update_component` / `set_component` / `create_component` | `create_view` (`doc(hidden)` host primitive; does not run the component projection) | Host adapters no longer need unprojected placeholder nodes |
 | CSS color | `nana-ui-css` parses strings. PaintScript accepts only semantic roles and typed RGBA | Caller-supplied color parser | Runtime never gets a second CSS parser |
-| Virtual list / table / tree | `materialize_virtual_*_retained_in` | None (legacy `materialize_virtual_*` removed) | Removed; `scripts/check-api-convergence.py` rejects reintroduction |
+| Virtual list / table / tree | `VirtualList::materialize_retained_in` / `VirtualTable::materialize_retained_in` / `VirtualTree::materialize_retained_in` | None (legacy `materialize_virtual_*` removed) | Removed; `scripts/check-api-convergence.py` rejects reintroduction |
 | Query editing | `TextInputState`, through `query_text()` / `set_query()` | No second query field | The query authority stays this one |
 | Virtual row identity | `each_virtual::Unit::Row { columns, keys }` | No hash identity | Row identity stays a structured key |
 | Event subscription | The host's own stream | None (`Subscription<T>` removed) | Removed; `scripts/check-api-convergence.py` rejects `Subscription::new` |
@@ -194,7 +194,7 @@ There is exactly one `ActionDescriptor`, defined in Runtime (`nana_ui::runtime`;
 | `image-codecs-extra` | Opt-in JPEG / GIF / WebP decoding in `image`; when disabled, PNG stays available and excluded formats emit `resource.image_codec_unavailable` |
 | `svg` | Opt-in SVG images: SVG documents in `url()` textures and `Image`, and a host icon wrapped with an SVG and no shapes. Icons are drawn from their own geometry and do not need it. When disabled, an SVG image is treated as unreadable with `resource.image_codec_unavailable`, and `usvg`, `resvg`, and `tiny-skia` (about 0.8 MiB) are not linked. Effective only with `gpu` |
 | `snippet-transforms` | Opt-in regular-expression transforms in snippets (`${1/(.*)/${1:/upcase}/}`). When disabled, a snippet still parses, expands and links its placeholders, transforms return values unchanged with a one-shot `runtime.snippet.transform_unavailable` event, and `fancy-regex` (about 0.7 MiB) is not linked |
-| `area-layout` / `calendar` / `charts` / `controls` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `rich-text` / `terminal` / `timeline` | Enables the matching optional component family and re-exports it (`calendar`, `charts`, `controls`, `graph-canvas`, `image-viewer`, `rich-text` forward to both `nana-ui-runtime` and `nana-ui-scene`; `diagram` compiles the diagram view only in Runtime, while Scene paints its theme recording; `area-layout`, `diff-view`, `dock`, `paint-script`, `property-grid`, `qr-code`, `terminal`, `timeline` gate runtime-only clusters, with `dock` also carrying the host adapters `nana_ui::dock` and `runtime_dock_window_update`). When disabled, the family is not compiled. Historical no-op aliases (`overlays`, `selects`, etc.) have been removed; use `components` / `full` |
+| `area-layout` / `calendar` / `charts` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `reorder-list` / `rich-text` / `terminal` / `timeline` | Enables the matching optional component family and re-exports it (forwarded to `nana-ui-widgets` / `nana-ui-shell`, with `charts` and `rich-text` also forwarding to `nana-ui-renderer`; `reorder-list` replaces the former `controls` feature name; `dock` also forwards to `nana-ui-host-desktop/dock` and carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`). When disabled, the family is not compiled. Historical aliases (`overlays`, `selects`, `controls`, etc.) have been removed; use `components` / `full` |
 | `syntax-highlighting` | The `"highlight"` presenter for `TextArea` |
 | `no-default-app-icon` | The application always registers its own icon: the default icon marker is not linked, and windows without an icon keep the platform default. Enabled only by applications |
 | `accesskit-tree` | Exports the TreeUpdate projection of `AccessTreeProjector` for hosts that wire their own platform adapter (such as Android `accesskit_android`); implied by `hosted` |
@@ -293,7 +293,7 @@ Tasks from `run_task` run on the host's worker threads. When a task panics, no m
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `CloseRequested` from `window_event`. Returns `WindowCommand::Close(id)` by default; if the answer does not contain it, the window stays (confirm first, minimize to tray) and can be closed later from `update` once decided |
 
-Rich text: `nana_ui::runtime::rich` is the value vocabulary (`RichText`, `RichSpanStyle`, `RichTextStroke`, `RichTextShadow`, and the Style Model's `PaintColor`). The `RichTextView` component or `MutationQueue::set_rich_text(id, rich)` attaches it to a text node, and the cost depends on which layer changed: the shaping layer relays out text, the paint layer only repaints, and `effect` does no text work. See [RichTextView](../components/rich-text-view.md) and [Text engine](text-engine.md#rich-text-spans). For editing use [RichTextEditor](../components/rich-text-editor.md): the toolbar calls `AppContext::rich_edit(entity, RichEditCommand)`, and the document is handed back to the application through `RichTextEditorEvent::Changed`. Per-glyph effects and typewriter reveals use `AppContext::set_rich_presentation(node, effects, reveal)`; it is presentation only, does no text work, and requests frames only while playing.
+Rich text: `nana_ui::runtime::rich` is the value vocabulary (`RichText`, `RichSpanStyle`, `RichTextStroke`, `RichTextShadow`, and the Style Model's `PaintColor`). The `RichTextView` component or `MutationQueue::set_rich_text(id, rich)` attaches it to a text node, and the cost depends on which layer changed: the shaping layer relays out text, the paint layer only repaints, and `effect` does no text work. See [RichTextView](../components/rich-text-view.md) and [Text engine](text-engine.md#rich-text-spans). For editing use [RichTextEditor](../components/rich-text-editor.md): the toolbar calls `RichTextEditor::edit(&mut cx, entity, RichEditCommand)` (or `RichTextEditor::bind(&mut cx, entity)`), and the document is handed back to the application through `RichTextEditorEvent::Changed`. Per-glyph effects and typewriter reveals use `MutationQueue::set_glyph_presentation(node, effects, reveal)` (or `RichTextView::presentation(...)`); it is presentation only, does no text work, and requests frames only while playing.
 
 `AppContext::animation_now()` is the document's animation clock: the time the compositor last used to sample animations. Presentation the application schedules itself (typewriter reveals, the start of per-glyph effects) reads it, using the same clock as the compositor instead of a wall clock that drifts.
 
@@ -607,7 +607,7 @@ The engine's resource egress goes through this path. `url()` images, `<img src>`
 
 ## Performance work you do not write by hand
 
-Mounting a view (`mount_view*`) collects the whole subtree into one commit. After mutations commit, Runtime schedules dirty work itself. No changes means no frame. Large lists use `materialize_virtual_*`. Swapping a GPU texture bumps the generation without rebuilding layout.
+Mounting a view (`mount_view*`) collects the whole subtree into one commit. After mutations commit, Runtime schedules dirty work itself. No changes means no frame. Large lists use `VirtualList::materialize_retained_in`. Swapping a GPU texture bumps the generation without rebuilding layout.
 
 ### Image sampling
 
@@ -658,14 +658,14 @@ Components that handle the pointer themselves can use `UiWorld::pointer_layout_p
 ## Rust virtual lists and trees
 
 When you need real scroll space and retention of offscreen edits, put the List inside a ScrollView and use
-`materialize_virtual_list_retained_in` (`materialize_virtual_table_retained_in` for tables, and
-`materialize_virtual_tree_retained_in` with a `VirtualTreeLayout` that contains only expanded rows for trees). The old
+`VirtualList::materialize_retained_in` (`VirtualTable::materialize_retained_in` for tables, and
+`VirtualTree::materialize_retained_in` with a `VirtualTreeLayout` that contains only expanded rows for trees). The old
 unpositioned `materialize_virtual_{list,table,tree}[_in]` compatibility entry points have been removed. List example
 (`list` is already mounted; `items` is kept across frames):
 
 ```rust
-cx.materialize_virtual_list_retained_in(
-    list, &mut items, &layout,
+VirtualList::materialize_retained_in(
+    &mut cx, list, &mut items, &layout,
     VirtualViewport::vertical(offset, height, overscan),
     &[], // extra business edit sessions; focus and Runtime IME are retained automatically
     |index| model.key_at(index),
@@ -674,8 +674,8 @@ cx.materialize_virtual_list_retained_in(
 )?;
 ```
 
-Scroll-driven windows use `sync_virtual_list_retained_in(scroll, list, items, layout, overscan, fingerprint, …)`
-(trees/tables use `sync_virtual_tree_retained_in` / `sync_virtual_table_retained_in`). It reads the current `ScrollOffset` and viewport from the
+Scroll-driven windows use `VirtualList::sync_retained_in(&mut cx, scroll, list, items, layout, overscan, fingerprint, …)`
+(trees/tables use `VirtualTree::sync_retained_in` / `VirtualTable::sync_retained_in`). It reads the current `ScrollOffset` and viewport from the
 ScrollView and determines the range with `window_for` (including overscan).
 When the range, data fingerprint, and active focus/IME state are all unchanged, it commits no Runtime mutation and still translates.
 The application computes the fingerprint from the key sequence, data version, and retained keys. Reordering keys with the same length and extent must change it.
@@ -684,12 +684,12 @@ Call it in `prepare` / frame hooks. Do not tie it to `ScrollChanged` (it would m
 When the data key sequence, version, or `retained_keys` change, update the fingerprint and keep calling sync. When row height or layout changes,
 update `layout` first and then materialize. Covers, events, and paging stay in `on_mount` / the row diff. The framework does not fetch images.
 
-When each row needs events bound, use `materialize_virtual_list_retained_with` (or `sync_virtual_list_retained_with`).
+When each row needs events bound, use `VirtualList::materialize_retained_with` (or `VirtualList::sync_retained_with`).
 It takes an extra `on_mount` callback: called once **only** for rows newly created in this call (scrolling back to an already-mounted row does not call it again).
 It runs after the commit, so you can call `cx.on(entity, ...)` directly. Rows released by scrolling away are released together with their handlers.
 
 When row height is determined by content (wrapping, `line_clamp`, expansion), do not estimate character widths in the application: build the items with
-`VirtualListItems::measured()` and call `sync_virtual_list_measured_with(scroll, list, items,
+`VirtualListItems::measured()` and call `VirtualList::sync_measured_with(&mut cx, scroll, list, items,
 &mut layout, …)` instead. Row containers are no longer pinned to the height in `layout`; they lay out by content. Each sync first reads back
 the real heights of mounted rows from the previous layout and writes them into `layout` (`measure_anchored`). The row at the top of the viewport stays put. When rows above it measure
 taller, the scroll offset grows by the difference instead of pushing the content down. Values in `layout` are only estimates for rows not yet measured.
@@ -707,13 +707,13 @@ The old materialize entry points only reconcile identity. Do not mix them with t
 
 ## Rust frozen tables
 
-`materialize_virtual_table_retained_in(table, items, layout, viewport, frozen, retained_cells,
+`VirtualTable::materialize_retained_in(&mut cx, table, items, layout, viewport, frozen, retained_cells,
 row_key_at, row_index_of, column_key_at, column_index_of, build_row, build_cell)` uses the same
 `VirtualTableLayout` and key data model. `frozen` is ordered as `[column count, row count]`. `retained_cells`
 are additional `(row key, column key)` pairs to retain. Cells holding focus or the Runtime IME are retained automatically.
 The framework manages the table content size, absolute row and column positions, frozen transforms, and frozen region order. When no cell background is specified,
-Surface is used. The application maintains the latest inverse index for both axes. When data changes, call `materialize_virtual_table_retained_in`.
-For scrolling use `sync_virtual_table_retained_in(..., overscan, fingerprint, frozen, ...)`. When the body and frozen ranges,
+Surface is used. The application maintains the latest inverse index for both axes. When data changes, call `VirtualTable::materialize_retained_in`.
+For scrolling use `VirtualTable::sync_retained_in(&mut cx, ..., overscan, fingerprint, frozen, ...)`. When the body and frozen ranges,
 fingerprint, and active focus/IME state are all unchanged, no cells are mounted/unmounted. The frozen prefix
 still updates its transform from the current offset. Do not override the managed transforms.
 For offscreen navigation, first `reveal_cell_with_frozen`, then materialize, publish layout, and scroll, then focus the control inside the target.
@@ -769,7 +769,7 @@ contributes only its own box, and an `overflow: hidden` box contributes only its
 To use an existing control directly as the region surface, use `WorkspaceRegionSlot::borrowed`: Workspace only projects region layout and surface style,
 and the control keeps its current input and accessibility semantics. Reassembly does not restore old label, disabled, or focusable snapshots.
 `DesktopShell` selects this contract automatically for a directly borrowed ScrollView. Ordinary structural regions keep the original behavior.
-After creating a Workspace, call `AppContext::assemble_workspace` to establish the region tracks before building layout and the hit index.
+After creating a Workspace, call `Workspace::assemble(&mut cx, workspace)` to establish the region tracks before building layout and the hit index.
 
 ### Accessibility node coordinates
 

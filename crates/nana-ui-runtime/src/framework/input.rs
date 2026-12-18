@@ -17,8 +17,9 @@ pub use drag_session::{ActiveDragSession, DragSource};
 mod edit_actions;
 pub use edit_actions::TextEditAction;
 mod effects;
+pub use effects::{logical_rect, surrounding_window};
 mod gestures;
-pub(crate) use gestures::DRAG_SLOP;
+pub use gestures::DRAG_SLOP;
 mod headless;
 
 use std::collections::{HashMap, HashSet};
@@ -297,7 +298,7 @@ fn shortcut_key(key: &nana_ui_input::KeyInput) -> &str {
 /// Input routing state of one context.
 #[derive(Debug)]
 pub(crate) struct InputState {
-    pub(super) plain_drag_scroll: Option<(
+    pub(crate) plain_drag_scroll: Option<(
         DocumentId,
         StableNodeId,
         u64,
@@ -323,11 +324,6 @@ pub(crate) struct InputState {
     pub(crate) routing_modifiers: InputModifiers,
     /// The button whose press a node's pointer hooks captured.
     pub(super) hook_buttons: HashMap<(DocumentId, u64), i16>,
-    /// Each document's in-app menu bar that is open or holds the keyboard.
-    pub(super) menu_bars: HashMap<DocumentId, StableNodeId>,
-    /// Alt went down with nothing after it yet: its release gives the menu
-    /// bar the keyboard.
-    pub(super) menu_alt: bool,
     caret_blink: blink::CaretBlink,
     /// Primary presses that may become a [`crate::PointerDragged`] drag.
     pub(super) drags: HashMap<(DocumentId, u64), gestures::ViewDrag>,
@@ -365,8 +361,6 @@ impl Default for InputState {
             pointer_details: HashMap::new(),
             routing_modifiers: InputModifiers::empty(),
             hook_buttons: HashMap::new(),
-            menu_bars: HashMap::new(),
-            menu_alt: false,
             caret_blink: blink::CaretBlink::default(),
             drags: HashMap::new(),
             gesture_listeners: gestures::GestureListeners::default(),
@@ -403,7 +397,6 @@ impl AppContext {
         });
     }
 
-    #[cfg_attr(not(feature = "controls"), allow(dead_code))]
     pub(crate) fn arm_drag(
         &mut self,
         document: DocumentId,
@@ -777,8 +770,9 @@ impl AppContext {
                     None
                 } else {
                     self.capabilities
-                        .scrollbar
-                        .and_then(|s| (s.near_hit)(self, pointer.x, pointer.y, target))
+                        .handlers::<&'static crate::framework::ChromeLaneOps>()
+                        .iter()
+                        .find_map(|s| (s.near_hit)(self, pointer.x, pointer.y, target))
                 };
                 lane.map_or(target, |(view, _)| Some(view))
             }
@@ -998,7 +992,13 @@ impl AppContext {
                 if pointer.phase == PointerPhase::Down {
                     // A press anywhere ends an Alt that was going to reach
                     // the menu bar, claimed or not.
-                    self.cancel_menu_bar_alt();
+                    if let Some(ops) = self
+                        .capabilities
+                        .get::<crate::framework::hooks::MenuBarOps>()
+                        .copied()
+                    {
+                        (ops.cancel_alt)(self);
+                    }
                 }
                 // The pointer moved there: hover, cursor and the button
                 // details follow, and nothing presses.
@@ -1017,7 +1017,13 @@ impl AppContext {
             InputPayload::Key(key) => {
                 self.note_input_time(now);
                 if key.state == KeyState::Pressed {
-                    self.cancel_menu_bar_alt();
+                    if let Some(ops) = self
+                        .capabilities
+                        .get::<crate::framework::hooks::MenuBarOps>()
+                        .copied()
+                    {
+                        (ops.cancel_alt)(self);
+                    }
                     if let Some(state) = self.input.source(source) {
                         state.handled_key = Some(event.metadata.sequence);
                     }
@@ -1261,7 +1267,12 @@ impl AppContext {
                 );
             }
         }
-        if self.has_auto_overlays() {
+        if let Some(ops) = self
+            .capabilities
+            .get::<super::hooks::AutoOverlayOps>()
+            .copied()
+            && (ops.has_active)(self)
+        {
             let activity = match &event.payload {
                 InputPayload::Pointer(pointer)
                     if matches!(
@@ -1288,7 +1299,7 @@ impl AppContext {
             // A key press does not move the clock on its own; the idle
             // deadline counts from this event.
             self.component_lifecycle.now = self.component_lifecycle.now.max(now);
-            self.route_auto_overlays(document, activity);
+            (ops.route)(self, document, activity);
         }
         // Handlers wrote signals; apply their bindings before deciding
         // whether this event invalidated the frame.

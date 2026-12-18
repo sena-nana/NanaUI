@@ -44,8 +44,11 @@ pub(in crate::world) struct WorldInvalidation {
     pub(in crate::world) pending_accessibility_removals: Vec<StableNodeId>,
     pub(in crate::world) paint_recordings: RefCell<crate::NodeMap<PaintCacheEntry>>,
     pub(in crate::world) anchor_memo: RefCell<Option<crate::NodeMap<AnchorPair>>>,
-    pub(in crate::world) modal_surface_recordings: RefCell<crate::NodeMap<PaintCacheEntry>>,
-    pub(in crate::world) xy_pad_backdrop_recordings: RefCell<crate::NodeMap<PaintCacheEntry>>,
+    /// Per-node auxiliary custom paint caches keyed by tag `TypeId`.
+    pub(in crate::world) widget_paint_recordings:
+        RefCell<crate::NodeMap<Vec<(std::any::TypeId, PaintCacheEntry)>>>,
+    /// Ephemeral world-level caches (theme/presenter scoped), keyed by cache type.
+    pub(in crate::world) caches: RefCell<HashMap<std::any::TypeId, Box<dyn WorldCache>>>,
     pub(in crate::world) painter_overrides: crate::NodeMap<crate::NodePainter>,
     pub(in crate::world) media_time_mappings: crate::NodeMap<crate::MediaTimeMapping>,
     pub(in crate::world) theme: Arc<nana_ui_core::CompiledTheme>,
@@ -87,11 +90,9 @@ pub(in crate::world) struct WorldInvalidation {
     pub(in crate::world) inherited_styles: style::InheritedStyleInterner,
     pub(in crate::world) computed_styles: style::ComputedStyleInterner,
     pub(in crate::world) layout_pairs: style_pairs::LayoutPairMemo,
-    pub(in crate::world) confirm_modals: usize,
-    pub(in crate::world) modal_frames: usize,
-    pub(in crate::world) menu_surfaces: usize,
+    /// Live node counts indexed by `VisualRole` bit index.
+    pub(in crate::world) visual_role_counts: [usize; 32],
     pub(in crate::world) clip_visuals: usize,
-    pub(in crate::world) list_leading_visuals: usize,
     pub(in crate::world) z_index_nodes: usize,
     pub(in crate::world) inert_nodes: usize,
     pub(in crate::world) viewport_basis_nodes: usize,
@@ -129,8 +130,8 @@ impl Default for WorldInvalidation {
             pending_accessibility_removals: Vec::new(),
             paint_recordings: RefCell::new(crate::NodeMap::default()),
             anchor_memo: RefCell::new(None),
-            modal_surface_recordings: RefCell::new(crate::NodeMap::default()),
-            xy_pad_backdrop_recordings: RefCell::new(crate::NodeMap::default()),
+            widget_paint_recordings: RefCell::new(crate::NodeMap::default()),
+            caches: RefCell::new(HashMap::default()),
             painter_overrides: crate::NodeMap::default(),
             media_time_mappings: crate::NodeMap::default(),
             theme: Arc::clone(&theme),
@@ -172,11 +173,8 @@ impl Default for WorldInvalidation {
             inherited_styles: style::InheritedStyleInterner::default(),
             computed_styles: style::ComputedStyleInterner::default(),
             layout_pairs: style_pairs::LayoutPairMemo::default(),
-            confirm_modals: 0,
-            modal_frames: 0,
-            menu_surfaces: 0,
+            visual_role_counts: [0; 32],
             clip_visuals: 0,
-            list_leading_visuals: 0,
             z_index_nodes: 0,
             inert_nodes: 0,
             viewport_basis_nodes: 0,
@@ -205,8 +203,8 @@ pub(in crate::world) struct WorldMotion {
     pub(in crate::world) pending_animation_events: Vec<crate::AnimationEvent>,
     pub(in crate::world) surface_presence: NodeMap<motion::SurfacePresence>,
     pub(in crate::world) closing_surfaces_count: usize,
-    #[cfg(feature = "controls")]
-    pub(in crate::world) reorder_previews: HashMap<StableNodeId, StableNodeId, BuildIdHasher>,
+    /// Despawn-safe auxiliary motion attachments keyed by attachment type.
+    pub(in crate::world) attachments: HashMap<std::any::TypeId, Box<dyn MotionAttachment>>,
     pub(in crate::world) reduced_motion: bool,
     pub(in crate::world) eyedropper_supported: bool,
     pub(in crate::world) hover_transitions:
@@ -251,8 +249,7 @@ impl Default for WorldMotion {
             pending_animation_events: Vec::new(),
             surface_presence: NodeMap::default(),
             closing_surfaces_count: 0,
-            #[cfg(feature = "controls")]
-            reorder_previews: HashMap::default(),
+            attachments: HashMap::default(),
             reduced_motion: false,
             eyedropper_supported: false,
             hover_transitions: HashMap::default(),
@@ -266,22 +263,32 @@ impl Default for WorldMotion {
     }
 }
 
-/// Cached spans produced by a [`TextPresenter`] for one fenced code block.
-#[cfg(feature = "rich-text")]
-pub(in crate::world) struct CodePresentationEntry {
-    pub(in crate::world) hash: u64,
-    pub(in crate::world) presenter: Arc<str>,
-    pub(in crate::world) language: Arc<str>,
-    pub(in crate::world) source: Arc<str>,
-    pub(in crate::world) spans: Arc<[crate::TextSpan]>,
+pub(crate) trait WorldCache: Send {
+    fn clear(&mut self);
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
+}
+
+impl<T: Send + 'static> WorldCache for Vec<T> {
+    fn clear(&mut self) {
+        Vec::clear(self);
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+pub(in crate::world) trait MotionAttachment: Send {
+    fn forget_node(&mut self, id: StableNodeId);
+    fn is_empty(&self) -> bool;
+    fn as_any(&self) -> &dyn std::any::Any;
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
 }
 
 /// Text presenters, language/scale defaults, and editor caches.
 pub(in crate::world) struct WorldText {
     pub(in crate::world) hidden_carets: Vec<StableNodeId>,
     pub(in crate::world) presenters: HashMap<String, Box<dyn TextPresenter>>,
-    #[cfg(feature = "rich-text")]
-    pub(in crate::world) code_presentations: RefCell<Vec<CodePresentationEntry>>,
     pub(in crate::world) text_backend: Option<crate::text_node::TextBackendEpoch>,
     pub(in crate::world) default_language: Option<nana_text::font::LanguageTag>,
     pub(in crate::world) engine_fallback_language: Option<nana_text::font::LanguageTag>,
@@ -304,8 +311,6 @@ impl Default for WorldText {
         Self {
             hidden_carets: Vec::new(),
             presenters: HashMap::new(),
-            #[cfg(feature = "rich-text")]
-            code_presentations: RefCell::new(Vec::new()),
             text_backend: None,
             default_language: None,
             engine_fallback_language: None,

@@ -7,7 +7,7 @@
 | 消费方 | crate / 包 | 入口 |
 | --- | --- | --- |
 | 新的桌面界面 | `nana-ui`（feature `hosted`） | `nana_ui::runtime`、`ApplicationState`、`RuntimeApplication`、`NanaApplication::builder` / `run_runtime` |
-| 窗口设置 / 输入类型 | 通常经 `nana-ui` 再导出；需要时直接 `nana-ui-platform`（输入合同本身在 `nana-ui-input`） | `WindowDescriptor`、`WindowHandle`、`CanonicalInputEvent`、`InputPayload`、`InputEndpoint`、`HostServices` |
+| 窗口设置 / 输入 / 路径类型 | 独立几何与路径原语在 `nana-path`；窗口/平台原语在 `nana-ui-platform`（经 `nana_ui::path` / `nana_ui::platform` 再导出）；输入合同在 `nana-ui-input` | `nana_path`、`WindowDescriptor`、`WindowHandle`、`CanonicalInputEvent`、`InputPayload`、`InputEndpoint`、`HostServices`、`BoundedBackgroundWorker`、`SingleflightGate`、`TtlBackgroundCache`、`DeadlineCoalescer` |
 
 不要直接依赖 `nana-ui-devtools`、`nana-css-parity` 来画产品界面。前者是无头调试。后者是 CSS 对照测试。
 
@@ -38,7 +38,7 @@ flowchart LR
         → RoutedEvent → 宿主 → RuntimeProgram::input_event(RoutedInput)
 ```
 
-- **负载**：`Pointer`、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
+- **负载**：`Pointer`（含宿主多击计数 `click_count: u8`，可通过 `PointerState::pointer_event_at` 等统一时间源更新）、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
   `code`。如 `KeyA`。逻辑键为布局解析后的名称）、`Text(CommittedText)`、`Composition`、
   `Focus` 以及设备与 source 的连接/断开。一次按键和它输入的文本是两个事件。文本带着按键的
   sequence：按键被控件处理（快捷键、焦点切换、提交表单、终端已发出字节）时。路由丢弃这段
@@ -148,7 +148,7 @@ Android、XR 与 accessibility provider 的设备验收。
 | --- | --- | --- | --- |
 | 组件更新 | `update_component` / `set_component` / `create_component` | `create_view`（`doc(hidden)` host primitive，不跑 component project） | 宿主适配器不再需要未投影的占位节点 |
 | CSS 颜色 | `nana-ui-css` 解析字符串。PaintScript 只接受 semantic role 与 typed RGBA | 调用方传入的 color parser | 不在 Runtime 再写一套 CSS parser |
-| 虚拟列表 / 表 / 树 | `materialize_virtual_*_retained_in` | 无（legacy `materialize_virtual_*` 已删除） | 已删除；`scripts/check-api-convergence.py` 拒绝重新引入 |
+| 虚拟列表 / 表 / 树 | `VirtualList::materialize_retained_in` / `VirtualTable::materialize_retained_in` / `VirtualTree::materialize_retained_in` | 无（legacy `materialize_virtual_*` 已删除） | 已删除；`scripts/check-api-convergence.py` 拒绝重新引入 |
 | 查询编辑 | `TextInputState`，经 `query_text()` / `set_query()` | 无第二份 query 字段 | 查询权威保持这一份 |
 | 虚拟行身份 | `each_virtual::Unit::Row { columns, keys }` | 无哈希身份 | 行身份保持结构化 key |
 | 事件订阅 | 宿主自己的 stream | 无（`Subscription<T>` 已删除） | 已删除；`scripts/check-api-convergence.py` 拒绝 `Subscription::new` |
@@ -189,7 +189,7 @@ Android、XR 与 accessibility provider 的设备验收。
 | `image-codecs-extra` | 打开 `image` 的 JPEG / GIF / WebP 解码；关闭时仅保留 PNG，遇到对应格式并发出 `resource.image_codec_unavailable` |
 | `svg` | SVG 图片：`url()` 纹理和 `Image` 里的 SVG 文档，以及宿主包的只有 SVG、没有 shapes 的图标。图标按自己的几何绘制，不需要它。关闭后 SVG 图片按无法读取的文件处理并发出 `resource.image_codec_unavailable`，`usvg`、`resvg`、`tiny-skia`（约 0.8 MiB）不链接。只在 `gpu` 开启时生效 |
 | `snippet-transforms` | snippet 里的正则变换（`${1/(.*)/${1:/upcase}/}`）。关闭后 snippet 照常解析、展开、联动占位符，变换原样返回并在首次触发时发出 `runtime.snippet.transform_unavailable`；正则引擎（约 0.7 MiB）不链接 |
-| `area-layout` / `calendar` / `charts` / `controls` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `rich-text` / `terminal` / `timeline` | 按需打开对应可选组件族并再导出该族（`calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text` 同时转发到 `nana-ui-scene`；`diagram` 只在 Runtime 编译图示视图，Scene 绘制其主题录制；`dock` 同时带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）。未启用则该族不参与编译。历史 no-op 别名（`overlays`、`selects` 等）已删除，改用 `components` / `full` |
+| `area-layout` / `calendar` / `charts` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `reorder-list` / `rich-text` / `terminal` / `timeline` | 按需打开对应可选组件族并再导出该族（门面转发至 `nana-ui-widgets` / `nana-ui-shell`，其中 `charts`、`rich-text` 同时转发至 `nana-ui-renderer`；`reorder-list` 取代了原 `controls` 名称；`dock` 同时转发至 `nana-ui-host-desktop/dock` 并带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）。未启用则该族不参与编译。历史 no-op 别名（`overlays`、`selects`、`controls` 等）已删除，改用 `components` / `full` |
 | `syntax-highlighting` | `TextArea` 的 `"highlight"` presenter |
 | `no-default-app-icon` | 应用总是注册自己的图标：不链接默认图标标记，没有图标的窗口沿用平台默认。只由应用打开 |
 | `accesskit-tree` | `AccessTreeProjector` 的 TreeUpdate 投影导出，给自接平台适配器的宿主（如 Android `accesskit_android`）；`hosted` 已隐含 |
@@ -288,7 +288,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `window_event` 的 `CloseRequested`。默认回 `WindowCommand::Close(id)`；回答里不带它，窗口就留着（先确认、收到托盘），决定后再从 `update` 关 |
 
-富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](/components/rich-text-view) 与 [文本引擎](/reference/text-engine#富文本-span)。编辑用 [RichTextEditor](/components/rich-text-editor)：工具栏调 `AppContext::rich_edit(entity, RichEditCommand)`，文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `AppContext::set_rich_presentation(node, effects, reveal)`，只是呈现，不做文本工作，只在播放期间请求帧。
+富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](/components/rich-text-view) 与 [文本引擎](/reference/text-engine#富文本-span)。编辑用 [RichTextEditor](/components/rich-text-editor)：工具栏调 `RichTextEditor::edit(&mut cx, entity, RichEditCommand)`（或 `RichTextEditor::bind(&mut cx, entity)`），文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `MutationQueue::set_glyph_presentation(node, effects, reveal)`（或 `RichTextView::presentation(...)`），只是呈现，不做文本工作，只在播放期间请求帧。
 
 `AppContext::animation_now()` 是文档的动画时钟：合成器上一次采样动画用的时间。应用自己排的呈现（打字机揭示、逐字特效的起点）读它，和合成器用同一个时钟，不用会漂移的墙钟。
 
@@ -600,7 +600,7 @@ window.fetch_host = Some(shared_fetch_host(NativeFetchHost::new(policy)));
 
 ## 性能上你不用手写的
 
-挂载视图（`mount_view*`）把整棵子树收成一次 commit。mutation 提交后 Runtime 自己调度脏工作。无变更不刷帧。大列表走 `materialize_virtual_*`。GPU 换纹理升 generation。不重建布局。
+挂载视图（`mount_view*`）把整棵子树收成一次 commit。mutation 提交后 Runtime 自己调度脏工作。无变更不刷帧。大列表走 `VirtualList::materialize_retained_in`。GPU 换纹理升 generation。不重建布局。
 
 ### 图片采样
 
@@ -651,13 +651,13 @@ HostTexture 的像素归宿主：默认仍只采样第 0 层。宿主按 `painte
 ## Rust 虚拟列表和树
 
 需要真实滚动占位与屏外编辑保留时。将 List 放在 ScrollView 内。使用
-`materialize_virtual_list_retained_in`（表格用 `materialize_virtual_table_retained_in`，树用
-`materialize_virtual_tree_retained_in` 和只含展开行的 `VirtualTreeLayout`）。旧的非定位兼容入口
+`VirtualList::materialize_retained_in`（表格用 `VirtualTable::materialize_retained_in`，树用
+`VirtualTree::materialize_retained_in` 和只含展开行的 `VirtualTreeLayout`）。旧的非定位兼容入口
 `materialize_virtual_{list,table,tree}[_in]` 已删除。列表示例（`list` 已挂载，`items` 跨帧保存）：
 
 ```rust
-cx.materialize_virtual_list_retained_in(
-    list, &mut items, &layout,
+VirtualList::materialize_retained_in(
+    &mut cx, list, &mut items, &layout,
     VirtualViewport::vertical(offset, height, overscan),
     &[], // 额外业务编辑会话；焦点与 Runtime IME 自动保留
     |index| model.key_at(index),
@@ -666,8 +666,8 @@ cx.materialize_virtual_list_retained_in(
 )?;
 ```
 
-滚动驱动的窗口用 `sync_virtual_list_retained_in(scroll, list, items, layout, overscan, fingerprint, …)`
-（树/表是 `sync_virtual_tree_retained_in` / `sync_virtual_table_retained_in`）。它从
+滚动驱动的窗口用 `VirtualList::sync_retained_in(&mut cx, scroll, list, items, layout, overscan, fingerprint, …)`
+（树/表是 `VirtualTree::sync_retained_in` / `VirtualTable::sync_retained_in`）。它从
 ScrollView 读当前 `ScrollOffset` 和视口。用 `window_for`（含 overscan）判断 range。
 range、数据 fingerprint 与活动焦点/IME 状态都没变就不提交 Runtime mutation。仍走平移。
 fingerprint 由应用按 key 序列、数据版本和 retained keys 计算。同长度同 extent 的 key 重排必须改变它。
@@ -676,12 +676,12 @@ range 跨过一行才挂新行、卸旧行。焦点或 IME 失效时会立即释
 数据 key 序列、版本或 `retained_keys` 变化时更新 fingerprint 后继续调用 sync。行高或布局变化
 先更新 `layout` 再物化。封面、事件、翻页继续放在 `on_mount` / 行差集里。框架不拉图。
 
-每行要绑事件时用 `materialize_virtual_list_retained_with`（或 `sync_virtual_list_retained_with`）。
+每行要绑事件时用 `VirtualList::materialize_retained_with`（或 `VirtualList::sync_retained_with`）。
 它多收一个 `on_mount` 回调：**只**为本次新建的行调用一次（滚回已挂载的行不会重复调用）。
 在提交之后执行。可以直接 `cx.on(entity, ...)`。滚走释放的行连同 handler 一起释放。
 
 行高由内容决定（换行、`line_clamp`、展开）时不要在应用里估算字宽：用
-`VirtualListItems::measured()` 建 items。改调 `sync_virtual_list_measured_with(scroll, list, items,
+`VirtualListItems::measured()` 建 items。改调 `VirtualList::sync_measured_with(&mut cx, scroll, list, items,
 &mut layout, …)`。行容器不再被钉成 `layout` 里的高度。而是按内容排版。每次同步先从上一次布局读回
 已挂载行的真实高度写进 `layout`（`measure_anchored`）。视口顶上那一行保持不动。它上面的行量出来
 更高时。滚动偏移跟着加上差值。而不是把内容往下推。`layout` 里的值只是还没量过的行的估算。
@@ -699,13 +699,13 @@ range 跨过一行才挂新行、卸旧行。焦点或 IME 失效时会立即释
 
 ## Rust 冻结表格
 
-`materialize_virtual_table_retained_in(table, items, layout, viewport, frozen, retained_cells,
+`VirtualTable::materialize_retained_in(&mut cx, table, items, layout, viewport, frozen, retained_cells,
 row_key_at, row_index_of, column_key_at, column_index_of, build_row, build_cell)` 使用同一
 `VirtualTableLayout` 和 key 数据模型。`frozen` 按 `[列数, 行数]` 排列。`retained_cells`
 是额外保留的 `(行 key, 列 key)`。焦点及 Runtime IME 所在单元格自动保留。
 框架管理表格内容尺寸、行列绝对位置、冻结变换和冻结区域顺序。未指定单元格背景时使用
-Surface。应用维护最新两轴逆索引。数据变化调用 `materialize_virtual_table_retained_in`。
-滚动用 `sync_virtual_table_retained_in(..., overscan, fingerprint, frozen, ...)`。正文与冻结 range、
+Surface。应用维护最新两轴逆索引。数据变化调用 `VirtualTable::materialize_retained_in`。
+滚动用 `VirtualTable::sync_retained_in(&mut cx, ..., overscan, fingerprint, frozen, ...)`。正文与冻结 range、
 fingerprint 和活动焦点/IME 状态都不变时不挂/卸单元格。冻结前缀
 仍按当前偏移更新变换。不要再覆盖受管理的变换。
 离屏导航先 `reveal_cell_with_frozen`。物化、发布布局、滚动。再聚焦目标内的控件。
@@ -761,7 +761,7 @@ padding。同一 `UiWorld` 交替布局多个文档时。一个文档的全量�
 如果直接将已有控件作为区域表面。使用 `WorkspaceRegionSlot::borrowed`：Workspace 仅投影区域布局和表面样式。
 控件继续持有当前输入及无障碍语义。重新装配不会恢复旧的 label、disabled 或 focusable 快照。
 `DesktopShell` 对直接借入的 ScrollView 自动选择此合同。普通结构区域保留原行为。
-创建 Workspace 后须调用 `AppContext::assemble_workspace` 建立区域轨道。再进行布局和命中索引构建。
+创建 Workspace 后须调用 `Workspace::assemble(&mut cx, workspace)` 建立区域轨道。再进行布局和命中索引构建。
 
 ### 无障碍节点的坐标
 

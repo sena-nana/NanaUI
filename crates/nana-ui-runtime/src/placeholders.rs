@@ -114,8 +114,8 @@ impl Skeleton {
 
     fn effective_style(&self, world: &UiWorld) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = Some(SemanticColorRole::Subtle);
-        style.border = None;
+        style.set_background(Some(SemanticColorRole::Subtle));
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(sanitize_surface_width(self.width));
         layout.height = Some(LengthSpec::Px(sanitize_surface_height(self.height)));
@@ -212,9 +212,9 @@ impl LevelMeter {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(status_foreground(self.tone));
-        style.background = Some(SemanticColorRole::Background);
-        style.border = None;
+        style.set_foreground(Some(status_foreground(self.tone)));
+        style.set_background(Some(SemanticColorRole::Background));
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Fill);
         layout.height = Some(LengthSpec::Px(self.girth()));
@@ -384,8 +384,8 @@ mod tests {
         assert!(context.world().widget_visual_ref(id).is_none());
         assert_eq!(context.world().text(id), Some(""));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Subtle));
-        assert_eq!(style.border, None);
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Subtle));
+        assert_eq!(style.border_role(), None);
         assert_eq!(style.layout.border_width, Some(0.0));
         assert_eq!(style.layout.opacity, None);
         assert_eq!(
@@ -525,9 +525,9 @@ mod tests {
             })
         );
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Background));
-        assert_eq!(style.foreground, Some(SemanticColorRole::Success));
-        assert_eq!(style.border, None);
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Background));
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Success));
+        assert_eq!(style.border_role(), None);
         assert_eq!(style.layout.width, Some(LengthSpec::Fill));
         assert_eq!(style.layout.height, Some(LengthSpec::Px(4.0)));
         assert_eq!(context.world().interaction(id), Some(inert()));
@@ -554,7 +554,7 @@ mod tests {
             })
         );
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Danger)
         );
         let accessibility = context.world().accessibility(id).unwrap();
@@ -576,7 +576,7 @@ mod tests {
             })
         );
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Accent)
         );
 
@@ -587,7 +587,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Warning)
         );
         let accessibility = context.world().accessibility(id).unwrap();
@@ -600,7 +600,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Muted)
         );
     }

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -314,11 +314,11 @@ impl TextArea {
             node_theme,
         );
         if self.bare {
-            effective_style.background = None;
-            effective_style.border = None;
+            effective_style.set_background(None);
+            effective_style.set_border(None);
             effective_style.clear_corners();
-            effective_style.control_padding_x = None;
-            effective_style.control_padding_y = None;
+            effective_style.set_control_padding_x(None);
+            effective_style.set_control_padding_y(None);
             effective_style.interaction.hovered.border = None;
             effective_style.interaction.pressed.border = None;
             effective_style.interaction.focused = crate::SemanticPaint::default();
@@ -378,8 +378,8 @@ impl TextArea {
             } else {
                 (size.height_in(world.theme_metrics()) - line).max(2.0 * border)
             };
-            effective_style.control_padding_y = None;
-            effective_style.control_height = None;
+            effective_style.set_control_padding_y(None);
+            effective_style.set_control_height(None);
             let layout = Arc::make_mut(&mut effective_style.layout);
             layout.height = None;
             layout.min_height = Some(nana_ui_core::LengthSpec::Px(
@@ -403,7 +403,7 @@ impl TextArea {
         }
         if footer_band > 0.0 {
             let padding = effective_style
-                .control_padding_y
+                .control_padding_y_step()
                 .map(|padding| padding.resolve(world.theme_metrics()));
             let top = padding.unwrap_or_else(|| effective_style.layout.resolved_padding().top);
             let bottom =
@@ -412,15 +412,15 @@ impl TextArea {
             layout.position = nana_ui_core::PositionSpec::Relative;
             layout.padding_top = Some(nana_ui_core::LengthSpec::Px(top));
             layout.padding_bottom = Some(nana_ui_core::LengthSpec::Px(bottom + footer_band));
-            effective_style.control_padding_y = None;
+            effective_style.set_control_padding_y(None);
         }
         if self.uses_adaptive_footer() && !expanded_footer && self.trailing_action.is_some() {
             let padding = effective_style
-                .control_padding_x
+                .control_padding_x_step()
                 .map(|padding| padding.resolve(world.theme_metrics()))
                 .unwrap_or_else(|| effective_style.layout.resolved_padding().right);
             let left_padding = effective_style
-                .control_padding_x
+                .control_padding_x_step()
                 .map(|padding| padding.resolve(world.theme_metrics()))
                 .unwrap_or_else(|| effective_style.layout.resolved_padding().left);
             let layout = Arc::make_mut(&mut effective_style.layout);
@@ -429,7 +429,7 @@ impl TextArea {
                 padding + nana_ui_core::ControlSize::Small.height_in(world.theme_metrics()) + 4.0,
             ));
             layout.padding_left = Some(nana_ui_core::LengthSpec::Px(left_padding));
-            effective_style.control_padding_x = None;
+            effective_style.set_control_padding_x(None);
         }
         if self.resize_vertical
             && let Some(height) = self.resized_height
@@ -468,7 +468,7 @@ impl TextArea {
             let gutter_gap = world.node_theme(id).spacing().xl;
             let gutter = 18.0 + digits as f32 * digit_width + gutter_gap;
             let named = effective_style
-                .control_padding_x
+                .control_padding_x_step()
                 .map(|padding| padding.resolve(world.theme_metrics()))
                 .unwrap_or(0.0);
             let field_pad = named.max(effective_style.layout.resolved_padding().left);
@@ -480,7 +480,7 @@ impl TextArea {
             }
             // The gutter is a spent number on this axis; keep the resolver
             // from writing Field padding back over it.
-            effective_style.control_padding_x = None;
+            effective_style.set_control_padding_x(None);
         }
         effective_style
     }
@@ -493,10 +493,10 @@ impl TextArea {
         let padding = style.layout.resolved_padding();
         (
             style
-                .control_padding_x
+                .control_padding_x_step()
                 .map_or(padding.right, |padding| padding.resolve(metrics)),
             style
-                .control_padding_y
+                .control_padding_y_step()
                 .map_or(padding.bottom, |padding| padding.resolve(metrics)),
         )
     }
@@ -874,7 +874,12 @@ impl ComponentView for TextArea {
                 None => offered_completions.is_empty(),
             };
             if !fed_unchanged {
-                mutations.set_text_input_completions(id, Arc::clone(offered_completions));
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetCompletions {
+                        items: Arc::clone(offered_completions),
+                    },
+                );
             }
         }
         // hover 浮窗喂入：内容未变时不下发变更。
@@ -885,7 +890,12 @@ impl ComponentView for TextArea {
                 _ => false,
             };
             if !fed_unchanged {
-                mutations.set_text_input_hover(id, self.hover.clone());
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetHover {
+                        hover: self.hover.clone().map(Box::new),
+                    },
+                );
             }
         }
         // 签名帮助喂入：内容未变时不下发变更。
@@ -896,7 +906,12 @@ impl ComponentView for TextArea {
                 _ => false,
             };
             if !fed_unchanged {
-                mutations.set_text_input_signature(id, self.signature.clone());
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetSignature {
+                        help: self.signature.clone().map(Box::new),
+                    },
+                );
             }
         }
         // 行内提示喂入：列表未变（指针或内容相等）且空列表无条目时不下发
@@ -907,7 +922,12 @@ impl ComponentView for TextArea {
                 None => self.inlays.is_empty(),
             };
             if !fed_unchanged {
-                mutations.set_text_input_inlays(id, Arc::clone(&self.inlays));
+                mutations.update_text_editor_overlay(
+                    id,
+                    crate::editor_overlay::TextAreaOverlaySyncCmd::SetInlays {
+                        inlays: Arc::clone(&self.inlays),
+                    },
+                );
             }
         }
         let effective_style = self.effective_style(id, world);
@@ -925,7 +945,6 @@ impl ComponentView for TextArea {
                 multiline: true,
                 style: &effective_style,
                 highlight: self.highlight.as_ref(),
-                numeric: None,
                 description: self.accessible_description.clone(),
             },
         );

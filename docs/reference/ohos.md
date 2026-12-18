@@ -21,7 +21,6 @@ OHOS 的 `target_os` 是 `linux`，所以任何写成 `target_os = "linux"` 的�
 
 | 位置 | OHOS 上的行为 |
 | --- | --- |
-| `nana-ui-platform` 的 `arboard` 依赖、`OsClipboard` | 不编译 |
 | `default_shared_clipboard()` | 返回 `UnsupportedClipboard`，见下文剪贴板 |
 | `app_data_dir()` | 返回 `None`，不落到 `~/.local/share` |
 | `PathPlatform::current()` | 返回 `None`；`PathEnvironment::current()` 报 `UnsupportedPlatform("ohos")` |

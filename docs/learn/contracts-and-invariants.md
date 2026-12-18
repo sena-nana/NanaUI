@@ -30,7 +30,7 @@ flowchart TD
 UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 ```
 
-- **是什么**：树拓扑、计算样式、未滚动布局、命中测试、焦点、IME 与无障碍的唯一权威是 `UiWorld`（`nana-ui-runtime`）；绘制图的唯一权威是 `UiScene`（`nana-ui-scene`）；上屏绘制器只有 `SceneWgpuPainter`（`nana-ui`）。布局输出 `LayoutResult` 只是投影，不构成第二套树权威；滚动偏移绝不写回 Runtime 布局盒。
+- **是什么**：树拓扑、计算样式、未滚动布局、命中测试、焦点、IME 与无障碍的唯一权威是 `UiWorld`（`nana-ui-runtime`）；共享抽取与绘制 IR 归 `nana-ui-scene-ir`；绘制图的唯一权威是 `UiScene`（`nana-ui-scene`）；上屏绘制器只有 `SceneWgpuPainter`（`nana-ui-renderer`）。布局输出 `LayoutResult` 只是投影，不构成第二套树权威；滚动偏移绝不写回 Runtime 布局盒。
 - **为什么**：一旦引入「第二棵树」，布局、命中、动画、焦点与无障碍就必须跨两棵树双向同步，不仅带来固定开销，而且在异步输入和过渡动画下永远无法完全对齐。
 - **违反后果**：变更经 `MutationQueue` 在帧边界原子提交的保证被打破；查询到的几何盒与真实命中/绘制区域分叉。
 - **核查方式**：`cargo metadata` 普通依赖图严格前向无环（见 [模块与分层](/learn/modules-and-layers)）；两条作者入口如何汇入同一棵树见 [作者入口](/learn/authoring-paths)。
@@ -99,6 +99,6 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 
 ## 接着读
 
-- [模块与分层](/learn/modules-and-layers)：26 个 crate 依赖图的完整实读
+- [模块与分层](/learn/modules-and-layers)：35 个 crate 依赖图的完整实读
 - [作者入口](/learn/authoring-paths)：两条编写路径如何汇入同一棵树
 - [证据清单](/learn/evidence-checklist)：九条合同的自动化复核命令

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -48,6 +48,9 @@ pub struct ScrollView {
     /// Map vertical-only wheel deltas (`delta_x == 0, delta_y != 0`) to
     /// horizontal scrolling when `axes == ScrollAxes::Horizontal`.
     pub wheel_cross_axis: bool,
+    /// Reserve trailing inline space inside the scrollport for the vertical
+    /// scrollbar lane only while content overflows vertically.
+    pub clear_scrollbar_lane: bool,
     pub style: NodeStyle,
 }
 
@@ -93,6 +96,7 @@ impl ScrollView {
             held: false,
             dragging: None,
             wheel_cross_axis: false,
+            clear_scrollbar_lane: false,
             style: NodeStyle::default(),
         }
     }
@@ -220,6 +224,16 @@ impl ScrollView {
         self
     }
 
+    /// Reserve trailing inline space inside the scrollport for the vertical
+    /// scrollbar lane only when its content overflows vertically, keeping
+    /// non-scrolling content at full width while preventing fill rows from
+    /// sitting underneath the bar. Ignored when [`Self::gutter`] or
+    /// [`Self::gutter_theme`] already moves the bar into an outer margin.
+    pub fn clear_scrollbar_lane(mut self) -> Self {
+        self.clear_scrollbar_lane = true;
+        self
+    }
+
     /// Choose overlay auto-hide, resident, or no bars at all for this view,
     /// whatever the theme's policy says.
     pub fn scrollbars(mut self, visibility: nana_ui_core::ScrollbarVisibility) -> Self {
@@ -319,6 +333,7 @@ pub struct ScrollbarVisual {
     pub dragging: Option<nana_ui_core::ScrollbarAxis>,
     pub presence: f32,
     pub expand: [f32; 2],
+    pub clear_scrollbar_lane: bool,
 }
 
 impl ScrollbarVisual {
@@ -454,6 +469,13 @@ impl ScrollbarVisual {
     }
 }
 
+#[cfg(test)]
+impl ScrollbarVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl crate::WidgetVisual for ScrollbarVisual {
     fn replaced_by(
         &self,
@@ -499,12 +521,55 @@ impl crate::WidgetVisual for ScrollbarVisual {
     fn role(&self) -> crate::VisualRole {
         crate::VisualRole::SCROLL_CONTAINER
             .union(crate::VisualRole::SCROLLBAR_CHROME.when(self.has_scrollbar_chrome()))
+            .union(crate::VisualRole::SHOWN_SCROLLBAR.when(self.is_shown()))
+    }
+
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        let value = match sample.value {
+            crate::MotionValue::Scalar(value) => value.clamp(0.0, 1.0),
+            _ => sample.progress,
+        };
+        let mut next = *self;
+        match kind {
+            crate::component_animation_kinds::SCROLLBAR_FADE => next.presence = value,
+            crate::component_animation_kinds::SCROLLBAR_EXPAND_X => next.expand[0] = value,
+            crate::component_animation_kinds::SCROLLBAR_EXPAND_Y => next.expand[1] = value,
+            _ => return None,
+        }
+        Some(crate::WidgetVisualHandle::new(next))
+    }
+
+    fn content_layout_changed(&self, prev: Option<&dyn std::any::Any>) -> bool {
+        let Some(old) = prev.and_then(|any| any.downcast_ref::<Self>()) else {
+            return true;
+        };
+        (self.axes, self.visibility, self.clear_scrollbar_lane)
+            != (old.axes, old.visibility, old.clear_scrollbar_lane)
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         // A scroll container's own text stays its node's: the bars only
-        // paint over it.
+        // paint over it. When `border_radius` is present solely to round its
+        // overflow clip (`apply_menu_scroll_radius`), omit any phantom `slot: 0`
+        // surface quad unless the container actually paints a background,
+        // border, shadow, or advanced paint.
         let mut out = crate::WidgetPaintOutput::with_node_text();
+        let layout = ctx.source_style.layout.as_ref();
+        let paints_root_surface = ctx.style.background.is_some()
+            || ctx.style.border_color.is_some()
+            || !ctx.source_style.interaction.is_shared_default()
+            || layout.paint_colors.background.is_some()
+            || layout.resolved_border_width() > 0.0
+            || layout.paints_any_border()
+            || !layout.paint.box_shadows.is_empty()
+            || layout.paint.has_advanced_paint();
+        if !paints_root_surface {
+            out.root_paint = crate::RootSurfacePaint::None;
+        }
         if let Some(bars) = self.bars_in(
             ctx.id,
             ctx.world,
@@ -589,6 +654,7 @@ impl ScrollView {
             } else {
                 expand
             },
+            clear_scrollbar_lane: self.clear_scrollbar_lane,
         };
         if stored.as_ref() != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -596,12 +662,11 @@ impl ScrollView {
     }
 }
 
-static SCROLLBAR_CAPABILITIES: crate::framework::ScrollbarCapabilities =
-    crate::framework::ScrollbarCapabilities {
-        near_hit: AppContext::scrollbar_target_near_hit,
-        hot_sync: AppContext::sync_scrollbar_hot,
-        begin_drag: AppContext::begin_scrollbar_drag,
-    };
+static SCROLLBAR_LANE_OPS: crate::framework::ChromeLaneOps = crate::framework::ChromeLaneOps {
+    near_hit: AppContext::scrollbar_target_near_hit,
+    hot_sync: AppContext::sync_scrollbar_hot,
+    begin_drag: AppContext::begin_scrollbar_drag,
+};
 
 static SCROLL_VIEW_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
     apply_scroll: Some(AppContext::apply_scroll_view_to),
@@ -614,7 +679,7 @@ impl ComponentView for ScrollView {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.scrollbar = Some(&SCROLLBAR_CAPABILITIES);
+            caps.add_chrome_lane(&SCROLLBAR_LANE_OPS);
             caps.add_frame_ticker(AppContext::release_scrollbar_holds);
         }),
         lifecycle: Some(crate::framework::lifecycle_hooks::scroll_view),
@@ -656,5 +721,18 @@ impl ComponentView for ScrollView {
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         self.project_scrollbar_visual(id, world, mutations);
         self.project_scrollport(id, world, mutations);
+    }
+}
+
+impl UiWorld {
+    /// Active horizontal and vertical scrollbar bars derived for `id` in page coordinates.
+    pub fn scrollbar_bars(&self, id: StableNodeId) -> Option<crate::ScrollbarBars> {
+        self.query_visual_geometry::<ScrollbarVisual, _>(id, true, None, false, |visual, _| {
+            let bounds = self.component_layout_box(id)?;
+            let resolved = self.resolved_layout_of(id);
+            let style_model = self.node_style_model(id);
+            let node_theme = self.node_theme(id);
+            visual.bars_in(id, self, bounds, resolved, style_model, node_theme)
+        })
     }
 }
