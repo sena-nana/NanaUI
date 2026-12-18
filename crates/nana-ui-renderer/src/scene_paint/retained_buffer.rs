@@ -350,6 +350,7 @@ impl<T: Pod, B> RotatedBuffer<T, B> {
     }
 
     /// The frame's rows so far.
+    #[cfg(test)]
     pub(super) fn pending(&self) -> &[T] {
         self.rows.pending()
     }

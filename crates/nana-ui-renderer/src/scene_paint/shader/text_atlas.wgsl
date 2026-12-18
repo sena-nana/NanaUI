@@ -53,8 +53,8 @@ struct TextPresentation {
     clip_inv_abcd: vec4<f32>,
     // (x, y) inverse translation, z corner radius, w the scene scale.
     clip_inv_ef: vec4<f32>,
-    // `clip-path: polygon(...)` vertices, two per vec4.
-    polygon: array<vec4<f32>, 4>,
+    // Low four bits: vertex count. High bits: first row in
+    // `text_presentation_polygons` for polygon clips.
     polygon_count: u32,
     motion_transform_id: u32,
     // Whole physical px of the translation a translated run's origin is

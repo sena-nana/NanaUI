@@ -1,6 +1,6 @@
 //! The renderer's own text pipeline, shader and per-target GPU buffers.
 //!
-//! One program over one atlas bind group. A glyph is always the same 48-byte
+//! One program over one atlas bind group. A glyph is always the same 32-byte
 //! instance — four vertices, its origin relative to its run, its rectangle in
 //! the atlas — and everything about *how* that paragraph reaches the screen
 //! lives in two side tables the instances only name:
@@ -8,7 +8,8 @@
 //! - [`TextRunGpu`]: the run's whole-pixel origin, its color, its opacity and
 //!   which presentation it paints under. One per text draw.
 //! - [`TextPresentationGpu`]: the transform and the clip. Deduplicated, because
-//!   a shell's labels nearly all share one identity transform and one clip.
+//!   a shell's labels nearly all share one identity transform and one clip;
+//!   polygon vertices live in an optional pool so ordinary rows stay 112 B.
 //!
 //! That split is what makes moving, fading or recoloring text a patch of tens
 //! of bytes instead of a rebuild of every glyph: [`super::entry`] hands the
@@ -76,6 +77,7 @@ pub(super) const RUN_PROJECT: u32 = 4;
 const INITIAL_INSTANCES: usize = 512;
 const INITIAL_RUNS: usize = 64;
 const INITIAL_PRESENTATIONS: usize = 8;
+const INITIAL_PRESENTATION_POLYGONS: usize = 4;
 
 /// The vertex stage and `shade` every text program shares; the colour maths
 /// and the atlas sampling go before them.
@@ -97,6 +99,10 @@ var<storage, read> text_instances: array<GlyphInstance>;
 
 @group(0) @binding(5)
 var<storage, read> text_linear_colors: array<vec4<f32>>;
+
+// `clip-path: polygon(...)` vertices, two per vec4; four rows per polygon.
+@group(0) @binding(6)
+var<storage, read> text_presentation_polygons: array<vec4<f32>>;
 
 struct VsIn {
     @builtin(vertex_index) vertex: u32,
@@ -290,17 +296,30 @@ fn shade(input: VsOut) -> TextShade {
                 clip_radii = clip_eval.radii * clip_scale;
             }
         }
+        let packed_polygon_count = presentation.polygon_count;
+        let polygon_count = min(packed_polygon_count & 0x0fu, 8u);
+        var poly0 = vec4<f32>(0.0);
+        var poly1 = vec4<f32>(0.0);
+        var poly2 = vec4<f32>(0.0);
+        var poly3 = vec4<f32>(0.0);
+        if polygon_count >= 3u {
+            let start = packed_polygon_count >> 4u;
+            poly0 = text_presentation_polygons[start];
+            poly1 = text_presentation_polygons[start + 1u];
+            poly2 = text_presentation_polygons[start + 2u];
+            poly3 = text_presentation_polygons[start + 3u];
+        }
         clip_cover = fragment_clip_coverage_radii(
             input.world_pos,
             clip_rect,
             presentation.clip_inv_abcd,
             presentation.clip_inv_ef.xy,
             clip_radii,
-            presentation.polygon_count,
-            presentation.polygon[0],
-            presentation.polygon[1],
-            presentation.polygon[2],
-            presentation.polygon[3],
+            polygon_count,
+            poly0,
+            poly1,
+            poly2,
+            poly3,
             1.0,
             globals.corner.x,
         );
@@ -545,10 +564,10 @@ pub(super) struct TextRunGpu {
     pub motion_opacity_id: u32,
 }
 
-/// The transform and clip a run paints under. 176 bytes, deduplicated.
+/// The CPU value used to intern a presentation, including its polygon clip.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub(super) struct TextPresentationGpu {
+pub(super) struct TextPresentationData {
     affine: [f32; 4],
     project: [f32; 4],
     clip_rect: [f32; 4],
@@ -566,6 +585,33 @@ pub(super) struct TextPresentationGpu {
     _pad_motion: u32,
 }
 
+const _: () = assert!(std::mem::size_of::<TextPresentationData>() == 176);
+
+/// The retained GPU presentation row. Polygon vertices live in the separate
+/// `text_presentation_polygons` table only for polygon clips; the low four
+/// bits of `polygon_count` hold the vertex count and the high bits the first
+/// polygon row.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct TextPresentationGpu {
+    affine: [f32; 4],
+    project: [f32; 4],
+    clip_rect: [f32; 4],
+    clip_inv_abcd: [f32; 4],
+    clip_inv_ef: [f32; 4],
+    pub(super) polygon_count: u32,
+    motion_transform_id: u32,
+    translate: [f32; 2],
+    motion_origin: [f32; 2],
+    clip_motion_id: u32,
+    _pad_motion: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<TextPresentationGpu>() == 112);
+const _: () = assert!(std::mem::offset_of!(TextPresentationGpu, translate) == 88);
+const _: () = assert!(std::mem::offset_of!(TextPresentationGpu, motion_origin) == 96);
+const _: () = assert!(std::mem::offset_of!(TextPresentationGpu, clip_motion_id) == 104);
+
 /// What the precompiled text stages must have been compiled from: the
 /// program for one output or, with `dual_source`, for subpixel text, and the
 /// resource layout key.
@@ -580,6 +626,7 @@ fn text_layout_key() -> u64 {
         nana_gpu::ShaderStage::Fragment,
     ];
     let vertex = &[nana_gpu::ShaderStage::Vertex];
+    let fragment = &[nana_gpu::ShaderStage::Fragment];
     let globals = nana_gpu::ResourceTable::new(vec![
         nana_gpu::LogicalBinding::new(
             0,
@@ -617,6 +664,12 @@ fn text_layout_key() -> u64 {
             vertex,
         )
         .min_size(LINEAR_COLOR_BYTES),
+        nana_gpu::LogicalBinding::new(
+            6,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            fragment,
+        )
+        .min_size(std::mem::size_of::<[f32; 4]>() as u64),
     ])
     .expect("text globals table")
     .layout_key();
@@ -681,6 +734,8 @@ pub(super) struct TextTargetGpu {
     /// see [`RotatedBuffer::rotate_frame`]; the three tables' shrink window
     /// is `table_shrink`.
     pub(super) presentations: RotatedBuffer<TextPresentationGpu>,
+    /// Four `vec4<f32>` rows per polygon-clipped presentation.
+    pub(super) presentation_polygons: RotatedBuffer<[f32; 4]>,
     /// The per-glyph presentation table, in words, word 0 reserved so an
     /// offset of zero means none.
     /// Rotated like `presentations`.
@@ -754,6 +809,7 @@ impl TextGpu {
                 nana_gpu::ShaderStage::Fragment,
             ];
             let vertex = &[nana_gpu::ShaderStage::Vertex];
+            let fragment = &[nana_gpu::ShaderStage::Fragment];
             let table = nana_gpu::ResourceTable::new(vec![
                 nana_gpu::LogicalBinding::new(
                     0,
@@ -791,6 +847,12 @@ impl TextGpu {
                     vertex,
                 )
                 .min_size(LINEAR_COLOR_BYTES),
+                nana_gpu::LogicalBinding::new(
+                    6,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    fragment,
+                )
+                .min_size(std::mem::size_of::<[f32; 4]>() as u64),
             ])
             .expect("text globals logical table is valid")
             .for_generation(policy.generation());
@@ -829,6 +891,11 @@ impl TextGpu {
                     storage_entry(3, wgpu::ShaderStages::VERTEX, INSTANCE_BYTES),
                     storage_entry(4, wgpu::ShaderStages::VERTEX_FRAGMENT, FX_WORD_BYTES),
                     storage_entry(5, wgpu::ShaderStages::VERTEX, LINEAR_COLOR_BYTES),
+                    storage_entry(
+                        6,
+                        wgpu::ShaderStages::FRAGMENT,
+                        std::mem::size_of::<[f32; 4]>() as u64,
+                    ),
                 ],
             })
         };
@@ -1335,13 +1402,14 @@ fn shade(input:VsOut)->TextShade {
                 );
             }
         }
-        // The three tables share one shrink window, counted while any is at
-        // least four times its fit; when it elapses only a table that is
-        // itself that large shrinks. A replaced table holds nothing, grown or
-        // shrunk, so every row of it is owed.
+        // The four presentation-family tables share one shrink window,
+        // counted while any is at least four times its fit; when it elapses
+        // only a table that is itself that large shrinks. A replaced table
+        // holds nothing, grown or shrunk, so every row of it is owed.
         let shrink_tables = target.table_shrink.tick_while(
             RUN_CAPACITY.oversized(target.run_capacity, frame.runs.len())
                 || target.presentations.oversized()
+                || target.presentation_polygons.oversized()
                 || target.fx.oversized(),
         );
         let resize = Resize::shrink_oversized_if(shrink_tables);
@@ -1380,6 +1448,15 @@ fn shade(input:VsOut)->TextShade {
             rebind = true;
         }
         bytes.presentation += target.presentations.send(queue, work);
+        let polygon_rows = target.presentation_polygons.len();
+        if target
+            .presentation_polygons
+            .resize(device, work, polygon_rows, resize)
+        {
+            target.allocations += 1;
+            rebind = true;
+        }
+        bytes.presentation += target.presentation_polygons.send(queue, work);
         let words = target.fx.len();
         if target.fx.resize(device, work, words, resize) {
             target.allocations += 1;
@@ -1663,6 +1740,10 @@ const PRESENTATIONS: BufferKind = BufferKind::storage(
     "nana-ui.scene.text.presentations",
     std::mem::size_of::<TextPresentationGpu>() as u64,
 );
+const PRESENTATION_POLYGONS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.text.presentation-polygons",
+    std::mem::size_of::<[f32; 4]>() as u64,
+);
 const FX: BufferKind = BufferKind::storage("nana-ui.scene.text.glyph-fx", FX_WORD_BYTES);
 
 const RUN_CAPACITY: CapacityPolicy = CapacityPolicy {
@@ -1671,6 +1752,10 @@ const RUN_CAPACITY: CapacityPolicy = CapacityPolicy {
 };
 const PRESENTATION_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_PRESENTATIONS,
+    slack: Slack::AtLeast(4),
+};
+const PRESENTATION_POLYGON_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PRESENTATION_POLYGONS,
     slack: Slack::AtLeast(4),
 };
 const FX_CAPACITY: CapacityPolicy = CapacityPolicy {
@@ -1891,6 +1976,12 @@ impl TextTargetGpu {
                 PRESENTATION_CAPACITY,
                 Realloc::Unrecorded,
             ),
+            presentation_polygons: RotatedBuffer::new(
+                device,
+                PRESENTATION_POLYGONS,
+                PRESENTATION_POLYGON_CAPACITY,
+                Realloc::Unrecorded,
+            ),
             fx,
             motion_seen: None,
             last_globals: None,
@@ -1937,6 +2028,10 @@ impl TextTargetGpu {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: self.linear_colors.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: self.presentation_polygons.buffer().as_entire_binding(),
                 },
             ],
         })
@@ -2109,7 +2204,7 @@ impl TextRunGpu {
     }
 }
 
-impl TextPresentationGpu {
+impl TextPresentationData {
     pub(super) fn new(
         affine: [f32; 6],
         persp: [f32; 2],
@@ -2161,6 +2256,33 @@ impl TextPresentationGpu {
         bits[42] = self.clip_motion_id;
         bits[43] = self._pad_motion;
         bits
+    }
+
+    pub(super) fn polygon_rows(&self) -> Option<&[[f32; 4]; 4]> {
+        (self.polygon_count >= 3).then_some(&self.polygon)
+    }
+
+    pub(super) fn to_gpu(&self, polygon_start: u32) -> TextPresentationGpu {
+        let polygon_count = self.polygon_count.min(8);
+        let packed_polygon_count = if polygon_count >= 3 {
+            debug_assert!(polygon_start <= (u32::MAX >> 4));
+            (polygon_start << 4) | u32::from(polygon_count)
+        } else {
+            u32::from(polygon_count)
+        };
+        TextPresentationGpu {
+            affine: self.affine,
+            project: self.project,
+            clip_rect: self.clip_rect,
+            clip_inv_abcd: self.clip_inv_abcd,
+            clip_inv_ef: self.clip_inv_ef,
+            polygon_count: packed_polygon_count,
+            motion_transform_id: self.motion_transform_id,
+            translate: self.translate,
+            motion_origin: self.motion_origin,
+            clip_motion_id: self.clip_motion_id,
+            _pad_motion: self._pad_motion,
+        }
     }
 }
 

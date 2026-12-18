@@ -4991,7 +4991,307 @@ fn a_retained_glyph_carries_linear_authoring_color() {
     assert_eq!(std::mem::size_of::<super::pipeline::TextRunGpu>(), 48);
     assert_eq!(
         std::mem::size_of::<super::pipeline::TextPresentationGpu>(),
-        176
+        112
+    );
+}
+
+#[test]
+fn polygon_presentation_rows_move_out_of_line_without_worst_case_growth() {
+    let mut clip = clip::FragmentClip::PASS;
+    clip.rect = [0.0, 0.0, 64.0, 32.0];
+    clip.polygon_count = 4;
+    clip.polygon[..4].copy_from_slice(&[[4.0, 2.0], [60.0, 2.0], [56.0, 28.0], [8.0, 30.0]]);
+    let data = pipeline::TextPresentationData::new(
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        &clip,
+        1.0,
+        0,
+        [0.0; 2],
+    );
+    assert_eq!(std::mem::size_of_val(&data), 176);
+    assert_eq!(
+        data.polygon_rows(),
+        Some(&clip::pack_polygon(&clip.polygon, clip.polygon_count))
+    );
+    let first = data.to_gpu(0);
+    assert_eq!(std::mem::size_of_val(&first), 112);
+    assert_eq!(first.polygon_count, 4);
+    let relocated = data.to_gpu(7);
+    assert_eq!(relocated.polygon_count, (7 << 4) | 4);
+    assert_eq!(112 + 4 * 16, 176, "no worst-case growth");
+
+    clip.polygon_count = 1;
+    let ellipse = pipeline::TextPresentationData::new(
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        &clip,
+        1.0,
+        0,
+        [0.0; 2],
+    );
+    assert!(ellipse.polygon_rows().is_none());
+    assert_eq!(ellipse.to_gpu(9).polygon_count, 1);
+}
+
+#[test]
+fn polygon_clipped_text_reads_vertices_from_the_out_of_line_pool() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let bounds = LogicalRect::from_xywh(0.0, 0.0, 64.0, 32.0);
+    let clip_rect = LogicalRect::from_xywh(0.0, 0.0, 64.0, 64.0);
+    let baseline = paint_text_with(
+        &device,
+        &queue,
+        &mut pipeline,
+        ("HHHH", 16.0),
+        bounds,
+        clip_rect,
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        clip::FragmentClip::PASS,
+        [64, 64],
+    );
+
+    let mut triangle = clip::FragmentClip::PASS;
+    triangle.rect = [0.0, 0.0, 64.0, 32.0];
+    triangle.polygon_count = 3;
+    triangle.polygon[..3].copy_from_slice(&[[0.0, 0.0], [32.0, 0.0], [0.0, 32.0]]);
+    let clipped = paint_text_with(
+        &device,
+        &queue,
+        &mut pipeline,
+        ("HHHH", 16.0),
+        bounds,
+        clip_rect,
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        triangle,
+        [64, 64],
+    );
+    assert_eq!(pipeline.target.gpu.presentation_polygons.pending().len(), 4);
+    assert_eq!(
+        pipeline.target.gpu.presentations.pending()[0].polygon_count,
+        3
+    );
+
+    let mut checked_inside = false;
+    let mut checked_outside = false;
+    for y in 0..32 {
+        for x in 0..64 {
+            let at = (y * 64 + x) * 4;
+            if baseline[at..at + 3] == [0, 0, 0] {
+                continue;
+            }
+            if x + y < 26 {
+                assert_eq!(
+                    clipped[at..at + 4],
+                    baseline[at..at + 4],
+                    "inside pixel ({x}, {y})"
+                );
+                checked_inside = true;
+            } else if x + y > 42 {
+                assert_eq!(clipped[at..at + 3], [0, 0, 0], "outside pixel ({x}, {y})");
+                checked_outside = true;
+            }
+        }
+    }
+    assert!(checked_inside, "triangle clip must retain ink inside it");
+    assert!(checked_outside, "triangle clip must remove ink outside it");
+}
+
+#[test]
+fn polygon_presentation_pool_grows_rebinds_shrinks_and_rotates() {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let bounds = LogicalRect::from_xywh(0.0, 0.0, 64.0, 32.0);
+    let clip_rect = LogicalRect::from_xywh(0.0, 0.0, 64.0, 64.0);
+    let triangle = |points: [[f32; 2]; 3]| {
+        let mut clip = clip::FragmentClip::PASS;
+        clip.rect = [0.0, 0.0, 64.0, 32.0];
+        clip.polygon_count = 3;
+        clip.polygon[..3].copy_from_slice(&points);
+        clip
+    };
+    let left = triangle([[0.0, 0.0], [64.0, 0.0], [0.0, 32.0]]);
+    let right = triangle([[64.0, 0.0], [64.0, 32.0], [0.0, 32.0]]);
+    let middle = triangle([[20.0, 4.0], [44.0, 4.0], [32.0, 28.0]]);
+
+    let expected = paint_text_with(
+        &device,
+        &queue,
+        &mut pipeline,
+        ("HHHH", 16.0),
+        bounds,
+        clip_rect,
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        left,
+        [64, 64],
+    );
+
+    let prepare = |pipeline: &mut TextPipeline,
+                   node: u64,
+                   fragment_clip: clip::FragmentClip|
+     -> PreparedText {
+        pipeline
+            .prepare(
+                &device,
+                bounds,
+                clip_rect,
+                1.0,
+                "HHHH",
+                Some([1.0; 4]),
+                16.0,
+                None,
+                None,
+                None,
+                false,
+                nana_ui_core::TextWrapBreak::Word,
+                false,
+                false,
+                None,
+                TextShaping::Auto,
+                TextHorizontalAlignment::Start,
+                TextVerticalAlignment::Top,
+                &[],
+                0.0,
+                &[],
+                &SceneTextOpenType::default(),
+                clip::IDENTITY_AFFINE,
+                [0.0; 2],
+                fragment_clip,
+                1.0,
+                [0.0; 2],
+                EntryKey {
+                    node,
+                    slot: 0,
+                    pass: 0,
+                },
+                UNTRACKED_REVISION,
+                None,
+                true,
+            )
+            .expect("polygon label must prepare")
+    };
+    let render = |pipeline: &TextPipeline, prepared: &[PreparedText]| -> Vec<u8> {
+        let (texture, view) = crate::scene_paint::tests::test_copy_target(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            64,
+            64,
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("text polygon pool lifecycle"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            for prepared in prepared {
+                pipeline.draw(
+                    &mut pass,
+                    prepared,
+                    PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 64,
+                        height: 64,
+                    },
+                    None,
+                );
+            }
+        }
+        readback_rgba(&device, &queue, encoder, &texture, 64, 64)
+    };
+
+    let bind_before_growth = pipeline.target.gpu.globals_bind_group().cloned();
+    pipeline.begin_frame([64, 64]);
+    let prepared = vec![
+        prepare(&mut pipeline, 2, left),
+        prepare(&mut pipeline, 3, right),
+        prepare(&mut pipeline, 4, middle),
+    ];
+    pipeline.flush_runs();
+    let growth_work = GpuWorkSink::new();
+    pipeline.upload(&device, &queue, Some(&growth_work));
+    let growth_events = growth_work.buffer_events();
+    assert!(
+        growth_events.iter().any(|event| matches!(
+            event,
+            BufferEvent::Replace { label, size: 256 }
+                if label.ends_with("presentation-polygons")
+        )),
+        "three polygon presentations must grow the pool to sixteen rows: {growth_events:?}"
+    );
+    assert_eq!(pipeline.target.frame_gpu_allocations, 1);
+    assert_ne!(
+        pipeline.target.gpu.globals_bind_group(),
+        bind_before_growth.as_ref(),
+        "binding 6 must follow the replaced polygon buffer"
+    );
+    let polygons = pipeline.target.gpu.presentation_polygons.pending();
+    assert_eq!(polygons.len(), 12);
+    let presentations = pipeline.target.gpu.presentations.pending();
+    assert_eq!(presentations.len(), 3);
+    assert_eq!(presentations[0].polygon_count, 3);
+    assert_eq!(presentations[1].polygon_count, (4 << 4) | 3);
+    assert_eq!(presentations[2].polygon_count, (8 << 4) | 3);
+    let grown = render(&pipeline, &prepared);
+    assert!(grown.iter().any(|&channel| channel != 0));
+
+    let bind_before_shrink = pipeline.target.gpu.globals_bind_group().cloned();
+    let mut shrank = false;
+    for _ in 0..SHRINK_IDLE_FRAMES {
+        pipeline.begin_frame([64, 64]);
+        pipeline.flush_runs();
+        let work = GpuWorkSink::new();
+        pipeline.upload(&device, &queue, Some(&work));
+        if work.buffer_events().iter().any(|event| {
+            matches!(
+                event,
+                BufferEvent::Replace { label, size: 64 }
+                    if label.ends_with("presentation-polygons")
+            )
+        }) {
+            assert_eq!(pipeline.target.frame_gpu_allocations, 1);
+            assert_ne!(
+                pipeline.target.gpu.globals_bind_group(),
+                bind_before_shrink.as_ref()
+            );
+            shrank = true;
+            break;
+        }
+    }
+    assert!(
+        shrank,
+        "idle polygon pool must return to its one-polygon floor"
+    );
+
+    pipeline.begin_frame([64, 64]);
+    let after = prepare(&mut pipeline, 5, left);
+    pipeline.flush_runs();
+    pipeline.upload(&device, &queue, None);
+    assert_eq!(pipeline.target.gpu.presentation_polygons.pending().len(), 4);
+    assert_eq!(
+        pipeline.target.gpu.presentations.pending()[0].polygon_count,
+        3
+    );
+    assert_eq!(
+        render(&pipeline, &[after]),
+        expected,
+        "the rotated frame must paint from the shrunken pool"
     );
 }
 
@@ -5185,7 +5485,7 @@ fn prepare_table_frame(device: &wgpu::Device, pipeline: &mut TextPipeline, frame
 /// was asked to do to the target's buffers, in order. A write names its
 /// buffer by usage and byte size: the replacements say which label each size
 /// is, and the run table is the storage buffer that starts 3072 bytes long,
-/// the presentation table 1408, the fx table 256.
+/// the presentation table 896, the polygon table 64, and the fx table 256.
 fn text_table_events(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -5297,33 +5597,33 @@ fn the_presentation_and_fx_tables_are_replaced_and_written_only_as_frames_need()
     assert_eq!(
         trace,
         [
-            "grow x1: write storage/16 0+16; write uniform/128 0+128; write storage/3072 0+1920; replace nana-ui.scene.text.presentations 11264; write storage/11264 0+7040; replace nana-ui.scene.text.glyph-fx 1024; write storage/1024 0+644",
+            "grow x1: write storage/16 0+16; write uniform/128 0+128; write storage/3072 0+1920; replace nana-ui.scene.text.presentations 7168; write storage/7168 0+4480; replace nana-ui.scene.text.glyph-fx 1024; write storage/1024 0+644",
             "grow x1: ",
-            "sheared x1: write storage/3072 0+48; write storage/11264 0+64",
+            "sheared x1: write storage/3072 0+48; write storage/7168 0+64",
             "sheared x1: ",
             "waved harder x1: write storage/1024 128+512",
             "waved harder x1: ",
-            "no fx x1: write storage/3072 0+192; write storage/11264 0+64",
+            "no fx x1: write storage/3072 0+192; write storage/7168 0+64",
             "no fx x1: ",
             "fx again x1: write storage/3072 0+192; write storage/1024 0+644",
             "fx again x1: ",
             "empty x2: ",
-            "again x1: write storage/11264 0+7040; write storage/1024 0+644",
+            "again x1: write storage/7168 0+4480; write storage/1024 0+644",
             "again x1: ",
             "fewer x1: write storage/3072 0+96",
             "fewer x118: ",
-            "fewer x1: replace nana-ui.scene.text.presentations 1408; write storage/1408 0+352; replace nana-ui.scene.text.glyph-fx 256",
+            "fewer x1: replace nana-ui.scene.text.presentations 896; write storage/896 0+224; replace nana-ui.scene.text.glyph-fx 256",
             "fewer x1: ",
-            "grow again x1: write storage/3072 0+96; replace nana-ui.scene.text.presentations 11264; write storage/11264 0+7040; replace nana-ui.scene.text.glyph-fx 1024; write storage/1024 0+644",
+            "grow again x1: write storage/3072 0+96; replace nana-ui.scene.text.presentations 7168; write storage/7168 0+4480; replace nana-ui.scene.text.glyph-fx 1024; write storage/1024 0+644",
             "grow again x1: ",
             "no fx, long x1: write storage/3072 0+192",
             "no fx, long x118: ",
             "no fx, long x1: replace nana-ui.scene.text.glyph-fx 256",
             "no fx, long x1: ",
             "idle x119: ",
-            "idle x1: replace nana-ui.scene.text.presentations 1408",
+            "idle x1: replace nana-ui.scene.text.presentations 896",
             "idle x1: ",
-            "after idle x1: write storage/3072 0+48; write storage/1408 0+352; write storage/256 0+164",
+            "after idle x1: write storage/3072 0+48; write storage/896 0+224; write storage/256 0+164",
             "after idle x1: ",
         ]
     );
@@ -5399,7 +5699,7 @@ fn a_replaced_presentation_or_fx_table_is_counted_and_rebound() {
     assert_eq!(
         step(40, 0),
         (
-            "replace nana-ui.scene.text.presentations 11264".to_owned(),
+            "replace nana-ui.scene.text.presentations 7168".to_owned(),
             1,
             true
         )
@@ -5476,7 +5776,7 @@ fn a_frame_never_uploaded_is_not_what_the_next_one_is_compared_with() {
         text_table_events(&device, &queue, &mut pipeline, frame(0.5, 5.0)),
         [
             "write storage/3072 0+48",
-            "write storage/1408 0+64",
+            "write storage/896 0+64",
             "write storage/512 128+192"
         ]
     );

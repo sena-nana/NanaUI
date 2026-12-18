@@ -85,7 +85,7 @@ use self::glyph::{
 use self::ordinals::GraphemeOrdinals;
 use self::pipeline::{
     ArenaWrite, CONTENT_COLOR, CONTENT_MASK, DrawSegment, FrameUpload, GlyphInstance, MotionClock,
-    TextGpu, TextPresentationGpu, TextRunGpu, TextTargetGpu,
+    TextGpu, TextPresentationData, TextRunGpu, TextTargetGpu,
 };
 
 const PARAGRAPH_IS_RETAINED: u64 = 1 << 63;
@@ -860,6 +860,7 @@ impl TextPipeline {
         // What the GPU holds is last frame's table, so it becomes the
         // comparison baseline by swapping rather than by copying.
         target.gpu.presentations.rotate_frame();
+        target.gpu.presentation_polygons.rotate_frame();
         target.gpu.fx.rotate_frame();
         target.gpu.fx.push(0);
         target.presentation_index.clear();
@@ -1608,10 +1609,10 @@ impl TextPipeline {
         motion_origin: [f32; 2],
     ) -> u32 {
         // A shell's labels nearly all share one transform and one clip. Ask
-        // that question of the four values the row is derived from, not of the
-        // row: building it is a clip inversion and a hundred and sixty bytes,
-        // and hashing it is forty words, to find out they are the ones the
-        // label before this one already had.
+        // that question of the values the row is derived from, not of the row:
+        // building it is a clip inversion and a full CPU record, and hashing
+        // it is forty-four words, to find out they are the ones the label
+        // before this one already had.
         let inputs = (
             affine,
             persp,
@@ -1625,7 +1626,7 @@ impl TextPipeline {
         {
             return index;
         }
-        let row = TextPresentationGpu::new(
+        let data = TextPresentationData::new(
             affine,
             persp,
             &fragment_clip.for_physical_pixels(scale),
@@ -1633,20 +1634,22 @@ impl TextPipeline {
             motion_transform_id,
             motion_origin,
         );
-        let bits = row.to_bits();
-        if let Some(last) = target.gpu.presentations.pending().last()
-            && *last == row
-        {
-            let index = (target.gpu.presentations.len() - 1) as u32;
-            target.last_presentation = Some((inputs, index));
-            return index;
-        }
+        let bits = data.to_bits();
         if let Some(index) = target.presentation_index.get(&bits) {
             let index = *index;
             target.last_presentation = Some((inputs, index));
             return index;
         }
+        let polygon_start = target.gpu.presentation_polygons.len() as u32;
+        let row = data.to_gpu(polygon_start);
         let index = target.gpu.presentations.push(row);
+        if let Some(polygon) = data.polygon_rows() {
+            target
+                .gpu
+                .presentation_polygons
+                .pending_mut()
+                .extend_from_slice(polygon);
+        }
         target.presentation_index.insert(bits, index);
         target.last_presentation = Some((inputs, index));
         index
