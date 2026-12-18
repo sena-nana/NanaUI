@@ -10,6 +10,37 @@ fn quad_paint_test_device() -> (wgpu::Device, wgpu::Queue) {
     crate::test_gpu::device()
 }
 
+fn push_plain_quad(
+    pipeline: &mut QuadPipeline,
+    target: &mut QuadPipelineTarget,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    cache: &mut UrlTextureCache,
+    x: f32,
+    fragment_clip: scene_paint::clip::FragmentClip,
+) -> u32 {
+    pipeline
+        .push(
+            target,
+            device,
+            queue,
+            cache,
+            LogicalRect::from_xywh(x, 0.0, 6.0, 6.0),
+            LogicalRect::from_xywh(0.0, 0.0, 4096.0, 4096.0),
+            fragment_clip,
+            scene_paint::clip::IDENTITY_AFFINE,
+            [0.0; 2],
+            Some(nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.8, 1.0])),
+            None,
+            0.0,
+            [0.0; 4],
+            None,
+            1.0,
+            &QuadSurfacePaint::default(),
+        )
+        .expect("plain quad pushed")
+}
+
 #[cfg(test)]
 #[test]
 fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
@@ -77,6 +108,205 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     assert_ne!(
         target.fallback_bind_group.as_ref(),
         Some(&before_polygon_growth)
+    );
+}
+
+#[test]
+fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let mut cache = UrlTextureCache::default();
+
+    target.begin_frame(1.0);
+    let initial_group = target.fallback_bind_group.clone();
+    for index in 0..8 {
+        push_plain_quad(
+            &mut pipeline,
+            &mut target,
+            &device,
+            &queue,
+            &mut cache,
+            index as f32 * 8.0,
+            scene_paint::clip::FragmentClip::PASS,
+        );
+    }
+    assert_eq!(target.clips.pending().len(), 1);
+    assert!(
+        target
+            .instances
+            .pending()
+            .iter()
+            .all(|instance| instance.clip_index == 0)
+    );
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &cache,
+        [4096, 4096],
+        1.0,
+        None,
+    );
+    assert_eq!(target.fallback_bind_group, initial_group);
+
+    target.begin_frame(1.0);
+    let before_growth = target.fallback_bind_group.clone();
+    for index in 0..6 {
+        let mut clip = scene_paint::clip::FragmentClip::PASS;
+        clip.rect = [index as f32 * 8.0, 0.0, 100.0, 100.0];
+        push_plain_quad(
+            &mut pipeline,
+            &mut target,
+            &device,
+            &queue,
+            &mut cache,
+            index as f32 * 8.0,
+            clip,
+        );
+    }
+    assert_eq!(target.clips.pending().len(), 6);
+    let growth_work = GpuWorkSink::new();
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &cache,
+        [4096, 4096],
+        1.0,
+        Some(&growth_work),
+    );
+    assert!(
+        growth_work.buffer_events().iter().any(|event| matches!(
+            event,
+            BufferEvent::Replace { label, size: 384 }
+                if *label == "nana-ui.scene.quad.clips"
+        )),
+        "six clips must grow the quad clip pool to eight rows"
+    );
+    assert_ne!(target.fallback_bind_group, before_growth);
+
+    let before_shrink = target.fallback_bind_group.clone();
+    let mut shrank = false;
+    for _ in 0..SHRINK_IDLE_FRAMES {
+        target.begin_frame(1.0);
+        let work = GpuWorkSink::new();
+        pipeline.upload(
+            &mut target,
+            &device,
+            &queue,
+            &cache,
+            [4096, 4096],
+            1.0,
+            Some(&work),
+        );
+        if work.buffer_events().iter().any(|event| {
+            matches!(
+                event,
+                BufferEvent::Replace { label, size: 192 }
+                    if *label == "nana-ui.scene.quad.clips"
+            )
+        }) {
+            assert_ne!(target.fallback_bind_group, before_shrink);
+            shrank = true;
+            break;
+        }
+    }
+    assert!(shrank, "idle quad clip pool must return to four rows");
+
+    target.begin_frame(1.0);
+    push_plain_quad(
+        &mut pipeline,
+        &mut target,
+        &device,
+        &queue,
+        &mut cache,
+        0.0,
+        scene_paint::clip::FragmentClip::PASS,
+    );
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &cache,
+        [4096, 4096],
+        1.0,
+        None,
+    );
+    assert_eq!(target.clips.pending().len(), 1);
+    assert_eq!(target.instances.pending()[0].clip_index, 0);
+}
+
+#[test]
+fn staged_quad_clips_deduplicate_relocate_and_remap_instances() {
+    let (device, queue) = quad_paint_test_device();
+    let mut pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    let mut cache = UrlTextureCache::default();
+    let clip = |x: f32| {
+        let mut clip = scene_paint::clip::FragmentClip::PASS;
+        clip.rect = [x, 0.0, 100.0, 100.0];
+        clip
+    };
+    let mut push =
+        |target: &mut QuadPipelineTarget, pipeline: &mut QuadPipeline, x: f32, fragment_clip| {
+            push_plain_quad(
+                pipeline,
+                target,
+                &device,
+                &queue,
+                &mut cache,
+                x,
+                fragment_clip,
+            );
+        };
+
+    target.begin_frame(1.0);
+    target.begin_stage();
+    push(
+        &mut target,
+        &mut pipeline,
+        0.0,
+        scene_paint::clip::FragmentClip::PASS,
+    );
+    push(
+        &mut target,
+        &mut pipeline,
+        8.0,
+        scene_paint::clip::FragmentClip::PASS,
+    );
+    let first = target.commit_stage(QuadBucketSpan::default());
+    assert_eq!(first.clips.start, 0);
+    assert_eq!(first.clips.len, 1);
+    assert_eq!(first.clips.cap, 1);
+    assert!(
+        target.instances.pending()[..2]
+            .iter()
+            .all(|instance| instance.clip_index == 0)
+    );
+
+    target.begin_stage();
+    push(&mut target, &mut pipeline, 0.0, clip(10.0));
+    push(&mut target, &mut pipeline, 8.0, clip(20.0));
+    let second = target.commit_stage(first);
+    assert_eq!(second.clips.start, 1);
+    assert_eq!(second.clips.len, 2);
+    assert_eq!(second.clips.cap, 2);
+    let start = second.instances.start as usize;
+    assert_eq!(target.instances.pending()[start].clip_index, 1);
+    assert_eq!(target.instances.pending()[start + 1].clip_index, 2);
+
+    target.release_bucket(second);
+    target.begin_stage();
+    push(&mut target, &mut pipeline, 0.0, clip(30.0));
+    let third = target.commit_stage(QuadBucketSpan::default());
+    assert_eq!(third.clips.start, 0);
+    assert_eq!(
+        target.instances.pending()[third.instances.start as usize].clip_index,
+        0
     );
 }
 
@@ -278,46 +508,46 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
     }
     step("shared idle window elapsed", frame(0, 0, None, None));
 
-    // 204-byte instances; 256-byte paint rows plus separate stop and polygon
-    // tables, with the first paint row reserved.
+    // 164-byte instances; 256-byte paint rows plus separate stop, polygon and
+    // clip tables, with the first paint row reserved.
     let expected = [
-        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/52224 0+2652; write paint/4096 0+1024; write paint/128 0+120",
+        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/41984 0+2132; write paint/4096 0+1024; write paint/128 0+120; write paint/192 0+48",
         "same: ",
-        "one instance: write instances/52224 1024+64",
+        "one instance: write instances/41984 768+64",
         "one paint row: write paint/4096 512+64",
         // A frame without quads writes nothing and forgets nothing.
         "empty: ",
         "after empty: ",
-        "instances grow: replace nana-ui.scene.quad.instances 104448; \
-         write instances/104448 0+61812; write paint/4096 512+64",
+        "instances grow: replace nana-ui.scene.quad.instances 83968; \
+         write instances/83968 0+49692; write paint/4096 512+64",
         "paint grows: replace nana-ui.scene.quad.paint 8192; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/104448 61760+3520; write paint/8192 0+5376; write paint/1024 0+800",
-        "both grow: replace nana-ui.scene.quad.instances 417792; \
+         write instances/83968 49664+2816; write paint/8192 0+5376; write paint/1024 0+800",
+        "both grow: replace nana-ui.scene.quad.instances 335872; \
          replace nana-ui.scene.quad.paint 16384; \
          replace nana-ui.scene.quad.paint_stops 2048; \
-         write instances/417792 0+416160; write paint/16384 0+10496; write paint/2048 0+1600",
-        "smaller: write instances/417792 20352+4096",
+         write instances/335872 0+334560; write paint/16384 0+10496; write paint/2048 0+1600",
+        "smaller: write instances/335872 16384+3264",
         // All three buffers are brought to fit together.
-        "window elapsed: replace nana-ui.scene.quad.instances 52224; \
+        "window elapsed: replace nana-ui.scene.quad.instances 41984; \
          replace nana-ui.scene.quad.paint 8192; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/52224 0+24480; write paint/8192 0+5376; write paint/1024 0+800",
+         write instances/41984 0+19680; write paint/8192 0+5376; write paint/1024 0+800",
         "settled: ",
-        "grown again: replace nana-ui.scene.quad.instances 104448; \
-         write instances/104448 0+65280",
+        "grown again: replace nana-ui.scene.quad.instances 83968; \
+         write instances/83968 0+52480",
         // Back to all floors, without a write.
-        "idle window elapsed: replace nana-ui.scene.quad.instances 52224; \
+        "idle window elapsed: replace nana-ui.scene.quad.instances 41984; \
          replace nana-ui.scene.quad.paint 4096; \
          replace nana-ui.scene.quad.paint_stops 64",
         "after idle: replace nana-ui.scene.quad.paint_stops 128; \
-         write instances/52224 0+2652; write paint/4096 0+1024; write paint/128 0+120",
-        "both grow again: replace nana-ui.scene.quad.instances 417792; \
+         write instances/41984 0+2132; write paint/4096 0+1024; write paint/128 0+120",
+        "both grow again: replace nana-ui.scene.quad.instances 335872; \
          replace nana-ui.scene.quad.paint 16384; \
          replace nana-ui.scene.quad.paint_stops 2048; \
-         write instances/417792 0+416160; write paint/16384 0+10496; write paint/2048 0+1600",
-        "instances oversized: write instances/417792 20352+8192",
-        "paint oversized: write instances/417792 20352+286260",
+         write instances/335872 0+334560; write paint/16384 0+10496; write paint/2048 0+1600",
+        "instances oversized: write instances/335872 16384+6576",
+        "paint oversized: write instances/335872 16384+230108",
         // Only the paint buffers are off their fit by now, and it was the
         // instances that started the count.
         "shared window elapsed: replace nana-ui.scene.quad.paint 4096; \
@@ -325,9 +555,9 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
          write paint/4096 0+1024; write paint/128 0+120",
         "paint grows alone: replace nana-ui.scene.quad.paint 8192; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/417792 1984+4096; write paint/8192 0+5376; write paint/1024 0+800",
-        "instances settle: replace nana-ui.scene.quad.instances 52224; \
-         write instances/52224 0+6120",
+         write instances/335872 1600+3320; write paint/8192 0+5376; write paint/1024 0+800",
+        "instances settle: replace nana-ui.scene.quad.instances 41984; \
+         write instances/41984 0+4920",
         "shared idle window elapsed: replace nana-ui.scene.quad.paint 4096; \
          replace nana-ui.scene.quad.paint_stops 64",
     ];
@@ -577,7 +807,7 @@ fn an_empty_frame_at_a_new_size_writes_the_uniforms_alone() {
         None,
         None,
     );
-    assert_eq!(first.len(), 3, "{first:?}");
+    assert_eq!(first.len(), 4, "{first:?}");
     let url_cache = UrlTextureCache::default();
     let mut empty_frame = |size: [u32; 2]| {
         target.begin_frame(1.0);

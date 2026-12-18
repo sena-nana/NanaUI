@@ -4,6 +4,27 @@ use super::paint_pack::{GpuQuadPaint, PaintInternKey, QuadPaintData, push_gpu_pa
 use super::*;
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(in crate::scene_paint) struct GpuQuadClip {
+    pub(super) rect: [f32; 4],
+    pub(super) inv_abcd: [f32; 4],
+    pub(super) inv_ef_radius: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuQuadClip>() == 48);
+pub(super) type QuadClipKey = [u32; 12];
+
+impl GpuQuadClip {
+    pub(super) fn from_fragment(clip: FragmentClip) -> Self {
+        Self {
+            rect: clip.rect,
+            inv_abcd: clip.inv_abcd,
+            inv_ef_radius: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius, 0.0],
+        }
+    }
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(in crate::scene_paint) struct SolidInstance {
     pub(super) color: [f32; 4],
@@ -24,12 +45,10 @@ pub(in crate::scene_paint) struct SolidInstance {
     pub(super) snap_paint: [u32; 2],
     pub(super) affine_abcd: [f32; 4],
     pub(super) affine_ef: [f32; 4],
-    pub(super) clip_rect: [f32; 4],
-    pub(super) clip_inv_abcd: [f32; 4],
-    pub(super) clip_inv_ef: [f32; 3],
+    pub(super) clip_index: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<SolidInstance>() == 204);
+const _: () = assert!(std::mem::size_of::<SolidInstance>() == 164);
 
 pub(super) fn collect_shadows(
     primary: Option<ComponentElevation>,
@@ -162,6 +181,7 @@ pub(super) fn push_solid_instance(
     } else {
         target.intern_paint_slot(paint)
     };
+    let clip_index = target.intern_clip_slot(fragment_clip);
     target.push_instance_row(
         paint_url,
         SolidInstance {
@@ -208,13 +228,7 @@ pub(super) fn push_solid_instance(
                 instance_persp[0],
                 instance_persp[1],
             ],
-            clip_rect: fragment_clip.rect,
-            clip_inv_abcd: fragment_clip.inv_abcd,
-            clip_inv_ef: [
-                fragment_clip.inv_ef[0],
-                fragment_clip.inv_ef[1],
-                fragment_clip.corner_radius,
-            ],
+            clip_index,
         },
     );
 }
@@ -309,7 +323,7 @@ pub(super) fn try_solid_pipeline(
 }
 
 /// One [`SolidInstance`], as the solid vertex stage reads it.
-pub(super) const SOLID_ATTRIBUTES: [wgpu::VertexAttribute; 16] = wgpu::vertex_attr_array!(
+pub(super) const SOLID_ATTRIBUTES: [wgpu::VertexAttribute; 14] = wgpu::vertex_attr_array!(
     0 => Float32x4,
     1 => Float32x2,
     2 => Float32x2,
@@ -323,9 +337,7 @@ pub(super) const SOLID_ATTRIBUTES: [wgpu::VertexAttribute; 16] = wgpu::vertex_at
     10 => Uint32x2,
     11 => Float32x4,
     12 => Float32x4,
-    13 => Float32x4,
-    14 => Float32x4,
-    15 => Float32x3,
+    13 => Uint32,
 );
 
 /// [`solid_pipeline`] with its vertex and fragment stages in modules of their

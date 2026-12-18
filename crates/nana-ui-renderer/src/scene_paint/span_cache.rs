@@ -1539,6 +1539,7 @@ fn build_bucket_ops(
                 paint: BufferSpan::default(),
                 paint_stops: BufferSpan::default(),
                 paint_polygons: BufferSpan::default(),
+                clips: BufferSpan::default(),
             },
             IconBucketSpan {
                 instances: BufferSpan::contiguous(ii_start, ii_end.saturating_sub(ii_start)),

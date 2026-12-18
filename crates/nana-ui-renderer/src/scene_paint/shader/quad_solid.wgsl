@@ -1,4 +1,13 @@
 // Adapted from historical Iced (MIT).
+struct QuadClip {
+    rect: vec4<f32>,
+    inv_abcd: vec4<f32>,
+    inv_ef_radius: vec4<f32>,
+}
+
+@group(0) @binding(6)
+var<storage, read> quad_clips: array<QuadClip>;
+
 struct SolidVertexInput {
     @builtin(vertex_index) vertex_index: u32,
     @location(0) color: vec4<f32>,
@@ -9,16 +18,13 @@ struct SolidVertexInput {
     @location(5) border_widths: vec4<f32>,
     @location(6) shadow_color: vec4<f32>,
     @location(7) shadow_offset: vec2<f32>,
-    // Blur and spread radii share one attribute to leave room for the pivot
-    // within the 16 vertex attribute limit.
+    // Blur and spread radii share one attribute to leave room for the pivot.
     @location(8) shadow_radii: vec2<f32>,
     @location(9) motion_origin: vec2<f32>,
     @location(10) snap_paint: vec2<u32>,
     @location(11) affine_abcd: vec4<f32>,
     @location(12) affine_ef: vec4<f32>,
-    @location(13) clip_rect: vec4<f32>,
-    @location(14) clip_inv_abcd: vec4<f32>,
-    @location(15) clip_inv_ef: vec3<f32>,
+    @location(13) clip_index: u32,
 }
 
 struct SolidVertexOutput {
@@ -37,10 +43,8 @@ struct SolidVertexOutput {
     @location(9) local_pos: vec2<f32>,
     // Screen-linear: the fragment's own paint position.
     @location(10) @interpolate(linear) world_pos: vec2<f32>,
-    @location(11) clip_rect: vec4<f32>,
-    @location(12) clip_inv_abcd: vec4<f32>,
-    @location(13) clip_inv_ef: vec3<f32>,
-    @location(14) @interpolate(flat) paint_index: u32,
+    @location(11) @interpolate(flat) clip_index: u32,
+    @location(12) @interpolate(flat) paint_index: u32,
 }
 
 fn apply_affine(abcd: vec4<f32>, ef: vec4<f32>, p: vec2<f32>) -> vec2<f32> {
@@ -197,9 +201,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     out.shadow_radii = vec2<f32>(shadow_blur_radius, shadow_spread_radius) * globals.scale;
     out.local_pos = local;
     out.world_pos = world;
-    out.clip_rect = input.clip_rect;
-    out.clip_inv_abcd = input.clip_inv_abcd;
-    out.clip_inv_ef = input.clip_inv_ef;
+    out.clip_index = input.clip_index;
     out.paint_index = input.snap_paint.y;
 
     return out;
@@ -213,20 +215,21 @@ fn solid_fs_main(
     let local_dx = dpdx(input.local_pos);
     let local_dy = dpdy(input.local_pos);
     let clip_motion_id = select(0u, paint_buffer.items[input.paint_index].clip_motion_id, input.paint_index != 0u);
-    var clip_rect = input.clip_rect;
-    var clip_radii = vec4<f32>(input.clip_inv_ef.z);
+    let clip = quad_clips[input.clip_index];
+    var clip_rect = clip.rect;
+    var clip_radii = vec4<f32>(clip.inv_ef_radius.z);
     if (clip_motion_id != 0u) {
         let clip_eval = motion_sample_clip(clip_motion_id);
         if (clip_eval.applies != 0u) {
-            clip_rect = vec4<f32>(input.clip_rect.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
+            clip_rect = vec4<f32>(clip.rect.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
             clip_radii = clip_eval.radii;
         }
     }
     let clip_cover = fragment_clip_coverage_radii(
         input.world_pos,
         clip_rect,
-        input.clip_inv_abcd,
-        input.clip_inv_ef.xy,
+        clip.inv_abcd,
+        clip.inv_ef_radius.xy,
         clip_radii,
         0u,
         vec4<f32>(0.0),
