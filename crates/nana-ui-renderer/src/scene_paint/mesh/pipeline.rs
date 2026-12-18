@@ -5,9 +5,9 @@ use super::arena::cpu_transformed;
 use super::arena::{GpuPathInstance, GpuPathVertex};
 use super::gradient::NO_GRADIENT;
 use super::stroke::{
-    CLIP_CAPACITY, CLIPS, INSTANCE_CAPACITY, INSTANCES, apply_affine_to_instances,
-    emit_stroke_instances, intern_clip, push_segment, stamp_clip_index, stamp_fragment_clip,
-    stamp_motion_to_instances,
+    CLIP_CAPACITY, CLIP_POLYGON_CAPACITY, CLIP_POLYGONS, CLIPS, INSTANCE_CAPACITY, INSTANCES,
+    apply_affine_to_instances, emit_stroke_instances, intern_clip, push_segment, stamp_clip_index,
+    stamp_fragment_clip, stamp_motion_to_instances,
 };
 use crate::scene_paint::retained_buffer::{BufferSpan, SpanArena};
 
@@ -17,15 +17,17 @@ const STAGE_CLIP_BIT: u32 = 1 << 31;
 pub(in crate::scene_paint) struct MeshBucketSpan {
     pub(in crate::scene_paint) instances: BufferSpan,
     pub(in crate::scene_paint) clips: BufferSpan,
+    pub(in crate::scene_paint) clip_polygons: BufferSpan,
     pub(in crate::scene_paint) path_instances: BufferSpan,
     pub(in crate::scene_paint) path_gradients: BufferSpan,
+    pub(in crate::scene_paint) path_gradient_stops: BufferSpan,
 }
 
 #[derive(Default)]
 pub(super) struct MeshStage {
     pub(super) active: bool,
     pub(super) instances: Vec<MeshInstance>,
-    pub(super) clips: Vec<GpuClip>,
+    pub(super) clips: Vec<PackedClip>,
     pub(super) clip_intern: HashMap<ClipInternKey, u32>,
     pub(super) patterns: Vec<String>,
 }
@@ -100,6 +102,16 @@ impl MeshPipeline {
                     LogicalBindingType::StorageBuffer { read_only: true },
                     MESH_FRAGMENT,
                 ),
+                LogicalBinding::new(
+                    3,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    MESH_FRAGMENT,
+                ),
+                LogicalBinding::new(
+                    4,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    MESH_FRAGMENT,
+                ),
             ])
             .expect("mesh logical table is valid")
             .for_generation(policy.generation());
@@ -134,6 +146,26 @@ impl MeshPipeline {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -309,6 +341,12 @@ impl MeshPipeline {
     pub(in crate::scene_paint) fn new_target(&self, device: &wgpu::Device) -> MeshPipelineTarget {
         let uniforms = ShadowUniform::new(device, "nana.target.mesh.uniforms");
         let clips = RetainedBuffer::new(device, CLIPS, CLIP_CAPACITY, Realloc::Recorded);
+        let clip_polygons = RetainedBuffer::new(
+            device,
+            CLIP_POLYGONS,
+            CLIP_POLYGON_CAPACITY,
+            Realloc::Recorded,
+        );
         let paths = PathBuffers::new(device);
         MeshPipelineTarget {
             bind_group: mesh_bind_group(
@@ -316,20 +354,26 @@ impl MeshPipeline {
                 &self.bind_layout,
                 uniforms.buffer(),
                 clips.buffer(),
+                clip_polygons.buffer(),
                 paths.gradients.buffer(),
+                paths.gradient_stops.buffer(),
             ),
             paths,
             uniforms,
             clips,
+            clip_polygons,
             instances: RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded),
             clip_intern: HashMap::new(),
             pattern_bind_groups: HashMap::new(),
             pending_patterns: std::collections::HashSet::new(),
             inst_arena: SpanArena::default(),
             clip_arena: SpanArena::default(),
+            clip_polygon_arena: SpanArena::default(),
             static_clip_end: 0,
             patterns_dirty: true,
             stage: MeshStage::default(),
+            scratch_clip_headers: Vec::new(),
+            scratch_clip_polygons: Vec::new(),
             corner_exponent: 2.0,
             motion_ids: [0, 0],
             motion_origin: [0.0, 0.0],
@@ -468,7 +512,9 @@ impl MeshPipeline {
             .retain(|key, _| url_cache.contains_retained(key));
 
         // The stroke instances keep the shrink window the two share.
-        let shrink_now = target.instances.tick_shrink(target.clips.oversized());
+        let shrink_now = target
+            .instances
+            .tick_shrink(target.clips.oversized() || target.clip_polygons.oversized());
 
         if target.instances.is_empty() && target.paths.instances.is_empty() {
             if shrink_now {
@@ -478,6 +524,9 @@ impl MeshPipeline {
                     .instances
                     .resize(device, gpu_work, 0, Resize::SnapToFit);
                 rebind |= target.clips.resize(device, gpu_work, 0, Resize::SnapToFit);
+                rebind |= target
+                    .clip_polygons
+                    .resize(device, gpu_work, 0, Resize::SnapToFit);
             }
             if rebind {
                 target.bind_group = mesh_bind_group(
@@ -485,13 +534,16 @@ impl MeshPipeline {
                     &self.bind_layout,
                     target.uniforms.buffer(),
                     target.clips.buffer(),
+                    target.clip_polygons.buffer(),
                     target.paths.gradients.buffer(),
+                    target.paths.gradient_stops.buffer(),
                 );
             }
             // Nothing was sent, and the next frame's rows are compared with
             // none of these.
             target.instances.invalidate();
             target.clips.invalidate();
+            target.clip_polygons.invalidate();
             return;
         }
         // The instances by their own equality, as they always were: a zero
@@ -499,6 +551,7 @@ impl MeshPipeline {
         if !shrink_now
             && target.instances.pending() == target.instances.uploaded()
             && target.clips.is_current()
+            && target.clip_polygons.is_current()
         {
             if rebind {
                 target.bind_group = mesh_bind_group(
@@ -506,26 +559,42 @@ impl MeshPipeline {
                     &self.bind_layout,
                     target.uniforms.buffer(),
                     target.clips.buffer(),
+                    target.clip_polygons.buffer(),
                     target.paths.gradients.buffer(),
+                    target.paths.gradient_stops.buffer(),
                 );
             }
             return;
         }
         let resize = Resize::shrink_oversized_if(shrink_now);
-        let (instances, clips) = (target.instances.len(), target.clips.len());
+        let (instances, clips, clip_polygons) = (
+            target.instances.len(),
+            target.clips.len(),
+            target.clip_polygons.len(),
+        );
         target.instances.resize(device, gpu_work, instances, resize);
         rebind |= target.clips.resize(device, gpu_work, clips, resize);
+        rebind |= target
+            .clip_polygons
+            .resize(device, gpu_work, clip_polygons, resize);
         if rebind {
             target.bind_group = mesh_bind_group(
                 device,
                 &self.bind_layout,
                 target.uniforms.buffer(),
                 target.clips.buffer(),
+                target.clip_polygons.buffer(),
                 target.paths.gradients.buffer(),
+                target.paths.gradient_stops.buffer(),
             );
         }
         target.instances.upload(queue, gpu_work);
-        target.clips.upload(queue, gpu_work);
+        if target.clips.pending() != target.clips.uploaded() {
+            target.clips.upload(queue, gpu_work);
+        }
+        if target.clip_polygons.pending() != target.clip_polygons.uploaded() {
+            target.clip_polygons.upload(queue, gpu_work);
+        }
         if let Some(work) = gpu_work {
             work.record_batch_rebuild();
         }
@@ -582,31 +651,44 @@ impl MeshPipeline {
             }
             target.patterns_dirty = false;
         }
-        let (instances, clips) = (target.instances.len(), target.clips.len());
+        let (instances, clips, clip_polygons) = (
+            target.instances.len(),
+            target.clips.len(),
+            target.clip_polygons.len(),
+        );
         target
             .instances
             .resize(device, gpu_work, instances, Resize::GrowOnly);
         rebind |= target
             .clips
             .resize(device, gpu_work, clips, Resize::GrowOnly);
+        rebind |= target
+            .clip_polygons
+            .resize(device, gpu_work, clip_polygons, Resize::GrowOnly);
         if rebind {
             target.bind_group = mesh_bind_group(
                 device,
                 &self.bind_layout,
                 target.uniforms.buffer(),
                 target.clips.buffer(),
+                target.clip_polygons.buffer(),
                 target.paths.gradients.buffer(),
+                target.paths.gradient_stops.buffer(),
             );
         }
         let inst_dirty = target.instances.pending() != target.instances.uploaded();
         let clips_dirty = !target.clips.is_current();
+        let clip_polygons_dirty = !target.clip_polygons.is_current();
         if inst_dirty {
             target.instances.upload(queue, gpu_work);
         }
         if clips_dirty {
             target.clips.upload(queue, gpu_work);
         }
-        if (inst_dirty || clips_dirty || paths_dirty || rebind)
+        if clip_polygons_dirty {
+            target.clip_polygons.upload(queue, gpu_work);
+        }
+        if (inst_dirty || clips_dirty || clip_polygons_dirty || paths_dirty || rebind)
             && let Some(work) = gpu_work
         {
             work.record_batch_rebuild();
@@ -690,7 +772,9 @@ fn mesh_bind_group(
     layout: &wgpu::BindGroupLayout,
     uniforms: &wgpu::Buffer,
     clips: &wgpu::Buffer,
+    clip_polygons: &wgpu::Buffer,
     gradients: &wgpu::Buffer,
+    gradient_stops: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("nana-ui.scene.triangle.uniforms.bind_group"),
@@ -707,6 +791,14 @@ fn mesh_bind_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: gradients.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: gradient_stops.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: clip_polygons.as_entire_binding(),
             },
         ],
     })
@@ -928,15 +1020,19 @@ pub(in crate::scene_paint) struct MeshPipelineTarget {
     pub(super) uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
     /// The stroke instances. Keeps the shrink window the two share.
     pub(super) instances: RetainedBuffer<MeshInstance>,
-    pub(super) clips: RetainedBuffer<GpuClip>,
+    pub(super) clips: RetainedBuffer<GpuClipHeader>,
+    pub(super) clip_polygons: RetainedBuffer<[[f32; 4]; 4]>,
     pub(super) clip_intern: HashMap<ClipInternKey, u32>,
     pub(super) pattern_bind_groups: HashMap<String, wgpu::BindGroup>,
     pub(super) pending_patterns: std::collections::HashSet<String>,
     pub(super) inst_arena: SpanArena,
     pub(super) clip_arena: SpanArena,
+    pub(super) clip_polygon_arena: SpanArena,
     pub(super) static_clip_end: u32,
     pub(super) patterns_dirty: bool,
     pub(super) stage: MeshStage,
+    scratch_clip_headers: Vec<GpuClipHeader>,
+    scratch_clip_polygons: Vec<[[f32; 4]; 4]>,
     /// The scene's corner curve exponent, set each frame before upload.
     pub(super) corner_exponent: f32,
     pub(super) motion_ids: [u32; 2],
@@ -962,10 +1058,12 @@ impl MeshPipelineTarget {
     pub(in crate::scene_paint) fn begin_frame(&mut self) {
         self.instances.begin_frame();
         self.clips.begin_frame();
+        self.clip_polygons.begin_frame();
         self.clip_intern.clear();
         self.pending_patterns.clear();
         self.inst_arena.reset();
         self.clip_arena.reset();
+        self.clip_polygon_arena.reset();
         self.static_clip_end = 0;
         self.patterns_dirty = true;
         self.stage.active = false;
@@ -987,6 +1085,7 @@ impl MeshPipelineTarget {
     pub(in crate::scene_paint) fn finish_cold_build(&mut self) {
         self.inst_arena.reset();
         self.clip_arena.reset();
+        self.clip_polygon_arena.reset();
         self.static_clip_end = self.clips.len() as u32;
         self.patterns_dirty = true;
         self.paths.finish_cold_build();
@@ -1003,11 +1102,35 @@ impl MeshPipelineTarget {
 
     pub(in crate::scene_paint) fn commit_stage(&mut self, prev: MeshBucketSpan) -> MeshBucketSpan {
         self.stage.active = false;
+        self.scratch_clip_polygons.clear();
+        for clip in &self.stage.clips {
+            if clip.has_polygon() {
+                self.scratch_clip_polygons.push(clip.polygon);
+            }
+        }
+        let clip_polygon_span = self.clip_polygon_arena.commit(
+            self.clip_polygons.pending_mut(),
+            [[0.0; 4]; 4],
+            prev.clip_polygons,
+            &self.scratch_clip_polygons,
+        );
+        self.scratch_clip_headers.clear();
+        let mut polygon_start = clip_polygon_span.start;
+        for clip in &self.stage.clips {
+            let mut header = clip.header;
+            if clip.has_polygon() {
+                header.clip_meta[1] = polygon_start;
+                polygon_start += 1;
+            } else {
+                header.clip_meta[1] = u32::MAX;
+            }
+            self.scratch_clip_headers.push(header);
+        }
         let clip_span = self.clip_arena.commit(
             self.clips.pending_mut(),
-            GpuClip::zeroed(),
+            GpuClipHeader::zeroed(),
             prev.clips,
-            &self.stage.clips,
+            &self.scratch_clip_headers,
         );
         for inst in &mut self.stage.instances {
             if inst.clip_index != u32::MAX && (inst.clip_index & STAGE_CLIP_BIT) != 0 {
@@ -1020,9 +1143,12 @@ impl MeshPipelineTarget {
             prev.instances,
             &self.stage.instances,
         );
-        let (path_instances, path_gradients) =
-            self.paths
-                .commit_stage(prev.path_instances, prev.path_gradients, clip_span);
+        let (path_instances, path_gradients, path_gradient_stops) = self.paths.commit_stage(
+            prev.path_instances,
+            prev.path_gradients,
+            prev.path_gradient_stops,
+            clip_span,
+        );
         if !self.stage.patterns.is_empty() {
             for key in self.stage.patterns.drain(..) {
                 self.pending_patterns.insert(key);
@@ -1035,21 +1161,30 @@ impl MeshPipelineTarget {
         MeshBucketSpan {
             instances: inst_span,
             clips: clip_span,
+            clip_polygons: clip_polygon_span,
             path_instances,
             path_gradients,
+            path_gradient_stops,
         }
     }
 
     pub(in crate::scene_paint) fn release_bucket(&mut self, span: MeshBucketSpan) {
         self.inst_arena.release(span.instances);
         self.clip_arena.release(span.clips);
-        self.paths
-            .release_bucket(span.path_instances, span.path_gradients);
+        self.clip_polygon_arena.release(span.clip_polygons);
+        self.paths.release_bucket(
+            span.path_instances,
+            span.path_gradients,
+            span.path_gradient_stops,
+        );
     }
 
     pub(in crate::scene_paint) fn needs_compact(&self) -> bool {
         self.inst_arena.needs_compact(self.instances.len())
             || self.clip_arena.needs_compact(self.clips.len())
+            || self
+                .clip_polygon_arena
+                .needs_compact(self.clip_polygons.len())
             || self.paths.needs_compact()
     }
 
@@ -1087,8 +1222,8 @@ impl MeshPipelineTarget {
 
     fn intern_clip_slot(&mut self, clip: FragmentClip) -> u32 {
         if self.stage.active {
-            let gpu_clip = GpuClip::from_fragment(clip);
-            let bits = bytemuck::cast::<GpuClip, super::ClipInternKey>(gpu_clip);
+            let packed = PackedClip::from_fragment(clip);
+            let bits = bytemuck::cast::<PackedClip, super::ClipInternKey>(packed);
             if let Some(&idx) = self.clip_intern.get(&bits)
                 && idx < self.static_clip_end
             {
@@ -1098,11 +1233,16 @@ impl MeshPipelineTarget {
                 return STAGE_CLIP_BIT | local;
             }
             let local = self.stage.clips.len() as u32;
-            self.stage.clips.push(gpu_clip);
+            self.stage.clips.push(packed);
             self.stage.clip_intern.insert(bits, local);
             STAGE_CLIP_BIT | local
         } else {
-            intern_clip(self.clips.pending_mut(), &mut self.clip_intern, clip)
+            intern_clip(
+                self.clips.pending_mut(),
+                self.clip_polygons.pending_mut(),
+                &mut self.clip_intern,
+                clip,
+            )
         }
     }
 
@@ -1133,6 +1273,7 @@ impl MeshPipelineTarget {
             stamp_fragment_clip(
                 self.instances.pending_mut(),
                 self.clips.pending_mut(),
+                self.clip_polygons.pending_mut(),
                 &mut self.clip_intern,
                 start as usize,
                 fragment_clip,
@@ -1212,7 +1353,7 @@ impl MeshPipelineTarget {
             }
             pattern_key = Some(key);
             self.paths
-                .push_gradient(GpuGradient::from_pattern(resolved_pattern, tex_w, tex_h))
+                .push_gradient(PackedGradient::from_pattern(resolved_pattern, tex_w, tex_h))
         } else {
             match mesh.gradient.as_ref() {
                 None => NO_GRADIENT,
@@ -1226,7 +1367,7 @@ impl MeshPipelineTarget {
         // mesh is.
         let mask = node_mask
             .zip(scene_paint::clip::invert_affine(affine))
-            .and_then(|(mask, to_layout)| GpuGradient::from_node_mask(mask, to_layout, origin))
+            .and_then(|(mask, to_layout)| PackedGradient::from_node_mask(mask, to_layout, origin))
             .map_or(NO_GRADIENT, |gradient| self.paths.push_gradient(gradient));
         #[cfg(test)]
         if let Some(kept) = self.paths.cpu_transformed.as_mut() {

@@ -130,6 +130,7 @@ pub(super) const PATH: &str = stripped!(include_str!("shader/path.wgsl"));
 pub(super) const QUAD: &str = stripped!(include_str!("shader/quad.wgsl"));
 pub(super) const QUAD_PAINT: &str = stripped!(include_str!("shader/quad_paint.wgsl"));
 pub(super) const QUAD_PAINT_DATA: &str = stripped!(include_str!("shader/quad_paint_data.wgsl"));
+pub(super) const QUAD_PAINT_STOPS: &str = stripped!(include_str!("shader/quad_paint_stops.wgsl"));
 pub(super) const QUAD_SOLID: &str = stripped!(include_str!("shader/quad_solid.wgsl"));
 pub(super) const TEXT_ATLAS: &str = stripped!(include_str!("shader/text_atlas.wgsl"));
 pub(super) const TRIANGLE: &str = stripped!(include_str!("shader/triangle.wgsl"));
@@ -1078,6 +1079,7 @@ mod tests {
                         QUAD,
                         VERTEX,
                         QUAD_PAINT_DATA,
+                        QUAD_PAINT_STOPS,
                         QUAD_PAINT,
                         QUAD_SOLID,
                     ],
@@ -1105,7 +1107,13 @@ mod tests {
                 "backdrop composite",
                 Program::joined(
                     "backdrop composite",
-                    &[COLOR, QUAD_PAINT_DATA, MOTION, BACKDROP_COMPOSITE],
+                    &[
+                        COLOR,
+                        QUAD_PAINT_DATA,
+                        QUAD_PAINT_STOPS,
+                        MOTION,
+                        BACKDROP_COMPOSITE,
+                    ],
                 ),
             ),
         ]
@@ -1188,6 +1196,7 @@ mod tests {
             ("quad", QUAD),
             ("quad paint", QUAD_PAINT),
             ("quad paint data", QUAD_PAINT_DATA),
+            ("quad paint stops", QUAD_PAINT_STOPS),
             ("quad solid", QUAD_SOLID),
             ("text atlas", TEXT_ATLAS),
             ("text stages", super::super::text::TEXT_STAGES),

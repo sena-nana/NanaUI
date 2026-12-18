@@ -14,10 +14,9 @@ struct GpuGradient {
     // the space stops interpolate in (0 sRGB, 1 linear scRGB, 2 Oklab).
     header: vec4<u32>,
     geometry: vec4<f32>,
-    geometry2: vec4<f32>,
-    offsets: array<vec4<f32>, 4>,
-    // Premultiplied, in the space `header.w` names.
-    colors: array<vec4<f32>, 16>,
+    geometry2: vec2<f32>,
+    // First word of this gradient's stops in `gradient_stops`.
+    stop_start: u32,
     // A mask's map from scene px into the space of `geometry`: a, b, c, d
     // and e, f. A paint gradient leaves it unused.
     space: array<vec4<f32>, 2>,
@@ -29,6 +28,12 @@ struct GradientPalette {
 
 @group(0) @binding(2)
 var<storage, read> gradient_palette: GradientPalette;
+
+// Five words per stop: offset, then premultiplied RGBA. Headers name the
+// first word so patterns carry no stop storage and ordinary two-stop
+// gradients do not reserve fourteen unused colours and offsets.
+@group(0) @binding(3)
+var<storage, read> gradient_stops: array<f32>;
 
 @group(2) @binding(0)
 var pattern_tex: texture_2d<f32>;
@@ -168,8 +173,18 @@ fn path_vs_main(input: PathVertexInput, instance: PathInstanceInput) -> PathVert
     return out;
 }
 
-fn gradient_offset(g: GpuGradient, i: u32) -> f32 {
-    return g.offsets[i / 4u][i % 4u];
+fn gradient_stop_offset(g: GpuGradient, i: u32) -> f32 {
+    return gradient_stops[g.stop_start + i * 5u];
+}
+
+fn gradient_stop_color(g: GpuGradient, i: u32) -> vec4<f32> {
+    let at = g.stop_start + i * 5u + 1u;
+    return vec4<f32>(
+        gradient_stops[at],
+        gradient_stops[at + 1u],
+        gradient_stops[at + 2u],
+        gradient_stops[at + 3u],
+    );
 }
 
 fn oklab_to_linear(lab: vec3<f32>) -> vec3<f32> {
@@ -296,17 +311,22 @@ fn gradient_color(
         }
     }
     let count = min(g.header.z, GRADIENT_STOPS);
-    var sampled = g.colors[0];
-    if t >= gradient_offset(g, 0u) {
-        // A gradient with no stops packs `count == 0`; its colours are all
-        // zero, so stop 0 stands in for the missing last one.
-        sampled = g.colors[max(count, 1u) - 1u];
+    if count == 0u {
+        return vec4<f32>(0.0);
+    }
+    var sampled = gradient_stop_color(g, 0u);
+    if t >= gradient_stop_offset(g, 0u) {
+        sampled = gradient_stop_color(g, count - 1u);
         for (var i = 1u; i < count; i = i + 1u) {
-            let o1 = gradient_offset(g, i);
+            let o1 = gradient_stop_offset(g, i);
             if t <= o1 {
-                let o0 = gradient_offset(g, i - 1u);
+                let o0 = gradient_stop_offset(g, i - 1u);
                 let k = select(1.0, (t - o0) / (o1 - o0), o1 > o0);
-                sampled = mix(g.colors[i - 1u], g.colors[i], k);
+                sampled = mix(
+                    gradient_stop_color(g, i - 1u),
+                    gradient_stop_color(g, i),
+                    k,
+                );
                 break;
             }
         }
@@ -357,17 +377,11 @@ fn path_clip_cover(input: PathVertexOutput) -> f32 {
             clip_radii = clip_eval.radii;
         }
     }
-    return fragment_clip_coverage_radii(
+    return mesh_clip_coverage(
         input.world_pos,
+        clip,
         clip_rect,
-        clip.inv_abcd,
-        clip.inv_ef_radius.xy,
         clip_radii,
-        u32(clip.inv_ef_radius.w),
-        clip.poly0,
-        clip.poly1,
-        clip.poly2,
-        clip.poly3,
         input.pixel_scale,
         input.corner_exponent,
     );

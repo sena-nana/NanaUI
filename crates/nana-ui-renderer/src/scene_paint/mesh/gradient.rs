@@ -1,13 +1,25 @@
-//! GPU gradient and pattern descriptor packing (GpuGradient).
+//! GPU gradient and pattern descriptor packing.
+//!
+//! Headers live in one fixed-row table. Their stops live in a second flat
+//! table, five `f32`s apiece (`offset, r, g, b, a`). This is the storage
+//! structure of arrays for the two update domains: a pattern has a header and
+//! no stops, while ordinary CSS gradients commonly have only two stops.
 
 use super::*;
 
 pub(in crate::scene_paint) const NO_GRADIENT: u32 = u32::MAX;
 /// Colour stops a GPU gradient holds. A gradient with more is resampled.
 pub(in crate::scene_paint) const GRADIENT_STOPS: usize = 16;
+/// One stop in the flat stop table: offset, followed by premultiplied RGBA.
+pub(in crate::scene_paint) const GRADIENT_STOP_WORDS: usize = 5;
 pub(in crate::scene_paint) const INITIAL_GRADIENTS: usize = 4;
+/// Power-of-two capacity floor that holds four ordinary two-stop gradients.
+pub(in crate::scene_paint) const INITIAL_GRADIENT_STOPS: usize = 64;
+const _: () = assert!(INITIAL_GRADIENT_STOPS >= INITIAL_GRADIENTS * 2 * GRADIENT_STOP_WORDS);
 
-/// One gradient or pattern entry. Matches `GpuGradient` in `path.wgsl`.
+/// The fixed part of one gradient or pattern entry. Matches `GpuGradient`
+/// in `path.wgsl`; its stops are addressed through `stop_start` in the
+/// separate flat stop table.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(in crate::scene_paint) struct GpuGradient {
@@ -18,28 +30,77 @@ pub(in crate::scene_paint) struct GpuGradient {
     /// Linear: start.xy, end.xy. Radial: center.xy, radius. Conic: center.xy,
     /// start angle. Two-circle radial: start.xy, end.xy. Pattern: src uv [u0, v0, du, dv].
     pub(super) geometry: [f32; 4],
-    /// Two-circle radial: [start_radius, end_radius, 0, 0]. Pattern: [tile_w, tile_h, 0, 0].
-    pub(super) geometry2: [f32; 4],
-    pub(super) offsets: [[f32; 4]; GRADIENT_STOPS / 4],
-    /// Premultiplied stops, in the space `header.w` names.
-    pub(super) colors: [[f32; 4]; GRADIENT_STOPS],
+    /// Two-circle radial: `[start_radius, end_radius]`; pattern: tile size.
+    pub(super) geometry2: [f32; 2],
+    /// First word of this gradient's stops in the flat stop table.
+    pub(super) stop_start: u32,
+    /// Keeps `space` aligned to 16 bytes, matching WGSL's struct layout.
+    pub(super) _pad: u32,
     /// A mask's map from scene px into its `geometry`'s space, `[a, b, c, d]`
     /// and `[e, f, _, _]` as an [`Affine`](nana_ui_runtime::Affine). Unused by
     /// a paint gradient, which is evaluated at its vertices' `paint_pos`.
     pub(super) space: [[f32; 4]; 2],
 }
 
-impl GpuGradient {
+const _: () = assert!(std::mem::size_of::<GpuGradient>() == 80);
+const _: () = assert!(std::mem::offset_of!(GpuGradient, geometry) == 16);
+const _: () = assert!(std::mem::offset_of!(GpuGradient, geometry2) == 32);
+const _: () = assert!(std::mem::offset_of!(GpuGradient, stop_start) == 40);
+const _: () = assert!(std::mem::offset_of!(GpuGradient, space) == 48);
+
+/// A gradient ready to append to the retained header and stop tables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::scene_paint) struct PackedGradient {
+    pub(super) header: GpuGradient,
+    stops: [f32; GRADIENT_STOPS * GRADIENT_STOP_WORDS],
+}
+
+impl PackedGradient {
+    fn zeroed() -> Self {
+        Self {
+            header: GpuGradient::zeroed(),
+            stops: [0.0; GRADIENT_STOPS * GRADIENT_STOP_WORDS],
+        }
+    }
+
+    pub(super) fn stop_count(&self) -> usize {
+        self.header.header[2] as usize
+    }
+
+    pub(super) fn stop_words(&self) -> &[f32] {
+        &self.stops[..self.stop_count() * GRADIENT_STOP_WORDS]
+    }
+
+    #[cfg(test)]
+    pub(super) fn stop(&self, index: usize) -> (f32, [f32; 4]) {
+        let at = index * GRADIENT_STOP_WORDS;
+        (
+            self.stops[at],
+            [
+                self.stops[at + 1],
+                self.stops[at + 2],
+                self.stops[at + 3],
+                self.stops[at + 4],
+            ],
+        )
+    }
+
+    fn push_stop(&mut self, index: usize, offset: f32, color: [f32; 4]) {
+        let at = index * GRADIENT_STOP_WORDS;
+        self.stops[at] = offset;
+        self.stops[at + 1..at + GRADIENT_STOP_WORDS].copy_from_slice(&color);
+    }
+
     pub(in crate::scene_paint) fn from_resolved(
         gradient: &nana_ui_runtime::ResolvedGradient,
     ) -> Self {
         use nana_ui_runtime::{GradientColorSpace, GradientExtend, GradientShape};
         let (kind, geometry, geometry2) = match gradient.shape {
             GradientShape::Linear { start, end } => {
-                (0, [start[0], start[1], end[0], end[1]], [0.0; 4])
+                (0, [start[0], start[1], end[0], end[1]], [0.0; 2])
             }
             GradientShape::Radial { center, radius } => {
-                (1, [center[0], center[1], radius, 0.0], [0.0; 4])
+                (1, [center[0], center[1], radius, 0.0], [0.0; 2])
             }
             GradientShape::RadialTwoCircle {
                 start,
@@ -49,12 +110,12 @@ impl GpuGradient {
             } => (
                 3,
                 [start[0], start[1], end[0], end[1]],
-                [start_radius.max(0.0), end_radius.max(0.0), 0.0, 0.0],
+                [start_radius.max(0.0), end_radius.max(0.0)],
             ),
             GradientShape::Conic {
                 center,
                 start_angle,
-            } => (2, [center[0], center[1], start_angle, 0.0], [0.0; 4]),
+            } => (2, [center[0], center[1], start_angle, 0.0], [0.0; 2]),
         };
         let extend = match gradient.extend {
             GradientExtend::Pad => 0,
@@ -92,7 +153,7 @@ impl GpuGradient {
         } else {
             raw_source.to_vec()
         };
-        let stops: Vec<(f32, [f32; 4])> = if converted.len() <= GRADIENT_STOPS {
+        let mut stops: Vec<(f32, [f32; 4])> = if converted.len() <= GRADIENT_STOPS {
             converted
         } else {
             (0..GRADIENT_STOPS)
@@ -107,13 +168,15 @@ impl GpuGradient {
                 })
                 .collect()
         };
+        if stops.is_empty() {
+            stops.push((0.0, [0.0; 4]));
+        }
         let mut packed = Self::zeroed();
-        packed.header = [kind, extend, stops.len() as u32, space];
-        packed.geometry = geometry;
-        packed.geometry2 = geometry2;
+        packed.header.header = [kind, extend, stops.len() as u32, space];
+        packed.header.geometry = geometry;
+        packed.header.geometry2 = geometry2;
         for (index, (offset, color)) in stops.iter().enumerate() {
-            packed.offsets[index / 4][index % 4] = *offset;
-            packed.colors[index] = scene_paint::color::premultiply_rgba(*color);
+            packed.push_stop(index, *offset, scene_paint::color::premultiply_rgba(*color));
         }
         packed
     }
@@ -145,14 +208,12 @@ impl GpuGradient {
             None => ([0.0, 0.0, 1.0, 1.0], [tw, th]),
         };
         let mut packed = Self::zeroed();
-        packed.header = [4, repeat_bits, 0, 0];
-        packed.geometry = src_uv;
-        packed.geometry2 = [tile_size[0], tile_size[1], 0.0, 0.0];
+        packed.header.header = [4, repeat_bits, 0, 0];
+        packed.header.geometry = src_uv;
+        packed.header.geometry2 = tile_size;
         packed
     }
-}
 
-impl GpuGradient {
     /// A node's `mask-image` as the path shader evaluates it at a fragment:
     /// `to_layout` takes scene px back to layout space, where the node's box
     /// starts at `origin`.
@@ -213,16 +274,17 @@ impl GpuGradient {
         let mut packed = Self::zeroed();
         let (count, colors, positions) = scene_paint::color::pack_css_stop_arrays(stops, false);
         // No stops at all is one transparent stop, as the quad reads it.
-        packed.header = [kind, 0, count.max(1), 1];
-        packed.geometry = geometry;
-        packed.offsets[0] = [positions[0], positions[1], positions[2], positions[3]];
-        packed.offsets[1] = [positions[4], positions[5], positions[6], positions[7]];
-        packed.colors[..8].copy_from_slice(&colors);
+        let count = count.max(1) as usize;
+        packed.header.header = [kind, 0, count as u32, 1];
+        packed.header.geometry = geometry;
+        for index in 0..count.min(8) {
+            packed.push_stop(index, positions[index], colors[index]);
+        }
         // Scene px → layout → node-local (− origin) → uv (÷ size) → `scale`.
         let [a, b, c, d, e, f] = to_layout;
         let sx = scale[0] / width;
         let sy = scale[1] / height;
-        packed.space = [
+        packed.header.space = [
             [sx * a, sy * b, sx * c, sy * d],
             [sx * (e - origin[0]), sy * (f - origin[1]), 0.0, 0.0],
         ];

@@ -112,25 +112,12 @@ fn compose_quad_fill(base: vec4<f32>, local: vec2<f32>, paint: QuadPaintData) ->
             t = radial_gradient_t(
                 local,
                 vec2(paint.grad_center_x, paint.grad_center_y),
-                paint.grad_radial_shape == 0u,
+                (paint.grad_stop_start & 0x80000000u) == 0u,
             );
         } else {
             t = gradient_t(local, paint.grad_angle);
         }
-        let grad = sample_stops(
-            t,
-            paint.grad_stop_count,
-            paint.grad_stops0,
-            paint.grad_stops1,
-            paint.grad_stops2,
-            paint.grad_stops3,
-            paint.grad_stops4,
-            paint.grad_stops5,
-            paint.grad_stops6,
-            paint.grad_stops7,
-            paint.grad_pos,
-            paint.grad_pos2,
-        );
+        let grad = sample_quad_gradient_stops(t, paint.grad_stop_count, paint);
         color = source_over_premult(color, gradient_to_linear(grad, paint.flags));
     }
     if ((paint.flags & PAINT_URL) != 0u) {

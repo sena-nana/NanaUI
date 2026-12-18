@@ -1272,6 +1272,7 @@ fn per_point_colors_use_the_segment_start() {
 fn stamp_interns_identical_clips_once() {
     let mut instances = Vec::new();
     let mut clips = Vec::new();
+    let mut polygons = Vec::new();
     let mut intern = HashMap::new();
     append_stroke_instances(
         &mut instances,
@@ -1284,6 +1285,7 @@ fn stamp_interns_identical_clips_once() {
     stamp_fragment_clip(
         &mut instances,
         &mut clips,
+        &mut polygons,
         &mut intern,
         0,
         FragmentClip::PASS,
@@ -1302,6 +1304,7 @@ fn stamp_interns_identical_clips_once() {
     stamp_fragment_clip(
         &mut instances,
         &mut clips,
+        &mut polygons,
         &mut intern,
         start,
         FragmentClip::PASS,
@@ -1310,6 +1313,7 @@ fn stamp_interns_identical_clips_once() {
     stamp_fragment_clip(
         &mut instances,
         &mut clips,
+        &mut polygons,
         &mut intern,
         start,
         FragmentClip::REJECT,
@@ -1326,12 +1330,38 @@ fn intern_clip_keeps_polygon_vertices() {
     clip.polygon[0] = [0.0, 0.0];
     clip.polygon[1] = [64.0, 0.0];
     clip.polygon[2] = [32.0, 64.0];
-    let packed = GpuClip::from_fragment(clip);
-    assert_eq!(packed.inv_ef_radius[3], 3.0);
-    assert_eq!(packed.poly0, [0.0, 0.0, 64.0, 0.0]);
-    assert_eq!(packed.poly1[0], 32.0);
-    assert_eq!(packed.poly1[1], 64.0);
+    let packed = PackedClip::from_fragment(clip);
+    assert_eq!(packed.header.inv_ef_radius[3], 3.0);
+    assert_eq!(packed.polygon[0], [0.0, 0.0, 64.0, 0.0]);
+    assert_eq!(packed.polygon[1][0], 32.0);
+    assert_eq!(packed.polygon[1][1], 64.0);
+    assert_eq!(std::mem::size_of::<GpuClipHeader>(), 64);
     assert_eq!(std::mem::size_of::<GpuClip>(), 128);
+    assert_eq!(std::mem::size_of::<PackedClip>(), 128);
+
+    let mut clips = Vec::new();
+    let mut polygons = Vec::new();
+    let mut intern = HashMap::new();
+    for index in 0..40 {
+        let mut rect = FragmentClip::PASS;
+        rect.rect[0] = index as f32;
+        intern_clip(&mut clips, &mut polygons, &mut intern, rect);
+    }
+    assert_eq!(clips.len(), 40);
+    assert!(polygons.is_empty());
+    assert_eq!(
+        clips.len() * std::mem::size_of::<GpuClipHeader>() + polygons.len() * 64,
+        2_560,
+        "ordinary rectangular clips must not pay for unused polygon vertices"
+    );
+    intern_clip(&mut clips, &mut polygons, &mut intern, clip);
+    assert_eq!(clips.len(), 41);
+    assert_eq!(polygons.len(), 1);
+    assert_eq!(
+        clips.len() * std::mem::size_of::<GpuClipHeader>() + polygons.len() * 64,
+        2_688,
+        "only the one polygon clip pays the optional 64-byte row"
+    );
 }
 
 #[test]
@@ -1391,26 +1421,47 @@ fn local_aa_fringe_matches_shader_one_over_sigma_min() {
 #[test]
 fn intern_keeps_negative_zero_and_nan_payloads_distinct() {
     let mut clips = Vec::new();
+    let mut polygons = Vec::new();
     let mut intern = HashMap::new();
     let mut plus_zero = FragmentClip::PASS;
     plus_zero.rect[0] = 0.0;
     let mut minus_zero = FragmentClip::PASS;
     minus_zero.rect[0] = -0.0;
-    assert_eq!(intern_clip(&mut clips, &mut intern, plus_zero), 0);
-    assert_eq!(intern_clip(&mut clips, &mut intern, minus_zero), 1);
-    assert_eq!(intern_clip(&mut clips, &mut intern, plus_zero), 0);
+    assert_eq!(
+        intern_clip(&mut clips, &mut polygons, &mut intern, plus_zero),
+        0
+    );
+    assert_eq!(
+        intern_clip(&mut clips, &mut polygons, &mut intern, minus_zero),
+        1
+    );
+    assert_eq!(
+        intern_clip(&mut clips, &mut polygons, &mut intern, plus_zero),
+        0
+    );
     let mut nan_a = FragmentClip::PASS;
     nan_a.corner_radius = f32::from_bits(0x7fc0_0001);
     let mut nan_b = FragmentClip::PASS;
     nan_b.corner_radius = f32::from_bits(0x7fc0_0002);
-    assert_eq!(intern_clip(&mut clips, &mut intern, nan_a), 2);
-    assert_eq!(intern_clip(&mut clips, &mut intern, nan_a), 2);
-    assert_eq!(intern_clip(&mut clips, &mut intern, nan_b), 3);
+    assert_eq!(
+        intern_clip(&mut clips, &mut polygons, &mut intern, nan_a),
+        2
+    );
+    assert_eq!(
+        intern_clip(&mut clips, &mut polygons, &mut intern, nan_a),
+        2
+    );
+    assert_eq!(
+        intern_clip(&mut clips, &mut polygons, &mut intern, nan_b),
+        3
+    );
     assert_eq!(clips.len(), 4);
+    assert!(polygons.is_empty());
 }
 #[cfg(test)]
 mod gradient_space_tests {
-    use super::super::GpuGradient;
+    use super::super::PackedGradient;
+    use super::super::gradient::GpuGradient;
     use nana_ui_runtime::{GradientExtend, GradientShape, ResolvedGradient};
 
     fn gradient(linear: Option<Vec<(f32, [f32; 4])>>) -> ResolvedGradient {
@@ -1437,16 +1488,53 @@ mod gradient_space_tests {
     /// of their own go up linear.
     #[test]
     fn plain_stops_interpolate_in_srgb_and_explicit_ones_in_linear() {
-        let plain = GpuGradient::from_resolved(&gradient(None));
-        assert_eq!(plain.header[3], 0);
-        assert_eq!(plain.colors[1], [1.0, 1.0, 1.0, 1.0]);
+        let plain = PackedGradient::from_resolved(&gradient(None));
+        assert_eq!(plain.header.header[3], 0);
+        assert_eq!(plain.stop(1).1, [1.0, 1.0, 1.0, 1.0]);
 
-        let explicit = GpuGradient::from_resolved(&gradient(Some(vec![
+        let explicit = PackedGradient::from_resolved(&gradient(Some(vec![
             (0.0, [0.0, 0.0, 0.0, 1.0]),
             (1.0, [2.0, 2.0, 2.0, 1.0]),
         ])));
-        assert_eq!(explicit.header[3], 1);
-        assert_eq!(explicit.colors[1], [2.0, 2.0, 2.0, 1.0]);
+        assert_eq!(explicit.header.header[3], 1);
+        assert_eq!(explicit.stop(1).1, [2.0, 2.0, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn gradient_storage_pays_for_its_own_stops_only() {
+        const FORMER_FIXED_ROW: usize = 400;
+        let packed = PackedGradient::from_resolved(&gradient(None));
+        let stored = std::mem::size_of::<GpuGradient>() + packed.stop_words().len() * 4;
+        assert_eq!(packed.stop_count(), 2);
+        assert_eq!(stored, 120);
+        assert_eq!(40 * FORMER_FIXED_ROW, 16_000);
+        assert_eq!(40 * stored, 4_800);
+
+        let mut dense = gradient(None);
+        dense.stops = (0..20)
+            .map(|index| {
+                let t = index as f32 / 19.0;
+                (t, [t, 1.0 - t, 0.5, 1.0])
+            })
+            .collect();
+        let resampled = PackedGradient::from_resolved(&dense);
+        assert_eq!(resampled.stop_count(), 16);
+        assert_eq!(
+            std::mem::size_of::<GpuGradient>() + resampled.stop_words().len() * 4,
+            FORMER_FIXED_ROW,
+            "the previous sixteen-stop ceiling must not regress"
+        );
+
+        let mut empty = gradient(None);
+        empty.stops.clear();
+        let transparent = PackedGradient::from_resolved(&empty);
+        assert_eq!(transparent.stop_count(), 1);
+        assert_eq!(transparent.stop(0), (0.0, [0.0; 4]));
+        assert_eq!(
+            std::mem::size_of::<GpuGradient>() + transparent.stop_words().len() * 4,
+            100,
+            "a low-level empty gradient gets one compact transparent stop"
+        );
     }
 }
 
@@ -1720,34 +1808,34 @@ fn the_stroke_and_clip_buffers_are_replaced_and_written_only_as_frames_need() {
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 16384; write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 8192; write vertex/180224 0+176000; write storage/8192 0+6400; batch rebuilt",
             "grow x1: ",
             "tint x1: write vertex/180224 0+64; batch rebuilt",
             "tint x1: ",
-            "clip x1: write storage/16384 0+64; batch rebuilt",
+            "clip x1: write storage/8192 0+64; batch rebuilt",
             "clip x1: ",
             "resized x1: write uniform/80 0+80",
             "resized x1: ",
             "minus zero x2: ",
             "plus zero x1: ",
-            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/16384 0+64; batch rebuilt",
+            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/8192 0+64; batch rebuilt",
             "nan x2: batch rebuilt",
             "empty x2: ",
-            "again x1: write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
+            "again x1: write vertex/180224 0+176000; write storage/8192 0+6400; batch rebuilt",
             "again x1: ",
             "fewer clips x1: write vertex/180224 128+175872; batch rebuilt",
             "fewer clips x118: ",
-            "fewer clips x1: replace nana-ui.scene.triangle.clips 2048; write storage/2048 0+128; batch rebuilt",
+            "fewer clips x1: replace nana-ui.scene.triangle.clips 1024; write storage/1024 0+64; batch rebuilt",
             "fewer clips x1: ",
             "fewer strokes x1: batch rebuilt",
             "fewer strokes x118: ",
             "fewer strokes x1: replace nana-ui.scene.triangle.instances 22528; write vertex/22528 0+880; batch rebuilt",
             "fewer strokes x1: ",
-            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 16384; write vertex/180224 0+176000; write storage/16384 0+12800; batch rebuilt",
+            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 8192; write vertex/180224 0+176000; write storage/8192 0+6400; batch rebuilt",
             "idle x119: ",
-            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 2048",
+            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 1024",
             "idle x1: ",
-            "after idle x1: write vertex/22528 0+880; write storage/2048 0+128; batch rebuilt",
+            "after idle x1: write vertex/22528 0+880; write storage/1024 0+64; batch rebuilt",
             "after idle x1: ",
         ]
     );
@@ -1816,11 +1904,11 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/2048 0+128; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 5120; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/5120 0+3200; write storage/2048 0+1600; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
             "grow x1: ",
             "fade x1: write vertex/4096 192+64",
             "fade x1: ",
-            "recolour x1: write storage/25600 2112+64",
+            "recolour x1: write storage/2048 192+64",
             "recolour x1: ",
             "minus zero origin x2: ",
             "plus zero origin x1: ",
@@ -1828,22 +1916,214 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
             "plus zero stop x1: ",
             "nan origin x1: write vertex/4096 0+2560",
             "nan origin x2: ",
-            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 4096; write vertex/45056 0+26400; write storage/4096 0+2688; batch rebuilt",
+            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 2048; write vertex/45056 0+26400; write storage/2048 0+1344; batch rebuilt",
             "with strokes x1: ",
             "empty x2: ",
-            "again x1: write storage/25600 0+16000; write vertex/4096 0+2560; write storage/4096 0+128; batch rebuilt",
+            "again x1: write storage/5120 0+3200; write storage/2048 0+1600; write vertex/4096 0+2560; write storage/2048 0+64; batch rebuilt",
             "again x1: ",
             "fewer x119: ",
-            "fewer x1: replace nana-ui.scene.mesh.gradients 1600; write storage/1600 0+800; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
+            "fewer x1: replace nana-ui.scene.mesh.gradients 320; replace nana-ui.scene.mesh.gradient_stops 256; write storage/320 0+160; write storage/256 0+80; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
             "fewer x1: ",
-            "grow again x1: replace nana-ui.scene.mesh.gradients 25600; write storage/25600 0+16000; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560",
+            "grow again x1: replace nana-ui.scene.mesh.gradients 5120; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/5120 0+3200; write storage/2048 0+1600; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560",
             "idle x119: ",
-            "idle x1: replace nana-ui.scene.mesh.gradients 1600; replace nana-ui.scene.mesh.path_instances 1024",
+            "idle x1: replace nana-ui.scene.mesh.gradients 320; replace nana-ui.scene.mesh.gradient_stops 256; replace nana-ui.scene.mesh.path_instances 1024",
             "idle x1: ",
-            "after idle x1: write storage/1600 0+800; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/4096 0+128; batch rebuilt",
+            "after idle x1: write storage/320 0+160; write storage/256 0+80; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/2048 0+64; batch rebuilt",
             "after idle x1: ",
         ]
     );
+}
+
+#[test]
+fn staged_gradients_move_their_header_and_stop_ranges_and_remap_instances() {
+    let (device, _) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    target.begin_frame();
+
+    let first_a = trace_path(0.1);
+    let first_b = trace_path(0.2);
+    let mut wide = (*first_a).clone();
+    let mut gradient = (**first_a.gradient.as_ref().unwrap()).clone();
+    gradient.stops = vec![
+        (0.0, [0.5, 0.0, 0.0, 1.0]),
+        (0.5, [0.0, 0.5, 0.0, 1.0]),
+        (1.0, [0.0, 0.0, 0.5, 1.0]),
+    ];
+    wide.gradient = Some(Arc::new(gradient));
+    let wide = Arc::new(wide);
+
+    target.begin_stage();
+    for path in [&first_a, &first_b] {
+        target
+            .push_path(
+                path,
+                [0.0, 0.0],
+                scene_paint::clip::IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .unwrap();
+    }
+    let first = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!(first.path_gradients.start, 0);
+    assert_eq!(first.path_gradients.len, 2);
+    assert_eq!(first.path_gradient_stops.start, 0);
+    assert_eq!(first.path_gradient_stops.len, 20);
+    assert_eq!(first.path_gradient_stops.cap, 20);
+    assert_eq!(target.paths.gradients.pending()[0].stop_start, 0);
+    assert_eq!(target.paths.gradients.pending()[1].stop_start, 10);
+
+    target.begin_stage();
+    let second_a = trace_path(0.3);
+    let second_b = trace_path(0.4);
+    for path in [&wide, &second_a, &second_b] {
+        target
+            .push_path(
+                path,
+                [0.0, 0.0],
+                scene_paint::clip::IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .unwrap();
+    }
+    let second = target.commit_stage(first);
+    assert_eq!(second.path_gradients.start, 2);
+    assert_eq!(second.path_gradients.len, 3);
+    assert_eq!(second.path_gradients.cap, 4);
+    assert_eq!(second.path_gradient_stops.start, 20);
+    assert_eq!(second.path_gradient_stops.len, 35);
+    assert_eq!(second.path_gradient_stops.cap, 64);
+    for (index, stop_start) in [(2, 20), (3, 35), (4, 45)] {
+        assert_eq!(
+            target.paths.gradients.pending()[index].stop_start,
+            stop_start
+        );
+    }
+    let instances = target.paths.instances.pending();
+    assert_eq!(instances[2].gradient, 2);
+    assert_eq!(instances[3].gradient, 3);
+    assert_eq!(instances[4].gradient, 4);
+
+    target.release_bucket(second);
+    let reused = trace_path(0.6);
+    target.begin_stage();
+    target
+        .push_path(
+            &reused,
+            [0.0, 0.0],
+            scene_paint::clip::IDENTITY_AFFINE,
+            1.0,
+            FragmentClip::PASS,
+            None,
+            None,
+        )
+        .unwrap();
+    let third = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!(third.path_gradients.start, 0);
+    assert_eq!(third.path_gradient_stops.start, 0);
+    assert_eq!(third.path_instances.start, 0);
+}
+
+#[test]
+fn staged_polygon_clips_move_and_reuse_both_tables() {
+    let (device, _) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    target.begin_frame();
+
+    let polygon = |x: f32| {
+        let mut clip = FragmentClip::PASS;
+        clip.rect = [0.0, 0.0, 64.0, 64.0];
+        clip.polygon_count = 3;
+        clip.polygon[0] = [x, 0.0];
+        clip.polygon[1] = [x + 32.0, 0.0];
+        clip.polygon[2] = [x + 16.0, 32.0];
+        clip
+    };
+    let push = |target: &mut MeshPipelineTarget, clip| {
+        target
+            .push_stroke_with_path_length(
+                &[[0.0, 0.0], [8.0, 0.0]],
+                StrokeStyle {
+                    width: 2.0,
+                    widths: &[],
+                    cap: StrokeCap::Round,
+                    dash: &[],
+                    dash_offset: 0.0,
+                    colors: &[],
+                },
+                scene_paint::clip::IDENTITY_AFFINE,
+                [1.0; 4],
+                1.0,
+                clip,
+                0.0,
+            )
+            .unwrap()
+    };
+    let push_path = |target: &mut MeshPipelineTarget, mesh: &Arc<nana_ui_scene::PathMesh>, clip| {
+        target
+            .push_path(
+                mesh,
+                [0.0, 0.0],
+                scene_paint::clip::IDENTITY_AFFINE,
+                1.0,
+                clip,
+                None,
+                None,
+            )
+            .unwrap()
+    };
+
+    target.begin_stage();
+    push_path(&mut target, &trace_path(0.1), polygon(0.0));
+    push(&mut target, FragmentClip::PASS);
+    let first = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!(first.clips.start, 0);
+    assert_eq!(first.clips.len, 2);
+    assert_eq!(first.clips.cap, 2);
+    assert_eq!(first.clip_polygons.start, 0);
+    assert_eq!(first.clip_polygons.len, 1);
+    assert_eq!(first.clip_polygons.cap, 1);
+    assert_eq!(first.path_instances.start, 0);
+    assert_eq!(first.path_instances.len, 1);
+
+    target.begin_stage();
+    let second_a = trace_path(0.2);
+    let second_b = trace_path(0.3);
+    push_path(&mut target, &second_a, polygon(2.0));
+    push(&mut target, FragmentClip::PASS);
+    push_path(&mut target, &second_b, polygon(3.0));
+    let second = target.commit_stage(first);
+    assert_eq!(second.clips.start, 2);
+    assert_eq!(second.clips.len, 3);
+    assert_eq!(second.clips.cap, 4);
+    assert_eq!(second.clip_polygons.start, 1);
+    assert_eq!(second.clip_polygons.len, 2);
+    assert_eq!(second.clip_polygons.cap, 2);
+    assert_eq!(target.clips.pending()[2].clip_meta[1], 1);
+    assert_eq!(target.clips.pending()[3].clip_meta[1], u32::MAX);
+    assert_eq!(target.clips.pending()[4].clip_meta[1], 2);
+    assert_eq!(target.instances.pending()[0].clip_index, 3);
+    assert_eq!(second.path_instances.start, 1);
+    assert_eq!(second.path_instances.len, 2);
+    assert_eq!(target.paths.instances.pending()[1].clip_index, 2);
+    assert_eq!(target.paths.instances.pending()[2].clip_index, 4);
+
+    target.release_bucket(second);
+    target.begin_stage();
+    push_path(&mut target, &trace_path(0.4), polygon(4.0));
+    let third = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!(third.clips.start, 0);
+    assert_eq!(third.clip_polygons.start, 0);
+    assert_eq!(third.path_instances.start, 0);
 }
 
 /// Path instances past their slack beside a gradient table at its floor: the
@@ -1873,7 +2153,7 @@ fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/2048 0+128; batch rebuilt",
+            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
             "grow x1: ",
             "fewer x119: ",
             "fewer x1: replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
@@ -1882,8 +2162,8 @@ fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
     );
 }
 
-/// The target's bind group names the clip table and the gradient table: a
-/// frame that replaces either rebuilds it, drawing or not, and no other
+/// The target's bind group names the clip table and both gradient tables: a
+/// frame that replaces any of them rebuilds it, drawing or not, and no other
 /// frame does.
 #[cfg(test)]
 #[test]
@@ -1928,12 +2208,17 @@ fn the_bind_group_follows_the_clip_and_gradient_buffers() {
     assert!(
         group
             && events.contains("replace nana-ui.scene.triangle.clips")
-            && !events.contains("gradients"),
+            && !events.contains("gradient"),
         "{events}"
     );
     assert!(!rebound(&strokes(0, 1)).0);
     let (group, events) = rebound(&with_paths);
-    assert!(group && events.contains("replace nana-ui.scene.mesh.gradients"));
+    assert!(
+        group
+            && events.contains("replace nana-ui.scene.mesh.gradients")
+            && events.contains("replace nana-ui.scene.mesh.gradient_stops"),
+        "{events}"
+    );
     assert!(!rebound(&with_paths).0);
     // And a gradient table shrinking under strokes that still draw.
     rebound(&with_paths);
@@ -1946,7 +2231,9 @@ fn the_bind_group_follows_the_clip_and_gradient_buffers() {
     }
     let (group, events) = rebound(&few);
     assert!(
-        group && events.contains("replace nana-ui.scene.mesh.gradients"),
+        group
+            && events.contains("replace nana-ui.scene.mesh.gradients")
+            && events.contains("replace nana-ui.scene.mesh.gradient_stops"),
         "{events}"
     );
 }

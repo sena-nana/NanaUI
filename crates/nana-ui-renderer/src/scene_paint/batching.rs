@@ -501,7 +501,7 @@ pub(super) fn quad_painted_bounds(
 }
 
 /// Extend an open icon batch when the new run shares its atlas, scissor and
-/// vertex adjacency.
+/// instance adjacency.
 pub(super) fn push_icon_run(
     commands: &mut Vec<DrawCommand>,
     batching: &mut Batching,
@@ -514,7 +514,7 @@ pub(super) fn push_icon_run(
     if count == 0 {
         return;
     }
-    if icon::IconPipeline::slots_are_contiguous_vertices(icons, first, count)
+    if icon::IconPipeline::slots_are_contiguous_instances(icons, first, count)
         && let Some(target) = batching.target(commands, painted, |command| {
             matches!(command, DrawCommand::Icon { first: prev_first, count: prev_count, scissor: open }
                 if *open == scissor
@@ -537,7 +537,7 @@ pub(super) fn push_icon_run(
 }
 
 /// Extend an open icon batch when the new slot shares its atlas, scissor and
-/// vertex adjacency.
+/// instance adjacency.
 pub(super) fn push_icon(
     commands: &mut Vec<DrawCommand>,
     batching: &mut Batching,

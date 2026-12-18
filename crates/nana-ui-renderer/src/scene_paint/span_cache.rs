@@ -1410,7 +1410,7 @@ fn build_bucket_ops(
     let mut recorded_ops = Vec::with_capacity(planned.ops_range.len());
     let mut recorded_cmds = Vec::with_capacity(planned.ops_range.len());
 
-    let (q_start, iv_start, is_start, m_start, p_start) = if staged {
+    let (q_start, ii_start, is_start, m_start, p_start) = if staged {
         target_res.quads.begin_stage();
         IconPipeline::begin_stage(&mut target_res.icons, frame.dest_physical);
         target_res.meshes.begin_stage();
@@ -1422,7 +1422,7 @@ fn build_bucket_ops(
         target_res.meshes.mark_bucket_boundary();
         (
             target_res.quads.pending_len(),
-            IconPipeline::vertex_len(&target_res.icons),
+            IconPipeline::instance_len(&target_res.icons),
             IconPipeline::slot_len(&target_res.icons),
             target_res.meshes.pending_len(),
             target_res.meshes.path_instance_len(),
@@ -1529,7 +1529,7 @@ fn build_bucket_ops(
         (quad_span, icon_span, mesh_span)
     } else {
         let q_end = target_res.quads.pending_len();
-        let iv_end = IconPipeline::vertex_len(&target_res.icons);
+        let ii_end = IconPipeline::instance_len(&target_res.icons);
         let is_end = IconPipeline::slot_len(&target_res.icons);
         let m_end = target_res.meshes.pending_len();
         let p_end = target_res.meshes.path_instance_len();
@@ -1537,16 +1537,19 @@ fn build_bucket_ops(
             QuadBucketSpan {
                 instances: BufferSpan::contiguous(q_start, q_end.saturating_sub(q_start)),
                 paint: BufferSpan::default(),
+                paint_stops: BufferSpan::default(),
             },
             IconBucketSpan {
-                vertices: BufferSpan::contiguous(iv_start, iv_end.saturating_sub(iv_start)),
+                instances: BufferSpan::contiguous(ii_start, ii_end.saturating_sub(ii_start)),
                 slots: BufferSpan::contiguous(is_start, is_end.saturating_sub(is_start)),
             },
             MeshBucketSpan {
                 instances: BufferSpan::contiguous(m_start, m_end.saturating_sub(m_start)),
                 clips: BufferSpan::default(),
+                clip_polygons: BufferSpan::default(),
                 path_instances: BufferSpan::contiguous(p_start, p_end.saturating_sub(p_start)),
                 path_gradients: BufferSpan::default(),
+                path_gradient_stops: BufferSpan::default(),
             },
         )
     };

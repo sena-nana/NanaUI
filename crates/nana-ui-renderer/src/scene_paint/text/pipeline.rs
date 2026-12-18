@@ -51,7 +51,8 @@ pub(super) const CONTENT_COLOR: u32 = 1;
 pub(super) const INSTANCE_OWN_COLOR: u32 = 2;
 /// A [`CONTENT_COLOR`] glyph whose texels are subpixel coverage, not color.
 pub(super) const INSTANCE_SUBPIXEL: u32 = 4;
-/// The instance carries a linear authoring color in `linear_color`.
+/// The instance reads its linear authoring color from the parallel
+/// `text.linear-colors` table, indexed by arena slot.
 pub(super) const INSTANCE_LINEAR_COLOR: u32 = 8;
 /// Bits above these four are the run index.
 pub(super) const INSTANCE_RUN_SHIFT: u32 = 4;
@@ -80,7 +81,8 @@ const INITIAL_PRESENTATIONS: usize = 8;
 /// and the atlas sampling go before them.
 pub(in crate::scene_paint) const TEXT_STAGES: &str = super::super::wgsl::stripped!(
     r#"
-// One glyph, as `GlyphInstance` lays it out: 48 bytes.
+// One glyph, as `GlyphInstance` lays it out: 32 bytes. Extended linear
+// colors live in `text_linear_colors`, indexed by the glyph's arena slot.
 struct GlyphInstance {
     origin: vec2<i32>,
     dim: u32,
@@ -88,11 +90,13 @@ struct GlyphInstance {
     color: u32,
     control: u32,
     pad: vec2<u32>,
-    linear_color: vec4<f32>,
 }
 
 @group(0) @binding(3)
 var<storage, read> text_instances: array<GlyphInstance>;
+
+@group(0) @binding(5)
+var<storage, read> text_linear_colors: array<vec4<f32>>;
 
 struct VsIn {
     @builtin(vertex_index) vertex: u32,
@@ -170,7 +174,7 @@ fn vs_main(vertex: VsIn) -> VsOut {
     var color = run.color;
     if (input.control & 2u) != 0u {
         if (input.control & 8u) != 0u {
-            color = input.linear_color;
+            color = text_linear_colors[vertex.slot];
         } else {
             color = unpack_srgb(input.color);
         }
@@ -497,9 +501,10 @@ impl MotionClock {
     }
 }
 
-/// One glyph: 48 bytes, against the 60 a vertex-per-corner quad would cost.
-/// This compactness is the whole point of the instanced path, and keeping
-/// presentation out of it is what lets the bytes be retained across frames.
+/// One glyph: 32 bytes, against the 60 a vertex-per-corner quad would cost.
+/// Extended linear scRGB author colors live out of line, indexed by the glyph
+/// arena slot and uploaded only for instances whose control carries
+/// [`INSTANCE_LINEAR_COLOR`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(super) struct GlyphInstance {
@@ -514,11 +519,10 @@ pub(super) struct GlyphInstance {
     color: u32,
     /// `content | own-color | subpixel | linear-color | run << 4`.
     control: u32,
-    /// Explicit linear scRGB color storage. Kept out of legacy instances via
-    /// [`INSTANCE_LINEAR_COLOR`], while preserving extended channels.
     pad: [u32; 2],
-    pub(super) linear_color: [f32; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<GlyphInstance>() == 32);
 
 /// One text draw's presentation. 48 bytes; see the module docs.
 #[repr(C)]
@@ -607,6 +611,12 @@ fn text_layout_key() -> u64 {
             vertex_fragment,
         )
         .min_size(FX_WORD_BYTES),
+        nana_gpu::LogicalBinding::new(
+            5,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            vertex,
+        )
+        .min_size(LINEAR_COLOR_BYTES),
     ])
     .expect("text globals table")
     .layout_key();
@@ -651,6 +661,9 @@ pub(super) struct TextTargetGpu {
     /// draw's.
     instances: ManagedBuffer,
     instance_capacity: usize,
+    /// Optional linear scRGB per glyph, parallel to `instances`. Only slots
+    /// carrying [`INSTANCE_LINEAR_COLOR`] are ever written.
+    linear_colors: ManagedBuffer,
     /// The draw-order index table, bound as the per-instance vertex buffer.
     indices: ManagedBuffer,
     index_capacity: usize,
@@ -772,6 +785,12 @@ impl TextGpu {
                     vertex_fragment,
                 )
                 .min_size(FX_WORD_BYTES),
+                nana_gpu::LogicalBinding::new(
+                    5,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    vertex,
+                )
+                .min_size(LINEAR_COLOR_BYTES),
             ])
             .expect("text globals logical table is valid")
             .for_generation(policy.generation());
@@ -809,6 +828,7 @@ impl TextGpu {
                     // gets what it needs through the varyings.
                     storage_entry(3, wgpu::ShaderStages::VERTEX, INSTANCE_BYTES),
                     storage_entry(4, wgpu::ShaderStages::VERTEX_FRAGMENT, FX_WORD_BYTES),
+                    storage_entry(5, wgpu::ShaderStages::VERTEX, LINEAR_COLOR_BYTES),
                 ],
             })
         };
@@ -1187,7 +1207,15 @@ fn shade(input:VsOut)->TextShade {
                 target.instance_capacity,
                 Realloc::Unrecorded,
             );
-            target.allocations += 1;
+            LINEAR_COLORS.replace(
+                device,
+                work,
+                &mut target.linear_colors,
+                target.instance_capacity,
+                Realloc::Unrecorded,
+            );
+            // `instances` and `linear-colors` are two physical GPU buffers.
+            target.allocations += 2;
             rebind = true;
         }
         if frame.order_capacity != 0 && frame.order_capacity != target.index_capacity as u32 {
@@ -1214,7 +1242,8 @@ fn shade(input:VsOut)->TextShade {
         // passes that read the buffers.
         let instance_bytes: &[u8] = bytemuck::cast_slice(frame.staging);
         let index_bytes: &[u8] = bytemuck::cast_slice(frame.index_staging);
-        let staged = (instance_bytes.len() + index_bytes.len()) as u64;
+        let color_bytes: &[u8] = bytemuck::cast_slice(frame.linear_staging);
+        let staged = (instance_bytes.len() + index_bytes.len() + color_bytes.len()) as u64;
         if staged == 0 {
             if target
                 .staging_shrink
@@ -1244,16 +1273,22 @@ fn shade(input:VsOut)->TextShade {
                 )?;
                 Some((at, view))
             });
-            let [instances, indices] = match ring {
+            let [instances, indices, colors] = match ring {
                 Some((at, mut view)) => {
                     // One call: each has the fixed cost, however few bytes.
                     view.slice(..instance_bytes.len())
                         .copy_from_slice(instance_bytes);
-                    view.slice(instance_bytes.len()..)
+                    view.slice(instance_bytes.len()..instance_bytes.len() + index_bytes.len())
                         .copy_from_slice(index_bytes);
+                    view.slice(instance_bytes.len() + index_bytes.len()..)
+                        .copy_from_slice(color_bytes);
                     [
                         Some((target.staging.clone(), at)),
                         Some((target.staging.clone(), at + instance_bytes.len() as u64)),
+                        Some((
+                            target.staging.clone(),
+                            at + (instance_bytes.len() + index_bytes.len()) as u64,
+                        )),
                     ]
                 }
                 // A frame too large for the ring — the first one of a long
@@ -1263,7 +1298,7 @@ fn shade(input:VsOut)->TextShade {
                 // so neither is larger than the buffer it fills, which the
                 // device already allowed — the two together can be past
                 // `max_buffer_size`.
-                None => [instance_bytes, index_bytes].map(|part| {
+                None => [instance_bytes, index_bytes, color_bytes].map(|part| {
                     let source = one_off_staging(device, part, &mut bytes.lost)?;
                     target.allocations += 1;
                     Some((source, 0))
@@ -1287,6 +1322,16 @@ fn shade(input:VsOut)->TextShade {
                     frame.index_writes,
                     INDEX_BYTES,
                     &target.indices,
+                );
+            }
+            if let Some((source, at)) = colors {
+                bytes.instances += copy_writes(
+                    encoder,
+                    &source,
+                    at,
+                    frame.linear_writes,
+                    LINEAR_COLOR_BYTES,
+                    &target.linear_colors,
                 );
             }
         }
@@ -1452,6 +1497,8 @@ pub(super) struct FrameUpload<'a> {
     pub arena_capacity: u32,
     pub writes: &'a [ArenaWrite],
     pub staging: &'a [GlyphInstance],
+    pub linear_writes: &'a [ArenaWrite],
+    pub linear_staging: &'a [[f32; 4]],
     /// Index slots the draw order must hold, likewise.
     pub order_capacity: u32,
     pub index_writes: &'a [ArenaWrite],
@@ -1589,12 +1636,16 @@ fn build_text_pipeline_desc(
 }
 
 const INSTANCE_BYTES: u64 = std::mem::size_of::<GlyphInstance>() as u64;
+const LINEAR_COLOR_BYTES: u64 = std::mem::size_of::<[f32; 4]>() as u64;
 const FX_WORD_BYTES: u64 = 4;
 const INITIAL_FX_WORDS: usize = 64;
 const INDEX_BYTES: u64 = std::mem::size_of::<u32>() as u64;
 
 const INSTANCES: BufferKind =
     BufferKind::storage("nana-ui.scene.text.instances", INSTANCE_BYTES).with_usage(READ_BACK);
+const LINEAR_COLORS: BufferKind =
+    BufferKind::storage("nana-ui.scene.text.linear-colors", LINEAR_COLOR_BYTES)
+        .with_usage(READ_BACK);
 const INDICES: BufferKind =
     BufferKind::vertex("nana-ui.scene.text.indices", INDEX_BYTES).with_usage(READ_BACK);
 /// The ring is sized in bytes.
@@ -1747,7 +1798,7 @@ impl TextTargetGpu {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> (Vec<GlyphInstance>, Vec<u32>) {
+    ) -> (Vec<GlyphInstance>, Vec<u32>, Vec<[f32; 4]>) {
         let read = |source: &wgpu::Buffer| {
             let size = source.size();
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1779,6 +1830,7 @@ impl TextTargetGpu {
         (
             bytemuck::pod_collect_to_vec(&read(&self.instances)),
             bytemuck::pod_collect_to_vec(&read(&self.indices)),
+            bytemuck::pod_collect_to_vec(&read(&self.linear_colors)),
         )
     }
 
@@ -1825,6 +1877,7 @@ impl TextTargetGpu {
         let mut target = Self {
             instances: INSTANCES.create(device, INITIAL_INSTANCES),
             instance_capacity: INITIAL_INSTANCES,
+            linear_colors: LINEAR_COLORS.create(device, INITIAL_INSTANCES),
             indices: INDICES.create(device, INITIAL_INSTANCES),
             index_capacity: INITIAL_INSTANCES,
             staging: STAGING.create(device, MIN_STAGING as usize),
@@ -1881,6 +1934,10 @@ impl TextTargetGpu {
                     binding: 4,
                     resource: self.fx.buffer().as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: self.linear_colors.as_entire_binding(),
+                },
             ],
         })
     }
@@ -1914,7 +1971,6 @@ impl GlyphInstance {
         texel: [u32; 2],
         color: u32,
         control: u32,
-        linear_color: [f32; 4],
     ) -> Self {
         Self {
             origin,
@@ -1923,8 +1979,11 @@ impl GlyphInstance {
             color,
             control,
             pad: [0; 2],
-            linear_color,
         }
+    }
+
+    pub(super) fn uses_linear_color(&self) -> bool {
+        self.control & INSTANCE_LINEAR_COLOR != 0
     }
 
     /// Rebind this glyph to `run` without touching the geometry it resolved
@@ -2008,7 +2067,6 @@ impl GlyphInstance {
         color: 0,
         control: 0,
         pad: [0; 2],
-        linear_color: [0.0; 4],
     };
 }
 

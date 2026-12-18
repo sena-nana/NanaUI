@@ -61,29 +61,17 @@ fn icon_layout_key() -> u64 {
 /// confines UV to `[0, 1]` and the taps only leave the cell inside the last
 /// half texel.
 const CELL_GUTTER: u32 = 1;
-const INITIAL_VERTICES: usize = 256;
-const VERTICES: BufferKind = BufferKind::vertex(
-    "nana-ui.scene.icon.vertices",
-    std::mem::size_of::<IconVertex>() as u64,
+const INITIAL_INSTANCES: usize = 64;
+const INSTANCES: BufferKind = BufferKind::vertex(
+    "nana-ui.scene.icon.instances",
+    std::mem::size_of::<IconInstance>() as u64,
 );
-const VERTEX_CAPACITY: CapacityPolicy = CapacityPolicy {
-    floor: INITIAL_VERTICES,
+const INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_INSTANCES,
     slack: Slack::AtLeast(4),
 };
 #[cfg(test)]
 use super::util::SHRINK_IDLE_FRAMES;
-
-/// Vertex order of one icon quad, shared by [`IconPipeline::prepare`] and
-/// [`IconPipeline::repack`] so the two cannot disagree about which corner a
-/// vertex holds.
-const CORNER_UV: [[f32; 2]; 6] = [
-    [0.0, 0.0],
-    [1.0, 0.0],
-    [0.0, 1.0],
-    [1.0, 0.0],
-    [1.0, 1.0],
-    [0.0, 1.0],
-];
 
 /// The icon program's own stages; the colour maths goes before them.
 pub(super) const ICON_STAGES: &str = super::wgsl::stripped!(
@@ -104,16 +92,18 @@ var atlas: texture_2d<f32>;
 var atlas_sampler: sampler;
 
 struct VsIn {
-    @location(0) position: vec2<f32>,
-    @location(1) uv: vec2<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) clip_rect: vec4<f32>,
-    @location(4) clip_inv_abcd: vec4<f32>,
-    @location(5) clip_inv_ef: vec3<f32>,
-    @location(6) cell: vec4<f32>,
+    // The four transformed icon corners: tl/tr, then bl/br.
+    @location(0) top: vec4<f32>,
+    @location(1) bottom: vec4<f32>,
+    // Atlas cell minimum and maximum UV.
+    @location(2) uv_bounds: vec4<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) clip_rect: vec4<f32>,
+    @location(5) clip_inv_abcd: vec4<f32>,
+    @location(6) clip_inv_ef: vec3<f32>,
     @location(7) motion_abcd: vec4<f32>,
     @location(8) motion_ef: vec2<f32>,
-    @location(9) motion_origin: vec4<f32>,
+    @location(9) motion_origin: vec3<f32>,
     @location(10) motion_ids: vec2<u32>,
 }
 
@@ -135,18 +125,37 @@ struct VsOut {
 }
 
 @vertex
-fn vs_main(input: VsIn) -> VsOut {
+fn vs_main(input: VsIn, @builtin(vertex_index) vertex_index: u32) -> VsOut {
+    // The two triangles of one quad, in the same corner order the CPU uses
+    // to define the four transformed positions and normalized UV bounds.
+    let corner_ids = array<u32, 6>(0u, 1u, 2u, 1u, 3u, 2u);
+    let uv_corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    let xs = array<f32, 4>(input.top.x, input.top.z, input.bottom.x, input.bottom.z);
+    let ys = array<f32, 4>(input.top.y, input.top.w, input.bottom.y, input.bottom.w);
+    let quad_px = vec2<f32>(xs[corner_ids[vertex_index]], ys[corner_ids[vertex_index]]);
+    let uv = mix(
+        input.uv_bounds.xy,
+        input.uv_bounds.zw,
+        uv_corners[vertex_index],
+    );
     var out: VsOut;
-    var world_px = input.position;
-    if (input.motion_origin.w > 0.5) {
+    var world_px = quad_px;
+    if (input.motion_ids.x != 0u) {
         let composed = motion_compose_projective(
             input.motion_abcd,
             vec4<f32>(input.motion_ef, 0.0, 0.0),
             input.motion_origin.xy,
             motion_evaluate(input.motion_ids.x),
         );
-        let wx = composed.abcd.x * input.position.x + composed.abcd.z * input.position.y + composed.ef.x;
-        let wy = composed.abcd.y * input.position.x + composed.abcd.w * input.position.y + composed.ef.y;
+        let wx = composed.abcd.x * quad_px.x + composed.abcd.z * quad_px.y + composed.ef.x;
+        let wy = composed.abcd.y * quad_px.x + composed.abcd.w * quad_px.y + composed.ef.y;
         world_px = vec2<f32>(wx, wy) * input.motion_origin.z;
     }
     let motion_opacity = clamp(
@@ -155,13 +164,13 @@ fn vs_main(input: VsIn) -> VsOut {
         1.0,
     );
     out.position = globals.transform * vec4<f32>(world_px, 0.0, 1.0);
-    out.uv = input.uv;
+    out.uv = uv;
     out.color = vec4<f32>(input.color.rgb, input.color.a * motion_opacity);
     out.world_pos = world_px;
     out.clip_rect = input.clip_rect;
     out.clip_inv_abcd = input.clip_inv_abcd;
     out.clip_inv_ef = input.clip_inv_ef;
-    out.cell = input.cell;
+    out.cell = input.uv_bounds;
     out.corner_exponent = globals.corner_exponent;
     out.clip_motion_id = (input.motion_ids.y >> 16u) & 0xffffu;
     out.clip_scale = input.motion_origin.z;
@@ -243,19 +252,33 @@ struct Uniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct IconVertex {
-    position: [f32; 2],
-    uv: [f32; 2],
+struct IconInstance {
+    /// `tl`, `tr`, `bl`, `br`, already in the space the vertex and clip stages
+    /// use. Read as two `vec4`s by the vertex buffer layout.
+    corners: [[f32; 2]; 4],
+    /// Atlas cell minimum and maximum UV; the six vertex UVs and their clamp
+    /// bounds derive from it in the vertex stage.
+    uv_bounds: [f32; 4],
     color: [f32; 4],
     clip_rect: [f32; 4],
     clip_inv_abcd: [f32; 4],
     clip_inv_ef: [f32; 3],
-    cell: [f32; 4],
     motion_abcd: [f32; 4],
     motion_ef: [f32; 2],
-    motion_origin: [f32; 4],
+    motion_origin: [f32; 3],
     motion_ids: [u32; 2],
 }
+
+const _: () = assert!(std::mem::size_of::<IconInstance>() == 152);
+const _: () = assert!(std::mem::offset_of!(IconInstance, uv_bounds) == 32);
+const _: () = assert!(std::mem::offset_of!(IconInstance, color) == 48);
+const _: () = assert!(std::mem::offset_of!(IconInstance, clip_rect) == 64);
+const _: () = assert!(std::mem::offset_of!(IconInstance, clip_inv_abcd) == 80);
+const _: () = assert!(std::mem::offset_of!(IconInstance, clip_inv_ef) == 96);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_abcd) == 108);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_ef) == 124);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_origin) == 132);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_ids) == 144);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct AtlasKey {
@@ -294,29 +317,42 @@ struct Atlas {
 
 #[derive(Clone, Copy)]
 struct FrameSlot {
-    key: AtlasKey,
-    first_vertex: u32,
-    vertex_count: u32,
+    icon: usize,
+    px: u32,
+    first_instance: u32,
 }
 
 impl FrameSlot {
     const VACANT: Self = Self {
-        key: AtlasKey { icon: 0, px: 0 },
-        first_vertex: 0,
-        vertex_count: 0,
+        icon: 0,
+        px: 0,
+        first_instance: u32::MAX,
     };
+
+    fn is_live(self) -> bool {
+        self.first_instance != u32::MAX
+    }
+
+    fn key(self) -> AtlasKey {
+        AtlasKey {
+            icon: self.icon,
+            px: self.px,
+        }
+    }
 }
+
+const _: () = assert!(std::mem::size_of::<FrameSlot>() == 16);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::scene_paint) struct IconBucketSpan {
-    pub(super) vertices: BufferSpan,
+    pub(super) instances: BufferSpan,
     pub(super) slots: BufferSpan,
 }
 
 #[derive(Default)]
 struct IconStage {
     active: bool,
-    vertices: Vec<IconVertex>,
+    instances: Vec<IconInstance>,
     slots: Vec<FrameSlot>,
 }
 
@@ -390,7 +426,7 @@ fn try_icon_pipeline(
             primitive: 0,
             blend: 1,
             depth: 0,
-            vertex_layout: std::mem::size_of::<IconVertex>() as u64,
+            vertex_layout: std::mem::size_of::<IconInstance>() as u64,
         },
         device,
         "vs_main",
@@ -404,19 +440,19 @@ fn try_icon_pipeline(
                     module: vs_module,
                     entry_point: Some(vs_ep),
                     buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<IconVertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
+                        array_stride: std::mem::size_of::<IconInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array!(
-                            0 => Float32x2,
-                            1 => Float32x2,
+                            0 => Float32x4,
+                            1 => Float32x4,
                             2 => Float32x4,
                             3 => Float32x4,
                             4 => Float32x4,
-                            5 => Float32x3,
-                            6 => Float32x4,
+                            5 => Float32x4,
+                            6 => Float32x3,
                             7 => Float32x4,
                             8 => Float32x2,
-                            9 => Float32x4,
+                            9 => Float32x3,
                             10 => Uint32x2,
                         ),
                     })],
@@ -584,10 +620,10 @@ impl IconPipeline {
                 }],
             }),
             uniforms,
-            vertices: RetainedBuffer::new(device, VERTICES, VERTEX_CAPACITY, Realloc::Recorded),
+            instances: RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded),
             physical_size: [0; 2],
             frame_slots: Vec::new(),
-            vertex_arena: SpanArena::default(),
+            instance_arena: SpanArena::default(),
             slot_arena: SpanArena::default(),
             atlas_epoch: 0,
             stage: IconStage::default(),
@@ -600,12 +636,12 @@ impl IconPipeline {
     }
 
     pub(super) fn begin_frame(target: &mut IconPipelineTarget, physical_size: [u32; 2]) {
-        target.vertices.begin_frame();
+        target.instances.begin_frame();
         target.frame_slots.clear();
-        target.vertex_arena.reset();
+        target.instance_arena.reset();
         target.slot_arena.reset();
         target.stage.active = false;
-        target.stage.vertices.clear();
+        target.stage.instances.clear();
         target.stage.slots.clear();
         target.frame_keys.clear();
         target.exhausted = false;
@@ -613,14 +649,14 @@ impl IconPipeline {
     }
 
     pub(super) fn finish_cold_build(target: &mut IconPipelineTarget) {
-        target.vertex_arena.reset();
+        target.instance_arena.reset();
         target.slot_arena.reset();
     }
 
     pub(super) fn begin_stage(target: &mut IconPipelineTarget, physical_size: [u32; 2]) {
         target.physical_size = physical_size;
         target.stage.active = true;
-        target.stage.vertices.clear();
+        target.stage.instances.clear();
         target.stage.slots.clear();
         target.frame_keys.clear();
         target.exhausted = false;
@@ -631,14 +667,14 @@ impl IconPipeline {
         prev: IconBucketSpan,
     ) -> IconBucketSpan {
         target.stage.active = false;
-        let vertex_span = target.vertex_arena.commit(
-            target.vertices.pending_mut(),
-            IconVertex::zeroed(),
-            prev.vertices,
-            &target.stage.vertices,
+        let instance_span = target.instance_arena.commit(
+            target.instances.pending_mut(),
+            IconInstance::zeroed(),
+            prev.instances,
+            &target.stage.instances,
         );
         for slot in &mut target.stage.slots {
-            slot.first_vertex += vertex_span.start;
+            slot.first_instance += instance_span.start;
         }
         let slot_span = target.slot_arena.commit(
             &mut target.frame_slots,
@@ -651,10 +687,10 @@ impl IconPipeline {
             let end = start + prev.slots.cap as usize;
             target.frame_slots[start..end].fill(FrameSlot::VACANT);
         }
-        target.stage.vertices.clear();
+        target.stage.instances.clear();
         target.stage.slots.clear();
         IconBucketSpan {
-            vertices: vertex_span,
+            instances: instance_span,
             slots: slot_span,
         }
     }
@@ -666,11 +702,11 @@ impl IconPipeline {
             target.frame_slots[start..end].fill(FrameSlot::VACANT);
             target.slot_arena.release(span.slots);
         }
-        target.vertex_arena.release(span.vertices);
+        target.instance_arena.release(span.instances);
     }
 
     pub(super) fn needs_compact(target: &IconPipelineTarget) -> bool {
-        target.vertex_arena.needs_compact(target.vertices.len())
+        target.instance_arena.needs_compact(target.instances.len())
             || target.slot_arena.needs_compact(target.frame_slots.len())
     }
 
@@ -686,11 +722,11 @@ impl IconPipeline {
         }
     }
 
-    pub(super) fn vertex_len(target: &IconPipelineTarget) -> u32 {
+    pub(super) fn instance_len(target: &IconPipelineTarget) -> u32 {
         if target.stage.active {
-            target.stage.vertices.len() as u32
+            target.stage.instances.len() as u32
         } else {
-            target.vertices.len() as u32
+            target.instances.len() as u32
         }
     }
 
@@ -767,12 +803,12 @@ impl IconPipeline {
         let mut color = pack_paint_color(color);
         color[3] *= opacity;
         let clip = fragment_clip.for_physical_pixels(scale);
-        let first_vertex = if target.stage.active {
-            target.stage.vertices.len() as u32
+        let first_instance = if target.stage.active {
+            target.stage.instances.len() as u32
         } else {
-            target.vertices.len() as u32
+            target.instances.len() as u32
         };
-        let (quad_corners, motion_abcd, motion_ef, vertex_motion_origin) = if motion_ids.0 != 0 {
+        let (quad_corners, motion_abcd, motion_ef, instance_motion_origin) = if motion_ids.0 != 0 {
             let x = bounds.x + (bounds.width - extent) * 0.5;
             let y = bounds.y + (bounds.height - extent) * 0.5;
             (
@@ -784,40 +820,35 @@ impl IconPipeline {
                 ],
                 [affine[0], affine[1], affine[2], affine[3]],
                 [affine[4], affine[5]],
-                [motion_origin[0], motion_origin[1], scale, 1.0],
+                [motion_origin[0], motion_origin[1], scale],
             )
         } else {
             (
                 icon_quad(bounds, affine, persp, scale),
                 [1.0, 0.0, 0.0, 1.0],
                 [0.0, 0.0],
-                [0.0, 0.0, scale, 0.0],
+                [0.0, 0.0, scale],
             )
         };
-        let [tl, tr, bl, br] = quad_corners;
-        let positions = [tl, tr, bl, tr, br, bl];
-        for (position, corner) in positions.into_iter().zip(CORNER_UV) {
-            target.push_vertex(IconVertex {
-                position,
-                uv: uv_rect.at(corner),
-                cell: uv_rect.bounds(),
-                color,
-                clip_rect: clip.rect,
-                clip_inv_abcd: clip.inv_abcd,
-                clip_inv_ef: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius],
-                motion_abcd,
-                motion_ef,
-                motion_origin: vertex_motion_origin,
-                motion_ids: [
-                    motion_ids.0,
-                    (motion_ids.1 & 0xffff) | ((fragment_clip.motion_id & 0xffff) << 16),
-                ],
-            });
-        }
+        target.push_instance(IconInstance {
+            corners: quad_corners,
+            uv_bounds: uv_rect.bounds(),
+            color,
+            clip_rect: clip.rect,
+            clip_inv_abcd: clip.inv_abcd,
+            clip_inv_ef: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius],
+            motion_abcd,
+            motion_ef,
+            motion_origin: instance_motion_origin,
+            motion_ids: [
+                motion_ids.0,
+                (motion_ids.1 & 0xffff) | ((fragment_clip.motion_id & 0xffff) << 16),
+            ],
+        });
         let index = target.push_slot(FrameSlot {
-            key,
-            first_vertex,
-            vertex_count: 6,
+            icon: key.icon,
+            px: key.px,
+            first_instance,
         });
         Some(PreparedIcon { index })
     }
@@ -831,10 +862,10 @@ impl IconPipeline {
         work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
         self.maybe_shrink_atlas(target, device, queue, work);
-        if target.vertices.is_empty() {
-            if target.vertices.tick_idle(false) {
-                target.vertices.resize(device, work, 0, Resize::SnapToFit);
-                target.frame_slots.shrink_to(INITIAL_VERTICES / 6);
+        if target.instances.is_empty() {
+            if target.instances.tick_idle(false) {
+                target.instances.resize(device, work, 0, Resize::SnapToFit);
+                target.frame_slots.shrink_to(INITIAL_INSTANCES);
             }
             return;
         }
@@ -847,9 +878,9 @@ impl IconPipeline {
             .try_into()
             .expect("Uniforms byte size");
         target.uniforms.write_if_changed(queue, work, uniform_bytes);
-        let shrink_now = target.vertices.tick_shrink(false);
+        let shrink_now = target.instances.tick_shrink(false);
         target
-            .vertices
+            .instances
             .flush(device, queue, work, Resize::shrink_oversized_if(shrink_now));
     }
 
@@ -861,7 +892,7 @@ impl IconPipeline {
         corner_exponent: f32,
         work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
-        if target.frame_slots.iter().all(|slot| slot.vertex_count == 0) {
+        if target.frame_slots.iter().all(|slot| !slot.is_live()) {
             return;
         }
         let uniforms = Uniforms {
@@ -873,8 +904,10 @@ impl IconPipeline {
             .try_into()
             .expect("Uniforms byte size");
         target.uniforms.write_if_changed(queue, work, uniform_bytes);
-        if !target.vertices.is_current() {
-            target.vertices.flush(device, queue, work, Resize::GrowOnly);
+        if !target.instances.is_current() {
+            target
+                .instances
+                .flush(device, queue, work, Resize::GrowOnly);
         }
     }
 
@@ -926,7 +959,7 @@ impl IconPipeline {
 
     /// Whether `next` can extend a run that starts at `first` and holds
     /// `count` slots. Every glyph lives in the one shared atlas, so the only
-    /// requirement left is that the vertices are already adjacent in the
+    /// requirement left is that the instances are already adjacent in the
     /// shared buffer — a toolbar of distinct glyphs is one run.
     pub(super) fn can_extend_run(
         target: &IconPipelineTarget,
@@ -934,18 +967,20 @@ impl IconPipeline {
         count: usize,
         next: usize,
     ) -> bool {
-        let (Some(last), Some(candidate)) = (
-            target.frame_slots.get(first + count - 1),
-            target.frame_slots.get(next),
-        ) else {
+        let slots = if target.stage.active {
+            &target.stage.slots
+        } else {
+            &target.frame_slots
+        };
+        let (Some(last), Some(candidate)) = (slots.get(first + count - 1), slots.get(next)) else {
             return false;
         };
-        last.first_vertex + last.vertex_count == candidate.first_vertex
+        candidate.is_live() && last.first_instance.checked_add(1) == Some(candidate.first_instance)
     }
 
     /// True when slots `[first .. first + count)` sit in strictly consecutive
-    /// `frame_slots` AND point to strictly contiguous vertex runs in `vertices`.
-    pub(super) fn slots_are_contiguous_vertices(
+    /// `frame_slots` AND point to strictly contiguous instance runs.
+    pub(super) fn slots_are_contiguous_instances(
         target: &IconPipelineTarget,
         first: usize,
         count: usize,
@@ -953,15 +988,20 @@ impl IconPipeline {
         if count == 0 {
             return false;
         }
-        let Some(slots) = target.frame_slots.get(first..first + count) else {
+        let all_slots = if target.stage.active {
+            &target.stage.slots
+        } else {
+            &target.frame_slots
+        };
+        let Some(slots) = all_slots.get(first..first + count) else {
             return false;
         };
-        if slots[0].vertex_count == 0 {
+        if !slots[0].is_live() {
             return false;
         }
         slots.windows(2).all(|pair| {
-            pair[1].vertex_count > 0
-                && pair[0].first_vertex + pair[0].vertex_count == pair[1].first_vertex
+            pair[1].is_live()
+                && pair[0].first_instance.checked_add(1) == Some(pair[1].first_instance)
         })
     }
 
@@ -984,11 +1024,14 @@ impl IconPipeline {
         ) else {
             return;
         };
-        let end = last.first_vertex + last.vertex_count;
+        if !head.is_live() || !last.is_live() {
+            return;
+        }
+        let end = last.first_instance + 1;
         let Some(atlas) = &target.atlas else {
             return;
         };
-        if end <= head.first_vertex {
+        if end <= head.first_instance {
             return;
         }
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
@@ -996,8 +1039,8 @@ impl IconPipeline {
         pass.set_bind_group(0, &target.uniform_bind_group, &[]);
         pass.set_bind_group(1, &atlas.bind_group, &[]);
         pass.set_bind_group(2, motion, &[]);
-        pass.set_vertex_buffer(0, target.vertices.buffer().slice(..));
-        pass.draw(head.first_vertex..end, 0..1);
+        pass.set_vertex_buffer(0, target.instances.buffer().slice(..));
+        pass.draw(0..6, head.first_instance..end);
         if let Some(work) = gpu_work {
             work.record_draw_batch();
             work.record_draw_call();
@@ -1122,8 +1165,8 @@ impl IconPipeline {
         target.atlas_shrink.reset();
         if target.stage.active {
             for slot in &target.frame_slots {
-                if slot.vertex_count > 0 {
-                    target.frame_keys.insert(slot.key);
+                if slot.is_live() {
+                    target.frame_keys.insert(slot.key());
                 }
             }
         }
@@ -1208,34 +1251,47 @@ impl IconPipeline {
         true
     }
 
-    /// Rewrite the UVs of vertices already emitted this frame. A repack moves
-    /// every cell, and those vertices still name the old ones.
+    /// Rewrite the UV bounds of instances already emitted this frame. A repack
+    /// moves every cell, and those instances still name the old ones.
     fn patch_frame_uvs(target: &mut IconPipelineTarget) {
         let IconPipelineTarget {
             frame_slots,
             entries,
-            vertices,
+            instances,
+            stage,
             atlas,
             ..
         } = target;
         let Some(atlas) = atlas else {
             return;
         };
-        let pending_vertices = vertices.pending_mut();
+        let pending_instances = instances.pending_mut();
         for slot in frame_slots.iter() {
-            if slot.vertex_count == 0 {
+            if !slot.is_live() {
                 continue;
             }
-            let Some(entry) = entries.get(&slot.key) else {
+            let Some(entry) = entries.get(&slot.key()) else {
                 continue;
             };
             let uv_rect = UvRect::of(entry, atlas.edge);
-            let first = slot.first_vertex as usize;
-            for (offset, corner) in CORNER_UV.iter().enumerate() {
-                if let Some(vertex) = pending_vertices.get_mut(first + offset) {
-                    vertex.uv = uv_rect.at(*corner);
-                    vertex.cell = uv_rect.bounds();
-                }
+            let first = slot.first_instance as usize;
+            if let Some(instance) = pending_instances.get_mut(first) {
+                instance.uv_bounds = uv_rect.bounds();
+            }
+        }
+        let IconStage {
+            slots,
+            instances: stage_instances,
+            ..
+        } = stage;
+        for slot in slots.iter() {
+            let Some(entry) = entries.get(&slot.key()) else {
+                continue;
+            };
+            let uv_rect = UvRect::of(entry, atlas.edge);
+            let first = slot.first_instance as usize;
+            if let Some(instance) = stage_instances.get_mut(first) {
+                instance.uv_bounds = uv_rect.bounds();
             }
         }
     }
@@ -1311,13 +1367,6 @@ impl UvRect {
     fn bounds(self) -> [f32; 4] {
         let [x, y] = self.origin;
         [x, y, x + self.size[0], y + self.size[1]]
-    }
-
-    fn at(self, corner: [f32; 2]) -> [f32; 2] {
-        [
-            self.origin[0] + corner[0] * self.size[0],
-            self.origin[1] + corner[1] * self.size[1],
-        ]
     }
 }
 
@@ -1478,7 +1527,7 @@ mod tests {
             .expect("icon should be prepared");
         let mut expected = pack_paint_color(color);
         expected[3] *= 0.5;
-        assert_eq!(target.vertices.pending()[0].color, expected);
+        assert_eq!(target.instances.pending()[0].color, expected);
     }
 
     fn ink_bbox(rgba: &[u8], px: u32) -> (u32, u32, u32, u32) {
@@ -1500,19 +1549,19 @@ mod tests {
         (min_x as u32, min_y as u32, max_x as u32, max_y as u32)
     }
 
-    /// What the vertex buffer costs a frame, by the sink's own count: a
+    /// What the instance buffer costs a frame, by the sink's own count: a
     /// replacement when it grows, when it has sat oversized for a shrink
-    /// window, and when the target has drawn nothing for one; every vertex
+    /// window, and when the target has drawn nothing for one; every instance
     /// after a replacement, the changed ones otherwise, none on a frame like
     /// the last.
     #[test]
-    fn the_vertex_buffer_is_replaced_and_written_only_as_frames_need() {
+    fn the_instance_buffer_is_replaced_and_written_only_as_frames_need() {
         use crate::gpu_work::GpuWorkSink;
 
         let (device, queue) = crate::scene_paint::tests::test_device();
         let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
         let mut target = pipeline.new_target(&device);
-        const VERTEX: usize = std::mem::size_of::<IconVertex>();
+        const INSTANCE: usize = std::mem::size_of::<IconInstance>();
         const UNIFORMS: usize = std::mem::size_of::<Uniforms>();
         // One glyph at one size: the sheet is placed once, outside the sink.
         // `tinted` paints one icon another color.
@@ -1542,26 +1591,27 @@ mod tests {
             (work.gpu_upload_bytes, work.gpu_buffer_reallocations)
         };
 
-        // The first frame owes the uniforms and every vertex.
-        assert_eq!(frame(10, None), (UNIFORMS + 60 * VERTEX, 0));
+        // The first frame owes the uniforms and every instance.
+        assert_eq!(frame(10, None), (UNIFORMS + 10 * INSTANCE, 0));
         assert_eq!(frame(10, None), (0, 0));
-        // 600 vertices outgrow the first 256: a new buffer holds none of them.
-        assert_eq!(frame(100, None), (600 * VERTEX, 1));
+        // 100 instances outgrow the initial 64: a new buffer holds none of them.
+        assert_eq!(frame(100, None), (100 * INSTANCE, 1));
         assert_eq!(frame(100, None), (0, 0));
-        // The colors of one icon's six vertices, widened to the blocks they
-        // touch and joined into one write.
-        let color = std::mem::offset_of!(IconVertex, color);
-        let first = (300 * VERTEX + color) / 64 * 64;
-        let end = (305 * VERTEX + color + 16).div_ceil(64) * 64;
+        // One icon's color, widened to the blocks it touches.
+        let color = std::mem::offset_of!(IconInstance, color);
+        let first = (50 * INSTANCE + color) / 64 * 64;
+        let end = (50 * INSTANCE + color + 16).div_ceil(64) * 64;
         assert_eq!(frame(100, Some(50)), (end - first, 0));
         assert_eq!(frame(100, None), (end - first, 0));
 
-        // 1024 is four times what 60 vertices are given: oversized, and kept
-        // for a window in which the 60 it already holds cost nothing.
+        // 200 instances grow to 256, four times what a 10-icon frame is
+        // given: oversized, and kept for a window in which the 10 it already
+        // holds cost nothing.
+        assert_eq!(frame(200, None), (200 * INSTANCE, 1));
         for idle in 1..SHRINK_IDLE_FRAMES {
             assert_eq!(frame(10, None), (0, 0), "oversized frame {idle}");
         }
-        assert_eq!(frame(10, None), (60 * VERTEX, 1));
+        assert_eq!(frame(10, None), (10 * INSTANCE, 1));
         assert_eq!(frame(10, None), (0, 0));
 
         // A frame without icons writes nothing and forgets nothing.
@@ -1569,9 +1619,9 @@ mod tests {
         assert_eq!(frame(10, None), (0, 0));
 
         // A target that stops drawing gives a grown buffer back after the
-        // same window, without a write: 512 is inside the slack of a frame
+        // same window, without a write: 128 is inside the slack of a frame
         // needing nothing, and still more than such a frame is given.
-        assert_eq!(frame(50, None), (300 * VERTEX, 1));
+        assert_eq!(frame(80, None), (80 * INSTANCE, 1));
         for idle in 1..SHRINK_IDLE_FRAMES {
             assert_eq!(frame(0, None), (0, 0), "idle frame {idle}");
         }
@@ -1580,12 +1630,203 @@ mod tests {
             assert_eq!(frame(0, None), (0, 0));
         }
         // What it draws next goes into the buffer that replaced it.
-        assert_eq!(frame(10, None), (60 * VERTEX, 0));
+        assert_eq!(frame(10, None), (10 * INSTANCE, 0));
+    }
+
+    #[test]
+    fn five_hundred_icons_upload_one_152_byte_instance_each() {
+        use crate::gpu_work::GpuWorkSink;
+
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        IconPipeline::begin_frame(&mut target, [640, 64]);
+        for index in 0..500 {
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(index as f32 * 5.0, 4.0, 4.0, 4.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icons::Close,
+                    nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.8, 1.0]),
+                    1.0,
+                    FragmentClip::PASS,
+                )
+                .expect("icon should be prepared");
+        }
+        assert_eq!(target.instances.pending().len(), 500);
+        assert!(target.frame_slots.iter().all(|slot| slot.is_live()));
+
+        let sink = GpuWorkSink::new();
+        pipeline.upload(&mut target, &device, &queue, 2.0, Some(&sink));
+        let work = sink.snapshot();
+        assert_eq!(
+            work.gpu_upload_bytes,
+            std::mem::size_of::<Uniforms>() + 500 * std::mem::size_of::<IconInstance>()
+        );
+        assert_eq!(
+            work.gpu_upload_bytes,
+            std::mem::size_of::<Uniforms>() + 76_000
+        );
+        assert_eq!(work.gpu_buffer_reallocations, 1);
+        assert_eq!(target.instances.capacity(), 512);
+        assert_eq!(
+            target.instances.capacity() * std::mem::size_of::<IconInstance>(),
+            77_824
+        );
+        assert!(target.frame_slots.capacity() >= 500);
+        assert_eq!(
+            target.frame_slots.capacity() * std::mem::size_of::<FrameSlot>(),
+            target.frame_slots.capacity() * 16
+        );
+    }
+
+    #[test]
+    fn a_staged_repack_updates_instances_already_emitted_in_the_stage() {
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        IconPipeline::begin_frame(&mut target, [512, 512]);
+
+        // Leave rows of every size unavailable so a later large icon has to
+        // rebuild the sheet after three small icons are already staged.
+        let rgba = vec![255u8; 100 * 100 * 4];
+        assert!(pipeline.insert(
+            &mut target,
+            &device,
+            &queue,
+            AtlasKey {
+                icon: usize::MAX - 1,
+                px: 100,
+            },
+            100,
+            Icons::Close,
+            &rgba,
+        ));
+
+        IconPipeline::begin_stage(&mut target, [512, 512]);
+        let epoch = IconPipeline::atlas_epoch(&target);
+        for index in 0..3 {
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(index as f32 * 5.0, 0.0, 4.0, 4.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icons::Close,
+                    nana_ui_core::PaintColor::srgb([1.0; 4]),
+                    1.0,
+                    FragmentClip::PASS,
+                )
+                .expect("small staged icon");
+        }
+        pipeline
+            .prepare(
+                &mut target,
+                &device,
+                &queue,
+                LogicalRect::from_xywh(0.0, 0.0, 80.0, 80.0),
+                clip::IDENTITY_AFFINE,
+                [0.0; 2],
+                1.0,
+                Icons::Add,
+                nana_ui_core::PaintColor::srgb([1.0; 4]),
+                1.0,
+                FragmentClip::PASS,
+            )
+            .expect("the large icon repacks after the small ones");
+
+        assert_ne!(IconPipeline::atlas_epoch(&target), epoch);
+        assert_eq!(target.stage.instances.len(), 4);
+        let edge = target.atlas.as_ref().expect("repacked atlas").edge;
+        for slot in &target.stage.slots {
+            let entry = target
+                .entries
+                .get(&slot.key())
+                .expect("staged key survives the repack");
+            let expected = UvRect::of(entry, edge).bounds();
+            assert_eq!(
+                target.stage.instances[slot.first_instance as usize].uv_bounds, expected,
+                "a repack must update every staged instance, not only committed slots"
+            );
+        }
+    }
+
+    #[test]
+    fn staged_icons_read_stage_slots_and_batch_one_draw() {
+        use crate::scene_paint::batching::{Batching, push_icon_run};
+        use crate::scene_paint::core::DrawCommand;
+
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        IconPipeline::begin_frame(&mut target, [128, 64]);
+        IconPipeline::begin_stage(&mut target, [128, 64]);
+        for index in 0..3 {
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(index as f32 * 8.0, 4.0, 4.0, 4.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icons::Close,
+                    nana_ui_core::PaintColor::srgb([1.0; 4]),
+                    1.0,
+                    FragmentClip::PASS,
+                )
+                .expect("staged icon");
+        }
+        assert!(IconPipeline::slots_are_contiguous_instances(&target, 0, 3));
+        assert!(IconPipeline::can_extend_run(&target, 0, 2, 2));
+
+        let scissor = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: 64,
+        };
+        let mut commands = Vec::new();
+        let mut batching = Batching::default();
+        for index in 0..3 {
+            push_icon_run(
+                &mut commands,
+                &mut batching,
+                &target,
+                index,
+                1,
+                scissor,
+                PhysicalRect {
+                    x: index as u32 * 8,
+                    y: 4,
+                    width: 4,
+                    height: 4,
+                },
+            );
+        }
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(
+            commands[0],
+            DrawCommand::Icon {
+                first: 0,
+                count: 3,
+                ..
+            }
+        ));
     }
 
     /// The slots a frame's icons are drawn from are sized by its busiest
     /// frame; a target that stops drawing gives that room back with the
-    /// vertex buffer.
+    /// instance buffer.
     #[test]
     fn an_idle_target_gives_back_the_room_of_its_frame_slots() {
         let (device, queue) = crate::scene_paint::tests::test_device();
@@ -1618,12 +1859,12 @@ mod tests {
         }
         IconPipeline::begin_frame(&mut target, [640, 64]);
         pipeline.upload(&mut target, &device, &queue, 2.0, None);
-        assert!(target.frame_slots.capacity() <= INITIAL_VERTICES / 6);
+        assert!(target.frame_slots.capacity() <= INITIAL_INSTANCES);
     }
 
     /// Every glyph shares one sheet now, so capacity is area rather than an
     /// entry count. When the sheet fills, the glyphs this frame already
-    /// emitted vertices for must survive and the idle ones must go — the
+    /// emitted instances for must survive and the idle ones must go — the
     /// repack is the eviction policy.
     #[test]
     fn a_full_sheet_keeps_this_frames_glyphs_and_drops_the_idle_ones() {
@@ -1787,10 +2028,10 @@ mod tests {
 pub(super) struct IconPipelineTarget {
     uniform_bind_group: wgpu::BindGroup,
     uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
-    vertices: RetainedBuffer<IconVertex>,
+    instances: RetainedBuffer<IconInstance>,
     physical_size: [u32; 2],
     frame_slots: Vec<FrameSlot>,
-    vertex_arena: SpanArena,
+    instance_arena: SpanArena,
     slot_arena: SpanArena,
     atlas_epoch: u64,
     stage: IconStage,
@@ -1802,11 +2043,11 @@ pub(super) struct IconPipelineTarget {
 }
 
 impl IconPipelineTarget {
-    fn push_vertex(&mut self, vertex: IconVertex) {
+    fn push_instance(&mut self, instance: IconInstance) {
         if self.stage.active {
-            self.stage.vertices.push(vertex);
+            self.stage.instances.push(instance);
         } else {
-            self.vertices.push(vertex);
+            self.instances.push(instance);
         }
     }
 

@@ -4,17 +4,13 @@
 // identity + viewport 1 keeps 1 logical px (GraphCanvas 1.6px covering).
 const STROKE_AA_FRINGE: f32 = 1.0;
 
-// Unique clips interned on the CPU; instances store an index.
-// `inv_ef_radius.w` is polygon vertex count; `poly0..3` pack ≤8 clip-path
-// vertices in rect-local space (same as dest `FragmentClip`).
+// Unique clip headers interned on the CPU; instances store an index.
+// `inv_ef_radius.w` is polygon vertex count and `clip_meta.y` names the
+// optional polygon row. Rectangles, rounded clips and ellipses allocate none.
 struct GpuClip {
     rect: vec4<f32>,
     inv_abcd: vec4<f32>,
     inv_ef_radius: vec4<f32>,
-    poly0: vec4<f32>,
-    poly1: vec4<f32>,
-    poly2: vec4<f32>,
-    poly3: vec4<f32>,
     clip_meta: vec4<u32>,
 }
 
@@ -24,6 +20,46 @@ struct ClipPalette {
 
 @group(0) @binding(1)
 var<storage, read> clip_palette: ClipPalette;
+
+// Four `vec4`s per polygon clip, packing ≤8 rect-local vertices.
+@group(0) @binding(4)
+var<storage, read> clip_polygons: array<vec4<f32>>;
+
+fn mesh_clip_coverage(
+    world: vec2<f32>,
+    clip: GpuClip,
+    rect: vec4<f32>,
+    radii: vec4<f32>,
+    pixels_per_world: f32,
+    corner_exponent: f32,
+) -> f32 {
+    let count = u32(clip.inv_ef_radius.w);
+    var poly0 = vec4<f32>(0.0);
+    var poly1 = vec4<f32>(0.0);
+    var poly2 = vec4<f32>(0.0);
+    var poly3 = vec4<f32>(0.0);
+    if count >= 3u {
+        let start = clip.clip_meta.y;
+        poly0 = clip_polygons[start];
+        poly1 = clip_polygons[start + 1u];
+        poly2 = clip_polygons[start + 2u];
+        poly3 = clip_polygons[start + 3u];
+    }
+    return fragment_clip_coverage_radii(
+        world,
+        rect,
+        clip.inv_abcd,
+        clip.inv_ef_radius.xy,
+        radii,
+        count,
+        poly0,
+        poly1,
+        poly2,
+        poly3,
+        pixels_per_world,
+        corner_exponent,
+    );
+}
 
 struct SolidInstanceInput {
     @location(0) color: vec4<f32>,
@@ -295,17 +331,11 @@ fn stroke_clip_and_distance(input: SolidVertexOutput) -> vec2<f32> {
             clip_radii = clip_eval.radii;
         }
     }
-    let cover = fragment_clip_coverage_radii(
+    let cover = mesh_clip_coverage(
         input.world_pos,
+        clip,
         clip_rect,
-        clip.inv_abcd,
-        clip.inv_ef_radius.xy,
         clip_radii,
-        u32(clip.inv_ef_radius.w),
-        clip.poly0,
-        clip.poly1,
-        clip.poly2,
-        clip.poly3,
         input.pixel_scale,
         input.corner_exponent,
     );

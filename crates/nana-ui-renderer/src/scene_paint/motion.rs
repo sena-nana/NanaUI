@@ -731,7 +731,7 @@ fn readback_motion(
 /// the renderer. Motion values are small, but handling subnormals and infinities
 /// keeps this helper correct for every shader result.
 #[cfg(test)]
-fn f16_to_f32(bits: u16) -> f32 {
+pub(super) fn f16_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits & 0x8000) << 16;
     let exponent = (bits >> 10) & 0x1f;
     let fraction = u32::from(bits & 0x03ff);

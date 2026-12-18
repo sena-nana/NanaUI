@@ -59,6 +59,16 @@ fn mesh_layout_key() -> u64 {
             LogicalBindingType::StorageBuffer { read_only: true },
             MESH_FRAGMENT,
         ),
+        LogicalBinding::new(
+            3,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            MESH_FRAGMENT,
+        ),
+        LogicalBinding::new(
+            4,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            MESH_FRAGMENT,
+        ),
     ])
     .expect("mesh table")
     .layout_key()
@@ -66,7 +76,7 @@ fn mesh_layout_key() -> u64 {
         ^ pattern_layout_key().rotate_left(29)
 }
 
-/// GPU clip record. Matches `GpuClip` in `triangle_solid.wgsl`.
+/// Inline clip record used by the chart uniform.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(super) struct GpuClip {
@@ -81,16 +91,16 @@ pub(super) struct GpuClip {
     clip_meta: [u32; 4],
 }
 
-pub(super) const GPU_CLIP_BYTES: usize = std::mem::size_of::<GpuClip>();
-const _: () = assert!(GPU_CLIP_BYTES == 128);
-
-/// Bit-exact intern key: every `GpuClip` float as native `to_bits` (128 bytes).
-/// `PartialEq` would collapse `-0.0` with `0.0` and treat NaNs as never-equal.
-pub(super) type ClipInternKey = [u32; 32];
+const _: () = assert!(std::mem::size_of::<GpuClip>() == 128);
 
 impl GpuClip {
+    #[cfg_attr(not(feature = "charts"), allow(dead_code))]
     pub(super) fn from_fragment(clip: FragmentClip) -> Self {
-        let polys = super::clip::pack_polygon(&clip.polygon, clip.polygon_count);
+        let polygon = if clip.polygon_count >= 3 {
+            super::clip::pack_polygon(&clip.polygon, clip.polygon_count)
+        } else {
+            [[0.0; 4]; 4]
+        };
         Self {
             rect: clip.rect,
             inv_abcd: clip.inv_abcd,
@@ -100,12 +110,79 @@ impl GpuClip {
                 clip.corner_radius,
                 f32::from(clip.polygon_count),
             ],
-            poly0: polys[0],
-            poly1: polys[1],
-            poly2: polys[2],
-            poly3: polys[3],
+            poly0: polygon[0],
+            poly1: polygon[1],
+            poly2: polygon[2],
+            poly3: polygon[3],
             clip_meta: [clip.motion_id, 0, 0, 0],
         }
+    }
+}
+
+/// Retained mesh clip header. Matches `GpuClip` in `triangle_solid.wgsl`;
+/// polygon vertices live in a separate table because rectangles, rounded
+/// clips and ellipses never read them.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct GpuClipHeader {
+    rect: [f32; 4],
+    inv_abcd: [f32; 4],
+    /// `xyz` = clip inverse e/f + corner radius; `w` = polygon vertex count.
+    inv_ef_radius: [f32; 4],
+    /// `x` = clip motion id; `y` = first polygon row for polygon clips.
+    clip_meta: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuClipHeader>() == 64);
+#[cfg(test)]
+pub(super) const GPU_CLIP_BYTES: usize = std::mem::size_of::<GpuClipHeader>();
+
+/// A clip before storage-slot assignment. Its 128-byte exact layout remains
+/// the interning key, including the polygon data for polygonal clips.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct PackedClip {
+    pub(super) header: GpuClipHeader,
+    pub(super) polygon: [[f32; 4]; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<PackedClip>() == 128);
+
+/// Bit-exact intern key: every `PackedClip` float as native `to_bits` (128
+/// bytes).
+/// `PartialEq` would collapse `-0.0` with `0.0` and treat NaNs as never-equal.
+pub(super) type ClipInternKey = [u32; 32];
+
+impl PackedClip {
+    pub(super) fn from_fragment(clip: FragmentClip) -> Self {
+        let polygon = if clip.polygon_count >= 3 {
+            super::clip::pack_polygon(&clip.polygon, clip.polygon_count)
+        } else {
+            [[0.0; 4]; 4]
+        };
+        Self {
+            header: GpuClipHeader {
+                rect: clip.rect,
+                inv_abcd: clip.inv_abcd,
+                inv_ef_radius: [
+                    clip.inv_ef[0],
+                    clip.inv_ef[1],
+                    clip.corner_radius,
+                    f32::from(clip.polygon_count),
+                ],
+                clip_meta: [
+                    clip.motion_id,
+                    if clip.polygon_count >= 3 { 0 } else { u32::MAX },
+                    0,
+                    0,
+                ],
+            },
+            polygon,
+        }
+    }
+
+    pub(super) fn has_polygon(&self) -> bool {
+        self.header.inv_ef_radius[3] >= 3.0
     }
 }
 
@@ -134,7 +211,7 @@ mod stroke;
 mod tests;
 
 pub(super) use arena::{PathBuffers, PathRange};
-pub(super) use gradient::GpuGradient;
+pub(super) use gradient::PackedGradient;
 #[cfg(test)]
 pub(super) use pipeline::bind_pattern_for_test;
 pub(super) use pipeline::{MeshBucketSpan, MeshPipeline, MeshPipelineTarget};

@@ -66,6 +66,171 @@ const _: () = assert!(std::mem::align_of::<QuadPaintData>() == 4);
 const _: () =
     assert!(std::mem::size_of::<PaintInternKey>() == std::mem::size_of::<QuadPaintData>());
 
+/// The retained GPU row. Stop arrays live in the shared `quad_paint_stops`
+/// table, five `f32`s per gradient stop (`offset, rgba`) and two per mask
+/// stop (`offset, alpha`). The two start words index that table.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub(in crate::scene_paint) struct GpuQuadPaint {
+    pub(super) flags: u32,
+    pub(super) grad_angle: f32,
+    pub(super) grad_stop_count: u32,
+    pub(super) mask_stop_count: u32,
+    pub(super) mask_angle: f32,
+    pub(super) polygon_count: u32,
+    pub(super) url_tex_index: u32,
+    pub(super) url_fit: u32,
+    pub(super) filter_b: f32,
+    pub(super) filter_s: f32,
+    pub(super) filter_c: f32,
+    pub(super) filter_hue: f32,
+    /// Low 31 bits index the stop pool; bit 31 stores the radial-shape flag.
+    pub(super) grad_stop_start: u32,
+    /// Low 31 bits index the stop pool; bit 31 stores the radial-shape flag.
+    pub(super) mask_stop_start: u32,
+    pub(super) grad_center_x: f32,
+    pub(super) grad_center_y: f32,
+    pub(super) clip_motion_id: u32,
+    pub(super) mask_center_x: f32,
+    pub(super) mask_center_y: f32,
+    pub(super) _pad_tail1: u32,
+    pub(super) outline_width: f32,
+    pub(super) border_styles: u32,
+    pub(super) filter_invert: f32,
+    pub(super) filter_opacity: f32,
+    pub(super) poly0: [f32; 4],
+    pub(super) poly1: [f32; 4],
+    pub(super) poly2: [f32; 4],
+    pub(super) poly3: [f32; 4],
+    pub(super) url_dest: [f32; 4],
+    pub(super) outline_color: [f32; 4],
+    pub(super) border_color_right: [f32; 4],
+    pub(super) border_color_bottom: [f32; 4],
+    pub(super) border_color_left: [f32; 4],
+    pub(super) presentation0: [f32; 4],
+    pub(super) presentation1: [f32; 4],
+    pub(super) target0: [f32; 4],
+    pub(super) target1: [f32; 4],
+    pub(super) url_src_uv: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuQuadPaint>() == 320);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, grad_stop_start) == 48);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, grad_center_x) == 56);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, outline_width) == 80);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, poly0) == 96);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, url_dest) == 160);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, outline_color) == 176);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, url_src_uv) == 304);
+
+/// Append this paint's variable stop data and return its fixed GPU row.
+pub(super) fn push_gpu_paint(paint: &QuadPaintData, stops: &mut Vec<f32>) -> GpuQuadPaint {
+    let grad_colors = [
+        paint.grad_stops0,
+        paint.grad_stops1,
+        paint.grad_stops2,
+        paint.grad_stops3,
+        paint.grad_stops4,
+        paint.grad_stops5,
+        paint.grad_stops6,
+        paint.grad_stops7,
+    ];
+    let grad_positions = [
+        paint.grad_pos[0],
+        paint.grad_pos[1],
+        paint.grad_pos[2],
+        paint.grad_pos[3],
+        paint.grad_pos2[0],
+        paint.grad_pos2[1],
+        paint.grad_pos2[2],
+        paint.grad_pos2[3],
+    ];
+    let grad_count = (paint.grad_stop_count as usize).min(8);
+    let grad_stop_start = u32::try_from(stops.len()).expect("quad stop pool fits u32")
+        | if paint.grad_radial_shape != 0 {
+            1 << 31
+        } else {
+            0
+        };
+    for index in 0..grad_count {
+        stops.push(grad_positions[index]);
+        stops.extend_from_slice(&grad_colors[index]);
+    }
+
+    let mask_alpha = [
+        paint.mask_alpha[0],
+        paint.mask_alpha[1],
+        paint.mask_alpha[2],
+        paint.mask_alpha[3],
+        paint.mask_alpha2[0],
+        paint.mask_alpha2[1],
+        paint.mask_alpha2[2],
+        paint.mask_alpha2[3],
+    ];
+    let mask_positions = [
+        paint.mask_pos[0],
+        paint.mask_pos[1],
+        paint.mask_pos[2],
+        paint.mask_pos[3],
+        paint.mask_pos2[0],
+        paint.mask_pos2[1],
+        paint.mask_pos2[2],
+        paint.mask_pos2[3],
+    ];
+    let mask_count = (paint.mask_stop_count as usize).min(8);
+    let mask_stop_start = u32::try_from(stops.len()).expect("quad stop pool fits u32")
+        | if paint.mask_radial_shape != 0 {
+            1 << 31
+        } else {
+            0
+        };
+    for index in 0..mask_count {
+        stops.push(mask_positions[index]);
+        stops.push(mask_alpha[index]);
+    }
+
+    GpuQuadPaint {
+        flags: paint.flags,
+        grad_angle: paint.grad_angle,
+        grad_stop_count: paint.grad_stop_count,
+        mask_stop_count: paint.mask_stop_count,
+        mask_angle: paint.mask_angle,
+        polygon_count: paint.polygon_count,
+        url_tex_index: paint.url_tex_index,
+        url_fit: paint.url_fit,
+        filter_b: paint.filter_b,
+        filter_s: paint.filter_s,
+        filter_c: paint.filter_c,
+        filter_hue: paint.filter_hue,
+        grad_stop_start,
+        mask_stop_start,
+        grad_center_x: paint.grad_center_x,
+        grad_center_y: paint.grad_center_y,
+        clip_motion_id: paint.clip_motion_id,
+        mask_center_x: paint.mask_center_x,
+        mask_center_y: paint.mask_center_y,
+        _pad_tail1: paint._pad_tail1,
+        outline_width: paint.outline_width,
+        border_styles: paint.border_styles,
+        filter_invert: paint.filter_invert,
+        filter_opacity: paint.filter_opacity,
+        poly0: paint.poly0,
+        poly1: paint.poly1,
+        poly2: paint.poly2,
+        poly3: paint.poly3,
+        url_dest: paint.url_dest,
+        outline_color: paint.outline_color,
+        border_color_right: paint.border_color_right,
+        border_color_bottom: paint.border_color_bottom,
+        border_color_left: paint.border_color_left,
+        presentation0: paint.presentation0,
+        presentation1: paint.presentation1,
+        target0: paint.target0,
+        target1: paint.target1,
+        url_src_uv: paint.url_src_uv,
+    }
+}
+
 impl QuadPipeline {
     pub(super) fn rebuild_url_bind_groups(
         &self,
@@ -74,7 +239,7 @@ impl QuadPipeline {
         url_cache: &UrlTextureCache,
     ) {
         // Every image bind group names the paint buffer, so none outlives it.
-        let paint = target.paint.generation();
+        let paint = target.binding_generation;
         if target.bound_paint != paint {
             target.bound_paint = paint;
             target.fallback_bind_group = None;
@@ -115,6 +280,7 @@ impl QuadPipeline {
             device,
             target.uniforms.buffer(),
             target.paint.buffer(),
+            target.paint_stops.buffer(),
             url_view,
             sampler,
         )
@@ -125,6 +291,7 @@ impl QuadPipeline {
         device: &wgpu::Device,
         uniforms: &wgpu::Buffer,
         paint_buffer: &wgpu::Buffer,
+        paint_stops: &wgpu::Buffer,
         url_view: &wgpu::TextureView,
         url_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
@@ -147,6 +314,10 @@ impl QuadPipeline {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(url_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: paint_stops.as_entire_binding(),
                 },
             ],
         })

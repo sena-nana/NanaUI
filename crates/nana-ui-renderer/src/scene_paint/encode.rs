@@ -391,6 +391,7 @@ pub(super) fn encode_ordered(
                             backdrop_dest.color_view(),
                             &request,
                             pipelines.quad_target.paint_buffer(),
+                            pipelines.quad_target.paint_stops_buffer(),
                             pipelines.quad_target.paint_buffer_generation(),
                             pipelines.motion,
                             Some(pipelines.gpu_work),

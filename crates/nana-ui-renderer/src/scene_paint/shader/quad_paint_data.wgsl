@@ -1,4 +1,5 @@
-// Shared QuadPaintData + stop/mask sampling. Bindings stay in the including shader.
+// Shared QuadPaintData metadata and gradient geometry. Stop sampling lives in
+// quad_paint_stops.wgsl for shaders that bind the stop pool.
 
 const PAINT_GRADIENT: u32 = 1u;
 const PAINT_MASK: u32 = 2u;
@@ -29,41 +30,26 @@ struct QuadPaintData {
     filter_s: f32,
     filter_c: f32,
     filter_hue: f32,
-    grad_stops0: vec4<f32>,
-    grad_stops1: vec4<f32>,
-    grad_stops2: vec4<f32>,
-    grad_stops3: vec4<f32>,
-    grad_pos: vec4<f32>,
-    grad_pos2: vec4<f32>,
-    // The mask stops' alpha, which is all a gradient mask reads.
-    mask_alpha: vec4<f32>,
-    mask_alpha2: vec4<f32>,
-    mask_pos: vec4<f32>,
-    poly0: vec4<f32>,
-    poly1: vec4<f32>,
-    poly2: vec4<f32>,
-    poly3: vec4<f32>,
-    grad_stops4: vec4<f32>,
-    grad_stops5: vec4<f32>,
-    grad_stops6: vec4<f32>,
-    grad_stops7: vec4<f32>,
-    mask_pos2: vec4<f32>,
+    grad_stop_start: u32,
+    mask_stop_start: u32,
     grad_center_x: f32,
     grad_center_y: f32,
-    grad_radial_shape: u32,
     clip_motion_id: u32,
     mask_center_x: f32,
     mask_center_y: f32,
-    mask_radial_shape: u32,
     _pad_tail1: u32,
-    url_dest: vec4<f32>,
-    // Four scalars, not vec3: vec3 in a storage struct is 16-byte aligned and
-    // would inflate the stride past the CPU QuadPaintData (464).
+    // Four scalars, not vec3: a vec3 in a storage struct is 16-byte aligned
+    // and would inflate the fixed paint row.
     outline_width: f32,
     // Packed T/R/B/L 2-bit styles: 0 solid, 1 dashed, 2 dotted.
     border_styles: u32,
     filter_invert: f32,
     filter_opacity: f32,
+    poly0: vec4<f32>,
+    poly1: vec4<f32>,
+    poly2: vec4<f32>,
+    poly3: vec4<f32>,
+    url_dest: vec4<f32>,
     outline_color: vec4<f32>,
     border_color_right: vec4<f32>,
     border_color_bottom: vec4<f32>,
@@ -109,45 +95,6 @@ fn radial_gradient_t(local: vec2<f32>, center: vec2<f32>, circle: bool) -> f32 {
     return clamp(length(vec2(nx, ny)), 0.0, 1.0);
 }
 
-fn sample_stops(
-    t: f32,
-    count: u32,
-    colors0: vec4<f32>,
-    colors1: vec4<f32>,
-    colors2: vec4<f32>,
-    colors3: vec4<f32>,
-    colors4: vec4<f32>,
-    colors5: vec4<f32>,
-    colors6: vec4<f32>,
-    colors7: vec4<f32>,
-    pos0: vec4<f32>,
-    pos1: vec4<f32>,
-) -> vec4<f32> {
-    if (count <= 1u) {
-        return colors0;
-    }
-    var colors = array<vec4<f32>, 8>(
-        colors0, colors1, colors2, colors3, colors4, colors5, colors6, colors7,
-    );
-    var positions = array<f32, 8>(pos0.x, pos0.y, pos0.z, pos0.w, pos1.x, pos1.y, pos1.z, pos1.w);
-    if (t <= positions[0]) {
-        return colors[0];
-    }
-    let last = min(count, 8u) - 1u;
-    if (t >= positions[last]) {
-        return colors[last];
-    }
-    for (var i: u32 = 0u; i < last; i = i + 1u) {
-        let p0 = positions[i];
-        let p1 = positions[i + 1u];
-        if (t >= p0 && t <= p1) {
-            let mix_t = (t - p0) / max(p1 - p0, 0.0001);
-            return mix(colors[i], colors[i + 1u], mix_t);
-        }
-    }
-    return colors0;
-}
-
 // `sample_stops` over the stops' alpha alone.
 fn sample_alpha_stops(
     t: f32,
@@ -174,27 +121,4 @@ fn sample_alpha_stops(
         }
     }
     return alpha[0];
-}
-
-// The node's gradient `mask-image` at `local`: the stops' alpha, as CSS
-// `mask-mode: match-source` reads a gradient.
-fn mask_alpha(local: vec2<f32>, paint: QuadPaintData) -> f32 {
-    var t: f32;
-    if ((paint.flags & PAINT_MASK_RADIAL) != 0u) {
-        t = radial_gradient_t(
-            local,
-            vec2(paint.mask_center_x, paint.mask_center_y),
-            paint.mask_radial_shape == 0u,
-        );
-    } else {
-        t = gradient_t(local, paint.mask_angle);
-    }
-    return sample_alpha_stops(
-        t,
-        paint.mask_stop_count,
-        paint.mask_alpha,
-        paint.mask_alpha2,
-        paint.mask_pos,
-        paint.mask_pos2,
-    );
 }

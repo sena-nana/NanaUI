@@ -166,6 +166,7 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
     /// replaced, the same value until then. No two buffers in the process
     /// are ever given the same one, and none is given zero, so a reader that
     /// starts from zero has seen no buffer.
+    #[cfg(test)]
     pub(super) const fn generation(&self) -> u64 {
         self.generation
     }

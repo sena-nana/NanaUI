@@ -348,6 +348,11 @@ impl BackdropPipeline {
                     nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
                     fragment,
                 ),
+                nana_gpu::LogicalBinding::new(
+                    4,
+                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+                    fragment,
+                ),
             ])
             .expect("backdrop composite logical table is valid")
             .for_generation(policy.generation());
@@ -395,6 +400,16 @@ impl BackdropPipeline {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             })
         };
@@ -411,6 +426,7 @@ impl BackdropPipeline {
             [
                 super::wgsl::COLOR,
                 super::wgsl::QUAD_PAINT_DATA,
+                super::wgsl::QUAD_PAINT_STOPS,
                 super::wgsl::MOTION,
                 super::wgsl::BACKDROP_COMPOSITE,
             ]
@@ -1006,6 +1022,7 @@ impl BackdropPipeline {
         target_view: &wgpu::TextureView,
         request: &BackdropRequest,
         paint_buffer: &wgpu::Buffer,
+        paint_stops: &wgpu::Buffer,
         paint_buffer_generation: u64,
         motion: &wgpu::BindGroup,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
@@ -1129,6 +1146,10 @@ impl BackdropPipeline {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: paint_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: paint_stops.as_entire_binding(),
                     },
                 ],
             })

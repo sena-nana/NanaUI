@@ -12,7 +12,11 @@ pub(in crate::scene_paint) const INSTANCES: BufferKind = BufferKind::vertex(
 );
 pub(in crate::scene_paint) const CLIPS: BufferKind = BufferKind::storage(
     "nana-ui.scene.triangle.clips",
-    std::mem::size_of::<GpuClip>() as u64,
+    std::mem::size_of::<GpuClipHeader>() as u64,
+);
+pub(in crate::scene_paint) const CLIP_POLYGONS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.triangle.clip_polygons",
+    std::mem::size_of::<[[f32; 4]; 4]>() as u64,
 );
 /// The two share one shrink window, counted while either is at least four
 /// times its fit; when it elapses only a buffer that is itself that large
@@ -23,6 +27,11 @@ pub(in crate::scene_paint) const INSTANCE_CAPACITY: CapacityPolicy = CapacityPol
 };
 pub(in crate::scene_paint) const CLIP_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_CLIPS,
+    slack: Slack::AtLeast(4),
+};
+pub(in crate::scene_paint) const INITIAL_CLIP_POLYGONS: usize = 1;
+pub(in crate::scene_paint) const CLIP_POLYGON_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_CLIP_POLYGONS,
     slack: Slack::AtLeast(4),
 };
 const ROUND_CAP: f32 = 0.0;
@@ -542,16 +551,22 @@ pub(in crate::scene_paint) fn stamp_motion_to_instances(
 }
 
 pub(in crate::scene_paint) fn intern_clip(
-    clips: &mut Vec<GpuClip>,
+    clips: &mut Vec<GpuClipHeader>,
+    polygons: &mut Vec<[[f32; 4]; 4]>,
     intern: &mut HashMap<ClipInternKey, u32>,
     clip: FragmentClip,
 ) -> u32 {
-    let packed = GpuClip::from_fragment(clip);
+    let packed = PackedClip::from_fragment(clip);
     match intern.entry(bytemuck::cast(packed)) {
         std::collections::hash_map::Entry::Occupied(slot) => *slot.get(),
         std::collections::hash_map::Entry::Vacant(slot) => {
             let index = clips.len() as u32;
-            clips.push(packed);
+            let mut header = packed.header;
+            if packed.has_polygon() {
+                header.clip_meta[1] = polygons.len() as u32;
+                polygons.push(packed.polygon);
+            }
+            clips.push(header);
             *slot.insert(index)
         }
     }
@@ -559,7 +574,8 @@ pub(in crate::scene_paint) fn intern_clip(
 
 pub(in crate::scene_paint) fn stamp_fragment_clip(
     instances: &mut [MeshInstance],
-    clips: &mut Vec<GpuClip>,
+    clips: &mut Vec<GpuClipHeader>,
+    polygons: &mut Vec<[[f32; 4]; 4]>,
     intern: &mut HashMap<ClipInternKey, u32>,
     start: usize,
     clip: FragmentClip,
@@ -567,7 +583,7 @@ pub(in crate::scene_paint) fn stamp_fragment_clip(
     if start >= instances.len() {
         return;
     }
-    let index = intern_clip(clips, intern, clip);
+    let index = intern_clip(clips, polygons, intern, clip);
     stamp_clip_index(instances, start, index);
 }
 

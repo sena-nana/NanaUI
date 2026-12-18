@@ -249,6 +249,7 @@ pub(super) struct EntryStore {
     index: HashMap<EntryKey, u32, nana_ui_runtime::BuildIdHasher>,
     vacant: Vec<u32>,
     instances: Vec<GlyphInstance>,
+    linear_colors: Vec<[f32; 4]>,
     handles: Vec<GlyphAtlasEntryId>,
     /// Free blocks by capacity. Blocks are only ever reused at their own
     /// capacity, so the slab never has to coalesce or compact.
@@ -304,6 +305,11 @@ impl EntryStore {
     pub(super) fn instances(&self, entry: &TextGpuEntry) -> &[GlyphInstance] {
         let start = entry.block as usize;
         &self.instances[start..start + entry.capacity as usize]
+    }
+
+    pub(super) fn linear_colors(&self, entry: &TextGpuEntry) -> &[[f32; 4]] {
+        let start = entry.block as usize;
+        &self.linear_colors[start..start + entry.capacity as usize]
     }
 
     /// Point every instance of `id` at `run`. Returns whether anything moved.
@@ -476,10 +482,12 @@ impl EntryStore {
         offset: u32,
         handle: GlyphAtlasEntryId,
         instance: GlyphInstance,
+        linear_color: [f32; 4],
     ) {
         let entry = self.entries[id as usize].as_ref().expect("building");
         let slot = entry.block as usize + offset as usize;
         self.instances[slot] = instance;
+        self.linear_colors[slot] = linear_color;
         self.handles[slot] = handle;
     }
 
@@ -502,6 +510,7 @@ impl EntryStore {
         let start = entry.block as usize;
         let end = start + entry.capacity as usize;
         self.instances[start + placed as usize..end].fill(GlyphInstance::VACANT);
+        self.linear_colors[start + placed as usize..end].fill([0.0; 4]);
         self.handles[start + placed as usize..end].fill(GlyphAtlasEntryId::STALE);
     }
 
@@ -586,15 +595,18 @@ impl EntryStore {
         }
         let live = self.instances.len() - free;
         let mut instances = Vec::with_capacity(live);
+        let mut linear_colors = Vec::with_capacity(live);
         let mut handles = Vec::with_capacity(live);
         for entry in self.entries.iter_mut().flatten() {
             let start = entry.block as usize;
             let end = start + entry.capacity as usize;
             entry.block = instances.len() as u32;
             instances.extend_from_slice(&self.instances[start..end]);
+            linear_colors.extend_from_slice(&self.linear_colors[start..end]);
             handles.extend_from_slice(&self.handles[start..end]);
         }
         self.instances = instances;
+        self.linear_colors = linear_colors;
         self.handles = handles;
         self.free.clear();
     }
@@ -613,6 +625,7 @@ impl EntryStore {
         self.index.clear();
         self.vacant.clear();
         self.instances.clear();
+        self.linear_colors.clear();
         self.handles.clear();
         self.free.clear();
         self.live_glyphs = 0;
@@ -627,6 +640,8 @@ impl EntryStore {
             self.instances.len() + capacity as usize,
             GlyphInstance::VACANT,
         );
+        self.linear_colors
+            .resize(self.linear_colors.len() + capacity as usize, [0.0; 4]);
         self.handles.resize(
             self.handles.len() + capacity as usize,
             GlyphAtlasEntryId::STALE,
@@ -1148,6 +1163,7 @@ mod tests {
                 offset,
                 GlyphAtlasEntryId::for_test(first + offset),
                 GlyphInstance::VACANT,
+                [0.0; 4],
             );
         }
         store.finish_build(id, glyphs);

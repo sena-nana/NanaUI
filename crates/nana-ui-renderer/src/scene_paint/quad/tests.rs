@@ -21,7 +21,7 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     for _ in 0..3 {
         target.begin_frame(1.0);
         target.instances.push(SolidInstance::zeroed());
-        target.paint.push(QuadPaintData::zeroed());
+        target.paint.push(GpuQuadPaint::zeroed());
         target.pending_urls.push(None);
         pipeline.upload(
             &mut target,
@@ -43,7 +43,7 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     target
         .paint
         .pending_mut()
-        .resize(count, QuadPaintData::zeroed());
+        .resize(count, GpuQuadPaint::zeroed());
     target.pending_urls.resize(count, None);
     pipeline.upload(
         &mut target,
@@ -255,52 +255,177 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
     }
     step("shared idle window elapsed", frame(0, 0, None, None));
 
-    // 204-byte instances in buffers of 256, 512 and 2048; 544-byte paint
-    // rows in buffers of 16, 32 and 64, the first row the reserved one.
+    // 204-byte instances; 320-byte paint rows plus a separate stop table,
+    // with the first row reserved.
     let expected = [
-        "first: write uniforms/80 0+80; write instances/52224 0+2652; write paint/8704 0+2176",
+        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/52224 0+2652; write paint/5120 0+1280; write paint/128 0+120",
         "same: ",
         "one instance: write instances/52224 1024+64",
-        "one paint row: write paint/8704 1088+64",
+        "one paint row: write paint/5120 640+64",
         // A frame without quads writes nothing and forgets nothing.
         "empty: ",
         "after empty: ",
         "instances grow: replace nana-ui.scene.quad.instances 104448; \
-         write instances/104448 0+61812; write paint/8704 1088+64",
-        "paint grows: replace nana-ui.scene.quad.paint 17408; \
-         write instances/104448 61760+3520; write paint/17408 0+11424",
+         write instances/104448 0+61812; write paint/5120 640+64",
+        "paint grows: replace nana-ui.scene.quad.paint 10240; \
+         replace nana-ui.scene.quad.paint_stops 1024; \
+         write instances/104448 61760+3520; write paint/10240 0+6720; write paint/1024 0+800",
         "both grow: replace nana-ui.scene.quad.instances 417792; \
-         replace nana-ui.scene.quad.paint 34816; \
-         write instances/417792 0+416160; write paint/34816 0+22304",
+         replace nana-ui.scene.quad.paint 20480; \
+         replace nana-ui.scene.quad.paint_stops 2048; \
+         write instances/417792 0+416160; write paint/20480 0+13120; write paint/2048 0+1600",
         "smaller: write instances/417792 20352+4096",
-        // Both are brought to their fit: the paint buffer too, which at 64
-        // rows for 21 was inside its slack.
+        // All three buffers are brought to fit together.
         "window elapsed: replace nana-ui.scene.quad.instances 52224; \
-         replace nana-ui.scene.quad.paint 17408; \
-         write instances/52224 0+24480; write paint/17408 0+11424",
+         replace nana-ui.scene.quad.paint 10240; \
+         replace nana-ui.scene.quad.paint_stops 1024; \
+         write instances/52224 0+24480; write paint/10240 0+6720; write paint/1024 0+800",
         "settled: ",
         "grown again: replace nana-ui.scene.quad.instances 104448; \
          write instances/104448 0+65280",
-        // Back to both floors, without a write.
+        // Back to all floors, without a write.
         "idle window elapsed: replace nana-ui.scene.quad.instances 52224; \
-         replace nana-ui.scene.quad.paint 8704",
-        "after idle: write instances/52224 0+2652; write paint/8704 0+2176",
+         replace nana-ui.scene.quad.paint 5120; \
+         replace nana-ui.scene.quad.paint_stops 64",
+        "after idle: replace nana-ui.scene.quad.paint_stops 128; \
+         write instances/52224 0+2652; write paint/5120 0+1280; write paint/128 0+120",
         "both grow again: replace nana-ui.scene.quad.instances 417792; \
-         replace nana-ui.scene.quad.paint 34816; \
-         write instances/417792 0+416160; write paint/34816 0+22304",
+         replace nana-ui.scene.quad.paint 20480; \
+         replace nana-ui.scene.quad.paint_stops 2048; \
+         write instances/417792 0+416160; write paint/20480 0+13120; write paint/2048 0+1600",
         "instances oversized: write instances/417792 20352+8192",
         "paint oversized: write instances/417792 20352+286260",
-        // Only the paint buffer is off its fit by now, and it was the
+        // Only the paint buffers are off their fit by now, and it was the
         // instances that started the count.
-        "shared window elapsed: replace nana-ui.scene.quad.paint 8704; \
-         write paint/8704 0+2176",
-        "paint grows alone: replace nana-ui.scene.quad.paint 17408; \
-         write instances/417792 1984+4096; write paint/17408 0+11424",
+        "shared window elapsed: replace nana-ui.scene.quad.paint 5120; \
+         replace nana-ui.scene.quad.paint_stops 128; \
+         write paint/5120 0+1280; write paint/128 0+120",
+        "paint grows alone: replace nana-ui.scene.quad.paint 10240; \
+         replace nana-ui.scene.quad.paint_stops 1024; \
+         write instances/417792 1984+4096; write paint/10240 0+6720; write paint/1024 0+800",
         "instances settle: replace nana-ui.scene.quad.instances 52224; \
          write instances/52224 0+6120",
-        "shared idle window elapsed: replace nana-ui.scene.quad.paint 8704",
+        "shared idle window elapsed: replace nana-ui.scene.quad.paint 5120; \
+         replace nana-ui.scene.quad.paint_stops 64",
     ];
     assert_eq!(log, expected, "\n{}\n", log.join("\n"));
+}
+
+#[test]
+fn gpu_paint_storage_pays_for_its_own_stops_only() {
+    let make_stops = |count| -> Vec<nana_ui_core::GradientStop> {
+        (0..count)
+            .map(|index| nana_ui_core::GradientStop {
+                position: index as f32 / (count - 1).max(1) as f32,
+                color: [0.2, 0.4, 0.6, 0.8].into(),
+            })
+            .collect()
+    };
+
+    let mut pool = Vec::new();
+    let plain = push_gpu_paint(&QuadPaintData::default(), &mut pool);
+    assert_eq!(pool.len(), 0);
+    assert_eq!(std::mem::size_of_val(&plain), 320);
+    assert_eq!(std::mem::size_of::<QuadPaintData>(), 544);
+
+    let mut gradient = QuadPaintData::default();
+    gradient.flags = PAINT_GRADIENT;
+    pack_gradient_stops(&mut gradient, &make_stops(2));
+    pool.clear();
+    push_gpu_paint(&gradient, &mut pool);
+    assert_eq!(pool.len() * 4, 40);
+    assert_eq!(320 + pool.len() * 4, 360);
+
+    let mut masked = gradient;
+    masked.flags |= PAINT_MASK;
+    pack_mask_stops(&mut masked, &make_stops(2));
+    pool.clear();
+    push_gpu_paint(&masked, &mut pool);
+    assert_eq!(pool.len() * 4, 56);
+    assert_eq!(320 + pool.len() * 4, 376);
+
+    let mut full = QuadPaintData::default();
+    full.flags = PAINT_GRADIENT | PAINT_MASK;
+    pack_gradient_stops(&mut full, &make_stops(8));
+    pack_mask_stops(&mut full, &make_stops(8));
+    pool.clear();
+    push_gpu_paint(&full, &mut pool);
+    assert_eq!(pool.len(), 8 * 5 + 8 * 2);
+    assert_eq!(320 + pool.len() * 4, 544, "no regression at maximum stops");
+}
+
+#[test]
+fn staged_paints_move_their_headers_and_stops_and_remap_instances() {
+    let (device, _) = quad_paint_test_device();
+    let pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    target.begin_frame(1.0);
+
+    let stops = |count| -> Vec<nana_ui_core::GradientStop> {
+        (0..count)
+            .map(|index| nana_ui_core::GradientStop {
+                position: index as f32 / (count - 1).max(1) as f32,
+                color: [0.2, 0.4, 0.6, 0.8].into(),
+            })
+            .collect()
+    };
+    let gradient = |angle: f32, count| {
+        let mut paint = QuadPaintData::default();
+        paint.flags = PAINT_GRADIENT;
+        paint.grad_angle = angle;
+        pack_gradient_stops(&mut paint, &stops(count));
+        paint
+    };
+    let add = |target: &mut QuadPipelineTarget, paint: QuadPaintData| {
+        let paint_index = target.intern_paint_slot(paint);
+        let mut instance = SolidInstance::zeroed();
+        instance.snap_paint = [0, paint_index];
+        target.push_instance_row(None, instance);
+    };
+
+    target.begin_stage();
+    add(&mut target, gradient(1.0, 2));
+    add(&mut target, gradient(2.0, 2));
+    let first = target.commit_stage(QuadBucketSpan::default());
+    assert_eq!(first.paint.start, 1);
+    assert_eq!(first.paint.len, 2);
+    assert_eq!(first.paint_stops.start, 0);
+    assert_eq!(first.paint_stops.len, 20);
+    assert_eq!(first.paint_stops.cap, 20);
+
+    let mut full = gradient(3.0, 8);
+    full.flags |= PAINT_MASK;
+    full.grad_radial_shape = 1;
+    full.mask_radial_shape = 1;
+    pack_mask_stops(&mut full, &stops(8));
+    target.begin_stage();
+    add(&mut target, full);
+    add(&mut target, gradient(4.0, 2));
+    add(&mut target, gradient(5.0, 2));
+    let second = target.commit_stage(first);
+    assert_eq!(second.paint.start, 3);
+    assert_eq!(second.paint.len, 3);
+    assert_eq!(second.paint.cap, 4);
+    assert_eq!(second.paint_stops.start, 20);
+    assert_eq!(second.paint_stops.len, 76);
+    assert_eq!(second.paint_stops.cap, 128);
+    let headers = target.paint.pending();
+    assert_eq!(headers[3].grad_stop_start, 20 | (1 << 31));
+    assert_eq!(headers[3].mask_stop_start, 60 | (1 << 31));
+    assert_eq!(headers[4].grad_stop_start, 76);
+    assert_eq!(headers[5].grad_stop_start, 86);
+    let instances = target.instances.pending();
+    assert_eq!(instances[2].snap_paint[1], 3);
+    assert_eq!(instances[3].snap_paint[1], 4);
+    assert_eq!(instances[4].snap_paint[1], 5);
+
+    target.release_bucket(second);
+    target.begin_stage();
+    add(&mut target, gradient(6.0, 2));
+    let third = target.commit_stage(QuadBucketSpan::default());
+    assert_eq!(third.paint.start, 1);
+    assert_eq!(third.paint_stops.start, 0);
+    assert_eq!(third.instances.start, 0);
 }
 
 /// A target drawing no quad still learns its size: the uniforms are written
@@ -395,14 +520,14 @@ fn a_snap_gives_back_the_room_beside_each_buffer() {
         assert_eq!(target.paint_intern.capacity(), interned);
         assert_eq!(target.paint_intern.len(), 3);
     }
-    // The window elapses: 256 instances, 16 paint rows.
+    // The window elapses: 256 instances, 16 paint rows and their stop table.
     let snapped = frame(&mut target, 100, 3);
     assert_eq!(
         snapped
             .iter()
             .filter(|event| event.starts_with("replace"))
             .count(),
-        2
+        3
     );
     assert_eq!(target.pending_urls.capacity(), 256);
     assert_eq!(target.pending_materials.capacity(), 256);
@@ -564,7 +689,7 @@ fn image_bind_groups_are_rebuilt_only_with_the_paint_buffer_or_a_published_image
             "no image x1: fallback new, image none",
             "no image x1: fallback kept, image none",
             "published, no image x1: fallback kept, image none",
-            "again x1: fallback kept, image new",
+            "again x1: fallback new, image new",
             "again x1: fallback kept, image kept",
         ]
     );
@@ -1005,8 +1130,12 @@ fn plain_fast_path_matches_extended_path_pixel_for_pixel() {
                 border_color_left: border,
                 ..Default::default()
             };
-            let paint_idx =
-                intern_paint(target.paint.pending_mut(), &mut target.paint_intern, slot);
+            let paint_idx = intern_paint(
+                target.paint.pending_mut(),
+                target.paint_stops.pending_mut(),
+                &mut target.paint_intern,
+                slot,
+            );
             assert_eq!(paint_idx, 1);
             target.instances.pending_mut()[idx as usize].snap_paint[1] = paint_idx;
         }

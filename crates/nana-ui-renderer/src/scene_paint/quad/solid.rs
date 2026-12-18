@@ -1,6 +1,6 @@
 //! Solid SDF quad instances, shadow geometry, and base pipeline builder.
 
-use super::paint_pack::{PaintInternKey, QuadPaintData};
+use super::paint_pack::{GpuQuadPaint, PaintInternKey, QuadPaintData, push_gpu_paint};
 use super::*;
 
 #[repr(C)]
@@ -96,18 +96,19 @@ pub(super) fn apply_presentation_masks(
 }
 
 pub(super) fn intern_paint(
-    pending_paint: &mut Vec<QuadPaintData>,
+    pending_paint: &mut Vec<GpuQuadPaint>,
+    pending_stops: &mut Vec<f32>,
     paint_intern: &mut HashMap<PaintInternKey, u32>,
     paint: QuadPaintData,
 ) -> u32 {
     if pending_paint.is_empty() {
-        pending_paint.push(QuadPaintData::zeroed());
+        pending_paint.push(GpuQuadPaint::zeroed());
     }
     match paint_intern.entry(bytemuck::cast(paint)) {
         std::collections::hash_map::Entry::Occupied(slot) => *slot.get(),
         std::collections::hash_map::Entry::Vacant(slot) => {
             let index = pending_paint.len() as u32;
-            pending_paint.push(paint);
+            pending_paint.push(push_gpu_paint(&paint, pending_stops));
             *slot.insert(index)
         }
     }

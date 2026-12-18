@@ -281,6 +281,10 @@ pub(super) struct TextPipelineTarget {
     /// into as few writes as their offsets allow.
     writes: Vec<ArenaWrite>,
     staging: Vec<GlyphInstance>,
+    /// Sparse runs of out-of-line linear colors, staged separately so a glyph
+    /// that inherits its run color never uploads the optional payload.
+    linear_writes: Vec<ArenaWrite>,
+    linear_staging: Vec<[f32; 4]>,
     /// Index ranges that were placed or whose block moved, likewise.
     index_writes: Vec<ArenaWrite>,
     index_staging: Vec<u32>,
@@ -327,6 +331,7 @@ pub(super) struct TextPipelineTarget {
 struct GpuShadow {
     instances: Vec<GlyphInstance>,
     indices: Vec<u32>,
+    linear_colors: Vec<[f32; 4]>,
 }
 
 impl TextPipelineTarget {
@@ -369,6 +374,8 @@ impl TextPipelineTarget {
             order: SlotArena::default(),
             writes: Vec::new(),
             staging: Vec::new(),
+            linear_writes: Vec::new(),
+            linear_staging: Vec::new(),
             index_writes: Vec::new(),
             index_staging: Vec::new(),
             fresh_blocks: Vec::new(),
@@ -860,6 +867,8 @@ impl TextPipeline {
         target.last_cached_run = None;
         target.writes.clear();
         target.staging.clear();
+        target.linear_writes.clear();
+        target.linear_staging.clear();
         target.index_writes.clear();
         target.index_staging.clear();
         target.frame_gpu_allocations = 0;
@@ -2040,10 +2049,10 @@ impl TextPipeline {
                         placement.origin,
                         color,
                         content | own,
-                        linear_color,
                     )
                     .with_role(role)
                     .with_ordinal(ordinals.of(glyph.cluster as usize)),
+                    linear_color,
                 );
                 placed += 1;
             }
@@ -2104,6 +2113,8 @@ impl TextPipeline {
         target.segments.clear();
         target.writes.clear();
         target.staging.clear();
+        target.linear_writes.clear();
+        target.linear_staging.clear();
         target.index_writes.clear();
         target.index_staging.clear();
         // What the frame needs, and what of it the arena and the order do not
@@ -2239,6 +2250,7 @@ impl TextPipeline {
                 let mut dirty = entry.atlas_epoch != epoch;
                 let placed =
                     entry.arena_generation == Some(generation) && entry.arena_capacity == capacity;
+                let write_colors = !placed || entry.run == u32::MAX;
                 if !placed {
                     if entry.arena_generation == Some(generation) {
                         let (offset, held) = (entry.arena_offset, entry.arena_capacity);
@@ -2276,6 +2288,15 @@ impl TextPipeline {
                     stage_write(&mut target.writes, target.staging.len(), offset, capacity);
                     let block = target.entries.instances(entry);
                     target.staging.extend_from_slice(block);
+                    if write_colors {
+                        stage_linear_colors(
+                            &mut target.linear_writes,
+                            &mut target.linear_staging,
+                            offset,
+                            block,
+                            target.entries.linear_colors(entry),
+                        );
+                    }
                 }
                 // Exactly the block's size. Room to grow here would let a
                 // paragraph lengthen without moving in the draw order, but
@@ -2610,6 +2631,8 @@ impl TextPipeline {
                 arena_capacity: target.arena.capacity(),
                 writes: &target.writes,
                 staging: &target.staging,
+                linear_writes: &target.linear_writes,
+                linear_staging: &target.linear_staging,
                 order_capacity: target.order.capacity(),
                 index_writes: &target.index_writes,
                 index_staging: &target.index_staging,
@@ -2645,6 +2668,7 @@ impl TextPipeline {
         let capacity = target.arena.capacity() as usize;
         if capacity != 0 && capacity != shadow.instances.len() {
             shadow.instances = vec![GlyphInstance::VACANT; capacity];
+            shadow.linear_colors = vec![[0.0; 4]; capacity];
         }
         let capacity = target.order.capacity() as usize;
         if capacity != 0 && capacity != shadow.indices.len() {
@@ -2653,6 +2677,11 @@ impl TextPipeline {
         for write in &target.writes {
             let staged = &target.staging[write.staged.start as usize..write.staged.end as usize];
             shadow.instances[write.offset as usize..][..staged.len()].copy_from_slice(staged);
+        }
+        for write in &target.linear_writes {
+            let staged =
+                &target.linear_staging[write.staged.start as usize..write.staged.end as usize];
+            shadow.linear_colors[write.offset as usize..][..staged.len()].copy_from_slice(staged);
         }
         for write in &target.index_writes {
             let staged =
@@ -2881,6 +2910,43 @@ fn stage_write(writes: &mut Vec<ArenaWrite>, staged: usize, offset: u32, len: u3
         offset,
         staged: staged..staged + len,
     });
+}
+
+/// Stage only the slots that actually select the optional linear-color array.
+/// Runs are coalesced like glyph blocks, so a contiguous extended-color span
+/// still becomes one copy while ordinary text adds no bytes at all.
+fn stage_linear_colors(
+    writes: &mut Vec<ArenaWrite>,
+    staging: &mut Vec<[f32; 4]>,
+    offset: u32,
+    instances: &[GlyphInstance],
+    colors: &[[f32; 4]],
+) {
+    let mut run_start = None;
+    for index in 0..instances.len() {
+        if instances[index].uses_linear_color() {
+            run_start.get_or_insert(index);
+            continue;
+        }
+        if let Some(start) = run_start.take() {
+            stage_write(
+                writes,
+                staging.len(),
+                offset + start as u32,
+                (index - start) as u32,
+            );
+            staging.extend_from_slice(&colors[start..index]);
+        }
+    }
+    if let Some(start) = run_start {
+        stage_write(
+            writes,
+            staging.len(),
+            offset + start as u32,
+            (instances.len() - start) as u32,
+        );
+        staging.extend_from_slice(&colors[start..]);
+    }
 }
 
 fn alloc_run_slot(target: &mut TextPipelineTarget) -> usize {

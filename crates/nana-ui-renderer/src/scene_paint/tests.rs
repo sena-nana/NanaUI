@@ -10183,7 +10183,7 @@ fn quad_color_batch_uploads_only_changed_instances() {
 }
 
 #[test]
-fn icon_batch_reuses_atlas_and_vertex_uploads() {
+fn icon_batch_reuses_atlas_and_instance_uploads() {
     use crate::Icons;
     use crate::gpu_work::GpuWorkSink;
 
@@ -10218,7 +10218,7 @@ fn icon_batch_reuses_atlas_and_vertex_uploads() {
     assert!(first.gpu_upload_bytes > 0);
     assert_eq!(
         second.gpu_upload_bytes, 0,
-        "a stable IconBatch must reuse its atlas and vertex buffer"
+        "a stable IconBatch must reuse its atlas and instance buffer"
     );
 }
 
