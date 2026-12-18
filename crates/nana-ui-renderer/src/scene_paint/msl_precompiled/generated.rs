@@ -11,7 +11,7 @@ pub(super) const FORK_MSL_HASH: u64 = 0x9a29327006d4f951;
 #[cfg(test)]
 pub(super) const MSL_LANG_VERSION: (u8, u8) = (3, 0);
 
-pub(super) const UNCOMPRESSED_LEN: usize = 1584248;
+pub(super) const UNCOMPRESSED_LEN: usize = 1582890;
 
 pub(super) static STAGES: &[MslStage] = &[
     MslStage {
@@ -905,33 +905,13 @@ pub(super) static STAGES: &[MslStage] = &[
         len: 46834,
     },
     MslStage {
-        source_hash: 0xc2def13013c9fcf0,
-        entry: "fs_main",
-        msl_entry: "fs_main",
-        constants: &[],
-        workgroup_size: (0, 0, 0),
-        sized_bindings: &[(2, 0, 0), (2, 1, 0)],
-        offset: 1379082,
-        len: 47825,
-    },
-    MslStage {
-        source_hash: 0xc2def13013c9fcf0,
-        entry: "vs_main",
-        msl_entry: "vs_main",
-        constants: &[],
-        workgroup_size: (0, 0, 0),
-        sized_bindings: &[(2, 0, 0), (2, 1, 0)],
-        offset: 1426907,
-        len: 45057,
-    },
-    MslStage {
         source_hash: 0xcc86d171d69820e8,
         entry: "fragment_main",
         msl_entry: "fragment_main",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1471964,
+        offset: 1379082,
         len: 1668,
     },
     MslStage {
@@ -941,7 +921,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1473632,
+        offset: 1380750,
         len: 4180,
     },
     MslStage {
@@ -951,7 +931,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1477812,
+        offset: 1384930,
         len: 913,
     },
     MslStage {
@@ -961,8 +941,28 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1478725,
+        offset: 1385843,
         len: 424,
+    },
+    MslStage {
+        source_hash: 0xefe410fc0204af8a,
+        entry: "fs_main",
+        msl_entry: "fs_main",
+        constants: &[],
+        workgroup_size: (0, 0, 0),
+        sized_bindings: &[(2, 0, 0), (2, 1, 0), (0, 1, 0)],
+        offset: 1386267,
+        len: 47831,
+    },
+    MslStage {
+        source_hash: 0xefe410fc0204af8a,
+        entry: "vs_main",
+        msl_entry: "vs_main",
+        constants: &[],
+        workgroup_size: (0, 0, 0),
+        sized_bindings: &[(2, 0, 0), (2, 1, 0)],
+        offset: 1434098,
+        len: 43693,
     },
     MslStage {
         source_hash: 0xfb154f240075e0ab,
@@ -971,7 +971,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1479149,
+        offset: 1477791,
         len: 2907,
     },
     MslStage {
@@ -991,7 +991,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1482056,
+        offset: 1480698,
         len: 53267,
     },
     MslStage {
@@ -1001,7 +1001,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1535323,
+        offset: 1533965,
         len: 2777,
     },
     MslStage {
@@ -1011,7 +1011,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1538100,
+        offset: 1536742,
         len: 2997,
     },
     MslStage {
@@ -1021,7 +1021,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1541097,
+        offset: 1539739,
         len: 39740,
     },
     MslStage {
@@ -1031,7 +1031,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1580837,
+        offset: 1579479,
         len: 3411,
     },
 ];

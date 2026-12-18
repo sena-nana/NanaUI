@@ -37,6 +37,12 @@ fn icon_layout_key() -> u64 {
     let uniforms = ResourceTable::new(vec![
         LogicalBinding::new(0, LogicalBindingType::UniformBuffer, vertex)
             .min_size(std::mem::size_of::<Uniforms>() as u64),
+        LogicalBinding::new(
+            1,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            fragment,
+        )
+        .min_size(std::mem::size_of::<GpuIconClip>() as u64),
     ])
     .expect("icon uniform table")
     .layout_key();
@@ -70,6 +76,16 @@ const INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_INSTANCES,
     slack: Slack::AtLeast(4),
 };
+const INITIAL_CLIPS: usize = 1;
+const CLIPS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.icon.clips",
+    std::mem::size_of::<GpuIconClip>() as u64,
+);
+const CLIP_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_CLIPS,
+    slack: Slack::AtLeast(4),
+};
+const STAGE_CLIP_BIT: u32 = 1 << 31;
 #[cfg(test)]
 use super::util::SHRINK_IDLE_FRAMES;
 
@@ -85,6 +101,15 @@ struct Globals {
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 
+struct IconClip {
+    rect: vec4<f32>,
+    inv_abcd: vec4<f32>,
+    inv_ef_radius: vec4<f32>,
+}
+
+@group(0) @binding(1)
+var<storage, read> icon_clips: array<IconClip>;
+
 @group(1) @binding(0)
 var atlas: texture_2d<f32>;
 
@@ -98,13 +123,11 @@ struct VsIn {
     // Atlas cell minimum and maximum UV.
     @location(2) uv_bounds: vec4<f32>,
     @location(3) color: vec4<f32>,
-    @location(4) clip_rect: vec4<f32>,
-    @location(5) clip_inv_abcd: vec4<f32>,
-    @location(6) clip_inv_ef: vec3<f32>,
-    @location(7) motion_abcd: vec4<f32>,
-    @location(8) motion_ef: vec2<f32>,
-    @location(9) motion_origin: vec3<f32>,
-    @location(10) motion_ids: vec2<u32>,
+    @location(4) clip_index: u32,
+    @location(5) motion_abcd: vec4<f32>,
+    @location(6) motion_ef: vec2<f32>,
+    @location(7) motion_origin: vec3<f32>,
+    @location(8) motion_ids: vec2<u32>,
 }
 
 struct VsOut {
@@ -112,16 +135,14 @@ struct VsOut {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) world_pos: vec2<f32>,
-    @location(3) clip_rect: vec4<f32>,
-    @location(4) clip_inv_abcd: vec4<f32>,
-    @location(5) clip_inv_ef: vec3<f32>,
+    @location(3) @interpolate(flat) clip_index: u32,
     // The glyph's cell in the atlas: the taps a shrunk glyph averages stay in
     // it rather than read a neighbour.
-    @location(6) @interpolate(flat) cell: vec4<f32>,
+    @location(4) @interpolate(flat) cell: vec4<f32>,
     // `globals.corner_exponent`: the uniform is bound to the vertex stage only.
-    @location(7) @interpolate(flat) corner_exponent: f32,
-    @location(8) @interpolate(flat) clip_motion_id: u32,
-    @location(9) @interpolate(flat) clip_scale: f32,
+    @location(5) @interpolate(flat) corner_exponent: f32,
+    @location(6) @interpolate(flat) clip_motion_id: u32,
+    @location(7) @interpolate(flat) clip_scale: f32,
 }
 
 @vertex
@@ -167,9 +188,7 @@ fn vs_main(input: VsIn, @builtin(vertex_index) vertex_index: u32) -> VsOut {
     out.uv = uv;
     out.color = vec4<f32>(input.color.rgb, input.color.a * motion_opacity);
     out.world_pos = world_px;
-    out.clip_rect = input.clip_rect;
-    out.clip_inv_abcd = input.clip_inv_abcd;
-    out.clip_inv_ef = input.clip_inv_ef;
+    out.clip_index = input.clip_index;
     out.cell = input.uv_bounds;
     out.corner_exponent = globals.corner_exponent;
     out.clip_motion_id = (input.motion_ids.y >> 16u) & 0xffffu;
@@ -206,13 +225,14 @@ fn icon_sample(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, cell: vec4<f32>) -> 
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     let uv_dx = dpdx(input.uv);
     let uv_dy = dpdy(input.uv);
-    var clip_rect = input.clip_rect;
-    var clip_radii = vec4<f32>(input.clip_inv_ef.z);
+    let clip = icon_clips[input.clip_index];
+    var clip_rect = clip.rect;
+    var clip_radii = vec4<f32>(clip.inv_ef_radius.z);
     if (input.clip_motion_id != 0u) {
         let clip_eval = motion_sample_clip(input.clip_motion_id);
         if (clip_eval.applies != 0u) {
             clip_rect = vec4<f32>(
-                input.clip_rect.xy + clip_eval.rect.xy * input.clip_scale,
+                clip.rect.xy + clip_eval.rect.xy * input.clip_scale,
                 max(clip_eval.rect.zw * input.clip_scale, vec2<f32>(0.0)),
             );
             clip_radii = clip_eval.radii * input.clip_scale;
@@ -221,8 +241,8 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     let clip_cover = fragment_clip_coverage_radii(
         input.world_pos,
         clip_rect,
-        input.clip_inv_abcd,
-        input.clip_inv_ef.xy,
+        clip.inv_abcd,
+        clip.inv_ef_radius.xy,
         clip_radii,
         0u,
         vec4<f32>(0.0),
@@ -251,6 +271,27 @@ struct Uniforms {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct GpuIconClip {
+    rect: [f32; 4],
+    inv_abcd: [f32; 4],
+    inv_ef_radius: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuIconClip>() == 48);
+type IconClipKey = [u32; 12];
+
+impl GpuIconClip {
+    fn from_fragment(clip: FragmentClip) -> Self {
+        Self {
+            rect: clip.rect,
+            inv_abcd: clip.inv_abcd,
+            inv_ef_radius: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius, 0.0],
+        }
+    }
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct IconInstance {
     /// `tl`, `tr`, `bl`, `br`, already in the space the vertex and clip stages
@@ -260,25 +301,21 @@ struct IconInstance {
     /// bounds derive from it in the vertex stage.
     uv_bounds: [f32; 4],
     color: [f32; 4],
-    clip_rect: [f32; 4],
-    clip_inv_abcd: [f32; 4],
-    clip_inv_ef: [f32; 3],
+    clip_index: u32,
     motion_abcd: [f32; 4],
     motion_ef: [f32; 2],
     motion_origin: [f32; 3],
     motion_ids: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<IconInstance>() == 152);
+const _: () = assert!(std::mem::size_of::<IconInstance>() == 112);
 const _: () = assert!(std::mem::offset_of!(IconInstance, uv_bounds) == 32);
 const _: () = assert!(std::mem::offset_of!(IconInstance, color) == 48);
-const _: () = assert!(std::mem::offset_of!(IconInstance, clip_rect) == 64);
-const _: () = assert!(std::mem::offset_of!(IconInstance, clip_inv_abcd) == 80);
-const _: () = assert!(std::mem::offset_of!(IconInstance, clip_inv_ef) == 96);
-const _: () = assert!(std::mem::offset_of!(IconInstance, motion_abcd) == 108);
-const _: () = assert!(std::mem::offset_of!(IconInstance, motion_ef) == 124);
-const _: () = assert!(std::mem::offset_of!(IconInstance, motion_origin) == 132);
-const _: () = assert!(std::mem::offset_of!(IconInstance, motion_ids) == 144);
+const _: () = assert!(std::mem::offset_of!(IconInstance, clip_index) == 64);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_abcd) == 68);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_ef) == 84);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_origin) == 92);
+const _: () = assert!(std::mem::offset_of!(IconInstance, motion_ids) == 104);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct AtlasKey {
@@ -346,6 +383,7 @@ const _: () = assert!(std::mem::size_of::<FrameSlot>() == 16);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::scene_paint) struct IconBucketSpan {
     pub(super) instances: BufferSpan,
+    pub(super) clips: BufferSpan,
     pub(super) slots: BufferSpan,
 }
 
@@ -353,6 +391,8 @@ pub(in crate::scene_paint) struct IconBucketSpan {
 struct IconStage {
     active: bool,
     instances: Vec<IconInstance>,
+    clips: Vec<GpuIconClip>,
+    clip_intern: HashMap<IconClipKey, u32>,
     slots: Vec<FrameSlot>,
 }
 
@@ -447,13 +487,11 @@ fn try_icon_pipeline(
                             1 => Float32x4,
                             2 => Float32x4,
                             3 => Float32x4,
-                            4 => Float32x4,
+                            4 => Uint32,
                             5 => Float32x4,
-                            6 => Float32x3,
-                            7 => Float32x4,
-                            8 => Float32x2,
-                            9 => Float32x3,
-                            10 => Uint32x2,
+                            6 => Float32x2,
+                            7 => Float32x3,
+                            8 => Uint32x2,
                         ),
                     })],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -479,6 +517,52 @@ fn try_icon_pipeline(
             })
         },
     )
+}
+
+fn intern_icon_clip(target: &mut IconPipelineTarget, clip: GpuIconClip) -> u32 {
+    let bits = bytemuck::cast::<GpuIconClip, IconClipKey>(clip);
+    if target.stage.active {
+        if let Some(&index) = target.clip_intern.get(&bits)
+            && index < target.static_clip_end
+        {
+            return index;
+        }
+        if let Some(&local) = target.stage.clip_intern.get(&bits) {
+            return STAGE_CLIP_BIT | local;
+        }
+        let local = target.stage.clips.len() as u32;
+        target.stage.clips.push(clip);
+        target.stage.clip_intern.insert(bits, local);
+        STAGE_CLIP_BIT | local
+    } else {
+        *target.clip_intern.entry(bits).or_insert_with(|| {
+            let index = target.clips.pending_mut().len() as u32;
+            target.clips.pending_mut().push(clip);
+            index
+        })
+    }
+}
+
+fn icon_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    clips: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nana-ui.scene.icon.uniforms.bind"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: clips.as_entire_binding(),
+            },
+        ],
+    })
 }
 
 impl IconPipeline {
@@ -523,6 +607,12 @@ impl IconPipeline {
             let table = ResourceTable::new(vec![
                 LogicalBinding::new(0, LogicalBindingType::UniformBuffer, &[ShaderStage::Vertex])
                     .min_size(std::mem::size_of::<Uniforms>() as u64),
+                LogicalBinding::new(
+                    1,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    &[ShaderStage::Fragment],
+                )
+                .min_size(std::mem::size_of::<GpuIconClip>() as u64),
             ])
             .expect("icon uniform table is valid")
             .for_generation(policy.generation());
@@ -532,18 +622,32 @@ impl IconPipeline {
         } else {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("nana-ui.scene.icon.uniforms"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            std::mem::size_of::<Uniforms>() as u64
-                        ),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<Uniforms>() as u64,
+                            ),
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<GpuIconClip>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                ],
             })
         };
         let atlas_layout = if let Some(policy) = policy {
@@ -610,21 +714,24 @@ impl IconPipeline {
 
     pub(super) fn new_target(&self, device: &wgpu::Device) -> IconPipelineTarget {
         let uniforms = ShadowUniform::new(device, "nana-ui.scene.icon.uniforms");
+        let clips = RetainedBuffer::new(device, CLIPS, CLIP_CAPACITY, Realloc::Recorded);
         IconPipelineTarget {
-            uniform_bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("nana-ui.scene.icon.uniforms.bind"),
-                layout: &self.uniform_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniforms.as_entire_binding(),
-                }],
-            }),
+            uniform_bind_group: icon_bind_group(
+                device,
+                &self.uniform_layout,
+                uniforms.buffer(),
+                clips.buffer(),
+            ),
             uniforms,
             instances: RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded),
+            clips,
             physical_size: [0; 2],
             frame_slots: Vec::new(),
             instance_arena: SpanArena::default(),
+            clip_arena: SpanArena::default(),
             slot_arena: SpanArena::default(),
+            clip_intern: HashMap::new(),
+            static_clip_end: 0,
             atlas_epoch: 0,
             stage: IconStage::default(),
             atlas: None,
@@ -637,11 +744,17 @@ impl IconPipeline {
 
     pub(super) fn begin_frame(target: &mut IconPipelineTarget, physical_size: [u32; 2]) {
         target.instances.begin_frame();
+        target.clips.begin_frame();
         target.frame_slots.clear();
         target.instance_arena.reset();
+        target.clip_arena.reset();
         target.slot_arena.reset();
+        target.clip_intern.clear();
+        target.static_clip_end = 0;
         target.stage.active = false;
         target.stage.instances.clear();
+        target.stage.clips.clear();
+        target.stage.clip_intern.clear();
         target.stage.slots.clear();
         target.frame_keys.clear();
         target.exhausted = false;
@@ -650,13 +763,17 @@ impl IconPipeline {
 
     pub(super) fn finish_cold_build(target: &mut IconPipelineTarget) {
         target.instance_arena.reset();
+        target.clip_arena.reset();
         target.slot_arena.reset();
+        target.static_clip_end = target.clips.len() as u32;
     }
 
     pub(super) fn begin_stage(target: &mut IconPipelineTarget, physical_size: [u32; 2]) {
         target.physical_size = physical_size;
         target.stage.active = true;
         target.stage.instances.clear();
+        target.stage.clips.clear();
+        target.stage.clip_intern.clear();
         target.stage.slots.clear();
         target.frame_keys.clear();
         target.exhausted = false;
@@ -667,6 +784,18 @@ impl IconPipeline {
         prev: IconBucketSpan,
     ) -> IconBucketSpan {
         target.stage.active = false;
+        let clip_span = target.clip_arena.commit(
+            target.clips.pending_mut(),
+            GpuIconClip::zeroed(),
+            prev.clips,
+            &target.stage.clips,
+        );
+        for instance in &mut target.stage.instances {
+            let clip = instance.clip_index;
+            if (clip & STAGE_CLIP_BIT) != 0 {
+                instance.clip_index = clip_span.start + (clip & !STAGE_CLIP_BIT);
+            }
+        }
         let instance_span = target.instance_arena.commit(
             target.instances.pending_mut(),
             IconInstance::zeroed(),
@@ -688,9 +817,12 @@ impl IconPipeline {
             target.frame_slots[start..end].fill(FrameSlot::VACANT);
         }
         target.stage.instances.clear();
+        target.stage.clips.clear();
+        target.stage.clip_intern.clear();
         target.stage.slots.clear();
         IconBucketSpan {
             instances: instance_span,
+            clips: clip_span,
             slots: slot_span,
         }
     }
@@ -703,10 +835,12 @@ impl IconPipeline {
             target.slot_arena.release(span.slots);
         }
         target.instance_arena.release(span.instances);
+        target.clip_arena.release(span.clips);
     }
 
     pub(super) fn needs_compact(target: &IconPipelineTarget) -> bool {
         target.instance_arena.needs_compact(target.instances.len())
+            || target.clip_arena.needs_compact(target.clips.len())
             || target.slot_arena.needs_compact(target.frame_slots.len())
     }
 
@@ -802,7 +936,10 @@ impl IconPipeline {
         let uv_rect = UvRect::of(target.entries.get(&key)?, target.atlas.as_ref()?.edge);
         let mut color = pack_paint_color(color);
         color[3] *= opacity;
-        let clip = fragment_clip.for_physical_pixels(scale);
+        let clip_index = intern_icon_clip(
+            target,
+            GpuIconClip::from_fragment(fragment_clip.for_physical_pixels(scale)),
+        );
         let first_instance = if target.stage.active {
             target.stage.instances.len() as u32
         } else {
@@ -834,9 +971,7 @@ impl IconPipeline {
             corners: quad_corners,
             uv_bounds: uv_rect.bounds(),
             color,
-            clip_rect: clip.rect,
-            clip_inv_abcd: clip.inv_abcd,
-            clip_inv_ef: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius],
+            clip_index,
             motion_abcd,
             motion_ef,
             motion_origin: instance_motion_origin,
@@ -863,9 +998,18 @@ impl IconPipeline {
     ) {
         self.maybe_shrink_atlas(target, device, queue, work);
         if target.instances.is_empty() {
-            if target.instances.tick_idle(false) {
+            if target.instances.tick_idle(target.clips.above_floor()) {
+                let rebind = target.clips.resize(device, work, 0, Resize::SnapToFit);
                 target.instances.resize(device, work, 0, Resize::SnapToFit);
                 target.frame_slots.shrink_to(INITIAL_INSTANCES);
+                if rebind {
+                    target.uniform_bind_group = icon_bind_group(
+                        device,
+                        &self.uniform_layout,
+                        target.uniforms.buffer(),
+                        target.clips.buffer(),
+                    );
+                }
             }
             return;
         }
@@ -878,10 +1022,18 @@ impl IconPipeline {
             .try_into()
             .expect("Uniforms byte size");
         target.uniforms.write_if_changed(queue, work, uniform_bytes);
-        let shrink_now = target.instances.tick_shrink(false);
-        target
-            .instances
-            .flush(device, queue, work, Resize::shrink_oversized_if(shrink_now));
+        let shrink_now = target.instances.tick_shrink(target.clips.oversized());
+        let resize = Resize::shrink_oversized_if(shrink_now);
+        let clips = target.clips.flush(device, queue, work, resize);
+        let instances = target.instances.flush(device, queue, work, resize);
+        if clips.replaced || instances.replaced {
+            target.uniform_bind_group = icon_bind_group(
+                device,
+                &self.uniform_layout,
+                target.uniforms.buffer(),
+                target.clips.buffer(),
+            );
+        }
     }
 
     pub(super) fn upload_incremental(
@@ -904,10 +1056,24 @@ impl IconPipeline {
             .try_into()
             .expect("Uniforms byte size");
         target.uniforms.write_if_changed(queue, work, uniform_bytes);
+        let (instances, clips) = (target.instances.len(), target.clips.len());
+        let mut rebind = target
+            .instances
+            .resize(device, work, instances, Resize::GrowOnly);
+        rebind |= target.clips.resize(device, work, clips, Resize::GrowOnly);
+        if rebind {
+            target.uniform_bind_group = icon_bind_group(
+                device,
+                &self.uniform_layout,
+                target.uniforms.buffer(),
+                target.clips.buffer(),
+            );
+        }
         if !target.instances.is_current() {
-            target
-                .instances
-                .flush(device, queue, work, Resize::GrowOnly);
+            target.instances.upload(queue, work);
+        }
+        if !target.clips.is_current() {
+            target.clips.upload(queue, work);
         }
     }
 
@@ -1562,6 +1728,7 @@ mod tests {
         let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
         let mut target = pipeline.new_target(&device);
         const INSTANCE: usize = std::mem::size_of::<IconInstance>();
+        const CLIP: usize = std::mem::size_of::<GpuIconClip>();
         const UNIFORMS: usize = std::mem::size_of::<Uniforms>();
         // One glyph at one size: the sheet is placed once, outside the sink.
         // `tinted` paints one icon another color.
@@ -1591,8 +1758,8 @@ mod tests {
             (work.gpu_upload_bytes, work.gpu_buffer_reallocations)
         };
 
-        // The first frame owes the uniforms and every instance.
-        assert_eq!(frame(10, None), (UNIFORMS + 10 * INSTANCE, 0));
+        // The first frame owes the uniforms, every instance and the shared clip.
+        assert_eq!(frame(10, None), (UNIFORMS + 10 * INSTANCE + CLIP, 0));
         assert_eq!(frame(10, None), (0, 0));
         // 100 instances outgrow the initial 64: a new buffer holds none of them.
         assert_eq!(frame(100, None), (100 * INSTANCE, 1));
@@ -1634,7 +1801,7 @@ mod tests {
     }
 
     #[test]
-    fn five_hundred_icons_upload_one_152_byte_instance_each() {
+    fn five_hundred_icons_upload_one_112_byte_instance_and_one_clip() {
         use crate::gpu_work::GpuWorkSink;
 
         let (device, queue) = crate::scene_paint::tests::test_device();
@@ -1659,6 +1826,7 @@ mod tests {
                 .expect("icon should be prepared");
         }
         assert_eq!(target.instances.pending().len(), 500);
+        assert_eq!(target.clips.pending().len(), 1);
         assert!(target.frame_slots.iter().all(|slot| slot.is_live()));
 
         let sink = GpuWorkSink::new();
@@ -1666,22 +1834,275 @@ mod tests {
         let work = sink.snapshot();
         assert_eq!(
             work.gpu_upload_bytes,
-            std::mem::size_of::<Uniforms>() + 500 * std::mem::size_of::<IconInstance>()
+            std::mem::size_of::<Uniforms>()
+                + 500 * std::mem::size_of::<IconInstance>()
+                + std::mem::size_of::<GpuIconClip>()
         );
         assert_eq!(
             work.gpu_upload_bytes,
-            std::mem::size_of::<Uniforms>() + 76_000
+            std::mem::size_of::<Uniforms>() + 56_048
         );
         assert_eq!(work.gpu_buffer_reallocations, 1);
         assert_eq!(target.instances.capacity(), 512);
         assert_eq!(
             target.instances.capacity() * std::mem::size_of::<IconInstance>(),
-            77_824
+            57_344
         );
+        assert_eq!(target.clips.pending().len(), 1);
+        assert_eq!(target.clips.capacity(), 1);
         assert!(target.frame_slots.capacity() >= 500);
         assert_eq!(
             target.frame_slots.capacity() * std::mem::size_of::<FrameSlot>(),
             target.frame_slots.capacity() * 16
+        );
+    }
+
+    #[test]
+    fn staged_icon_clips_are_interned_and_remapped() {
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        IconPipeline::begin_frame(&mut target, [128, 64]);
+        IconPipeline::begin_stage(&mut target, [128, 64]);
+
+        let other_clip = FragmentClip {
+            rect: [4.0, 4.0, 8.0, 8.0],
+            ..FragmentClip::PASS
+        };
+        for (index, clip) in [FragmentClip::PASS, other_clip, FragmentClip::PASS]
+            .into_iter()
+            .enumerate()
+        {
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(index as f32 * 8.0, 4.0, 4.0, 4.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icons::Close,
+                    nana_ui_core::PaintColor::srgb([1.0; 4]),
+                    1.0,
+                    clip,
+                )
+                .expect("staged icon");
+        }
+        assert_eq!(target.stage.clips.len(), 2);
+        assert_eq!(
+            target
+                .stage
+                .instances
+                .iter()
+                .map(|instance| instance.clip_index)
+                .collect::<Vec<_>>(),
+            [STAGE_CLIP_BIT, STAGE_CLIP_BIT | 1, STAGE_CLIP_BIT]
+        );
+
+        let span = IconPipeline::commit_stage(&mut target, IconBucketSpan::default());
+        assert_eq!((span.instances.start, span.instances.len), (0, 3));
+        assert_eq!((span.clips.start, span.clips.len), (0, 2));
+        assert_eq!(
+            target
+                .instances
+                .pending()
+                .iter()
+                .map(|instance| instance.clip_index)
+                .collect::<Vec<_>>(),
+            [0, 1, 0]
+        );
+        assert_eq!(target.clips.len(), 2);
+    }
+
+    #[test]
+    fn shared_cold_clips_are_not_overwritten_by_staged_rebuilds() {
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        IconPipeline::begin_frame(&mut target, [128, 64]);
+        for index in 0..2 {
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(index as f32 * 12.0, 4.0, 8.0, 8.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icons::Close,
+                    nana_ui_core::PaintColor::srgb([1.0; 4]),
+                    1.0,
+                    FragmentClip::PASS,
+                )
+                .expect("cold icon");
+        }
+        assert_eq!(target.clips.len(), 1);
+        let shared = target.clips.pending()[0];
+        IconPipeline::finish_cold_build(&mut target);
+
+        let replacement = FragmentClip {
+            rect: [2.0, 2.0, 6.0, 6.0],
+            ..FragmentClip::PASS
+        };
+        IconPipeline::begin_stage(&mut target, [128, 64]);
+        pipeline
+            .prepare(
+                &mut target,
+                &device,
+                &queue,
+                LogicalRect::from_xywh(24.0, 4.0, 8.0, 8.0),
+                clip::IDENTITY_AFFINE,
+                [0.0; 2],
+                1.0,
+                Icons::Close,
+                nana_ui_core::PaintColor::srgb([1.0; 4]),
+                1.0,
+                replacement,
+            )
+            .expect("rebuilt staged icon");
+        let span = IconPipeline::commit_stage(&mut target, IconBucketSpan::default());
+
+        assert_eq!(span.clips.start, 1);
+        assert_eq!(span.clips.len, 1);
+        assert_eq!(
+            target.clips.pending()[0],
+            shared,
+            "the shared cold clip row stays owned by the static intern table"
+        );
+        assert_eq!(
+            target.clips.pending()[1],
+            GpuIconClip::from_fragment(replacement.for_physical_pixels(1.0))
+        );
+        assert_eq!(target.instances.pending()[0].clip_index, 0);
+        assert_eq!(target.instances.pending()[1].clip_index, 0);
+        assert_eq!(target.instances.pending()[2].clip_index, 1);
+    }
+
+    #[test]
+    fn growing_the_clip_table_rebinds_and_paints_the_new_clip() {
+        let (device, queue) = crate::scene_paint::tests::test_device();
+        let pipeline = IconPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut target = pipeline.new_target(&device);
+        let motion = crate::scene_paint::motion::dummy_motion_bind_group(
+            &device,
+            &pipeline.motion_layout,
+            "nana-ui.scene.icon.test",
+        );
+        let draw = |pipeline: &IconPipeline,
+                    target: &IconPipelineTarget,
+                    device: &wgpu::Device,
+                    queue: &wgpu::Queue| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("nana-ui.scene.icon.clip.test"),
+                size: wgpu::Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("nana-ui.scene.icon.clip.test.pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pipeline.draw(
+                    target,
+                    &mut pass,
+                    0,
+                    1,
+                    PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 64,
+                        height: 64,
+                    },
+                    &motion,
+                    None,
+                );
+            }
+            crate::scene_paint::tests::readback_rgba(device, queue, encoder, &texture, 64, 64)
+        };
+
+        IconPipeline::begin_frame(&mut target, [64, 64]);
+        pipeline
+            .prepare(
+                &mut target,
+                &device,
+                &queue,
+                LogicalRect::from_xywh(16.0, 16.0, 32.0, 32.0),
+                clip::IDENTITY_AFFINE,
+                [0.0; 2],
+                1.0,
+                Icons::Close,
+                nana_ui_core::PaintColor::srgb([1.0; 4]),
+                1.0,
+                FragmentClip::PASS,
+            )
+            .expect("first icon");
+        pipeline.upload(&mut target, &device, &queue, 2.0, None);
+        let unclipped = draw(&pipeline, &target, &device, &queue);
+        assert!(
+            unclipped.chunks_exact(4).any(|pixel| pixel[3] > 0),
+            "the baseline icon must paint"
+        );
+
+        IconPipeline::begin_frame(&mut target, [64, 64]);
+        for index in 0..5 {
+            let clip = FragmentClip {
+                rect: if index == 0 {
+                    [0.0, 0.0, 1.0, 1.0]
+                } else {
+                    [index as f32 * 6.0, 0.0, 4.0, 4.0]
+                },
+                ..FragmentClip::PASS
+            };
+            pipeline
+                .prepare(
+                    &mut target,
+                    &device,
+                    &queue,
+                    LogicalRect::from_xywh(4.0 + index as f32 * 10.0, 16.0, 16.0, 16.0),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    1.0,
+                    Icons::Close,
+                    nana_ui_core::PaintColor::srgb([1.0; 4]),
+                    1.0,
+                    clip,
+                )
+                .expect("clipped icon");
+        }
+        pipeline.upload(&mut target, &device, &queue, 2.0, None);
+        assert_eq!(target.clips.len(), 5);
+        assert_eq!(target.clips.capacity(), 8);
+        let clipped = draw(&pipeline, &target, &device, &queue);
+        assert!(
+            clipped
+                .chunks_exact(4)
+                .all(|pixel| pixel[..3].iter().all(|&channel| channel == 0)),
+            "a grown clip buffer must rebind before drawing its first new clip row"
         );
     }
 
@@ -2029,10 +2450,14 @@ pub(super) struct IconPipelineTarget {
     uniform_bind_group: wgpu::BindGroup,
     uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
     instances: RetainedBuffer<IconInstance>,
+    clips: RetainedBuffer<GpuIconClip>,
     physical_size: [u32; 2],
     frame_slots: Vec<FrameSlot>,
     instance_arena: SpanArena,
+    clip_arena: SpanArena,
     slot_arena: SpanArena,
+    clip_intern: HashMap<IconClipKey, u32>,
+    static_clip_end: u32,
     atlas_epoch: u64,
     stage: IconStage,
     atlas: Option<Atlas>,

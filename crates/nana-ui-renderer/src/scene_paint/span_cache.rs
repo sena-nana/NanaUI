@@ -1541,6 +1541,9 @@ fn build_bucket_ops(
             },
             IconBucketSpan {
                 instances: BufferSpan::contiguous(ii_start, ii_end.saturating_sub(ii_start)),
+                // Static cold rows are shared across buckets by `clip_intern`;
+                // only incremental staged rows have a bucket-owned span.
+                clips: BufferSpan::default(),
                 slots: BufferSpan::contiguous(is_start, is_end.saturating_sub(is_start)),
             },
             MeshBucketSpan {
