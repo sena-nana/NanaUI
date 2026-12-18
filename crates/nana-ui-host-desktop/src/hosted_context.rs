@@ -1575,10 +1575,12 @@ impl From<SurfaceBootstrapError> for HostedGpuError {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "windows")]
+    use super::dx12_shader_compiler;
     use super::{
         GpuBackendPolicy, SurfacePresentationPolicy, alpha_mode_needs_surface_recreate,
-        dx12_shader_compiler, live_resize_policy_change, preferred_alpha_mode,
-        preferred_live_present_mode, preferred_surface_format, profile_color_space, profile_format,
+        live_resize_policy_change, preferred_alpha_mode, preferred_live_present_mode,
+        preferred_surface_format, profile_color_space, profile_format,
         resolve_surface_profile_internal, resolve_surface_profile_with_format_support,
         steady_frame_latency, surface_profile_changed, surface_size_changed,
     };

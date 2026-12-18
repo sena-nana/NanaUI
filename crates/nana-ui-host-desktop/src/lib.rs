@@ -40,6 +40,7 @@ pub use hosted_context::{
     HostedSurfaceMode,
 };
 pub use nana_app_icon::{default_window_icon, window_icon_from_png};
+#[cfg(target_os = "windows")]
 pub use nana_window::composition::{
     WindowsComposition, WindowsCompositionError, WindowsCompositionRect, WindowsCompositionTree,
     WindowsCompositionWork, WindowsNativeVisual,
