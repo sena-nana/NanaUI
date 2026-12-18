@@ -91,6 +91,10 @@ pub(super) fn apply_presentation_masks(
     paint: &mut QuadPaintData,
     masks: &[nana_ui_core::PresentationMaskSample],
 ) {
+    if masks.is_empty() {
+        return;
+    }
+    paint.flags |= PAINT_PRESENTATION_MASK;
     for (i, sample) in masks.iter().take(2).enumerate() {
         let params = [
             sample.progress,
@@ -117,7 +121,7 @@ pub(super) fn apply_presentation_masks(
 pub(super) fn intern_paint(
     pending_paint: &mut Vec<GpuQuadPaint>,
     pending_stops: &mut Vec<f32>,
-    pending_polygons: &mut Vec<[f32; 4]>,
+    pending_rows: &mut Vec<[f32; 4]>,
     paint_intern: &mut HashMap<PaintInternKey, u32>,
     paint: QuadPaintData,
 ) -> u32 {
@@ -128,7 +132,7 @@ pub(super) fn intern_paint(
         std::collections::hash_map::Entry::Occupied(slot) => *slot.get(),
         std::collections::hash_map::Entry::Vacant(slot) => {
             let index = pending_paint.len() as u32;
-            pending_paint.push(push_gpu_paint(&paint, pending_stops, pending_polygons));
+            pending_paint.push(push_gpu_paint(&paint, pending_stops, pending_rows));
             *slot.insert(index)
         }
     }

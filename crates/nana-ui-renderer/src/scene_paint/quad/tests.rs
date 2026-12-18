@@ -87,15 +87,15 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     );
     assert_ne!(target.fallback_bind_group.as_ref(), Some(&initial));
 
-    let before_polygon_growth = target.fallback_bind_group.as_ref().unwrap().clone();
+    let before_row_growth = target.fallback_bind_group.as_ref().unwrap().clone();
     target.begin_frame(1.0);
     target.instances.pending_mut().push(SolidInstance::zeroed());
     target.pending_urls.push(None);
-    let polygon_capacity = target.paint_polygons.capacity() + 1;
+    let row_capacity = target.paint_rows.capacity() + 1;
     target
-        .paint_polygons
+        .paint_rows
         .pending_mut()
-        .resize(polygon_capacity, [0.0; 4]);
+        .resize(row_capacity, [0.0; 4]);
     pipeline.upload(
         &mut target,
         &device,
@@ -107,7 +107,7 @@ fn stable_frames_reuse_bind_groups_and_storage_growth_rebinds() {
     );
     assert_ne!(
         target.fallback_bind_group.as_ref(),
-        Some(&before_polygon_growth)
+        Some(&before_row_growth)
     );
 }
 
@@ -508,57 +508,57 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
     }
     step("shared idle window elapsed", frame(0, 0, None, None));
 
-    // 164-byte instances; 256-byte paint rows plus separate stop, polygon and
-    // clip tables, with the first paint row reserved.
+    // 164-byte instances; 192-byte paint rows plus separate stop, shared vec4
+    // row and clip tables, with the first paint row reserved.
     let expected = [
-        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/41984 0+2132; write paint/4096 0+1024; write paint/128 0+120; write paint/192 0+48",
+        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/41984 0+2132; write paint/3072 0+768; write paint/128 0+120; write paint/192 0+48",
         "same: ",
         "one instance: write instances/41984 768+64",
-        "one paint row: write paint/4096 512+64",
+        "one paint row: write paint/3072 384+64",
         // A frame without quads writes nothing and forgets nothing.
         "empty: ",
         "after empty: ",
         "instances grow: replace nana-ui.scene.quad.instances 83968; \
-         write instances/83968 0+49692; write paint/4096 512+64",
-        "paint grows: replace nana-ui.scene.quad.paint 8192; \
+         write instances/83968 0+49692; write paint/3072 384+64",
+        "paint grows: replace nana-ui.scene.quad.paint 6144; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/83968 49664+2816; write paint/8192 0+5376; write paint/1024 0+800",
+         write instances/83968 49664+2816; write paint/6144 0+4032; write paint/1024 0+800",
         "both grow: replace nana-ui.scene.quad.instances 335872; \
-         replace nana-ui.scene.quad.paint 16384; \
+         replace nana-ui.scene.quad.paint 12288; \
          replace nana-ui.scene.quad.paint_stops 2048; \
-         write instances/335872 0+334560; write paint/16384 0+10496; write paint/2048 0+1600",
+         write instances/335872 0+334560; write paint/12288 0+7872; write paint/2048 0+1600",
         "smaller: write instances/335872 16384+3264",
         // All three buffers are brought to fit together.
         "window elapsed: replace nana-ui.scene.quad.instances 41984; \
-         replace nana-ui.scene.quad.paint 8192; \
+         replace nana-ui.scene.quad.paint 6144; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/41984 0+19680; write paint/8192 0+5376; write paint/1024 0+800",
+         write instances/41984 0+19680; write paint/6144 0+4032; write paint/1024 0+800",
         "settled: ",
         "grown again: replace nana-ui.scene.quad.instances 83968; \
          write instances/83968 0+52480",
         // Back to all floors, without a write.
         "idle window elapsed: replace nana-ui.scene.quad.instances 41984; \
-         replace nana-ui.scene.quad.paint 4096; \
+         replace nana-ui.scene.quad.paint 3072; \
          replace nana-ui.scene.quad.paint_stops 64",
         "after idle: replace nana-ui.scene.quad.paint_stops 128; \
-         write instances/41984 0+2132; write paint/4096 0+1024; write paint/128 0+120",
+         write instances/41984 0+2132; write paint/3072 0+768; write paint/128 0+120",
         "both grow again: replace nana-ui.scene.quad.instances 335872; \
-         replace nana-ui.scene.quad.paint 16384; \
+         replace nana-ui.scene.quad.paint 12288; \
          replace nana-ui.scene.quad.paint_stops 2048; \
-         write instances/335872 0+334560; write paint/16384 0+10496; write paint/2048 0+1600",
+         write instances/335872 0+334560; write paint/12288 0+7872; write paint/2048 0+1600",
         "instances oversized: write instances/335872 16384+6576",
         "paint oversized: write instances/335872 16384+230108",
         // Only the paint buffers are off their fit by now, and it was the
         // instances that started the count.
-        "shared window elapsed: replace nana-ui.scene.quad.paint 4096; \
+        "shared window elapsed: replace nana-ui.scene.quad.paint 3072; \
          replace nana-ui.scene.quad.paint_stops 128; \
-         write paint/4096 0+1024; write paint/128 0+120",
-        "paint grows alone: replace nana-ui.scene.quad.paint 8192; \
+         write paint/3072 0+768; write paint/128 0+120",
+        "paint grows alone: replace nana-ui.scene.quad.paint 6144; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/335872 1600+3320; write paint/8192 0+5376; write paint/1024 0+800",
+         write instances/335872 1600+3320; write paint/6144 0+4032; write paint/1024 0+800",
         "instances settle: replace nana-ui.scene.quad.instances 41984; \
          write instances/41984 0+4920",
-        "shared idle window elapsed: replace nana-ui.scene.quad.paint 4096; \
+        "shared idle window elapsed: replace nana-ui.scene.quad.paint 3072; \
          replace nana-ui.scene.quad.paint_stops 64",
     ];
     assert_eq!(log, expected, "\n{}\n", log.join("\n"));
@@ -576,65 +576,96 @@ fn gpu_paint_storage_pays_for_its_own_stops_only() {
     };
 
     let mut pool = Vec::new();
-    let mut polygons = Vec::new();
-    let plain = push_gpu_paint(&QuadPaintData::default(), &mut pool, &mut polygons);
+    let mut rows = Vec::new();
+    let plain = push_gpu_paint(&QuadPaintData::default(), &mut pool, &mut rows);
     assert_eq!(pool.len(), 0);
-    assert_eq!(polygons.len(), 0);
-    assert_eq!(std::mem::size_of_val(&plain), 256);
+    assert_eq!(rows.len(), 0);
+    assert_eq!(std::mem::size_of_val(&plain), 192);
     assert_eq!(std::mem::size_of::<QuadPaintData>(), 544);
 
     let mut gradient = QuadPaintData::default();
     gradient.flags = PAINT_GRADIENT;
     pack_gradient_stops(&mut gradient, &make_stops(2));
     pool.clear();
-    polygons.clear();
-    push_gpu_paint(&gradient, &mut pool, &mut polygons);
+    rows.clear();
+    push_gpu_paint(&gradient, &mut pool, &mut rows);
     assert_eq!(pool.len() * 4, 40);
-    assert_eq!(256 + pool.len() * 4, 296);
+    assert_eq!(192 + pool.len() * 4, 232);
 
     let mut masked = gradient;
     masked.flags |= PAINT_MASK;
     pack_mask_stops(&mut masked, &make_stops(2));
     pool.clear();
-    push_gpu_paint(&masked, &mut pool, &mut polygons);
+    push_gpu_paint(&masked, &mut pool, &mut rows);
     assert_eq!(pool.len() * 4, 56);
-    assert_eq!(256 + pool.len() * 4, 312);
+    assert_eq!(192 + pool.len() * 4, 248);
 
     let mut full = QuadPaintData::default();
     full.flags = PAINT_GRADIENT | PAINT_MASK;
     pack_gradient_stops(&mut full, &make_stops(8));
     pack_mask_stops(&mut full, &make_stops(8));
     pool.clear();
-    push_gpu_paint(&full, &mut pool, &mut polygons);
+    push_gpu_paint(&full, &mut pool, &mut rows);
     assert_eq!(pool.len(), 8 * 5 + 8 * 2);
-    assert_eq!(256 + pool.len() * 4, 480, "no regression at maximum stops");
+    assert_eq!(192 + pool.len() * 4, 416, "no regression at maximum stops");
 
     let mut polygon = QuadPaintData::default();
     polygon.flags = PAINT_POLYGON;
     polygon.polygon_count = 4;
     pool.clear();
-    polygons.clear();
-    let first = push_gpu_paint(&polygon, &mut pool, &mut polygons);
+    rows.clear();
+    let first = push_gpu_paint(&polygon, &mut pool, &mut rows);
     assert_eq!(first.polygon_count, 4);
-    assert_eq!(polygons.len(), 4);
-    assert_eq!(256 + polygons.len() * 16, 320);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(192 + rows.len() * 16, 256);
 
-    let second = push_gpu_paint(&polygon, &mut pool, &mut polygons);
+    let second = push_gpu_paint(&polygon, &mut pool, &mut rows);
     assert_eq!(second.polygon_count, (4 << 4) | 4);
-    assert_eq!(polygons.len(), 8);
+    assert_eq!(rows.len(), 8);
 
     full.flags |= PAINT_POLYGON;
     full.polygon_count = 8;
     pool.clear();
-    polygons.clear();
-    let worst = push_gpu_paint(&full, &mut pool, &mut polygons);
+    rows.clear();
+    let worst = push_gpu_paint(&full, &mut pool, &mut rows);
     assert_eq!(worst.polygon_count, 8);
     assert_eq!(pool.len(), 8 * 5 + 8 * 2);
-    assert_eq!(polygons.len(), 4);
+    assert_eq!(rows.len(), 4);
     assert_eq!(
-        256 + pool.len() * 4 + polygons.len() * 16,
-        544,
+        192 + pool.len() * 4 + rows.len() * 16,
+        480,
         "no regression at maximum stops plus a polygon clip"
+    );
+
+    let mut masked = QuadPaintData::default();
+    masked.flags = PAINT_PRESENTATION_MASK;
+    masked.url_tex_index = 3;
+    masked.presentation0 = [0.25, 1.0, 0.0, 0.0];
+    masked.target0 = [2.0, 3.0, 16.0, 12.0];
+    rows.clear();
+    let first_mask = push_gpu_paint(&masked, &mut pool, &mut rows);
+    assert_eq!(first_mask.url_tex_index, 3 | 4);
+    assert_eq!(rows.len(), 4);
+    let second_mask = push_gpu_paint(&masked, &mut pool, &mut rows);
+    assert_eq!(second_mask.url_tex_index, 3 | 4 | (4 << 3));
+    assert_eq!(rows.len(), 8);
+    assert_eq!(
+        192 + 4 * 16,
+        256,
+        "a presentation mask keeps the old footprint"
+    );
+
+    full.flags |= PAINT_PRESENTATION_MASK;
+    pool.clear();
+    rows.clear();
+    let combined = push_gpu_paint(&full, &mut pool, &mut rows);
+    assert_eq!(combined.polygon_count, 8);
+    assert_eq!(combined.url_tex_index, 4 | (4 << 3));
+    assert_eq!(rows.len(), 8);
+    assert_eq!(
+        192 + pool.len() * 4 + rows.len() * 16,
+        544,
+        "polygons and masks share the row pool without overlapping"
     );
 }
 
@@ -750,13 +781,13 @@ fn staged_polygon_rows_are_packed_and_relocated_with_their_headers() {
     add(&mut target, first_paint);
     add(&mut target, second_paint);
     let first = target.commit_stage(QuadBucketSpan::default());
-    assert_eq!(first.paint_polygons.start, 0);
-    assert_eq!(first.paint_polygons.len, 8);
-    assert_eq!(first.paint_polygons.cap, 8);
+    assert_eq!(first.paint_rows.start, 0);
+    assert_eq!(first.paint_rows.len, 8);
+    assert_eq!(first.paint_rows.cap, 8);
     let headers = target.paint.pending();
     assert_eq!(headers[1].polygon_count, 4);
     assert_eq!(headers[2].polygon_count, (4 << 4) | 5);
-    let rows = target.paint_polygons.pending();
+    let rows = target.paint_rows.pending();
     assert_eq!(&rows[..4], &first_packed);
     assert_eq!(&rows[4..8], &second_packed);
 
@@ -765,9 +796,9 @@ fn staged_polygon_rows_are_packed_and_relocated_with_their_headers() {
     add(&mut target, polygon(3.0, 3).0);
     add(&mut target, polygon(4.0, 4).0);
     let second = target.commit_stage(first);
-    assert_eq!(second.paint_polygons.start, 8);
-    assert_eq!(second.paint_polygons.len, 12);
-    assert_eq!(second.paint_polygons.cap, 16);
+    assert_eq!(second.paint_rows.start, 8);
+    assert_eq!(second.paint_rows.len, 12);
+    assert_eq!(second.paint_rows.cap, 16);
     let headers =
         &target.paint.pending()[second.paint.start as usize..second.paint.start as usize + 3];
     assert_eq!(headers[0].polygon_count, (8 << 4) | 6);
@@ -778,13 +809,59 @@ fn staged_polygon_rows_are_packed_and_relocated_with_their_headers() {
     target.begin_stage();
     add(&mut target, polygon(5.0, 3).0);
     let third = target.commit_stage(QuadBucketSpan::default());
-    assert_eq!(third.paint_polygons.start, 0);
-    assert_eq!(third.paint_polygons.len, 4);
-    assert_eq!(third.paint_polygons.cap, 4);
+    assert_eq!(third.paint_rows.start, 0);
+    assert_eq!(third.paint_rows.len, 4);
+    assert_eq!(third.paint_rows.cap, 4);
     assert_eq!(
         target.paint.pending()[third.paint.start as usize].polygon_count,
         3
     );
+}
+
+#[test]
+fn staged_presentation_masks_move_with_their_headers_and_preserve_url_bits() {
+    let (device, _) = quad_paint_test_device();
+    let pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut target = pipeline.new_target(&device);
+    target.begin_frame(1.0);
+    let masked = |slot: f32| QuadPaintData {
+        flags: PAINT_PRESENTATION_MASK | PAINT_URL,
+        url_tex_index: 1,
+        presentation0: [slot, 1.0, 0.0, 0.0],
+        target0: [slot * 4.0, 2.0, 20.0, 12.0],
+        ..Default::default()
+    };
+
+    target.begin_stage();
+    for slot in 0..2 {
+        target.intern_paint_slot(masked(slot as f32));
+    }
+    let first = target.commit_stage(QuadBucketSpan::default());
+    assert_eq!(first.paint_rows.start, 0);
+    assert_eq!(first.paint_rows.len, 8);
+    assert_eq!(first.paint_rows.cap, 8);
+    assert_eq!(
+        target.paint.pending()[first.paint.start as usize].url_tex_index,
+        1 | 4
+    );
+    assert_eq!(
+        target.paint.pending()[first.paint.start as usize + 1].url_tex_index,
+        1 | 4 | (4 << 3)
+    );
+
+    target.begin_stage();
+    for slot in 2..5 {
+        target.intern_paint_slot(masked(slot as f32));
+    }
+    let second = target.commit_stage(first);
+    assert_eq!(second.paint_rows.start, 8);
+    assert_eq!(second.paint_rows.len, 12);
+    assert_eq!(second.paint_rows.cap, 16);
+    let headers =
+        &target.paint.pending()[second.paint.start as usize..second.paint.start as usize + 3];
+    assert_eq!(headers[0].url_tex_index, 1 | 4 | (8 << 3));
+    assert_eq!(headers[1].url_tex_index, 1 | 4 | (12 << 3));
+    assert_eq!(headers[2].url_tex_index, 1 | 4 | (16 << 3));
 }
 
 /// A target drawing no quad still learns its size: the uniforms are written
@@ -1419,13 +1496,170 @@ fn identical_extended_quads_intern_and_materials_never_use_slot_zero() {
     let masked_paint = target.paint_index_of(masked_a);
     assert_ne!(masked_paint, 0);
     assert_eq!(target.paint_index_of(masked_b), masked_paint);
+    let paint = &target.paint.pending()[masked_paint as usize];
+    assert_ne!(paint.flags & PAINT_PRESENTATION_MASK, 0);
+    let mask_start = (paint.url_tex_index >> 3) as usize;
+    let masks = target.paint_rows.pending();
+    assert_eq!(masks[mask_start], [0.4, 1.0, 0.0, 0.0]);
+    assert_eq!(masks[mask_start + 2], [4.0, 4.0, 40.0, 24.0]);
+    assert_eq!(masks[mask_start + 1], [0.0; 4]);
+    assert_eq!(masks[mask_start + 3], [0.0; 4]);
+}
+
+#[cfg(feature = "runtime-wgsl")]
+#[cfg(test)]
+#[test]
+fn presentation_masks_read_parameters_and_target_at_nonzero_pool_offsets() {
+    use nana_ui_core::{
+        MaterialProgram, MaterialRef, PaintColor, PresentationMask, PresentationMaskSample,
+        PresentationMaskSpace,
+    };
+    use std::time::Duration;
+
+    let (device, queue) = quad_paint_test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut pipeline = QuadPipeline::new(&device, format);
+    let mut target = pipeline.new_target(&device);
+    let mut url_cache = UrlTextureCache::default();
+    let motion = scene_paint::motion::MotionGpuResources::new(&device, pipeline.motion_layout());
+    let material = MaterialRef::new(MaterialProgram::new(
+        "fn material(i:MaterialInput)->vec4<f32>{\
+         return vec4<f32>(i.progress,i.uv.x,i.size.x/32.,\
+         i.progress*clamp(i.uv.x+0.5,0.,1.));}",
+    ));
+    let target_rect = |x| nana_ui_core::LogicalRect {
+        x,
+        y: 0.0,
+        width: 32.0,
+        height: 32.0,
+    };
+
+    target.begin_frame(1.0);
+    let mut paint_indices = Vec::new();
+    let cases: [(f32, Vec<(f32, f32)>); 2] = [
+        (4.0, vec![(0.8, 0.0), (0.4, 4.0)]),
+        (60.0, vec![(0.75, 0.0)]),
+    ];
+    for (x, masks) in cases {
+        let surface = QuadSurfacePaint {
+            presentation_masks: masks
+                .into_iter()
+                .map(|(progress, target_x)| PresentationMaskSample {
+                    mask: PresentationMask {
+                        material: material.clone(),
+                        space: PresentationMaskSpace::Target,
+                        start: Duration::ZERO,
+                        duration: Duration::from_secs(1),
+                    },
+                    progress,
+                    target: target_rect(target_x),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let instance = pipeline
+            .push(
+                &mut target,
+                &device,
+                &queue,
+                &mut url_cache,
+                LogicalRect {
+                    x,
+                    y: 8.0,
+                    width: 24.0,
+                    height: 24.0,
+                },
+                LogicalRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 96.0,
+                    height: 48.0,
+                },
+                scene_paint::clip::FragmentClip::PASS,
+                scene_paint::clip::IDENTITY_AFFINE,
+                [0.0, 0.0],
+                Some(PaintColor::srgb([1.0, 1.0, 1.0, 1.0])),
+                None,
+                0.0,
+                [0.0; 4],
+                None,
+                1.0,
+                &surface,
+            )
+            .unwrap();
+        paint_indices.push(target.paint_index_of(instance));
+    }
+    assert_ne!(paint_indices[0], paint_indices[1]);
     assert_eq!(
-        target.paint.pending()[masked_paint as usize].presentation0,
-        [0.4, 1.0, 0.0, 0.0]
+        target.paint.pending()[paint_indices[0] as usize].url_tex_index >> 3,
+        0
     );
     assert_eq!(
-        target.paint.pending()[masked_paint as usize].target0,
-        [4.0, 4.0, 40.0, 24.0]
+        target.paint.pending()[paint_indices[1] as usize].url_tex_index >> 3,
+        4
+    );
+    assert!(target.pending_materials.iter().all(|entry| entry.2));
+    assert!(
+        pipeline
+            .material_pipelines
+            .values()
+            .all(|pipeline| pipeline.is_some()),
+        "mask material pipeline failed to compile"
+    );
+
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [96, 48],
+        1.0,
+        None,
+    );
+    let (tex, view) = scene_paint::tests::test_copy_target(&device, format, 96, 48);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("quad presentation mask pool offsets"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pipeline.draw(
+            &target,
+            &mut pass,
+            0..target.pending_len(),
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 96,
+                height: 48,
+            },
+            motion.dummy_bind_group(),
+            None,
+        );
+    }
+    let pixels = scene_paint::tests::readback_rgba(&device, &queue, encoder, &tex, 96, 48);
+    let pixel = |x: usize, y: usize| -> [u8; 4] {
+        let at = (y * 96 + x) * 4;
+        pixels[at..at + 4].try_into().unwrap()
+    };
+    let first = pixel(16, 20);
+    let second = pixel(72, 20);
+    assert!(
+        (50..=58).contains(&first[3]),
+        "both slots should use their own params and targets: {first:?}"
+    );
+    assert!(
+        (160..=174).contains(&second[3]),
+        "the next paint should read its nonzero pool row: {second:?}"
     );
 }
 
@@ -1492,7 +1726,7 @@ fn plain_fast_path_matches_extended_path_pixel_for_pixel() {
             let paint_idx = intern_paint(
                 target.paint.pending_mut(),
                 target.paint_stops.pending_mut(),
-                target.paint_polygons.pending_mut(),
+                target.paint_rows.pending_mut(),
                 &mut target.paint_intern,
                 slot,
             );
@@ -1594,7 +1828,7 @@ fn polygon_clip_reads_vertices_from_the_shared_pool() {
         .expect("polygon quad pushed");
     assert_eq!(index, 0);
     assert_ne!(target.paint_index_of(index), 0);
-    assert_eq!(target.paint_polygons.pending().len(), 4);
+    assert_eq!(target.paint_rows.pending().len(), 4);
 
     pipeline.upload(
         &mut target,

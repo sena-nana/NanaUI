@@ -70,7 +70,7 @@ const _: () =
 /// table, five `f32`s per gradient stop (`offset, rgba`) and two per mask
 /// stop (`offset, alpha`). The two start words index that table.
 /// `polygon_count` packs the vertex count in its low four bits and, for
-/// polygon clips, the first `quad_paint_polygons` row in the high bits.
+/// polygon clips, the first `quad_paint_rows` row in the high bits.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub(in crate::scene_paint) struct GpuQuadPaint {
@@ -105,26 +105,22 @@ pub(in crate::scene_paint) struct GpuQuadPaint {
     pub(super) border_color_right: [f32; 4],
     pub(super) border_color_bottom: [f32; 4],
     pub(super) border_color_left: [f32; 4],
-    pub(super) presentation0: [f32; 4],
-    pub(super) presentation1: [f32; 4],
-    pub(super) target0: [f32; 4],
-    pub(super) target1: [f32; 4],
     pub(super) url_src_uv: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<GpuQuadPaint>() == 256);
+const _: () = assert!(std::mem::size_of::<GpuQuadPaint>() == 192);
 const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, grad_stop_start) == 48);
 const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, grad_center_x) == 56);
 const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, outline_width) == 80);
 const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, url_dest) == 96);
 const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, outline_color) == 112);
-const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, url_src_uv) == 240);
+const _: () = assert!(std::mem::offset_of!(GpuQuadPaint, url_src_uv) == 176);
 
 /// Append this paint's variable stop data and return its fixed GPU row.
 pub(super) fn push_gpu_paint(
     paint: &QuadPaintData,
     stops: &mut Vec<f32>,
-    polygons: &mut Vec<[f32; 4]>,
+    rows: &mut Vec<[f32; 4]>,
 ) -> GpuQuadPaint {
     let grad_colors = [
         paint.grad_stops0,
@@ -190,11 +186,24 @@ pub(super) fn push_gpu_paint(
         stops.push(mask_alpha[index]);
     }
     let polygon_count = paint.polygon_count.min(8);
-    let polygon_start = polygons.len() as u32;
+    let polygon_start = rows.len() as u32;
     if polygon_count >= 3 {
         debug_assert!(polygon_start <= (u32::MAX >> 4));
-        polygons.extend_from_slice(&[paint.poly0, paint.poly1, paint.poly2, paint.poly3]);
+        rows.extend_from_slice(&[paint.poly0, paint.poly1, paint.poly2, paint.poly3]);
     }
+    let url_tex_index = if paint.flags & PAINT_PRESENTATION_MASK != 0 {
+        let presentation_start = rows.len() as u32;
+        debug_assert!(presentation_start < (1 << 29));
+        rows.extend_from_slice(&[
+            paint.presentation0,
+            paint.presentation1,
+            paint.target0,
+            paint.target1,
+        ]);
+        (paint.url_tex_index & 3) | 4 | (presentation_start << 3)
+    } else {
+        paint.url_tex_index
+    };
 
     GpuQuadPaint {
         flags: paint.flags,
@@ -207,7 +216,7 @@ pub(super) fn push_gpu_paint(
         } else {
             polygon_count
         },
-        url_tex_index: paint.url_tex_index,
+        url_tex_index,
         url_fit: paint.url_fit,
         filter_b: paint.filter_b,
         filter_s: paint.filter_s,
@@ -230,10 +239,6 @@ pub(super) fn push_gpu_paint(
         border_color_right: paint.border_color_right,
         border_color_bottom: paint.border_color_bottom,
         border_color_left: paint.border_color_left,
-        presentation0: paint.presentation0,
-        presentation1: paint.presentation1,
-        target0: paint.target0,
-        target1: paint.target1,
         url_src_uv: paint.url_src_uv,
     }
 }
@@ -288,7 +293,7 @@ impl QuadPipeline {
             target.uniforms.buffer(),
             target.paint.buffer(),
             target.paint_stops.buffer(),
-            target.paint_polygons.buffer(),
+            target.paint_rows.buffer(),
             target.clips.buffer(),
             url_view,
             sampler,
@@ -301,7 +306,7 @@ impl QuadPipeline {
         uniforms: &wgpu::Buffer,
         paint_buffer: &wgpu::Buffer,
         paint_stops: &wgpu::Buffer,
-        paint_polygons: &wgpu::Buffer,
+        paint_rows: &wgpu::Buffer,
         clips: &wgpu::Buffer,
         url_view: &wgpu::TextureView,
         url_sampler: &wgpu::Sampler,
@@ -332,7 +337,7 @@ impl QuadPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: paint_polygons.as_entire_binding(),
+                    resource: paint_rows.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,

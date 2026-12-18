@@ -130,8 +130,7 @@ pub(super) const PATH: &str = stripped!(include_str!("shader/path.wgsl"));
 pub(super) const QUAD: &str = stripped!(include_str!("shader/quad.wgsl"));
 pub(super) const QUAD_PAINT: &str = stripped!(include_str!("shader/quad_paint.wgsl"));
 pub(super) const QUAD_PAINT_DATA: &str = stripped!(include_str!("shader/quad_paint_data.wgsl"));
-pub(super) const QUAD_PAINT_POLYGONS: &str =
-    stripped!(include_str!("shader/quad_paint_polygons.wgsl"));
+pub(super) const QUAD_PAINT_ROWS: &str = stripped!(include_str!("shader/quad_paint_rows.wgsl"));
 pub(super) const QUAD_PAINT_STOPS: &str = stripped!(include_str!("shader/quad_paint_stops.wgsl"));
 pub(super) const QUAD_SOLID: &str = stripped!(include_str!("shader/quad_solid.wgsl"));
 pub(super) const TEXT_ATLAS: &str = stripped!(include_str!("shader/text_atlas.wgsl"));
@@ -1054,10 +1053,7 @@ mod tests {
             (COLOR, include_str!("shader/color.wgsl")),
             (HOST_TEXTURE, include_str!("shader/host_texture.wgsl")),
             (MOTION, include_str!("shader/motion.wgsl")),
-            (
-                QUAD_PAINT_POLYGONS,
-                include_str!("shader/quad_paint_polygons.wgsl"),
-            ),
+            (QUAD_PAINT_ROWS, include_str!("shader/quad_paint_rows.wgsl")),
             (QUAD_SOLID, include_str!("shader/quad_solid.wgsl")),
             (TEXT_ATLAS, include_str!("shader/text_atlas.wgsl")),
             (CHART, include_str!("shader/chart.wgsl")),
@@ -1086,7 +1082,7 @@ mod tests {
                         VERTEX,
                         QUAD_PAINT_DATA,
                         QUAD_PAINT_STOPS,
-                        QUAD_PAINT_POLYGONS,
+                        QUAD_PAINT_ROWS,
                         QUAD_PAINT,
                         QUAD_SOLID,
                     ],
@@ -1203,7 +1199,7 @@ mod tests {
             ("quad", QUAD),
             ("quad paint", QUAD_PAINT),
             ("quad paint data", QUAD_PAINT_DATA),
-            ("quad paint polygons", QUAD_PAINT_POLYGONS),
+            ("quad paint rows", QUAD_PAINT_ROWS),
             ("quad paint stops", QUAD_PAINT_STOPS),
             ("quad solid", QUAD_SOLID),
             ("text atlas", TEXT_ATLAS),

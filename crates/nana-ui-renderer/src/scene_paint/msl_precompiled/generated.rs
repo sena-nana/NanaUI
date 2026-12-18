@@ -11,7 +11,7 @@ pub(super) const FORK_MSL_HASH: u64 = 0x9a29327006d4f951;
 #[cfg(test)]
 pub(super) const MSL_LANG_VERSION: (u8, u8) = (3, 0);
 
-pub(super) const UNCOMPRESSED_LEN: usize = 1584141;
+pub(super) const UNCOMPRESSED_LEN: usize = 1584288;
 
 pub(super) static STAGES: &[MslStage] = &[
     MslStage {
@@ -55,31 +55,24 @@ pub(super) static STAGES: &[MslStage] = &[
         len: 402,
     },
     MslStage {
-        source_hash: 0x1515e9b5cb7c8f80,
-        entry: "solid_fs_main",
-        msl_entry: "solid_fs_main",
+        source_hash: 0x04dbcc3e9d0dca90,
+        entry: "fs_main",
+        msl_entry: "fs_main",
         constants: &[],
         workgroup_size: (0, 0, 0),
-        sized_bindings: &[
-            (1, 0, 0),
-            (1, 1, 0),
-            (0, 4, 0),
-            (0, 5, 0),
-            (0, 1, 0),
-            (0, 6, 0),
-        ],
+        sized_bindings: &[(0, 4, 0), (1, 0, 0), (1, 1, 0), (0, 3, 0)],
         offset: 3270,
-        len: 80892,
+        len: 55553,
     },
     MslStage {
-        source_hash: 0x1515e9b5cb7c8f80,
-        entry: "solid_vs_main",
-        msl_entry: "solid_vs_main",
+        source_hash: 0x04dbcc3e9d0dca90,
+        entry: "vs_main",
+        msl_entry: "vs_main",
         constants: &[],
         workgroup_size: (0, 0, 0),
-        sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 84162,
-        len: 50392,
+        sized_bindings: &[],
+        offset: 58823,
+        len: 4625,
     },
     MslStage {
         source_hash: 0x2b3dac58dc279560,
@@ -88,7 +81,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 134554,
+        offset: 63448,
         len: 251,
     },
     MslStage {
@@ -98,7 +91,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 134805,
+        offset: 63699,
         len: 515,
     },
     MslStage {
@@ -108,7 +101,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 135320,
+        offset: 64214,
         len: 65230,
     },
     MslStage {
@@ -118,7 +111,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 200550,
+        offset: 129444,
         len: 1667,
     },
     MslStage {
@@ -128,7 +121,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 202217,
+        offset: 131111,
         len: 3899,
     },
     MslStage {
@@ -138,7 +131,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 206116,
+        offset: 135010,
         len: 992,
     },
     MslStage {
@@ -148,7 +141,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(2, 0, 0), (2, 1, 0), (0, 2, 0), (0, 6, 0)],
-        offset: 207108,
+        offset: 136002,
         len: 56221,
     },
     MslStage {
@@ -166,7 +159,7 @@ pub(super) static STAGES: &[MslStage] = &[
             (0, 3, 0),
             (0, 5, 0),
         ],
-        offset: 263329,
+        offset: 192223,
         len: 60718,
     },
     MslStage {
@@ -176,7 +169,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(2, 0, 0), (2, 1, 0), (0, 1, 0)],
-        offset: 324047,
+        offset: 252941,
         len: 47875,
     },
     MslStage {
@@ -186,7 +179,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(2, 0, 0), (2, 1, 0), (0, 2, 0)],
-        offset: 371922,
+        offset: 300816,
         len: 42687,
     },
     #[cfg(any(test, feature = "charts"))]
@@ -197,7 +190,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0), (0, 3, 0), (0, 5, 0)],
-        offset: 414609,
+        offset: 343503,
         len: 55856,
     },
     #[cfg(any(test, feature = "charts"))]
@@ -208,7 +201,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(0, 1, 0), (0, 5, 0)],
-        offset: 470465,
+        offset: 399359,
         len: 12455,
     },
     #[cfg(any(test, feature = "charts"))]
@@ -219,7 +212,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 3, 0), (0, 5, 0)],
-        offset: 482920,
+        offset: 411814,
         len: 59763,
     },
     #[cfg(any(test, feature = "charts"))]
@@ -230,7 +223,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(0, 1, 0), (0, 3, 0), (0, 5, 0)],
-        offset: 542683,
+        offset: 471577,
         len: 13751,
     },
     #[cfg(any(test, feature = "charts"))]
@@ -241,7 +234,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0), (0, 3, 0)],
-        offset: 556434,
+        offset: 485328,
         len: 61389,
     },
     #[cfg(any(test, feature = "charts"))]
@@ -252,7 +245,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(0, 2, 0)],
-        offset: 617823,
+        offset: 546717,
         len: 15398,
     },
     MslStage {
@@ -262,7 +255,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 633221,
+        offset: 562115,
         len: 1700,
     },
     MslStage {
@@ -272,7 +265,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 634921,
+        offset: 563815,
         len: 720,
     },
     MslStage {
@@ -286,7 +279,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 635641,
+        offset: 564535,
         len: 10553,
     },
     MslStage {
@@ -300,7 +293,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 646194,
+        offset: 575088,
         len: 10552,
     },
     MslStage {
@@ -314,7 +307,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 656746,
+        offset: 585640,
         len: 10553,
     },
     MslStage {
@@ -328,7 +321,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 667299,
+        offset: 596193,
         len: 10552,
     },
     MslStage {
@@ -342,7 +335,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 677851,
+        offset: 606745,
         len: 10553,
     },
     MslStage {
@@ -356,7 +349,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 688404,
+        offset: 617298,
         len: 10552,
     },
     MslStage {
@@ -370,7 +363,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 698956,
+        offset: 627850,
         len: 10553,
     },
     MslStage {
@@ -384,7 +377,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 709509,
+        offset: 638403,
         len: 10552,
     },
     MslStage {
@@ -398,7 +391,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 720061,
+        offset: 648955,
         len: 10553,
     },
     MslStage {
@@ -412,7 +405,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 730614,
+        offset: 659508,
         len: 10552,
     },
     MslStage {
@@ -426,7 +419,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 741166,
+        offset: 670060,
         len: 10553,
     },
     MslStage {
@@ -440,7 +433,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 751719,
+        offset: 680613,
         len: 10552,
     },
     MslStage {
@@ -454,7 +447,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 762271,
+        offset: 691165,
         len: 10553,
     },
     MslStage {
@@ -468,7 +461,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 772824,
+        offset: 701718,
         len: 10552,
     },
     MslStage {
@@ -482,7 +475,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 783376,
+        offset: 712270,
         len: 10553,
     },
     MslStage {
@@ -496,7 +489,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 793929,
+        offset: 722823,
         len: 10552,
     },
     MslStage {
@@ -510,7 +503,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 804481,
+        offset: 733375,
         len: 10553,
     },
     MslStage {
@@ -524,7 +517,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 815034,
+        offset: 743928,
         len: 10552,
     },
     MslStage {
@@ -538,7 +531,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 825586,
+        offset: 754480,
         len: 10552,
     },
     MslStage {
@@ -552,7 +545,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 836138,
+        offset: 765032,
         len: 10551,
     },
     MslStage {
@@ -566,7 +559,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 846689,
+        offset: 775583,
         len: 10552,
     },
     MslStage {
@@ -580,7 +573,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 857241,
+        offset: 786135,
         len: 10551,
     },
     MslStage {
@@ -594,7 +587,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 867792,
+        offset: 796686,
         len: 10552,
     },
     MslStage {
@@ -608,7 +601,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 878344,
+        offset: 807238,
         len: 10551,
     },
     MslStage {
@@ -622,7 +615,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 888895,
+        offset: 817789,
         len: 10552,
     },
     MslStage {
@@ -636,7 +629,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 899447,
+        offset: 828341,
         len: 10551,
     },
     MslStage {
@@ -650,7 +643,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 909998,
+        offset: 838892,
         len: 10552,
     },
     MslStage {
@@ -664,7 +657,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 920550,
+        offset: 849444,
         len: 10551,
     },
     MslStage {
@@ -678,7 +671,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 931101,
+        offset: 859995,
         len: 10552,
     },
     MslStage {
@@ -692,7 +685,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 941653,
+        offset: 870547,
         len: 10551,
     },
     MslStage {
@@ -706,7 +699,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 952204,
+        offset: 881098,
         len: 10552,
     },
     MslStage {
@@ -720,7 +713,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 962756,
+        offset: 891650,
         len: 10551,
     },
     MslStage {
@@ -734,7 +727,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 973307,
+        offset: 902201,
         len: 10552,
     },
     MslStage {
@@ -748,7 +741,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 983859,
+        offset: 912753,
         len: 10551,
     },
     MslStage {
@@ -762,7 +755,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 994410,
+        offset: 923304,
         len: 10552,
     },
     MslStage {
@@ -776,7 +769,7 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1004962,
+        offset: 933856,
         len: 10551,
     },
     MslStage {
@@ -786,7 +779,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1015513,
+        offset: 944407,
         len: 361,
     },
     MslStage {
@@ -796,7 +789,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1015874,
+        offset: 944768,
         len: 980,
     },
     MslStage {
@@ -806,7 +799,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1016854,
+        offset: 945748,
         len: 71158,
     },
     MslStage {
@@ -816,58 +809,85 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 200550,
+        offset: 129444,
         len: 1667,
     },
     MslStage {
-        source_hash: 0xc60e52615e9156d2,
+        source_hash: 0xac76d8ddad74b074,
+        entry: "solid_fs_main",
+        msl_entry: "solid_fs_main",
+        constants: &[],
+        workgroup_size: (0, 0, 0),
+        sized_bindings: &[
+            (1, 0, 0),
+            (1, 1, 0),
+            (0, 4, 0),
+            (0, 5, 0),
+            (0, 1, 0),
+            (0, 6, 0),
+        ],
+        offset: 1016906,
+        len: 80787,
+    },
+    MslStage {
+        source_hash: 0xac76d8ddad74b074,
+        entry: "solid_vs_main",
+        msl_entry: "solid_vs_main",
+        constants: &[],
+        workgroup_size: (0, 0, 0),
+        sized_bindings: &[(1, 0, 0), (1, 1, 0)],
+        offset: 1097693,
+        len: 50439,
+    },
+    MslStage {
+        source_hash: 0xc28ca069d201dc05,
         entry: "fragment_main",
         msl_entry: "fragment_main",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1088012,
-        len: 53267,
+        offset: 1148132,
+        len: 53314,
     },
     MslStage {
-        source_hash: 0xc60e52615e9156d2,
+        source_hash: 0xc28ca069d201dc05,
         entry: "fragment_simple_blend",
         msl_entry: "fragment_simple_blend",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1141279,
-        len: 2777,
+        offset: 1201446,
+        len: 2824,
     },
     MslStage {
-        source_hash: 0xc60e52615e9156d2,
+        source_hash: 0xc28ca069d201dc05,
         entry: "fragment_simple_replace",
         msl_entry: "fragment_simple_replace",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1144056,
-        len: 2997,
+        offset: 1204270,
+        len: 3044,
     },
     MslStage {
-        source_hash: 0xc60e52615e9156d2,
+        source_hash: 0xc28ca069d201dc05,
         entry: "vertex_main",
         msl_entry: "vertex_main",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1147053,
-        len: 39740,
+        offset: 1207314,
+        len: 39787,
     },
     MslStage {
-        source_hash: 0xc60e52615e9156d2,
+        source_hash: 0xc28ca069d201dc05,
         entry: "vertex_main_simple",
         msl_entry: "vertex_main_simple",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1186793,
-        len: 3411,
+        offset: 1247101,
+        len: 3458,
     },
     MslStage {
         source_hash: 0xcc86d171d69820e8,
@@ -876,7 +896,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1190204,
+        offset: 1250559,
         len: 1668,
     },
     MslStage {
@@ -886,7 +906,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1191872,
+        offset: 1252227,
         len: 4180,
     },
     MslStage {
@@ -896,7 +916,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(2, 0, 0), (2, 1, 0), (0, 2, 0), (0, 6, 0)],
-        offset: 1196052,
+        offset: 1256407,
         len: 55939,
     },
     MslStage {
@@ -914,7 +934,7 @@ pub(super) static STAGES: &[MslStage] = &[
             (0, 3, 0),
             (0, 5, 0),
         ],
-        offset: 263329,
+        offset: 192223,
         len: 60718,
     },
     MslStage {
@@ -924,7 +944,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1251991,
+        offset: 1312346,
         len: 913,
     },
     MslStage {
@@ -934,28 +954,8 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1252904,
+        offset: 1313259,
         len: 424,
-    },
-    MslStage {
-        source_hash: 0xeb6a2b960bb4f49b,
-        entry: "fs_main",
-        msl_entry: "fs_main",
-        constants: &[],
-        workgroup_size: (0, 0, 0),
-        sized_bindings: &[(0, 4, 0), (1, 0, 0), (1, 1, 0), (0, 3, 0)],
-        offset: 1253328,
-        len: 55630,
-    },
-    MslStage {
-        source_hash: 0xeb6a2b960bb4f49b,
-        entry: "vs_main",
-        msl_entry: "vs_main",
-        constants: &[],
-        workgroup_size: (0, 0, 0),
-        sized_bindings: &[],
-        offset: 1308958,
-        len: 4578,
     },
     MslStage {
         source_hash: 0xf97ff0def8a4b2d3,
@@ -972,7 +972,7 @@ pub(super) static STAGES: &[MslStage] = &[
             (0, 3, 0),
             (0, 5, 0),
         ],
-        offset: 1313536,
+        offset: 1313683,
         len: 61427,
     },
     MslStage {
@@ -990,7 +990,7 @@ pub(super) static STAGES: &[MslStage] = &[
             (0, 3, 0),
             (0, 5, 0),
         ],
-        offset: 1374963,
+        offset: 1375110,
         len: 60358,
     },
     MslStage {
@@ -1000,7 +1000,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1435321,
+        offset: 1435468,
         len: 46201,
     },
     MslStage {
@@ -1010,7 +1010,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 4, 0)],
-        offset: 1481522,
+        offset: 1481669,
         len: 52878,
     },
     MslStage {
@@ -1020,7 +1020,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1534400,
+        offset: 1534547,
         len: 46834,
     },
     MslStage {
@@ -1030,7 +1030,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1581234,
+        offset: 1581381,
         len: 2907,
     },
     MslStage {
@@ -1040,7 +1040,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 206116,
+        offset: 135010,
         len: 992,
     },
 ];

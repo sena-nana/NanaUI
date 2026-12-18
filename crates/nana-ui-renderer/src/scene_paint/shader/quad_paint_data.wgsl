@@ -16,6 +16,7 @@ const PAINT_URL_PREMULT: u32 = 512u;
 const PAINT_GRADIENT_SRGB: u32 = 1024u;
 // Standalone solid-interior Canvas shadow (not hollowed under the box).
 const PAINT_SHADOW_SOLID: u32 = 2048u;
+const PAINT_PRESENTATION_MASK: u32 = 4096u;
 
 struct QuadPaintData {
     flags: u32,
@@ -24,7 +25,7 @@ struct QuadPaintData {
     mask_stop_count: u32,
     mask_angle: f32,
     // Low 4 bits hold the vertex count; polygon clips use the high bits as
-    // their first row in `quad_paint_polygons`.
+    // their first row in `quad_paint_rows`.
     polygon_count: u32,
     url_tex_index: u32,
     url_fit: u32,
@@ -52,8 +53,6 @@ struct QuadPaintData {
     border_color_right: vec4<f32>,
     border_color_bottom: vec4<f32>,
     border_color_left: vec4<f32>,
-    presentation0: vec4<f32>, presentation1: vec4<f32>,
-    target0: vec4<f32>, target1: vec4<f32>,
     url_src_uv: vec4<f32>,
 }
 
