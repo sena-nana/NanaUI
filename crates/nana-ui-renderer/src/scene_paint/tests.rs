@@ -13434,7 +13434,7 @@ fn a_scrolled_path_uploads_only_its_draw_and_is_dropped_with_its_scene() {
         .primitives()
         .filter_map(|primitive| match &primitive.kind {
             nana_ui_scene::ScenePrimitiveKind::Path { mesh, .. } => {
-                Some(mesh.vertices.len() * 44 + mesh.indices.len() * 4)
+                Some(mesh.vertices.len() * 32 + 16 + mesh.indices.len() * 4)
             }
             _ => None,
         })
@@ -13546,7 +13546,7 @@ fn a_rerecorded_path_with_unchanged_geometry_uploads_no_vertex() {
     let first = frame(&mut painter, &scene);
     let mesh_bytes: usize = meshes(&scene)
         .iter()
-        .map(|mesh| mesh.vertices.len() * 44 + mesh.indices.len() * 4)
+        .map(|mesh| mesh.vertices.len() * 32 + 16 + mesh.indices.len() * 4)
         .sum();
     assert!(first.gpu_upload_bytes >= mesh_bytes);
     for step in 1..4 {

@@ -39,6 +39,11 @@ var<storage, read> gradient_stops: array<f32>;
 @group(0) @binding(5)
 var<storage, read> gradient_spaces: array<vec4<f32>>;
 
+// One linear straight-alpha RGBA row per distinct vertex colour of a retained
+// mesh; `PathVertexInput.color_index` names the row.
+@group(0) @binding(6)
+var<storage, read> path_colors: array<vec4<f32>>;
+
 @group(2) @binding(0)
 var pattern_tex: texture_2d<f32>;
 @group(2) @binding(1)
@@ -55,9 +60,9 @@ struct PathVertexInput {
     // Where the vertex sits in the gradient's space.
     @location(2) paint_pos: vec2<f32>,
     @location(3) coverage: f32,
-    // Linear RGBA, straight alpha, before the draw's opacity. Under a
-    // gradient only its alpha is used.
-    @location(4) color: vec4<f32>,
+    // Row of this vertex's colour in `path_colors`; under a gradient only
+    // its alpha is used.
+    @location(4) color_index: u32,
 }
 
 // Matches `GpuPathInstance` in `mesh.rs`.
@@ -166,7 +171,8 @@ fn path_vs_main(input: PathVertexInput, instance: PathInstanceInput) -> PathVert
     out.fringe = select(0.0, 1.0, any(extrude != vec2<f32>(0.0)));
     out.position = globals.transform * vec4<f32>(world, 0.0, 1.0);
     out.world_pos = world;
-    out.color = vec4<f32>(input.color.rgb, input.color.a * instance.opacity * motion_opacity);
+    let authored = path_colors[input.color_index];
+    out.color = vec4<f32>(authored.rgb, authored.a * instance.opacity * motion_opacity);
     out.coverage = input.coverage;
     out.clip_index = instance.clip_index;
     out.pixel_scale = globals.viewport_scale;

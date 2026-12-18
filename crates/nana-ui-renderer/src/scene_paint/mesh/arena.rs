@@ -20,11 +20,13 @@ pub(in crate::scene_paint) struct GpuPathVertex {
     /// Gradient-space position; read only under a gradient.
     paint_pos: [f32; 2],
     coverage: f32,
-    /// Linear RGBA, straight alpha, before the draw's opacity.
-    color: [f32; 4],
+    /// Row of this vertex's packed linear straight-alpha RGBA in the path
+    /// color table, which holds one 16-byte row per distinct vertex colour of
+    /// a mesh.
+    color_index: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<GpuPathVertex>() == 44);
+const _: () = assert!(std::mem::size_of::<GpuPathVertex>() == 32);
 
 /// What one path draw adds to its retained vertices this frame. Matches
 /// `PathInstanceInput` in `path.wgsl`.
@@ -56,6 +58,7 @@ impl GpuPathInstance {
 }
 
 const INITIAL_PATH_VERTICES: usize = 256;
+const INITIAL_PATH_COLORS: usize = 64;
 const INITIAL_PATH_INDICES: usize = 768;
 const INITIAL_PATH_INSTANCES: usize = 16;
 const PATH_GRADIENTS: BufferKind = BufferKind::storage(
@@ -73,6 +76,10 @@ const PATH_GRADIENT_SPACES: BufferKind = BufferKind::storage(
 const PATH_VERTICES: BufferKind = BufferKind::vertex(
     "nana-ui.scene.mesh.vertices",
     std::mem::size_of::<GpuPathVertex>() as u64,
+);
+const PATH_COLORS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.mesh.colors",
+    std::mem::size_of::<[f32; 4]>() as u64,
 );
 const PATH_INDICES: BufferKind = BufferKind::index(
     "nana-ui.scene.mesh.indices",
@@ -104,6 +111,10 @@ const PATH_INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
 /// more than four times its fit: one at exactly four times stays.
 const PATH_VERTEX_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_PATH_VERTICES,
+    slack: Slack::MoreThan(4),
+};
+const PATH_COLOR_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PATH_COLORS,
     slack: Slack::MoreThan(4),
 };
 const PATH_INDEX_CAPACITY: CapacityPolicy = CapacityPolicy {
@@ -154,6 +165,13 @@ pub(super) struct PathSlot {
     pub(super) held: bool,
     pub(super) first_vertex: u32,
     pub(super) vertex_count: u32,
+    /// The slot's rows in the path color table, in the same order the
+    /// slots were placed.
+    pub(super) first_color: u32,
+    pub(super) color_count: u32,
+    /// Packed linear straight-alpha rows for this mesh's distinct vertex
+    /// colours, first use first: what `append_retained` copies to the arena.
+    pub(super) palette: Vec<[f32; 4]>,
     pub(super) first_index: u32,
     pub(super) index_count: u32,
     /// The last frame that drew it.
@@ -190,6 +208,9 @@ pub(in crate::scene_paint) struct PathBuffers {
     pub(super) gradient_intern: HashMap<usize, u32>,
     pub(super) vertices: ManagedBuffer,
     pub(super) vertex_capacity: usize,
+    /// Distinct vertex colours of the retained meshes, 16 bytes a row.
+    pub(super) colors: ManagedBuffer,
+    pub(super) color_capacity: usize,
     pub(super) indices: ManagedBuffer,
     pub(super) index_capacity: usize,
     pub(super) resident: HashMap<usize, ResidentPath>,
@@ -199,8 +220,10 @@ pub(in crate::scene_paint) struct PathBuffers {
     pub(super) next_slot: u64,
     /// The arena's used ends; what lies below them and no slot names is dead.
     pub(super) vertex_end: u32,
+    pub(super) color_end: u32,
     pub(super) index_end: u32,
     pub(super) live_vertices: u32,
+    pub(super) live_colors: u32,
     pub(super) live_indices: u32,
     pub(super) frame: u64,
     /// Slots placed since the last upload, in arena order, not yet written.
@@ -220,6 +243,7 @@ pub(in crate::scene_paint) struct PathBuffers {
     scratch_spaces: Vec<GradientSpace>,
     pub(super) arena_shrink: IdleDecay,
     pub(super) scratch_vertices: Vec<GpuPathVertex>,
+    pub(super) scratch_colors: Vec<[f32; 4]>,
     pub(super) scratch_indices: Vec<u32>,
     /// [`MeshPipeline::transform_paths_on_cpu`]: this frame's moved copies.
     #[cfg(test)]
@@ -250,6 +274,8 @@ impl PathBuffers {
             gradient_intern: HashMap::new(),
             vertices: PATH_VERTICES.create(device, INITIAL_PATH_VERTICES),
             vertex_capacity: INITIAL_PATH_VERTICES,
+            colors: PATH_COLORS.create(device, INITIAL_PATH_COLORS),
+            color_capacity: INITIAL_PATH_COLORS,
             indices: PATH_INDICES.create(device, INITIAL_PATH_INDICES),
             index_capacity: INITIAL_PATH_INDICES,
             resident: HashMap::new(),
@@ -257,8 +283,10 @@ impl PathBuffers {
             probes: HashMap::new(),
             next_slot: 0,
             vertex_end: 0,
+            color_end: 0,
             index_end: 0,
             live_vertices: 0,
+            live_colors: 0,
             live_indices: 0,
             frame: 0,
             unwritten: Vec::new(),
@@ -281,6 +309,7 @@ impl PathBuffers {
             scratch_spaces: Vec::new(),
             arena_shrink: IdleDecay::default(),
             scratch_vertices: Vec::new(),
+            scratch_colors: Vec::new(),
             scratch_indices: Vec::new(),
             #[cfg(test)]
             cpu_transformed: None,
@@ -292,12 +321,14 @@ impl PathBuffers {
         (
             self.resident.len() as u64,
             (self.vertex_capacity * std::mem::size_of::<GpuPathVertex>()
+                + self.color_capacity * std::mem::size_of::<[f32; 4]>()
                 + self.index_capacity * std::mem::size_of::<u32>()) as u64,
         )
     }
 
     pub(in crate::scene_paint) fn live_bytes(&self) -> usize {
         self.live_vertices as usize * std::mem::size_of::<GpuPathVertex>()
+            + self.live_colors as usize * std::mem::size_of::<[f32; 4]>()
             + self.live_indices as usize * std::mem::size_of::<u32>()
     }
 
@@ -358,7 +389,7 @@ impl PathBuffers {
                 }
             }
         }
-        let (mut live_vertices, mut live_indices) = (0u32, 0u32);
+        let (mut live_vertices, mut live_colors, mut live_indices) = (0u32, 0u32, 0u32);
         let probes = &mut self.probes;
         self.slots.retain(|id, slot| {
             // Unheld, a range lingers one frame after its last draw: a mesh
@@ -368,6 +399,7 @@ impl PathBuffers {
                 && !(over_budget && slot.frame + 1 < frame);
             if keep {
                 live_vertices += slot.vertex_count;
+                live_colors += slot.color_count;
                 live_indices += slot.index_count;
             } else if let Some(ids) = probes.get_mut(&slot.probe) {
                 ids.retain(|other| other != id);
@@ -381,12 +413,15 @@ impl PathBuffers {
         self.resident
             .retain(|_, entry| slots.contains_key(&entry.slot));
         self.live_vertices = live_vertices;
+        self.live_colors = live_colors;
         self.live_indices = live_indices;
         if allow_compact || self.slots.is_empty() {
             let dead_vertices = self.vertex_end - live_vertices;
+            let dead_colors = self.color_end - live_colors;
             let dead_indices = self.index_end - live_indices;
             if (live_vertices == 0 && self.vertex_end > 0)
                 || dead_vertices > live_vertices.max(PATH_COMPACT_MIN_VERTICES)
+                || dead_colors > live_colors.max(PATH_COMPACT_MIN_VERTICES)
                 || dead_indices > live_indices.max(3 * PATH_COMPACT_MIN_VERTICES)
             {
                 self.compact();
@@ -404,15 +439,18 @@ impl PathBuffers {
             .map(|(key, slot)| (slot.first_vertex, *key))
             .collect();
         order.sort_unstable();
-        let (mut vertex, mut index) = (0u32, 0u32);
+        let (mut vertex, mut color, mut index) = (0u32, 0u32, 0u32);
         for (_, key) in &order {
             let slot = self.slots.get_mut(key).expect("listed slot");
             slot.first_vertex = vertex;
+            slot.first_color = color;
             slot.first_index = index;
             vertex += slot.vertex_count;
+            color += slot.color_count;
             index += slot.index_count;
         }
         self.vertex_end = vertex;
+        self.color_end = color;
         self.index_end = index;
         self.unwritten.clear();
         self.rewrite = !self.slots.is_empty();
@@ -468,6 +506,8 @@ impl PathBuffers {
         let id = self.next_slot;
         self.next_slot += 1;
         let (_, vertex_count, index_count) = probe;
+        let palette = vertex_color_palette(mesh);
+        let color_count = palette.len() as u32;
         self.slots.insert(
             id,
             PathSlot {
@@ -476,6 +516,9 @@ impl PathBuffers {
                 held: true,
                 first_vertex: self.vertex_end,
                 vertex_count,
+                first_color: self.color_end,
+                color_count,
+                palette,
                 first_index: self.index_end,
                 index_count,
                 frame: self.frame,
@@ -483,8 +526,10 @@ impl PathBuffers {
         );
         self.probes.entry(probe).or_default().push(id);
         self.vertex_end += vertex_count;
+        self.color_end += color_count;
         self.index_end += index_count;
         self.live_vertices += vertex_count;
+        self.live_colors += color_count;
         self.live_indices += index_count;
         if !self.rewrite {
             self.unwritten.push(id);
@@ -687,9 +732,11 @@ impl PathBuffers {
 
     pub(super) fn needs_compact(&self) -> bool {
         let dead_vertices = self.vertex_end.saturating_sub(self.live_vertices);
+        let dead_colors = self.color_end.saturating_sub(self.live_colors);
         let dead_indices = self.index_end.saturating_sub(self.live_indices);
         let arena_needs_compact = (self.live_vertices == 0 && self.vertex_end > 0)
             || dead_vertices > self.live_vertices.max(PATH_COMPACT_MIN_VERTICES)
+            || dead_colors > self.live_colors.max(PATH_COMPACT_MIN_VERTICES)
             || dead_indices > self.live_indices.max(3 * PATH_COMPACT_MIN_VERTICES);
         self.inst_arena.needs_compact(self.instances.len())
             || self.grad_arena.needs_compact(self.gradients.len())
@@ -738,15 +785,15 @@ impl PathBuffers {
             self.instances.upload(queue, gpu_work);
         }
         let had_unwritten = !self.unwritten.is_empty() || self.rewrite;
-        self.upload_arena(device, queue, gpu_work);
+        rebind |= self.upload_arena(device, queue, gpu_work);
         (
             rebind,
             headers_dirty || spaces_dirty || stops_dirty || insts_dirty || had_unwritten,
         )
     }
 
-    /// Returns whether the gradient buffer was replaced, which invalidates
-    /// the bind group that names it.
+    /// Returns whether a buffer the bind group names (a gradient table or the
+    /// path color table) was replaced.
     pub(in crate::scene_paint) fn upload(
         &mut self,
         device: &wgpu::Device,
@@ -781,7 +828,7 @@ impl PathBuffers {
         if self.gradient_stops.pending() != self.gradient_stops.uploaded() {
             self.gradient_stops.upload(queue, gpu_work);
         }
-        self.upload_arena(device, queue, gpu_work);
+        rebind |= self.upload_arena(device, queue, gpu_work);
         self.instances.resize(device, gpu_work, instances, resize);
         if self.instances.pending() != self.instances.uploaded() {
             self.instances.upload(queue, gpu_work);
@@ -792,15 +839,22 @@ impl PathBuffers {
     /// Write the meshes placed since the last upload, or every one when the
     /// arena moved, growing it first, or shrinking it once it sits below a
     /// quarter used for [`scene_paint::util::SHRINK_IDLE_FRAMES`].
+    /// Returns whether the path color buffer was replaced, which invalidates
+    /// the bind group that names it.
     fn upload_arena(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
-    ) {
-        let (vertices, indices) = (self.vertex_end as usize, self.index_end as usize);
+    ) -> bool {
+        let (vertices, colors, indices) = (
+            self.vertex_end as usize,
+            self.color_end as usize,
+            self.index_end as usize,
+        );
         let shrink_arena = self.arena_shrink.tick_while(
             PATH_VERTEX_CAPACITY.oversized(self.vertex_capacity, vertices)
+                || PATH_COLOR_CAPACITY.oversized(self.color_capacity, colors)
                 || PATH_INDEX_CAPACITY.oversized(self.index_capacity, indices),
         );
         let resize = Resize::shrink_oversized_if(shrink_arena);
@@ -814,6 +868,19 @@ impl PathBuffers {
                 Realloc::Recorded,
             );
             self.rewrite = true;
+        }
+        let mut colors_replaced = false;
+        if let Some(capacity) = PATH_COLOR_CAPACITY.plan(self.color_capacity, colors, resize) {
+            self.color_capacity = capacity;
+            PATH_COLORS.replace(
+                device,
+                gpu_work,
+                &mut self.colors,
+                capacity,
+                Realloc::Recorded,
+            );
+            self.rewrite = true;
+            colors_replaced = true;
         }
         if let Some(capacity) = PATH_INDEX_CAPACITY.plan(self.index_capacity, indices, resize) {
             self.index_capacity = capacity;
@@ -835,10 +902,10 @@ impl PathBuffers {
         }
         if keys.is_empty() {
             self.unwritten = keys;
-            return;
+            return colors_replaced;
         }
         // Meshes placed one after another are written as one run.
-        let mut run: Option<(u32, u32)> = None;
+        let mut run: Option<(u32, u32, u32)> = None;
         for key in &keys {
             let Some(entry) = self.slots.get(key) else {
                 continue;
@@ -848,40 +915,75 @@ impl PathBuffers {
             if !entry.held && entry.frame != self.frame {
                 continue;
             }
-            let mesh = Arc::clone(&entry.mesh);
-            let (first_vertex, first_index) = (entry.first_vertex, entry.first_index);
+            let (first_vertex, first_color, first_index) =
+                (entry.first_vertex, entry.first_color, entry.first_index);
             match run {
-                Some((vertex, index))
+                Some((vertex, color, index))
                     if vertex + self.scratch_vertices.len() as u32 == first_vertex
+                        && color + self.scratch_colors.len() as u32 == first_color
                         && index + self.scratch_indices.len() as u32 == first_index => {}
                 _ => {
-                    if let Some((vertex, index)) = run {
-                        self.write_run(queue, vertex, index, gpu_work);
+                    if let Some((vertex, color, index)) = run {
+                        Self::write_run(
+                            &mut self.scratch_vertices,
+                            &mut self.scratch_colors,
+                            &mut self.scratch_indices,
+                            &self.vertices,
+                            &self.colors,
+                            &self.indices,
+                            queue,
+                            vertex,
+                            color,
+                            index,
+                            gpu_work,
+                        );
                     }
-                    run = Some((first_vertex, first_index));
+                    run = Some((first_vertex, first_color, first_index));
                 }
             }
             append_retained(
-                &mesh,
+                entry,
                 first_vertex,
+                first_color,
                 &mut self.scratch_vertices,
+                &mut self.scratch_colors,
                 &mut self.scratch_indices,
             );
         }
-        if let Some((vertex, index)) = run {
-            self.write_run(queue, vertex, index, gpu_work);
+        if let Some((vertex, color, index)) = run {
+            Self::write_run(
+                &mut self.scratch_vertices,
+                &mut self.scratch_colors,
+                &mut self.scratch_indices,
+                &self.vertices,
+                &self.colors,
+                &self.indices,
+                queue,
+                vertex,
+                color,
+                index,
+                gpu_work,
+            );
             if let Some(work) = gpu_work {
                 work.record_batch_rebuild();
             }
         }
         keys.clear();
         self.unwritten = keys;
+        colors_replaced
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn write_run(
-        &mut self,
+        scratch_vertices: &mut Vec<GpuPathVertex>,
+        scratch_colors: &mut Vec<[f32; 4]>,
+        scratch_indices: &mut Vec<u32>,
+        vertices: &wgpu::Buffer,
+        colors: &wgpu::Buffer,
+        indices: &wgpu::Buffer,
         queue: &wgpu::Queue,
         first_vertex: u32,
+        first_color: u32,
         first_index: u32,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) {
@@ -896,17 +998,23 @@ impl PathBuffers {
             }
         };
         write(
-            &self.vertices,
+            vertices,
             u64::from(first_vertex) * std::mem::size_of::<GpuPathVertex>() as u64,
-            bytemuck::cast_slice(&self.scratch_vertices),
+            bytemuck::cast_slice(scratch_vertices),
         );
         write(
-            &self.indices,
-            u64::from(first_index) * std::mem::size_of::<u32>() as u64,
-            bytemuck::cast_slice(&self.scratch_indices),
+            colors,
+            u64::from(first_color) * std::mem::size_of::<[f32; 4]>() as u64,
+            bytemuck::cast_slice(scratch_colors),
         );
-        self.scratch_vertices.clear();
-        self.scratch_indices.clear();
+        write(
+            indices,
+            u64::from(first_index) * std::mem::size_of::<u32>() as u64,
+            bytemuck::cast_slice(scratch_indices),
+        );
+        scratch_vertices.clear();
+        scratch_colors.clear();
+        scratch_indices.clear();
     }
 }
 
@@ -996,35 +1104,73 @@ fn same_content(a: &nana_ui_scene::PathMesh, b: &nana_ui_scene::PathMesh) -> boo
             .all(|(x, y)| x.iter().zip(y).fold(0, |acc, (p, q)| acc | differ(p, q)) == 0)
 }
 
-/// `mesh` as the arena holds it: vertices node-local in linear colour, and
-/// indices into the arena at `first_vertex`.
-fn append_retained(
-    mesh: &nana_ui_scene::PathMesh,
-    first_vertex: u32,
-    vertices: &mut Vec<GpuPathVertex>,
-    indices: &mut Vec<u32>,
-) {
+/// A vertex's packed linear straight-alpha colour, or the mesh's explicit
+/// authoring colour with only the vertex's alpha when it has one.
+fn packed_vertex_color(paint: Option<[f32; 4]>, color: [f32; 4]) -> [f32; 4] {
+    if let Some([r, g, b, _]) = paint {
+        [r, g, b, color[3]]
+    } else {
+        pack_linear(color)
+    }
+}
+
+/// `mesh`'s distinct vertex colours, one packed row each in first-use order.
+fn vertex_color_palette(mesh: &nana_ui_scene::PathMesh) -> Vec<[f32; 4]> {
     let paint = mesh.paint_color.map(pack_paint_color);
-    let mut last_color = ([f32::NAN; 4], [0.0f32; 4]);
-    vertices.extend(mesh.vertices.iter().map(|vertex| {
+    let mut index: HashMap<[u32; 4], u32> = HashMap::new();
+    let mut palette: Vec<[f32; 4]> = Vec::new();
+    let mut last = ([f32::NAN; 4], [0u32; 4]);
+    for vertex in &mesh.vertices {
         // A mesh is mostly one colour: convert it to linear once, not
         // three `powf`s a vertex.
-        if vertex.color != last_color.0 {
-            let packed = if let Some([r, g, b, _]) = paint {
-                [r, g, b, vertex.color[3]]
-            } else {
-                pack_linear(vertex.color)
-            };
-            last_color = (vertex.color, packed);
+        if vertex.color == last.0 {
+            continue;
         }
-        GpuPathVertex {
+        let packed = packed_vertex_color(paint, vertex.color);
+        last = (vertex.color, packed.map(f32::to_bits));
+        index.entry(last.1).or_insert_with(|| {
+            let row = palette.len() as u32;
+            palette.push(packed);
+            row
+        });
+    }
+    palette
+}
+
+/// `slot`'s mesh as the arena holds it: vertices node-local, their colour
+/// rows in the path color table at `first_color`, and indices into the
+/// vertex arena at `first_vertex`.
+fn append_retained(
+    slot: &PathSlot,
+    first_vertex: u32,
+    first_color: u32,
+    vertices: &mut Vec<GpuPathVertex>,
+    colors: &mut Vec<[f32; 4]>,
+    indices: &mut Vec<u32>,
+) {
+    let mesh = &slot.mesh;
+    let paint = mesh.paint_color.map(pack_paint_color);
+    let rows: HashMap<[u32; 4], u32> = slot
+        .palette
+        .iter()
+        .enumerate()
+        .map(|(row, color)| (color.map(f32::to_bits), row as u32))
+        .collect();
+    let mut last = ([f32::NAN; 4], 0u32);
+    for vertex in &mesh.vertices {
+        if vertex.color != last.0 {
+            let packed = packed_vertex_color(paint, vertex.color).map(f32::to_bits);
+            last = (vertex.color, rows[&packed]);
+        }
+        vertices.push(GpuPathVertex {
             position: vertex.position,
             extrude: vertex.extrude,
             paint_pos: vertex.paint_pos,
             coverage: vertex.coverage,
-            color: last_color.1,
-        }
-    }));
+            color_index: first_color + last.1,
+        });
+    }
+    colors.extend_from_slice(&slot.palette);
     indices.extend(mesh.indices.iter().map(|index| first_vertex + index));
 }
 

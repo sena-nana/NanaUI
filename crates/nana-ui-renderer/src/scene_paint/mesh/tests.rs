@@ -1942,7 +1942,7 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 3072; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/3072 0+1920; write storage/2048 0+1600; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 3072; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/3072 0+1920; write storage/2048 0+1600; write vertex/8192 0+96; write storage/1024 0+16; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
             "grow x1: ",
             "fade x1: write vertex/4096 192+64",
             "fade x1: ",
@@ -1966,7 +1966,7 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
             "idle x119: ",
             "idle x1: replace nana-ui.scene.mesh.gradients 192; replace nana-ui.scene.mesh.gradient_stops 256; replace nana-ui.scene.mesh.path_instances 1024",
             "idle x1: ",
-            "after idle x1: write storage/192 0+96; write storage/256 0+80; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/2048 0+64; batch rebuilt",
+            "after idle x1: write storage/192 0+96; write storage/256 0+80; write vertex/8192 0+96; write storage/1024 0+16; write index/3072 0+12; write vertex/1024 0+128; write storage/2048 0+64; batch rebuilt",
             "after idle x1: ",
         ]
     );
@@ -2191,7 +2191,7 @@ fn path_instances_shrink_through_the_window_the_gradient_table_keeps() {
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
+            "grow x1: write uniform/80 0+80; write vertex/8192 0+96; write storage/1024 0+16; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
             "grow x1: ",
             "fewer x119: ",
             "fewer x1: replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
@@ -2613,4 +2613,674 @@ fn path_node_mask_reads_its_non_uniform_scene_map_from_binding_five() {
         samples.windows(2).all(|pair| pair[0] < pair[1]) && samples[0] < 32 && samples[4] > 224,
         "non-uniform affine mask must fade strictly left to right across the scene: {samples:?}"
     );
+}
+
+#[test]
+fn path_color_table_grows_rebinds_and_dedups_vertex_colors() {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+    use nana_ui_scene::{PathMesh, PathVertex, SceneRect};
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let vertex = |index: u32, color: [f32; 4]| PathVertex {
+        position: [(index % 32) as f32, (index / 32) as f32],
+        extrude: [0.0; 2],
+        coverage: 1.0,
+        color,
+        paint_pos: [(index % 32) as f32, (index / 32) as f32],
+    };
+    let mesh = |vertices: Vec<PathVertex>| {
+        Arc::new(PathMesh {
+            vertices,
+            indices: vec![0, 1, 2],
+            bounds: SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 32.0,
+                height: 9.0,
+            },
+            ..Default::default()
+        })
+    };
+    let push = |target: &mut MeshPipelineTarget, mesh: &Arc<PathMesh>| {
+        target
+            .push_path(
+                mesh,
+                [0.0; 2],
+                scene_paint::clip::IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .expect("path pushed");
+    };
+
+    // Repeated colours share one row; distinct ones take a row each.
+    let repeated = mesh(vec![
+        vertex(0, [1.0, 0.0, 0.0, 1.0]),
+        vertex(1, [1.0, 0.0, 0.0, 1.0]),
+        vertex(2, [0.0, 0.0, 1.0, 1.0]),
+    ]);
+    target.begin_frame();
+    push(&mut target, &repeated);
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [64, 64],
+        1.0,
+        None,
+    );
+    assert_eq!(target.paths.color_end, 2, "two distinct vertex colours");
+
+    // 257 distinct colours outgrow the 64-row floor and replace the buffer,
+    // which must rebind binding 6.
+    let many = mesh(
+        (0..257u32)
+            .map(|index| vertex(index, [index as f32 / 256.0, 0.25, 0.5, 1.0]))
+            .collect(),
+    );
+    target.begin_frame();
+    let before_growth = target.bind_group.clone();
+    push(&mut target, &many);
+    let growth = GpuWorkSink::new();
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [64, 64],
+        1.0,
+        Some(&growth),
+    );
+    let events = growth.buffer_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            BufferEvent::Replace { label, size: 8192 } if label.ends_with("mesh.colors")
+        )),
+        "259 rows must grow the colour table to 512 rows: {events:?}"
+    );
+    assert_ne!(
+        target.bind_group, before_growth,
+        "binding 6 must follow the replaced path colour buffer"
+    );
+    assert_eq!(target.paths.color_end, 259);
+    assert_eq!(target.paths.color_capacity, 512);
+
+    // A steady frame keeps both the buffer and the bind group.
+    let steady = target.bind_group.clone();
+    target.begin_frame();
+    push(&mut target, &many);
+    let work = GpuWorkSink::new();
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [64, 64],
+        1.0,
+        Some(&work),
+    );
+    assert!(
+        !work
+            .buffer_events()
+            .iter()
+            .any(|event| matches!(event, BufferEvent::Replace { .. })),
+        "{:?}",
+        work.buffer_events()
+    );
+    assert_eq!(target.bind_group, steady);
+
+    // Once the retained meshes age out, the arena compacts empty and the
+    // idle window returns the colour table to its 64-row floor, rebinding
+    // binding 6 once more.
+    let before_shrink = target.bind_group.clone();
+    let mut shrank = false;
+    for _ in 0..400 {
+        target.begin_frame();
+        let work = GpuWorkSink::new();
+        pipeline.upload(
+            &mut target,
+            &device,
+            &queue,
+            &url_cache,
+            [64, 64],
+            1.0,
+            Some(&work),
+        );
+        if work.buffer_events().iter().any(|event| {
+            matches!(
+                event,
+                BufferEvent::Replace { label, size: 1024 } if label.ends_with("mesh.colors")
+            )
+        }) {
+            assert_ne!(target.bind_group, before_shrink);
+            shrank = true;
+            break;
+        }
+    }
+    assert!(
+        shrank,
+        "the idle arena returns the colour table to its floor"
+    );
+    assert_eq!(target.paths.color_capacity, 64);
+
+    // The next mesh writes into the shrunk table the bind group now names.
+    let settled = target.bind_group.clone();
+    target.begin_frame();
+    push(&mut target, &repeated);
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [64, 64],
+        1.0,
+        None,
+    );
+    assert_eq!(target.paths.color_end, 2);
+    assert_eq!(target.bind_group, settled);
+}
+
+#[test]
+fn path_vertex_colors_interpolate_through_the_color_table() {
+    use nana_ui_scene::{PathMesh, PathVertex, SceneRect};
+
+    let (device, queue) = crate::test_gpu::device();
+    let mut pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let motion_layout = scene_paint::motion::motion_bind_layout_for_policy(&device, None);
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        &device,
+        &motion_layout,
+        "nana-ui.scene.path.color.test.motion",
+    );
+    let vertex = |x: f32, y: f32, color: [f32; 4]| PathVertex {
+        position: [x, y],
+        extrude: [0.0; 2],
+        coverage: 1.0,
+        color,
+        paint_pos: [x, y],
+    };
+    let mesh = |colors: [[f32; 4]; 3]| {
+        Arc::new(PathMesh {
+            vertices: vec![
+                vertex(0.0, 0.0, colors[0]),
+                vertex(64.0, 0.0, colors[1]),
+                vertex(0.0, 64.0, colors[2]),
+            ],
+            indices: vec![0, 1, 2],
+            bounds: SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 64.0,
+                height: 64.0,
+            },
+            ..Default::default()
+        })
+    };
+    let render =
+        |pipeline: &mut MeshPipeline, target: &mut MeshPipelineTarget, mesh: &Arc<PathMesh>| {
+            target.begin_frame();
+            let range = target
+                .push_path(
+                    mesh,
+                    [0.0; 2],
+                    scene_paint::clip::IDENTITY_AFFINE,
+                    1.0,
+                    FragmentClip::PASS,
+                    None,
+                    None,
+                )
+                .expect("colored path retained");
+            let cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+            pipeline.upload(target, &device, &queue, &cache, [64, 64], 1.0, None);
+            let (texture, view) = crate::scene_paint::tests::test_copy_target(
+                &device,
+                wgpu::TextureFormat::Rgba8Unorm,
+                64,
+                64,
+            );
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("path vertex colors"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pipeline.draw_path(
+                    target,
+                    &mut pass,
+                    &range,
+                    PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 64,
+                        height: 64,
+                    },
+                    &motion,
+                    None,
+                );
+            }
+            crate::scene_paint::tests::readback_rgba(&device, &queue, encoder, &texture, 64, 64)
+        };
+    let at = |pixels: &[u8], x: usize, y: usize| {
+        let i = (y * 64 + x) * 4;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+
+    // Three distinct linear channels: the pixel centre (16.5, 16.5) has
+    // barycentric weights 0.484375, 0.2578125 and 0.2578125.
+    let mixed = render(
+        &mut pipeline,
+        &mut target,
+        &mesh([
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+        ]),
+    );
+    assert_eq!(
+        target.paths.color_end, 3,
+        "each distinct vertex colour takes one row"
+    );
+    let center = at(&mixed, 16, 16);
+    assert_eq!(center[3], 255);
+    for (channel, expected) in center[..3].iter().zip([124u8, 66, 66]) {
+        assert!(
+            channel.abs_diff(expected) <= 3,
+            "interpolated linear vertex colour should be ~{expected}, got {center:?}"
+        );
+    }
+
+    // One colour repeated across the vertices takes a single row.
+    let solid = render(
+        &mut pipeline,
+        &mut target,
+        &mesh([
+            [1.0, 0.5, 0.25, 1.0],
+            [1.0, 0.5, 0.25, 1.0],
+            [1.0, 0.5, 0.25, 1.0],
+        ]),
+    );
+    assert_eq!(
+        target.paths.color_end, 4,
+        "the repeated colour adds one row"
+    );
+    let linear = pack_linear([1.0, 0.5, 0.25, 1.0]);
+    let expected: [u8; 3] = std::array::from_fn(|i| (linear[i] * 255.0).round() as u8);
+    let pixel = at(&solid, 8, 8);
+    assert_eq!(pixel[3], 255);
+    for (channel, expected) in pixel[..3].iter().zip(expected) {
+        assert!(
+            channel.abs_diff(expected) <= 2,
+            "uniform colour row should give {expected}, got {pixel:?}"
+        );
+    }
+}
+
+/// Paints `range` into a fresh 64×64 rgba8 target and returns the pixel at
+/// (16, 16), where the 64×64 triangle's barycentric weights are 0.484375,
+/// 0.2578125 and 0.2578125.
+fn read_colored_path_pixel(
+    pipeline: &MeshPipeline,
+    target: &MeshPipelineTarget,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    range: &PathRange,
+) -> [u8; 4] {
+    let motion_layout = scene_paint::motion::motion_bind_layout_for_policy(device, None);
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        device,
+        &motion_layout,
+        "nana-ui.scene.path.color.test.motion",
+    );
+    let (texture, view) = crate::scene_paint::tests::test_copy_target(
+        device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        64,
+        64,
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("path vertex colors"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pipeline.draw_path(
+            target,
+            &mut pass,
+            range,
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 64,
+            },
+            &motion,
+            None,
+        );
+    }
+    let pixels = crate::scene_paint::tests::readback_rgba(device, queue, encoder, &texture, 64, 64);
+    let i = (16 * 64 + 16) * 4;
+    [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+}
+
+#[test]
+fn path_color_palette_keeps_bit_patterns_and_authoring_rgb() {
+    use nana_ui_core::PaintColor;
+    use nana_ui_scene::{PathMesh, PathVertex, SceneRect};
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let mesh = |paint_color: Option<PaintColor>, colors: Vec<[f32; 4]>| {
+        Arc::new(PathMesh {
+            vertices: colors
+                .into_iter()
+                .map(|color| PathVertex {
+                    position: [0.0, 0.0],
+                    extrude: [0.0; 2],
+                    coverage: 1.0,
+                    color,
+                    paint_pos: [0.0; 2],
+                })
+                .collect(),
+            indices: vec![0, 1, 2],
+            bounds: SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 8.0,
+                height: 8.0,
+            },
+            paint_color,
+            ..Default::default()
+        })
+    };
+    let place = |target: &mut MeshPipelineTarget, mesh: &Arc<PathMesh>| {
+        target
+            .push_path(
+                mesh,
+                [0.0; 2],
+                IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .expect("path pushed");
+        pipeline.upload(target, &device, &queue, &url_cache, [8, 8], 1.0, None);
+    };
+    let palette = |target: &MeshPipelineTarget, first_color: u32| -> Vec<[u32; 4]> {
+        target
+            .paths
+            .slots
+            .values()
+            .find(|slot| slot.first_color == first_color)
+            .map(|slot| {
+                slot.palette
+                    .iter()
+                    .map(|color| color.map(f32::to_bits))
+                    .collect()
+            })
+            .expect("a slot starting at that colour row")
+    };
+
+    // NaN is zeroed before packing; -0.0 keeps its sign when it leads a run,
+    // and the float-equal 0.0 that follows reuses the same row, as the
+    // former per-vertex `last_color` cache did.
+    let zero = [0.0f32, 0.0, 0.0, 1.0];
+    let neg_zero = [-0.0f32, 0.0, 0.0, 1.0];
+    let nan = [f32::NAN, 0.0, 0.0, 1.0];
+    let linear = mesh(None, vec![neg_zero, zero, nan, zero]);
+    target.begin_frame();
+    place(&mut target, &linear);
+    assert_eq!(target.paths.color_end, 2);
+    assert_eq!(
+        palette(&target, 0),
+        vec![
+            pack_linear(neg_zero).map(f32::to_bits),
+            pack_linear(nan).map(f32::to_bits),
+        ]
+    );
+
+    // An explicit authoring colour supplies RGB (extended scRGB included)
+    // and the vertex supplies only alpha.
+    let authoring = PaintColor::LinearScRgb {
+        channels: [1.25, -0.125, 0.25],
+        alpha: 0.6,
+    };
+    let [r, g, b, _] = pack_paint_color(authoring);
+    let painted = mesh(
+        Some(authoring),
+        vec![
+            [1.0, 0.0, 0.0, 0.25],
+            [0.0, 1.0, 0.0, 0.25],
+            [0.0, 0.0, 1.0, 0.5],
+            [f32::NAN, f32::NAN, f32::NAN, 0.25],
+        ],
+    );
+    target.begin_frame();
+    place(&mut target, &painted);
+    assert_eq!(target.paths.color_end, 4);
+    assert_eq!(
+        palette(&target, 2),
+        vec![
+            [r, g, b, 0.25].map(f32::to_bits),
+            [r, g, b, 0.5].map(f32::to_bits),
+        ]
+    );
+}
+
+#[test]
+fn path_colors_follow_slots_through_compaction() {
+    use nana_ui_scene::{PathMesh, PathVertex, SceneRect};
+
+    let (device, queue) = crate::test_gpu::device();
+    let mut pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let vertex = |x: f32, y: f32, color: [f32; 4]| PathVertex {
+        position: [x, y],
+        extrude: [0.0; 2],
+        coverage: 1.0,
+        color,
+        paint_pos: [x, y],
+    };
+    // A big single-colour mesh placed first puts the coloured triangle that
+    // follows at a non-zero colour row; once the big mesh is dropped the
+    // arena compacts and the triangle wraps to row 0.
+    let big = Arc::new(PathMesh {
+        vertices: (0..16_385u32)
+            .map(|index| vertex((index % 64) as f32, (index / 64) as f32, [0.5; 4]))
+            .collect(),
+        indices: vec![0, 1, 2],
+        bounds: SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 257.0,
+        },
+        ..Default::default()
+    });
+    let colored = Arc::new(PathMesh {
+        vertices: vec![
+            vertex(0.0, 0.0, [1.0, 0.0, 0.0, 1.0]),
+            vertex(64.0, 0.0, [0.0, 1.0, 0.0, 1.0]),
+            vertex(0.0, 64.0, [0.0, 0.0, 1.0, 1.0]),
+        ],
+        indices: vec![0, 1, 2],
+        bounds: SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        ..Default::default()
+    });
+    let push = |target: &mut MeshPipelineTarget, mesh: &Arc<PathMesh>| {
+        target
+            .push_path(
+                mesh,
+                [0.0; 2],
+                IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                None,
+                None,
+            )
+            .expect("path pushed")
+    };
+    let upload = |target: &mut MeshPipelineTarget| {
+        pipeline.upload(target, &device, &queue, &url_cache, [64, 64], 1.0, None);
+    };
+
+    target.begin_frame();
+    let _ = push(&mut target, &big);
+    let _ = push(&mut target, &colored);
+    upload(&mut target);
+    assert_eq!(target.paths.vertex_end, 16_388);
+    assert_eq!(target.paths.color_end, 4);
+    let before = target
+        .paths
+        .slots
+        .values()
+        .find(|slot| slot.vertex_count == 3)
+        .map(|slot| (slot.first_vertex, slot.first_color))
+        .expect("the coloured slot");
+    assert_eq!(before, (16_385, 1));
+
+    // Full redraws keep the triangle held; the big mesh lingers one retain
+    // window and is then dropped, passing the compaction threshold.
+    let mut compacted = false;
+    for _ in 0..140 {
+        target.begin_frame();
+        let _ = push(&mut target, &colored);
+        if target.paths.vertex_end == 3 {
+            compacted = true;
+        }
+        upload(&mut target);
+        if compacted {
+            break;
+        }
+    }
+    assert!(compacted, "the retained big mesh must age out and compact");
+    assert_eq!(target.paths.vertex_end, 3);
+    assert_eq!(target.paths.color_end, 3);
+    assert_eq!(target.paths.index_end, 3);
+    let slot = target
+        .paths
+        .slots
+        .values()
+        .find(|slot| slot.vertex_count == 3)
+        .expect("the coloured slot");
+    assert_eq!((slot.first_vertex, slot.first_color), (0, 0));
+
+    // The rewritten rows still paint the interpolated linear colours.
+    target.begin_frame();
+    let range = push(&mut target, &colored);
+    upload(&mut target);
+    let pixel = read_colored_path_pixel(&pipeline, &target, &device, &queue, &range);
+    assert_eq!(pixel[3], 255);
+    for (channel, expected) in pixel[..3].iter().zip([124u8, 66, 66]) {
+        assert!(
+            channel.abs_diff(expected) <= 3,
+            "the compacted colour table must still paint its rows: {pixel:?}"
+        );
+    }
+}
+
+#[test]
+fn path_colors_paint_through_the_device_policy_layout() {
+    use nana_ui_scene::{PathMesh, PathVertex, SceneRect};
+
+    let gpu = crate::test_gpu::context();
+    let policy = gpu.policy();
+    let (device, queue) = crate::test_gpu::device();
+    let mut pipeline = MeshPipeline::new_with_policy(
+        &device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Some(policy),
+        false,
+    );
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let vertex = |x: f32, y: f32, color: [f32; 4]| PathVertex {
+        position: [x, y],
+        extrude: [0.0; 2],
+        coverage: 1.0,
+        color,
+        paint_pos: [x, y],
+    };
+    let colored = Arc::new(PathMesh {
+        vertices: vec![
+            vertex(0.0, 0.0, [1.0, 0.0, 0.0, 1.0]),
+            vertex(64.0, 0.0, [0.0, 1.0, 0.0, 1.0]),
+            vertex(0.0, 64.0, [0.0, 0.0, 1.0, 1.0]),
+        ],
+        indices: vec![0, 1, 2],
+        bounds: SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 64.0,
+        },
+        ..Default::default()
+    });
+    target.begin_frame();
+    let range = target
+        .push_path(
+            &colored,
+            [0.0; 2],
+            IDENTITY_AFFINE,
+            1.0,
+            FragmentClip::PASS,
+            None,
+            None,
+        )
+        .expect("colored path retained");
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [64, 64],
+        1.0,
+        None,
+    );
+    let pixel = read_colored_path_pixel(&pipeline, &target, &device, &queue, &range);
+    assert_eq!(pixel[3], 255);
+    for (channel, expected) in pixel[..3].iter().zip([124u8, 66, 66]) {
+        assert!(
+            channel.abs_diff(expected) <= 3,
+            "the policy layout must paint the same colours: {pixel:?}"
+        );
+    }
 }

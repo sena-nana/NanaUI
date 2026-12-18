@@ -119,6 +119,12 @@ impl MeshPipeline {
                     MESH_FRAGMENT,
                 )
                 .min_size(std::mem::size_of::<GradientSpace>() as u64),
+                LogicalBinding::new(
+                    6,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    MESH_VERTEX,
+                )
+                .min_size(std::mem::size_of::<[f32; 4]>() as u64),
             ])
             .expect("mesh logical table is valid")
             .for_generation(policy.generation());
@@ -189,6 +195,18 @@ impl MeshPipeline {
                             has_dynamic_offset: false,
                             min_binding_size: wgpu::BufferSize::new(
                                 std::mem::size_of::<GradientSpace>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<[f32; 4]>() as u64,
                             ),
                         },
                         count: None,
@@ -377,6 +395,7 @@ impl MeshPipeline {
                 paths.gradients.buffer(),
                 paths.gradient_spaces.buffer(),
                 paths.gradient_stops.buffer(),
+                &paths.colors,
             ),
             paths,
             uniforms,
@@ -558,6 +577,7 @@ impl MeshPipeline {
                     target.paths.gradients.buffer(),
                     target.paths.gradient_spaces.buffer(),
                     target.paths.gradient_stops.buffer(),
+                    &target.paths.colors,
                 );
             }
             // Nothing was sent, and the next frame's rows are compared with
@@ -584,6 +604,7 @@ impl MeshPipeline {
                     target.paths.gradients.buffer(),
                     target.paths.gradient_spaces.buffer(),
                     target.paths.gradient_stops.buffer(),
+                    &target.paths.colors,
                 );
             }
             return;
@@ -609,6 +630,7 @@ impl MeshPipeline {
                 target.paths.gradients.buffer(),
                 target.paths.gradient_spaces.buffer(),
                 target.paths.gradient_stops.buffer(),
+                &target.paths.colors,
             );
         }
         target.instances.upload(queue, gpu_work);
@@ -698,6 +720,7 @@ impl MeshPipeline {
                 target.paths.gradients.buffer(),
                 target.paths.gradient_spaces.buffer(),
                 target.paths.gradient_stops.buffer(),
+                &target.paths.colors,
             );
         }
         let inst_dirty = target.instances.pending() != target.instances.uploaded();
@@ -800,6 +823,7 @@ fn mesh_bind_group(
     gradients: &wgpu::Buffer,
     gradient_spaces: &wgpu::Buffer,
     gradient_stops: &wgpu::Buffer,
+    path_colors: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("nana-ui.scene.triangle.uniforms.bind_group"),
@@ -828,6 +852,10 @@ fn mesh_bind_group(
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: gradient_spaces.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: path_colors.as_entire_binding(),
             },
         ],
     })
@@ -939,7 +967,7 @@ fn build_path_pipeline_desc(
                         1 => Float32x2,
                         2 => Float32x2,
                         3 => Float32,
-                        4 => Float32x4,
+                        4 => Uint32,
                     ),
                 }),
                 Some(wgpu::VertexBufferLayout {
