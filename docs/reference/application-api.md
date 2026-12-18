@@ -178,7 +178,7 @@ Android、XR 与 accessibility provider 的设备验收。
 | `image-codecs-extra` | 打开 `image` 的 JPEG / GIF / WebP 解码；关闭时仅保留 PNG，遇到对应格式并发出 `resource.image_codec_unavailable` |
 | `svg` | SVG 图片：`url()` 纹理和 `Image` 里的 SVG 文档，以及宿主包的只有 SVG、没有 shapes 的图标。图标按自己的几何绘制，不需要它。关闭后 SVG 图片按无法读取的文件处理并发出 `resource.image_codec_unavailable`，`usvg`、`resvg`、`tiny-skia`（约 0.8 MiB）不链接。只在 `gpu` 开启时生效 |
 | `snippet-transforms` | snippet 里的正则变换（`${1/(.*)/${1:/upcase}/}`）。关闭后 snippet 照常解析、展开、联动占位符，变换原样返回并在首次触发时发出 `runtime.snippet.transform_unavailable`；正则引擎（约 0.7 MiB）不链接 |
-| `area-layout` / `calendar` / `charts` / `controls` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `rich-text` / `terminal` / `timeline` | 按需打开对应可选组件族并再导出该族（`calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text` 同时转发到 `nana-ui-scene`；`dock` 同时带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）。未启用则该族不参与编译。历史 no-op 别名（`overlays`、`selects` 等）已删除，改用 `components` / `full` |
+| `area-layout` / `calendar` / `charts` / `controls` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `rich-text` / `terminal` / `timeline` | 按需打开对应可选组件族并再导出该族（`calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text` 同时转发到 `nana-ui-scene`；`diagram` 只在 Runtime 编译图示视图，Scene 绘制其主题录制；`dock` 同时带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）。未启用则该族不参与编译。历史 no-op 别名（`overlays`、`selects` 等）已删除，改用 `components` / `full` |
 | `syntax-highlighting` | `TextArea` 的 `"highlight"` presenter |
 | `no-default-app-icon` | 应用总是注册自己的图标：不链接默认图标标记，没有图标的窗口沿用平台默认。只由应用打开 |
 | `accesskit-tree` | `AccessTreeProjector` 的 TreeUpdate 投影导出，给自接平台适配器的宿主（如 Android `accesskit_android`）；`hosted` 已隐含 |
@@ -257,6 +257,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 - `turn()` 是宿主的一轮（返回 `HeadlessTurn { work: WorkCounters, did_work: bool }`）：窗口请求、排队的消息（`update`）、到期的 `wake` 与动画帧，然后每个可见窗口一帧：`prepare_window_frame`、布局、`window_frame_presented`，有消息后再 `bind_window`（单窗重绘 `present(id)` 返回 `Option<WorkCounters>`）。主窗口在第一帧后 bind 一次，相当于原生宿主里装上程序的那条消息。
 - `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒。
 - 窗口：`WindowService::create_window` 与 `WindowCommand::Open` 建虚拟窗口并调 `initialize_window`，`set_visible`、`set_size` 改它并发对应事件，`Close` 关掉它和子窗口；其余命令只进 `take_window_commands()`。文件对话框立即按 `set_file_dialog` 设的答案回 `FileDialogCompleted`，用一次后恢复为取消。
+- `cursor(id)` 返回该窗口最后向宿主服务请求的 `CursorIcon`（节点的 CSS/自定义光标、缩放手柄或文字光标）；输入还没到达该窗口时为 `None`，无头验收可直接核对用户会看到的光标。
 - `take_report()` 给出合并的重绘目标、是否要求退出，以及消息、wake、输入和窗口事件里要求重绘的次数（帧回调不计；`set_quiet_messages` 可排除逐帧到达的消息）。
 - 不画像素。`nana_ui_devtools::headless::HeadlessHost`（feature `headless-host`）在它之上加 painter 与回读：`screenshot(id, clear)` 先出一帧再画，等图片解码完，把学到的图片尺寸交回文档；另有 `accessibility`、`click`、`mouse`、`key`、`type_text`、`click_node`。
 
@@ -375,6 +376,12 @@ slots / overlay 组装接口。`mount` 仍用于按 key 构造并销毁缺席组
 `create_component` / `append_child` / `on` 仍是底层 primitive。
 
 对外身份是 `StableNodeId` / `Entity<V>`。不要依赖内部实体编码。
+
+### 浮动面板
+
+`FloatingPane`（视图函数 `floating_pane(rect, content)`）是可拖动、可缩放并受视口或安全区约束的独立面板。`default_rect` 接受常量或响应式 `IntoProp`，信号更新后，标题栏双击和把手 `Home` 会恢复到新的默认几何。`height_from_content(follow, min, max)` 在 `follow` 为真时让面板高度由标题栏和内容布局决定，并夹在 `min`、`max` 与当前边界留给它的空间之间；布局后的高度写回 `rect`，但不触发 `on_change`。到上限后内容区收缩，填满它的 `ScrollView` 会滚动；内容本身应使用 `flex_grow` 与 `min_height: 0`，不要写成 `height: Fill`。用户用指针或键盘拖动上下边会把该缩放把手的 `follow` 写成 `false`，取消拖动会恢复，恢复到 `default_rect` 会再次写成 `true`。`min_size` / `max_size` 仍只约束手动缩放。
+
+`header_parts(drag_handle, trailing)` 把标题栏拆成收缩到内容的拖动柄与右侧控件；两者之间的空隙默认透传指针，`header_fill_drag(true)` 会让拖动面伸到右侧控件之前，同时仍把 `trailing` 保持为独立可交互区域。磁吸默认关闭，设置 `snap_targets(IntoProp<Vec<FloatingPaneRect>>)`、`snap_threshold`（默认 10 px）、`snap_gap`（默认 12 px）、`envelope_insets` / `envelope_for_rect` 或 `on_snap_guides` 时启用，也可由 `snap_enabled` 显式开关。拖动和缩放会让外包络吸附到安全区边缘、兄弟矩形的齐边与间隔；`on_snap_guides` 在操作中给出活动的 1 px `SnapGuide`，松开或取消时传入空列表，`snap_guides_overlay(guides)` 提供对应的整舞台指针透传引导线层。
 
 ## 扩展控件
 

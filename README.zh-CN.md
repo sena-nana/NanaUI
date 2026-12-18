@@ -48,7 +48,7 @@ NanaUI 最初是为了一个具体的需求：在同一个窗口里把实时的 
 - **单一保留树。** 控件、文字和 GPU 内容都在同一棵 `UiWorld` 里，共用纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` 布局引擎、同一套命中索引和同一个文字引擎。
 - **GPU 归应用所有与预编译着色器。** 窗口、Surface 和进程唯一的 WGPU 设备（带栅格顺序存储纹理的 `third_party/wgpu` fork）属于应用；内置着色器离线预编译（Apple 平台为压缩 MSL，其余平台为紧致 Naga IR），不创建第二个 Device，产品路径不做 CPU 回读。
 - **工作量与改动成正比、栈占用有界。** 无变更的帧不做工作，局部修改只重算受影响范围（CI 由零开销 `WorkCounters` 守卫）；测量与挂载全面改为堆上显式迭代，彻底移除 `stacker` / `psm`（500 层深树整帧仅需 `52 KiB` 栈）。
-- **模块化完整度（`default = []`）。** 核心 crate 默认关闭所有可选特性，按需启用桌面宿主、IME、AccessKit、无头测试、`.nlog` 诊断、加密签名资源包与 `[profile.dist]` 极简发布配置。
+- **模块化完整度（产品门面 `default = []`）。** `nana-ui`、`nana-ui-runtime` 与 `nana-ui-scene` 只按需启用桌面宿主、IME、AccessKit、无头测试、`.nlog` 诊断、加密签名资源包与 `[profile.dist]` 极简发布配置；辅助 crate 只保留已写明的小默认项，例如 `nana-app-icon/runtime`、`nana-ui-platform/clipboard` 与 `nana-ui-viewport3d/gltf`。
 
 NanaUI 不是浏览器套壳，不提供即时模式 API，本身也不是游戏引擎：场景、物理和资源管线仍由你的引擎或渲染代码负责，NanaUI 负责界面，并把你的画面放进界面里。
 
@@ -62,14 +62,14 @@ NanaUI 不是浏览器套壳，不提供即时模式 API，本身也不是游戏
 - **仅构建期 CSS：** `nana-ui-css` 只在 `view!`、`css!`、`stylesheet!` 与 `.vue` 构建期运行并编译为 Style Model 补丁；运行时 crate 零 CSS 解析。
 - **宿主所有权边界：** 应用持有 `Window`、`Surface`、`GpuContext` 与 `FrameContext`；普通控件永远拿不到原生句柄（`nana-window` 隔离材质、客户区 chrome 与屏幕吸色）。
 
-应用作者心智模型见 [架构总览](https://sena-nana.github.io/NanaUI/zh/architecture/)，25 个 crate 的源码级拆解见 [架构学习](https://sena-nana.github.io/NanaUI/zh/learn/)。
+应用作者心智模型见 [架构总览](https://sena-nana.github.io/NanaUI/zh/architecture/)，26 个 crate 的源码级拆解见 [架构学习](https://sena-nana.github.io/NanaUI/zh/learn/)。
 
 ## 功能
 
 | 领域 | 内容 |
 | --- | --- |
-| 控件 | 89 个文档化内置控件：表单、列表、表格、树、对话框、抽屉、Toast、日期与颜色选择器（支持原生屏幕吸色）、节点图（`GraphCanvas`）、时间线（`TimelineEditor`）、`PropertyGrid`、富文本编辑器 |
-| 布局与样式 | 纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay`；经 147 组 Chrome 152 夹具校准的构建期 CSS 子集；CSS Color 4（`oklch`、`color-mix`）、广色域与按需自动 `Rgba16Float` HDR 呈现、明暗与自定义材质着色器 |
+| 控件 | 91 个文档化内置控件：表单、列表、表格、树、对话框、抽屉、Toast、日期与颜色选择器（支持原生屏幕吸色）、节点图（`GraphCanvas`）、时间线（`TimelineEditor`）、`PropertyGrid`、富文本编辑器 |
+| 布局与样式 | 纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay`；经 156 组 Chrome 152 夹具校准的构建期 CSS 子集；CSS Color 4（`oklch`、`color-mix`）、广色域与按需自动 `Rgba16Float` HDR 呈现、明暗与自定义材质着色器 |
 | 桌面壳层与窗口 | `AppShell`、`DesktopShell`、`Workspace`、`Dock`、`AreaLayout`、`CommandPalette`、伴生子窗口与 `Underlay`；Mica / Acrylic / Vibrancy 系统材质及显式回退 |
 | 文字与富内容 | 自研 `nana-text`（`mmap` 系统字体、塑形、排版、竖排、双向文本、IME 组合输入、CLDR 格式化）；原生 Markdown、KaTeX 公式、支持全部 34 种 Mermaid 图表的原生 `nana-ui-diagram` 与 ECharts 风格 GPU 图表，全程不经浏览器 |
 | 写法 | Rust 视图函数（`nana_ui::runtime`）、`view!` / `css!` / `stylesheet!` 宏、脚本用 Rust 写的 `.vue` 单文件组件 |
@@ -291,7 +291,7 @@ cargo build --profile dist
 | `gpu` | `SceneWgpuPainter`、`HostTexture`、`FrameExchange` 与无窗口输出（仅主后端与预编译着色器归档） |
 | `bundled-fonts` | 内置 Noto Sans SC 作为默认 UI 字体（约 4.2 MiB）；不开则回落到系统字体 |
 | `view-macro` | 编译期 `view!`、`css!` 与 `stylesheet!` 宏 |
-| `components` | 开启 `area-layout`、`calendar`、`charts`、`controls`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`rich-text`、`terminal` 与 `timeline` |
+| `components` | 开启 `area-layout`、`calendar`、`charts`、`controls`、`diagram`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`rich-text`、`terminal` 与 `timeline` |
 | `wgpu-backends` | 在启用 `gpu` 时同时编入全部跨平台标准 WGPU 后端（`dx12`、`vulkan`、`gles`、`metal`） |
 | `runtime-wgsl` | 运行时 WGSL 编译（`naga` / `wgpu` WGSL 回退），供自定义用户 `MaterialProgram` 使用 |
 | `wgpu-interop` | 逃生口：暴露 `GpuContext` 与 `FrameContext` 背后的原始 WGPU 对象 |
@@ -314,9 +314,9 @@ cargo build --profile dist
 | 平台 | 主图形后端 / 窗口能力 | 状态 |
 | --- | --- | --- |
 | Windows 10 / 11 | DX12 · Mica / Acrylic | 支持 |
-| macOS 14+ | Metal（预编译 MSL 3.1）· Vibrancy | 支持 |
+| macOS 13+ | Metal（预编译 MSL 3.0）· Vibrancy | 支持 |
 | Linux | Vulkan（X11 / Wayland）· 系统材质不可用 | 支持 |
-| Android / iOS 17+ | Vulkan / Metal | 实验性 |
+| Android API 24+ / iOS 16+ | Vulkan / Metal | 实验性 |
 | OpenHarmony | Vulkan | 仅保证编译 |
 
 ## 性能与体量
@@ -334,10 +334,10 @@ cargo build --profile dist
 
 ## 项目结构
 
-应用通常只直接依赖 `nana-ui`。`crates/` 下全部 25 个 crate（24 个工作区成员 + 独立的 `nana-icons-tabler`，共 58 条无环普通依赖边）以及内建 `third_party/wgpu` fork 详见 [架构合同](https://sena-nana.github.io/NanaUI/zh/reference/architecture) 与 [模块与分层](https://sena-nana.github.io/NanaUI/zh/learn/modules-and-layers)。
+应用通常只直接依赖 `nana-ui`。`crates/` 下全部 26 个 crate（25 个工作区成员 + 独立的 `nana-icons-tabler`，共 64 条无环普通依赖边）以及内建 `third_party/wgpu` fork 详见 [架构合同](https://sena-nana.github.io/NanaUI/zh/reference/architecture) 与 [模块与分层](https://sena-nana.github.io/NanaUI/zh/learn/modules-and-layers)。
 
 <details>
-<summary><b>按架构分层查看全部 25 个 crate</b></summary>
+<summary><b>按架构分层查看全部 26 个 crate</b></summary>
 <br>
 
 | 分层 | Crate | 说明 |

@@ -4,14 +4,15 @@ title: Supporting crates at a glance
 
 # Supporting crates at a glance
 
-Beyond the core rendering mainline (`core → runtime → scene → nana-ui`), the workspace holds a set of supporting crates with clear boundaries: the chart model, native Mermaid diagram engine, a zero-I/O diagnostics foundation, SVG rasterization, application icons, a vector icon catalog, resource packaging (runtime read side and build-time write side), development-time hot reload, and headless diagnostic sessions (devtools). None of them holds a retained tree or starts a second render pipeline; each guards one orthogonal responsibility. This chapter takes apart the internal structure and source anchors of these 10 supporting crates one by one, and closes with a map of the repository's surrounding ecosystem (`examples/`, `platform/android`, `tools/css-parity`, `perf/`).
+Beyond the core rendering mainline (`core → runtime → scene → nana-ui`), the workspace holds a set of supporting crates with clear boundaries: the chart model, native Mermaid diagram engine, optional 3D preview viewport, a zero-I/O diagnostics foundation, SVG rasterization, application icons, a vector icon catalog, resource packaging (runtime read side and build-time write side), development-time hot reload, and headless diagnostic sessions (devtools). None of them holds the product UI's retained tree or starts a second UI render pipeline; each guards one orthogonal responsibility. This chapter takes apart the internal structure and source anchors of these 11 supporting crates one by one, and closes with a map of the repository's surrounding ecosystem (`examples/`, `platform/`, `tools/css-parity`, `perf/`).
 
 ## Responsibilities and boundaries at a glance
 
 | Crate | Role in one line | Key architecture boundary |
 | --- | --- | --- |
 | `nana-ui-charts` | Chart model: ECharts-shaped `ChartOption`, scales, layout, hit testing and GPU mark arrays | Depends only on `nana-ui-core` + `bytemuck`; the `Chart` component lives in `runtime`, the WGSL pipelines in `nana-ui` |
-| `nana-ui-diagram` | Mermaid diagrams: parsing, layered layout and orthogonal routing, theme-neutral vector display lists | Depends on `nana-ui-core` and the scales from `nana-ui-charts`; pure CPU, measurement supplied by the caller; the Markdown drawing entry lives in `runtime` (`rich-text`), tessellation goes through the `scene` custom-paint path |
+| `nana-ui-diagram` | Mermaid diagrams: parsing, layered layout and orthogonal routing, theme-neutral vector display lists | Depends on `nana-ui-core` and the scales from `nana-ui-charts`; pure CPU, measurement supplied by the caller; the Markdown and `DiagramView` drawing entry lives in `runtime` (`rich-text` / `diagram`), tessellation goes through the `scene` custom-paint path |
+| `nana-ui-viewport3d` | Optional lightweight 3D preview: orbit camera, primitives, PBR materials, lighting, glTF and ray picking | Reuses the shared `nana-gpu` and `nana-ui` and publishes a 4×MSAA offscreen target to a `TextureSlot`; not re-exported by `nana-ui`, so applications depend on it directly when needed |
 | `nana-diagnostics` | `event!` / `metric!` / `fault!` / `span!` macros and static descriptors | On production threads: zero file I/O, zero string formatting, zero global locks, zero heap allocation after first registration |
 | `nana-svg-raster` | CPU-side SVG rasterization (`resvg → pixmap`) | A pure bitmap rasterization tool: not a painter, and it keeps no SVG DOM |
 | `nana-app-icon` | Default application icon, PNG/ICO/ICNS encoding and Windows PE resource embedding | Only icon encoding and embedding; directory packaging layout belongs to `nana-packager` |
@@ -31,12 +32,13 @@ Beyond the core rendering mainline (`core → runtime → scene → nana-ui`), t
 - **GPU mark arrays strictly aligned with WGSL (`marks.rs`, 307 lines)**: the header comment states outright that this memory layout is the binary contract for `scene_paint/shader/chart.wgsl` in `nana-ui`. Each mark carries a target state `to` and a start state `from` (for example `GpuPoint { to, from, dist: [f32; 4] }`, with the compile-time assertion `size_of == 48`, `:27`; shape kind `ShapeKind { Rect = 0, Sector = 1, Symbol = 2, Needle = 3 }`, `:38`), so transition animations interpolate directly in the vertex shader by `MarkTransition` progress, with zero CPU recomputation in steady state.
 - **Hover never triggers relayout (`layout/mod.rs`, 276 lines)**: chart layout depends only on `ChartOption`, container size, theme, `LabelMeasure` (`:29`, injected by the host text engine) and `ChartViewState` (`:51`, legend visibility and zoom range); pointer movement queries the already-completed layout through `ChartLayout::hover_at` and never relayouts the chart because the mouse moved.
 
-### 2. `nana-ui-diagram`: native Mermaid parsing, layout, and vector display lists
+### 2. `nana-ui-diagram` and `nana-ui-viewport3d`: native diagrams and 3D preview
 
 `crates/nana-ui-diagram/src/lib.rs` covers 34 Mermaid diagram families (`DiagramKind::ALL`, with each family under `families/` exposing `Model`, `parse`, `layout`, and `summary`):
 
 - **Pure CPU with caller-supplied measurement**: the crate does not depend on the GPU, the retained tree, or font files; text metrics come from the caller's `TextMeasure` trait, and `layout()` produces a `DiagramScene` referencing semantic tones rather than resolved RGB values so theme switches re-record without re-layout (see [Native diagram engine](/reference/diagram-engine)).
-- **Integration boundary**: when `nana-ui-runtime` enables `rich-text`, fenced code blocks in Markdown lay out and record through custom paint and flow into `nana-ui-scene`'s tessellation path without introducing a WebView.
+- **Integration boundary**: when `nana-ui-runtime` enables `rich-text` or `diagram`, Markdown fences and `DiagramView` lay out and record through custom paint and flow into `nana-ui-scene`'s tessellation path without introducing a WebView.
+- **`nana-ui-viewport3d` (`crates/nana-ui-viewport3d`)**: an optional lightweight 3D preview crate built on the shared `GpuContext` and `nana-ui`. `OrbitCamera` and ray picking drive `Scene3d`; the 4×MSAA + `Depth32Float` offscreen result is written to a `TextureSlot` and enters layout, clipping, and document order as an ordinary `GpuTextureView` / `HostTexture`. It owns neither a device nor a second UI tree, and `nana-ui` does not re-export it; applications that need 3D depend on it explicitly. See [`viewport-3d-demo`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/examples/viewport-3d-demo.rs) and the crate's `model-viewer` example.
 
 ### 3. `nana-diagnostics`: four macros, static descriptors and a background flight recorder
 
@@ -62,7 +64,7 @@ The framework's own descriptors live in `crates/nana-diagnostics/src/framework.r
 The packaging system (Issue #226, detailed in [Packaging and distribution contract](/reference/packaging)) is split strictly into a runtime read side and a build-time write side:
 
 - **Runtime read-only side `nana-package` (`crates/nana-package/src/lib.rs`)**: pure-Rust dependencies only (`blake3` pure backend, pure-Rust `ruzstd` decoding and `XChaCha20-Poly1305` / `Ed25519`). It defines the three startup resource classes `ResourceClass { EarlySplash = 0, BootstrapUi = 1, Protected = 2 }` (`pack/mod.rs:30`), the first-screen pack limit `EARLY_SPLASH_MAX_PACK_BYTES = 4 MiB` (`:25`), and the pre-window self-check protocol `SELF_CHECK_ENV = "NANA_PACKAGE_VALIDATE"` (`lib.rs:42`).
-- **Build-time write side `nana-packager` (`crates/nana-packager/src/main.rs`)**: six subcommands — `package`, `validate` (including `--run` and the six destructive tamper tests of `--tamper-suite`), `keygen`, `inspect`, `delta`, `macos-app` (`:32-38`) — and SteamPipe delta block reuse from the previous artifact (`--baseline` / `--cache`).
+- **Build-time write side `nana-packager` (`crates/nana-packager/src/main.rs`)**: nine subcommands — `package`, `validate` (including `--run` and the six destructive tamper tests of `--tamper-suite`), `keygen`, `inspect`, `delta`, `macos-app`, `sign`, `update-manifest`, and `android-assets` — plus SteamPipe delta block reuse from the previous artifact (`--baseline` / `--cache`); `USAGE` is the argument reference.
 
 ### 6. `nana-ui-dev` and `nana-ui-devtools`: development-time hot reload and headless verification
 
@@ -71,12 +73,12 @@ The packaging system (Issue #226, detailed in [Packaging and distribution contra
 
 ## The repository ecosystem at a glance
 
-Beyond the 25 crates under `crates/` (24 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
+Beyond the 26 crates under `crates/` (25 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
 
 | Directory path | Contents and purpose |
 | --- | --- |
 | `examples/` (7 workspace members) | `component-gallery` (the full control gallery, shipping four extra binaries `ui-benchmark` / `ui-snapshots` / `ui-migration-ab` / `ui-host-ab`), `reactive-sfc` (`.vue` Rust script examples), `native-rhi-probe`, `runtime-host-fixture`, `realtime-fixture` (an application-owned 60 Hz fixed update presented through common mechanics, Issue #177), `task-workbench`, `package-fixture` (the fixture application for packaging and anti-tamper validation) |
-| `platform/android/` | Experimental Android ARM64 `GameActivity` host (shares `UiWorld` → `UiScene` → `SceneWgpuPainter`; see [Android experimental host](/reference/android)) |
+| `platform/` | Experimental Android ARM64, the shared mobile-host layer, and the iOS host; they share `UiWorld` → `UiScene` → `SceneWgpuPainter` (see [Android](/reference/android), [Mobile host](/reference/mobile-host), and [iOS](/reference/ios)) |
 | `tools/css-parity/` | 156 CSS box-model conformance fixtures and the comparison tool (plus `tools/css-parity-webview` outside the workspace for local WKWebView comparison) |
 | `perf/` | The performance regression benchmark suite (covering `compositor-steady`, `windows-composition-steady`, `nana_text_ids` and `nana_gpu_scale_ids`) |
 
@@ -84,4 +86,4 @@ Beyond the 25 crates under `crates/` (24 workspace members plus standalone `nana
 
 - [GPU and frame lifecycle](/learn/gpu-frame): how the GPU mark arrays `nana-ui-charts` produces are consumed by `chart.wgsl`
 - [Authoring toolchain](/learn/toolchain): how `nana-ui-dev`'s `watch_templates` drives `nana-ui-sfc`'s static text hot replacement
-- [The 25-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)
+- [The 26-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)

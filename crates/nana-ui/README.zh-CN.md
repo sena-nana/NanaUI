@@ -43,10 +43,10 @@ cargo run -p nana-ui --example application-counter --features hosted,bundled-fon
 - `svg`（可选）：SVG 图片，即 `url()` 纹理和 `Image` 里的 SVG 文档，以及宿主包中只有 SVG、没有 shapes 的图标。内置矢量图标按自己的几何绘制，不需要它。关闭后 SVG 图片按不可解码文件处理，并发出 `resource.image_codec_unavailable` 事件，`usvg`、`resvg`、`tiny-skia`（约 0.8 MiB）不进二进制。只在 `gpu` 开启时生效。
 - `http-fetch`（可选）：打开 `nana-ui-platform/fetch`，支持内置 `http(s)://` 网络图片拉取；关闭且未提供自定义 `FetchHost` 时请求被拒绝并发出 `resource.fetch_unavailable`。
 - `image-codecs-extra`（可选）：打开 `image` 的 JPEG、GIF、WebP 解码（默认保留 PNG）；关闭时遇对应格式会跳过并发出 `resource.image_codec_unavailable`。
-- `runtime-wgsl`（可选）：打开运行时 WGSL 编译（`naga` / `wgpu` WGSL 回退；`full` 包含此项）。关闭时仅加载预编译着色器归档（macOS 14+ / iOS 17+ 为 `stages.msl.zz`，其余平台为压缩 Naga IR）。
+- `runtime-wgsl`（可选）：打开运行时 WGSL 编译（`naga` / `wgpu` WGSL 回退；`full` 包含此项）。关闭时仅加载预编译着色器归档（`stages.msl.zz` 使用 MSL 3.0，基线为 macOS 13+ / iOS 16+；其余平台为压缩 Naga IR）。
 - `full`：桌面全量集合，打开 `bundled-fonts`、`components`、`hosted`、`http-fetch`、`icu`、`image-codecs-extra`、`runtime-wgsl`、`snippet-transforms`、`svg`、`syntax-highlighting` 和 `wgpu-backends`。
 - `bundled-fonts`：注册内置的 Noto Sans SC 并设为界面默认字体（约 4.2 MiB）。不开则界面文字与 SVG 文字都用系统字体；缺中日韩字体的 Linux 上会显示不出中文。
-- `components`：打开 `area-layout`、`calendar`、`charts`、`controls`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`rich-text`、`terminal` 与 `timeline`。`dock` 同时带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`。
+- `components`：打开 `area-layout`、`calendar`、`charts`、`controls`、`diagram`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`rich-text`、`terminal` 与 `timeline`。`dock` 同时带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`。
 - `syntax-highlighting`：代码块语法高亮。
 - `view-macro`：`view!`、`css!` 和 `stylesheet!` 宏。
 - `icons-tabler`：完整的 Tabler 图标目录（`nana_ui::icons_tabler`）。

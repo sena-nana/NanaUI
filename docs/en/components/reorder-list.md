@@ -121,6 +121,8 @@ each(ids, |id| id.clone(), entry_row).container(
 
 A drag must exceed 4px to count as a move.
 
+`.hide_carried(true)` stops painting dragged rows while they are carried, while preserving their layout boxes, target resolution, and pointer capture. The host can draw its own carried capsule from `ReorderListEvent::Drag`; `LiveGap`'s dashed landing slot still appears where release would drop.
+
 Live-gap dragging (`.drag_preview(ReorderDragPreview::LiveGap)`, as well as live flat lists without `.tree_drop` under `ReorderDragPreview::Auto`):
 
 - The dragged row (together with the child rows it owns) follows the pointer, stacked above other rows but below open menus (the layer is `REORDER_PREVIEW_Z_INDEX`, below `MENU_OVERLAY_Z_INDEX`).
@@ -158,6 +160,7 @@ Rows that used to wrap buttons in a segment registered as `.tools` so the button
 | `.column_gap` | — | Horizontal column gap in grid mode; defaults to `.spacing` |
 | `.layout_mode` | `ReorderLayout` | `Column` (default vertical column) or `Grid` (left-to-right wrapping 2D grid) |
 | `.drag_preview` | `ReorderDragPreview` | `Auto` (default), `LiveGap` (live gap-opening + dashed landing slot), or `Marks` (outlines / insertion line only) |
+| `.hide_carried` | `bool` | When `true`, dragged rows stop painting while keeping their boxes and pointer capture; `false` by default, leaving the host to draw carried content from `Drag` |
 | `.drop_zone` | `Option<StableNodeId>` | Enclosing container node extending cross-list/external hit testing (ignored while hidden) |
 | `.size` | — | Small by default |
 | `.label` | — | The list's accessible name |

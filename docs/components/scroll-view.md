@@ -154,6 +154,8 @@ ScrollView::new(ScrollAxes::Vertical).edge_fade(14.0, 64.0)
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `axes` | `ScrollAxes` | `Horizontal`、`Vertical` 或 `Both`。`ScrollView::new(axes)`。对应轴的溢出写成 `Scroll` |
+| `ScrollView::fill(axes)` | `ScrollAxes` | 填满父级 flex 槽位：宽高 `Fill`、`flex_grow: 1`、`flex_shrink: 1`、最小宽高 0、允许收缩 |
+| `ScrollView::fill_gutter(axes, gutter)` | `ScrollAxes`, `ThemeExpr` | 等价于 `fill(axes)` 再接 `gutter_theme(gutter)`，让滚动条落在容器的内边距里而不压内容 |
 | `.label` | — | 可访问名 |
 | `.follow_end` | — | `true` 时，布局公布新的滚动几何之后竖向停在最新内容；读旧内容时关掉 |
 | `.initial_offset` | `ScrollOffset` | 在首次测出内容尺寸的布局后恢复滚动偏移并夹进范围（与 `AppContext::restore_scroll_offset` 同属延迟恢复机制，避免动态／虚拟列表在空内容首帧被归零；用户滚动或显式 `scroll_to` 后取消） |

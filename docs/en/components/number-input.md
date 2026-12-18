@@ -32,6 +32,10 @@ The committed number lives in `value`. Typing changes only the draft, not `value
 
 Clicking into an unfocused field outside its stepper buttons, or entering it with Tab, selects all text by default so typing immediately replaces the number; a second click while already focused places the caret at the pointer, and pressing a stepper steps directly without selecting all.
 
+## Horizontal scrubbing
+
+Drag-to-change is on by default. An unfocused field waits on a press anywhere except its steppers: moving more than 2 px scrubs horizontally by the value step, while releasing without movement only focuses and selects the text. A focused field scrubs from its unit, so dragging across its text still selects text. The default is one step per pixel, slowed so a short bounded range of fewer than about 150 steps still takes that distance to traverse; `drag_rate(per_pixel)` overrides the rate, Ctrl/Cmd is ten times finer, and Shift is ten times coarser. A drag previews with `NumberScrubbing` and emits one `NumberChanged` only on release; Escape or lost pointer restores the start value without committing, and an application `assign` cannot pull the field away under the pointer. `.scrub(false)` disables horizontal scrubbing. `.steppers(false)` hides the pointer steppers without changing keyboard or arrow stepping.
+
 ## Writes
 
 `assign` clamps the number the application gives into range. Discrete mode then aligns it to the precision and step. When the result written in equals the current one, the text is not replaced.

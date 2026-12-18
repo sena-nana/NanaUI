@@ -82,6 +82,7 @@ settings_group(Some("变换".into()), rows).hint_placement(HintPlacement::Help)
 | `GroupRow::visible(cond)` | 按条件显示，隐藏时带走分隔线 |
 | `content_line(view)` | 把任意视图放到内容线上（只加水平内边距） |
 | `.inset()` | 浅底块代替凸起卡片，标题与行文字同线，行用 `group_row` |
+| `.divided(bool)` | 是否在相邻行之间自动插入细线，默认 `true`；`false` 不生成分隔线（显式放入的 `Divider` 成员仍保留），并收紧卡片上下留白 |
 | `.footer(view)` | 分组自己的动作，紧跟在卡片或块下面 |
 | `.hint_placement(placement)` | 组里设置行的说明排法（`SettingsGroupView`、`GroupBlock`、`SettingsGroup`、`SettingsCard` 都有）；见上 |
 | `group_block(children)` | 不带标题的浅底块；`.quiet()`、`.gap(step)` |

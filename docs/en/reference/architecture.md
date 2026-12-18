@@ -43,7 +43,7 @@ Icon catalog (optional, built separately, not among workspace members)
                          Applications reference constants directly; unreferenced icons are stripped by the linker; not part of the product painting core
 ```
 
-Mainline dependencies flow one way: `nana-ui` depends on `nana-ui-scene` and `nana-ui-runtime`; `nana-ui-scene` depends on `nana-ui-runtime` (without depending on `nana-ui-charts` or WGPU); `nana-ui-runtime` (`charts`), `nana-ui-diagram`, and `nana-ui` (`charts`) depend on `nana-ui-charts`, which is built only on `nana-ui-core`. The `rich-text` control family of `nana-ui-runtime` additionally brings in `nana-ui-diagram`, and Scene sees only the `PaintRecording` it records. `nana-ui` and `nana-frame-exchange` depend on `nana-gpu`. `SceneWgpuPainter` lives in `nana-ui`, is built on the host's `GpuContext`, and paints into the host's `FrameContext` every frame.
+Mainline dependencies flow one way: `nana-ui` depends on `nana-ui-scene` and `nana-ui-runtime`; `nana-ui-scene` depends on `nana-ui-runtime` (without depending on `nana-ui-charts` or WGPU); `nana-ui-runtime` (`charts`), `nana-ui-diagram`, and `nana-ui` (`charts`) depend on `nana-ui-charts`, which is built only on `nana-ui-core`. The `diagram` and `rich-text` families of `nana-ui-runtime` bring in `nana-ui-diagram` on demand, and Scene sees only the `PaintRecording` it records. `nana-ui` and `nana-frame-exchange` depend on `nana-gpu`. `SceneWgpuPainter` lives in `nana-ui`, is built on the host's `GpuContext`, and paints into the host's `FrameContext` every frame.
 
 ### Windowless output and boundary guard script
 
@@ -127,20 +127,22 @@ Rust declarative views (`nana_ui::runtime` builders and `view!`) and the `.vue` 
 Control family features fall into two groups and jointly determine `ComponentSupport::compiled` (for the full table, see [Application API](application-api.md)):
 
 - Shared across `nana-ui-runtime` and `nana-ui-scene`: `calendar`, `charts`, `controls`, `graph-canvas`, `image-viewer`, `rich-text`.
-- `nana-ui-runtime`-only (plus matching facade re-exports): `area-layout`, `diff-view`, `dock` (also gating the host adapters `nana_ui::dock` and `runtime_dock_window_update`), `paint-script` (`PaintPath::from_svg` remains unconditionally available), `property-grid`, `qr-code`, `terminal`, `timeline`.
+- `nana-ui-runtime`-only (plus matching facade re-exports): `area-layout`, `diagram`, `diff-view`, `dock` (also gating the host adapters `nana_ui::dock` and `runtime_dock_window_update`), `paint-script` (`PaintPath::from_svg` remains unconditionally available), `property-grid`, `qr-code`, `terminal`, `timeline`.
 
-Disabled control families and their dedicated dependencies are not compiled, and `nana_ui::runtime` exports only the controls compiled into the current build; `components` enables all 14 families. `component-gallery` is a separate example crate; its category navigation and demo state are not part of the public API of `nana-ui`.
+Disabled control families and their dedicated dependencies are not compiled, and `nana_ui::runtime` exports only the controls compiled into the current build; `components` enables all 15 families. `diagram` is not forwarded to Scene because `DiagramView` and Markdown diagrams are recorded as ordinary custom paint first. `component-gallery` is a separate example crate; its category navigation and demo state are not part of the public API of `nana-ui`.
 
 Control families are split by measured compile cost and coupling boundaries at the granularity of capability islands; basic controls get no features of their own. `Workspace`, `SplitPane`, and the Shell are always compiled: `assemble_desktop_shell` creates its own `Workspace`, so splitting it out would split the Shell. `BrowserView` is a 67-line anchor declaration, and a family of its own would gain nothing. `TerminalView`'s input routing (keyboard, pointer, paste, IME) and `TimelineEditor`'s delete-key action are reached only through `StableNodeId`-parameterized routed calls or type-erased capability callbacks; the router does not name the concrete component types, so input dispatch needs no conditional compilation when `terminal` or `timeline` is off.
 
 Measurement 1 (2026-11-25, macOS Apple Silicon, `dev` profile, `CARGO_INCREMENTAL=0`, `sccache` off, dependencies already built; each run touches `crates/nana-ui-runtime/src/lib.rs` and rebuilds only the `nana-ui-runtime` unit; alternating across 3 rounds, reading the minimum):
 
-| `nana-ui-runtime` unit | All off (`--no-default-features`) | 7 runtime-only families | `components` (all 14 families) | Off vs `components` |
+| `nana-ui-runtime` unit | All off (`--no-default-features`) | 7 runtime-only families | `components` (the 14 families at measurement time) | Off vs `components` |
 | --- | --- | --- | --- | --- |
 | `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
 | `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
 
 > Note: the 7 runtime-only families (`area-layout`, `diff-view`, `dock`, `paint-script`, `property-grid`, `terminal`, `timeline`) total ~11k lines compared to the ~170k-line baseline, so their individual delta sits within single-unit CPU scheduling variance; `components` additionally pulls in `nana-ui-charts`, `nana-ui-diagram`, `pulldown-cmark`, `ratex-*`, `qrcode`, and the `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` modules (~20% total difference).
+
+These compile timings were recorded on 2026-11-25, when `components` had 14 families. The `diagram` family was added later, bringing the current total to 15. Neither these nor the later compile numbers were re-measured for the added family; current boundaries are defined by the Cargo features and `scripts/check-component-features.py`.
 
 Measurement 2 (2026-11-25, same host, `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`, each into a clean isolated target directory with `CARGO_INCREMENTAL=0` and `sccache` off; system 1-min load average during builds was 18–30 so wall-clock timings include parallel scheduling variance, while unit counts and target sizes are deterministic):
 

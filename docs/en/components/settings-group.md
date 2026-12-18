@@ -82,6 +82,7 @@ The distance between groups comes from the `gap` of the column holding them; gro
 | `GroupRow::visible(cond)` | Shown conditionally; when hidden, takes its divider with it |
 | `content_line(view)` | Puts any view on the content line (adds only horizontal padding) |
 | `.inset()` | A tinted block instead of a raised card; title and row text on the same line; rows use `group_row` |
+| `.divided(bool)` | Whether to insert hairlines automatically between adjacent rows, `true` by default; `false` generates none (explicit `Divider` members remain) and tightens the card's vertical inset |
 | `.footer(view)` | The group's own actions, directly below the card or block |
 | `.hint_placement(placement)` | Where the hints of the group's settings rows go (on `SettingsGroupView`, `GroupBlock`, `SettingsGroup` and `SettingsCard`); see above |
 | `group_block(children)` | A tinted block without a title; `.quiet()`, `.gap(step)` |

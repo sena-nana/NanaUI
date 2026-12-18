@@ -62,6 +62,8 @@ A code fence with a language is colored by a registered `TextPresenter`, by defa
 
 The core runtime binds no syntax library. An application wraps its own highlighter as a presenter with `TextPresenterFn::new(name, |text, request| spans)` and registers it with `AppContext::register_presenter`. With the `syntax-highlighting` feature on, `AppContext::new` has already installed the syntect-based `HighlightPresentation`, so fences are colored as they are.
 
+`.code_actions(true)` adds a 28 px header strip to every code fence: a Copy button sits at the right, and previewable languages such as `mermaid`, `mmd`, `svg`, and `html` also get a Preview button. `.copy_label(..)` and `.preview_label(..)` replace the default `"Copy"` and `"Preview"` labels. Clicking a button only emits `RichTextEvent::CodeCopyRequested` / `CodePreviewRequested` with the block index, language, and source text; copying and previewing remain application decisions. It is off by default.
+
 ## Alerts
 
 GFM alerts `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]` and `> [!CAUTION]` parse into `MarkdownBlockKind::Alert { kind, opens }` paragraphs; the `[!…]` marker itself is not body text. Each paragraph gets a bar down its left edge and a subtle tinted wash in the alert's color, joined across paragraphs, and the first paragraph gets a title above it (if the alert starts with a code block or table, the title is emitted ahead of it). Colors are theme roles (`MarkdownAlertKind::color`: note is accent, tip success, important strong accent, warning warning, caution danger). Titles come from `markdown.alert.*` in `FrameworkStrings` and can be replaced per language. An alert with a marker and no body draws only its title.
@@ -87,6 +89,9 @@ Selection hangs off an internal `TextSelectionGroup` and is compared by identity
 | `source` | — | `from_source(source)` and `parse(source)` go through the same parse. The source is kept in the control. `new()` is an empty document |
 | `blocks` | `MarkdownBlock` | `from_blocks` takes blocks that are already split. `blocks()` reads the parse result |
 | `code_presenter` | `Arc<str>` | Name of the presenter that colors code fences, default `"highlight"` |
+| `.code_actions` | `bool` | Shows the Copy / Preview header strip on code fences; `false` by default |
+| `.copy_label` | `Arc<str>` | Copy button label, `"Copy"` by default |
+| `.preview_label` | `Arc<str>` | Preview button label, `"Preview"` by default |
 
 ## Events
 
@@ -96,6 +101,8 @@ Selection hangs off an internal `TextSelectionGroup` and is compared by identity
 | `RichTextEvent::LinkActivated` | `Arc<str>` | A link was clicked |
 | `RichTextEvent::ImageActivated` | `MarkdownImage` | An image was clicked |
 | `RichTextEvent::DiagramActivated` | `MarkdownDiagram` | A mermaid diagram was clicked, for the application to open a larger preview |
+| `RichTextEvent::CodeCopyRequested` | `block_index`, `language`, `source` | A code fence's Copy button was clicked |
+| `RichTextEvent::CodePreviewRequested` | `block_index`, `language`, `source` | A previewable code fence's Preview button was clicked |
 
 ## Slots
 

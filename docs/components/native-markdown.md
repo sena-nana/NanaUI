@@ -62,6 +62,8 @@ mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生
 
 核心运行时不绑定语法库。应用可以用 `TextPresenterFn::new(name, |text, request| spans)` 把自己的高亮函数包成 presenter，用 `AppContext::register_presenter` 登记。打开 `syntax-highlighting` 特性时，`AppContext::new` 已经装好基于 syntect 的 `HighlightPresentation`，围栏直接上色。
 
+`.code_actions(true)` 会给每个代码围栏加一条 28 px 高的标题条：右侧有 Copy 按钮，`mermaid`、`mmd`、`svg`、`html` 这类可预览语言另有 Preview 按钮；文案由 `.copy_label(..)` / `.preview_label(..)` 改，默认 `"Copy"` / `"Preview"`。按钮点击只发 `RichTextEvent::CodeCopyRequested` / `CodePreviewRequested`，携带块序号、语言和源文本，复制和预览仍由应用决定。默认关闭。
+
 ## 提示块
 
 GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]` 解析成 `MarkdownBlockKind::Alert { kind, opens }` 段落，`[!…]` 标记本身不进正文。每段左侧画一条该类颜色的竖条并带一层同色系淡底，段与段之间连起来；第一段上方画标题（若首项是代码块或表格，标题排在它前面）。颜色取主题角色（`MarkdownAlertKind::color`：说明为强调色，提示为成功色，重要为深强调色，警告为警告色，注意为危险色）。标题来自 `FrameworkStrings` 的 `markdown.alert.*`，可以按语言替换。只有标记没有正文的提示块只画标题。
@@ -87,6 +89,9 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 | `source` | — | `from_source(source)` 和 `parse(source)` 是同一条解析。源码保存在控件里。`new()` 是空文档 |
 | `blocks` | `MarkdownBlock` | `from_blocks` 直接接收已经分好的块。`blocks()` 读解析结果 |
 | `code_presenter` | `Arc<str>` | 给代码围栏着色的 presenter 名，默认 `"highlight"` |
+| `.code_actions` | `bool` | 给代码围栏显示 Copy / Preview 标题条，默认 `false` |
+| `.copy_label` | `Arc<str>` | Copy 按钮文案，默认 `"Copy"` |
+| `.preview_label` | `Arc<str>` | Preview 按钮文案，默认 `"Preview"` |
 
 ## 事件
 
@@ -96,6 +101,8 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 | `RichTextEvent::LinkActivated` | `Arc<str>` | 点了链接 |
 | `RichTextEvent::ImageActivated` | `MarkdownImage` | 点了图片 |
 | `RichTextEvent::DiagramActivated` | `MarkdownDiagram` | 点了 mermaid 图，供应用打开放大预览 |
+| `RichTextEvent::CodeCopyRequested` | `block_index`、`language`、`source` | 点了代码围栏的 Copy 按钮 |
+| `RichTextEvent::CodePreviewRequested` | `block_index`、`language`、`source` | 点了可预览代码围栏的 Preview 按钮 |
 
 ## 插槽
 

@@ -50,6 +50,8 @@ let (_, save) = cx.mount_view_root(document_id, || {
 
 `Panel::viewport(viewport, PanelEdge::Right, width, PanelInsets { .. })` 将宽高限制在应用预留标题栏、底栏等空间之后的视口内。也可用 `Panel::bounds` 获取同一布局合同的矩形。`viewport` 使用相对于宿主的逻辑坐标。宿主必须覆盖传入视口。`Panel::style` 可接入现有样式。没有第二套主题或绘制器。每个同时存在的面板使用独立 host。层级通过现有 `z_index` 控制。确认框应位于任务面板上方。
 
+`Panel::floating(label, edge)` 给面板换成抬起的悬浮表面：`BorderSoft` 细边、`Lg` 圆角、`Overlay` 层级阴影，并裁切零外内边距的内容。`.resizable(min_width, max_width)` 在内侧边装一条 6 px、`EwResize` 光标的拖动柄；拖动按所在左/右边缘更新宽度并在拖动期间发出 `PanelResized { width }`。`edge(..)`、`kind(..)` 和 `painter(..)` 仍可继续覆盖对应字段。
+
 激活默认聚焦首个有效子控件。恢复固定面板时用 `focus_on_open(false)` 保留当前焦点。关闭时只有焦点仍在面板内才恢复有效入口。隐藏、卸载或失效入口不会被聚焦。`focus_first_in(document, root)` 使用 Runtime 的 Tab 候选规则聚焦子树。需要先返回业务详情的应用用 `close_on_escape(false)` 接管 Escape，再在路由根关闭面板。业务导航、固定偏好和窄窗时收起哪个面板由应用拥有。
 
 同一 host 只激活一个直接子面板。其余子树保留内容和编辑状态。但不绘制。不命中。不参与 Tab。无需 park。固定/取消固定同一内容时，使用 `transfer_panel(panel, source_host, destination_host)` 原子移交到同文档中的另一 host。保留节点、焦点和动画。不先 dismiss 再 reparent。目标旧面板成为 inactive。两个 host 分别收到 `OverlayChanged`。不发送 `OverlayClosing`。关闭退场中的面板不可转移。
@@ -92,8 +94,10 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 
 `mount_settings_leaf_row` 保留标签、提示和控件槽。初始没有提示也可以随后通过 `update_component(row, |row, _| row.hint = Some(...))` 显示提示。设置 `None` 隐藏。`assemble_appearance_section` 刷新已有行时保留应用设置的 `stack_below` 与 `stacked`。
 
+`AppearanceSection::raised(true)` 与 `AboutSection::raised(true)` 让各自卡片改用抬起的 `SettingsGroup` 表面样式（`Lg` 圆角、`RaisedSurfacePainter`、`SurfacePadding::Panel`）；默认 `false` 保持普通设置卡面。
 
-部分族需要 Cargo feature（`calendar`、`charts`、`graph-canvas`、`rich-text` 等）。见 [应用 API](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/application-api.md)。这些 feature 会转发到 `nana-ui-runtime` 和 `nana-ui-scene`。它们控制对应实现、几何投影和公开导出。`components` 启用全部可选控件族。精简宿主按需选择。
+
+部分族需要 Cargo feature（`calendar`、`charts`、`diagram`、`graph-canvas`、`rich-text` 等）。见 [应用 API](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/application-api.md)。每个 feature 都转发到 `nana-ui-runtime`，其中 `calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text` 还转发到 `nana-ui-scene`；`diagram` 只在 Runtime 编译图示视图，Scene 绘制它录成的自定义绘制。它们控制对应实现、几何投影和公开导出。`components` 启用全部可选控件族。精简宿主按需选择。
 
 `DatePicker` 是月历网格。由现有控件组合而成（表头图标按钮 + 日期按钮）。`assemble_date_picker` 建好并复用这 6×7 个按钮。翻月只换标签，不重建。选中发 `DateChanged`。翻月发 `DateCursorMoved`。`range` 之外与非本月的日期不可选。**月份标题由应用给**（`month_label`）。月名是 locale 相关的。框架不带 locale 数据。日期类型是 `nana_ui_core::CivilDate`。只有年月日。不是日期时间库。
 
@@ -110,6 +114,8 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 拖动：给节点挂 `PointerDragged` 处理函数，主键在它的子树里按下并拖动时，最内层挂了处理函数的节点收到这次拖动。按下后移动不超过 4 px（手指用触摸滚动的阈值）就松开，仍是普通的按下：聚焦、激活、打开 `Popover`，都和以前一样，不发任何拖动事件。超过阈值就成了拖动：先发 `Started`（按下点，位移为 0），再每个采样发一次 `Moved`（越过阈值的那一次也算），松开发 `Ended`，指针被取消或节点丢了抓取发 `Cancelled`。从 `Started` 起节点抓住指针（节点自己不接指针时，比如没有 `.hittable()` 的布局 `Stack`，由按下落到的控件抓住），按下时的控件不再显示按下态，松开也不激活（`Popover` 不打开，按钮不点击）；焦点留在按下时去的地方。`x`、`y` 是节点自己的布局坐标，`dx`、`dy` 是从按下点算起的位移，按窗口的逻辑像素量，节点跟着值移动也不影响它。按下已经被别的控件拿走（滑块、文本光标与选择、滚动条）时不成为拖动。键盘和滚轮不受影响。滚动区里的手指先由滚动区判断：在这个方向上能滚就滚动，拖动不开始。和 `PointerHoverChanged` 一样，`Stack` 要 `.hittable()` 才接得住按下。框架只报告拖到哪里，拖动意味着什么是应用的事。
 
 键盘焦点用 `FocusWithinChanged` 报告，规则和悬停相同：焦点进入节点子树时收到 `focused: true`，离开时收到 `false`，在子树内移动不重复发。监听者正在 `update_component` 里时，事件等这次更新结束再送到。`VisibilitySpec::Hidden` 的节点不进 Tab 顺序，所以悬停才露出的工具要用 `opacity: 0` 收起，让 Tab 仍能落到它们上面，再在 `FocusWithinChanged` 里和悬停一起显出来。
+
+`view::RevealState` 把悬停与焦点位于子树内这两件事合成一个响应式状态：`RevealState::new().listen(container)` 在容器上监听 `PointerHoverChanged` 与 `FocusWithinChanged`，`reveal_within(state, target, always_visible)` 或 `state.bind_opacity(target, always_visible)` 只把目标的不透明度在 `0` / `1` 之间切换，保留布局盒与 Tab 顺序。`always_visible` 为真时目标始终显示，适合由应用另外控制的固定工具。
 
 选区位置：`UiWorld::text_selection_bounds(id)` 回答 `NativeMarkdown` / `SelectableRichText` 的选区在窗口里的外接矩形，已计入上层滚动和变换，没有选区时为 `None`。用来把浮动工具条锚在选区上：在改变选区的更新返回之后再问，滚动后重新问。配合 `resolve_popover_origin` 决定放在选区上方还是下方。
 
@@ -318,7 +324,7 @@ Dock 那种从入口上方升起的一列胶囊就是两者合用：入口 `has_
 
 `TerminalView` 是保留式网格。应用通过 `sync_terminal_screen` 喂入 `TerminalScreen` 单元格与样式。框架发 `TerminalEvent::Input` / `Resize` / `SelectionChanged`。PTY、submit、interrupt 归应用（通常把 Enter / Ctrl+C 解释成对 PTY 的写入）。它在 Cargo feature `terminal` 后面；关闭时输入路由里终端的键盘、指针、粘贴与 IME 分支也一起不编入。
 
-`DiffView` 展示应用喂入的 hunk。`DiffEvent` 的接受/拒绝只是请求。不改 buffer。`assemble_diff_view` 用现有 `ScrollView` + `Button` + `Text` 装配。`review_actions` 接受 `DiffReviewActions`（`None`、`HunkOnly`、`HunkAndLine`）或兼容的 `bool`（`false` 即只读审阅，不装配接受/拒绝按钮），配合 `accept_label` / `reject_label` 与 `allow_accept` / `allow_reject` 控制按钮文案与单边动作；hunk 动作横排右对齐在 hunk 标题行，`DiffLayout::Split` 按 50/50 均分且裁剪溢出。增删行以低透明度的成功/危险色铺底。它在 Cargo feature `diff-view` 后面。
+`DiffView` 展示应用喂入的 hunk。`DiffHunk::from_unified` 解析单个 `@@` hunk 头及正文，`DiffHunk::parse_unified` 可从整份 unified diff patch 中提取全部 hunk。`DiffEvent` 的接受/拒绝只是请求。不改 buffer。`assemble_diff_view` 用现有 `ScrollView` + `Button` + `Text` 装配。`review_actions` 接受 `DiffReviewActions`（`None`、`HunkOnly`、`HunkAndLine`）或兼容的 `bool`（`false` 即只读审阅，不装配接受/拒绝按钮），配合 `accept_label` / `reject_label` 与 `allow_accept` / `allow_reject` 控制按钮文案与单边动作；hunk 动作横排右对齐在 hunk 标题行，`DiffLayout::Split` 按 50/50 均分且裁剪溢出。增删行以低透明度的成功/危险色铺底。它在 Cargo feature `diff-view` 后面。
 
 需要开窗、换 GPU、写盘时，在闭包里 `cx.dispatch_program(msg)`。下一帧进入 `RuntimeProgram::update`。不要在指针处理里做重活。
 

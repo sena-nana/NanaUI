@@ -154,6 +154,8 @@ After layout, nodes listening to `ScrollViewportChanged` receive the new viewpor
 | Property | Type | Description |
 | --- | --- | --- |
 | `axes` | `ScrollAxes` | `Horizontal`, `Vertical`, or `Both`. `ScrollView::new(axes)`. Overflow on those axes is written as `Scroll` |
+| `ScrollView::fill(axes)` | `ScrollAxes` | Fills the parent flex slot with `Fill` width/height, `flex_grow: 1`, `flex_shrink: 1`, zero minimum dimensions, and `allow_shrink` |
+| `ScrollView::fill_gutter(axes, gutter)` | `ScrollAxes`, `ThemeExpr` | Equivalent to `fill(axes)` followed by `gutter_theme(gutter)`, placing the scrollbar in the container padding instead of over its content |
 | `.label` | — | Accessible name |
 | `.follow_end` | — | When `true`, keeps the vertical position on the newest content after layout publishes new scroll geometry; turn it off while reading older content |
 | `.initial_offset` | `ScrollOffset` | Restores a deferred scroll offset once layout measures content (alongside `AppContext::restore_scroll_offset`), clamping to the measured range so dynamic or virtualized lists do not reclamp to zero on an empty first pass; cleared once applied or superseded by user scroll / `scroll_to` |

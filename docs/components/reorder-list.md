@@ -121,6 +121,8 @@ each(ids, |id| id.clone(), entry_row).container(
 
 拖动要超过 4px 才算移动。
 
+`.hide_carried(true)` 让被拖的行在拖动期间停止绘制，但保留原布局盒、落点计算与指针捕获；宿主可以根据 `ReorderListEvent::Drag` 自己画跟随指针的胶囊。`LiveGap` 的虚线落位框仍画在松手后的位置。
+
 实时让位拖动（`.drag_preview(ReorderDragPreview::LiveGap)`，以及 `.drag_preview(ReorderDragPreview::Auto)` 下没开 `.tree_drop` 的活行）：
 
 - 被拖的行（连同它拥有的子行）跟着指针走，叠在别的行上面，但在打开的菜单下面（层级是 `REORDER_PREVIEW_Z_INDEX`，低于 `MENU_OVERLAY_Z_INDEX`）。
@@ -158,6 +160,7 @@ each(ids, |id| id.clone(), entry_row).container(
 | `.column_gap` | — | 二维网格列距；未设时回退到 `.spacing` |
 | `.layout_mode` | `ReorderLayout` | `Column`（默认纵向）或 `Grid`（左到右自动换行二维网格） |
 | `.drag_preview` | `ReorderDragPreview` | `Auto`（默认）、`LiveGap`（统一让位+虚线落位框）或 `Marks`（仅插入线/描边） |
+| `.hide_carried` | `bool` | `true` 时被拖的行停止绘制但保留盒子与指针捕获；默认 `false`，由宿主从 `Drag` 事件自行绘制携带内容 |
 | `.drop_zone` | `Option<StableNodeId>` | 跨组/外部拖入的扩展容器命中节点（隐藏时不生效） |
 | `.size` | — | 默认小号 |
 | `.label` | — | 列表的可访问名 |

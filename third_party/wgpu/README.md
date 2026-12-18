@@ -285,13 +285,13 @@ runtime Naga WGSL/IR translation from default Apple builds.
   is enabled at `debug` level alongside `naga-translation`, `load_shader` logs
   the translated entry-point name, workgroup size, sized bindings and MSL
   source per stage for offline capture. To keep checked-in precompiled shaders
-  pinned to NanaUI's Metal 3.1 minimum floor (macOS 14.0+ / iOS 17.0+) even
+  pinned to NanaUI's Metal 3.0 minimum floor (macOS 13.0+ / iOS 16.0+) even
   when regenerated on newer Apple OS releases (macOS 15/26+), `wgpu_hal::metal::Device`
   adds two internal HAL helpers without touching the public `wgpu::` API:
   `Device::msl_version(&self) -> (u8, u8)` (used at runtime to refuse precompiled
-  MSL 3.1 stages cleanly on older OS runtimes) and
+  MSL 3.0 stages cleanly on older OS runtimes) and
   `Device::set_precompile_msl_lang_version(Option<(u8, u8)>)` (plus optional
-  `NANA_WGPU_MSL_LANG_VERSION="3.1"` env hook during `naga-translation` in
+  `NANA_WGPU_MSL_LANG_VERSION="3.0"` env hook during `naga-translation` in
   `load_shader` to pin `naga::back::msl::Options::lang_version` and
   `MTLCompileOptions::setLanguageVersion`).
 - **`wgpu-core`**: `Device::create_shader_module_passthrough` allows Metal

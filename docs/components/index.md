@@ -1,6 +1,6 @@
 # 组件
 
-这一页按族列出 **89 个内置控件与组合视图**。你用它们往树上挂节点。Rust 入口是 `nana_ui::runtime`。名称和模板标签来自同一份控件表：标签写错、属性写错，在 `view!` 里是编译错误。
+这一页按族列出 **91 个内置控件与组合视图**。你用它们往树上挂节点。Rust 入口是 `nana_ui::runtime`。名称和模板标签来自同一份控件表：标签写错、属性写错，在 `view!` 里是编译错误。
 
 每一项都有自己的一页，页里有属性表和事件表。示例会跟着侧边栏顶部的开关切换。没有单独模板标签的控件，模板一侧写成 `<Widget of={...}>`，插槽写成 `<template #名字>`。行为和事件的合同仍以 [控件](../reference/components.md) 为准。
 
@@ -127,4 +127,4 @@
 
 尺寸、颜色、字体和控件表面来自主题。深色和浅色切换的是颜色。单行控件有小、中、大三档高度。具体数值和换主题的方式见 [视觉](../reference/look.md)。
 
-有些族需要单独的 Cargo feature，例如 `calendar`、`charts`、`graph-canvas`、`rich-text`。`components` 会启用全部可选族。表见 [应用 API](../reference/application-api.md)。
+有些族需要单独的 Cargo feature，例如 `calendar`、`charts`、`diagram`、`graph-canvas`、`rich-text`。`components` 会启用全部可选族。表见 [应用 API](../reference/application-api.md)。

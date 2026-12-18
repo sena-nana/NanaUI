@@ -4,14 +4,15 @@ title: 外围支撑 crate 一览
 
 # 外围支撑 Crate 一览
 
-在核心渲染主线（`core → runtime → scene → nana-ui`）之外，工作区还包含一组边界清晰的外围支撑 crate：图表模型、原生 Mermaid 图表引擎、零 I/O 诊断底座、SVG 栅格化、应用图标、矢量图标目录、资源打包（运行时读侧与构建期写侧）、开发期热重载以及无头诊断会话（devtools）。它们不持有保留树、也不另起渲染管线，而是各自守住一项正交职责。本章逐一拆解这 10 个支撑 crate 的内部结构与源码锚点，并在文末给出整个仓库周边生态（`examples/`、`platform/android`、`tools/css-parity`、`perf/`）的全景地图。
+在核心渲染主线（`core → runtime → scene → nana-ui`）之外，工作区还包含一组边界清晰的外围支撑 crate：图表模型、原生 Mermaid 图表引擎、可选 3D 预览视口、零 I/O 诊断底座、SVG 栅格化、应用图标、矢量图标目录、资源打包（运行时读侧与构建期写侧）、开发期热重载以及无头诊断会话（devtools）。它们不持有产品界面的保留树、也不另起 UI 渲染管线，而是各自守住一项正交职责。本章逐一拆解这 11 个支撑 crate 的内部结构与源码锚点，并在文末给出整个仓库周边生态（`examples/`、`platform/`、`tools/css-parity`、`perf/`）的全景地图。
 
 ## 职责与边界总表
 
 | Crate | 一句话职责 | 关键架构边界 |
 | --- | --- | --- |
 | `nana-ui-charts` | 图表模型：ECharts 形状的 `ChartOption`、刻度、布局、命中与 GPU 标记数组 | 仅依赖 `nana-ui-core` + `bytemuck`；`Chart` 组件在 `runtime`，WGSL 管线在 `nana-ui` |
-| `nana-ui-diagram` | Mermaid 图表：解析、分层布局与正交连线、主题无关的矢量显示列表 | 依赖 `nana-ui-core` 与 `nana-ui-charts` 的刻度；纯 CPU，测宽由调用方传入；Markdown 绘制入口在 `runtime`（`rich-text`），细分走 `scene` 的自绘路径 |
+| `nana-ui-diagram` | Mermaid 图表：解析、分层布局与正交连线、主题无关的矢量显示列表 | 依赖 `nana-ui-core` 与 `nana-ui-charts` 的刻度；纯 CPU，测宽由调用方传入；Markdown 与 `DiagramView` 绘制入口在 `runtime`（`rich-text` / `diagram`），细分走 `scene` 的自绘路径 |
+| `nana-ui-viewport3d` | 可选轻量 3D 预览：轨道相机、几何体、PBR 材质、光照、glTF 与射线拾取 | 复用共享 `nana-gpu` 与 `nana-ui`，把 4×MSAA 离屏目标发布到 `TextureSlot`；不由 `nana-ui` 再导出，应用按需直接依赖 |
 | `nana-diagnostics` | `event!` / `metric!` / `fault!` / `span!` 宏与静态描述符 | 生产线程零文件 I/O、零字符串格式化、零全局锁、首次注册后零堆分配 |
 | `nana-svg-raster` | CPU 侧 SVG 栅格化（`resvg → pixmap`） | 纯位图光栅化工具，不是绘制器，也不维护 SVG DOM |
 | `nana-app-icon` | 默认应用图标、PNG/ICO/ICNS 编码与 Windows PE 资源嵌入 | 只管图标编码与嵌入；目录打包布局归 `nana-packager` |
@@ -31,12 +32,13 @@ title: 外围支撑 crate 一览
 - **与 WGSL 严格对齐的 GPU 标记数组（`marks.rs`，307 行）**：头部注释明确声明这里的内存布局就是 `nana-ui` 中 `scene_paint/shader/chart.wgsl` 的二进制合同。每个标记携带目标态 `to` 与起始态 `from`（如 `GpuPoint { to, from, dist: [f32; 4] }`，编译期断言 `size_of == 48`，`:27`；形状类别 `ShapeKind { Rect = 0, Sector = 1, Symbol = 2, Needle = 3 }`，`:38`），使过渡动画直接在顶点着色器中按 `MarkTransition` 进度插值，稳态动画零 CPU 重算开销。
 - **Hover 不触发重排版（`layout/mod.rs`，276 行）**：图表布局只依赖 `ChartOption`、容器尺寸、主题、`LabelMeasure`（`:29`，由宿主文本引擎注入）与 `ChartViewState`（`:51`，图例显隐与缩放范围）；指针移动悬停直接查询已完成布局的 `ChartLayout::hover_at`，绝不因鼠标移动重排图表。
 
-### 2. `nana-ui-diagram`：原生 Mermaid 解析、布局与矢量显示列表
+### 2. `nana-ui-diagram` 与 `nana-ui-viewport3d`：原生图示与 3D 预览
 
 `crates/nana-ui-diagram/src/lib.rs` 覆盖 34 个 Mermaid 图表家族（`DiagramKind::ALL`，每个家族位于 `families/` 下，统一提供 `Model`、`parse`、`layout` 与 `summary`）：
 
 - **纯粹 CPU 与调用方测宽**：crate 本身不依赖 GPU、保留树或字体文件，文字测宽通过传入的 `TextMeasure` trait 完成；`layout()` 产出的 `DiagramScene` 仅引用语义主题角色而非固定 RGB，因此切换浅色/深色主题时只需按新主题重录绘制指令而无需重新布局（详见 [原生图表引擎](/reference/diagram-engine)）。
-- **与主线协作边界**：启用 `nana-ui-runtime` 的 `rich-text` feature 后，Markdown 围栏代码块在 `runtime` 完成布局并录制为自定义绘制，随后交由 `nana-ui-scene` 的 `custom_paint` 路径细分三角网；无需在核心 UI 树或宿主层引入 WebView。
+- **与主线协作边界**：启用 `nana-ui-runtime` 的 `rich-text` 或 `diagram` feature 后，Markdown 围栏和 `DiagramView` 在 `runtime` 完成布局并录制为自定义绘制，随后交由 `nana-ui-scene` 的 `custom_paint` 路径细分三角网；无需在核心 UI 树或宿主层引入 WebView。
+- **`nana-ui-viewport3d`（`crates/nana-ui-viewport3d`）**：可选的轻量 3D 预览 crate，建立在共享 `GpuContext` 与 `nana-ui` 之上。它用 `OrbitCamera` 和射线拾取驱动 `Scene3d`，把 4×MSAA + `Depth32Float` 的离屏结果写到 `TextureSlot`，再作为普通 `GpuTextureView`/`HostTexture` 参与布局、裁剪与文档顺序。它不拥有设备或第二个 UI 树，也不由 `nana-ui` 自动重导出；需要 3D 的应用显式依赖它。可对照 [`viewport-3d-demo`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/examples/viewport-3d-demo.rs) 与该 crate 的 `model-viewer` 示例。
 
 ### 3. `nana-diagnostics`：四个宏、静态描述符与后台 Flight Recorder
 
@@ -62,7 +64,7 @@ title: 外围支撑 crate 一览
 打包系统（Issue #226，详见 [打包与分发合同](/reference/packaging)）严格拆分为运行时读侧与构建期写侧：
 
 - **运行时只读侧 `nana-package`（`crates/nana-package/src/lib.rs`）**：仅使用纯 Rust 依赖（`blake3` pure 后端、纯 Rust `ruzstd` 解码与 `XChaCha20-Poly1305` / `Ed25519`）。定义三级启动资源类别 `ResourceClass { EarlySplash = 0, BootstrapUi = 1, Protected = 2 }`（`pack/mod.rs:30`）、首屏包上限 `EARLY_SPLASH_MAX_PACK_BYTES = 4 MiB`（`:25`）以及开窗前自检协议 `SELF_CHECK_ENV = "NANA_PACKAGE_VALIDATE"`（`lib.rs:42`）。
-- **构建期写侧 `nana-packager`（`crates/nana-packager/src/main.rs`）**：提供 `package`、`validate`（含 `--run` 与 `--tamper-suite` 六项破坏性篡改测试）、`keygen`、`inspect`、`delta`、`macos-app` 六个子命令（`:32-38`），支持基于上一版产物的 SteamPipe 增量块复用（`--baseline` / `--cache`）。
+- **构建期写侧 `nana-packager`（`crates/nana-packager/src/main.rs`）**：提供 `package`、`validate`（含 `--run` 与 `--tamper-suite` 六项破坏性篡改测试）、`keygen`、`inspect`、`delta`、`macos-app`、`sign`、`update-manifest`、`android-assets` 九个子命令，支持基于上一版产物的 SteamPipe 增量块复用（`--baseline` / `--cache`），完整参数以 `USAGE` 为准。
 
 ### 6. `nana-ui-dev` 与 `nana-ui-devtools`：开发期热重载与无头验证
 
@@ -71,12 +73,12 @@ title: 外围支撑 crate 一览
 
 ## 仓库周边生态全景
 
-除 `crates/` 下的 25 个 crate（24 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
+除 `crates/` 下的 26 个 crate（25 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
 
 | 目录路径 | 包含内容与定位说明 |
 | --- | --- |
 | `examples/`（7 个工作区成员） | `component-gallery`（全控件画廊，附带 `ui-benchmark` / `ui-snapshots` / `ui-migration-ab` / `ui-host-ab` 四个二进制）、`reactive-sfc`（`.vue` Rust 脚本示例）、`native-rhi-probe`、`runtime-host-fixture`、`realtime-fixture`（应用自有的 60 Hz 固定步更新经通用机制呈现，Issue #177）、`task-workbench`、`package-fixture`（打包与防篡改校验被试程序） |
-| `platform/android/` | 实验性 Android ARM64 `GameActivity` 宿主（共享 `UiWorld` → `UiScene` → `SceneWgpuPainter`，详见 [Android 实验宿主](/reference/android)） |
+| `platform/` | 实验性 Android ARM64、移动宿主公共层与 iOS 宿主；它们共享 `UiWorld` → `UiScene` → `SceneWgpuPainter`，详见 [Android](/reference/android)、[移动宿主](/reference/mobile-host) 与 [iOS](/reference/ios) |
 | `tools/css-parity/` | 156 组 CSS 盒模型一致性夹具与比对工具（另有 workspace 外的 `tools/css-parity-webview` 用于本机 WKWebView 对照） |
 | `perf/` | 性能回归基准套件（涵盖 `compositor-steady`、`windows-composition-steady`、`nana_text_ids` 与 `nana_gpu_scale_ids`） |
 
@@ -84,4 +86,4 @@ title: 外围支撑 crate 一览
 
 - [GPU 与帧生命周期](/learn/gpu-frame)：`nana-ui-charts` 生成的 GPU 标记数组如何被 `chart.wgsl` 消费
 - [作者工具链](/learn/toolchain)：`nana-ui-dev` 的 `watch_templates` 如何驱动 `nana-ui-sfc` 的静态文本热替换
-- [25 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)
+- [26 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)

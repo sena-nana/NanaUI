@@ -10,7 +10,7 @@ NanaUI 的无头会话与离屏快照，给开发工具和测试用。
 
 ## Features
 
-不开 feature 时本 crate 是空的。各 feature 逐层包含：
+不开 feature 时本 crate 是空的。`runtime-agent` 包含 `offscreen`；`headless-host` 与 `capture` 建在 `runtime-agent` 之上，`inspect-overlay` 与 `reactive-trace` 则独立组合：
 
 - `offscreen`：离屏绘制与 CPU 回读，读写 PNG。
 - `runtime-agent`：在 `offscreen` 之上加 JSON 协议、`RuntimeAgentSession` 和命令行。

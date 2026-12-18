@@ -31,7 +31,7 @@ Both compilation pipelines obey one hard rule: **the runtime receives compiled d
 
 | Type / constant | File and line | Purpose |
 | --- | --- | --- |
-| `for_each_control!` | `crates/nana-ui-view-schema/src/lib.rs:49` | Tags, constructors, field write policies and event tables of the 26 built-in declarative controls |
+| `for_each_control!` | `crates/nana-ui-view-schema/src/lib.rs:49` | Tags, constructors, field write policies and event tables of the 30 built-in declarative controls |
 | `Control` / `CONTROLS` | `crates/nana-ui-view-codegen/src/lib.rs:18` / `:53-77` | The static control metadata table produced by expanding `for_each_control!` |
 | `Node` / `Element` / `Attr` | `crates/nana-ui-view-codegen/src/lib.rs:333-405` | The intermediate representation of the template syntax tree |
 | `CompiledStyles` / `CascadeKey` | `crates/nana-ui-view-codegen/src/style.rs` / `crates/nana-ui-css/src/cascade.rs` | Build-time style compilation output and full CSS Cascade Level 5 priority key (`@layer`, `!important`, `Specificity`, `source_order`) |

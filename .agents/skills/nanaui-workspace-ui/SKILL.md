@@ -15,5 +15,6 @@ Read [`docs/reference/workspace.md`](../../../docs/reference/workspace.md), [`do
 - Let framework placement entries (`Panel::viewport`, `Toast::place_in`, `ToastStack::place_in`, reserved `PanelInsets`) determine transient geometry. Do not add application-specific outside-press or absolute-offset systems. A notification corner is a `ToastStack` (`push_toast` / `remove_toast`), mounted as a plain positioned node above the modal layer (modal frames paint at `z_index` 1000) so its toasts stay usable while a dialog is open.
 - Title-bar controls use `AppTitleBar` slots. Fullscreen consumers disable dragging and window controls while retaining business slots; do not reserve platform-specific hard-coded bands.
 - Keep GPU resources, window handles, and validation in their dedicated skills.
+- When a public control, overlay, or workspace-facing component is added or renamed, update both component catalogs and reference contracts, the VitePress sidebar, the owning feature table, and focused tests for its real state transitions.
 
 Validate changed state transitions, layout contracts, serialization, and real visual behavior when appearance changes.

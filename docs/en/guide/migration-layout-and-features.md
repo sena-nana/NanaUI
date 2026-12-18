@@ -24,11 +24,11 @@ The core layout engine has removed legacy `Block` / `FlowRoot` / `InlineBlock` /
 
 When removed syntax appears in `.vue`, `view!`, `css!`, or `stylesheet!`, `nana-ui-view-codegen` emits build-time diagnostics and ignores the removed declaration:
 
-- `legacy block display (\`block\` / \`flow-root\`) was removed; use \`display: flex; flex-direction: column\` (or \`grid\` / \`layers\`) instead`
-- `\`inline-block\` was removed; use \`display: inline-flex\` or \`display: inline-grid\` instead`
-- `\`display: contents\` is not supported in NanaUI's retained Style Model; remove the wrapper or move layout styles onto its children`
-- `CSS floats (\`float\` / \`clear\`) were removed; use \`display: flex\` or \`display: grid\` instead`
-- `mixing \`subgrid\` with explicit tracks is not supported in ...; use standalone \`subgrid\` (with optional \`[line-name]\` groups)`
+- ``legacy block display (`block` / `flow-root`) was removed; use `display: flex; flex-direction: column` (or `grid` / `layers`) instead``
+- `` `inline-block` was removed; use `display: inline-flex` or `display: inline-grid` instead ``
+- `` `display: contents` is not supported in NanaUI's retained Style Model; remove the wrapper or move layout styles onto its children ``
+- ``CSS floats (`float` / `clear`) were removed; use `display: flex` or `display: grid` instead``
+- ``mixing `subgrid` with explicit tracks is not supported in ...; use standalone `subgrid` (with optional `[line-name]` groups)``
 
 See [Layout (CSS Subset)](../reference/layout.md) and [Layout and Styling (Rust)](../reference/rust-layout.md) for full details.
 
@@ -47,7 +47,7 @@ To minimize baseline binary size and avoid pulling optional cross-crate dependen
 | `image-codecs-extra` | `nana-ui` | Off (in `full`) | Enables JPEG / GIF / WebP decoding in `image` | Retains core formats such as PNG; unsupported formats emit `resource.image_codec_unavailable` |
 | `svg` | `nana-ui` | Off (in `full`) | CPU-side SVG image rasterization (`nana-svg-raster`) | SVG images are treated as undecodable and emit `resource.image_codec_unavailable`; built-in vector icons do not depend on it |
 | `fetch` | `nana-ui-platform` | Off (`default = ["clipboard"]`) | `NativeFetchHost` | Compiles only the `FetchHost` trait contract |
-| `components` (and per-family features) | `nana-ui` / `runtime` / `scene` | Off (in `full`) | Opt-in component families: `area-layout`, `calendar`, `charts`, `controls`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, `timeline` | Disabled families are compiled out and omitted from `nana_ui::runtime` exports |
+| `components` (and per-family features) | `nana-ui` / `runtime` (`calendar`, `charts`, `controls`, `graph-canvas`, `image-viewer`, and `rich-text` also forward to `scene`) | Off (in `full`) | Opt-in component families: `area-layout`, `calendar`, `charts`, `controls`, `diagram`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, `timeline` | Disabled families are compiled out and omitted from `nana_ui::runtime` exports |
 | `full` | `nana-ui` | Off | Convenience desktop bundle (includes the features above plus `bundled-fonts`, `components`, `syntax-highlighting`, `wgpu-backends`, etc.) | Suitable for out-of-the-box desktop apps |
 
 To keep the previous full-featured desktop configuration in an application's `Cargo.toml`:

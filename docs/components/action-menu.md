@@ -117,6 +117,8 @@ action_menu("预设").children((
 | `.width` | — | 传给内部的 popover |
 | `.trigger_style` | `NodeStyle` | 传给内部的 popover：盖在触发器原有样式上，只替换写了的字段，见 [Popover](https://github.com/sena-nana/NanaUI/blob/main/docs/components/popover.md#触发器) |
 | `.trigger_icon_size` | `f32` | 传给内部的 popover：图标触发器的字形边长，触发器的盒子不变 |
+| `.overlay_mount` | `OverlayMount` | 传给内部的 popover，选择浮层视觉挂载范围 |
+| `.viewport_inset` | `f32` | 传给内部的 popover，收进视口后距视口各边的最小距离 |
 | `.open` | — | 直接写出开关。开关跟 popover 一样，由控件自己切换 |
 | `ActionMenuItem::new(label)` | — | 条目 |
 | `.hint` | — | 一行补充，空字符串会被丢掉 |

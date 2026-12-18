@@ -43,7 +43,7 @@ nana-ui                  宿主适配器：run_runtime、控件再导出、Scene
                          应用直接引用常量，未引用图标由链接器剔除，不属于产品绘制核
 ```
 
-主线依赖单向流动：`nana-ui` 依赖 `nana-ui-scene` 与 `nana-ui-runtime`；`nana-ui-scene` 依赖 `nana-ui-runtime`（不依赖 `nana-ui-charts` 或 WGPU）；`nana-ui-runtime`（`charts`）、`nana-ui-diagram` 与 `nana-ui`（`charts`）引入仅构建在 `nana-ui-core` 之上的 `nana-ui-charts`。`nana-ui-runtime` 的 `rich-text` 控件族另外引入 `nana-ui-diagram`，Scene 只看到它录成的 `PaintRecording`。`nana-ui` 与 `nana-frame-exchange` 依赖 `nana-gpu`。`SceneWgpuPainter` 位于 `nana-ui` 内，建立在宿主的 `GpuContext` 之上，每一帧画进宿主的 `FrameContext`。
+主线依赖单向流动：`nana-ui` 依赖 `nana-ui-scene` 与 `nana-ui-runtime`；`nana-ui-scene` 依赖 `nana-ui-runtime`（不依赖 `nana-ui-charts` 或 WGPU）；`nana-ui-runtime`（`charts`）、`nana-ui-diagram` 与 `nana-ui`（`charts`）引入仅构建在 `nana-ui-core` 之上的 `nana-ui-charts`。`nana-ui-runtime` 的 `diagram` 族和 `rich-text` 族按需引入 `nana-ui-diagram`，Scene 只看到它录成的 `PaintRecording`。`nana-ui` 与 `nana-frame-exchange` 依赖 `nana-gpu`。`SceneWgpuPainter` 位于 `nana-ui` 内，建立在宿主的 `GpuContext` 之上，每一帧画进宿主的 `FrameContext`。
 
 ### 无窗口输出与边界守护脚本
 
@@ -127,20 +127,22 @@ Rust 声明式视图（`nana_ui::runtime` 构建器与 `view!`）和 `.vue` 方�
 控件族 feature 分为两类，并共同决定 `ComponentSupport::compiled`（完整对照表见 [应用 API](application-api.md)）：
 
 - 同步控制 `nana-ui-runtime` 与 `nana-ui-scene`：`calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text`。
-- 仅控制 `nana-ui-runtime`（及对应门面导出）：`area-layout`、`diff-view`、`dock`（同时带上门面宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）、`paint-script`（`PaintPath::from_svg` 仍始终可用）、`property-grid`、`qr-code`、`terminal`、`timeline`。
+- 仅控制 `nana-ui-runtime`（及对应门面导出）：`area-layout`、`diagram`、`diff-view`、`dock`（同时带上门面宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）、`paint-script`（`PaintPath::from_svg` 仍始终可用）、`property-grid`、`qr-code`、`terminal`、`timeline`。
 
-未启用的控件族及其专属依赖不参与编译，`nana_ui::runtime` 仅导出当前构建实际编入的控件；`components` 一次启用以上 14 族。`component-gallery` 是独立的示例 crate，其分类导航与演示状态不属于 `nana-ui` 的公共 API。
+未启用的控件族及其专属依赖不参与编译，`nana_ui::runtime` 仅导出当前构建实际编入的控件；`components` 一次启用以上 15 族。`diagram` 不转发给 Scene，因为 `DiagramView` 与 Markdown 图表都先录成普通自定义绘制。`component-gallery` 是独立的示例 crate，其分类导航与演示状态不属于 `nana-ui` 的公共 API。
 
 控件族按实测编译成本与耦合边界划分，粒度停在能力岛，不为基础控件拆 feature。`Workspace`、`SplitPane` 与 Shell 始终编入：`assemble_desktop_shell` 自己创建 `Workspace`，拆开等于拆 Shell。`BrowserView` 只是 67 行的锚点声明，单独成族没有收益。`TerminalView` 的输入路由（键盘、指针、粘贴、IME）和 `TimelineEditor` 的删除按键只通过按 `StableNodeId` 传参或擦除后的能力回调到达，路由器不点名具体组件类型，关掉 `terminal` / `timeline` 时输入分发代码不需要条件编译。
 
 实测 1（2026-11-25，macOS Apple Silicon，`dev` 配置，`CARGO_INCREMENTAL=0`、关闭 `sccache`，依赖已就绪，每次 `touch crates/nana-ui-runtime/src/lib.rs` 后只重编 `nana-ui-runtime` 这一个单元；三组交替 3 轮、读最小值）：
 
-| `nana-ui-runtime` 单元 | 全关（`--no-default-features`） | 7 个仅 runtime 族全开 | `components`（14 族全开） | 全关相对 `components` |
+| `nana-ui-runtime` 单元 | 全关（`--no-default-features`） | 7 个仅 runtime 族全开 | `components`（当时 14 族全开） | 全关相对 `components` |
 | --- | --- | --- | --- | --- |
 | `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
 | `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
 
 > 说明：7 个仅 runtime 族（`area-layout`、`diff-view`、`dock`、`paint-script`、`property-grid`、`terminal`、`timeline`）共约 1.1 万行代码，与基线（约 17 万行）相比仅占单单元重编耗时的小部分，且受机器瞬时负载波动影响；而 `components` 同时拉入 `nana-ui-charts`、`nana-ui-diagram`、`pulldown-cmark`、`ratex-*`、`qrcode` 等可选依赖及 `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` 代码，整体差值稳定在 ~20%。
+
+这组编译计时记录于 2026-11-25，当时 `components` 为 14 族；`diagram` 族随后加入，当前总数为 15。上述与后面的编译数字都没有为新增族重测，当前边界以 Cargo feature 与 `scripts/check-component-features.py` 为准。
 
 实测 2（2026-11-25，同机 `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`，各自使用全新独立 `target` 目录，`CARGO_INCREMENTAL=0`、关闭 `sccache`；全量构建期间系统 1 分钟 load 为 18–30，wall-clock 含并行调度波动，编译单元数与目标体积为确定值）：
 

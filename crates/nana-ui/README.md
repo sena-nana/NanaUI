@@ -43,10 +43,10 @@ No features are enabled by default (`default = []`). Desktop applications typica
 - `svg`: opt-in SVG image decoding for `url()` textures, `Image`, and SVG-backed host icons (`usvg`/`resvg`/`tiny-skia`, saving about 0.8 MiB when off; vector icons render from their own geometry without it). Effective only with `gpu`. Emits `resource.image_codec_unavailable` if an SVG is loaded while disabled.
 - `http-fetch`: opt-in built-in `http(s)://` image/resource fetching (forwards `nana-ui-platform/fetch`). Without it (or a custom `FetchHost`), remote `http(s)://` requests are skipped and emit `resource.fetch_unavailable`.
 - `image-codecs-extra`: opt-in JPEG, GIF, and WebP decoding in `image` (PNG stays available). Emits `resource.image_codec_unavailable` when an excluded format is decoded.
-- `runtime-wgsl`: opt-in runtime WGSL compilation (`naga` / `wgpu` WGSL fallback; implied by `full`). Without it, `gpu` loads precompiled shader archives (`stages.msl.zz` on macOS 14+ / iOS 17+ and compressed Naga IR elsewhere).
+- `runtime-wgsl`: opt-in runtime WGSL compilation (`naga` / `wgpu` WGSL fallback; implied by `full`). Without it, `gpu` loads precompiled shader archives (`stages.msl.zz` with an MSL 3.0 / macOS 13+ / iOS 16+ floor, and compressed Naga IR elsewhere).
 - `full`: convenience desktop bundle enabling `bundled-fonts`, `components`, `hosted`, `http-fetch`, `icu`, `image-codecs-extra`, `runtime-wgsl`, `snippet-transforms`, `svg`, `syntax-highlighting`, and `wgpu-backends`.
 - `bundled-fonts`: embeds and registers Noto Sans SC as the default UI font (about 4.2 MiB); without it, text falls back to system fonts.
-- `components`: enables `area-layout`, `calendar`, `charts`, `controls`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, and `timeline`. `dock` also carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`.
+- `components`: enables `area-layout`, `calendar`, `charts`, `controls`, `diagram`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, and `timeline`. `dock` also carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`.
 - `syntax-highlighting`: syntax highlighting for code blocks.
 - `view-macro`: `view!`, `css!`, and `stylesheet!` macros.
 - `icons-tabler`: full Tabler icon catalog (`nana_ui::icons_tabler`).

@@ -10,7 +10,7 @@ Screenshots need CPU readback; that path exists only in this crate's `offscreen`
 
 ## Features
 
-With no features on, this crate is empty. Each feature includes the one before it:
+With no features on, this crate is empty. `runtime-agent` includes `offscreen`; `headless-host` and `capture` build on `runtime-agent`, while `inspect-overlay` and `reactive-trace` are independent:
 
 - `offscreen`: offscreen painting and CPU readback, reading and writing PNG.
 - `runtime-agent`: adds the JSON protocol, `RuntimeAgentSession`, and the command line on top of `offscreen`.

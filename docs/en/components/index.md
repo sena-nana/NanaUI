@@ -1,6 +1,6 @@
 # Components
 
-This page lists the **89 built-in controls and composed views** by family. You use them to attach nodes to the tree. The Rust entry point is `nana_ui::runtime`. Names and template tags come from the same control table: a misspelled tag or attribute is a compile error in `view!`.
+This page lists the **91 built-in controls and composed views** by family. You use them to attach nodes to the tree. The Rust entry point is `nana_ui::runtime`. Names and template tags come from the same control table: a misspelled tag or attribute is a compile error in `view!`.
 
 Each item has its own page with a property table and an event table. The examples switch with the toggle at the top of the sidebar. For controls without their own template tag, the template side is written as `<Widget of={...}>`, and slots as `<template #name>`. The contract for behavior and events is still [Controls](../reference/components.md).
 
@@ -127,4 +127,4 @@ What goes in each region is up to your application; see [Workspace](../reference
 
 Sizes, colors, fonts, and control surfaces come from the theme. Switching between dark and light changes colors. Single-line controls have three heights: small, medium, and large. For the exact values and how to switch themes, see [Look](../reference/look.md).
 
-Some families need their own Cargo feature, such as `calendar`, `charts`, `graph-canvas`, and `rich-text`. `components` enables all optional families. See the table in [Application API](../reference/application-api.md).
+Some families need their own Cargo feature, such as `calendar`, `charts`, `diagram`, `graph-canvas`, and `rich-text`. `components` enables all optional families. See the table in [Application API](../reference/application-api.md).

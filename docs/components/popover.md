@@ -38,6 +38,8 @@ widget(Popover::new().trigger("更多")).children(widget(ActionMenuItem::new("�
 
 `.bare_trigger(true)` 去掉静止时的底色和描边。悬停、按下和打开时仍有一层洗色。不传则保持浅底加描边。`ActionMenu` 同样转发。
 
+`.bare_surface(true)` 去掉弹出面板自身的外卡底、描边与阴影，只保留条目和跨触发器缝隙的悬停桥；子项可以各自作为胶囊直接浮在场景上。触发器外观不受影响。
+
 裸符号不要塞进文本触发器。
 
 要「图标 + 文字 + 计数」，用视图的 `.trigger(view)`，对应 `Popover::trigger_content`。
@@ -67,6 +69,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 放不下首选一侧、对侧放得下时翻到对侧，再收进视口。
 
+`.viewport_inset(px)` 在收进视口后仍给浮层留出距各边的安全距离；负值和非有限值按 0，默认 0。`ActionMenu` 同样转发。
+
 打开之后页面滚动，弹出层留在原处，直到下一次布局。
 
 表面是 viewport-fixed，默认 `.overlay_mount(OverlayMount::NearestModal)`：当触发器在普通页面或滚动区（包括带 `edge_fade` 的滚动列表）里时，浮层挂到根顶层、完全摆脱中间滚动区与卡片的不透明度、滤镜、混合模式和边缘渐隐，面板的 overflow 也裁不到它；当触发器在模态框（`Dialog` / `ConfirmDialog` / `Drawer`）内部时，浮层挂到最近的那层模态框，只逃逸模态框内部的滚动画布渐隐与容器效果、跟随模态框自身层级并停在更高模态框下方；需要跨出所有模态框时传 `OverlayMount::TopLayer`，需要随直接祖先一起淡出或受滤镜影响时传 `OverlayMount::Inline`。触发器本身留在文档流里，始终按直接祖先合成。
@@ -76,6 +80,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 面板因触发器、Escape、点外面或你把 `open` 写成 `false` 而关上时，焦点若还在面板条目上，回到触发器。
 
 `.close_on_escape` 和 `.close_on_outside` 默认都开着。
+
+`.toggle_on_activate(false)` 不让触发器激活去切换 `open`：悬停子菜单触发器的点击可以执行主动作，并收起当前打开的悬停菜单，而不会在指针仍停着时立刻重开。默认 `true`。
 
 面板开着时，触发器（包括 `.trigger(view)` 里带提示的按钮）不显示自己的 Tooltip；别处正在显示的悬停提示也不会先吃掉 Escape，一次按键就关上面板。见 [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/components/tooltip.md#指针和键盘)。
 
@@ -116,6 +122,9 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `open` | — | 它自己切换。写成 `false` 会关上 |
 | `.close_on_escape` | — | 默认开着 |
 | `.close_on_outside` | — | 默认开着 |
+| `.toggle_on_activate` | `bool` | 触发器激活是否切换 `open`，默认 `true`；`false` 用于点击执行主动作的悬停子菜单触发器 |
+| `.bare_surface` | `bool` | `true` 去掉弹出面板自身的外卡底、描边和阴影，保留条目与悬停桥；默认 `false` |
+| `.viewport_inset` | `f32` | 浮层收进视口后距视口各边的最小距离；负值、NaN 和无穷按 0，默认 0。`ActionMenu` 同样转发 |
 | `.width` | — | 有最小宽度 |
 | `.gap` | — | 小于 0 时收成 0 |
 | `.padding` | — | 小于 0 时收成 0 |

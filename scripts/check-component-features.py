@@ -35,6 +35,7 @@ FAMILIES = {
     "calendar": missing_type("CalendarHeatmap"),
     "charts": missing_type("Chart", ("nana-ui-charts",)),
     "controls": missing_type("ReorderList"),
+    "diagram": missing_type("DiagramView", ("nana-ui-diagram",)),
     "diff-view": missing_type("DiffView"),
     # The host adapters (`nana_ui::dock`, `runtime_dock_window_update`) go with it.
     "dock": missing_type("DockWorkspace"),

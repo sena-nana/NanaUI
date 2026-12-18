@@ -31,7 +31,7 @@ title: 作者工具链
 
 | 类型 / 常量 | 所在文件与行号 | 作用说明 |
 | --- | --- | --- |
-| `for_each_control!` | `crates/nana-ui-view-schema/src/lib.rs:49` | 26 个内置声明式控件的标签、构造函数、字段写入策略与事件表 |
+| `for_each_control!` | `crates/nana-ui-view-schema/src/lib.rs:49` | 30 个内置声明式控件的标签、构造函数、字段写入策略与事件表 |
 | `Control` / `CONTROLS` | `crates/nana-ui-view-codegen/src/lib.rs:18` / `:53-77` | 由 `for_each_control!` 展开的静态控件元数据表 |
 | `Node` / `Element` / `Attr` | `crates/nana-ui-view-codegen/src/lib.rs:333-405` | 模板语法树的中间表示 |
 | `CompiledStyles` / `CascadeKey` | `crates/nana-ui-view-codegen/src/style.rs` / `crates/nana-ui-css/src/cascade.rs` | 构建时样式编译产物与 CSS Cascade 5 级联优先级键（`@layer`、`!important`、`Specificity`、`source_order`） |

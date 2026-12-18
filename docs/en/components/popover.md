@@ -38,6 +38,8 @@ widget(Popover::new().trigger("More")).children(widget(ActionMenuItem::new("Copy
 
 `.bare_trigger(true)` removes the background and outline in the resting state. Hover, press and open still add a wash. When you do not pass it, the light background and outline stay. `ActionMenu` forwards it as well.
 
+`.bare_surface(true)` omits the popup card's own fill, border, and shadow while keeping the items and the hover bridge across the trigger gap; child items can then float directly over the scene as independent capsules. The trigger's appearance is unaffected.
+
 Do not put bare symbols into a text trigger.
 
 For "icon + text + count", use the view's `.trigger(view)`, which corresponds to `Popover::trigger_content`.
@@ -67,6 +69,8 @@ Popover::new().trigger_icon(Icon::Add, "More").trigger_style(round)
 
 When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport.
 
+`.viewport_inset(px)` keeps a minimum safe distance from every viewport edge after that clamp; negative and non-finite values read as 0, and the default is 0. `ActionMenu` forwards it as well.
+
 After it opens, scrolling the page leaves the popup where it was until the next layout.
 
 The surface is viewport-fixed and defaults to `.overlay_mount(OverlayMount::NearestModal)`: when triggered inside normal page content or a scroll view (including one with `edge_fade`), the floating overlay mounts at the root above ancestor opacity, filters, blend modes, compositor fades, scroll edge fades, and overflow clips; when triggered inside a modal (`Dialog`, `ConfirmDialog`, or `Drawer`), it mounts onto the nearest enclosing modal so it escapes inner scroll fades and containers inside the modal while still staying scoped beneath higher modals. Pass `OverlayMount::TopLayer` to rise above all modals, or `OverlayMount::Inline` to stay in the ancestor visual chain. The in-flow trigger always stays in document order and inherits ancestor effects.
@@ -76,6 +80,8 @@ The surface is viewport-fixed and defaults to `.overlay_mount(OverlayMount::Near
 When the panel closes because of the trigger, Escape, a click outside, or your writing `open` as `false`, focus returns to the trigger if it was still on a panel item.
 
 `.close_on_escape` and `.close_on_outside` are both on by default.
+
+`.toggle_on_activate(false)` stops trigger activation from toggling `open`: a hover-submenu trigger can run its primary action on click and close the currently open hover menu without immediately reopening while the pointer remains there. The default is `true`.
 
 While the panel is open, the trigger (including a button with a tooltip inside `.trigger(view)`) shows no tooltip of its own, and a hover tooltip showing elsewhere does not take Escape first: one press closes the panel. See [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/tooltip.md#pointer-and-keyboard).
 
@@ -116,6 +122,9 @@ Use `Popover` whenever the panel fits inside the window.
 | `open` | — | Toggled by the control itself. Writing `false` closes it |
 | `.close_on_escape` | — | On by default |
 | `.close_on_outside` | — | On by default |
+| `.toggle_on_activate` | `bool` | Whether trigger activation toggles `open`; `true` by default, `false` for a hover-submenu trigger whose click runs a primary action |
+| `.bare_surface` | `bool` | `true` omits the popup card's own fill, border, and shadow while keeping items and the hover bridge; `false` by default |
+| `.viewport_inset` | `f32` | Minimum distance from every viewport edge after clamping; negative, NaN, and infinite values read as 0, default 0. `ActionMenu` forwards it as well |
 | `.width` | — | Has a minimum width |
 | `.gap` | — | Collapses to 0 when below 0 |
 | `.padding` | — | Collapses to 0 when below 0 |

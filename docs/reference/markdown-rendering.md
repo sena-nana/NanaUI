@@ -6,7 +6,8 @@
 
 `NativeMarkdown` 在 `nana-ui-runtime` 内完成解析与排版。`UiWorld::markdown_layout` 直接使用当前宿主的文本整形器（text shaper）与节点当前的内容盒尺寸，因此文本选区、指针命中激活与 Scene 绘制消费的是同一份几何结果。Scene 将解析后的内容展开为普通的文本、Quad、矢量路径与 SVG 图元并合入现有场景树——既不创建独立的 Markdown 窗口或渲染器，也不申请额外的 GPU 设备。
 
-- **行内样式与装饰**：`strong`、`emphasis`、`strike`（删除线）、链接下划线以及行内 `code` 表面均直接生成对应的绘制命令。
+- **行内样式与装饰**：`strong`、`emphasis`、`strike`（删除线）和链接下划线直接生成对应的绘制命令。
+- **行内代码**：`code` 使用等宽字体族和略小的字号，绘成带 1 px 描边、柔和文字色底纹与小圆角的行内 chip；底纹、描边和圆角随当前主题与文字色解析。左右内边距与句间外距都计入排版宽度，完整 chip 在当前行放不下时会整体换到下一行；超宽内容仍可折行。选区、命中与复制继续使用 Markdown 源文本。
 - **数学公式（TeX）**：行内公式在排版阶段占据其渲染后的实际宽度，独立公式块占据其实际高度，使用 RaTeX 生成的 SVG 字形轮廓。公式以 SVG 文档交给绘制端，栅格化需要 `nana-ui` 的 `svg` feature（`full` 含它）；没开时公式照常占位但不绘制，并发出 `resource.image_codec_unavailable`。
 - **Mermaid 图表**：由原生图表引擎 `nana-ui-diagram` 解析与布局，按当前主题录成矢量路径与普通文字，随明暗主题自动换色，任意缩放比都清晰；图表占据其实际高度，比栏宽时等比缩小。每个围栏在一次排版里只布局一次，解析与布局结果按源码和测宽身份缓存，滚动与选区不触发重排。源文本仍保留供框选与复制，`accTitle` / `accDescr` 进入无障碍名称与描述。详见 [原生图表引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagram-engine.md)。
 - **点击图表**：在原生图表上点一下（按下松开落在同一图内、位移在点击容差内且没有拖出选区）发 `RichTextEvent::DiagramActivated`，带块序号与源码；悬停缩放图显示 `ZoomIn`，原尺寸图与链接显示 `Pointer`。要不要打开放大预览由应用决定。`UiWorld::markdown_diagram_placement` 给出图的绘制框、自然尺寸与缩放比，与绘制、命中用的是同一份几何。

@@ -117,6 +117,8 @@ Clicking the trigger, Escape, clicking outside, or writing `open` as `false` all
 | `.width` | — | Passed to the inner popover |
 | `.trigger_style` | `NodeStyle` | Passed to the inner popover: layered over the trigger's existing style, replacing only the fields written; see [Popover](popover.md#trigger) |
 | `.trigger_icon_size` | `f32` | Passed to the inner popover: the glyph side length of an icon trigger; the trigger's box does not change |
+| `.overlay_mount` | `OverlayMount` | Passed to the inner popover to choose the overlay's visual mount scope |
+| `.viewport_inset` | `f32` | Passed to the inner popover as the minimum distance from every viewport edge after clamping |
 | `.open` | — | Writes the open state directly. As in popover, the control toggles it itself |
 | `ActionMenuItem::new(label)` | — | An item |
 | `.hint` | — | One line of supplementary text; an empty string is dropped |

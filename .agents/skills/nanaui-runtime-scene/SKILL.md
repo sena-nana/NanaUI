@@ -36,5 +36,6 @@ Keep Rust controls, `.vue`-dialect views, and L3 component creation on the same 
 - Dirty masks must match the affected contract: input-index changes invalidate input, layout changes invalidate layout, and paint-only changes do not rebuild unrelated stages.
 - Keep application content outside the framework. Expose reusable behavior through public region, message, component, and serialization contracts.
 - Do not introduce a second UI tree, a second text engine, a WebView product path, or product-specific Live2D/Cubism types.
+- When adding or changing a component feature, update its isolation row in `scripts/check-component-features.py`, both catalogs (`docs/components/index.md` and `docs/en/components/index.md`), the VitePress sidebar, paired crate READMEs, and the feature tables that list the family.
 
 Route host GPU work to `$nanaui-gpu-integration`, native window behavior to `$nanaui-window-materials`, and checks to `$nanaui-validation`.
