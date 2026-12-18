@@ -2,104 +2,104 @@
 // --ignored regenerate_precompiled_dxil`; do not edit.
 use super::{Family, Stage};
 
-pub(super) const UNCOMPRESSED_LEN: usize = 490372;
+pub(super) const UNCOMPRESSED_LEN: usize = 486044;
 
 /// The wgpu, and the DXC, the stages were compiled with: the checks read them.
 #[allow(dead_code)]
 pub(super) const WGPU: &str = "30.0.1-nana.1";
 #[allow(dead_code)]
-pub(super) const DXC: &str = "1.8 (4792, 23992152)";
+pub(super) const DXC: &str = "1.9 (4950, b106a961)";
 
 pub(in crate::scene_paint) const QUAD: Family = Family {
-    wgsl: 0x12f56f1d3baced74,
-    layout: 0x2cec81ab9701c664,
+    wgsl: 0xefa8d3012575e482,
+    layout: 0xe3a97cb720e2ff11,
     stages: &[
         Stage {
             entry: "solid_fs_main",
             constants: &[],
             offset: 0,
-            len: 46784,
+            len: 45616,
         },
         Stage {
             entry: "solid_vs_main",
             constants: &[],
-            offset: 46784,
-            len: 32036,
+            offset: 45616,
+            len: 32064,
         },
     ],
 };
 
 pub(in crate::scene_paint) const MESH: Family = Family {
-    wgsl: 0x329d0be2ebcc23d4,
-    layout: 0x9a4b9b6fd888b993,
+    wgsl: 0xba609cd9291da592,
+    layout: 0x7b292d1b5dd33204,
     stages: &[
         Stage {
             entry: "path_fs_main",
             constants: &[],
-            offset: 78820,
-            len: 28304,
+            offset: 77680,
+            len: 25244,
         },
         Stage {
             entry: "path_keep_fs_main",
             constants: &[],
-            offset: 107124,
-            len: 23364,
+            offset: 102924,
+            len: 22280,
         },
         Stage {
             entry: "path_vs_main",
             constants: &[],
-            offset: 130488,
-            len: 25568,
+            offset: 125204,
+            len: 25580,
         },
         Stage {
             entry: "solid_fs_main",
             constants: &[],
-            offset: 156056,
-            len: 20708,
+            offset: 150784,
+            len: 20936,
         },
         Stage {
             entry: "solid_vs_main",
             constants: &[],
-            offset: 176764,
-            len: 25952,
+            offset: 171720,
+            len: 25956,
         },
     ],
 };
 
 pub(in crate::scene_paint) const TEXT: Family = Family {
-    wgsl: 0x4e3d7a69dbb6794b,
-    layout: 0x450f13a7cbe74288,
+    wgsl: 0xd7d95ff05f60a54b,
+    layout: 0x8ff1e581d23f2594,
     stages: &[
         Stage {
             entry: "fs_main",
             constants: &[],
-            offset: 202716,
-            len: 24744,
+            offset: 197676,
+            len: 24960,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            offset: 227460,
-            len: 32080,
+            offset: 222636,
+            len: 32156,
         },
     ],
 };
 
 pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
-    wgsl: 0x923e78b41490168e,
-    layout: 0x450f13a7cbe74288,
+    wgsl: 0x5a543498bb177ea6,
+    layout: 0x8ff1e581d23f2594,
     stages: &[
         Stage {
             entry: "fs_main",
             constants: &[],
-            offset: 259540,
-            len: 24980,
+            offset: 254792,
+            len: 25192,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            offset: 227460,
-            len: 32080,
+            offset: 222636,
+            len: 32156,
         },
     ],
 };
@@ -111,13 +111,13 @@ pub(in crate::scene_paint) const GROUP: Family = Family {
         Stage {
             entry: "fs_main",
             constants: &[],
-            offset: 284520,
-            len: 44772,
+            offset: 279984,
+            len: 44764,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            offset: 329292,
+            offset: 324748,
             len: 3936,
         },
     ],
@@ -130,69 +130,69 @@ pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
         Stage {
             entry: "fs_blend",
             constants: &[],
-            offset: 333228,
+            offset: 328684,
             len: 49204,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            offset: 329292,
+            offset: 324748,
             len: 3936,
         },
     ],
 };
 
 pub(in crate::scene_paint) const ICON: Family = Family {
-    wgsl: 0x35c8366ffbdaa9aa,
-    layout: 0x525820bf9f1c9830,
+    wgsl: 0xefe410fc0204af8a,
+    layout: 0x6b72aa4afc6077c1,
     stages: &[
         Stage {
             entry: "fs_main",
             constants: &[],
-            offset: 382432,
-            len: 19404,
+            offset: 377888,
+            len: 19156,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            offset: 401836,
-            len: 25028,
+            offset: 397044,
+            len: 25508,
         },
     ],
 };
 
 pub(in crate::scene_paint) const HOST_TEXTURE: Family = Family {
-    wgsl: 0x1cc15547c93599aa,
+    wgsl: 0xc60e52615e9156d2,
     layout: 0xe89dcfa4272423d6,
     stages: &[
         Stage {
             entry: "fragment_main",
             constants: &[],
-            offset: 426864,
-            len: 31248,
+            offset: 422552,
+            len: 31244,
         },
         Stage {
             entry: "fragment_simple_blend",
             constants: &[],
-            offset: 458112,
-            len: 5444,
+            offset: 453796,
+            len: 5440,
         },
         Stage {
             entry: "fragment_simple_replace",
             constants: &[],
-            offset: 463556,
-            len: 5520,
+            offset: 459236,
+            len: 5512,
         },
         Stage {
             entry: "vertex_main",
             constants: &[],
-            offset: 469076,
+            offset: 464748,
             len: 16132,
         },
         Stage {
             entry: "vertex_main_simple",
             constants: &[],
-            offset: 485208,
+            offset: 480880,
             len: 5164,
         },
     ],
