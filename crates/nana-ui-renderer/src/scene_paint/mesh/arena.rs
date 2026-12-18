@@ -1,6 +1,9 @@
 //! Retained GPU path vertex/index/instance arena (PathBuffers).
 
-use super::gradient::{GpuGradient, INITIAL_GRADIENT_STOPS, INITIAL_GRADIENTS, PackedGradient};
+use super::gradient::{
+    GpuGradient, GradientSpace, INITIAL_GRADIENT_SPACES, INITIAL_GRADIENT_STOPS, INITIAL_GRADIENTS,
+    PackedGradient,
+};
 use super::*;
 
 /// One custom-paint path vertex (Issue #217), retained on the GPU as the
@@ -63,6 +66,10 @@ const PATH_GRADIENT_STOPS: BufferKind = BufferKind::storage(
     "nana-ui.scene.mesh.gradient_stops",
     std::mem::size_of::<f32>() as u64,
 );
+const PATH_GRADIENT_SPACES: BufferKind = BufferKind::storage(
+    "nana-ui.scene.mesh.gradient_spaces",
+    std::mem::size_of::<GradientSpace>() as u64,
+);
 const PATH_VERTICES: BufferKind = BufferKind::vertex(
     "nana-ui.scene.mesh.vertices",
     std::mem::size_of::<GpuPathVertex>() as u64,
@@ -75,14 +82,18 @@ const PATH_INSTANCES: BufferKind = BufferKind::vertex(
     "nana-ui.scene.mesh.path_instances",
     std::mem::size_of::<GpuPathInstance>() as u64,
 );
-/// The gradient and instance tables share one shrink window, counted while
-/// either is at least four times its fit.
+/// The gradient-family tables and instances share one shrink window, counted
+/// while any is at least four times its fit.
 const PATH_GRADIENT_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_GRADIENTS,
     slack: Slack::AtLeast(4),
 };
 const PATH_GRADIENT_STOP_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_GRADIENT_STOPS,
+    slack: Slack::AtLeast(4),
+};
+const PATH_GRADIENT_SPACE_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_GRADIENT_SPACES,
     slack: Slack::AtLeast(4),
 };
 const PATH_INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
@@ -172,6 +183,8 @@ pub(in crate::scene_paint) struct PathBuffers {
     pub(super) gradients: RetainedBuffer<GpuGradient>,
     /// All gradients' stops, five `f32`s each.
     pub(super) gradient_stops: RetainedBuffer<f32>,
+    /// Scene-to-gradient maps used only by node masks.
+    pub(super) gradient_spaces: RetainedBuffer<GradientSpace>,
     /// Gradients already queued this frame, by the resolved gradient they
     /// came from: a mesh repainted every frame shares one.
     pub(super) gradient_intern: HashMap<usize, u32>,
@@ -199,10 +212,12 @@ pub(in crate::scene_paint) struct PathBuffers {
     pub(super) inst_arena: crate::scene_paint::retained_buffer::SpanArena,
     pub(super) grad_arena: crate::scene_paint::retained_buffer::SpanArena,
     pub(super) stop_arena: crate::scene_paint::retained_buffer::SpanArena,
+    pub(super) space_arena: crate::scene_paint::retained_buffer::SpanArena,
     pub(super) static_grad_end: u32,
     pub(super) stage: PathStage,
     scratch_headers: Vec<GpuGradient>,
     scratch_stops: Vec<f32>,
+    scratch_spaces: Vec<GradientSpace>,
     pub(super) arena_shrink: IdleDecay,
     pub(super) scratch_vertices: Vec<GpuPathVertex>,
     pub(super) scratch_indices: Vec<u32>,
@@ -224,6 +239,12 @@ impl PathBuffers {
                 device,
                 PATH_GRADIENT_STOPS,
                 PATH_GRADIENT_STOP_CAPACITY,
+                Realloc::Recorded,
+            ),
+            gradient_spaces: RetainedBuffer::new(
+                device,
+                PATH_GRADIENT_SPACES,
+                PATH_GRADIENT_SPACE_CAPACITY,
                 Realloc::Recorded,
             ),
             gradient_intern: HashMap::new(),
@@ -252,10 +273,12 @@ impl PathBuffers {
             inst_arena: crate::scene_paint::retained_buffer::SpanArena::default(),
             grad_arena: crate::scene_paint::retained_buffer::SpanArena::default(),
             stop_arena: crate::scene_paint::retained_buffer::SpanArena::default(),
+            space_arena: crate::scene_paint::retained_buffer::SpanArena::default(),
             static_grad_end: 0,
             stage: PathStage::default(),
             scratch_headers: Vec::new(),
             scratch_stops: Vec::new(),
+            scratch_spaces: Vec::new(),
             arena_shrink: IdleDecay::default(),
             scratch_vertices: Vec::new(),
             scratch_indices: Vec::new(),
@@ -286,12 +309,14 @@ impl PathBuffers {
     pub(in crate::scene_paint) fn begin_frame(&mut self) {
         self.gradients.begin_frame();
         self.gradient_stops.begin_frame();
+        self.gradient_spaces.begin_frame();
         self.gradient_intern.clear();
         self.instances.begin_frame();
         self.bucket_inst_start = 0;
         self.inst_arena.reset();
         self.grad_arena.reset();
         self.stop_arena.reset();
+        self.space_arena.reset();
         self.static_grad_end = 0;
         self.stage.active = false;
         self.stage.instances.clear();
@@ -501,6 +526,7 @@ impl PathBuffers {
         self.inst_arena.reset();
         self.grad_arena.reset();
         self.stop_arena.reset();
+        self.space_arena.reset();
         self.static_grad_end = self.gradients.len() as u32;
     }
 
@@ -513,11 +539,16 @@ impl PathBuffers {
 
     fn append_gradient(&mut self, gradient: PackedGradient) -> u32 {
         let stop_start = self.gradient_stops.len() as u32;
+        let space_start = self.gradient_spaces.len() as u32;
         self.gradient_stops
             .pending_mut()
             .extend_from_slice(gradient.stop_words());
         let mut header = gradient.header;
         header.stop_start = stop_start;
+        if let Some(space) = gradient.space {
+            self.gradient_spaces.pending_mut().push(space);
+            header.mask_space = space_start;
+        }
         self.gradients.push(header)
     }
 
@@ -565,18 +596,30 @@ impl PathBuffers {
         &mut self,
         prev_inst: crate::scene_paint::retained_buffer::BufferSpan,
         prev_grad: crate::scene_paint::retained_buffer::BufferSpan,
+        prev_spaces: crate::scene_paint::retained_buffer::BufferSpan,
         prev_stops: crate::scene_paint::retained_buffer::BufferSpan,
         clip_span: crate::scene_paint::retained_buffer::BufferSpan,
     ) -> (
         crate::scene_paint::retained_buffer::BufferSpan,
         crate::scene_paint::retained_buffer::BufferSpan,
         crate::scene_paint::retained_buffer::BufferSpan,
+        crate::scene_paint::retained_buffer::BufferSpan,
     ) {
         self.stage.active = false;
         self.scratch_stops.clear();
+        self.scratch_spaces.clear();
         for gradient in &self.stage.gradients {
             self.scratch_stops.extend_from_slice(gradient.stop_words());
+            if let Some(space) = gradient.space {
+                self.scratch_spaces.push(space);
+            }
         }
+        let space_span = self.space_arena.commit(
+            self.gradient_spaces.pending_mut(),
+            [[0.0; 4]; 2],
+            prev_spaces,
+            &self.scratch_spaces,
+        );
         let stop_span = self.stop_arena.commit(
             self.gradient_stops.pending_mut(),
             0.0,
@@ -585,9 +628,16 @@ impl PathBuffers {
         );
         self.scratch_headers.clear();
         let mut stop_start = stop_span.start;
+        let mut space_start = space_span.start;
         for gradient in &self.stage.gradients {
             let mut header = gradient.header;
             header.stop_start = stop_start;
+            if gradient.space.is_some() {
+                header.mask_space = space_start;
+                space_start += 1;
+            } else {
+                header.mask_space = 0;
+            }
             self.scratch_headers.push(header);
             stop_start += gradient.stop_words().len() as u32;
         }
@@ -619,17 +669,19 @@ impl PathBuffers {
         self.stage.instances.clear();
         self.stage.gradients.clear();
         self.stage.gradient_intern.clear();
-        (inst_span, grad_span, stop_span)
+        (inst_span, grad_span, space_span, stop_span)
     }
 
     pub(super) fn release_bucket(
         &mut self,
         inst: crate::scene_paint::retained_buffer::BufferSpan,
         grad: crate::scene_paint::retained_buffer::BufferSpan,
+        spaces: crate::scene_paint::retained_buffer::BufferSpan,
         stops: crate::scene_paint::retained_buffer::BufferSpan,
     ) {
         self.inst_arena.release(inst);
         self.grad_arena.release(grad);
+        self.space_arena.release(spaces);
         self.stop_arena.release(stops);
     }
 
@@ -641,6 +693,7 @@ impl PathBuffers {
             || dead_indices > self.live_indices.max(3 * PATH_COMPACT_MIN_VERTICES);
         self.inst_arena.needs_compact(self.instances.len())
             || self.grad_arena.needs_compact(self.gradients.len())
+            || self.space_arena.needs_compact(self.gradient_spaces.len())
             || self.stop_arena.needs_compact(self.gradient_stops.len())
             || arena_needs_compact
     }
@@ -651,8 +704,9 @@ impl PathBuffers {
         queue: &wgpu::Queue,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) -> (bool, bool) {
-        let (gradients, stops, instances) = (
+        let (gradients, spaces, stops, instances) = (
             self.gradients.len(),
+            self.gradient_spaces.len(),
             self.gradient_stops.len(),
             self.instances.len(),
         );
@@ -660,12 +714,19 @@ impl PathBuffers {
             .gradients
             .resize(device, gpu_work, gradients, Resize::GrowOnly);
         rebind |= self
+            .gradient_spaces
+            .resize(device, gpu_work, spaces, Resize::GrowOnly);
+        rebind |= self
             .gradient_stops
             .resize(device, gpu_work, stops, Resize::GrowOnly);
         let headers_dirty = self.gradients.pending() != self.gradients.uploaded();
+        let spaces_dirty = self.gradient_spaces.pending() != self.gradient_spaces.uploaded();
         let stops_dirty = self.gradient_stops.pending() != self.gradient_stops.uploaded();
         if headers_dirty {
             self.gradients.upload(queue, gpu_work);
+        }
+        if spaces_dirty {
+            self.gradient_spaces.upload(queue, gpu_work);
         }
         if stops_dirty {
             self.gradient_stops.upload(queue, gpu_work);
@@ -680,7 +741,7 @@ impl PathBuffers {
         self.upload_arena(device, queue, gpu_work);
         (
             rebind,
-            headers_dirty || stops_dirty || insts_dirty || had_unwritten,
+            headers_dirty || spaces_dirty || stops_dirty || insts_dirty || had_unwritten,
         )
     }
 
@@ -692,21 +753,30 @@ impl PathBuffers {
         queue: &wgpu::Queue,
         gpu_work: Option<&crate::gpu_work::GpuWorkSink>,
     ) -> bool {
-        let (gradients, stops, instances) = (
+        let (gradients, spaces, stops, instances) = (
             self.gradients.len(),
+            self.gradient_spaces.len(),
             self.gradient_stops.len(),
             self.instances.len(),
         );
-        let shrink_buffers = self
-            .gradients
-            .tick_shrink(self.instances.oversized() || self.gradient_stops.oversized());
+        let shrink_buffers = self.gradients.tick_shrink(
+            self.instances.oversized()
+                || self.gradient_stops.oversized()
+                || self.gradient_spaces.oversized(),
+        );
         let resize = Resize::shrink_oversized_if(shrink_buffers);
         let mut rebind = self.gradients.resize(device, gpu_work, gradients, resize);
+        rebind |= self
+            .gradient_spaces
+            .resize(device, gpu_work, spaces, resize);
         rebind |= self.gradient_stops.resize(device, gpu_work, stops, resize);
         // Each table by its rows' own equality, as it always was: a zero
         // that changed sign is not sent.
         if self.gradients.pending() != self.gradients.uploaded() {
             self.gradients.upload(queue, gpu_work);
+        }
+        if self.gradient_spaces.pending() != self.gradient_spaces.uploaded() {
+            self.gradient_spaces.upload(queue, gpu_work);
         }
         if self.gradient_stops.pending() != self.gradient_stops.uploaded() {
             self.gradient_stops.upload(queue, gpu_work);

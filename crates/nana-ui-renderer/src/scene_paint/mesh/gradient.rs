@@ -1,9 +1,8 @@
 //! GPU gradient and pattern descriptor packing.
 //!
 //! Headers live in one fixed-row table. Their stops live in a second flat
-//! table, five `f32`s apiece (`offset, r, g, b, a`). This is the storage
-//! structure of arrays for the two update domains: a pattern has a header and
-//! no stops, while ordinary CSS gradients commonly have only two stops.
+//! table, five `f32`s apiece (`offset, r, g, b, a`), and only mask gradients
+//! append their 32-byte scene-to-gradient map to a third table.
 
 use super::*;
 
@@ -13,6 +12,7 @@ pub(in crate::scene_paint) const GRADIENT_STOPS: usize = 16;
 /// One stop in the flat stop table: offset, followed by premultiplied RGBA.
 pub(in crate::scene_paint) const GRADIENT_STOP_WORDS: usize = 5;
 pub(in crate::scene_paint) const INITIAL_GRADIENTS: usize = 4;
+pub(in crate::scene_paint) const INITIAL_GRADIENT_SPACES: usize = 1;
 /// Power-of-two capacity floor that holds four ordinary two-stop gradients.
 pub(in crate::scene_paint) const INITIAL_GRADIENT_STOPS: usize = 64;
 const _: () = assert!(INITIAL_GRADIENT_STOPS >= INITIAL_GRADIENTS * 2 * GRADIENT_STOP_WORDS);
@@ -34,24 +34,26 @@ pub(in crate::scene_paint) struct GpuGradient {
     pub(super) geometry2: [f32; 2],
     /// First word of this gradient's stops in the flat stop table.
     pub(super) stop_start: u32,
-    /// Keeps `space` aligned to 16 bytes, matching WGSL's struct layout.
-    pub(super) _pad: u32,
-    /// A mask's map from scene px into its `geometry`'s space, `[a, b, c, d]`
-    /// and `[e, f, _, _]` as an [`Affine`](nana_ui_runtime::Affine). Unused by
-    /// a paint gradient, which is evaluated at its vertices' `paint_pos`.
-    pub(super) space: [[f32; 4]; 2],
+    /// First row in `gradient_spaces` when this entry is a node mask.
+    pub(super) mask_space: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<GpuGradient>() == 80);
+const _: () = assert!(std::mem::size_of::<GpuGradient>() == 48);
 const _: () = assert!(std::mem::offset_of!(GpuGradient, geometry) == 16);
 const _: () = assert!(std::mem::offset_of!(GpuGradient, geometry2) == 32);
 const _: () = assert!(std::mem::offset_of!(GpuGradient, stop_start) == 40);
-const _: () = assert!(std::mem::offset_of!(GpuGradient, space) == 48);
+const _: () = assert!(std::mem::offset_of!(GpuGradient, mask_space) == 44);
+
+pub(super) type GradientSpace = [[f32; 4]; 2];
 
 /// A gradient ready to append to the retained header and stop tables.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::scene_paint) struct PackedGradient {
     pub(super) header: GpuGradient,
+    /// A mask's map from scene px into its `geometry`'s space, `[a, b, c, d]`
+    /// and `[e, f, _, _]` as two `vec4<f32>` rows. Unused by paint gradients,
+    /// which are evaluated at their vertices' `paint_pos`.
+    pub(super) space: Option<GradientSpace>,
     stops: [f32; GRADIENT_STOPS * GRADIENT_STOP_WORDS],
 }
 
@@ -59,6 +61,7 @@ impl PackedGradient {
     fn zeroed() -> Self {
         Self {
             header: GpuGradient::zeroed(),
+            space: None,
             stops: [0.0; GRADIENT_STOPS * GRADIENT_STOP_WORDS],
         }
     }
@@ -284,10 +287,10 @@ impl PackedGradient {
         let [a, b, c, d, e, f] = to_layout;
         let sx = scale[0] / width;
         let sy = scale[1] / height;
-        packed.header.space = [
+        packed.space = Some([
             [sx * a, sy * b, sx * c, sy * d],
             [sx * (e - origin[0]), sy * (f - origin[1]), 0.0, 0.0],
-        ];
+        ]);
         Some(packed)
     }
 }

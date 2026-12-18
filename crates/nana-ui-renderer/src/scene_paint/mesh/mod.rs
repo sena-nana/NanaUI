@@ -69,6 +69,12 @@ fn mesh_layout_key() -> u64 {
             LogicalBindingType::StorageBuffer { read_only: true },
             MESH_FRAGMENT,
         ),
+        LogicalBinding::new(
+            5,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            MESH_FRAGMENT,
+        )
+        .min_size(std::mem::size_of::<[[f32; 4]; 2]>() as u64),
     ])
     .expect("mesh table")
     .layout_key()

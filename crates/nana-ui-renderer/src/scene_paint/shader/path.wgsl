@@ -17,9 +17,9 @@ struct GpuGradient {
     geometry2: vec2<f32>,
     // First word of this gradient's stops in `gradient_stops`.
     stop_start: u32,
-    // A mask's map from scene px into the space of `geometry`: a, b, c, d
-    // and e, f. A paint gradient leaves it unused.
-    space: array<vec4<f32>, 2>,
+    // First row of this node mask's scene-to-gradient map in
+    // `gradient_spaces`; ignored by paint gradients and patterns.
+    mask_space: u32,
 }
 
 struct GradientPalette {
@@ -34,6 +34,10 @@ var<storage, read> gradient_palette: GradientPalette;
 // gradients do not reserve fourteen unused colours and offsets.
 @group(0) @binding(3)
 var<storage, read> gradient_stops: array<f32>;
+
+// Two rows per node mask: [a, b, c, d] and [e, f, _, _].
+@group(0) @binding(5)
+var<storage, read> gradient_spaces: array<vec4<f32>>;
 
 @group(2) @binding(0)
 var pattern_tex: texture_2d<f32>;
@@ -393,11 +397,13 @@ fn path_node_mask(input: PathVertexOutput) -> f32 {
     if input.mask == NO_GRADIENT {
         return 1.0;
     }
-    let space = gradient_palette.items[input.mask].space;
+    let start = gradient_palette.items[input.mask].mask_space * 2u;
+    let space0 = gradient_spaces[start];
+    let space1 = gradient_spaces[start + 1u];
     let p = input.world_pos;
     let at = vec2<f32>(
-        space[0].x * p.x + space[0].z * p.y + space[1].x,
-        space[0].y * p.x + space[0].w * p.y + space[1].y,
+        space0.x * p.x + space0.z * p.y + space1.x,
+        space0.y * p.x + space0.w * p.y + space1.y,
     );
     return gradient_color(input.mask, at, vec2<f32>(0.0), vec2<f32>(0.0)).a;
 }

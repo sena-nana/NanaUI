@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::arena::cpu_transformed;
 use super::arena::{GpuPathInstance, GpuPathVertex};
-use super::gradient::NO_GRADIENT;
+use super::gradient::{GradientSpace, NO_GRADIENT};
 use super::stroke::{
     CLIP_CAPACITY, CLIP_POLYGON_CAPACITY, CLIP_POLYGONS, CLIPS, INSTANCE_CAPACITY, INSTANCES,
     apply_affine_to_instances, emit_stroke_instances, intern_clip, push_segment, stamp_clip_index,
@@ -20,6 +20,7 @@ pub(in crate::scene_paint) struct MeshBucketSpan {
     pub(in crate::scene_paint) clip_polygons: BufferSpan,
     pub(in crate::scene_paint) path_instances: BufferSpan,
     pub(in crate::scene_paint) path_gradients: BufferSpan,
+    pub(in crate::scene_paint) path_gradient_spaces: BufferSpan,
     pub(in crate::scene_paint) path_gradient_stops: BufferSpan,
 }
 
@@ -112,6 +113,12 @@ impl MeshPipeline {
                     LogicalBindingType::StorageBuffer { read_only: true },
                     MESH_FRAGMENT,
                 ),
+                LogicalBinding::new(
+                    5,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    MESH_FRAGMENT,
+                )
+                .min_size(std::mem::size_of::<GradientSpace>() as u64),
             ])
             .expect("mesh logical table is valid")
             .for_generation(policy.generation());
@@ -171,6 +178,18 @@ impl MeshPipeline {
                             ty: wgpu::BufferBindingType::Storage { read_only: true },
                             has_dynamic_offset: false,
                             min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<GradientSpace>() as u64,
+                            ),
                         },
                         count: None,
                     },
@@ -356,6 +375,7 @@ impl MeshPipeline {
                 clips.buffer(),
                 clip_polygons.buffer(),
                 paths.gradients.buffer(),
+                paths.gradient_spaces.buffer(),
                 paths.gradient_stops.buffer(),
             ),
             paths,
@@ -536,6 +556,7 @@ impl MeshPipeline {
                     target.clips.buffer(),
                     target.clip_polygons.buffer(),
                     target.paths.gradients.buffer(),
+                    target.paths.gradient_spaces.buffer(),
                     target.paths.gradient_stops.buffer(),
                 );
             }
@@ -561,6 +582,7 @@ impl MeshPipeline {
                     target.clips.buffer(),
                     target.clip_polygons.buffer(),
                     target.paths.gradients.buffer(),
+                    target.paths.gradient_spaces.buffer(),
                     target.paths.gradient_stops.buffer(),
                 );
             }
@@ -585,6 +607,7 @@ impl MeshPipeline {
                 target.clips.buffer(),
                 target.clip_polygons.buffer(),
                 target.paths.gradients.buffer(),
+                target.paths.gradient_spaces.buffer(),
                 target.paths.gradient_stops.buffer(),
             );
         }
@@ -673,6 +696,7 @@ impl MeshPipeline {
                 target.clips.buffer(),
                 target.clip_polygons.buffer(),
                 target.paths.gradients.buffer(),
+                target.paths.gradient_spaces.buffer(),
                 target.paths.gradient_stops.buffer(),
             );
         }
@@ -774,6 +798,7 @@ fn mesh_bind_group(
     clips: &wgpu::Buffer,
     clip_polygons: &wgpu::Buffer,
     gradients: &wgpu::Buffer,
+    gradient_spaces: &wgpu::Buffer,
     gradient_stops: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -799,6 +824,10 @@ fn mesh_bind_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: clip_polygons.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: gradient_spaces.as_entire_binding(),
             },
         ],
     })
@@ -1143,12 +1172,14 @@ impl MeshPipelineTarget {
             prev.instances,
             &self.stage.instances,
         );
-        let (path_instances, path_gradients, path_gradient_stops) = self.paths.commit_stage(
-            prev.path_instances,
-            prev.path_gradients,
-            prev.path_gradient_stops,
-            clip_span,
-        );
+        let (path_instances, path_gradients, path_gradient_spaces, path_gradient_stops) =
+            self.paths.commit_stage(
+                prev.path_instances,
+                prev.path_gradients,
+                prev.path_gradient_spaces,
+                prev.path_gradient_stops,
+                clip_span,
+            );
         if !self.stage.patterns.is_empty() {
             for key in self.stage.patterns.drain(..) {
                 self.pending_patterns.insert(key);
@@ -1164,6 +1195,7 @@ impl MeshPipelineTarget {
             clip_polygons: clip_polygon_span,
             path_instances,
             path_gradients,
+            path_gradient_spaces,
             path_gradient_stops,
         }
     }
@@ -1175,6 +1207,7 @@ impl MeshPipelineTarget {
         self.paths.release_bucket(
             span.path_instances,
             span.path_gradients,
+            span.path_gradient_spaces,
             span.path_gradient_stops,
         );
     }

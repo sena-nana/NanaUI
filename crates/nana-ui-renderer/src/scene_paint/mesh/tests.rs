@@ -1506,9 +1506,9 @@ mod gradient_space_tests {
         let packed = PackedGradient::from_resolved(&gradient(None));
         let stored = std::mem::size_of::<GpuGradient>() + packed.stop_words().len() * 4;
         assert_eq!(packed.stop_count(), 2);
-        assert_eq!(stored, 120);
+        assert_eq!(stored, 88);
         assert_eq!(40 * FORMER_FIXED_ROW, 16_000);
-        assert_eq!(40 * stored, 4_800);
+        assert_eq!(40 * stored, 3_520);
 
         let mut dense = gradient(None);
         dense.stops = (0..20)
@@ -1521,8 +1521,8 @@ mod gradient_space_tests {
         assert_eq!(resampled.stop_count(), 16);
         assert_eq!(
             std::mem::size_of::<GpuGradient>() + resampled.stop_words().len() * 4,
-            FORMER_FIXED_ROW,
-            "the previous sixteen-stop ceiling must not regress"
+            368,
+            "sixteen stops still stay below the former 400 B row"
         );
 
         let mut empty = gradient(None);
@@ -1532,8 +1532,46 @@ mod gradient_space_tests {
         assert_eq!(transparent.stop(0), (0.0, [0.0; 4]));
         assert_eq!(
             std::mem::size_of::<GpuGradient>() + transparent.stop_words().len() * 4,
-            100,
+            68,
             "a low-level empty gradient gets one compact transparent stop"
+        );
+    }
+
+    #[test]
+    fn mask_gradient_keeps_its_scene_map_out_of_line_without_worst_case_growth() {
+        use nana_ui_core::{CssGradient, GradientStop, LinearGradient};
+        use nana_ui_scene::NodeMask;
+
+        let plain = PackedGradient::from_resolved(&gradient(None));
+        assert!(plain.space.is_none());
+        assert_eq!(std::mem::size_of::<GpuGradient>(), 48);
+
+        let mask = NodeMask {
+            gradient: CssGradient::Linear(LinearGradient {
+                angle_deg: 90.0,
+                stops: vec![
+                    GradientStop {
+                        position: 0.0,
+                        color: [1.0, 1.0, 1.0, 0.0].into(),
+                    },
+                    GradientStop {
+                        position: 1.0,
+                        color: [1.0, 1.0, 1.0, 1.0].into(),
+                    },
+                ],
+            }),
+            size: [100.0, 20.0],
+        };
+        let packed =
+            PackedGradient::from_node_mask(&mask, nana_ui_runtime::AFFINE_IDENTITY, [0.0; 2])
+                .expect("resolved mask gradient");
+        let space = packed.space.expect("mask scene map");
+        assert_eq!(std::mem::size_of_val(&space), 32);
+        assert_eq!(space, [[0.01, 0.0, 0.0, 0.05], [0.0; 4]]);
+        assert_eq!(
+            std::mem::size_of::<GpuGradient>() + packed.stop_words().len() * 4 + 32,
+            120,
+            "a two-stop mask keeps the previous compact footprint"
         );
     }
 }
@@ -1904,7 +1942,7 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 5120; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/5120 0+3200; write storage/2048 0+1600; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.mesh.gradients 3072; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/3072 0+1920; write storage/2048 0+1600; write vertex/11264 0+132; write index/3072 0+12; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560; write storage/1024 0+64; batch rebuilt",
             "grow x1: ",
             "fade x1: write vertex/4096 192+64",
             "fade x1: ",
@@ -1919,16 +1957,16 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
             "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 2048; write vertex/45056 0+26400; write storage/2048 0+1344; batch rebuilt",
             "with strokes x1: ",
             "empty x2: ",
-            "again x1: write storage/5120 0+3200; write storage/2048 0+1600; write vertex/4096 0+2560; write storage/2048 0+64; batch rebuilt",
+            "again x1: write storage/3072 0+1920; write storage/2048 0+1600; write vertex/4096 0+2560; write storage/2048 0+64; batch rebuilt",
             "again x1: ",
             "fewer x119: ",
-            "fewer x1: replace nana-ui.scene.mesh.gradients 320; replace nana-ui.scene.mesh.gradient_stops 256; write storage/320 0+160; write storage/256 0+80; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
+            "fewer x1: replace nana-ui.scene.mesh.gradients 192; replace nana-ui.scene.mesh.gradient_stops 256; write storage/192 0+96; write storage/256 0+80; replace nana-ui.scene.mesh.path_instances 1024; write vertex/1024 0+128",
             "fewer x1: ",
-            "grow again x1: replace nana-ui.scene.mesh.gradients 5120; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/5120 0+3200; write storage/2048 0+1600; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560",
+            "grow again x1: replace nana-ui.scene.mesh.gradients 3072; replace nana-ui.scene.mesh.gradient_stops 2048; write storage/3072 0+1920; write storage/2048 0+1600; replace nana-ui.scene.mesh.path_instances 4096; write vertex/4096 0+2560",
             "idle x119: ",
-            "idle x1: replace nana-ui.scene.mesh.gradients 320; replace nana-ui.scene.mesh.gradient_stops 256; replace nana-ui.scene.mesh.path_instances 1024",
+            "idle x1: replace nana-ui.scene.mesh.gradients 192; replace nana-ui.scene.mesh.gradient_stops 256; replace nana-ui.scene.mesh.path_instances 1024",
             "idle x1: ",
-            "after idle x1: write storage/320 0+160; write storage/256 0+80; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/2048 0+64; batch rebuilt",
+            "after idle x1: write storage/192 0+96; write storage/256 0+80; write vertex/11264 0+132; write index/3072 0+12; write vertex/1024 0+128; write storage/2048 0+64; batch rebuilt",
             "after idle x1: ",
         ]
     );
@@ -2235,5 +2273,344 @@ fn the_bind_group_follows_the_clip_and_gradient_buffers() {
             && events.contains("replace nana-ui.scene.mesh.gradients")
             && events.contains("replace nana-ui.scene.mesh.gradient_stops"),
         "{events}"
+    );
+}
+
+#[test]
+fn mask_gradient_spaces_grow_shrink_and_rebind_with_path_masks() {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+    use crate::scene_paint::util::SHRINK_IDLE_FRAMES;
+    use nana_ui_core::{CssGradient, GradientStop, LinearGradient};
+    use nana_ui_scene::NodeMask;
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let mask = Arc::new(NodeMask {
+        gradient: CssGradient::Linear(LinearGradient {
+            angle_deg: 90.0,
+            stops: vec![
+                GradientStop {
+                    position: 0.0,
+                    color: [1.0, 1.0, 1.0, 0.0].into(),
+                },
+                GradientStop {
+                    position: 1.0,
+                    color: [1.0, 1.0, 1.0, 1.0].into(),
+                },
+            ],
+        }),
+        size: [8.0, 8.0],
+    });
+    let mesh = Arc::new(nana_ui_scene::PathMesh {
+        gradient: None,
+        ..(*trace_path(0.0)).clone()
+    });
+    let push = |target: &mut MeshPipelineTarget, x: f32| {
+        target
+            .push_path(
+                &mesh,
+                [x, 0.0],
+                scene_paint::clip::IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                Some(&mask),
+                None,
+            )
+            .expect("masked path pushed");
+    };
+    let upload = |target: &mut MeshPipelineTarget, work: Option<&GpuWorkSink>| {
+        pipeline.upload(target, &device, &queue, &url_cache, [64, 64], 1.0, work);
+    };
+
+    target.begin_frame();
+    let before_growth = target.bind_group.clone();
+    for index in 0..3 {
+        push(&mut target, index as f32 * 4.0);
+    }
+    let growth_work = GpuWorkSink::new();
+    upload(&mut target, Some(&growth_work));
+    let growth_events = growth_work.buffer_events();
+    assert!(
+        growth_events.iter().any(|event| matches!(
+            event,
+            BufferEvent::Replace { label, size: 128 }
+                if label.ends_with("gradient_spaces")
+        )),
+        "three masks must grow the optional space table to four rows: {growth_events:?}"
+    );
+    assert_ne!(
+        target.bind_group, before_growth,
+        "binding 5 must follow the replaced gradient space buffer"
+    );
+    assert_eq!(target.paths.gradient_spaces.pending().len(), 3);
+    let headers = target.paths.gradients.pending();
+    assert_eq!(headers.len(), 3);
+    assert_eq!(headers[0].mask_space, 0);
+    assert_eq!(headers[1].mask_space, 1);
+    assert_eq!(headers[2].mask_space, 2);
+
+    let before_shrink = target.bind_group.clone();
+    let mut shrank = false;
+    for _ in 0..SHRINK_IDLE_FRAMES {
+        target.begin_frame();
+        let work = GpuWorkSink::new();
+        upload(&mut target, Some(&work));
+        if work.buffer_events().iter().any(|event| {
+            matches!(
+                event,
+                BufferEvent::Replace { label, size: 32 } if label.ends_with("gradient_spaces")
+            )
+        }) {
+            assert_ne!(target.bind_group, before_shrink);
+            shrank = true;
+            break;
+        }
+    }
+    assert!(shrank, "idle mask space table must return to one row");
+
+    target.begin_frame();
+    push(&mut target, 0.0);
+    upload(&mut target, None);
+    assert_eq!(target.paths.gradient_spaces.pending().len(), 1);
+    assert_eq!(target.paths.gradients.pending()[0].mask_space, 0);
+}
+
+#[test]
+fn staged_mask_gradients_move_and_reuse_their_space_rows() {
+    use super::gradient::NO_GRADIENT;
+    use nana_ui_core::{CssGradient, GradientStop, LinearGradient};
+    use nana_ui_scene::NodeMask;
+
+    let (device, _) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let mask = Arc::new(NodeMask {
+        gradient: CssGradient::Linear(LinearGradient {
+            angle_deg: 90.0,
+            stops: vec![
+                GradientStop {
+                    position: 0.0,
+                    color: [1.0, 1.0, 1.0, 0.0].into(),
+                },
+                GradientStop {
+                    position: 1.0,
+                    color: [1.0, 1.0, 1.0, 1.0].into(),
+                },
+            ],
+        }),
+        size: [8.0, 8.0],
+    });
+    let mesh = Arc::new(nana_ui_scene::PathMesh {
+        gradient: None,
+        ..(*trace_path(0.0)).clone()
+    });
+    let push = |target: &mut MeshPipelineTarget, index: usize| {
+        target
+            .push_path(
+                &mesh,
+                [index as f32 * 4.0, 0.0],
+                scene_paint::clip::IDENTITY_AFFINE,
+                1.0,
+                FragmentClip::PASS,
+                Some(&mask),
+                None,
+            )
+            .expect("staged masked path pushed");
+    };
+
+    target.begin_frame();
+    target.begin_stage();
+    for index in 0..3 {
+        push(&mut target, index);
+    }
+    let first = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!(first.path_gradients.start, 0);
+    assert_eq!(first.path_gradients.len, 3);
+    assert_eq!(first.path_gradients.cap, 3);
+    assert_eq!(first.path_gradient_spaces.start, 0);
+    assert_eq!(first.path_gradient_spaces.len, 3);
+    assert_eq!(first.path_gradient_spaces.cap, 3);
+    for space in 0..3 {
+        assert_eq!(
+            target.paths.gradients.pending()[first.path_gradients.start as usize + space]
+                .mask_space,
+            space as u32
+        );
+    }
+
+    target.begin_stage();
+    for index in 3..8 {
+        push(&mut target, index);
+    }
+    let second = target.commit_stage(first);
+    assert_eq!(second.path_gradients.start, 3);
+    assert_eq!(second.path_gradients.len, 5);
+    assert_eq!(second.path_gradients.cap, 8);
+    assert_eq!(second.path_gradient_spaces.start, 3);
+    assert_eq!(second.path_gradient_spaces.len, 5);
+    assert_eq!(second.path_gradient_spaces.cap, 8);
+    for space in 3..8 {
+        assert_eq!(
+            target.paths.gradients.pending()[second.path_gradients.start as usize + space - 3]
+                .mask_space,
+            space as u32
+        );
+    }
+    let instances = target.paths.instances.pending();
+    for local in 0..5 {
+        let instance = instances[second.path_instances.start as usize + local];
+        assert_eq!(instance.mask, second.path_gradients.start + local as u32);
+        assert_eq!(instance.gradient, NO_GRADIENT);
+    }
+
+    target.release_bucket(second);
+    target.begin_stage();
+    push(&mut target, 8);
+    let third = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!(third.path_gradients.start, 0);
+    assert_eq!(third.path_gradient_spaces.start, 0);
+    assert_eq!(
+        target.paths.gradients.pending()[third.path_gradients.start as usize].mask_space,
+        0
+    );
+    let instance = target.paths.instances.pending()[third.path_instances.start as usize];
+    assert_eq!(instance.mask, third.path_gradients.start);
+    assert_eq!(instance.gradient, NO_GRADIENT);
+}
+
+#[test]
+fn path_node_mask_reads_its_non_uniform_scene_map_from_binding_five() {
+    use nana_ui_core::{CssGradient, GradientStop, LinearGradient};
+    use nana_ui_scene::{NodeMask, PathMesh, PathVertex, SceneRect};
+
+    let (device, queue) = crate::test_gpu::device();
+    let mut pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let motion_layout = scene_paint::motion::motion_bind_layout_for_policy(&device, None);
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        &device,
+        &motion_layout,
+        "nana-ui.scene.path.mask.test.motion",
+    );
+    let vertex = |x: f32, y: f32| PathVertex {
+        position: [x, y],
+        extrude: [0.0; 2],
+        coverage: 1.0,
+        color: [1.0; 4],
+        paint_pos: [x, y],
+    };
+    let mesh = Arc::new(PathMesh {
+        vertices: vec![
+            vertex(0.0, 0.0),
+            vertex(32.0, 0.0),
+            vertex(0.0, 32.0),
+            vertex(32.0, 32.0),
+        ],
+        indices: vec![0, 1, 3, 0, 3, 2],
+        bounds: SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 32.0,
+            height: 32.0,
+        },
+        ..Default::default()
+    });
+    let mask = Arc::new(NodeMask {
+        gradient: CssGradient::Linear(LinearGradient {
+            angle_deg: 90.0,
+            stops: vec![
+                GradientStop {
+                    position: 0.0,
+                    color: [1.0, 1.0, 1.0, 0.0].into(),
+                },
+                GradientStop {
+                    position: 1.0,
+                    color: [1.0, 1.0, 1.0, 1.0].into(),
+                },
+            ],
+        }),
+        size: [32.0, 32.0],
+    });
+    let render = |pipeline: &mut MeshPipeline,
+                  target: &mut MeshPipelineTarget,
+                  node_mask: Option<&Arc<NodeMask>>| {
+        target.begin_frame();
+        let range = target
+            .push_path(
+                &mesh,
+                [0.0; 2],
+                [2.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                1.0,
+                FragmentClip::PASS,
+                node_mask,
+                None,
+            )
+            .expect("masked path retained");
+        let cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+        pipeline.upload(target, &device, &queue, &cache, [64, 32], 1.0, None);
+        let (texture, view) = crate::scene_paint::tests::test_copy_target(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            64,
+            32,
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("path scene mask"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pipeline.draw_path(
+                target,
+                &mut pass,
+                &range,
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 64,
+                    height: 32,
+                },
+                &motion,
+                None,
+            );
+        }
+        crate::scene_paint::tests::readback_rgba(&device, &queue, encoder, &texture, 64, 32)
+    };
+
+    let unmasked = render(&mut pipeline, &mut target, None);
+    let masked = render(&mut pipeline, &mut target, Some(&mask));
+    let alpha = |pixels: &[u8], x: usize, y: usize| pixels[(y * 64 + x) * 4 + 3];
+    let painted = unmasked
+        .chunks_exact(4)
+        .filter(|pixel| pixel[3] > 0)
+        .count();
+    assert_eq!(
+        alpha(&unmasked, 8, 16),
+        255,
+        "painted={painted}, max={}",
+        unmasked.iter().copied().max().unwrap_or(0)
+    );
+    assert_eq!(alpha(&unmasked, 56, 16), 255);
+    let samples: Vec<u8> = [4, 16, 32, 48, 60]
+        .into_iter()
+        .map(|x| alpha(&masked, x, 16))
+        .collect();
+    assert!(
+        samples.windows(2).all(|pair| pair[0] < pair[1]) && samples[0] < 32 && samples[4] > 224,
+        "non-uniform affine mask must fade strictly left to right across the scene: {samples:?}"
     );
 }
