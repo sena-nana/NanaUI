@@ -254,10 +254,8 @@ pub(super) fn place_solid_quads(
         } else {
             pipeline::INSTANCE_OWN_COLOR
         };
-        let linear_color = quad
-            .paint_color
-            .map(super::super::color::pack_paint_color)
-            .unwrap_or([0.0; 4]);
+        let control = CONTENT_MASK | own;
+        let linear_color = quad.paint_color.map(super::super::color::pack_paint_color);
         push_entry_segment(
             segments,
             placeholders,
@@ -270,11 +268,11 @@ pub(super) fn place_solid_quads(
             id,
             *placed,
             atlas::GlyphAtlasEntryId::STALE,
-            GlyphInstance::new(quad.origin, quad.size, [0, 0], color, CONTENT_MASK | own)
+            GlyphInstance::new(quad.origin, quad.size, [0, 0], control)
                 .with_role(pipeline::ROLE_SOLID)
                 // A line reveals with the first glyph it runs under.
                 .with_ordinal(ordinals.of(quad.cluster as usize)),
-            linear_color,
+            GlyphInstance::color_row(color, control, linear_color),
         );
         *placed += 1;
     }

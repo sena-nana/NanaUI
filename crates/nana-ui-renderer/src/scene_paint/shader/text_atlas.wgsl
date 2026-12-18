@@ -9,7 +9,8 @@ struct Globals {
     // x: grayscale enhanced contrast, y: ClearType enhanced contrast.
     contrast: vec4<f32>,
     // The motion clock: whole seconds, the fraction (f32 bits), and the
-    // per-glyph effect clock (seconds modulo an hour, f32 bits).
+    // per-glyph effect clock (seconds modulo an hour, f32 bits); w is the
+    // glyph-color arena capacity, splitting packed sRGB words from linear rows.
     motion: vec4<u32>,
     // x: the scene's corner curve exponent, 2 for a circular arc
     // (`corner_norm`), which a rounded clip takes.

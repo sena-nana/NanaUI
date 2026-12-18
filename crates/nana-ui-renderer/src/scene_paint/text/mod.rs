@@ -84,8 +84,8 @@ use self::glyph::{
 };
 use self::ordinals::GraphemeOrdinals;
 use self::pipeline::{
-    ArenaWrite, CONTENT_COLOR, CONTENT_MASK, DrawSegment, FrameUpload, GlyphInstance, MotionClock,
-    TextGpu, TextPresentationData, TextRunGpu, TextTargetGpu,
+    ArenaWrite, CONTENT_COLOR, CONTENT_MASK, DrawSegment, FrameUpload, GlyphColorRow,
+    GlyphInstance, MotionClock, TextGpu, TextPresentationData, TextRunGpu, TextTargetGpu,
 };
 
 const PARAGRAPH_IS_RETAINED: u64 = 1 << 63;
@@ -281,10 +281,11 @@ pub(super) struct TextPipelineTarget {
     /// into as few writes as their offsets allow.
     writes: Vec<ArenaWrite>,
     staging: Vec<GlyphInstance>,
-    /// Sparse runs of out-of-line linear colors, staged separately so a glyph
-    /// that inherits its run color never uploads the optional payload.
-    linear_writes: Vec<ArenaWrite>,
-    linear_staging: Vec<[f32; 4]>,
+    /// Sparse runs of out-of-line authoring colors, staged separately so a
+    /// glyph that inherits its run color never uploads the optional payload.
+    /// Offsets count 4-byte words in the 16 B/slot table.
+    glyph_color_writes: Vec<ArenaWrite>,
+    glyph_color_staging: Vec<u32>,
     /// Index ranges that were placed or whose block moved, likewise.
     index_writes: Vec<ArenaWrite>,
     index_staging: Vec<u32>,
@@ -331,7 +332,7 @@ pub(super) struct TextPipelineTarget {
 struct GpuShadow {
     instances: Vec<GlyphInstance>,
     indices: Vec<u32>,
-    linear_colors: Vec<[f32; 4]>,
+    glyph_colors: Vec<GlyphColorRow>,
 }
 
 impl TextPipelineTarget {
@@ -374,8 +375,8 @@ impl TextPipelineTarget {
             order: SlotArena::default(),
             writes: Vec::new(),
             staging: Vec::new(),
-            linear_writes: Vec::new(),
-            linear_staging: Vec::new(),
+            glyph_color_writes: Vec::new(),
+            glyph_color_staging: Vec::new(),
             index_writes: Vec::new(),
             index_staging: Vec::new(),
             fresh_blocks: Vec::new(),
@@ -868,8 +869,8 @@ impl TextPipeline {
         target.last_cached_run = None;
         target.writes.clear();
         target.staging.clear();
-        target.linear_writes.clear();
-        target.linear_staging.clear();
+        target.glyph_color_writes.clear();
+        target.glyph_color_staging.clear();
         target.index_writes.clear();
         target.index_staging.clear();
         target.frame_gpu_allocations = 0;
@@ -1989,10 +1990,7 @@ impl TextPipeline {
             } else {
                 pipeline::INSTANCE_OWN_COLOR
             };
-            let linear_color = run
-                .paint_color
-                .map(super::color::pack_paint_color)
-                .unwrap_or([0.0; 4]);
+            let linear_color = run.paint_color.map(super::color::pack_paint_color);
             for glyph in resolved.glyphs_of(run) {
                 *resolve_requests += 1;
                 let (raster_key, pen) = run.raster_key(glyph);
@@ -2042,6 +2040,7 @@ impl TextPipeline {
                     placed,
                     material,
                 );
+                let control = content | own;
                 target.entries.push_glyph(
                     id,
                     placed,
@@ -2050,12 +2049,11 @@ impl TextPipeline {
                         [pen[0] + placement.left, pen[1] - placement.top],
                         placement.size,
                         placement.origin,
-                        color,
-                        content | own,
+                        control,
                     )
                     .with_role(role)
                     .with_ordinal(ordinals.of(glyph.cluster as usize)),
-                    linear_color,
+                    GlyphInstance::color_row(color, control, linear_color),
                 );
                 placed += 1;
             }
@@ -2116,8 +2114,8 @@ impl TextPipeline {
         target.segments.clear();
         target.writes.clear();
         target.staging.clear();
-        target.linear_writes.clear();
-        target.linear_staging.clear();
+        target.glyph_color_writes.clear();
+        target.glyph_color_staging.clear();
         target.index_writes.clear();
         target.index_staging.clear();
         // What the frame needs, and what of it the arena and the order do not
@@ -2292,12 +2290,13 @@ impl TextPipeline {
                     let block = target.entries.instances(entry);
                     target.staging.extend_from_slice(block);
                     if write_colors {
-                        stage_linear_colors(
-                            &mut target.linear_writes,
-                            &mut target.linear_staging,
+                        stage_glyph_colors(
+                            &mut target.glyph_color_writes,
+                            &mut target.glyph_color_staging,
+                            target.arena.capacity(),
                             offset,
                             block,
-                            target.entries.linear_colors(entry),
+                            target.entries.glyph_colors(entry),
                         );
                     }
                 }
@@ -2634,8 +2633,8 @@ impl TextPipeline {
                 arena_capacity: target.arena.capacity(),
                 writes: &target.writes,
                 staging: &target.staging,
-                linear_writes: &target.linear_writes,
-                linear_staging: &target.linear_staging,
+                glyph_color_writes: &target.glyph_color_writes,
+                glyph_color_staging: &target.glyph_color_staging,
                 order_capacity: target.order.capacity(),
                 index_writes: &target.index_writes,
                 index_staging: &target.index_staging,
@@ -2671,7 +2670,7 @@ impl TextPipeline {
         let capacity = target.arena.capacity() as usize;
         if capacity != 0 && capacity != shadow.instances.len() {
             shadow.instances = vec![GlyphInstance::VACANT; capacity];
-            shadow.linear_colors = vec![[0.0; 4]; capacity];
+            shadow.glyph_colors = vec![[0; 4]; capacity];
         }
         let capacity = target.order.capacity() as usize;
         if capacity != 0 && capacity != shadow.indices.len() {
@@ -2680,11 +2679,24 @@ impl TextPipeline {
         for write in &target.writes {
             let staged = &target.staging[write.staged.start as usize..write.staged.end as usize];
             shadow.instances[write.offset as usize..][..staged.len()].copy_from_slice(staged);
+            for (index, instance) in staged.iter().enumerate() {
+                if instance.side_color_words() == 0 {
+                    shadow.glyph_colors[write.offset as usize + index] = [0; 4];
+                }
+            }
         }
-        for write in &target.linear_writes {
+        for write in &target.glyph_color_writes {
             let staged =
-                &target.linear_staging[write.staged.start as usize..write.staged.end as usize];
-            shadow.linear_colors[write.offset as usize..][..staged.len()].copy_from_slice(staged);
+                &target.glyph_color_staging[write.staged.start as usize..write.staged.end as usize];
+            for (index, value) in staged.iter().copied().enumerate() {
+                let word = write.offset as usize + index;
+                if word < capacity {
+                    shadow.glyph_colors[word] = [value, 0, 0, 0];
+                } else {
+                    let linear = word - capacity;
+                    shadow.glyph_colors[linear / 4][linear % 4] = value;
+                }
+            }
         }
         for write in &target.index_writes {
             let staged =
@@ -2915,40 +2927,36 @@ fn stage_write(writes: &mut Vec<ArenaWrite>, staged: usize, offset: u32, len: u3
     });
 }
 
-/// Stage only the slots that actually select the optional linear-color array.
-/// Runs are coalesced like glyph blocks, so a contiguous extended-color span
-/// still becomes one copy while ordinary text adds no bytes at all.
-fn stage_linear_colors(
+/// Stage only the words each glyph selects from the optional authoring-color
+/// buffer. Its first `capacity` words are one packed sRGB color per slot;
+/// after them every slot has a four-word linear scRGB row. Both regions
+/// coalesce contiguous writes, while inherited text adds no bytes.
+fn stage_glyph_colors(
     writes: &mut Vec<ArenaWrite>,
-    staging: &mut Vec<[f32; 4]>,
+    staging: &mut Vec<u32>,
+    capacity: u32,
     offset: u32,
     instances: &[GlyphInstance],
-    colors: &[[f32; 4]],
+    colors: &[GlyphColorRow],
 ) {
-    let mut run_start = None;
     for index in 0..instances.len() {
-        if instances[index].uses_linear_color() {
-            run_start.get_or_insert(index);
+        if instances[index].uses_linear_color() || instances[index].side_color_words() == 0 {
             continue;
         }
-        if let Some(start) = run_start.take() {
-            stage_write(
-                writes,
-                staging.len(),
-                offset + start as u32,
-                (index - start) as u32,
-            );
-            staging.extend_from_slice(&colors[start..index]);
-        }
+        stage_write(writes, staging.len(), offset + index as u32, 1);
+        staging.push(colors[index][0]);
     }
-    if let Some(start) = run_start {
+    for index in 0..instances.len() {
+        if !instances[index].uses_linear_color() {
+            continue;
+        }
         stage_write(
             writes,
             staging.len(),
-            offset + start as u32,
-            (instances.len() - start) as u32,
+            capacity + (offset + index as u32) * 4,
+            4,
         );
-        staging.extend_from_slice(&colors[start..]);
+        staging.extend_from_slice(&colors[index]);
     }
 }
 

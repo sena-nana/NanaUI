@@ -1932,10 +1932,9 @@ fn hand_built_run(pipeline: &mut TextPipeline, handles: &[atlas::GlyphAtlasEntry
                 [offset as i32 * 6, 0],
                 placement.size,
                 placement.origin,
-                pipeline::pack_srgb([1.0; 4]),
                 content,
             ),
-            [0.0; 4],
+            [0; 4],
         );
     }
     let epoch = pipeline.atlas.placement_epoch();
@@ -4367,7 +4366,7 @@ fn paint_text_with_clear_format(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pipeline: &mut TextPipeline,
-    (content, size): (&str, f32),
+    text: (&str, f32),
     bounds: LogicalRect,
     clip: LogicalRect,
     affine: [f32; 6],
@@ -4377,10 +4376,43 @@ fn paint_text_with_clear_format(
     clear: wgpu::Color,
     format: wgpu::TextureFormat,
 ) -> Vec<u8> {
+    paint_text_with_spans_format(
+        device,
+        queue,
+        pipeline,
+        text,
+        bounds,
+        clip,
+        affine,
+        persp,
+        fragment_clip,
+        canvas,
+        &[],
+        [1.0; 4],
+        clear,
+        format,
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_text_with_spans_format(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &mut TextPipeline,
+    (content, size): (&str, f32),
+    bounds: LogicalRect,
+    clip: LogicalRect,
+    affine: [f32; 6],
+    persp: [f32; 2],
+    fragment_clip: clip::FragmentClip,
+    canvas: [u32; 2],
+    spans: &[SceneTextSpan],
+    color: [f32; 4],
+    clear: wgpu::Color,
+    format: wgpu::TextureFormat,
+) -> (Vec<u8>, PreparedText) {
     pipeline.begin_frame(canvas);
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("nana-ui text affine prepare"),
-    });
     let opentype = SceneTextOpenType::default();
     let prepared = pipeline
         .prepare(
@@ -4389,7 +4421,7 @@ fn paint_text_with_clear_format(
             clip,
             1.0,
             content,
-            Some([1.0, 1.0, 1.0, 1.0]),
+            Some(color),
             size,
             None,
             None,
@@ -4402,7 +4434,7 @@ fn paint_text_with_clear_format(
             TextShaping::Auto,
             TextHorizontalAlignment::Start,
             TextVerticalAlignment::Top,
-            &[],
+            spans,
             0.0,
             &[],
             &opentype,
@@ -4425,6 +4457,23 @@ fn paint_text_with_clear_format(
     // GPU until the instances and the atlas regions are uploaded.
     pipeline.flush_runs();
     pipeline.upload(device, queue, None);
+    let pixels = render_text_prepared(device, queue, pipeline, &prepared, canvas, clear, format);
+    (pixels, prepared)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_text_prepared(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &TextPipeline,
+    prepared: &PreparedText,
+    canvas: [u32; 2],
+    clear: wgpu::Color,
+    format: wgpu::TextureFormat,
+) -> Vec<u8> {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("nana-ui text affine prepare"),
+    });
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("nana-ui text affine target"),
         size: wgpu::Extent3d {
@@ -4459,7 +4508,7 @@ fn paint_text_with_clear_format(
         });
         pipeline.draw(
             &mut pass,
-            &prepared,
+            prepared,
             PhysicalRect {
                 x: 0,
                 y: 0,
@@ -4732,7 +4781,7 @@ fn assert_gpu_holds_the_shadow(
     pipeline: &TextPipeline,
     when: &str,
 ) {
-    let (instances, indices, linear_colors) = pipeline.target.gpu.read_back(device, queue);
+    let (instances, indices, glyph_colors) = pipeline.target.gpu.read_back(device, queue);
     let shadow = &pipeline.target.shadow;
     assert_eq!(
         instances.len(),
@@ -4754,11 +4803,11 @@ fn assert_gpu_holds_the_shadow(
         );
     }
     if let Some(slot) =
-        (0..linear_colors.len()).find(|&slot| linear_colors[slot] != shadow.linear_colors[slot])
+        (0..glyph_colors.len()).find(|&slot| glyph_colors[slot] != shadow.glyph_colors[slot])
     {
         panic!(
-            "{when}: linear-color slot {slot} holds {:?}, the writes put {:?} there",
-            linear_colors[slot], shadow.linear_colors[slot]
+            "{when}: glyph-color slot {slot} holds {:?}, the writes put {:?} there",
+            glyph_colors[slot], shadow.glyph_colors[slot]
         );
     }
 }
@@ -4985,8 +5034,8 @@ fn a_retained_glyph_carries_linear_authoring_color() {
     // paragraph, its sub-pixel phase and its atlas placements stand still.
     assert_eq!(
         std::mem::size_of::<super::pipeline::GlyphInstance>(),
-        32,
-        "the retained glyph keeps optional linear authoring color out of line"
+        24,
+        "the retained glyph keeps both own-color forms out of line"
     );
     assert_eq!(std::mem::size_of::<super::pipeline::TextRunGpu>(), 48);
     assert_eq!(
@@ -5354,10 +5403,225 @@ fn extended_linear_authoring_color_uploads_to_the_parallel_table() {
     for index in flagged {
         assert_eq!(
             colors[offset + index],
-            expected,
+            expected.map(f32::to_bits),
             "flagged glyph {index} reads its linear color by arena slot"
         );
     }
+}
+
+#[test]
+fn reused_linear_color_survives_a_clock_only_update() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba16Float);
+    pipeline.set_paint_color_override(Some(nana_ui_core::PaintColor::LinearScRgb {
+        channels: [-0.5, 0.25, 1.5],
+        alpha: 0.75,
+    }));
+    let bounds = LogicalRect::from_xywh(16.0, 32.0, 96.0, 64.0);
+    let clip = LogicalRect::from_xywh(0.0, 0.0, 128.0, 128.0);
+    let clear = wgpu::Color::BLACK;
+    let format = wgpu::TextureFormat::Rgba16Float;
+    let (first, prepared) = paint_text_with_spans_format(
+        &device,
+        &queue,
+        &mut pipeline,
+        ("H", 32.0),
+        bounds,
+        clip,
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        clip::FragmentClip::PASS,
+        [128, 128],
+        &[],
+        [1.0; 4],
+        clear,
+        format,
+    );
+    let min_red = |pixels: &[u8]| {
+        pixels
+            .chunks_exact(8)
+            .map(|pixel| super::super::motion::f16_to_f32(u16::from_le_bytes([pixel[0], pixel[1]])))
+            .fold(f32::INFINITY, f32::min)
+    };
+    assert!(
+        min_red(&first) < 0.0,
+        "the first frame reads its linear row"
+    );
+
+    // The batch stays retained: only the shared motion clock is written.
+    pipeline.write_motion(&queue, std::time::Duration::from_millis(17), None);
+    let after = render_text_prepared(
+        &device,
+        &queue,
+        &pipeline,
+        &prepared,
+        [128, 128],
+        clear,
+        format,
+    );
+    assert_eq!(
+        after, first,
+        "a clock-only update must preserve the glyph-color capacity and pixels"
+    );
+    assert!(min_red(&after) < 0.0);
+}
+
+#[test]
+fn own_srgb_color_sidecar_matches_run_color_and_uploads_one_word() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let bounds = LogicalRect::from_xywh(16.0, 24.0, 96.0, 32.0);
+    let clip = LogicalRect::from_xywh(0.0, 0.0, 128.0, 64.0);
+    let inherited = paint_text_with_spans_format(
+        &device,
+        &queue,
+        &mut pipeline,
+        ("Hi", 24.0),
+        bounds,
+        clip,
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        clip::FragmentClip::PASS,
+        [128, 64],
+        &[],
+        [1.0, 0.125, 0.05, 1.0],
+        wgpu::Color::BLACK,
+        wgpu::TextureFormat::Rgba8Unorm,
+    )
+    .0;
+    let red = nana_ui_core::PaintColor::srgb([1.0, 0.125, 0.05, 1.0]);
+    let before = pipeline.glyph_counters().text_instance_upload_bytes;
+    let own = paint_text_with_spans_format(
+        &device,
+        &queue,
+        &mut pipeline,
+        ("Hi", 24.0),
+        bounds,
+        clip,
+        clip::IDENTITY_AFFINE,
+        [0.0; 2],
+        clip::FragmentClip::PASS,
+        [128, 64],
+        &[SceneTextSpan {
+            start: 0,
+            end: 2,
+            color: red,
+        }],
+        [1.0; 4],
+        wgpu::Color::BLACK,
+        wgpu::TextureFormat::Rgba8Unorm,
+    )
+    .0;
+    assert_eq!(
+        own, inherited,
+        "a packed sRGB author color must paint exactly like the run color"
+    );
+
+    let id = pipeline
+        .target
+        .entries
+        .lookup(EntryKey {
+            node: 1,
+            slot: 0,
+            pass: 0,
+        })
+        .expect("rich entry");
+    let entry = pipeline.target.entries.get(id).expect("live entry");
+    assert_eq!(
+        pipeline.glyph_counters().text_instance_upload_bytes - before,
+        u64::from(entry.capacity) * 24 + 2 * 4,
+        "two owned glyphs upload 24 B instances plus one packed word each"
+    );
+    let block = pipeline.target.entries.instances(entry);
+    let colors = pipeline.target.entries.glyph_colors(entry);
+    let packed = pipeline::pack_srgb([1.0, 0.125, 0.05, 1.0]);
+    let own_slots = block
+        .iter()
+        .zip(colors)
+        .enumerate()
+        .filter_map(|(slot, (instance, row))| {
+            (instance.side_color_words() != 0).then_some((slot, *instance, *row))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(own_slots.len(), 2, "both glyphs own their span color");
+    let arena_offset = entry.arena_offset as usize;
+    let (_, _, gpu_colors) = pipeline.target.gpu.read_back(&device, &queue);
+    for (slot, instance, row) in own_slots {
+        assert_eq!(instance.side_color_words(), 1);
+        assert_eq!(row, [packed, 0, 0, 0]);
+        assert_eq!(
+            gpu_colors[arena_offset + slot],
+            row,
+            "only the first word of the slot's color row is populated"
+        );
+    }
+}
+
+#[test]
+fn linear_then_own_then_inherited_ignores_stale_color_regions() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let bounds = LogicalRect::from_xywh(16.0, 24.0, 96.0, 32.0);
+    let clip = LogicalRect::from_xywh(0.0, 0.0, 128.0, 64.0);
+    let paint = |pipeline: &mut TextPipeline, spans: &[SceneTextSpan], base: [f32; 4]| {
+        paint_text_with_spans_format(
+            &device,
+            &queue,
+            pipeline,
+            ("Hi", 24.0),
+            bounds,
+            clip,
+            clip::IDENTITY_AFFINE,
+            [0.0; 2],
+            clip::FragmentClip::PASS,
+            [128, 64],
+            spans,
+            base,
+            wgpu::Color::BLACK,
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .0
+    };
+
+    pipeline.set_paint_color_override(Some(nana_ui_core::PaintColor::LinearScRgb {
+        channels: [0.2, 0.4, 0.8],
+        alpha: 1.0,
+    }));
+    paint(&mut pipeline, &[], [1.0; 4]);
+    assert_gpu_holds_the_shadow(&device, &queue, &pipeline, "linear color");
+
+    paint(
+        &mut pipeline,
+        &[SceneTextSpan {
+            start: 0,
+            end: 2,
+            color: nana_ui_core::PaintColor::srgb([1.0, 0.125, 0.05, 1.0]),
+        }],
+        [1.0; 4],
+    );
+    assert_gpu_holds_the_shadow(&device, &queue, &pipeline, "own sRGB color");
+
+    paint(&mut pipeline, &[], [0.2, 0.4, 0.8, 1.0]);
+    assert_gpu_holds_the_shadow(&device, &queue, &pipeline, "inherited color");
+    let id = pipeline
+        .target
+        .entries
+        .lookup(EntryKey {
+            node: 1,
+            slot: 0,
+            pass: 0,
+        })
+        .expect("retained entry");
+    let entry = pipeline.target.entries.get(id).expect("live entry");
+    assert!(
+        pipeline
+            .target
+            .entries
+            .instances(entry)
+            .iter()
+            .all(|glyph| glyph.side_color_words() == 0),
+        "the final build inherits the run color for every glyph"
+    );
 }
 
 #[test]
@@ -5630,38 +5894,44 @@ fn the_presentation_and_fx_tables_are_replaced_and_written_only_as_frames_need()
 }
 
 #[test]
-fn sparse_linear_colors_stage_only_flagged_runs() {
-    let plain = GlyphInstance::new([0, 0], [4, 4], [0, 0], 0, 0);
-    let flagged = GlyphInstance::new(
+fn sparse_glyph_colors_stage_only_flagged_words() {
+    let plain = GlyphInstance::new([0, 0], [4, 4], [0, 0], 0);
+    let linear = GlyphInstance::new(
         [0, 0],
         [4, 4],
         [0, 0],
-        0,
         pipeline::INSTANCE_OWN_COLOR | pipeline::INSTANCE_LINEAR_COLOR,
     );
-    let instances = [plain, flagged, flagged, plain, flagged];
+    let own_srgb = GlyphInstance::new([0, 0], [4, 4], [0, 0], pipeline::INSTANCE_OWN_COLOR);
+    let instances = [plain, linear, linear, own_srgb, linear];
+    let linear = |color: [f32; 4]| color.map(f32::to_bits);
     let colors = [
-        [0.0; 4],
-        [0.25, 0.5, 0.75, 1.0],
-        [-0.25, 1.25, 2.0, 0.5],
-        [0.0; 4],
-        [0.1, 0.2, 0.3, 0.4],
+        [0; 4],
+        linear([0.25, 0.5, 0.75, 1.0]),
+        linear([-0.25, 1.25, 2.0, 0.5]),
+        [0x80ff_4020, 0, 0, 0],
+        linear([0.1, 0.2, 0.3, 0.4]),
     ];
     let mut writes = Vec::new();
     let mut staging = Vec::new();
-    stage_linear_colors(&mut writes, &mut staging, 40, &instances, &colors);
+    stage_glyph_colors(&mut writes, &mut staging, 8, 2, &instances, &colors);
 
     assert_eq!(
         writes
             .iter()
             .map(|write| (write.offset, write.staged.clone()))
             .collect::<Vec<_>>(),
-        [(41, 0..2), (44, 2..3)]
+        [(5, 0..1), (20, 1..9), (32, 9..13)]
     );
     assert_eq!(
         staging,
-        [colors[1], colors[2], colors[4]],
-        "ordinary glyph slots contribute no color bytes"
+        [colors[3][0]]
+            .into_iter()
+            .chain(colors[1])
+            .chain(colors[2])
+            .chain(colors[4])
+            .collect::<Vec<_>>(),
+        "one linear row per slot, one word for sRGB, and nothing for inheritance"
     );
 }
 
@@ -5739,7 +6009,7 @@ fn a_replaced_presentation_or_fx_table_is_counted_and_rebound() {
     assert!(
         replaced
             .iter()
-            .any(|event| event.starts_with("replace nana-ui.scene.text.linear-colors ")),
+            .any(|event| event.starts_with("replace nana-ui.scene.text.glyph-colors ")),
         "the parallel color table follows the arena capacity: {replaced:?}"
     );
     assert_eq!(

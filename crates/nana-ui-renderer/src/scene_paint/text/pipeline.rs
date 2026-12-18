@@ -53,12 +53,16 @@ pub(super) const INSTANCE_OWN_COLOR: u32 = 2;
 /// A [`CONTENT_COLOR`] glyph whose texels are subpixel coverage, not color.
 pub(super) const INSTANCE_SUBPIXEL: u32 = 4;
 /// The instance reads its linear authoring color from the parallel
-/// `text.linear-colors` table, indexed by arena slot.
+/// `text.glyph-colors` table, indexed by arena slot.
 pub(super) const INSTANCE_LINEAR_COLOR: u32 = 8;
 /// Bits above these four are the run index.
 pub(super) const INSTANCE_RUN_SHIFT: u32 = 4;
 
-/// What an instance is to its paragraph, in the low two bits of `pad[1]`:
+/// One 16-byte authoring-color row, kept as bits so packed sRGB NaNs compare
+/// exactly and linear scRGB words preserve every float bit.
+pub(super) type GlyphColorRow = [u32; 4];
+
+/// What an instance is to its paragraph, in the low two bits of `role_ordinal`:
 /// the glyph's own fill, a shadow layer, an outline, or a solid quad (an
 /// underline or a strikeout) that samples no atlas at all.
 pub(super) const ROLE_FILL: u32 = 0;
@@ -83,22 +87,22 @@ const INITIAL_PRESENTATION_POLYGONS: usize = 4;
 /// and the atlas sampling go before them.
 pub(in crate::scene_paint) const TEXT_STAGES: &str = super::super::wgsl::stripped!(
     r#"
-// One glyph, as `GlyphInstance` lays it out: 32 bytes. Extended linear
-// colors live in `text_linear_colors`, indexed by the glyph's arena slot.
+// One glyph, as `GlyphInstance` lays it out: 24 bytes. An authoring color
+// outside the run's own lives in `text_glyph_colors`, indexed by the glyph's
+// arena slot: one packed sRGB word or a whole linear scRGB row.
 struct GlyphInstance {
     origin: vec2<i32>,
     dim: u32,
     uv: u32,
-    color: u32,
     control: u32,
-    pad: vec2<u32>,
+    role_ordinal: u32,
 }
 
 @group(0) @binding(3)
 var<storage, read> text_instances: array<GlyphInstance>;
 
 @group(0) @binding(5)
-var<storage, read> text_linear_colors: array<vec4<f32>>;
+var<storage, read> text_glyph_colors: array<u32>;
 
 // `clip-path: polygon(...)` vertices, two per vec4; four rows per polygon.
 @group(0) @binding(6)
@@ -153,7 +157,7 @@ fn vs_main(vertex: VsIn) -> VsOut {
         content = CONTENT_SUBPIXEL;
     }
     // An underline or strikeout: a solid quad, no texel behind it.
-    let solid = (input.pad.y & 3u) == 3u;
+    let solid = (input.role_ordinal & 3u) == 3u;
     if solid {
         content = CONTENT_SOLID;
     }
@@ -180,14 +184,20 @@ fn vs_main(vertex: VsIn) -> VsOut {
     var color = run.color;
     if (input.control & 2u) != 0u {
         if (input.control & 8u) != 0u {
-            color = text_linear_colors[vertex.slot];
+            let base = globals.motion.w + vertex.slot * 4u;
+            color = vec4<f32>(
+                bitcast<f32>(text_glyph_colors[base]),
+                bitcast<f32>(text_glyph_colors[base + 1u]),
+                bitcast<f32>(text_glyph_colors[base + 2u]),
+                bitcast<f32>(text_glyph_colors[base + 3u]),
+            );
         } else {
-            color = unpack_srgb(input.color);
+            color = unpack_srgb(text_glyph_colors[vertex.slot]);
         }
     }
     // Per-glyph presentation: moved, scaled about the glyph's own centre,
     // faded or recoloured on the motion clock. The instance is untouched.
-    let ordinal = input.pad.y >> 2u;
+    let ordinal = input.role_ordinal >> 2u;
     if run.fx != 0u && ordinal != 0u {
         let look = glyph_look(run.fx, ordinal - 1u);
         if look.alpha <= 0.0 {
@@ -200,7 +210,7 @@ fn vs_main(vertex: VsIn) -> VsOut {
         color.a = color.a * look.alpha;
         // Only the glyph's own fill takes the rainbow; its shadow and outline
         // keep their colours.
-        if look.color.w > 0.0 && (input.pad.y & 3u) == 0u {
+        if look.color.w > 0.0 && (input.role_ordinal & 3u) == 0u {
             color = vec4<f32>(srgb_to_linear3(look.color.rgb), color.a);
         }
     }
@@ -520,10 +530,9 @@ impl MotionClock {
     }
 }
 
-/// One glyph: 32 bytes, against the 60 a vertex-per-corner quad would cost.
-/// Extended linear scRGB author colors live out of line, indexed by the glyph
-/// arena slot and uploaded only for instances whose control carries
-/// [`INSTANCE_LINEAR_COLOR`].
+/// One glyph: 24 bytes, against the 60 a vertex-per-corner quad would cost.
+/// An sRGB author color uses one out-of-line word, and an extended linear
+/// scRGB color uses one `vec4<f32>` row, indexed by glyph arena slot.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(super) struct GlyphInstance {
@@ -533,15 +542,13 @@ pub(super) struct GlyphInstance {
     dim: u32,
     /// Atlas texel `x | y << 16`.
     uv: u32,
-    /// sRGB `a << 24 | r << 16 | g << 8 | b`, linearized in the shader. Only
-    /// read when [`INSTANCE_OWN_COLOR`] is set.
-    color: u32,
     /// `content | own-color | subpixel | linear-color | run << 4`.
     control: u32,
-    pad: [u32; 2],
+    /// Low two bits are the glyph's role; the rest name its ordinal in the run.
+    role_ordinal: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<GlyphInstance>() == 32);
+const _: () = assert!(std::mem::size_of::<GlyphInstance>() == 24);
 
 /// One text draw's presentation. 48 bytes; see the module docs.
 #[repr(C)]
@@ -663,7 +670,7 @@ fn text_layout_key() -> u64 {
             nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
             vertex,
         )
-        .min_size(LINEAR_COLOR_BYTES),
+        .min_size(GLYPH_COLOR_BYTES),
         nana_gpu::LogicalBinding::new(
             6,
             nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
@@ -714,9 +721,10 @@ pub(super) struct TextTargetGpu {
     /// draw's.
     instances: ManagedBuffer,
     instance_capacity: usize,
-    /// Optional linear scRGB per glyph, parallel to `instances`. Only slots
-    /// carrying [`INSTANCE_LINEAR_COLOR`] are ever written.
-    linear_colors: ManagedBuffer,
+    /// Optional authoring color per glyph, parallel to `instances`. A
+    /// non-linear own sRGB color writes its first word; an extended linear
+    /// scRGB color writes all four.
+    glyph_colors: ManagedBuffer,
     /// The draw-order index table, bound as the per-instance vertex buffer.
     indices: ManagedBuffer,
     index_capacity: usize,
@@ -846,7 +854,7 @@ impl TextGpu {
                     nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
                     vertex,
                 )
-                .min_size(LINEAR_COLOR_BYTES),
+                .min_size(GLYPH_COLOR_BYTES),
                 nana_gpu::LogicalBinding::new(
                     6,
                     nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
@@ -890,7 +898,7 @@ impl TextGpu {
                     // gets what it needs through the varyings.
                     storage_entry(3, wgpu::ShaderStages::VERTEX, INSTANCE_BYTES),
                     storage_entry(4, wgpu::ShaderStages::VERTEX_FRAGMENT, FX_WORD_BYTES),
-                    storage_entry(5, wgpu::ShaderStages::VERTEX, LINEAR_COLOR_BYTES),
+                    storage_entry(5, wgpu::ShaderStages::VERTEX, GLYPH_COLOR_BYTES),
                     storage_entry(
                         6,
                         wgpu::ShaderStages::FRAGMENT,
@@ -1245,10 +1253,17 @@ fn shade(input:VsOut)->TextShade {
     ) -> TextUploadBytes {
         let mut rebind = false;
         let physical_size = frame.physical_size;
+        let color_capacity = if frame.arena_capacity != 0 {
+            frame.arena_capacity
+        } else {
+            target.instance_capacity as u32
+        };
+        let mut motion = target.motion_seen.unwrap_or_default().words();
+        motion[3] = color_capacity;
         let globals = Globals {
             transform: orthographic(physical_size[0], physical_size[1]),
             contrast: self.contrast.to_gpu(),
-            motion: target.motion_seen.unwrap_or_default().words(),
+            motion,
             corner: [frame.corner_exponent, 0.0, 0.0, 0.0],
         };
         target.last_globals = Some(globals);
@@ -1274,14 +1289,14 @@ fn shade(input:VsOut)->TextShade {
                 target.instance_capacity,
                 Realloc::Unrecorded,
             );
-            LINEAR_COLORS.replace(
+            GLYPH_COLORS.replace(
                 device,
                 work,
-                &mut target.linear_colors,
+                &mut target.glyph_colors,
                 target.instance_capacity,
                 Realloc::Unrecorded,
             );
-            // `instances` and `linear-colors` are two physical GPU buffers.
+            // `instances` and `glyph-colors` are two physical GPU buffers.
             target.allocations += 2;
             rebind = true;
         }
@@ -1309,7 +1324,7 @@ fn shade(input:VsOut)->TextShade {
         // passes that read the buffers.
         let instance_bytes: &[u8] = bytemuck::cast_slice(frame.staging);
         let index_bytes: &[u8] = bytemuck::cast_slice(frame.index_staging);
-        let color_bytes: &[u8] = bytemuck::cast_slice(frame.linear_staging);
+        let color_bytes: &[u8] = bytemuck::cast_slice(frame.glyph_color_staging);
         let staged = (instance_bytes.len() + index_bytes.len() + color_bytes.len()) as u64;
         if staged == 0 {
             if target
@@ -1396,9 +1411,9 @@ fn shade(input:VsOut)->TextShade {
                     encoder,
                     &source,
                     at,
-                    frame.linear_writes,
-                    LINEAR_COLOR_BYTES,
-                    &target.linear_colors,
+                    frame.glyph_color_writes,
+                    COLOR_WORD_BYTES,
+                    &target.glyph_colors,
                 );
             }
         }
@@ -1492,7 +1507,8 @@ fn shade(input:VsOut)->TextShade {
         }
         target.motion_seen = Some(clock);
         if let Some(mut globals) = target.last_globals {
-            globals.motion = clock.words();
+            // `w` belongs to the color-buffer layout, not the clock.
+            globals.motion[..3].copy_from_slice(&clock.words()[..3]);
             target.last_globals = Some(globals);
             let bytes: &[u8; std::mem::size_of::<Globals>()] = bytemuck::bytes_of(&globals)
                 .try_into()
@@ -1574,8 +1590,10 @@ pub(super) struct FrameUpload<'a> {
     pub arena_capacity: u32,
     pub writes: &'a [ArenaWrite],
     pub staging: &'a [GlyphInstance],
-    pub linear_writes: &'a [ArenaWrite],
-    pub linear_staging: &'a [[f32; 4]],
+    /// Word offsets and contiguous staged words in the 20 B/slot color layout:
+    /// capacity packed-sRGB words followed by four linear words per slot.
+    pub glyph_color_writes: &'a [ArenaWrite],
+    pub glyph_color_staging: &'a [u32],
     /// Index slots the draw order must hold, likewise.
     pub order_capacity: u32,
     pub index_writes: &'a [ArenaWrite],
@@ -1713,16 +1731,19 @@ fn build_text_pipeline_desc(
 }
 
 const INSTANCE_BYTES: u64 = std::mem::size_of::<GlyphInstance>() as u64;
-const LINEAR_COLOR_BYTES: u64 = std::mem::size_of::<[f32; 4]>() as u64;
+const COLOR_WORD_BYTES: u64 = std::mem::size_of::<f32>() as u64;
+/// One packed-sRGB word per slot fills the first capacity words, then each
+/// slot has a four-word linear scRGB row: 4 + 16 bytes per slot in one
+/// storage buffer and one binding.
+const GLYPH_COLOR_BYTES: u64 = COLOR_WORD_BYTES * 5;
 const FX_WORD_BYTES: u64 = 4;
 const INITIAL_FX_WORDS: usize = 64;
 const INDEX_BYTES: u64 = std::mem::size_of::<u32>() as u64;
 
 const INSTANCES: BufferKind =
     BufferKind::storage("nana-ui.scene.text.instances", INSTANCE_BYTES).with_usage(READ_BACK);
-const LINEAR_COLORS: BufferKind =
-    BufferKind::storage("nana-ui.scene.text.linear-colors", LINEAR_COLOR_BYTES)
-        .with_usage(READ_BACK);
+const GLYPH_COLORS: BufferKind =
+    BufferKind::storage("nana-ui.scene.text.glyph-colors", GLYPH_COLOR_BYTES).with_usage(READ_BACK);
 const INDICES: BufferKind =
     BufferKind::vertex("nana-ui.scene.text.indices", INDEX_BYTES).with_usage(READ_BACK);
 /// The ring is sized in bytes.
@@ -1883,7 +1904,7 @@ impl TextTargetGpu {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> (Vec<GlyphInstance>, Vec<u32>, Vec<[f32; 4]>) {
+    ) -> (Vec<GlyphInstance>, Vec<u32>, Vec<GlyphColorRow>) {
         let read = |source: &wgpu::Buffer| {
             let size = source.size();
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1912,11 +1933,31 @@ impl TextTargetGpu {
                 .expect("mapped for reading")
                 .to_vec()
         };
-        (
-            bytemuck::pod_collect_to_vec(&read(&self.instances)),
-            bytemuck::pod_collect_to_vec(&read(&self.indices)),
-            bytemuck::pod_collect_to_vec(&read(&self.linear_colors)),
-        )
+        let instances: Vec<GlyphInstance> = bytemuck::pod_collect_to_vec(&read(&self.instances));
+        let indices: Vec<u32> = bytemuck::pod_collect_to_vec(&read(&self.indices));
+        let color_bytes = read(&self.glyph_colors);
+        let words = color_bytes
+            .chunks_exact(COLOR_WORD_BYTES as usize)
+            .map(|word| u32::from_ne_bytes(word.try_into().expect("one word")))
+            .collect::<Vec<_>>();
+        let capacity = self.instance_capacity;
+        let mut glyph_colors = vec![[0; 4]; capacity];
+        for (slot, row) in glyph_colors.iter_mut().enumerate() {
+            if instances
+                .get(slot)
+                .is_some_and(GlyphInstance::uses_linear_color)
+            {
+                let base = capacity + slot * 4;
+                row.copy_from_slice(words.get(base..base + 4).expect("linear color row"));
+            } else if instances
+                .get(slot)
+                .is_some_and(|instance| instance.control & INSTANCE_OWN_COLOR != 0)
+                && let Some(&packed) = words.get(slot)
+            {
+                row[0] = packed;
+            }
+        }
+        (instances, indices, glyph_colors)
     }
 
     pub(super) fn take_allocations(&mut self) -> usize {
@@ -1962,7 +2003,7 @@ impl TextTargetGpu {
         let mut target = Self {
             instances: INSTANCES.create(device, INITIAL_INSTANCES),
             instance_capacity: INITIAL_INSTANCES,
-            linear_colors: LINEAR_COLORS.create(device, INITIAL_INSTANCES),
+            glyph_colors: GLYPH_COLORS.create(device, INITIAL_INSTANCES),
             indices: INDICES.create(device, INITIAL_INSTANCES),
             index_capacity: INITIAL_INSTANCES,
             staging: STAGING.create(device, MIN_STAGING as usize),
@@ -2027,7 +2068,7 @@ impl TextTargetGpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: self.linear_colors.as_entire_binding(),
+                    resource: self.glyph_colors.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -2060,25 +2101,42 @@ impl TextTargetGpu {
 }
 
 impl GlyphInstance {
-    pub(super) fn new(
-        origin: [i32; 2],
-        size: [u32; 2],
-        texel: [u32; 2],
-        color: u32,
-        control: u32,
-    ) -> Self {
+    pub(super) fn new(origin: [i32; 2], size: [u32; 2], texel: [u32; 2], control: u32) -> Self {
         Self {
             origin,
             dim: (size[0] & 0xffff) | ((size[1] & 0xffff) << 16),
             uv: (texel[0] & 0xffff) | ((texel[1] & 0xffff) << 16),
-            color,
             control,
-            pad: [0; 2],
+            role_ordinal: 0,
+        }
+    }
+
+    pub(super) fn color_row(srgb: u32, control: u32, linear: Option<[f32; 4]>) -> GlyphColorRow {
+        if control & INSTANCE_LINEAR_COLOR != 0 {
+            linear
+                .map(|color| color.map(f32::to_bits))
+                .unwrap_or([0; 4])
+        } else if control & INSTANCE_OWN_COLOR != 0 {
+            [srgb, 0, 0, 0]
+        } else {
+            [0; 4]
         }
     }
 
     pub(super) fn uses_linear_color(&self) -> bool {
         self.control & INSTANCE_LINEAR_COLOR != 0
+    }
+
+    /// Words this glyph contributes to its 16-byte color row: four for an
+    /// extended linear scRGB color, one for packed sRGB, none for inheritance.
+    pub(super) fn side_color_words(&self) -> usize {
+        if self.uses_linear_color() {
+            4
+        } else if self.control & INSTANCE_OWN_COLOR != 0 {
+            1
+        } else {
+            0
+        }
     }
 
     /// Rebind this glyph to `run` without touching the geometry it resolved
@@ -2094,7 +2152,7 @@ impl GlyphInstance {
     /// Tag this instance with its [`ROLE_FILL`]..[`ROLE_SOLID`] role.
     pub(super) fn with_role(self, role: u32) -> Self {
         Self {
-            pad: [self.pad[0], (self.pad[1] & !ROLE_MASK) | (role & ROLE_MASK)],
+            role_ordinal: (self.role_ordinal & !ROLE_MASK) | (role & ROLE_MASK),
             ..self
         }
     }
@@ -2102,10 +2160,8 @@ impl GlyphInstance {
     /// Name the grapheme this instance draws, for its per-glyph presentation.
     pub(super) fn with_ordinal(self, ordinal: u32) -> Self {
         Self {
-            pad: [
-                self.pad[0],
-                (self.pad[1] & ROLE_MASK) | (ordinal.saturating_add(1).min(u32::MAX >> 2) << 2),
-            ],
+            role_ordinal: (self.role_ordinal & ROLE_MASK)
+                | (ordinal.saturating_add(1).min(u32::MAX >> 2) << 2),
             ..self
         }
     }
@@ -2113,12 +2169,12 @@ impl GlyphInstance {
     /// A solid quad — an underline, a strikeout — samples no atlas, so it
     /// keeps its rectangle when the atlas moves.
     pub(super) fn is_solid(&self) -> bool {
-        self.pad[1] & ROLE_MASK == ROLE_SOLID && self.dim != 0
+        self.role_ordinal & ROLE_MASK == ROLE_SOLID && self.dim != 0
     }
 
     #[cfg(test)]
     pub(super) fn role(&self) -> u32 {
-        self.pad[1] & ROLE_MASK
+        self.role_ordinal & ROLE_MASK
     }
 
     /// Re-point this glyph at the rectangle its atlas handle now names.
@@ -2159,9 +2215,8 @@ impl GlyphInstance {
         origin: [0, 0],
         dim: 0,
         uv: 0,
-        color: 0,
         control: 0,
-        pad: [0; 2],
+        role_ordinal: 0,
     };
 }
 
