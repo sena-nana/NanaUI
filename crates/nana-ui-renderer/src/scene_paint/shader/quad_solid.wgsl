@@ -306,17 +306,23 @@ fn solid_fs_main(
     var polygon_cover = 1.0;
     if ((paint.flags & PAINT_POLYGON) != 0u) {
         let scale = max(input.scale, vec2(0.0001));
+        let polygon_count = quad_paint_polygon_count(paint);
+        let polygon = quad_paint_polygon_rows(paint);
         let edge = polygon_edge_distance(
             local_uv,
-            paint.polygon_count,
-            paint.poly0,
-            paint.poly1,
-            paint.poly2,
-            paint.poly3,
+            polygon_count,
+            polygon[0],
+            polygon[1],
+            polygon[2],
+            polygon[3],
             local_dx / scale,
             local_dy / scale,
         );
-        polygon_cover = clamp(0.5 - select(edge, -edge, point_in_polygon(local_uv, paint)), 0.0, 1.0);
+        polygon_cover = clamp(
+            0.5 - select(edge, -edge, point_in_polygon(local_uv, polygon_count, polygon)),
+            0.0,
+            1.0,
+        );
         if polygon_cover <= 0.0 {
             discard;
         }

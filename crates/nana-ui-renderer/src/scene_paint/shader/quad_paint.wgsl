@@ -29,15 +29,18 @@ fn apply_color_filter(color: vec4<f32>, paint: QuadPaintData) -> vec4<f32> {
     );
 }
 
-fn point_in_polygon(local: vec2<f32>, paint: QuadPaintData) -> bool {
+fn point_in_polygon(
+    local: vec2<f32>,
+    count: u32,
+    polygon: array<vec4<f32>, 4>,
+) -> bool {
     // `verts` holds eight points; the CPU caps the count there too.
-    let count = min(paint.polygon_count, 8u);
     if (count < 3u) {
         return true;
     }
     var verts = array<vec2<f32>, 8>(
-        paint.poly0.xy, paint.poly0.zw, paint.poly1.xy, paint.poly1.zw,
-        paint.poly2.xy, paint.poly2.zw, paint.poly3.xy, paint.poly3.zw,
+        polygon[0].xy, polygon[0].zw, polygon[1].xy, polygon[1].zw,
+        polygon[2].xy, polygon[2].zw, polygon[3].xy, polygon[3].zw,
     );
     var inside = false;
     var j = count - 1u;

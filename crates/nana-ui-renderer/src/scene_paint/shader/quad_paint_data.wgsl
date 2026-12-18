@@ -23,6 +23,8 @@ struct QuadPaintData {
     grad_stop_count: u32,
     mask_stop_count: u32,
     mask_angle: f32,
+    // Low 4 bits hold the vertex count; polygon clips use the high bits as
+    // their first row in `quad_paint_polygons`.
     polygon_count: u32,
     url_tex_index: u32,
     url_fit: u32,
@@ -45,10 +47,6 @@ struct QuadPaintData {
     border_styles: u32,
     filter_invert: f32,
     filter_opacity: f32,
-    poly0: vec4<f32>,
-    poly1: vec4<f32>,
-    poly2: vec4<f32>,
-    poly3: vec4<f32>,
     url_dest: vec4<f32>,
     outline_color: vec4<f32>,
     border_color_right: vec4<f32>,

@@ -33,6 +33,7 @@ pub(in crate::scene_paint) fn quad_shader() -> String {
         super::wgsl::VERTEX,
         super::wgsl::QUAD_PAINT_DATA,
         super::wgsl::QUAD_PAINT_STOPS,
+        super::wgsl::QUAD_PAINT_POLYGONS,
         super::wgsl::QUAD_PAINT,
         super::wgsl::QUAD_SOLID,
     ])
@@ -52,9 +53,13 @@ pub(super) const PAINT_STOPS: BufferKind = BufferKind::storage(
     "nana-ui.scene.quad.paint_stops",
     std::mem::size_of::<f32>() as u64,
 );
-/// Both buffers share one shrink window, counted while either is at least
-/// four times its fit. When it elapses both are snapped to their fit, the
-/// one inside its slack included.
+pub(super) const PAINT_POLYGONS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.quad.paint_polygons",
+    std::mem::size_of::<[f32; 4]>() as u64,
+);
+/// The instance buffer and the three paint tables share one shrink window,
+/// counted while any is oversized. When it elapses they are snapped to their
+/// fits, those inside their slack included.
 const INSTANCE_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_INSTANCES,
     slack: Slack::AtLeast(4),
@@ -66,6 +71,11 @@ pub(super) const PAINT_CAPACITY: CapacityPolicy = CapacityPolicy {
 pub(super) const INITIAL_PAINT_STOPS: usize = 16;
 pub(super) const PAINT_STOP_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_PAINT_STOPS,
+    slack: Slack::AtLeast(4),
+};
+pub(super) const INITIAL_PAINT_POLYGONS: usize = 4;
+pub(super) const PAINT_POLYGON_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_PAINT_POLYGONS,
     slack: Slack::AtLeast(4),
 };
 pub(super) const PAINT_GRADIENT: u32 = 1;
@@ -112,6 +122,11 @@ pub(super) fn quad_layout_key() -> u64 {
             LogicalBindingType::StorageBuffer { read_only: true },
             QUAD_FRAGMENT,
         ),
+        LogicalBinding::new(
+            5,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            QUAD_FRAGMENT,
+        ),
     ])
     .expect("quad table")
     .layout_key()
@@ -124,6 +139,7 @@ pub(in crate::scene_paint) struct QuadBucketSpan {
     pub(super) instances: BufferSpan,
     pub(super) paint: BufferSpan,
     pub(super) paint_stops: BufferSpan,
+    pub(super) paint_polygons: BufferSpan,
 }
 
 #[derive(Default)]
@@ -209,6 +225,7 @@ impl QuadPipeline {
                 super::wgsl::VERTEX,
                 super::wgsl::QUAD_PAINT_DATA,
                 super::wgsl::QUAD_PAINT_STOPS,
+                super::wgsl::QUAD_PAINT_POLYGONS,
                 super::wgsl::QUAD_PAINT,
                 super::wgsl::QUAD_SOLID,
             ]
@@ -263,6 +280,11 @@ impl QuadPipeline {
                 LogicalBinding::new(3, LogicalBindingType::Sampler, QUAD_FRAGMENT),
                 LogicalBinding::new(
                     4,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    QUAD_FRAGMENT,
+                ),
+                LogicalBinding::new(
+                    5,
                     LogicalBindingType::StorageBuffer { read_only: true },
                     QUAD_FRAGMENT,
                 ),
@@ -324,6 +346,16 @@ impl QuadPipeline {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             })
         };
@@ -355,6 +387,12 @@ impl QuadPipeline {
         let paint = RetainedBuffer::new(device, PAINT, PAINT_CAPACITY, Realloc::Recorded);
         let paint_stops =
             RetainedBuffer::new(device, PAINT_STOPS, PAINT_STOP_CAPACITY, Realloc::Recorded);
+        let paint_polygons = RetainedBuffer::new(
+            device,
+            PAINT_POLYGONS,
+            PAINT_POLYGON_CAPACITY,
+            Realloc::Recorded,
+        );
         let instances =
             RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded);
         let fallback_bind_group = Some(self.create_url_bind_group_with(
@@ -362,6 +400,7 @@ impl QuadPipeline {
             uniforms.buffer(),
             paint.buffer(),
             paint_stops.buffer(),
+            paint_polygons.buffer(),
             &self.url_view,
             &self.url_sampler,
         ));
@@ -370,6 +409,7 @@ impl QuadPipeline {
             bound_paint: 1,
             paint,
             paint_stops,
+            paint_polygons,
             fallback_bind_group,
             url_bind_groups: HashMap::new(),
             instances,
@@ -381,10 +421,12 @@ impl QuadPipeline {
             instance_arena: SpanArena::default(),
             paint_arena: SpanArena::default(),
             paint_stop_arena: SpanArena::default(),
+            paint_polygon_arena: SpanArena::default(),
             static_paint_end: 1,
             stage: QuadStage::default(),
             scratch_paint_headers: Vec::new(),
             scratch_paint_stops: Vec::new(),
+            scratch_paint_polygons: Vec::new(),
             urls_dirty: true,
             motion_ids: (0, 0),
             bounds_motion_id: 0,
@@ -908,21 +950,26 @@ impl QuadPipeline {
         target
             .uniforms
             .write_if_changed(queue, gpu_work, uniform_bytes);
-        // The instance buffer keeps the shrink window the two share.
+        // The instance buffer keeps the shrink window the paint tables share.
         if target.instances.is_empty() {
-            // A target drawing no quad is fitted as one needing no row of
-            // either buffer, whatever paint rows are still pending.
-            if target
-                .instances
-                .tick_idle(target.paint.above_floor() || target.paint_stops.above_floor())
-            {
+            // A target drawing no quad is fitted as one needing no row of any
+            // paint table, whatever rows are still pending.
+            if target.instances.tick_idle(
+                target.paint.above_floor()
+                    || target.paint_stops.above_floor()
+                    || target.paint_polygons.above_floor(),
+            ) {
                 target.resize_buffers(device, 0, 0, Resize::SnapToFit, gpu_work);
                 self.rebuild_url_bind_groups(target, device, url_cache);
             }
             return;
         }
         let (instances, paint) = (target.instances.len(), target.paint.len());
-        let resize = if target.instances.tick_shrink(target.paint.oversized()) {
+        let resize = if target.instances.tick_shrink(
+            target.paint.oversized()
+                || target.paint_stops.oversized()
+                || target.paint_polygons.oversized(),
+        ) {
             Resize::SnapToFit
         } else {
             Resize::GrowOnly
@@ -934,6 +981,9 @@ impl QuadPipeline {
         }
         if target.paint_stops.pending() != target.paint_stops.uploaded() {
             target.paint_stops.upload(queue, gpu_work);
+        }
+        if target.paint_polygons.pending() != target.paint_polygons.uploaded() {
+            target.paint_polygons.upload(queue, gpu_work);
         }
         self.rebuild_url_bind_groups(target, device, url_cache);
         if let Some(work) = gpu_work {
@@ -973,6 +1023,7 @@ impl QuadPipeline {
         let inst_dirty = !target.instances.is_current();
         let paint_dirty = !target.paint.is_current();
         let stops_dirty = !target.paint_stops.is_current();
+        let polygons_dirty = !target.paint_polygons.is_current();
         if inst_dirty {
             target.instances.upload(queue, gpu_work);
         }
@@ -982,11 +1033,14 @@ impl QuadPipeline {
         if stops_dirty {
             target.paint_stops.upload(queue, gpu_work);
         }
+        if polygons_dirty {
+            target.paint_polygons.upload(queue, gpu_work);
+        }
         if target.urls_dirty || target.bound_paint != target.binding_generation {
             self.rebuild_url_bind_groups(target, device, url_cache);
             target.urls_dirty = false;
         }
-        if (inst_dirty || paint_dirty || stops_dirty)
+        if (inst_dirty || paint_dirty || stops_dirty || polygons_dirty)
             && let Some(work) = gpu_work
         {
             work.record_batch_rebuild();
@@ -1098,9 +1152,10 @@ pub(in crate::scene_paint) struct QuadPipelineTarget {
     pub(super) uniforms: ShadowUniform<{ std::mem::size_of::<Uniforms>() }>,
     pub(super) paint: RetainedBuffer<GpuQuadPaint>,
     pub(super) paint_stops: RetainedBuffer<f32>,
+    pub(super) paint_polygons: RetainedBuffer<[f32; 4]>,
     pub(super) fallback_bind_group: Option<wgpu::BindGroup>,
     pub(super) url_bind_groups: HashMap<String, wgpu::BindGroup>,
-    /// The generation of the paint buffer those bind groups name.
+    /// The generation of the paint tables those bind groups name.
     pub(super) bound_paint: u64,
     /// Keeps the shrink window it shares with `paint`.
     pub(super) instances: RetainedBuffer<SolidInstance>,
@@ -1112,10 +1167,12 @@ pub(in crate::scene_paint) struct QuadPipelineTarget {
     pub(super) instance_arena: SpanArena,
     pub(super) paint_arena: SpanArena,
     pub(super) paint_stop_arena: SpanArena,
+    pub(super) paint_polygon_arena: SpanArena,
     pub(super) static_paint_end: u32,
     pub(super) stage: QuadStage,
     scratch_paint_headers: Vec<GpuQuadPaint>,
     scratch_paint_stops: Vec<f32>,
+    scratch_paint_polygons: Vec<[f32; 4]>,
     pub(super) urls_dirty: bool,
     pub(super) motion_ids: (u32, u32),
     pub(super) bounds_motion_id: u32,
@@ -1142,6 +1199,7 @@ impl QuadPipelineTarget {
         self.instances.begin_frame();
         self.paint.begin_frame();
         self.paint_stops.begin_frame();
+        self.paint_polygons.begin_frame();
         self.paint.push(GpuQuadPaint::zeroed());
         self.paint_intern.clear();
         self.pending_urls.clear();
@@ -1150,6 +1208,7 @@ impl QuadPipelineTarget {
         self.instance_arena.reset();
         self.paint_arena.reset();
         self.paint_stop_arena.reset();
+        self.paint_polygon_arena.reset();
         self.static_paint_end = 1;
         self.stage.active = false;
         self.stage.instances.clear();
@@ -1168,6 +1227,7 @@ impl QuadPipelineTarget {
         self.instance_arena.reset();
         self.paint_arena.reset();
         self.paint_stop_arena.reset();
+        self.paint_polygon_arena.reset();
         self.static_paint_end = self.paint.len() as u32;
         self.urls_dirty = true;
     }
@@ -1185,11 +1245,21 @@ impl QuadPipelineTarget {
     pub(in crate::scene_paint) fn commit_stage(&mut self, prev: QuadBucketSpan) -> QuadBucketSpan {
         self.stage.active = false;
         self.scratch_paint_stops.clear();
+        self.scratch_paint_polygons.clear();
         self.scratch_paint_headers.clear();
         for paint in &self.stage.paints {
-            self.scratch_paint_headers
-                .push(push_gpu_paint(paint, &mut self.scratch_paint_stops));
+            self.scratch_paint_headers.push(push_gpu_paint(
+                paint,
+                &mut self.scratch_paint_stops,
+                &mut self.scratch_paint_polygons,
+            ));
         }
+        let paint_polygon_span = self.paint_polygon_arena.commit(
+            self.paint_polygons.pending_mut(),
+            [0.0; 4],
+            prev.paint_polygons,
+            &self.scratch_paint_polygons,
+        );
         let paint_stop_span = self.paint_stop_arena.commit(
             self.paint_stops.pending_mut(),
             0.0,
@@ -1197,6 +1267,12 @@ impl QuadPipelineTarget {
             &self.scratch_paint_stops,
         );
         for paint in &mut self.scratch_paint_headers {
+            let polygon_count = paint.polygon_count & 0x0f;
+            if polygon_count >= 3 {
+                let polygon_start = paint.polygon_count >> 4;
+                paint.polygon_count =
+                    ((paint_polygon_span.start + polygon_start) << 4) | polygon_count;
+            }
             if paint.grad_stop_count != 0 {
                 paint.grad_stop_start = (paint.grad_stop_start & 0x7fff_ffff)
                     + paint_stop_span.start
@@ -1277,12 +1353,14 @@ impl QuadPipelineTarget {
                 instances: inst_span,
                 paint: paint_span,
                 paint_stops: paint_stop_span,
+                paint_polygons: paint_polygon_span,
             },
         );
         QuadBucketSpan {
             instances: inst_span,
             paint: paint_span,
             paint_stops: paint_stop_span,
+            paint_polygons: paint_polygon_span,
         }
     }
 
@@ -1302,12 +1380,16 @@ impl QuadPipelineTarget {
         }
         self.paint_arena.release(span.paint);
         self.paint_stop_arena.release(span.paint_stops);
+        self.paint_polygon_arena.release(span.paint_polygons);
     }
 
     pub(in crate::scene_paint) fn needs_compact(&self) -> bool {
         self.instance_arena.needs_compact(self.instances.len())
             || self.paint_arena.needs_compact(self.paint.len())
             || self.paint_stop_arena.needs_compact(self.paint_stops.len())
+            || self
+                .paint_polygon_arena
+                .needs_compact(self.paint_polygons.len())
     }
 
     pub(super) fn current_instance_len(&self) -> usize {
@@ -1337,6 +1419,7 @@ impl QuadPipelineTarget {
             solid::intern_paint(
                 self.paint.pending_mut(),
                 self.paint_stops.pending_mut(),
+                self.paint_polygons.pending_mut(),
                 &mut self.paint_intern,
                 paint,
             )
@@ -1452,9 +1535,9 @@ impl QuadPipelineTarget {
         self.binding_generation
     }
 
-    /// Bring each buffer to what a frame needing `instances` and `paint`
-    /// rows is given under `resize`. On a snap, the room the vectors beside
-    /// each buffer hold past its new capacity goes with it.
+    /// Bring each buffer to what a frame needing `instances` and the pending
+    /// paint-table rows is given under `resize`. On a snap, the room the
+    /// vectors beside each buffer hold past its new capacity goes with it.
     pub(super) fn resize_buffers(
         &mut self,
         device: &wgpu::Device,
@@ -1474,7 +1557,11 @@ impl QuadPipelineTarget {
         let stops_replaced = self
             .paint_stops
             .resize(device, gpu_work, paint_stops, resize);
-        if paint_replaced || stops_replaced {
+        let paint_polygons = self.paint_polygons.len();
+        let polygons_replaced =
+            self.paint_polygons
+                .resize(device, gpu_work, paint_polygons, resize);
+        if paint_replaced || stops_replaced || polygons_replaced {
             self.binding_generation = self.binding_generation.wrapping_add(1).max(1);
         }
         if paint_replaced && resize == Resize::SnapToFit {
