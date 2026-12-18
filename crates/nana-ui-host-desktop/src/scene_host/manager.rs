@@ -1,7 +1,9 @@
 //! Core `WindowManager` lifecycle, image-target index, program context, and command routing.
 
 use super::*;
-use crate::runtime_host::{with_notifications, with_windows_surface_instance};
+use crate::runtime_host::with_notifications;
+#[cfg(target_os = "windows")]
+use crate::runtime_host::with_windows_surface_instance;
 use crate::winit_input::{ScreenSpace, system_appearance_from_winit};
 use nana_ui_renderer::__framework::{
     new_program_context, pack_linear, program_context_with_content_zoom,
