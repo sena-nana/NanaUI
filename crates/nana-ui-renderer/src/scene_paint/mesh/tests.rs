@@ -40,8 +40,9 @@ fn one_segment_emits_one_instance() {
         instances[0].packed_caps,
         pack_caps(StrokeCap::Round, StrokeCap::Round)
     );
-    assert_eq!(instances[0].affine, IDENTITY_AFFINE);
-    assert_eq!(std::mem::size_of::<MeshInstance>(), 88);
+    assert_eq!(instances[0].transform_index, 0);
+    assert_eq!(instances[0].motion_index, 0);
+    assert_eq!(std::mem::size_of::<MeshInstance>(), 56);
     let pad = 2.0 + STROKE_AA_FRINGE;
     let corner = covering_corner(
         instances[0].p0,
@@ -155,11 +156,9 @@ fn affine_scales_radius_and_moves_endpoints() {
         [1.0, 1.0, 1.0, 1.0],
     );
     let affine = [2.0, 0.0, 0.0, 2.0, 5.0, 7.0];
-    apply_affine_to_instances(&mut instances, 0, affine);
     assert_eq!(instances[0].p0, [0.0, 0.0]);
     assert_eq!(instances[0].p1, [4.0, 0.0]);
     assert_eq!(instances[0].radii, [1.0, 1.0]);
-    assert_eq!(instances[0].affine, affine);
     let world0 = transform_point(affine, instances[0].p0[0], instances[0].p0[1]);
     let world1 = transform_point(affine, instances[0].p1[0], instances[0].p1[1]);
     assert!((world0[0] - 5.0).abs() < 1e-5);
@@ -189,11 +188,9 @@ fn affine_non_uniform_scale_covers_the_stretched_ellipse() {
     );
     // Local disc r=1; affine maps it to ellipse 2 × 0.5, not a min-axis disc.
     let affine = [2.0, 0.0, 0.0, 0.5, 5.0, 7.0];
-    apply_affine_to_instances(&mut instances, 0, affine);
     assert_eq!(instances[0].p0, [0.0, 0.0]);
     assert_eq!(instances[0].p1, [4.0, 0.0]);
     assert_eq!(instances[0].radii, [1.0, 1.0]);
-    assert_eq!(instances[0].affine, affine);
     let inv = invert_affine(affine).expect("invert");
     // Local (−0.5, 0) is inside the start disc; world (4, 7) is outside a
     // baked min-axis disc of 0.5.
@@ -257,11 +254,9 @@ fn affine_rotation_does_not_change_radius() {
     // 90° CCW: (x, y) -> (-y, x). Rotation lives in the affine; local
     // radii stay 1 so isotropic scale of the disc is unchanged.
     let affine = [0.0, 1.0, -1.0, 0.0, 0.0, 0.0];
-    apply_affine_to_instances(&mut instances, 0, affine);
     assert_eq!(instances[0].p0, [0.0, 0.0]);
     assert_eq!(instances[0].p1, [4.0, 0.0]);
     assert_eq!(instances[0].radii, [1.0, 1.0]);
-    assert_eq!(instances[0].affine, affine);
     let world1 = transform_point(affine, instances[0].p1[0], instances[0].p1[1]);
     assert!((world1[0]).abs() < 1e-5);
     assert!((world1[1] - 4.0).abs() < 1e-5);
@@ -1846,9 +1841,9 @@ fn the_stroke_and_clip_buffers_are_replaced_and_written_only_as_frames_need() {
     assert_eq!(
         trace,
         [
-            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 8192; write vertex/180224 0+176000; write storage/8192 0+6400; batch rebuilt",
+            "grow x1: write uniform/80 0+80; replace nana-ui.scene.triangle.instances 114688; replace nana-ui.scene.triangle.clips 8192; write vertex/114688 0+112000; write storage/8192 0+6400; batch rebuilt",
             "grow x1: ",
-            "tint x1: write vertex/180224 0+64; batch rebuilt",
+            "tint x1: write vertex/114688 0+64; batch rebuilt",
             "tint x1: ",
             "clip x1: write storage/8192 0+64; batch rebuilt",
             "clip x1: ",
@@ -1856,24 +1851,24 @@ fn the_stroke_and_clip_buffers_are_replaced_and_written_only_as_frames_need() {
             "resized x1: ",
             "minus zero x2: ",
             "plus zero x1: ",
-            "nan x1: write uniform/80 0+80; write vertex/180224 0+176000; write storage/8192 0+64; batch rebuilt",
-            "nan x2: batch rebuilt",
+            "nan x1: write uniform/80 0+80; write vertex/114688 0+112000; write storage/8192 0+64; write storage/256 0+32; batch rebuilt",
+            "nan x2: ",
             "empty x2: ",
-            "again x1: write vertex/180224 0+176000; write storage/8192 0+6400; batch rebuilt",
+            "again x1: write vertex/114688 0+112000; write storage/8192 0+6400; batch rebuilt",
             "again x1: ",
-            "fewer clips x1: write vertex/180224 128+175872; batch rebuilt",
+            "fewer clips x1: write vertex/114688 64+111936; batch rebuilt",
             "fewer clips x118: ",
             "fewer clips x1: replace nana-ui.scene.triangle.clips 1024; write storage/1024 0+64; batch rebuilt",
             "fewer clips x1: ",
             "fewer strokes x1: batch rebuilt",
             "fewer strokes x118: ",
-            "fewer strokes x1: replace nana-ui.scene.triangle.instances 22528; write vertex/22528 0+880; batch rebuilt",
+            "fewer strokes x1: replace nana-ui.scene.triangle.instances 14336; write vertex/14336 0+560; batch rebuilt",
             "fewer strokes x1: ",
-            "grow again x1: replace nana-ui.scene.triangle.instances 180224; replace nana-ui.scene.triangle.clips 8192; write vertex/180224 0+176000; write storage/8192 0+6400; batch rebuilt",
+            "grow again x1: replace nana-ui.scene.triangle.instances 114688; replace nana-ui.scene.triangle.clips 8192; write vertex/114688 0+112000; write storage/8192 0+6400; batch rebuilt",
             "idle x119: ",
-            "idle x1: replace nana-ui.scene.triangle.instances 22528; replace nana-ui.scene.triangle.clips 1024",
+            "idle x1: replace nana-ui.scene.triangle.instances 14336; replace nana-ui.scene.triangle.clips 1024",
             "idle x1: ",
-            "after idle x1: write vertex/22528 0+880; write storage/1024 0+64; batch rebuilt",
+            "after idle x1: write vertex/14336 0+560; write storage/1024 0+64; batch rebuilt",
             "after idle x1: ",
         ]
     );
@@ -1954,7 +1949,7 @@ fn the_gradient_and_path_instance_buffers_are_replaced_and_written_only_as_frame
             "plus zero stop x1: ",
             "nan origin x1: write vertex/4096 0+2560",
             "nan origin x2: ",
-            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 45056; replace nana-ui.scene.triangle.clips 2048; write vertex/45056 0+26400; write storage/2048 0+1344; batch rebuilt",
+            "with strokes x1: write vertex/4096 0+2560; replace nana-ui.scene.triangle.instances 28672; replace nana-ui.scene.triangle.clips 2048; write vertex/28672 0+16800; write storage/2048 0+1344; batch rebuilt",
             "with strokes x1: ",
             "empty x2: ",
             "again x1: write storage/3072 0+1920; write storage/2048 0+1600; write vertex/4096 0+2560; write storage/2048 0+64; batch rebuilt",
@@ -3103,7 +3098,7 @@ fn path_colors_follow_slots_through_compaction() {
     use nana_ui_scene::{PathMesh, PathVertex, SceneRect};
 
     let (device, queue) = crate::test_gpu::device();
-    let mut pipeline =
+    let pipeline =
         MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
     let mut target = pipeline.new_target(&device);
     let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
@@ -3224,7 +3219,7 @@ fn path_colors_paint_through_the_device_policy_layout() {
     let gpu = crate::test_gpu::context();
     let policy = gpu.policy();
     let (device, queue) = crate::test_gpu::device();
-    let mut pipeline = MeshPipeline::new_with_policy(
+    let pipeline = MeshPipeline::new_with_policy(
         &device,
         wgpu::TextureFormat::Rgba8Unorm,
         Some(policy),
@@ -3283,4 +3278,361 @@ fn path_colors_paint_through_the_device_policy_layout() {
             "the policy layout must paint the same colours: {pixel:?}"
         );
     }
+}
+
+#[test]
+fn stroke_transforms_and_motions_are_shared_rows() {
+    use crate::gpu_work::{BufferEvent, GpuWorkSink};
+    use nana_ui_scene::StrokeCap;
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let style = || StrokeStyle {
+        width: 2.0,
+        widths: &[],
+        cap: StrokeCap::Round,
+        dash: &[],
+        dash_offset: 0.0,
+        colors: &[],
+    };
+    let push = |target: &mut MeshPipelineTarget, affine: [f32; 6]| {
+        target
+            .push_stroke_with_path_length(
+                &[[0.0, 0.0], [4.0, 0.0], [8.0, 0.0]],
+                style(),
+                affine,
+                [1.0, 0.5, 0.25, 1.0],
+                1.0,
+                FragmentClip::PASS,
+                0.0,
+            )
+            .expect("stroke pushed")
+    };
+
+    target.begin_frame();
+    // With no motion ids a stray origin is ignored, so an identity affine
+    // takes implicit row 0 without touching either table.
+    target.set_motion((0, 0), [9.0, 9.0]);
+    push(&mut target, IDENTITY_AFFINE);
+    assert!(target.transforms.pending().is_empty());
+    assert!(target.motions.pending().is_empty());
+    assert!(
+        target
+            .instances
+            .pending()
+            .iter()
+            .all(|instance| instance.transform_index == 0 && instance.motion_index == 0)
+    );
+
+    target.set_motion((0, 0), [0.0, 0.0]);
+    let shifted = [1.0, 0.0, 0.0, 1.0, 12.0, -4.0];
+    push(&mut target, shifted);
+    push(&mut target, shifted);
+    push(&mut target, [1.0, 0.0, 0.0, 1.0, 20.0, 0.0]);
+    assert_eq!(target.transforms.pending().len(), 2);
+    assert_eq!(
+        target.transforms.pending()[0],
+        GpuStrokeTransform {
+            abcd: [1.0, 0.0, 0.0, 1.0],
+            ef_origin: [12.0, -4.0, 0.0, 0.0],
+        }
+    );
+
+    // A motion state stores its origin in the transform row and its ids in
+    // a shared motion row.
+    target.set_motion((7, 3), [1.5, -2.5]);
+    push(&mut target, IDENTITY_AFFINE);
+    assert_eq!(target.transforms.pending().len(), 3);
+    assert_eq!(
+        target.transforms.pending()[2],
+        GpuStrokeTransform {
+            abcd: [1.0, 0.0, 0.0, 1.0],
+            ef_origin: [0.0, 0.0, 1.5, -2.5],
+        }
+    );
+    assert_eq!(target.motions.pending(), &[GpuStrokeMotion { ids: [7, 3] }]);
+
+    let instances = target.instances.pending();
+    assert_eq!(instances.len(), 10, "five strokes of two segments");
+    assert_eq!(
+        instances
+            .iter()
+            .map(|instance| instance.transform_index)
+            .collect::<Vec<_>>(),
+        [0, 0, 1, 1, 1, 1, 2, 2, 3, 3]
+    );
+    assert_eq!(
+        instances
+            .iter()
+            .map(|instance| instance.motion_index)
+            .collect::<Vec<_>>(),
+        [0, 0, 0, 0, 0, 0, 0, 0, 1, 1]
+    );
+
+    // Opacity-only motion ignores the origin too: the identity affine stays
+    // on implicit row 0 while the ids get a motion row.
+    target.set_motion((0, 5), [4.0, -4.0]);
+    push(&mut target, IDENTITY_AFFINE);
+    assert_eq!(target.transforms.pending().len(), 3);
+    assert_eq!(
+        target.motions.pending(),
+        &[
+            GpuStrokeMotion { ids: [7, 3] },
+            GpuStrokeMotion { ids: [0, 5] },
+        ]
+    );
+    let tail = &target.instances.pending()[10..];
+    assert_eq!(tail.len(), 2);
+    assert!(tail.iter().all(|instance| instance.transform_index == 0));
+    assert!(tail.iter().all(|instance| instance.motion_index == 2));
+
+    // 12 segments: 672 B of instances + 96 B of shared transforms + 16 B of
+    // shared motion ids, where each segment used to carry an 88-byte row.
+    let work = GpuWorkSink::new();
+    pipeline.upload(
+        &mut target,
+        &device,
+        &queue,
+        &url_cache,
+        [64, 64],
+        1.0,
+        Some(&work),
+    );
+    let events = work.buffer_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            BufferEvent::Write { usage, size: 256, offset: 0, len: 96 }
+                if usage.contains(wgpu::BufferUsages::STORAGE)
+        )),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            BufferEvent::Write { usage, size: 32, offset: 0, len: 16 }
+                if usage.contains(wgpu::BufferUsages::STORAGE)
+        )),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            BufferEvent::Write { usage, size: 14336, offset: 0, len: 672 }
+                if usage.contains(wgpu::BufferUsages::VERTEX)
+        )),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn staged_stroke_transforms_and_motions_remap_and_reuse_their_rows() {
+    use nana_ui_scene::StrokeCap;
+
+    let (device, _) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let style = || StrokeStyle {
+        width: 2.0,
+        widths: &[],
+        cap: StrokeCap::Round,
+        dash: &[],
+        dash_offset: 0.0,
+        colors: &[],
+    };
+    let push = |target: &mut MeshPipelineTarget, affine: [f32; 6]| {
+        target
+            .push_stroke_with_path_length(
+                &[[0.0, 0.0], [4.0, 0.0], [8.0, 0.0]],
+                style(),
+                affine,
+                [1.0; 4],
+                1.0,
+                FragmentClip::PASS,
+                0.0,
+            )
+            .expect("stroke pushed")
+    };
+    let stage_bit = 1u32 << 31;
+
+    target.begin_frame();
+    target.begin_stage();
+    target.set_motion((0, 0), [0.0, 0.0]);
+    push(&mut target, [1.0, 0.0, 0.0, 1.0, 5.0, 0.0]);
+    push(&mut target, [1.0, 0.0, 0.0, 1.0, 5.0, 0.0]);
+    target.set_motion((3, 4), [1.0, 2.0]);
+    push(&mut target, [2.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(target.stage.transforms.len(), 2);
+    assert_eq!(target.stage.motions.len(), 1);
+    assert_eq!(
+        target
+            .stage
+            .instances
+            .iter()
+            .map(|instance| instance.transform_index)
+            .collect::<Vec<_>>(),
+        [
+            stage_bit,
+            stage_bit,
+            stage_bit,
+            stage_bit,
+            stage_bit | 1,
+            stage_bit | 1
+        ]
+    );
+    assert_eq!(
+        target
+            .stage
+            .instances
+            .iter()
+            .map(|instance| instance.motion_index)
+            .collect::<Vec<_>>(),
+        [0, 0, 0, 0, stage_bit, stage_bit]
+    );
+
+    let first = target.commit_stage(MeshBucketSpan::default());
+    assert_eq!((first.transforms.start, first.transforms.len), (0, 2));
+    assert_eq!((first.motions.start, first.motions.len), (0, 1));
+    assert_eq!(
+        target
+            .instances
+            .pending()
+            .iter()
+            .map(|instance| instance.transform_index)
+            .collect::<Vec<_>>(),
+        [1, 1, 1, 1, 2, 2]
+    );
+    assert_eq!(
+        target
+            .instances
+            .pending()
+            .iter()
+            .map(|instance| instance.motion_index)
+            .collect::<Vec<_>>(),
+        [0, 0, 0, 0, 1, 1]
+    );
+    assert_eq!(
+        target.transforms.pending(),
+        &[
+            GpuStrokeTransform {
+                abcd: [1.0, 0.0, 0.0, 1.0],
+                ef_origin: [5.0, 0.0, 0.0, 0.0],
+            },
+            GpuStrokeTransform {
+                abcd: [2.0, 0.0, 0.0, 1.0],
+                ef_origin: [0.0, 0.0, 1.0, 2.0],
+            },
+        ]
+    );
+    assert_eq!(target.motions.pending(), &[GpuStrokeMotion { ids: [3, 4] }]);
+
+    // A rebuilt bucket reuses its previous spans and row indices.
+    target.begin_stage();
+    target.set_motion((3, 4), [1.0, 2.0]);
+    push(&mut target, [2.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let second = target.commit_stage(first);
+    assert_eq!((second.transforms.start, second.transforms.len), (0, 1));
+    assert_eq!((second.motions.start, second.motions.len), (0, 1));
+    assert_eq!(second.instances.start, 0);
+    assert_eq!(target.instances.pending()[0].transform_index, 1);
+    assert_eq!(target.instances.pending()[0].motion_index, 1);
+}
+
+#[test]
+fn stroke_shared_transform_and_motion_rows_paint_on_gpu() {
+    use nana_ui_scene::StrokeCap;
+
+    let (device, queue) = crate::test_gpu::device();
+    let pipeline =
+        MeshPipeline::new_with_policy(&device, wgpu::TextureFormat::Rgba8Unorm, None, false);
+    let mut target = pipeline.new_target(&device);
+    let url_cache = scene_paint::url_texture_cache::UrlTextureCache::default();
+    let motion_layout = scene_paint::motion::motion_bind_layout_for_policy(&device, None);
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        &device,
+        &motion_layout,
+        "nana-ui.scene.stroke.state.test.motion",
+    );
+    let render = |target: &mut MeshPipelineTarget, motion_ids, origin| {
+        target.begin_frame();
+        target.set_motion(motion_ids, origin);
+        let range = target
+            .push_stroke_with_path_length(
+                &[[0.0, 0.0], [20.0, 0.0]],
+                StrokeStyle {
+                    width: 4.0,
+                    widths: &[],
+                    cap: StrokeCap::Round,
+                    dash: &[],
+                    dash_offset: 0.0,
+                    colors: &[],
+                },
+                [1.0, 0.0, 0.0, 1.0, 22.0, 30.0],
+                [1.0, 0.0, 0.0, 1.0],
+                1.0,
+                FragmentClip::PASS,
+                0.0,
+            )
+            .expect("stroke pushed");
+        pipeline.upload(target, &device, &queue, &url_cache, [64, 64], 1.0, None);
+        let (texture, view) = crate::scene_paint::tests::test_copy_target(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            64,
+            64,
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("stroke shared state"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pipeline.draw(
+                target,
+                &mut pass,
+                &range,
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 64,
+                    height: 64,
+                },
+                &motion,
+                None,
+            );
+        }
+        let pixels =
+            crate::scene_paint::tests::readback_rgba(&device, &queue, encoder, &texture, 64, 64);
+        let pixel = |x: usize, y: usize| {
+            let i = (y * 64 + x) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+        let inside = pixel(32, 30);
+        assert!(inside[3] > 200, "halfway along the stroke: {inside:?}");
+        assert!(
+            inside[0] > 200 && inside[1] < 40,
+            "stroke keeps its colour: {inside:?}"
+        );
+        assert_eq!(pixel(8, 8)[3], 0, "the untranslated origin stays clear");
+        assert!(pixel(42, 30)[3] > 200, "translated round end cap");
+        assert!(pixel(22, 30)[3] > 200, "translated start cap");
+    };
+
+    render(&mut target, (0, 0), [0.0, 0.0]);
+    render(&mut target, (1, 2), [11.0, -7.0]);
+    assert_eq!(target.transforms.pending().len(), 1);
+    assert_eq!(target.motions.pending(), &[GpuStrokeMotion { ids: [1, 2] }]);
 }

@@ -25,6 +25,24 @@ var<storage, read> clip_palette: ClipPalette;
 @group(0) @binding(4)
 var<storage, read> clip_polygons: array<vec4<f32>>;
 
+// Shared per-range state: index 0 on the instance is the identity affine
+// (with no motion origin) and no motion; stored rows are named by index + 1.
+struct StrokeTransform {
+    abcd: vec4<f32>,
+    // xy = affine translation, zw = motion origin.
+    ef_origin: vec4<f32>,
+}
+
+@group(0) @binding(7)
+var<storage, read> stroke_transforms: array<StrokeTransform>;
+
+struct StrokeMotion {
+    ids: vec2<u32>,
+}
+
+@group(0) @binding(8)
+var<storage, read> stroke_motions: array<StrokeMotion>;
+
 fn mesh_clip_coverage(
     world: vec2<f32>,
     clip: GpuClip,
@@ -68,10 +86,8 @@ struct SolidInstanceInput {
     @location(3) radii: vec2<f32>,
     @location(4) clip_index: u32,
     @location(5) packed_caps: f32,
-    @location(6) affine_abcd: vec4<f32>,
-    @location(7) affine_ef: vec2<f32>,
-    @location(8) motion_origin: vec2<f32>,
-    @location(9) motion_ids: vec2<u32>,
+    @location(6) transform_index: u32,
+    @location(7) motion_index: u32,
 }
 
 struct SolidVertexOutput {
@@ -209,14 +225,25 @@ fn solid_vs_main(
     input: SolidInstanceInput,
 ) -> SolidVertexOutput {
     var out: SolidVertexOutput;
+    var abcd = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    var ef_origin = vec4<f32>(0.0);
+    if input.transform_index != 0u {
+        let transform = stroke_transforms[input.transform_index - 1u];
+        abcd = transform.abcd;
+        ef_origin = transform.ef_origin;
+    }
+    var motion_ids = vec2<u32>(0u);
+    if input.motion_index != 0u {
+        motion_ids = stroke_motions[input.motion_index - 1u].ids;
+    }
     let composed = motion_compose_projective(
-        input.affine_abcd,
-        vec4<f32>(input.affine_ef, 0.0, 0.0),
-        input.motion_origin,
-        motion_evaluate(input.motion_ids.x),
+        abcd,
+        vec4<f32>(ef_origin.xy, 0.0, 0.0),
+        ef_origin.zw,
+        motion_evaluate(motion_ids.x),
     );
     let motion_opacity = clamp(
-        motion_sample_scalar(motion_evaluate(input.motion_ids.y), 1.0),
+        motion_sample_scalar(motion_evaluate(motion_ids.y), 1.0),
         0.0,
         1.0,
     );

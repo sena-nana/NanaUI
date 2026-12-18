@@ -81,6 +81,18 @@ fn mesh_layout_key() -> u64 {
             MESH_VERTEX,
         )
         .min_size(std::mem::size_of::<[f32; 4]>() as u64),
+        LogicalBinding::new(
+            7,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            MESH_VERTEX,
+        )
+        .min_size(std::mem::size_of::<stroke::GpuStrokeTransform>() as u64),
+        LogicalBinding::new(
+            8,
+            LogicalBindingType::StorageBuffer { read_only: true },
+            MESH_VERTEX,
+        )
+        .min_size(std::mem::size_of::<stroke::GpuStrokeMotion>() as u64),
     ])
     .expect("mesh table")
     .layout_key()

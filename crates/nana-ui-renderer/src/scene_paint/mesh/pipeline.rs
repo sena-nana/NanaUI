@@ -5,19 +5,26 @@ use super::arena::cpu_transformed;
 use super::arena::{GpuPathInstance, GpuPathVertex};
 use super::gradient::{GradientSpace, NO_GRADIENT};
 use super::stroke::{
-    CLIP_CAPACITY, CLIP_POLYGON_CAPACITY, CLIP_POLYGONS, CLIPS, INSTANCE_CAPACITY, INSTANCES,
-    apply_affine_to_instances, emit_stroke_instances, intern_clip, push_segment, stamp_clip_index,
-    stamp_fragment_clip, stamp_motion_to_instances,
+    CLIP_CAPACITY, CLIP_POLYGON_CAPACITY, CLIP_POLYGONS, CLIPS, GpuStrokeMotion,
+    GpuStrokeTransform, IDENTITY_STROKE_TRANSFORM, INSTANCE_CAPACITY, INSTANCES, MOTION_CAPACITY,
+    MOTIONS, TRANSFORM_CAPACITY, TRANSFORMS, emit_stroke_instances, intern_clip, push_segment,
 };
 use crate::scene_paint::retained_buffer::{BufferSpan, SpanArena};
 
 const STAGE_CLIP_BIT: u32 = 1 << 31;
+const STAGE_TRANSFORM_BIT: u32 = 1 << 31;
+const STAGE_MOTION_BIT: u32 = 1 << 31;
+
+type TransformInternKey = [u32; 8];
+type MotionInternKey = [u32; 2];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::scene_paint) struct MeshBucketSpan {
     pub(in crate::scene_paint) instances: BufferSpan,
     pub(in crate::scene_paint) clips: BufferSpan,
     pub(in crate::scene_paint) clip_polygons: BufferSpan,
+    pub(in crate::scene_paint) transforms: BufferSpan,
+    pub(in crate::scene_paint) motions: BufferSpan,
     pub(in crate::scene_paint) path_instances: BufferSpan,
     pub(in crate::scene_paint) path_gradients: BufferSpan,
     pub(in crate::scene_paint) path_gradient_spaces: BufferSpan,
@@ -30,6 +37,10 @@ pub(super) struct MeshStage {
     pub(super) instances: Vec<MeshInstance>,
     pub(super) clips: Vec<PackedClip>,
     pub(super) clip_intern: HashMap<ClipInternKey, u32>,
+    pub(super) transforms: Vec<GpuStrokeTransform>,
+    pub(super) transform_intern: HashMap<TransformInternKey, u32>,
+    pub(super) motions: Vec<GpuStrokeMotion>,
+    pub(super) motion_intern: HashMap<MotionInternKey, u32>,
     pub(super) patterns: Vec<String>,
 }
 use super::*;
@@ -125,6 +136,18 @@ impl MeshPipeline {
                     MESH_VERTEX,
                 )
                 .min_size(std::mem::size_of::<[f32; 4]>() as u64),
+                LogicalBinding::new(
+                    7,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    MESH_VERTEX,
+                )
+                .min_size(std::mem::size_of::<GpuStrokeTransform>() as u64),
+                LogicalBinding::new(
+                    8,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    MESH_VERTEX,
+                )
+                .min_size(std::mem::size_of::<GpuStrokeMotion>() as u64),
             ])
             .expect("mesh logical table is valid")
             .for_generation(policy.generation());
@@ -208,6 +231,32 @@ impl MeshPipeline {
                             min_binding_size: wgpu::BufferSize::new(
                                 std::mem::size_of::<[f32; 4]>() as u64,
                             ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                                GpuStrokeTransform,
+                            >()
+                                as u64),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 8,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                                GpuStrokeMotion,
+                            >()
+                                as u64),
                         },
                         count: None,
                     },
@@ -384,6 +433,9 @@ impl MeshPipeline {
             CLIP_POLYGON_CAPACITY,
             Realloc::Recorded,
         );
+        let transforms =
+            RetainedBuffer::new(device, TRANSFORMS, TRANSFORM_CAPACITY, Realloc::Recorded);
+        let motions = RetainedBuffer::new(device, MOTIONS, MOTION_CAPACITY, Realloc::Recorded);
         let paths = PathBuffers::new(device);
         MeshPipelineTarget {
             bind_group: mesh_bind_group(
@@ -392,6 +444,8 @@ impl MeshPipeline {
                 uniforms.buffer(),
                 clips.buffer(),
                 clip_polygons.buffer(),
+                transforms.buffer(),
+                motions.buffer(),
                 paths.gradients.buffer(),
                 paths.gradient_spaces.buffer(),
                 paths.gradient_stops.buffer(),
@@ -401,18 +455,28 @@ impl MeshPipeline {
             uniforms,
             clips,
             clip_polygons,
+            transforms,
+            motions,
             instances: RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded),
             clip_intern: HashMap::new(),
+            transform_intern: HashMap::new(),
+            motion_intern: HashMap::new(),
             pattern_bind_groups: HashMap::new(),
             pending_patterns: std::collections::HashSet::new(),
             inst_arena: SpanArena::default(),
             clip_arena: SpanArena::default(),
             clip_polygon_arena: SpanArena::default(),
+            transform_arena: SpanArena::default(),
+            motion_arena: SpanArena::default(),
             static_clip_end: 0,
+            static_transform_end: 0,
+            static_motion_end: 0,
             patterns_dirty: true,
             stage: MeshStage::default(),
             scratch_clip_headers: Vec::new(),
             scratch_clip_polygons: Vec::new(),
+            scratch_transforms: Vec::new(),
+            scratch_motions: Vec::new(),
             corner_exponent: 2.0,
             motion_ids: [0, 0],
             motion_origin: [0.0, 0.0],
@@ -551,9 +615,12 @@ impl MeshPipeline {
             .retain(|key, _| url_cache.contains_retained(key));
 
         // The stroke instances keep the shrink window the two share.
-        let shrink_now = target
-            .instances
-            .tick_shrink(target.clips.oversized() || target.clip_polygons.oversized());
+        let shrink_now = target.instances.tick_shrink(
+            target.clips.oversized()
+                || target.clip_polygons.oversized()
+                || target.transforms.oversized()
+                || target.motions.oversized(),
+        );
 
         if target.instances.is_empty() && target.paths.instances.is_empty() {
             if shrink_now {
@@ -566,6 +633,13 @@ impl MeshPipeline {
                 rebind |= target
                     .clip_polygons
                     .resize(device, gpu_work, 0, Resize::SnapToFit);
+                let (transforms, motions) = (target.transforms.len(), target.motions.len());
+                rebind |= target
+                    .transforms
+                    .resize(device, gpu_work, transforms, Resize::SnapToFit);
+                rebind |= target
+                    .motions
+                    .resize(device, gpu_work, motions, Resize::SnapToFit);
             }
             if rebind {
                 target.bind_group = mesh_bind_group(
@@ -574,6 +648,8 @@ impl MeshPipeline {
                     target.uniforms.buffer(),
                     target.clips.buffer(),
                     target.clip_polygons.buffer(),
+                    target.transforms.buffer(),
+                    target.motions.buffer(),
                     target.paths.gradients.buffer(),
                     target.paths.gradient_spaces.buffer(),
                     target.paths.gradient_stops.buffer(),
@@ -585,6 +661,8 @@ impl MeshPipeline {
             target.instances.invalidate();
             target.clips.invalidate();
             target.clip_polygons.invalidate();
+            target.transforms.invalidate();
+            target.motions.invalidate();
             return;
         }
         // The instances by their own equality, as they always were: a zero
@@ -593,6 +671,8 @@ impl MeshPipeline {
             && target.instances.pending() == target.instances.uploaded()
             && target.clips.is_current()
             && target.clip_polygons.is_current()
+            && target.transforms.is_current()
+            && target.motions.is_current()
         {
             if rebind {
                 target.bind_group = mesh_bind_group(
@@ -601,6 +681,8 @@ impl MeshPipeline {
                     target.uniforms.buffer(),
                     target.clips.buffer(),
                     target.clip_polygons.buffer(),
+                    target.transforms.buffer(),
+                    target.motions.buffer(),
                     target.paths.gradients.buffer(),
                     target.paths.gradient_spaces.buffer(),
                     target.paths.gradient_stops.buffer(),
@@ -610,16 +692,22 @@ impl MeshPipeline {
             return;
         }
         let resize = Resize::shrink_oversized_if(shrink_now);
-        let (instances, clips, clip_polygons) = (
+        let (instances, clips, clip_polygons, transforms, motions) = (
             target.instances.len(),
             target.clips.len(),
             target.clip_polygons.len(),
+            target.transforms.len(),
+            target.motions.len(),
         );
         target.instances.resize(device, gpu_work, instances, resize);
         rebind |= target.clips.resize(device, gpu_work, clips, resize);
         rebind |= target
             .clip_polygons
             .resize(device, gpu_work, clip_polygons, resize);
+        rebind |= target
+            .transforms
+            .resize(device, gpu_work, transforms, resize);
+        rebind |= target.motions.resize(device, gpu_work, motions, resize);
         if rebind {
             target.bind_group = mesh_bind_group(
                 device,
@@ -627,6 +715,8 @@ impl MeshPipeline {
                 target.uniforms.buffer(),
                 target.clips.buffer(),
                 target.clip_polygons.buffer(),
+                target.transforms.buffer(),
+                target.motions.buffer(),
                 target.paths.gradients.buffer(),
                 target.paths.gradient_spaces.buffer(),
                 target.paths.gradient_stops.buffer(),
@@ -639,6 +729,12 @@ impl MeshPipeline {
         }
         if target.clip_polygons.pending() != target.clip_polygons.uploaded() {
             target.clip_polygons.upload(queue, gpu_work);
+        }
+        if target.transforms.pending() != target.transforms.uploaded() {
+            target.transforms.upload(queue, gpu_work);
+        }
+        if target.motions.pending() != target.motions.uploaded() {
+            target.motions.upload(queue, gpu_work);
         }
         if let Some(work) = gpu_work {
             work.record_batch_rebuild();
@@ -696,10 +792,12 @@ impl MeshPipeline {
             }
             target.patterns_dirty = false;
         }
-        let (instances, clips, clip_polygons) = (
+        let (instances, clips, clip_polygons, transforms, motions) = (
             target.instances.len(),
             target.clips.len(),
             target.clip_polygons.len(),
+            target.transforms.len(),
+            target.motions.len(),
         );
         target
             .instances
@@ -710,6 +808,12 @@ impl MeshPipeline {
         rebind |= target
             .clip_polygons
             .resize(device, gpu_work, clip_polygons, Resize::GrowOnly);
+        rebind |= target
+            .transforms
+            .resize(device, gpu_work, transforms, Resize::GrowOnly);
+        rebind |= target
+            .motions
+            .resize(device, gpu_work, motions, Resize::GrowOnly);
         if rebind {
             target.bind_group = mesh_bind_group(
                 device,
@@ -717,6 +821,8 @@ impl MeshPipeline {
                 target.uniforms.buffer(),
                 target.clips.buffer(),
                 target.clip_polygons.buffer(),
+                target.transforms.buffer(),
+                target.motions.buffer(),
                 target.paths.gradients.buffer(),
                 target.paths.gradient_spaces.buffer(),
                 target.paths.gradient_stops.buffer(),
@@ -726,6 +832,8 @@ impl MeshPipeline {
         let inst_dirty = target.instances.pending() != target.instances.uploaded();
         let clips_dirty = !target.clips.is_current();
         let clip_polygons_dirty = !target.clip_polygons.is_current();
+        let transforms_dirty = !target.transforms.is_current();
+        let motions_dirty = !target.motions.is_current();
         if inst_dirty {
             target.instances.upload(queue, gpu_work);
         }
@@ -735,7 +843,19 @@ impl MeshPipeline {
         if clip_polygons_dirty {
             target.clip_polygons.upload(queue, gpu_work);
         }
-        if (inst_dirty || clips_dirty || clip_polygons_dirty || paths_dirty || rebind)
+        if transforms_dirty {
+            target.transforms.upload(queue, gpu_work);
+        }
+        if motions_dirty {
+            target.motions.upload(queue, gpu_work);
+        }
+        if (inst_dirty
+            || clips_dirty
+            || clip_polygons_dirty
+            || transforms_dirty
+            || motions_dirty
+            || paths_dirty
+            || rebind)
             && let Some(work) = gpu_work
         {
             work.record_batch_rebuild();
@@ -820,6 +940,8 @@ fn mesh_bind_group(
     uniforms: &wgpu::Buffer,
     clips: &wgpu::Buffer,
     clip_polygons: &wgpu::Buffer,
+    transforms: &wgpu::Buffer,
+    motions: &wgpu::Buffer,
     gradients: &wgpu::Buffer,
     gradient_spaces: &wgpu::Buffer,
     gradient_stops: &wgpu::Buffer,
@@ -856,6 +978,14 @@ fn mesh_bind_group(
             wgpu::BindGroupEntry {
                 binding: 6,
                 resource: path_colors.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: transforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: motions.as_entire_binding(),
             },
         ],
     })
@@ -1039,10 +1169,8 @@ fn build_mesh_pipeline_desc(
                     3 => Float32x2,
                     4 => Uint32,
                     5 => Float32,
-                    6 => Float32x4,
-                    7 => Float32x2,
-                    8 => Float32x2,
-                    9 => Uint32x2,
+                    6 => Uint32,
+                    7 => Uint32,
                 ),
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -1079,17 +1207,28 @@ pub(in crate::scene_paint) struct MeshPipelineTarget {
     pub(super) instances: RetainedBuffer<MeshInstance>,
     pub(super) clips: RetainedBuffer<GpuClipHeader>,
     pub(super) clip_polygons: RetainedBuffer<[[f32; 4]; 4]>,
+    /// Shared per-range stroke transforms and motion ids.
+    pub(super) transforms: RetainedBuffer<GpuStrokeTransform>,
+    pub(super) motions: RetainedBuffer<GpuStrokeMotion>,
     pub(super) clip_intern: HashMap<ClipInternKey, u32>,
+    pub(super) transform_intern: HashMap<TransformInternKey, u32>,
+    pub(super) motion_intern: HashMap<MotionInternKey, u32>,
     pub(super) pattern_bind_groups: HashMap<String, wgpu::BindGroup>,
     pub(super) pending_patterns: std::collections::HashSet<String>,
     pub(super) inst_arena: SpanArena,
     pub(super) clip_arena: SpanArena,
     pub(super) clip_polygon_arena: SpanArena,
+    pub(super) transform_arena: SpanArena,
+    pub(super) motion_arena: SpanArena,
     pub(super) static_clip_end: u32,
+    pub(super) static_transform_end: u32,
+    pub(super) static_motion_end: u32,
     pub(super) patterns_dirty: bool,
     pub(super) stage: MeshStage,
     scratch_clip_headers: Vec<GpuClipHeader>,
     scratch_clip_polygons: Vec<[[f32; 4]; 4]>,
+    scratch_transforms: Vec<GpuStrokeTransform>,
+    scratch_motions: Vec<GpuStrokeMotion>,
     /// The scene's corner curve exponent, set each frame before upload.
     pub(super) corner_exponent: f32,
     pub(super) motion_ids: [u32; 2],
@@ -1116,17 +1255,29 @@ impl MeshPipelineTarget {
         self.instances.begin_frame();
         self.clips.begin_frame();
         self.clip_polygons.begin_frame();
+        self.transforms.begin_frame();
+        self.motions.begin_frame();
         self.clip_intern.clear();
+        self.transform_intern.clear();
+        self.motion_intern.clear();
         self.pending_patterns.clear();
         self.inst_arena.reset();
         self.clip_arena.reset();
         self.clip_polygon_arena.reset();
+        self.transform_arena.reset();
+        self.motion_arena.reset();
         self.static_clip_end = 0;
+        self.static_transform_end = 0;
+        self.static_motion_end = 0;
         self.patterns_dirty = true;
         self.stage.active = false;
         self.stage.instances.clear();
         self.stage.clips.clear();
         self.stage.clip_intern.clear();
+        self.stage.transforms.clear();
+        self.stage.transform_intern.clear();
+        self.stage.motions.clear();
+        self.stage.motion_intern.clear();
         self.stage.patterns.clear();
         self.motion_ids = [0, 0];
         self.motion_origin = [0.0, 0.0];
@@ -1143,7 +1294,13 @@ impl MeshPipelineTarget {
         self.inst_arena.reset();
         self.clip_arena.reset();
         self.clip_polygon_arena.reset();
+        self.transform_arena.reset();
+        self.motion_arena.reset();
         self.static_clip_end = self.clips.len() as u32;
+        // Table row 0 is the implicit identity / no-motion sentinel; stored
+        // rows are numbered from 1.
+        self.static_transform_end = self.transforms.len() as u32 + 1;
+        self.static_motion_end = self.motions.len() as u32 + 1;
         self.patterns_dirty = true;
         self.paths.finish_cold_build();
     }
@@ -1153,6 +1310,10 @@ impl MeshPipelineTarget {
         self.stage.instances.clear();
         self.stage.clips.clear();
         self.stage.clip_intern.clear();
+        self.stage.transforms.clear();
+        self.stage.transform_intern.clear();
+        self.stage.motions.clear();
+        self.stage.motion_intern.clear();
         self.stage.patterns.clear();
         self.paths.begin_stage();
     }
@@ -1189,9 +1350,28 @@ impl MeshPipelineTarget {
             prev.clips,
             &self.scratch_clip_headers,
         );
+        let transform_span = self.transform_arena.commit(
+            self.transforms.pending_mut(),
+            GpuStrokeTransform::zeroed(),
+            prev.transforms,
+            &self.stage.transforms,
+        );
+        let motion_span = self.motion_arena.commit(
+            self.motions.pending_mut(),
+            GpuStrokeMotion::zeroed(),
+            prev.motions,
+            &self.stage.motions,
+        );
         for inst in &mut self.stage.instances {
             if inst.clip_index != u32::MAX && (inst.clip_index & STAGE_CLIP_BIT) != 0 {
                 inst.clip_index = clip_span.start + (inst.clip_index & !STAGE_CLIP_BIT);
+            }
+            if (inst.transform_index & STAGE_TRANSFORM_BIT) != 0 {
+                inst.transform_index =
+                    transform_span.start + 1 + (inst.transform_index & !STAGE_TRANSFORM_BIT);
+            }
+            if (inst.motion_index & STAGE_MOTION_BIT) != 0 {
+                inst.motion_index = motion_span.start + 1 + (inst.motion_index & !STAGE_MOTION_BIT);
             }
         }
         let inst_span = self.inst_arena.commit(
@@ -1217,10 +1397,16 @@ impl MeshPipelineTarget {
         self.stage.instances.clear();
         self.stage.clips.clear();
         self.stage.clip_intern.clear();
+        self.stage.transforms.clear();
+        self.stage.transform_intern.clear();
+        self.stage.motions.clear();
+        self.stage.motion_intern.clear();
         MeshBucketSpan {
             instances: inst_span,
             clips: clip_span,
             clip_polygons: clip_polygon_span,
+            transforms: transform_span,
+            motions: motion_span,
             path_instances,
             path_gradients,
             path_gradient_spaces,
@@ -1232,6 +1418,8 @@ impl MeshPipelineTarget {
         self.inst_arena.release(span.instances);
         self.clip_arena.release(span.clips);
         self.clip_polygon_arena.release(span.clip_polygons);
+        self.transform_arena.release(span.transforms);
+        self.motion_arena.release(span.motions);
         self.paths.release_bucket(
             span.path_instances,
             span.path_gradients,
@@ -1246,6 +1434,8 @@ impl MeshPipelineTarget {
             || self
                 .clip_polygon_arena
                 .needs_compact(self.clip_polygons.len())
+            || self.transform_arena.needs_compact(self.transforms.len())
+            || self.motion_arena.needs_compact(self.motions.len())
             || self.paths.needs_compact()
     }
 
@@ -1313,43 +1503,99 @@ impl MeshPipelineTarget {
         affine: [f32; 6],
         fragment_clip: FragmentClip,
     ) -> Option<MeshRange> {
-        if self.stage.active {
-            let clip_index = self.intern_clip_slot(fragment_clip);
-            let instances = &mut self.stage.instances;
-            apply_affine_to_instances(instances, start as usize, affine);
-            stamp_clip_index(instances, start as usize, clip_index);
-            stamp_motion_to_instances(
-                instances,
-                start as usize,
-                self.motion_ids,
-                self.motion_origin,
-            );
-            let instance_count = instances.len() as u32 - start;
-            (instance_count > 0).then_some(MeshRange {
-                first_instance: start,
-                instance_count,
-            })
+        let instance_count = self.current_instance_len() as u32 - start;
+        if instance_count == 0 {
+            return None;
+        }
+        let clip_index = self.intern_clip_slot(fragment_clip);
+        let transform_index = self.intern_stroke_transform(affine, self.motion_origin);
+        let motion_index = self.intern_stroke_motion(self.motion_ids);
+        let instances = if self.stage.active {
+            &mut self.stage.instances
         } else {
-            apply_affine_to_instances(self.instances.pending_mut(), start as usize, affine);
-            stamp_fragment_clip(
-                self.instances.pending_mut(),
-                self.clips.pending_mut(),
-                self.clip_polygons.pending_mut(),
-                &mut self.clip_intern,
-                start as usize,
-                fragment_clip,
-            );
-            stamp_motion_to_instances(
-                self.instances.pending_mut(),
-                start as usize,
-                self.motion_ids,
-                self.motion_origin,
-            );
-            let instance_count = self.instances.len() as u32 - start;
-            (instance_count > 0).then_some(MeshRange {
-                first_instance: start,
-                instance_count,
-            })
+            self.instances.pending_mut()
+        };
+        for instance in instances.get_mut(start as usize..).into_iter().flatten() {
+            instance.clip_index = clip_index;
+            instance.transform_index = transform_index;
+            instance.motion_index = motion_index;
+        }
+        Some(MeshRange {
+            first_instance: start,
+            instance_count,
+        })
+    }
+
+    /// The shared transform row for a range. Row 0 is the implicit identity
+    /// affine with no motion origin, so stored rows are numbered from 1.
+    fn intern_stroke_transform(&mut self, affine: [f32; 6], motion_origin: [f32; 2]) -> u32 {
+        // Without a transform motion id `motion_evaluate(0)` never applies,
+        // so the origin is unused (an opacity-only id still leaves the
+        // affine alone); canonicalising it lets identity strokes take the
+        // implicit row 0.
+        let motion_origin = if self.motion_ids[0] == 0 {
+            [0.0, 0.0]
+        } else {
+            motion_origin
+        };
+        let transform = GpuStrokeTransform {
+            abcd: [affine[0], affine[1], affine[2], affine[3]],
+            ef_origin: [affine[4], affine[5], motion_origin[0], motion_origin[1]],
+        };
+        if transform == IDENTITY_STROKE_TRANSFORM {
+            return 0;
+        }
+        let bits = bytemuck::cast::<GpuStrokeTransform, TransformInternKey>(transform);
+        if self.stage.active {
+            if let Some(&idx) = self.transform_intern.get(&bits)
+                && idx < self.static_transform_end
+            {
+                return idx;
+            }
+            if let Some(&local) = self.stage.transform_intern.get(&bits) {
+                return STAGE_TRANSFORM_BIT | local;
+            }
+            let local = self.stage.transforms.len() as u32;
+            self.stage.transforms.push(transform);
+            self.stage.transform_intern.insert(bits, local);
+            STAGE_TRANSFORM_BIT | local
+        } else if let Some(&idx) = self.transform_intern.get(&bits) {
+            idx
+        } else {
+            let idx = self.transforms.pending().len() as u32 + 1;
+            self.transforms.push(transform);
+            self.transform_intern.insert(bits, idx);
+            idx
+        }
+    }
+
+    /// The shared motion row for a range; row 0 is no motion.
+    fn intern_stroke_motion(&mut self, motion_ids: [u32; 2]) -> u32 {
+        if motion_ids == [0, 0] {
+            return 0;
+        }
+        let motion = GpuStrokeMotion { ids: motion_ids };
+        let bits = bytemuck::cast::<GpuStrokeMotion, MotionInternKey>(motion);
+        if self.stage.active {
+            if let Some(&idx) = self.motion_intern.get(&bits)
+                && idx < self.static_motion_end
+            {
+                return idx;
+            }
+            if let Some(&local) = self.stage.motion_intern.get(&bits) {
+                return STAGE_MOTION_BIT | local;
+            }
+            let local = self.stage.motions.len() as u32;
+            self.stage.motions.push(motion);
+            self.stage.motion_intern.insert(bits, local);
+            STAGE_MOTION_BIT | local
+        } else if let Some(&idx) = self.motion_intern.get(&bits) {
+            idx
+        } else {
+            let idx = self.motions.pending().len() as u32 + 1;
+            self.motions.push(motion);
+            self.motion_intern.insert(bits, idx);
+            idx
         }
     }
 

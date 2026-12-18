@@ -1554,6 +1554,8 @@ fn build_bucket_ops(
                 instances: BufferSpan::contiguous(m_start, m_end.saturating_sub(m_start)),
                 clips: BufferSpan::default(),
                 clip_polygons: BufferSpan::default(),
+                transforms: BufferSpan::default(),
+                motions: BufferSpan::default(),
                 path_instances: BufferSpan::contiguous(p_start, p_end.saturating_sub(p_start)),
                 path_gradients: BufferSpan::default(),
                 path_gradient_spaces: BufferSpan::default(),

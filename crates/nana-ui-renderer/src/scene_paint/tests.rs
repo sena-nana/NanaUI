@@ -17810,6 +17810,140 @@ fn gpu_motion_text_icon_path_and_host_texture_evaluate_on_gpu() {
 }
 
 #[test]
+fn gpu_motion_stroke_translates_and_fades_with_live_descriptors() {
+    use std::time::Duration;
+
+    use nana_ui_core::{
+        Easing, PaintTransform,
+        motion::{AnimatableProperty, MotionTo, MotionValue},
+    };
+    use nana_ui_runtime::{
+        AnimationId, AnimationSpec, PaintOp, PaintPath, PaintRecording, ResolvedPaint, StrokeStyle,
+        UiWorld,
+    };
+
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+
+    let node = StableNodeId::new(1).unwrap();
+    let doc = DocumentId::new(1).unwrap();
+    let mut world = UiWorld::new();
+    let mut queue_mut = MutationQueue::new();
+    queue_mut.create(node, doc, NodeKind::Document);
+    queue_mut.start_animation(
+        AnimationSpec::new(
+            AnimationId::new(1).unwrap(),
+            node,
+            Duration::ZERO,
+            Duration::from_millis(400),
+            Duration::from_millis(16),
+            Easing::Linear,
+        )
+        .with_property(AnimatableProperty::Transform)
+        .with_range(
+            MotionValue::Transform(PaintTransform::IDENTITY),
+            MotionTo::Value(MotionValue::Transform(PaintTransform {
+                e: 40.0,
+                ..PaintTransform::IDENTITY
+            })),
+        ),
+    );
+    queue_mut.start_animation(
+        AnimationSpec::new(
+            AnimationId::new(2).unwrap(),
+            node,
+            Duration::ZERO,
+            Duration::from_millis(400),
+            Duration::from_millis(16),
+            Easing::Linear,
+        )
+        .with_property(AnimatableProperty::Opacity)
+        .with_range(
+            MotionValue::Scalar(0.0),
+            MotionTo::Value(MotionValue::Scalar(1.0)),
+        ),
+    );
+    world.commit(queue_mut).unwrap();
+    world.advance_animations(Duration::ZERO);
+
+    let mut extracted = world.extract_nodes(&[node]);
+    extracted[0].layout = LayoutBox {
+        x: 4.0,
+        y: 4.0,
+        width: 24.0,
+        height: 24.0,
+    };
+    let mut line = PaintPath::new();
+    line.move_to(0.0, 12.0).line_to(20.0, 12.0);
+    extracted[0].custom_paint = Some(Arc::new(PaintRecording {
+        behind_children: vec![PaintOp::StrokePath {
+            path: Arc::new(line),
+            paint: ResolvedPaint::Solid([1.0, 1.0, 1.0, 1.0]),
+            stroke: StrokeStyle::new(4.0),
+        }],
+        over_children: Vec::new(),
+    }));
+    let mut scene = UiScene::new();
+    scene.apply_delta(extracted, []);
+    scene.apply_presentation(
+        world.presentation_store(),
+        Duration::from_millis(200),
+        Some(world.motion_descriptors()),
+    );
+
+    let mut checked_transform = false;
+    for primitive in scene.primitives() {
+        let draw = scene.draw_primitive(primitive.id).unwrap();
+        if matches!(draw.kind, nana_ui_scene::ScenePrimitiveKind::Path { .. }) {
+            let encode = scene.compositor_paint_encode(
+                draw.node,
+                &draw.kind,
+                draw.transform,
+                draw.paint_opacity,
+            );
+            assert_ne!(
+                encode.motion_ids.0, 0,
+                "the stroke must carry the live transform motion id"
+            );
+            checked_transform = true;
+        }
+    }
+    assert!(checked_transform, "expected one stroke path primitive");
+
+    let viewport = ScenePaintViewport {
+        logical_size: [64.0, 32.0],
+        physical_size: [64, 32],
+        scale_factor: 1.0,
+        scene_origin: [0.0, 0.0],
+        target_origin: [0.0, 0.0],
+        clear_color: [0.0, 0.0, 0.0, 1.0],
+        clear: true,
+    };
+    let mut painter = SceneWgpuPainter::for_test(format);
+    let (target_tex, target_view) = test_copy_target(&device, format, 64, 32);
+    let mut enc = device.create_command_encoder(&Default::default());
+    painter
+        .paint_encoder(&scene, &mut enc, &target_view, viewport, None, None)
+        .unwrap();
+    let out = readback_rgba(&device, &queue, enc, &target_tex, 64, 32);
+
+    // Halfway through both animations the 20px line has moved +20px (to
+    // x = 24..44 around y = 16) and faded to ~50% over the black clear.
+    let at = |x: u32, y: u32| pixel(&out, 64, x, y);
+    let moved = at(34, 16);
+    assert!(
+        moved[0] > 60 && moved[0] < 200 && moved[3] == 255,
+        "translated, half-faded stroke pixel: {moved:?}"
+    );
+    assert_eq!(
+        at(12, 16)[0],
+        0,
+        "the stroke must have left its untranslated origin"
+    );
+    assert_eq!(at(58, 16)[0], 0, "nothing past the translated stroke");
+}
+
+#[test]
 fn gpu_motion_isolation_group_evaluates_filter_and_opacity_on_gpu() {
     use std::time::Duration;
 

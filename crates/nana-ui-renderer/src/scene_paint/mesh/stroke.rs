@@ -6,9 +6,21 @@ pub(in crate::scene_paint) const INITIAL_INSTANCES: usize = 256;
 /// Unique `FragmentClip` slots interned per frame. The storage buffer grows
 /// to the next power of two past this; strokes are never dropped.
 pub(in crate::scene_paint) const INITIAL_CLIPS: usize = 16;
+/// Shared stroke transform rows, one per distinct affine + motion origin.
+pub(in crate::scene_paint) const INITIAL_TRANSFORMS: usize = 8;
+/// Shared stroke motion rows, one per distinct pair of motion ids.
+pub(in crate::scene_paint) const INITIAL_MOTIONS: usize = 4;
 pub(in crate::scene_paint) const INSTANCES: BufferKind = BufferKind::vertex(
     "nana-ui.scene.triangle.instances",
     std::mem::size_of::<MeshInstance>() as u64,
+);
+pub(in crate::scene_paint) const TRANSFORMS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.triangle.transforms",
+    std::mem::size_of::<GpuStrokeTransform>() as u64,
+);
+pub(in crate::scene_paint) const MOTIONS: BufferKind = BufferKind::storage(
+    "nana-ui.scene.triangle.motions",
+    std::mem::size_of::<GpuStrokeMotion>() as u64,
 );
 pub(in crate::scene_paint) const CLIPS: BufferKind = BufferKind::storage(
     "nana-ui.scene.triangle.clips",
@@ -29,6 +41,14 @@ pub(in crate::scene_paint) const CLIP_CAPACITY: CapacityPolicy = CapacityPolicy 
     floor: INITIAL_CLIPS,
     slack: Slack::AtLeast(4),
 };
+pub(in crate::scene_paint) const TRANSFORM_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_TRANSFORMS,
+    slack: Slack::AtLeast(4),
+};
+pub(in crate::scene_paint) const MOTION_CAPACITY: CapacityPolicy = CapacityPolicy {
+    floor: INITIAL_MOTIONS,
+    slack: Slack::AtLeast(4),
+};
 pub(in crate::scene_paint) const INITIAL_CLIP_POLYGONS: usize = 1;
 pub(in crate::scene_paint) const CLIP_POLYGON_CAPACITY: CapacityPolicy = CapacityPolicy {
     floor: INITIAL_CLIP_POLYGONS,
@@ -47,10 +67,41 @@ pub(in crate::scene_paint) struct StrokeStyle<'a> {
     pub colors: &'a [[f32; 4]],
 }
 
-/// Per-segment instance. Clip is a palette index, not an inline 88-byte clip.
-/// Color stays on the instance so per-point strokes can differ in one draw.
-/// Endpoints/radii stay pre-affine; `affine` maps the covering quad and inverts
-/// in the fragment SDF so a vanilla disc becomes an ellipse under non-uniform scale.
+/// One stroke transform shared by every segment of a range: the affine's
+/// linear part, its translation, and the motion origin. Matches
+/// `StrokeTransform` in `triangle_solid.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(in crate::scene_paint) struct GpuStrokeTransform {
+    pub(super) abcd: [f32; 4],
+    /// `xy` = affine translation, `zw` = motion origin.
+    pub(super) ef_origin: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuStrokeTransform>() == 32);
+
+/// The row a zero `transform_index` stands for: identity affine, no origin.
+pub(in crate::scene_paint) const IDENTITY_STROKE_TRANSFORM: GpuStrokeTransform =
+    GpuStrokeTransform {
+        abcd: [1.0, 0.0, 0.0, 1.0],
+        ef_origin: [0.0; 4],
+    };
+
+/// One pair of motion ids shared by every segment of a range. Matches
+/// `StrokeMotion` in `triangle_solid.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(in crate::scene_paint) struct GpuStrokeMotion {
+    pub(super) ids: [u32; 2],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuStrokeMotion>() == 8);
+
+/// Per-segment instance. Clip, transform and motion are all shared rows named
+/// by index, not inline records. Color stays on the instance so per-point
+/// strokes can differ in one draw. Endpoints/radii stay pre-affine; the shared
+/// transform maps the covering quad and inverts in the fragment SDF so a
+/// vanilla disc becomes an ellipse under non-uniform scale.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(in crate::scene_paint) struct MeshInstance {
@@ -60,12 +111,20 @@ pub(in crate::scene_paint) struct MeshInstance {
     pub(super) radii: [f32; 2],
     pub(super) clip_index: u32,
     pub(super) packed_caps: f32,
-    pub(super) affine: [f32; 6],
-    pub(super) motion_origin: [f32; 2],
-    pub(super) motion_ids: [u32; 2],
+    /// Row + 1 in the shared transform table; 0 is the identity affine.
+    pub(super) transform_index: u32,
+    /// Row + 1 in the shared motion table; 0 is no motion.
+    pub(super) motion_index: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<MeshInstance>() == 88);
+const _: () = assert!(std::mem::size_of::<MeshInstance>() == 56);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, p0) == 16);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, p1) == 24);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, radii) == 32);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, clip_index) == 40);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, packed_caps) == 44);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, transform_index) == 48);
+const _: () = assert!(std::mem::offset_of!(MeshInstance, motion_index) == 52);
 
 impl MeshInstance {
     fn segment(
@@ -84,9 +143,8 @@ impl MeshInstance {
             radii: [r0, r1],
             clip_index: 0,
             packed_caps: pack_caps(start_cap, end_cap),
-            affine: scene_paint::clip::IDENTITY_AFFINE,
-            motion_origin: [0.0, 0.0],
-            motion_ids: [0, 0],
+            transform_index: 0,
+            motion_index: 0,
         }
     }
 }
@@ -520,36 +578,6 @@ pub(in crate::scene_paint) fn segment_is_drawable(
         && (r0 > 0.0 || r1 > 0.0)
 }
 
-/// Stamp the CSS/Canvas 2×3. Endpoints stay pre-affine; identity is already the
-/// instance default.
-pub(in crate::scene_paint) fn apply_affine_to_instances(
-    instances: &mut [MeshInstance],
-    start: usize,
-    affine: [f32; 6],
-) {
-    if affine == scene_paint::clip::IDENTITY_AFFINE {
-        return;
-    }
-    for instance in &mut instances[start..] {
-        instance.affine = affine;
-    }
-}
-
-pub(in crate::scene_paint) fn stamp_motion_to_instances(
-    instances: &mut [MeshInstance],
-    start: usize,
-    motion_ids: [u32; 2],
-    motion_origin: [f32; 2],
-) {
-    if motion_ids == [0, 0] {
-        return;
-    }
-    for instance in &mut instances[start..] {
-        instance.motion_ids = motion_ids;
-        instance.motion_origin = motion_origin;
-    }
-}
-
 pub(in crate::scene_paint) fn intern_clip(
     clips: &mut Vec<GpuClipHeader>,
     polygons: &mut Vec<[[f32; 4]; 4]>,
@@ -572,6 +600,7 @@ pub(in crate::scene_paint) fn intern_clip(
     }
 }
 
+#[cfg(test)]
 pub(in crate::scene_paint) fn stamp_fragment_clip(
     instances: &mut [MeshInstance],
     clips: &mut Vec<GpuClipHeader>,
@@ -584,16 +613,8 @@ pub(in crate::scene_paint) fn stamp_fragment_clip(
         return;
     }
     let index = intern_clip(clips, polygons, intern, clip);
-    stamp_clip_index(instances, start, index);
-}
-
-pub(in crate::scene_paint) fn stamp_clip_index(
-    instances: &mut [MeshInstance],
-    start: usize,
-    clip_index: u32,
-) {
     for instance in instances.get_mut(start..).into_iter().flatten() {
-        instance.clip_index = clip_index;
+        instance.clip_index = index;
     }
 }
 
