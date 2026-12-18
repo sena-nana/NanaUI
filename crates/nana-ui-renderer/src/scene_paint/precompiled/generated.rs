@@ -2,7 +2,7 @@
 // --ignored regenerate_precompiled_dxil`; do not edit.
 use super::{Family, Stage};
 
-pub(super) const UNCOMPRESSED_LEN: usize = 485044;
+pub(super) const UNCOMPRESSED_LEN: usize = 484800;
 
 /// The wgpu, and the DXC, the stages were compiled with: the checks read them.
 #[allow(dead_code)]
@@ -143,20 +143,20 @@ pub(in crate::scene_paint) const GROUP_BLEND: Family = Family {
 };
 
 pub(in crate::scene_paint) const ICON: Family = Family {
-    wgsl: 0xefe410fc0204af8a,
-    layout: 0x6b72aa4afc6077c1,
+    wgsl: 0x633b00b17664d002,
+    layout: 0x5c4c9406f73e27d0,
     stages: &[
         Stage {
             entry: "fs_main",
             constants: &[],
             offset: 376888,
-            len: 19156,
+            len: 19152,
         },
         Stage {
             entry: "vs_main",
             constants: &[],
-            offset: 396044,
-            len: 25508,
+            offset: 396040,
+            len: 25268,
         },
     ],
 };
@@ -168,31 +168,31 @@ pub(in crate::scene_paint) const HOST_TEXTURE: Family = Family {
         Stage {
             entry: "fragment_main",
             constants: &[],
-            offset: 421552,
+            offset: 421308,
             len: 31244,
         },
         Stage {
             entry: "fragment_simple_blend",
             constants: &[],
-            offset: 452796,
+            offset: 452552,
             len: 5440,
         },
         Stage {
             entry: "fragment_simple_replace",
             constants: &[],
-            offset: 458236,
+            offset: 457992,
             len: 5512,
         },
         Stage {
             entry: "vertex_main",
             constants: &[],
-            offset: 463748,
+            offset: 463504,
             len: 16132,
         },
         Stage {
             entry: "vertex_main_simple",
             constants: &[],
-            offset: 479880,
+            offset: 479636,
             len: 5164,
         },
     ],
