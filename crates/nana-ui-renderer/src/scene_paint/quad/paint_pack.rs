@@ -294,7 +294,7 @@ impl QuadPipeline {
             target.paint.buffer(),
             target.paint_stops.buffer(),
             target.paint_rows.buffer(),
-            target.clips.buffer(),
+            target.fragments.buffer(),
             url_view,
             sampler,
         )
@@ -307,7 +307,7 @@ impl QuadPipeline {
         paint_buffer: &wgpu::Buffer,
         paint_stops: &wgpu::Buffer,
         paint_rows: &wgpu::Buffer,
-        clips: &wgpu::Buffer,
+        fragments: &wgpu::Buffer,
         url_view: &wgpu::TextureView,
         url_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
@@ -341,7 +341,7 @@ impl QuadPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: clips.as_entire_binding(),
+                    resource: fragments.as_entire_binding(),
                 },
             ],
         })

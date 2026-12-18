@@ -1,50 +1,47 @@
 // Adapted from historical Iced (MIT).
-struct QuadClip {
+struct QuadFragment {
     rect: vec4<f32>,
     inv_abcd: vec4<f32>,
     inv_ef_radius: vec4<f32>,
+    border_color: vec4<f32>,
+    border_widths: vec4<f32>,
+    shadow_color: vec4<f32>,
 }
 
 @group(0) @binding(6)
-var<storage, read> quad_clips: array<QuadClip>;
+var<storage, read> quad_fragments: array<QuadFragment>;
 
 struct SolidVertexInput {
     @builtin(vertex_index) vertex_index: u32,
     @location(0) color: vec4<f32>,
     @location(1) pos: vec2<f32>,
     @location(2) scale: vec2<f32>,
-    @location(3) border_color: vec4<f32>,
-    @location(4) border_radius: vec4<f32>,
-    @location(5) border_widths: vec4<f32>,
-    @location(6) shadow_color: vec4<f32>,
-    @location(7) shadow_offset: vec2<f32>,
+    @location(3) border_radius: vec4<f32>,
+    @location(4) shadow_offset: vec2<f32>,
     // Blur and spread radii share one attribute to leave room for the pivot.
-    @location(8) shadow_radii: vec2<f32>,
-    @location(9) motion_origin: vec2<f32>,
-    @location(10) snap_paint: vec2<u32>,
-    @location(11) affine_abcd: vec4<f32>,
-    @location(12) affine_ef: vec4<f32>,
-    @location(13) clip_index: u32,
+    @location(5) shadow_radii: vec2<f32>,
+    @location(6) motion_origin: vec2<f32>,
+    @location(7) snap_paint: vec2<u32>,
+    @location(8) affine_abcd: vec4<f32>,
+    @location(9) affine_ef: vec4<f32>,
+    @location(10) fragment_index: u32,
 }
 
 struct SolidVertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
-    @location(1) border_color: vec4<f32>,
-    @location(2) pos: vec2<f32>,
-    @location(3) scale: vec2<f32>,
-    @location(4) border_radius: vec4<f32>,
-    @location(5) border_widths: vec4<f32>,
-    @location(6) shadow_color: vec4<f32>,
-    @location(7) shadow_offset: vec2<f32>,
+    @location(1) pos: vec2<f32>,
+    @location(2) scale: vec2<f32>,
+    @location(3) border_radius: vec4<f32>,
+    @location(4) shadow_offset: vec2<f32>,
     // Physical blur and spread radii, packed: the struct stays within 15
     // inter-stage variables (Apple2 Metal, as the iOS Simulator reports).
-    @location(8) shadow_radii: vec2<f32>,
-    @location(9) local_pos: vec2<f32>,
+    @location(5) shadow_radii: vec2<f32>,
+    @location(6) local_pos: vec2<f32>,
     // Screen-linear: the fragment's own paint position.
-    @location(10) @interpolate(linear) world_pos: vec2<f32>,
-    @location(11) @interpolate(flat) clip_index: u32,
-    @location(12) @interpolate(flat) paint_index: u32,
+    @location(7) @interpolate(linear) world_pos: vec2<f32>,
+    @location(8) @interpolate(flat) fragment_index: u32,
+    @location(9) @interpolate(flat) paint_index: u32,
 }
 
 fn apply_affine(abcd: vec4<f32>, ef: vec4<f32>, p: vec2<f32>) -> vec2<f32> {
@@ -191,17 +188,14 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     let clip_w = select(1.0, w, w > 1.0e-6);
     out.position = globals.transform * vec4<f32>(world * globals.scale * clip_w, 0.0, clip_w);
     out.color = premultiply(input.color);
-    out.border_color = premultiply(input.border_color);
     out.pos = pos + pos_snap;
     out.scale = scale + scale_snap;
     out.border_radius = border_radius * globals.scale;
-    out.border_widths = input.border_widths * globals.scale;
-    out.shadow_color = premultiply(input.shadow_color);
     out.shadow_offset = input.shadow_offset * globals.scale;
     out.shadow_radii = vec2<f32>(shadow_blur_radius, shadow_spread_radius) * globals.scale;
     out.local_pos = local;
     out.world_pos = world;
-    out.clip_index = input.clip_index;
+    out.fragment_index = input.fragment_index;
     out.paint_index = input.snap_paint.y;
 
     return out;
@@ -215,21 +209,24 @@ fn solid_fs_main(
     let local_dx = dpdx(input.local_pos);
     let local_dy = dpdy(input.local_pos);
     let clip_motion_id = select(0u, paint_buffer.items[input.paint_index].clip_motion_id, input.paint_index != 0u);
-    let clip = quad_clips[input.clip_index];
-    var clip_rect = clip.rect;
-    var clip_radii = vec4<f32>(clip.inv_ef_radius.z);
+    let fragment = quad_fragments[input.fragment_index];
+    let border_widths = fragment.border_widths * globals.scale;
+    let border_color = premultiply(fragment.border_color);
+    let shadow_color = premultiply(fragment.shadow_color);
+    var clip_rect = fragment.rect;
+    var clip_radii = vec4<f32>(fragment.inv_ef_radius.z);
     if (clip_motion_id != 0u) {
         let clip_eval = motion_sample_clip(clip_motion_id);
         if (clip_eval.applies != 0u) {
-            clip_rect = vec4<f32>(clip.rect.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
+            clip_rect = vec4<f32>(fragment.rect.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
             clip_radii = clip_eval.radii;
         }
     }
     let clip_cover = fragment_clip_coverage_radii(
         input.world_pos,
         clip_rect,
-        clip.inv_abcd,
-        clip.inv_ef_radius.xy,
+        fragment.inv_abcd,
+        fragment.inv_ef_radius.xy,
         clip_radii,
         0u,
         vec4<f32>(0.0),
@@ -255,21 +252,21 @@ fn solid_fs_main(
             globals.corner_exponent,
         );
         var fast_mixed: vec4<f32> = input.color;
-        if (max(max(input.border_widths.x, input.border_widths.y), max(input.border_widths.z, input.border_widths.w)) > 0.0) {
+        if (max(max(border_widths.x, border_widths.y), max(border_widths.z, border_widths.w)) > 0.0) {
             let inner_dist = inner_border_distance(
                 fast_outer_p,
                 input.scale,
                 input.border_radius,
-                input.border_widths,
+                border_widths,
                 local_dx,
                 local_dy,
             );
             let fast_cover = clamp(0.5 + inner_dist, 0.0, 1.0);
-            fast_mixed = mix(fast_mixed, input.border_color, fast_cover);
+            fast_mixed = mix(fast_mixed, border_color, fast_cover);
         }
         let fast_alpha = clamp(0.5 - fast_edge, 0.0, 1.0);
         let fast_color = fast_mixed * fast_alpha;
-        if (input.shadow_color.a > 0.0) {
+        if (shadow_color.a > 0.0) {
             let shadow_size = max(input.scale + vec2(input.shadow_radii.y * 2.0), vec2(0.0));
             let shadow_radius = max(input.border_radius + vec4(input.shadow_radii.y), vec4(0.0));
             let shadow_p = fast_outer_p + input.shadow_offset;
@@ -294,7 +291,7 @@ fn solid_fs_main(
                 blur <= 0.0,
             );
             let under = 1.0 - fast_alpha;
-            return mix(fast_color, input.shadow_color, under * shadow_alpha) * clip_cover;
+            return mix(fast_color, shadow_color, under * shadow_alpha) * clip_cover;
         }
         return fast_color * clip_cover;
     }
@@ -344,21 +341,21 @@ fn solid_fs_main(
         globals.corner_exponent,
     );
 
-    if (max(max(input.border_widths.x, input.border_widths.y), max(input.border_widths.z, input.border_widths.w)) > 0.0) {
+    if (max(max(border_widths.x, border_widths.y), max(border_widths.z, border_widths.w)) > 0.0) {
         let inner_dist = inner_border_distance(
             outer_p,
             input.scale,
             input.border_radius,
-            input.border_widths,
+            border_widths,
             local_dx,
             local_dy,
         );
         let lp = input.local_pos - input.pos;
-        let dt = select(1e8, lp.y / max(input.border_widths.x, 1e-4), input.border_widths.x > 0.0);
-        let dr = select(1e8, (input.scale.x - lp.x) / max(input.border_widths.y, 1e-4), input.border_widths.y > 0.0);
-        let db = select(1e8, (input.scale.y - lp.y) / max(input.border_widths.z, 1e-4), input.border_widths.z > 0.0);
-        let dl = select(1e8, lp.x / max(input.border_widths.w, 1e-4), input.border_widths.w > 0.0);
-        var edge_color = input.border_color;
+        let dt = select(1e8, lp.y / max(border_widths.x, 1e-4), border_widths.x > 0.0);
+        let dr = select(1e8, (input.scale.x - lp.x) / max(border_widths.y, 1e-4), border_widths.y > 0.0);
+        let db = select(1e8, (input.scale.y - lp.y) / max(border_widths.z, 1e-4), border_widths.z > 0.0);
+        let dl = select(1e8, lp.x / max(border_widths.w, 1e-4), border_widths.w > 0.0);
+        var edge_color = border_color;
         let nearest = min(min(dt, dr), min(db, dl));
         if (nearest == dr) {
             edge_color = premultiply(paint.border_color_right);
@@ -371,29 +368,29 @@ fn solid_fs_main(
         if (paint.border_styles != 0u) {
             var side: u32 = 0u;
             var along = lp.x;
-            var across = lp.y - input.border_widths.x * 0.5;
-            var bw = input.border_widths.x;
+            var across = lp.y - border_widths.x * 0.5;
+            var bw = border_widths.x;
             // Local directions of `along` and `across` on this side.
             var along_axis = vec2(1.0, 0.0);
             var across_axis = vec2(0.0, 1.0);
             if (nearest == dr) {
                 side = 1u;
                 along = lp.y;
-                across = (input.scale.x - lp.x) - input.border_widths.y * 0.5;
-                bw = input.border_widths.y;
+                across = (input.scale.x - lp.x) - border_widths.y * 0.5;
+                bw = border_widths.y;
                 along_axis = vec2(0.0, 1.0);
                 across_axis = vec2(-1.0, 0.0);
             } else if (nearest == db) {
                 side = 2u;
                 along = lp.x;
-                across = (input.scale.y - lp.y) - input.border_widths.z * 0.5;
-                bw = input.border_widths.z;
+                across = (input.scale.y - lp.y) - border_widths.z * 0.5;
+                bw = border_widths.z;
                 across_axis = vec2(0.0, -1.0);
             } else if (nearest == dl) {
                 side = 3u;
                 along = lp.y;
-                across = lp.x - input.border_widths.w * 0.5;
-                bw = input.border_widths.w;
+                across = lp.x - border_widths.w * 0.5;
+                bw = border_widths.w;
                 along_axis = vec2(0.0, 1.0);
                 across_axis = vec2(1.0, 0.0);
             }
@@ -438,7 +435,7 @@ fn solid_fs_main(
     // The clip's edge coverage scales the premultiplied result the same way.
     let fade = motion_opacity * clip_cover;
 
-    if input.shadow_color.a > 0.0 {
+    if shadow_color.a > 0.0 {
         // Negated for an inset shadow, whose spread shrinks the shape.
         let css_spread = input.shadow_radii.y - outline_px;
         let shadow_size = max(input.scale + vec2(css_spread * 2.0), vec2(0.0));
@@ -474,7 +471,7 @@ fn solid_fs_main(
         let solid_shadow = !inset && (paint.flags & PAINT_SHADOW_SOLID) != 0u;
         let under = select(select(1.0 - quad_alpha, fill_alpha, inset), 1.0, solid_shadow);
         // `clip-path` clips the shadow too.
-        return mix(quad_color, input.shadow_color, under * shadow_alpha * polygon_cover) * fade;
+        return mix(quad_color, shadow_color, under * shadow_alpha * polygon_cover) * fade;
     } else {
         return quad_color * fade;
     }
