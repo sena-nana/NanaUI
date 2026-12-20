@@ -613,12 +613,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
-    pub(in crate::scene_host) fn note_window_presented(&mut self, id: WindowId) {
-        let now = Instant::now();
+    /// `began`: when the frame just presented began, which paces the next.
+    pub(in crate::scene_host) fn note_window_presented(&mut self, id: WindowId, began: Instant) {
         self.frame_schedules
             .entry(id)
             .or_default()
-            .note_presented(now);
+            .note_presented(began);
         if let Some(host) = self.window_contexts.get(&id)
             && !host.presented.replace(true)
         {

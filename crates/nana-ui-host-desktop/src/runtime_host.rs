@@ -153,7 +153,9 @@ pub(crate) struct FrameSchedule {
     deadline: Option<Instant>,
     requested: Option<Instant>,
     owed: Option<Instant>,
-    last_presented_at: Option<Instant>,
+    /// When the last presented frame began: `min_present_interval` counts
+    /// from here.
+    last_frame_began: Option<Instant>,
     redraw_pending_at: Option<Instant>,
 }
 
@@ -236,8 +238,14 @@ impl FrameSchedule {
             .map(|requested| requested + unserved_frame_grace(demand))
     }
 
-    pub(crate) fn note_presented(&mut self, now: Instant) {
-        self.last_presented_at = Some(now);
+    /// A frame that began at `began` was presented.
+    ///
+    /// The next `min_present_interval` counts from when this frame began,
+    /// not from when its present returned. Counted from the end, the frame's
+    /// own work stretched every period: a 60 Hz window drawing 2 ms frames
+    /// presented every 18.5 ms, and showed a frame twice every few vblanks.
+    pub(crate) fn note_presented(&mut self, began: Instant) {
+        self.last_frame_began = Some(began);
         self.redraw_pending_at = None;
         self.requested = None;
     }
@@ -251,7 +259,7 @@ impl FrameSchedule {
         min_interval: Option<std::time::Duration>,
         now: Instant,
     ) -> Option<Instant> {
-        let (Some(last), Some(interval)) = (self.last_presented_at, min_interval) else {
+        let (Some(last), Some(interval)) = (self.last_frame_began, min_interval) else {
             return None;
         };
         let earliest = last + interval;

@@ -139,7 +139,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.rearm_frame_demand(id);
             return;
         }
-        let frame_started = nana_diagnostics::metrics_enabled().then(Instant::now);
+        // The next frame is paced from here, so this frame's own work does
+        // not stretch the period (`FrameSchedule::note_presented`).
+        let began = Instant::now();
+        let frame_started = nana_diagnostics::metrics_enabled().then_some(began);
         if frame_started.is_some() {
             // Deliver completion callbacks of earlier submissions for
             // `gpu.completion`. Before the device-lost check, so a loss this
@@ -622,7 +625,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if let Some(window) = self.window(id) {
             nana_window::validate_client_area(window.as_ref());
         }
-        self.note_window_presented(id);
+        self.note_window_presented(id, began);
         self.note_surface_handoff_presented(id, Instant::now());
         stage_clock.mark(&stage::PRESENTATION_PRESENT_NS);
         self.note_native_live_resize_presented(id);
@@ -1291,5 +1294,29 @@ mod present_order_tests {
             .match_indices("begin_frame(")
             .any(|(index, _)| !body[..index].ends_with("try_"));
         assert!(!blocking, "the window thread never blocks on a frame slot");
+    }
+    /// The next frame is paced from when this one began: an instant taken
+    /// before the program prepares the frame and handed to
+    /// `note_window_presented`, never one taken after the present.
+    #[test]
+    fn redraw_paces_the_next_frame_from_when_this_one_began() {
+        let source = include_str!("present.rs");
+        let start = source.find("pub(super) fn redraw").expect("redraw");
+        let body = &source[start..];
+        let end = body[1..]
+            .find("\n    fn ")
+            .map(|index| index + 1)
+            .unwrap_or(body.len());
+        let body = &body[..end];
+        let began = body
+            .find("let began = Instant::now();")
+            .expect("redraw notes when the frame began");
+        let prepare = body
+            .find("prepare_window_frame")
+            .expect("redraw prepares the frame");
+        let presented = body
+            .find("self.note_window_presented(id, began);")
+            .expect("the present is paced from the frame's start");
+        assert!(began < prepare && prepare < presented);
     }
 }

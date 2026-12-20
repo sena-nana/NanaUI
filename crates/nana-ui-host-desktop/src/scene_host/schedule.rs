@@ -1426,6 +1426,35 @@ mod tests {
         assert!(capped_vsync >= Duration::from_millis(32));
     }
 
+    /// A paced window keeps its cadence however long each frame takes:
+    /// `min_present_interval` runs from when a frame began, so 2 ms frames
+    /// at 60 Hz come every period, not every period plus 2 ms.
+    #[test]
+    fn paced_cadence_does_not_grow_by_the_frame_work() {
+        let interval =
+            super::min_present_interval(crate::SurfacePresentMode::Mailbox, Some(60_000), None)
+                .expect("mailbox paces");
+        let work = Duration::from_millis(2);
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::default();
+        let mut began = start;
+        for _ in 0..60 {
+            let presented = began + work;
+            schedule.note_presented(began);
+            let next = schedule
+                .request_redraw(Some(interval), presented)
+                .expect("the next frame waits for the period");
+            assert_eq!(next, began + interval);
+            assert!(schedule.take_due_deferred_redraw(Some(interval), next));
+            began = next;
+        }
+        assert_eq!(began - start, interval * 60);
+        assert!(
+            began - start < Duration::from_millis(1_000),
+            "60 frames at 60 Hz fit in a second"
+        );
+    }
+
     #[test]
     fn frame_schedule_redraw_throttle_defers_without_arming_watchdog() {
         let now = Instant::now();
