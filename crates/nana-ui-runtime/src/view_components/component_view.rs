@@ -440,6 +440,20 @@ pub trait ComponentView: Clone + PartialEq + Send + 'static {
         false
     }
 
+    /// Opt in to one reprojection when the display scale
+    /// ([`crate::AppContext::set_scale_factor`]) changes.
+    ///
+    /// For geometry `project` puts on whole device pixels (a segmented
+    /// track's inset): layout is logical, so nothing else would project it
+    /// again when the window moves to a display of another scale.
+    /// Defaults to `false`.
+    fn wants_scale_reproject() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
     /// Whether [`Self::project`] depends on something `PartialEq` cannot see
     /// change, so an update that leaves the component equal must still
     /// project it:

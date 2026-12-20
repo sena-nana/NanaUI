@@ -345,6 +345,28 @@ impl SegmentedControl {
     pub const fn focus_target(&self) -> Option<StableNodeId> {
         self.focus_target
     }
+
+    /// [`Self::style`] with the segmented track's padding on whole device
+    /// pixels ([`segmented_pill_inset`]), so its options start on the same
+    /// grid as its edge. A style whose padding the application named is
+    /// left as it is, as is one the grid does not move.
+    fn track_style(&self, id: StableNodeId, world: &UiWorld) -> std::borrow::Cow<'_, NodeStyle> {
+        use std::borrow::Cow;
+        let authored = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xxs));
+        if self.chrome != SelectionChrome::Segmented || self.style.layout.theme.padding != authored
+        {
+            return Cow::Borrowed(&self.style);
+        }
+        let snap = segmented_pill_inset(id, world) - segmented_design_inset(id, world);
+        if snap == 0.0 {
+            return Cow::Borrowed(&self.style);
+        }
+        let mut style = self.style.clone();
+        let layout = Arc::make_mut(&mut style.layout);
+        layout.theme.padding = None;
+        layout.padding = Some(LengthSpec::Px(world.node_theme(id).spacing().xxs + snap));
+        Cow::Owned(style)
+    }
 }
 
 impl Default for SegmentedControl {
@@ -386,7 +408,19 @@ impl ComponentView for SegmentedControl {
             tag: "segmented-control".into(),
         }
     }
+    /// The track's padding is its pill inset on whole device pixels, which
+    /// the display scale moves, and the spacing and border tokens with it
+    /// once the grid has taken the padding off its theme intent.
+    fn wants_scale_reproject() -> bool {
+        true
+    }
+
+    fn wants_metrics_reproject() -> bool {
+        true
+    }
+
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        let style = self.track_style(id, world);
         if self.chrome == SelectionChrome::Segmented {
             let visual = SegmentedControlVisual {
                 visible_options: Arc::clone(&self.visible_options),
@@ -404,7 +438,7 @@ impl ComponentView for SegmentedControl {
             id,
             world,
             mutations,
-            &self.style,
+            &style,
             InteractionState {
                 pointer_events: false,
                 focusable: false,
@@ -986,9 +1020,29 @@ const SEGMENTED_TRACK_BORDER: f32 = nana_ui_core::HAIRLINE;
 /// here with `space::XXS`, which dropped the rule and left the pill a pixel
 /// rounder than the corner it sits in. Deriving the inset from the two values
 /// that produce it is what stops that happening again.
+///
+/// The inset is spent on whole device pixels. The painter snaps the track
+/// and the pill each to the pixel grid on its own, so an inset that is not
+/// a whole number of device pixels (3px at 150% is 4.5) lands as 4 on one
+/// side and 5 on the other, depending on where the track sits. On whole
+/// device pixels both edges move with the track and every side matches.
 fn segmented_pill_inset(id: StableNodeId, world: &UiWorld) -> f32 {
+    on_device_pixels(segmented_design_inset(id, world), world)
+}
+
+/// [`segmented_pill_inset`] as the theme names it, before the device grid.
+fn segmented_design_inset(id: StableNodeId, world: &UiWorld) -> f32 {
     let node_theme = world.node_theme(id);
     node_theme.spacing().xxs + node_theme.border().hairline
+}
+
+/// `length` rounded to whole device pixels at the world's display scale.
+fn on_device_pixels(length: f32, world: &UiWorld) -> f32 {
+    let scale = world.media_env().resolution_dppx;
+    if !scale.is_finite() || scale <= 0.0 {
+        return length;
+    }
+    (length * scale).round() / scale
 }
 
 /// The corner of the track `option` sits in, as the track resolved it: the
@@ -1235,6 +1289,12 @@ impl ComponentView for SegmentedOption {
         true
     }
 
+    /// A segmented pill's height and corner are spent from its inset on
+    /// whole device pixels ([`segmented_pill_inset`]).
+    fn wants_scale_reproject() -> bool {
+        true
+    }
+
     /// A segmented pill is cut from its track's corner, which the shape
     /// recipe decides. (A tab or radio row names its role on its style and
     /// needs no reprojection.)
@@ -1318,7 +1378,12 @@ impl ComponentView for SegmentedOption {
                 } else {
                     self.size.height_in(metrics)
                 };
-                let height = Some(LengthSpec::Px((track - node_theme.spacing().sm).max(0.0)));
+                // What the device grid added to the inset comes off both
+                // sides of the pill, so it stays centred in the track.
+                let snap = segmented_pill_inset(id, world) - segmented_design_inset(id, world);
+                let height = Some(LengthSpec::Px(
+                    (track - node_theme.spacing().sm - 2.0 * snap).max(0.0),
+                ));
                 if self.wrap {
                     layout.min_height = height;
                 } else {

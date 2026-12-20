@@ -264,3 +264,36 @@ fn a_default_segmented_control_keeps_one_line_with_room_and_wraps_without() {
     );
     assert!(bounds(&cx, options[2]).y > bounds(&cx, options[0]).y);
 }
+
+#[test]
+fn segmented_pill_inset_lands_on_whole_device_pixels_on_every_side() {
+    for wrap in [true, false] {
+        let (mut cx, doc, control, options) = fixture(&["晴空蓝", "樱花粉"], false);
+        if !wrap {
+            cx.update_component(control, |control, _| *control = control.clone().wrap(false))
+                .unwrap();
+        }
+        for scale in [1.0_f32, 1.5, 1.25, 1.75, 2.0, 1.5, 1.0] {
+            cx.set_scale_factor(scale);
+            layout(&mut cx, doc, 640.0);
+            let track = cx.world().layout_box(control.stable_id()).unwrap();
+            let pill = bounds(&cx, options[0]);
+            let last = bounds(&cx, options[1]);
+            let sides = [
+                pill.x - track.x,
+                pill.y - track.y,
+                track.y + track.height - pill.y - pill.height,
+                track.x + track.width - last.x - last.width,
+            ];
+            let expected = (3.0 * scale).round();
+            for side in sides {
+                let device = side * scale;
+                assert!(
+                    (device - expected).abs() < 1.0e-3,
+                    "wrap {wrap} at {scale}: insets {sides:?} are not {expected} device px"
+                );
+            }
+            assert!((track.height - 28.0).abs() < 1.0e-3, "{track:?}");
+        }
+    }
+}

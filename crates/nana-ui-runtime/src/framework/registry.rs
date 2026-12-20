@@ -141,6 +141,11 @@ impl AppContext {
                 .text_backend_reproject_types
                 .insert(type_id, view.reproject);
         }
+        if view.scale_reproject {
+            self.store
+                .scale_reproject_types
+                .insert(type_id, view.reproject);
+        }
         if let Some(install) = view.capabilities {
             install(&mut self.capabilities);
         }
@@ -237,6 +242,7 @@ pub(super) struct ViewType {
     recipe_dependency_mask: nana_ui_core::ThemeDependencyMask,
     reduced_motion_reproject: bool,
     text_backend_reproject: bool,
+    scale_reproject: bool,
     hover_tracking: bool,
 }
 
@@ -278,6 +284,7 @@ impl ViewType {
             recipe_dependency_mask: C::recipe_dependency_mask(),
             reduced_motion_reproject: C::wants_reduced_motion_reproject(),
             text_backend_reproject: C::wants_text_backend_reproject(),
+            scale_reproject: C::wants_scale_reproject(),
             hover_tracking: C::wants_hover_tracking(),
         }
     }

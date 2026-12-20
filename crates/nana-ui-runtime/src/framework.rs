@@ -1284,6 +1284,8 @@ struct ComponentStore {
     reduced_motion_reproject_types: HashMap<TypeId, ChildReprojectFn, crate::BuildIdHasher>,
     /// Opt-in reproject when the host's text backend changes, keyed by type.
     text_backend_reproject_types: HashMap<TypeId, ChildReprojectFn, crate::BuildIdHasher>,
+    /// Opt-in reproject when the display scale changes, keyed by type.
+    scale_reproject_types: HashMap<TypeId, ChildReprojectFn, crate::BuildIdHasher>,
     /// Nodes whose children another view's projection reads, and that view:
     /// a child-structure change under the node reprojects it as well
     /// ([`AppContext::watch_child_structure`]).
@@ -1339,6 +1341,7 @@ impl Default for ComponentStore {
             recipe_reproject_types: HashMap::default(),
             reduced_motion_reproject_types: HashMap::default(),
             text_backend_reproject_types: HashMap::default(),
+            scale_reproject_types: HashMap::default(),
             child_structure_owners: HashMap::default(),
             pending_child_reprojects: Vec::new(),
             draining_child_reprojects: false,
@@ -1634,10 +1637,14 @@ impl AppContext {
     /// Replace the live `@media` evaluation environment and notify reactive
     /// `@media` subscribers when any field changes.
     pub fn set_media_env(&mut self, env: nana_ui_core::MediaEnv) -> bool {
+        let scale = self.world.media_env().resolution_dppx;
         if !self.world.set_media_env(env) {
             return false;
         }
         self.notify_media_env_signals();
+        if self.world.media_env().resolution_dppx.to_bits() != scale.to_bits() {
+            self.reproject_scale_views();
+        }
         true
     }
 
@@ -1667,7 +1674,21 @@ impl AppContext {
             return false;
         }
         self.notify_media_env_signals();
+        self.reproject_scale_views();
         true
+    }
+
+    /// Reproject the views that put geometry on whole device pixels
+    /// ([`ComponentView::wants_scale_reproject`]) for the new scale.
+    fn reproject_scale_views(&mut self) {
+        for (id, reproject) in self.collect_reproject_targets(&self.store.scale_reproject_types) {
+            if !self.store.views.contains_key(&id) {
+                continue;
+            }
+            // A view that cannot project now (one mid-update) reads the
+            // scale on its next projection.
+            let _ = reproject(self, id);
+        }
     }
 
     /// Register `@font-face` rules on the underlying [`UiWorld`] for host
