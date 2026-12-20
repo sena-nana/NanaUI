@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
 use nana_ui_platform::{
@@ -42,6 +42,25 @@ const SAFE: SafeArea = SafeArea {
     bottom: 102.0,
     left: 0.0,
 };
+
+/// The host font system is one per process. A face ingested there is new
+/// text metrics for every document, so a test that ingests one holds this
+/// for writing, and a test that asserts a document stays settled holds it
+/// for reading: otherwise a face arriving from a test alongside re-lays the
+/// settled document's text and it rightly presents again.
+static HOST_FONTS: RwLock<()> = RwLock::new(());
+
+fn settled_fonts() -> RwLockReadGuard<'static, ()> {
+    HOST_FONTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn changing_fonts() -> RwLockWriteGuard<'static, ()> {
+    HOST_FONTS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn fixture() -> Fixture {
     let presses = Arc::new(Mutex::new(0));
@@ -122,6 +141,7 @@ impl Fixture {
 
 #[test]
 fn a_settled_document_asks_for_no_frames() {
+    let _fonts = settled_fonts();
     let mut fixture = fixture();
     assert_eq!(fixture.runtime.frame_demand(), FrameDemand::Now);
     assert!(fixture.runtime.prepare_frame(Instant::now()).unwrap());
@@ -393,6 +413,7 @@ fn tapping_away_commits_the_preedit_and_hides_the_keyboard() {
 
 #[test]
 fn an_appearance_change_presents_once() {
+    let _fonts = settled_fonts();
     let mut fixture = fixture();
     fixture.settle();
     fixture.runtime.set_appearance(MobileAppearance {
@@ -832,6 +853,7 @@ fn flush_drains_and_ingests_pending_font_face_rules() {
         )]
     });
 
+    let _fonts = changing_fonts();
     let mut fixture = fixture();
     fixture
         .runtime

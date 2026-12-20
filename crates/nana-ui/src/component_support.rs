@@ -488,6 +488,19 @@ mod tests {
         let _: nana_ui_shell::AppTitleBar = crate::runtime::AppTitleBar::new("NanaUI");
     }
 
+    /// A component another crate implements is compiled whenever this
+    /// crate's feature asks for it. It may be compiled without it too: Cargo
+    /// unifies features, so a package built alongside (devtools, the
+    /// renderer) can enable that crate's feature directly.
+    fn assert_forwarded(id: ComponentId, feature: &'static str, enabled: bool) {
+        let support = component_support(id).unwrap();
+        assert_eq!(support.required_feature, Some(feature));
+        assert!(
+            !enabled || support.compiled,
+            "`{feature}` is enabled, so `{id}` must be compiled"
+        );
+    }
+
     #[test]
     fn feature_availability_reports_the_current_build() {
         let switch = component_support(component_ids::SWITCH).unwrap();
@@ -502,9 +515,7 @@ mod tests {
         assert_eq!(area_layout.required_feature, Some("area-layout"));
         assert_eq!(area_layout.compiled, cfg!(feature = "area-layout"));
 
-        let dock = component_support(component_ids::DOCK).unwrap();
-        assert_eq!(dock.required_feature, Some("dock"));
-        assert_eq!(dock.compiled, cfg!(feature = "dock"));
+        assert_forwarded(component_ids::DOCK, "dock", cfg!(feature = "dock"));
 
         let property_grid = component_support(component_ids::PROPERTY_GRID).unwrap();
         assert_eq!(property_grid.required_feature, Some("property-grid"));
@@ -514,21 +525,26 @@ mod tests {
         assert_eq!(timeline.required_feature, Some("timeline"));
         assert_eq!(timeline.compiled, cfg!(feature = "timeline"));
 
-        let diagram = component_support(component_ids::DIAGRAM_VIEW).unwrap();
-        assert_eq!(diagram.required_feature, Some("diagram"));
-        assert_eq!(diagram.compiled, cfg!(feature = "diagram"));
-
-        let diff_view = component_support(component_ids::DIFF_VIEW).unwrap();
-        assert_eq!(diff_view.required_feature, Some("diff-view"));
-        assert_eq!(diff_view.compiled, cfg!(feature = "diff-view"));
+        assert_forwarded(
+            component_ids::DIAGRAM_VIEW,
+            "diagram",
+            cfg!(feature = "diagram"),
+        );
+        assert_forwarded(
+            component_ids::DIFF_VIEW,
+            "diff-view",
+            cfg!(feature = "diff-view"),
+        );
 
         let paint_script = component_support(component_ids::PAINT_SCRIPT).unwrap();
         assert_eq!(paint_script.required_feature, Some("paint-script"));
         assert_eq!(paint_script.compiled, cfg!(feature = "paint-script"));
 
-        let terminal = component_support(component_ids::TERMINAL).unwrap();
-        assert_eq!(terminal.required_feature, Some("terminal"));
-        assert_eq!(terminal.compiled, cfg!(feature = "terminal"));
+        assert_forwarded(
+            component_ids::TERMINAL,
+            "terminal",
+            cfg!(feature = "terminal"),
+        );
     }
 
     #[test]
@@ -553,7 +569,9 @@ mod tests {
         let area = crate::runtime::component_descriptors::builtin_component("area-layout")
             .expect("area-layout descriptor");
         assert_eq!(area.type_id, "nana.area-layout");
-        assert_eq!(area.compiled, cfg!(feature = "area-layout"));
+        // The shell implements it: on with this crate's feature, and on too
+        // when a package built alongside enables the shell's directly.
+        assert!(!cfg!(feature = "area-layout") || area.compiled);
 
         let mut cx = crate::runtime::AppContext::new();
         crate::runtime::register_builtins(&mut cx);
@@ -571,7 +589,7 @@ mod tests {
         assert_eq!(
             cx.resolve_component_tag("area-layout")
                 .map(nana_ui_runtime::ComponentTypeId::as_str),
-            cfg!(feature = "area-layout").then_some("nana.area-layout")
+            area.compiled.then_some("nana.area-layout")
         );
 
         let caps = cx_capabilities(&cx);
