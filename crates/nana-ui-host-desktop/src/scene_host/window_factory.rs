@@ -1024,26 +1024,7 @@ pub(super) fn apply_native_chrome<W: HasWindowHandle + ?Sized>(
     };
 }
 
-pub(super) fn desktop_scale(own_scale: f64, primary_scale: Option<f64>) -> f64 {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = primary_scale;
-        own_scale
-    }
-    #[cfg(not(target_os = "macos"))]
-    primary_scale
-        .filter(|scale| scale.is_finite() && *scale > 0.0)
-        .unwrap_or(own_scale)
-}
-
-pub(super) fn cached_reference_scale(displays: &[nana_ui_platform::DisplayInfo]) -> Option<f64> {
-    displays
-        .iter()
-        .find(|display| display.primary)
-        .or_else(|| displays.first())
-        .map(|display| display.scale_factor)
-        .filter(|scale| scale.is_finite() && *scale > 0.0)
-}
+pub(super) use nana_ui_platform::{desktop_scale, reference_scale as cached_reference_scale};
 
 pub(super) fn window_reference_scale(window: &dyn winit::window::Window) -> Option<f64> {
     window

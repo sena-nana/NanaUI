@@ -329,11 +329,12 @@ pub use nana_ui_platform::{
 };
 #[cfg(feature = "hosted")]
 pub use nana_ui_platform::{
-    DisplayBounds, DisplayId, DisplayInfo, FullscreenMode, FullscreenRequest, MousePassthroughMode,
-    PopupAnchor, PopupAnchorRect, PopupDismissReason, PopupLightDismiss, PopupPlacement,
-    WindowChromeControlsInset, WindowIcon, WindowIconError, WindowModeState,
-    clear_registered_application_icon, effective_minimum_size, prefers_native_opaque_surface,
-    register_application_icon,
+    DisplayBounds, DisplayId, DisplayInfo, DisplayPlace, FullscreenMode, FullscreenRequest,
+    HorizontalEdge, MousePassthroughMode, PopupAnchor, PopupAnchorRect, PopupDismissReason,
+    PopupLightDismiss, PopupPlacement, SidewaysResize, SpanResize, WindowChromeControlsInset,
+    WindowIcon, WindowIconError, WindowModeState, clear_registered_application_icon, desktop_scale,
+    effective_minimum_size, prefers_native_opaque_surface, reference_scale,
+    register_application_icon, resize_span,
 };
 pub use nana_ui_platform::{
     HitTestBehavior, InputRegionOutcome, InputRegionRect, InputRegionSnapshot, NativeHitTestClass,

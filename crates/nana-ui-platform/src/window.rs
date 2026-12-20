@@ -1167,6 +1167,228 @@ impl MousePassthroughMode {
 // Commands are issued a handful of times per window lifetime, never per frame;
 // boxing `Open`'s descriptor would only move the size into every caller.
 #[allow(clippy::large_enum_variant)]
+/// The scale of the display windows are placed by: the primary display's,
+/// else the first one's.
+pub fn reference_scale(displays: &[DisplayInfo]) -> Option<f64> {
+    displays
+        .iter()
+        .find(|display| display.primary)
+        .or_else(|| displays.first())
+        .map(|display| display.scale_factor)
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+}
+
+/// The scale turning desktop pixels into the global logical space windows
+/// are placed in ([`WindowDescriptor::initial_position`],
+/// [`WindowCommand::Move`]), for a window at `own_scale`: macOS places each
+/// display in its own points, other desktops are one pixel grid at the
+/// [`reference_scale`].
+pub fn desktop_scale(own_scale: f64, reference_scale: Option<f64>) -> f64 {
+    if cfg!(target_os = "macos") {
+        own_scale
+    } else {
+        reference_scale
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(own_scale)
+    }
+}
+
+/// A vertical edge of a frame: the one that stays where it is while the
+/// frame's width changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HorizontalEdge {
+    #[default]
+    Left,
+    Right,
+}
+
+impl HorizontalEdge {
+    /// The edge a span `start..start + length` keeps to grow toward the
+    /// middle of `within` (`(start, length)`): the one on the side its centre
+    /// is on, the left one at the middle.
+    pub fn toward_middle(start: f64, length: f64, within: (f64, f64)) -> Self {
+        if start + length * 0.5 > within.0 + within.1 * 0.5 {
+            Self::Right
+        } else {
+            Self::Left
+        }
+    }
+}
+
+/// A span along one axis given a new length ([`resize_span`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SpanResize {
+    pub start: f64,
+    pub length: f64,
+    /// The edge that stayed: pass it back when the span takes its old
+    /// length again, so it returns where it was.
+    pub kept: HorizontalEdge,
+}
+
+/// The span `start..start + length` changed to `new_length` within `within`
+/// (`(start, length)`): edge `keep` stays, else the one that grows it toward
+/// `within`'s middle ([`HorizontalEdge::toward_middle`]); it is no longer
+/// than `within`, then moved back inside it. A `within` without length
+/// holds nothing back.
+pub fn resize_span(
+    start: f64,
+    length: f64,
+    new_length: f64,
+    within: (f64, f64),
+    keep: Option<HorizontalEdge>,
+) -> SpanResize {
+    let bounded = within.1.is_finite() && within.1 > 0.0;
+    let kept = keep.unwrap_or_else(|| HorizontalEdge::toward_middle(start, length, within));
+    let new_length = if bounded {
+        new_length.min(within.1)
+    } else {
+        new_length
+    }
+    .max(0.0);
+    let mut new_start = match kept {
+        HorizontalEdge::Left => start,
+        HorizontalEdge::Right => start + length - new_length,
+    };
+    if bounded {
+        new_start = new_start.clamp(within.0, within.0 + within.1 - new_length);
+    }
+    SpanResize {
+        start: new_start,
+        length: new_length,
+        kept,
+    }
+}
+
+/// Where a window sits across the display holding its centre, in the
+/// window's own logical units ([`WindowGeometry::logical_size`]) from that
+/// display's left edge.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DisplayPlace {
+    pub left: f64,
+    pub width: f64,
+    pub display_width: f64,
+}
+
+/// A window given a new width on its display
+/// ([`WindowGeometry::resized_sideways`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SidewaysResize {
+    /// Where to move it ([`WindowCommand::Move`]); `None` when it stays or
+    /// its position is unknown.
+    pub position: Option<(f32, f32)>,
+    /// Its new logical size: the new width, its height as it was.
+    pub size: (f32, f32),
+    pub kept: HorizontalEdge,
+}
+
+impl WindowGeometry {
+    fn valid_scale(&self) -> f64 {
+        let scale = f64::from(self.scale_factor);
+        if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        }
+    }
+
+    /// Global logical units ([`WindowCommand::Move`]) per logical unit of
+    /// this window.
+    fn screen_per_unit(&self, displays: &[DisplayInfo]) -> f64 {
+        let own = self.valid_scale();
+        own / desktop_scale(own, reference_scale(displays))
+    }
+
+    /// Where this window sits across the display holding its centre (else
+    /// the nearest one), in its own logical units; `None` when no display or
+    /// position is known. Read from physical pixels where both sides report
+    /// them, so displays at different scales still line up.
+    pub fn display_place(&self, displays: &[DisplayInfo]) -> Option<DisplayPlace> {
+        let own = self.valid_scale();
+        let desktop = desktop_scale(own, reference_scale(displays));
+        let (window, bounds, units) = match self.physical_position {
+            Some((x, y)) => {
+                let bounds: Vec<DisplayBounds> = displays
+                    .iter()
+                    .filter_map(|display| display.logical_bounds(1.0))
+                    .collect();
+                let size = (
+                    f64::from(self.physical_size.0),
+                    f64::from(self.physical_size.1),
+                );
+                ((f64::from(x), f64::from(y), size), bounds, own)
+            }
+            None => {
+                let (x, y) = self.logical_position?;
+                let bounds: Vec<DisplayBounds> = displays
+                    .iter()
+                    .filter_map(|display| display.logical_bounds(desktop))
+                    .collect();
+                // A window's logical units are its display's; the global
+                // space counts the desktop's.
+                let ratio = own / desktop;
+                let size = (
+                    f64::from(self.logical_size.0) * ratio,
+                    f64::from(self.logical_size.1) * ratio,
+                );
+                ((f64::from(x), f64::from(y), size), bounds, ratio)
+            }
+        };
+        let (x, y, size) = window;
+        let centre = (x + size.0 * 0.5, y + size.1 * 0.5);
+        let display = &bounds[display_index_at(centre, &bounds)?];
+        Some(DisplayPlace {
+            left: (x - display.position.0) / units,
+            width: size.0 / units,
+            display_width: display.size.0 / units,
+        })
+    }
+
+    /// This window made `width` wide (its logical units) on the display
+    /// holding it: edge `keep` stays, else the one that grows it toward the
+    /// display's middle; at most the display's width, then moved back onto
+    /// it. `margins` (left, right) of the frame, such as a transparent
+    /// shadow, may lie past the display's edges and are not counted in where
+    /// it grows. Pass [`SidewaysResize::kept`] back as `keep` to give an
+    /// earlier width back where it was. Without a known display the frame
+    /// keeps `keep` (else its left edge) and is not held back.
+    pub fn resized_sideways(
+        &self,
+        width: f32,
+        displays: &[DisplayInfo],
+        margins: (f32, f32),
+        keep: Option<HorizontalEdge>,
+    ) -> SidewaysResize {
+        let margin = f64::from(margins.0) + f64::from(margins.1);
+        let inner = |frame: f64| (frame - margin).max(0.0);
+        let current = f64::from(self.logical_size.0);
+        let (place, within) = match self.display_place(displays) {
+            Some(place) => (Some(place), (0.0, place.display_width)),
+            None => (None, (0.0, 0.0)),
+        };
+        let start = place.map_or(0.0, |place| place.left) + f64::from(margins.0);
+        let resized = resize_span(
+            start,
+            inner(current),
+            inner(f64::from(width)),
+            within,
+            keep.or(place.is_none().then_some(HorizontalEdge::Left)),
+        );
+        let dx = resized.start - start;
+        let position = self
+            .logical_position
+            .filter(|_| dx.abs() >= 1e-3)
+            .map(|(x, y)| {
+                let x = f64::from(x) + dx * self.screen_per_unit(displays);
+                (x as f32, y)
+            });
+        SidewaysResize {
+            position,
+            size: ((resized.length + margin) as f32, self.logical_size.1),
+            kept: resized.kept,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowCommand {
     /// Disable native pointer hit testing. Always emits MousePassthroughChanged.
@@ -1433,6 +1655,128 @@ pub fn window_resize_edge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn display(x: i32, width: u32, scale: f64, primary: bool) -> DisplayInfo {
+        DisplayInfo {
+            id: DisplayId(x as u128),
+            name: None,
+            physical_position: Some((x, 0)),
+            physical_size: Some((width, 1080)),
+            scale_factor: scale,
+            refresh_rate_millihertz: None,
+            primary,
+        }
+    }
+
+    /// A window `width` logical wide at physical `x` on a display at
+    /// `scale`, placed in the global space at `desktop` per physical pixel.
+    fn window_at(x: i32, width: f32, scale: f32, desktop: f32) -> WindowGeometry {
+        WindowGeometry {
+            physical_position: Some((x, 100)),
+            physical_size: ((width * scale) as u32, (300.0 * scale) as u32),
+            logical_position: Some((x as f32 / desktop, 100.0)),
+            logical_size: (width, 300.0),
+            scale_factor: scale,
+            ..WindowGeometry::default()
+        }
+    }
+
+    #[test]
+    fn a_span_grows_toward_the_middle_within_its_bounds_and_gives_its_width_back() {
+        let within = (0.0, 1000.0);
+        // Left of the middle it keeps its left edge, right of it its right.
+        let left = resize_span(100.0, 200.0, 500.0, within, None);
+        assert_eq!(
+            (left.start, left.length, left.kept),
+            (100.0, 500.0, HorizontalEdge::Left)
+        );
+        let right = resize_span(700.0, 200.0, 500.0, within, None);
+        assert_eq!(
+            (right.start, right.length, right.kept),
+            (400.0, 500.0, HorizontalEdge::Right)
+        );
+        // Never past its bounds: no wider than they are, moved back inside.
+        let wide = resize_span(700.0, 200.0, 1400.0, within, None);
+        assert_eq!((wide.start, wide.length), (0.0, 1000.0));
+        let pushed = resize_span(50.0, 200.0, 500.0, within, Some(HorizontalEdge::Right));
+        assert_eq!((pushed.start, pushed.length), (0.0, 500.0));
+        // Given its edge back, the old width returns where it was, though
+        // growing took its centre across the middle.
+        let grown = resize_span(380.0, 200.0, 500.0, within, None);
+        assert_eq!(grown.kept, HorizontalEdge::Left);
+        let back = resize_span(grown.start, grown.length, 200.0, within, Some(grown.kept));
+        assert_eq!((back.start, back.length), (380.0, 200.0));
+        // Unbounded, it only keeps its edge.
+        let free = resize_span(
+            -50.0,
+            200.0,
+            5000.0,
+            (0.0, 0.0),
+            Some(HorizontalEdge::Right),
+        );
+        assert_eq!((free.start, free.length), (-4850.0, 5000.0));
+    }
+
+    #[test]
+    fn a_window_widens_on_its_own_display_across_scales_and_returns_where_it_was() {
+        // A primary display at 100% and one at 150% to its right.
+        let displays = [display(0, 1920, 1.0, true), display(1920, 2880, 1.5, false)];
+        let desktop = desktop_scale(1.5, reference_scale(&displays)) as f32;
+        let window = window_at(4000, 400.0, 1.5, desktop);
+        let place = window
+            .display_place(&displays)
+            .expect("on the second display");
+        assert!((place.left - (4000.0 - 1920.0) / 1.5).abs() < 1e-3);
+        assert!((place.width - 400.0).abs() < 1e-3);
+        assert!((place.display_width - 1920.0).abs() < 1e-3);
+
+        // Right of that display's middle: it keeps its right edge, moving
+        // left by what it adds, in the global space's units.
+        let grown = window.resized_sideways(600.0, &displays, (0.0, 0.0), None);
+        assert_eq!(grown.kept, HorizontalEdge::Right);
+        assert_eq!(grown.size, (600.0, 300.0));
+        let start = window.logical_position.unwrap().0;
+        let moved = grown.position.expect("moves left").0;
+        assert!((moved - (start - 200.0 * 1.5 / desktop)).abs() < 1e-2);
+
+        // Given that edge back, the old width returns where it was.
+        let mut widened = window;
+        widened.logical_size.0 = 600.0;
+        widened.physical_size.0 = 900;
+        widened.physical_position = Some((4000 - 300, 100));
+        widened.logical_position = Some((moved, 100.0));
+        let back = widened.resized_sideways(400.0, &displays, (0.0, 0.0), Some(grown.kept));
+        assert_eq!(back.size, (400.0, 300.0));
+        assert!((back.position.expect("moves right").0 - start).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_window_grows_no_wider_than_its_display_and_its_margins_may_overhang() {
+        let displays = [display(0, 1920, 1.0, true)];
+        // Its shadow hangs 20 past the display's left edge; its card starts
+        // at the edge, so growing keeps the frame where it is.
+        let window = window_at(-20, 440.0, 1.0, 1.0);
+        let grown = window.resized_sideways(840.0, &displays, (20.0, 20.0), None);
+        assert_eq!((grown.kept, grown.position), (HorizontalEdge::Left, None));
+        assert_eq!(grown.size.0, 840.0);
+        // Its card is never wider than the display; the margins come on top.
+        let widest = window.resized_sideways(5000.0, &displays, (20.0, 20.0), None);
+        assert_eq!(widest.size.0, 1920.0 + 40.0);
+        assert_eq!(widest.position, None);
+    }
+
+    #[test]
+    fn a_window_on_no_known_display_keeps_its_edge() {
+        let window = window_at(100, 400.0, 1.0, 1.0);
+        assert_eq!(window.display_place(&[]), None);
+        let left = window.resized_sideways(600.0, &[], (0.0, 0.0), None);
+        assert_eq!(
+            (left.kept, left.position, left.size.0),
+            (HorizontalEdge::Left, None, 600.0)
+        );
+        let right = window.resized_sideways(600.0, &[], (0.0, 0.0), Some(HorizontalEdge::Right));
+        assert_eq!(right.position, Some((-100.0, 100.0)));
+    }
 
     #[test]
     fn a_size_is_brought_inside_its_limits_and_the_minimum_wins() {

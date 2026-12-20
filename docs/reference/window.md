@@ -560,6 +560,10 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 `WindowService::displays()`（嵌入式宿主用 `EmbeddedRuntime::displays(event_loop)`）在窗口线程枚举当前连接的显示器。返回 `DisplayInfo`：id、名称、物理位置/尺寸、缩放、刷新率、是否主屏。Wayland 不上报主屏。`DisplayInfo::logical_bounds()` 把物理矩形换算成 `WindowDescriptor::initial_position` 使用的全局逻辑坐标。没有位置或尺寸时返回 `None`。
 
+`desktop_scale(own_scale, reference_scale(displays))` 是桌面像素换算成这套全局逻辑坐标的比例：macOS 每块屏用自己的点，其余平台整张桌面是一张像素网格，按主屏（没有主屏时按第一块）的缩放。宿主放置窗口用的就是它。
+
+窗口横向变宽或变窄（比如打开一栏编辑区）用 `WindowGeometry::resized_sideways(width, displays, margins, keep)`：窗口在它中心所在（否则最近）的显示器上，保留 `keep` 指定的竖边，没指定时保留离屏幕中线较远的那条，也就是朝屏幕中间长；宽度不超过这块屏，超出屏边时整体移回屏内。`margins`（左、右）是允许伸出屏边的透明外边距（例如阴影），不参与这些判断。结果里的 `position`（交给 `Move`）和 `size` 一起提交；`kept` 是实际保留的边，变回原宽时把它作为 `keep` 传回去，窗口就回到原处，即使变宽时中心跨过了屏幕中线。`WindowGeometry::display_place(displays)` 给出窗口在那块屏上的左缘、宽度和屏宽（都用窗口自己的逻辑单位），应用据此判断放不放得下。两者在两边都有物理坐标时按物理像素计算，不同缩放的屏也能对齐。窗口里一块区域在另一块区域内这样变宽时，用同一规则的一维形式 `resize_span`。
+
 `DisplayId` 是本次进程里的显示器身份。跨次枚举相等。它是否在拔插后仍然指向同一块屏。取决于平台：
 
 | 平台 | 拔掉再插回 |
