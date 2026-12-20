@@ -115,7 +115,7 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 
 ## 恢复默认
 
-`default_value(Some(值))` 在行末放一个 24×24 的紧凑图标按钮（`IconButton::tool`，图标 `Icon::Reset`），读屏名称取框架文案 `range_field.reset`（默认「恢复默认」）。按钮是独立的读屏 `Button` 节点，可以按名字点击。值等于默认值（按 `step` 对齐后）时按钮禁用：淡化、不能点、不能聚焦。点击等同于 `set_range_value(默认值)`：发 `RangeInput` 与 `RangeChanged`。按钮的位置是行末的 `LayoutPartKind::TrailingContent` 部件。`default_value(None)` 去掉按钮。
+`default_value(Some(值))` 在行末放一个 24×24 的紧凑图标按钮（`IconButton::tool`，图标 `Icon::Reset`），读屏名称取框架文案 `range_field.reset`（默认「恢复默认」）。按钮是独立的读屏 `Button` 节点，可以按名字点击。值等于默认值（按 `step` 对齐后）时按钮禁用：淡化、不能点、不能聚焦。点击等同于 `set_range_value(默认值)`：发 `RangeInput` 与 `RangeChanged`。按钮默认在行末，位置是 `LayoutPartKind::TrailingContent` 部件；`reset_side(RangeResetSide::Start)` 把它放到行首（标签、最小值与轨道之前），位置是 `LayoutPartKind::LeadingContent` 部件，轨道相应让出这一格。`default_value(None)` 去掉按钮。
 
 ## 精细拖动
 
@@ -149,6 +149,7 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 | `value_thumb` | `bool` | `value_thumb(true)` 把读数写进宽胶囊滑块，不画右侧读数；在胶囊上拖动不跳值，单击或 Enter 键入。`rail`、`track_gradient` 优先。`<Slider>` 字段表里有，`slider` 上同名 |
 | `show_bounds` | `bool` | `show_bounds(true)` 在轨道两端写最小值和带单位的最大值。`<Slider>` 字段表里有 |
 | `default_value` | `Option<f64>` | `Some(值)` 在行末放恢复默认按钮，值等于它时禁用；非有限值当作 `None`。`<Slider>` 字段表里有，可绑定 |
+| `reset_side` | `RangeResetSide` | 恢复默认按钮在行的哪一端：`End`（默认）在轨道、最大值与读数之后，`Start` 在标签、最小值与轨道之前。只在构造器上，`<Slider>` 字段表里没有 |
 | `indicator` | `Option<f64>` | 轨道上的只读实时游标位置（纯绘制更新，不触发布局，不改动可提交值）。`<Slider>` 字段表里有，`slider` 上同名 |
 | `ticks` | `Arc<[RangeTick]>` | 沿真实轨道几何绘制的纯视觉刻度/标记（`RangeTickShape::Tick` / `Diamond` / `Dot`），支持 `filled`、`tone`（`SemanticColorRole`）和显式 `color`（`[f32; 4]`），变更仅触发重绘。`<Slider>` 字段表里有，`slider` 上同名 |
 | `track_inset()` / `range_track_inset(size)` | `f32` | 公开轨道左右内缩（常规轨道同 `range_track_inset(size)`，`rail` 为 `0.0`，`track_gradient` 为半环宽度，`value_thumb` 含实测胶囊宽时为半个胶囊宽），供外部与滑条轨道对齐 |

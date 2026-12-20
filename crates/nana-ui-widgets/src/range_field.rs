@@ -1,5 +1,6 @@
 //! A range's assembled children: the reset button its
-//! [`RangeField::default_value`] puts at the end of the row, and the number
+//! [`RangeField::default_value`] puts at one end of the row (see
+//! [`RangeField::reset_side`]), and the number
 //! field a [`RangeField::value_thumb`] types in. Both lie over the range's
 //! own parts (#384) as absolutely placed children, so the row's layout stays
 //! the range's: its parts reserve the button's square and the capsule's
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use nana_ui_core::{ControlPadding, LengthSpec, PositionSpec, ThemeExpr, ThemeToken};
 use nana_ui_runtime::Icons;
 
-use crate::range::RangeParts;
+use crate::range::{RangeParts, RangeResetSide};
 use crate::{NumberFieldSpec, NumberInput, RangeField};
 use nana_ui_runtime::__framework::view_components::format_range_value;
 use nana_ui_runtime::{
@@ -96,6 +97,7 @@ impl RangeField {
         };
         let reset_shown = snapshot.default_value.is_some() && snapshot.rail.is_none();
         let reset_disabled = snapshot.disabled || snapshot.at_default();
+        let reset_side = snapshot.reset_side;
         let half_square = cx.world().theme().spacing().page / 2.0;
         nana_ui_runtime::__framework::cx_append_children(
             cx,
@@ -114,9 +116,15 @@ impl RangeField {
                 button.label = Arc::clone(&reset_label);
                 layout.hidden = !reset_shown;
                 layout.position = PositionSpec::Absolute;
-                layout.theme.offset_right = Some(ThemeExpr::token(ThemeToken::ControlPadding(
+                let inset = Some(ThemeExpr::token(ThemeToken::ControlPadding(
                     ControlPadding::Field,
                 )));
+                let (start, end) = match reset_side {
+                    RangeResetSide::Start => (inset, None),
+                    RangeResetSide::End => (None, inset),
+                };
+                layout.theme.offset_left = start;
+                layout.theme.offset_right = end;
                 layout.offset_top = Some(LengthSpec::percent_offset_inline(50.0, -half_square));
             },
         )?;

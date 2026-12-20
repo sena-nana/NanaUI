@@ -53,6 +53,17 @@ pub const fn range_track_inset(size: nana_ui_core::ControlSize) -> f32 {
     nana_ui_core::UI_METRICS.field_padding_x + size.text_size() / 2.0
 }
 
+/// Which end of a [`RangeField`]'s row its reset button sits at; see
+/// [`RangeField::reset_side`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum RangeResetSide {
+    /// Before the label, the minimum and the track.
+    Start,
+    /// After the track, the maximum and the readout.
+    #[default]
+    End,
+}
+
 /// Shape of a passive tick or marker on a [`RangeField`] track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum RangeTickShape {
@@ -199,9 +210,12 @@ pub struct RangeField {
     /// Write the minimum and the maximum at the ends of the track; see
     /// [`Self::show_bounds`].
     pub show_bounds: bool,
-    /// `Some(value)` ends the row with a button that puts this value back;
+    /// `Some(value)` gives the row a button that puts this value back;
     /// see [`Self::default_value`].
     pub default_value: Option<f64>,
+    /// Which end of the row the reset button sits at; see
+    /// [`Self::reset_side`].
+    pub reset_side: RangeResetSide,
     /// Typing a value: the assembled number field lies over the capsule and
     /// has the focus. Only a value thumb types.
     pub editing: bool,
@@ -311,6 +325,7 @@ impl RangeField {
             value_thumb: false,
             show_bounds: false,
             default_value: None,
+            reset_side: RangeResetSide::End,
             editing: false,
             flush_track: false,
             disabled: false,
@@ -427,11 +442,19 @@ impl RangeField {
         self.show_bounds = show_bounds;
         self
     }
-    /// End the row with a compact reset button that sets this value (a
+    /// Give the row a compact reset button that sets this value (a
     /// commit, as [`nana_ui_runtime::AppContext::set_range_value`]). The button is
     /// disabled while the range holds it. `None` has no button.
     pub fn default_value(mut self, default_value: Option<f64>) -> Self {
         self.default_value = default_value.filter(|value| value.is_finite());
+        self
+    }
+    /// Put the [`Self::default_value`] reset button at this end of the row:
+    /// [`RangeResetSide::End`] (the default) after the track, the maximum
+    /// and the readout; [`RangeResetSide::Start`] before the label, the
+    /// minimum and the track.
+    pub fn reset_side(mut self, side: RangeResetSide) -> Self {
+        self.reset_side = side;
         self
     }
     /// Omit the default horizontal field inset so the track runs flush with
@@ -815,7 +838,7 @@ impl RangeField {
                     ),
                 ]
             }),
-            reset: self.default_value.is_some() && rail.is_none(),
+            reset: (self.default_value.is_some() && rail.is_none()).then_some(self.reset_side),
         };
         if world.widget_visual_as::<RangeVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -997,8 +1020,8 @@ pub struct RangeVisual {
     pub editing: bool,
     /// The formatted minimum and maximum written at the ends of the track.
     pub bounds: Option<[Arc<str>; 2]>,
-    /// The row ends with the reset button's square.
-    pub reset: bool,
+    /// `Some(side)`: the row keeps the reset button's square at that end.
+    pub reset: Option<RangeResetSide>,
 }
 
 /// A range's text before placement: its label, its bounds, the value's
@@ -1019,7 +1042,11 @@ pub(crate) struct RangeInputs {
     /// The minimum's and the maximum's natural widths, when the range writes
     /// its bounds at the ends of its track.
     pub bounds: Option<[f32; 2]>,
-    /// The reset button's square at the end of the row, when it has one.
+    /// The reset button's square at the start of the row, when it has one
+    /// there.
+    pub leading: Option<f32>,
+    /// The reset button's square at the end of the row, when it has one
+    /// there.
     pub trailing: Option<f32>,
     /// Between the label and the track, and the track and the readout.
     pub gap: f32,
@@ -1034,7 +1061,8 @@ impl RangeInputs {
     pub fn extent(&self) -> f32 {
         let gap = self.gap.max(0.0);
         let beside = |width: f32| width.max(0.0) + gap;
-        self.label.map_or(0.0, beside)
+        self.leading.map_or(0.0, beside)
+            + self.label.map_or(0.0, beside)
             + self
                 .bounds
                 .map_or(0.0, |[minimum, maximum]| beside(minimum) + beside(maximum))
@@ -1047,10 +1075,11 @@ impl RangeInputs {
     }
 }
 
-/// A range's label at the start of `content` (at most 28% of it: a long
-/// label is cut short rather than squeezing the track), then its minimum;
-/// its maximum, value slot, unit and reset square at the end, each the
-/// content box's height; the track's lane is what is left between them.
+/// A range's leading reset square and its label at the start of `content`
+/// (the label at most 28% of it: a long label is cut short rather than
+/// squeezing the track), then its minimum; its maximum, value slot, unit and
+/// trailing reset square at the end, each the content box's height; the
+/// track's lane is what is left between them.
 fn range_parts(
     content: nana_ui_runtime::LayoutBox,
     inputs: RangeInputs,
@@ -1075,6 +1104,21 @@ fn range_parts(
             part
         })
     };
+    let square = |kind, square: f32, gap_after: f32| {
+        let mut part = FlexPart::new(
+            kind,
+            Size {
+                width: square.max(0.0),
+                height: square.max(0.0).min(content.height),
+            },
+        );
+        part.align = AlignSpec::Center;
+        part.gap_after = gap_after;
+        part
+    };
+    let leading = inputs
+        .leading
+        .map(|width| square(LayoutPartKind::LeadingContent, width, gap));
     let label = inputs.label.map(|width| {
         let mut part = FlexPart::new(
             LayoutPartKind::Label,
@@ -1099,12 +1143,13 @@ fn range_parts(
     } else {
         0.0
     };
-    let [label, minimum, _, maximum, value, unit, trailing] = flex_parts(
+    let [leading, label, minimum, _, maximum, value, unit, trailing] = flex_parts(
         content,
         FlexDirection::Row,
         JustifySpec::Start,
         false,
         [
+            leading,
             label,
             text(LayoutPartKind::Minimum, minimum, gap),
             Some(lane),
@@ -1123,25 +1168,18 @@ fn range_parts(
                 },
             ),
             text(LayoutPartKind::Detail, inputs.unit, after_readout),
-            inputs.trailing.map(|square| {
-                let mut part = FlexPart::new(
-                    LayoutPartKind::TrailingContent,
-                    Size {
-                        width: square.max(0.0),
-                        height: square.max(0.0).min(content.height),
-                    },
-                );
-                part.align = AlignSpec::Center;
-                part
-            }),
+            inputs
+                .trailing
+                .map(|width| square(LayoutPartKind::TrailingContent, width, 0.0)),
         ],
     );
-    content_parts([label, minimum, maximum, value, unit, trailing])
+    // A range keeps one reset square, at one end: it shares a slot.
+    content_parts([leading.or(trailing), label, minimum, maximum, value, unit])
 }
 
-/// The lane a range's track runs in: from past its label and minimum (and
-/// gap) to before its maximum, readout and reset square (and gap), read
-/// from its published `parts`.
+/// The lane a range's track runs in: from past its leading reset square,
+/// label and minimum (and gap) to before its maximum, readout and trailing
+/// reset square (and gap), read from its published `parts`.
 fn range_track_lane(
     content: nana_ui_runtime::LayoutBox,
     parts: &nana_ui_runtime::__framework::layout_engine::parts::ContentParts,
@@ -1150,11 +1188,15 @@ fn range_track_lane(
     use nana_ui_runtime::__framework::layout_engine::parts::part_bounds;
     use nana_ui_runtime::LayoutPartKind;
     let gap = gap.max(0.0);
-    let start = [LayoutPartKind::Label, LayoutPartKind::Minimum]
-        .into_iter()
-        .filter_map(|kind| part_bounds(parts, kind))
-        .map(|part| part.x + part.width + gap)
-        .fold(content.x, f32::max);
+    let start = [
+        LayoutPartKind::LeadingContent,
+        LayoutPartKind::Label,
+        LayoutPartKind::Minimum,
+    ]
+    .into_iter()
+    .filter_map(|kind| part_bounds(parts, kind))
+    .map(|part| part.x + part.width + gap)
+    .fold(content.x, f32::max);
     let end = [
         LayoutPartKind::Maximum,
         LayoutPartKind::Value,
@@ -1208,7 +1250,10 @@ impl RangeVisual {
                     .each_ref()
                     .map(|bound| measure.tabular_width(bound, caption, Some(typography.regular)))
             }),
-            trailing: self.reset.then_some(node_theme.spacing().page),
+            leading: (self.reset == Some(RangeResetSide::Start))
+                .then_some(node_theme.spacing().page),
+            trailing: (self.reset == Some(RangeResetSide::End))
+                .then_some(node_theme.spacing().page),
             gap: nana_ui_runtime::__framework::world_range_gap_for(world, id, self.size),
         })
     }

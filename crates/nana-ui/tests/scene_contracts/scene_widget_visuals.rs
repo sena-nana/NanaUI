@@ -4730,7 +4730,7 @@ fn standard_control_visuals_expand_without_backend_tag_matching() {
         value_thumb: None,
         editing: false,
         bounds: None,
-        reset: false,
+        reset: None,
     };
     let slider_geometry = default_range_geometry(slider.layout, 4.0);
     style_mut(&mut slider).background = Some([0.2, 0.5, 0.9, 1.0]);
@@ -4797,7 +4797,7 @@ fn a_rail_range_draws_its_girth_and_shows_the_thumb_only_with_visible_focus() {
         value_thumb: None,
         editing: false,
         bounds: None,
-        reset: false,
+        reset: None,
     };
     let geometry = nana_ui_widgets::RangeGeometry {
         track: range.layout,
@@ -4860,7 +4860,7 @@ fn a_ranges_caution_zone_repaints_the_rail_and_the_fill_past_where_it_begins() {
             value_thumb: None,
             editing: false,
             bounds: None,
-            reset: false,
+            reset: None,
         };
         let geometry = nana_ui_widgets::RangeGeometry {
             caution: Some(RangeCaution {
@@ -4979,7 +4979,7 @@ fn a_gradient_range_paints_its_stops_and_rings_the_value() {
         value_thumb: None,
         editing: false,
         bounds: None,
-        reset: false,
+        reset: None,
     };
     let geometry = nana_ui_widgets::RangeGeometry {
         track: LayoutBox {
@@ -5282,7 +5282,7 @@ fn a_focused_range_adds_a_thumb_focus_ring_and_keeps_the_rail_untouched() {
             value_thumb: None,
             editing: false,
             bounds: None,
-            reset: false,
+            reset: None,
         };
         let geometry = default_range_geometry(range.layout, 4.0);
         style_mut(&mut range).border_color = Some([0.4, 0.4, 0.45, 1.0]);
@@ -5371,7 +5371,7 @@ fn a_range_marker_paints_on_the_track_under_the_thumb() {
         value_thumb: None,
         editing: false,
         bounds: None,
-        reset: false,
+        reset: None,
     };
     let geometry = default_range_geometry(range.layout, 4.0);
     style_mut(&mut range).background = Some([0.2, 0.5, 0.9, 1.0]);
@@ -5559,7 +5559,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         value_thumb: None,
         editing: false,
         bounds: None,
-        reset: false,
+        reset: None,
     };
     let range_geometry = nana_ui_widgets::RangeGeometry {
         caution: None,

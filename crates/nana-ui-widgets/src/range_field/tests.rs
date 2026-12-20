@@ -415,6 +415,51 @@ fn the_reset_button_is_disabled_at_the_default_and_puts_it_back() {
     assert!(cx.world().node_style(parts.reset).unwrap().layout.hidden);
 }
 
+#[test]
+fn a_reset_at_the_start_leads_the_row_before_the_track() {
+    for show_label in [true, false] {
+        let view = RangeField::new(20.0, 0.0, 100.0, 1.0)
+            .label("缩放")
+            .show_label(show_label)
+            .value_thumb(true)
+            .show_bounds(true)
+            .default_value(Some(50.0))
+            .reset_side(crate::RangeResetSide::Start);
+        let (cx, range) = laid_out(view);
+        let parts = nana_ui_runtime::__framework::cx_assembled_slot::<crate::RangeParts>(
+            &cx,
+            range.stable_id(),
+        )
+        .copied()
+        .unwrap();
+        assert!(part(&cx, range, LayoutPartKind::TrailingContent).is_none());
+        let square = part(&cx, range, LayoutPartKind::LeadingContent).expect("reset part");
+        let minimum = part(&cx, range, LayoutPartKind::Minimum).expect("minimum part");
+        let maximum = part(&cx, range, LayoutPartKind::Maximum).expect("maximum part");
+        assert!(square.x + square.width <= minimum.x);
+        if let Some(label) = part(&cx, range, LayoutPartKind::Label) {
+            assert!(square.x + square.width <= label.x);
+            assert!(label.x + label.width <= minimum.x);
+        }
+        assert!(minimum.x + minimum.width < maximum.x);
+        let (track, _) = geometry(&cx, range);
+        assert!(
+            square.x + square.width < track.x,
+            "{square:?} before {track:?}"
+        );
+        // The button sits in the square the row keeps for it.
+        let button = cx.world().layout_box(parts.reset).unwrap();
+        assert!(
+            (button.x - square.x).abs() < 0.5,
+            "{button:?} in {square:?}"
+        );
+        assert!(
+            (button.y - square.y).abs() < 0.5,
+            "{button:?} in {square:?}"
+        );
+    }
+}
+
 /// Alt reaches the drag from the pointer's own modifiers.
 #[test]
 fn alt_on_the_pointer_slows_the_drag() {
