@@ -627,6 +627,28 @@ pub(in crate::scene_paint) fn precompiled_inputs(dual_source: bool) -> (String, 
     (text_shader(dual_source), text_layout_key())
 }
 
+/// The stages that see text runs (binding 1). Only the vertex stage reads
+/// them; were the fragment stage to see them too, the material pipeline
+/// layout would hold nine fragment storage buffers, past the default limit
+/// of eight, and every text material would be rejected.
+///
+/// Apple targets keep the fragment stage: Metal numbers each stage's
+/// buffers from the bindings that stage sees, and the precompiled MSL was
+/// captured with binding 1 visible to it. Narrow it there once
+/// `regenerate_precompiled_msl` has run on a Mac.
+#[cfg(not(target_vendor = "apple"))]
+const TEXT_RUN_STAGES: &[nana_gpu::ShaderStage] = &[nana_gpu::ShaderStage::Vertex];
+#[cfg(target_vendor = "apple")]
+const TEXT_RUN_STAGES: &[nana_gpu::ShaderStage] = &[
+    nana_gpu::ShaderStage::Vertex,
+    nana_gpu::ShaderStage::Fragment,
+];
+/// [`TEXT_RUN_STAGES`] for the layout built without a policy.
+#[cfg(not(target_vendor = "apple"))]
+const TEXT_RUN_WGPU_STAGES: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX;
+#[cfg(target_vendor = "apple")]
+const TEXT_RUN_WGPU_STAGES: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT;
+
 fn text_layout_key() -> u64 {
     let vertex_fragment = &[
         nana_gpu::ShaderStage::Vertex,
@@ -644,7 +666,7 @@ fn text_layout_key() -> u64 {
         nana_gpu::LogicalBinding::new(
             1,
             nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            vertex,
+            TEXT_RUN_STAGES,
         )
         .min_size(std::mem::size_of::<TextRunGpu>() as u64),
         nana_gpu::LogicalBinding::new(
@@ -828,7 +850,7 @@ impl TextGpu {
                 nana_gpu::LogicalBinding::new(
                     1,
                     nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    vertex,
+                    TEXT_RUN_STAGES,
                 )
                 .min_size(std::mem::size_of::<TextRunGpu>() as u64),
                 nana_gpu::LogicalBinding::new(
@@ -886,7 +908,7 @@ impl TextGpu {
                     },
                     storage_entry(
                         1,
-                        wgpu::ShaderStages::VERTEX,
+                        TEXT_RUN_WGPU_STAGES,
                         std::mem::size_of::<TextRunGpu>() as u64,
                     ),
                     storage_entry(
