@@ -614,6 +614,17 @@ fn fingerprint_operation(
                 }
                 h.write_u32(u32::from(surface.shadow_solid));
                 h.write_u32(surface.mix_blend.gpu_index());
+                // The scene rewrites inline-object mask progress in place on
+                // the motion clock, without bumping the primitive revision.
+                h.write_u32(surface.presentation_masks.len() as u32);
+                for sample in surface.presentation_masks.iter() {
+                    h.write_u64(sample.mask.material.key());
+                    h.write_f32(sample.progress);
+                    h.write_f32(sample.target.x);
+                    h.write_f32(sample.target.y);
+                    h.write_f32(sample.target.width);
+                    h.write_f32(sample.target.height);
+                }
                 if primitive.revision == 0 {
                     complex_surface = Some(surface.clone());
                 }
