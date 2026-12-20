@@ -327,3 +327,89 @@ fn a_bare_switch_answers_hover_on_its_track_not_with_a_box_wash() {
         "a labelled switch keeps its row wash"
     );
 }
+
+#[test]
+fn checkbox_row_paints_no_surface_of_its_own_only_the_indicator_does() {
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(933).unwrap();
+    let root = cx
+        .create_component(doc, Stack::column(0.0).width(LengthSpec::Px(400.0)))
+        .unwrap();
+    let checkbox = cx
+        .create_detached_component(doc, Checkbox::new("记住我的选择", false))
+        .unwrap();
+    cx.append_child(root, checkbox).unwrap();
+    let mut shaper = NanaTextShaper::default();
+    settle(&mut cx, doc, &mut shaper);
+    let id = checkbox.stable_id();
+    let row_and_indicator = |cx: &AppContext| {
+        let mut scene = UiScene::new();
+        scene.apply_delta(cx.world().extract_document(doc), []);
+        let row = scene
+            .primitives()
+            .find(|p| p.node == id && p.id.slot == 0)
+            .map(|p| match &p.kind {
+                ScenePrimitiveKind::Quad {
+                    background,
+                    border_color,
+                    border_width,
+                    ..
+                } => (*background, *border_color, *border_width),
+                other => panic!("checkbox row primitive: {other:?}"),
+            });
+        let ScenePrimitiveKind::Quad { background, .. } = &primitive(&scene, id, 3).kind else {
+            panic!("checkbox indicator quad");
+        };
+        (row, *background)
+    };
+    let assert_bare_row = |row: Option<(Option<_>, Option<_>, f32)>, state: &str| {
+        if let Some((background, border, width)) = row {
+            assert_eq!(
+                background, None,
+                "{state}: the row must not wash the parent surface"
+            );
+            assert!(
+                border.is_none() || width == 0.0,
+                "{state}: the row draws no border"
+            );
+        }
+    };
+
+    let (row, indicator) = row_and_indicator(&cx);
+    assert_bare_row(row, "resting");
+    assert!(
+        indicator.is_some(),
+        "the indicator keeps the style background"
+    );
+
+    let label = cx
+        .world()
+        .widget_paint(id)
+        .unwrap()
+        .node_text_box()
+        .expect("checkbox label bounds");
+    let mut input = HeadlessInput::bind(&mut cx, doc);
+    input
+        .pointer(
+            &mut cx,
+            PointerPhase::Move,
+            label.x + label.width / 2.0,
+            label.y + label.height / 2.0,
+        )
+        .unwrap();
+    cx.advance_animations(std::time::Duration::from_secs(1));
+    settle(&mut cx, doc, &mut shaper);
+    let (row, indicator) = row_and_indicator(&cx);
+    assert_bare_row(row, "hovered");
+    assert!(indicator.is_some());
+
+    let (x, y) = (label.x + 2.0, label.y + label.height / 2.0);
+    input.pointer(&mut cx, PointerPhase::Down, x, y).unwrap();
+    input.pointer(&mut cx, PointerPhase::Up, x, y).unwrap();
+    assert!(cx.read(checkbox, |checkbox| checkbox.checked).unwrap());
+    cx.advance_animations(std::time::Duration::from_secs(1));
+    settle(&mut cx, doc, &mut shaper);
+    let (row, indicator) = row_and_indicator(&cx);
+    assert_bare_row(row, "checked");
+    assert!(indicator.is_some(), "the checked indicator is filled");
+}

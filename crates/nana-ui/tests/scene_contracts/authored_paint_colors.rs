@@ -366,14 +366,15 @@ fn a_button_keeps_its_label_glyph_spinner_and_surface_in_the_authored_space() {
 }
 
 /// The indicator box is the node's own fill and border; the mark inside it
-/// is the recipe's foreground.
+/// is the recipe's foreground. The row itself paints neither colour, or it
+/// would hide the box in a row of the same fill.
 #[test]
 fn a_checkbox_keeps_its_indicator_box_and_label_and_chooses_its_mark() {
     assert_slots(
         Checkbox::new("Agree", true),
         false,
         &[
-            "0 quad fill=background border=border",
+            "0 quad fill=- border=-",
             "2 text color",
             "3 quad fill=background border=border",
             "4 text srgb",
@@ -383,7 +384,7 @@ fn a_checkbox_keeps_its_indicator_box_and_label_and_chooses_its_mark() {
         Checkbox::new("Agree", false).indeterminate(true),
         false,
         &[
-            "0 quad fill=background border=border",
+            "0 quad fill=- border=-",
             "2 text color",
             "3 quad fill=background border=border",
             "4 quad fill=srgb border=-",
@@ -631,7 +632,7 @@ fn a_component_colour_is_not_taken_for_the_authored_one_it_equals_in_srgb() {
         Checkbox::new("Agree", true),
         false,
         [
-            "0 quad fill=background border=border",
+            "0 quad fill=- border=-",
             "2 text color",
             "3 quad fill=background border=border",
             "4 text srgb",
@@ -641,7 +642,7 @@ fn a_component_colour_is_not_taken_for_the_authored_one_it_equals_in_srgb() {
         Checkbox::new("Agree", false).indeterminate(true),
         false,
         [
-            "0 quad fill=background border=border",
+            "0 quad fill=- border=-",
             "2 text color",
             "3 quad fill=background border=border",
             "4 quad fill=srgb border=-",

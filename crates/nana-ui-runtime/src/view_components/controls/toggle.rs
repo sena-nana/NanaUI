@@ -369,8 +369,19 @@ impl crate::WidgetVisual for CheckboxVisual {
             self.checked || self.indeterminate,
         );
         let fg = ctx.style_model.color(fg_role).as_rgba_array();
+        // The style's background, border and their hover/press states are
+        // the indicator's colours, painted on the indicator below. The Scene
+        // paints a CSS background over the whole row even under `CssOnly`,
+        // so the row keeps none of them: it would lay the page colour as a
+        // strip across a card or dialog of another surface.
         let mut out = crate::WidgetPaintOutput {
             root_paint: crate::RootSurfacePaint::CssOnly,
+            root_surface: Some(crate::WidgetRootSurface {
+                background: Some(None),
+                border_color: Some(None),
+                border_width: Some(0.0),
+                ..Default::default()
+            }),
             ..crate::WidgetPaintOutput::new()
         };
         // The label sits where layout published the `TextContent` part,
