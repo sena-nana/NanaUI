@@ -95,6 +95,18 @@ impl UiScene {
         reproject: PrimitiveReproject,
         changes: &mut DeltaChanges,
     ) {
+        // How many of the primitive's clips are its parent's: a reprojection
+        // replaces exactly that prefix, so a primitive held while its node is
+        // hidden must say so too, or the parent chain it was built under is
+        // kept as its own and the next one is put in front of it.
+        let inherited_clips = if super::is_triggered_overlay_surface(primitive.id) {
+            0
+        } else {
+            self.current_build_parent_clips
+                .filter(|&(node, _)| node == primitive.node)
+                .map_or(primitive.clips.len(), |(_, count)| count)
+                .min(primitive.clips.len())
+        };
         if self.suppressed_build_target == Some(primitive.node) {
             self.suppressed_primitives
                 .entry(primitive.node)
@@ -104,7 +116,7 @@ impl UiScene {
                     primitive,
                     key: SceneOrderKey::default_for_suppressed(),
                     build: self.build,
-                    inherited_clips: 0,
+                    inherited_clips,
                     reproject,
                 });
             return;
@@ -120,14 +132,6 @@ impl UiScene {
                 .map(|held| &held.key.stack),
         );
         let build = self.build;
-        let inherited_clips = if super::is_triggered_overlay_surface(primitive.id) {
-            0
-        } else {
-            self.current_build_parent_clips
-                .filter(|&(node, _)| node == primitive.node)
-                .map_or(primitive.clips.len(), |(_, count)| count)
-                .min(primitive.clips.len())
-        };
         if let Some(held) = self.primitives.get_mut(&primitive.id) {
             let moved = held.key != key;
             changes.structure_changed |=

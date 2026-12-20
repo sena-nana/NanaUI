@@ -8774,3 +8774,46 @@ fn inline_gpu_delta_detects_payload_bounds_and_transition_changes() {
 #[cfg(debug_assertions)]
 mod change;
 mod classification;
+
+/// A node first built while invisible holds the clips of the parent chain it
+/// was built under as inherited, so showing it later under a moved clipping
+/// parent replaces that chain rather than stacking the new one on the stale.
+#[test]
+fn node_built_invisible_takes_the_moved_parent_clip_when_shown() {
+    let parent_at = |x: f32, opacity: f32| {
+        let mut parent = node(1, None, &[2]);
+        parent.layout = LayoutBox {
+            x,
+            y: 0.0,
+            width: 100.0,
+            height: 80.0,
+        };
+        parent.local_layout = parent.layout;
+        let layout = Arc::make_mut(&mut parent.source_style.layout);
+        layout.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+        layout.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+        layout.opacity = Some(opacity);
+        parent
+    };
+    let mut child = node(2, Some(1), &[]);
+    child.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 60.0,
+        height: 40.0,
+    };
+    style_mut(&mut child).background = Some([1.0, 1.0, 1.0, 1.0]);
+
+    let mut scene = UiScene::new();
+    scene.apply_delta([parent_at(0.0, 0.0), child], []);
+    assert!(scene.primitives().all(|primitive| primitive.node != id(2)));
+
+    scene.apply_delta([parent_at(30.0, 1.0)], []);
+    let shown = scene
+        .primitives()
+        .find(|primitive| primitive.node == id(2))
+        .expect("the child is shown");
+    let clips: Vec<_> = shown.clips.iter().map(|clip| clip.bounds).collect();
+    assert_eq!(clips.len(), 1, "one parent clip, none stale: {clips:?}");
+    assert_eq!(clips[0].x, 30.0, "the moved parent's clip: {clips:?}");
+}
