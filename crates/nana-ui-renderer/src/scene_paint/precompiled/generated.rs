@@ -68,7 +68,7 @@ pub(in crate::scene_paint) const MESH: Family = Family {
 
 pub(in crate::scene_paint) const TEXT: Family = Family {
     wgsl: 0x7a11d0d0bb32b1b2,
-    layout: 0x78878dc15491ef60,
+    layout: 0x0c0888e747dcf78a,
     stages: &[
         Stage {
             entry: "fs_main",
@@ -87,7 +87,7 @@ pub(in crate::scene_paint) const TEXT: Family = Family {
 
 pub(in crate::scene_paint) const TEXT_DUAL_SOURCE: Family = Family {
     wgsl: 0x0170584385a57a79,
-    layout: 0x78878dc15491ef60,
+    layout: 0x0c0888e747dcf78a,
     stages: &[
         Stage {
             entry: "fs_main",

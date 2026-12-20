@@ -644,7 +644,7 @@ fn text_layout_key() -> u64 {
         nana_gpu::LogicalBinding::new(
             1,
             nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            vertex_fragment,
+            vertex,
         )
         .min_size(std::mem::size_of::<TextRunGpu>() as u64),
         nana_gpu::LogicalBinding::new(
@@ -828,7 +828,7 @@ impl TextGpu {
                 nana_gpu::LogicalBinding::new(
                     1,
                     nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    vertex_fragment,
+                    vertex,
                 )
                 .min_size(std::mem::size_of::<TextRunGpu>() as u64),
                 nana_gpu::LogicalBinding::new(
@@ -886,7 +886,7 @@ impl TextGpu {
                     },
                     storage_entry(
                         1,
-                        wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        wgpu::ShaderStages::VERTEX,
                         std::mem::size_of::<TextRunGpu>() as u64,
                     ),
                     storage_entry(
