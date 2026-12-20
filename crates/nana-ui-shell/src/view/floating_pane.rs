@@ -12,6 +12,7 @@ use nana_ui_core::{
     WindowResizeEdge,
 };
 use nana_ui_input::KeyState;
+use nana_ui_platform::HorizontalEdge;
 
 use nana_ui_runtime::__framework::hooks::TypeBehavior;
 use nana_ui_runtime::__framework::view_components::project_common;
@@ -518,24 +519,46 @@ pub fn resize_anchored_to_nearest_edge(
     max_size: Option<(f32, f32)>,
     insets: EnvelopeInsets,
 ) -> FloatingPaneRect {
+    resize_keeping_edge(rect, target_width, bounds, None, min_size, max_size, insets).0
+}
+
+/// Resizes `rect` to `target_width` keeping edge `keep`, else the one nearer
+/// `bounds`' side so it grows toward the center
+/// ([`HorizontalEdge::toward_middle`]), then clamps the envelope into
+/// `bounds`. Gives back the edge kept: passed back as `keep`, the old width
+/// returns where it was even when growing took the pane across the center.
+pub fn resize_keeping_edge(
+    rect: FloatingPaneRect,
+    target_width: f32,
+    bounds: LayoutBox,
+    keep: Option<HorizontalEdge>,
+    min_size: (f32, f32),
+    max_size: Option<(f32, f32)>,
+    insets: EnvelopeInsets,
+) -> (FloatingPaneRect, HorizontalEdge) {
     let min_w = min_size.0.max(f32::default());
     let max_w = max_size.map_or(bounds.width, |(w, _)| w.max(min_w));
     let next_width = target_width.clamp(min_w, max_w.max(min_w));
-    let rect_center = rect.x + rect.width * 0.5;
-    let bounds_center = bounds.x + bounds.width * 0.5;
-    let next_x = if rect_center <= bounds_center {
-        rect.x
-    } else {
-        rect.x + rect.width - next_width
+    let kept = keep.unwrap_or_else(|| {
+        HorizontalEdge::toward_middle(
+            f64::from(rect.x),
+            f64::from(rect.width),
+            (f64::from(bounds.x), f64::from(bounds.width)),
+        )
+    });
+    let next_x = match kept {
+        HorizontalEdge::Left => rect.x,
+        HorizontalEdge::Right => rect.x + rect.width - next_width,
     };
-    clamp_rect_with_envelope(
+    let resized = clamp_rect_with_envelope(
         FloatingPaneRect::new(next_x, rect.y, next_width, rect.height),
         bounds,
         min_size,
         max_size,
         insets,
     )
-    .0
+    .0;
+    (resized, kept)
 }
 
 /// Generic z-order, pin, eviction, and minimized-order stack for a set of
@@ -734,6 +757,9 @@ pub struct FloatingPaneGeometryMemory {
     pub remembered_size: Option<(f32, f32)>,
     pub user_positioned: bool,
     pub pre_edit_width: Option<f32>,
+    /// The edge [`Self::enter_edit_width`] kept, which
+    /// [`Self::exit_edit_width`] keeps too.
+    pub edit_kept_edge: Option<HorizontalEdge>,
 }
 
 impl FloatingPaneGeometryMemory {
@@ -750,8 +776,9 @@ impl FloatingPaneGeometryMemory {
         self.remembered_size = Some((rect.width, rect.height));
     }
 
-    /// Temporarily widens `current` to at least `edit_width`, saving its
-    /// pre-edit width on first entry so [`Self::exit_edit_width`] can restore it.
+    /// Temporarily widens `current` to at least `edit_width`, keeping the edge
+    /// nearer `bounds`' side, saving its pre-edit width and that edge on first
+    /// entry so [`Self::exit_edit_width`] can restore it.
     pub fn enter_edit_width(
         &mut self,
         current: FloatingPaneRect,
@@ -765,13 +792,23 @@ impl FloatingPaneGeometryMemory {
             self.pre_edit_width = Some(current.width);
         }
         let target = current.width.max(edit_width);
-        let next =
-            resize_anchored_to_nearest_edge(current, target, bounds, min_size, max_size, insets);
+        let (next, kept) = resize_keeping_edge(
+            current,
+            target,
+            bounds,
+            self.edit_kept_edge,
+            min_size,
+            max_size,
+            insets,
+        );
+        self.edit_kept_edge = Some(kept);
         self.rect = Some(next);
         next
     }
 
-    /// Restores the saved pre-edit width if active, keeping the nearest edge anchored.
+    /// Restores the saved pre-edit width if active, never wider than
+    /// `current`, keeping the edge [`Self::enter_edit_width`] kept, so the
+    /// pane returns where it was even if widening took it across the center.
     pub fn exit_edit_width(
         &mut self,
         current: FloatingPaneRect,
@@ -781,8 +818,14 @@ impl FloatingPaneGeometryMemory {
         insets: EnvelopeInsets,
     ) -> Option<FloatingPaneRect> {
         let prev_width = self.pre_edit_width.take()?;
-        let next = resize_anchored_to_nearest_edge(
-            current, prev_width, bounds, min_size, max_size, insets,
+        let (next, _) = resize_keeping_edge(
+            current,
+            prev_width.min(current.width),
+            bounds,
+            self.edit_kept_edge.take(),
+            min_size,
+            max_size,
+            insets,
         );
         self.rect = Some(next);
         Some(next)
@@ -4279,5 +4322,36 @@ mod tests {
             .unwrap();
         assert_eq!(restored.width, 300.0);
         assert_eq!(restored.x, 660.0);
+    }
+
+    #[test]
+    fn geometry_memory_restores_along_the_edge_it_kept_across_the_center() {
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 700.0,
+        };
+        let insets = EnvelopeInsets::default();
+        // Left of the center, it keeps its left edge; widened, its center
+        // lies right of the center, yet it narrows back to where it was.
+        let initial = FloatingPaneRect::new(300.0, 80.0, 300.0, 420.0);
+        let mut mem = FloatingPaneGeometryMemory::default();
+        let widened = mem.enter_edit_width(initial, 600.0, bounds, (0.0, 0.0), None, insets);
+        assert_eq!((widened.x, widened.width), (300.0, 600.0));
+        assert_eq!(mem.edit_kept_edge, Some(HorizontalEdge::Left));
+        let restored = mem
+            .exit_edit_width(widened, bounds, (0.0, 0.0), None, insets)
+            .unwrap();
+        assert_eq!((restored.x, restored.width), (300.0, 300.0));
+        assert_eq!(mem.edit_kept_edge, None);
+
+        // Narrowed by hand while widened, closing never widens it.
+        mem.enter_edit_width(initial, 600.0, bounds, (0.0, 0.0), None, insets);
+        let narrowed = FloatingPaneRect::new(300.0, 80.0, 250.0, 420.0);
+        let restored = mem
+            .exit_edit_width(narrowed, bounds, (0.0, 0.0), None, insets)
+            .unwrap();
+        assert_eq!(restored.width, 250.0);
     }
 }

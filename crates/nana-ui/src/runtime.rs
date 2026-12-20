@@ -169,9 +169,9 @@ pub mod view {
         SnapKind, SnapResult, SplitPaneElExt, WorkbenchSlots, WorkspaceElExt, app_title_bar,
         capsule_bar, clamp_rect_with_envelope, expanding_tab_bar, expansion_body, floating_pane,
         floating_resize_handles, group_block, next_capsule_selection, panel, panes,
-        resize_anchored_to_nearest_edge, settings, settings_card, settings_group, settings_row,
-        shell, sidebar, sidebar_row, snap_dragged_rect, snap_guides_overlay, snap_resized_rect,
-        workbench_slots,
+        resize_anchored_to_nearest_edge, resize_keeping_edge, settings, settings_card,
+        settings_group, settings_row, shell, sidebar, sidebar_row, snap_dragged_rect,
+        snap_guides_overlay, snap_resized_rect, workbench_slots,
     };
     #[cfg(feature = "reorder-list")]
     pub use nana_ui_widgets::view::ReorderListElExt;

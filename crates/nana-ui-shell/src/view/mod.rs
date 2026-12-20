@@ -36,7 +36,8 @@ pub use floating_pane::{
     FloatingPaneGeometryMemory, FloatingPaneRect, FloatingPaneStack, FloatingResizeHandles,
     ResizeCorner, ResizeEdges, ResizeHandleInsets, SnapAxis, SnapGuide, SnapGuidesOverlay,
     SnapKind, SnapResult, clamp_rect_with_envelope, floating_pane, floating_resize_handles,
-    resize_anchored_to_nearest_edge, snap_dragged_rect, snap_guides_overlay, snap_resized_rect,
+    resize_anchored_to_nearest_edge, resize_keeping_edge, snap_dragged_rect, snap_guides_overlay,
+    snap_resized_rect,
 };
 pub use marks::{GroupBlock, SettingsGroupView, expansion_body, group_block, settings_group};
 pub use nana_ui_runtime::view::{El, FieldWrite, InteractiveIdle, StyledComponent, widget};
