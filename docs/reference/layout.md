@@ -274,6 +274,11 @@ inline 同步的逐节点范围；这两个消费者改用剔除区间成员后�
 这些逐成员写入仍为 Θ(m)；本次消除的是逐盒临时 mutation、逐盒写回分支重算、结果过滤与 inline 扫描，
 没有把布局算法本身变成仅依赖区间数。
 
+帧驱动累积同一帧各趟布局的 `SystemWork` 时，不再把每个 id 插入 `BTreeSet`。`SystemWork` 的每个列表都是升序且无重复，
+headless 因而把命中、无障碍、渲染与 move-only 证据累积为升序 `Vec`：一趟的结果直接按顺序合并，
+交集、差集与并集用双指针线性求，命中/无障碍的 origin-only 证据以二分查找校验有序切片。逐成员写入的语义不变，
+省下的是把它们装进平衡树时每 id 的对数比较与再平衡；`SystemWork`、命中区间与无障碍投影的结果与之前逐个相同。
+
 Runtime 的增量布局把一次布局失效表示为 `LayoutInvalidation`：它同时记录
 `InvalidationKind`、变更字段和 `LayoutDependencyFootprint`。保留布局可以把同一帧
 的多个 seed 合并成 measure、placement、writing-context 和 scroll/overflow 各自的

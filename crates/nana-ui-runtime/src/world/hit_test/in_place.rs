@@ -7,13 +7,14 @@ use crate::world::page_origins::DIRECT_DEPTH;
 impl UiWorld {
     /// Apply exact origin-only runs to already-proven plain hit entries.
     /// Returns the members handled here so the caller can omit them from the
-    /// generic dirty rebuild.
+    /// generic dirty rebuild. `origin_only` is ascending and duplicate-free:
+    /// the frame's move-only evidence, which the member checks binary-search.
     #[doc(hidden)]
     pub fn apply_hit_origin_runs(
         &mut self,
         document: DocumentId,
         runs: &[nana_ui_scene_ir::ExtractedMoveRun],
-        origin_only: &std::collections::BTreeSet<StableNodeId>,
+        origin_only: &[StableNodeId],
     ) -> Vec<StableNodeId> {
         struct Batch<'a> {
             run: &'a nana_ui_scene_ir::ExtractedMoveRun,
@@ -75,7 +76,7 @@ impl UiWorld {
                 || !run
                     .members
                     .iter()
-                    .all(|member| origin_only.contains(member))
+                    .all(|member| origin_only.binary_search(member).is_ok())
             {
                 continue;
             }
@@ -440,12 +441,13 @@ impl UiWorld {
         self.rebuild_hit_test_scoped_origin_only(document, dirty, None)
     }
 
+    /// `origin_only`, when given, is ascending and duplicate-free.
     #[doc(hidden)]
     pub fn rebuild_hit_test_scoped_origin_only(
         &mut self,
         document: DocumentId,
         dirty: &[StableNodeId],
-        origin_only: Option<&std::collections::BTreeSet<StableNodeId>>,
+        origin_only: Option<&[StableNodeId]>,
     ) -> bool {
         // Styles stay as they are while the index is patched: the pointer
         // events each deep node uses are remembered for the whole rebuild.
@@ -462,7 +464,7 @@ impl UiWorld {
         &mut self,
         document: DocumentId,
         dirty: &[StableNodeId],
-        origin_only: Option<&std::collections::BTreeSet<StableNodeId>>,
+        origin_only: Option<&[StableNodeId]>,
     ) -> bool {
         if dirty.is_empty() {
             return true;
@@ -479,7 +481,9 @@ impl UiWorld {
         let dirty_ancestors: crate::NodeSet = dirty.iter().copied().collect();
         let plain_origins: crate::NodeMap<[f32; 2]> = dirty
             .iter()
-            .filter(|id| origin_only.is_some_and(|origin_only| origin_only.contains(id)))
+            .filter(|id| {
+                origin_only.is_some_and(|origin_only| origin_only.binary_search(id).is_ok())
+            })
             .filter_map(|&id| {
                 self.plain_hit_origin_for_move(document, id)
                     .map(|origin| (id, origin))

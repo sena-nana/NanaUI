@@ -2318,7 +2318,7 @@ impl AppContext {
         &mut self,
         document: DocumentId,
         runs: &[nana_ui_scene_ir::ExtractedMoveRun],
-        origin_only: &std::collections::BTreeSet<StableNodeId>,
+        origin_only: &[StableNodeId],
     ) -> Vec<StableNodeId> {
         self.world
             .apply_hit_origin_runs(document, runs, origin_only)

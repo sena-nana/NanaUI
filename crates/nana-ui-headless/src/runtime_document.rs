@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use nana_ui_runtime::{
@@ -219,19 +218,19 @@ impl RuntimeDocument {
         mut run_text_and_layout: impl FnMut(&mut AppContext, &SystemWork) -> Result<(), FrameworkError>,
     ) -> Result<RuntimeFrameUpdate, FrameworkError> {
         let mut passes = 0;
-        let mut accessibility_dirty = BTreeSet::new();
-        let mut accessibility_removed = BTreeSet::new();
+        let mut accessibility_dirty = SortedIds::default();
+        let mut accessibility_removed = SortedIds::default();
         let mut consumed = Vec::new();
-        let mut render_dirty = BTreeSet::new();
-        let mut render_removed = BTreeSet::new();
+        let mut render_dirty = SortedIds::default();
+        let mut render_removed = SortedIds::default();
         let mut hit_dirty: Vec<StableNodeId> = Vec::new();
         let mut hit_scroll_updates: Vec<(StableNodeId, [f32; 2])> = Vec::new();
-        let mut hit_origin_only = BTreeSet::new();
-        let mut hit_origin_blocked = BTreeSet::new();
+        let mut hit_origin_only = SortedIds::default();
+        let mut hit_origin_blocked = SortedIds::default();
         let mut hit_geometry_changed = false;
-        let mut accessibility_subtrees = BTreeSet::new();
-        let mut accessibility_moved = BTreeSet::new();
-        let mut accessibility_scrolled = BTreeSet::new();
+        let mut accessibility_subtrees = SortedIds::default();
+        let mut accessibility_moved = SortedIds::default();
+        let mut accessibility_scrolled = SortedIds::default();
         let mut transform_kept: Vec<StableNodeId> = Vec::new();
         let mut layout_moved: Vec<StableNodeId> = Vec::new();
         let mut layout_reshaped: Vec<StableNodeId> = Vec::new();
@@ -273,7 +272,7 @@ impl RuntimeDocument {
             // passes, and rebuilding per pass paid for the index N times while
             // only the last result was ever observable.
             hit_scroll_updates.extend(self.context.take_scroll_hit_updates());
-            hit_dirty.extend(work.input_hit_test.iter().copied());
+            hit_dirty.extend_from_slice(&work.input_hit_test);
             accumulate_hit_origin_only(&mut hit_origin_only, &mut hit_origin_blocked, &work);
             hit_geometry_changed |= self.context.take_style_hit_changed()
                 || !work.layout_frontier_seeds.is_empty()
@@ -289,32 +288,41 @@ impl RuntimeDocument {
                 // A box only its own scroll marked keeps what it holds in its
                 // scrolled space: of that, only what does not scroll with it
                 // projects again.
+                // Every list is ascending, so each subset lands already
+                // sorted and merges into the frame's sets in linear time.
+                let mut moved_now = Vec::new();
+                let mut scrolled_now = Vec::new();
+                let mut subtree_now = Vec::new();
                 for &id in &work.input_hit_test {
                     if work.accessibility_moved.binary_search(&id).is_ok() {
-                        accessibility_moved.insert(id);
+                        moved_now.push(id);
                     } else if work.accessibility_scrolled.binary_search(&id).is_ok() {
-                        accessibility_scrolled.insert(id);
+                        scrolled_now.push(id);
                     } else {
-                        accessibility_subtrees.insert(id);
+                        subtree_now.push(id);
                     }
                 }
                 // A transform that gave what its box holds the same space is no
                 // subtree seed: its box is in `accessibility_moved` by its INPUT.
-                accessibility_subtrees.extend(
-                    work.transform
-                        .iter()
-                        .filter(|id| work.transform_kept.binary_search(id).is_err())
-                        .copied(),
-                );
-                transform_kept.extend(work.transform_kept.iter().copied());
-                layout_moved.extend(work.layout_moved.iter().copied());
-                layout_reshaped.extend(work.layout_reshaped.iter().copied());
+                let transform_now: Vec<_> = work
+                    .transform
+                    .iter()
+                    .filter(|id| work.transform_kept.binary_search(id).is_err())
+                    .copied()
+                    .collect();
+                let subtree_now = union_sorted(&subtree_now, &transform_now);
+                accessibility_moved.merge_slice(&moved_now);
+                accessibility_scrolled.merge_slice(&scrolled_now);
+                accessibility_subtrees.merge_slice(&subtree_now);
+                transform_kept.extend_from_slice(&work.transform_kept);
+                layout_moved.extend_from_slice(&work.layout_moved);
+                layout_reshaped.extend_from_slice(&work.layout_reshaped);
 
-                accessibility_dirty.extend(work.accessibility.iter().copied());
-                accessibility_removed.extend(work.accessibility_removals.iter().copied());
+                accessibility_dirty.merge_slice(&work.accessibility);
+                accessibility_removed.merge_slice(&work.accessibility_removals);
             }
-            render_dirty.extend(work.render_extraction.iter().copied());
-            render_removed.extend(work.render_removals.iter().copied());
+            render_dirty.merge_slice(&work.render_extraction);
+            render_removed.merge_slice(&work.render_removals);
             consumed.push(work);
         }
         let (mut candidate_runs, retired_runs) = self.context.take_scene_origin_runs(self.document);
@@ -324,7 +332,7 @@ impl RuntimeDocument {
         }
         self.apply_hit_test_work(
             hit_dirty,
-            &hit_origin_only,
+            hit_origin_only.as_slice(),
             &candidate_runs,
             hit_scroll_updates,
             hit_geometry_changed,
@@ -345,23 +353,23 @@ impl RuntimeDocument {
             let started = std::time::Instant::now();
             // A box one pass moved and another scrolled is neither alone: its
             // subtree projects again.
-            let both = accessibility_moved
-                .intersection(&accessibility_scrolled)
-                .copied()
-                .collect::<Vec<_>>();
-            accessibility_subtrees.extend(both);
+            let both = intersection_sorted(
+                accessibility_moved.as_slice(),
+                accessibility_scrolled.as_slice(),
+            );
+            accessibility_subtrees.merge_slice(&both);
             let work = SystemWork {
                 generation,
-                accessibility: accessibility_dirty.into_iter().collect(),
-                accessibility_removals: accessibility_removed.into_iter().collect(),
-                accessibility_moved: accessibility_moved
-                    .difference(&accessibility_subtrees)
-                    .copied()
-                    .collect(),
-                accessibility_scrolled: accessibility_scrolled
-                    .difference(&accessibility_subtrees)
-                    .copied()
-                    .collect(),
+                accessibility: accessibility_dirty.into_vec(),
+                accessibility_removals: accessibility_removed.into_vec(),
+                accessibility_moved: difference_sorted(
+                    accessibility_moved.as_slice(),
+                    accessibility_subtrees.as_slice(),
+                ),
+                accessibility_scrolled: difference_sorted(
+                    accessibility_scrolled.as_slice(),
+                    accessibility_subtrees.as_slice(),
+                ),
                 layout_moved: {
                     layout_moved.sort_unstable();
                     layout_moved.dedup();
@@ -377,15 +385,14 @@ impl RuntimeDocument {
                     transform_kept.dedup();
                     transform_kept
                 },
-                input_hit_test: accessibility_subtrees
-                    .iter()
-                    .chain(&accessibility_moved)
-                    .chain(&accessibility_scrolled)
-                    .copied()
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
-                hit_origin_only: hit_origin_only.iter().copied().collect(),
+                input_hit_test: union_sorted(
+                    accessibility_subtrees.as_slice(),
+                    &union_sorted(
+                        accessibility_moved.as_slice(),
+                        accessibility_scrolled.as_slice(),
+                    ),
+                ),
+                hit_origin_only: hit_origin_only.as_slice().to_vec(),
                 ..Default::default()
             };
             accessibility = self.context.world().project_accessibility_delta(&work);
@@ -405,7 +412,7 @@ impl RuntimeDocument {
         } else {
             let started = std::time::Instant::now();
             // A node layout only moved keeps the record the scene holds.
-            let render_ids: Vec<_> = render_dirty.iter().copied().collect();
+            let render_ids = render_dirty.into_vec();
             let mut trusted_runs = Vec::new();
             let mut untrusted_runs = Vec::new();
             let mut skipped_members = Vec::new();
@@ -415,7 +422,7 @@ impl RuntimeDocument {
                 // allocation, and falls back to a set for sparse ids.
                 let render_set = NodeMembership::from_sorted(render_ids.iter().copied());
                 let pure_move_members =
-                    NodeMembership::from_sorted(hit_origin_only.iter().copied());
+                    NodeMembership::from_sorted(hit_origin_only.as_slice().iter().copied());
                 for run in candidate_runs {
                     // A retained run handle says only that the membership is
                     // unchanged. Skip a member's extraction only when this
@@ -455,7 +462,7 @@ impl RuntimeDocument {
                         Some(info)
                     },
                 );
-                for id in &render_removed {
+                for id in render_removed.as_slice() {
                     self.audit_records.remove(id);
                 }
                 for m in &moved {
@@ -503,7 +510,7 @@ impl RuntimeDocument {
                 moved,
                 move_runs,
                 retired_runs,
-                render_removed,
+                render_removed.into_vec(),
             );
             #[cfg(any(test, feature = "layout-verify"))]
             for &id in &skipped_members {
@@ -579,7 +586,7 @@ impl RuntimeDocument {
     fn apply_hit_test_work(
         &mut self,
         mut dirty: Vec<StableNodeId>,
-        origin_only: &BTreeSet<StableNodeId>,
+        origin_only: &[StableNodeId],
         origin_runs: &[nana_ui_scene_ir::ExtractedMoveRun],
         scroll_updates: Vec<(StableNodeId, [f32; 2])>,
         geometry_changed: bool,
@@ -612,7 +619,7 @@ impl RuntimeDocument {
             }
         } else if !dirty.is_empty() {
             self.context
-                .rebuild_hit_test_for_origin_only(self.document, &dirty, &origin_only);
+                .rebuild_hit_test_for_origin_only(self.document, &dirty, origin_only);
         }
         if !dirty.is_empty() {
             let prune_started = std::time::Instant::now();
@@ -738,35 +745,190 @@ fn restore_work(context: &mut AppContext, consumed: Vec<SystemWork>) {
 /// Accumulate move-only evidence across a frame's passes. Once any work names
 /// a node for another reason, a later layout pass cannot re-certify it.
 fn accumulate_hit_origin_only(
-    hit_origin_only: &mut BTreeSet<StableNodeId>,
-    blocked: &mut BTreeSet<StableNodeId>,
+    hit_origin_only: &mut SortedIds,
+    blocked: &mut SortedIds,
     work: &SystemWork,
 ) {
-    let mut note = |id| {
-        if !blocked.contains(&id) && work.hit_origin_only.binary_search(&id).is_ok() {
+    // Distinct ids this pass named for any reason, ascending: the pass's
+    // lists are ascending, so each merges in linear time.
+    let mut noted = SortedIds::default();
+    for list in [
+        &work.style,
+        &work.state,
+        &work.text,
+        &work.transform,
+        &work.transform_kept,
+        &work.input_hit_test,
+        &work.focus_ime,
+        &work.accessibility,
+        &work.render_extraction,
+    ] {
+        noted.merge_slice(list);
+    }
+    // The drain pushes frontier seeds in dirty-id order, then appends its
+    // separately sorted leftover seeds, so the concatenation is not sorted.
+    let mut seeds: Vec<_> = work
+        .layout_frontier_seeds
+        .iter()
+        .map(|seed| seed.node)
+        .collect();
+    seeds.sort_unstable();
+    seeds.dedup();
+    noted.merge_slice(&seeds);
+    for &id in noted.as_slice() {
+        if blocked.contains(&id) {
+            continue;
+        }
+        if work.hit_origin_only.binary_search(&id).is_ok() {
             hit_origin_only.insert(id);
         } else {
             hit_origin_only.remove(&id);
             blocked.insert(id);
         }
-    };
-    for &id in work
-        .style
-        .iter()
-        .chain(&work.state)
-        .chain(&work.text)
-        .chain(&work.transform)
-        .chain(&work.transform_kept)
-        .chain(&work.input_hit_test)
-        .chain(&work.focus_ime)
-        .chain(&work.accessibility)
-        .chain(&work.render_extraction)
-    {
-        note(id);
     }
-    for seed in &work.layout_frontier_seeds {
-        note(seed.node);
+}
+
+/// Ascending, duplicate-free node ids accumulated over a frame's layout
+/// passes. Every pass list is ascending, so merging them is linear where a
+/// balanced-tree set paid a lookup and a rebalance per id.
+#[derive(Default)]
+struct SortedIds(Vec<StableNodeId>);
+
+impl SortedIds {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
+
+    fn as_slice(&self) -> &[StableNodeId] {
+        &self.0
+    }
+
+    fn into_vec(self) -> Vec<StableNodeId> {
+        self.0
+    }
+
+    fn contains(&self, id: &StableNodeId) -> bool {
+        self.0.binary_search(id).is_ok()
+    }
+
+    /// Insert one id, keeping the order. Ascending ids append in O(1).
+    fn insert(&mut self, id: StableNodeId) {
+        if let Err(index) = self.0.binary_search(&id) {
+            self.0.insert(index, id);
+        }
+    }
+
+    fn remove(&mut self, id: &StableNodeId) {
+        if let Ok(index) = self.0.binary_search(id) {
+            self.0.remove(index);
+        }
+    }
+
+    /// Union with another ascending, duplicate-free id list.
+    fn merge_slice(&mut self, ids: &[StableNodeId]) {
+        if ids.is_empty() {
+            return;
+        }
+        debug_assert!(
+            ids.windows(2).all(|pair| pair[0] < pair[1]),
+            "pass ids must be ascending and unique"
+        );
+        if self.0.is_empty() {
+            self.0.extend_from_slice(ids);
+            return;
+        }
+        if self.0.last() < ids.first() {
+            self.0.extend_from_slice(ids);
+            return;
+        }
+        let mut merged = Vec::with_capacity(self.0.len() + ids.len());
+        let (mut left, mut right) = (0usize, 0usize);
+        while left < self.0.len() && right < ids.len() {
+            match self.0[left].cmp(&ids[right]) {
+                std::cmp::Ordering::Less => {
+                    merged.push(self.0[left]);
+                    left += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    merged.push(ids[right]);
+                    right += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(self.0[left]);
+                    left += 1;
+                    right += 1;
+                }
+            }
+        }
+        merged.extend_from_slice(&self.0[left..]);
+        merged.extend_from_slice(&ids[right..]);
+        self.0 = merged;
+    }
+}
+
+/// Ascending union of two ascending, duplicate-free id lists.
+fn union_sorted(a: &[StableNodeId], b: &[StableNodeId]) -> Vec<StableNodeId> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut left, mut right) = (0usize, 0usize);
+    while left < a.len() && right < b.len() {
+        match a[left].cmp(&b[right]) {
+            std::cmp::Ordering::Less => {
+                out.push(a[left]);
+                left += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(b[right]);
+                right += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                out.push(a[left]);
+                left += 1;
+                right += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&a[left..]);
+    out.extend_from_slice(&b[right..]);
+    out
+}
+
+/// Ascending intersection of two ascending, duplicate-free id lists.
+fn intersection_sorted(a: &[StableNodeId], b: &[StableNodeId]) -> Vec<StableNodeId> {
+    let mut out = Vec::new();
+    let (mut left, mut right) = (0usize, 0usize);
+    while left < a.len() && right < b.len() {
+        match a[left].cmp(&b[right]) {
+            std::cmp::Ordering::Less => left += 1,
+            std::cmp::Ordering::Greater => right += 1,
+            std::cmp::Ordering::Equal => {
+                out.push(a[left]);
+                left += 1;
+                right += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Ascending difference `a - b` of two ascending, duplicate-free id lists.
+fn difference_sorted(a: &[StableNodeId], b: &[StableNodeId]) -> Vec<StableNodeId> {
+    let mut out = Vec::with_capacity(a.len());
+    let (mut left, mut right) = (0usize, 0usize);
+    while left < a.len() && right < b.len() {
+        match a[left].cmp(&b[right]) {
+            std::cmp::Ordering::Less => {
+                out.push(a[left]);
+                left += 1;
+            }
+            std::cmp::Ordering::Greater => right += 1,
+            std::cmp::Ordering::Equal => {
+                left += 1;
+                right += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&a[left..]);
+    out
 }
 
 /// Dense membership for one frame's ascending node ids: a word per 64 ids,
@@ -857,8 +1019,8 @@ mod tests {
         let id = |raw| StableNodeId::new(raw).unwrap();
         let moved = id(1);
         let other = id(2);
-        let mut evidence = std::collections::BTreeSet::new();
-        let mut blocked = std::collections::BTreeSet::new();
+        let mut evidence = SortedIds::default();
+        let mut blocked = SortedIds::default();
 
         let moved_work = SystemWork {
             input_hit_test: vec![moved],
@@ -895,6 +1057,30 @@ mod tests {
         accumulate_hit_origin_only(&mut evidence, &mut blocked, &fresh_semantic);
         accumulate_hit_origin_only(&mut evidence, &mut blocked, &fresh_move);
         assert!(!evidence.contains(&other));
+    }
+
+    #[test]
+    fn sorted_id_sets_merge_and_split_in_order() {
+        let id = |raw| StableNodeId::new(raw).unwrap();
+        let mut ids = SortedIds::default();
+        ids.merge_slice(&[id(2), id(5)]);
+        ids.merge_slice(&[id(1), id(2), id(4)]);
+        assert_eq!(ids.as_slice(), [id(1), id(2), id(4), id(5)]);
+        // A later pass whose ids all follow the set appends in place.
+        ids.merge_slice(&[id(7)]);
+        assert_eq!(ids.as_slice(), [id(1), id(2), id(4), id(5), id(7)]);
+        assert!(ids.contains(&id(4)));
+        assert!(!ids.contains(&id(3)));
+
+        let a = [id(1), id(2), id(4), id(5)];
+        let b = [id(2), id(3), id(5), id(6)];
+        assert_eq!(
+            union_sorted(&a, &b),
+            [id(1), id(2), id(3), id(4), id(5), id(6)]
+        );
+        assert_eq!(intersection_sorted(&a, &b), [id(2), id(5)]);
+        assert_eq!(difference_sorted(&a, &b), [id(1), id(4)]);
+        assert_eq!(difference_sorted(&b, &a), [id(3), id(6)]);
     }
 
     #[test]

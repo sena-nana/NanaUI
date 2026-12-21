@@ -971,7 +971,7 @@ impl AppContext {
     /// rebuild when the change is structural. See
     /// [`UiWorld::rebuild_hit_test_scoped`].
     pub fn rebuild_hit_test_for(&mut self, document: DocumentId, dirty: &[StableNodeId]) {
-        self.rebuild_hit_test_for_origin_only(document, dirty, &std::collections::BTreeSet::new());
+        self.rebuild_hit_test_for_origin_only(document, dirty, &[]);
     }
 
     #[doc(hidden)]
@@ -979,7 +979,7 @@ impl AppContext {
         &mut self,
         document: DocumentId,
         dirty: &[StableNodeId],
-        origin_only: &std::collections::BTreeSet<StableNodeId>,
+        origin_only: &[StableNodeId],
     ) {
         let started = self.stage_clock();
         if !self

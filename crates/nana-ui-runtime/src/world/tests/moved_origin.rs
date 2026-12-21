@@ -110,7 +110,7 @@ fn apply_origin_runs_to_hit(
     document: DocumentId,
     work: SystemWork,
 ) -> Vec<StableNodeId> {
-    let origin_only: std::collections::BTreeSet<_> = work.hit_origin_only.iter().copied().collect();
+    let origin_only: Vec<_> = work.hit_origin_only.clone();
     let runs: Vec<nana_ui_scene_ir::ExtractedMoveRun> = retained
         .origin_runs(document)
         .unwrap_or(&[])
@@ -279,7 +279,7 @@ fn same_run_updates_in_one_frame_apply_in_order_to_the_hit_index() {
                 delta: run.delta,
             }),
     );
-    let origin_only: std::collections::BTreeSet<_> = work.hit_origin_only.iter().copied().collect();
+    let origin_only: Vec<_> = work.hit_origin_only.clone();
     let handled = world.apply_hit_origin_runs(document, &runs, &origin_only);
     assert_eq!(handled.len(), (ROWS - 1) as usize);
     assert_eq!(world.hit_origin_run_count(document), 1);
@@ -300,7 +300,7 @@ fn same_run_updates_in_one_frame_apply_in_order_to_the_hit_index() {
 #[test]
 fn one_hit_run_handle_cannot_name_two_member_snapshots() {
     let (mut world, _retained, document, _viewport) = setup_rows();
-    let origin_only: std::collections::BTreeSet<_> = (0..ROWS).map(row_id).collect();
+    let origin_only: Vec<_> = (0..ROWS).map(row_id).collect();
     let first: Arc<[StableNodeId]> = [row_id(0), row_id(1), row_id(2), row_id(3)].into();
     let second: Arc<[StableNodeId]> = [row_id(0), row_id(1), row_id(2), row_id(4)].into();
     let runs = [
@@ -374,11 +374,7 @@ fn ordinary_hit_work_prunes_the_cached_origin_run() {
         "a z-index change is not move-only hit evidence"
     );
     assert!(work.input_hit_test.contains(&row_id(1)));
-    assert!(world.rebuild_hit_test_scoped_origin_only(
-        document,
-        &work.input_hit_test,
-        Some(&std::collections::BTreeSet::new())
-    ));
+    assert!(world.rebuild_hit_test_scoped_origin_only(document, &work.input_hit_test, Some(&[])));
     world.prune_hit_origin_runs(document, &work.input_hit_test);
     assert_eq!(world.hit_origin_run_count(document), 0);
     world.check_moved_hit_entries_for_test(document, &handled);
@@ -412,11 +408,7 @@ fn an_ancestor_transform_prunes_the_cached_origin_run() {
     edit.set_style(node(2), style);
     world.commit(edit).unwrap();
     let work = world.take_system_work();
-    assert!(world.rebuild_hit_test_scoped_origin_only(
-        document,
-        &work.input_hit_test,
-        Some(&std::collections::BTreeSet::new())
-    ));
+    assert!(world.rebuild_hit_test_scoped_origin_only(document, &work.input_hit_test, Some(&[])));
     world.prune_hit_origin_runs(document, &work.input_hit_test);
     assert_eq!(
         world.hit_origin_run_count(document),
@@ -462,11 +454,7 @@ fn removing_a_member_prunes_the_cached_origin_run() {
     edit.detach(row_id(1));
     world.commit(edit).unwrap();
     let work = world.take_system_work();
-    assert!(world.rebuild_hit_test_scoped_origin_only(
-        document,
-        &work.input_hit_test,
-        Some(&std::collections::BTreeSet::new())
-    ));
+    assert!(world.rebuild_hit_test_scoped_origin_only(document, &work.input_hit_test, Some(&[])));
     world.prune_hit_origin_runs(document, &work.input_hit_test);
     assert_eq!(
         world.hit_origin_run_count(document),
