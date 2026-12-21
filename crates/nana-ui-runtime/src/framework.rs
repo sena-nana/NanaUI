@@ -1379,6 +1379,7 @@ struct LayoutDriver {
     layout_cache: crate::RetainedLayoutCache,
     /// Nodes recomputed by the last layout pass (relayout + shape scope).
     last_layout_scope: Vec<StableNodeId>,
+    last_layout_document: Option<DocumentId>,
     /// Full (`force_full`) [`AppContext::layout_document`] calls on this context.
     layout_full_invocations: usize,
     /// Layout passes on this context, scoped and full.
@@ -2252,6 +2253,37 @@ impl AppContext {
         placements: &[crate::mutation::LayoutPlacement],
     ) -> Result<crate::CommitReport, FrameworkError> {
         self.commit_batch(MutationQueue::new(), placements)
+    }
+
+    /// Drain exact layout movement runs for the incremental scene adapter.
+    #[doc(hidden)]
+    pub fn enable_scene_origin_runs(&mut self) {
+        self.world.enable_scene_origin_runs();
+    }
+
+    /// Drain exact layout movement runs for the incremental scene adapter.
+    #[doc(hidden)]
+    pub fn take_scene_origin_runs(
+        &mut self,
+        document: DocumentId,
+    ) -> (Vec<nana_ui_scene_ir::ExtractedMoveRun>, Vec<u64>) {
+        self.world.take_scene_origin_runs(document)
+    }
+
+    #[doc(hidden)]
+    pub fn apply_hit_origin_runs(
+        &mut self,
+        document: DocumentId,
+        runs: &[nana_ui_scene_ir::ExtractedMoveRun],
+        origin_only: &std::collections::BTreeSet<StableNodeId>,
+    ) -> Vec<StableNodeId> {
+        self.world
+            .apply_hit_origin_runs(document, runs, origin_only)
+    }
+
+    #[doc(hidden)]
+    pub fn prune_hit_origin_runs(&mut self, document: DocumentId, dirty: &[StableNodeId]) {
+        self.world.prune_hit_origin_runs(document, dirty);
     }
 
     /// One batch: `mutations`, or a layout pass's `placements` with an empty

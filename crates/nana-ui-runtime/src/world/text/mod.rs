@@ -614,10 +614,22 @@ impl UiWorld {
         ids: &[StableNodeId],
         shaper: &mut impl TextShaper,
     ) -> Result<bool, UiWorldError> {
+        self.shape_text_for_layout_scoped_excluding(ids, None, shaper)
+    }
+
+    pub(crate) fn shape_text_for_layout_scoped_excluding(
+        &mut self,
+        ids: &[StableNodeId],
+        origin_only: Option<&crate::NodeSet>,
+        shaper: &mut impl TextShaper,
+    ) -> Result<bool, UiWorldError> {
         let mut scope = ids.to_vec();
         scope.sort_unstable();
         scope.dedup();
-        scope.retain(|id| self.nodes.contains(*id));
+        scope.retain(|id| {
+            self.nodes.contains(*id)
+                && origin_only.is_none_or(|origin_only| !origin_only.contains(id))
+        });
         self.shape_text_for_layout_impl(scope, shaper)
     }
 }

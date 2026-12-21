@@ -237,6 +237,18 @@ pub struct ExtractedMove {
     pub extracted_layout: Option<ExtractedLayout>,
 }
 
+/// Consecutive siblings that layout moved by one exact parent-relative
+/// translation without changing their own size, frame or result.
+///
+/// `id` names one Run membership over the lifetime of the scene stream. A
+/// steady update carries the same ordered `members` and only changes `delta`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtractedMoveRun {
+    pub id: u64,
+    pub members: Arc<[StableNodeId]>,
+    pub delta: [f32; 2],
+}
+
 /// Minimal floating-overlay geometry retained by a scene consumer for reuse
 /// checks across layout moves, without retaining [`ExtractedNode`].
 #[derive(Debug, Clone, Copy, PartialEq)]

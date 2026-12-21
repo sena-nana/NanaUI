@@ -28,9 +28,9 @@ use nana_ui_core::{
     MixBlendMode, WordBreakSpec, WritingModeSpec, icon_y_on_text_glyph_center,
 };
 use nana_ui_scene_ir::{
-    ComponentElevation, ExtractedMove, ExtractedNode, LayoutBox, LayoutFrame, NodeKind, NodeMap,
-    NodeSet, RootSurfacePaint, StableNodeId, TextHorizontalAlignment, TextVerticalAlignment,
-    VisualRole, WidgetTextInherit, WidgetTextSpans, WidgetTextWriting,
+    ComponentElevation, ExtractedMove, ExtractedMoveRun, ExtractedNode, LayoutBox, LayoutFrame,
+    NodeKind, NodeMap, NodeSet, RootSurfacePaint, StableNodeId, TextHorizontalAlignment,
+    TextVerticalAlignment, VisualRole, WidgetTextInherit, WidgetTextSpans, WidgetTextWriting,
 };
 
 use crate::{FramePlanError, RenderOperation};
@@ -68,6 +68,8 @@ use delta::*;
 use derived::*;
 use geometry::*;
 use groups::*;
+mod move_runs;
+use move_runs::*;
 use paint_order::*;
 use slots::*;
 use text_primitives::*;
@@ -140,6 +142,10 @@ pub struct UiScene {
     /// Nodes measured from a frame other than their parent, or sticking to
     /// a scroller: what a move of a box above them does not carry along.
     unfollowing: NodeSet,
+    /// Shared exact translations applied to origin-only sibling runs. Each
+    /// member's retained local box is its base; reads replay this run's
+    /// ordered shifts without rewriting every member each frame.
+    move_runs: MoveRunTable,
     /// Scratch reused strictly during `&mut self` primitive rebuild passes.
     rebuild_scratch: RebuildScratch,
     /// Inherited parent-clip count for the node currently executing
@@ -236,6 +242,7 @@ impl Default for UiScene {
             origin_bound: NodeSet::default(),
             offset_bound: NodeSet::default(),
             unfollowing: NodeSet::default(),
+            move_runs: MoveRunTable::default(),
             rebuild_scratch: RebuildScratch::default(),
             current_build_parent_clips: None,
             nodes: SceneNodes::default(),
@@ -267,6 +274,12 @@ impl Default for UiScene {
 
 impl Clone for UiScene {
     fn clone(&self) -> Self {
+        let mut nodes = self.nodes.clone();
+        for id in self.move_runs.ids() {
+            if let Some(node) = nodes.get_mut(&id) {
+                std::sync::Arc::make_mut(node).finish_origin_run();
+            }
+        }
         Self {
             derived: std::sync::Mutex::new(self.derived.lock().expect("scene derived").clone()),
             changes: self.changes,
@@ -276,9 +289,10 @@ impl Clone for UiScene {
             origin_bound: self.origin_bound.clone(),
             offset_bound: self.offset_bound.clone(),
             unfollowing: self.unfollowing.clone(),
+            move_runs: MoveRunTable::default(),
             rebuild_scratch: RebuildScratch::default(),
             current_build_parent_clips: None,
-            nodes: self.nodes.clone(),
+            nodes,
             node_order: self.node_order.clone(),
             primitives: self.primitives.clone(),
             ordered: self.ordered.clone(),
@@ -333,6 +347,26 @@ enum DrawnExtent {
 }
 
 impl UiScene {
+    /// Whether an exact origin-only movement run is active and can receive a
+    /// steady `ExtractedMoveRun` update without resending its members.
+    #[doc(hidden)]
+    pub fn move_run_active(&self, id: u64) -> bool {
+        self.move_runs.contains(id)
+    }
+
+    #[doc(hidden)]
+    pub fn move_run_ids(&self) -> Vec<u64> {
+        self.move_runs.run_ids().collect()
+    }
+
+    /// Effective local box including a node's active shared origin run.
+    #[doc(hidden)]
+    pub fn node_local_layout(&self, id: StableNodeId) -> Option<LayoutBox> {
+        self.nodes
+            .get(&id)
+            .map(|node| node.effective_local_layout())
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

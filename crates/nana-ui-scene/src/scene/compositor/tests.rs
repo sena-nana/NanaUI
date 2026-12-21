@@ -1253,6 +1253,7 @@ fn check_repainted_projection(opacity_end: f32) {
     );
     assert_eq!(scene.visible_operations(viewport).unwrap(), visible);
     assert!(Arc::ptr_eq(&plan, &scene.frame_plan().unwrap()));
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 
@@ -1303,6 +1304,7 @@ fn a_repaint_pending_promotion_draws_the_current_opacity_and_transform() {
     scene.apply_delta([child], []);
     assert_eq!(scene.draw_primitive(primitive).unwrap().transform, before);
     assert_eq!(effective_paint_opacity(&scene, primitive), expected);
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 
@@ -1331,6 +1333,7 @@ fn a_repaint_pending_promotion_keeps_the_frame_plan_and_the_culling_index() {
     assert!(Arc::ptr_eq(&plan, &scene.frame_plan().unwrap()));
     assert!(scene.has_visibility_index());
     assert_eq!(everything(&scene), visible);
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 

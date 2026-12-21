@@ -208,8 +208,12 @@ pub(super) fn culling_write(write: impl FnOnce(&mut CullingWrites)) {
 /// read built them; inside a pass they are the pass's
 /// [`ProjectionFate::built_inside`].
 pub(super) fn projection_built() {
-    if matches!(RUNNING.with(Cell::get), Running::Lazy) {
-        tally(|counts| counts.lazy_projection.from_nothing += 1);
+    // Count actual builds, including temporary tables overwritten when the
+    // pass restores its carried projection. Arc identity only tells us fate.
+    match RUNNING.with(Cell::get) {
+        Running::Lazy => tally(|counts| counts.lazy_projection.from_nothing += 1),
+        Running::In(pass) => tally(|counts| counts.pass(pass).projection.built_inside += 1),
+        Running::Audit => {}
     }
 }
 
@@ -296,13 +300,6 @@ impl Entered {
                 Some(entered) if !same(entered) => counts.projection.dropped += 1,
                 Some(_) if stood => counts.projection.kept += 1,
                 Some(_) => counts.projection.kept_past_row += 1,
-            }
-            if projection.is_some_and(|left| {
-                self.projection
-                    .as_ref()
-                    .is_none_or(|entered| !Arc::ptr_eq(left, entered))
-            }) {
-                counts.projection.built_inside += 1;
             }
             match &self.frame_plan {
                 None => counts.frame_plan.absent += 1,

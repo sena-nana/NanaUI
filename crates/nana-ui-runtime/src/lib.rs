@@ -68,6 +68,7 @@ mod i18n;
 mod overlay_surfaces;
 mod overlay_visibility;
 mod path_text;
+mod placement;
 pub use path_text::{PathText, PathTextVisual};
 mod placeholders;
 mod popover;

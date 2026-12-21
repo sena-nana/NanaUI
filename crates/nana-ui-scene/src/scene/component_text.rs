@@ -111,7 +111,7 @@ impl UiScene {
     }
 
     pub(super) fn icon_y_aligned_to_adjacent_text(
-        &self,
+        &mut self,
         node: &SceneNodeMeta,
         icon_bounds: SceneRect,
         extent: f32,
@@ -120,10 +120,11 @@ impl UiScene {
         if node.layout.height > extent + 0.5 || node.layout.width > extent + 0.5 {
             return (geometric, PlacementRead::None);
         }
+        let parent = node.parent.and_then(|id| self.nodes.get(&id)).cloned();
         let host = if node.flags.contains(NodeMetaFlags::HAS_TEXT) {
             node
         } else {
-            match node.parent.and_then(|id| self.nodes.get(&id)) {
+            match parent.as_deref() {
                 Some(parent)
                     if parent.flags.contains(NodeMetaFlags::HAS_TEXT)
                         || parent.flags.contains(NodeMetaFlags::ROLE_TEXT_HOST) =>
@@ -144,10 +145,11 @@ impl UiScene {
                 && !record_on_page(host)
                 && !record_on_page(node)
             {
-                text_box.y -= node.local_layout.y;
+                text_box.y -= node.effective_local_layout().y;
                 read = PlacementRead::Offset;
             } else {
-                text_box.y += self.paint_origin(host)[1] - self.paint_origin(node)[1];
+                text_box.y +=
+                    self.rebuild_paint_origin(host)[1] - self.rebuild_paint_origin(node)[1];
                 read = PlacementRead::Page;
             }
         }

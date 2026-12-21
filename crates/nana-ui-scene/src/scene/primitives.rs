@@ -17,6 +17,7 @@ impl UiScene {
         }
     }
 
+    #[cfg(debug_assertions)]
     pub(super) fn rebuild_node_primitives(
         &mut self,
         id: StableNodeId,
@@ -86,10 +87,14 @@ impl UiScene {
         let (parent_transform, parent_opacity, parent_clips, parent_3d) =
             self.ancestor_state_mut(&node);
         let bounds = scene_rect(Self::record_box(&node));
-        let local_transform =
-            self.logical_local_transform(&node, parent_3d.blocks_3d, parent_3d.parent_perspective);
+        let page_layout = self.rebuild_layout(&node);
+        let local_transform = self.rebuild_logical_transform(
+            &node,
+            page_layout,
+            parent_3d.blocks_3d,
+            parent_3d.parent_perspective,
+        );
         let transform = parent_transform.then(local_transform);
-        let page_layout = self.placed_layout(&node);
         let self_backface_hidden = parent_3d.backface_hidden
             || node.transforms().is_some_and(|t| {
                 t.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
@@ -320,7 +325,11 @@ impl UiScene {
                     changes,
                 );
             }
-            let page_origin = self.paint_origin(&node);
+            let page_origin = if record_on_page(&node) {
+                [0., 0.]
+            } else {
+                [page_layout.x, page_layout.y]
+            };
             let (overlay_visual_z, overlay_visual_opacity) = if let Some(overlay) =
                 node.widget_meta().and_then(|w| w.floating_overlay.as_ref())
             {
@@ -433,10 +442,14 @@ impl UiScene {
         let inside_glyph = self.inside_ancestor_glyph_mut(&node);
         let (parent_transform, parent_opacity, parent_clips, parent_3d) =
             self.ancestor_state_mut(&node);
-        let local_transform =
-            self.logical_local_transform(&node, parent_3d.blocks_3d, parent_3d.parent_perspective);
+        let page_layout = self.rebuild_layout(&node);
+        let local_transform = self.rebuild_logical_transform(
+            &node,
+            page_layout,
+            parent_3d.blocks_3d,
+            parent_3d.parent_perspective,
+        );
         let transform = parent_transform.then(local_transform);
-        let page_layout = self.placed_layout(&node);
         let self_backface_hidden = parent_3d.backface_hidden
             || node.transforms().is_some_and(|t| {
                 t.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
@@ -473,7 +486,11 @@ impl UiScene {
         }
 
         let node_order = self.node_order.get(&id).copied().unwrap_or_default();
-        let page_origin = self.paint_origin(&node);
+        let page_origin = if record_on_page(&node) {
+            [0., 0.]
+        } else {
+            [page_layout.x, page_layout.y]
+        };
         let (overlay_visual_z, overlay_visual_opacity) =
             if let Some(overlay) = node.widget_meta().and_then(|w| w.floating_overlay.as_ref()) {
                 let base_z = match overlay.kind {
@@ -1417,7 +1434,7 @@ impl UiScene {
                 };
                 // Inherited clips are on the page; the text is where
                 // its node stands, which a move changes.
-                let [ox, oy] = self.paint_origin(node);
+                let [ox, oy] = self.rebuild_paint_origin(node);
                 self.origin_bound.insert(id);
                 if let Some(inverse) = invert_affine(
                     env.transform

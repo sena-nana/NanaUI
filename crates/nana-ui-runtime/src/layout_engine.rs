@@ -12,7 +12,8 @@ use crate::world::LayoutStyleRef as StyleRef;
 pub use input_map::Size;
 use input_map::*;
 pub(crate) use input_map::{
-    AffectedIndex, LayoutExecutionStats, StyleFacts, may_move_line_boxes, moves_line_boxes_below,
+    AffectedIndex, LayoutExecutionStats, OriginRun, StyleFacts, may_move_line_boxes,
+    moves_line_boxes_below,
 };
 
 mod context;
@@ -268,6 +269,7 @@ impl RuntimeLayoutEngine {
             return Ok(Vec::new());
         }
         let retained = retained.documents.entry(document).or_default();
+        retained.retired_origin_runs.clear();
         // A document with nothing retained -- its first layout, or one whose
         // cache was let go -- has nothing a scoped pass could reuse: every box
         // is computed either way. The full pass computes them without
@@ -333,6 +335,7 @@ impl RuntimeLayoutEngine {
                 retained.measure_plans.clear();
                 retained.line_boxes.clear();
                 retained.deferred.clear();
+                retained.retire_origin_runs();
                 retained.materialized_inputs = emitted.len();
                 return Ok(emitted);
             }
@@ -636,6 +639,10 @@ impl RuntimeLayoutEngine {
         }
         // Publish recomputed boxes from the placed set; no document_order walk.
         let emitted = output.sorted();
+        retained.origin_only = std::mem::take(&mut intrinsic.origin_only_nodes);
+        retained.replace_origin_runs(std::mem::take(&mut intrinsic.origin_runs), |id| {
+            output.contains_key(&id) || !world.contains(id)
+        });
         // A first layout's table of boxes is the pass's, whole.
         output.move_into(&mut retained.boxes);
         // A first layout's retained tables are empty: they take the pass's

@@ -1675,6 +1675,66 @@ impl UiWorld {
         self.clear_layout_result_chain(id, true);
     }
 
+    /// Hand the layout pass's exact origin-only runs to the frame extractor.
+    pub(crate) fn note_origin_runs(
+        &mut self,
+        document: DocumentId,
+        runs: &[crate::layout_engine::OriginRun],
+        retired: &[u64],
+    ) {
+        if !self.invalidation.scene_origin_runs {
+            return;
+        }
+        let pending = self
+            .invalidation
+            .pending_origin_runs
+            .entry(document)
+            .or_default();
+        pending.extend(runs.iter().map(|run| nana_ui_scene_ir::ExtractedMoveRun {
+            id: run.id,
+            members: std::sync::Arc::clone(&run.members),
+            delta: run.delta,
+        }));
+        self.invalidation
+            .pending_origin_run_retirements
+            .extend(retired.iter().map(|&id| (document, id)));
+    }
+
+    /// Enable capturing origin runs for a frame owner that drains them every
+    /// flush.
+    pub(crate) fn enable_scene_origin_runs(&mut self) {
+        self.invalidation.scene_origin_runs = true;
+    }
+
+    /// Take movement-run updates and retirements accumulated by layout for
+    /// the next scene extraction.
+    #[doc(hidden)]
+    pub fn take_scene_origin_runs(
+        &mut self,
+        document: DocumentId,
+    ) -> (Vec<nana_ui_scene_ir::ExtractedMoveRun>, Vec<u64>) {
+        if self.invalidation.pending_origin_runs.is_empty()
+            && self.invalidation.pending_origin_run_retirements.is_empty()
+        {
+            return (Vec::new(), Vec::new());
+        }
+        let runs = self
+            .invalidation
+            .pending_origin_runs
+            .remove(&document)
+            .unwrap_or_default();
+        let retired = self
+            .invalidation
+            .pending_origin_run_retirements
+            .iter()
+            .filter_map(|&(doc, id)| (doc == document).then_some(id))
+            .collect();
+        self.invalidation
+            .pending_origin_run_retirements
+            .retain(|&(doc, _)| doc != document);
+        (runs, retired)
+    }
+
     /// Publish a coherent batch of layout results after all box writes in a
     /// pass have committed. The batch gets one shared generation so callers
     /// can correlate render, input and accessibility projections.
@@ -1688,6 +1748,22 @@ impl UiWorld {
             // record no counts and mark nothing.
             return;
         }
+        let origin_only = std::mem::take(&mut self.invalidation.origin_only_layout);
+        let mut filtered = Vec::new();
+        let mut origin_reused = 0usize;
+        let ids = if origin_only.is_empty() {
+            ids
+        } else {
+            filtered.reserve(ids.len().saturating_sub(origin_only.len()));
+            for &id in ids {
+                if origin_only.contains(&id) && self.nodes.published_layout(id).is_some() {
+                    origin_reused += 1;
+                } else {
+                    filtered.push(id);
+                }
+            }
+            &filtered
+        };
         // A first publish builds every result, and each settles its pair in
         // the memo. A later one rebuilds few of the nodes it covers.
         let mut memo = crate::NodeMap::default();
@@ -1697,6 +1773,9 @@ impl UiWorld {
         *self.invalidation.anchor_memo.get_mut() = Some(memo);
         self.publish_layout_results_anchored(ids, source);
         *self.invalidation.anchor_memo.get_mut() = None;
+        if origin_reused != 0 {
+            self.note_layout_result_publish(origin_reused, 0, 0, 0);
+        }
     }
 
     fn publish_layout_results_anchored(
@@ -3029,6 +3108,8 @@ impl UiWorld {
         let mut ids = std::mem::take(&mut self.invalidation.dirty_entities)
             .into_iter()
             .collect::<Vec<_>>();
+        let origin_only_hit = std::mem::take(&mut self.invalidation.origin_only_hit);
+        let origin_only_blocked = std::mem::take(&mut self.invalidation.origin_only_blocked);
         ids.sort_unstable();
         let dirty_len = ids.len();
         let mut work = SystemWork {
@@ -3040,6 +3121,7 @@ impl UiWorld {
             transform: Vec::new(),
             transform_kept: Vec::new(),
             input_hit_test: Vec::new(),
+            hit_origin_only: Vec::new(),
             focus_ime: Vec::new(),
             accessibility: Vec::new(),
             accessibility_moved: Vec::new(),
@@ -3081,8 +3163,27 @@ impl UiWorld {
         };
         work.render_removals.sort_unstable();
         work.accessibility_removals.sort_unstable();
+        for id in work
+            .render_removals
+            .iter()
+            .chain(&work.accessibility_removals)
+        {
+            self.invalidation.accessibility_cache.get_mut().remove(id);
+        }
         for id in ids {
             let bits = self.record_mut(id).dirty.take();
+            let move_only_bits = bits
+                == (DirtyMask::INPUT
+                    | DirtyMask::RENDER
+                    | DirtyMask::ACCESSIBILITY
+                    | DirtyMask::MOVED
+                    | DirtyMask::RESHAPED);
+            if !(move_only_bits
+                && origin_only_hit.contains(&id)
+                && !origin_only_blocked.contains(&id))
+            {
+                self.invalidation.accessibility_cache.get_mut().remove(&id);
+            }
             if !self.presence_live(id) {
                 continue;
             }
@@ -3125,7 +3226,25 @@ impl UiWorld {
                 work.entities_changed += 1;
             }
             push_work(&mut work, id, bits);
+            if move_only_bits && origin_only_hit.contains(&id) && !origin_only_blocked.contains(&id)
+            {
+                work.hit_origin_only.push(id);
+            }
         }
+        let retained_origin_only: Vec<_> = origin_only_hit
+            .into_iter()
+            .filter(|id| !ours(self, *id) && self.nodes.contains(*id))
+            .collect();
+        self.invalidation
+            .origin_only_hit
+            .extend(retained_origin_only);
+        let retained_origin_only_blocked: Vec<_> = origin_only_blocked
+            .into_iter()
+            .filter(|id| !ours(self, *id) && self.nodes.contains(*id))
+            .collect();
+        self.invalidation
+            .origin_only_blocked
+            .extend(retained_origin_only_blocked);
         // Retain any typed entry queued by a post-drain authority. Sorting
         // keeps the public work batch deterministic.
         let pending = self
@@ -3248,6 +3367,31 @@ impl UiWorld {
     /// accessibility or render invalidations from an earlier pass.
     pub fn restore_system_work(&mut self, work: SystemWork) {
         self.restore_layout_frontier_seeds(&work.layout_frontier_seeds);
+        self.invalidation
+            .origin_only_hit
+            .extend(work.hit_origin_only.iter().copied());
+        let origin_only: NodeSet = work.hit_origin_only.iter().copied().collect();
+        for &id in work
+            .style
+            .iter()
+            .chain(&work.state)
+            .chain(&work.text)
+            .chain(&work.transform)
+            .chain(&work.transform_kept)
+            .chain(&work.input_hit_test)
+            .chain(&work.focus_ime)
+            .chain(&work.accessibility)
+            .chain(&work.render_extraction)
+        {
+            if !origin_only.contains(&id) {
+                self.invalidation.origin_only_blocked.insert(id);
+            }
+        }
+        for seed in &work.layout_frontier_seeds {
+            if !origin_only.contains(&seed.node) {
+                self.invalidation.origin_only_blocked.insert(seed.node);
+            }
+        }
         for (ids, bit) in [
             (work.style, DirtyMask::STYLE),
             (work.state, DirtyMask::STATE),
@@ -7297,6 +7441,41 @@ impl UiWorld {
     }
 
     fn mark_with_origin(&mut self, id: StableNodeId, bits: u16, origin: MarkOrigin) -> bool {
+        if !matches!(origin, MarkOrigin::LayoutMove)
+            && (matches!(origin, MarkOrigin::Scroll)
+                || bits & (DirtyMask::INPUT | DirtyMask::ACCESSIBILITY | DirtyMask::MOVED) != 0)
+        {
+            self.invalidation.origin_only_blocked.insert(id);
+        }
+        let semantic = !matches!(origin, MarkOrigin::LayoutMove)
+            && (matches!(origin, MarkOrigin::Scroll)
+                || bits
+                    & (DirtyMask::ACCESSIBILITY
+                        | DirtyMask::STYLE
+                        | DirtyMask::TEXT
+                        | DirtyMask::STATE
+                        | DirtyMask::TRANSFORM
+                        | DirtyMask::FOCUS_IME)
+                    != 0);
+        if semantic {
+            // A later layout-only movement must not turn a semantic edit
+            // into cache evidence: both mark ACCESSIBILITY, and the other
+            // semantic bits are not in the move-only mask. A parent's
+            // projected child list also depends on what children are hidden
+            // or clipped, so evict cached ancestors too. Absence of an entry
+            // is enough here; the cold projection will run from current
+            // state even if the parent's own box only moves later.
+            if !self.invalidation.accessibility_cache.borrow().is_empty() {
+                let mut cursor = Some(id);
+                while let Some(at) = cursor {
+                    self.invalidation.accessibility_cache.get_mut().remove(&at);
+                    cursor = self
+                        .nodes
+                        .get(at)
+                        .and_then(|record| record.hierarchy.parent);
+                }
+            }
+        }
         if bits & DirtyMask::INPUT != 0 {
             self.hit_index.non_scroll_hit_dirty.insert(id);
             self.hit_index.region_epoch = self.hit_index.region_epoch.wrapping_add(1);

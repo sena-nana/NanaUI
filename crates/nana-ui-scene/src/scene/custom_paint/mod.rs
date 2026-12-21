@@ -456,7 +456,7 @@ impl UiScene {
         // the page, where the node's geometry is drawn: one that turns
         // anything is built again when the node moves.
         let pivot = {
-            let [x, y] = self.paint_origin(node);
+            let [x, y] = self.rebuild_paint_origin(node);
             [origin[0] + x, origin[1] + y]
         };
         let mut bound = false;

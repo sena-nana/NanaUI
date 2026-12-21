@@ -429,6 +429,13 @@ impl UiWorld {
             UiMutation::SetScrollMetrics { id, metrics } => {
                 let changed = self.nodes.scroll_metrics(*id).copied() != *metrics;
                 self.store_scroll_metrics(*id, *metrics);
+                if changed {
+                    // Scroll axes are exposed as accessibility semantics,
+                    // even though the layout-facing dirty mask below shares
+                    // its shape with a moved box.
+                    self.invalidation.origin_only_blocked.insert(*id);
+                    self.invalidation.accessibility_cache.get_mut().remove(id);
+                }
                 if changed && self.has_local_layout_result(*id) {
                     self.mark_moved_by_layout(
                         *id,
@@ -1339,6 +1346,7 @@ impl UiWorld {
             .collect();
         ordered.compact_sort_by_key(|&(depth, id, _)| (depth, id));
         for (_, id, layout) in ordered {
+            self.invalidation.origin_only_blocked.insert(id);
             let frame = self.layout_frame_from_styles(id);
             let [x, y] = self.frame_origin_of(self.record(id), frame);
             let local = LayoutBox {
@@ -1366,12 +1374,11 @@ impl UiWorld {
             if self.nodes.layout_frame(id) == frame {
                 continue;
             }
+            self.invalidation.origin_only_blocked.insert(id);
             let [x, y] = self.layout_origin(id).unwrap_or_default();
             let [frame_x, frame_y] = self.frame_origin_of(self.record(id), frame);
-            let geom = self.nodes.geometry_entry_mut(id);
-            geom.set_frame(frame);
-            geom.local.x = x - frame_x;
-            geom.local.y = y - frame_y;
+            self.nodes.set_layout_frame(id, frame);
+            self.nodes.set_local_origin(id, [x - frame_x, y - frame_y]);
             self.nodes.note_node_space(id);
             self.defer_scroll_content(id);
         }
@@ -1397,9 +1404,8 @@ impl UiWorld {
         let omission_changed = (prev_local.width <= 0.0 || prev_local.height <= 0.0)
             != (layout.width <= 0.0 || layout.height <= 0.0);
         let reframed = prev_frame != frame;
-        let geom = self.nodes.geometry_entry_mut(id);
-        geom.local = layout;
-        geom.set_frame(frame);
+        self.nodes.set_local_layout(id, layout);
+        self.nodes.set_layout_frame(id, frame);
         if reframed {
             self.nodes.note_node_space(id);
         }

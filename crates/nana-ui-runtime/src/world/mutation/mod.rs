@@ -88,6 +88,7 @@ impl UiWorld {
         let mut layout_inputs_changed = false;
         let mut focus_nav_dirty = false;
         let mut layout_result_ids = Vec::new();
+        let mut origin_only_layout = NodeSet::default();
         let mutations = queue.as_slice();
         let mut max_create_id: Option<StableNodeId> = None;
         let mut create_count = 0usize;
@@ -189,6 +190,25 @@ impl UiWorld {
             if let Some(id) = layout_result_id {
                 layout_result_ids.push(id);
             }
+            if let UiMutation::PlaceLayout { .. } = mutation
+                && let Some(placed) = placements.get(index.saturating_sub(mutations.len()))
+            {
+                if placed.origin_only {
+                    origin_only_layout.insert(placed.id);
+                } else {
+                    // A later resize or re-frame in the same frame overrides
+                    // an earlier move-only proof. Its dirty-bit set is the
+                    // same shape (both moves and resizes set RESHAPED), so the
+                    // evidence itself must carry the revocation.
+                    origin_only_layout.remove(&placed.id);
+                    self.invalidation.origin_only_hit.remove(&placed.id);
+                    self.invalidation.origin_only_blocked.insert(placed.id);
+                    self.invalidation
+                        .accessibility_cache
+                        .get_mut()
+                        .remove(&placed.id);
+                }
+            }
             if let Some(roots) = roots.as_deref_mut() {
                 match mutation {
                     UiMutation::ParkSubtree { root } => roots.push(*root),
@@ -205,6 +225,14 @@ impl UiWorld {
         );
         if !applied {
             return Ok(report);
+        }
+        self.invalidation
+            .origin_only_layout
+            .extend(origin_only_layout.iter().copied());
+        for id in origin_only_layout {
+            if !self.invalidation.origin_only_blocked.contains(&id) {
+                self.invalidation.origin_only_hit.insert(id);
+            }
         }
         if focus_nav_dirty {
             self.input.focus_nav_epoch = self.input.focus_nav_epoch.wrapping_add(1);

@@ -391,6 +391,9 @@ pub(crate) struct LayoutPlacement {
     pub id: StableNodeId,
     pub layout: LayoutBox,
     pub frame: crate::LayoutFrame,
+    /// The box moved while its own and descendants' local geometry stayed
+    /// unchanged. Its published local result can be retained.
+    pub origin_only: bool,
 }
 
 /// Bitmask summarizing which mutation categories a [`MutationQueue`] batch

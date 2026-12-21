@@ -5813,6 +5813,7 @@ fn what_a_parent_hands_down_is_what_walking_the_chain_gives() {
     let mut scratch = RebuildScratch::default();
     scratch.begin();
     let mut visual_memo = NodeMap::default();
+    let mut placement = placement::PlacementMemo::default();
     // Innermost first, so the answers above are settled on the way down
     // rather than asked for one at a time.
     for value in (2..=DEPTH).rev() {
@@ -5828,7 +5829,7 @@ fn what_a_parent_hands_down_is_what_walking_the_chain_gives() {
         assert_eq!(handed_logical, walked_logical, "node {value}, visual false");
 
         let handed_visual = scene
-            .resolve_handed_down(&mut visual_memo, held.parent.unwrap(), true)
+            .resolve_handed_down(&mut visual_memo, &mut placement, held.parent.unwrap(), true)
             .expect("a chain without a modal frame is the parent's alone");
         let (walked_visual, dependent_visual) = scene.compute_ancestor_state(&held, true, false);
         assert!(!dependent_visual);
@@ -8026,6 +8027,7 @@ fn leaf_sticky_node_inset_update_reprojects_while_scrolled() {
     scene.apply_delta([sticky], []);
     let after_tf = scene.draw_primitive(prim_id).unwrap().transform.0;
     assert_eq!(after_tf[5], 5.0);
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 
@@ -8088,6 +8090,7 @@ fn leaf_opacity_group_filter_and_mix_blend_update_reprojects_groups() {
     assert_eq!(after[0].mix_blend, MixBlendMode::Screen);
     assert_eq!(after[0].filter.brightness, 2.0);
     assert_eq!(after[0].inset_shadow.unwrap().corner_radius, [12.0; 4]);
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 
@@ -8144,6 +8147,7 @@ fn workspace_resize_handle_does_not_leak_dropped_overflow_clip_to_grandchild() {
         1,
         "plain grandchild of an escaping node must still inherit grandparent's overflow clip"
     );
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 
@@ -8220,6 +8224,7 @@ fn delta_updates_dest_group_for_motion_group_clip_path_and_record_on_page() {
         [10.0; 4],
         "dest_group_style_changed must refresh motion leaf group's inset_shadow corner_radius on clip_path change"
     );
+    #[cfg(debug_assertions)]
     scene.audit_retained_projection();
 }
 
@@ -8816,4 +8821,737 @@ fn node_built_invisible_takes_the_moved_parent_clip_when_shown() {
     let clips: Vec<_> = shown.clips.iter().map(|clip| clip.bounds).collect();
     assert_eq!(clips.len(), 1, "one parent clip, none stale: {clips:?}");
     assert_eq!(clips[0].x, 30.0, "the moved parent's clip: {clips:?}");
+}
+
+#[test]
+fn repaint_after_placement_restoration_keeps_geometry_correct() {
+    let viewport = SceneRect {
+        x: 0.,
+        y: 0.,
+        width: 400.,
+        height: 400.,
+    };
+    let mut scene = UiScene::new();
+    let mut root = node(1, None, &[2]);
+    root.local_layout = root.layout;
+    let leaf = |red, y| {
+        let mut leaf = filled(2, Some(1), [red, 0., 0., 1.]);
+        leaf.layout_frame = nana_ui_scene_ir::LayoutFrame::Parent;
+        leaf.local_layout = leaf.layout;
+        leaf.layout.y = y;
+        leaf.local_layout.y = 0.;
+        leaf
+    };
+    scene.apply_delta([root.clone(), leaf(0., 0.)], []);
+    for y in [0., 22., 0., 12., 0.] {
+        root.layout.y = y;
+        root.local_layout = root.layout;
+        scene.apply_delta([root.clone()], []);
+        // Materialize the full projection before the next delta takes it out
+        // of SceneDerived. Rebuilding this paint-only record must use the
+        // pass-local placement resolver instead of constructing a transient
+        // projection which store_derived would overwrite.
+        assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, y);
+        // Refresh the retained extraction's page box after the ancestor
+        // move. Only the following deltas change paint alone.
+        scene.apply_delta([leaf(0., y)], []);
+        let expected = scene.visible_operations(viewport).unwrap();
+        assert!(!expected.is_empty());
+        assert!(y == 0. || scene.placement_live);
+        for red in [1., 0.] {
+            derived_counts::take();
+            scene.apply_delta([leaf(red, y)], []);
+            let update = derived_counts::take();
+            assert_eq!(update.delta.runs, 1);
+            assert_eq!(
+                update.delta.projection.built_inside, 0,
+                "{y} {red} {update:?}"
+            );
+            assert_eq!(update.delta.projection.kept, 1);
+            assert_eq!(scene.visible_operations(viewport).unwrap(), expected);
+            assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, y);
+            let read = derived_counts::take();
+            assert_eq!(read.lazy_projection.from_nothing, 0);
+            assert_eq!(read.lazy_writes.built, 0);
+        }
+    }
+}
+
+#[test]
+fn sparse_placement_matches_dense_and_cold_coordinates() {
+    // Query children first. The large x offsets distinguish the runtime's
+    // parent-first f32 additions from a sum accumulated toward the root.
+    let frames = [
+        (LayoutFrame::Page, 16777216., 3.),
+        (LayoutFrame::Parent, -16777216., 5.),
+        (LayoutFrame::Block(id(2)), 1., 7.),
+        (LayoutFrame::Block(id(2)), 2., 9.),
+        (LayoutFrame::Block(id(99)), 0., 0.),
+        (LayoutFrame::Block(id(6)), 4., 6.),
+        (LayoutFrame::Block(id(8)), 1., 2.),
+        (LayoutFrame::Block(id(7)), 3., 4.),
+    ];
+    let mut scene = UiScene::new();
+    scene.placement_live = true;
+    scene.nodes = frames
+        .into_iter()
+        .enumerate()
+        .map(|(i, (frame, x, y))| {
+            let mut n = node(i as u64 + 1, (i == 1).then_some(1), &[]);
+            n.layout_frame = frame;
+            n.local_layout.x = x;
+            n.local_layout.y = y;
+            n.layout.x = 12.;
+            n.layout.y = 34.;
+            (n.id, Arc::new(n))
+        })
+        .collect();
+    let order = [3, 4, 2, 1, 5, 6, 7, 8].map(id);
+    let index = order
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, k)| (k, i))
+        .collect();
+    let nodes = order.map(|k| scene.nodes[&k].clone());
+    let dense = scene.compute_placed_origins(&nodes.each_ref().map(AsRef::as_ref), &index);
+    let expected: [[f32; 2]; 8] = [
+        [1., 15.],
+        [2., 17.],
+        [0., 8.],
+        [16777216., 3.],
+        [12., 34.],
+        [4., 6.],
+        [4., 6.],
+        [3., 4.],
+    ];
+    scene.rebuild_scratch.begin();
+    for (i, n) in nodes.iter().enumerate() {
+        let point = expected[i].map(f32::to_bits);
+        assert_eq!(dense[i].map(f32::to_bits), point);
+        assert_eq!(
+            scene.rebuild_origin(n).map(f32::to_bits),
+            placement::placed_origin_uncached(&scene.nodes, n).map(f32::to_bits)
+        );
+        if i < 5 {
+            assert_eq!(scene.rebuild_origin(n).map(f32::to_bits), point);
+        }
+    }
+    scene.rebuild_scratch.end();
+}
+
+#[test]
+fn placement_depth_limit_keeps_the_two_existing_fallbacks() {
+    let mut scene = UiScene::new();
+    scene.placement_live = true;
+    let limit = MAX_ANCESTOR_DEPTH as u64;
+    scene.nodes = (1..=limit + 1)
+        .map(|i| {
+            let mut n = node(i, None, &[]);
+            n.local_layout.y = 1.;
+            n.layout_frame = LayoutFrame::Block(id(i + 1));
+            (n.id, Arc::new(n))
+        })
+        .collect();
+    let leaf = scene.nodes[&id(1)].clone();
+    let index = (1..=limit + 1).map(|i| (id(i), i as usize - 1)).collect();
+    let nodes: Vec<_> = (1..=limit + 1)
+        .map(|i| scene.nodes[&id(i)].as_ref())
+        .collect();
+    // The full table stops at zero. Single reads include the cutoff box.
+    let dense = scene.compute_placed_origins(&nodes, &index);
+    assert_eq!(dense[0][1], limit as f32);
+    assert_eq!(
+        placement::placed_origin_uncached(&scene.nodes, &leaf)[1],
+        limit as f32 + 1.
+    );
+    scene.rebuild_scratch.begin();
+    assert_eq!(scene.rebuild_origin(&leaf)[1], limit as f32 + 1.);
+    scene.rebuild_scratch.end();
+}
+
+#[test]
+fn placement_memo_preserves_query_order_on_limit_and_cycles() {
+    let limit = MAX_ANCESTOR_DEPTH as u64;
+    let build = || {
+        let mut scene = UiScene::new();
+        scene.placement_live = true;
+        scene.nodes = (1..=limit + 1)
+            .map(|i| {
+                let mut n = node(i, None, &[]);
+                n.local_layout.y = 1.;
+                n.layout.y = 10.;
+                n.layout_frame = LayoutFrame::Block(id(i + 1));
+                (n.id, Arc::new(n))
+            })
+            .collect();
+        scene
+    };
+    let mut forward = build();
+    let pre = forward.nodes[&id(10)].clone();
+    let leaf = forward.nodes[&id(1)].clone();
+    let cold_pre = placement::placed_origin_uncached(&forward.nodes, &pre);
+    let cold_leaf = placement::placed_origin_uncached(&forward.nodes, &leaf);
+    forward.rebuild_scratch.begin();
+    assert_eq!(forward.rebuild_origin(&pre), cold_pre);
+    assert_eq!(forward.rebuild_origin(&leaf), cold_leaf);
+    forward.rebuild_scratch.end();
+
+    let mut backward = build();
+    backward.rebuild_scratch.begin();
+    assert_eq!(backward.rebuild_origin(&leaf), cold_leaf);
+    assert_eq!(backward.rebuild_origin(&pre), cold_pre);
+    backward.rebuild_scratch.end();
+
+    let mut cyclic = UiScene::new();
+    cyclic.placement_live = true;
+    cyclic.nodes = (1..=3)
+        .map(|i| {
+            let mut n = node(i, None, &[]);
+            n.local_layout.y = 1.;
+            n.layout.y = 10.;
+            n.layout_frame = LayoutFrame::Block(id(i % 3 + 1));
+            (n.id, Arc::new(n))
+        })
+        .collect();
+    let expected: Vec<_> = (1..=3)
+        .map(|i| placement::placed_origin_uncached(&cyclic.nodes, &cyclic.nodes[&id(i)]))
+        .collect();
+    for order in [[1, 2, 3], [3, 2, 1]] {
+        cyclic.rebuild_scratch.begin();
+        for value in order {
+            let node = cyclic.nodes[&id(value)].clone();
+            assert_eq!(
+                cyclic.rebuild_origin(&node)[1],
+                expected[(value - 1) as usize][1]
+            );
+        }
+        cyclic.rebuild_scratch.end();
+    }
+}
+
+#[test]
+fn rebuilding_reads_share_the_pass_origin_memo() {
+    let depth = 32;
+    let mut records = Vec::new();
+    for value in 1..=depth {
+        let parent = (value < depth).then_some(value + 1);
+        let mut record = node(value, parent, &[]);
+        record.layout_frame = if value == depth {
+            LayoutFrame::Page
+        } else {
+            LayoutFrame::Parent
+        };
+        record.local_layout.y = 1.0;
+        record.layout.y = 10.0;
+        if value == 1 {
+            Arc::make_mut(&mut record.source_style.layout).position =
+                nana_ui_core::PositionSpec::Sticky;
+            Arc::make_mut(&mut record.source_style.layout).offset_top =
+                Some(nana_ui_core::LengthSpec::Px(10.0));
+        }
+        records.push(record);
+    }
+    let mut scene = UiScene::new();
+    scene.placement_live = true;
+    let mut nodes = SceneNodes::default();
+    for record in &records {
+        let meta = SceneNodeMeta::from_extracted(record);
+        nodes.insert(meta.id, Arc::new(meta));
+    }
+    scene.nodes = nodes;
+    let leaf = scene.nodes[&id(1)].clone();
+    scene.rebuild_scratch.begin();
+    let _ = placement::take_uncached_origin_walks();
+    let page_layout = scene.rebuild_layout(&leaf);
+    let _ = scene.rebuild_logical_transform(&leaf, page_layout, false, None);
+    let _ = scene.ancestor_state_mut(&leaf);
+    assert_eq!(
+        placement::take_uncached_origin_walks(),
+        0,
+        "rebuilding reads escaped the pass memo"
+    );
+    scene.rebuild_scratch.end();
+}
+
+#[test]
+fn shared_origin_runs_move_in_order_and_fold_at_the_history_limit() {
+    let mut root = node(1, None, &[2, 3]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.local_layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 80.0,
+    };
+    let row = |raw, y| {
+        let mut entry = node(raw, Some(1), &[]);
+        entry.layout_frame = nana_ui_scene_ir::LayoutFrame::Parent;
+        entry.local_layout = LayoutBox {
+            x: 5.0,
+            y,
+            width: 90.0,
+            height: 20.0,
+        };
+        entry.layout = LayoutBox {
+            x: 5.0,
+            y,
+            width: 90.0,
+            height: 20.0,
+        };
+        entry
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, row(2, 0.0), row(3, 20.0)], []);
+    scene
+        .visible_operations(SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 80.0,
+        })
+        .unwrap();
+    let members: Arc<[StableNodeId]> = [id(2), id(3)].into();
+
+    let stream = scene.scene_stream_id();
+    let revision = scene.damage_revision();
+    let first = nana_ui_scene_ir::ExtractedMoveRun {
+        id: 7,
+        members: Arc::clone(&members),
+        delta: [0.0, 2.0],
+    };
+    scene.apply_delta_with_move_runs([], [], [first], [], []);
+    assert!(
+        scene.damage_since(stream, revision).is_some(),
+        "an exact run reports bounded damage instead of invalidating everything"
+    );
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 2.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 22.0);
+    assert_eq!(
+        scene.nodes[&id(2)].local_layout.y,
+        0.0,
+        "members retain their base until materialization"
+    );
+    assert_eq!(scene.nodes[&id(2)].effective_local_layout().y, 2.0);
+
+    // Exactly eight pending additions materialize in order.
+    for step in 0..7 {
+        let revision = scene.damage_revision();
+        scene.apply_delta_with_move_runs(
+            [],
+            [],
+            [nana_ui_scene_ir::ExtractedMoveRun {
+                id: 7,
+                members: if step == 0 {
+                    [id(2), id(3)].into()
+                } else {
+                    Arc::clone(&members)
+                },
+                delta: [0.0, if step == 0 { -2.0 } else { 1.0 }],
+            }],
+            [],
+            [],
+        );
+        assert!(scene.damage_since(stream, revision).is_some());
+    }
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 6.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 26.0);
+    assert_eq!(scene.move_runs.run_ids().count(), 0);
+    assert_eq!(scene.nodes[&id(2)].local_layout.y, 6.0);
+    assert_eq!(scene.nodes[&id(3)].local_layout.y, 26.0);
+}
+
+#[test]
+fn a_run_with_an_own_primitive_falls_back_to_ordinary_moves() {
+    let mut root = node(1, None, &[2, 3]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.local_layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 80.0,
+    };
+    let mut text = text_node(2, 1, "Owned text");
+    text.layout_frame = nana_ui_scene_ir::LayoutFrame::Parent;
+    text.local_layout = LayoutBox {
+        x: 0.0,
+        y: 10.0,
+        width: 80.0,
+        height: 20.0,
+    };
+    text.layout = LayoutBox {
+        x: 0.0,
+        y: 10.0,
+        width: 80.0,
+        height: 20.0,
+    };
+    let mut plain = node(3, Some(1), &[]);
+    plain.layout_frame = nana_ui_scene_ir::LayoutFrame::Parent;
+    plain.local_layout = LayoutBox {
+        x: 0.0,
+        y: 30.0,
+        width: 80.0,
+        height: 20.0,
+    };
+    plain.layout = plain.local_layout;
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, text, plain], []);
+    assert!(scene.node_primitive_count(id(2)) > 0);
+    let members: Arc<[StableNodeId]> = [id(2), id(3)].into();
+    scene.apply_delta_with_move_runs(
+        [],
+        [],
+        [nana_ui_scene_ir::ExtractedMoveRun {
+            id: 9,
+            members,
+            delta: [0.0, 3.0],
+        }],
+        [],
+        [],
+    );
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 13.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 33.0);
+    assert_eq!(scene.move_runs.run_ids().count(), 0);
+}
+
+#[test]
+fn reusing_a_run_id_with_other_members_rebuilds_culling_ranges() {
+    let mut root = node(1, None, &[2, 3, 4, 5]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 300.0,
+    };
+    let row = |value: u64, y: f32, text: u64| {
+        let mut row = node(value, Some(1), &[text]);
+        row.layout_frame = LayoutFrame::Parent;
+        row.layout = LayoutBox {
+            x: 0.0,
+            y,
+            width: 100.0,
+            height: 20.0,
+        };
+        row.local_layout = row.layout;
+        let mut label = text_node(text, value, "row");
+        label.layout_frame = LayoutFrame::Parent;
+        label.layout = LayoutBox {
+            x: 5.0,
+            y: y + 2.0,
+            width: 40.0,
+            height: 16.0,
+        };
+        label.local_layout = LayoutBox {
+            x: 5.0,
+            y: 2.0,
+            width: 40.0,
+            height: 16.0,
+        };
+        (row, label)
+    };
+    let (row2, label2) = row(2, 0.0, 10);
+    let (row3, label3) = row(3, 30.0, 11);
+    let (row4, label4) = row(4, 60.0, 12);
+    let (row5, label5) = row(5, 90.0, 13);
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [root, row2, row3, row4, row5, label2, label3, label4, label5],
+        [],
+    );
+    let _ = scene
+        .visible_operations(SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 300.0,
+        })
+        .unwrap();
+
+    let first: Arc<[StableNodeId]> = [id(2), id(3)].into();
+    scene.apply_delta_with_move_runs(
+        [],
+        [],
+        [nana_ui_scene_ir::ExtractedMoveRun {
+            id: 7,
+            members: first,
+            delta: [0.0, 10.0],
+        }],
+        [],
+        [],
+    );
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 10.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 40.0);
+    assert_eq!(scene.node_layout_bounds(id(4)).unwrap().y, 60.0);
+    assert_eq!(scene.node_layout_bounds(id(5)).unwrap().y, 90.0);
+
+    let second: Arc<[StableNodeId]> = [id(4), id(5)].into();
+    scene.apply_delta_with_move_runs(
+        [],
+        [],
+        [nana_ui_scene_ir::ExtractedMoveRun {
+            id: 7,
+            members: second,
+            delta: [0.0, 20.0],
+        }],
+        [],
+        [],
+    );
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 10.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 40.0);
+    assert_eq!(scene.node_layout_bounds(id(4)).unwrap().y, 80.0);
+    assert_eq!(scene.node_layout_bounds(id(5)).unwrap().y, 110.0);
+    for (text, y) in [(10, 12.0), (11, 42.0), (12, 82.0), (13, 112.0)] {
+        let visible = scene
+            .visible_operations(SceneRect {
+                x: 0.0,
+                y,
+                width: 200.0,
+                height: 1.0,
+            })
+            .unwrap();
+        assert!(
+            visible.iter().any(|operation| {
+                let primitive = match operation {
+                    RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => *id,
+                };
+                scene
+                    .primitive(primitive)
+                    .is_some_and(|primitive| primitive.node == id(text))
+            }),
+            "row text {text} is visible at its new position"
+        );
+    }
+}
+
+#[test]
+fn a_changed_parent_transform_rejects_a_new_run_in_the_same_delta() {
+    let mut root = node(1, None, &[2]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 200.0,
+    };
+    let mut parent = node(2, Some(1), &[3, 4]);
+    parent.layout_frame = LayoutFrame::Parent;
+    parent.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    parent.local_layout = parent.layout;
+    let row = |value: u64, y: f32, text: u64| {
+        let mut row = node(value, Some(2), &[text]);
+        row.layout_frame = LayoutFrame::Parent;
+        row.layout = LayoutBox {
+            x: 0.0,
+            y,
+            width: 80.0,
+            height: 20.0,
+        };
+        row.local_layout = row.layout;
+        let mut label = text_node(text, value, "row");
+        label.layout_frame = LayoutFrame::Parent;
+        label.layout = LayoutBox {
+            x: 4.0,
+            y: y + 2.0,
+            width: 40.0,
+            height: 16.0,
+        };
+        label.local_layout = LayoutBox {
+            x: 4.0,
+            y: 2.0,
+            width: 40.0,
+            height: 16.0,
+        };
+        (row, label)
+    };
+    let (row3, label3) = row(3, 0.0, 10);
+    let (row4, label4) = row(4, 30.0, 11);
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, parent.clone(), row3, row4, label3, label4], []);
+    let _ = scene
+        .visible_operations(SceneRect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 200.0,
+        })
+        .unwrap();
+
+    let mut changed = parent;
+    changed.source_style = ExtractedStyle {
+        layout: Arc::new(nana_ui_core::LayoutStyle {
+            transforms: nana_ui_core::TransformStyle {
+                transform: Some(nana_ui_core::PaintTransform {
+                    a: 0.0,
+                    b: 1.0,
+                    c: -1.0,
+                    d: 0.0,
+                    e: 0.0,
+                    f: 0.0,
+                }),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    scene.apply_delta_with_move_runs(
+        [changed],
+        [],
+        [nana_ui_scene_ir::ExtractedMoveRun {
+            id: 9,
+            members: [id(3), id(4)].into(),
+            delta: [0.0, 10.0],
+        }],
+        [],
+        [],
+    );
+    assert_eq!(
+        scene.move_runs.run_ids().count(),
+        0,
+        "a parent transform change in the same delta rejects the new run"
+    );
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 10.0);
+    assert_eq!(scene.node_layout_bounds(id(4)).unwrap().y, 40.0);
+}
+
+#[test]
+fn duplicate_run_members_fall_back_and_move_once() {
+    let mut root = node(1, None, &[2, 3]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+    let row = |value: u64, y: f32| {
+        let mut row = node(value, Some(1), &[]);
+        row.layout_frame = LayoutFrame::Parent;
+        row.layout = LayoutBox {
+            x: 0.0,
+            y,
+            width: 80.0,
+            height: 20.0,
+        };
+        row.local_layout = row.layout;
+        row
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, row(2, 0.0), row(3, 30.0)], []);
+    scene.apply_delta_with_move_runs(
+        [],
+        [],
+        [nana_ui_scene_ir::ExtractedMoveRun {
+            id: 12,
+            members: [id(2), id(2), id(3), id(3)].into(),
+            delta: [0.0, 5.0],
+        }],
+        [],
+        [],
+    );
+    assert_eq!(scene.move_runs.run_ids().count(), 0);
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 5.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 35.0);
+}
+
+#[test]
+fn shared_run_under_a_shifted_parent_uses_member_page_origins() {
+    let parent_y = -236.8757629_f32;
+    let row3_y = 92.73069_f32;
+    let row4_y = 40.0_f32;
+    let delta_y = 9.6631317_f32;
+    let child_offset = 13.37_f32;
+    let mut root = node(1, None, &[2]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 400.0,
+    };
+    let mut parent = node(2, Some(1), &[3, 4]);
+    parent.layout_frame = LayoutFrame::Parent;
+    parent.layout = LayoutBox {
+        x: 0.0,
+        y: parent_y,
+        width: 200.0,
+        height: 400.0,
+    };
+    parent.local_layout = parent.layout;
+    let row = |value: u64, local_y: f32, text: u64| {
+        let mut row = node(value, Some(2), &[text]);
+        row.layout_frame = LayoutFrame::Parent;
+        row.layout = LayoutBox {
+            x: 0.0,
+            y: parent_y + local_y,
+            width: 160.0,
+            height: 20.0,
+        };
+        row.local_layout = LayoutBox {
+            x: 0.0,
+            y: local_y,
+            width: 160.0,
+            height: 20.0,
+        };
+        let mut label = text_node(text, value, "row");
+        label.layout_frame = LayoutFrame::Parent;
+        label.layout = LayoutBox {
+            x: row.layout.x + child_offset,
+            y: row.layout.y + 2.0,
+            width: 40.0,
+            height: 16.0,
+        };
+        label.local_layout = LayoutBox {
+            x: child_offset,
+            y: 2.0,
+            width: 40.0,
+            height: 16.0,
+        };
+        (row, label)
+    };
+    let (row3, label3) = row(3, row3_y, 10);
+    let (row4, label4) = row(4, row4_y, 11);
+    let mut scene = UiScene::new();
+    scene.apply_delta([root, parent, row3, row4, label3, label4], []);
+    let viewport = SceneRect {
+        x: -300.0,
+        y: -300.0,
+        width: 600.0,
+        height: 600.0,
+    };
+    let before = scene.visible_operations(viewport).unwrap();
+    assert!(!before.is_empty());
+
+    scene.apply_delta_with_move_runs(
+        [],
+        [],
+        [nana_ui_scene_ir::ExtractedMoveRun {
+            id: 20,
+            members: [id(3), id(4)].into(),
+            delta: [0.0, delta_y],
+        }],
+        [],
+        [],
+    );
+    let expected3 = parent_y + (row3_y + delta_y);
+    let expected4 = parent_y + (row4_y + delta_y);
+    assert_eq!(
+        scene.node_layout_bounds(id(3)).unwrap().y.to_bits(),
+        expected3.to_bits()
+    );
+    assert_eq!(
+        scene.node_layout_bounds(id(4)).unwrap().y.to_bits(),
+        expected4.to_bits()
+    );
+    assert_eq!(
+        scene.visible_operations(viewport).unwrap().len(),
+        before.len()
+    );
 }

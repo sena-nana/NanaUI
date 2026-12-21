@@ -71,6 +71,7 @@ struct Cell {
     nodes: usize,
     /// Rows mutated per frame. Each row is one paint-only style write.
     dirty_rows: usize,
+    history_layout_restored: bool,
     flush_ms: Stat,
     stages_ms: Vec<StageCell>,
     counters: Counters,
@@ -636,6 +637,7 @@ fn measure(
     dirty_rows: usize,
     samples: usize,
     warmup: usize,
+    history_layout_restored: bool,
 ) -> Cell {
     match engine {
         Engine::Measure => measure_with(
@@ -647,6 +649,7 @@ fn measure(
             dirty_rows,
             samples,
             warmup,
+            history_layout_restored,
         ),
         Engine::NanaText => measure_with(
             engine,
@@ -657,6 +660,7 @@ fn measure(
             dirty_rows,
             samples,
             warmup,
+            history_layout_restored,
         ),
     }
 }
@@ -671,6 +675,7 @@ fn measure_with(
     dirty_rows: usize,
     samples: usize,
     warmup: usize,
+    history_layout_restored: bool,
 ) -> Cell {
     let mut runtime = build(shape, rows);
     let viewport = LayoutViewport::new(300.0, 800.0);
@@ -694,6 +699,17 @@ fn measure_with(
             (0..dirty_rows).map(|i| (i * stride) % rows).collect()
         }
     };
+
+    if history_layout_restored {
+        for toggled in [true, false] {
+            dirty(runtime.context_mut(), Shape::Layout, &[0], toggled);
+            let update = runtime.flush(viewport, shaper).unwrap();
+            assert!(!update.is_idle(), "history layout edit must do work");
+        }
+        for _ in 0..4 {
+            runtime.flush(viewport, shaper).unwrap();
+        }
+    }
 
     let mut flushes = Vec::with_capacity(samples);
     let mut stage_totals = [Duration::ZERO; 13];
@@ -817,6 +833,7 @@ fn measure_with(
         rows,
         nodes: document_nodes(rows),
         dirty_rows,
+        history_layout_restored,
         flush_ms: Stat::from_durations(flushes),
         stages_ms,
         counters: counters.into(),
@@ -897,6 +914,7 @@ fn main() {
     };
     let samples = value("--samples").unwrap_or(200);
     let warmup = value("--warmup").unwrap_or(40);
+    let history_layout_restored = args.iter().any(|arg| arg == "--history-layout-restored");
     let output = args
         .iter()
         .position(|arg| arg == "--output")
@@ -957,7 +975,16 @@ fn main() {
                     if dirty_rows > rows {
                         continue;
                     }
-                    let cell = measure(engine, shape, position, rows, dirty_rows, samples, warmup);
+                    let cell = measure(
+                        engine,
+                        shape,
+                        position,
+                        rows,
+                        dirty_rows,
+                        samples,
+                        warmup,
+                        history_layout_restored,
+                    );
                     eprintln!(
                         "{:<7} {:<6} rows={:<5} nodes={:<5} dirty={:<4} flush p50={:.4} ms  style={} layout={} hit={} a11y={} render={}",
                         cell.shape,

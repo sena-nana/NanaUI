@@ -102,6 +102,11 @@ struct DeltaPass {
     /// the subtree projects is rebased, and its culling bounds move by the
     /// root's shift.
     layout_moves: Vec<StableNodeId>,
+    /// Safe shared runs applied this pass and the exact page-space
+    /// translation their subtrees' culling bounds take.
+    move_run_shifts: Vec<(Arc<MoveRunShared>, [f64; 2])>,
+    move_run_member_shifts: Vec<(StableNodeId, [f64; 2])>,
+    retired_move_runs: Vec<u64>,
     #[cfg(debug_assertions)]
     fresh: Vec<StableNodeId>,
     /// The records kept as they were that own no primitive: a rebuild
@@ -138,6 +143,9 @@ impl DeltaPass {
             reclassified_roots: Vec::new(),
             scroll_translations: Vec::new(),
             layout_moves: Vec::new(),
+            move_run_shifts: Vec::new(),
+            move_run_member_shifts: Vec::new(),
+            retired_move_runs: Vec::new(),
             #[cfg(debug_assertions)]
             fresh: Vec::new(),
             #[cfg(debug_assertions)]
@@ -179,6 +187,43 @@ struct Settled {
     /// How far each root moved, less what the nearest moved root above it
     /// already moves it by in the culling index; none under a projection.
     layout_shifts: Vec<(StableNodeId, Option<[f64; 2]>)>,
+}
+
+/// Whether replacing `old` with `fresh` changes the coordinate space or
+/// clipping handed to its descendants in a way a shared run's relative
+/// translation cannot assume across the same delta.
+fn run_handed_space_changed(old: &SceneNodeMeta, fresh: &SceneNodeMeta) -> bool {
+    let transforms = |node: &SceneNodeMeta| {
+        node.transforms().map(|meta| {
+            (
+                meta.transforms_hash,
+                meta.scene_transforms
+                    .map(|transform| transform.0.map(f32::to_bits)),
+            )
+        })
+    };
+    old.parent != fresh.parent
+        || old.layout_frame != fresh.layout_frame
+        || old.scroll_offset != fresh.scroll_offset
+        || old.position != fresh.position
+        || old.overflow != fresh.overflow
+        || old.traits != fresh.traits
+        || transforms(old) != transforms(fresh)
+        || old.sticky_meta().map(|meta| meta.sticky_edges_hash)
+            != fresh.sticky_meta().map(|meta| meta.sticky_edges_hash)
+        || old.clip_meta().map(|meta| {
+            (
+                meta.clip_path.as_ref(),
+                meta.uniform_border_radius,
+                meta.paint_border_radii.as_ref(),
+            )
+        }) != fresh.clip_meta().map(|meta| {
+            (
+                meta.clip_path.as_ref(),
+                meta.uniform_border_radius,
+                meta.paint_border_radii.as_ref(),
+            )
+        })
 }
 
 impl UiScene {
@@ -234,6 +279,31 @@ impl UiScene {
         moved: impl IntoIterator<Item = ExtractedMove>,
         removals: impl IntoIterator<Item = StableNodeId>,
     ) -> SceneDelta {
+        self.apply_delta_parts(extracted, moved, [], [], removals)
+    }
+
+    /// [`Self::apply_delta_with_moves`] with exact origin-only sibling runs.
+    /// Repeated updates of one stable run reuse its retained placement and
+    /// only append the new translation.
+    pub fn apply_delta_with_move_runs(
+        &mut self,
+        extracted: impl IntoIterator<Item = ExtractedNode>,
+        moved: impl IntoIterator<Item = ExtractedMove>,
+        runs: impl IntoIterator<Item = ExtractedMoveRun>,
+        retired_runs: impl IntoIterator<Item = u64>,
+        removals: impl IntoIterator<Item = StableNodeId>,
+    ) -> SceneDelta {
+        self.apply_delta_parts(extracted, moved, runs, retired_runs, removals)
+    }
+
+    fn apply_delta_parts(
+        &mut self,
+        extracted: impl IntoIterator<Item = ExtractedNode>,
+        moved: impl IntoIterator<Item = ExtractedMove>,
+        runs: impl IntoIterator<Item = ExtractedMoveRun>,
+        retired_runs: impl IntoIterator<Item = u64>,
+        removals: impl IntoIterator<Item = StableNodeId>,
+    ) -> SceneDelta {
         let mut carried = self.take_derived().unwrap_or_default();
         #[cfg(debug_assertions)]
         let instance_entered = self.instance;
@@ -244,11 +314,20 @@ impl UiScene {
             self.change_revision(),
         );
         let removals: Vec<StableNodeId> = removals.into_iter().collect();
-        let moved: Vec<ExtractedMove> = moved.into_iter().collect();
+        let mut moved: Vec<ExtractedMove> = moved.into_iter().collect();
         let extracted: Vec<ExtractedNode> = extracted.into_iter().collect();
+        let runs: Vec<ExtractedMoveRun> = runs.into_iter().collect();
+        let retired_runs: Vec<u64> = retired_runs.into_iter().collect();
 
         let mut pass = DeltaPass::entering(&carried);
-        self.damage_before(&mut pass, &carried, &removals, &moved, &extracted);
+        pass.retired_move_runs = retired_runs.clone();
+        let (replaced_nodes, tainted_ancestors, origin_changed) =
+            self.prepare_move_runs(&removals, &moved, &extracted, &retired_runs);
+        let safe_runs =
+            self.classify_move_runs(&runs, &mut moved, &replaced_nodes, &tainted_ancestors);
+        self.damage_before(
+            &mut pass, &carried, &removals, &moved, &extracted, &safe_runs,
+        );
         self.remove_records(&mut pass, removals);
         // Where each record that may move stands before anything in this
         // delta is written, when there are culling bounds to move: a root's
@@ -256,6 +335,7 @@ impl UiScene {
         let track_shifts = carried.visibility.is_some();
         let stood = self.stood(&carried, &moved, &extracted);
         self.apply_moves(&mut pass, moved);
+        self.apply_safe_move_runs(&mut pass, safe_runs, track_shifts, &origin_changed);
         self.replace_records(&mut pass, &mut carried, &extracted);
         self.place_records(&mut pass);
         let settled = self.settle_moves(&mut pass, &stood, track_shifts);
@@ -276,6 +356,7 @@ impl UiScene {
         } else {
             self.store_derived(carried);
         }
+        self.move_runs.clear_invalidated();
         #[cfg(any(test, feature = "test-counters"))]
         entered.left(self);
         #[cfg(test)]
@@ -335,6 +416,7 @@ impl UiScene {
         removals: &[StableNodeId],
         moved: &[ExtractedMove],
         extracted: &[ExtractedNode],
+        runs: &[ExtractedMoveRun],
     ) {
         if let Some(pre_vis) = carried.visibility.as_ref() {
             let removed_set: NodeSet = removals
@@ -458,6 +540,19 @@ impl UiScene {
                     );
                 }
             }
+            for run in runs {
+                if !pass.damage.exact {
+                    break;
+                }
+                let bounds = pre_vis.origin_run_bounds_before(run.id, &run.members);
+                if let Some(bounds) = bounds {
+                    pass.damage.rect = damage::union_scene_rect(pass.damage.rect, bounds);
+                } else {
+                    pass.damage.exact = false;
+                }
+            }
+        } else if !runs.is_empty() {
+            pass.damage.exact = false;
         }
     }
 
@@ -574,6 +669,345 @@ impl UiScene {
                 !standing.follows,
                 "{id:?} moved under the frame it had, and the index of what does not follow says otherwise"
             );
+        }
+    }
+
+    /// Fold any run touched by a replacing event back into ordinary node
+    /// metadata before the old record is compared or removed. Extracting or
+    /// changing a subtree above a run can alter transforms and clips, so all
+    /// runs take that conservative path too.
+    fn prepare_move_runs(
+        &mut self,
+        removals: &[StableNodeId],
+        moved: &[ExtractedMove],
+        extracted: &[ExtractedNode],
+        retired: &[u64],
+    ) -> (NodeSet, NodeSet, NodeSet) {
+        let mut origin_changed = NodeSet::default();
+        for &id in retired {
+            self.move_runs.materialize(&mut self.nodes, id);
+        }
+        for &id in removals {
+            let mut cursor = Some(id);
+            while let Some(at) = cursor {
+                if let Some(run) = self.nodes.get(&at).and_then(|node| node.origin_run_id()) {
+                    self.move_runs.materialize(&mut self.nodes, run);
+                    break;
+                }
+                cursor = self.nodes.get(&at).and_then(|node| node.parent);
+            }
+        }
+        for entry in moved {
+            if let Some(old) = self.nodes.get(&entry.id)
+                && (old.local_layout.x.to_bits() != entry.local_layout.x.to_bits()
+                    || old.local_layout.y.to_bits() != entry.local_layout.y.to_bits()
+                    || old.layout_frame != entry.layout_frame)
+            {
+                origin_changed.insert(entry.id);
+            }
+            let mut cursor = Some(entry.id);
+            while let Some(at) = cursor {
+                if let Some(run) = self.nodes.get(&at).and_then(|node| node.origin_run_id()) {
+                    self.move_runs.materialize(&mut self.nodes, run);
+                    break;
+                }
+                cursor = self.nodes.get(&at).and_then(|node| node.parent);
+            }
+        }
+        // A replaced descendant can change what a run member owns or reads.
+        for entry in extracted {
+            let mut cursor = Some(entry.id);
+            while let Some(id) = cursor {
+                if let Some(run) = self.nodes.get(&id).and_then(|node| node.origin_run_id()) {
+                    self.move_runs.materialize(&mut self.nodes, run);
+                    break;
+                }
+                cursor = self.nodes.get(&id).and_then(|node| node.parent);
+            }
+        }
+        let mut replaced_nodes = NodeSet::default();
+        let mut tainted_ancestors = NodeSet::default();
+        let mut altered_ancestors = NodeSet::default();
+        for entry in extracted {
+            replaced_nodes.insert(entry.id);
+            let fresh = SceneNodeMeta::from_extracted(entry);
+            let Some(old) = self.nodes.get(&entry.id) else {
+                continue;
+            };
+            if old.local_layout.x.to_bits() != fresh.local_layout.x.to_bits()
+                || old.local_layout.y.to_bits() != fresh.local_layout.y.to_bits()
+                || old.layout_frame != fresh.layout_frame
+                || old.parent != fresh.parent
+            {
+                origin_changed.insert(entry.id);
+            }
+            if old.local_layout != fresh.local_layout
+                || old.layout_frame != fresh.layout_frame
+                || old.transforms().map(|meta| {
+                    (
+                        meta.transforms_hash,
+                        meta.scene_transforms
+                            .map(|transform| transform.0.map(f32::to_bits)),
+                    )
+                }) != fresh.transforms().map(|meta| {
+                    (
+                        meta.transforms_hash,
+                        meta.scene_transforms
+                            .map(|transform| transform.0.map(f32::to_bits)),
+                    )
+                })
+                || old.scroll_offset != fresh.scroll_offset
+                || old.parent != fresh.parent
+            {
+                altered_ancestors.insert(entry.id);
+            }
+            if run_handed_space_changed(old, &fresh) {
+                let mut cursor = old.parent;
+                while let Some(id) = cursor {
+                    if !tainted_ancestors.insert(id) {
+                        break;
+                    }
+                    cursor = self.nodes.get(&id).and_then(|node| node.parent);
+                }
+            }
+        }
+        let touched: NodeSet = removals
+            .iter()
+            .copied()
+            .chain(moved.iter().map(|entry| entry.id))
+            .chain(altered_ancestors)
+            .collect();
+        let active: Vec<_> = self.move_runs.run_ids().collect();
+        for run in active {
+            let Some(container) = self.move_runs.shared(run).map(|run| run.container) else {
+                continue;
+            };
+            let mut cursor = Some(container);
+            while let Some(id) = cursor {
+                if touched.contains(&id) {
+                    self.move_runs.materialize(&mut self.nodes, run);
+                    break;
+                }
+                cursor = self.nodes.get(&id).and_then(|node| node.parent);
+            }
+        }
+        (replaced_nodes, tainted_ancestors, origin_changed)
+    }
+
+    /// Separate runs that can retain shared placement from those that need
+    /// the established per-record `ExtractedMove` path.
+    fn classify_move_runs(
+        &mut self,
+        runs: &[ExtractedMoveRun],
+        moved: &mut Vec<ExtractedMove>,
+        replaced_nodes: &NodeSet,
+        tainted_ancestors: &NodeSet,
+    ) -> Vec<ExtractedMoveRun> {
+        let mut shared = Vec::new();
+        for run in runs {
+            if self.move_runs.has_members(run.id, &run.members) {
+                shared.push(run.clone());
+                continue;
+            }
+            if self.move_runs.contains(run.id) {
+                self.move_runs.materialize(&mut self.nodes, run.id);
+            }
+            for &member in run.members.iter() {
+                self.move_runs.detach_containing(&mut self.nodes, member);
+            }
+            if self.can_share_move_run(run, replaced_nodes, tainted_ancestors) {
+                shared.push(run.clone());
+                continue;
+            }
+            let mut emitted = NodeSet::default();
+            for &id in run.members.iter() {
+                if !emitted.insert(id) {
+                    continue;
+                }
+                let Some(node) = self.nodes.get(&id) else {
+                    continue;
+                };
+                let mut local_layout = node.effective_local_layout();
+                local_layout.x += run.delta[0];
+                local_layout.y += run.delta[1];
+                let mut layout = node.layout;
+                layout.width = local_layout.width;
+                layout.height = local_layout.height;
+                moved.push(ExtractedMove {
+                    id,
+                    layout,
+                    local_layout,
+                    layout_frame: node.layout_frame,
+                    extracted_layout: node.extracted_layout,
+                });
+            }
+        }
+        shared
+    }
+
+    /// Conservative eligibility for the shared placement path. Any record
+    /// that rebuilds page-relative geometry, pins a viewport box, sticks,
+    /// writes its own primitives or sits under a non-translation transform
+    /// stays on the ordinary move path.
+    fn can_share_move_run(
+        &self,
+        run: &ExtractedMoveRun,
+        replaced_nodes: &NodeSet,
+        tainted_ancestors: &NodeSet,
+    ) -> bool {
+        if run.members.len() < 2 {
+            return false;
+        }
+        let mut unique = NodeSet::default();
+        if run.members.iter().any(|&id| !unique.insert(id)) {
+            return false;
+        }
+        let members: NodeSet = run.members.iter().copied().collect();
+        let mut parent = None;
+        for &id in run.members.iter() {
+            let Some(node) = self.nodes.get(&id) else {
+                return false;
+            };
+            if node.layout_frame != LayoutFrame::Parent
+                || node.origin_run_id().is_some()
+                || replaced_nodes.contains(&id)
+                || record_on_page(node)
+                || self.node_primitive_count(id) != 0
+                || self.origin_bound.contains(&id)
+                || self.offset_bound.contains(&id)
+                || self.unfollowing.contains(&id)
+                || self.escaped_nodes.contains(&id)
+                || node.position == nana_ui_core::PositionSpec::Sticky
+                || node.sticky_meta().is_some()
+                || parent.is_some_and(|parent| Some(parent) != node.parent)
+            {
+                return false;
+            }
+            let mut cursor = node.parent;
+            while let Some(at) = cursor {
+                if tainted_ancestors.contains(&at) {
+                    return false;
+                }
+                cursor = self.nodes.get(&at).and_then(|node| node.parent);
+            }
+            parent = node.parent;
+            if parent.is_none() {
+                return false;
+            }
+            let fixed = SceneTraits::has(node, SceneTraits::FIXED);
+            let state = self.compute_ancestor_state(node, true, fixed).0;
+            let context_3d = state.3;
+            if context_3d.blocks_3d || context_3d.parent_perspective.is_some() {
+                return false;
+            }
+            let inherited = state.0;
+            let [a, b, c, d, _, _] = inherited.0;
+            if [a, b, c, d] != [1.0, 0.0, 0.0, 1.0] {
+                return false;
+            }
+        }
+        let special = self
+            .origin_bound
+            .iter()
+            .chain(&self.offset_bound)
+            .chain(&self.unfollowing)
+            .chain(&self.escaped_nodes);
+        for &id in special {
+            let mut cursor = Some(id);
+            for _ in 0..MAX_ANCESTOR_DEPTH {
+                let Some(at) = cursor else {
+                    break;
+                };
+                if members.contains(&at) {
+                    return false;
+                }
+                cursor = self.nodes.get(&at).and_then(|node| node.parent);
+            }
+        }
+        true
+    }
+
+    fn apply_safe_move_runs(
+        &mut self,
+        pass: &mut DeltaPass,
+        runs: Vec<ExtractedMoveRun>,
+        track_shifts: bool,
+        origin_changed: &NodeSet,
+    ) {
+        for run in runs {
+            let existing = self.move_runs.shared(run.id).cloned();
+            let container = existing
+                .as_ref()
+                .map(|shared| shared.container)
+                .or_else(|| {
+                    run.members
+                        .first()
+                        .and_then(|&id| self.nodes.get(&id))
+                        .and_then(|node| node.parent)
+                });
+            // A zero page-space parent origin makes `fl(0 + local)` exactly
+            // `local`. Runtime's origin-only delta is certified as the exact
+            // `f32` increment of each member's local box, so the page-origin
+            // shift is the same exact `f64` delta without a per-member walk.
+            // If this delta changes the container or any ancestor's layout
+            // origin, fall back to computing every member's actual origins.
+            let zero_parent_origin = track_shifts
+                && container.is_some_and(|container| {
+                    let mut cursor = Some(container);
+                    while let Some(id) = cursor {
+                        if origin_changed.contains(&id) {
+                            return false;
+                        }
+                        cursor = self.nodes.get(&id).and_then(|node| node.parent);
+                    }
+                    self.placed_origin_mut(container) == Some([0.0, 0.0])
+                });
+            let old_origins = (track_shifts && !zero_parent_origin).then(|| {
+                run.members
+                    .iter()
+                    .map(|&id| (id, self.placed_origin_mut(id)))
+                    .collect::<Vec<_>>()
+            });
+            let outcome = self.move_runs.apply(&mut self.nodes, &run);
+            debug_assert_ne!(outcome, MoveRunApply::Fallback);
+            let shared = self.move_runs.shared(run.id).cloned().or(existing);
+            pass.seen.insert(ChangeSet::MOVED);
+            pass.updated_nodes = pass.updated_nodes.saturating_add(run.members.len());
+            self.placement_live = true;
+            if !track_shifts {
+                continue;
+            }
+            if zero_parent_origin {
+                pass.move_run_shifts.push((
+                    Arc::clone(shared.as_ref().expect("the run")),
+                    [f64::from(run.delta[0]), f64::from(run.delta[1])],
+                ));
+                continue;
+            }
+            let mut shifts = Vec::with_capacity(run.members.len());
+            for (id, old) in old_origins.expect("tracked origins") {
+                if let (Some(old), Some(new)) = (old, self.placed_origin_mut(id)) {
+                    shifts.push((
+                        id,
+                        [
+                            f64::from(new[0]) - f64::from(old[0]),
+                            f64::from(new[1]) - f64::from(old[1]),
+                        ],
+                    ));
+                }
+            }
+            let first = shifts.first().map(|(_, shift)| *shift);
+            if shifts.len() == run.members.len()
+                && first.is_some_and(|first| shifts.iter().all(|(_, shift)| *shift == first))
+            {
+                pass.move_run_shifts.push((
+                    Arc::clone(shared.as_ref().expect("the run")),
+                    first.expect("shifts"),
+                ));
+            } else {
+                pass.damage.exact = false;
+                pass.move_run_member_shifts.extend(shifts);
+            }
         }
     }
 
@@ -764,7 +1198,7 @@ impl UiScene {
                 if node.flags.contains(NodeMetaFlags::IS_DOCUMENT) {
                     continue;
                 }
-                let placed = self.placed_origin(node);
+                let placed = placement::placed_origin_live(&self.nodes, self.placement_live, node);
                 assert_eq!(
                     placed.map(f32::to_bits),
                     [node.layout.x, node.layout.y].map(f32::to_bits),
@@ -1158,6 +1592,10 @@ impl UiScene {
             // while visibility refreshes bounds via `derived_projection()`.
             self.store_derived(carried);
             let visibility = Arc::make_mut(&mut visibility_arc);
+            let invalidated_runs = self.move_runs.take_invalidated();
+            for &id in &invalidated_runs {
+                visibility.remove_origin_run(id);
+            }
             // Every translation goes in before any bound is derived again:
             // a derived bound is already where it stands, and a shift
             // after it would move it twice.
@@ -1169,6 +1607,16 @@ impl UiScene {
                     && shift != [0.0, 0.0]
                 {
                     visibility.translate_subtree(root, shift);
+                }
+            }
+            for (run, shift) in &pass.move_run_shifts {
+                if *shift != [0.0, 0.0] {
+                    visibility.translate_origin_run(run.id, &run.members, *shift);
+                }
+            }
+            for &(member, shift) in &pass.move_run_member_shifts {
+                if shift != [0.0, 0.0] {
+                    visibility.translate_subtree(member, shift);
                 }
             }
             for &(root, offset) in &pass.scroll_translations {
@@ -1218,6 +1666,12 @@ impl UiScene {
                 }
             }
             visibility.update(self, rebuild);
+            if !rebuild.is_empty() {
+                visibility.invalidate_origin_runs();
+            }
+            for id in &pass.retired_move_runs {
+                visibility.remove_origin_run(*id);
+            }
             if pass.damage.exact {
                 for &id in &pass.damage.post_nodes {
                     match visibility.node_bounds(id) {
@@ -1235,6 +1689,28 @@ impl UiScene {
                         match visibility.subtree_bounds(root) {
                             Some(rect) => {
                                 pass.damage.rect = damage::union_scene_rect(pass.damage.rect, rect);
+                            }
+                            None => {
+                                pass.damage.exact = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if pass.damage.exact {
+                    for (run, shift) in &pass.move_run_shifts {
+                        if *shift == [0.0, 0.0] {
+                            continue;
+                        }
+                        let bounds = if invalidated_runs.contains(&run.id) {
+                            visibility.origin_run_bounds_before(run.id, &run.members)
+                        } else {
+                            visibility.origin_run_bounds(run.id, &run.members)
+                        };
+                        match bounds {
+                            Some(bounds) => {
+                                pass.damage.rect =
+                                    damage::union_scene_rect(pass.damage.rect, bounds);
                             }
                             None => {
                                 pass.damage.exact = false;
@@ -1497,6 +1973,7 @@ pub(super) fn inherited_opacity(nodes: &SceneNodes, node: &SceneNodeMeta) -> f32
 #[derive(Default, Debug)]
 pub(super) struct RebuildScratch {
     pub(super) active: bool,
+    pub(super) placement: placement::PlacementMemo,
     pub(super) ancestor_state: Option<(AncestorStateKey, AncestorState)>,
     /// The paint-order stack of the node being rebuilt, shared by all of its
     /// primitives.
@@ -1518,7 +1995,9 @@ pub(super) struct RebuildScratch {
 
 impl RebuildScratch {
     pub(super) fn begin(&mut self) {
+        debug_assert!(!self.active);
         self.active = true;
+        self.placement = placement::PlacementMemo::default();
         self.ancestor_state = None;
         self.order_stack = None;
         self.group_prefixes.clear();
@@ -1529,6 +2008,7 @@ impl RebuildScratch {
 
     pub(super) fn end(&mut self) {
         self.active = false;
+        self.placement = placement::PlacementMemo::default();
         self.ancestor_state = None;
         self.order_stack = None;
         self.group_prefixes = HashMap::default();

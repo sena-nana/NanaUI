@@ -219,6 +219,7 @@ pub(super) struct SceneNodeRareMeta {
     pub(super) widget: Option<WidgetSceneMeta>,
     pub(super) compositor: Option<ExtractedCompositor>,
     pub(super) motion_shutter: f32,
+    pub(super) origin_run: Option<std::sync::Arc<super::move_runs::MoveRunShared>>,
 }
 
 /// Lightweight per-node scene record retained across frames.
@@ -506,6 +507,7 @@ impl SceneNodeMeta {
                 widget: widget_meta,
                 compositor: compositor_meta,
                 motion_shutter,
+                origin_run: None,
             })
         });
 

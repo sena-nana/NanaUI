@@ -648,12 +648,16 @@ impl UiWorld {
     pub(crate) fn sync_inline_metrics(
         &mut self,
         scope: &[StableNodeId],
+        origin_only: Option<&crate::NodeSet>,
         baseline_of: impl Fn(StableNodeId, bool) -> Option<f32>,
         mut solved: hashbrown::HashMap<StableNodeId, Arc<[nana_text::InlineObject]>>,
         viewport: crate::LayoutViewport,
     ) {
         let mut parents = NodeSet::default();
         for &id in scope {
+            if origin_only.is_some_and(|origin_only| origin_only.contains(&id)) {
+                continue;
+            }
             if self.inline_record(id).is_some() {
                 parents.insert(id);
             }

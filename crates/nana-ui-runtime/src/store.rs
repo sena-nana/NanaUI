@@ -529,7 +529,7 @@ fn compact_matches_ext(compact: &PublishedLayoutMeta, ext: &PublishedLayoutExt) 
 /// Single authoritative per-node layout geometry record.
 #[derive(Debug, Clone, Default)]
 pub struct NodeGeometry {
-    pub(crate) local: LayoutBox,
+    pub(crate) placement: crate::placement::PlacementTable,
     frame: PackedLayoutFrame,
     pub(crate) published: Option<PublishedLayoutMeta>,
 }
@@ -1209,7 +1209,7 @@ impl NodeTable {
 #[derive(Default)]
 pub struct NodeStore {
     nodes: NodeTable,
-    /// Single authoritative per-node geometry (`local`, `frame`, and optional published layout).
+    /// Single authoritative per-node geometry (`placement`, `frame`, and optional published layout).
     pub(crate) geometry: DenseNodeMap<NodeGeometry>,
     published_layout_count: usize,
     /// One shared kind per element tag ([`Self::intern_kind`]).
@@ -1340,7 +1340,25 @@ impl NodeStore {
     pub(crate) fn local_layout(&self, id: StableNodeId) -> LayoutBox {
         self.geometry
             .get(&id)
-            .map_or_else(LayoutBox::default, |g| g.local)
+            .map_or(LayoutBox::default(), |geometry| geometry.placement.layout())
+    }
+
+    #[inline]
+    pub(crate) fn set_local_origin(&mut self, id: StableNodeId, origin: [f32; 2]) {
+        self.geometry_entry_mut(id).placement.set_origin(origin);
+    }
+
+    #[inline]
+    pub(crate) fn set_local_layout(&mut self, id: StableNodeId, layout: LayoutBox) {
+        self.geometry_entry_mut(id).placement.set_explicit(layout);
+    }
+
+    #[inline]
+    pub(crate) fn set_layout_frame(&mut self, id: StableNodeId, frame: crate::LayoutFrame) {
+        if self.layout_frame(id) == frame {
+            return;
+        }
+        self.geometry_entry_mut(id).set_frame(frame);
     }
 
     #[inline]
@@ -1356,7 +1374,7 @@ impl NodeStore {
     }
 
     #[inline]
-    pub(crate) fn geometry_entry_mut(&mut self, id: StableNodeId) -> &mut NodeGeometry {
+    fn geometry_entry_mut(&mut self, id: StableNodeId) -> &mut NodeGeometry {
         if self.geometry.get(&id).is_none() {
             self.geometry.insert(id, NodeGeometry::default());
             if let Some(record) = self.nodes.get_mut(id) {

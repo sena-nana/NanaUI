@@ -125,15 +125,17 @@ Issue #33 的原始 workload，Epic #88 把它保留为 `nana-text` 的迁移基
 
 它**不在** `catalog.json` 的任何 id 列表里，**没有时间门禁**，是人工前后对比；若要接入
 Scenario 合同，需要新增相应的 `kind`、extractor 和签入 fixture。
-CI 只保证它还在、还能编译、网格还没被收窄（`ci.yml` 的
-`cargo check -p nana-ui-scene --features benchmark` 与
+`--history-layout-restored` 在计时前将首行高度改为 22 px 再恢复为 20 px，用于发现布局历史导致的局部重绘退化。CI 只保证它还在、还能编译、网格还没被收窄（`ci.yml` 的
+`cargo check -p nana-ui --features benchmark --bin nana-dirty-frame-benchmark` 与
 `the_migration_grid_still_spans_two_four_and_eight_thousand_nodes`）。
 
 ```bash
-cargo build --release -p nana-ui-scene --features benchmark --bin nana-dirty-frame-benchmark
+cargo build --locked --release -j 4 -p nana-ui --features benchmark --bin nana-dirty-frame-benchmark
 ./target/release/nana-dirty-frame-benchmark --shape layout --position head --dirty 1 --rows 1000 --samples 150 --warmup 30
 ./target/release/nana-dirty-frame-benchmark --shape layout --position head --dirty 1 --rows 2000 --samples 150 --warmup 30
 ./target/release/nana-dirty-frame-benchmark --shape layout --position head --dirty 1 --rows 4000 --samples 150 --warmup 30
+# Repeat paint-only work after changing and restoring the first row's height.
+./target/release/nana-dirty-frame-benchmark --engine nana-text --shape paint --position head --dirty 1 --rows 4000 --samples 600 --warmup 30 --history-layout-restored
 ```
 
 基线数字与「每阶段重跑并贴回」的规则在 [文本引擎](../docs/reference/text-engine.md#33-迁移基准)。

@@ -114,6 +114,10 @@ pub struct SystemWork {
     /// [`Self::accessibility_moved`] unless something else marked its INPUT.
     pub transform_kept: Vec<StableNodeId>,
     pub input_hit_test: Vec<StableNodeId>,
+    /// Nodes in `input_hit_test` this drain proved changed only by a layout
+    /// origin move, with no other dirty reason. The hit index may update
+    /// their plain entries in place without rebuilding style and clips.
+    pub hit_origin_only: Vec<StableNodeId>,
     pub focus_ime: Vec<StableNodeId>,
     pub accessibility: Vec<StableNodeId>,
     /// The nodes of [`Self::input_hit_test`] only a layout move put there,

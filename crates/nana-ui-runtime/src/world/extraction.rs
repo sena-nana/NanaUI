@@ -955,12 +955,28 @@ impl UiWorld {
         ids: &[StableNodeId],
         previous: impl Fn(StableNodeId) -> Option<crate::SceneReuseInfo<'a>>,
     ) -> (Vec<ExtractedNode>, Vec<ExtractedMove>) {
+        self.extract_nodes_reusing_skipping(ids, &[], previous)
+    }
+
+    /// [`Self::extract_nodes_reusing`] while a scene-owned movement run
+    /// already accounts for `skip` nodes. Their records stay in place and
+    /// their positions are represented by the run's bounded translation.
+    #[doc(hidden)]
+    pub fn extract_nodes_reusing_skipping<'a>(
+        &self,
+        ids: &[StableNodeId],
+        skip: &[StableNodeId],
+        previous: impl Fn(StableNodeId) -> Option<crate::SceneReuseInfo<'a>>,
+    ) -> (Vec<ExtractedNode>, Vec<ExtractedMove>) {
         let epoch = self.invalidation.render_epoch.get();
         let _origins = self.remember_page_origins();
         let mut memo = AncestorMemo::default();
         let mut extracted = Vec::with_capacity(ids.len());
         let mut moved = Vec::new();
         for &id in ids {
+            if skip.binary_search(&id).is_ok() {
+                continue;
+            }
             if self.only_moved_since(id, epoch)
                 && let Some(held) = previous(id)
                 && (!self.nodes.has_widget_visuals()
@@ -988,6 +1004,7 @@ impl UiWorld {
                 .iter()
                 .map(|record| record.id)
                 .chain(moved.iter().map(|moved| moved.id))
+                .chain(skip.iter().copied())
                 .collect(),
             &|id| previous(id).and_then(|i| i.audit_record),
         );

@@ -64,6 +64,17 @@ pub(in crate::world) struct WorldInvalidation {
     pub(in crate::world) layout_publish_seq: u64,
     pub(in crate::world) layout_moved_roots: Vec<(StableNodeId, bool)>,
     pub(in crate::world) layout_written: NodeSet,
+    pub(in crate::world) origin_only_layout: NodeSet,
+    pub(in crate::world) origin_only_hit: NodeSet,
+    pub(in crate::world) origin_only_blocked: NodeSet,
+    pub(in crate::world) pending_origin_runs:
+        HashMap<DocumentId, Vec<nana_ui_scene_ir::ExtractedMoveRun>, BuildIdHasher>,
+    pub(in crate::world) pending_origin_run_retirements: Vec<(DocumentId, u64)>,
+    /// Whether a frame owner consumes origin runs through
+    /// [`UiWorld::take_scene_origin_runs`]. Hosts using the original
+    /// extraction API keep this off so no per-frame queue accumulates.
+    pub(in crate::world) scene_origin_runs: bool,
+    pub(in crate::world) accessibility_cache: RefCell<crate::NodeMap<crate::AccessibilityNode>>,
     pub(in crate::world) pending_document_layouts: Vec<(StableNodeId, LayoutBox)>,
     pub(in crate::world) layout_reframe_roots: Vec<StableNodeId>,
     pub(in crate::world) render_epoch: Cell<u32>,
@@ -147,6 +158,13 @@ impl Default for WorldInvalidation {
             layout_publish_seq: 0,
             layout_moved_roots: Vec::new(),
             layout_written: NodeSet::default(),
+            origin_only_layout: NodeSet::default(),
+            origin_only_hit: NodeSet::default(),
+            origin_only_blocked: NodeSet::default(),
+            pending_origin_runs: HashMap::default(),
+            pending_origin_run_retirements: Vec::new(),
+            scene_origin_runs: false,
+            accessibility_cache: RefCell::new(crate::NodeMap::default()),
             pending_document_layouts: Vec::new(),
             layout_reframe_roots: Vec::new(),
             render_epoch: Cell::new(0),

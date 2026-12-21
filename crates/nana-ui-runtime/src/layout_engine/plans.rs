@@ -657,10 +657,20 @@ impl ContainerPlan {
     }
 
     /// Entry indices for the children the change closure reaches, in placement
-    /// order. Driven from the closure (small) rather than the child list.
-    pub(super) fn affected_entries(&self, scope: &ScopeContext<'_>) -> Vec<u32> {
-        let mut indices: Vec<u32> = scope
-            .affected
+    /// order. Only this parent's part of the closure can name its entries.
+    pub(super) fn affected_entries(
+        &self,
+        container: StableNodeId,
+        scope: &ScopeContext<'_>,
+    ) -> Vec<u32> {
+        let children = scope.affected_children(container);
+        #[cfg(test)]
+        for _ in children {
+            crate::world::page_origins::steps::step(
+                crate::world::page_origins::steps::Walk::PlanEntries,
+            );
+        }
+        let mut indices: Vec<u32> = children
             .iter()
             .filter_map(|&id| self.entry_index(id))
             .collect();
@@ -1122,6 +1132,7 @@ impl PlanPatch {
     }
 
     pub(super) fn apply(self, plan: &mut ContainerPlan) {
+        debug_assert!(self.rows.windows(2).all(|rows| rows[0].0 < rows[1].0));
         for (index, entry) in self.rows {
             plan.entries[index as usize] = entry;
         }

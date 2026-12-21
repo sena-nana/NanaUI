@@ -207,9 +207,17 @@ impl AppContext {
         shaper: &mut impl crate::TextShaper,
     ) -> Result<bool, FrameworkError> {
         let started = self.stage_clock();
+        let origin_only = self
+            .layout
+            .last_layout_document
+            .and_then(|document| self.layout.layout_cache.origin_only(document));
         let result = self
             .world
-            .shape_text_for_layout_scoped(&self.layout.last_layout_scope, shaper)
+            .shape_text_for_layout_scoped_excluding(
+                &self.layout.last_layout_scope,
+                origin_only,
+                shaper,
+            )
             .map_err(FrameworkError::from);
         self.finish_text_shape(started, result)
     }
@@ -572,7 +580,14 @@ impl AppContext {
                     || self.world.local_layout_box(id) != Some(layout)
                     || self.world.layout_frame(id) != Some(frame)
                 {
-                    placements.push(crate::mutation::LayoutPlacement { id, layout, frame });
+                    placements.push(crate::mutation::LayoutPlacement {
+                        id,
+                        layout,
+                        frame,
+                        origin_only: !padding_changed
+                            && !far_start_changed
+                            && self.layout.layout_cache.is_origin_only(document, id),
+                    });
                 }
             }
             #[cfg(feature = "benchmark")]
@@ -602,6 +617,19 @@ impl AppContext {
             drop(placements);
             self.world.set_pass_publishes_written_boxes(false);
             let report = report?;
+            let origin_runs = self
+                .layout
+                .layout_cache
+                .origin_runs(document)
+                .unwrap_or(&[])
+                .to_vec();
+            let retired_origin_runs = self
+                .layout
+                .layout_cache
+                .retired_origin_runs(document)
+                .to_vec();
+            self.world
+                .note_origin_runs(document, &origin_runs, &retired_origin_runs);
             #[cfg(feature = "benchmark")]
             phase.lap(12);
             // Publish one coherent canonical Result snapshot only after every
@@ -611,6 +639,7 @@ impl AppContext {
             let inline_objects = self.layout.layout_cache.take_inline_objects(document);
             self.world.sync_inline_metrics(
                 &scope,
+                self.layout.layout_cache.origin_only(document),
                 |id, first_only| {
                     self.layout
                         .layout_cache
@@ -622,6 +651,7 @@ impl AppContext {
             #[cfg(feature = "benchmark")]
             phase.lap(13);
             self.layout.last_layout_scope = scope;
+            self.layout.last_layout_document = Some(document);
             for (id, post_layout) in post_layout_nodes {
                 post_layout(self, id)?;
             }
@@ -819,8 +849,21 @@ impl AppContext {
     /// rebuild when the change is structural. See
     /// [`UiWorld::rebuild_hit_test_scoped`].
     pub fn rebuild_hit_test_for(&mut self, document: DocumentId, dirty: &[StableNodeId]) {
+        self.rebuild_hit_test_for_origin_only(document, dirty, &std::collections::BTreeSet::new());
+    }
+
+    #[doc(hidden)]
+    pub fn rebuild_hit_test_for_origin_only(
+        &mut self,
+        document: DocumentId,
+        dirty: &[StableNodeId],
+        origin_only: &std::collections::BTreeSet<StableNodeId>,
+    ) {
         let started = self.stage_clock();
-        if !self.world.rebuild_hit_test_scoped(document, dirty) {
+        if !self
+            .world
+            .rebuild_hit_test_scoped_origin_only(document, dirty, Some(origin_only))
+        {
             self.world.rebuild_hit_test(document);
         }
         self.record_stage(FrameStage::HitTest, started);

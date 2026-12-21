@@ -319,6 +319,10 @@ impl UiScene {
     }
 
     pub(super) fn derived_projection(&self) -> Arc<SceneProjectionTables> {
+        debug_assert!(
+            !self.rebuild_scratch.active,
+            "primitive rebuild requested a scene projection"
+        );
         {
             let guard = self.derived.lock().expect("scene derived");
             if let Some(tables) = guard.as_ref().and_then(|d| d.projection.as_ref()) {
@@ -326,13 +330,13 @@ impl UiScene {
             }
         }
         let built = Arc::new(self.build_projection_tables());
+        #[cfg(any(test, feature = "test-counters"))]
+        super::derived_counts::projection_built();
         let mut guard = self.derived.lock().expect("scene derived");
         if let Some(existing) = guard.as_ref().and_then(|d| d.projection.as_ref()) {
             return Arc::clone(existing);
         }
         let derived = Arc::make_mut(guard.get_or_insert_with(|| Arc::new(SceneDerived::default())));
-        #[cfg(any(test, feature = "test-counters"))]
-        super::derived_counts::projection_built();
         derived.projection = Some(Arc::clone(&built));
         built
     }
@@ -406,84 +410,6 @@ impl UiScene {
             overlay_layer_factor,
             gpu_motion,
         }
-    }
-
-    fn compute_placed_origins(
-        &self,
-        nodes_by_idx: &[&SceneNodeMeta],
-        node_index: &NodeMap<usize>,
-    ) -> Vec<[f32; 2]> {
-        let n = nodes_by_idx.len();
-        if !self.placement_live {
-            return nodes_by_idx
-                .iter()
-                .map(|node| [node.layout.x, node.layout.y])
-                .collect();
-        }
-        let mut origins: Vec<Option<[f32; 2]>> = vec![None; n];
-        let mut chain: Vec<usize> = Vec::new();
-        for start in 0..n {
-            if origins[start].is_some() {
-                continue;
-            }
-            chain.clear();
-            let mut cur = start;
-            let mut depth = 0usize;
-            let mut origin = loop {
-                if let Some(resolved) = origins[cur] {
-                    break resolved;
-                }
-                let node = nodes_by_idx[cur];
-                if super::placement::is_document(node) || depth >= MAX_ANCESTOR_DEPTH {
-                    origins[cur] = Some([0.0, 0.0]);
-                    break [0.0, 0.0];
-                }
-                let frame = match node.layout_frame {
-                    nana_ui_scene_ir::LayoutFrame::Parent => node.parent,
-                    nana_ui_scene_ir::LayoutFrame::Block(block) => Some(block),
-                    nana_ui_scene_ir::LayoutFrame::Page => None,
-                };
-                match frame.and_then(|id| node_index.get(&id).copied()) {
-                    None => {
-                        let base = if frame.is_none() {
-                            [node.local_layout.x, node.local_layout.y]
-                        } else {
-                            [node.layout.x, node.layout.y]
-                        };
-                        origins[cur] = Some(base);
-                        break base;
-                    }
-                    Some(frame_idx) => {
-                        let frame_node = nodes_by_idx[frame_idx];
-                        if super::placement::is_document(frame_node) {
-                            let base = [node.local_layout.x, node.local_layout.y];
-                            origins[cur] = Some(base);
-                            break base;
-                        }
-                        if frame_idx == cur || chain.contains(&frame_idx) {
-                            let base = [node.local_layout.x, node.local_layout.y];
-                            origins[cur] = Some(base);
-                            break base;
-                        }
-                        chain.push(cur);
-                        cur = frame_idx;
-                        depth += 1;
-                    }
-                }
-            };
-            for &idx in chain.iter().rev() {
-                let node = nodes_by_idx[idx];
-                origin = [
-                    origin[0] + node.local_layout.x,
-                    origin[1] + node.local_layout.y,
-                ];
-                origins[idx] = Some(origin);
-            }
-        }
-        origins
-            .into_iter()
-            .map(|o| o.unwrap_or([0.0, 0.0]))
-            .collect()
     }
 
     fn compute_draw_states(

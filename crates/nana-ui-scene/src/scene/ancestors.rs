@@ -140,7 +140,29 @@ impl UiScene {
             {
                 return state.clone();
             }
-            let (state, node_dependent) = self.compute_ancestor_state(node, false, fixed);
+            let mut placement = std::mem::take(&mut self.rebuild_scratch.placement);
+            let (state, node_dependent) = {
+                let ancestors = node
+                    .parent
+                    .map(|parent| {
+                        ancestor_nodes(&self.nodes, parent)
+                            .map(|(_, ancestor)| ancestor)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let hung = clip_chain_parents(&self.nodes, node);
+                let (index, origins) =
+                    placement.origins_for(&self.nodes, &ancestors, self.placement_live);
+                self.fold_ancestor_chain_inner(
+                    ancestors,
+                    &hung,
+                    Some(node),
+                    fixed,
+                    false,
+                    Some((&index, &origins)),
+                )
+            };
+            self.rebuild_scratch.placement = placement;
             if let Some(key) = key
                 && !node_dependent
             {
@@ -606,8 +628,10 @@ impl UiScene {
             return None;
         }
         let mut memo = std::mem::take(&mut self.rebuild_scratch.handed_down);
-        let answer = self.resolve_handed_down(&mut memo, parent, false);
+        let mut placement = std::mem::take(&mut self.rebuild_scratch.placement);
+        let answer = self.resolve_handed_down(&mut memo, &mut placement, parent, false);
         self.rebuild_scratch.handed_down = memo;
+        self.rebuild_scratch.placement = placement;
         answer
     }
 
@@ -621,14 +645,17 @@ impl UiScene {
             return None;
         }
         let mut memo = std::mem::take(&mut scratch.handed_down);
-        let answer = self.resolve_handed_down(&mut memo, parent, false);
+        let mut placement = std::mem::take(&mut scratch.placement);
+        let answer = self.resolve_handed_down(&mut memo, &mut placement, parent, false);
         scratch.handed_down = memo;
+        scratch.placement = placement;
         answer
     }
 
     pub(super) fn resolve_handed_down(
         &self,
         memo: &mut NodeMap<Option<AncestorState>>,
+        placement: &mut super::placement::PlacementMemo,
         parent: StableNodeId,
         visual: bool,
     ) -> Option<AncestorState> {
@@ -682,8 +709,11 @@ impl UiScene {
         };
         for ancestor in chain.into_iter().rev() {
             let fixed = SceneTraits::has(ancestor, SceneTraits::FIXED);
-            let placed_origin =
-                super::placement::placed_origin_live(&self.nodes, self.placement_live, ancestor);
+            let placed_origin = if self.placement_live {
+                placement.origin(&self.nodes, ancestor)
+            } else {
+                [ancestor.layout.x, ancestor.layout.y]
+            };
             handed = handed.and_then(|parent_state| {
                 self.fold_node_for_child(
                     parent_state,

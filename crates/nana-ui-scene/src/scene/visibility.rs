@@ -11,9 +11,13 @@ pub(super) struct VisibilityIndex {
     has_shifts: bool,
     descendants: NodeMap<Vec<std::ops::Range<usize>>>,
     nodes: NodeMap<NodeSlots>,
+    /// Coalesced primitive ranges owned by a stable origin-only run, keyed
+    /// by the run handle, member snapshot and plan pointer that indexed its
+    /// offsets. A reused handle with another membership cannot hit this.
+    origin_run_ranges: HashMap<u64, (usize, Arc<[StableNodeId]>, Vec<std::ops::Range<usize>>)>,
     /// Set once the scroll fast path has moved bounds by an offset instead of
     /// re-deriving them, for [`UiScene::audit_retained_projection`].
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     translated: bool,
     /// Largest edge magnitude when each leaf was derived from the scene, so
     /// [`Self::placed_mismatch`] accounts for quantization at the build offset
@@ -119,6 +123,7 @@ impl IndexBounds {
         }
     }
 
+    #[cfg(debug_assertions)]
     fn to_bounds(self) -> Bounds {
         Bounds {
             left: self.left as f32,
@@ -884,7 +889,8 @@ impl VisibilityIndex {
             has_shifts: false,
             descendants: NodeMap::default(),
             nodes: NodeMap::default(),
-            #[cfg(debug_assertions)]
+            origin_run_ranges: HashMap::default(),
+            #[cfg(any(test, debug_assertions))]
             translated: false,
             #[cfg(debug_assertions)]
             build_scale: vec![0.0; leaf],
@@ -951,9 +957,10 @@ impl VisibilityIndex {
         self.shifts.fill([0.0, 0.0]);
         self.has_shifts = false;
         // Re-derived, so no longer a translation of an older build.
-        #[cfg(debug_assertions)]
+        #[cfg(any(test, debug_assertions))]
         {
             self.translated = false;
+            #[cfg(debug_assertions)]
             self.build_scale.fill(0.0);
         }
         let plan = Arc::clone(&self.plan);
@@ -1120,7 +1127,7 @@ impl VisibilityIndex {
         #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.translate_subtree += 1);
         if let Some(ranges) = self.descendants.get(&root).cloned() {
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, debug_assertions))]
             {
                 self.translated = true;
             }
@@ -1128,6 +1135,109 @@ impl VisibilityIndex {
                 self.translate_range(1, 0, self.leaf, &range, offset);
             }
         }
+    }
+
+    /// Translate every primitive under one stable run by a uniform page
+    /// shift. The first update coalesces the members' descendant ranges;
+    /// later updates touch those ranges rather than visiting every member.
+    fn origin_run_ranges(
+        &mut self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+    ) -> Vec<std::ops::Range<usize>> {
+        let plan = Arc::as_ptr(&self.plan) as usize;
+        if let Some((indexed, cached_members, ranges)) = self.origin_run_ranges.get(&run)
+            && *indexed == plan
+            && (Arc::ptr_eq(cached_members, members) || cached_members.as_ref() == members.as_ref())
+        {
+            return ranges.clone();
+        }
+        let mut ranges = Vec::new();
+        for &member in members.iter() {
+            if let Some(found) = self.descendants.get(&member) {
+                ranges.extend(found.iter().cloned());
+            }
+        }
+        ranges.sort_unstable_by_key(|range| (range.start, range.end));
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.end
+            {
+                last.end = last.end.max(range.end);
+                continue;
+            }
+            merged.push(range);
+        }
+        self.origin_run_ranges
+            .insert(run, (plan, Arc::clone(members), merged.clone()));
+        merged
+    }
+
+    pub(super) fn translate_origin_run(
+        &mut self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+        offset: [f64; 2],
+    ) {
+        let ranges = self.origin_run_ranges(run, members);
+        #[cfg(any(test, debug_assertions))]
+        {
+            self.translated = true;
+        }
+        for range in ranges {
+            self.translate_range(1, 0, self.leaf, &range, offset);
+        }
+    }
+
+    pub(super) fn origin_run_bounds(
+        &mut self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+    ) -> Option<SceneRect> {
+        let ranges = self.origin_run_ranges(run, members);
+        let mut combined = super::damage::EMPTY_SCENE_RECT;
+        for range in ranges {
+            let bounds = self.query_range_bounds(1, 0, self.leaf, &range, [0.0, 0.0])?;
+            combined = super::damage::union_scene_rect(combined, bounds.to_rect());
+        }
+        Some(combined)
+    }
+
+    /// The same combined run bounds before a delta writes anything, from the
+    /// retained coalesced ranges when they still describe this member
+    /// snapshot, else directly from the members' cached subtrees.
+    pub(super) fn origin_run_bounds_before(
+        &self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+    ) -> Option<SceneRect> {
+        let plan = Arc::as_ptr(&self.plan) as usize;
+        if let Some((indexed, cached_members, ranges)) = self.origin_run_ranges.get(&run)
+            && *indexed == plan
+            && (Arc::ptr_eq(cached_members, members) || cached_members.as_ref() == members.as_ref())
+        {
+            let mut combined = super::damage::EMPTY_SCENE_RECT;
+            for range in ranges {
+                let bounds = self.query_range_bounds(1, 0, self.leaf, range, [0.0, 0.0])?;
+                combined = super::damage::union_scene_rect(combined, bounds.to_rect());
+            }
+            return Some(combined);
+        }
+        members
+            .iter()
+            .try_fold(super::damage::EMPTY_SCENE_RECT, |combined, &member| {
+                self.subtree_bounds(member)
+                    .map(|bounds| super::damage::union_scene_rect(combined, bounds))
+            })
+    }
+
+    pub(super) fn invalidate_origin_runs(&mut self) {
+        self.origin_run_ranges.clear();
+    }
+
+    pub(super) fn remove_origin_run(&mut self, run: u64) {
+        self.origin_run_ranges.remove(&run);
     }
     /// Recompute every projected bound under `root`, in place.
     ///
@@ -1236,7 +1346,7 @@ impl VisibilityIndex {
     }
     /// Whether the scroll fast path has shifted this index since it was last
     /// derived from the scene.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     pub(super) fn translated(&self) -> bool {
         self.translated
     }

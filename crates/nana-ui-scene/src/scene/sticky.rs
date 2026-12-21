@@ -80,17 +80,4 @@ impl UiScene {
             precomputed,
         )
     }
-
-    /// [`Self::logical_page_transform`]: what `node`'s own primitives are
-    /// built through, once put at its origin ([`Self::paint_origin`]).
-    pub(super) fn logical_local_transform(
-        &self,
-        node: &SceneNodeMeta,
-        blocks_3d: bool,
-        parent_perspective: Option<nana_ui_core::ParentPerspective>,
-    ) -> AffineTransform {
-        let placed = super::placement::placed_origin_live(&self.nodes, self.placement_live, node)
-            .into_layout(node);
-        self.logical_page_transform_at(node, placed, blocks_3d, parent_perspective, None)
-    }
 }

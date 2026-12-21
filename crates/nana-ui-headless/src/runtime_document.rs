@@ -56,6 +56,8 @@ impl RuntimeDocument {
     }
 
     fn with_context(document: DocumentId, context: AppContext) -> Self {
+        let mut context = context;
+        context.enable_scene_origin_runs();
         Self {
             context,
             document,
@@ -224,6 +226,8 @@ impl RuntimeDocument {
         let mut render_removed = BTreeSet::new();
         let mut hit_dirty: Vec<StableNodeId> = Vec::new();
         let mut hit_scroll_updates: Vec<(StableNodeId, [f32; 2])> = Vec::new();
+        let mut hit_origin_only = BTreeSet::new();
+        let mut hit_origin_blocked = BTreeSet::new();
         let mut hit_geometry_changed = false;
         let mut accessibility_subtrees = BTreeSet::new();
         let mut accessibility_moved = BTreeSet::new();
@@ -270,6 +274,7 @@ impl RuntimeDocument {
             // only the last result was ever observable.
             hit_scroll_updates.extend(self.context.take_scroll_hit_updates());
             hit_dirty.extend(work.input_hit_test.iter().copied());
+            accumulate_hit_origin_only(&mut hit_origin_only, &mut hit_origin_blocked, &work);
             hit_geometry_changed |= self.context.take_style_hit_changed()
                 || !work.layout_frontier_seeds.is_empty()
                 || !work.transform.is_empty()
@@ -312,7 +317,18 @@ impl RuntimeDocument {
             render_removed.extend(work.render_removals.iter().copied());
             consumed.push(work);
         }
-        self.apply_hit_test_work(hit_dirty, hit_scroll_updates, hit_geometry_changed);
+        let (mut candidate_runs, retired_runs) = self.context.take_scene_origin_runs(self.document);
+        if !retired_runs.is_empty() {
+            let retired: std::collections::HashSet<_> = retired_runs.iter().copied().collect();
+            candidate_runs.retain(|run| !retired.contains(&run.id));
+        }
+        self.apply_hit_test_work(
+            hit_dirty,
+            &hit_origin_only,
+            &candidate_runs,
+            hit_scroll_updates,
+            hit_geometry_changed,
+        );
         let generation = self.context.world().generation();
         let mut accessibility = AccessibilityDelta {
             generation,
@@ -369,6 +385,7 @@ impl RuntimeDocument {
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect(),
+                hit_origin_only: hit_origin_only.iter().copied().collect(),
                 ..Default::default()
             };
             accessibility = self.context.world().project_accessibility_delta(&work);
@@ -388,19 +405,40 @@ impl RuntimeDocument {
         } else {
             let started = std::time::Instant::now();
             // A node layout only moved keeps the record the scene holds.
+            let render_ids: Vec<_> = render_dirty.iter().copied().collect();
+            let mut trusted_runs = Vec::new();
+            let mut untrusted_runs = Vec::new();
+            let mut skipped_members = Vec::new();
+            if !candidate_runs.is_empty() {
+                let render_set: nana_ui_scene_ir::NodeSet = render_ids.iter().copied().collect();
+                for run in candidate_runs {
+                    let active = self.scene.move_run_active(run.id)
+                        && run.members.iter().all(|member| {
+                            render_set.contains(member) && !render_removed.contains(member)
+                        });
+                    if active {
+                        skipped_members.extend(run.members.iter().copied());
+                        trusted_runs.push(run);
+                    } else {
+                        untrusted_runs.push(run);
+                    }
+                }
+            }
+            skipped_members.sort_unstable();
+            skipped_members.dedup();
             let held = &self.scene;
             #[cfg(not(any(test, feature = "layout-verify")))]
-            let (extracted, moved) = self
-                .context
-                .world()
-                .extract_nodes_reusing(&render_dirty.into_iter().collect::<Vec<_>>(), |id| {
-                    held.node_reuse_info(id)
-                });
+            let (extracted, moved) = self.context.world().extract_nodes_reusing_skipping(
+                &render_ids,
+                &skipped_members,
+                |id| held.node_reuse_info(id),
+            );
             #[cfg(any(test, feature = "layout-verify"))]
             let (extracted, moved) = {
                 let audit = &self.audit_records;
-                let (extracted, moved) = self.context.world().extract_nodes_reusing(
-                    &render_dirty.into_iter().collect::<Vec<_>>(),
+                let (extracted, moved) = self.context.world().extract_nodes_reusing_skipping(
+                    &render_ids,
+                    &skipped_members,
                     |id| {
                         let mut info = held.node_reuse_info(id)?;
                         info.audit_record = audit.get(&id);
@@ -425,6 +463,9 @@ impl RuntimeDocument {
                 (extracted, moved)
             };
             self.context.record_extract_reusing(&extracted, &moved);
+            let (moved, accepted_runs) = partition_scene_move_runs(moved, untrusted_runs);
+            let mut move_runs = trusted_runs;
+            move_runs.extend(accepted_runs);
             // Applying the delta to the retained scene is part of Extract, not
             // free: it walks the extracted nodes, rebuilds their primitives,
             // and copy-on-writes the scene when a renderer still holds the
@@ -439,7 +480,21 @@ impl RuntimeDocument {
             let retained = Arc::make_mut(&mut self.scene);
             retained.set_focus_ring(focus_ring);
             retained.set_effects(effects);
-            let scene = retained.apply_delta_with_moves(extracted, moved, render_removed);
+            let scene = retained.apply_delta_with_move_runs(
+                extracted,
+                moved,
+                move_runs,
+                retired_runs,
+                render_removed,
+            );
+            #[cfg(any(test, feature = "layout-verify"))]
+            for &id in &skipped_members {
+                if let Some(rec) = self.audit_records.get_mut(&id)
+                    && let Some(local) = retained.node_local_layout(id)
+                {
+                    rec.local_layout = local;
+                }
+            }
             self.context
                 .time_stage_duration(FrameStage::Extract, started.elapsed());
             scene
@@ -506,15 +561,29 @@ impl RuntimeDocument {
     fn apply_hit_test_work(
         &mut self,
         mut dirty: Vec<StableNodeId>,
+        origin_only: &BTreeSet<StableNodeId>,
+        origin_runs: &[nana_ui_scene_ir::ExtractedMoveRun],
         scroll_updates: Vec<(StableNodeId, [f32; 2])>,
         geometry_changed: bool,
     ) {
-        if dirty.is_empty() {
+        if dirty.is_empty() && origin_runs.is_empty() {
             return;
         }
         dirty.sort_unstable();
         dirty.dedup();
-        if !geometry_changed
+        let run_started = std::time::Instant::now();
+        let handled = self
+            .context
+            .apply_hit_origin_runs(self.document, origin_runs, origin_only);
+        if !origin_runs.is_empty() {
+            self.context
+                .time_stage_duration(FrameStage::HitTest, run_started.elapsed());
+        }
+        if !handled.is_empty() {
+            dirty.retain(|id| handled.binary_search(id).is_err());
+        }
+        if !dirty.is_empty()
+            && !geometry_changed
             && self
                 .context
                 .hit_test_work_is_scroll_only(&dirty, &scroll_updates)
@@ -523,15 +592,118 @@ impl RuntimeDocument {
                 self.context
                     .update_hit_test_scroll(self.document, scroller, delta);
             }
-            return;
+        } else if !dirty.is_empty() {
+            self.context
+                .rebuild_hit_test_for_origin_only(self.document, &dirty, &origin_only);
         }
-        self.context.rebuild_hit_test_for(self.document, &dirty);
+        if !dirty.is_empty() {
+            let prune_started = std::time::Instant::now();
+            self.context.prune_hit_origin_runs(self.document, &dirty);
+            self.context
+                .time_stage_duration(FrameStage::HitTest, prune_started.elapsed());
+        }
     }
+}
+
+fn partition_scene_move_runs(
+    mut moved: Vec<nana_ui_scene_ir::ExtractedMove>,
+    candidates: Vec<nana_ui_scene_ir::ExtractedMoveRun>,
+) -> (
+    Vec<nana_ui_scene_ir::ExtractedMove>,
+    Vec<nana_ui_scene_ir::ExtractedMoveRun>,
+) {
+    if candidates.is_empty() {
+        return (moved, Vec::new());
+    }
+    let mut by_id = nana_ui_scene_ir::NodeMap::default();
+    for (index, entry) in moved.iter().enumerate() {
+        by_id.insert(entry.id, index);
+    }
+    let valid: Vec<_> = candidates
+        .into_iter()
+        .filter(|run| {
+            let mut unique = nana_ui_scene_ir::NodeSet::default();
+            run.members.len() >= 2
+                && run.members.iter().all(|&member| unique.insert(member))
+                && run.members.iter().all(|&member| {
+                    by_id.get(&member).is_some_and(|&index| {
+                        moved[index].layout_frame == nana_ui_scene_ir::LayoutFrame::Parent
+                    })
+                })
+        })
+        .collect();
+    let mut owner = std::collections::HashMap::<StableNodeId, u64>::new();
+    let mut members_by_id = std::collections::HashMap::<u64, Arc<[StableNodeId]>>::new();
+    let mut conflicts = std::collections::HashSet::<u64>::new();
+    for run in &valid {
+        if let Some(previous) = members_by_id.get(&run.id) {
+            if *previous != run.members {
+                conflicts.insert(run.id);
+            }
+        } else {
+            members_by_id.insert(run.id, Arc::clone(&run.members));
+        }
+        for &member in run.members.iter() {
+            if let Some(&previous) = owner.get(&member)
+                && previous != run.id
+            {
+                conflicts.insert(previous);
+                conflicts.insert(run.id);
+            } else {
+                owner.insert(member, run.id);
+            }
+        }
+    }
+    let mut covered = nana_ui_scene_ir::NodeSet::default();
+    let mut accepted = Vec::new();
+    for run in valid {
+        if conflicts.contains(&run.id) {
+            continue;
+        }
+        covered.extend(run.members.iter().copied());
+        accepted.push(run);
+    }
+    moved.retain(|entry| !covered.contains(&entry.id));
+    (moved, accepted)
 }
 
 fn restore_work(context: &mut AppContext, consumed: Vec<SystemWork>) {
     for work in consumed {
         context.restore_system_work(work);
+    }
+}
+
+/// Accumulate move-only evidence across a frame's passes. Once any work names
+/// a node for another reason, a later layout pass cannot re-certify it.
+fn accumulate_hit_origin_only(
+    hit_origin_only: &mut BTreeSet<StableNodeId>,
+    blocked: &mut BTreeSet<StableNodeId>,
+    work: &SystemWork,
+) {
+    let mut note = |id| {
+        if !blocked.contains(&id) && work.hit_origin_only.binary_search(&id).is_ok() {
+            hit_origin_only.insert(id);
+        } else {
+            hit_origin_only.remove(&id);
+            blocked.insert(id);
+        }
+    };
+    for &id in work
+        .style
+        .iter()
+        .chain(&work.state)
+        .chain(&work.text)
+        .chain(&work.transform)
+        .chain(&work.transform_kept)
+        .chain(&work.input_hit_test)
+        .chain(&work.focus_ime)
+        .chain(&work.accessibility)
+        .chain(&work.render_extraction)
+    {
+        note(id);
+    }
+    for seed in &work.layout_frontier_seeds {
+        note(seed.node);
     }
 }
 
@@ -549,6 +721,267 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn hit_origin_evidence_is_monotonic_across_passes() {
+        let id = |raw| StableNodeId::new(raw).unwrap();
+        let moved = id(1);
+        let other = id(2);
+        let mut evidence = std::collections::BTreeSet::new();
+        let mut blocked = std::collections::BTreeSet::new();
+
+        let moved_work = SystemWork {
+            input_hit_test: vec![moved],
+            hit_origin_only: vec![moved],
+            accessibility: vec![moved],
+            render_extraction: vec![moved],
+            ..SystemWork::default()
+        };
+        accumulate_hit_origin_only(&mut evidence, &mut blocked, &moved_work);
+        assert!(evidence.contains(&moved));
+
+        let semantic_work = SystemWork {
+            accessibility: vec![moved],
+            ..SystemWork::default()
+        };
+        accumulate_hit_origin_only(&mut evidence, &mut blocked, &semantic_work);
+        assert!(!evidence.contains(&moved));
+        assert!(blocked.contains(&moved));
+
+        // A later origin-only pass cannot erase the earlier semantic work.
+        accumulate_hit_origin_only(&mut evidence, &mut blocked, &moved_work);
+        assert!(!evidence.contains(&moved));
+
+        // The opposite order blocks just as strongly for another node.
+        let fresh_semantic = SystemWork {
+            accessibility: vec![other],
+            ..SystemWork::default()
+        };
+        let fresh_move = SystemWork {
+            input_hit_test: vec![other],
+            hit_origin_only: vec![other],
+            ..SystemWork::default()
+        };
+        accumulate_hit_origin_only(&mut evidence, &mut blocked, &fresh_semantic);
+        accumulate_hit_origin_only(&mut evidence, &mut blocked, &fresh_move);
+        assert!(!evidence.contains(&other));
+    }
+
+    #[test]
+    fn same_run_updates_keep_order_and_conflicting_runs_fall_back_together() {
+        let id = |raw| StableNodeId::new(raw).unwrap();
+        let moved = || {
+            vec![
+                nana_ui_scene_ir::ExtractedMove {
+                    id: id(2),
+                    layout: nana_ui_scene_ir::LayoutBox {
+                        x: 0.0,
+                        y: 2.0,
+                        width: 100.0,
+                        height: 20.0,
+                    },
+                    local_layout: nana_ui_scene_ir::LayoutBox {
+                        x: 0.0,
+                        y: 2.0,
+                        width: 100.0,
+                        height: 20.0,
+                    },
+                    layout_frame: nana_ui_scene_ir::LayoutFrame::Parent,
+                    extracted_layout: None,
+                },
+                nana_ui_scene_ir::ExtractedMove {
+                    id: id(3),
+                    layout: nana_ui_scene_ir::LayoutBox {
+                        x: 0.0,
+                        y: 22.0,
+                        width: 100.0,
+                        height: 20.0,
+                    },
+                    local_layout: nana_ui_scene_ir::LayoutBox {
+                        x: 0.0,
+                        y: 22.0,
+                        width: 100.0,
+                        height: 20.0,
+                    },
+                    layout_frame: nana_ui_scene_ir::LayoutFrame::Parent,
+                    extracted_layout: None,
+                },
+            ]
+        };
+        let members: Arc<[StableNodeId]> = [id(2), id(3)].into();
+        let same_run = vec![
+            nana_ui_scene_ir::ExtractedMoveRun {
+                id: 7,
+                members: Arc::clone(&members),
+                delta: [0.0, 1.0],
+            },
+            nana_ui_scene_ir::ExtractedMoveRun {
+                id: 7,
+                members: Arc::clone(&members),
+                delta: [0.0, 1.0],
+            },
+        ];
+        let (left, runs) = partition_scene_move_runs(moved(), same_run);
+        assert!(left.is_empty());
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|run| run.id == 7));
+
+        let conflicting = vec![
+            nana_ui_scene_ir::ExtractedMoveRun {
+                id: 8,
+                members: Arc::clone(&members),
+                delta: [0.0, 1.0],
+            },
+            nana_ui_scene_ir::ExtractedMoveRun {
+                id: 9,
+                members,
+                delta: [0.0, 1.0],
+            },
+        ];
+        let (left, runs) = partition_scene_move_runs(moved(), conflicting);
+        assert_eq!(left.len(), 2);
+        assert!(runs.is_empty());
+
+        let shared_id_different_members = vec![
+            nana_ui_scene_ir::ExtractedMoveRun {
+                id: 10,
+                members: [id(2), id(3)].into(),
+                delta: [0.0, 1.0],
+            },
+            nana_ui_scene_ir::ExtractedMoveRun {
+                id: 10,
+                members: [id(3), id(2)].into(),
+                delta: [0.0, 1.0],
+            },
+        ];
+        let (left, runs) = partition_scene_move_runs(moved(), shared_id_different_members);
+        assert_eq!(left.len(), 2);
+        assert!(
+            runs.is_empty(),
+            "one handle cannot identify two member snapshots in a frame"
+        );
+    }
+
+    #[test]
+    fn a_shifted_row_suffix_reuses_one_scene_origin_run() {
+        struct EmptyShaper;
+        impl nana_ui_runtime::TextShaper for EmptyShaper {
+            fn shape(
+                &mut self,
+                _id: StableNodeId,
+                text: &TextContent,
+                _style: &ComputedStyle,
+                _constraints: nana_ui_runtime::TextShapeConstraints,
+            ) -> TextMetrics {
+                TextMetrics {
+                    width: text.value.len() as f32 * 8.0,
+                    height: 18.0,
+                    ascent: None,
+                }
+            }
+        }
+
+        let document = DocumentId::new(1).unwrap();
+        let id = |raw| StableNodeId::new(raw).unwrap();
+        let row_style = |height| NodeStyle {
+            layout: Arc::new(LayoutStyle {
+                width: Some(LengthSpec::Px(300.0)),
+                height: Some(LengthSpec::Px(height)),
+                ..LayoutStyle::default()
+            }),
+            ..NodeStyle::default()
+        };
+        let mut runtime = RuntimeDocument::new(document);
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document, NodeKind::Document);
+        queue.create(
+            id(2),
+            document,
+            NodeKind::Element {
+                tag: "column".into(),
+            },
+        );
+        queue.insert(id(1), id(2), None);
+        queue.set_style(
+            id(2),
+            NodeStyle {
+                layout: Arc::new(LayoutStyle {
+                    width: Some(LengthSpec::Px(300.0)),
+                    direction: Some(nana_ui_core::FlexDirection::Column),
+                    ..LayoutStyle::default()
+                }),
+                ..NodeStyle::default()
+            },
+        );
+        for row in 0..8u64 {
+            queue.create(
+                id(3 + row),
+                document,
+                NodeKind::Element { tag: "row".into() },
+            );
+            queue.insert(id(2), id(3 + row), None);
+            queue.set_style(id(3 + row), row_style(20.0));
+            queue.create(id(100 + row), document, NodeKind::Text);
+            queue.insert(id(3 + row), id(100 + row), None);
+            queue.set_text(
+                id(100 + row),
+                TextContent {
+                    value: format!("row {row}").into(),
+                },
+            );
+        }
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        let viewport = LayoutViewport::new(300.0, 400.0);
+        runtime.flush(viewport, &mut EmptyShaper).unwrap();
+        let _ = runtime
+            .scene()
+            .visible_operations(nana_ui_scene::SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 300.0,
+                height: 400.0,
+            })
+            .unwrap();
+        let mut shaper = EmptyShaper;
+        let mut run_id = None;
+
+        for step in 0..9 {
+            let height = if step % 2 == 0 { 22.0 } else { 20.0 };
+            let mut edit = MutationQueue::new();
+            edit.set_style(id(3), row_style(height));
+            runtime.context_mut().commit_mutations(edit).unwrap();
+            runtime.flush(viewport, &mut shaper).unwrap();
+            let _ = runtime
+                .scene()
+                .visible_operations(nana_ui_scene::SceneRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 300.0,
+                    height: 400.0,
+                })
+                .unwrap();
+            let expected = if step % 2 == 0 { 22.0 } else { 20.0 };
+            assert_eq!(
+                runtime.scene().node_layout_bounds(id(4)).unwrap().y,
+                expected,
+                "row 1 remains after the resized row at step {step}"
+            );
+            assert_eq!(
+                runtime.scene().node_local_layout(id(4)).unwrap().y,
+                expected,
+                "shared run replays the current addition at step {step}"
+            );
+            if step == 0 {
+                run_id = runtime.scene().move_run_ids().into_iter().next();
+                assert!(run_id.is_some(), "the shifted sibling suffix is one run");
+            } else if step == 1 {
+                assert!(
+                    run_id.is_some_and(|id| runtime.scene().move_run_active(id)),
+                    "a steady update reuses the established run handle"
+                );
+            }
+        }
+    }
 
     #[test]
     fn flush_steady_compositor_frames_do_not_rebuild_descriptor_slab() {
