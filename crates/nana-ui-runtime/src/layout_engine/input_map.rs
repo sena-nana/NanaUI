@@ -1370,28 +1370,52 @@ pub(super) fn replay_subtree_change(
     nodes: &LayoutInputMap<'_>,
     scope: &ScopeContext<'_>,
 ) -> SubtreeChange {
-    let Some(cached) = scope.retained.boxes.get(&child) else {
+    let retained = scope.retained;
+    let Some(cached) = retained.boxes.get(&child) else {
         return SubtreeChange::Changed;
     };
     if cached.width != size.width
         || cached.height != size.height
-        || scope.retained.used_padding_of(child) != Some(padding)
         || style_changed
-        || scope.frontier.is_seed(child)
-        || scope.metrics_changed.contains(&child)
-        || !scope.reach.children(child).is_empty()
         || child_style.adaptation.is_some()
-        || scope.retained.remote_overlays.contains(&child)
-        || super::placement::triggered_menu_overlay(nodes.world, child).is_some()
-        || nodes
-            .world
-            .widget_visual_ref(child)
-            .is_some_and(|visual| visual.is(crate::VisualRole::HAS_OVERLAY_SLOTS))
-        || nodes
-            .world
-            .child_ids(child)
-            .iter()
-            .any(|nested| scope.retained.frames.contains_key(nested))
+    {
+        return SubtreeChange::Changed;
+    }
+    // `cached` was just found in `boxes`, so the used-padding record needs
+    // only the omitted set and the padding table; a pass with no omitted box
+    // (the common case) skips the set lookup.
+    let used_padding =
+        if retained.omitted_boxes.is_empty() || !retained.omitted_boxes.contains(&child) {
+            Some(
+                retained
+                    .used_padding
+                    .get(&child)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        } else {
+            None
+        };
+    // The frontier, reach, overlay and frame memberships are usually empty
+    // or tiny: checking emptiness first keeps a plain document from paying a
+    // set lookup per member. The widget visual is fetched once for both
+    // questions a replay asks of it, and not at all when none exists.
+    if used_padding != Some(padding)
+        || scope.frontier.is_seed(child)
+        || (!scope.metrics_changed.is_empty() && scope.metrics_changed.contains(&child))
+        || !scope.reach.children(child).is_empty()
+        || (!retained.remote_overlays.is_empty() && retained.remote_overlays.contains(&child))
+        || (nodes.world.has_widget_visuals()
+            && nodes.world.widget_visual_ref(child).is_some_and(|visual| {
+                visual.triggered_menu_overlay(false).is_some()
+                    || visual.is(crate::VisualRole::HAS_OVERLAY_SLOTS)
+            }))
+        || (!retained.frames.is_empty()
+            && nodes
+                .world
+                .child_ids(child)
+                .iter()
+                .any(|nested| retained.frames.contains_key(nested)))
     {
         return SubtreeChange::Changed;
     }

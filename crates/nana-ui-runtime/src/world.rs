@@ -4527,6 +4527,12 @@ impl UiWorld {
         self.nodes.widget_visual(id)
     }
 
+    /// Whether any node carries a widget visual handle, so a pass that asks
+    /// per node can skip the map lookup when none exists.
+    pub(crate) fn has_widget_visuals(&self) -> bool {
+        self.nodes.has_widget_visuals()
+    }
+
     /// Returns the open widget visual attached to `id`, if any.
     pub fn widget_visual(&self, id: StableNodeId) -> Option<crate::WidgetVisualHandle> {
         self.nodes.widget_visual(id).cloned()
