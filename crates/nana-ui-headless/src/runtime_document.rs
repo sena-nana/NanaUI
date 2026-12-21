@@ -411,10 +411,17 @@ impl RuntimeDocument {
             let mut skipped_members = Vec::new();
             if !candidate_runs.is_empty() {
                 let render_set: nana_ui_scene_ir::NodeSet = render_ids.iter().copied().collect();
+                let pure_move_members: nana_ui_scene_ir::NodeSet =
+                    hit_origin_only.iter().copied().collect();
                 for run in candidate_runs {
+                    // A retained run handle says only that the membership is
+                    // unchanged. Skip a member's extraction only when this
+                    // frame still proves that its own record is pure movement.
                     let active = self.scene.move_run_active(run.id)
                         && run.members.iter().all(|member| {
-                            render_set.contains(member) && !render_removed.contains(member)
+                            pure_move_members.contains(member)
+                                && render_set.contains(member)
+                                && !render_removed.contains(member)
                         });
                     if active {
                         skipped_members.extend(run.members.iter().copied());
@@ -463,7 +470,15 @@ impl RuntimeDocument {
                 (extracted, moved)
             };
             self.context.record_extract_reusing(&extracted, &moved);
-            let (moved, accepted_runs) = partition_scene_move_runs(moved, untrusted_runs);
+            let (moved, accepted_runs) = partition_scene_move_runs(
+                |member| {
+                    self.scene
+                        .node_local_layout(member)
+                        .map(|layout| [layout.x, layout.y])
+                },
+                moved,
+                untrusted_runs,
+            );
             let mut move_runs = trusted_runs;
             move_runs.extend(accepted_runs);
             // Applying the delta to the retained scene is part of Extract, not
@@ -606,6 +621,7 @@ impl RuntimeDocument {
 }
 
 fn partition_scene_move_runs(
+    local_before: impl Fn(StableNodeId) -> Option<[f32; 2]>,
     mut moved: Vec<nana_ui_scene_ir::ExtractedMove>,
     candidates: Vec<nana_ui_scene_ir::ExtractedMoveRun>,
 ) -> (
@@ -652,6 +668,49 @@ fn partition_scene_move_runs(
             } else {
                 owner.insert(member, run.id);
             }
+        }
+    }
+    // A retired update was already removed before this call. The remaining
+    // run must still reach the exact final local box from the Scene's base,
+    // in update order. Otherwise a later pass's delta alone would be applied
+    // over a Scene that never saw the earlier pass.
+    let mut predicted: nana_ui_scene_ir::NodeMap<[f32; 2]> = Default::default();
+    for run in &valid {
+        if conflicts.contains(&run.id) {
+            continue;
+        }
+        for &member in run.members.iter() {
+            let mut current = match predicted.get(&member).copied() {
+                Some(current) => current,
+                None => match local_before(member) {
+                    Some(local) => local,
+                    None => {
+                        conflicts.insert(run.id);
+                        continue;
+                    }
+                },
+            };
+            current[0] += run.delta[0];
+            current[1] += run.delta[1];
+            predicted.insert(member, current);
+        }
+    }
+    for run in &valid {
+        if conflicts.contains(&run.id) {
+            continue;
+        }
+        let matches_final = run.members.iter().all(|member| {
+            let Some(&index) = by_id.get(member) else {
+                return false;
+            };
+            let final_layout = moved[index].local_layout;
+            predicted.get(member).is_some_and(|predicted| {
+                predicted[0].to_bits() == final_layout.x.to_bits()
+                    && predicted[1].to_bits() == final_layout.y.to_bits()
+            })
+        });
+        if !matches_final {
+            conflicts.insert(run.id);
         }
     }
     let mut covered = nana_ui_scene_ir::NodeSet::default();
@@ -821,7 +880,12 @@ mod tests {
                 delta: [0.0, 1.0],
             },
         ];
-        let (left, runs) = partition_scene_move_runs(moved(), same_run);
+        let local_before = |member| match member {
+            member if member == id(2) => Some([0.0, 0.0]),
+            member if member == id(3) => Some([0.0, 20.0]),
+            _ => None,
+        };
+        let (left, runs) = partition_scene_move_runs(local_before, moved(), same_run);
         assert!(left.is_empty());
         assert_eq!(runs.len(), 2);
         assert!(runs.iter().all(|run| run.id == 7));
@@ -838,7 +902,7 @@ mod tests {
                 delta: [0.0, 1.0],
             },
         ];
-        let (left, runs) = partition_scene_move_runs(moved(), conflicting);
+        let (left, runs) = partition_scene_move_runs(local_before, moved(), conflicting);
         assert_eq!(left.len(), 2);
         assert!(runs.is_empty());
 
@@ -854,12 +918,26 @@ mod tests {
                 delta: [0.0, 1.0],
             },
         ];
-        let (left, runs) = partition_scene_move_runs(moved(), shared_id_different_members);
+        let (left, runs) =
+            partition_scene_move_runs(local_before, moved(), shared_id_different_members);
         assert_eq!(left.len(), 2);
         assert!(
             runs.is_empty(),
             "one handle cannot identify two member snapshots in a frame"
         );
+
+        let retired_prefix = vec![nana_ui_scene_ir::ExtractedMoveRun {
+            id: 11,
+            members: [id(2), id(3)].into(),
+            delta: [0.0, 1.0],
+        }];
+        let (left, runs) = partition_scene_move_runs(local_before, moved(), retired_prefix);
+        assert_eq!(
+            left.len(),
+            2,
+            "a later pass's delta cannot stand in for a retired earlier update"
+        );
+        assert!(runs.is_empty());
     }
 
     #[test]
@@ -944,6 +1022,7 @@ mod tests {
             .unwrap();
         let mut shaper = EmptyShaper;
         let mut run_id = None;
+        let mut run_creation_extracted = None;
 
         for step in 0..9 {
             let height = if step % 2 == 0 { 22.0 } else { 20.0 };
@@ -974,13 +1053,150 @@ mod tests {
             if step == 0 {
                 run_id = runtime.scene().move_run_ids().into_iter().next();
                 assert!(run_id.is_some(), "the shifted sibling suffix is one run");
+                run_creation_extracted = Some(
+                    runtime
+                        .context()
+                        .world()
+                        .last_work_counters()
+                        .render_nodes_extracted,
+                );
             } else if step == 1 {
                 assert!(
                     run_id.is_some_and(|id| runtime.scene().move_run_active(id)),
                     "a steady update reuses the established run handle"
                 );
+                assert!(
+                    runtime
+                        .context()
+                        .world()
+                        .last_work_counters()
+                        .render_nodes_extracted
+                        < run_creation_extracted.expect("the run was created"),
+                    "a steady run skips extracting its members"
+                );
             }
         }
+    }
+
+    #[test]
+    fn a_member_with_other_work_is_not_skipped_by_an_active_origin_run() {
+        struct EmptyShaper;
+        impl nana_ui_runtime::TextShaper for EmptyShaper {
+            fn shape(
+                &mut self,
+                _id: StableNodeId,
+                text: &TextContent,
+                _style: &ComputedStyle,
+                _constraints: nana_ui_runtime::TextShapeConstraints,
+            ) -> TextMetrics {
+                TextMetrics {
+                    width: text.value.len() as f32 * 8.0,
+                    height: 18.0,
+                    ascent: None,
+                }
+            }
+        }
+        struct AccentPainter;
+        impl nana_ui_runtime::Painter for AccentPainter {
+            fn paint(&self, cx: &mut nana_ui_runtime::PaintContext<'_>) {
+                let mut path = nana_ui_runtime::PaintPath::new();
+                path.rect(cx.bounds());
+                cx.fill_path(&path, nana_ui_core::SemanticColorRole::Accent);
+            }
+
+            fn paint_key(&self) -> u64 {
+                1
+            }
+        }
+
+        let document = DocumentId::new(1).unwrap();
+        let id = |raw| StableNodeId::new(raw).unwrap();
+        let row_style = |height| NodeStyle {
+            layout: Arc::new(LayoutStyle {
+                width: Some(LengthSpec::Px(300.0)),
+                height: Some(LengthSpec::Px(height)),
+                ..LayoutStyle::default()
+            }),
+            ..NodeStyle::default()
+        };
+        let mut runtime = RuntimeDocument::new(document);
+        let mut queue = MutationQueue::new();
+        queue.create(id(1), document, NodeKind::Document);
+        queue.create(
+            id(2),
+            document,
+            NodeKind::Element {
+                tag: "column".into(),
+            },
+        );
+        queue.insert(id(1), id(2), None);
+        queue.set_style(
+            id(2),
+            NodeStyle {
+                layout: Arc::new(LayoutStyle {
+                    width: Some(LengthSpec::Px(300.0)),
+                    direction: Some(nana_ui_core::FlexDirection::Column),
+                    ..LayoutStyle::default()
+                }),
+                ..NodeStyle::default()
+            },
+        );
+        for row in 0..8u64 {
+            queue.create(
+                id(3 + row),
+                document,
+                NodeKind::Element { tag: "row".into() },
+            );
+            queue.insert(id(2), id(3 + row), None);
+            queue.set_style(id(3 + row), row_style(20.0));
+            queue.create(id(100 + row), document, NodeKind::Text);
+            queue.insert(id(3 + row), id(100 + row), None);
+            queue.set_text(
+                id(100 + row),
+                TextContent {
+                    value: format!("row {row}").into(),
+                },
+            );
+        }
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        let viewport = LayoutViewport::new(300.0, 400.0);
+        let mut shaper = EmptyShaper;
+        runtime.flush(viewport, &mut shaper).unwrap();
+
+        let mut grow = MutationQueue::new();
+        grow.set_style(id(3), row_style(22.0));
+        runtime.context_mut().commit_mutations(grow).unwrap();
+        runtime.flush(viewport, &mut shaper).unwrap();
+        let run_id = runtime
+            .scene()
+            .move_run_ids()
+            .into_iter()
+            .next()
+            .expect("the shifted suffix is an active run");
+        assert!(runtime.scene().move_run_active(run_id));
+        assert!(
+            !runtime
+                .scene()
+                .primitives()
+                .any(|primitive| primitive.node == id(4))
+        );
+
+        let mut paint = MutationQueue::new();
+        paint.set_style(id(3), row_style(20.0));
+        paint.set_painter(
+            id(4),
+            Some(nana_ui_runtime::NodePainter::new(AccentPainter)),
+        );
+        runtime.context_mut().commit_mutations(paint).unwrap();
+        runtime.flush(viewport, &mut shaper).unwrap();
+
+        assert!(
+            runtime
+                .scene()
+                .primitives()
+                .any(|primitive| primitive.node == id(4)),
+            "a run member with paint work must be extracted instead of translated"
+        );
     }
 
     #[test]
