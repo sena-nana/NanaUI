@@ -5000,6 +5000,43 @@ impl UiWorld {
         changed
     }
 
+    /// The padding record layout last wrote for `id`, if any.
+    pub(crate) fn stored_layout_padding(
+        &self,
+        id: StableNodeId,
+    ) -> Option<nana_ui_core::PaddingSpec> {
+        self.nodes.layout_padding(id)
+    }
+
+    /// The formatting context record layout last gave `id`'s children.
+    pub(crate) fn stored_layout_context(
+        &self,
+        id: StableNodeId,
+    ) -> Option<crate::FormattingContextKind> {
+        self.nodes.get(id).and_then(|record| record.layout_context)
+    }
+
+    /// Record what one layout pass's writeback carried: shared origin runs,
+    /// the members they moved, and the per-box records left over.
+    pub(crate) fn record_layout_writeback(
+        &mut self,
+        runs: usize,
+        members: usize,
+        placements: usize,
+    ) {
+        self.bump_last_counters(|counters| {
+            counters.record_layout_writeback(runs, members, placements);
+        });
+    }
+
+    /// A published result that stayed valid because a shared origin run
+    /// moved the node: counted with the other result reuses.
+    pub(crate) fn record_origin_run_result_reuse(&mut self, count: usize) {
+        if count != 0 {
+            self.note_layout_result_publish(count, 0, 0, 0);
+        }
+    }
+
     /// Record which page axes layout placed `id`'s children from the far
     /// end. Returns whether that changed, which moves the scroll origin.
     pub(crate) fn write_layout_far_start(&mut self, id: StableNodeId, far: [bool; 2]) -> bool {

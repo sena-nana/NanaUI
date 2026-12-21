@@ -469,6 +469,98 @@ impl AppContext {
         Ok(timings)
     }
 
+    /// Decide which of the pass's shared origin runs the Runtime writeback
+    /// can commit as one movement unit.
+    ///
+    /// A run is used only when every member still satisfies the writeback
+    /// contract against the live world and this pass's retained cache: same
+    /// parent and parent layout frame, unchanged size, padding, far-start
+    /// and formatting-context records, an already published local result,
+    /// known move-only evidence, and a new box that is the exact `f32` sum
+    /// of the live box and the run's delta. Any member failing drops the
+    /// run, and its members fall back to ordinary per-box placements.
+    fn writeback_origin_run_usable(
+        &mut self,
+        document: DocumentId,
+        runs: &[crate::layout_engine::OriginRun],
+    ) -> Vec<bool> {
+        if runs.is_empty() {
+            // A pass without runs must not leave the previous pass's members
+            // marked: nothing will move them this time.
+            self.layout.writeback_run_members.clear();
+            return Vec::new();
+        }
+        let mut usable = vec![true; runs.len()];
+        self.world.reset_writeback_batch();
+        let cache = &self.layout.layout_cache;
+        for (index, run) in runs.iter().enumerate() {
+            if run.members.is_empty() || !self.world.contains(run.container) {
+                usable[index] = false;
+                continue;
+            }
+            let [dx, dy] = run.delta;
+            if !dx.is_finite() || !dy.is_finite() || (dx == 0.0 && dy == 0.0) {
+                usable[index] = false;
+                continue;
+            }
+            for &member in run.members.iter() {
+                if !usable[index] {
+                    break;
+                }
+                // A member named twice in one batch cannot move as one unit.
+                if self.world.writeback_batch_seen(member) {
+                    usable[index] = false;
+                    for earlier in &mut usable[..index] {
+                        *earlier = false;
+                    }
+                    break;
+                }
+                let Some(old) = self.world.local_layout_box(member) else {
+                    usable[index] = false;
+                    break;
+                };
+                let Some(new) = cache.retained_box(document, member) else {
+                    usable[index] = false;
+                    break;
+                };
+                let next_x = old.x + dx;
+                let next_y = old.y + dy;
+                if next_x.to_bits() != new.x.to_bits()
+                    || next_y.to_bits() != new.y.to_bits()
+                    || old.width.to_bits() != new.width.to_bits()
+                    || old.height.to_bits() != new.height.to_bits()
+                {
+                    usable[index] = false;
+                    break;
+                }
+                if !self.world.contains(member)
+                    || self.world.parent_id(member) != Some(run.container)
+                    || self.world.layout_frame(member) != Some(crate::LayoutFrame::Parent)
+                    || !cache.is_origin_only(document, member)
+                    || self.world.published_layout_meta(member).is_none()
+                {
+                    usable[index] = false;
+                    break;
+                }
+                // The pass's padding, far-start and formatting-context
+                // records must already stand, or those writes would be lost.
+                if cache.used_padding(document, member).is_some_and(|padding| {
+                    self.world.stored_layout_padding(member) != Some(padding)
+                }) || cache
+                    .far_start(document, member)
+                    .is_some_and(|far| self.world.layout_far_start(member) != Some(far))
+                    || cache.formatting_context(document, member)
+                        != self.world.stored_layout_context(member)
+                {
+                    usable[index] = false;
+                    break;
+                }
+            }
+        }
+        self.layout.set_writeback_run_members(runs, &usable);
+        usable
+    }
+
     fn layout_document_observed(
         &mut self,
         document: DocumentId,
@@ -548,11 +640,28 @@ impl AppContext {
             completed(1);
             #[cfg(feature = "benchmark")]
             let mut phase = crate::layout_engine::plan_stats::PhaseClock::start();
+            // The pass's shared origin runs, and which of them can be
+            // committed as one movement unit against the live world.
+            let run_updates: Vec<crate::layout_engine::OriginRun> = self
+                .layout
+                .layout_cache
+                .origin_runs(document)
+                .unwrap_or(&[])
+                .to_vec();
+            let run_usable = self.writeback_origin_run_usable(document, &run_updates);
+            let has_usable_run = run_usable.iter().any(|usable| *usable);
             let mut placements = Vec::new();
             let mut scope = Vec::with_capacity(layouts.len());
+            let mut publish_scope = has_usable_run.then(|| Vec::with_capacity(layouts.len()));
             let mut context_children = Vec::new();
             for (id, layout) in layouts {
                 scope.push(id);
+                if has_usable_run && self.layout.writeback_run_member(id) {
+                    // A shared origin run moves this box: the batch emits no
+                    // per-box placement for it, and its published local
+                    // result is reused as it stands.
+                    continue;
+                }
                 let padding_changed = self
                     .layout
                     .layout_cache
@@ -589,6 +698,9 @@ impl AppContext {
                             && self.layout.layout_cache.is_origin_only(document, id),
                     });
                 }
+                if let Some(publish_scope) = publish_scope.as_mut() {
+                    publish_scope.push(id);
+                }
             }
             #[cfg(feature = "benchmark")]
             phase.lap(10);
@@ -599,6 +711,9 @@ impl AppContext {
                 for child in context_children {
                     if included.insert(child) {
                         scope.push(child);
+                        if let Some(publish_scope) = publish_scope.as_mut() {
+                            publish_scope.push(child);
+                        }
                     }
                 }
             }
@@ -612,33 +727,40 @@ impl AppContext {
             phase.lap(11);
             // Every written box is in `scope`, which is published just below:
             // the commit leaves their results to that publish.
+            let used_runs: Vec<crate::layout_engine::OriginRun> = run_updates
+                .iter()
+                .zip(run_usable.iter())
+                .filter(|(_, usable)| **usable)
+                .map(|(run, _)| run.clone())
+                .collect();
+            let used_run_count = used_runs.len();
+            let used_run_members: usize = used_runs.iter().map(|run| run.members.len()).sum();
+            let placement_count = placements.len();
             self.world.set_pass_publishes_written_boxes(true);
-            let report = self.commit_layout_placements(&placements);
+            let report = self.commit_layout_writeback(&placements, &used_runs);
             drop(placements);
             self.world.set_pass_publishes_written_boxes(false);
             let report = report?;
-            let origin_runs = self
-                .layout
-                .layout_cache
-                .origin_runs(document)
-                .unwrap_or(&[])
-                .to_vec();
+            self.world
+                .record_layout_writeback(used_run_count, used_run_members, placement_count);
             let retired_origin_runs = self
                 .layout
                 .layout_cache
                 .retired_origin_runs(document)
                 .to_vec();
             self.world
-                .note_origin_runs(document, &origin_runs, &retired_origin_runs);
+                .note_origin_runs(document, &run_updates, &retired_origin_runs);
             #[cfg(feature = "benchmark")]
             phase.lap(12);
             // Publish one coherent canonical Result snapshot only after every
             // sibling box in the scope has been committed.
+            let publish_scope = publish_scope.as_deref().unwrap_or(&scope);
             self.world
-                .publish_layout_results(&scope, crate::LayoutResultSource::RuntimeLayout);
+                .publish_layout_results(publish_scope, crate::LayoutResultSource::RuntimeLayout);
+            self.world.record_origin_run_result_reuse(used_run_members);
             let inline_objects = self.layout.layout_cache.take_inline_objects(document);
             self.world.sync_inline_metrics(
-                &scope,
+                publish_scope,
                 self.layout.layout_cache.origin_only(document),
                 |id, first_only| {
                     self.layout

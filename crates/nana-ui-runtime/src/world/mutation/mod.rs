@@ -27,7 +27,7 @@ impl UiWorld {
     /// a rejected batch never lands partially and the caller may replay it.
     pub fn commit_ref(&mut self, queue: &MutationQueue) -> Result<CommitReport, UiWorldError> {
         let publish_written_deferred = self.pass_publishes_written_boxes();
-        self.commit_applying(queue, &[], None, publish_written_deferred)
+        self.commit_applying(queue, &[], &[], None, publish_written_deferred)
     }
 
     /// `commit_ref` that also collects the root of every `Insert` and
@@ -41,29 +41,27 @@ impl UiWorld {
         &mut self,
         queue: &MutationQueue,
         placements: &[crate::mutation::LayoutPlacement],
+        origin_runs: &[crate::layout_engine::OriginRun],
         mut roots: Option<&mut Vec<StableNodeId>>,
         publish_written_deferred: bool,
     ) -> Result<CommitReport, UiWorldError> {
         debug_assert!(
-            queue.is_empty() || placements.is_empty(),
-            "a batch is either mutations or a layout pass's placements"
+            queue.is_empty() || (placements.is_empty() && origin_runs.is_empty()),
+            "a batch is either mutations or a layout pass's writeback"
         );
-        let mut report =
-            CommitReport::unchanged(self.invalidation.generation, queue.len() + placements.len());
-        if queue.is_empty() && placements.is_empty() {
+        let run_members: usize = origin_runs.iter().map(|run| run.members.len()).sum();
+        let mut report = CommitReport::unchanged(
+            self.invalidation.generation,
+            queue.len() + placements.len() + run_members,
+        );
+        if queue.is_empty() && placements.is_empty() && origin_runs.is_empty() {
             return Ok(report);
         }
         let mut validated = Ok(());
-        // Placements are a layout pass's writeback, validated as
-        // `validate_simple_mutation` validates one.
-        for placement in placements {
-            if !self.contains(placement.id) {
-                return Err(UiWorldError::MissingNode(placement.id));
-            }
-            if !validate::layout_is_valid(&placement.layout) {
-                return Err(UiWorldError::InvalidLayout(placement.id));
-            }
-        }
+        // The whole writeback batch is checked before any of it lands: every
+        // placement and origin run must name live nodes with legal boxes,
+        // and no node may be written twice.
+        self.validate_writeback_batch(placements, origin_runs)?;
         let caps = queue.capabilities();
         let mut scanned = 0usize;
         if !queue.is_empty() && !self.validate_simple_mutation(queue.as_slice())? {
@@ -106,6 +104,19 @@ impl UiWorld {
         }
         let mut run_end = 0;
         self.tree.renumber_later = Some(Default::default());
+        // Shared origin runs land first, each as one movement unit with the
+        // same marks a moved-only box write gives its members.
+        if !origin_runs.is_empty() {
+            applied = true;
+            // A placement write bumps the focus-nav epoch like any other
+            // write; a run stands in for its members' placements.
+            focus_nav_dirty = true;
+            self.invalidation.generation = self.invalidation.generation.wrapping_add(1);
+            report.generation = self.invalidation.generation;
+            for run in origin_runs {
+                self.apply_origin_run(run);
+            }
+        }
         for index in 0..mutations.len() + placements.len() {
             let placed;
             let mutation = match mutations.get(index) {
@@ -271,10 +282,23 @@ impl UiWorld {
     /// Commit through the normal atomic validator, then derive lifecycle work
     /// from the final topology. A descendant extracted from a parked ancestor
     /// must not inherit that ancestor's suspension bookkeeping.
+    #[cfg(test)]
     pub(crate) fn commit_with_mount_lifecycle(
         &mut self,
         queue: MutationQueue,
         placements: &[crate::mutation::LayoutPlacement],
+    ) -> Result<(CommitReport, NodeSet, NodeSet), UiWorldError> {
+        self.commit_writeback_with_mount_lifecycle(queue, placements, &[])
+    }
+
+    /// Commit through the normal atomic validator with a layout pass's
+    /// shared origin runs alongside its per-box placements, then derive
+    /// lifecycle work from the final topology.
+    pub(crate) fn commit_writeback_with_mount_lifecycle(
+        &mut self,
+        queue: MutationQueue,
+        placements: &[crate::mutation::LayoutPlacement],
+        origin_runs: &[crate::layout_engine::OriginRun],
     ) -> Result<(CommitReport, NodeSet, NodeSet), UiWorldError> {
         // A root put back where it already was mounts or parks nothing, so
         // only the ones actually applied count.
@@ -283,6 +307,7 @@ impl UiWorld {
         let mut report = self.commit_applying(
             &queue,
             placements,
+            origin_runs,
             Some(&mut roots),
             publish_written_deferred,
         )?;

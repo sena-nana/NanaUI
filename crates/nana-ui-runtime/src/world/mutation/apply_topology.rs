@@ -1416,11 +1416,34 @@ impl UiWorld {
             );
         }
 
-        // A parent that sizes its surface from this box (a modal frame's
-        // body, a popover's items): when the box changes, the parent's clip,
-        // hit area and paint change with it although its own box did not.
-        if (resized || moved)
-            && let Some(parent) = self.parent_id(id)
+        if resized {
+            self.nodes
+                .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
+            self.note_responsive_resize(id);
+        }
+        // Padding and fragment changes that keep this border box are
+        // scheduled when their result publishes. Accessible bounds are the
+        // offset from the parent's: a box that moved changed them.
+        self.mark_layout_box(id, resized, moved);
+        if resized || moved {
+            self.invalidation.layout_written.insert(id);
+        }
+        if moved {
+            self.invalidation.layout_moved_roots.push((id, !resized));
+        }
+    }
+
+    /// Record what a layout box write changes in consumers. A parent that
+    /// sizes its surface from the child (a modal frame's body, a popover's
+    /// items) also changes its clip, hit area and paint even though its own
+    /// box did not. A box only moved takes the move-only path and must still
+    /// rebuild its hit entry: the write may have come with a sibling coming
+    /// or going, which that entry reads.
+    fn mark_layout_box(&mut self, id: StableNodeId, resized: bool, moved: bool) {
+        if !(resized || moved) {
+            return;
+        }
+        if let Some(parent) = self.parent_id(id)
             && self
                 .widget_visual_ref(parent)
                 .is_some_and(|visual| visual.paint_depends_on_child(id))
@@ -1430,33 +1453,133 @@ impl UiWorld {
                 DirtyMask::INPUT | DirtyMask::RENDER | DirtyMask::ACCESSIBILITY,
             );
         }
-        if resized {
-            self.nodes
-                .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
-            self.note_responsive_resize(id);
-        }
-        // Padding and fragment changes that keep this border box are
-        // scheduled when their result publishes. Accessible bounds are the
-        // offset from the parent's: a box that moved changed them.
         let mut bits = DirtyMask::INPUT | DirtyMask::RENDER | DirtyMask::ACCESSIBILITY;
         if moved {
-            // What it holds moved with it, unmarked (`settle_layout_moves`).
+            // What it holds moves with it, unmarked (`settle_layout_moves`).
             bits |= DirtyMask::MOVED;
         }
-        if resized || moved {
-            bits |= DirtyMask::RESHAPED;
-            self.invalidation.layout_written.insert(id);
-        }
+        bits |= DirtyMask::RESHAPED;
         if resized {
             self.mark_moved_by_layout(id, bits, false);
-        } else if moved {
-            // Its hit entry is built again: the write that moved it may have
-            // come with a sibling coming or going, which its entry reads.
+        } else {
             self.mark_moved_by_layout(id, bits, true);
         }
-        if moved {
-            self.invalidation.layout_moved_roots.push((id, !resized));
+    }
+
+    /// Clear the reusable membership table before collecting one batch.
+    pub(crate) fn reset_writeback_batch(&mut self) {
+        self.invalidation.writeback_batch.clear();
+    }
+
+    /// Add `id` to the current batch; returns `true` when it was already in
+    /// that batch, which makes the batch a duplicate write.
+    pub(crate) fn writeback_batch_seen(&mut self, id: StableNodeId) -> bool {
+        self.invalidation.writeback_batch.insert(id, ()).is_some()
+    }
+
+    /// Check a whole layout writeback batch before any of it lands: every
+    /// placement and origin run names live nodes with legal boxes, and no
+    /// node is written twice (within one run, across runs, or by both a
+    /// placement and a run).
+    pub(super) fn validate_writeback_batch(
+        &mut self,
+        placements: &[crate::mutation::LayoutPlacement],
+        origin_runs: &[crate::layout_engine::OriginRun],
+    ) -> Result<(), UiWorldError> {
+        for placement in placements {
+            if !self.contains(placement.id) {
+                return Err(UiWorldError::MissingNode(placement.id));
+            }
+            if !super::validate::layout_is_valid(&placement.layout) {
+                return Err(UiWorldError::InvalidLayout(placement.id));
+            }
         }
+        if placements.is_empty() && origin_runs.is_empty() {
+            return Ok(());
+        }
+        self.reset_writeback_batch();
+        for placement in placements {
+            if self.writeback_batch_seen(placement.id) {
+                return Err(UiWorldError::InvalidLayout(placement.id));
+            }
+        }
+        for run in origin_runs {
+            if run.members.is_empty() || !self.contains(run.container) {
+                return Err(UiWorldError::MissingNode(run.container));
+            }
+            if !run.delta[0].is_finite() || !run.delta[1].is_finite() {
+                return Err(UiWorldError::InvalidLayout(run.container));
+            }
+            for &member in run.members.iter() {
+                if self.writeback_batch_seen(member) {
+                    return Err(UiWorldError::InvalidLayout(member));
+                }
+                if !self.contains(member) {
+                    return Err(UiWorldError::MissingNode(member));
+                }
+                if self.parent_id(member) != Some(run.container)
+                    || self.nodes.layout_frame(member) != crate::LayoutFrame::Parent
+                {
+                    return Err(UiWorldError::InvalidLayout(member));
+                }
+                let old = self.nodes.local_layout(member);
+                let next_x = old.x + run.delta[0];
+                let next_y = old.y + run.delta[1];
+                if !next_x.is_finite()
+                    || !next_y.is_finite()
+                    || !old.width.is_finite()
+                    || !old.height.is_finite()
+                    || old.width < 0.0
+                    || old.height < 0.0
+                {
+                    return Err(UiWorldError::InvalidLayout(member));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply one validated origin run: every member moves by the run's exact
+    /// `f32` delta with the marks a moved-only [`Self::write_local_layout`]
+    /// gives its box, without one temporary `UiMutation` per member.
+    pub(super) fn apply_origin_run(&mut self, run: &crate::layout_engine::OriginRun) {
+        let [dx, dy] = run.delta;
+        let epoch = self.invalidation.render_epoch.get();
+        let count = run.members.len();
+        let page_bound = self.nodes.has_page_bound()
+            || (self.nodes.has_text_inputs() && self.nodes.text_overlay_nodes().next().is_some());
+        let blocked_empty = self.invalidation.origin_only_blocked.is_empty();
+        for &member in run.members.iter() {
+            let previous = self.nodes.local_layout(member);
+            let next = LayoutBox {
+                x: previous.x + dx,
+                y: previous.y + dy,
+                width: previous.width,
+                height: previous.height,
+            };
+            // Every box a `PlaceLayout` names defers its scroll content
+            // bounds before the write; a shared origin run names all its
+            // members.
+            self.defer_scroll_content(member);
+            self.nodes.set_local_layout(member, next);
+            self.mark_layout_box(member, false, true);
+            if blocked_empty || !self.invalidation.origin_only_blocked.contains(&member) {
+                self.invalidation.origin_only_hit.insert(member);
+            }
+            // `settle_layout_moves` would set this for a moved-only root
+            // written by `write_local_layout`; the run sets it directly.
+            self.record_mut(member).render_moved_epoch = epoch;
+            if page_bound {
+                // Page-bound descendants of a moved box still need the
+                // settle walk: leave the member to `settle_layout_moves`.
+                self.invalidation.layout_written.insert(member);
+                self.invalidation.layout_moved_roots.push((member, true));
+            }
+        }
+        if !page_bound {
+            self.bump_last_counters(|counters| counters.record_layout_translations(count, 0));
+        }
+        self.scroll.layout_touched = true;
     }
 
     /// The boxes the commit moved, each the root of what moves with it:

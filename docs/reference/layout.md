@@ -255,9 +255,24 @@ Scene 成员保存进入区间前的局部盒，区间共享按时间排列的�
 ULP 容差，不再假设仅由坐标上界即可认证 f32 结合律。损坏区在写入前从缓存范围求平移前边界；同一趟
 全部区间（含嵌套区间）平移并刷新图元后，再统一求平移后边界，因此不会保存中间态或失效帧的旧边界。
 
-稳定路径仍需为宿主输出逐节点的无障碍节点，更新 `SceneDeltaStats` 的成员计数和命中条目。Runtime
-布局写回也继续产生逐盒 `LayoutPlacement`，其布局回放仍是 O(m)。本次区间协议消除的是 Scene 的逐成员
-记录重写、裁剪范围查找和 Runtime 对这些成员的重复提取，没有把布局算法本身变成仅依赖区间数。
+稳定路径仍需为宿主输出逐节点的无障碍节点，更新 `SceneDeltaStats` 的成员计数和命中条目，布局回放本身也仍是 O(m)。
+
+Runtime 的布局写回把两样东西作为同一批提交：逐盒的 `LayoutPlacement`，以及本轮布局回放产生的共享
+`OriginRun`。交付前先整批校验——每个盒子和区间成员都必须是活节点、合法盒子、同一父级、`LayoutFrame::Parent`，
+同一批次内不得重复写入同一节点（区间内、区间之间、区间与逐盒记录之间都算冲突），任一失败这一批盒子与
+区间写入都不落盘。
+每个区间还要逐成员验证：直接写在节点上的局部盒加上区间位移逐位等于本轮布局盒、尺寸与
+padding/far-start/格式上下文记录未变、局部结果已发布且带着 move-only 证据；任一成员不满足就只降级
+这一个区间，它的成员退回逐盒写回，仍是同一次原子提交。
+
+用上的区间按成员直接加同一个 `f32` 位移，副作用与 `write_local_layout` 对仅移动盒子的处理一致：
+`INPUT|RENDER|ACCESSIBILITY|MOVED|RESHAPED` 脏位、命中重建入队、无障碍 move-only 证据、render moved epoch、
+滚动内容延后、父级 `paint_depends_on_child` 标记与焦点导航代数。它不再为每个成员构造临时
+`UiMutation::PlaceLayout`（也就没有每盒一次 `Box<LayoutFrame>` 分配），也不把成员放进结果发布和
+inline 同步的逐节点范围；这两个消费者改用剔除区间成员后的 `publish_scope`，被区间搬过的结果在原处复用。
+`take_last_layout_scope` 仍是完整的布局范围。共享区间写回后成员仍要各写一次局部盒、脏位和命中/无障碍入队，
+这些逐成员写入仍为 Θ(m)；本次消除的是逐盒临时 mutation、逐盒写回分支重算、结果过滤与 inline 扫描，
+没有把布局算法本身变成仅依赖区间数。
 
 Runtime 的增量布局把一次布局失效表示为 `LayoutInvalidation`：它同时记录
 `InvalidationKind`、变更字段和 `LayoutDependencyFootprint`。保留布局可以把同一帧

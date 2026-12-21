@@ -475,3 +475,276 @@ fn removing_a_member_prunes_the_cached_origin_run() {
     );
     world.check_moved_hit_entries_for_test(document, &handled);
 }
+
+#[test]
+fn frame_writeback_commits_a_shared_origin_run_as_one_unit() {
+    let document = document(1);
+    let viewport = LayoutViewport::new(300.0, 800.0);
+    let mut context = crate::AppContext::new();
+    let mut queue = MutationQueue::new();
+    queue.create(node(1), document, NodeKind::Document);
+    queue.create(
+        node(2),
+        document,
+        NodeKind::Element {
+            tag: "column".into(),
+        },
+    );
+    queue.insert(node(1), node(2), None);
+    queue.set_style(
+        node(2),
+        NodeStyle {
+            layout: Arc::new(LayoutStyle {
+                width: Some(LengthSpec::Px(300.0)),
+                direction: Some(nana_ui_core::FlexDirection::Column),
+                ..LayoutStyle::default()
+            }),
+            ..NodeStyle::default()
+        },
+    );
+    for index in 0..ROWS {
+        let row = row_id(index);
+        queue.create(row, document, NodeKind::Element { tag: "row".into() });
+        queue.insert(node(2), row, None);
+        queue.set_style(row, row_style(20.0));
+    }
+    context.commit_mutations(queue).unwrap();
+    context.layout_document(document, viewport).unwrap();
+    let _ = context.take_system_work();
+
+    let mut edit = MutationQueue::new();
+    edit.set_style(row_id(0), row_style(22.0));
+    context.commit_mutations(edit).unwrap();
+    let work = context.take_system_work();
+    assert!(!work.layout_frontier_seeds.is_empty());
+    context
+        .layout_document_with_frontier(document, viewport, &work.layout_frontier_seeds)
+        .unwrap();
+
+    let counters = context.last_work_counters();
+    assert_eq!(counters.layout_origin_runs_committed, 1);
+    assert_eq!(counters.layout_origin_run_members, (ROWS - 1) as usize);
+    assert_eq!(
+        counters.layout_placement_records_emitted, 3,
+        "only the resized row and the auto-sized ancestors that grew are per-box records"
+    );
+    for index in 0..ROWS {
+        let expected = index as f32 * 20.0 + if index > 0 { 2.0 } else { 0.0 };
+        let local = context.world().local_layout_box(row_id(index)).unwrap();
+        assert_eq!(local.y.to_bits(), expected.to_bits(), "row {index}");
+    }
+    // A published result rebuilt before the run still places on the moved
+    // box: the result is local, its page origin is read live.
+    let moved = context.world().layout_result(row_id(1)).unwrap();
+    assert_eq!(moved.bounds.y.to_bits(), 22.0f32.to_bits());
+
+    let work = context.take_system_work();
+    assert_eq!(
+        work.hit_origin_only,
+        (1..ROWS).map(row_id).collect::<Vec<_>>(),
+        "run members keep the move-only evidence downstream consumers read"
+    );
+    for index in 1..ROWS {
+        assert!(
+            work.input_hit_test.contains(&row_id(index)),
+            "run member {index} reaches the hit rebuild"
+        );
+    }
+}
+
+#[test]
+fn a_shared_run_handles_stable_ids_beyond_the_dense_range() {
+    let document = document(1);
+    let viewport = LayoutViewport::new(300.0, 800.0);
+    let first_row = (1u64 << 62) + 1;
+    let high_node = |index: u64| StableNodeId::new(first_row + index).unwrap();
+    let mut context = crate::AppContext::new();
+    let mut queue = MutationQueue::new();
+    queue.create(node(1), document, NodeKind::Document);
+    queue.create(
+        node(2),
+        document,
+        NodeKind::Element {
+            tag: "column".into(),
+        },
+    );
+    queue.insert(node(1), node(2), None);
+    queue.set_style(
+        node(2),
+        NodeStyle {
+            layout: Arc::new(LayoutStyle {
+                width: Some(LengthSpec::Px(300.0)),
+                direction: Some(nana_ui_core::FlexDirection::Column),
+                ..LayoutStyle::default()
+            }),
+            ..NodeStyle::default()
+        },
+    );
+    for index in 0..ROWS {
+        let row = high_node(index);
+        queue.create(row, document, NodeKind::Element { tag: "row".into() });
+        queue.insert(node(2), row, None);
+        queue.set_style(row, row_style(20.0));
+    }
+    context.commit_mutations(queue).unwrap();
+    context.layout_document(document, viewport).unwrap();
+    let _ = context.take_system_work();
+
+    let mut edit = MutationQueue::new();
+    edit.set_style(high_node(0), row_style(22.0));
+    context.commit_mutations(edit).unwrap();
+    let work = context.take_system_work();
+    context
+        .layout_document_with_frontier(document, viewport, &work.layout_frontier_seeds)
+        .unwrap();
+
+    let counters = context.last_work_counters();
+    assert_eq!(counters.layout_origin_runs_committed, 1);
+    assert_eq!(counters.layout_origin_run_members, (ROWS - 1) as usize);
+    for index in 0..ROWS {
+        let expected = index as f32 * 20.0 + if index > 0 { 2.0 } else { 0.0 };
+        let local = context.world().local_layout_box(high_node(index)).unwrap();
+        assert_eq!(local.y.to_bits(), expected.to_bits(), "row {index}");
+    }
+}
+
+#[test]
+fn an_invalid_writeback_batch_leaves_the_world_untouched() {
+    let (mut world, _retained, _document, _viewport) = setup_rows();
+    let _ = world.take_system_work();
+    let generation = world.generation();
+    let before: Vec<_> = (0..ROWS)
+        .map(|index| world.local_layout_box(row_id(index)).unwrap())
+        .collect();
+    let delta = [0.0, 2.0];
+    let duplicate = crate::layout_engine::OriginRun {
+        id: 7,
+        container: node(2),
+        members: Arc::from(vec![row_id(1), row_id(1)]),
+        delta,
+    };
+    let error = world
+        .commit_writeback_with_mount_lifecycle(
+            MutationQueue::new(),
+            &[],
+            std::slice::from_ref(&duplicate),
+        )
+        .unwrap_err();
+    assert!(matches!(error, crate::UiWorldError::InvalidLayout(id) if id == row_id(1)));
+    let foreign = crate::layout_engine::OriginRun {
+        id: 8,
+        container: node(1),
+        members: (1..=4).map(row_id).collect::<Vec<_>>().into(),
+        delta,
+    };
+    let error = world
+        .commit_writeback_with_mount_lifecycle(
+            MutationQueue::new(),
+            &[],
+            std::slice::from_ref(&foreign),
+        )
+        .unwrap_err();
+    assert!(matches!(error, crate::UiWorldError::InvalidLayout(_)));
+    let good = crate::layout_engine::OriginRun {
+        id: 9,
+        container: node(2),
+        members: (1..=4).map(row_id).collect::<Vec<_>>().into(),
+        delta,
+    };
+    let placement = crate::mutation::LayoutPlacement {
+        id: row_id(2),
+        layout: before[2],
+        frame: crate::LayoutFrame::Parent,
+        origin_only: true,
+    };
+    let error = world
+        .commit_writeback_with_mount_lifecycle(
+            MutationQueue::new(),
+            &[placement],
+            std::slice::from_ref(&good),
+        )
+        .unwrap_err();
+    assert!(matches!(error, crate::UiWorldError::InvalidLayout(id) if id == row_id(2)));
+
+    assert_eq!(world.generation(), generation);
+    for index in 0..ROWS {
+        let after = world.local_layout_box(row_id(index)).unwrap();
+        assert_eq!(after.x.to_bits(), before[index as usize].x.to_bits());
+        assert_eq!(after.y.to_bits(), before[index as usize].y.to_bits());
+        assert_eq!(
+            after.width.to_bits(),
+            before[index as usize].width.to_bits()
+        );
+        assert_eq!(
+            after.height.to_bits(),
+            before[index as usize].height.to_bits()
+        );
+    }
+    assert!(world.invalidation.origin_only_hit.is_empty());
+}
+
+#[test]
+fn a_run_demoted_by_a_moved_member_falls_back_to_per_box_placements() {
+    let document = document(1);
+    let viewport = LayoutViewport::new(300.0, 800.0);
+    let mut context = crate::AppContext::new();
+    let mut queue = MutationQueue::new();
+    queue.create(node(1), document, NodeKind::Document);
+    queue.create(
+        node(2),
+        document,
+        NodeKind::Element {
+            tag: "column".into(),
+        },
+    );
+    queue.insert(node(1), node(2), None);
+    queue.set_style(
+        node(2),
+        NodeStyle {
+            layout: Arc::new(LayoutStyle {
+                width: Some(LengthSpec::Px(300.0)),
+                direction: Some(nana_ui_core::FlexDirection::Column),
+                ..LayoutStyle::default()
+            }),
+            ..NodeStyle::default()
+        },
+    );
+    for index in 0..ROWS {
+        let row = row_id(index);
+        queue.create(row, document, NodeKind::Element { tag: "row".into() });
+        queue.insert(node(2), row, None);
+        queue.set_style(row, row_style(20.0));
+    }
+    context.commit_mutations(queue).unwrap();
+    context.layout_document(document, viewport).unwrap();
+    let _ = context.take_system_work();
+
+    // Move one member's live box away from what the retained pass recorded:
+    // the run's exact-sum check now fails for it and the whole run falls
+    // back to ordinary per-box placements, with every box still landing on
+    // the pass's new geometry.
+    context
+        .world_mut()
+        .nodes
+        .set_local_origin(row_id(5), [0.0, 101.0]);
+    let mut edit = MutationQueue::new();
+    edit.set_style(row_id(0), row_style(22.0));
+    context.commit_mutations(edit).unwrap();
+    let work = context.take_system_work();
+    context
+        .layout_document_with_frontier(document, viewport, &work.layout_frontier_seeds)
+        .unwrap();
+
+    let counters = context.last_work_counters();
+    assert_eq!(counters.layout_origin_runs_committed, 0);
+    assert_eq!(
+        counters.layout_placement_records_emitted,
+        ROWS as usize + 2,
+        "all rows, including the run's, fall back to per-box records"
+    );
+    for index in 0..ROWS {
+        let expected = index as f32 * 20.0 + if index > 0 { 2.0 } else { 0.0 };
+        let local = context.world().local_layout_box(row_id(index)).unwrap();
+        assert_eq!(local.y.to_bits(), expected.to_bits(), "row {index}");
+    }
+}

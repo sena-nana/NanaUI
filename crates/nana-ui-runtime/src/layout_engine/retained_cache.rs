@@ -331,6 +331,11 @@ impl RetainedLayoutCache {
             .map(|cache| cache.origin_run_updates.as_slice())
     }
 
+    /// The box the pass just gave `id`, if it placed one.
+    pub(crate) fn retained_box(&self, document: DocumentId, id: StableNodeId) -> Option<LayoutBox> {
+        self.documents.get(&document)?.boxes.get(&id).copied()
+    }
+
     pub(crate) fn retired_origin_runs(&self, document: DocumentId) -> &[u64] {
         self.documents
             .get(&document)

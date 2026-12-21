@@ -120,6 +120,11 @@ pub(in crate::world) struct WorldInvalidation {
     pub(in crate::world) registered_font_face_set: HashSet<nana_ui_core::FontFaceRule>,
     /// Newly registered `@font-face` rules waiting for host ingestion.
     pub(in crate::world) pending_font_faces: Vec<nana_ui_core::FontFaceRule>,
+    /// Reusable membership for the nodes one writeback batch writes. It
+    /// rejects duplicate members and run/placement overlaps in O(1) per node
+    /// while the paged table keeps sparse or high ids proportional to their
+    /// count; each batch clears it instead of retaining retired ids forever.
+    pub(in crate::world) writeback_batch: crate::store::DenseNodeMap<()>,
 }
 
 impl Default for WorldInvalidation {
@@ -202,6 +207,7 @@ impl Default for WorldInvalidation {
             registered_font_faces: Vec::new(),
             registered_font_face_set: HashSet::new(),
             pending_font_faces: Vec::new(),
+            writeback_batch: crate::store::DenseNodeMap::default(),
         }
     }
 }

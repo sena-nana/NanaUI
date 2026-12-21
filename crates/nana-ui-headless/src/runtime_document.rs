@@ -410,9 +410,12 @@ impl RuntimeDocument {
             let mut untrusted_runs = Vec::new();
             let mut skipped_members = Vec::new();
             if !candidate_runs.is_empty() {
-                let render_set: nana_ui_scene_ir::NodeSet = render_ids.iter().copied().collect();
-                let pure_move_members: nana_ui_scene_ir::NodeSet =
-                    hit_origin_only.iter().copied().collect();
+                // The run acceptance asks two memberships per member; a
+                // dense bitmap answers them without hashing or a hash table
+                // allocation, and falls back to a set for sparse ids.
+                let render_set = NodeMembership::from_sorted(render_ids.iter().copied());
+                let pure_move_members =
+                    NodeMembership::from_sorted(hit_origin_only.iter().copied());
                 for run in candidate_runs {
                     // A retained run handle says only that the membership is
                     // unchanged. Skip a member's extraction only when this
@@ -766,6 +769,55 @@ fn accumulate_hit_origin_only(
     }
 }
 
+/// Dense membership for one frame's ascending node ids: a word per 64 ids,
+/// with a hash set fallback for id ranges too sparse to dense-index.
+enum NodeMembership {
+    Dense(Vec<u64>),
+    Sparse(nana_ui_scene_ir::NodeSet),
+}
+
+impl NodeMembership {
+    /// The same bounded dense span the runtime tables use. Beyond it, ids
+    /// stay in the overflow set.
+    const DENSE_LIMIT: u64 = 1 << 24;
+
+    fn from_sorted(
+        ids: impl DoubleEndedIterator<Item = StableNodeId> + ExactSizeIterator + Clone,
+    ) -> Self {
+        debug_assert!(ids.clone().is_sorted(), "membership ids must be ascending");
+        let entries = ids.len();
+        if entries == 0 {
+            return Self::Sparse(nana_ui_scene_ir::NodeSet::default());
+        }
+        let mut probe = ids.clone();
+        let highest = probe.next_back().map_or(0, |id| id.get());
+        let words = usize::try_from(highest / 64 + 1).ok();
+        if highest >= Self::DENSE_LIMIT
+            || words.is_none_or(|words| words > entries.saturating_mul(2).saturating_add(64))
+        {
+            return Self::Sparse(ids.collect());
+        }
+        let mut words = vec![0u64; words.expect("the dense span was checked above")];
+        for id in ids {
+            let index = id.get() as usize;
+            words[index / 64] |= 1u64 << (index % 64);
+        }
+        Self::Dense(words)
+    }
+
+    fn contains(&self, id: &StableNodeId) -> bool {
+        match self {
+            Self::Dense(words) => {
+                let index = id.get() as usize;
+                words
+                    .get(index / 64)
+                    .is_some_and(|word| word & (1u64 << (index % 64)) != 0)
+            }
+            Self::Sparse(ids) => ids.contains(id),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -780,6 +832,25 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn node_membership_only_denses_compact_id_spans() {
+        let id = |raw| StableNodeId::new(raw).unwrap();
+        let dense_ids: Vec<_> = (1..=16).map(id).collect();
+        let dense = NodeMembership::from_sorted(dense_ids.iter().copied());
+        assert!(matches!(&dense, NodeMembership::Dense(words) if words.len() == 1));
+        assert!(dense_ids.iter().all(|id| dense.contains(id)));
+
+        let sparse_ids = [id(1), id(1 << 20)];
+        let sparse = NodeMembership::from_sorted(sparse_ids.iter().copied());
+        assert!(matches!(&sparse, NodeMembership::Sparse(_)));
+        assert!(sparse_ids.iter().all(|id| sparse.contains(id)));
+
+        let high_ids = [id(1 << 24), id((1 << 24) + 1)];
+        let high = NodeMembership::from_sorted(high_ids.iter().copied());
+        assert!(matches!(&high, NodeMembership::Sparse(_)));
+        assert!(high_ids.iter().all(|id| high.contains(id)));
+    }
 
     #[test]
     fn hit_origin_evidence_is_monotonic_across_passes() {

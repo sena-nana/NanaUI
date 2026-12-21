@@ -1390,6 +1390,34 @@ struct LayoutDriver {
     /// stage, which the 13 `FrameStage`s report as one number.
     #[cfg(feature = "benchmark")]
     layout_substage_totals: [Duration; 4],
+    /// Members of the usable shared origin runs of the current writeback
+    /// pass. The paged table keeps sparse or high node ids proportional to
+    /// their count, as every other node-indexed runtime table does.
+    writeback_run_members: crate::store::DenseNodeMap<()>,
+}
+
+impl LayoutDriver {
+    /// Whether the current pass's usable origin runs cover `id`.
+    fn writeback_run_member(&self, id: StableNodeId) -> bool {
+        self.writeback_run_members.contains_key(&id)
+    }
+
+    /// Rebuild [`Self::writeback_run_members`] from `runs` and `usable`.
+    fn set_writeback_run_members(
+        &mut self,
+        runs: &[crate::layout_engine::OriginRun],
+        usable: &[bool],
+    ) {
+        self.writeback_run_members.clear();
+        for (run, usable) in runs.iter().zip(usable) {
+            if !*usable {
+                continue;
+            }
+            for &member in run.members.iter() {
+                self.writeback_run_members.insert(member, ());
+            }
+        }
+    }
 }
 
 /// Event listeners, actions, extensions, focus-within, layout/size/clamp
@@ -2255,6 +2283,21 @@ impl AppContext {
         self.commit_batch(MutationQueue::new(), placements)
     }
 
+    /// Commit a layout pass's writeback batch: the per-box placements that
+    /// remain, plus the shared origin runs that move their members as one
+    /// unit, in one atomic commit.
+    pub(crate) fn commit_layout_writeback(
+        &mut self,
+        placements: &[crate::mutation::LayoutPlacement],
+        origin_runs: &[crate::layout_engine::OriginRun],
+    ) -> Result<crate::CommitReport, FrameworkError> {
+        if origin_runs.is_empty() {
+            self.commit_layout_placements(placements)
+        } else {
+            self.commit_batch_with_runs(MutationQueue::new(), placements, origin_runs)
+        }
+    }
+
     /// Drain exact layout movement runs for the incremental scene adapter.
     #[doc(hidden)]
     pub fn enable_scene_origin_runs(&mut self) {
@@ -2292,8 +2335,18 @@ impl AppContext {
     /// the queue alone.
     fn commit_batch(
         &mut self,
+        mutations: MutationQueue,
+        placements: &[crate::mutation::LayoutPlacement],
+    ) -> Result<crate::CommitReport, FrameworkError> {
+        self.commit_batch_with_runs(mutations, placements, &[])
+    }
+
+    /// [`Self::commit_batch`] with a layout pass's shared origin runs.
+    fn commit_batch_with_runs(
+        &mut self,
         mut mutations: MutationQueue,
         placements: &[crate::mutation::LayoutPlacement],
+        origin_runs: &[crate::layout_engine::OriginRun],
     ) -> Result<crate::CommitReport, FrameworkError> {
         let wheel_writes: Vec<_> = if self.component_lifecycle.wheel_scrolls.is_empty() {
             Vec::new()
@@ -2425,7 +2478,7 @@ impl AppContext {
         let hovered_tooltips = self.hovered_tooltips();
         let (report, parked, inserted) = self
             .world
-            .commit_with_mount_lifecycle(mutations, placements)
+            .commit_writeback_with_mount_lifecycle(mutations, placements, origin_runs)
             .map_err(FrameworkError::from)?;
         for (id, declared, slot) in promoted_auto_slots {
             if self.world.contains(id) {
