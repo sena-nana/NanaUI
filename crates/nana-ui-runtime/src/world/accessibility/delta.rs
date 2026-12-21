@@ -52,12 +52,6 @@ impl UiWorld {
         // again -- unless layout left the box where and as big as it was (a
         // scroller whose content grew), so it cuts them as before.
         let reshaped = |id: &StableNodeId| work.layout_reshaped.binary_search(id).is_ok();
-        let carries = |id: &StableNodeId| {
-            moved(id)
-                && (tree_plain
-                    || (self.invalidation.clip_visuals == 0
-                        && (!self.clips_overflow(*id) || !reshaped(id))))
-        };
         // A box whose transform changed and gave what it holds the same
         // space: it projects again, and of what it holds only the boxes
         // placed from the viewport (found from the pins), where it holds
@@ -76,8 +70,33 @@ impl UiWorld {
                 && !work.transform.contains(id)
         };
         let (mut moved_seeds, mut scroll_seeds, mut pending) = (Vec::new(), Vec::new(), Vec::new());
-        for &id in &work.input_hit_test {
-            if carries(&id) && !kept_turn(&id) {
+        // `input_hit_test` and `accessibility_moved` are both ascending: one
+        // cursor walks the moved list instead of a binary search per input.
+        // A drained list is ascending; a host or oracle that hands over a
+        // concatenation of passes may not be, so that case is sorted once
+        // into a copy rather than paying a search per id.
+        let sorted_input;
+        let input_ids: &[StableNodeId] = if work.input_hit_test.is_sorted() {
+            &work.input_hit_test
+        } else {
+            let mut ids = work.input_hit_test.clone();
+            ids.sort_unstable();
+            sorted_input = ids;
+            &sorted_input
+        };
+        let mut moved_cursor = 0usize;
+        for &id in input_ids {
+            while moved_cursor < work.accessibility_moved.len()
+                && work.accessibility_moved[moved_cursor] < id
+            {
+                moved_cursor += 1;
+            }
+            let is_moved = work.accessibility_moved.get(moved_cursor) == Some(&id);
+            let carried = is_moved
+                && (tree_plain
+                    || (self.invalidation.clip_visuals == 0
+                        && (!self.clips_overflow(id) || !reshaped(&id))));
+            if carried && !kept_turn(&id) {
                 moved_seeds.push(id);
             } else if scrolled(&id) {
                 scroll_seeds.push(id);
@@ -272,11 +291,18 @@ impl UiWorld {
         // A moved box keeps the bounds it was handed only where they are its
         // layout box, and its parent's are too: what a transform or a scroll
         // above makes of a box is not moved with it to the bit.
-        let kept = moved_seeds
-            .iter()
-            .copied()
-            .filter(|id| affected.binary_search(id).is_err())
-            .collect::<Vec<_>>();
+        // Both lists are ascending: one cursor over `affected` answers the
+        // membership instead of a binary search per moved seed.
+        let mut kept = Vec::with_capacity(moved_seeds.len());
+        let mut affected_cursor = 0usize;
+        for &id in &moved_seeds {
+            while affected_cursor < affected.len() && affected[affected_cursor] < id {
+                affected_cursor += 1;
+            }
+            if affected.get(affected_cursor) != Some(&id) {
+                kept.push(id);
+            }
+        }
         if !tree_plain && !kept.is_empty() {
             let reprojected = kept
                 .iter()
@@ -305,8 +331,17 @@ impl UiWorld {
         }
         let mut updated = Vec::with_capacity(affected.len());
         let mut recache = Vec::with_capacity(affected.len());
+        // `affected` and `hit_origin_only` are both ascending: one cursor
+        // answers the membership instead of a binary search per projected
+        // node.
+        let mut hit_origin_cursor = 0usize;
         for id in affected {
-            if work.hit_origin_only.binary_search(&id).is_ok() {
+            while hit_origin_cursor < work.hit_origin_only.len()
+                && work.hit_origin_only[hit_origin_cursor] < id
+            {
+                hit_origin_cursor += 1;
+            }
+            if work.hit_origin_only.get(hit_origin_cursor) == Some(&id) {
                 let mut cache = self.invalidation.accessibility_cache.borrow_mut();
                 if let Some(cached) = cache.get_mut(&id)
                     && self.reuse_moved_accessibility_node(id, cached)
