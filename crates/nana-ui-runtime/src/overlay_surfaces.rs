@@ -649,7 +649,13 @@ impl crate::WidgetVisual for ModalFrameVisual {
             placer.world().node_theme(id),
         );
         let body_copy = modal.body_text.map_or(0.0, |metrics| metrics.height);
-        let body_gap = if body_copy > 0.0 && modal.slots.body.is_some() {
+        let body_slot_id = match modal.slots.body {
+            Some(slot_id) if placer.has_slot(slot_id)? && !placer.omits_box(slot_id)? => {
+                Some(slot_id)
+            }
+            _ => None,
+        };
+        let mut body_gap = if body_copy > 0.0 && body_slot_id.is_some() {
             body_gap_spacing
         } else {
             0.0
@@ -668,20 +674,18 @@ impl crate::WidgetVisual for ModalFrameVisual {
                         - body_gap)
                         .max(0.0),
                 ];
-                let body_slot = if let Some(slot_id) = modal.slots.body {
-                    if placer.has_slot(slot_id)? {
-                        placer.measure_slot(
-                            slot_id,
-                            body_available,
-                            Some(nana_ui_core::FlexDirection::Column),
-                        )?[1]
-                            .min(body_available[1])
-                    } else {
-                        0.0
-                    }
-                } else {
-                    0.0
+                let body_slot = match body_slot_id {
+                    Some(slot_id) => placer.measure_slot(
+                        slot_id,
+                        body_available,
+                        Some(nana_ui_core::FlexDirection::Column),
+                    )?[1]
+                        .min(body_available[1]),
+                    None => 0.0,
                 };
+                if body_slot <= 0.0 {
+                    body_gap = 0.0;
+                }
                 modal_surface_bounds(
                     root,
                     modal.kind,
@@ -2951,6 +2955,61 @@ mod tests {
         assert_eq!(title.color, Some(text.into()));
         let ModalFrameGeometry { title, .. } = modal_geometry(&cx, confirm.stable_id());
         assert_eq!(title.color, Some(danger.into()));
+    }
+
+    /// A registered but hidden body slot contributes no gap while the card is
+    /// measured, matching the drawn geometry. Otherwise the centred card is
+    /// sized taller in placement than in paint and its lead icon rides high.
+    #[test]
+    fn a_hidden_body_slot_keeps_the_title_icon_centred_on_the_header_row() {
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        cx.set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_dialog(
+            nana_ui_core::DialogRecipe {
+                align: nana_ui_core::DialogAlign::Center,
+                ..nana_ui_core::DialogRecipe::DEFAULT
+            },
+        ))
+        .unwrap();
+        let dialog = cx
+            .create_component(document, ConfirmDialog::new("", ""))
+            .unwrap();
+        let icon = cx
+            .create_detached_component(document, crate::Stack::column(0.0))
+            .unwrap()
+            .stable_id();
+        let body = cx
+            .create_detached_component(
+                document,
+                crate::Stack::column(0.0).height(LengthSpec::Px(40.0)),
+            )
+            .unwrap();
+        cx.update_component(body, |stack, _| stack.layout_mut().hidden = true)
+            .unwrap();
+        cx.set_modal_slots(
+            dialog,
+            ModalSlots {
+                title_icon: Some(icon),
+                body: Some(body.stable_id()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        shaped_layout(&mut cx, document, 800.0, 600.0);
+        cx.update_component(dialog, |dialog, _| {
+            dialog.title = Arc::from("Skip the guide?");
+            dialog.message = Arc::from("Reopen it later from Settings.");
+        })
+        .unwrap();
+        shaped_layout(&mut cx, document, 800.0, 600.0);
+
+        let ModalFrameGeometry { title, .. } = modal_geometry(&cx, dialog.stable_id());
+        let icon_box = cx.world().canonical_layout_box(icon).unwrap();
+        let title_middle = title.bounds.y + title.bounds.height / 2.0;
+        assert!(
+            (icon_box.y + icon_box.height / 2.0 - title_middle).abs() < 0.01,
+            "hidden body slot moved the title icon: {icon_box:?} against {title:?}"
+        );
     }
 
     /// A title content slot takes the title text's place in the header
