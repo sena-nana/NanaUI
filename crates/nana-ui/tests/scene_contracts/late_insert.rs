@@ -195,8 +195,8 @@ fn same(warm: &mut Page, at: &str) {
         "{at}: the accessibility deltas add up to another tree"
     );
     let primitives = |scene: &UiScene| {
-        scene
-            .primitives()
+        crate::primitives_by_place(scene)
+            .iter()
             .map(|primitive| format!("{primitive:?}"))
             .collect::<Vec<_>>()
     };

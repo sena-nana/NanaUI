@@ -74,6 +74,7 @@ use geometry::*;
 use groups::*;
 mod move_runs;
 use move_runs::*;
+use order::Renumbered;
 use paint_order::*;
 use slots::*;
 use store::PrimitiveStore;
@@ -90,8 +91,6 @@ pub use kinds::{
     ScenePrimitive, ScenePrimitiveKind, StrokeCap, StrokePattern, retained_text_layout_matches_box,
 };
 pub use slots::PrimitiveId;
-#[allow(unused_imports)]
-pub(crate) use slots::TRIGGERED_OVERLAY_SURFACE_SLOT;
 pub use stamps::{DrawStamp, DrawStamps, VisibleDraws};
 pub use store::PrimitiveHandle;
 pub use text_effects::{

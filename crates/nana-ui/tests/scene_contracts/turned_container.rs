@@ -492,7 +492,11 @@ fn same(page: &Page, twin: &mut Page, at: &str) {
     let ids: Vec<_> = scene.primitives().map(|primitive| primitive.id).collect();
     let cold_ids: Vec<_> = cold.primitives().map(|primitive| primitive.id).collect();
     assert_eq!(ids, cold_ids, "{at}: other primitives than a cold scene");
-    for (held, fresh) in scene.primitives().zip(cold.primitives()) {
+    let (scene_primitives, cold_primitives) = (
+        crate::primitives_by_place(scene),
+        crate::primitives_by_place(&cold),
+    );
+    for (held, fresh) in scene_primitives.iter().zip(&cold_primitives) {
         let (draw, cold_draw) = (
             scene.draw_primitive(held.id).unwrap(),
             cold.draw_primitive(fresh.id).unwrap(),

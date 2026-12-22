@@ -37,3 +37,22 @@ mod sticky_scroll;
 mod turned_container;
 mod viewport_frames;
 mod workspace_resize_handle;
+
+/// The primitives of `scene` in paint order, each with its place among the
+/// document orders for the number: a scene that was edited numbers its nodes
+/// otherwise than one built at once, in the same order.
+fn primitives_by_place(scene: &nana_ui_scene::UiScene) -> Vec<nana_ui_scene::ScenePrimitive> {
+    let orders: std::collections::BTreeSet<usize> = scene
+        .primitives()
+        .map(|primitive| primitive.document_order)
+        .collect();
+    let place: std::collections::BTreeMap<usize, usize> = orders.into_iter().zip(0..).collect();
+    scene
+        .primitives()
+        .cloned()
+        .map(|mut primitive| {
+            primitive.document_order = place[&primitive.document_order];
+            primitive
+        })
+        .collect()
+}

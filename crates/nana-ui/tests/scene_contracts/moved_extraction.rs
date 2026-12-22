@@ -182,7 +182,11 @@ fn assert_scene_is_cold(runtime: &RuntimeDocument, frame: &str) {
     let rect_bits = |rect: SceneRect| [rect.x, rect.y, rect.width, rect.height].map(f32::to_bits);
     let transform_bits =
         |transform: AffineTransform| (transform.0.map(f32::to_bits), transform.1.map(f32::to_bits));
-    for (held, fresh) in scene.primitives().zip(cold.primitives()) {
+    let (scene_primitives, cold_primitives) = (
+        crate::primitives_by_place(scene),
+        crate::primitives_by_place(&cold),
+    );
+    for (held, fresh) in scene_primitives.iter().zip(&cold_primitives) {
         let (draw, cold_draw) = (
             scene.draw_primitive(held.id).unwrap(),
             cold.draw_primitive(fresh.id).unwrap(),

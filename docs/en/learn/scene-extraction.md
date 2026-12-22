@@ -85,7 +85,7 @@ Custom vector paths that an application records through the `Painter` API (`Pain
 
 - **Ancestor transforms and scroll order (`compute_ancestor_state`, `scene.rs`)**: `AffineTransform` contains `2×3` affine components and a `[f32; 2]` projective row. `compute_ancestor_state` walks the ancestor chain from root to leaf (on reaching a `PositionSpec::Fixed` ancestor it resets geometry and the clip chain but keeps the outer structural opacity), collecting the ancestors' `overflow` clip regions, modal clip regions, and `clip-path` in order. **Only at the end does it multiply in the container's own `scroll_offset`**. So scrolled content is correctly clipped by the container's own overflow box, while the container's clip box itself does not scroll away with the content.
 - **Shared clip chains (`Arc<[ClipRegion]>`)**: the `clips: Arc<[ClipRegion]>` of each `ScenePrimitive` shares the same `Arc` slice within one clip scope, so the clip array is not cloned again for hundreds or thousands of child primitives in the same container.
-- **Total-order key (`SceneOrderKey`, `scene.rs`)**: made of the `(z_index, document_order)` stack prefix `stack` of each stacking context level from outside in (opacity groups, `isolation: isolate`, nodes with a `z_index`) + `paint_layer` + `slot` + `node`. It guarantees that any isolation group or subtree with a `z-index` is strictly contiguous in the draw sequence and never interleaved with outside siblings.
+- **Total-order key (`SceneOrderKey`, `scene.rs`)**: made of the `(z_index, document_order)` stack prefix `stack` of each stacking context level from outside in (opacity groups, `isolation: isolate`, nodes with a `z_index`) + `paint_layer` + `slot` + `node`. It guarantees that any isolation group or subtree with a `z-index` is strictly contiguous in the draw sequence and never interleaved with outside siblings. `document_order` only says which comes first and is not a consecutive index: the numbers leave gaps, so an inserted or moved node alone takes a new one, and a re-sort compares each key with the one held and moves only the primitives whose key changed.
 
 ### 4. The three-tier incremental invalidation rules of `apply_delta`
 
@@ -124,7 +124,7 @@ SceneWgpuPainter reads the Arc<UiScene> from shared_scene(), frame_plan(), and r
 | `crates/nana-ui-scene/src/lib.rs` | Public Scene exports; shared extraction, GPU, and widget-visual IR live under `crates/nana-ui-scene-ir/src/` |
 | `crates/nana-ui-headless/src/runtime_document.rs` | `RuntimeDocument`, `RuntimeFrameUpdate`, and the 8-pass bounded `flush` transaction |
 | `crates/nana-ui-scene/src/scene.rs` | `UiScene`, `ScenePrimitive`, `SceneOrderKey`, `apply_delta`, ancestor transform and clip composition |
-| `crates/nana-ui-scene/src/scene/order.rs` | `sort_primitives` and retained document order rebuild |
+| `crates/nana-ui-scene/src/scene/order.rs` | `sort_primitives` and the gapped document order numbering (`renumber_document`) |
 | `crates/nana-ui-scene/src/scene/visibility.rs` | `VisibilityIndex` ordered bounding-box hierarchy and conservative containment culling |
 | `crates/nana-ui-scene/src/scene/composition.rs` | `FramePlan` construction and external resource conflict detection |
 | `crates/nana-ui-scene/src/scene/compositor/mod.rs` | Compositor layer promotion/demotion hysteresis (`16 ms / 120 ms`) and `CompositorPaintEncode` |

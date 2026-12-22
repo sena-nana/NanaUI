@@ -1416,13 +1416,21 @@ impl UiScene {
         self.compositor_projection_dirty =
             self.compositor.has_presentation() && pass.scroll_translations.is_empty();
         if order_rebuilt {
-            self.rebuild_document_order();
-            let node_order = &self.node_order;
-            self.primitives.update_order(|_, held| {
-                if let Some(order) = node_order.get(&held.primitive.node) {
-                    held.primitive.document_order = *order;
+            match self.renumber_document() {
+                Renumbered::All => {
+                    let node_order = &self.node_order;
+                    self.primitives.update_order(|_, held| {
+                        if let Some(order) = node_order.get(&held.primitive.node) {
+                            held.primitive.document_order = *order;
+                        }
+                    });
                 }
-            });
+                Renumbered::Nodes(nodes) => {
+                    for id in nodes {
+                        self.primitives.update_order_of(id, self.node_order[&id]);
+                    }
+                }
+            }
         }
         let mut rebuild = std::mem::take(&mut pass.changed);
         if !pass.reclassified_roots.is_empty() {
@@ -1971,7 +1979,7 @@ pub(super) struct RebuildScratch {
     /// Every node's paint-order prefix the pass has asked for: siblings share
     /// their parent's, and a node's is its parent's plus its own entry. See
     /// [`group_prefix_memo`].
-    pub(super) group_prefixes: HashMap<VisualNode, GroupPrefix>,
+    pub(super) group_prefixes: PrefixMemo,
     /// Whether a node is inside a rasterized SVG, or in flow inside an icon,
     /// for every node the pass has walked through. See [`ancestor_answer`].
     pub(super) in_rasterized_svg: NodeMap<bool>,
@@ -2001,7 +2009,7 @@ impl RebuildScratch {
         self.placement = placement::PlacementMemo::default();
         self.ancestor_state = None;
         self.order_stack = None;
-        self.group_prefixes = HashMap::default();
+        self.group_prefixes = PrefixMemo::default();
         self.in_rasterized_svg = NodeMap::default();
         self.in_icon_visual = NodeMap::default();
         self.walk = Vec::new();

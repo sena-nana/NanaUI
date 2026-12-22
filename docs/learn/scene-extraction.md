@@ -85,7 +85,7 @@ flowchart LR
 
 - **祖先变换与滚动顺序（`compute_ancestor_state`，`scene.rs`）**：`AffineTransform`包含 `2×3` 仿射分量与 `[f32; 2]` 射影行。`compute_ancestor_state` 自根向叶遍历祖先链（遇到 `PositionSpec::Fixed` 祖先时重置几何与裁剪链，但保留外层结构性不透明度），依次收集祖先的 `overflow` 裁剪区、模态框裁剪区与 `clip-path`；**最后才乘上容器自身的 `scroll_offset`**——因此滚动内容会被容器自身的 overflow 框正确裁剪，而容器裁剪框本身不会跟着内容滚走。
 - **共享裁剪链（`Arc<[ClipRegion]>`）**：每条 `ScenePrimitive` 的 `clips: Arc<[ClipRegion]>` 直接共享同一裁剪作用域下的 `Arc` 切片，避免为成百上千个同容器子图元重复克隆裁剪数组。
-- **全序键（`SceneOrderKey`，`scene.rs`）**：由外到内每级层叠上下文（opacity 组、`isolation: isolate`、带 `z_index` 的节点）的 `(z_index, document_order)` 栈前缀 `stack` + `paint_layer` + `slot` + `node` 组成。它保证任何隔离组或带 `z-index` 的子树在绘制序列中严格连续，绝不被外部兄弟节点穿插打断。
+- **全序键（`SceneOrderKey`，`scene.rs`）**：由外到内每级层叠上下文（opacity 组、`isolation: isolate`、带 `z_index` 的节点）的 `(z_index, document_order)` 栈前缀 `stack` + `paint_layer` + `slot` + `node` 组成。它保证任何隔离组或带 `z-index` 的子树在绘制序列中严格连续，绝不被外部兄弟节点穿插打断。`document_order` 只用来比先后，不是连续下标：编号之间留有空隙，插入或移动节点时只给它自己取新号；重排时逐个比较新旧键，只挪动变了的图元。
 
 ### 4. `apply_delta` 的三档增量失效规则
 
@@ -124,7 +124,7 @@ SceneWgpuPainter 读取 shared_scene() 的 Arc<UiScene>、frame_plan() 与 Scene
 | `crates/nana-ui-scene/src/lib.rs` | Scene 公开导出；共享抽取、GPU 与控件视觉 IR 位于 `crates/nana-ui-scene-ir/src/` |
 | `crates/nana-ui-headless/src/runtime_document.rs` | `RuntimeDocument`、`RuntimeFrameUpdate` 与 8-pass 有界 `flush` 事务 |
 | `crates/nana-ui-scene/src/scene.rs` | `UiScene`、`ScenePrimitive`、`SceneOrderKey`、`apply_delta`、祖先变换与裁剪合成 |
-| `crates/nana-ui-scene/src/scene/order.rs` | `sort_primitives` 与保留文档顺序重建 |
+| `crates/nana-ui-scene/src/scene/order.rs` | `sort_primitives` 与带空隙的文档顺序编号（`renumber_document`） |
 | `crates/nana-ui-scene/src/scene/visibility.rs` | `VisibilityIndex` 有序包围盒层级与保守包含裁剪 |
 | `crates/nana-ui-scene/src/scene/composition.rs` | `FramePlan` 构建与外部资源冲突检测 |
 | `crates/nana-ui-scene/src/scene/compositor/mod.rs` | 合成器层提升/降级滞回（`16 ms / 120 ms`）与 `CompositorPaintEncode` |

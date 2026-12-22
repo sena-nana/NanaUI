@@ -107,6 +107,9 @@ fn visual_node_z_and_stops(nodes: &SceneNodes, vn: VisualNode) -> (i32, bool) {
 /// outermost first.
 pub(super) type GroupPrefix = Arc<[(i32, usize)]>;
 
+/// What was worked out per visual node.
+pub(super) type PrefixMemo = HashMap<VisualNode, GroupPrefix, nana_ui_scene_ir::BuildIdHasher>;
+
 /// `(z_index, document_order)` of every isolating stacking group above (and
 /// including) `vn`, outermost first.
 pub(super) fn group_prefix(
@@ -140,7 +143,7 @@ pub(super) fn group_prefix(
 pub(super) fn group_prefix_memo(
     nodes: &SceneNodes,
     node_order: &NodeMap<usize>,
-    memo: &mut HashMap<VisualNode, GroupPrefix>,
+    memo: &mut PrefixMemo,
     vn: VisualNode,
 ) -> GroupPrefix {
     if let Some(held) = memo.get(&vn) {
@@ -230,7 +233,7 @@ pub(super) fn order_stack(
 
 /// [`order_stack`], handing back `retained` itself when it already holds
 /// the same entries: a rebuild usually keys a primitive where it was.
-fn order_stack_reusing(
+pub(super) fn order_stack_reusing(
     nodes: &SceneNodes,
     prefix: &GroupPrefix,
     vn: VisualNode,
@@ -333,7 +336,7 @@ pub(super) fn scene_order_key(
 }
 
 /// Whether `node`'s primitives sort under more than one stack.
-fn splits_paint(
+pub(super) fn splits_paint(
     nodes: &SceneNodes,
     custom_paint: &NodeMap<custom_paint::BuiltPaint>,
     node: StableNodeId,

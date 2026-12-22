@@ -625,6 +625,8 @@ pub struct ScenePrimitive {
     /// Paint opacity excluding ancestor opacity groups.
     pub opacity: f32,
     pub z_index: i32,
+    /// Compares as the nodes stand in the document. Not an index: the numbers
+    /// leave gaps, and a node keeps its own while others come and go.
     pub document_order: usize,
     /// Painted outside the layer its node presents (a modal frame's scrim):
     /// the node's own fade and its own group leave it out, and it shows by

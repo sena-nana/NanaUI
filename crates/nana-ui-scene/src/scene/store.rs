@@ -229,6 +229,15 @@ impl PrimitiveStore {
         }
     }
 
+    /// Writes `order` on `node`'s primitives, as [`Self::update_order`] may.
+    pub(super) fn update_order_of(&mut self, node: StableNodeId, order: usize) {
+        for &handle in self.index.range(node_range(node)).map(|(_, handle)| handle) {
+            if let Some(held) = &mut self.rows[handle.0 as usize] {
+                held.primitive.document_order = order;
+            }
+        }
+    }
+
     /// Where `node`'s primitives are held.
     pub(super) fn handles_of(
         &self,
