@@ -105,6 +105,10 @@ pub(super) struct TextGpuEntry {
     /// layout, which `revision` already pins, so a steady frame reads it here
     /// instead of walking the lines again.
     pub measured: [f32; 2],
+    /// Where in its box the paragraph's lines are ([`line_extent`]).
+    ///
+    /// [`line_extent`]: super::builder::line_extent
+    pub extent: Option<[f32; 2]>,
     /// Atlas placement epoch the rectangles were read at.
     pub atlas_epoch: u64,
     /// Start of this entry's block in the store.
@@ -446,6 +450,7 @@ impl EntryStore {
                     scale_bits: 0,
                     raster_step: 0,
                     measured: [0.0; 2],
+                    extent: None,
                     atlas_epoch: 0,
                     block,
                     capacity,

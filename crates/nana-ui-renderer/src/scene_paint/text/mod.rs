@@ -70,8 +70,8 @@ use std::sync::Arc;
 use self::atlas::{AtlasPageKind, GlyphAtlasLimits, GlyphAtlasManager};
 use self::builder::{
     ResolvedSpanColor, SolidQuad, SpanColors, combine_fingerprints, decoration_quads,
-    layer_effects, measure, pack_glyph_fx, place_solid_quads, push_entry_segment, run_color,
-    text_box_origin, transformed_ink,
+    layer_effects, line_extent, measure, pack_glyph_fx, place_solid_quads, push_entry_segment,
+    run_color, text_box_origin, transformed_ink,
 };
 use self::counters::TargetCounters;
 pub use self::counters::TextGlyphCounters;
@@ -519,6 +519,17 @@ impl TextProgram {
     }
 }
 
+/// Whether a test's pipeline loads the precompiled stages, as a painter's
+/// does on the same device. Compiled with FXC instead, the first text WARP
+/// draws takes about ten seconds.
+#[cfg(test)]
+fn tests_run_precompiled(_device: &wgpu::Device) -> bool {
+    #[cfg(target_os = "windows")]
+    return super::precompiled::runs_on_device(_device);
+    #[cfg(not(target_os = "windows"))]
+    false
+}
+
 pub(super) struct TextPipeline {
     /// The `nana-text` engine this painter lays paragraphs out through, and
     /// the one whose faces its rasterizer scales. One per process, so a
@@ -620,8 +631,7 @@ impl TextPipeline {
         _queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Self {
-        Self::try_with_atlas_limits_policy(device, format, GlyphAtlasLimits::default(), None, false)
-            .expect("text test pipeline")
+        Self::with_atlas_limits(device, format, GlyphAtlasLimits::default())
     }
 
     #[cfg(test)]
@@ -673,7 +683,7 @@ impl TextPipeline {
                 byte_budget,
             },
             Some(policy),
-            false,
+            tests_run_precompiled(device),
         )
         .expect("text test pipeline")
     }
@@ -684,8 +694,14 @@ impl TextPipeline {
         format: wgpu::TextureFormat,
         limits: GlyphAtlasLimits,
     ) -> Self {
-        Self::try_with_atlas_limits_policy(device, format, limits, None, false)
-            .expect("text test pipeline")
+        Self::try_with_atlas_limits_policy(
+            device,
+            format,
+            limits,
+            None,
+            tests_run_precompiled(device),
+        )
+        .expect("text test pipeline")
     }
 
     fn try_with_atlas_limits_policy(
@@ -1296,14 +1312,15 @@ impl TextPipeline {
                     && entry.scale_bits == raster.to_bits()
                     && entry.font_generation == self.font_generation
             })
-            .map(|(id, entry)| (id, entry.layout, entry.measured));
+            .map(|(id, entry)| (id, entry.layout, entry.measured, entry.extent));
         let mut laid_out: Option<Arc<TextLayout>> = None;
-        let (hash, measured_width, laid_out_height) = match (retained, &retained_paragraph) {
-            (Some((_, hash, measured)), _) => {
+        let (hash, measured_width, laid_out_height, extent) = match (retained, &retained_paragraph)
+        {
+            (Some((_, hash, measured, extent)), _) => {
                 if hash & PARAGRAPH_IS_RETAINED == 0 {
                     self.layout_hits += 1;
                 }
-                (hash, measured[0], measured[1])
+                (hash, measured[0], measured[1], extent)
             }
             // The Runtime's handle *is* the identity: two u32s of a
             // generational slot, never reissued at the same generation. No
@@ -1311,7 +1328,12 @@ impl TextPipeline {
             (None, Some(paragraph)) => {
                 self.retained_layouts_drawn += 1;
                 let (w, h) = measure(paragraph);
-                (retained_paragraph_id(paragraph.id), w, h)
+                (
+                    retained_paragraph_id(paragraph.id),
+                    w,
+                    h,
+                    line_extent(paragraph),
+                )
             }
             (None, None) => {
                 let fb = fallback?;
@@ -1319,8 +1341,9 @@ impl TextPipeline {
                     self.lay_out_fallback(content, fb, size, line_height, box_width, box_height);
                 let hash = unretained_paragraph_id(layout.id);
                 let (w, h) = measure(&layout);
+                let extent = line_extent(&layout);
                 laid_out = Some(layout);
-                (hash, w, h)
+                (hash, w, h, extent)
             }
         };
         // Vertical text is aligned inside its own layout, down the column's
@@ -1386,10 +1409,18 @@ impl TextPipeline {
         // Shadows and outlines reach past the glyphs by what they say.
         let pad_y = (size * 1.25 - line_height).max(0.0) + reach;
         let pad_x = size * 0.25 + reach;
+        // Across, that is where the lines are and not the box they are aligned
+        // in: a short label in a wide cell would otherwise reach into the next
+        // cell by its pad, and no two labels of a row of cells would share a
+        // draw. Glyphs presented on their own may leave their line, so a
+        // paragraph with any keeps the box.
+        let [left, right] = extent
+            .filter(|_| glyph_presentation.is_none())
+            .unwrap_or([0.0, bounds.width.max(measured_width)]);
         let ink = LogicalRect::from_xywh(
-            aligned[0] - pad_x,
+            aligned[0] + left - pad_x,
             aligned[1] - pad_y,
-            bounds.width.max(measured_width) + pad_x * 2.0,
+            right - left + pad_x * 2.0,
             laid_out_height + pad_y * 2.0,
         );
         // Where the paragraph starts, in the whole pixels its run row carries
@@ -1454,7 +1485,7 @@ impl TextPipeline {
         let index = alloc_run_slot(target);
         let epoch = self.placement_epoch();
         let reusable = retained
-            .map(|(id, _, _)| id)
+            .map(|(id, _, _, _)| id)
             .or_else(|| target.entries.lookup(entry_key))
             .filter(|id| {
                 target.entries.get(*id).is_some_and(|entry| {
@@ -1537,6 +1568,24 @@ impl TextPipeline {
         if let Some(entry) = target.entries.get_mut(entry) {
             entry.last_used = frame;
             entry.measured = [measured_width, laid_out_height];
+            entry.extent = extent;
+        }
+        // A batch is reordered on the word of `ink`, so in tests every label
+        // painted is held to it.
+        #[cfg(test)]
+        if glyph_presentation.is_none()
+            && let Some(built) = target.entries.get(entry)
+        {
+            for glyph in target.entries.instances(built) {
+                let Some([from, to]) = glyph.across() else {
+                    continue;
+                };
+                let [from, to] = [(whole[0] + from) / raster, (whole[0] + to) / raster];
+                assert!(
+                    from >= ink.x - 1.0 / raster && to <= ink.x + ink.width + 1.0 / raster,
+                    "a glyph of {content:?} covers {from}..{to}, outside {ink:?}"
+                );
+            }
         }
         // After the entry, so a paragraph that resolves to nothing does not
         // leave a row in the table nobody names.

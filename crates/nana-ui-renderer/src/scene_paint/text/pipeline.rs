@@ -550,6 +550,21 @@ pub(super) struct GlyphInstance {
 
 const _: () = assert!(std::mem::size_of::<GlyphInstance>() == 24);
 
+#[cfg(test)]
+impl GlyphInstance {
+    /// The columns the quad covers, from the run's origin; `None` when it
+    /// covers none.
+    pub(super) fn across(&self) -> Option<[f32; 2]> {
+        let width = self.dim & 0xffff;
+        (width > 0).then(|| {
+            [
+                self.origin[0] as f32,
+                (self.origin[0] + width as i32) as f32,
+            ]
+        })
+    }
+}
+
 /// One text draw's presentation. 48 bytes; see the module docs.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]

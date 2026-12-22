@@ -766,6 +766,35 @@ pub(super) fn measure(layout: &TextLayout) -> (f32, f32) {
     layout.physical_size()
 }
 
+/// The stretch of the paragraph's box its lines take up, left and right of the
+/// box's left edge, alignment included. `None` when the lines are not all the
+/// paragraph draws, or run down the page; the whole box then stands for it.
+pub(super) fn line_extent(layout: &TextLayout) -> Option<[f32; 2]> {
+    if layout.is_vertical()
+        || !layout.rubies.is_empty()
+        || !layout.emphasis.is_empty()
+        || !layout.labels.is_empty()
+        || !layout.objects.is_empty()
+    {
+        return None;
+    }
+    let lines = layout
+        .lines
+        .iter()
+        .map(|line| [line.bounds.x, line.bounds.x + line.bounds.width]);
+    // White space hanging past a line is in its runs, not in its bounds, and
+    // an underline goes on under it.
+    let runs = layout
+        .runs
+        .iter()
+        .map(|run| [run.origin_x_px, run.origin_x_px + run.advance_px]);
+    let [left, right] = lines.chain(runs).fold(
+        [f32::INFINITY, f32::NEG_INFINITY],
+        |[left, right], [a, b]| [left.min(a).min(b), right.max(a).max(b)],
+    );
+    (left.is_finite() && right.is_finite()).then_some([left, right])
+}
+
 pub(super) fn text_box_origin(
     bounds: LogicalRect,
     vertical: TextVerticalAlignment,

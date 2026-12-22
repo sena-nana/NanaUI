@@ -11034,6 +11034,76 @@ fn batch_merging_folds_non_overlapping_quads_across_text() {
     );
 }
 
+/// A row of touching cells, each with its own background and a short label,
+/// is one draw of quads and one of text: a label reaches as far as its line
+/// does, not as far as the box that fills its cell.
+#[test]
+fn labels_of_touching_cells_share_one_draw() {
+    let (device, queue) = test_device();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let id = |value: u64| StableNodeId::new(value).unwrap();
+    const CELLS: u64 = 6;
+    let paint = |align: nana_ui_core::TextAlignSpec| {
+        let mut children = Vec::new();
+        let mut nodes = Vec::new();
+        for index in 0..CELLS {
+            let x = index as f32 * 40.0;
+            let mut cell =
+                colored_quad_node(2 + index * 2, x, 0.0, 40.0, 24.0, [0.2, 0.3, 0.9, 1.0]);
+            cell.parent = Some(id(1));
+            cell.children = Arc::new(vec![id(3 + index * 2)]);
+            children.push(id(2 + index * 2));
+            let mut label = extracted_div(
+                3 + index * 2,
+                &[],
+                x,
+                4.0,
+                40.0,
+                16.0,
+                nana_ui_core::LayoutStyle {
+                    text_align: align,
+                    ..Default::default()
+                },
+                None,
+            );
+            label.parent = Some(id(2 + index * 2));
+            label.style = Arc::new(ComputedStyle::with(|s| {
+                s.color = Some([1.0, 1.0, 1.0, 1.0]);
+                s.font_size = 10.0;
+            }));
+            label.text = Some(TextContent { value: "7".into() });
+            nodes.push(cell);
+            nodes.push(label);
+        }
+        let mut root = colored_quad_node(1, 0.0, 0.0, 240.0, 24.0, [0.0, 0.0, 0.0, 1.0]);
+        root.children = Arc::new(children);
+        nodes.insert(0, root);
+        let mut scene = UiScene::new();
+        scene.apply_delta(nodes, []);
+        let viewport = ScenePaintViewport {
+            logical_size: [240.0, 24.0],
+            physical_size: [240, 24],
+            scale_factor: 1.0,
+            scene_origin: [0.0, 0.0],
+            target_origin: [0.0, 0.0],
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear: true,
+        };
+        let mut painter = SceneWgpuPainter::for_test(format);
+        let target = test_target(&device, format, 240, 24);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        painter
+            .paint_encoder(&scene, &mut encoder, &target, viewport, None, None)
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        painter.last_gpu_work().expect("encoded frame").draw_calls
+    };
+    use nana_ui_core::TextAlignSpec::{Center, Start};
+    for align in [Start, Center] {
+        assert_eq!(paint(align), 3, "{align:?}: cells, labels, blit");
+    }
+}
+
 #[test]
 fn open_text_run_survives_shape_cache_eviction() {
     let (device, queue) = test_device();
