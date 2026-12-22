@@ -87,6 +87,11 @@ fn hold_ticks(flag: &str) -> u32 {
     (seconds * 1000.0 / TICK.as_millis() as f32).ceil() as u32
 }
 
+/// The wall-clock cap: the fixtures' own, and the hold before them.
+fn max_ticks() -> u32 {
+    MAX_TICKS + hold_ticks("--hold-forward")
+}
+
 fn report(value: serde_json::Value) {
     println!("{value}");
     let _ = std::io::stdout().flush();
@@ -370,7 +375,7 @@ impl RuntimeProgram for Probe {
     ) -> Result<(Self, Vec<Message>), Infallible> {
         let context = context.clone();
         std::thread::spawn(move || {
-            for _ in 0..MAX_TICKS {
+            for _ in 0..max_ticks() {
                 std::thread::sleep(TICK);
                 context.dispatch(Message::Tick);
             }
@@ -400,7 +405,7 @@ impl RuntimeProgram for Probe {
         context: &RuntimeProgramContext<Message>,
     ) -> RuntimeProgramUpdate {
         self.ticks += 1;
-        if self.phase != Phase::Done && self.ticks >= MAX_TICKS {
+        if self.phase != Phase::Done && self.ticks >= max_ticks() {
             check(
                 "wall-clock-cap",
                 false,
@@ -408,7 +413,7 @@ impl RuntimeProgram for Probe {
             );
             return RuntimeProgramUpdate::exit();
         }
-        if self.ticks >= MAX_TICKS {
+        if self.ticks >= max_ticks() {
             // The tick thread stops here; a hold never outlives the cap.
             return RuntimeProgramUpdate::exit();
         }
