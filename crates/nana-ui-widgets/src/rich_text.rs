@@ -2360,7 +2360,7 @@ fn update_rich_text_pointer(
     rich_text_pointer(cx, target, x, y, RichPointerPhase::Move)
 }
 
-fn end_rich_text_pointer(
+pub(crate) fn end_rich_text_pointer(
     cx: &mut AppContext,
     document: DocumentId,
     pointer: u64,
