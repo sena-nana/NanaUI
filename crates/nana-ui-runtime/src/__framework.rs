@@ -16,6 +16,8 @@ use nana_ui_core::{
 
 pub use crate::components::TextSnippetSession;
 use crate::editor_overlay::{TextFoldViewState, TextHoverViewState};
+#[cfg(feature = "test-support")]
+pub use crate::world::product_frame::{FrameStats, bundled_face_shaper, product_frame};
 use crate::{
     AnimationId, AppContext, CommitReport, ComponentView, ComputedStyle, ContentParts, DocumentId,
     Entity, FrameworkError, InlineContent, LayoutBox, LayoutFrontierSeed, LayoutViewport,

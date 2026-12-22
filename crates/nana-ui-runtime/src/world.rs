@@ -8691,6 +8691,8 @@ mod mount_under_narrow_row;
 mod pending_causes;
 #[cfg(test)]
 mod placement_commit;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod product_frame;
 mod reflow_oracle;
 #[cfg(test)]
 mod tests;
