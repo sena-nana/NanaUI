@@ -4707,7 +4707,7 @@ fn readback_rgba(
     device
         .poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(10)),
+            timeout: Some(crate::test_gpu::draw_wait()),
         })
         .expect("text affine readback poll");
     let mapped = slice

@@ -1255,14 +1255,17 @@ mod tests {
         first
             .command(1, Some(&WebSurfaceCommand::Navigate(url.clone())))
             .expect("navigate first");
-        // The first surface of the process starts the browser itself.
+        // The first surface of the process starts the browser itself: ten
+        // seconds on a CI runner, more on a busy one.
         let start = Instant::now();
-        while frames.load(Ordering::Relaxed) == 0 && start.elapsed() < Duration::from_secs(15) {
+        while frames.load(Ordering::Relaxed) == 0 && start.elapsed() < Duration::from_secs(45) {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(
             frames.load(Ordering::Relaxed) > 0,
-            "expected captured frames"
+            "no frame in {:?}; the browser said {:?}",
+            start.elapsed(),
+            first.take_events()
         );
         drop(first);
         std::thread::sleep(Duration::from_millis(200));

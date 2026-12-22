@@ -1953,7 +1953,7 @@ impl TextTargetGpu {
             device
                 .poll(wgpu::PollType::Wait {
                     submission_index: None,
-                    timeout: Some(std::time::Duration::from_secs(15)),
+                    timeout: Some(crate::test_gpu::draw_wait()),
                 })
                 .expect("the copy completes");
             buffer

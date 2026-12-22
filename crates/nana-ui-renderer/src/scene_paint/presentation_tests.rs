@@ -135,7 +135,7 @@ fn readback(
     device
         .poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(10)),
+            timeout: Some(crate::test_gpu::draw_wait()),
         })
         .expect("presentation readback poll");
     let mapped = slice.get_mapped_range().expect("presentation readback map");

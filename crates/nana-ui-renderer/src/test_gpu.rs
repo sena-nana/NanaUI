@@ -183,6 +183,14 @@ fn shared_adapter() -> &'static wgpu::Adapter {
         .1
 }
 
+/// How long a test waits for one submission. A software adapter translates a
+/// shader inside the first draw that uses it: one draw of WARP's takes ten
+/// seconds on a CI runner, more on a busy one.
+pub(crate) fn draw_wait() -> std::time::Duration {
+    let software = shared_adapter().get_info().device_type == wgpu::DeviceType::Cpu;
+    std::time::Duration::from_secs(if software { 90 } else { 15 })
+}
+
 /// The process-wide test device as the GPU contract sees it.
 pub(crate) fn context() -> GpuContext {
     static CONTEXT: OnceLock<GpuContext> = OnceLock::new();
