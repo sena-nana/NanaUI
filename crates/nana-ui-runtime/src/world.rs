@@ -1618,10 +1618,28 @@ impl UiWorld {
     /// moves when the child's baseline moves -- under `align-items:
     /// baseline`, and for an atom on a line of an ordinary block.
     fn is_fixed_metric_boundary(&self, id: StableNodeId) -> bool {
+        self.is_fixed_metric_boundary_from(id, &mut |node| self.atom_baseline_reads_content(node))
+    }
+
+    fn is_fixed_metric_boundary_cached(
+        &self,
+        id: StableNodeId,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        self.is_fixed_metric_boundary_from(id, &mut |node| {
+            self.atom_baseline_reads_content_reusing_cache(node, cache)
+        })
+    }
+
+    fn is_fixed_metric_boundary_from(
+        &self,
+        id: StableNodeId,
+        atom_baseline_reads_content: &mut impl FnMut(StableNodeId) -> bool,
+    ) -> bool {
         let Some(record) = self.nodes.get(id) else {
             return false;
         };
-        if !self.fixed_border(id, record) || self.atom_baseline_reads_content(id) {
+        if !self.fixed_border(id, record) || atom_baseline_reads_content(id) {
             return false;
         }
         if let Some(parent) = record.hierarchy.parent
@@ -5297,6 +5315,36 @@ impl UiWorld {
         Some(self.presented_layout_style(id, record))
     }
 
+    /// [`Self::layout_style`] memoized for one read-only layout pass.
+    fn layout_style_cached(
+        &self,
+        id: StableNodeId,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> Option<Arc<nana_ui_core::LayoutStyle>> {
+        use std::collections::hash_map::Entry;
+
+        match cache.entry(id) {
+            Entry::Occupied(entry) => Some(Arc::clone(entry.get())),
+            Entry::Vacant(entry) => {
+                let style = self.layout_style(id)?;
+                entry.insert(Arc::clone(&style));
+                Some(style)
+            }
+        }
+    }
+
+    /// Use an ancestor style already in `cache`, without retaining a miss.
+    fn layout_style_reusing_cache(
+        &self,
+        id: StableNodeId,
+        cache: &NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> Option<Arc<nana_ui_core::LayoutStyle>> {
+        cache
+            .get(&id)
+            .map(Arc::clone)
+            .or_else(|| self.layout_style(id))
+    }
+
     /// Layout style after presence, overlay, menu and motion presentation.
     ///
     /// An ordinary mounted box in a world without any of the features that
@@ -7074,6 +7122,7 @@ impl UiWorld {
         let mut constraint_seen = NodeSet::default();
         let mut context_seen = NodeSet::default();
         let mut context_parents: NodeMap<LayoutDependencyFootprint> = NodeMap::default();
+        let mut layout_styles: NodeMap<Arc<nana_ui_core::LayoutStyle>> = NodeMap::default();
         let mut pending = VecDeque::new();
 
         for seed in seeds {
@@ -7119,7 +7168,7 @@ impl UiWorld {
                 // to the line it sits on, whatever its size: what it holds
                 // moves that baseline.
                 let has_definite_size = self.fixed_border(parent, parent_record)
-                    && !self.atom_baseline_reads_content(parent);
+                    && !self.atom_baseline_reads_content_cached(parent, &mut layout_styles);
                 // A fixed inline-block is an atomic box. Inner metrics
                 // stop at its border; the outer inline formatting
                 // context does not reflow.
@@ -7170,8 +7219,9 @@ impl UiWorld {
                         matches!(parent_record.kind.as_ref(), NodeKind::Document);
                     let exports_size = force_all || axes.intersects(upward);
                     // Unchanged fixed border: do not replay the parent.
-                    let inner_fixed =
-                        edge_structural && !exports_size && self.is_fixed_metric_boundary(node);
+                    let inner_fixed = edge_structural
+                        && !exports_size
+                        && self.is_fixed_metric_boundary_cached(node, &mut layout_styles);
                     if !inner_fixed
                         && (!edge_structural || (!parent_is_document && !has_definite_size))
                     {

@@ -296,25 +296,74 @@ impl UiWorld {
     /// bottom margin edge, whatever they hold. Native paragraph atoms are
     /// not counted: the paragraph reads their metrics after layout.
     pub(crate) fn atom_baseline_reads_content(&self, id: StableNodeId) -> bool {
+        let Some(style) = self.layout_style(id) else {
+            return false;
+        };
+        self.atom_baseline_reads_content_from(id, style, &mut |parent| self.layout_style(parent))
+    }
+
+    /// [`Self::atom_baseline_reads_content`] sharing ancestor styles for one
+    /// read-only layout pass.
+    pub(super) fn atom_baseline_reads_content_cached(
+        &self,
+        id: StableNodeId,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        let Some(style) = self.layout_style_cached(id, cache) else {
+            return false;
+        };
+        self.atom_baseline_reads_content_cached_from(id, style, cache)
+    }
+
+    /// Read the starting node through existing cache entries without adding
+    /// it on a miss; its ancestors still fill the pass cache.
+    pub(super) fn atom_baseline_reads_content_reusing_cache(
+        &self,
+        id: StableNodeId,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        let Some(style) = self.layout_style_reusing_cache(id, cache) else {
+            return false;
+        };
+        self.atom_baseline_reads_content_cached_from(id, style, cache)
+    }
+
+    fn atom_baseline_reads_content_cached_from(
+        &self,
+        id: StableNodeId,
+        style: Arc<nana_ui_core::LayoutStyle>,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        self.atom_baseline_reads_content_from(id, style, &mut |parent| {
+            self.layout_style_cached(parent, cache)
+        })
+    }
+
+    fn atom_baseline_reads_content_from(
+        &self,
+        mut id: StableNodeId,
+        mut style: Arc<nana_ui_core::LayoutStyle>,
+        parent_style_of: &mut impl FnMut(StableNodeId) -> Option<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
         // Up the ancestors, one at a time: each step either answers or asks
         // the same of the parent.
-        let mut id = id;
         loop {
-            let Some(style) = self.layout_style(id) else {
-                return false;
-            };
             if self.inline_parent(id).is_some() || self.aligns_by_bottom_edge(id, &style) {
                 return false;
-            }
-            if self.aligns_by_first_baseline(id) {
-                return true;
             }
             let Some(parent) = self.parent_id(id) else {
                 return false;
             };
-            let Some(parent_style) = self.layout_style(parent) else {
+            let Some(parent_style) = parent_style_of(parent) else {
                 return false;
             };
+            if parent_style
+                .display
+                .is_some_and(|display| display.is_flex_container() || display.is_grid_container())
+                && Self::aligns_by_first_baseline_in(&style, &parent_style)
+            {
+                return true;
+            }
             // Any in-flow item of a flex or grid container can be the one it
             // takes its baseline from (#394).
             let reads_parent = if parent_style
@@ -337,6 +386,7 @@ impl UiWorld {
                 return false;
             }
             id = parent;
+            style = parent_style;
         }
     }
 
@@ -354,12 +404,18 @@ impl UiWorld {
         parent
             .display
             .is_some_and(|display| display.is_flex_container() || display.is_grid_container())
-            && self.layout_style(id).is_some_and(|style| {
-                !style.position.is_out_of_flow()
-                    && !style.omits_box()
-                    && style.resolved_align_self(parent.align_items)
-                        == nana_ui_core::AlignSpec::Baseline
-            })
+            && self
+                .layout_style(id)
+                .is_some_and(|style| Self::aligns_by_first_baseline_in(&style, &parent))
+    }
+
+    fn aligns_by_first_baseline_in(
+        style: &nana_ui_core::LayoutStyle,
+        parent: &nana_ui_core::LayoutStyle,
+    ) -> bool {
+        !style.position.is_out_of_flow()
+            && !style.omits_box()
+            && style.resolved_align_self(parent.align_items) == nana_ui_core::AlignSpec::Baseline
     }
 
     /// Whether `id` lays out a line box of its own: text of its own, or a
