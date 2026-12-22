@@ -961,6 +961,7 @@ pub fn install_number_input_capabilities(caps: &mut CapabilityRegistry) {
         on_stepper: NumberInput::on_stepper,
     });
     caps.add_edit_canceller(NumberInput::cancel_focused);
+    caps.add_pre_barrier_escape(NumberInput::cancel_scrub_on_escape);
 }
 
 static NUMBER_INPUT_POINTER_OPS: PointerOps = PointerOps {

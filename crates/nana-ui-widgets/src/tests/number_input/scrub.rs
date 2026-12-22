@@ -261,7 +261,6 @@ fn a_continuous_field_drags_on_its_step_grid() {
 }
 
 #[test]
-#[ignore = "suspected regression: since 1c2a7bc91 nothing calls NumberInput::cancel_scrub_on_escape"]
 fn escape_puts_a_drag_back_without_a_commit() {
     let mut f = Field::new(NumberInput::new(10.0).range(0.0, 1000.0));
     f.down(12.0);
