@@ -80,3 +80,24 @@ fn rich_text_editor_behavior_registers_note_scroll_hook() {
     let applied = cx.read(editor, |view| view.scroll_offset).unwrap();
     assert_eq!(applied, target);
 }
+
+#[cfg(feature = "syntax-highlighting")]
+#[test]
+fn registering_twice_keeps_the_presenter_the_application_chose() {
+    let mut cx = AppContext::new();
+    cx.register_presenter(Box::new(TextPresenterFn::new(
+        HIGHLIGHT_PRESENTER,
+        |_: &str, _: &HighlightRequest| Vec::new(),
+    )))
+    .unwrap();
+    register_capabilities(&mut cx);
+    assert!(
+        cx.install(&HighlightPresentation).is_err(),
+        "the application's presenter still holds the name"
+    );
+
+    let mut cx = AppContext::new();
+    register_capabilities(&mut cx);
+    register_capabilities(&mut cx);
+    assert!(cx.world().has_presenter(HIGHLIGHT_PRESENTER));
+}

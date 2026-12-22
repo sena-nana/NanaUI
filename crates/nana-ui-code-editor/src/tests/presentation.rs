@@ -697,7 +697,6 @@ impl TextShaper for FunctionalShaper {
 
 #[cfg(feature = "syntax-highlighting")]
 #[test]
-#[ignore = "suspected regression: since 1c2a7bc91 nothing installs HighlightPresentation"]
 fn new_context_installs_the_official_highlight_presenter() {
     let mut context = crate::tests::context();
     assert!(

@@ -72,7 +72,7 @@ mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生
 
 带语言的代码围栏交给一个已登记的 `TextPresenter` 着色，默认找 `HIGHLIGHT_PRESENTER`（`"highlight"`）。`code_presenter(name)` 换成别的名字。presenter 拿到围栏正文和带语言的 `HighlightRequest`，返回字节区间的 `TextSpan`，每段按主题角色上色，换主题跟着变。越界、重叠或不在字符边界上的区间会被裁掉。没有登记对应 presenter 时，围栏保持单色；之后再登记，下一次绘制就上色。需要替换已登记的名字（例如全局接管 `"highlight"`）时，用 `AppContext::replace_presenter`（或 `UiWorld::replace_presenter`）。
 
-核心运行时不绑定语法库。应用可以用 `TextPresenterFn::new(name, |text, request| spans)` 把自己的高亮函数包成 presenter，用 `AppContext::register_presenter` 登记。打开 `syntax-highlighting` 特性时，`AppContext::new` 已经装好基于 syntect 的 `HighlightPresentation`，围栏直接上色。
+核心运行时不绑定语法库。应用可以用 `TextPresenterFn::new(name, |text, request| spans)` 把自己的高亮函数包成 presenter，用 `AppContext::register_presenter` 登记。打开 `syntax-highlighting` 特性时，桌面宿主和 `nana_ui::runtime::register_builtins` 会装好基于 syntect 的 `HighlightPresentation`（已有同名 presenter 时保留原来的），围栏直接上色。
 
 `.code_actions(true)` 会给每个代码围栏加一条 28 px 高的标题条：右侧有 Copy 按钮，`mermaid`、`mmd`、`svg`、`html` 这类可预览语言另有 Preview 按钮；文案由 `.copy_label(..)` / `.preview_label(..)` 改，默认 `"Copy"` / `"Preview"`。按钮点击只发 `RichTextEvent::CodeCopyRequested` / `CodePreviewRequested`，携带块序号、语言和源文本，复制和预览仍由应用决定。默认关闭。
 

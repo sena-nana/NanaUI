@@ -64,12 +64,21 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
 }
 
 /// Register code-editor and rich-text-editor component descriptors and runtime capabilities on `cx`.
+///
+/// With `syntax-highlighting` this also installs [`HighlightPresentation`],
+/// unless `cx` already has a presenter of that name.
 pub fn register_capabilities(cx: &mut nana_ui_runtime::AppContext) {
     cx.register_component_descriptors(CODE_EDITOR_COMPONENTS);
     let caps = nana_ui_runtime::__framework::cx_capabilities_mut(cx);
     caps.set_code_editor_ops(&text_edit::code_intel::CODE_EDITOR_OPS);
     caps.set_rich_editor_ops(&rich_text_editor::RICH_EDITOR_OPS);
     caps.set_note_rich_editor_scroll(RichTextEditor::note_scroll);
+    // A host registers once and its application may again.
+    #[cfg(feature = "syntax-highlighting")]
+    if !cx.world().has_presenter(HIGHLIGHT_PRESENTER) {
+        cx.install(&HighlightPresentation)
+            .expect("default highlight presenter");
+    }
 }
 
 #[cfg(test)]
