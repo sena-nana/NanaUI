@@ -444,40 +444,42 @@ fn gaussian(plane: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     if sigma <= 0.0 {
         return plane.to_vec();
     }
-    let reach = (sigma * 3.0).ceil() as isize;
-    let mut kernel: Vec<f32> = (-reach..=reach)
+    let reach = (sigma * 3.0).ceil() as usize;
+    let mut kernel: Vec<f32> = (-(reach as isize)..=reach as isize)
         .map(|offset| (-(offset * offset) as f32 / (2.0 * sigma * sigma)).exp())
         .collect();
     let sum: f32 = kernel.iter().sum();
     kernel.iter_mut().for_each(|weight| *weight /= sum);
+    // One weight at a time over a whole row, not one pixel at a time over the
+    // kernel: the edges are cut once a weight and the inner loop is a plain
+    // multiply-add over slices, which vectorizes at `opt-level = 3` (not in
+    // the size-optimized `dist`). Each pixel sums its weights in kernel order.
     let mut across = vec![0f32; w * h];
-    for y in 0..h {
-        let row = &plane[y * w..(y + 1) * w];
-        for x in 0..w {
-            let mut value = 0.0;
-            for (index, weight) in kernel.iter().enumerate() {
-                let at = x as isize + index as isize - reach;
-                if at >= 0 && (at as usize) < w {
-                    value += row[at as usize] * weight;
-                }
+    for (row, sums) in plane.chunks_exact(w).zip(across.chunks_exact_mut(w)) {
+        for (index, &weight) in kernel.iter().enumerate() {
+            let (skip, lead) = (index.saturating_sub(reach), reach.saturating_sub(index));
+            if skip < w && lead < w {
+                add_scaled(&mut sums[lead..], &row[skip..], weight);
             }
-            across[y * w + x] = value;
         }
     }
     let mut out = vec![0f32; w * h];
-    for x in 0..w {
-        for y in 0..h {
-            let mut value = 0.0;
-            for (index, weight) in kernel.iter().enumerate() {
-                let at = y as isize + index as isize - reach;
-                if at >= 0 && (at as usize) < h {
-                    value += across[at as usize * w + x] * weight;
-                }
-            }
-            out[y * w + x] = value;
+    for (y, sums) in out.chunks_exact_mut(w).enumerate() {
+        for (index, &weight) in kernel.iter().enumerate() {
+            let Some(at) = (y + index).checked_sub(reach).filter(|at| *at < h) else {
+                continue;
+            };
+            add_scaled(sums, &across[at * w..(at + 1) * w], weight);
         }
     }
     out
+}
+
+/// Adds `values * weight` to `sums`, as far as both go.
+fn add_scaled(sums: &mut [f32], values: &[f32], weight: f32) {
+    for (sum, value) in sums.iter_mut().zip(values) {
+        *sum += value * weight;
+    }
 }
 
 /// Write one pixel of [`GlyphImageFormat::SubpixelRgb`] from its subpixel
@@ -527,6 +529,48 @@ mod tests {
                     size_from_bits(size_bits(physical)),
                     physical,
                     "{size} at {scale} must not drift through the raster bucket"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_blur_sums_each_pixel_in_kernel_order_to_the_bit() {
+        // The definition, a pixel at a time: what lies off the plane is zero.
+        fn reference(plane: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+            let reach = (sigma * 3.0).ceil() as isize;
+            let weights: Vec<f32> = (-reach..=reach)
+                .map(|offset| (-(offset * offset) as f32 / (2.0 * sigma * sigma)).exp())
+                .collect();
+            let total: f32 = weights.iter().sum();
+            let pass = |from: &[f32], dx: isize, dy: isize| -> Vec<f32> {
+                (0..w * h)
+                    .map(|at| {
+                        let (x, y) = ((at % w) as isize, (at / w) as isize);
+                        let mut sum = 0.0;
+                        for (offset, weight) in (-reach..=reach).zip(&weights) {
+                            let (x, y) = (x + dx * offset, y + dy * offset);
+                            if (0..w as isize).contains(&x) && (0..h as isize).contains(&y) {
+                                sum += from[y as usize * w + x as usize] * (weight / total);
+                            }
+                        }
+                        sum
+                    })
+                    .collect()
+            };
+            pass(&pass(plane, 1, 0), 0, 1)
+        }
+
+        // Down to planes narrower than the kernel, which reaches past both edges.
+        for (w, h) in [(1usize, 1usize), (3, 17), (17, 3), (23, 19)] {
+            let plane: Vec<f32> = (0..w * h).map(|at| (at * 97 % 256) as f32).collect();
+            for sigma in [0.25f32, 1.0, 2.7, 4.0] {
+                let bits =
+                    |plane: Vec<f32>| plane.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+                assert_eq!(
+                    bits(gaussian(&plane, w, h, sigma)),
+                    bits(reference(&plane, w, h, sigma)),
+                    "{w}x{h} at deviation {sigma}"
                 );
             }
         }
