@@ -30,3 +30,4 @@ serde_json.workspace = true
 
 [dev-dependencies]
 nana-ui-core = { workspace = true, features = ["test-support"] }
+nana-ui-runtime = { workspace = true, features = ["test-support"] }
