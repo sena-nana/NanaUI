@@ -96,20 +96,22 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.observe_passthrough_pointer(event_loop, id, None);
         }
         self.sync_input_region(id);
-        let native_handled = self.window_contexts.get(&id).is_some_and(|host| {
-            matches!(
-                host.interaction.last_outcome(),
-                nana_ui_platform::InputRegionOutcome::NativeApplied { .. }
-            )
-        });
+        let native_shape = self
+            .window_contexts
+            .get(&id)
+            .is_some_and(|host| host.interaction.owns_input_shape());
         let enabled = match mode {
             MousePassthroughMode::Off => false,
             MousePassthroughMode::Passthrough => true,
-            // Native OS shaped input regions (`ShapeInput` / `wl_region`) handle
-            // holes without disabling whole-window hit-testing; platforms without
-            // native transparent holes (`ForwardFallback`) retain #49 sampling.
-            MousePassthroughMode::Forward => !native_handled,
+            // A native input shape (`ShapeInput` / `wl_region`) has the holes
+            // in it; without one the whole window passes through until the
+            // host's sampling finds the pointer over content (#49).
+            MousePassthroughMode::Forward => !native_shape,
         };
+        if native_shape {
+            // `wl_surface.set_input_region` takes effect with the next commit.
+            self.request_redraw(id);
+        }
         self.apply_os_mouse_passthrough(event_loop, id, enabled, true)
     }
 
@@ -128,13 +130,22 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             return Ok(());
         }
-        let result = self
-            .mutate_native_style(id, |window| {
+        let native_shape = self
+            .window_contexts
+            .get(&id)
+            .is_some_and(|host| host.interaction.owns_input_shape());
+        let result = if native_shape {
+            // The region applied for this mode is the window's input shape;
+            // winit's request would replace it with a full or an empty one.
+            Ok(())
+        } else {
+            self.mutate_native_style(id, |window| {
                 window
                     .set_cursor_hittest(!enabled)
                     .map_err(window_request_error)
             })
-            .unwrap_or(Err(nana_ui_renderer::WindowError::WindowClosed));
+            .unwrap_or(Err(nana_ui_renderer::WindowError::WindowClosed))
+        };
         let applied_enabled = if result.is_ok() {
             if let Some(host) = self.window_contexts.get_mut(&id) {
                 host.os_mouse_passthrough = enabled;
@@ -196,7 +207,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     pub(super) fn samples_forward_passthrough(&self, id: WindowId, host: &WindowContext) -> bool {
-        host.passthrough_mode == MousePassthroughMode::Forward
+        host.host_forwards_pointer()
             && host.os_mouse_passthrough
             // The sample only asks where the cursor is, not what is on top or
             // whether the window is shown; skip occluded and hidden windows so
@@ -350,7 +361,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return false;
         };
         forward_pointer_action(
-            host.passthrough_mode,
+            host.host_forwards_pointer(),
             host.os_mouse_passthrough,
             false,
             false,
@@ -363,18 +374,24 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
         event: &WinitWindowEvent,
     ) -> ForwardPointerAction {
-        let (mode, os_passthrough) = match self.window_contexts.get(&id) {
-            Some(host) => (host.passthrough_mode, host.os_mouse_passthrough),
+        let (forwards, os_passthrough) = match self.window_contexts.get(&id) {
+            Some(host) => (host.host_forwards_pointer(), host.os_mouse_passthrough),
             None => return ForwardPointerAction::Dispatch,
         };
         let gesture_active = self.forward_gesture_active(id);
-        let hits_content = mode == MousePassthroughMode::Forward
+        let hits_content = forwards
             && !os_passthrough
             && !gesture_active
             && forward_pointer_event(event)
             && !matches!(event, WinitWindowEvent::PointerLeft { .. })
             && self.forward_hits_content(id);
-        forward_pointer_action(mode, os_passthrough, hits_content, gesture_active, event)
+        forward_pointer_action(
+            forwards,
+            os_passthrough,
+            hits_content,
+            gesture_active,
+            event,
+        )
     }
 
     pub(in crate::scene_host) fn restore_forward_passthrough(
@@ -400,9 +417,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if !was_active || self.forward_gesture_active(id) {
             return;
         }
-        let active_forward = self.window_contexts.get(&id).is_some_and(|host| {
-            host.passthrough_mode == MousePassthroughMode::Forward && !host.os_mouse_passthrough
-        });
+        let active_forward = self
+            .window_contexts
+            .get(&id)
+            .is_some_and(|host| host.host_forwards_pointer() && !host.os_mouse_passthrough);
         if !active_forward {
             return;
         }
@@ -430,9 +448,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
     ) {
         self.observe_passthrough_pointer(event_loop, id, None);
-        if self.window_contexts.get(&id).is_some_and(|host| {
-            host.passthrough_mode == MousePassthroughMode::Forward && !host.os_mouse_passthrough
-        }) {
+        if self
+            .window_contexts
+            .get(&id)
+            .is_some_and(|host| host.host_forwards_pointer() && !host.os_mouse_passthrough)
+        {
             // The pointer was over content; what it held there ends with it,
             // as when it moves off to transparent space.
             self.restore_forward_passthrough(event_loop, id);

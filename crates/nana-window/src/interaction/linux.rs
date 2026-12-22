@@ -14,7 +14,6 @@ const XSHAPE_INPUT: c_int = 2;
 pub(super) struct BackendState {
     xfixes_ready: Option<bool>,
     wayland: Option<WaylandCompositor>,
-    pointer_captured: bool,
 }
 
 #[derive(Debug)]
@@ -35,9 +34,10 @@ impl BackendState {
     pub(super) fn set_pointer_captured<W: HasWindowHandle + ?Sized>(
         &mut self,
         _window: &W,
-        captured: bool,
+        _captured: bool,
     ) {
-        self.pointer_captured = captured;
+        // A pressed pointer is grabbed by its surface on X11 and Wayland, so a
+        // region change never takes a running gesture away.
     }
 
     pub(super) fn apply<W: HasWindowHandle + HasDisplayHandle + ?Sized>(
@@ -92,10 +92,7 @@ impl BackendState {
             };
         }
 
-        if mode == MousePassthroughMode::Off
-            && !self.pointer_captured
-            && is_full_window_client(snapshot)
-        {
+        if mode == MousePassthroughMode::Off && covers_whole_window(snapshot) {
             // Normal opaque single-client window: reset ShapeInput to default window bounds.
             unsafe {
                 (xfixes.XFixesSetWindowShapeRegion)(display, window, XSHAPE_INPUT, 0, 0, 0);
@@ -104,7 +101,7 @@ impl BackendState {
             return InputRegionOutcome::WholeWindow { passthrough: false };
         }
 
-        if mode == MousePassthroughMode::Passthrough && !self.pointer_captured {
+        if mode == MousePassthroughMode::Passthrough {
             let region = unsafe { (xfixes.XFixesCreateRegion)(display, std::ptr::null_mut(), 0) };
             unsafe {
                 (xfixes.XFixesSetWindowShapeRegion)(display, window, XSHAPE_INPUT, 0, 0, region);
@@ -155,10 +152,7 @@ impl BackendState {
             };
         };
 
-        if mode == MousePassthroughMode::Off
-            && !self.pointer_captured
-            && is_full_window_client(snapshot)
-        {
+        if mode == MousePassthroughMode::Off && covers_whole_window(snapshot) {
             // Opcode 5 on wl_surface = set_input_region(?object). Null clears to full surface.
             let mut arg = wayland_sys::common::wl_argument {
                 o: std::ptr::null(),
@@ -202,7 +196,7 @@ impl BackendState {
         }
 
         let mut rect_count = 0usize;
-        if mode != MousePassthroughMode::Passthrough || self.pointer_captured {
+        if mode != MousePassthroughMode::Passthrough {
             for rect in &snapshot.rects {
                 if rect.class == NativeHitTestClass::PassThrough {
                     continue;
@@ -237,7 +231,7 @@ impl BackendState {
             (lib.wl_display_flush)(display.as_ptr().cast());
         }
 
-        if mode == MousePassthroughMode::Passthrough && !self.pointer_captured {
+        if mode == MousePassthroughMode::Passthrough {
             InputRegionOutcome::WholeWindow { passthrough: true }
         } else {
             InputRegionOutcome::NativeApplied { rect_count }
@@ -491,7 +485,12 @@ fn bind_wl_compositor(
     })
 }
 
-fn is_full_window_client(snapshot: &InputRegionSnapshot) -> bool {
+/// Whether an `Off` window takes its default, whole-window shape: before the
+/// document's first snapshot, or when one client rect covers the window.
+fn covers_whole_window(snapshot: &InputRegionSnapshot) -> bool {
+    if snapshot.revision == 0 {
+        return true;
+    }
     if snapshot.rects.len() != 1 {
         return false;
     }
@@ -507,7 +506,7 @@ fn is_full_window_client(snapshot: &InputRegionSnapshot) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_full_window_client;
+    use super::covers_whole_window;
     use nana_ui_platform::{InputRegionRect, InputRegionSnapshot, NativeHitTestClass};
 
     #[test]
@@ -526,7 +525,7 @@ mod tests {
             capped: false,
             source_rect_count: 1,
         };
-        assert!(is_full_window_client(&full_client));
+        assert!(covers_whole_window(&full_client));
 
         // A PassThrough root with one smaller Client pill has rects.len() == 1
         // and must NOT reset OS ShapeInput / wl_region to the whole window.
@@ -540,7 +539,7 @@ mod tests {
             }],
             ..full_client.clone()
         };
-        assert!(!is_full_window_client(&smaller_pill));
+        assert!(!covers_whole_window(&smaller_pill));
 
         let full_drag = InputRegionSnapshot {
             rects: vec![InputRegionRect {
@@ -552,6 +551,9 @@ mod tests {
             }],
             ..full_client
         };
-        assert!(!is_full_window_client(&full_drag));
+        assert!(!covers_whole_window(&full_drag));
+
+        // No document yet: an empty default snapshot is not an empty region.
+        assert!(covers_whole_window(&InputRegionSnapshot::default()));
     }
 }

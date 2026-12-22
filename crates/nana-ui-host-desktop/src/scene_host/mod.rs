@@ -202,6 +202,16 @@ struct WindowContext {
     popup: Option<popup::PopupSession>,
 }
 
+impl WindowContext {
+    /// Whether the host stands in for the system in `Forward`: it samples the
+    /// pointer and toggles whole-window hit-testing as content comes under it.
+    /// A window whose native input shape already has the holes needs neither.
+    fn host_forwards_pointer(&self) -> bool {
+        self.passthrough_mode == MousePassthroughMode::Forward
+            && !self.interaction.owns_input_shape()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ShadowBody {
     revision: nana_ui_scene::SceneChangeStamp,

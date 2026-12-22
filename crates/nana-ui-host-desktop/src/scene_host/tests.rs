@@ -1469,28 +1469,30 @@ fn pointer_down_event() -> WinitWindowEvent {
 fn forward_passthrough_drops_down_until_hit_testing_recovers() {
     let down = pointer_down_event();
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Forward, true, true, false, &down),
+        forward_pointer_action(true, true, true, false, &down),
         ForwardPointerAction::IgnoreUntilRecovered,
     );
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Forward, true, true, true, &down),
+        forward_pointer_action(true, true, true, true, &down),
         ForwardPointerAction::IgnoreUntilRecovered,
     );
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Forward, false, true, false, &down),
+        forward_pointer_action(true, false, true, false, &down),
         ForwardPointerAction::Dispatch,
     );
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Forward, false, false, false, &down),
+        forward_pointer_action(true, false, false, false, &down),
         ForwardPointerAction::RestorePassthrough
     );
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Off, true, true, false, &down),
+        forward_pointer_action(false, true, true, false, &down),
         ForwardPointerAction::IgnoreUntilRecovered,
     );
+    // Off, or a native input shape that already has the holes: nothing here
+    // may take the event away or restore whole-window passthrough.
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Passthrough, true, true, false, &down),
-        ForwardPointerAction::IgnoreUntilRecovered,
+        forward_pointer_action(false, false, false, false, &down),
+        ForwardPointerAction::Dispatch,
     );
 }
 
@@ -1518,17 +1520,17 @@ fn forward_passthrough_keeps_active_gesture_across_transparent_gaps_and_leaves()
     };
     for event in [&moved, &left, &up] {
         assert_eq!(
-            forward_pointer_action(MousePassthroughMode::Forward, false, false, true, event),
+            forward_pointer_action(true, false, false, true, event),
             ForwardPointerAction::Dispatch,
             "active gesture must not restore passthrough mid-gesture: {event:?}"
         );
     }
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Forward, false, false, false, &moved),
+        forward_pointer_action(true, false, false, false, &moved),
         ForwardPointerAction::RestorePassthrough
     );
     assert_eq!(
-        forward_pointer_action(MousePassthroughMode::Forward, false, false, false, &left),
+        forward_pointer_action(true, false, false, false, &left),
         ForwardPointerAction::RestorePassthrough
     );
 }
@@ -1582,7 +1584,7 @@ fn input_region_snapshot_drives_forward_passthrough_and_resize_single_authority(
     );
     assert_eq!(
         forward_pointer_action(
-            MousePassthroughMode::Forward,
+            true,
             false,
             snapshot.hits_interactive_or_chrome(4.0, 40.0),
             false,
@@ -1599,7 +1601,7 @@ fn input_region_snapshot_drives_forward_passthrough_and_resize_single_authority(
     );
     assert_eq!(
         forward_pointer_action(
-            MousePassthroughMode::Forward,
+            true,
             false,
             snapshot.hits_interactive_or_chrome(350.0, 200.0),
             false,

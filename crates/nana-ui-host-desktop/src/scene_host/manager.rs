@@ -736,7 +736,7 @@ pub(super) fn forward_pointer_event(event: &WinitWindowEvent) -> bool {
 }
 
 pub(super) fn forward_pointer_action(
-    mode: MousePassthroughMode,
+    forwards: bool,
     os_passthrough: bool,
     hits_content: bool,
     gesture_active: bool,
@@ -748,7 +748,7 @@ pub(super) fn forward_pointer_action(
     if os_passthrough {
         return ForwardPointerAction::IgnoreUntilRecovered;
     }
-    if mode != MousePassthroughMode::Forward {
+    if !forwards {
         return ForwardPointerAction::Dispatch;
     }
     if gesture_active {
