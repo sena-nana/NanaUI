@@ -63,32 +63,13 @@ pub fn overlay_connector_box(trigger: LayoutBox, surface: LayoutBox) -> Option<L
 }
 
 impl UiWorld {
-    /// Overlay children receive `position: fixed` only from [`Self::effective_layout_style`].
+    /// Overlay children receive `position: fixed` only from
+    /// [`Self::presented_layout_style`].
     pub(in crate::world) fn hit_motion_layout(
         &self,
         id: StableNodeId,
     ) -> Arc<nana_ui_core::LayoutStyle> {
-        if !self.has_layout_length_overlays()
-            && self.overlays_a11y.overlay_host_nodes.is_empty()
-            && self.invalidation.z_index_nodes == 0
-            && self.tree.detached_mounted.is_empty()
-            && !self.nodes.has_widget_visuals()
-            && self.overlays_a11y.triggered_overlays.is_empty()
-            && !self.has_visual_role(
-                crate::VisualRole::MENU_SURFACE
-                    .union(crate::VisualRole::MODAL_FRAME)
-                    .union(crate::VisualRole::LONE_TRAILING_SLOTS),
-            )
-        {
-            let record = self.record(id);
-            if record.mount == crate::MountState::Mounted
-                && !record.resolved_layout.omits_box()
-                && !record.resolved_layout.has_logical_box_edges()
-            {
-                return Arc::clone(&record.resolved_layout);
-            }
-        }
-        self.motion_layout(id, &self.effective_layout_style(id))
+        self.presented_layout_style(id, self.record(id))
     }
 
     pub(crate) fn first_hittable_overlay_descendant(

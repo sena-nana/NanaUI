@@ -5293,8 +5293,41 @@ impl UiWorld {
     /// Parked, detached, and inactive-overlay nodes match [`Self::layout_inputs`]:
     /// the returned style reports [`nana_ui_core::LayoutStyle::omits_box`].
     pub(crate) fn layout_style(&self, id: StableNodeId) -> Option<Arc<nana_ui_core::LayoutStyle>> {
-        self.contains(id)
-            .then(|| self.motion_layout(id, &self.effective_layout_style(id)))
+        let record = self.nodes.get(id)?;
+        Some(self.presented_layout_style(id, record))
+    }
+
+    /// Layout style after presence, overlay, menu and motion presentation.
+    ///
+    /// An ordinary mounted box in a world without any of the features that
+    /// can alter a layout style is already its own effective presentation:
+    /// its resolved style has no logical edges to re-land, overlays cannot
+    /// hide it or rewrite its flow, and no length track can change its
+    /// lengths. Returning the shared handle avoids assembling every such
+    /// style through the slow path.
+    fn presented_layout_style(
+        &self,
+        id: StableNodeId,
+        record: &NodeRecord,
+    ) -> Arc<nana_ui_core::LayoutStyle> {
+        if !self.has_layout_length_overlays()
+            && self.overlays_a11y.overlay_host_nodes.is_empty()
+            && self.invalidation.z_index_nodes == 0
+            && self.tree.detached_mounted.is_empty()
+            && !self.nodes.has_widget_visuals()
+            && self.overlays_a11y.triggered_overlays.is_empty()
+            && !self.has_visual_role(
+                crate::VisualRole::MENU_SURFACE
+                    .union(crate::VisualRole::MODAL_FRAME)
+                    .union(crate::VisualRole::LONE_TRAILING_SLOTS),
+            )
+            && record.mount == crate::MountState::Mounted
+            && !record.resolved_layout.omits_box()
+            && !record.resolved_layout.has_logical_box_edges()
+        {
+            return Arc::clone(&record.resolved_layout);
+        }
+        self.motion_layout(id, &self.effective_layout_style(id, record))
     }
 
     /// True when `effective_layout_style` for `parent`'s children reduces to
@@ -5346,8 +5379,11 @@ impl UiWorld {
             || !self.menu_branch_open(id)
     }
 
-    fn effective_layout_style(&self, id: StableNodeId) -> Arc<nana_ui_core::LayoutStyle> {
-        let record = self.record(id);
+    fn effective_layout_style(
+        &self,
+        id: StableNodeId,
+        record: &NodeRecord,
+    ) -> Arc<nana_ui_core::LayoutStyle> {
         let mut style = Arc::clone(&record.resolved_layout);
         if self.omits_layout_box(id) {
             Arc::make_mut(&mut style).hidden = true;
