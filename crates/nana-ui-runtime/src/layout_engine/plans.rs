@@ -663,19 +663,26 @@ impl ContainerPlan {
         container: StableNodeId,
         scope: &ScopeContext<'_>,
     ) -> Vec<u32> {
-        let children = scope.affected_children(container);
+        let mut indices = Vec::new();
+        self.extend_affected_entries(scope.affected_children(container), &mut indices);
+        indices.sort_unstable();
+        indices
+    }
+
+    /// Append the entry indices of `children`, recording the scan for the
+    /// deep-chain walk guards in test builds.
+    pub(super) fn extend_affected_entries(
+        &self,
+        children: &[StableNodeId],
+        indices: &mut Vec<u32>,
+    ) {
         #[cfg(test)]
         for _ in children {
             crate::world::page_origins::steps::step(
                 crate::world::page_origins::steps::Walk::PlanEntries,
             );
         }
-        let mut indices: Vec<u32> = children
-            .iter()
-            .filter_map(|&id| self.entry_index(id))
-            .collect();
-        indices.sort_unstable();
-        indices
+        indices.extend(children.iter().filter_map(|&id| self.entry_index(id)));
     }
 }
 

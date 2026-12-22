@@ -50,14 +50,11 @@ fn children_reaching_affected(
     plan: &ContainerPlan,
     scope: &ScopeContext<'_>,
 ) -> Vec<u32> {
-    let mut indices = plan.affected_entries(container, scope);
-    indices.extend(
-        scope
-            .reach
-            .children(container)
-            .iter()
-            .filter_map(|&child| plan.entry_index(child)),
-    );
+    let affected = scope.affected_children(container);
+    let reaching = scope.reach.children(container);
+    let mut indices = Vec::with_capacity(affected.len() + reaching.len());
+    plan.extend_affected_entries(affected, &mut indices);
+    indices.extend(reaching.iter().filter_map(|&child| plan.entry_index(child)));
     indices.sort_unstable();
     indices.dedup();
     indices
