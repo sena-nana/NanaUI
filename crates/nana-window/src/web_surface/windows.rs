@@ -1255,8 +1255,9 @@ mod tests {
         first
             .command(1, Some(&WebSurfaceCommand::Navigate(url.clone())))
             .expect("navigate first");
+        // The first surface of the process starts the browser itself.
         let start = Instant::now();
-        while frames.load(Ordering::Relaxed) == 0 && start.elapsed() < Duration::from_secs(5) {
+        while frames.load(Ordering::Relaxed) == 0 && start.elapsed() < Duration::from_secs(15) {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(
