@@ -243,7 +243,8 @@ impl Drop for Quiet {
 pub(super) struct Entered {
     pass: Pass,
     before: Running,
-    projection: Option<Arc<super::derived::SceneProjectionTables>>,
+    /// Weak, so that the pass finds the tables its own to write.
+    projection: Option<std::sync::Weak<super::derived::SceneProjectionTables>>,
     /// How many times the scene had recorded a change as the pass began.
     revision: u64,
     frame_plan: Option<Arc<FramePlan>>,
@@ -267,7 +268,7 @@ impl Entered {
         Self {
             pass,
             before,
-            projection: carried.projection.clone(),
+            projection: carried.projection.as_ref().map(Arc::downgrade),
             revision,
             frame_plan: carried.frame_plan.clone(),
             culling: carried.visibility.is_some(),
@@ -294,7 +295,9 @@ impl Entered {
         tally(|counts| {
             let counts = counts.pass(self.pass);
             counts.runs += 1;
-            let same = |entered: &Arc<_>| projection.is_some_and(|left| Arc::ptr_eq(left, entered));
+            let same = |entered: &std::sync::Weak<_>| {
+                projection.is_some_and(|left| std::ptr::eq(Arc::as_ptr(left), entered.as_ptr()))
+            };
             match &self.projection {
                 None => counts.projection.absent += 1,
                 Some(entered) if !same(entered) => counts.projection.dropped += 1,

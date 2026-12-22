@@ -1258,23 +1258,25 @@ impl VisibilityIndex {
             return;
         };
         let plan = Arc::clone(&self.plan);
-        for range in ranges {
-            self.refresh_range(scene, &plan, 1, 0, self.leaf, &range);
-        }
+        self.refresh_runs(scene, &plan, 1, 0, self.leaf, &ranges);
     }
 
-    fn refresh_range(
+    /// Computes again what lies in `runs`, which are in order and apart, in
+    /// one walk: what two of them have above them both is put together once.
+    fn refresh_runs(
         &mut self,
         scene: &UiScene,
         plan: &FramePlan,
         at: usize,
         start: usize,
         end: usize,
-        range: &std::ops::Range<usize>,
+        runs: &[std::ops::Range<usize>],
     ) {
-        if start >= range.end || end <= range.start {
+        let runs = &runs[runs.partition_point(|run| run.end <= start)..];
+        let runs = &runs[..runs.partition_point(|run| run.start < end)];
+        let Some(first) = runs.first() else {
             return;
-        }
+        };
         if end - start == 1 {
             let leaf_bound = match plan.operations.get(start) {
                 Some(RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id)) => {
@@ -1292,7 +1294,7 @@ impl VisibilityIndex {
             self.shifts[at] = [0.0, 0.0];
             return;
         }
-        if start >= range.start && end <= range.end {
+        if start >= first.start && end <= first.end {
             // Everything under here is about to be recomputed from the scene,
             // so a translation still owed to it has nothing left to translate.
             self.shifts[at] = [0.0, 0.0];
@@ -1300,8 +1302,8 @@ impl VisibilityIndex {
             self.push(at);
         }
         let mid = (start + end) / 2;
-        self.refresh_range(scene, plan, at * 2, start, mid, range);
-        self.refresh_range(scene, plan, at * 2 + 1, mid, end, range);
+        self.refresh_runs(scene, plan, at * 2, start, mid, runs);
+        self.refresh_runs(scene, plan, at * 2 + 1, mid, end, runs);
         self.bounds[at] = union_index(self.bounds[at * 2], self.bounds[at * 2 + 1]);
     }
 
@@ -1309,16 +1311,16 @@ impl VisibilityIndex {
     ///
     /// By the runs they occupy rather than one at a time: a node's primitives
     /// are consecutive in paint order and so are the nodes of a subtree, so a
-    /// delta that rebuilt a whole column is a handful of runs. One descent per
-    /// run against one per primitive is the difference between O(n) and
-    /// O(n log n) on the frame where everything changed.
+    /// delta that rebuilt a whole column is a handful of runs, and one walk
+    /// covers them all: O(n), and not O(n log n), on the frame where
+    /// everything changed.
     pub(super) fn update(&mut self, scene: &UiScene, changed: &[StableNodeId]) {
         #[cfg(any(test, feature = "test-counters"))]
         if !changed.is_empty() {
             super::derived_counts::culling_write(|writes| writes.update += 1);
         }
         // Collected first, and into one `Vec` for the whole update rather than
-        // one per node: the descent below needs `&mut self`, and the offsets
+        // one per node: the walk below needs `&mut self`, and the offsets
         // have to be sorted before they can be read as runs.
         let mut offsets = Vec::with_capacity(changed.len());
         for node in changed {
@@ -1331,19 +1333,15 @@ impl VisibilityIndex {
         }
         offsets.sort_unstable();
         let plan = Arc::clone(&self.plan);
-        let mut run = offsets[0]..offsets[0] + 1;
-        for offset in offsets.into_iter().skip(1) {
-            if offset == run.end {
-                run.end += 1;
-                continue;
+        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+        for offset in offsets {
+            match runs.last_mut() {
+                Some(run) if offset < run.end => {}
+                Some(run) if offset == run.end => run.end += 1,
+                _ => runs.push(offset..offset + 1),
             }
-            if offset == run.end - 1 {
-                continue;
-            }
-            self.refresh_range(scene, &plan, 1, 0, self.leaf, &run);
-            run = offset..offset + 1;
         }
-        self.refresh_range(scene, &plan, 1, 0, self.leaf, &run);
+        self.refresh_runs(scene, &plan, 1, 0, self.leaf, &runs);
     }
     /// Whether the scroll fast path has shifted this index since it was last
     /// derived from the scene.
@@ -1574,20 +1572,40 @@ impl UiScene {
     }
 
     /// [`Self::visible_operations`] with where the primitive of each is
-    /// held, into `out`, whose allocations are kept.
+    /// held, into `out`, whose allocations are kept -- and which is left as
+    /// it is, with its [`VisibleDraws::version`], if it holds them already.
     pub fn visible_draws(
         &self,
         viewport: SceneRect,
         out: &mut VisibleDraws,
     ) -> Result<(), FramePlanError> {
-        out.operations.clear();
-        out.handles.clear();
         let index = self.culling_index()?;
-        index.visible(viewport, &mut |range| {
-            out.operations
-                .extend_from_slice(&index.plan.operations[range.clone()]);
-            out.handles.extend_from_slice(&index.plan.handles[range]);
+        let was = std::mem::take(&mut out.ranges);
+        let mut ranges = std::mem::take(&mut out.spare);
+        ranges.clear();
+        index.visible(viewport, &mut |range| match ranges.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => ranges.push(range),
         });
+        let same = ranges == was
+            && out
+                .plan
+                .as_ref()
+                .is_some_and(|plan| Arc::ptr_eq(plan, &index.plan));
+        if !same {
+            out.version = next_primitive_revision();
+            out.operations.clear();
+            out.handles.clear();
+            for range in &ranges {
+                out.operations
+                    .extend_from_slice(&index.plan.operations[range.clone()]);
+                out.handles
+                    .extend_from_slice(&index.plan.handles[range.clone()]);
+            }
+            out.plan = Some(Arc::clone(&index.plan));
+        }
+        out.ranges = ranges;
+        out.spare = was;
         Ok(())
     }
 

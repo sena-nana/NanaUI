@@ -238,6 +238,11 @@ impl CompositorRegistry {
             .or_else(|| self.pending.get(&node).map(|pending| pending.transform))
     }
 
+    /// Whether a layer, or one about to be, is `node`'s.
+    pub(super) fn presents(&self, node: StableNodeId) -> bool {
+        self.layers.contains_key(&node) || self.pending.contains_key(&node)
+    }
+
     pub(super) fn has_presentation(&self) -> bool {
         !self.layers.is_empty() || !self.pending.is_empty()
     }

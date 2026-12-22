@@ -2120,16 +2120,6 @@ impl BinHash for TextVerticalAlignment {
     }
 }
 
-impl BinHash for ExtractedStyle {
-    #[inline]
-    fn bin_hash(&self, h: &mut HashAcc) {
-        self.layout.bin_hash(h);
-        self.text_horizontal_alignment.bin_hash(h);
-        self.text_vertical_alignment.bin_hash(h);
-        self.escapes_parent_clip.bin_hash(h);
-    }
-}
-
 impl BinHash for InheritedStyleExt {
     #[inline]
     fn bin_hash(&self, h: &mut HashAcc) {
@@ -3244,7 +3234,9 @@ pub(super) fn hash_layout_style_no_opacity(style: &LayoutStyle) -> u128 {
     h.finish()
 }
 
-pub(super) fn hash_extracted_non_placement(node: &ExtractedNode) -> u128 {
+/// `layout` is [`hash_layout_style_no_opacity`] of the node's own style, which
+/// its metadata keeps beside this.
+pub(super) fn hash_extracted_non_placement(node: &ExtractedNode, layout: u128) -> u128 {
     let mut h = HashAcc::new();
     h.mix(node.id.get());
     node.kind.bin_hash(&mut h);
@@ -3253,7 +3245,18 @@ pub(super) fn hash_extracted_non_placement(node: &ExtractedNode) -> u128 {
     node.overlay_visual_parent.bin_hash(&mut h);
     h.f32(node.scroll_offset.x);
     h.f32(node.scroll_offset.y);
-    node.source_style.bin_hash(&mut h);
+    let ExtractedStyle {
+        layout: style,
+        text_horizontal_alignment,
+        text_vertical_alignment,
+        escapes_parent_clip,
+    } = &node.source_style;
+    h.mix(layout as u64);
+    h.mix((layout >> 64) as u64);
+    style.opacity.bin_hash(&mut h);
+    text_horizontal_alignment.bin_hash(&mut h);
+    text_vertical_alignment.bin_hash(&mut h);
+    escapes_parent_clip.bin_hash(&mut h);
     node.style.bin_hash(&mut h);
     node.text.bin_hash(&mut h);
     node.text_metrics.bin_hash(&mut h);

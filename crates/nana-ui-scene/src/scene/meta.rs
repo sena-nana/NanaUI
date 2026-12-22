@@ -519,7 +519,7 @@ impl SceneNodeMeta {
 
         let style_no_opacity_hash = hash_layout_style_no_opacity(layout_style);
         let group_style_hash = hash_group_style(layout_style);
-        let non_placement_hash = hash_extracted_non_placement(node);
+        let non_placement_hash = hash_extracted_non_placement(node, style_no_opacity_hash);
 
         Self {
             id: node.id,

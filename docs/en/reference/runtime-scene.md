@@ -152,9 +152,13 @@ let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 
 - `UiScene::visible_draws(viewport, &mut draws)` gives the operations in view and the place of each one's primitive. `draw_primitive_at(handle)` reads the draw at a place directly.
 - `UiScene::draw_stamps().get(handle)` returns the primitive's `DrawStamp` as it is now. If two of them are equal, the primitive has the same geometry, position, transform, clips and compositing groups. `None` means the scene does not vouch for the primitive (a compositor layer is presenting it, for example), and a reader looks at it again every frame.
+- `UiScene::draws_changed(&mut cursor, &mut changed)` lists the places whose stamp has changed since the reader last asked, so it need not compare them all. A place may be listed twice, or no longer hold a primitive. `false` means the scene cannot say (the first time a reader asks, for another scene, or after a large change), and the reader should look at every primitive it shows. Primitives without a stamp are not listed and still need a look every frame.
+- `VisibleDraws::version()` stays the same while the operations in view are the same ones.
 - A place is given to another primitive once its own is removed, and all places may be renumbered after a page shrinks a lot. Compare stamps, not handles: no two writes ever get the same stamp.
 
-A box that has children and only changes colour does not void the projection tables. They go only when what the box hands its children changes: its box, clip, transform or branch. When the tables are built again, a row that comes out the same keeps its number, so moving one card does not make the cards beside it look changed.
+A box that has children and only changes colour does not void the projection tables. They go only when what the box hands its children changes: its box, clip, transform or branch.
+
+The projection tables have one row per node. A row stays in its place for as long as the node exists, and adding, removing or reordering other nodes does not move it. A delta only notes which rows are out of date (`StaleRows`). The next reader computes those rows again in place, with their subtrees and with the rows registered as reading them from elsewhere in the tree (an overlay and its `visual_parent`, for example). A row that comes out the same keeps its number. Moving one card therefore neither computes the cards beside it again nor makes them look changed. Frames in which the compositor presents an animation still compute every row.
 
 ## 4. Chart presentation clock
 

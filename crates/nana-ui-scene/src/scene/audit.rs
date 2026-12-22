@@ -105,6 +105,17 @@ impl UiScene {
         {
             panic!("retained projection tables disagree with a fresh build in {table}");
         }
+        // And the ones set aside, once the rows named stale since are filled
+        // again: nothing else of them may be behind.
+        if let Some((retired, stale)) = self.retired_projection()
+            && let Some(table) = self
+                .fill_projection(Some((*retired).clone()), stale)
+                .mismatch(&self.build_projection_tables(), |id| {
+                    self.primitives.get(&id).map(|held| held.build)
+                })
+        {
+            panic!("projection tables filled again disagree with a fresh build in {table}");
+        }
         let Some(plan) = self.derived_frame_plan() else {
             return;
         };

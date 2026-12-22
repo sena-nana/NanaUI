@@ -8779,6 +8779,8 @@ fn inline_gpu_delta_detects_payload_bounds_and_transition_changes() {
 #[cfg(debug_assertions)]
 mod change;
 mod classification;
+#[cfg(debug_assertions)]
+mod rows;
 
 /// A node first built while invisible holds the clips of the parent chain it
 /// was built under as inherited, so showing it later under a moved clipping
@@ -8907,14 +8909,9 @@ fn sparse_placement_matches_dense_and_cold_coordinates() {
         })
         .collect();
     let order = [3, 4, 2, 1, 5, 6, 7, 8].map(id);
-    let index = order
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(i, k)| (k, i))
-        .collect();
     let nodes = order.map(|k| scene.nodes[&k].clone());
-    let dense = scene.compute_placed_origins(&nodes.each_ref().map(AsRef::as_ref), &index);
+    let tables = scene.fill_projection(None, super::rows::StaleRows::default());
+    let dense = order.map(|k| tables.placed_origin(k).expect("a held node"));
     let expected: [[f32; 2]; 8] = [
         [1., 15.],
         [2., 17.],
@@ -8954,13 +8951,9 @@ fn placement_depth_limit_keeps_the_two_existing_fallbacks() {
         })
         .collect();
     let leaf = scene.nodes[&id(1)].clone();
-    let index = (1..=limit + 1).map(|i| (id(i), i as usize - 1)).collect();
-    let nodes: Vec<_> = (1..=limit + 1)
-        .map(|i| scene.nodes[&id(i)].as_ref())
-        .collect();
     // The full table stops at zero. Single reads include the cutoff box.
-    let dense = scene.compute_placed_origins(&nodes, &index);
-    assert_eq!(dense[0][1], limit as f32);
+    let tables = scene.fill_projection(None, super::rows::StaleRows::default());
+    assert_eq!(tables.placed_origin(id(1)).unwrap()[1], limit as f32);
     assert_eq!(
         placement::placed_origin_uncached(&scene.nodes, &leaf)[1],
         limit as f32 + 1.

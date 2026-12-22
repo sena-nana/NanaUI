@@ -16,15 +16,15 @@ pub use plan::{FramePlanError, RenderOperation};
 pub use scene::VisibleDraws;
 pub use scene::{
     AffineTransform, ClipRegion, ClipShape, CompositorLayer, CompositorLayerId,
-    CompositorLayerKind, CompositorMotionBinding, CompositorPaintEncode, DashPattern, DrawStamp,
-    DrawStamps, EdgeFadeMask, FallbackTextSpec, FilterGroup, FramePlan, InsetShadowOverlay,
-    LAYER_DEMOTE_HOLD, LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode, NodeMask, OpacityGroup,
-    PathMesh, PathVertex, PrimitiveHandle, PrimitiveId, QuadSurfacePaint, SceneChangeMark,
-    SceneChangeStamp, SceneChanges, SceneDelta, SceneDeltaStats, SceneDraw, SceneGlyphPresentation,
-    SceneHostTexture, ScenePrimitive, ScenePrimitiveKind, SceneRect, SceneRichPaint, SceneRichRun,
-    SceneTextEffects, SceneTextOpenType, SceneTextSpan, StrokeCap, StrokePattern, UiScene,
-    css_text_effects, dash_phase_at, normalize_dash_pattern, retained_text_layout_matches_box,
-    rich_fill_spans, walk_dashed_segment,
+    CompositorLayerKind, CompositorMotionBinding, CompositorPaintEncode, DashPattern, DrawCursor,
+    DrawStamp, DrawStamps, EdgeFadeMask, FallbackTextSpec, FilterGroup, FramePlan,
+    InsetShadowOverlay, LAYER_DEMOTE_HOLD, LAYER_PROMOTE_HOLD, LayerMask, LayerMaskMode, NodeMask,
+    OpacityGroup, PathMesh, PathVertex, PrimitiveHandle, PrimitiveId, QuadSurfacePaint,
+    SceneChangeMark, SceneChangeStamp, SceneChanges, SceneDelta, SceneDeltaStats, SceneDraw,
+    SceneGlyphPresentation, SceneHostTexture, ScenePrimitive, ScenePrimitiveKind, SceneRect,
+    SceneRichPaint, SceneRichRun, SceneTextEffects, SceneTextOpenType, SceneTextSpan, StrokeCap,
+    StrokePattern, UiScene, css_text_effects, dash_phase_at, normalize_dash_pattern,
+    retained_text_layout_matches_box, rich_fill_spans, walk_dashed_segment,
 };
 
 pub use nana_ui_core::{

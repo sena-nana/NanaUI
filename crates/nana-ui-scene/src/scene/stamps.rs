@@ -10,8 +10,8 @@
 //! what it made of a primitive beside its stamp knows from the stamp alone
 //! that the primitive draws the same.
 //!
-//! The tables are built whole, and a row that comes out as it was keeps its
-//! number: moving one card does not make every other one look new.
+//! A row that is filled again and comes out as it was keeps its number
+//! ([`super::rows`]): moving one card does not make every other one look new.
 
 use super::derived::SceneProjectionTables;
 use super::store::RowTraits;
@@ -31,11 +31,22 @@ pub struct DrawStamp {
 pub struct VisibleDraws {
     pub(super) operations: Vec<RenderOperation>,
     pub(super) handles: Vec<PrimitiveHandle>,
+    /// The plan the operations were copied from, and which of its own.
+    pub(super) plan: Option<Arc<FramePlan>>,
+    pub(super) ranges: Vec<std::ops::Range<usize>>,
+    pub(super) spare: Vec<std::ops::Range<usize>>,
+    pub(super) version: u64,
 }
 
 impl VisibleDraws {
     pub fn operations(&self) -> &[RenderOperation] {
         &self.operations
+    }
+
+    /// Another number whenever these are other operations, in this list or
+    /// any other. Zero before there are any.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Where the primitive of each of [`Self::operations`] is held.
@@ -87,12 +98,7 @@ impl DrawStamps<'_> {
 
     fn row(&self, node: StableNodeId) -> Option<u64> {
         let at = self.tables.node_idx(node)?;
-        if self.presenting
-            && (self.tables.presents(at) || self.scene.compositor.clip(node).is_some())
-        {
-            return None;
-        }
-        Some(self.tables.row_stamps[at])
+        self.tables.vouched[at].then(|| self.tables.row_stamps[at])
     }
 }
 
@@ -104,7 +110,7 @@ impl UiScene {
         DrawStamps {
             scene: self,
             presenting: self.compositor.has_presentation(),
-            grouping: !tables.node_opacity_groups.is_empty(),
+            grouping: tables.grouping,
             tables,
             last: None,
         }
@@ -132,41 +138,9 @@ impl UiScene {
 }
 
 impl SceneProjectionTables {
-    /// Numbers each row: as `retired`, the tables these stand in for, did if
-    /// the row is the same there, and with a new number otherwise.
-    pub(super) fn stamp_rows(&mut self, retired: Option<&Self>) {
-        let rows = self.node_ids.len();
-        let Some(retired) = retired else {
-            self.row_stamps = (0..rows).map(|_| next_primitive_revision()).collect();
-            return;
-        };
-        let mut same = SameRows {
-            hanging: !(self.hanging_transforms.is_empty() && retired.hanging_transforms.is_empty()),
-            grouping: !(self.node_opacity_groups.is_empty()
-                && retired.node_opacity_groups.is_empty()),
-            clips: None,
-            fresh: self,
-            retired,
-        };
-        let stand = Arc::ptr_eq(&self.node_ids, &retired.node_ids);
-        self.row_stamps = (0..rows)
-            .map(|at| {
-                let id = self.node_ids[at];
-                // Where it was, unless the tree changed above it.
-                let was = if stand || retired.node_ids.get(at) == Some(&id) {
-                    Some(at)
-                } else {
-                    retired.node_idx(id)
-                };
-                was.filter(|&was| same.row(at, was))
-                    .map_or_else(next_primitive_revision, |was| retired.row_stamps[was])
-            })
-            .collect();
-    }
-
     /// Whether a compositor layer has a part in what the node at `at`
     /// paints, itself or on its hanging surface.
-    fn presents(&self, at: usize) -> bool {
+    pub(super) fn presents(&self, at: usize) -> bool {
         let neutral = |factors: &[f32]| factors.get(at).is_none_or(|factor| *factor == 1.0);
         !neutral(&self.node_layer_factor)
             || !neutral(&self.overlay_layer_factor)
@@ -176,83 +150,6 @@ impl SceneProjectionTables {
                     || motion.node_opacity.0 != 0
                     || motion.overlay_opacity.0 != 0
             })
-    }
-}
-
-/// No groups, whether the tables say so with an empty list or by holding no
-/// table of them.
-fn same_groups(a: Option<&Arc<[OpacityGroup]>>, b: Option<&Arc<[OpacityGroup]>>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
-        (Some(only), None) | (None, Some(only)) => only.is_empty(),
-        (None, None) => true,
-    }
-}
-
-/// Compares the rows of two builds of the tables: every table a draw reads
-/// by its node. A primitive's own chain of clips (`placed_clips`) is made of
-/// its node's row and the primitive alone.
-struct SameRows<'a> {
-    fresh: &'a SceneProjectionTables,
-    retired: &'a SceneProjectionTables,
-    /// Whether either has a hanging surface, or a group.
-    hanging: bool,
-    grouping: bool,
-    /// The last two chains found to be the same: the nodes in one box share
-    /// theirs.
-    clips: Option<(*const [ClipRegion], *const [ClipRegion])>,
-}
-
-impl SameRows<'_> {
-    fn row(&mut self, at: usize, was: usize) -> bool {
-        let (fresh, retired) = (self.fresh, self.retired);
-        let (state, before) = (
-            &fresh.draw_parent_states[at],
-            &retired.draw_parent_states[was],
-        );
-        fresh.paint_origins[at] == retired.paint_origins[was]
-            && fresh.placed_origins[at] == retired.placed_origins[was]
-            && fresh.node_world_transforms[at] == retired.node_world_transforms[was]
-            && state.0 == before.0
-            && state.1 == before.1
-            && state.3 == before.3
-            && self.same_clips(&state.2, &before.2)
-            && (!self.hanging || {
-                let id = &fresh.node_ids[at];
-                fresh.hanging_transforms.get(id) == retired.hanging_transforms.get(id)
-            })
-            && (!self.grouping
-                || same_groups(
-                    fresh.node_opacity_groups.get(at),
-                    retired.node_opacity_groups.get(was),
-                ) && same_groups(
-                    fresh
-                        .overlay_opacity_groups
-                        .get(at)
-                        .and_then(Option::as_ref),
-                    retired
-                        .overlay_opacity_groups
-                        .get(was)
-                        .and_then(Option::as_ref),
-                ))
-    }
-
-    fn same_clips(&mut self, a: &Arc<[ClipRegion]>, b: &Arc<[ClipRegion]>) -> bool {
-        if a.is_empty() && b.is_empty() {
-            return true;
-        }
-        let pair = (Arc::as_ptr(a), Arc::as_ptr(b));
-        if self
-            .clips
-            .is_some_and(|last| std::ptr::eq(last.0, pair.0) && std::ptr::eq(last.1, pair.1))
-        {
-            return true;
-        }
-        let same = Arc::ptr_eq(a, b) || a == b;
-        if same {
-            self.clips = Some(pair);
-        }
-        same
     }
 }
 

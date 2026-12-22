@@ -154,9 +154,7 @@ impl UiScene {
         if own.is_empty() {
             return Arc::clone(parent_clips);
         }
-        if let Some((stored_build, clips)) = tables.placed_clips.get(&primitive.id)
-            && *stored_build == revision
-        {
+        if let Some(clips) = tables.placed_chain(primitive.id, revision) {
             return Arc::clone(clips);
         }
         if origin == [0.0, 0.0]

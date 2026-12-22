@@ -86,6 +86,8 @@ pub(super) struct PrimitiveStore {
     traits: Vec<RowTraits>,
     rows: Vec<Option<RetainedPrimitive>>,
     free: Vec<PrimitiveHandle>,
+    /// The places written, as they are.
+    pub(super) changed: super::draw_log::DrawLog<PrimitiveHandle>,
 }
 
 impl PrimitiveStore {
@@ -135,6 +137,7 @@ impl PrimitiveStore {
         if let Some(held) = &self.rows[at] {
             self.nodes[at] = held.primitive.node;
             self.written[at] = next_primitive_revision();
+            self.changed.push(handle);
             self.traits[at] = RowTraits::of(held);
         } else {
             self.written[at] = 0;
@@ -224,6 +227,16 @@ impl PrimitiveStore {
                 write(PrimitiveHandle(at as u32), held);
             }
         }
+    }
+
+    /// Where `node`'s primitives are held.
+    pub(super) fn handles_of(
+        &self,
+        node: StableNodeId,
+    ) -> impl Iterator<Item = PrimitiveHandle> + '_ {
+        self.index
+            .range(node_range(node))
+            .map(|(_, &handle)| handle)
     }
 
     /// `node`'s primitives, in slot order.

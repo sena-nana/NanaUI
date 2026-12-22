@@ -29,7 +29,7 @@ use nana_ui_core::{
 };
 use nana_ui_scene_ir::{
     ComponentElevation, ExtractedMove, ExtractedMoveRun, ExtractedNode, LayoutBox, LayoutFrame,
-    NodeKind, NodeMap, NodeSet, RootSurfacePaint, StableNodeId, TextHorizontalAlignment,
+    NodeMap, NodeSet, RootSurfacePaint, StableNodeId, TextHorizontalAlignment,
     TextVerticalAlignment, VisualRole, WidgetTextInherit, WidgetTextSpans, WidgetTextWriting,
 };
 
@@ -46,6 +46,7 @@ mod delta;
 mod derived;
 #[cfg(any(test, feature = "test-counters"))]
 pub(crate) mod derived_counts;
+mod draw_log;
 mod geometry;
 mod groups;
 mod kinds;
@@ -54,6 +55,7 @@ use meta::*;
 mod paint_order;
 mod presentation;
 mod retained;
+mod rows;
 mod slots;
 mod stamps;
 mod store;
@@ -80,6 +82,7 @@ use visual_quads::*;
 
 pub use changes::{SceneChangeMark, SceneChangeStamp, SceneChanges};
 pub use delta::{SceneDelta, SceneDeltaStats};
+pub use draw_log::DrawCursor;
 pub use geometry::{AffineTransform, ClipRegion, ClipShape, SceneRect};
 pub use groups::{EdgeFadeMask, FilterGroup, InsetShadowOverlay, OpacityGroup};
 pub use kinds::{
@@ -121,6 +124,9 @@ struct RetainedPrimitive {
 pub struct UiScene {
     derived: std::sync::Mutex<Option<Arc<SceneDerived>>>,
     changes: changes::ChangeLog,
+    /// The nodes whose row of the projection tables became another, as the
+    /// rows are filled.
+    changed_rows: std::sync::Mutex<draw_log::DrawLog<StableNodeId>>,
     sticky_nodes: nana_ui_scene_ir::StickyDependencies,
     /// Nodes that hang from a clip parent other than their parent (#201): a
     /// scroll above them that they escape must not move their culling bounds.
@@ -242,6 +248,7 @@ impl Default for UiScene {
         Self {
             derived: std::sync::Mutex::new(None),
             changes: changes::ChangeLog::default(),
+            changed_rows: std::sync::Mutex::default(),
             sticky_nodes: nana_ui_scene_ir::StickyDependencies::default(),
             escaped_nodes: NodeSet::default(),
             placement_live: false,
@@ -289,6 +296,7 @@ impl Clone for UiScene {
         Self {
             derived: std::sync::Mutex::new(self.derived.lock().expect("scene derived").clone()),
             changes: self.changes,
+            changed_rows: std::sync::Mutex::default(),
             sticky_nodes: self.sticky_nodes.clone(),
             escaped_nodes: self.escaped_nodes.clone(),
             placement_live: self.placement_live,

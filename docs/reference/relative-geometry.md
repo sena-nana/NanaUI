@@ -198,7 +198,7 @@ abs(child) = abs(frame) + local(child)
 ### 5.2 图元与绘制
 
 - 图元以 `UiScene::record_box` 为 `bounds` 建（本地记录是 `(0, 0, 宽, 高)`，页面记录是提取时的页面盒子），`bounds`、批量矩形、笔画点、`Path` / `Chart` 的 `origin`、图层裁剪、节点自己的裁剪都在节点自己的坐标里；`transform` 是页面上的变换（祖先的变换、滚动、节点自己绕现在位置的变换），不含原点。
-- 节点现在的页面原点按参照系链累加（`placed_origin`，`placement.rs`，记在投影表 `placed_origins` 里，表由位表的 `reads::PLACED` 一行作废；第一次平移之前直接取 `layout`，`placement_live`）。`paint_origin` 是图元落点：本地记录取 `placed_origin`，页面记录取 0。
+- 节点现在的页面原点按参照系链累加（`placed_origin`，`placement.rs`，记在投影表 `placed_origins` 里，过时的行由位表的 `reads::PROJECTION_TABLES` 点名；第一次平移之前直接取 `layout`，`placement_live`）。`paint_origin` 是图元落点：本地记录取 `placed_origin`，页面记录取 0。
 - `draw_primitive`（`attributes.rs`）给出 `SceneDraw { origin, transform, clips }`：几何先加 `origin`，再过 `transform`；`clips` 全在页面上，继承的由 `fold_ancestor` 从祖先现在的页面盒子（`placed_layout`）现算，节点自己的加上 `origin`（缓存在 `placed_clips`）。冷场景走同一个公式。保留投影直接用建图元时记下的原点（`RetainedPrimitive::origin`，调试构建断言与现算相同）；重定基的原点和继承裁剪记在 `DrawAttributes`。
 
 ### 5.3 平移一棵子树
@@ -357,7 +357,7 @@ abs(child) = abs(frame) + local(child)
 | `check_records_kept_under_moves` | 测试、`layout-verify`（1 024 个节点以内） | 本批里盒子相对渲染器所持记录变了的节点，它下面没重新提取的记录逐个冷提取比对 |
 | `geometry_read_page` 断言 | 调试 | 本地推导的组件几何没读页面 |
 | `audit_moved_primitives` | 调试（512 个节点以内） | 每个带平移的 delta 之后克隆、全部重建，比对平移根及其下面的图元、放置原点、纯平移变换、裁剪矩形 |
-| `audit_retained_projection` | 调试 | 保留投影与现算一致；剔除索引被平移过时比 `placed_mismatch`（叶子加上欠着的平移，按盒子量级数 ulp，`bounds_match`），并查内部节点罩住子节点 |
+| `audit_retained_projection` | 调试 | 保留投影与现算一致，过时的表就地补算后也与现算一致；剔除索引被平移过时比 `placed_mismatch`（叶子加上欠着的平移，按盒子量级数 ulp，`bounds_match`），并查内部节点罩住子节点 |
 | `check_kept_accessibility` | 测试、`layout-verify`（4 096 个节点以内） | 没投影的节点逐个与冷投影比对（`ShippedAccessibility` 记下交出过的） |
 | `check_moved_pins` | 测试、`layout-verify` | 从钉子找出的节点与子树，与按旧规则整棵走的结果相同；钉住的盒子都在索引里 |
 | `check_offset_bounds` | 测试、`layout-verify` | 按偏移放置的盒子四角过父节点空间的映射，落在布局盒四角过整条变换链的位置上 |

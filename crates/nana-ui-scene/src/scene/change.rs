@@ -193,6 +193,11 @@ impl ChangeSet {
         self.0 == 0
     }
 
+    /// Whether every bit of `other` is one of these.
+    pub(super) const fn covers(self, other: Self) -> bool {
+        other.0 & !self.0 == 0
+    }
+
     /// The bits a stage of the delta reports, rather than a pair of records.
     pub(super) const STAGES: Self = Self::PRIMITIVE_STRUCTURE
         .or(Self::SCROLL_PROJECTIVE)

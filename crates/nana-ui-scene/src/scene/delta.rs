@@ -82,6 +82,8 @@ struct DeltaPass {
     /// derived artifact reads it through the artifact's row of the table
     /// ([`change::reads`]).
     seen: ChangeSet,
+    /// The rows of the projection tables the delta makes stale.
+    stale: super::rows::StaleRows,
     /// The records to build again.
     changed: Vec<StableNodeId>,
     inherited_roots: HashSet<StableNodeId>,
@@ -136,6 +138,7 @@ impl DeltaPass {
             updated_nodes: 0,
             rebuilt_primitives: 0,
             seen: ChangeSet::EMPTY,
+            stale: super::rows::StaleRows::default(),
             changed: Vec::new(),
             inherited_roots: HashSet::new(),
             rebind_sticky: Vec::new(),
@@ -321,13 +324,17 @@ impl UiScene {
 
         let mut pass = DeltaPass::entering(&carried);
         pass.retired_move_runs = retired_runs.clone();
+        // What is kept of each, made once: every pass before the records are
+        // replaced asks what they will be of the same ones that replace them.
+        let fresh: Vec<Arc<SceneNodeMeta>> = extracted
+            .iter()
+            .map(|node| Arc::new(SceneNodeMeta::from_extracted(node)))
+            .collect();
         let (replaced_nodes, tainted_ancestors, origin_changed) =
-            self.prepare_move_runs(&removals, &moved, &extracted, &retired_runs);
+            self.prepare_move_runs(&removals, &moved, &fresh, &retired_runs);
         let safe_runs =
             self.classify_move_runs(&runs, &mut moved, &replaced_nodes, &tainted_ancestors);
-        self.damage_before(
-            &mut pass, &carried, &removals, &moved, &extracted, &safe_runs,
-        );
+        self.damage_before(&mut pass, &carried, &removals, &moved, &fresh, &safe_runs);
         self.remove_records(&mut pass, removals);
         // Where each record that may move stands before anything in this
         // delta is written, when there are culling bounds to move: a root's
@@ -336,7 +343,7 @@ impl UiScene {
         let stood = self.stood(&carried, &moved, &extracted);
         self.apply_moves(&mut pass, moved);
         self.apply_safe_move_runs(&mut pass, safe_runs, track_shifts, &origin_changed);
-        self.replace_records(&mut pass, &mut carried, &extracted);
+        self.replace_records(&mut pass, &mut carried, fresh);
         self.place_records(&mut pass);
         let settled = self.settle_moves(&mut pass, &stood, track_shifts);
         let sticky_rebound = self.bind_sticky(&mut pass);
@@ -423,7 +430,7 @@ impl UiScene {
         carried: &SceneDerived,
         removals: &[StableNodeId],
         moved: &[ExtractedMove],
-        extracted: &[ExtractedNode],
+        fresh: &[Arc<SceneNodeMeta>],
         runs: &[ExtractedMoveRun],
     ) {
         if let Some(pre_vis) = carried.visibility.as_ref() {
@@ -432,7 +439,7 @@ impl UiScene {
                 .copied()
                 .filter(|id| self.nodes.contains_key(id))
                 .collect();
-            let added_set: NodeSet = extracted
+            let added_set: NodeSet = fresh
                 .iter()
                 .filter(|node| !self.nodes.contains_key(&node.id))
                 .map(|node| node.id)
@@ -473,7 +480,7 @@ impl UiScene {
                     pass.damage.exact = false;
                 }
             }
-            for node in extracted {
+            for node in fresh {
                 if !pass.damage.exact {
                     break;
                 }
@@ -487,7 +494,7 @@ impl UiScene {
                             &added_set,
                         );
                     if old.flags.contains(NodeMetaFlags::IS_DOCUMENT)
-                        || matches!(*node.kind, NodeKind::Document)
+                        || node.flags.contains(NodeMetaFlags::IS_DOCUMENT)
                     {
                         if children_changed
                             && safe_children_edit
@@ -499,8 +506,8 @@ impl UiScene {
                         }
                     } else if old.parent != node.parent
                         || old.scroll_offset != node.scroll_offset
-                        || old.position != node.source_style.layout.position
-                        || clip_link(old) != clip_link_extracted(node)
+                        || old.position != node.position
+                        || clip_link(old) != clip_link(node)
                         || !safe_children_edit
                     {
                         pass.damage.exact = false;
@@ -532,7 +539,7 @@ impl UiScene {
                             pass.damage.exact = false;
                         }
                     }
-                } else if matches!(*node.kind, NodeKind::Document) {
+                } else if node.flags.contains(NodeMetaFlags::IS_DOCUMENT) {
                     pass.damage.exact = false;
                 } else if !node.children.is_empty() {
                     push_once(
@@ -569,6 +576,11 @@ impl UiScene {
         for id in removals {
             if let Some(old) = self.nodes.remove(&id) {
                 pass.seen.insert(C::REMOVED);
+                pass.stale.under(id);
+                // One that stays though what held it went reads no more of it.
+                for &child in old.children.iter() {
+                    pass.stale.under(child);
+                }
                 if !old.children.is_empty() {
                     pass.seen.insert(C::HANDS_DOWN.or(C::HANDS_DOWN_TRANSFORM));
                 }
@@ -688,7 +700,7 @@ impl UiScene {
         &mut self,
         removals: &[StableNodeId],
         moved: &[ExtractedMove],
-        extracted: &[ExtractedNode],
+        fresh: &[Arc<SceneNodeMeta>],
         retired: &[u64],
     ) -> (NodeSet, NodeSet, NodeSet) {
         let mut origin_changed = NodeSet::default();
@@ -723,7 +735,7 @@ impl UiScene {
             }
         }
         // A replaced descendant can change what a run member owns or reads.
-        for entry in extracted {
+        for entry in fresh {
             let mut cursor = Some(entry.id);
             while let Some(id) = cursor {
                 if let Some(run) = self.nodes.get(&id).and_then(|node| node.origin_run_id()) {
@@ -736,40 +748,39 @@ impl UiScene {
         let mut replaced_nodes = NodeSet::default();
         let mut tainted_ancestors = NodeSet::default();
         let mut altered_ancestors = NodeSet::default();
-        for entry in extracted {
+        for entry in fresh {
             replaced_nodes.insert(entry.id);
-            let fresh = SceneNodeMeta::from_extracted(entry);
             let Some(old) = self.nodes.get(&entry.id) else {
                 continue;
             };
-            if old.local_layout.x.to_bits() != fresh.local_layout.x.to_bits()
-                || old.local_layout.y.to_bits() != fresh.local_layout.y.to_bits()
-                || old.layout_frame != fresh.layout_frame
-                || old.parent != fresh.parent
+            if old.local_layout.x.to_bits() != entry.local_layout.x.to_bits()
+                || old.local_layout.y.to_bits() != entry.local_layout.y.to_bits()
+                || old.layout_frame != entry.layout_frame
+                || old.parent != entry.parent
             {
                 origin_changed.insert(entry.id);
             }
-            if old.local_layout != fresh.local_layout
-                || old.layout_frame != fresh.layout_frame
+            if old.local_layout != entry.local_layout
+                || old.layout_frame != entry.layout_frame
                 || old.transforms().map(|meta| {
                     (
                         meta.transforms_hash,
                         meta.scene_transforms
                             .map(|transform| transform.0.map(f32::to_bits)),
                     )
-                }) != fresh.transforms().map(|meta| {
+                }) != entry.transforms().map(|meta| {
                     (
                         meta.transforms_hash,
                         meta.scene_transforms
                             .map(|transform| transform.0.map(f32::to_bits)),
                     )
                 })
-                || old.scroll_offset != fresh.scroll_offset
-                || old.parent != fresh.parent
+                || old.scroll_offset != entry.scroll_offset
+                || old.parent != entry.parent
             {
                 altered_ancestors.insert(entry.id);
             }
-            if run_handed_space_changed(old, &fresh) {
+            if run_handed_space_changed(old, entry) {
                 let mut cursor = old.parent;
                 while let Some(id) = cursor {
                     if !tainted_ancestors.insert(id) {
@@ -981,6 +992,9 @@ impl UiScene {
             let shared = self.move_runs.shared(run.id).cloned().or(existing);
             pass.seen.insert(ChangeSet::MOVED);
             pass.updated_nodes = pass.updated_nodes.saturating_add(run.members.len());
+            for &member in run.members.iter() {
+                pass.stale.under(member);
+            }
             self.placement_live = true;
             if !track_shifts {
                 continue;
@@ -1036,6 +1050,7 @@ impl UiScene {
         standing: Standing,
     ) {
         pass.seen.insert(set);
+        pass.stale.wrote(id, set);
         if set.intersects(C::STICKY_BINDING) {
             pass.rebind_sticky.extend(self.sticky_nodes.affected(id));
             pass.rebind_sticky.push(id);
@@ -1091,12 +1106,9 @@ impl UiScene {
         &mut self,
         pass: &mut DeltaPass,
         carried: &mut SceneDerived,
-        extracted: &[ExtractedNode],
+        fresh: Vec<Arc<SceneNodeMeta>>,
     ) {
-        for raw_node in extracted {
-            // Materialize compact scene metadata immediately without keeping
-            // full `ExtractedNode` copies in `self.nodes`.
-            let mut node = SceneNodeMeta::from_extracted(raw_node);
+        for mut node in fresh {
             let previous = self.nodes.get(&node.id);
             // What changed, said once: everything below that depends on how
             // the record differs from the one held reads it here.
@@ -1120,7 +1132,7 @@ impl UiScene {
                 pass.kept_unpainted.push(node.id);
             }
             if let Some(old) = previous {
-                node.slot_count = old.slot_count;
+                Arc::make_mut(&mut node).slot_count = old.slot_count;
             }
             let stands_elsewhere = previous.is_some_and(|old| old.layout != node.layout);
             let standing = Standing::of(&node);
@@ -1175,7 +1187,7 @@ impl UiScene {
             pass.fresh.push(node.id);
             let candidate = may_be_dest_group(&node);
             self.retain_compositor_requests(&node);
-            let replaced = self.nodes.insert(node.id, Arc::new(node));
+            let replaced = self.nodes.insert(node.id, node);
             self.dest_group_candidates -=
                 usize::from(replaced.is_some_and(|old| may_be_dest_group(&old)));
             self.dest_group_candidates += usize::from(candidate);
@@ -1360,6 +1372,7 @@ impl UiScene {
         pass.rebind_sticky.dedup();
         let sticky_rebound = !pass.rebind_sticky.is_empty();
         for id in std::mem::take(&mut pass.rebind_sticky) {
+            pass.stale.under(id);
             if self
                 .nodes
                 .get(&id)
@@ -1582,8 +1595,7 @@ impl UiScene {
             carried.visibility = None;
         }
         if seen.intersects(reads::PROJECTION_TABLES) {
-            carried.retire_projection();
-            carried.rows_reordered |= seen.intersects(reads::NODE_ORDER);
+            carried.retire_projection(std::mem::take(&mut pass.stale));
         }
     }
 
@@ -1814,12 +1826,12 @@ fn children_only_add_remove(
     }
 }
 
-fn only_children_changed(old: &SceneNodeMeta, new: &ExtractedNode) -> bool {
+fn only_children_changed(old: &SceneNodeMeta, new: &SceneNodeMeta) -> bool {
     old.layout == new.layout
         && old.local_layout == new.local_layout
         && old.layout_frame == new.layout_frame
         && old.extracted_layout == new.extracted_layout
-        && old.non_placement_hash == hash_extracted_non_placement(new)
+        && old.non_placement_hash == new.non_placement_hash
 }
 
 fn collect_unextracted_descendants(
@@ -1907,45 +1919,18 @@ pub(super) fn inherited_component_clip(node: &SceneNodeMeta) -> Option<Inherited
         .then(|| InheritedComponentClip::Descendants(UiScene::record_box(node)))
 }
 
-pub(super) fn inherited_component_clip_extracted(
-    node: &ExtractedNode,
-) -> Option<InheritedComponentClip> {
-    if let Some(modal) = node
-        .widget_paint
-        .as_deref()
-        .and_then(|w| w.modal_frame.as_ref())
-    {
-        return Some(InheritedComponentClip::ModalFrame {
-            surface: modal.surface,
-            body: modal.body,
-            body_root: modal.body_root,
-        });
-    }
-    node.widget_paint
-        .as_deref()
-        .is_some_and(|w| w.role.contains(VisualRole::CLIPS_DESCENDANTS))
-        .then(|| {
-            let box_rect = if node.layout_frame == LayoutFrame::Parent {
-                node.local_layout
-            } else {
-                node.layout
-            };
-            InheritedComponentClip::Descendants(box_rect)
-        })
-}
-
 /// Whether `new` hands its subtree something `old` did not: a box, a
 /// style a descendant's projection inherits, a component clip, the branch
 /// its children hang from.
-pub(super) fn subtree_inheritance_changed(old: &SceneNodeMeta, new: &ExtractedNode) -> bool {
+pub(super) fn subtree_inheritance_changed(old: &SceneNodeMeta, new: &SceneNodeMeta) -> bool {
     old.layout != new.layout
         || ((!old.children.is_empty() || !new.children.is_empty())
-            && old.style_no_opacity_hash != hash_layout_style_no_opacity(&new.source_style.layout))
-        || inherited_component_clip(old) != inherited_component_clip_extracted(new)
-        || old.visual_parent() != new.visual_parent
-        || old.overlay_visual_parent() != new.overlay_visual_parent
+            && old.style_no_opacity_hash != new.style_no_opacity_hash)
+        || inherited_component_clip(old) != inherited_component_clip(new)
+        || old.visual_parent() != new.visual_parent()
+        || old.overlay_visual_parent() != new.overlay_visual_parent()
         || old.traits().contains(SceneTraits::SPLITS_CHILDREN)
-            != SceneTraits::of(new).contains(SceneTraits::SPLITS_CHILDREN)
+            != new.traits().contains(SceneTraits::SPLITS_CHILDREN)
 }
 
 /// The opacity this node multiplies into every descendant's primitive.

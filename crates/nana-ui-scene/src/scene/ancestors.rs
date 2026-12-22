@@ -1007,14 +1007,6 @@ pub(super) fn clip_link(node: &SceneNodeMeta) -> Option<StableNodeId> {
     }
 }
 
-pub(super) fn clip_link_extracted(node: &ExtractedNode) -> Option<StableNodeId> {
-    match node.extracted_layout {
-        Some(layout) => layout.clip_parent,
-        None if node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed => None,
-        None => node.parent,
-    }
-}
-
 /// The ancestors whose clips and scroll reach `node`, nearest first, by its
 /// clip chain's links.
 pub(super) fn clip_chain_parents(nodes: &SceneNodes, node: &SceneNodeMeta) -> Vec<StableNodeId> {
