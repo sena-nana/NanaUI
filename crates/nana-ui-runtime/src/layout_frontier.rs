@@ -484,12 +484,8 @@ impl LayoutFrontier {
                 frontier.local_subtree_fallbacks =
                     frontier.local_subtree_fallbacks.saturating_add(1);
             }
-            let existed = frontier.entries.contains_key(&seed.node);
-            let changed = frontier.insert_entry(seed.node, seed.invalidation);
-            if let Some(entry) = frontier.entries.get_mut(&seed.node) {
-                entry.seed = true;
-            }
-            frontier.refresh_sets(seed.node);
+            let (existed, changed) =
+                frontier.insert_and_refresh(seed.node, seed.invalidation, true);
             if existed {
                 frontier.seed_merges = frontier.seed_merges.saturating_add(1);
             }
@@ -597,12 +593,11 @@ impl LayoutFrontier {
                     {
                         parent_invalidation.kind = InvalidationKind::PLACEMENT;
                     }
-                    let existed = frontier.entries.contains_key(&link.target);
-                    let changed = frontier.insert_entry(link.target, parent_invalidation);
+                    let (existed, changed) =
+                        frontier.insert_and_refresh(link.target, parent_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
-                    frontier.refresh_sets(link.target);
                     if changed && !graph.is_isolated(link.target) {
                         pending.push_back((link.target, parent_invalidation));
                     } else {
@@ -645,12 +640,11 @@ impl LayoutFrontier {
                             .kind
                             .union(InvalidationKind::WRITING_CONTEXT);
                     }
-                    let existed = frontier.entries.contains_key(&link.target);
-                    let changed = frontier.insert_entry(link.target, child_invalidation);
+                    let (existed, changed) =
+                        frontier.insert_and_refresh(link.target, child_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
-                    frontier.refresh_sets(link.target);
                     if changed {
                         pending.push_back((link.target, child_invalidation));
                     } else {
@@ -683,12 +677,11 @@ impl LayoutFrontier {
                     if !follow_all {
                         context_invalidation.affected_axes = carried;
                     }
-                    let existed = frontier.entries.contains_key(&link.target);
-                    let changed = frontier.insert_entry(link.target, context_invalidation);
+                    let (existed, changed) =
+                        frontier.insert_and_refresh(link.target, context_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
-                    frontier.refresh_sets(link.target);
                     if changed {
                         pending.push_back((link.target, context_invalidation));
                     } else {
@@ -701,14 +694,36 @@ impl LayoutFrontier {
         frontier
     }
 
-    fn insert_entry(&mut self, node: StableNodeId, invalidation: LayoutInvalidation) -> bool {
-        self.entries.entry(node).or_default().merge(invalidation)
+    /// Merge `invalidation` into `node`'s entry, mark whether a mutation
+    /// queued it, and refresh the sets that mirror its flags. One entry-table
+    /// lookup answers both questions and the set refresh, where the walk used
+    /// to look the node up three times.
+    fn insert_and_refresh(
+        &mut self,
+        node: StableNodeId,
+        invalidation: LayoutInvalidation,
+        seed: bool,
+    ) -> (bool, bool) {
+        let (existed, changed, entry) = match self.entries.entry(node) {
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let entry = slot.get_mut();
+                let changed = entry.merge(invalidation);
+                entry.seed |= seed;
+                (true, changed, *entry)
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let mut entry = FrontierEntry::default();
+                let changed = entry.merge(invalidation);
+                entry.seed = seed;
+                slot.insert(entry);
+                (false, changed, entry)
+            }
+        };
+        self.refresh_sets(node, &entry);
+        (existed, changed)
     }
 
-    fn refresh_sets(&mut self, node: StableNodeId) {
-        let Some(entry) = self.entries.get(&node).copied() else {
-            return;
-        };
+    fn refresh_sets(&mut self, node: StableNodeId, entry: &FrontierEntry) {
         self.all.insert(node);
         if entry.measure {
             self.measure.insert(node);
