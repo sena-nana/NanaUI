@@ -173,6 +173,16 @@ pub(super) fn runs_on_device(device: &wgpu::Device) -> bool {
             .contains(wgpu::Features::PASSTHROUGH_SHADERS)
 }
 
+/// Whether `device` draws `fragment` sooner when FXC compiles it than from its
+/// precompiled stage. WARP translates a path's DXIL inside the first draw and
+/// takes 27 to 45 seconds; FXC takes 7 seconds and leaves WARP 8. Nothing else
+/// is that far apart, and a GPU's driver has no such trouble.
+#[cfg(target_os = "windows")]
+pub(super) fn slower_than_fxc(device: &wgpu::Device, fragment: &str) -> bool {
+    matches!(fragment, "path_fs_main" | "path_keep_fs_main")
+        && device.adapter_info().device_type == wgpu::DeviceType::Cpu
+}
+
 #[cfg(not(any(test, target_os = "windows")))]
 pub(super) fn runs_on(_gpu: &nana_gpu::GpuContext, _device: &wgpu::Device) -> bool {
     false

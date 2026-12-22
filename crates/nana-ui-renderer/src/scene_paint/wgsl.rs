@@ -607,6 +607,7 @@ impl Program {
     ) -> Result<wgpu::RenderPipeline, super::validate::ScenePaintError> {
         #[cfg(target_os = "windows")]
         if let Some(family) = self.precompiled.get()
+            && !super::precompiled::slower_than_fxc(device, fragment)
             && family.stage(vertex, &[]).is_some()
             && family.stage(fragment, constants).is_some()
         {
