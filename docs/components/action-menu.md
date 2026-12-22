@@ -93,7 +93,7 @@ action_menu("预设").children((
 
 条目是 `ActionMenuItem::new(label)`。若条目对应 `ActionRegistry` 中的已登记动作，可用 `ActionRegistry::action_menu_item(&id, &context, Some(&keymap))` 直接生成带动态标签、禁用状态与快捷键提示的 `ActionMenuItem`。
 
-`.hint` 是一行补充，空字符串会被丢掉。
+`.hint` 是一行补充，空字符串会被丢掉。`.hint_fill(role)` 把它画成标签：行末一个该颜色角色的灰底胶囊。
 
 `.leading` 放一个图标。
 
@@ -136,6 +136,7 @@ action_menu("预设").children((
 | `.open` | — | 直接写出开关。开关跟 popover 一样，由控件自己切换 |
 | `ActionMenuItem::new(label)` | — | 条目 |
 | `.hint` | — | 一行补充，空字符串会被丢掉 |
+| `.hint_fill` | `SemanticColorRole` | 把 `.hint` 画成该颜色的灰底标签 |
 | `.leading` | — | 放一个图标 |
 | `.leading_image(slot)` | `Option<TextureSlotName>` | 图标位置的圆图，画宿主纹理槽；和 `.leading` 都写时图优先 |
 | `.danger` | — | `.danger(true)` 走危险色 |

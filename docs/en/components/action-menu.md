@@ -93,7 +93,7 @@ action_menu("Presets").children((
 
 An item is `ActionMenuItem::new(label)`. For actions registered in `ActionRegistry`, call `ActionRegistry::action_menu_item(&id, &context, Some(&keymap))` to construct an `ActionMenuItem` carrying the live resolved label, disabled state, and shortcut hint.
 
-`.hint` is one line of supplementary text; an empty string is dropped.
+`.hint` is one line of supplementary text; an empty string is dropped. `.hint_fill(role)` draws it as a tag: a filled pill of that color role at the end of the row.
 
 `.leading` places an icon.
 
@@ -136,6 +136,7 @@ Clicking the trigger, Escape, clicking outside, or writing `open` as `false` all
 | `.open` | — | Writes the open state directly. As in popover, the control toggles it itself |
 | `ActionMenuItem::new(label)` | — | An item |
 | `.hint` | — | One line of supplementary text; an empty string is dropped |
+| `.hint_fill` | `SemanticColorRole` | Draws `.hint` as a filled tag of that color |
 | `.leading` | — | Places an icon |
 | `.leading_image(slot)` | `Option<TextureSlotName>` | Round image in the icon's position, drawing a host texture slot; when written together with `.leading`, the image wins |
 | `.danger` | — | `.danger(true)` uses the danger color |

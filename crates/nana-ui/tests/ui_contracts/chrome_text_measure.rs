@@ -132,6 +132,39 @@ fn action_menu_hint_is_as_wide_as_its_measured_text() {
 }
 
 #[test]
+fn action_menu_tag_hint_is_a_pill_around_its_text_at_the_row_end() {
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let item = cx
+        .create_component(
+            doc,
+            ActionMenuItem::new("虚拟摄像头")
+                .hint("虚拟")
+                .hint_fill(nana_ui_runtime::SemanticColorRole::BorderSoft),
+        )
+        .unwrap();
+    let mut shaper = NanaTextShaper::default();
+    frame(&mut cx, doc, &mut shaper);
+    let Some(ActionMenuItemGeometry {
+        label,
+        hint: Some(hint),
+        hint_fill: Some((pill, _)),
+        ..
+    }) = cx.world().action_menu_item_geometry(item.stable_id())
+    else {
+        panic!("action menu item geometry with a tag");
+    };
+    let text = measured(&cx, &mut shaper, item.stable_id(), &hint);
+    assert_eq!(hint.bounds.width, text);
+    assert!(pill.x < hint.bounds.x);
+    assert_eq!(
+        pill.x + pill.width - (hint.bounds.x + hint.bounds.width),
+        hint.bounds.x - pill.x
+    );
+    assert!(label.bounds.x + label.bounds.width <= pill.x);
+}
+
+#[test]
 fn labeled_value_columns_take_their_measured_widths() {
     let mut cx = AppContext::new();
     let doc = DocumentId::new(1).unwrap();

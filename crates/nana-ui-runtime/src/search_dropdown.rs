@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nana_ui_core::{ControlSize, Icon};
+use nana_ui_core::{ControlSize, Icon, SemanticColorRole};
 
 use crate::query::query_matches;
 use crate::select::{field_style_for_size, menu_option_label, select_option_at};
@@ -19,9 +19,14 @@ pub struct SearchDropdownOption {
     pub label: Arc<str>,
     pub content: Option<Arc<crate::InlineContent>>,
     pub hint: Option<Arc<str>>,
+    /// Draw the hint as a tag. See [`Self::hint_fill`](fn@Self::hint_fill).
+    pub hint_fill: Option<SemanticColorRole>,
     pub icon: Option<Icon>,
     pub disabled: bool,
     pub keywords: Option<Arc<str>>,
+    /// Choosing it leaves the menu open and the value as it was: a row that
+    /// changes what the list shows, such as a level to step into.
+    pub keep_open: bool,
 }
 
 impl SearchDropdownOption {
@@ -31,15 +36,30 @@ impl SearchDropdownOption {
             label: label.into(),
             content: None,
             hint: None,
+            hint_fill: None,
             icon: None,
             disabled: false,
             keywords: None,
+            keep_open: false,
         }
     }
 
     pub fn hint(mut self, hint: impl Into<Arc<str>>) -> Self {
         let hint = hint.into();
         self.hint = (!hint.is_empty()).then_some(hint);
+        self
+    }
+
+    /// Draw the hint as a tag: a pill of `role` behind it, at the row's end.
+    pub fn hint_fill(mut self, role: SemanticColorRole) -> Self {
+        self.hint_fill = Some(role);
+        self
+    }
+
+    /// Leave the menu open when this row is chosen; see
+    /// [`Self::keep_open`](field@Self::keep_open).
+    pub fn keep_open(mut self, keep_open: bool) -> Self {
+        self.keep_open = keep_open;
         self
     }
 
@@ -101,6 +121,9 @@ pub struct SearchDropdown {
     /// Optional custom trigger node rendered inside the dropdown trigger in
     /// place of the default label/arrow chrome.
     pub trigger_content: Option<StableNodeId>,
+    /// Whether the open menu is as wide as its widest row. See
+    /// [`Self::fit_options`].
+    pub fit_options: bool,
     pub style: NodeStyle,
 }
 
@@ -127,6 +150,7 @@ impl SearchDropdown {
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             min_search_items: 0,
             trigger_content: None,
+            fit_options: false,
             style: field_style_for_size(ControlSize::Medium),
         }
     }
@@ -150,6 +174,14 @@ impl SearchDropdown {
 
     /// Set where the open dropdown menu mounts visually in the scene tree
     /// (defaults to [`nana_ui_core::OverlayMount::NearestModal`]).
+    /// Make the open menu as wide as its widest row when the field is
+    /// narrower, as [`crate::Dropdown::fit_options`] does. A dropdown with
+    /// its own trigger content keeps the trigger sized by that content.
+    pub fn fit_options(mut self, fit: bool) -> Self {
+        self.fit_options = fit;
+        self
+    }
+
     pub fn overlay_mount(mut self, mount: nana_ui_core::OverlayMount) -> Self {
         self.overlay_mount = mount;
         self
@@ -248,6 +280,7 @@ impl SearchDropdown {
                     label: Arc::clone(&option.label),
                     content: option.content.clone(),
                     hint: option.hint.clone(),
+                    hint_fill: None,
                     disabled: false,
                     checked: false,
                     icon: None,
@@ -353,6 +386,13 @@ impl SearchDropdown {
             return None;
         }
         let value = Arc::clone(&option.value);
+        if option.keep_open {
+            // The rows about to show are others: nothing in them is
+            // highlighted or scrolled to yet.
+            self.menu.highlighted = None;
+            self.menu.scroll.offset = None;
+            return Some(SearchDropdownEvent::Select(value));
+        }
         self.value = Some(Arc::clone(&value));
         let _ = self.close();
         Some(SearchDropdownEvent::Select(value))
@@ -382,12 +422,18 @@ impl SearchDropdown {
                     label: Arc::clone(&option.label),
                     content: option.content.clone(),
                     hint: option.hint.clone(),
+                    hint_fill: option.hint_fill,
                     disabled: option.disabled,
                     checked: false,
                     icon: option.icon,
                     image: None,
                     accessible_name: None,
-                    mark: crate::MenuItemMark::Radio(self.value.as_ref() == Some(&option.value)),
+                    // A row that keeps the menu open picks nothing.
+                    mark: if option.keep_open {
+                        crate::MenuItemMark::Command
+                    } else {
+                        crate::MenuItemMark::Radio(self.value.as_ref() == Some(&option.value))
+                    },
                 }
             })
             .collect()
@@ -480,7 +526,7 @@ impl ComponentView for SearchDropdown {
             menu_scroll: self.menu.scroll,
             menu_room: crate::select::menu_room(self.menu.opened && !self.inactive(), id, world),
             checkable: false,
-            fit_options: false,
+            fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
             trigger_content: self.trigger_content,
         };
@@ -642,6 +688,92 @@ mod tests {
         assert_eq!(event, SearchDropdownEvent::Select(Arc::from("2")));
         assert!(!dropdown.menu.opened);
         assert_eq!(dropdown.value.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn a_keep_open_option_reports_without_choosing_or_closing() {
+        let mut dropdown = SearchDropdown::new(Some("1"))
+            .options([
+                SearchDropdownOption::new("1", "First"),
+                SearchDropdownOption::new("more", "More").keep_open(true),
+            ])
+            .opened(true);
+        let event = dropdown.select_index(1).expect("reported");
+        assert_eq!(event, SearchDropdownEvent::Select(Arc::from("more")));
+        assert!(dropdown.menu.opened);
+        assert_eq!(dropdown.value.as_deref(), Some("1"));
+        assert_eq!(dropdown.menu.highlighted, None);
+    }
+
+    fn frame(context: &mut AppContext, shaper: &mut crate::MeasureTextShaper) {
+        let viewport = crate::LayoutViewport::new(600.0, 400.0);
+        context.world_mut().observe_text_shaper(shaper);
+        for _ in 0..8 {
+            let work = context.take_system_work();
+            let mut seeds = work.layout_frontier_seeds.clone();
+            if !work.is_empty() {
+                context.resolve_styles(&work.style).unwrap();
+                context.shape_text(&work.text, shaper).unwrap();
+            }
+            seeds.extend(context.take_layout_frontier_seeds(document()));
+            if work.is_empty() && seeds.is_empty() {
+                return;
+            }
+            if !seeds.is_empty() {
+                context
+                    .layout_document_for_viewport(document(), viewport, &seeds)
+                    .unwrap();
+                let scope = context.take_last_layout_scope();
+                context
+                    .shape_text_for_layout_scoped(&scope, shaper)
+                    .unwrap();
+            }
+        }
+        panic!("the frame did not settle");
+    }
+
+    #[test]
+    fn a_fitted_menu_is_wider_than_a_narrow_trigger_of_its_own() {
+        let mut context = AppContext::new();
+        let trigger = context
+            .create_component(document(), crate::Text::new("Go"))
+            .unwrap()
+            .stable_id();
+        let narrow = |fit: bool| {
+            let mut dropdown = SearchDropdown::new(Some("go"))
+                .options([
+                    SearchDropdownOption::new("go", "Go"),
+                    SearchDropdownOption::new("cam", "A rather long camera name"),
+                ])
+                .fit_options(fit)
+                .opened(true);
+            dropdown.trigger_content = Some(trigger);
+            dropdown.style.layout = std::sync::Arc::new(nana_ui_core::LayoutStyle {
+                width: Some(nana_ui_core::LengthSpec::Px(60.0)),
+                ..Default::default()
+            });
+            dropdown
+        };
+        let dropdown = context.create_component(document(), narrow(false)).unwrap();
+        let id = dropdown.stable_id();
+        let mut shaper = crate::MeasureTextShaper;
+        frame(&mut context, &mut shaper);
+        let menu = |context: &AppContext| {
+            context
+                .world()
+                .select_geometry(id)
+                .and_then(|geometry| geometry.menu)
+                .expect("open menu")
+        };
+        let field = context.world().component_layout_box(id).unwrap();
+        let held = menu(&context).surface.width;
+        context
+            .update_component(dropdown, |current, _| current.fit_options = true)
+            .unwrap();
+        frame(&mut context, &mut shaper);
+        let fitted = menu(&context).surface.width;
+        assert!(fitted > held, "{held} -> {fitted}");
+        assert_eq!(context.world().component_layout_box(id).unwrap(), field);
     }
 
     #[test]

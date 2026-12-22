@@ -33,6 +33,8 @@ pub struct ActionMenuItem {
     /// Spoken name when [`Self::label`] is ambiguous. Empty keeps the label.
     pub accessible_name: Arc<str>,
     pub hint: Option<Arc<str>>,
+    /// Draw [`Self::hint`] as a tag. See [`Self::hint_fill`](fn@Self::hint_fill).
+    pub hint_fill: Option<SemanticColorRole>,
     pub leading: Option<Icon>,
     /// A round host-texture picture in front of the label, in
     /// [`Self::leading`]'s place (it wins when both are set). See
@@ -78,6 +80,7 @@ impl ActionMenuItem {
             content: None,
             accessible_name: Arc::from(""),
             hint: None,
+            hint_fill: None,
             leading: None,
             leading_image: None,
             size,
@@ -111,6 +114,14 @@ impl ActionMenuItem {
     pub fn hint(mut self, hint: impl Into<Arc<str>>) -> Self {
         let hint = hint.into();
         self.hint = (!hint.is_empty()).then_some(hint);
+        self
+    }
+
+    /// Draw the hint as a tag: a pill of `role` behind it, at the row's end.
+    /// For a hint that says what kind of thing the row names, such as
+    /// "virtual" or "beta".
+    pub fn hint_fill(mut self, role: SemanticColorRole) -> Self {
+        self.hint_fill = Some(role);
         self
     }
 
@@ -229,6 +240,7 @@ impl crate::ComponentView for ActionMenuItem {
         let visual = ActionMenuItemVisual {
             label: Arc::clone(label),
             hint: self.hint.clone(),
+            hint_fill: self.hint_fill,
             icon: self.leading,
             image: self.leading_image.clone(),
             mark: self.mark,
@@ -887,6 +899,7 @@ impl crate::ComponentView for ContextMenu {
                 label: item.label,
                 content: item.content,
                 hint: item.hint,
+                hint_fill: None,
                 disabled: item.disabled,
                 checked: item.mark.shows_mark(),
                 icon: item.icon,
@@ -1032,6 +1045,7 @@ pub(crate) fn context_menu_geometry(
 pub struct ActionMenuItemVisual {
     pub label: Arc<str>,
     pub hint: Option<Arc<str>>,
+    pub hint_fill: Option<SemanticColorRole>,
     pub icon: Option<Icon>,
     /// A round picture in the icon's place; see [`ActionMenuItem::leading_image`].
     pub image: Option<TextureSlotName>,
@@ -1062,6 +1076,8 @@ pub struct ActionMenuItemGeometry {
     pub image: Option<ComponentImage>,
     pub label: ComponentTextRegion,
     pub hint: Option<ComponentTextRegion>,
+    /// The pill behind a hint drawn as a tag, and its colour.
+    pub hint_fill: Option<(LayoutBox, [f32; 4])>,
     pub background: Option<[f32; 4]>,
 }
 
@@ -1192,9 +1208,11 @@ impl ActionMenuItemVisual {
             node_theme.spacing().md,
             leading,
             self.hint.as_ref().map(|hint| {
-                world
-                    .chrome_text_measure(id)
-                    .width(hint, node_theme.typography().hint, None)
+                let text =
+                    world
+                        .chrome_text_measure(id)
+                        .width(hint, node_theme.typography().hint, None);
+                text + 2.0 * self.hint_fill.map_or(0.0, |_| node_theme.spacing().sm)
             }),
         )
     }
@@ -1209,6 +1227,7 @@ impl ActionMenuItemVisual {
         action_menu_item_geometry_from_parts(
             &self.label,
             self.hint.as_ref(),
+            self.hint_fill,
             self.icon,
             self.image.as_ref(),
             self.danger,
@@ -1264,12 +1283,14 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
         };
         (
             self.hint.as_deref(),
+            self.hint_fill.is_some(),
             self.icon.is_some(),
             self.image.is_some(),
             self.mark.reserves_lane(),
             self.size,
         ) != (
             old.hint.as_deref(),
+            old.hint_fill.is_some(),
             old.icon.is_some(),
             old.image.is_some(),
             old.mark.reserves_lane(),
@@ -1343,9 +1364,15 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
             }
             .or_own(2, geometry.label.content, ctx.node_text()),
         );
+        // Slots paint in order: a tag's text sits above its pill.
+        let mut hint_slot = 4;
+        if let Some((pill, color)) = geometry.hint_fill {
+            out.push(8, crate::WidgetPaintOp::Quad(hint_tag_quad(pill, color)));
+            hint_slot = 9;
+        }
         if let Some(hint) = geometry.hint {
             out.push(
-                4,
+                hint_slot,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds: hint.bounds,
                     content: hint.content,
@@ -1381,6 +1408,35 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
             );
         }
         out
+    }
+}
+
+/// The pill of a hint drawn as a tag and the box its text takes inside it:
+/// `part` is the hint's lane, already `pad` wider on each side than the text,
+/// and the pill is one `height` tall in the middle of it.
+pub(crate) fn hint_tag_boxes(part: LayoutBox, pad: f32, height: f32) -> (LayoutBox, LayoutBox) {
+    let height = height.min(part.height);
+    let pill = LayoutBox {
+        x: part.x,
+        y: part.y + (part.height - height) / 2.0,
+        width: part.width,
+        height,
+    };
+    let text = LayoutBox {
+        x: part.x + pad,
+        y: part.y,
+        width: (part.width - 2.0 * pad).max(0.0),
+        height: part.height,
+    };
+    (pill, text)
+}
+
+pub(crate) fn hint_tag_quad(pill: LayoutBox, color: [f32; 4]) -> crate::WidgetQuad {
+    crate::WidgetQuad {
+        rect: pill,
+        fill: Some(color.into()),
+        corner_radius: [pill.height / 2.0; 4],
+        ..Default::default()
     }
 }
 
@@ -1431,6 +1487,7 @@ pub(crate) fn menu_option_text_boxes(
     hint: Option<&str>,
     label_size: f32,
     hint_size: f32,
+    hint_pad: f32,
     gap: f32,
     minimum: f32,
     measure: impl Fn(&str, f32) -> f32,
@@ -1439,7 +1496,7 @@ pub(crate) fn menu_option_text_boxes(
         return (label, None);
     };
     let label_natural = measure(label_text, label_size);
-    let hint_natural = measure(hint, hint_size);
+    let hint_natural = measure(hint, hint_size) + 2.0 * hint_pad;
     let room = label.width - label_natural.min(label.width) - gap;
     if room < hint_natural.min(minimum) {
         return (label, None);
@@ -1482,7 +1539,7 @@ pub(crate) fn action_menu_item_geometry_in(
         hint.map(|hint| measure.width(hint, theme.typography().hint, None)),
     );
     action_menu_item_geometry_from_parts(
-        label, hint, icon, None, danger, disabled, size, style, palette, theme, &parts,
+        label, hint, None, icon, None, danger, disabled, size, style, palette, theme, &parts,
     )
 }
 
@@ -1490,6 +1547,7 @@ pub(crate) fn action_menu_item_geometry_in(
 pub(crate) fn action_menu_item_geometry_from_parts(
     label: &Arc<str>,
     hint: Option<&Arc<str>>,
+    hint_fill: Option<SemanticColorRole>,
     icon: Option<Icon>,
     image: Option<&TextureSlotName>,
     danger: bool,
@@ -1531,9 +1589,15 @@ pub(crate) fn action_menu_item_geometry_from_parts(
             .color_in_authored_space()
             .unwrap_or_else(|| color(menu.item_foreground).into())
     };
+    let hint_part = hint.map(|_| part_bounds(parts, LayoutPartKind::Hint).unwrap_or_default());
+    let tag = hint_fill.zip(hint_part).map(|(role, part)| {
+        let (pill, text) = hint_tag_boxes(part, theme.spacing().sm, theme.typography().line);
+        (pill, text, color(role))
+    });
     ActionMenuItemGeometry {
         icon,
         image,
+        hint_fill: tag.map(|(pill, _, color)| (pill, color)),
         label: ComponentTextRegion {
             bounds: part_bounds(parts, LayoutPartKind::TextContent).unwrap_or_default(),
             content: Arc::clone(label).into(),
@@ -1541,8 +1605,8 @@ pub(crate) fn action_menu_item_geometry_from_parts(
             font_size: size.text_size_in(theme.typography()),
             font_weight: Some(theme.typography().weight(menu.item_label_weight)),
         },
-        hint: hint.map(|hint| ComponentTextRegion {
-            bounds: part_bounds(parts, LayoutPartKind::Hint).unwrap_or_default(),
+        hint: hint.zip(hint_part).map(|(hint, part)| ComponentTextRegion {
+            bounds: tag.map_or(part, |(_, text, _)| text),
             content: Arc::clone(hint).into(),
             color: Some(color(menu.item_hint).into()),
             font_size: theme.typography().hint,
@@ -1766,12 +1830,14 @@ pub(crate) fn context_menu_geometry_in(
                 option.hint.as_deref(),
                 size.text_size_in(theme.typography()),
                 size.caption_size(),
+                0.0,
                 crate::select::HINT_GAP,
                 theme.spacing().xxxl,
                 |text, size| measure.width(text, size, None),
             );
             crate::SelectOptionGeometry {
                 bounds: row,
+                hint_fill: None,
                 label: ComponentTextRegion {
                     bounds: label_box,
                     content: Arc::clone(&option.label).into(),
@@ -2602,6 +2668,7 @@ mod tests {
                 label: Arc::from("Add"),
                 content: None,
                 hint: None,
+                hint_fill: None,
                 disabled: false,
                 checked: false,
                 icon: Some(Icons::Add),
@@ -2614,6 +2681,7 @@ mod tests {
                 label: Arc::from("Rename"),
                 content: None,
                 hint: None,
+                hint_fill: None,
                 disabled: false,
                 checked: false,
                 icon: None,
@@ -3017,6 +3085,7 @@ mod tests {
             label: Arc::from(label),
             content: None,
             hint: None,
+            hint_fill: None,
             disabled: false,
             checked: false,
             icon,

@@ -18,6 +18,8 @@ pub(crate) const HANDLE_WIDTH: f32 = nana_ui_core::TypographyTokens::DEFAULT.lin
 const MENU_BORDER: f32 = nana_ui_core::HAIRLINE;
 /// Between a label and its hint, in the field and in a menu row.
 pub(crate) const HINT_GAP: f32 = nana_ui_core::space::MD;
+/// Set on a row's index to name its tag's pill among the row backgrounds.
+const HINT_FILL_INDEX: usize = 1 << 31;
 /// Between an option's picture and its label, in the field and in a menu
 /// row: the gap a menu row leaves after its icon.
 pub(crate) const IMAGE_GAP: f32 = nana_ui_core::space::MD;
@@ -479,6 +481,7 @@ impl crate::ComponentView for Select {
                     label: Arc::clone(&option.label),
                     content: option.content.clone(),
                     hint: option.hint.clone(),
+                    hint_fill: None,
                     disabled: option.disabled,
                     checked: false,
                     icon: None,
@@ -1120,7 +1123,8 @@ impl crate::WidgetVisual for SelectVisual {
         id: StableNodeId,
         world: &UiWorld,
     ) -> crate::WidgetVisualContent {
-        if !self.fit_options {
+        // Content of the trigger's own sizes the field; only the menu fits.
+        if !self.fit_options || self.trigger_content.is_some() {
             return crate::WidgetVisualContent::default();
         }
         crate::WidgetVisualContent {
@@ -1172,9 +1176,7 @@ impl crate::WidgetVisual for SelectVisual {
         let (menu_room, viewport) =
             ctx.world
                 .select_menu_paint_room(ctx.id, self.opened, self.menu_room);
-        let fitted = ctx
-            .world
-            .select_fitted_options_width(ctx.id, self.fit_options);
+        let fitted = ctx.world.select_fitted_options_width(ctx.id, self);
         let geometry = self.geometry_from_parts(
             ctx.bounds,
             menu_room,
@@ -1342,6 +1344,17 @@ impl crate::WidgetVisual for SelectVisual {
                         ..Default::default()
                     }),
                 )));
+                if let Some((pill, color)) = option.hint_fill {
+                    out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
+                        // Among the row backgrounds, under every row's
+                        // text; past their indices.
+                        crate::widget_collection_slot(
+                            crate::SELECT_MENU_BACKGROUNDS,
+                            index | HINT_FILL_INDEX,
+                        ),
+                        crate::WidgetPaintOp::Quad(crate::menus::hint_tag_quad(pill, color)),
+                    )));
+                }
                 if let Some(hint) = option.hint.as_ref() {
                     out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
                         crate::widget_collection_slot(crate::SELECT_MENU_HINTS, index),
@@ -1611,13 +1624,16 @@ fn select_menu_geometry(
                         palette,
                         opacity,
                         menu,
+                        theme.spacing().sm,
                         theme.typography(),
                         measure,
                     )
                 })
                 .flatten();
+            let (hint, hint_fill) = hint.map_or((None, None), |(hint, fill)| (Some(hint), fill));
             crate::SelectOptionGeometry {
                 bounds,
+                hint_fill,
                 label: ComponentTextRegion {
                     bounds: label_box,
                     content: Arc::clone(&option.label).into(),
@@ -1709,9 +1725,16 @@ pub(crate) fn select_menu_surface(
         } else {
             0.0
         };
+        // A tag is wider than its text by its padding.
+        let tag_reserve = if options.iter().any(|option| option.hint_fill.is_some()) {
+            2.0 * theme.spacing().sm
+        } else {
+            0.0
+        };
         widest
             + menu_pad * 2.0
             + size.padding_x_in(metrics) * 2.0
+            + tag_reserve
             + check_reserve
             + image_reserve
             + lane
@@ -1725,6 +1748,27 @@ pub(crate) fn select_menu_surface(
     }
 }
 
+/// The widest row's label and hint on one line each, as the menu draws them.
+fn widest_option(
+    options: &[SelectOptionData],
+    size: ControlSize,
+    typography: nana_ui_core::TypographyTokens,
+    measure: crate::text_width::ChromeTextMeasure<'_>,
+) -> f32 {
+    options
+        .iter()
+        .map(|option| {
+            let label = measure.width(&option.label, size.text_size_in(typography), None);
+            match option.hint.as_ref().filter(|hint| !hint.is_empty()) {
+                Some(hint) => {
+                    label + HINT_GAP + measure.width(hint, size.caption_size_in(typography), None)
+                }
+                None => label,
+            }
+        })
+        .fold(0.0, f32::max)
+}
+
 /// A menu row's hint at its end, a step smaller and quieter than the label,
 /// as an action menu draws its own. The label keeps its natural width first;
 /// the hint takes what is left and ellipsizes, and under the smallest
@@ -1736,17 +1780,20 @@ fn menu_option_hint(
     palette: &SemanticPalette,
     opacity: nana_ui_core::OpacityTokens,
     menu: &nana_ui_core::MenuRecipe,
+    tag_pad: f32,
     typography: nana_ui_core::TypographyTokens,
     measure: crate::text_width::ChromeTextMeasure<'_>,
-) -> Option<ComponentTextRegion> {
+) -> Option<(ComponentTextRegion, Option<(LayoutBox, [f32; 4])>)> {
     let hint = option.hint.as_ref().filter(|hint| !hint.is_empty())?;
     let hint_size = size.caption_size_in(typography);
+    let tag_pad = option.hint_fill.map_or(0.0, |_| tag_pad);
     let (new_label, hint_bounds) = crate::menus::menu_option_text_boxes(
         *label_box,
         &option.label,
         Some(hint),
         size.text_size_in(typography),
         hint_size,
+        tag_pad,
         HINT_GAP,
         nana_ui_core::space::XXXL,
         |text, size| measure.width(text, size, None),
@@ -1757,13 +1804,20 @@ fn menu_option_hint(
     } else {
         menu.item_hint
     };
-    Some(ComponentTextRegion {
-        bounds: hint_bounds?,
+    let mut bounds = hint_bounds?;
+    let fill = option.hint_fill.map(|fill| {
+        let (pill, text) = crate::menus::hint_tag_boxes(bounds, tag_pad, typography.line);
+        bounds = text;
+        (pill, palette.get_in(fill, opacity).as_rgba_array())
+    });
+    let region = ComponentTextRegion {
+        bounds,
         content: Arc::clone(hint).into(),
         color: Some(palette.get_in(role, opacity).as_rgba_array().into()),
         font_size: hint_size,
         font_weight: None,
-    })
+    };
+    Some((region, fill))
 }
 
 /// A label and its hint as one line, where only one text fits: a searchable
@@ -2176,29 +2230,39 @@ impl UiWorld {
     pub(crate) fn select_fitted_options_width(
         &self,
         id: StableNodeId,
-        fit_options: bool,
+        visual: &SelectVisual,
     ) -> Option<f32> {
-        fit_options
-            .then(|| {
-                self.text_natural_width(id)
-                    .or_else(|| self.text_metrics(id).map(|metrics| metrics.width))
-            })
-            .flatten()
+        if !visual.fit_options {
+            return None;
+        }
+        // A field with content of its own holds no text for the text pass to
+        // measure its options through.
+        if visual.trigger_content.is_some() {
+            return Some(widest_option(
+                &visual.options,
+                visual.size,
+                self.node_theme(id).typography(),
+                self.chrome_text_measure(id),
+            ));
+        }
+        self.text_natural_width(id)
+            .or_else(|| self.text_metrics(id).map(|metrics| metrics.width))
     }
 
     /// Where `id`'s open menu surface stands in the field's own coordinates
     /// now, as `local_widget_paint` would place it: the one part of an open
     /// field's record that depends on where the field stands.
     pub(crate) fn local_select_menu_surface(&self, id: StableNodeId) -> Option<LayoutBox> {
-        let Some(SelectVisual {
-            opened: true,
-            size,
-            options,
-            menu_room,
-            checkable,
-            fit_options,
-            ..
-        }) = self.widget_visual_as::<SelectVisual>(id)
+        let Some(
+            visual @ SelectVisual {
+                opened: true,
+                size,
+                options,
+                menu_room,
+                checkable,
+                ..
+            },
+        ) = self.widget_visual_as::<SelectVisual>(id)
         else {
             return None;
         };
@@ -2206,7 +2270,7 @@ impl UiWorld {
             (
                 self.component_layout_box(id),
                 self.local_select_menu_room(id, true, *menu_room),
-                self.select_fitted_options_width(id, *fit_options),
+                self.select_fitted_options_width(id, visual),
             )
         });
         let node_theme = self.node_theme(id);
@@ -2233,7 +2297,7 @@ impl UiWorld {
             let parts = self.component_content_parts(id);
             let (menu_room, viewport) =
                 self.select_menu_paint_room(id, visual.opened, visual.menu_room);
-            let fitted = self.select_fitted_options_width(id, visual.fit_options);
+            let fitted = self.select_fitted_options_width(id, visual);
             Some(visual.geometry_from_parts(
                 bounds,
                 menu_room,
@@ -2749,6 +2813,42 @@ mod tests {
         assert_eq!(label.bounds.width, widest_label);
         assert_eq!(handle.width, HANDLE_WIDTH);
         assert_eq!(handle.x, label.bounds.x + label.bounds.width);
+    }
+
+    #[test]
+    fn a_hint_drawn_as_a_tag_is_a_filled_pill_at_the_row_end() {
+        let mut context = AppContext::new();
+        let dropdown = context
+            .create_component(
+                document(),
+                crate::SearchDropdown::new(None::<&str>)
+                    .options([
+                        crate::SearchDropdownOption::new("cam", "Camera")
+                            .hint("virtual")
+                            .hint_fill(SemanticColorRole::BorderSoft),
+                        crate::SearchDropdownOption::new("plain", "Camera").hint("virtual"),
+                    ])
+                    .opened(true),
+            )
+            .unwrap();
+        frame(&mut context, &mut crate::MeasureTextShaper);
+        let geometry = context
+            .world()
+            .select_geometry(dropdown.stable_id())
+            .expect("select geometry");
+        let menu = geometry.menu.as_ref().expect("an open menu");
+        let (tagged, plain) = (&menu.options[0], &menu.options[1]);
+        let (pill, color) = tagged.hint_fill.expect("a tag");
+        let text = tagged.hint.as_ref().expect("its text").bounds;
+        let plain_text = plain.hint.as_ref().expect("a plain hint").bounds;
+        assert_eq!(plain.hint_fill, None);
+        assert!(color[3] > 0.0);
+        // The pill ends where a plain hint does; its text is inset inside it.
+        assert_eq!(pill.x + pill.width, plain_text.x + plain_text.width);
+        assert!(text.x > pill.x && text.x + text.width < pill.x + pill.width);
+        assert!((text.width - plain_text.width).abs() < 0.5);
+        assert!(pill.height < tagged.bounds.height);
+        assert!(tagged.label.bounds.x + tagged.label.bounds.width <= pill.x);
     }
 
     #[test]

@@ -334,6 +334,9 @@ pub struct SelectOptionData {
     /// that shape, decorate or embed children do not apply here.
     pub content: Option<Arc<crate::InlineContent>>,
     pub hint: Option<Arc<str>>,
+    /// Draw [`Self::hint`] as a tag: a pill of this colour role behind it, at
+    /// the row's end. `None` draws plain text.
+    pub hint_fill: Option<nana_ui_core::SemanticColorRole>,
     pub disabled: bool,
     pub checked: bool,
     pub icon: Option<Icon>,
@@ -886,6 +889,9 @@ pub struct SelectOptionGeometry {
     /// The option's hint at the row's end, quieter than the label. A select
     /// menu's row scrolled out of sight has none: nothing draws it.
     pub hint: Option<ComponentTextRegion>,
+    /// The fill behind a hint drawn as a tag, and its colour. See
+    /// [`SelectOptionData::hint_fill`].
+    pub hint_fill: Option<(LayoutBox, [f32; 4])>,
     pub selected: bool,
     pub checked: bool,
     pub disabled: bool,

@@ -59,6 +59,10 @@ While the menu is open and the query is empty, the surface shows the placeholder
 
 An option is `SearchDropdownOption::new(value, label)`. `.hint` adds supplementary text (drawn at the end of the menu row in the secondary color and inline in the collapsed field), `.icon(icon)` attaches a leading icon, `.disabled(true)` marks non-selectable rows, and `.keywords("alias1 alias2")` (`impl Into<Arc<str>>`) adds hidden search terms. The value in the select event is the option's `value`.
 
+`.hint_fill(role)` draws the hint as a tag: a filled pill of that color role at the end of the row, for a short word saying what the row is, such as "virtual" or "beta". Choosing a `.keep_open(true)` row leaves the menu open and `value` unchanged and only emits the select event, for switching list levels such as "More" and "Back"; the application changes `options` in response.
+
+The menu is as wide as the field by default. `.fit_options(true)` widens it to the widest row; with a custom trigger the button stays sized by its own content and only the menu grows.
+
 ## Query
 
 `.query(...)` initializes the query; `set_query` changes both the input state and highlights the first item. The query string follows the committed input; read the current value with `query_text()`.
@@ -84,7 +88,7 @@ The `value` of `SearchDropdown::new(value)` is the currently selected value and 
 | Property | Type | Description |
 | --- | --- | --- |
 | `value` | — | `SearchDropdown::new(value)`. Currently selected value, can be `None`. The control writes it after a selection |
-| Options | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`, with optional `.hint`, `.icon`, `.disabled`, `.keywords` |
+| Options | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`, with optional `.hint`, `.hint_fill`, `.icon`, `.disabled`, `.keywords`, `.keep_open` |
 | `.min_search_items` | `usize` | Hides the built-in search input when fewer than `n` options are present (`search_enabled()` reports whether search is active) |
 | `.trigger(view)` / `trigger_content` | slot | Custom trigger display content when the menu is closed |
 | `.query(...)` | — | Initializes the query; `query_text()` reads the current value, which follows the committed `TextInput` |

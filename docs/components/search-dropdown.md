@@ -59,6 +59,10 @@ widget(
 
 选项是 `SearchDropdownOption::new(value, label)`，`.hint` 给一行补充（菜单末尾用次要色、收起框内连成一行），`.icon(icon)` 附带前导图标，`.disabled(true)` 标记不可选行，`.keywords("别名1 别名2")` 追加额外搜索关键词（参数类型为 `impl Into<Arc<str>>`）。选中事件里的值就是选项的 `value`。
 
+`.hint_fill(role)` 把补充画成标签：行末一个该颜色角色的灰底胶囊，适合「虚拟」「测试版」这类说明这一行是什么的短词。`.keep_open(true)` 的行选了不关菜单、也不改 `value`，只发出选中事件，用于切换列表层级，例如「更多」和「返回」；应用收到事件后改 `options`。
+
+菜单默认和收起框一样宽。`.fit_options(true)` 让菜单按最宽的一行撑宽；用了自定义触发器时，按钮仍按自己的内容定宽，只有菜单变宽。
+
 ## 查询
 
 `.query(...)` 初始化查询；`set_query` 同时改输入状态和高亮的第一项。查询字符串以已提交的输入为准，读取当前值使用 `query_text()`。
@@ -84,7 +88,7 @@ widget(
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `value` | — | `SearchDropdown::new(value)`。当前选中值，可以是 `None`。选中之后控件自己写入 |
-| 选项 | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`，支持 `.hint`、`.icon`、`.disabled`、`.keywords` |
+| 选项 | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`，支持 `.hint`、`.hint_fill`、`.icon`、`.disabled`、`.keywords`、`.keep_open` |
 | `.min_search_items` | `usize` | 选项数量低于该阈值时隐藏内置搜索输入（`search_enabled()` 同步反映当前是否启用搜索） |
 | `.trigger(view)` / `trigger_content` | slot | 自定义触发器展示内容，面板收起时替代默认占位/标签触发面 |
 | `.query(...)` | — | 初始化查询；`query_text()` 读取以已提交 `TextInput` 为准的当前值 |

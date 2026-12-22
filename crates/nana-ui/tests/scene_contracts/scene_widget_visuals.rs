@@ -3759,6 +3759,62 @@ fn a_closed_select_paints_the_shown_options_picture() {
 }
 
 #[test]
+fn a_tag_hint_is_painted_over_its_pill() {
+    use nana_ui_runtime::{
+        ActionMenuItem, SearchDropdown, SearchDropdownOption, SemanticColorRole,
+    };
+    let fill = SemanticColorRole::BorderSoft;
+    let (scene, _) = host_texture_pictures(|cx, document| {
+        let column = cx
+            .create_component(document, nana_ui_runtime::Stack::column(0.0))
+            .unwrap();
+        let item = cx
+            .create_component(
+                document,
+                ActionMenuItem::new("Camera")
+                    .hint("item tag")
+                    .hint_fill(fill),
+            )
+            .unwrap();
+        let dropdown = cx
+            .create_component(
+                document,
+                SearchDropdown::new(None::<&str>)
+                    .options([SearchDropdownOption::new("cam", "Camera")
+                        .hint("row tag")
+                        .hint_fill(fill)])
+                    .opened(true),
+            )
+            .unwrap();
+        cx.append_child(column, item).unwrap();
+        cx.append_child(column, dropdown).unwrap();
+    });
+    let painted: Vec<_> = scene.primitives().collect();
+    for tag in ["item tag", "row tag"] {
+        let text = painted
+            .iter()
+            .position(|primitive| {
+                matches!(&primitive.kind, ScenePrimitiveKind::Text { content, .. } if &**content == tag)
+            })
+            .expect("the tag's text");
+        let (node, bounds) = (painted[text].node, painted[text].bounds);
+        // The pill: the rounded quad of the same node around the text's
+        // middle that is narrower than a row.
+        let pill = painted
+            .iter()
+            .position(|primitive| {
+                primitive.node == node
+                    && matches!(primitive.kind, ScenePrimitiveKind::Quad { .. })
+                    && primitive.bounds.x < bounds.x
+                    && primitive.bounds.width < bounds.width * 2.0
+                    && primitive.bounds.x + primitive.bounds.width > bounds.x + bounds.width
+            })
+            .expect("its pill");
+        assert!(pill < text, "{tag}: the pill is painted under the text");
+    }
+}
+
+#[test]
 fn an_open_select_menu_paints_row_pictures_in_its_own_layer() {
     use nana_ui_runtime::{Select, SelectOption};
     let mut select = None;
@@ -4424,6 +4480,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 label: Arc::from("Add"),
                 content: None,
                 hint: None,
+                hint_fill: None,
                 disabled: false,
                 checked: false,
                 icon: Some(nana_ui::Icons::Add),
@@ -4436,6 +4493,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 label: Arc::from("Rename"),
                 content: None,
                 hint: None,
+                hint_fill: None,
                 disabled: false,
                 checked: false,
                 icon: None,
@@ -4489,6 +4547,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 },
                 rich_content: None,
                 hint: None,
+                hint_fill: None,
                 selected: false,
                 checked: false,
                 disabled: false,
@@ -4526,6 +4585,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
                 },
                 rich_content: None,
                 hint: None,
+                hint_fill: None,
                 selected: false,
                 checked: false,
                 disabled: false,
