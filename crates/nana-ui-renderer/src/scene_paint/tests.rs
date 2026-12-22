@@ -6445,9 +6445,7 @@ pub(super) fn readback_rgba(
     device
         .poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            // A software adapter compiles the path shaders inside the draw:
-            // WARP on a CI runner takes about ten seconds for the first one.
-            timeout: Some(std::time::Duration::from_secs(15)),
+            timeout: Some(crate::test_gpu::draw_wait()),
         })
         .expect("document-order readback poll");
     let mapped = slice
@@ -20018,70 +20016,59 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
         ..Default::default()
     };
 
-    let mut policy = nana_text::font::FallbackPolicy::empty();
-    policy.set_generic(nana_text::font::GenericFamily::SansSerif, ["Noto Sans SC"]);
-    let mut fonts = nana_text::font::FontSystem::with_policy(policy);
-    fonts
-        .register_bytes(
-            Arc::new(nana_ui_core::fonts::UI_FONT_REGULAR),
-            &nana_text::font::FaceDescriptor::default(),
-        )
-        .expect("bundled font registers");
-    let mut engine = nana_text::NativeTextEngine::new(fonts);
+    // The painter scales glyphs from the process's faces: a paragraph shaped by
+    // an engine of the test's own would name glyphs of some other face.
+    let engine = crate::text_engine::nana_text_engine();
 
-    let make_text_node =
-        |engine: &mut nana_text::NativeTextEngine, content: &str, with_layout: bool| {
-            let mut style = LayoutStyle::default();
-            style.paint.text_shadows.push(TextShadowSpec {
-                offset_x: 3.0,
-                offset_y: 4.0,
-                blur_radius: 3.0,
-                color: PaintColor::srgb([0.0, 0.0, 0.0, 0.85]),
+    let make_text_node = |content: &str, with_layout: bool| {
+        let mut style = LayoutStyle::default();
+        style.paint.text_shadows.push(TextShadowSpec {
+            offset_x: 3.0,
+            offset_y: 4.0,
+            blur_radius: 3.0,
+            color: PaintColor::srgb([0.0, 0.0, 0.0, 0.85]),
+        });
+        style.text_ext = nana_ui_core::shared::Shared::new(TextStyleExt {
+            text_decoration: Some(TextDecorationLine {
+                underline: true,
+                line_through: false,
+                overline: false,
+            }),
+            ..TextStyleExt::default()
+        });
+        let mut node = extracted_div(2, &[], 20.0, 24.0, 240.0, 32.0, style, None);
+        node.kind = Arc::new(NodeKind::Text);
+        node.local_layout = node.layout;
+        let computed = Arc::make_mut(&mut node.style);
+        computed.color = Some([0.95, 0.92, 0.85, 1.0]);
+        computed.font_size = 16.0;
+        node.text = Some(TextContent::new(content));
+        if with_layout {
+            let mut counters = nana_text::TextWorkCounters::default();
+            let layout = crate::text_engine::lock_engine(&engine).layout(
+                nana_text::TextKind::Label,
+                &nana_text::TextSource::new(content),
+                &nana_text::TextStyle {
+                    font_size_px: 16.0,
+                    ..nana_text::TextStyle::default()
+                },
+                &nana_text::TextConstraints {
+                    max_width_px: Some(240.0),
+                    ..nana_text::TextConstraints::default()
+                },
+                &mut counters,
+            );
+            node.text_layout = Some(nana_ui_runtime::RetainedTextLayout {
+                id: layout.id,
+                layout,
             });
-            style.text_ext = nana_ui_core::shared::Shared::new(TextStyleExt {
-                text_decoration: Some(TextDecorationLine {
-                    underline: true,
-                    line_through: false,
-                    overline: false,
-                }),
-                ..TextStyleExt::default()
-            });
-            let mut node = extracted_div(2, &[], 20.0, 24.0, 240.0, 32.0, style, None);
-            node.kind = Arc::new(NodeKind::Text);
-            node.local_layout = node.layout;
-            let computed = Arc::make_mut(&mut node.style);
-            computed.color = Some([0.95, 0.92, 0.85, 1.0]);
-            computed.font_size = 16.0;
-            node.text = Some(TextContent::new(content));
-            if with_layout {
-                let mut counters = nana_text::TextWorkCounters::default();
-                let layout = engine.layout(
-                    nana_text::TextKind::Label,
-                    &nana_text::TextSource::new(content),
-                    &nana_text::TextStyle {
-                        font_size_px: 16.0,
-                        ..nana_text::TextStyle::default()
-                    },
-                    &nana_text::TextConstraints {
-                        max_width_px: Some(240.0),
-                        ..nana_text::TextConstraints::default()
-                    },
-                    &mut counters,
-                );
-                node.text_layout = Some(nana_ui_runtime::RetainedTextLayout {
-                    id: layout.id,
-                    layout,
-                });
-            }
-            node
-        };
+        }
+        node
+    };
 
     let bg = colored_quad_node(1, 0.0, 0.0, 320.0, 120.0, [0.08, 0.09, 0.12, 1.0]);
     let mut scene = UiScene::new();
-    scene.apply_delta(
-        [bg, make_text_node(&mut engine, "Stage 3 initial", true)],
-        [],
-    );
+    scene.apply_delta([bg, make_text_node("Stage 3 initial", true)], []);
 
     let mut painter = SceneWgpuPainter::for_test(format);
     let (target_tex, target_view) = test_copy_target(&device, format, 320, 120);
@@ -20113,7 +20100,7 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
     assert_eq!(px1, render_ref(&scene));
 
     // Frame 2: unclipped text edit with RetainedTextLayout -> tight partial damage & exact parity.
-    scene.apply_delta([make_text_node(&mut engine, "Edited!", true)], []);
+    scene.apply_delta([make_text_node("Edited!", true)], []);
     let mut enc2 = device.create_command_encoder(&Default::default());
     let (out2, painted2) = painter
         .paint_encoder_onto(
@@ -20151,7 +20138,7 @@ fn unclipped_text_edit_with_shadow_and_decor_uses_partial_damage_with_pixel_pari
 
     // Frame 3: unclipped text edit WITHOUT RetainedTextLayout -> fails closed: the held
     // cursor confines nothing and the whole target is written.
-    scene.apply_delta([make_text_node(&mut engine, "Fallback full", false)], []);
+    scene.apply_delta([make_text_node("Fallback full", false)], []);
     let mut enc3 = device.create_command_encoder(&Default::default());
     let (out3, painted3) = painter
         .paint_encoder_onto(
