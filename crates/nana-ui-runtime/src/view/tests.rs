@@ -677,6 +677,58 @@ fn provided_values_reach_rows_and_branches_built_later() {
 }
 
 #[test]
+fn a_context_provides_to_every_view_mounted_on_it() {
+    let before = reactive_stats();
+    {
+        let (mut cx, document, parent) = setup();
+        let label = || text(use_context::<Theme>().map_or("无", |theme| theme.0));
+        let shown = |cx: &AppContext, view: &crate::MountedView| {
+            text_of(cx, Entity::from_stable_id(view.roots()[0]))
+        };
+        cx.provide(Theme("浅色"));
+        cx.provide(Theme("深色"));
+
+        let under = cx.mount_view(parent, label).unwrap();
+        let root = cx.mount_view_root(document, label).unwrap();
+        let detached = cx.mount_view_detached(document, label).unwrap();
+        for view in [&under, &root, &detached] {
+            assert_eq!(shown(&cx, view), "深色", "the last value provided");
+        }
+
+        let open = std::cell::Cell::new(None);
+        cx.mount_view(parent, || {
+            let shows = signal(false);
+            open.set(Some(shows));
+            when(shows, label)
+        })
+        .unwrap();
+        open.get().unwrap().set(true);
+        cx.flush_reactive().unwrap();
+        let branch = *children(&cx, parent).last().unwrap();
+        assert_eq!(text_of(&cx, Entity::from_stable_id(branch)), "深色");
+
+        let own = cx
+            .mount_view(parent, || {
+                provide(Theme("自带"));
+                label()
+            })
+            .unwrap();
+        assert_eq!(shown(&cx, &own), "自带", "the nearest provider wins");
+
+        let (mut other, _, other_parent) = setup();
+        let view = other.mount_view(other_parent, label).unwrap();
+        assert_eq!(shown(&other, &view), "无", "each context has its own");
+        assert_eq!(use_context::<Theme>(), None);
+    }
+    let after = reactive_stats();
+    assert_eq!(
+        (after.signals, after.effects, after.scopes),
+        (before.signals, before.effects, before.scopes),
+        "dropping the context releases what it provided"
+    );
+}
+
+#[test]
 fn a_constant_prop_is_written_once_and_binds_nothing() {
     let (mut cx, _, parent) = setup();
     let before = reactive_stats();

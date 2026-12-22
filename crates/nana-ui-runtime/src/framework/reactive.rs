@@ -85,6 +85,9 @@ struct RunningKeyframeTrack {
 
 pub(crate) struct ReactiveHost {
     tag: u64,
+    /// The scope holding what [`AppContext::provide`] made available; mounts
+    /// made outside any scope hang under it. None until something is provided.
+    root: Option<ScopeKey>,
     nodes: HashMap<StableNodeId, NodeEntry, crate::BuildIdHasher>,
     structural: HashMap<StableNodeId, StructuralEntry, crate::BuildIdHasher>,
     fragments: HashMap<FragmentId, FragmentEntry>,
@@ -132,6 +135,7 @@ impl Default for ReactiveHost {
     fn default() -> Self {
         Self {
             tag: rx::next_context_tag(),
+            root: None,
             nodes: HashMap::default(),
             structural: HashMap::default(),
             fragments: HashMap::default(),
@@ -176,6 +180,7 @@ impl Drop for ReactiveHost {
                     .values()
                     .filter_map(|entry| entry.mount_scope),
             )
+            .chain(self.root)
             .collect();
         rx::release_on_drop(effects, scopes);
     }
@@ -281,6 +286,25 @@ pub(crate) fn stage_bound_node<C: ComponentView>(
 }
 
 impl AppContext {
+    /// Make `value` available to [`use_context`] in every view mounted on
+    /// this context, whichever call mounts it and wherever it is made from
+    /// (Vue `app.provide`). A view's own [`provide`] of the same type wins
+    /// below it, and a second call with the same type replaces the first.
+    ///
+    /// Call it before mounting, on the thread that mounts: a view reads its
+    /// context while it is built, and one mounted before the first call sees
+    /// none of it. Provide a signal for a value that changes.
+    ///
+    /// [`provide`]: crate::view::provide
+    /// [`use_context`]: crate::view::use_context
+    pub fn provide<T: 'static>(&mut self, value: T) {
+        let root = *self
+            .reactive
+            .root
+            .get_or_insert_with(|| rx::create_scope(None));
+        rx::with_scope(root, || rx::provide(value));
+    }
+
     /// Build `view` under `parent` in one commit and keep its bindings live.
     ///
     /// `view` runs inside the mount's scope, so the signals it and the
@@ -346,7 +370,7 @@ impl AppContext {
         park: bool,
     ) -> Result<M::Output, FrameworkError> {
         let tag = self.reactive.tag;
-        let scope = rx::create_scope(rx::current_scope());
+        let scope = rx::create_scope(rx::current_scope().or(self.reactive.root));
         let mut refs = None;
         let build = |ui: &mut UiBuilder<'_>| {
             let mut st = ViewState::new_in(tag, parent, None);

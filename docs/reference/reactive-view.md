@@ -621,7 +621,7 @@ pub mod views {
 | 传送 | `teleport(to, content)`：`content` 在声明处构建、归声明处的作用域，跟着声明处一起销毁，但在树里挂到 `to` 下面（Vue `<Teleport>`），所以布局、绘制、命中测试、焦点顺序和无障碍都按 `to` 的位置。`to` 可以是 `NodeRef`、节点 id 或选出节点的闭包，变化时跟着移动；为 `None` 或目标不在时回到声明处的原位。无样式和 `.key` 时是无盒片段（传走后在声明处不占任何 `gap` 或位置）；传了 `.class` / `.class_when` / `.css` / `.key` 时在声明处保留锚点容器（模板里 `<Teleport to={layer} class="fill">`）。模板里写 `<Teleport :to="layer">` |
 | 错误 | 错误是值：`Result<V, E>`（`E: Display`）本身就是视图，`Err(e)` 什么都不建，把 `e` 报给上面最近的 `error_boundary(fallback, content)`；`report_error(e)` 手动报。边界里只要还有错误，就隐藏内容、显示 `fallback(错误列表)`。错误跟着报它的作用域走：失败的分支或行因为数据变化被丢掉，错误也就撤掉，内容原样回来。没有边界时报 `runtime.view.error_unhandled` fault。panic 是 bug，不捕获。模板里写 `<ErrorBoundary :fallback='\|errors\| …'>` |
 | 回收 | 节点被销毁时（不管从哪条路径），`commit_mutations` 的清理段会回收它的绑定、结构副作用和锚定在它身上的作用域 |
-| 上下文 | `provide(value)` / `use_context::<T>()`：值挂在当前作用域上，下层作用域（包括之后才建出来的行和分支）沿父链读取，最近的提供者优先。只能在构建视图时读；事件处理器运行时不在任何作用域里 |
+| 上下文 | `provide(value)` / `use_context::<T>()`：值挂在当前作用域上，下层作用域（包括之后才建出来的行和分支）沿父链读取，最近的提供者优先。`AppContext::provide(value)` 提供给这个上下文里之后挂载的所有视图，要在挂载前调用。只能在构建视图时读；事件处理器运行时不在任何作用域里 |
 | 出帧 | 宿主每处理完一次更新（输入、程序消息、定时器），都会检查各窗口有没有待应用的绑定；有就请求重绘，所以在 `RuntimeProgram::update` 里改信号也会出帧 |
 | 线程 | 每个线程一个信号运行时。句柄是 `Copy` 的 id，可以放进 `Send` 的事件处理器；在别的线程上使用会 panic。`AppContext` 要留在创建视图的那个线程上 |
 
@@ -652,6 +652,7 @@ pub mod views {
 | `aria-labelledby` | `.labelled_by(r)`；模板 `labelled_by={r}`，`.vue` 里 `labelled-by="r"` |
 | `onMounted` | `on_mount(move \|cx\| …)` |
 | `provide` / `inject` | `provide(value)` / `use_context::<T>()` |
+| `app.provide` | `AppContext::provide(value)` |
 | `onUnmounted` | `on_cleanup` |
 | 异步 `setup` + `<Suspense>` | `resource(source, fetch)` + `suspense(fallback, content)`；模板里 `<Suspense>` |
 | `defineProps` | `defineProps!(name: Type, …)`（`.vue`） |
