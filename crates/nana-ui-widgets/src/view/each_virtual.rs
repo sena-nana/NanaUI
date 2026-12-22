@@ -810,9 +810,6 @@ where
     }
 
     fn sync(&mut self, cx: &mut AppContext, items: Keyed<K, T>) -> Result<(), FrameworkError> {
-        crate::list_selection::install_list_selection_capabilities(
-            nana_ui_runtime::__framework::cx_capabilities_mut(cx),
-        );
         if let (Some(grid), Some(theme)) = (&mut self.grid, self.theme)
             && let Some(step) = grid.gap_theme
         {

@@ -67,6 +67,11 @@ impl Default for List {
 impl ComponentView for List {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::LIST.type_id);
 
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        capabilities: Some(crate::list_interaction::install_list_capabilities),
+        ..crate::TypeBehavior::NONE
+    };
+
     fn share_layouts(
         &mut self,
         share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),

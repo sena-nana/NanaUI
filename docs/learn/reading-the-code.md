@@ -26,7 +26,7 @@ flowchart LR
 | 1 | `AGENTS.md`（仓库根目录） | 全仓架构合同的最高浓缩：唯一产品路径、支撑边界与九条非协商红线 |
 | 2 | [`docs/reference/how-it-works.md`](/reference/how-it-works) | 核心运行模型：一棵保留树、宿主拥有 GPU、一帧的 8 步生命周期 |
 | 3 | [`docs/reference/architecture.md`](/reference/architecture) | Crate 边界、Motion IR 分流表与全局对象所有权表 |
-| 4 | [模块与分层](/learn/modules-and-layers) | 35 个 crate 的依赖层级与 143 条普通依赖边实读 |
+| 4 | [模块与分层](/learn/modules-and-layers) | 35 个 crate 的依赖层级与 142 条普通依赖边实读 |
 | 5 | [合同与不变量](/learn/contracts-and-invariants) | 九条非协商合同的设计因果与只读验证命令 |
 
 `AGENTS.md` 值得在阅读源码时随时对照：仓库里几乎所有「为什么这段代码要分两步、为什么不直接传句柄」的设计，最终都对应其中一条非协商合同。

@@ -26,7 +26,7 @@ Before diving into source files thousands of lines long, spend 20 minutes buildi
 | 1 | `AGENTS.md` (repository root) | The most condensed form of the repository's architecture contracts: the single product path, supporting boundaries, and the nine non-negotiable red lines |
 | 2 | [`docs/reference/how-it-works.md`](/reference/how-it-works) | The core runtime model: one retained tree, the host owns the GPU, the 8-step lifecycle of a frame |
 | 3 | [`docs/reference/architecture.md`](/reference/architecture) | Crate boundaries, the Motion IR routing table, and the ownership table for global objects |
-| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 35 crates and an actual reading of the 143 normal dependency edges |
+| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 35 crates and an actual reading of the 142 normal dependency edges |
 | 5 | [Contracts and Invariants](/learn/contracts-and-invariants) | The design rationale behind the nine non-negotiable contracts, with read-only verification commands |
 
 Keep `AGENTS.md` at hand while reading the source. Nearly every design in the repository of the "why is this done in two steps, why not just pass the handle" kind ultimately maps to one of its non-negotiable contracts.

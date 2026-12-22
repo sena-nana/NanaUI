@@ -1,6 +1,5 @@
 //! Builtin identity declarations and capability registration for `nana-ui-widgets`.
 
-use nana_ui_runtime::__framework::cx_capabilities_mut;
 pub use nana_ui_runtime::component_descriptors::ComponentDescriptor;
 use nana_ui_runtime::{AppContext, normalize_tag};
 
@@ -56,23 +55,16 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
         .find(|entry| entry.type_id == tag || entry.tags.contains(&normalized.as_str()))
 }
 
-/// Registers widget descriptors, and the capabilities widgets add to types of
-/// the runtime (`TableCell`, `ListItem`).
+/// Registers widget descriptors.
 ///
-/// A widget's own capabilities stay out: its [`TypeBehavior::capabilities`]
-/// and [`TypeBehavior::control`] install them with its first node, so a
-/// program links only those of the widgets it creates.
+/// Capabilities stay out: a component's [`TypeBehavior::capabilities`] and
+/// [`TypeBehavior::control`] install them with its first node, so a program
+/// links only those of the components it creates.
 ///
 /// [`TypeBehavior::capabilities`]: nana_ui_runtime::scene_contract::TypeBehavior::capabilities
 /// [`TypeBehavior::control`]: nana_ui_runtime::scene_contract::TypeBehavior::control
 pub fn register_builtins(cx: &mut AppContext) {
     cx.register_component_descriptors(WIDGET_COMPONENTS);
-    let caps = cx_capabilities_mut(cx);
-    caps.add_collection_nav(&crate::data_table::TABLE_COLLECTION_NAV);
-    caps.add_edit_canceller(crate::data_table::DataTable::cancel_column_resize);
-    caps.add_pointer_hooks::<nana_ui_runtime::TableCell>(&crate::data_table::TABLE_CELL_POINTER);
-    caps.add_pointer_ops::<nana_ui_runtime::TableCell>(&crate::data_table::TABLE_CELL_POINTER_OPS);
-    crate::list_selection::install_list_selection_capabilities(caps);
 }
 
 #[cfg(test)]

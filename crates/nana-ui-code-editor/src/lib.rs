@@ -63,17 +63,15 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
         .find(|entry| entry.type_id == tag || entry.tags.contains(&normalized.as_str()))
 }
 
-/// Register the code-editor and rich-text-editor component descriptors, and the
-/// code editing the runtime's `TextArea` gains from this crate, on `cx`.
+/// Register the code-editor and rich-text-editor component descriptors on `cx`.
 ///
-/// [`RichTextEditor`]'s own capabilities come with its first node.
+/// Capabilities come with the first node of their component: the editing
+/// commands with `TextArea`, the rich-text ones with [`RichTextEditor`].
 ///
 /// With `syntax-highlighting` this also installs the built-in `"highlight"`
 /// presenter, unless the application already registered its own under that name.
 pub fn register_capabilities(cx: &mut nana_ui_runtime::AppContext) {
     cx.register_component_descriptors(CODE_EDITOR_COMPONENTS);
-    nana_ui_runtime::__framework::cx_capabilities_mut(cx)
-        .set_code_editor_ops(&text_edit::code_intel::CODE_EDITOR_OPS);
     #[cfg(feature = "syntax-highlighting")]
     if !cx
         .world()
@@ -125,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn register_capabilities_wires_descriptors_and_the_text_area_ops_only() {
+    fn register_capabilities_wires_descriptors_only() {
         let mut cx = AppContext::new();
         register_capabilities(&mut cx);
 
@@ -146,7 +144,7 @@ mod tests {
         );
 
         let caps = cx_capabilities(&cx);
-        assert!(caps.get::<CodeEditorOps>().is_some());
+        assert!(caps.get::<CodeEditorOps>().is_none());
         assert!(caps.get::<RichEditorOps>().is_none());
         assert!(caps.get::<NoteRichEditorScrollHook>().is_none());
     }

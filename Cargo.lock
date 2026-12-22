@@ -2488,8 +2488,6 @@ dependencies = [
 name = "nana-ui-code-editor"
 version = "0.1.0-alpha.1"
 dependencies = [
- "fancy-regex 0.16.2",
- "nana-diagnostics",
  "nana-text",
  "nana-ui-core",
  "nana-ui-input",
@@ -2683,6 +2681,7 @@ dependencies = [
 name = "nana-ui-runtime"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "fancy-regex 0.16.2",
  "fixed_decimal",
  "foldhash",
  "hashbrown 0.17.1",

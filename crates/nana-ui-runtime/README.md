@@ -37,7 +37,7 @@ No features are enabled by default (`default = []`).
 - `view-macro`: `view!` template macro.
 - `reactive-trace`: records causal chains for reactive updates to answer "why did this update?".
 
-Optional widget and shell component families (`calendar`, `charts`, `reorder-list`, `rich-text`, `area-layout`, `dock`, etc.) live in [`nana-ui-widgets`](../nana-ui-widgets) and [`nana-ui-shell`](../nana-ui-shell), and regex snippet transforms / syntax highlighting live in [`nana-ui-code-editor`](../nana-ui-code-editor). `layout-verify` and `benchmark` are for tests and benchmarks only.
+Optional widget and shell component families (`calendar`, `charts`, `reorder-list`, `rich-text`, `area-layout`, `dock`, etc.) live in [`nana-ui-widgets`](../nana-ui-widgets) and [`nana-ui-shell`](../nana-ui-shell), and syntax highlighting lives in [`nana-ui-code-editor`](../nana-ui-code-editor). `snippet-transforms` (regex snippet transforms, `fancy-regex`) is turned on through that crate's feature of the same name. `layout-verify` and `benchmark` are for tests and benchmarks only.
 
 ## Tests
 

@@ -109,7 +109,7 @@ flowchart LR
 <div class="next-steps">
   <a class="next-step" href="/learn/modules-and-layers">
     <p class="next-step-link">Modules and layers</p>
-    <p class="next-step-caption">See the 35 crates, their layers, and all 143 normal dependency edges.</p>
+    <p class="next-step-caption">See the 35 crates, their layers, and all 142 normal dependency edges.</p>
   </a>
   <a class="next-step" href="/learn/flows">
     <p class="next-step-link">End-to-end flows</p>

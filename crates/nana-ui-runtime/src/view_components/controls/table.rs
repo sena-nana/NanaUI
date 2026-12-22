@@ -51,6 +51,11 @@ impl Table {
 impl ComponentView for Table {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::TABLE.type_id);
 
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        capabilities: Some(crate::table_interaction::install_table_capabilities),
+        ..crate::TypeBehavior::NONE
+    };
+
     fn share_layouts(
         &mut self,
         share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),
@@ -214,6 +219,11 @@ impl TableCell {
 
 impl ComponentView for TableCell {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::TABLE_CELL.type_id);
+
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        capabilities: Some(crate::table_interaction::install_table_cell_capabilities),
+        ..crate::TypeBehavior::NONE
+    };
 
     fn share_layouts(
         &mut self,

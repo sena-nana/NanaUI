@@ -7,6 +7,8 @@ use crate::virtual_list::{
     VirtualListMaterializationError, VirtualListMaterializer, VirtualListWindow, VirtualViewport,
 };
 
+pub use nana_ui_runtime::__framework::table_interaction::{TableCursor, TableNavigation};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableColumn {
     pub key: String,
@@ -468,60 +470,6 @@ impl VirtualTableLayout {
             rows: self.rows.window(scroll.1, viewport.1, overscan.1),
             columns: self.column_extents.window(scroll.0, viewport.0, overscan.0),
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TableCursor {
-    pub row: usize,
-    pub column: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TableNavigation {
-    PreviousRow,
-    NextRow,
-    PreviousColumn,
-    NextColumn,
-    RowStart,
-    RowEnd,
-    FirstRow,
-    LastRow,
-    PageUp,
-    PageDown,
-}
-
-impl TableCursor {
-    pub fn navigate(
-        &mut self,
-        navigation: TableNavigation,
-        row_count: usize,
-        column_count: usize,
-        page_rows: usize,
-    ) -> bool {
-        if row_count == 0 || column_count == 0 {
-            return false;
-        }
-        self.row = self.row.min(row_count - 1);
-        self.column = self.column.min(column_count - 1);
-        let previous = *self;
-        match navigation {
-            TableNavigation::PreviousRow => self.row = self.row.saturating_sub(1),
-            TableNavigation::NextRow => self.row = (self.row + 1).min(row_count - 1),
-            TableNavigation::PreviousColumn => self.column = self.column.saturating_sub(1),
-            TableNavigation::NextColumn => {
-                self.column = (self.column + 1).min(column_count - 1);
-            }
-            TableNavigation::RowStart => self.column = 0,
-            TableNavigation::RowEnd => self.column = column_count - 1,
-            TableNavigation::FirstRow => self.row = 0,
-            TableNavigation::LastRow => self.row = row_count - 1,
-            TableNavigation::PageUp => self.row = self.row.saturating_sub(page_rows.max(1)),
-            TableNavigation::PageDown => {
-                self.row = self.row.saturating_add(page_rows.max(1)).min(row_count - 1);
-            }
-        }
-        *self != previous
     }
 }
 

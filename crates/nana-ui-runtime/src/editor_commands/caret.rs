@@ -3,19 +3,13 @@
 
 use std::sync::Arc;
 
-use nana_ui_runtime::__framework::text_editing::{
+use crate::framework::TextEditorKind;
+use crate::text_editing::{
     CursorEdit, TextLineDirection, atoms_in, auto_pair_edit, clamp_boundary, delete_lines,
     duplicate_lines, indent_selection, join_lines, matching_bracket_pair, move_lines,
     moved_selection, outdent_selection, sort_lines, toggle_line_comment, transform_selection_case,
 };
-use nana_ui_runtime::__framework::{
-    TextEditorKind, cx_clear_wheel_scroll, cx_commit_mutations, cx_edit_editor_multi,
-    cx_editor_state, cx_editor_text_atoms, cx_set_text_drop_indicator,
-    cx_set_text_edit_caret_goal_x, cx_set_text_edit_minimap_drag, cx_set_text_viewport_pin,
-    cx_take_text_edit_selection_drag, cx_text_edit_selection_drag, cx_world,
-    cx_write_editor_selection, world_pointer_layout_position, world_scroll_request,
-};
-use nana_ui_runtime::{
+use crate::{
     AppContext, ComputedStyle, DocumentId, Entity, FrameworkError, MutationQueue, ScrollOffset,
     StableNodeId, TextArea, TextAtomClosed, TextContent, TextDeleteKind, TextEditOrigin,
     TextSelection, TextShapeConstraints, TextShaper,
@@ -47,7 +41,9 @@ pub(super) fn clamp_focus(value: &str, offset: usize) -> usize {
 /// A window point in `node`'s layout space: through the scroll offsets
 /// and transforms above it, as hit testing sees it.
 pub(super) fn editor_point(cx: &AppContext, node: StableNodeId, x: f32, y: f32) -> (f32, f32) {
-    world_pointer_layout_position(cx_world(cx), node, x, y).unwrap_or((x, y))
+    cx.world()
+        .pointer_layout_position(node, x, y)
+        .unwrap_or((x, y))
 }
 
 /// Apply code-editor auto-pairing for a typed character. `Ok(false)`
@@ -63,9 +59,8 @@ pub fn code_edit_typed(
     if focused.code_editing.is_none() || !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Typing,
         |value, selection, _| auto_pair_edit(value, selection, typed).map(CursorEdit::Span),
@@ -87,10 +82,9 @@ pub fn code_edit_indent(
     if !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
+    cx.text_edit_session_mut().caret_goal_x = None;
     let unit = code.indent_unit.to_string();
-    cx_edit_editor_multi(
-        cx,
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -118,10 +112,9 @@ pub fn code_edit_toggle_comment(
     if !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
+    cx.text_edit_session_mut().caret_goal_x = None;
     let prefix = code.comment_prefix.to_string();
-    cx_edit_editor_multi(
-        cx,
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -145,9 +138,8 @@ pub fn move_focused_text_lines(
     if !focused.multiline || !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -169,9 +161,8 @@ pub fn duplicate_focused_text_lines(
     if !focused.multiline || !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -193,9 +184,8 @@ pub fn delete_focused_text_lines(
     if !focused.multiline || !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Delete,
         |value, selection, _| {
@@ -217,9 +207,8 @@ pub fn join_focused_text_lines(
     if !focused.multiline || !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -241,9 +230,8 @@ pub fn transform_focused_text_case(
     if !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -267,9 +255,8 @@ pub fn sort_focused_text_lines(
     if !focused.multiline || !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, _| {
@@ -291,7 +278,7 @@ pub fn goto_focused_text_matching_bracket(
     if !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let Some((open, close)) = matching_bracket_pair(&state.value, state.selection.focus) else {
         return Ok(false);
     };
@@ -300,9 +287,8 @@ pub fn goto_focused_text_matching_bracket(
     } else {
         open
     };
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_write_editor_selection(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.write_editor_selection(
         focused.node,
         moved_selection(state.selection, target, false),
     )
@@ -316,33 +302,33 @@ pub fn text_editor_minimap_navigate(
     pointer_id: u64,
     target: ScrollOffset,
 ) -> Result<bool, FrameworkError> {
-    cx_clear_wheel_scroll(cx, node);
+    cx.clear_wheel_scroll(node);
     let mut mutations = MutationQueue::new();
     mutations.set_scroll_offset(node, target);
-    cx_commit_mutations(cx, mutations)?;
-    let applied = world_scroll_request(cx_world(cx), node).unwrap_or(target);
-    cx_set_text_viewport_pin(cx, node, Some(applied));
+    cx.commit_mutations(mutations)?;
+    let applied = cx.world().scroll_request(node).unwrap_or(target);
+    cx.set_world_text_viewport_pin(node, Some(applied));
     if kind == TextEditorKind::Area {
         cx.update_component(Entity::<TextArea>::from_stable_id(node), |area, _| {
             area.scroll_offset = applied;
             false
         })?;
     }
-    cx_set_text_edit_minimap_drag(cx, Some((pointer_id, node, kind)));
+    cx.text_edit_session_mut().text_minimap_drag = Some((pointer_id, node, kind));
     Ok(true)
 }
 
 /// Cancel a live text selection drag (Esc).
 pub fn cancel_focused_text_selection_drag(cx: &mut AppContext, document: DocumentId) -> bool {
-    let Some(drag) = cx_text_edit_selection_drag(cx) else {
+    let Some(drag) = cx.text_edit_session().text_selection_drag else {
         return false;
     };
     let node = drag.node;
     let owns = cx
         .focused_text_editor(document)
         .is_some_and(|focused| focused.node == node);
-    if let Some(drag) = cx_take_text_edit_selection_drag(cx) {
-        cx_set_text_drop_indicator(cx, drag.node, None);
+    if let Some(drag) = cx.text_edit_session_mut().text_selection_drag.take() {
+        cx.set_world_text_drop_indicator(drag.node, None);
     }
     owns
 }
@@ -360,8 +346,8 @@ pub fn close_focused_text_atom(
     if focused.kind != TextEditorKind::Area || !focused.accepts_input {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
-    let node_atoms = cx_editor_text_atoms(cx, focused.node, focused.kind);
+    let state = cx.editor_state(focused.node)?;
+    let node_atoms = cx.editor_text_atoms(focused.node, focused.kind);
     let atoms = atoms_in(&state.value, &node_atoms);
     let Some(atom) = atoms
         .iter()
@@ -370,7 +356,7 @@ pub fn close_focused_text_atom(
     else {
         return Ok(false);
     };
-    cx_write_editor_selection(cx, focused.node, TextSelection::new(atom.start, atom.end))?;
+    cx.write_editor_selection(focused.node, TextSelection::new(atom.start, atom.end))?;
     if !cx.delete_focused_text(document, TextDeleteKind::Backward)? {
         return Ok(false);
     }

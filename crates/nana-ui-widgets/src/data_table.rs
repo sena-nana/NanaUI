@@ -12,241 +12,17 @@
 //! [`nana_ui_core::SelectionState`] and projects the result onto the mounted
 //! rows with [`crate::DataTable::sync_virtual_selection`].
 
-use std::sync::Arc;
+use nana_ui_core::SelectionModifiers;
 
-use nana_ui_core::{SelectionGesture, SelectionModifiers};
-use nana_ui_input::InputModifiers;
-
-use crate::virtual_table::{TableCursor, TableNavigation};
+use crate::virtual_table::TableNavigation;
 use crate::virtualize_retained::VirtualTableItems;
-use nana_ui_runtime::{
-    AppContext, DocumentId, Entity, FrameworkError, NodeKind, NodePointer, NodePointerHooks,
-    StableNodeId, Table, TableCell, TableCellFocused, TableRow,
+pub use nana_ui_runtime::__framework::table_interaction::{
+    TABLE_RESIZE_HANDLE, TableColumnResized, TableSelectionRequested, selection_modifiers,
 };
-
-/// How far in from a header cell's trailing edge a press grabs the column
-/// boundary, px.
-pub const TABLE_RESIZE_HANDLE: f32 = 5.0;
-
-/// Rows a Page Up / Page Down with Shift extends by, as the plain keys move.
-const TABLE_PAGE_ROWS: usize = 10;
-
-/// A header drag set `column` to `extent` px, already clamped to the limits
-/// the header cell carries. Emitted on the [`Table`] on every move of the
-/// drag (`finished: false`) and once more when it ends (`finished: true`); a
-/// cancelled drag ends at the width it started from.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TableColumnResized {
-    pub column: Arc<str>,
-    pub extent: f32,
-    pub finished: bool,
-}
-
-/// A press on a body cell or a selection key asked for the selection to
-/// change. Emitted on the [`Table`]; `row` is the [`TableRow`] node the
-/// gesture is about and `cell` the cell it came from. Column-header rows
-/// raise none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TableSelectionRequested {
-    pub row: StableNodeId,
-    pub cell: StableNodeId,
-    pub gesture: SelectionGesture,
-}
-
-/// What the modifier keys held with a press or a key mean to a selection:
-/// Ctrl or Cmd toggles, Shift extends.
-pub fn selection_modifiers(modifiers: InputModifiers) -> SelectionModifiers {
-    SelectionModifiers {
-        toggle: modifiers.control || modifiers.meta,
-        extend: modifiers.shift,
-    }
-}
-
-/// A header cell's column drag in progress, in the cell's own px.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ColumnResizeDrag {
-    origin_x: f32,
-    start: f32,
-    last: f32,
-}
-
-/// Whether a press at `x` (the cell's own px) grabs the column boundary.
-fn grabs_column_edge(cell: &TableCell, x: f32, width: f32) -> bool {
-    cell.column_header
-        && cell.resizable
-        && cell.column.is_some()
-        && x >= width - TABLE_RESIZE_HANDLE
-        && x <= width
-}
-
-fn clamp_extent(cell: &TableCell, extent: f32) -> f32 {
-    let (min, max) = cell.extent_limits;
-    let extent = if extent.is_finite() { extent } else { 0.0 };
-    extent.max(min).min(max).max(0.0)
-}
-
-/// The table and row a cell sits in, when it sits in one.
-fn table_of_cell(cx: &AppContext, cell: StableNodeId) -> Option<(Entity<Table>, Entity<TableRow>)> {
-    let row = cx.world().parent_id(cell)?;
-    let table = cx.world().parent_id(row)?;
-    let row = Entity::<TableRow>::from_stable_id(row);
-    let table = Entity::<Table>::from_stable_id(table);
-    (cx.read(row, |_| ()).is_ok() && cx.read(table, |_| ()).is_ok()).then_some((table, row))
-}
-
-pub(crate) const TABLE_CELL_POINTER: NodePointerHooks<TableCell> = NodePointerHooks {
-    moved: table_cell_moved,
-    left: table_cell_left,
-    pressed: table_cell_pressed,
-    released: table_cell_released,
-    wheel: |_, _, _| Ok(false),
+use nana_ui_runtime::__framework::table_interaction::{
+    navigate_table_with, request_move_selection,
 };
-
-fn table_cell_pressed(
-    cx: &mut AppContext,
-    cell: Entity<TableCell>,
-    pointer: NodePointer,
-) -> Result<bool, FrameworkError> {
-    if pointer.button != 0 {
-        return Ok(false);
-    }
-    let Some((table, row)) = table_of_cell(cx, cell.stable_id()) else {
-        return Ok(false);
-    };
-    let Some(bounds) =
-        nana_ui_runtime::__framework::world_component_layout_box(cx.world(), cell.stable_id())
-    else {
-        return Ok(false);
-    };
-    let (header, grabs) = cx.read(cell, |c| {
-        (
-            c.column_header,
-            grabs_column_edge(c, pointer.x, bounds.width),
-        )
-    })?;
-    if grabs {
-        nana_ui_runtime::__framework::cx_side_table_mut::<
-            nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-        >(cx)
-        .insert(
-            cell.stable_id(),
-            ColumnResizeDrag {
-                origin_x: pointer.x,
-                start: bounds.width,
-                last: bounds.width,
-            },
-        );
-        return Ok(true);
-    }
-    if !header {
-        let gesture = SelectionGesture::Press(selection_modifiers(pointer.modifiers));
-        cx.update_component(table, |_, view| {
-            view.emit(TableSelectionRequested {
-                row: row.stable_id(),
-                cell: cell.stable_id(),
-                gesture,
-            });
-        })?;
-    }
-    // The press goes on to focus the cell as before.
-    Ok(false)
-}
-
-fn table_cell_moved(
-    cx: &mut AppContext,
-    cell: Entity<TableCell>,
-    pointer: NodePointer,
-) -> Result<bool, FrameworkError> {
-    if !pointer.captured {
-        return Ok(false);
-    }
-    let Some(drag) = nana_ui_runtime::__framework::cx_side_table::<
-        nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-    >(cx)
-    .and_then(|table| table.get(&cell.stable_id()).copied()) else {
-        return Ok(false);
-    };
-    let extent = cx.read(cell, |c| {
-        clamp_extent(c, drag.start + pointer.x - drag.origin_x)
-    })?;
-    if extent != drag.last {
-        report_resize(cx, cell, extent, false)?;
-    }
-    Ok(true)
-}
-
-fn table_cell_released(
-    cx: &mut AppContext,
-    cell: Entity<TableCell>,
-    pointer: NodePointer,
-) -> Result<bool, FrameworkError> {
-    let Some(drag) = nana_ui_runtime::__framework::cx_side_table::<
-        nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-    >(cx)
-    .and_then(|table| table.get(&cell.stable_id()).copied()) else {
-        return Ok(false);
-    };
-    let extent = cx.read(cell, |c| {
-        clamp_extent(c, drag.start + pointer.x - drag.origin_x)
-    })?;
-    report_resize(cx, cell, extent, true)?;
-    Ok(true)
-}
-
-/// A cancelled drag puts the column back.
-fn table_cell_left(cx: &mut AppContext, cell: Entity<TableCell>) -> Result<(), FrameworkError> {
-    let Some(start) = nana_ui_runtime::__framework::cx_side_table::<
-        nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-    >(cx)
-    .and_then(|table| table.get(&cell.stable_id()).map(|drag| drag.start)) else {
-        return Ok(());
-    };
-    report_resize(cx, cell, start, true)
-}
-
-fn report_resize(
-    cx: &mut AppContext,
-    cell: Entity<TableCell>,
-    extent: f32,
-    finished: bool,
-) -> Result<(), FrameworkError> {
-    let drags = nana_ui_runtime::__framework::cx_side_table_mut::<
-        nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-    >(cx);
-    if finished {
-        drags.remove(&cell.stable_id());
-    } else if let Some(drag) = drags.get_mut(&cell.stable_id()) {
-        drag.last = extent;
-    }
-    let column = cx.read(cell, |c| c.column.clone())?;
-    let (Some(column), Some((table, _))) = (column, table_of_cell(cx, cell.stable_id())) else {
-        return Ok(());
-    };
-    cx.update_component(table, |_, view| {
-        view.emit(TableColumnResized {
-            column,
-            extent,
-            finished,
-        });
-    })
-}
-
-pub(crate) static TABLE_CELL_POINTER_OPS: nana_ui_runtime::__framework::hooks::PointerOps =
-    nana_ui_runtime::__framework::hooks::PointerOps {
-        column_edge_at: Some(DataTable::column_edge_at),
-        cursor_at: Some(|cx, id, x, y| {
-            DataTable::column_edge_at(cx, id, x, y).then_some(nana_ui_input::CursorIcon::EwResize)
-        }),
-        ..nana_ui_runtime::__framework::hooks::PointerOps::EMPTY
-    };
-
-pub(crate) static TABLE_COLLECTION_NAV: nana_ui_runtime::__framework::hooks::CollectionNavOps =
-    nana_ui_runtime::__framework::hooks::CollectionNavOps {
-        rank: 2,
-        fallback_on_plain_navigation: false,
-        navigate: Some(DataTable::navigate_focused_key),
-        selection_key: Some(DataTable::selection_key),
-    };
+use nana_ui_runtime::{AppContext, Entity, FrameworkError, StableNodeId, Table, TableCell};
 
 /// Namespace and short-lived controller for [`Table`] operations.
 pub struct DataTable;
@@ -263,7 +39,7 @@ impl<'a> DataTableBind<'a> {
         cell: StableNodeId,
         modifiers: SelectionModifiers,
     ) -> Result<(), FrameworkError> {
-        DataTable::request_move_selection(self.cx, self.table, cell, modifiers)
+        request_move_selection(self.cx, self.table, cell, modifiers)
     }
 }
 
@@ -273,164 +49,6 @@ impl DataTable {
         DataTableBind { cx, table }
     }
 
-    pub(crate) fn cancel_column_resize(
-        cx: &mut AppContext,
-        document: DocumentId,
-    ) -> Result<bool, FrameworkError> {
-        let captures = cx.world().pointer_captures(document);
-        let mut cancelled = false;
-        for (pointer_id, node) in captures {
-            let cell = Entity::<TableCell>::from_stable_id(node);
-            let Some(start) = nana_ui_runtime::__framework::cx_side_table::<
-                nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-            >(cx)
-            .and_then(|table| table.get(&node).map(|drag| drag.start)) else {
-                continue;
-            };
-            let _ = nana_ui_runtime::__framework::cx_cancel_pointer_hook(cx, document, pointer_id)?;
-            report_resize(cx, cell, start, true)?;
-            cancelled = true;
-        }
-        Ok(cancelled)
-    }
-
-    pub(crate) fn column_edge_at(cx: &AppContext, node: StableNodeId, x: f32, y: f32) -> bool {
-        let cell = Entity::<TableCell>::from_stable_id(node);
-        let dragging = nana_ui_runtime::__framework::cx_side_table::<
-            nana_ui_runtime::__framework::NodeSideMap<ColumnResizeDrag>,
-        >(cx)
-        .is_some_and(|table| table.contains_key(&node));
-        if dragging {
-            return true;
-        }
-        let Ok(candidate) = cx.read(cell, |c| {
-            c.column_header && c.resizable && c.column.is_some()
-        }) else {
-            return false;
-        };
-        if !candidate {
-            return false;
-        }
-        let (Some((x, _)), Some(bounds)) = (
-            nana_ui_runtime::__framework::world_pointer_layout_position(cx.world(), node, x, y),
-            nana_ui_runtime::__framework::world_component_layout_box(cx.world(), node),
-        ) else {
-            return false;
-        };
-        cx.read(cell, |c| grabs_column_edge(c, x - bounds.x, bounds.width))
-            .unwrap_or(false)
-    }
-
-    fn focused_cell(
-        cx: &AppContext,
-        document: DocumentId,
-    ) -> Option<(Entity<Table>, Entity<TableRow>, Entity<TableCell>)> {
-        let id = cx.world().focused(document)?;
-        let cell = Entity::<TableCell>::from_stable_id(id);
-        cx.read(cell, |_| ()).ok()?;
-        let (table, row) = table_of_cell(cx, id)?;
-        Some((table, row, cell))
-    }
-
-    pub(crate) fn navigate_focused_key(
-        cx: &mut AppContext,
-        document: DocumentId,
-        key: &str,
-        primary: bool,
-        page_rows: usize,
-    ) -> Result<bool, FrameworkError> {
-        let navigation = match (key, primary) {
-            ("ArrowUp", false) => TableNavigation::PreviousRow,
-            ("ArrowDown", false) => TableNavigation::NextRow,
-            ("ArrowLeft", false) => TableNavigation::PreviousColumn,
-            ("ArrowRight", false) => TableNavigation::NextColumn,
-            ("Home", false) => TableNavigation::RowStart,
-            ("End", false) => TableNavigation::RowEnd,
-            ("Home", true) => TableNavigation::FirstRow,
-            ("End", true) => TableNavigation::LastRow,
-            ("PageUp", false) => TableNavigation::PageUp,
-            ("PageDown", false) => TableNavigation::PageDown,
-            _ => return Ok(false),
-        };
-        let mut current = cx.world().focused(document);
-        while let Some(id) = current {
-            let table = Entity::<Table>::from_stable_id(id);
-            if cx.read(table, |_| ()).is_ok() {
-                return Self::navigate_with(
-                    cx,
-                    table,
-                    navigation,
-                    page_rows,
-                    SelectionModifiers::NONE,
-                );
-            }
-            current = cx.world().parent_id(id);
-        }
-        Ok(false)
-    }
-
-    pub(crate) fn selection_key(
-        cx: &mut AppContext,
-        document: DocumentId,
-        key: &str,
-        modifiers: SelectionModifiers,
-    ) -> Result<bool, FrameworkError> {
-        let Some((table, row, cell)) = Self::focused_cell(cx, document) else {
-            return Ok(false);
-        };
-        if modifiers.extend {
-            let navigation = match key {
-                "ArrowUp" => TableNavigation::PreviousRow,
-                "ArrowDown" => TableNavigation::NextRow,
-                "ArrowLeft" => TableNavigation::PreviousColumn,
-                "ArrowRight" => TableNavigation::NextColumn,
-                "Home" => TableNavigation::FirstRow,
-                "End" => TableNavigation::LastRow,
-                "PageUp" => TableNavigation::PageUp,
-                "PageDown" => TableNavigation::PageDown,
-                _ => return Ok(false),
-            };
-            return Self::navigate_with(cx, table, navigation, TABLE_PAGE_ROWS, modifiers);
-        }
-        if !modifiers.toggle || modifiers.extend {
-            return Ok(false);
-        }
-        let gesture = match key {
-            "ArrowUp" => {
-                return Self::navigate_with(
-                    cx,
-                    table,
-                    TableNavigation::PreviousRow,
-                    TABLE_PAGE_ROWS,
-                    modifiers,
-                );
-            }
-            "ArrowDown" => {
-                return Self::navigate_with(
-                    cx,
-                    table,
-                    TableNavigation::NextRow,
-                    TABLE_PAGE_ROWS,
-                    modifiers,
-                );
-            }
-            " " | "Space" => SelectionGesture::Toggle,
-            _ if key.eq_ignore_ascii_case("a") => SelectionGesture::SelectAll,
-            _ => return Ok(false),
-        };
-        if cx.read(cell, |c| c.column_header)? && gesture == SelectionGesture::Toggle {
-            return Ok(false);
-        }
-        cx.update_component(table, |_, view| {
-            view.emit(TableSelectionRequested {
-                row: row.stable_id(),
-                cell: cell.stable_id(),
-                gesture,
-            });
-        })?;
-        Ok(true)
-    }
-
     pub fn navigate_with(
         cx: &mut AppContext,
         table: Entity<Table>,
@@ -438,84 +56,7 @@ impl DataTable {
         page_rows: usize,
         modifiers: SelectionModifiers,
     ) -> Result<bool, FrameworkError> {
-        cx.read(table, |_| ())?;
-        let table_node = cx
-            .world()
-            .node(table.stable_id())
-            .ok_or(FrameworkError::MissingView(table.stable_id()))?;
-        let rows = table_node
-            .children
-            .iter()
-            .filter_map(|row| {
-                let row = cx.world().node(*row)?;
-                matches!(&row.kind, NodeKind::Element { tag } if tag == "tr").then(|| {
-                    row.children
-                        .iter()
-                        .copied()
-                        .filter(|cell| {
-                            cx.world().node(*cell).is_some_and(|cell| {
-                                matches!(&cell.kind, NodeKind::Element { tag } if tag == "td" || tag == "th")
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .filter(|cells| !cells.is_empty())
-            .collect::<Vec<_>>();
-        let column_count = rows.iter().map(Vec::len).max().unwrap_or_default();
-        if rows.is_empty() || column_count == 0 {
-            return Ok(false);
-        }
-        let focused = cx.world().focused(table_node.document);
-        let current = focused.and_then(|focused| {
-            rows.iter().enumerate().find_map(|(row, cells)| {
-                cells
-                    .iter()
-                    .position(|cell| *cell == focused)
-                    .map(|column| TableCursor { row, column })
-            })
-        });
-        let mut cursor = current.unwrap_or(TableCursor { row: 0, column: 0 });
-        let moved =
-            current.is_none() || cursor.navigate(navigation, rows.len(), column_count, page_rows);
-        if !moved {
-            return Ok(false);
-        }
-        cursor.column = cursor.column.min(rows[cursor.row].len() - 1);
-        let cell = rows[cursor.row][cursor.column];
-        cx.update_component(table, |_table, vcx| {
-            vcx.mutations()
-                .request_focus(table_node.document, Some(cell));
-            vcx.emit(TableCellFocused {
-                row: cursor.row,
-                column: cursor.column,
-                cell,
-            });
-        })?;
-        Self::request_move_selection(cx, table, cell, modifiers)?;
-        Ok(true)
-    }
-
-    pub(crate) fn request_move_selection(
-        cx: &mut AppContext,
-        table: Entity<Table>,
-        cell: StableNodeId,
-        modifiers: SelectionModifiers,
-    ) -> Result<(), FrameworkError> {
-        let cell_entity = Entity::<TableCell>::from_stable_id(cell);
-        if cx.read(cell_entity, |c| c.column_header).unwrap_or(true) {
-            return Ok(());
-        }
-        let Some(row) = cx.world().parent_id(cell) else {
-            return Ok(());
-        };
-        cx.update_component(table, |_, view| {
-            view.emit(TableSelectionRequested {
-                row,
-                cell,
-                gesture: SelectionGesture::Move(modifiers),
-            });
-        })
+        navigate_table_with(cx, table, navigation, page_rows, modifiers)
     }
 
     pub fn sync_virtual_selection<R, C>(
@@ -765,13 +306,19 @@ mod tests {
             header.y + header.height / 2.0,
         );
         let cell = grid.items.cell_entity(&0, &1).unwrap().stable_id();
-        assert!(DataTable::column_edge_at(&grid.cx, cell, edge.0, edge.1));
-        assert!(!DataTable::column_edge_at(
-            &grid.cx,
-            cell,
-            header.x + 10.0,
-            edge.1
-        ));
+        assert!(
+            nana_ui_runtime::__framework::table_interaction::column_edge_at(
+                &grid.cx, cell, edge.0, edge.1
+            )
+        );
+        assert!(
+            !nana_ui_runtime::__framework::table_interaction::column_edge_at(
+                &grid.cx,
+                cell,
+                header.x + 10.0,
+                edge.1
+            )
+        );
 
         let mut input = HeadlessInput::bind(&mut grid.cx, document());
         let none = InputModifiers::empty();

@@ -548,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn register_builtins_resolves_extracted_descriptors_and_text_area_capabilities() {
+    fn register_builtins_resolves_extracted_descriptors_only() {
         use nana_ui_runtime::__framework::cx_capabilities;
         use nana_ui_runtime::__framework::hooks::{CodeEditorOps, MenuBarOps, RichEditorOps};
 
@@ -589,18 +589,15 @@ mod tests {
         );
 
         let caps = cx_capabilities(&cx);
-        assert!(
-            caps.get::<CodeEditorOps>().is_some(),
-            "CodeEditorOps serve the runtime's TextArea"
-        );
         // A component's own capabilities come with its first node.
+        assert!(caps.get::<CodeEditorOps>().is_none());
         assert!(caps.get::<MenuBarOps>().is_none());
         assert!(caps.get::<RichEditorOps>().is_none());
     }
 
     #[cfg(feature = "hosted")]
     #[test]
-    fn hosted_application_window_wires_text_area_capabilities() {
+    fn hosted_application_window_wires_descriptors_only() {
         use nana_ui_runtime::__framework::cx_capabilities;
         use nana_ui_runtime::__framework::hooks::{CodeEditorOps, MenuBarOps, RichEditorOps};
 
@@ -617,11 +614,8 @@ mod tests {
             Some("nana.find-replace-bar")
         );
         let caps = cx_capabilities(cx);
-        assert!(
-            caps.get::<CodeEditorOps>().is_some(),
-            "CodeEditorOps serve the runtime's TextArea"
-        );
         // A component's own capabilities come with its first node.
+        assert!(caps.get::<CodeEditorOps>().is_none());
         assert!(caps.get::<MenuBarOps>().is_none());
         assert!(caps.get::<RichEditorOps>().is_none());
     }

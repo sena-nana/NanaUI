@@ -28,6 +28,8 @@ icu = [
     "dep:writeable",
 ]
 benchmark = []
+# Regular-expression transforms in snippet placeholders.
+snippet-transforms = ["dep:fancy-regex"]
 # Lay the document out again from nothing after every retained pass and
 # require the same boxes (always on in this crate's tests).
 layout-verify = []
@@ -37,6 +39,7 @@ reactive-trace = []
 view-macro = ["dep:nana-ui-view-macros"]
 
 [dependencies]
+fancy-regex = { version = "0.16.2", optional = true }
 hashbrown = "0.17.1"
 # Fixed-seed hashing for cache identities (the intrinsic cache's environment).
 foldhash = "0.2.0"

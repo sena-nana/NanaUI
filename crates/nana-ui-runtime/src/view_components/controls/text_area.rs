@@ -759,6 +759,9 @@ impl ComponentView for TextArea {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         editable: Some(&crate::framework::Editable::<Self>::EDITOR_HOOKS),
+        capabilities: Some(|caps| {
+            caps.set_code_editor_ops(&crate::editor_commands::CODE_EDITOR_OPS);
+        }),
         slot_assembler: Some(crate::AppContext::assemble_text_area),
         lifecycle: Some(crate::AppContext::refresh_text_area_action_slot),
         pointer_ops: Some(&TEXT_AREA_POINTER_OPS),

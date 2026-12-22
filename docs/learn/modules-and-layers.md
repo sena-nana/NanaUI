@@ -71,7 +71,7 @@ flowchart TB
 
 ## 依赖怎样流动
 
-根工作区 34 个 crate 之间共有 **142 条普通路径依赖边**（含可选依赖），独立的 `nana-icons-tabler → nana-ui-core` 再加 1 条，合计 **143 条**。全部沿上层到下层流动，无环；`dev-dependencies` 不计入产品边。
+根工作区 34 个 crate 之间共有 **141 条普通路径依赖边**（含可选依赖），独立的 `nana-icons-tabler → nana-ui-core` 再加 1 条，合计 **142 条**。全部沿上层到下层流动，无环；`dev-dependencies` 不计入产品边。
 
 核对命令：
 
@@ -101,8 +101,8 @@ nana-ui                → nana-diagnostics, nana-frame-exchange [optional], nan
                          nana-window [optional]
 nana-ui-accesskit      → nana-ui-core, nana-ui-runtime
 nana-ui-charts         → nana-ui-core
-nana-ui-code-editor    → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input,
-                         nana-ui-runtime, nana-ui-scene-ir
+nana-ui-code-editor    → nana-text, nana-ui-core, nana-ui-input, nana-ui-runtime,
+                         nana-ui-scene-ir
 nana-ui-core           → nana-diagnostics
 nana-ui-css            → nana-ui-core
 nana-ui-dev            → nana-ui, nana-ui-core, nana-ui-sfc [optional]

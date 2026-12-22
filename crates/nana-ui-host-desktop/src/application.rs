@@ -913,7 +913,7 @@ mod tests {
                     .map(nana_ui_runtime::ComponentTypeId::as_str),
                 Some("nana.find-replace-bar")
             );
-            assert!(caps.get::<CodeEditorOps>().is_some());
+            assert!(caps.get::<CodeEditorOps>().is_none());
             assert!(caps.get::<RichEditorOps>().is_none());
         }
     }

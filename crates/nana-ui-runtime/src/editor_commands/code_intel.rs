@@ -4,28 +4,20 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use nana_ui_core::sort::CompactSort as _;
-use nana_ui_runtime::__framework::editor_overlay::TextCompletionViewState;
-use nana_ui_runtime::__framework::hooks::CodeEditorOps;
-use nana_ui_runtime::__framework::text_editing::{
-    CursorEdit, TextReplacement, clamp_boundary, logical_line_range,
-};
-use nana_ui_runtime::__framework::{
-    TextEditorOverlayCmd, TextSnippetSession, cx_commit_mutations, cx_edit_editor_multi,
-    cx_editor_state, cx_preserves_hover_card_editor_focus, cx_set_text_edit_caret_goal_x,
-    cx_sync_hover_card_focus, cx_world, cx_write_editor_selection, world_diagnostic_hover_ids,
-    world_editor_frame, world_hit_test, world_text_completion_hit, world_text_completion_panel_hit,
-    world_text_completion_view, world_text_diagnostic_hit, world_text_display_view,
-    world_text_fold_view_state, world_text_hover_panel_at, world_text_hover_view,
-    world_text_signature_help, world_text_snippet_session,
-};
-use nana_ui_runtime::{
+use crate::components::TextSnippetSession;
+use crate::editor_overlay::TextCompletionViewState;
+use crate::framework::hooks::CodeEditorOps;
+use crate::mutation::TextEditorOverlayCmd;
+use crate::text_editing::{CursorEdit, TextReplacement, clamp_boundary, logical_line_range};
+use crate::world::TextDisplaySpanKind;
+use crate::{
     AppContext, DocumentId, FrameworkError, MutationQueue, StableNodeId, TextArea, TextCodeFold,
     TextCompletion, TextCompletionAccepted, TextEditOrigin, TextSelection, TextSnippet, UiWorld,
 };
+use nana_ui_core::sort::CompactSort as _;
 
 use super::caret::editor_point;
-use crate::code_editor::{CodeEditor, CodeEditorOverlayCmd};
+use crate::editor_commands::{CodeEditor, CodeEditorOverlayCmd};
 
 const TEXT_COMPLETION_VISIBLE_ROWS: usize = 8;
 
@@ -86,7 +78,7 @@ fn focused_completion_session(
     if !focused.multiline || !focused.accepts_input {
         return None;
     }
-    let state = world_text_completion_view(cx_world(cx), focused.node)?;
+    let state = cx.world().text_completion_view(focused.node)?;
     (!state.items.is_empty() && !state.dismissed).then_some((focused.node, state))
 }
 
@@ -99,7 +91,7 @@ pub fn focused_text_completion_active(cx: &AppContext, document: DocumentId) -> 
 /// Whether the focused editor is showing signature help.
 pub fn focused_text_signature_showing(cx: &AppContext, document: DocumentId) -> bool {
     cx.focused_text_editor(document)
-        .is_some_and(|focused| world_text_signature_help(cx_world(cx), focused.node).is_some())
+        .is_some_and(|focused| cx.world().text_signature_help(focused.node).is_some())
 }
 
 /// Navigate up/down in the completion popup. Returns `Ok(false)` when inactive
@@ -124,7 +116,7 @@ pub fn move_focused_text_completion(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_completion_view(&mut mutations, node, selected, scroll);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -145,8 +137,8 @@ pub fn accept_focused_text_completion(
     let focused = cx
         .focused_text_editor(document)
         .expect("session implies editor");
-    cx_set_text_edit_caret_goal_x(cx, None);
-    if let Some(session) = world_text_snippet_session(cx_world(cx), focused.node)
+    cx.text_edit_session_mut().caret_goal_x = None;
+    if let Some(session) = cx.world().text_snippet_session(focused.node)
         && let Some(group) = session
             .index
             .checked_sub(1)
@@ -154,11 +146,10 @@ pub fn accept_focused_text_completion(
         && group.choices.iter().any(|choice| choice == &label)
         && let Some(range) = group.ranges.first()
     {
-        let mut next = cx_editor_state(cx, focused.node)?;
+        let mut next = cx.editor_state(focused.node)?;
         next.selection = TextSelection::new(range.start, range.end);
         next.replace_primary_selection(&label);
-        let changed = nana_ui_runtime::__framework::cx_commit_editor_value(
-            cx,
+        let changed = cx.commit_editor_value(
             focused.node,
             next.value,
             next.selection,
@@ -172,12 +163,15 @@ pub fn accept_focused_text_completion(
     if let Some(raw_edit) = &item.edit {
         let mut edit = raw_edit.clone();
         let expansion = if let Some(body) = &edit.snippet {
-            let variables = crate::snippet::context_variables(
+            let variables = crate::editor_commands::snippet::context_variables(
                 &edit.source,
                 TextSelection::caret(edit.caret),
                 &edit.variables,
             );
-            let Some(expansion) = crate::expand_text_snippet_with_variables(body, &variables)
+            let Some(expansion) =
+                crate::editor_commands::snippet::expand_text_snippet_with_variables(
+                    body, &variables,
+                )
             else {
                 return Ok(false);
             };
@@ -191,7 +185,7 @@ pub fn accept_focused_text_completion(
         } else {
             None
         };
-        let current = cx_editor_state(cx, focused.node)?;
+        let current = cx.editor_state(focused.node)?;
         if current.value != edit.source.as_ref()
             || current.selection != TextSelection::caret(edit.caret)
         {
@@ -237,8 +231,7 @@ pub fn accept_focused_text_completion(
             .first()
             .map(|stop| TextSelection::new(base + stop.start, base + stop.end))
             .unwrap_or_else(|| TextSelection::caret(base + edit.text.len()));
-        let changed = nana_ui_runtime::__framework::cx_commit_editor_value(
-            cx,
+        let changed = cx.commit_editor_value(
             focused.node,
             next.value,
             next.selection,
@@ -280,13 +273,12 @@ pub fn accept_focused_text_completion(
             });
             let mut mutations = MutationQueue::new();
             CodeEditor::set_snippet(&mut mutations, focused.node, session);
-            cx_commit_mutations(cx, mutations)?;
+            cx.commit_mutations(mutations)?;
         }
         emit_text_completion_accepted(cx, focused.node, index, item)?;
         return Ok(changed);
     }
-    let changed = cx_edit_editor_multi(
-        cx,
+    let changed = cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, is_primary| {
@@ -328,7 +320,7 @@ pub fn dismiss_focused_text_completion(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    let Some(state) = world_text_completion_view(cx_world(cx), focused.node) else {
+    let Some(state) = cx.world().text_completion_view(focused.node) else {
         return Ok(false);
     };
     if state.dismissed {
@@ -336,7 +328,7 @@ pub fn dismiss_focused_text_completion(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_completion_dismissed(&mut mutations, focused.node);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -348,7 +340,7 @@ pub fn reopen_focused_text_completion(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    let Some(state) = world_text_completion_view(cx_world(cx), focused.node) else {
+    let Some(state) = cx.world().text_completion_view(focused.node) else {
         return Ok(false);
     };
     if !state.dismissed {
@@ -356,7 +348,7 @@ pub fn reopen_focused_text_completion(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_completion_reopened(&mut mutations, focused.node);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -376,7 +368,7 @@ pub fn scroll_focused_text_completion(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_completion_view(&mut mutations, node, state.selected, scroll);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -393,7 +385,7 @@ pub fn completion_hit_at(
     if !focused.multiline {
         return Ok(None);
     }
-    Ok(world_text_completion_hit(cx_world(cx), focused.node, x, y))
+    Ok(cx.world().text_completion_hit(focused.node, x, y))
 }
 
 /// Route a wheel scroll at `(x, y)` to an anchored completion or hover popup.
@@ -405,14 +397,14 @@ pub fn scroll_text_overlay_at(
     rows: isize,
 ) -> Result<bool, FrameworkError> {
     if let Some(focused) = cx.focused_text_editor(document)
-        && world_text_completion_panel_hit(cx_world(cx), focused.node, x, y)
+        && cx.world().text_completion_panel_hit(focused.node, x, y)
     {
         return scroll_focused_text_completion(cx, document, rows);
     }
-    let Some(node) = world_text_hover_panel_at(cx_world(cx), document, x, y) else {
+    let Some(node) = cx.world().text_hover_panel_at(document, x, y) else {
         return Ok(false);
     };
-    let Some(state) = world_text_hover_view(cx_world(cx), node) else {
+    let Some(state) = cx.world().text_hover_view(node) else {
         return Ok(false);
     };
     let line_count = state.doc.body.lines().count();
@@ -422,7 +414,7 @@ pub fn scroll_text_overlay_at(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_hover_scroll(&mut mutations, node, scroll);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -436,14 +428,18 @@ pub fn update_text_diagnostic_hover(
     if diagnostic_hover_panel_holds(cx, document, x, y) {
         return Ok(());
     }
-    let target = world_hit_test(cx_world(cx), document, x, y);
+    let target = cx.world().hit_test(document, x, y);
     update_text_diagnostic_hover_hit(cx, document, x, y, target)
 }
 
 fn diagnostic_hover_panel_holds(cx: &AppContext, document: DocumentId, x: f32, y: f32) -> bool {
-    world_text_hover_panel_at(cx_world(cx), document, x, y).is_some_and(|node| {
-        world_text_hover_view(cx_world(cx), node).is_some_and(|state| state.diagnostic)
-    })
+    cx.world()
+        .text_hover_panel_at(document, x, y)
+        .is_some_and(|node| {
+            cx.world()
+                .text_hover_view(node)
+                .is_some_and(|state| state.diagnostic)
+        })
 }
 
 /// [`update_text_diagnostic_hover`] with hit-test `target` already resolved.
@@ -457,15 +453,17 @@ pub fn update_text_diagnostic_hover_hit(
     if diagnostic_hover_panel_holds(cx, document, x, y) {
         return Ok(());
     }
-    if target.is_none_or(|id| world_editor_frame(cx_world(cx), id).is_none())
-        && world_diagnostic_hover_ids(cx_world(cx)).is_empty()
+    if target.is_none_or(|id| cx.world().editor_frame(id).is_none())
+        && cx.world().diagnostic_hover_ids().is_empty()
     {
         return Ok(());
     }
     let hit = target.and_then(|id| {
         let (x, y) = editor_point(cx, id, x, y);
-        let (local_x, local_y) = world_editor_frame(cx_world(cx), id)?.text_point(x, y);
-        world_text_diagnostic_hit(cx_world(cx), id, local_x, local_y).map(|hover| (id, hover))
+        let (local_x, local_y) = cx.world().editor_frame(id)?.text_point(x, y);
+        cx.world()
+            .text_diagnostic_hit(id, local_x, local_y)
+            .map(|hover| (id, hover))
     });
     let mut mutations = MutationQueue::new();
     let mut dirty = false;
@@ -473,7 +471,7 @@ pub fn update_text_diagnostic_hover_hit(
         CodeEditor::set_diagnostic_hover(&mut mutations, *id, Some(hover.clone()));
         dirty = true;
     }
-    for id in world_diagnostic_hover_ids(cx_world(cx)) {
+    for id in cx.world().diagnostic_hover_ids() {
         if hit.as_ref().is_some_and(|(hit_id, _)| *hit_id == id) {
             continue;
         }
@@ -481,7 +479,7 @@ pub fn update_text_diagnostic_hover_hit(
         dirty = true;
     }
     if dirty {
-        cx_commit_mutations(cx, mutations)?;
+        cx.commit_mutations(mutations)?;
     }
     Ok(())
 }
@@ -510,7 +508,7 @@ pub fn unfold_text_folds_containing(
     node: StableNodeId,
     offsets: &[usize],
 ) -> Result<(), FrameworkError> {
-    let Some(view) = world_text_display_view(cx_world(cx), node) else {
+    let Some(view) = cx.world().text_display_view(node) else {
         return Ok(());
     };
     let to_unfold: Vec<TextCodeFold> = view
@@ -518,18 +516,18 @@ pub fn unfold_text_folds_containing(
         .iter()
         .filter(|span| offsets.iter().any(|offset| view.span_hides(span, *offset)))
         .filter_map(|span| match &span.kind {
-            nana_ui_runtime::__framework::TextDisplaySpanKind::Fold { fold, .. } => Some(*fold),
-            nana_ui_runtime::__framework::TextDisplaySpanKind::Inlay => None,
+            TextDisplaySpanKind::Fold { fold, .. } => Some(*fold),
+            TextDisplaySpanKind::Inlay => None,
         })
         .collect();
     if to_unfold.is_empty() {
         return Ok(());
     }
-    let mut state = world_text_fold_view_state(cx_world(cx), node).unwrap_or_default();
+    let mut state = cx.world().text_fold_view_state(node).unwrap_or_default();
     state.collapsed.retain(|fold| !to_unfold.contains(fold));
     let mut mutations = MutationQueue::new();
     CodeEditor::set_fold_collapsed(&mut mutations, node, state.collapsed.into());
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(())
 }
 
@@ -540,7 +538,7 @@ pub fn set_node_text_fold(
     fold: TextCodeFold,
     collapse: bool,
 ) -> Result<bool, FrameworkError> {
-    let mut state = world_text_fold_view_state(cx_world(cx), node).unwrap_or_default();
+    let mut state = cx.world().text_fold_view_state(node).unwrap_or_default();
     let changed = if collapse {
         if state.collapsed.contains(&fold) {
             false
@@ -561,7 +559,7 @@ pub fn set_node_text_fold(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_fold_collapsed(&mut mutations, node, state.collapsed.into());
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -577,8 +575,8 @@ pub fn toggle_focused_text_fold(
     if !focused.multiline || !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
-    let view = world_text_fold_view_state(cx_world(cx), focused.node);
+    let state = cx.editor_state(focused.node)?;
+    let view = cx.world().text_fold_view_state(focused.node);
     let offered = view.as_ref().map_or(&[][..], |state| &state.offered);
     let at = offset.unwrap_or(state.selection.focus);
     let at = clamp_boundary(&state.value, at);
@@ -605,7 +603,7 @@ pub fn unfold_all_focused_text_folds(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    let Some(state) = world_text_fold_view_state(cx_world(cx), focused.node) else {
+    let Some(state) = cx.world().text_fold_view_state(focused.node) else {
         return Ok(false);
     };
     if state.collapsed.is_empty() {
@@ -613,14 +611,14 @@ pub fn unfold_all_focused_text_folds(
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_fold_collapsed(&mut mutations, focused.node, Arc::from([]));
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
 /// Query currently collapsed folds of the focused editor.
 pub fn focused_text_collapsed_folds(cx: &AppContext, document: DocumentId) -> Vec<TextCodeFold> {
     cx.focused_text_editor(document)
-        .and_then(|focused| world_text_fold_view_state(cx_world(cx), focused.node))
+        .and_then(|focused| cx.world().text_fold_view_state(focused.node))
         .map(|state| state.collapsed)
         .unwrap_or_default()
 }
@@ -638,8 +636,8 @@ pub fn insert_focused_text_snippet(
         return Ok(false);
     }
     let node = focused.node;
-    cx_set_text_edit_caret_goal_x(cx, None);
-    let state = cx_editor_state(cx, node)?;
+    cx.text_edit_session_mut().caret_goal_x = None;
+    let state = cx.editor_state(node)?;
     let (insert, stops, final_caret) =
         expand_snippet_body(&snippet.body, state.selection.ordered().start);
     let mut next = state.clone();
@@ -654,14 +652,13 @@ pub fn insert_focused_text_snippet(
         index: 0,
     });
     next.selection = TextSelection::caret(final_caret);
-    let previous = world_text_snippet_session(cx_world(cx), node);
+    let previous = cx.world().text_snippet_session(node);
     if previous.is_some() {
         let mut mutations = MutationQueue::new();
         CodeEditor::set_snippet(&mut mutations, node, None);
-        cx_commit_mutations(cx, mutations)?;
+        cx.commit_mutations(mutations)?;
     }
-    if !nana_ui_runtime::__framework::cx_commit_editor_value(
-        cx,
+    if !cx.commit_editor_value(
         node,
         next.value,
         next.selection,
@@ -671,13 +668,13 @@ pub fn insert_focused_text_snippet(
         if previous.is_some() {
             let mut mutations = MutationQueue::new();
             CodeEditor::set_snippet(&mut mutations, node, previous);
-            cx_commit_mutations(cx, mutations)?;
+            cx.commit_mutations(mutations)?;
         }
         return Ok(false);
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_snippet(&mut mutations, node, session);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -694,7 +691,7 @@ pub fn advance_focused_text_snippet(
         return Ok(false);
     }
     let node = focused.node;
-    let session = world_text_snippet_session(cx_world(cx), node);
+    let session = cx.world().text_snippet_session(node);
     let Some(mut session) = session else {
         return Ok(false);
     };
@@ -718,7 +715,7 @@ pub fn advance_focused_text_snippet(
         Some(caret)
     };
     if let Some(caret) = caret {
-        let state = cx_editor_state(cx, node)?;
+        let state = cx.editor_state(node)?;
         if clamp_boundary(&state.value, caret) != caret {
             ended = true;
         } else {
@@ -727,7 +724,7 @@ pub fn advance_focused_text_snippet(
                 .get(session.index.saturating_sub(1))
                 .copied()
                 .unwrap_or(caret);
-            cx_write_editor_selection(cx, node, TextSelection::new(caret, end))?;
+            cx.write_editor_selection(node, TextSelection::new(caret, end))?;
         }
     }
     if session.exit_on_last && session.index == session.stops.len() {
@@ -736,7 +733,7 @@ pub fn advance_focused_text_snippet(
     let session = (!ended).then_some(session);
     let mut mutations = MutationQueue::new();
     CodeEditor::set_snippet(&mut mutations, node, session);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
@@ -748,18 +745,20 @@ pub fn cancel_focused_text_snippet(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    if world_text_snippet_session(cx_world(cx), focused.node).is_none() {
+    if cx.world().text_snippet_session(focused.node).is_none() {
         return Ok(false);
     }
     let mut mutations = MutationQueue::new();
     CodeEditor::set_snippet(&mut mutations, focused.node, None);
-    cx_commit_mutations(cx, mutations)?;
+    cx.commit_mutations(mutations)?;
     Ok(true)
 }
 
 /// Capture an active snippet session from `world` for `CodeEditorOps::prepare_snippet_edit`.
 pub fn prepare_snippet_edit(world: &UiWorld, node: StableNodeId) -> Option<Box<dyn Any + Send>> {
-    world_text_snippet_session(world, node).map(|session| Box::new(session) as Box<dyn Any + Send>)
+    world
+        .text_snippet_session(node)
+        .map(|session| Box::new(session) as Box<dyn Any + Send>)
 }
 
 /// Advance linked snippet placeholders after an edit (`CodeEditorOps::apply_snippet_edit`).
@@ -770,7 +769,8 @@ pub fn apply_snippet_edit(
     selection: TextSelection,
 ) -> Option<(String, TextSelection, Box<dyn TextEditorOverlayCmd>)> {
     let session = raw.downcast::<TextSnippetSession>().ok()?;
-    let (value, selection, next) = crate::snippet::linked_edit(&session, old, new, selection)?;
+    let (value, selection, next) =
+        crate::editor_commands::snippet::linked_edit(&session, old, new, selection)?;
     Some((
         value,
         selection,
@@ -782,7 +782,7 @@ pub fn apply_snippet_edit(
 
 pub(crate) static CODE_EDITOR_OPS: CodeEditorOps = CodeEditorOps {
     update_diagnostic_hover_hit: CodeEditor::update_diagnostic_hover_hit,
-    preserves_hover_card_editor_focus: cx_preserves_hover_card_editor_focus,
+    preserves_hover_card_editor_focus: AppContext::preserves_hover_card_editor_focus,
     cancel_focused_selection_drag: CodeEditor::cancel_selection_drag,
     cancel_focused_snippet: CodeEditor::cancel_snippet,
     focused_signature_showing: CodeEditor::signature_showing,
@@ -795,7 +795,7 @@ pub(crate) static CODE_EDITOR_OPS: CodeEditorOps = CodeEditorOps {
     toggle_comment: CodeEditor::toggle_comment,
     indent: CodeEditor::indent,
     code_edit_typed: CodeEditor::typed,
-    sync_hover_card_focus: cx_sync_hover_card_focus,
+    sync_hover_card_focus: AppContext::sync_hover_card_focus,
     scroll_text_overlay_at: CodeEditor::scroll_overlay_at,
     set_node_text_fold,
     unfold_text_folds_containing,
@@ -805,7 +805,6 @@ pub(crate) static CODE_EDITOR_OPS: CodeEditorOps = CodeEditorOps {
     select_focused_text_occurrence: CodeEditor::select_occurrence,
     delete_focused_text_lines: CodeEditor::delete_lines,
     join_focused_text_lines: CodeEditor::join_lines,
-    transform_focused_text_case: CodeEditor::transform_case,
     prepare_snippet_edit,
     apply_snippet_edit,
 };

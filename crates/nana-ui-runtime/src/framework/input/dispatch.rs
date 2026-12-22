@@ -1709,9 +1709,13 @@ impl AppContext {
             }
             // Ctrl/Cmd+Shift+U uppercases, Ctrl/Cmd+U lowercases.
             if key.eq_ignore_ascii_case("u") {
-                return code_ops.map_or(Ok(false), |ops| {
-                    (ops.transform_focused_text_case)(self, document, modifiers.shift)
-                });
+                // Single-line fields take this one too, so it does not wait
+                // for the operations a `TextArea` brings.
+                return crate::editor_commands::caret::transform_focused_text_case(
+                    self,
+                    document,
+                    modifiers.shift,
+                );
             }
             return Ok(false);
         }

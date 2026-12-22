@@ -1,20 +1,15 @@
 //! Multi-cursor, selection expansion, occurrence, and find/replace commands.
 
-use super::TextFindScope;
 use super::caret::{EditorGeometry, clamp_focus};
-use nana_ui_runtime::__framework::text_editing::{
+use crate::TextFindScope;
+use crate::framework::EditorEdit;
+use crate::text_editing::{
     CursorEdit, TextCaretIntent, TextSearchOptions, expanded_selection, find_matches,
     find_matches_in_range, find_next_match, find_previous_match, logical_line_range,
     preserve_case_replacement, replace_all_matches_in_range, vertical_caret_focus,
     vertical_caret_focus_logical, word_range_at,
 };
-use nana_ui_runtime::__framework::{
-    EditorEdit, cx_edit_editor, cx_edit_editor_multi, cx_editor_probe_text, cx_editor_state,
-    cx_set_text_edit_caret_goal_x, cx_text_edit_selection_expansions_mut,
-    cx_unfold_text_folds_containing, cx_world, cx_write_editor_selection,
-    cx_write_editor_selections, world_text_input_shape_context,
-};
-use nana_ui_runtime::{
+use crate::{
     AppContext, DocumentId, FrameworkError, TextContent, TextEditOrigin, TextSelection, TextShaper,
 };
 
@@ -119,11 +114,11 @@ pub fn collapse_focused_text_selections(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     if !state.has_additional_selections() {
         return Ok(false);
     }
-    cx_write_editor_selections(cx, focused.node, state.selection, Vec::new())
+    cx.write_editor_selections(focused.node, state.selection, Vec::new())
 }
 
 /// Select `start..end` on the focused text editor, unfolding enclosing folds.
@@ -136,12 +131,16 @@ pub fn select_focused_text_range(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let start = clamp_focus(&state.value, start);
     let end = clamp_focus(&state.value, end);
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_unfold_text_folds_containing(cx, focused.node, &[start, end])?;
-    cx_write_editor_selections(cx, focused.node, TextSelection::new(start, end), Vec::new())
+    cx.text_edit_session_mut().caret_goal_x = None;
+    crate::editor_commands::code_intel::unfold_text_folds_containing(
+        cx,
+        focused.node,
+        &[start, end],
+    )?;
+    cx.write_editor_selections(focused.node, TextSelection::new(start, end), Vec::new())
 }
 
 /// Add one cursor on the visual line above (`above`) or below every active selection.
@@ -157,7 +156,7 @@ pub fn add_focused_text_cursor(
     if !focused.multiline || !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let intent = if above {
         TextCaretIntent::Up
     } else {
@@ -166,12 +165,9 @@ pub fn add_focused_text_cursor(
     let value = state.value.clone();
     let selections = state.selections().into_owned();
     let mut candidates: Vec<TextSelection> = Vec::with_capacity(selections.len());
-    match (
-        shaper,
-        world_text_input_shape_context(cx_world(cx), focused.node),
-    ) {
+    match (shaper, cx.world().text_input_shape_context(focused.node)) {
         (Some(shaper), Some((style, constraints))) => {
-            let probe_text = cx_editor_probe_text(cx, focused.node, None);
+            let probe_text = cx.editor_probe_text(focused.node, None);
             let mut geometry = EditorGeometry {
                 shaper,
                 node: focused.node,
@@ -224,7 +220,7 @@ pub fn add_focused_text_cursor(
     if !next.add_selections(&candidates) {
         return Ok(false);
     }
-    cx_write_editor_selections(cx, focused.node, next.selection, next.additional_selections)
+    cx.write_editor_selections(focused.node, next.selection, next.additional_selections)
 }
 
 /// Select the next (`previous = false`) or previous literal occurrence of
@@ -240,7 +236,7 @@ pub fn select_focused_text_occurrence(
     if !focused.multiline || !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let Some(found) = next_occurrence(&state.value, &state.selections(), state.selection, previous)
     else {
         return Ok(false);
@@ -249,7 +245,7 @@ pub fn select_focused_text_occurrence(
     if !next.add_selections(&[TextSelection::new(found.start, found.end)]) {
         return Ok(false);
     }
-    cx_write_editor_selections(cx, focused.node, next.selection, next.additional_selections)
+    cx.write_editor_selections(focused.node, next.selection, next.additional_selections)
 }
 
 /// Select every literal occurrence of the primary selection's text (or word at caret).
@@ -263,7 +259,7 @@ pub fn select_all_focused_text_occurrences(
     if !focused.multiline || !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let selections = state.selections().into_owned();
     let Some((query_start, query_end)) = occurrence_query(&state.value, state.selection) else {
         return Ok(false);
@@ -289,7 +285,7 @@ pub fn select_all_focused_text_occurrences(
     if !next.add_selections(&candidates) {
         return Ok(false);
     }
-    cx_write_editor_selections(cx, focused.node, next.selection, next.additional_selections)
+    cx.write_editor_selections(focused.node, next.selection, next.additional_selections)
 }
 
 /// Expand every selection of the focused editor one level.
@@ -303,7 +299,7 @@ pub fn expand_focused_text_selection(
     if !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let selections = state.selections().into_owned();
     let primary_index = selections
         .iter()
@@ -320,7 +316,7 @@ pub fn expand_focused_text_selection(
         return Ok(false);
     }
     let entry = (state.selection, state.additional_selections.clone());
-    let expansions = cx_text_edit_selection_expansions_mut(cx);
+    let expansions = &mut cx.text_edit_session_mut().selection_expansions;
     match expansions {
         Some((node, history, value)) if *node == focused.node && *value == state.value => {
             history.push(entry);
@@ -329,7 +325,7 @@ pub fn expand_focused_text_selection(
             *expansions = Some((focused.node, vec![entry], state.value.to_string()));
         }
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
+    cx.text_edit_session_mut().caret_goal_x = None;
     let primary = next_selections[primary_index];
     let additional = next_selections
         .into_iter()
@@ -337,7 +333,7 @@ pub fn expand_focused_text_selection(
         .filter(|(index, _)| *index != primary_index)
         .map(|(_, selection)| selection)
         .collect();
-    cx_write_editor_selections(cx, focused.node, primary, additional)
+    cx.write_editor_selections(focused.node, primary, additional)
 }
 
 /// Undo one [`expand_focused_text_selection`] step.
@@ -348,15 +344,15 @@ pub fn shrink_focused_text_selection(
     let Some(focused) = cx.focused_text_editor(document) else {
         return Ok(false);
     };
-    let state = cx_editor_state(cx, focused.node)?;
-    let expansions = cx_text_edit_selection_expansions_mut(cx);
+    let state = cx.editor_state(focused.node)?;
+    let expansions = &mut cx.text_edit_session_mut().selection_expansions;
     match expansions {
         Some((node, history, value))
             if *node == focused.node && **value == state.value && !history.is_empty() =>
         {
             let (primary, additional) = history.pop().expect("non-empty checked above");
-            cx_set_text_edit_caret_goal_x(cx, None);
-            cx_write_editor_selections(cx, focused.node, primary, additional)
+            cx.text_edit_session_mut().caret_goal_x = None;
+            cx.write_editor_selections(focused.node, primary, additional)
         }
         _ => {
             *expansions = None;
@@ -379,13 +375,13 @@ pub fn find_next_focused_text_match(
     if !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let matches = find_matches_in_scope(&state.value, query, options, scope, &state.selection);
     let Some(found) = find_next_match(&matches, state.selection.ordered().end) else {
         return Ok(false);
     };
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_write_editor_selection(cx, focused.node, TextSelection::new(found.start, found.end))
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.write_editor_selection(focused.node, TextSelection::new(found.start, found.end))
 }
 
 /// Select the previous literal match of `query` in the focused text editor.
@@ -402,13 +398,13 @@ pub fn find_previous_focused_text_match(
     if !focused.accepts_selection {
         return Ok(false);
     }
-    let state = cx_editor_state(cx, focused.node)?;
+    let state = cx.editor_state(focused.node)?;
     let matches = find_matches_in_scope(&state.value, query, options, scope, &state.selection);
     let Some(found) = find_previous_match(&matches, state.selection.ordered().start) else {
         return Ok(false);
     };
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_write_editor_selection(cx, focused.node, TextSelection::new(found.start, found.end))
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.write_editor_selection(focused.node, TextSelection::new(found.start, found.end))
 }
 
 /// Replace the focused editor's primary selection when it matches `query`.
@@ -426,9 +422,8 @@ pub fn replace_focused_text_match(
     if !focused.accepts_input {
         return Ok(false);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
-    cx_edit_editor_multi(
-        cx,
+    cx.text_edit_session_mut().caret_goal_x = None;
+    cx.edit_editor_multi(
         focused.node,
         TextEditOrigin::Structural,
         |value, selection, is_primary| {
@@ -474,9 +469,9 @@ pub fn replace_all_focused_text_matches(
     if !focused.accepts_input {
         return Ok(0);
     }
-    cx_set_text_edit_caret_goal_x(cx, None);
+    cx.text_edit_session_mut().caret_goal_x = None;
     let mut replaced = 0usize;
-    let applied = cx_edit_editor(cx, focused.node, TextEditOrigin::Structural, |state| {
+    let applied = cx.edit_editor(focused.node, TextEditOrigin::Structural, |state| {
         let matches = find_matches_in_scope(&state.value, query, options, scope, &state.selection);
         if matches.is_empty() {
             return None;

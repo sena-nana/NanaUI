@@ -109,7 +109,7 @@ flowchart LR
 <div class="next-steps">
   <a class="next-step" href="/learn/modules-and-layers">
     <p class="next-step-link">模块与分层</p>
-    <p class="next-step-caption">查看 35 个 crate 的依赖层级和 143 条普通依赖边。</p>
+    <p class="next-step-caption">查看 35 个 crate 的依赖层级和 142 条普通依赖边。</p>
   </a>
   <a class="next-step" href="/learn/flows">
     <p class="next-step-link">端到端数据流</p>

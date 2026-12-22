@@ -1180,7 +1180,7 @@ pub struct MenuBarOps {
     pub cancel_alt: fn(&mut AppContext),
 }
 
-/// Code-editor / IDE-LSP interaction singleton capability registered by `nana-ui-code-editor`.
+/// Editing commands of a multiline editor, installed with the first [`crate::TextArea`].
 #[derive(Clone, Copy)]
 pub struct CodeEditorOps {
     pub update_diagnostic_hover_hit: fn(
@@ -1220,7 +1220,6 @@ pub struct CodeEditorOps {
     pub select_focused_text_occurrence: fn(&mut AppContext, DocumentId, bool) -> Handled,
     pub delete_focused_text_lines: fn(&mut AppContext, DocumentId) -> Handled,
     pub join_focused_text_lines: fn(&mut AppContext, DocumentId) -> Handled,
-    pub transform_focused_text_case: fn(&mut AppContext, DocumentId, bool) -> Handled,
     pub prepare_snippet_edit: fn(&UiWorld, StableNodeId) -> Option<Box<dyn Any + Send>>,
     pub apply_snippet_edit: fn(
         Box<dyn Any + Send>,
@@ -1432,6 +1431,21 @@ impl CapabilityRegistry {
 
     pub fn add_edit_canceller(&mut self, f: EditCancellerFn) {
         self.push_unique(EditCancellerHook(f), |a, b| a.0 as usize == b.0 as usize);
+    }
+
+    /// [`Self::add_edit_canceller`] for a live pointer drag: Escape ends the
+    /// drag before it reverts a focused field's draft, whichever of the two
+    /// components was created first.
+    pub(crate) fn add_drag_canceller(&mut self, f: EditCancellerFn) {
+        self.add_edit_canceller(f);
+        if let Some(list) = self
+            .channels
+            .get_mut(&TypeId::of::<EditCancellerHook>())
+            .and_then(|entry| entry.downcast_mut::<Vec<EditCancellerHook>>())
+            && let Some(at) = list.iter().position(|hook| hook.0 as usize == f as usize)
+        {
+            list[..=at].rotate_right(1);
+        }
     }
 
     pub fn add_edit_ender(&mut self, f: EditEnderFn) {

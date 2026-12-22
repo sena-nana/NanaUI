@@ -29,11 +29,19 @@ pub mod theme_intent {
     pub use crate::theme_intent::*;
 }
 
+pub mod editor_commands {
+    pub use crate::editor_commands::*;
+}
+
 pub mod editor_overlay {
     pub use crate::editor_overlay::{
         CodeEditorOverlayState, EditorExtensionSlot, TextCompletionViewState, TextEditorOverlay,
         TextFoldViewState, TextHoverViewState,
     };
+}
+
+pub mod table_interaction {
+    pub use crate::table_interaction::*;
 }
 
 pub mod popover {

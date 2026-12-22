@@ -13,12 +13,10 @@ categories = ["gui", "text-editors"]
 [features]
 default = []
 syntax-highlighting = ["dep:two-face"]
-snippet-transforms = ["dep:fancy-regex"]
+snippet-transforms = ["nana-ui-runtime/snippet-transforms"]
 benchmark = []
 
 [dependencies]
-fancy-regex = { version = "0.16.2", optional = true }
-nana-diagnostics.workspace = true
 nana-text.workspace = true
 nana-ui-core.workspace = true
 nana-ui-input.workspace = true

@@ -37,7 +37,7 @@ let view = cx.mount_view_root(document, counter).unwrap();
 - `view-macro`：`view!` 模板宏。
 - `reactive-trace`：记录响应式更新的因果链，回答“为什么更新”。
 
-可选控件与壳层组件族（`calendar`、`charts`、`reorder-list`、`rich-text`、`area-layout`、`dock` 等）位于 [`nana-ui-widgets`](../nana-ui-widgets) 与 [`nana-ui-shell`](../nana-ui-shell)，正则 snippet 变换与代码语法高亮位于 [`nana-ui-code-editor`](../nana-ui-code-editor)。`layout-verify` 和 `benchmark` 只用于测试与基准。
+可选控件与壳层组件族（`calendar`、`charts`、`reorder-list`、`rich-text`、`area-layout`、`dock` 等）位于 [`nana-ui-widgets`](../nana-ui-widgets) 与 [`nana-ui-shell`](../nana-ui-shell)，代码语法高亮位于 [`nana-ui-code-editor`](../nana-ui-code-editor)。`snippet-transforms`（正则 snippet 变换，`fancy-regex`）由该 crate 的同名 feature 打开。`layout-verify` 和 `benchmark` 只用于测试与基准。
 
 ## 测试
 
