@@ -48,12 +48,67 @@ pub(super) fn describe_fixture(fixture: Fixture, runtime: &RuntimeEvidence) -> S
     for primitive in scene.primitives() {
         let mut placed = primitive.clone();
         placed.bounds = scene.primitive_layout_bounds(primitive);
-        out.push_str(&format!("  {}\n", describe_primitive(&placed)));
+        out.push_str(&format!("  {}\n", describe_primitive(world, &placed)));
     }
     out
 }
 
-fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
+/// What a text primitive was laid out with: size, weight, line height,
+/// tracking and italic.
+type Typography = (
+    f32,
+    Option<u16>,
+    Option<nana_ui_core::LineHeightSpec>,
+    f32,
+    bool,
+);
+
+/// The typography of a text primitive the scene draws from its retained
+/// layout, which does not carry it: the widget's own text at that slot, else
+/// the node's.
+fn retained_typography(
+    world: &nana_ui::runtime::UiWorld,
+    id: nana_ui_scene::PrimitiveId,
+) -> Option<Typography> {
+    use nana_ui::runtime::scene_contract::WidgetPaintOp;
+    let style = world.computed_style(id.node)?;
+    let paint = world.widget_paint(id.node);
+    let op = paint
+        .as_ref()
+        .and_then(|paint| paint.ops.iter().find(|op| op.slot == id.slot));
+    Some(match op.map(|op| &op.op) {
+        // The node's own text, where the widget says how it is set.
+        Some(WidgetPaintOp::NodeText(nana_ui::runtime::scene_contract::WidgetNodeText {
+            style: Some(text),
+            ..
+        })) => (
+            text.font_size,
+            text.font_weight,
+            text.line_height.unwrap_or(style.line_height),
+            style.letter_spacing,
+            style.italic,
+        ),
+        Some(WidgetPaintOp::Text(text)) => (
+            text.font_size,
+            text.font_weight,
+            text.line_height.unwrap_or(style.line_height),
+            style.letter_spacing,
+            style.italic,
+        ),
+        _ => (
+            style.font_size,
+            style.font_weight,
+            style.line_height,
+            style.letter_spacing,
+            style.italic,
+        ),
+    })
+}
+
+fn describe_primitive(
+    world: &nana_ui::runtime::UiWorld,
+    primitive: &nana_ui_scene::ScenePrimitive,
+) -> String {
     let head = format!(
         "#{}/{} {} opacity={}",
         primitive.node.get(),
@@ -116,50 +171,43 @@ fn describe_primitive(primitive: &nana_ui_scene::ScenePrimitive) -> String {
         ScenePrimitiveKind::Text {
             color: text_color,
             spans,
-            layout,
             fallback,
             rich,
             ..
         } => {
-            let rich_summary = rich.as_deref().map_or_else(
-                || "underline=false line_through=false shadow=false".to_owned(),
-                |rich| {
+            let typography = match fallback {
+                Some(fb) => Some((
+                    fb.size,
+                    fb.weight,
+                    fb.line_height,
+                    fb.letter_spacing,
+                    fb.italic,
+                )),
+                None => retained_typography(world, primitive.id),
+            };
+            let typography = typography.map_or_else(
+                || "typography=none".to_owned(),
+                |(size, weight, line_height, tracking, italic)| {
                     format!(
-                        "underline={} line_through={} shadow={}",
-                        rich.base.decoration.underline,
-                        rich.base.decoration.line_through,
-                        !rich.base.shadows.is_empty(),
+                        "size={} weight={} line_height={} tracking={} italic={italic}",
+                        number(size),
+                        weight.map_or_else(|| "inherit".to_owned(), |value| value.to_string()),
+                        line_height
+                            .map_or_else(|| "normal".to_owned(), |value| format!("{value:?}")),
+                        number(tracking),
                     )
                 },
             );
-            if let Some(fb) = fallback {
-                format!(
-                    "text {head} color={} size={} weight={} line_height={} tracking={} italic={} \
-                     {rich_summary} spans={}",
-                    color(*text_color),
-                    number(fb.size),
-                    fb.weight
-                        .map_or_else(|| "inherit".to_owned(), |value| value.to_string()),
-                    fb.line_height
-                        .map_or_else(|| "normal".to_owned(), |value| format!("{value:?}")),
-                    number(fb.letter_spacing),
-                    fb.italic,
-                    spans.len(),
-                )
-            } else if let Some(retained) = layout {
-                format!(
-                    "text {head} color={} retained_lines={} {rich_summary} spans={}",
-                    color(*text_color),
-                    retained.layout.lines.len(),
-                    spans.len(),
-                )
-            } else {
-                format!(
-                    "text {head} color={} {rich_summary} spans={}",
-                    color(*text_color),
-                    spans.len(),
-                )
-            }
+            let base = rich.as_deref().map(|rich| &rich.base);
+            format!(
+                "text {head} color={} {typography} underline={} line_through={} spans={} \
+                 shadow={}",
+                color(*text_color),
+                base.is_some_and(|base| base.decoration.underline),
+                base.is_some_and(|base| base.decoration.line_through),
+                spans.len(),
+                base.is_some_and(|base| !base.shadows.is_empty()),
+            )
         }
         ScenePrimitiveKind::Icon {
             icon,

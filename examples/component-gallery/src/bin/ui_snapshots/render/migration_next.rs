@@ -190,6 +190,11 @@ enum Component {
     GpuView,
     HostSurface,
     Thumbnail,
+    Terminal,
+    DiffView,
+    PaintScript,
+    StatusDot,
+    DiagramView,
 }
 
 impl Component {
@@ -278,6 +283,11 @@ impl Component {
             Self::GpuView => component_ids::GPU_VIEW,
             Self::HostSurface => component_ids::HOST_SURFACE,
             Self::Thumbnail => component_ids::THUMBNAIL,
+            Self::Terminal => component_ids::TERMINAL,
+            Self::DiffView => component_ids::DIFF_VIEW,
+            Self::PaintScript => component_ids::PAINT_SCRIPT,
+            Self::StatusDot => component_ids::STATUS_DOT,
+            Self::DiagramView => component_ids::DIAGRAM_VIEW,
         }
     }
 }
@@ -510,6 +520,11 @@ fn fixture_size(fixture: Fixture) -> Size<u32> {
         (Component::Avatar, _) => Size::new(56, 56),
         (Component::Thumbnail, "wide") => Size::new(80, 40),
         (Component::Thumbnail, _) => Size::new(40, 40),
+        (Component::Terminal, _) => Size::new(420, 140),
+        (Component::DiffView, _) => Size::new(420, 200),
+        (Component::PaintScript, _) => Size::new(240, 80),
+        (Component::StatusDot, _) => Size::new(48, 48),
+        (Component::DiagramView, _) => Size::new(320, 260),
         _ => SIZE,
     }
 }
@@ -566,6 +581,8 @@ fn runtime_fixture(
 ) -> Result<RuntimeEvidence, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(9).expect("migration fixture document id");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     if matches!(
         (fixture.component, fixture.state),
@@ -1885,6 +1902,89 @@ fn runtime_fixture(
                 .create_component(document_id, thumb)?
                 .stable_id()
         }
+        Component::Terminal => {
+            let mut screen = nana_ui::runtime::TerminalScreen::blank(24, 3);
+            let cells = std::sync::Arc::make_mut(&mut screen.cells);
+            for (cell, ch) in cells.iter_mut().zip("$ nana --version".chars()) {
+                cell.text = std::sync::Arc::from(ch.to_string());
+            }
+            screen.cursor = Some(nana_ui::runtime::TerminalCursor {
+                position: nana_ui::runtime::TerminalPosition { row: 1, column: 0 },
+                shape: nana_ui::runtime::TerminalCursorShape::Block,
+                visible: true,
+            });
+            document
+                .context_mut()
+                .create_component(
+                    document_id,
+                    nana_ui::runtime::TerminalView::new(screen)
+                        .disabled(fixture.state == "disabled"),
+                )?
+                .stable_id()
+        }
+        Component::DiffView => {
+            use nana_ui::runtime::{DiffHunk, DiffLayout, DiffLine, DiffView};
+            let hunk = DiffHunk::new(
+                "@@ -1,2 +1,2 @@",
+                vec![
+                    DiffLine::context(1, 1, "fn main() {"),
+                    DiffLine::removed(2, "    println!(\"a\");"),
+                    DiffLine::added(2, "    println!(\"b\");"),
+                ],
+            );
+            let layout = if fixture.state == "split" {
+                DiffLayout::Split
+            } else {
+                DiffLayout::Unified
+            };
+            let diff = document
+                .context_mut()
+                .create_component(document_id, DiffView::new([hunk]).layout(layout))?;
+            DiffView::assemble(document.context_mut(), diff)?;
+            diff.stable_id()
+        }
+        Component::PaintScript => {
+            let script = nana_ui::runtime::PaintScript::from_json_str(
+                r#"[
+                    {"op": "roundedRect", "rect": [0, 0, "100%", "100%"], "radii": 8, "fill": "surface"},
+                    {"op": "fill", "path": [["rect", 8, 8, "50%", "100% - 16"]], "paint": "accent"},
+                    {"op": "stroke", "path": "M8 8 L40 40", "paint": "text", "width": 2}
+                ]"#,
+            )
+            .expect("fixture script parses");
+            let mut style = NodeStyle::default();
+            let layout = std::sync::Arc::make_mut(&mut style.layout);
+            layout.width = Some(LengthSpec::Px(160.0));
+            layout.height = Some(LengthSpec::Px(48.0));
+            document
+                .context_mut()
+                .create_component(
+                    document_id,
+                    nana_ui::runtime::Stack::column(0.0)
+                        .style(style)
+                        .painter(script),
+                )?
+                .stable_id()
+        }
+        Component::StatusDot => document
+            .context_mut()
+            .create_component(
+                document_id,
+                nana_ui::runtime::StatusDot::new(status_tone(fixture.state))
+                    .label(Some(fixture.state.into())),
+            )?
+            .stable_id(),
+        Component::DiagramView => document
+            .context_mut()
+            .create_component(
+                document_id,
+                nana_ui::runtime::DiagramView::mermaid(
+                    "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running\n    Running --> [*]\n",
+                )
+                .expect("fixture diagram parses")
+                .label("Run states"),
+            )?
+            .stable_id(),
         Component::GpuView => {
             let colors = theme.palette();
             document

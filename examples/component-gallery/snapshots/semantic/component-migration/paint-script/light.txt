@@ -1,0 +1,8 @@
+component: paint-script
+mode: light
+state: commands
+  target: 20.00,20.00 160.00x48.00
+  a11y: role=Generic disabled=false checked=None selected=None mixed=false
+  quad #2/18446744004990074880 20.00,20.00 160.00x48.00 opacity=1.00 bg=#f3f4f6ff border=none border_width=0.00 radius=8.00/8.00/8.00/8.00 shadow=none
+  quad #2/18446744004990074881 28.00,28.00 80.00x32.00 opacity=1.00 bg=#4991d7ff border=none border_width=0.00 radius=0.00/0.00/0.00/0.00 shadow=none
+  stroke #2/18446744004990074882 26.00,26.00 36.00x36.00 opacity=1.00 points=2 width=2.00 color=#1a1a1fff cap=Butt

@@ -929,6 +929,9 @@ impl RangeField {
         }
         if self.invalid {
             effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
+            // The default style states its border in the base layer, which
+            // paints over the slot.
+            effective_style.interaction.base.border = Some(nana_ui_core::SemanticColorRole::Danger);
         }
         effective_style.interaction.disabled.foreground =
             Some(nana_ui_core::SemanticColorRole::Muted);

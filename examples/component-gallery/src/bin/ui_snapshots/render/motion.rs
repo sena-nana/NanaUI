@@ -12,6 +12,8 @@ pub(super) fn generate(
     for theme in [ThemeAppearance::Dark, ThemeAppearance::Light] {
         let doc = DocumentId::new(1).unwrap();
         let mut document = RuntimeDocument::new(doc);
+        // What a real host does with a document it takes.
+        nana_ui::runtime::register_builtins(document.context_mut());
         let cx = document.context_mut();
         cx.set_preset_theme(theme)?;
         let canvas = cx.create_component(doc, Stack::fill_column(0.0))?;

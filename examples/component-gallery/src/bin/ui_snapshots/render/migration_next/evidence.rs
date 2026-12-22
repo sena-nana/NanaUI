@@ -687,6 +687,8 @@ pub(super) fn write_evidence(
             | Component::QrCode
             | Component::KeyCaptureLayer
             | Component::KeymapLayer
+            | Component::DiagramView
+            | Component::StatusDot
     ) {
         hit != Some(runtime.target)
     } else if matches!(
@@ -1150,7 +1152,12 @@ pub(super) fn review_result(fixture: Fixture) -> (&'static str, &'static str) {
             | Component::ImageViewer
             | Component::GraphCanvas
             | Component::KeyCaptureLayer
-            | Component::KeymapLayer,
+            | Component::KeymapLayer
+            | Component::Terminal
+            | Component::DiffView
+            | Component::PaintScript
+            | Component::StatusDot
+            | Component::DiagramView,
             _,
         ) => (
             "manual-required",

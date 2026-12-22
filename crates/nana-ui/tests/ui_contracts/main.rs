@@ -34,4 +34,5 @@ mod vertical_editing;
 #[cfg(feature = "view-macro")]
 mod view_macro;
 #[cfg(all(feature = "hosted", feature = "wgpu-interop"))]
+mod widget_surface_colors;
 mod work_counters;

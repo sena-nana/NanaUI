@@ -64,12 +64,23 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
 }
 
 /// Register code-editor and rich-text-editor component descriptors and runtime capabilities on `cx`.
+///
+/// With `syntax-highlighting` this also installs the built-in `"highlight"`
+/// presenter, unless the application already registered its own under that name.
 pub fn register_capabilities(cx: &mut nana_ui_runtime::AppContext) {
     cx.register_component_descriptors(CODE_EDITOR_COMPONENTS);
     let caps = nana_ui_runtime::__framework::cx_capabilities_mut(cx);
     caps.set_code_editor_ops(&text_edit::code_intel::CODE_EDITOR_OPS);
     caps.set_rich_editor_ops(&rich_text_editor::RICH_EDITOR_OPS);
     caps.set_note_rich_editor_scroll(RichTextEditor::note_scroll);
+    #[cfg(feature = "syntax-highlighting")]
+    if !cx
+        .world()
+        .has_presenter(nana_ui_runtime::HIGHLIGHT_PRESENTER)
+    {
+        cx.install(&HighlightPresentation)
+            .expect("no presenter holds the highlight name");
+    }
 }
 
 #[cfg(test)]
@@ -157,5 +168,46 @@ mod tests {
         cx_note_rich_editor_scroll(&mut cx, editor.stable_id(), target).unwrap();
         let applied = cx.read(editor, |view| view.scroll_offset).unwrap();
         assert_eq!(applied, target);
+    }
+
+    #[cfg(feature = "syntax-highlighting")]
+    #[test]
+    fn register_capabilities_colours_hosted_code_unless_the_app_brought_its_own() {
+        let mut cx = AppContext::new();
+        register_capabilities(&mut cx);
+        register_capabilities(&mut cx);
+        let source = "fn main() {}";
+        let area = cx
+            .create_component(
+                DocumentId::new(1).unwrap(),
+                nana_ui_runtime::HostedTextarea::new(source, "rs"),
+            )
+            .unwrap()
+            .stable_id();
+        cx.resolve_presentations(&[area]).unwrap();
+        let spans = cx
+            .world()
+            .text_presentation(area)
+            .map(|presentation| presentation.spans.clone())
+            .unwrap_or_default();
+        assert!(
+            spans
+                .iter()
+                .any(|span| &source[span.start..span.end] == "fn"),
+            "the keyword has a colour of its own: {spans:?}"
+        );
+
+        let mut own = AppContext::new();
+        own.register_presenter(Box::new(nana_ui_runtime::TextPresenterFn::new(
+            nana_ui_runtime::HIGHLIGHT_PRESENTER,
+            |_, _| Vec::new(),
+        )))
+        .unwrap();
+        register_capabilities(&mut own);
+        assert!(
+            own.replace_presenter(Box::new(SyntectHighlighter))
+                .unwrap()
+                .is_some()
+        );
     }
 }

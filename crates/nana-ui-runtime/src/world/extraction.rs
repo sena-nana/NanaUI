@@ -180,7 +180,12 @@ impl UiWorld {
             && busy
             && !is_confirm
         {
-            Arc::make_mut(&mut style).color = Some(model.palette.muted.as_rgba_array());
+            // Both forms of the colour: a painter handed the slot draws in it
+            // before the resolved one.
+            let muted = model.palette.muted.as_rgba_array();
+            let style = Arc::make_mut(&mut style);
+            style.color = Some(muted);
+            style.paint_colors.color = Some(nana_ui_core::PaintColor::srgb(muted));
         }
         let widget_paint = if self.nodes.has_widget_visuals() {
             self.nodes
@@ -210,6 +215,17 @@ impl UiWorld {
         };
         let overlay_bg = self.presentation_color_overlay(id, crate::AnimatableProperty::Background);
         let overlay_fg = self.presentation_color_overlay(id, crate::AnimatableProperty::Color);
+        // A role in a colour slot is what the component's own painting reads; a
+        // widget that paints its own surface must not have it laid over its
+        // whole box as well. A colour the author wrote is no role, and stays.
+        let own_role = |slot: Option<nana_ui_core::PaintColor>| {
+            matches!(slot, Some(nana_ui_core::PaintColor::ThemeRole { .. }))
+                && widget_paint
+                    .as_deref()
+                    .is_some_and(|paint| paint.root_paint == crate::RootSurfacePaint::CssOnly)
+        };
+        let own_background = own_role(source_style.layout.paint_colors.background);
+        let own_border = own_role(source_style.layout.paint_colors.border);
         if source_style.layout.has_dynamic_paint_colors()
             || overlay_bg.is_some()
             || overlay_fg.is_some()
@@ -222,6 +238,12 @@ impl UiWorld {
                 }
             } else if layout_mut.has_dynamic_paint_colors() {
                 layout_mut.resolve_theme_colors(model);
+            }
+            if own_background {
+                layout_mut.paint_colors.background = None;
+            }
+            if own_border {
+                layout_mut.paint_colors.border = None;
             }
             // A background paint colour is CSS surface paint to the Scene: it
             // draws the root quad even under `RootSurfacePaint::CssOnly`. A widget

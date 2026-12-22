@@ -554,6 +554,8 @@ fn migration_runtime_document(
 ) -> Result<(RuntimeDocument, Vec<MigrationLayoutMessage>), Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(2).expect("migration fixture document ID is non-zero");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let mut root_style = NodeStyle::default();
     {
@@ -698,6 +700,8 @@ fn runtime_scene_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(1).expect("snapshot document ID is non-zero");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let slider_component = RuntimeRangeField::new(68.0, 0.0, 100.0, 1.0).label("Volume");
     let rows = [
@@ -1125,6 +1129,8 @@ fn titlebar_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(3).expect("titlebar document");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let native = !chrome.uses_custom_controls();
     document.context_mut().mount_view_root(document_id, || {
@@ -1191,6 +1197,8 @@ fn dock_window_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(4).expect("dock window document");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     // Tab chrome only: pane text overlaps titles at this fixture size.
     let dock = RuntimeDock::new(root)
@@ -1255,6 +1263,8 @@ fn dock_preview_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(5).expect("dock preview document");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let drop = if outside {
         None
