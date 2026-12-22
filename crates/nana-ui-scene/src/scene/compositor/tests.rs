@@ -1806,15 +1806,21 @@ fn group_membership_change_is_published_once_and_rebuilds_consistent_visibility(
     );
     let vis = scene.derived_visibility().expect("visibility retained");
     assert_eq!(
-        vis.visible(crate::SceneRect {
-            x: 0.0,
-            y: 0.0,
-            width: 200.0,
-            height: 200.0,
-        })
-        .len(),
+        scene
+            .visible_operations(crate::SceneRect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 200.0,
+            })
+            .unwrap()
+            .len(),
         2
     );
+    assert!(Arc::ptr_eq(
+        &vis,
+        &scene.derived_visibility().expect("visibility retained")
+    ));
 }
 
 #[test]

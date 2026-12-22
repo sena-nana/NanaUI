@@ -7,6 +7,8 @@ use super::*;
 #[derive(Debug)]
 pub struct FramePlan {
     pub operations: Arc<[RenderOperation]>,
+    /// Where the scene holds the primitive of each operation.
+    pub handles: Arc<[PrimitiveHandle]>,
     pub preparations: Arc<[PrimitiveId]>,
     pub custom_nodes: Arc<[PrimitiveId]>,
     pub image_urls: Arc<[Arc<str>]>,
@@ -61,8 +63,10 @@ impl UiScene {
         // orders the preparations without a second map.
         let mut prepared: BTreeMap<(Option<&str>, &str), PrimitiveId> = BTreeMap::new();
         let mut custom_nodes = Vec::new();
-        let mut operations = Vec::new();
-        for primitive in self.primitives() {
+        let mut operations = Vec::with_capacity(self.primitives.len());
+        let mut handles = Vec::with_capacity(self.primitives.len());
+        for (handle, primitive) in self.placed_primitives() {
+            handles.push(handle);
             match external_claim(&primitive.kind) {
                 Some(claim) => {
                     prepared
@@ -78,6 +82,7 @@ impl UiScene {
         let (image_urls, host_texture_slots) = collect_plan_resources(self.primitives());
         Ok(Arc::new(FramePlan {
             operations: operations.into(),
+            handles: handles.into(),
             preparations: preparations.into(),
             custom_nodes: custom_nodes.into(),
             image_urls,

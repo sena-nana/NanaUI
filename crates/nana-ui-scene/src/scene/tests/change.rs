@@ -18,6 +18,7 @@ use nana_ui_scene_ir::{
 
 use super::super::change::{self, ChangeSet as C, reads};
 use super::super::derived_counts;
+use super::super::stamps::check::{Drawn, drawn};
 use super::*;
 use Left::{Dropped, Kept, Patched};
 
@@ -74,6 +75,8 @@ struct Did {
     seen: C,
     left: Fates,
     /// What the delta says may draw differently: none if the whole page.
+    /// The nodes whose primitives a painter has to look at again.
+    restamped: std::collections::BTreeSet<u64>,
     damage: Option<SceneRect>,
 }
 
@@ -115,6 +118,7 @@ fn edit_moving(
     scene.visible_operations(window).expect("a culling index");
     scene.frame_plan().expect("a frame plan");
     let _ = scene.has_extended_color();
+    let before = drawn(scene);
     let _ = derived_counts::take();
     let _ = change::take_said();
     let (stream, revision) = (scene.scene_stream_id(), scene.damage_revision());
@@ -122,6 +126,8 @@ fn edit_moving(
     let damage = scene.damage_since(stream, revision);
     let counts = derived_counts::take().delta;
     let said = change::take_said();
+    // Whatever the delta was: what is stamped as before draws as before.
+    let restamped = restamped(&before, &drawn(scene));
     assert_eq!(counts.runs, 1);
     assert_eq!(
         counts.projection.kept_past_row, 0,
@@ -188,7 +194,58 @@ fn edit_moving(
         seen: said.seen,
         left,
         damage,
+        restamped,
     }
+}
+
+/// The nodes painting something in `after` that has no stamp from `before`.
+#[track_caller]
+fn restamped(before: &[Drawn], after: &[Drawn]) -> std::collections::BTreeSet<u64> {
+    let mut nodes = std::collections::BTreeSet::new();
+    for draw in after {
+        match before
+            .iter()
+            .find(|was| was.stamp.is_some() && was.stamp == draw.stamp)
+        {
+            Some(was) => assert_eq!(was, draw, "stamped as before, and drawn otherwise"),
+            None => {
+                nodes.insert(draw.primitive.node.get());
+            }
+        }
+    }
+    nodes
+}
+
+#[test]
+fn a_delta_stamps_again_only_what_draws_otherwise() {
+    let card = |colour: f32, x: f32| {
+        let mut style = LayoutStyle::default();
+        style.paint_colors.background =
+            Some(nana_ui_core::PaintColor::srgb([colour, 0.1, 0.1, 1.0]));
+        let mut record = styled(node(3, Some(1), &[4]), style);
+        record.layout.x = x;
+        record.local_layout.x = x;
+        record
+    };
+    let mut scene = page(3, card(0.1, 0.0), painted(node(4, Some(3), &[])));
+    scene.apply_delta(
+        [node(1, None, &[2, 3, 6]), painted(node(6, Some(1), &[]))],
+        [],
+    );
+    let (inside, beside) = (4, 6);
+    // Painted otherwise: itself, though what it holds hangs from it.
+    let did = edit(&mut scene, [card(0.9, 0.0)], []);
+    assert_eq!(did.restamped, [3].into());
+    // Moved: what stands in it, and not what stands beside it, though the
+    // tables of the page were built anew.
+    let did = edit(&mut scene, [card(0.9, 7.0)], []);
+    assert_eq!(did.left.tables, Dropped);
+    assert!(did.restamped.contains(&3) && !did.restamped.contains(&beside));
+    // Nothing changed, and one gone: nobody else looks new.
+    let did = edit(&mut scene, [card(0.9, 7.0)], []);
+    assert!(did.restamped.is_subset(&[3].into()));
+    let did = edit(&mut scene, [node(1, None, &[2, 6])], [3, inside]);
+    assert!(did.restamped.is_empty(), "{:?}", did.restamped);
 }
 
 const fn fates(tables: Left, plan: Left, culling: Left, colour: Left) -> Fates {
@@ -217,7 +274,6 @@ impl Did {
 /// What a box that holds something is given when what it holds is projected
 /// again through it.
 const PROJECTED_AGAIN: C = C::OWN_PROJECTION
-    .or(C::HANDED)
     .or(C::HANDS_DOWN)
     .or(C::HANDS_DOWN_TRANSFORM);
 
@@ -331,7 +387,7 @@ fn what_a_box_holds_is_projected_again_for_its_perspective_and_for_where_it_stan
     let did = edit(&mut scene, [holder(800.0, 12.0)], []);
     did.is(
         3,
-        PROJECTED_AGAIN | C::PLACEMENT,
+        PROJECTED_AGAIN | C::HANDED | C::PLACEMENT,
         Some(C::EMPTY),
         fates(Dropped, Kept, Patched, Kept),
     );
@@ -343,6 +399,8 @@ fn what_a_box_holds_is_handed_another_radius() {
         styled(
             node(3, Some(1), &[4]),
             LayoutStyle {
+                overflow_x: OverflowSpec::Hidden,
+                overflow_y: OverflowSpec::Hidden,
                 border_radius: Some(radius),
                 ..LayoutStyle::default()
             },
@@ -363,6 +421,102 @@ fn what_a_box_holds_is_handed_another_radius() {
     );
 }
 
+/// A button hovered, a row selected: the box paints otherwise, and hands
+/// what it holds nothing else. The tables of the page stay.
+#[test]
+fn what_a_box_holds_is_handed_nothing_of_how_the_box_is_painted() {
+    let looks: [fn(&mut LayoutStyle); 5] = [
+        |_| {},
+        |style| {
+            style.paint_colors.background =
+                Some(nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.6, 1.0]));
+        },
+        |style| {
+            style.paint_colors.border = Some(nana_ui_core::PaintColor::srgb([0.9, 0.4, 0.6, 1.0]));
+        },
+        |style| style.border_radius = Some(6.0),
+        |style| style.border_width = Some(2.0),
+    ];
+    for clips in [false, true] {
+        let holder = |look: fn(&mut LayoutStyle)| {
+            // Painted from the start, so that no look adds a primitive.
+            let mut style = LayoutStyle::default();
+            style.paint_colors.background =
+                Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.0]));
+            style.paint_colors.border = Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.0]));
+            look(&mut style);
+            if clips {
+                style.overflow_x = OverflowSpec::Hidden;
+                style.overflow_y = OverflowSpec::Hidden;
+                style.border_radius = Some(4.0);
+            }
+            styled(node(3, Some(1), &[4]), style)
+        };
+        let mut scene = page(3, holder(looks[0]), painted(node(4, Some(3), &[])));
+        for look in looks.into_iter().skip(1).chain([looks[0]]) {
+            let did = edit(&mut scene, [holder(look)], []);
+            assert!(!did.of(3).intersects(C::HANDED | C::HANDS_DOWN));
+            assert_eq!(did.left.tables, Kept);
+            assert_eq!(did.left.culling, Patched);
+        }
+    }
+}
+
+/// Each thing a clip is made of is handed down with it.
+#[test]
+fn what_a_box_holds_is_handed_every_part_of_its_clip() {
+    let clips: [fn(&mut LayoutStyle); 7] = [
+        |_| {},
+        |style| style.overflow_x = OverflowSpec::Hidden,
+        |style| {
+            style.overflow_x = OverflowSpec::Hidden;
+            style.overflow_y = OverflowSpec::Hidden;
+        },
+        |style| {
+            style.overflow_x = OverflowSpec::Hidden;
+            style.overflow_y = OverflowSpec::Hidden;
+            style.border_radius = Some(5.0);
+        },
+        |style| {
+            style.overflow_x = OverflowSpec::Hidden;
+            style.overflow_y = OverflowSpec::Hidden;
+            style.border_radius = Some(5.0);
+            style.paint.border_radii = Some([nana_ui_core::LengthSpec::Px(9.0); 4]);
+        },
+        |style| {
+            style.paint.clip_path = Some(ClipPath::Polygon(
+                [[0.0, 0.0], [30.0, 0.0], [0.0, 30.0]]
+                    .map(|[x, y]| nana_ui_core::ClipPoint {
+                        x: nana_ui_core::LengthSpec::Px(x),
+                        y: nana_ui_core::LengthSpec::Px(y),
+                    })
+                    .to_vec(),
+            ));
+        },
+        |style| {
+            style.paint.clip_path = Some(ClipPath::Polygon(
+                [[0.0, 0.0], [40.0, 0.0], [0.0, 40.0]]
+                    .map(|[x, y]| nana_ui_core::ClipPoint {
+                        x: nana_ui_core::LengthSpec::Px(x),
+                        y: nana_ui_core::LengthSpec::Px(y),
+                    })
+                    .to_vec(),
+            ));
+        },
+    ];
+    let holder = |clip: fn(&mut LayoutStyle)| {
+        let mut style = LayoutStyle::default();
+        clip(&mut style);
+        styled(node(3, Some(1), &[4]), style)
+    };
+    let mut scene = page(3, holder(clips[0]), painted(node(4, Some(3), &[])));
+    for (at, clip) in clips.into_iter().enumerate().skip(1) {
+        let did = edit(&mut scene, [holder(clip)], []);
+        assert!(did.of(3).intersects(C::HANDS_DOWN), "clip {at}");
+        assert_eq!(did.left.tables, Dropped, "clip {at}");
+    }
+}
+
 #[test]
 fn a_scroller_given_an_edge_fade_opens_a_group() {
     let scroller = |fade: Option<ScrollEdgeFade>| {
@@ -381,7 +535,7 @@ fn a_scroller_given_an_edge_fade_opens_a_group() {
     );
     did.is(
         3,
-        C::HANDED | C::HANDS_DOWN | C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::CONTENT,
+        C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Dropped, Dropped, Dropped),
     );
@@ -429,7 +583,7 @@ fn a_translucent_box_that_holds_nothing_and_is_given_another_radius_is_in_the_ta
     let did = edit(&mut scene, [leaf(9.0)], []);
     did.is(
         4,
-        C::HANDED | C::GROUP_STYLE | C::CONTENT,
+        C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -527,7 +681,7 @@ fn a_box_that_holds_nothing_and_is_isolated_is_sorted_again() {
         let did = edit(&mut scene, [leaf(isolated)], []);
         did.is(
             4,
-            C::HANDED | C::STACKING | C::CONTENT,
+            C::STACKING | C::CONTENT,
             Some(C::REBUILT),
             fates(Dropped, Dropped, Dropped, Dropped),
         );
@@ -644,13 +798,7 @@ fn a_fade_taken_off_as_the_content_grows_is_out_of_the_tables() {
         record
     };
     let mut scene = page(3, scroller(true, 200.0), painted(node(4, Some(3), &[])));
-    let regrouped = C::HANDED
-        | C::HANDS_DOWN
-        | C::STACKING
-        | C::GROUP_CANDIDACY
-        | C::GROUP_STYLE
-        | C::PROJECTED
-        | C::CONTENT;
+    let regrouped = C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::PROJECTED | C::CONTENT;
     const ALL: Fates = fates(Dropped, Dropped, Dropped, Dropped);
     // The fade goes and comes back as the content grows; then the content
     // grows under a fade that stays.
@@ -1028,7 +1176,7 @@ fn a_box_a_motion_composes_as_a_group_draws_its_edge_again_for_another_radius() 
     let did = edit(&mut scene, [holder(9.0)], []);
     did.is(
         3,
-        C::HANDED | C::HANDS_DOWN | C::GROUP_STYLE | C::CONTENT,
+        C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -1410,6 +1558,8 @@ fn a_box_that_held_something_hands_down_as_the_last_of_it_goes() {
         styled(
             node(3, Some(1), children),
             LayoutStyle {
+                overflow_x: OverflowSpec::Hidden,
+                overflow_y: OverflowSpec::Hidden,
                 border_radius: Some(radius),
                 ..LayoutStyle::default()
             },

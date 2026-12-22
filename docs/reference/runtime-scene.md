@@ -146,6 +146,16 @@ let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 
 `UiScene::presentation_epoch()` 与 `UiScene::projection_revision()` 保留一个版本并标了 `#[deprecated]`。它们由同一份记录导出，「变 / 不变」的时机与以前相同，但数值含义变了：前者不再是次数，后者的第二个分量不再随 delta 变化（第一个分量会）。`instance_id()` 不变：它是身份，
 
+### 哪些图元画得和以前一样（`DrawStamp`）
+
+`SceneChanges` 说的是整个 Scene 为什么变了，`DrawStamp` 说的是具体哪些图元变了。每个图元从写入到移除都待在同一个位置，用 `PrimitiveHandle` 指代，`index()` 是一个小整数，读者可以按它用数组存自己的东西。
+
+- `UiScene::visible_draws(viewport, &mut draws)` 给出视口内的操作，以及每个操作的图元在哪个位置；`draw_primitive_at(handle)` 直接按位置取绘制数据。
+- `UiScene::draw_stamps().get(handle)` 返回这个图元当前的 `DrawStamp`。两次取到的 stamp 相等，就保证这个图元的几何、位置、变换、裁剪和所在的合成组都没变。返回 `None` 表示 Scene 不作保证（例如正由合成层呈现），读者每帧都要重新查看。
+- 位置会在图元移除后让给别的图元，页面大幅缩小后也可能整体重排。所以要比较的是 stamp，不是 handle：任何两次写入都不会得到相同的 stamp。
+
+一个有子节点的盒子只改颜色时，不会让投影表失效；只有它交给子节点的东西（盒子、裁剪、变换、分支）变了才会。投影表重建时，内容没变的行保留原来的编号，所以移动一张卡片不会让旁边的卡片看起来也变了。
+
 ## 4. 图表专用呈现时钟（Chart Presentation Clock）
 
 图表（`Chart`）的入场、数据更新过渡与悬停高亮不经过通用 Motion IR：布局阶段直接为每个图元写好起点 `from` 与终点 `to`（由 `ChartMarks::transition` 记录起始时刻、时长与缓动，悬停记录 `HoverState::since`；连续更新数据时，新布局的 `from` 直接取上一布局在当前时刻的瞬时插值位置，因此连续刷新平滑无跳变）。

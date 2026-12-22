@@ -517,21 +517,26 @@ impl UiScene {
             node.group_meta().and_then(|g| g.own_surface_filter)
         };
 
-        let mut list: Vec<RetainedPrimitive> = self
+        // Each with its place, which a kept primitive keeps; one coming back
+        // from being hidden has none.
+        let mut list: Vec<(Option<PrimitiveHandle>, RetainedPrimitive)> = self
             .suppressed_primitives
             .remove(&id)
-            .map_or_else(Vec::new, |s| s.primitives);
+            .map_or_else(Vec::new, |s| s.primitives)
+            .into_iter()
+            .map(|held| (None, held))
+            .collect();
         let was_suppressed = !list.is_empty();
         let existing_keys: Vec<PrimitiveId> =
             self.node_primitives(id).map(|(slot, _)| *slot).collect();
         for slot in existing_keys {
-            if let Some(held) = self.primitives.remove(&slot) {
-                list.push(held);
+            if let Some((handle, held)) = self.primitives.lift(&slot) {
+                list.push((Some(handle), held));
             }
         }
         let mut origin_bound = false;
         let mut offset_bound = false;
-        for mut held in list {
+        for (place, mut held) in list {
             let reproject = &held.reproject;
             // Rebase inherited clips prefix.
             let old_prefix = held.inherited_clips.min(held.primitive.clips.len());
@@ -630,24 +635,35 @@ impl UiScene {
                 Some(&held.key.stack),
             );
             let old_key = std::mem::replace(&mut held.key, new_key.clone());
+            held.build = self.build;
+            let in_summary =
+                super::composition::primitive_has_summary_resource(&held.primitive.kind);
+            // A primitive hidden until now may still be written for this
+            // build: the one held then gives way, at its own place.
+            let place = place.or_else(|| self.primitives.handle_of(&held.primitive.id));
+            let handle = match place {
+                Some(handle) if self.primitives.at(handle).is_none() => {
+                    self.primitives.put_back(handle, held);
+                    handle
+                }
+                Some(handle) => {
+                    self.primitives.update(handle, |kept| *kept = held);
+                    handle
+                }
+                None => self.primitives.insert(held),
+            };
             if was_suppressed {
-                self.ordered.insert(new_key);
                 changes.structure_changed = true;
-                changes.frame_plan_resources_changed |=
-                    super::composition::primitive_has_summary_resource(&held.primitive.kind);
+                changes.frame_plan_resources_changed |= in_summary;
             } else if old_key != new_key {
                 self.ordered.remove(&old_key);
-                self.ordered.insert(new_key);
                 changes.structure_changed |= changes.order_reclassified
                     || (!self.custom_paint.is_empty() && node.has_custom_paint());
-            } else if !self.ordered.contains(&held.key) {
-                self.ordered.insert(held.key.clone());
+            } else if !self.ordered.contains_key(&new_key) {
                 changes.structure_changed = true;
-                changes.frame_plan_resources_changed |=
-                    super::composition::primitive_has_summary_resource(&held.primitive.kind);
+                changes.frame_plan_resources_changed |= in_summary;
             }
-            held.build = self.build;
-            self.primitives.insert(held.primitive.id, held);
+            self.ordered.insert(new_key, handle);
         }
         if origin_bound {
             self.origin_bound.insert(id);

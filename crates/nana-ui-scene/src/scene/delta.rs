@@ -352,6 +352,14 @@ impl UiScene {
             );
             drop(extracted);
             self.void_derived(&mut pass, &mut carried, &rebuild);
+            // Whatever names a place was set aside with the plan: the plan,
+            // and the culling index made of it.
+            if self.primitives.is_sparse()
+                && carried.frame_plan.is_none()
+                && carried.visibility.is_none()
+            {
+                self.compact_primitives();
+            }
             self.patch_culling(&mut pass, carried, &settled, &rebuild);
         } else {
             self.store_derived(carried);
@@ -1396,11 +1404,12 @@ impl UiScene {
             self.compositor.has_presentation() && pass.scroll_translations.is_empty();
         if order_rebuilt {
             self.rebuild_document_order();
-            for held in self.primitives.values_mut() {
-                if let Some(order) = self.node_order.get(&held.primitive.node) {
+            let node_order = &self.node_order;
+            self.primitives.update_order(|_, held| {
+                if let Some(order) = node_order.get(&held.primitive.node) {
                     held.primitive.document_order = *order;
                 }
-            }
+            });
         }
         let mut rebuild = std::mem::take(&mut pass.changed);
         if !pass.reclassified_roots.is_empty() {
@@ -1573,7 +1582,8 @@ impl UiScene {
             carried.visibility = None;
         }
         if seen.intersects(reads::PROJECTION_TABLES) {
-            carried.projection = None;
+            carried.retire_projection();
+            carried.rows_reordered |= seen.intersects(reads::NODE_ORDER);
         }
     }
 
@@ -1763,12 +1773,7 @@ impl UiScene {
 
     fn node_primitive_bounds_exact(&self, id: StableNodeId) -> Option<SceneRect> {
         let mut combined = damage::EMPTY_SCENE_RECT;
-        let start = PrimitiveId { node: id, slot: 0 };
-        let end = PrimitiveId {
-            node: id,
-            slot: u64::MAX,
-        };
-        for (&pid, _) in self.primitives.range(start..=end) {
+        for (&pid, _) in self.primitives.of_node(id) {
             let rect = visibility::exact_primitive_rect(self, pid)?;
             combined = damage::union_scene_rect(combined, rect);
         }

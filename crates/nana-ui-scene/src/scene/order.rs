@@ -13,32 +13,33 @@ impl UiScene {
         // being its visual parent's plus its own entry, so no node walks the
         // chain above it.
         let mut prefixes: HashMap<VisualNode, GroupPrefix> = HashMap::default();
-        let keys: Vec<SceneOrderKey> = self
+        let keys: Vec<(SceneOrderKey, PrimitiveHandle)> = self
             .primitives
-            .values()
-            .map(|held| {
+            .iter()
+            .map(|(handle, held)| {
                 let primitive = &held.primitive;
                 let vn = primitive_visual_node(&self.nodes, primitive);
                 if self.splits_paint(primitive.node) {
                     let prefix =
                         group_prefix_memo(&self.nodes, &self.node_order, &mut prefixes, vn);
-                    return SceneOrderKey::at(
-                        order_stack(&self.nodes, &prefix, vn, primitive),
-                        primitive,
-                    );
+                    let stack = order_stack(&self.nodes, &prefix, vn, primitive);
+                    return (SceneOrderKey::at(stack, primitive), handle);
                 }
                 let stack = stacks.entry(vn).or_insert_with(|| {
                     let prefix =
                         group_prefix_memo(&self.nodes, &self.node_order, &mut prefixes, vn);
                     order_stack(&self.nodes, &prefix, vn, primitive)
                 });
-                SceneOrderKey::at(Arc::clone(stack), primitive)
+                (SceneOrderKey::at(Arc::clone(stack), primitive), handle)
             })
             .collect();
-        // Same order, same map: the nth key belongs to the nth primitive.
-        for (held, key) in self.primitives.values_mut().zip(keys.iter()) {
+        // Same pass over the same places: the nth key belongs to the nth row.
+        let mut nth = keys.iter();
+        self.primitives.update_order(|handle, held| {
+            let (key, of) = nth.next().expect("a key for each primitive");
+            debug_assert_eq!(*of, handle);
             held.key = key.clone();
-        }
+        });
         self.ordered = keys.into_iter().collect();
     }
 }

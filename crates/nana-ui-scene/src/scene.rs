@@ -55,6 +55,8 @@ mod paint_order;
 mod presentation;
 mod retained;
 mod slots;
+mod stamps;
+mod store;
 mod text_effects;
 mod text_primitives;
 mod traits;
@@ -72,6 +74,7 @@ mod move_runs;
 use move_runs::*;
 use paint_order::*;
 use slots::*;
+use store::PrimitiveStore;
 use text_primitives::*;
 use visual_quads::*;
 
@@ -86,6 +89,8 @@ pub use kinds::{
 pub use slots::PrimitiveId;
 #[allow(unused_imports)]
 pub(crate) use slots::TRIGGERED_OVERLAY_SURFACE_SLOT;
+pub use stamps::{DrawStamp, DrawStamps, VisibleDraws};
+pub use store::PrimitiveHandle;
 pub use text_effects::{
     SceneGlyphPresentation, SceneRichPaint, SceneRichRun, SceneTextEffects, SceneTextOpenType,
     SceneTextSpan, css_text_effects,
@@ -153,8 +158,9 @@ pub struct UiScene {
     current_build_parent_clips: Option<(StableNodeId, usize)>,
     nodes: SceneNodes,
     node_order: NodeMap<usize>,
-    primitives: BTreeMap<PrimitiveId, RetainedPrimitive>,
-    ordered: BTreeSet<SceneOrderKey>,
+    primitives: PrimitiveStore,
+    /// The primitives in paint order, each with where it is held.
+    ordered: BTreeMap<SceneOrderKey, PrimitiveHandle>,
     suppressed_primitives: NodeMap<SuppressedNode>,
     suppressed_build_target: Option<StableNodeId>,
     /// Bumped once per node rebuild and stamped onto every primitive that
@@ -247,8 +253,8 @@ impl Default for UiScene {
             current_build_parent_clips: None,
             nodes: SceneNodes::default(),
             node_order: NodeMap::default(),
-            primitives: BTreeMap::new(),
-            ordered: BTreeSet::new(),
+            primitives: PrimitiveStore::default(),
+            ordered: BTreeMap::new(),
             suppressed_primitives: NodeMap::default(),
             suppressed_build_target: None,
             build: next_primitive_revision(),
@@ -522,14 +528,16 @@ impl UiScene {
     }
 
     pub fn primitives(&self) -> impl Iterator<Item = &ScenePrimitive> {
-        self.ordered.iter().filter_map(|key| {
-            self.primitives
-                .get(&PrimitiveId {
-                    node: key.node,
-                    slot: key.slot,
-                })
-                .map(|held| &held.primitive)
-        })
+        self.placed_primitives().map(|(_, primitive)| primitive)
+    }
+
+    /// [`Self::primitives`], each with where it is held.
+    pub(crate) fn placed_primitives(
+        &self,
+    ) -> impl Iterator<Item = (PrimitiveHandle, &ScenePrimitive)> {
+        self.ordered
+            .values()
+            .filter_map(|&handle| Some((handle, &self.primitives.at(handle)?.primitive)))
     }
 
     /// The resource of every host-texture and custom-render primitive the
@@ -599,9 +607,12 @@ impl UiScene {
 
     /// The primitive, the rebuild that last wrote it ([`SceneDraw::revision`]),
     /// and how many of its clips it inherited.
-    fn primitive_placed_at(&self, id: PrimitiveId) -> Option<(&ScenePrimitive, u64, usize)> {
+    fn primitive_placed_at(
+        &self,
+        handle: PrimitiveHandle,
+    ) -> Option<(&ScenePrimitive, u64, usize)> {
         self.primitives
-            .get(&id)
+            .at(handle)
             .map(|held| (&held.primitive, held.build, held.inherited_clips))
     }
 
@@ -612,13 +623,15 @@ impl UiScene {
     pub fn replace_primitive_kind(&mut self, id: PrimitiveId, kind: ScenePrimitiveKind) -> bool {
         self.build = next_primitive_revision();
         let build = self.build;
-        let Some(held) = self.primitives.get_mut(&id) else {
+        let Some(handle) = self.primitives.handle_of(&id) else {
             return false;
         };
-        held.primitive.kind = kind;
-        // Anyone keeping a resolved copy of this primitive keys it on the
-        // rebuild that wrote it, and this is a write.
-        held.build = build;
+        self.primitives.update(handle, |held| {
+            held.primitive.kind = kind;
+            // Anyone keeping a resolved copy of this primitive keys it on
+            // the rebuild that wrote it, and this is a write.
+            held.build = build;
+        });
         self.invalidate_derived_all();
         self.drawn_content_changed(
             DrawnExtent::Everything,
@@ -638,8 +651,7 @@ impl UiScene {
         }
         let extended = self
             .primitives
-            .values()
-            .any(|held| held.primitive.kind.has_extended_color())
+            .any_with_trait(store::RowTraits::EXTENDED_COLOR)
             || self
                 .nodes
                 .values()

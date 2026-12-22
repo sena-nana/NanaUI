@@ -1504,7 +1504,7 @@ impl VisibilityIndex {
         start: usize,
         end: usize,
         viewport: IndexBounds,
-        out: &mut Vec<RenderOperation>,
+        out: &mut impl FnMut(std::ops::Range<usize>),
     ) {
         if start >= self.plan.operations.len() {
             return;
@@ -1517,12 +1517,12 @@ impl VisibilityIndex {
             // unbounded children, so full containment proves every operation
             // in `start..end` is visible.
             if contains_index_bounds(viewport, bounds) {
-                out.extend_from_slice(&self.plan.operations[start..end]);
+                out(start..end);
                 return;
             }
         }
         if end - start == 1 {
-            out.push(self.plan.operations[start].clone());
+            out(start..end);
             return;
         }
         let viewport = if self.has_shifts {
@@ -1544,16 +1544,18 @@ impl VisibilityIndex {
         self.visit(at * 2, start, mid, viewport, out);
         self.visit(at * 2 + 1, mid, end, viewport, out);
     }
-    pub(super) fn visible(&self, viewport: SceneRect) -> Vec<RenderOperation> {
+
+    /// Hands `out` the operations that may reach `viewport`, as ranges of
+    /// the plan's in order.
+    fn visible(&self, viewport: SceneRect, out: &mut impl FnMut(std::ops::Range<usize>)) {
         if ![viewport.x, viewport.y, viewport.width, viewport.height]
             .iter()
             .all(|value| value.is_finite())
         {
-            return self.plan.operations.to_vec();
+            out(0..self.plan.operations.len());
+            return;
         }
-        let mut out = Vec::with_capacity(self.plan.operations.len());
-        self.visit(1, 0, self.leaf, IndexBounds::from_rect(viewport), &mut out);
-        out
+        self.visit(1, 0, self.leaf, IndexBounds::from_rect(viewport), out);
     }
 }
 
@@ -1562,15 +1564,41 @@ impl UiScene {
         &self,
         viewport: SceneRect,
     ) -> Result<Vec<RenderOperation>, FramePlanError> {
+        let index = self.culling_index()?;
+        let mut out = Vec::with_capacity(index.plan.operations.len());
+        index.visible(viewport, &mut |range| {
+            out.extend_from_slice(&index.plan.operations[range]);
+        });
+        Ok(out)
+    }
+
+    /// [`Self::visible_operations`] with where the primitive of each is
+    /// held, into `out`, whose allocations are kept.
+    pub fn visible_draws(
+        &self,
+        viewport: SceneRect,
+        out: &mut VisibleDraws,
+    ) -> Result<(), FramePlanError> {
+        out.operations.clear();
+        out.handles.clear();
+        let index = self.culling_index()?;
+        index.visible(viewport, &mut |range| {
+            out.operations
+                .extend_from_slice(&index.plan.operations[range.clone()]);
+            out.handles.extend_from_slice(&index.plan.handles[range]);
+        });
+        Ok(())
+    }
+
+    fn culling_index(&self) -> Result<Arc<VisibilityIndex>, FramePlanError> {
         let plan = self.frame_plan()?;
         if let Some(visibility) = self.derived_visibility() {
-            return Ok(visibility.visible(viewport));
+            return Ok(visibility);
         }
         let _ = self.derived_projection();
         let visibility = Arc::new(VisibilityIndex::new(self, plan));
-        let visible = visibility.visible(viewport);
-        self.set_derived_visibility(visibility);
-        Ok(visible)
+        self.set_derived_visibility(Arc::clone(&visibility));
+        Ok(visibility)
     }
 }
 

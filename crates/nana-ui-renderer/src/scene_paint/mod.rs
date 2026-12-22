@@ -142,6 +142,7 @@ const BLACK: nana_ui_core::PaintColor = nana_ui_core::PaintColor::srgb([0.0, 0.0
 mod batching;
 mod core;
 mod encode;
+mod op_marks;
 mod presentation;
 mod span_cache;
 

@@ -42,10 +42,9 @@
 //! delta's classification may depend on; a judgement that needs another
 //! field of a record's style needs a read added there first.
 //!
-//! Four of the reads are wider than a field, each because the comparison it
-//! stands for in `apply_delta` was: [`Read::same_style_but_opacity`] and
-//! [`Read::same_but_placement`] compare a whole style and a whole record,
-//! and [`Read::sticky_writing`] reads `dir` and `writing_mode` as the style
+//! Two of the reads are wider than a field, each because the comparison it
+//! stands for in `apply_delta` was: [`Read::same_but_placement`] compares a
+//! whole record, and [`Read::sticky_writing`] reads `dir` and `writing_mode` as the style
 //! writes them, where what a sticky box is placed by is the resolved writing
 //! context ([`Read::sticky_context`]). A value they see that no consumer
 //! reads sets a bit once more than it had to; none of them can leave a bit
@@ -73,7 +72,8 @@ bits! {
     PLACEMENT = 0;
     /// What places and projects the record's own primitives.
     OWN_PROJECTION = 1;
-    /// What the record hands whatever it holds, whether or not it holds
+    /// What the record hands whatever it holds (its box, its clip, the
+    /// branch its children hang from), whether or not it holds
     /// anything. In no row: it is read through [`Self::HANDS_DOWN`].
     HANDED = 2;
     /// The record holds something, and what that inherits changed: its own
@@ -647,10 +647,24 @@ mod read {
             (self.node.writing, self.node.font_size.to_bits())
         }
 
-        /// Whether the two styles are the same but for their opacity: the
-        /// whole style, as `inherited_layout_changed` compares it.
-        pub(in super::super) fn same_style_but_opacity(self, other: Self) -> bool {
-            self.node.style_no_opacity_hash == other.node.style_no_opacity_hash
+        /// The clip the record's own style cuts what it holds to, beside
+        /// the box it is resolved in: which axes clip, the path, and the
+        /// corners a clip on both axes rounds. `None` if it cuts nothing,
+        /// whatever its corners are: a colour, a shadow or a radius of a box
+        /// that does not clip reaches nothing it holds.
+        pub(in super::super) fn handed_clip(self) -> impl PartialEq + 'a {
+            self.own_clip().then(|| {
+                (
+                    self.node.overflow,
+                    self.node.clip_meta().map(|clip| {
+                        (
+                            &clip.clip_path,
+                            clip.uniform_border_radius,
+                            clip.paint_border_radii,
+                        )
+                    }),
+                )
+            })
         }
     }
 }
@@ -773,7 +787,7 @@ impl ChangeSet {
         let focused = old.focused() != new.focused();
         let z_index = old.z_index() != new.z_index();
         let painter = old.has_painter() != new.has_painter();
-        let style = !old.same_style_but_opacity(new);
+        let clip = old.handed_clip() != new.handed_clip();
         let component_clip = old.component_clip() != new.component_clip();
         let fades = (old.edge_fade(), new.edge_fade());
         let sticky_dependents = context.sticky_dependents();
@@ -813,7 +827,7 @@ impl ChangeSet {
             || old.content_box_turn() != new.content_box_turn();
         set.when(Self::OWN_PROJECTION, own_projection);
 
-        let handed = layout || style || component_clip || visual || splits;
+        let handed = layout || clip || component_clip || visual || splits;
         set.when(Self::HANDED, handed);
         let hands_down = (old.holds() || new.holds()) && (own_projection || handed);
         set.when(Self::HANDS_DOWN, hands_down);
@@ -821,9 +835,8 @@ impl ChangeSet {
         // the only way one record's change reaches another's culling
         // bounds: where the chain starts, whether it closes a 3D context,
         // the box under a perspective, where a sticky box is put, and the
-        // transform itself. Everything else a style carries still hands
-        // down, because the clip chain paint reads is wider than this; it
-        // does not move a bound. Where the record stands is not part of it
+        // transform itself. A clip hands down too, because the clip chain
+        // paint reads is wider than this; it does not move a bound. Where the record stands is not part of it
         // either: what it holds is drawn at its own origin, and a box that
         // moved carries the bounds under it along.
         set.when(

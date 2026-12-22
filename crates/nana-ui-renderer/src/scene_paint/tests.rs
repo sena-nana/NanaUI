@@ -22664,6 +22664,15 @@ fn incremental_bucketed_cache_reuses_static_spans_and_matches_cold_pixels() {
             .is_some()
     );
 
+    let looked_at = |painter: &SceneWgpuPainter| {
+        painter
+            .default_target()
+            .and_then(|target| target.cache.span_cache.as_ref())
+            .expect("a retained batch")
+            .operations_looked_at()
+    };
+    assert!(looked_at(&inc_painter) > 100);
+
     // Mutate only the single dynamic quad widget across iterations: static spans and text are reused.
     let mut dyn_quad_v2 =
         colored_quad_node(dyn_quad_id, 8.0, 200.0, 64.0, 20.0, [0.2, 0.9, 0.3, 1.0]);
@@ -22681,6 +22690,8 @@ fn incremental_bucketed_cache_reuses_static_spans_and_matches_cold_pixels() {
     );
     let quad_inc_work = inc_painter.last_gpu_work().expect("inc quad frame work");
     assert_eq!(f2, cold_ref(&scene));
+    // The scene says which one it was: the others are not read.
+    assert_eq!(looked_at(&inc_painter), 1);
     assert!(
         quad_inc_work.gpu_upload_bytes < cold_work.gpu_upload_bytes / 4,
         "1-quad mutation must avoid re-uploading full window: cold={} inc={}",
@@ -22711,6 +22722,7 @@ fn incremental_bucketed_cache_reuses_static_spans_and_matches_cold_pixels() {
     );
     let text_inc_work = inc_painter.last_gpu_work().expect("inc text frame work");
     assert_eq!(f3, cold_ref(&scene));
+    assert_eq!(looked_at(&inc_painter), 1);
     assert!(
         text_inc_work.gpu_upload_bytes < cold_work.gpu_upload_bytes / 2,
         "1-text mutation must avoid re-uploading static geometry/atlas: cold={} inc={}",

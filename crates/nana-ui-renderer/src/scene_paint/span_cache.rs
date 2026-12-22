@@ -17,7 +17,7 @@ use std::sync::Arc;
 use nana_ui_runtime::StableNodeId;
 use nana_ui_scene::{
     AffineTransform, ClipRegion, ClipShape, LayerMaskMode, OpacityGroup, QuadSurfacePaint,
-    RenderOperation, SceneDraw, ScenePrimitiveKind, UiScene,
+    RenderOperation, SceneDraw, ScenePrimitiveKind, UiScene, VisibleDraws,
 };
 
 use super::HostTextureRegistry;
@@ -39,6 +39,7 @@ use super::host_texture::PreparedHostTexture;
 use super::icon::{IconBucketSpan, IconPipeline};
 use super::mesh::{MeshBucketSpan, MeshRange, PathRange};
 use super::natural_sizes::RetainedNaturalQuad;
+use super::op_marks::OpMarks;
 use super::quad::{QuadBucketSpan, remap_stage_paint};
 use super::retained_buffer::BufferSpan;
 use super::text::{CachedTextRun, PreparedText, TextPipeline, UNTRACKED_REVISION};
@@ -103,7 +104,9 @@ impl DualHash {
 
     #[inline]
     fn write_f32(&mut self, v: f32) {
-        self.write_u32(v.to_bits());
+        // Zero is zero whatever its sign, as `==` has it: the scene compares
+        // what it hands over that way.
+        self.write_u32((v + 0.0).to_bits());
     }
 
     #[inline]
@@ -152,9 +155,9 @@ const ZERO_PHYSICAL_RECT: PhysicalRect = PhysicalRect {
 };
 
 #[derive(Clone)]
-struct OpFingerprint {
+pub(super) struct OpFingerprint {
     hash: u128,
-    node: StableNodeId,
+    pub(super) node: StableNodeId,
     revision: u64,
     clips: Arc<[ClipRegion]>,
     opacity_groups: Arc<[OpacityGroup]>,
@@ -162,7 +165,7 @@ struct OpFingerprint {
 }
 
 impl OpFingerprint {
-    fn same(&self, other: &Self) -> bool {
+    pub(super) fn same(&self, other: &Self) -> bool {
         if self.hash != other.hash || self.node != other.node || self.revision != other.revision {
             return false;
         }
@@ -351,6 +354,14 @@ impl CachedBucket {
     }
 }
 
+#[cfg(test)]
+impl BucketedBatchCache {
+    /// How many operations the last partitioned frame looked at.
+    pub(super) fn operations_looked_at(&self) -> usize {
+        self.marks.taken
+    }
+}
+
 #[derive(Default)]
 pub(super) struct BucketedBatchCache {
     root: Option<RootKey>,
@@ -364,7 +375,8 @@ pub(super) struct BucketedBatchCache {
     buckets: Vec<CachedBucket>,
     op_scratch: EncodeScratch,
     planned: Vec<PlannedBucket>,
-    fps: Vec<OpFingerprint>,
+    draws: VisibleDraws,
+    marks: OpMarks,
     head_by_node: HashMap<StableNodeId, usize>,
     next_by_node: Vec<usize>,
     matched: Vec<Option<usize>>,
@@ -524,7 +536,7 @@ fn feed_elevation(
     }
 }
 
-fn fingerprint_operation(
+pub(super) fn fingerprint_operation(
     op: &RenderOperation,
     primitive: &SceneDraw<'_>,
     scene: &UiScene,
@@ -898,15 +910,17 @@ fn fingerprint_operation(
     (fp, has_text, has_inline_gpu, is_volatile)
 }
 
+/// Brings the marks up to the frame's operations and cuts them into buckets.
 fn partition_operations(
     scene: &UiScene,
-    operations: &[RenderOperation],
+    draws: &VisibleDraws,
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
     planned: &mut Vec<PlannedBucket>,
-    all_fps: &mut Vec<OpFingerprint>,
+    marks: &mut OpMarks,
 ) {
     planned.clear();
-    all_fps.clear();
+    marks.refresh(scene, draws, gpu_renderers);
+    let all_fps = marks.fingerprints();
     let mut cur_start = 0usize;
     let mut cur_fps_start = 0usize;
     let mut cur_node: Option<StableNodeId> = None;
@@ -914,56 +928,37 @@ fn partition_operations(
     let mut cur_has_inline_gpu = false;
     let mut cur_volatile = false;
 
-    for (idx, op) in operations.iter().enumerate() {
-        let id = match *op {
-            RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id) => id,
-        };
-        let Some(primitive) = scene.draw_primitive(id) else {
-            continue;
-        };
-        let (fp, op_text, op_inline, op_volatile) =
-            fingerprint_operation(op, &primitive, scene, gpu_renderers);
-        let cur_len = all_fps.len() - cur_fps_start;
-        if cur_len == 0 {
-            cur_start = idx;
-            cur_node = Some(primitive.node);
-            all_fps.push(fp);
-            cur_has_text = op_text;
-            cur_has_inline_gpu = op_inline;
-            cur_volatile = op_volatile;
-            continue;
-        }
-        let same_node = cur_node == Some(primitive.node);
-        let boundary = !same_node && (cur_len >= BUCKET_MAX_OPS || cur_volatile || op_volatile);
-        if boundary {
-            let fps_end = all_fps.len();
+    for (at, (mark, fp)) in marks.iter().enumerate() {
+        let cur_len = at - cur_fps_start;
+        let same_node = cur_node == Some(fp.node);
+        let boundary =
+            !same_node && (cur_len >= BUCKET_MAX_OPS || cur_volatile || mark.is_volatile);
+        if cur_len > 0 && boundary {
             planned.push(seal_planned_bucket(
-                cur_start..idx,
-                cur_fps_start..fps_end,
+                cur_start..mark.operation,
+                cur_fps_start..at,
                 all_fps,
                 cur_has_text,
                 cur_has_inline_gpu,
                 cur_volatile,
             ));
-            cur_start = idx;
-            cur_fps_start = fps_end;
-            cur_node = Some(primitive.node);
-            all_fps.push(fp);
-            cur_has_text = op_text;
-            cur_has_inline_gpu = op_inline;
-            cur_volatile = op_volatile;
-        } else {
-            cur_node = Some(primitive.node);
-            all_fps.push(fp);
-            cur_has_text |= op_text;
-            cur_has_inline_gpu |= op_inline;
-            cur_volatile |= op_volatile;
+            cur_fps_start = at;
         }
+        if cur_fps_start == at {
+            cur_start = mark.operation;
+            cur_has_text = false;
+            cur_has_inline_gpu = false;
+            cur_volatile = false;
+        }
+        cur_node = Some(fp.node);
+        cur_has_text |= mark.has_text;
+        cur_has_inline_gpu |= mark.has_inline_gpu;
+        cur_volatile |= mark.is_volatile;
     }
     let fps_end = all_fps.len();
     if fps_end > cur_fps_start {
         planned.push(seal_planned_bucket(
-            cur_start..operations.len(),
+            cur_start..draws.operations().len(),
             cur_fps_start..fps_end,
             all_fps,
             cur_has_text,
@@ -1766,15 +1761,52 @@ pub(super) fn prepare_incremental_or_cold(
     let scale = frame.scale;
     let viewport = frame.viewport;
     let edge_padding = 1.0 / scale;
-    let operations = scene
-        .visible_operations(nana_ui_scene::SceneRect {
-            x: viewport.scene_origin[0] - edge_padding,
-            y: viewport.scene_origin[1] - edge_padding,
-            width: viewport.logical_size[0] + edge_padding * 2.0,
-            height: viewport.logical_size[1] + edge_padding * 2.0,
-        })
-        .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))?;
+    let mut draws = std::mem::take(&mut cache.draws);
+    let result = scene
+        .visible_draws(
+            nana_ui_scene::SceneRect {
+                x: viewport.scene_origin[0] - edge_padding,
+                y: viewport.scene_origin[1] - edge_padding,
+                width: viewport.logical_size[0] + edge_padding * 2.0,
+                height: viewport.logical_size[1] + edge_padding * 2.0,
+            },
+            &mut draws,
+        )
+        .map_err(|error| ScenePaintError::InvalidFramePlan(error.to_string()))
+        .and_then(|()| {
+            prepare_draws(
+                cache,
+                core,
+                target_res,
+                scene,
+                encoder,
+                frame,
+                resolved,
+                &draws,
+                host_textures,
+                gpu_renderers,
+                gpu_work,
+            )
+        });
+    cache.draws = draws;
+    result
+}
 
+#[allow(clippy::too_many_arguments)]
+fn prepare_draws(
+    cache: &mut BucketedBatchCache,
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    scene: &UiScene,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &FrameParams,
+    resolved: &ResolvedCustomNodes,
+    draws: &VisibleDraws,
+    host_textures: Option<&HostTextureRegistry>,
+    gpu_renderers: Option<&SceneGpuRendererRegistry>,
+    gpu_work: &GpuWorkSink,
+) -> Result<PreparedFrameBatch, ScenePaintError> {
+    let operations = draws.operations();
     let root_key = RootKey::of(core, target_res, frame, resolved);
     let pipelines_ready = !core.text.font_generation_changed()
         && !target_res.quads.needs_compact()
@@ -1795,7 +1827,7 @@ pub(super) fn prepare_incremental_or_cold(
             scene,
             encoder,
             frame,
-            &operations,
+            operations,
             gpu_renderers,
             host_textures,
             gpu_work,
@@ -1811,10 +1843,10 @@ pub(super) fn prepare_incremental_or_cold(
         } else {
             partition_operations(
                 scene,
-                &operations,
+                draws,
                 gpu_renderers,
                 &mut cache.planned,
-                &mut cache.fps,
+                &mut cache.marks,
             );
             if cache.probe_root.as_ref() == Some(&root_key) {
                 let matched_count = count_probe_matches(cache);
@@ -1826,7 +1858,7 @@ pub(super) fn prepare_incremental_or_cold(
                         scene,
                         encoder,
                         frame,
-                        &operations,
+                        operations,
                         gpu_renderers,
                         host_textures,
                         gpu_work,
@@ -1838,7 +1870,10 @@ pub(super) fn prepare_incremental_or_cold(
                 cache.probe_root = None;
             } else {
                 std::mem::swap(&mut cache.planned, &mut cache.probe_planned);
-                std::mem::swap(&mut cache.fps, &mut cache.probe_fps);
+                cache.probe_fps.clear();
+                cache
+                    .probe_fps
+                    .extend_from_slice(cache.marks.fingerprints());
                 cache.probe_root = Some(root_key);
                 return build_direct_cold(
                     core,
@@ -1846,7 +1881,7 @@ pub(super) fn prepare_incremental_or_cold(
                     scene,
                     encoder,
                     frame,
-                    &operations,
+                    operations,
                     gpu_renderers,
                     host_textures,
                     gpu_work,
@@ -1859,10 +1894,10 @@ pub(super) fn prepare_incremental_or_cold(
     if can_incremental {
         partition_operations(
             scene,
-            &operations,
+            draws,
             gpu_renderers,
             &mut cache.planned,
-            &mut cache.fps,
+            &mut cache.marks,
         );
         if let Some(batch) = try_incremental(
             cache,
@@ -1871,7 +1906,7 @@ pub(super) fn prepare_incremental_or_cold(
             scene,
             encoder,
             frame,
-            &operations,
+            operations,
             host_textures,
             gpu_renderers,
             gpu_work,
@@ -1886,7 +1921,7 @@ pub(super) fn prepare_incremental_or_cold(
                 scene,
                 encoder,
                 frame,
-                &operations,
+                operations,
                 gpu_renderers,
                 host_textures,
                 gpu_work,
@@ -1903,7 +1938,7 @@ pub(super) fn prepare_incremental_or_cold(
         encoder,
         frame,
         root_key,
-        &operations,
+        draws,
         gpu_renderers,
         host_textures,
         gpu_work,
@@ -1953,7 +1988,11 @@ fn count_probe_matches(cache: &mut BucketedBatchCache) -> usize {
             .unwrap_or(usize::MAX);
         while cur != usize::MAX {
             if !cache.claimed[cur]
-                && plan.matches_probe(&cache.fps, &cache.probe_planned[cur], &cache.probe_fps)
+                && plan.matches_probe(
+                    cache.marks.fingerprints(),
+                    &cache.probe_planned[cur],
+                    &cache.probe_fps,
+                )
             {
                 cache.claimed[cur] = true;
                 matched_count += 1;
@@ -1985,28 +2024,51 @@ fn try_incremental(
     let planned_len = cache.planned.len();
     let prev_len = cache.buckets.len();
 
-    // Build O(1) linked index by `anchor_node` over `cache.buckets` to match surviving
-    // static buckets across insertions/removals without shifting buffers.
-    index_prev_anchors(
-        &cache.buckets,
-        |b| b.anchor_node,
-        &mut cache.head_by_node,
-        &mut cache.next_by_node,
-    );
-
     cache.matched.clear();
     cache.matched.resize(planned_len, None);
     cache.claimed.clear();
     cache.claimed.resize(prev_len, false);
     let mut matched_count = 0usize;
+    // Most frames change a few primitives and leave the page as it is: a bucket
+    // is where it was, and nothing has to be looked up.
     for (pi, plan) in cache.planned.iter().enumerate() {
+        if cache
+            .buckets
+            .get(pi)
+            .is_some_and(|bucket| plan.matches(cache.marks.fingerprints(), bucket))
+        {
+            cache.matched[pi] = Some(pi);
+            cache.claimed[pi] = true;
+            matched_count += 1;
+        }
+    }
+    // The others are looked for by `anchor_node`, unless the one there now is only
+    // drawn otherwise: that matches surviving static buckets across insertions and
+    // removals without shifting buffers.
+    let settled = planned_len == prev_len
+        && (0..planned_len).all(|pi| {
+            cache.claimed[pi] || cache.buckets[pi].anchor_node == cache.planned[pi].anchor_node
+        });
+    if !settled {
+        index_prev_anchors(
+            &cache.buckets,
+            |b| b.anchor_node,
+            &mut cache.head_by_node,
+            &mut cache.next_by_node,
+        );
+    }
+    for (pi, plan) in cache.planned.iter().enumerate() {
+        if settled || cache.matched[pi].is_some() {
+            continue;
+        }
         let mut cur = cache
             .head_by_node
             .get(&plan.anchor_node)
             .copied()
             .unwrap_or(usize::MAX);
         while cur != usize::MAX {
-            if !cache.claimed[cur] && plan.matches(&cache.fps, &cache.buckets[cur]) {
+            if !cache.claimed[cur] && plan.matches(cache.marks.fingerprints(), &cache.buckets[cur])
+            {
                 cache.matched[pi] = Some(cur);
                 cache.claimed[cur] = true;
                 matched_count += 1;
@@ -2033,6 +2095,11 @@ fn try_incremental(
     cache.paired.resize(planned_len, None);
     for (pi, plan) in cache.planned.iter().enumerate() {
         if cache.matched[pi].is_some() {
+            continue;
+        }
+        if settled {
+            cache.paired[pi] = Some(pi);
+            cache.claimed[pi] = true;
             continue;
         }
         let mut cur = cache
@@ -2110,7 +2177,7 @@ fn try_incremental(
             });
             let bucket = build_bucket_ops(
                 &cache.planned[pi],
-                &cache.fps,
+                cache.marks.fingerprints(),
                 pi,
                 operations,
                 core,
@@ -2460,26 +2527,27 @@ fn build_retained_cold(
     encoder: &mut wgpu::CommandEncoder,
     frame: &FrameParams,
     mut root_key: RootKey,
-    operations: &[RenderOperation],
+    draws: &VisibleDraws,
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
     host_textures: Option<&HostTextureRegistry>,
     gpu_work: &GpuWorkSink,
     batch_started: std::time::Instant,
 ) -> Result<PreparedFrameBatch, ScenePaintError> {
+    let operations = draws.operations();
     begin_cold_pipelines(core, target_res, frame);
     partition_operations(
         scene,
-        operations,
+        draws,
         gpu_renderers,
         &mut cache.planned,
-        &mut cache.fps,
+        &mut cache.marks,
     );
     let mut op_scratch = std::mem::take(&mut cache.op_scratch);
     cache.buckets.clear();
     for pi in 0..cache.planned.len() {
         let bucket = build_bucket_ops(
             &cache.planned[pi],
-            &cache.fps,
+            cache.marks.fingerprints(),
             pi,
             operations,
             core,

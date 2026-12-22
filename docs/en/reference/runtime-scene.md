@@ -146,6 +146,16 @@ let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 
 `UiScene::presentation_epoch()` and `UiScene::projection_revision()` stay for one release, marked `#[deprecated]`. They are read off the same record and change exactly when they did, but their values mean something else: the first is no longer a count, and the second half of the pair no longer moves with a delta (the first half does). `instance_id()` is unchanged: it is an identity and still serves as a tag or a hash key.
 
+### Which primitives draw as they did (`DrawStamp`)
+
+`SceneChanges` says why the scene as a whole changed. A `DrawStamp` says which primitives did. A primitive stays at one place from the time it is written until it is removed. A `PrimitiveHandle` names that place, and its `index()` is a small integer, so a reader can keep what it made of each primitive in an array.
+
+- `UiScene::visible_draws(viewport, &mut draws)` gives the operations in view and the place of each one's primitive. `draw_primitive_at(handle)` reads the draw at a place directly.
+- `UiScene::draw_stamps().get(handle)` returns the primitive's `DrawStamp` as it is now. If two of them are equal, the primitive has the same geometry, position, transform, clips and compositing groups. `None` means the scene does not vouch for the primitive (a compositor layer is presenting it, for example), and a reader looks at it again every frame.
+- A place is given to another primitive once its own is removed, and all places may be renumbered after a page shrinks a lot. Compare stamps, not handles: no two writes ever get the same stamp.
+
+A box that has children and only changes colour does not void the projection tables. They go only when what the box hands its children changes: its box, clip, transform or branch. When the tables are built again, a row that comes out the same keeps its number, so moving one card does not make the cards beside it look changed.
+
 ## 4. Chart presentation clock
 
 A `Chart`'s entrance, data-update transitions, and hover highlighting do not go through the general Motion IR. The layout stage writes a start `from` and end `to` for each primitive directly (`ChartMarks::transition` records the start time, duration, and easing; hover records `HoverState::since`). When data updates continuously, the new layout's `from` is taken directly from the previous layout's instantaneous interpolated position at the current time, so continuous refreshes are smooth with no jumps.

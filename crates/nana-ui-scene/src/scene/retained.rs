@@ -73,12 +73,7 @@ impl UiScene {
         &self,
         node: StableNodeId,
     ) -> impl Iterator<Item = (&PrimitiveId, &RetainedPrimitive)> {
-        self.primitives.range(
-            PrimitiveId { node, slot: 0 }..=PrimitiveId {
-                node,
-                slot: u64::MAX,
-            },
-        )
+        self.primitives.of_node(node)
     }
 
     pub(super) fn insert_primitive(
@@ -132,7 +127,9 @@ impl UiScene {
                 .map(|held| &held.key.stack),
         );
         let build = self.build;
-        if let Some(held) = self.primitives.get_mut(&primitive.id) {
+        if let Some(handle) = self.primitives.handle_of(&primitive.id)
+            && let Some(held) = self.primitives.at(handle)
+        {
             let moved = held.key != key;
             changes.structure_changed |=
                 Self::custom_binding(&held.primitive.kind) != Self::custom_binding(&primitive.kind);
@@ -143,30 +140,31 @@ impl UiScene {
                 && (changes.order_reclassified
                     || (!self.custom_paint.is_empty()
                         && has_custom_paint(&self.nodes, primitive.node)));
-            held.primitive = primitive;
-            held.build = build;
-            held.inherited_clips = inherited_clips;
-            held.reproject = reproject;
             if moved {
-                let previous = std::mem::replace(&mut held.key, key.clone());
-                self.ordered.remove(&previous);
-                self.ordered.insert(key);
+                self.ordered.remove(&held.key);
+                self.ordered.insert(key.clone(), handle);
             }
+            self.primitives.update(handle, |held| {
+                *held = RetainedPrimitive {
+                    primitive,
+                    key,
+                    build,
+                    inherited_clips,
+                    reproject,
+                };
+            });
             return;
         }
         changes.structure_changed = true;
         changes.frame_plan_resources_changed |=
             super::composition::primitive_has_summary_resource(&primitive.kind);
-        self.primitives.insert(
-            primitive.id,
-            RetainedPrimitive {
-                primitive,
-                key: key.clone(),
-                build,
-                inherited_clips,
-                reproject,
-            },
-        );
-        self.ordered.insert(key);
+        let handle = self.primitives.insert(RetainedPrimitive {
+            primitive,
+            key: key.clone(),
+            build,
+            inherited_clips,
+            reproject,
+        });
+        self.ordered.insert(key, handle);
     }
 }

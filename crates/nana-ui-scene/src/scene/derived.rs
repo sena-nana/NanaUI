@@ -34,7 +34,14 @@ pub(super) struct NodeGpuMotion {
 /// pass over `UiScene::nodes`.
 #[derive(Debug, Clone)]
 pub(super) struct SceneProjectionTables {
-    pub(super) node_index: NodeMap<usize>,
+    /// The row of each node, shared with the tables these stand in for while
+    /// the tree is the same.
+    pub(super) node_index: Arc<NodeMap<usize>>,
+    /// The node of each row: the tree in pre-order.
+    pub(super) node_ids: Arc<[StableNodeId]>,
+    /// When each row last became what it is: the same number in two builds
+    /// exactly if the row is the same in both ([`super::stamps`]).
+    pub(super) row_stamps: Vec<u64>,
     pub(super) placed_origins: Vec<[f32; 2]>,
     pub(super) paint_origins: Vec<[f32; 2]>,
     pub(super) draw_parent_states: Vec<AncestorState>,
@@ -49,13 +56,31 @@ pub(super) struct SceneProjectionTables {
     pub(super) gpu_motion: Vec<NodeGpuMotion>,
 }
 
+/// The node of each row, and the row of each node.
+type RowOrder = (Arc<[StableNodeId]>, Arc<NodeMap<usize>>);
+
 /// All derived scene data under `UiScene::derived`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct SceneDerived {
     pub(super) projection: Option<Arc<SceneProjectionTables>>,
+    /// The tables last set aside, until the ones built in their place have
+    /// said which rows are the same.
+    pub(super) retired_projection: Option<Arc<SceneProjectionTables>>,
+    /// Whether the tree changed since the retired tables were built, and
+    /// their rows are in another order than the next ones.
+    pub(super) rows_reordered: bool,
     pub(super) frame_plan: Option<Arc<FramePlan>>,
     pub(super) visibility: Option<Arc<VisibilityIndex>>,
     pub(super) extended_color: Option<bool>,
+}
+
+impl SceneDerived {
+    /// Sets the projection tables aside: they are not the scene's any more.
+    pub(super) fn retire_projection(&mut self) {
+        if let Some(tables) = self.projection.take() {
+            self.retired_projection = Some(tables);
+        }
+    }
 }
 
 impl SceneProjectionTables {
@@ -83,6 +108,9 @@ impl SceneProjectionTables {
                     empty_clips: _,
                     placed_clips,
                     gpu_motion,
+                    // When a row became what it is, which a build with no
+                    // earlier one beside it does not know.
+                    row_stamps: _,
                 } = self;
                 [
                     $((stringify!($table), *$table != fresh.$table),)*
@@ -117,6 +145,7 @@ impl SceneProjectionTables {
         }
         whole![
             node_index,
+            node_ids,
             placed_origins,
             paint_origins,
             draw_parent_states,
@@ -245,6 +274,7 @@ impl UiScene {
 
     pub(super) fn store_derived(&mut self, derived: SceneDerived) {
         let keep = derived.projection.is_some()
+            || derived.retired_projection.is_some()
             || derived.frame_plan.is_some()
             || derived.visibility.is_some()
             || derived.extended_color.is_some();
@@ -252,7 +282,13 @@ impl UiScene {
     }
 
     pub(super) fn invalidate_derived_all(&mut self) {
-        *self.derived.get_mut().expect("scene derived") = None;
+        let mut derived = self.take_derived().unwrap_or_default();
+        derived.retire_projection();
+        self.store_derived(SceneDerived {
+            retired_projection: derived.retired_projection,
+            rows_reordered: derived.rows_reordered,
+            ..SceneDerived::default()
+        });
     }
 
     #[cfg(test)]
@@ -318,18 +354,40 @@ impl UiScene {
         derived.extended_color = Some(extended);
     }
 
+    /// The tables of the scene as it is, in place of `retired`, built when
+    /// the tree was the same if `rows_stand`.
+    fn build_projection_after(
+        &self,
+        retired: Option<&SceneProjectionTables>,
+        rows_stand: bool,
+    ) -> SceneProjectionTables {
+        let order = retired
+            .filter(|_| rows_stand)
+            .map(|tables| (Arc::clone(&tables.node_ids), Arc::clone(&tables.node_index)));
+        let mut built = self.build_projection_rows(order);
+        built.stamp_rows(retired);
+        built
+    }
+
     pub(super) fn derived_projection(&self) -> Arc<SceneProjectionTables> {
         debug_assert!(
             !self.rebuild_scratch.active,
             "primitive rebuild requested a scene projection"
         );
-        {
+        let retired = {
             let guard = self.derived.lock().expect("scene derived");
             if let Some(tables) = guard.as_ref().and_then(|d| d.projection.as_ref()) {
                 return Arc::clone(tables);
             }
-        }
-        let built = Arc::new(self.build_projection_tables());
+            guard
+                .as_ref()
+                .and_then(|d| Some((d.retired_projection.clone()?, !d.rows_reordered)))
+        };
+        let built = Arc::new(self.build_projection_after(
+            retired.as_ref().map(|(tables, _)| tables.as_ref()),
+            retired.as_ref().is_some_and(|(_, stand)| *stand),
+        ));
+        drop(retired);
         #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::projection_built();
         let mut guard = self.derived.lock().expect("scene derived");
@@ -338,20 +396,30 @@ impl UiScene {
         }
         let derived = Arc::make_mut(guard.get_or_insert_with(|| Arc::new(SceneDerived::default())));
         derived.projection = Some(Arc::clone(&built));
+        derived.retired_projection = None;
+        derived.rows_reordered = false;
         built
     }
 
     /// Build all per-node and per-primitive tables in one iterative pre-order pass.
+    #[cfg(debug_assertions)]
     pub(super) fn build_projection_tables(&self) -> SceneProjectionTables {
-        let ordered_ids = collect_preorder_nodes(&self.nodes);
-        let n = ordered_ids.len();
-        let mut node_index = NodeMap::default();
-        node_index.reserve(n);
-        let mut nodes_by_idx: Vec<&SceneNodeMeta> = Vec::with_capacity(n);
-        for (idx, &id) in ordered_ids.iter().enumerate() {
-            node_index.insert(id, idx);
-            nodes_by_idx.push(self.nodes[&id].as_ref());
-        }
+        self.build_projection_rows(None)
+    }
+
+    /// The tables, all but their stamps, with the rows in `order` if the
+    /// caller has it.
+    fn build_projection_rows(&self, order: Option<RowOrder>) -> SceneProjectionTables {
+        let (node_ids, node_index) = order.unwrap_or_else(|| {
+            let ids = collect_preorder_nodes(&self.nodes);
+            let mut index = NodeMap::default();
+            index.reserve(ids.len());
+            index.extend(ids.iter().enumerate().map(|(at, &id)| (id, at)));
+            (ids.into(), Arc::new(index))
+        });
+        debug_assert_eq!(node_ids.len(), self.nodes.len());
+        let nodes_by_idx: Vec<&SceneNodeMeta> =
+            node_ids.iter().map(|id| self.nodes[id].as_ref()).collect();
 
         // 1. Placed origins resolved iteratively along `layout_frame` chains.
         let placed_origins = self.compute_placed_origins(&nodes_by_idx, &node_index);
@@ -397,6 +465,8 @@ impl UiScene {
 
         SceneProjectionTables {
             node_index,
+            node_ids,
+            row_stamps: Vec::new(),
             placed_origins,
             paint_origins,
             draw_parent_states,
@@ -537,8 +607,12 @@ impl UiScene {
         hanging_transforms: &NodeMap<AffineTransform>,
     ) -> HashMap<PrimitiveId, (u64, Arc<[ClipRegion]>)> {
         let mut clips_map = HashMap::new();
-        for (&id, held) in &self.primitives {
+        for (_, held) in self
+            .primitives
+            .with_trait(super::store::RowTraits::OWN_CLIPS)
+        {
             let primitive = &held.primitive;
+            let id = primitive.id;
             let own_from = held.inherited_clips.min(primitive.clips.len());
             let own = &primitive.clips[own_from..];
             if own.is_empty() {

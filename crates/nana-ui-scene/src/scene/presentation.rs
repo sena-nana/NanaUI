@@ -21,10 +21,14 @@ impl UiScene {
         for (node, (presentation, objects)) in &self.glyph_objects {
             let [ox, oy] = origins[node];
             for object in objects.iter() {
-                let Some(held) = self.primitives.get_mut(&PrimitiveId {
-                    node: *node,
-                    slot: object.slot,
-                }) else {
+                let Some((handle, held)) = self
+                    .primitives
+                    .handle_of(&PrimitiveId {
+                        node: *node,
+                        slot: object.slot,
+                    })
+                    .and_then(|handle| Some((handle, self.primitives.at(handle)?)))
+                else {
                     continue;
                 };
                 // Only a quad carries the transition masks, and its mask
@@ -102,19 +106,27 @@ impl UiScene {
                         }
                     }
                 }
-                if let ScenePrimitiveKind::Quad { surface, .. } = &mut held.primitive.kind
-                    && surface.presentation_masks != masks
-                {
-                    surface.presentation_masks = masks;
-                    moved = true;
-                }
                 let opacity = object.opacity * sample.alpha * fade;
                 let transform = object.transform.then(local);
-                if held.primitive.opacity != opacity || held.primitive.transform != transform {
+                let other_masks = matches!(
+                    &held.primitive.kind,
+                    ScenePrimitiveKind::Quad { surface, .. }
+                        if surface.presentation_masks != masks
+                );
+                if !other_masks
+                    && held.primitive.opacity == opacity
+                    && held.primitive.transform == transform
+                {
+                    continue;
+                }
+                moved = true;
+                self.primitives.update(handle, |held| {
+                    if let ScenePrimitiveKind::Quad { surface, .. } = &mut held.primitive.kind {
+                        surface.presentation_masks = masks;
+                    }
                     held.primitive.opacity = opacity;
                     held.primitive.transform = transform;
-                    moved = true;
-                }
+                });
             }
         }
         if moved {

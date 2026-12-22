@@ -862,14 +862,10 @@ impl UiScene {
             }
             return;
         }
-        let range = PrimitiveId { node: id, slot: 0 }..=PrimitiveId {
-            node: id,
-            slot: u64::MAX,
-        };
-        for (slot, held) in self.primitives.range_mut(range) {
-            let namespace = (slot.slot >> 32) as u32;
+        self.primitives.update_node(id, |held| {
+            let namespace = (held.primitive.id.slot >> 32) as u32;
             if held.build != build || namespace >= PAINT_BEHIND_PRE {
-                continue;
+                return;
             }
             if !extra.is_empty() {
                 let mut chain = held.primitive.clips.to_vec();
@@ -894,7 +890,7 @@ impl UiScene {
                 *scale *= opacity;
             }
             held.primitive.opacity *= opacity;
-        }
+        });
     }
 }
 

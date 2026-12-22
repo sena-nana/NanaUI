@@ -1073,9 +1073,6 @@ impl IntoLayoutOrigin for [f32; 2] {
     }
 }
 
-#[allow(dead_code)]
-pub(super) type DrawStamp = (u64, u64);
-
 /// What a node inherits from the chain above it.
 pub(super) type AncestorState = (AffineTransform, f32, Arc<[ClipRegion]>, Ancestor3d);
 

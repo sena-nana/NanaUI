@@ -402,6 +402,8 @@ impl UiScene {
                     let ext = carried.extended_color;
                     self.store_derived(scene::derived::SceneDerived {
                         projection: None,
+                        retired_projection: carried.retired_projection,
+                        rows_reordered: carried.rows_reordered,
                         frame_plan: Some(Arc::clone(&plan)),
                         visibility: None,
                         extended_color: ext,
@@ -459,7 +461,7 @@ impl UiScene {
     /// tables `carried` holds are set aside here: no key voids them.
     fn presented_projection_changed(&mut self, carried: &mut scene::derived::SceneDerived) {
         self.presentation_changed(scene::change::ChangeSet::PRESENTED_PROJECTION);
-        carried.projection = None;
+        carried.retire_projection();
     }
 
     pub(in crate::scene) fn forget_compositor_node(&mut self, id: StableNodeId) {

@@ -88,7 +88,12 @@ impl UiScene {
     }
 
     pub fn draw_primitive(&self, id: PrimitiveId) -> Option<SceneDraw<'_>> {
-        let (primitive, revision, inherited_clips) = self.primitive_placed_at(id)?;
+        self.draw_primitive_at(self.primitives.handle_of(&id)?)
+    }
+
+    /// [`Self::draw_primitive`] of the primitive held at `handle`.
+    pub fn draw_primitive_at(&self, handle: PrimitiveHandle) -> Option<SceneDraw<'_>> {
+        let (primitive, revision, inherited_clips) = self.primitive_placed_at(handle)?;
         let paint_opacity = self.compositor_primitive_opacity(primitive);
         let tables = self.derived_projection();
         let (origin, world, parent_clips) = if super::is_triggered_overlay_surface(primitive.id) {
