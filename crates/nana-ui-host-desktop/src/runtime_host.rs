@@ -16,7 +16,7 @@ pub use nana_ui_renderer::runtime_host::{
 #[derive(Clone, Default)]
 struct DesktopContextData {
     notifications: Option<nana_window::NotificationHost>,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     wgpu_instance: Option<wgpu::Instance>,
 }
 
@@ -26,8 +26,8 @@ fn desktop_data<Message: Send + 'static>(
     context.desktop_data::<DesktopContextData>()
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn with_windows_surface_instance<Message: Send + 'static>(
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn with_surface_instance<Message: Send + 'static>(
     context: RuntimeProgramContext<Message>,
     instance: wgpu::Instance,
 ) -> RuntimeProgramContext<Message> {
@@ -51,13 +51,18 @@ pub trait DesktopProgramContextExt {
     /// host (`NotificationHost`). `None` in headless test harnesses.
     fn notifications(&self) -> Option<&nana_window::NotificationHost>;
 
-    /// Creates a DirectComposition DXGI swapchain surface bound to `visual`
-    /// using the host's shared WGPU instance and GPU context.
-    #[cfg(target_os = "windows")]
-    fn create_windows_native_surface(
+    /// Creates a swapchain surface bound to `visual` using the host's shared
+    /// WGPU instance and GPU context.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn create_native_surface(
         &self,
-        visual: &nana_window::composition::WindowsNativeVisual,
-    ) -> Result<crate::WindowsNativeSurface, String>;
+        visual: &crate::NativeVisual,
+    ) -> Result<crate::NativeSurface, String>;
+
+    /// Whether this window can show native content below its UI now: a
+    /// composition target on Windows, a surface with alpha on macOS. The
+    /// answer moves with the window's material and its fallbacks.
+    fn native_content_available(&self) -> bool;
 }
 
 impl<Message: Send + 'static> DesktopProgramContextExt for RuntimeProgramContext<Message> {
@@ -65,15 +70,29 @@ impl<Message: Send + 'static> DesktopProgramContextExt for RuntimeProgramContext
         desktop_data(self).and_then(|data| data.notifications.as_ref())
     }
 
-    #[cfg(target_os = "windows")]
-    fn create_windows_native_surface(
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn create_native_surface(
         &self,
-        visual: &nana_window::composition::WindowsNativeVisual,
-    ) -> Result<crate::WindowsNativeSurface, String> {
+        visual: &crate::NativeVisual,
+    ) -> Result<crate::NativeSurface, String> {
         let Some(instance) = desktop_data(self).and_then(|d| d.wgpu_instance.as_ref()) else {
             return Err("native composition surface requires a hosted GPU instance".into());
         };
-        crate::WindowsNativeSurface::create(instance, self.gpu().clone(), visual)
+        crate::NativeSurface::create(instance, self.gpu().clone(), visual)
+    }
+
+    fn native_content_available(&self) -> bool {
+        let presentation = self.presentation();
+        if cfg!(target_os = "windows") {
+            presentation.surface_target() == nana_ui_renderer::WindowSurfaceTarget::Composition
+        } else {
+            cfg!(target_os = "macos")
+                && !matches!(
+                    presentation.alpha_mode(),
+                    nana_ui_renderer::SurfaceAlphaMode::Opaque
+                        | nana_ui_renderer::SurfaceAlphaMode::Auto
+                )
+        }
     }
 }
 

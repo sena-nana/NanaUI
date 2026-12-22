@@ -262,6 +262,10 @@ Scene Host                       →  唯一负责 transaction Commit
 
 反过来。`native_content_frame` **不是**后端唯一能动 visual 的地方。它只在 scene 的 region 变了时才被回调。后端自己有理由改一个 visual（引擎出了新帧、应用把某层藏了）时。直接改它手上那个 `WindowsNativeVisual` 就行：改动会把 tree 标脏。下一帧的 commit 自然把它发出去。等这个回调等的是一次可能永远不来的几何变化。确实需要手动提交的高级宿主（自己驱动 GPU context、不跑 Scene host）直接拿 `WindowsComposition`。这是显式的高级 API。不是默认回调顺手能做的事。`native-content-probe --surface-lifecycle` 就是这种宿主。
 
+macOS 上同一个回调收到 `MacosLayerTree`。它的 `create_native_visual` 给出一张放在 UI 图层之下的 Core Animation 图层，几何与 Windows 一样是物理像素，`set_geometry` 另收窗口的缩放倍率，用来换算成图层的点。没有单独的提交：改动随窗口线程的 Core Animation 事务生效，只能在窗口线程上做。能不能用由 `RuntimeProgramContext::native_content_available()` 回答：窗口的 UI surface 谈不到带 alpha 的模式时为 `false`，此时 UI 会盖住下面的内容，应用应改由 UI 自己画。要在实色窗口里用它，窗口须声明 `Composition` 或 `RequireComposition`：macOS 据此让 UI surface 始终带 alpha，与 Windows 的合成目标一致。
+
+两个平台都用 `context.create_native_surface(&visual)` 在这层上建 `NativeSurface`，之后可在任意线程取帧与呈现。系统合成器按编码后的颜色乘 alpha 来读 8 位 surface，半透明像素要写成 `encode(color) × alpha`；写线性预乘再编码的值，边缘会偏亮。
+
 自定义标题栏按钮宽高均为 `WINDOW_CONTROL_WIDTH`。在高 `TITLE_BAR_HEIGHT` 的 controls 槽内垂直居中。按钮组两侧保留 `WINDOW_CONTROL_PADDING`。
 
 命中顺序（逻辑像素。已含当前 `scale_factor`）：

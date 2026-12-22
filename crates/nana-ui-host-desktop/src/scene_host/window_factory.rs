@@ -310,7 +310,7 @@ fn bootstrap_primary_window(
             shared_gpu
                 .create_surface_with_mode_policy(
                     Arc::clone(window),
-                    requested_material.wants_transparent_surface(),
+                    surface_wants_alpha(settings, requested_material),
                     surface_mode_for(target),
                     settings.presentation_policy,
                 )
@@ -689,7 +689,10 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     graphics
         .apply_surface_alpha_mode(
             &mut surface,
-            window_wants_transparent_surface(settings.transparent, last_material_mode),
+            surface_wants_alpha(
+                &settings,
+                window_surface_effect(settings.transparent, last_material_mode),
+            ),
         )
         .map_err(|error| error.to_string())?;
     presentation = resolve_window_presentation(
@@ -800,6 +803,8 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         image_window_keys: HashMap::new(),
         occluded: HashSet::new(),
         native_content: HashMap::new(),
+        #[cfg(target_os = "macos")]
+        native_layers: HashMap::new(),
         native_chrome_writes: std::cell::Cell::new(0),
         window_contexts: HashMap::from([(WindowId::PRIMARY, primary)]),
         window_ids,
@@ -931,6 +936,25 @@ pub(super) fn window_wants_transparent_surface(
     appearance: nana_ui_platform::MaterialEffect,
 ) -> bool {
     window_surface_effect(settings_transparent, appearance).wants_transparent_surface()
+}
+
+/// Whether a window's own surface must carry alpha.
+///
+/// A window that asks for composition may show native content below its UI,
+/// which has to open onto it whatever the window's material is. On Windows the
+/// composition target always has alpha; on macOS the window's one surface has
+/// to be asked for it.
+pub(super) fn surface_wants_alpha(
+    settings: &WindowDescriptor,
+    requested: nana_ui_platform::MaterialEffect,
+) -> bool {
+    requested.wants_transparent_surface()
+        || (cfg!(target_os = "macos")
+            && matches!(
+                settings.surface,
+                nana_ui_platform::WindowSurfacePreference::Composition
+                    | nana_ui_platform::WindowSurfacePreference::RequireComposition
+            ))
 }
 
 fn apply_scene_material(

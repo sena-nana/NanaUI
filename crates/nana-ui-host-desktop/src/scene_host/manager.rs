@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::runtime_host::with_notifications;
-#[cfg(target_os = "windows")]
-use crate::runtime_host::with_windows_surface_instance;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::runtime_host::with_surface_instance;
 use crate::winit_input::{ScreenSpace, system_appearance_from_winit};
 use nana_ui_renderer::__framework::{
     new_program_context, pack_linear, program_context_with_content_zoom,
@@ -348,8 +348,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             work.commits = composed.commits;
             work.tree_mutations = composed.tree_mutations;
         }
-        #[cfg(not(target_os = "windows"))]
-        let _ = id;
+        // Core Animation publishes edits with the run loop; there is no commit
+        // of the host's to count.
+        #[cfg(target_os = "macos")]
+        if let Some(layers) = self.native_layers.get(&id) {
+            work.tree_mutations = layers.mutations();
+        }
         work
     }
 
@@ -476,8 +480,8 @@ pub(super) fn program_context<Message: Send + 'static>(
         startup.clone(),
     );
     let context = program_context_with_gpu_adapters(context, graphics.adapter_selection());
-    #[cfg(target_os = "windows")]
-    let context = with_windows_surface_instance(context, graphics.wgpu_instance().clone());
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let context = with_surface_instance(context, graphics.wgpu_instance().clone());
     context
 }
 

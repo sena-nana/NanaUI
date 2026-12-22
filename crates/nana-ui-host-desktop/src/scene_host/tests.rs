@@ -657,6 +657,24 @@ fn transparent_aux_keeps_transparent_when_primary_appearance_is_solid() {
     assert!(!window_wants_transparent_surface(false, appearance));
 }
 
+/// Native content sits below the UI, so a window that asks for composition
+/// needs a surface it can open, whatever its material.
+#[test]
+fn a_composition_window_keeps_surface_alpha_under_a_solid_material() {
+    use nana_ui_platform::{MaterialEffect, WindowSurfacePreference};
+    let solid = |surface| {
+        super::surface_wants_alpha(
+            &WindowDescriptor::new("test").surface(surface),
+            MaterialEffect::Solid,
+        )
+    };
+    let on_mac = cfg!(target_os = "macos");
+    assert_eq!(solid(WindowSurfacePreference::Composition), on_mac);
+    assert_eq!(solid(WindowSurfacePreference::RequireComposition), on_mac);
+    assert!(!solid(WindowSurfacePreference::Auto));
+    assert!(!solid(WindowSurfacePreference::NativeWindow));
+}
+
 #[test]
 fn transparent_surface_picks_non_opaque_alpha_before_surface_lock() {
     let appearance = MaterialEffect::Solid;

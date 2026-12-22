@@ -1,4 +1,5 @@
-//! DirectComposition swapchain bound to a [`WindowsNativeVisual`].
+//! Swapchain bound to a [`NativeVisual`]: a DirectComposition visual on
+//! Windows, a `CAMetalLayer` on macOS.
 //!
 //! Enables a background GPU producer running on the host's shared
 //! [`nana_gpu::GpuContext`] to present directly into a visual beneath NanaUI's
@@ -13,7 +14,21 @@ use std::time::{Duration, Instant};
 use nana_gpu::{__framework, DeviceGeneration, GpuContext, GpuTextureFormat};
 
 use crate::SurfacePresentMode;
-use nana_window::composition::WindowsNativeVisual;
+
+/// The platform's visual below the UI that a [`NativeSurface`] draws into.
+#[cfg(target_os = "windows")]
+pub type NativeVisual = nana_window::composition::WindowsNativeVisual;
+/// The platform's visual below the UI that a [`NativeSurface`] draws into.
+#[cfg(target_os = "macos")]
+pub type NativeVisual = nana_window::native_layer::MacosNativeVisual;
+
+/// How the compositor reads the surface's alpha. Both read an 8-bit surface
+/// as encoded colour times alpha; Metal only names it differently.
+const ALPHA_MODE: wgpu::CompositeAlphaMode = if cfg!(target_os = "macos") {
+    wgpu::CompositeAlphaMode::PostMultiplied
+} else {
+    wgpu::CompositeAlphaMode::PreMultiplied
+};
 
 const RECONFIGURE_WAIT_BUDGET: Duration = Duration::from_millis(50);
 
@@ -23,7 +38,7 @@ const RECONFIGURE_WAIT_BUDGET: Duration = Duration::from_millis(50);
 /// that only ever skipped could stay frozen.
 const STARVED_LIMIT: Duration = Duration::from_secs(1);
 
-/// Result of [`WindowsNativeSurface::configure_with_status`].
+/// Result of [`NativeSurface::configure_with_status`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeSurfaceConfigureStatus {
     /// Swapchain already matched the requested configuration; nothing changed.
@@ -44,6 +59,7 @@ pub enum NativeSurfaceError {
     Timeout,
     /// The compositor still holds every frame the swapchain may queue. Skip
     /// this frame and try again later; nothing is wrong with the surface.
+    /// Only Windows can tell; macOS waits up to about a refresh instead.
     NoFrameRoom,
     /// The GPU reported out-of-memory while acquiring a backbuffer.
     OutOfMemory,
@@ -245,15 +261,26 @@ impl NativeSurfaceBackend {
     /// Whether the next frame may be acquired without waiting for the
     /// compositor.
     fn take_frame_room(&self) -> bool {
-        // SAFETY: the hal surface is only used for this call, while
-        // `self.surface` keeps it alive.
-        let Some(surface) = (unsafe { self.surface.as_hal::<wgpu::hal::api::Dx12>() }) else {
-            return true;
-        };
-        // A failed wait is the swapchain's problem; the acquire reports it.
-        surface
-            .reserve_frame_latency(Duration::ZERO)
-            .unwrap_or(true)
+        #[cfg(target_os = "windows")]
+        {
+            // SAFETY: the hal surface is only used for this call, while
+            // `self.surface` keeps it alive. A failed wait is the swapchain's
+            // problem; the acquire reports it.
+            unsafe { self.surface.as_hal::<wgpu::hal::api::Dx12>() }.is_none_or(|surface| {
+                surface
+                    .reserve_frame_latency(Duration::ZERO)
+                    .unwrap_or(true)
+            })
+        }
+        // Core Animation does not say whether a drawable is free. Counting
+        // them by their presented handlers deadlocks: a drawable another one
+        // replaced before it was shown reports only once a later one is
+        // shown, and with none left to acquire that never comes. `nextDrawable`
+        // itself hands one back within about a refresh.
+        #[cfg(target_os = "macos")]
+        {
+            true
+        }
     }
 }
 
@@ -270,25 +297,24 @@ fn may_acquire(room: bool, starved_since: &mut Option<Instant>, now: Instant) ->
     true
 }
 
-/// Thread-safe handle to a DirectComposition DXGI swapchain attached to a
-/// [`WindowsNativeVisual`].
+/// Thread-safe handle to a swapchain attached to a [`NativeVisual`].
 ///
 /// The UI thread calls [`Self::configure_with_status`] (or [`Self::configure`])
 /// whenever the visual's physical size or format changes (inside
-/// `native_content_frame`, so the host's single per-frame
+/// the native-content callback, so on Windows the host's single per-frame
 /// `WindowsComposition::commit` publishes `SetContent` atomically).
 /// A producer thread clones this handle and calls [`Self::acquire_frame`] and
 /// [`Self::present_frame`] directly, serialized against `GpuContext`'s shared
-/// DX12 submission lock and synchronized against concurrent UI reconfigurations.
+/// submission lock and synchronized against concurrent UI reconfigurations.
 #[derive(Clone)]
-pub struct WindowsNativeSurface {
+pub struct NativeSurface {
     coordinator: Arc<SurfaceCoordinator<NativeSurfaceBackend>>,
     gpu: GpuContext,
 }
 
 /// An acquired swapchain backbuffer ready to be written on the shared GPU
-/// device and presented through [`WindowsNativeSurface::present_frame`].
-pub struct WindowsNativeSurfaceFrame {
+/// device and presented through [`NativeSurface::present_frame`].
+pub struct NativeSurfaceFrame {
     // Dropped strictly before `surface_texture` so DX12/wgpu-core releases the
     // view before dropping or presenting the swapchain output.
     view: Option<wgpu::TextureView>,
@@ -301,7 +327,7 @@ pub struct WindowsNativeSurfaceFrame {
     configure_generation: u64,
 }
 
-impl Drop for WindowsNativeSurfaceFrame {
+impl Drop for NativeSurfaceFrame {
     fn drop(&mut self) {
         drop(self.view.take());
         drop(self.surface_texture.take());
@@ -314,7 +340,7 @@ impl Drop for WindowsNativeSurfaceFrame {
     }
 }
 
-impl WindowsNativeSurfaceFrame {
+impl NativeSurfaceFrame {
     pub const fn size(&self) -> [u32; 2] {
         self.size
     }
@@ -350,24 +376,24 @@ impl WindowsNativeSurfaceFrame {
     }
 }
 
-impl WindowsNativeSurface {
+impl NativeSurface {
     pub(crate) fn create(
         instance: &wgpu::Instance,
         gpu: GpuContext,
-        visual: &WindowsNativeVisual,
+        visual: &NativeVisual,
     ) -> Result<Self, String> {
         let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CompositionVisual(
-                visual.as_raw(),
-            ))
+            // SAFETY: the visual is alive, and wgpu retains it for the surface.
+            #[cfg(target_os = "windows")]
+            let target = wgpu::SurfaceTargetUnsafe::CompositionVisual(visual.as_raw());
+            #[cfg(target_os = "macos")]
+            let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(visual.as_raw());
+            instance.create_surface_unsafe(target)
         }
         .map_err(|error| format!("create composition native surface: {error}"))?;
         let capabilities = surface.get_capabilities(__framework::adapter(&gpu));
-        if !capabilities
-            .alpha_modes
-            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-        {
-            return Err("composition native surface does not support premultiplied alpha".into());
+        if !capabilities.alpha_modes.contains(&ALPHA_MODE) {
+            return Err("composition native surface does not support transparency".into());
         }
         Ok(Self {
             coordinator: Arc::new(SurfaceCoordinator::new(
@@ -390,7 +416,7 @@ impl WindowsNativeSurface {
     /// producer still holds a frame past the wait budget.
     pub fn configure_with_status(
         &self,
-        visual: &WindowsNativeVisual,
+        visual: &NativeVisual,
         width: u32,
         height: u32,
         format: GpuTextureFormat,
@@ -460,7 +486,7 @@ impl WindowsNativeSurface {
             height,
             present_mode: resolved_mode,
             desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+            alpha_mode: ALPHA_MODE,
             view_formats: Vec::new(),
             color_space,
         };
@@ -476,7 +502,11 @@ impl WindowsNativeSurface {
             .needs_reconfigure
             .store(false, Ordering::Release);
         drop(state);
+        #[cfg(target_os = "windows")]
         visual.mark_content_changed();
+        // Core Animation shows a layer's drawable without a tree change.
+        #[cfg(target_os = "macos")]
+        let _ = visual;
         Ok(NativeSurfaceConfigureStatus::Configured)
     }
 
@@ -488,7 +518,7 @@ impl WindowsNativeSurface {
     /// in-flight frame.
     pub fn configure(
         &self,
-        visual: &WindowsNativeVisual,
+        visual: &NativeVisual,
         width: u32,
         height: u32,
         format: GpuTextureFormat,
@@ -536,13 +566,14 @@ impl WindowsNativeSurface {
     /// up to a resize/format change yet, and
     /// [`NativeSurfaceError::NoFrameRoom`] without blocking while the
     /// compositor holds every frame the swapchain may queue: a producer with
-    /// other consumers must not run at this surface's refresh.
+    /// other consumers must not run at this surface's refresh. macOS cannot
+    /// tell and may wait up to about a refresh.
     pub fn acquire_frame(
         &self,
         expected_width: u32,
         expected_height: u32,
         expected_format: GpuTextureFormat,
-    ) -> Result<Option<WindowsNativeSurfaceFrame>, NativeSurfaceError> {
+    ) -> Result<Option<NativeSurfaceFrame>, NativeSurfaceError> {
         self.acquire_frame_inner(Some((expected_width, expected_height)), expected_format)
     }
 
@@ -552,7 +583,7 @@ impl WindowsNativeSurface {
     pub fn acquire_current_frame(
         &self,
         expected_format: GpuTextureFormat,
-    ) -> Result<Option<WindowsNativeSurfaceFrame>, NativeSurfaceError> {
+    ) -> Result<Option<NativeSurfaceFrame>, NativeSurfaceError> {
         self.acquire_frame_inner(None, expected_format)
     }
 
@@ -560,7 +591,7 @@ impl WindowsNativeSurface {
         &self,
         expected_size: Option<(u32, u32)>,
         expected_format: GpuTextureFormat,
-    ) -> Result<Option<WindowsNativeSurfaceFrame>, NativeSurfaceError> {
+    ) -> Result<Option<NativeSurfaceFrame>, NativeSurfaceError> {
         let mut state = self
             .coordinator
             .state
@@ -622,7 +653,7 @@ impl WindowsNativeSurface {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         state.frame_in_flight = true;
-        Ok(Some(WindowsNativeSurfaceFrame {
+        Ok(Some(NativeSurfaceFrame {
             view: Some(view),
             surface_texture: Some(surface_texture),
             lease: FrameLease {
@@ -639,14 +670,10 @@ impl WindowsNativeSurface {
         }))
     }
 
-    /// Presents `frame` on the shared DX12 command queue, using DXGI `Present1`
-    /// dirty rectangles when `frame.preserved()` is true and `damage_rect` is
+    /// Presents `frame` on the shared command queue, on Windows with DXGI
+    /// `Present1` dirty rectangles when `frame.preserved()` is true and `damage_rect` is
     /// a valid non-empty rectangle within the surface bounds.
-    pub fn present_frame(
-        &self,
-        mut frame: WindowsNativeSurfaceFrame,
-        damage_rect: Option<[u32; 4]>,
-    ) {
+    pub fn present_frame(&self, mut frame: NativeSurfaceFrame, damage_rect: Option<[u32; 4]>) {
         drop(frame.view.take());
         let Some(surface_texture) = frame.surface_texture.take() else {
             return;
@@ -686,7 +713,7 @@ impl WindowsNativeSurface {
     /// Abandons an acquired frame without presenting it and flags the
     /// swapchain for reconfiguration on the next UI sync if `frame` belongs to
     /// the current configure generation.
-    pub fn discard_frame(&self, frame: WindowsNativeSurfaceFrame) {
+    pub fn discard_frame(&self, frame: NativeSurfaceFrame) {
         drop(frame);
     }
 }

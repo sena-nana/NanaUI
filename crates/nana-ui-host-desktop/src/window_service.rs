@@ -17,7 +17,7 @@ pub(crate) enum DesktopHostWindowRequest {
     Native(WindowId, u64, NativeCallback),
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) const fn surface_present_mode_to_wgpu(mode: SurfacePresentMode) -> wgpu::PresentMode {
     match mode {
         SurfacePresentMode::AutoVsync => wgpu::PresentMode::AutoVsync,

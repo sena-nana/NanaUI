@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::hosted_context::SurfaceFrame;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use nana_ui_renderer::SceneGpuRendererRegistry;
 
 /// A frame slot for one window present, or nothing when every slot is in
@@ -419,16 +419,22 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             viewport.clear_color,
             host_textures.as_ref(),
         );
-        // Only the Windows native-content path inserts into the registry.
+        // Only the native-content path inserts into the registry.
         #[allow(unused_mut)]
         let mut gpu_renderers = self.program.scene_gpu_renderers(id);
         #[cfg(target_os = "windows")]
-        let composition = self
+        let windows_composition = self
             .window_contexts
             .get(&id)
             .and_then(|host| host.surface.windows_composition())
             .cloned();
         #[cfg(target_os = "windows")]
+        let composition = windows_composition
+            .as_ref()
+            .map(|composition| composition.tree().clone());
+        #[cfg(target_os = "macos")]
+        let composition = self.native_layer_tree(id, &scene);
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let has_native_content = if let Some(composition) = composition.as_ref() {
             match self.sync_native_content(
                 id,
@@ -469,7 +475,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         } else {
             nana_ui_renderer::__framework::scene_has_native_content(&scene)
         };
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let has_native_content = nana_ui_renderer::__framework::scene_has_native_content(&scene);
         // Subpixel text only onto an sRGB frame whose alpha stays opaque when
         // presented: DirectComposition surfaces negotiate `PreMultiplied` even
@@ -666,7 +672,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // Backends stage; the host publishes, and only when something was
         // staged — a retained compositor does not follow the GPU's frame rate.
         #[cfg(target_os = "windows")]
-        if let Some(composition) = composition
+        if let Some(composition) = windows_composition
             && let Err(error) = composition.commit()
         {
             self.fail_output_trace(id);
@@ -738,6 +744,41 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// The layers below this window's UI, made when its scene first has
+    /// native content to put there. `None` while its surface has no alpha to
+    /// open for them, or when AppKit gives it no place below the UI.
+    #[cfg(target_os = "macos")]
+    fn native_layer_tree(
+        &mut self,
+        id: WindowId,
+        scene: &nana_ui_scene::UiScene,
+    ) -> Option<nana_window::native_layer::MacosLayerTree> {
+        if let Some(tree) = self.native_layers.get(&id) {
+            return Some(tree.clone());
+        }
+        let host = self.window_contexts.get(&id)?;
+        if host.surface.alpha_mode() == nana_ui_renderer::SurfaceAlphaMode::Opaque
+            || !nana_ui_renderer::__framework::scene_has_native_content(scene)
+        {
+            return None;
+        }
+        let window = Arc::clone(host.surface.window());
+        match nana_window::native_layer::MacosLayerTree::new(window) {
+            Ok(tree) => {
+                self.native_layers.insert(id, tree.clone());
+                Some(tree)
+            }
+            Err(error) => {
+                self.program
+                    .report_host_failure(HostFailure::ResourceProduction {
+                        window: id,
+                        error: error.to_string(),
+                    });
+                None
+            }
+        }
+    }
+
     /// Mirrors this frame's native-content regions into the window's
     /// composition tree, doing nothing when nothing they depend on moved.
     ///
@@ -745,11 +786,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     /// decides if the opening renderer has to be registered for this frame.
     /// The decision itself lives on [`nana_ui_renderer::__framework::NativeContentMirror`]; this only
     /// hands the result to the backend.
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn sync_native_content(
         &mut self,
         id: WindowId,
-        composition: &nana_window::composition::WindowsComposition,
+        composition: &dyn std::any::Any,
         scene: &nana_ui_scene::UiScene,
         logical_size: (f32, f32),
         scale_factor: f32,
@@ -786,7 +827,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .unwrap_or_default();
         let staged = self.program.desktop_native_content_frame(
             id,
-            composition.tree(),
+            composition,
             &regions,
             &self.context_for(id),
         );

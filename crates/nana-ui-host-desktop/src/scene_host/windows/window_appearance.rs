@@ -320,8 +320,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 desired.opacity,
                 desired.background,
             );
+            let surface_alpha = surface_wants_alpha(
+                &host.settings,
+                window_surface_effect(host.settings.transparent, desired.material),
+            );
             self.graphics
-                .apply_surface_alpha_mode(&mut host.surface, wants_transparent)?;
+                .apply_surface_alpha_mode(&mut host.surface, surface_alpha)?;
             let presentation = crate::presentation::resolve_window_presentation(
                 &host.settings,
                 requested,

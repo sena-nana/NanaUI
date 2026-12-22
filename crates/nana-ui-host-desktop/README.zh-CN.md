@@ -5,7 +5,7 @@
 NanaUI 的桌面操作系统窗口宿主、平台无障碍集成与应用事件循环入口 crate。衔接 `nana-ui-renderer`、`nana-ui-shell`、`nana-ui-accesskit`、`nana-window`、`nana-app-icon` 与 `winit`。
 
 - 提供 `ApplicationState`、`ApplicationWindow`、`RuntimeApplication`、`HostedGpuContext`、`HostedGpuSurface`、`run_runtime`、`run_runtime_with`、`EmbeddedRuntime`、`Staged`、`Launch`、`WindowChrome` 与 `WindowRegistry`。
-- 提供桌面端窗口与呈现扩展（`DesktopProgramContextExt`、`DesktopWindowHandleExt`、`DesktopWindowPresentationExt`，以及 Windows 平台的 `WindowsNativeSurface`）。
+- 提供桌面端窗口与呈现扩展（`DesktopProgramContextExt`、`DesktopWindowHandleExt`、`DesktopWindowPresentationExt`，以及 Windows 与 macOS 上在 UI 之下单独呈现的 `NativeSurface`）。
 - 通过内置 `HostedAccessibility` 将 `nana_ui_accesskit::AccessibilityProjector` 与 `raw_window_handle::HasWindowHandle` 接入各桌面平台无障碍适配器。
 
 ## 特性

@@ -406,7 +406,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
                 let (surface, request) = PendingPrimarySurface::begin_with_policy(
                     Arc::clone(window),
                     wgpu::Features::empty(),
-                    requested_material.wants_transparent_surface(),
+                    super::surface_wants_alpha(settings, requested_material),
                     surface_mode_for(target),
                     settings.presentation_policy,
                     adapter.clone(),

@@ -197,7 +197,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 graphics
                     .create_surface_with_mode_policy(
                         Arc::clone(window),
-                        requested_material.wants_transparent_surface(),
+                        super::super::surface_wants_alpha(&settings, requested_material),
                         super::surface_mode_for(target),
                         settings.presentation_policy,
                     )
@@ -457,6 +457,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.close_color_sampler(event_loop, id);
         self.chrome.remove(&id);
         self.native_content.remove(&id);
+        #[cfg(target_os = "macos")]
+        self.native_layers.remove(&id);
         self.driver.bind_after_present.remove(&id);
         #[cfg(target_os = "macos")]
         {

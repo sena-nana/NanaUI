@@ -228,11 +228,19 @@ pub use nana_ui_host_desktop::{
     title_bar_hits_window_control, window_chrome, window_commands_for_chrome_action,
     window_icon_from_png,
 };
+#[cfg(all(feature = "hosted", target_os = "macos"))]
+pub use nana_ui_host_desktop::{
+    MacosLayerError, MacosLayerRect, MacosLayerTree, MacosNativeVisual,
+};
+#[cfg(all(feature = "hosted", any(target_os = "macos", target_os = "windows")))]
+pub use nana_ui_host_desktop::{
+    NativeSurface, NativeSurfaceConfigureStatus, NativeSurfaceError, NativeSurfaceFrame,
+    NativeVisual,
+};
 #[cfg(all(feature = "hosted", target_os = "windows"))]
 pub use nana_ui_host_desktop::{
-    NativeSurfaceConfigureStatus, NativeSurfaceError, WindowsComposition, WindowsCompositionError,
-    WindowsCompositionRect, WindowsCompositionTree, WindowsCompositionWork, WindowsNativeSurface,
-    WindowsNativeSurfaceFrame, WindowsNativeVisual,
+    WindowsComposition, WindowsCompositionError, WindowsCompositionRect, WindowsCompositionTree,
+    WindowsCompositionWork, WindowsNativeVisual,
 };
 #[cfg(all(feature = "hosted", feature = "dock"))]
 pub use nana_ui_host_desktop::{dock_workspace_window_id, runtime_dock_window_update};

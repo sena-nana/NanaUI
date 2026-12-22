@@ -255,6 +255,9 @@ struct WindowManager<Program: RuntimeProgram> {
     image_window_keys: HashMap<WindowId, (nana_ui_scene::SceneChangeStamp, Arc<[Arc<str>]>)>,
     occluded: HashSet<WindowId>,
     native_content: HashMap<WindowId, NativeContentMirror>,
+    /// Layers below the UI surface, for windows that ever drew native content.
+    #[cfg(target_os = "macos")]
+    native_layers: HashMap<WindowId, nana_window::native_layer::MacosLayerTree>,
     native_chrome_writes: std::cell::Cell<usize>,
     window_contexts: HashMap<WindowId, WindowContext>,
     window_ids: HashMap<winit::window::WindowId, WindowId>,

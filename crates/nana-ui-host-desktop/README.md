@@ -5,7 +5,7 @@ English · [简体中文](README.zh-CN.md)
 Desktop OS window hosting, platform AccessKit integration, and application event-loop runner for NanaUI. Bridges `nana-ui-renderer`, `nana-ui-shell`, `nana-ui-accesskit`, `nana-window`, `nana-app-icon`, and `winit`.
 
 - Provides `ApplicationState`, `ApplicationWindow`, `RuntimeApplication`, `HostedGpuContext`, `HostedGpuSurface`, `run_runtime`, `run_runtime_with`, `EmbeddedRuntime`, `Staged`, `Launch`, `WindowChrome`, and `WindowRegistry`.
-- Extends runtime/window handles with desktop capabilities (`DesktopProgramContextExt`, `DesktopWindowHandleExt`, `DesktopWindowPresentationExt`, and `WindowsNativeSurface` on Windows).
+- Extends runtime/window handles with desktop capabilities (`DesktopProgramContextExt`, `DesktopWindowHandleExt`, `DesktopWindowPresentationExt`, and `NativeSurface`, which presents beneath the UI on Windows and macOS).
 - Hosts platform accessibility via `HostedAccessibility` wrapping `nana_ui_accesskit::AccessibilityProjector` and `raw_window_handle::HasWindowHandle`.
 
 ## Features

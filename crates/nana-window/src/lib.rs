@@ -32,6 +32,8 @@ mod live_frame;
 mod login_item;
 mod material;
 mod menu;
+#[cfg(target_os = "macos")]
+pub mod native_layer;
 mod notification;
 mod pen;
 mod platform;

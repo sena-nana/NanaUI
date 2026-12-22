@@ -13,6 +13,8 @@ pub mod application;
 mod host_diagnostics;
 pub mod hosted_context;
 pub mod native_browser;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub mod native_surface;
 pub mod presentation;
 #[cfg(feature = "dock")]
 pub mod runtime_dock;
@@ -28,8 +30,6 @@ pub mod window_chrome;
 pub mod window_registry;
 pub mod window_service;
 mod window_shadow;
-#[cfg(target_os = "windows")]
-pub mod windows_native_surface;
 mod winit_input;
 
 pub use application::{ApplicationState, ApplicationWindow, RuntimeApplication};
@@ -45,6 +45,10 @@ pub use nana_window::composition::{
     WindowsComposition, WindowsCompositionError, WindowsCompositionRect, WindowsCompositionTree,
     WindowsCompositionWork, WindowsNativeVisual,
 };
+#[cfg(target_os = "macos")]
+pub use nana_window::native_layer::{
+    MacosLayerError, MacosLayerRect, MacosLayerTree, MacosNativeVisual,
+};
 pub use nana_window::{
     NativeBackgroundInputMonitor, apply_hosted_system_material, hosted_platform_material_support,
     install_menu_bar, is_application_foreground, menu_bar_support,
@@ -52,6 +56,11 @@ pub use nana_window::{
 pub use native_browser::{
     BrowserCommand, BrowserEvent, BrowserPolicy, BrowserRect, BrowserState, NativeBrowserEvent,
     NativeBrowserRequest,
+};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub use native_surface::{
+    NativeSurface, NativeSurfaceConfigureStatus, NativeSurfaceError, NativeSurfaceFrame,
+    NativeVisual,
 };
 pub use presentation::{DesktopWindowPresentationExt, NativeChromePolicy};
 #[cfg(feature = "dock")]
@@ -80,11 +89,6 @@ pub use window_service::{
     DesktopWindowHandleExt, SurfacePresentMode, WindowCapture, WindowCursor, WindowDescriptor,
     WindowEffects, WindowError, WindowHandle, WindowInteraction, WindowLevel, WindowRequest,
     WindowService, WindowSurfaceInfo, WindowSurfacePreference,
-};
-#[cfg(target_os = "windows")]
-pub use windows_native_surface::{
-    NativeSurfaceConfigureStatus, NativeSurfaceError, WindowsNativeSurface,
-    WindowsNativeSurfaceFrame,
 };
 
 /// Native event-loop integration for advanced hosts.
