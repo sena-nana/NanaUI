@@ -381,6 +381,17 @@ pub(super) fn forward_accessibility_window_event(
     }
 }
 
+/// A point or a size on the root window, as AccessKit takes them.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+type RootPair = (f64, f64);
+
+/// The outer origin and size, then the inner ones.
 #[cfg(any(
     target_os = "linux",
     target_os = "dragonfly",
@@ -392,7 +403,7 @@ fn unix_root_window_bounds(
     window: &dyn winit::window::Window,
     outer_position: winit::dpi::PhysicalPosition<i32>,
     inner_size: winit::dpi::PhysicalSize<u32>,
-) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64)) {
+) -> (RootPair, RootPair, RootPair, RootPair) {
     let surface_position = window.surface_position();
     let inner_position = winit::dpi::PhysicalPosition::new(
         outer_position.x + surface_position.x,
