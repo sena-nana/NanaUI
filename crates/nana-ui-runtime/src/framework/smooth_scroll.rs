@@ -16,6 +16,11 @@ pub(super) struct WheelScroll {
 }
 
 impl AppContext {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn wheel_scrolling(&self) -> bool {
+        !self.component_lifecycle.wheel_scrolls.is_empty()
+    }
+
     pub(super) fn wheel_scroll_deadline(&self) -> Option<Duration> {
         self.component_lifecycle
             .wheel_scrolls

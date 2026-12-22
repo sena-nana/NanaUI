@@ -25,7 +25,7 @@ use space::*;
 pub use build::overlay_connector_box;
 pub(super) use candidates::HitScratch;
 pub(super) use clip::HitPathClip;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use index::find_hit_transform;
 pub(super) use index::{HitIndex, count_hit_entries, retain_hit_tree, sort_hit_children};
 pub use interaction_region::{

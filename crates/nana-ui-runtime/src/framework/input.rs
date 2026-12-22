@@ -21,6 +21,8 @@ pub use effects::{logical_rect, surrounding_window};
 mod gestures;
 pub use gestures::DRAG_SLOP;
 mod headless;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_input;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};

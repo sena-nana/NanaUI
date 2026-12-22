@@ -1216,6 +1216,11 @@ impl UiWorld {
         self.invalidation.layout_generation
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn layout_publishes(&self) -> u64 {
+        self.invalidation.layout_publish_seq
+    }
+
     pub(crate) fn published_layout_meta(&self, id: StableNodeId) -> Option<&PublishedLayoutMeta> {
         self.nodes.published_layout(id)
     }
@@ -1916,10 +1921,13 @@ impl UiWorld {
             };
             meta.generation = generation;
             meta.suppressed = false;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.invalidation.layout_publish_seq =
                     self.invalidation.layout_publish_seq.wrapping_add(1);
+            }
+            #[cfg(test)]
+            {
                 meta.publish_seq = self.invalidation.layout_publish_seq;
             }
             self.nodes.publish_layout(id, meta);
@@ -8684,6 +8692,8 @@ fn layout_style_invalidation(
 }
 
 mod block_stretch;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod cold_match;
 mod deep_walk_tests;
 mod line_box_memo;
 mod list_item_tooltip;

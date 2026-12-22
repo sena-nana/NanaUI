@@ -232,7 +232,7 @@ impl AppContext {
     /// The text-input state of `document`'s focused editor or custom surface:
     /// purpose, where the IME anchors its candidates, and at most
     /// [`SurroundingText::MAX_BYTES`] of the text around the selection.
-    pub(super) fn text_input_context(&self, document: DocumentId) -> Option<TextInputContext> {
+    pub(crate) fn text_input_context(&self, document: DocumentId) -> Option<TextInputContext> {
         for surface in self
             .capabilities
             .handlers::<&'static crate::framework::CustomInputSurfaceOps>()

@@ -1196,7 +1196,7 @@ fn start_measure_request<'w, 's>(
         && nodes.world.widget_visual_ref(id).is_none()
         && nodes.world.replaced_natural_size(id).is_none();
     if unforced && scope.is_none() && plain_leaf {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         super::measure_trace::record(id);
         let size = measure_plain_childless(
             id,
@@ -1230,7 +1230,7 @@ fn start_measure_request<'w, 's>(
         cache.insert(cache_key, size);
         return Ok(StartOutcome::Fast(size));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     super::measure_trace::record(id);
     let text_natural_width = text_metrics.and_then(|_| nodes.world.text_natural_width(id));
     let text_wrap_limit = text_metrics.and_then(|_| nodes.world.text_wrap_limit(id));

@@ -31,8 +31,9 @@ benchmark = []
 # Lay the document out again from nothing after every retained pass and
 # require the same boxes (always on in this crate's tests).
 layout-verify = []
-# The hand-driven product frame and its work counts, for the tests of crates
-# whose components hold the same work gates. Dev-dependencies only.
+# The hand-driven product frame with its work counts and the routed test
+# gestures, for the tests of crates whose components hold the same gates.
+# Dev-dependencies only.
 test-support = []
 # Records the reactive causal chain into a preallocated ring for "why did this update".
 reactive-trace = []
