@@ -97,6 +97,8 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 wayland-backend = { version = "0.3", features = ["dlopen"] }
 wayland-sys = { version = "0.31", features = ["client", "dlopen"] }
 futures-lite = "2"
+# zbus runs on it already; the session bus takes its timer.
+async-io = "2"
 async-channel = "2"
 async-process = "2"
 getrandom.workspace = true

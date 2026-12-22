@@ -15,7 +15,9 @@
 //!
 //! Prints one JSON line per fixture and exits within `MAX_TICKS` (12 s wall
 //! clock cap). Pass `--hold <seconds>` (at most 8) to keep the window up after
-//! the fixtures so an external process can hit-test the live native window.
+//! the fixtures so an external process can hit-test the live native window, or
+//! `--hold-forward <seconds>` to stop right after fixture A, before any geometry
+//! change applies the region again (`scripts/check-x11-input-shape.py`).
 //! Run manually on an awake desktop:
 //!
 //! ```text
@@ -70,14 +72,15 @@ struct Probe {
     last_revision: u64,
     settle_static_checks: u32,
     hold_ticks: u32,
+    forward_hold_ticks: u32,
     done_at: u32,
 }
 
-/// Ticks to keep the window up after the fixtures, from `--hold <seconds>`.
-fn hold_ticks() -> u32 {
+/// Ticks to keep the window up, from `<flag> <seconds>`.
+fn hold_ticks(flag: &str) -> u32 {
     let mut arguments = std::env::args().skip(1);
     let seconds = match (arguments.next().as_deref(), arguments.next()) {
-        (Some("--hold"), Some(value)) => value.parse::<f32>().unwrap_or(0.0),
+        (Some(given), Some(value)) if given == flag => value.parse::<f32>().unwrap_or(0.0),
         _ => 0.0,
     };
     let seconds = seconds.clamp(0.0, 8.0);
@@ -173,7 +176,8 @@ impl Probe {
             pending_snap: None,
             last_revision: 0,
             settle_static_checks: 0,
-            hold_ticks: hold_ticks(),
+            hold_ticks: hold_ticks("--hold"),
+            forward_hold_ticks: hold_ticks("--hold-forward"),
             done_at: 0,
         }
     }
@@ -263,6 +267,10 @@ impl Probe {
                     }),
                 );
                 self.phase = Phase::FixtureB;
+                self.done_at = self.ticks;
+                RuntimeProgramUpdate::default()
+            }
+            Phase::FixtureB if self.ticks < self.done_at + self.forward_hold_ticks => {
                 RuntimeProgramUpdate::default()
             }
             Phase::FixtureB => {

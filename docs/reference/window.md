@@ -336,7 +336,7 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 | --- | --- | --- |
 | macOS | `MenuBarExtra` | `NSStatusItem`。点击总是打开菜单，`primary` 不起作用。根据菜单栏深浅选用对应单色变体或 `template_icon` alpha 模板 |
 | Windows | `NotificationArea` | `Shell_NotifyIcon`。右键打开菜单；设了 `primary` 时左键报告那个 id，否则左键也打开菜单；`double_click` 响应 `WM_LBUTTONDBLCLK`。按 `SystemUsesLightTheme` 与 `SM_CXSMICON` 适配任务栏深浅和 DPI（响应 `ImmersiveColorSet` / `WM_DPICHANGED`）；资源管理器重启（`TaskbarCreated`）后自动加回 |
-| Linux | `StatusNotifierItem` | `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`（`zbus`）。启动时探测会话总线及 `org.kde.StatusNotifierWatcher`（500 ms 超时）；缺失 watcher 时返回 `TraySupport::Unavailable` 并记录原因，不挂起或 panic |
+| Linux | `StatusNotifierItem` | `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`（`zbus`）。安装时探测会话总线及 `org.kde.StatusNotifierWatcher`（500 ms 超时）；缺失 watcher 时返回 `TraySupport::Unavailable` 并记录原因，不挂起或 panic。安装后跟随 watcher：面板重启后自动重新注册同一个条目 |
 | 其它 | `Unavailable` | 什么都不装。把这些命令留在窗口里 |
 
 `installed_tray()` 读回平台实际持有的提示与菜单条目（macOS、Linux；Windows 由 `Shell_NotifyIconGetRect` 确认 Shell 仍放置该图标，条目为已安装的内容），`crates/nana-window/examples/tray-probe.rs` 用它做真机验收，在 Windows 上还会驱动双击激活、`TaskbarCreated` 重新添加与主题 / DPI 图标刷新。`notification-probe` 对照 Windows 通知历史检查 toast，`cursor-probe` 从 `GetCursorInfo` 读回自定义光标的尺寸与热点。
@@ -349,8 +349,10 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 | --- | --- | --- |
 | macOS | `UserNotifications` | `UNUserNotificationCenter`。先检查 `NSBundle.mainBundle.bundleIdentifier`；无 bundle（如 CLI 测试或裸二进制）显式返回 `Unavailable`，绝不触碰会抛出 `NSInternalInconsistencyException` 崩溃的系统单例 |
 | Windows | `WindowsToast` | `Windows.UI.Notifications.ToastNotificationManager`（XML Toast、Action 按钮、`SetTag` 原位替换与 `History` 撤回） |
-| Linux | `FreedesktopNotifications` | `org.freedesktop.Notifications`（`Notify`、`replaces_id`、动作按钮、RGBA `image-data` 与信号监听，D-Bus 操作受 500 ms 超时保护）；无桌面守护进程时返回 `Unavailable` |
+| Linux | `FreedesktopNotifications` | `org.freedesktop.Notifications`（`Notify`、`replaces_id`、动作按钮、RGBA `image-data` 与信号监听，D-Bus 操作受 500 ms 超时保护）；没有守护进程、也无法由 D-Bus 激活时返回 `Unavailable`。守护进程退出时，它显示的通知以 `Dismissed`（`Unknown`）交付 |
 | 其它 | `Unavailable` | 返回显式不可用原因，不上抛 panic |
+
+Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调用共用进程内的一条会话总线连接：通知守护进程按发送方连接投递信号，连接断开后还可能撤下它的通知，所以各服务不自己建连接
 
 ## 登录时启动
 
@@ -529,7 +531,7 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 - Windows：读取「在 Windows 中显示动画」（`SPI_GETCLIENTAREAANIMATION`。关闭即减少动态效果）。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETCLIENTAREAANIMATION`）后在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。不轮询。
 - macOS：读取「减少动态效果」（`NSWorkspace.accessibilityDisplayShouldReduceMotion`）。首次读取时在工作区通知中心注册一个进程级观察者（`NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`）。通知在主运行循环送达，宿主在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。
-- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `reduced-motion`（500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`）；`SettingChanged` 信号唤醒宿主事件循环并仅在值变化时派发 `ReducedMotionChanged`。
+- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `reduced-motion`（首次读取受 500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`；Portal 之后启动或重启会重新读取）；`SettingChanged` 信号唤醒宿主事件循环并仅在值变化时派发 `ReducedMotionChanged`。
 
 ### 系统高对比
 
@@ -537,7 +539,7 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 - Windows：读取 `SPI_GETHIGHCONTRAST` 的 `HCF_HIGHCONTRASTON`。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETHIGHCONTRAST`）后在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。这不是 DirectWrite 的文字 gamma。
 - macOS：读取「增强对比度」（`NSWorkspace.accessibilityDisplayShouldIncreaseContrast`）。变化走与减少动态效果同一个显示选项通知。只在值变化时发送事件。
-- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `high-contrast`（500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`）；`SettingChanged` 信号唤醒事件循环并在值变化时派发 `HighContrastChanged`。
+- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `high-contrast`（首次读取受 500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`；Portal 之后启动或重启会重新读取）；`SettingChanged` 信号唤醒事件循环并在值变化时派发 `HighContrastChanged`。
 - 测试用 `nana_window::SystemSettings::force_high_contrast(Some(true))` 强制该标志，`None` 回到平台读取。
 
 ### 减少透明度
@@ -698,7 +700,7 @@ let _ = cx.window().set_content_zoom(zoom);
 `WindowService::create_window` 在完整就绪并发送 `WindowEvent::Ready` 后完成凭据。创建失败通过凭据返回错误。窗口若在处理 `Ready` 时被应用关闭。凭据返回 `WindowClosed`。服务从 `1 << 63` 起分配窗口 ID。并跳过仍存活的程序自选 ID（例如 Dock 浮动窗口的哈希 ID）。宿主批次适配器另通过 `OpenFailed { id, error }` 通知失败。撤销创建中状态。`SetMousePassthrough { id, enabled }` 关闭整窗原生命中测试（Windows `WS_EX_TRANSPARENT`）。overlay 收不到指针。也无法按命中自己收回。`SetMousePassthroughForward { id, enabled }` 是宿主持有的 Forward 模式，并与显式交互/chrome 区域雕刻统一在同一份命中测试权威下（#159）：宿主通过 `WindowInteractionRegionBuilder` 直接从 `UiWorld`、`HitIndex`、自绘标题栏 `Drag` 槽位与可缩放窗边增量派生 `InputRegionSnapshot`（不读取 GPU 帧缓冲像素，也不绑定 `WindowVisualShape` 视觉裁剪）：
 
 - **组件与样式声明**：元素可通过 `El::hit_test(HitTestBehavior)`、`.vue` / `view!` `hit_test` 属性或 CSS `hit-test: auto | client | passthrough | drag | resize-<edge>`（仅在声明节点的 `box_visible` + `visible` + `pointer-events` 非 `none` 且未受滚动裁剪时生效；显式 `Client` 控件、弹出浮层以及 `Drag` 区域内的交互控件永远优先于后层 `Drag` 与 8px 窗边 `Resize`，普通 `Auto` 内容层向窗边 `Resize` 让位）。两个盒子重叠处归画在上面的那个，和指针命中一致：带 `z-index` 的盒子可以盖过父级后面的 `passthrough` 空洞，见 [布局](layout.md) 的层叠上下文。
-- **平台执行与 `#49` 统一回退**：`WindowHandle::interaction()`（`WindowInteraction`）提供 `capabilities()`、`outcome()`、`snapshot()` 与模式切换。Windows 在 `WM_NCHITTEST` 中对 `Client`、`Drag` 与 `Resize` 均返回 `HTCLIENT`（不触碰 `SetWindowRgn`，保留 `LiveFrameResize` 对无 `WS_THICKFRAME` 的 `StripFrameStyles` 透明窗的边缘缩放以及 `host_managed_drag` / `AppTitleBar` 的客户端拖动与双击最大化，避免进入 Win32 模态循环），并对 `Passthrough` 模式及 `Off` 模式空洞返回 `HTTRANSPARENT`；`HTTRANSPARENT` 只会落到同一线程的窗口，因此 Windows 不报告原生输入区域，`Forward` 返回 `ForwardFallback`，并把空洞保持为 `HTCLIENT`，让宿主看到指针离开交互 UI 后恢复 `WS_EX_TRANSPARENT`；Linux X11 使用 XFixes `ShapeInput`、Wayland 使用 `wl_region` (`wl_surface.set_input_region`) 原生雕刻输入孔洞（`InputRegionOutcome::NativeApplied`，无需 8ms 轮询）；macOS 与无原生输入区域后端返回 `InputRegionOutcome::ForwardFallback`，保留 `#49` 宿主持有 `Forward` 8ms 采样路径并在收回命中时查询同一份 `InputRegionSnapshot`。在内容或边框上开始的按住/拖拽手势、`LiveFrameMove` 与 `LiveFrameResize` 通过 `set_pointer_captured` 保持命中捕获直至手势结束（跨越透明缝隙或离开客户区不中断）。诊断指标记入 `window.interaction.*`（ID 19–28）；边界回归探针见 `cargo run -p nana-ui --example window-input-region-probe --features hosted,bundled-fonts`。
+- **平台执行与 `#49` 统一回退**：`WindowHandle::interaction()`（`WindowInteraction`）提供 `capabilities()`、`outcome()`、`snapshot()` 与模式切换。Windows 在 `WM_NCHITTEST` 中对 `Client`、`Drag` 与 `Resize` 均返回 `HTCLIENT`（不触碰 `SetWindowRgn`，保留 `LiveFrameResize` 对无 `WS_THICKFRAME` 的 `StripFrameStyles` 透明窗的边缘缩放以及 `host_managed_drag` / `AppTitleBar` 的客户端拖动与双击最大化，避免进入 Win32 模态循环），并对 `Passthrough` 模式及 `Off` 模式空洞返回 `HTTRANSPARENT`；`HTTRANSPARENT` 只会落到同一线程的窗口，因此 Windows 不报告原生输入区域，`Forward` 返回 `ForwardFallback`，并把空洞保持为 `HTCLIENT`，让宿主看到指针离开交互 UI 后恢复 `WS_EX_TRANSPARENT`；Linux X11 使用 XFixes `ShapeInput`、Wayland 使用 `wl_region` (`wl_surface.set_input_region`) 原生雕刻输入孔洞（`InputRegionOutcome::NativeApplied`，无需 8ms 轮询）；macOS 与无原生输入区域后端返回 `InputRegionOutcome::ForwardFallback`，保留 `#49` 宿主持有 `Forward` 8ms 采样路径并在收回命中时查询同一份 `InputRegionSnapshot`。窗口的输入形状只有一个写入者：后端持有原生区域时，宿主既不调用 winit 的 `set_cursor_hittest`（它在 X11 与 Wayland 上改写同一个形状），也不采样指针。在内容或边框上开始的按住/拖拽手势、`LiveFrameMove` 与 `LiveFrameResize` 通过 `set_pointer_captured` 保持命中捕获直至手势结束（跨越透明缝隙或离开客户区不中断）。诊断指标记入 `window.interaction.*`（ID 19–28）；边界回归探针见 `cargo run -p nana-ui --example window-input-region-probe --features hosted,bundled-fonts`。
 
 `WindowHandle::set_mouse_passthrough_mode` 对应 `MousePassthroughMode::{Off, Passthrough, Forward}`。每次命中测试变化都回报 `MousePassthroughChanged { id, enabled, result }`（`enabled` 为当前 OS 穿透是否开启。未知窗口也回报失败）。应用收到成功确认后才显示锁定状态。并保留另一窗口的解除穿透入口。异形窗 / per-pixel alpha 视觉外形裁剪走 `WindowVisualShape`（阴影同步）而非原生输入区域。
 

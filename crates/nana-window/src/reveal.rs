@@ -283,7 +283,7 @@ fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
 /// Caja, …): `ShowItems` selects, `ShowFolders` opens.
 #[cfg(target_os = "linux")]
 async fn show_with_file_manager(uri: String, target: Target) -> zbus::Result<()> {
-    let connection = zbus::Connection::session().await?;
+    let connection = crate::session_bus::connection().await?;
     let method = match target {
         Target::File => "ShowItems",
         Target::Folder => "ShowFolders",

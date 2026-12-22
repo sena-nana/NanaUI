@@ -402,6 +402,51 @@ jobs:
           df -h /
           du -sh target || true
 
+  linux-desktop-session:
+    # The Linux desktop services and the native input shape against a live
+    # session bus and X server. The bus is a private one with no service files,
+    # so stand-in services in the tests are the only ones there.
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the session
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            xvfb xauth dbus dbus-daemon python3-xlib \
+            libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libvulkan1 mesa-vulkan-drivers
+      - name: Follow desktop services on a live session bus
+        timeout-minutes: 15
+        run: |
+          cat > "$RUNNER_TEMP/session.conf" <<'CONF'
+          <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+            "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+          <busconfig>
+            <type>session</type>
+            <listen>unix:tmpdir=/tmp</listen>
+            <policy context="default">
+              <allow send_destination="*" eavesdrop="true"/>
+              <allow eavesdrop="true"/>
+              <allow own="*"/>
+            </policy>
+          </busconfig>
+          CONF
+          dbus-run-session --config-file="$RUNNER_TEMP/session.conf" -- \
+            cargo test -p nana-window --lib --locked -- --ignored live_bus --test-threads=1
+      - name: Read back the X11 input shape
+        timeout-minutes: 20
+        run: |
+          xvfb-run -a cargo test -p nana-window --lib --locked -- --ignored live_x11 --test-threads=1
+          cargo build -p nana-ui --example window-input-region-probe --features hosted,bundled-fonts --locked
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            /usr/bin/python3 scripts/check-x11-input-shape.py target/debug/examples/window-input-region-probe
+
   android-arm64-cross:
     # Check-only: a break in the Android ARM64 cross-compile is otherwise
     # invisible until someone builds the host by hand.

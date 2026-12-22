@@ -38,6 +38,8 @@ mod notification;
 mod pen;
 mod platform;
 mod reveal;
+#[cfg(target_os = "linux")]
+mod session_bus;
 pub mod shadow;
 mod size_move;
 mod splash;

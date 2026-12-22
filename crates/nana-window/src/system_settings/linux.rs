@@ -1,25 +1,22 @@
 //! Linux `org.freedesktop.portal.Settings` reader and change listener for
 //! `org.freedesktop.appearance` (`reduced-motion` and `high-contrast`).
 //!
-//! Queries use a bounded 500 ms D-Bus timeout so desktops without XDG Desktop
-//! Portal fall back cleanly to `None`. Once initialized, a single background
-//! daemon listens for `SettingChanged` signals, updates the cached booleans,
-//! and marks the setting changed, which wakes the host.
-//!
-//! [`dbus_timeout`] is the bounded D-Bus wait the crate's other Linux
-//! services share.
+//! One task on the shared session bus follows the portal. It subscribes before
+//! it reads, so no change falls between the two, and reads again whenever the
+//! portal (re)starts. The first read of a setting waits a bounded time for it;
+//! desktops without a portal answer `None`, and a portal that answers later
+//! marks the settings changed, which wakes the host.
 
 use std::sync::Once;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
 
 use futures_lite::future;
 use futures_lite::stream::StreamExt;
 use zbus::zvariant::OwnedValue;
 
 use super::SystemSetting;
+use crate::session_bus::{self, OwnerChange};
 
-const PORTAL_TIMEOUT: Duration = Duration::from_millis(500);
 const PORTAL_SERVICE: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const SETTINGS_IFACE: &str = "org.freedesktop.portal.Settings";
@@ -65,85 +62,88 @@ fn encode_cache(val: Option<bool>) -> u8 {
 fn ensure_started() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        // Perform a bounded initial synchronous probe so first window creation
-        // sees real portal values without racing the listener thread.
-        if let Some((rm, hc)) = read_initial_settings() {
-            REDUCED_MOTION_CACHE.store(encode_cache(rm), Ordering::Release);
-            HIGH_CONTRAST_CACHE.store(encode_cache(hc), Ordering::Release);
-        }
-        let _ = std::thread::Builder::new()
-            .name("nana-portal-settings".into())
-            .spawn(listen_for_setting_changes);
+        // Bounded, so the first window sees the real values without a desktop
+        // that has no portal holding it up.
+        session_bus::block(async {
+            let connection = session_bus::connection().await.ok()?;
+            let (ready, first_read) = async_channel::bounded(1);
+            let followed = connection.clone();
+            session_bus::spawn(
+                &connection,
+                async move {
+                    let _ = follow_portal(&followed, ready).await;
+                },
+                "nana portal settings",
+            )
+            .detach();
+            first_read.recv().await.ok()
+        });
     });
 }
 
-pub(crate) async fn dbus_timeout<T>(
-    duration: Duration,
-    fut: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    let (tx, rx) = async_channel::bounded::<()>(1);
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let done_bg = std::sync::Arc::clone(&done);
-    let handle = std::thread::Builder::new()
-        .name("nana-dbus-timeout".into())
-        .spawn(move || {
-            let deadline = std::time::Instant::now() + duration;
-            while !done_bg.load(std::sync::atomic::Ordering::Acquire) {
-                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
-                    break;
-                };
-                std::thread::park_timeout(rem);
-            }
-            if !done_bg.load(std::sync::atomic::Ordering::Acquire) {
-                let _ = tx.try_send(());
-            }
-        })
-        .ok();
-    let result = future::or(async move { Some(fut.await) }, async move {
-        let _ = rx.recv().await;
-        None
-    })
-    .await;
-    done.store(true, std::sync::atomic::Ordering::Release);
-    if let Some(handle) = handle {
-        handle.thread().unpark();
+/// Record a value read or announced; a different one marks its setting.
+fn store(key: &str, value: Option<bool>) {
+    let (cache, setting) = match key {
+        KEY_REDUCED_MOTION => (&REDUCED_MOTION_CACHE, SystemSetting::ReducedMotion),
+        KEY_HIGH_CONTRAST => (&HIGH_CONTRAST_CACHE, SystemSetting::HighContrast),
+        _ => return,
+    };
+    let encoded = encode_cache(value);
+    if cache.swap(encoded, Ordering::AcqRel) != encoded {
+        super::mark_and_wake(setting);
     }
-    result
 }
 
-async fn with_timeout<T>(fut: impl std::future::Future<Output = T>) -> Option<T> {
-    dbus_timeout(PORTAL_TIMEOUT, fut).await
+async fn read_settings(portal: &zbus::Proxy<'_>) {
+    for key in [KEY_REDUCED_MOTION, KEY_HIGH_CONTRAST] {
+        store(key, read_one_bool(portal, key).await);
+    }
 }
 
-fn read_initial_settings() -> Option<(Option<bool>, Option<bool>)> {
-    future::block_on(async {
-        let conn = with_timeout(zbus::Connection::session()).await?.ok()?;
-        let dbus = with_timeout(zbus::fdo::DBusProxy::new(&conn)).await?.ok()?;
-        let name = PORTAL_SERVICE.try_into().ok()?;
-        let owned = with_timeout(dbus.name_has_owner(name)).await?.ok()?;
-        if !owned {
-            return None;
+async fn read_one_bool(portal: &zbus::Proxy<'_>, key: &str) -> Option<bool> {
+    let reply = portal
+        .call_method("ReadOne", &(APPEARANCE_NAMESPACE, key))
+        .await
+        .ok()?;
+    let value: OwnedValue = reply.body().deserialize().ok()?;
+    parse_portal_appearance_bool(&value)
+}
+
+async fn follow_portal(
+    connection: &zbus::Connection,
+    ready: async_channel::Sender<()>,
+) -> zbus::Result<()> {
+    enum Event {
+        Changed(Option<zbus::Message>),
+        Owner(Option<OwnerChange>),
+    }
+    let portal =
+        session_bus::proxy(connection, PORTAL_SERVICE, PORTAL_PATH, SETTINGS_IFACE).await?;
+    let mut changes = portal.receive_signal("SettingChanged").await?;
+    let mut owners = session_bus::owner_changes(connection, PORTAL_SERVICE).await?;
+    read_settings(&portal).await;
+    let _ = ready.try_send(());
+    loop {
+        let event = future::or(async { Event::Changed(changes.next().await) }, async {
+            Event::Owner(owners.next().await)
+        })
+        .await;
+        match event {
+            Event::Changed(Some(message)) => {
+                let body = message.body();
+                if let Ok((namespace, key, value)) =
+                    body.deserialize::<(String, String, OwnedValue)>()
+                    && namespace == APPEARANCE_NAMESPACE
+                    && let Some(flag) = parse_portal_appearance_bool(&value)
+                {
+                    store(&key, Some(flag));
+                }
+            }
+            Event::Owner(Some(change)) if change.present => read_settings(&portal).await,
+            Event::Owner(Some(_)) => {}
+            Event::Changed(None) | Event::Owner(None) => return Ok(()),
         }
-        let proxy = with_timeout(zbus::Proxy::new(
-            &conn,
-            PORTAL_SERVICE,
-            PORTAL_PATH,
-            SETTINGS_IFACE,
-        ))
-        .await?
-        .ok()?;
-        let rm = read_one_bool(&proxy, KEY_REDUCED_MOTION).await;
-        let hc = read_one_bool(&proxy, KEY_HIGH_CONTRAST).await;
-        Some((rm, hc))
-    })
-}
-
-async fn read_one_bool(proxy: &zbus::Proxy<'_>, key: &str) -> Option<bool> {
-    let reply = with_timeout(proxy.call_method("ReadOne", &(APPEARANCE_NAMESPACE, key)))
-        .await?
-        .ok()?;
-    let val: OwnedValue = reply.body().deserialize().ok()?;
-    parse_portal_appearance_bool(&val)
+    }
 }
 
 fn parse_portal_appearance_bool(val: &OwnedValue) -> Option<bool> {
@@ -165,65 +165,4 @@ fn parse_portal_appearance_bool(val: &OwnedValue) -> Option<bool> {
         }
     }
     None
-}
-
-fn listen_for_setting_changes() {
-    future::block_on(async {
-        let Some(Ok(conn)) = with_timeout(zbus::Connection::session()).await else {
-            return;
-        };
-        let Some(Ok(dbus)) = with_timeout(zbus::fdo::DBusProxy::new(&conn)).await else {
-            return;
-        };
-        let Ok(name) = PORTAL_SERVICE.try_into() else {
-            return;
-        };
-        if !with_timeout(dbus.name_has_owner(name))
-            .await
-            .and_then(Result::ok)
-            .unwrap_or(false)
-        {
-            return;
-        }
-        let Some(Ok(proxy)) = with_timeout(zbus::Proxy::new(
-            &conn,
-            PORTAL_SERVICE,
-            PORTAL_PATH,
-            SETTINGS_IFACE,
-        ))
-        .await
-        else {
-            return;
-        };
-        let Ok(mut stream) = proxy.receive_signal("SettingChanged").await else {
-            return;
-        };
-        while let Some(msg) = stream.next().await {
-            let Ok((namespace, key, val)) =
-                msg.body().deserialize::<(String, String, OwnedValue)>()
-            else {
-                continue;
-            };
-            if namespace != APPEARANCE_NAMESPACE {
-                continue;
-            }
-            let Some(flag) = parse_portal_appearance_bool(&val) else {
-                continue;
-            };
-            let encoded = encode_cache(Some(flag));
-            match key.as_str() {
-                KEY_REDUCED_MOTION
-                    if REDUCED_MOTION_CACHE.swap(encoded, Ordering::AcqRel) != encoded =>
-                {
-                    super::mark_and_wake(SystemSetting::ReducedMotion);
-                }
-                KEY_HIGH_CONTRAST
-                    if HIGH_CONTRAST_CACHE.swap(encoded, Ordering::AcqRel) != encoded =>
-                {
-                    super::mark_and_wake(SystemSetting::HighContrast);
-                }
-                _ => {}
-            }
-        }
-    });
 }

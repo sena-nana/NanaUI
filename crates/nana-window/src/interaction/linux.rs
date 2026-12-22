@@ -556,4 +556,100 @@ mod tests {
         // No document yet: an empty default snapshot is not an empty region.
         assert!(covers_whole_window(&InputRegionSnapshot::default()));
     }
+
+    /// Reads the shape the X server holds: `xvfb-run cargo test -p nana-window
+    /// --lib -- --ignored live_x11 --test-threads=1`.
+    #[test]
+    #[ignore = "needs an X server"]
+    fn live_x11_every_mode_leaves_its_own_input_shape() {
+        use std::ptr::NonNull;
+        use std::sync::Arc;
+
+        use nana_ui_platform::MousePassthroughMode;
+        use raw_window_handle::{
+            DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+            XlibDisplayHandle, XlibWindowHandle,
+        };
+
+        struct Window(*mut x11_dl::xlib::Display, x11_dl::xlib::Window);
+        impl HasWindowHandle for Window {
+            fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+                let raw = XlibWindowHandle::new(self.1);
+                // SAFETY: the test's window outlives every borrow.
+                Ok(unsafe { WindowHandle::borrow_raw(raw.into()) })
+            }
+        }
+        impl HasDisplayHandle for Window {
+            fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+                let raw = XlibDisplayHandle::new(NonNull::new(self.0.cast()), 0);
+                // SAFETY: the test's display outlives every borrow.
+                Ok(unsafe { DisplayHandle::borrow_raw(raw.into()) })
+            }
+        }
+
+        let xlib = x11_dl::xlib::Xlib::open().expect("libX11");
+        let xfixes = x11_dl::xfixes::Xlib::open().expect("libXfixes");
+        // SAFETY: plain Xlib calls on a display and window this test owns.
+        let window = unsafe {
+            let display = (xlib.XOpenDisplay)(std::ptr::null());
+            assert!(!display.is_null(), "the test needs an X server");
+            let root = (xlib.XDefaultRootWindow)(display);
+            Window(
+                display,
+                (xlib.XCreateSimpleWindow)(display, root, 0, 0, 400, 300, 0, 0, 0),
+            )
+        };
+        let shape = || unsafe {
+            let region =
+                (xfixes.XFixesCreateRegionFromWindow)(window.0, window.1, super::XSHAPE_INPUT);
+            let mut count = 0;
+            let rects = (xfixes.XFixesFetchRegion)(window.0, region, &mut count);
+            let read: Vec<_> = (0..count as usize)
+                .map(|index| *rects.add(index))
+                .map(|rect| (rect.x, rect.y, rect.width, rect.height))
+                .collect();
+            if !rects.is_null() {
+                (xlib.XFree)(rects.cast());
+            }
+            (xfixes.XFixesDestroyRegion)(window.0, region);
+            read
+        };
+        let snapshot = |revision, x, y, width, height| {
+            Arc::new(InputRegionSnapshot {
+                revision,
+                rects: vec![InputRegionRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    class: NativeHitTestClass::Client,
+                }],
+                logical_size: (400.0, 300.0),
+                scale_factor: 1.0,
+                capped: false,
+                source_rect_count: 1,
+            })
+        };
+        let whole = vec![(0, 0, 400, 300)];
+
+        let mut state = crate::interaction::WindowInteractionState::default();
+        let mut apply = |snapshot: &Arc<InputRegionSnapshot>, mode| {
+            state.apply(&window, snapshot, mode, 1.0);
+            assert!(state.owns_input_shape(), "{mode:?}");
+            shape()
+        };
+        let pill = snapshot(1, 100.0, 80.0, 200.0, 80.0);
+        assert_eq!(
+            apply(&pill, MousePassthroughMode::Forward),
+            [(100, 80, 200, 80)]
+        );
+        assert_eq!(apply(&pill, MousePassthroughMode::Passthrough), []);
+        let full = snapshot(2, 0.0, 0.0, 400.0, 300.0);
+        assert_eq!(apply(&full, MousePassthroughMode::Off), whole);
+        // SAFETY: as above; nothing uses them afterwards.
+        unsafe {
+            (xlib.XDestroyWindow)(window.0, window.1);
+            (xlib.XCloseDisplay)(window.0);
+        }
+    }
 }

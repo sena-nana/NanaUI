@@ -40,6 +40,7 @@ NanaUI 对测试目标数量、调试符号体积、并发隔离与反卡死规�
 
 - **禁止跨 `libtest` 线程并发创建或销毁 `wgpu::Instance` / `wgpu::Device`**：Ubuntu 26.04 上的 Mesa 26.0 Lavapipe/LLVMpipe 在多线程并发构造或析构设备时容易触发 `SIGSEGV`，Windows NVIDIA Vulkan ICD 亦会与 `libtest` 线程退出发生加载器死锁。GPU 测试夹具须将 `wgpu::Instance`（及共享设备）缓存在 `OnceLock` 中跨测试进程常驻，使用可重入互斥守卫串行化 GPU 执行，并保证守卫声明在测试持有的 `GpuContext` / `Device` 之前，确保在设备析构及后台回收线程排空后再释放锁。
 - **CI 串行边界**：`.github/workflows/ci.yml` 的 `Run default-feature tests` 按 `.config/nextest.toml` 对上述 10 个 `gpu-serial` / `os-global` 包显式以 `-- --test-threads=1` 串行运行（`Run Gallery snapshot-gate tests` 同理）。
+- **Linux 桌面会话**：`linux-desktop-session` 作业在私有会话总线和 Xvfb 下运行 `nana-window` 中 `#[ignore]` 的 `live_bus` / `live_x11` 用例，并用 `scripts/check-x11-input-shape.py` 读回真实窗口的输入形状。Wayland 不在其中。
 - **Linux Core Dump 与 GDB 回溯保留**：Linux CI 会安装 `gdb`、放开 `ulimit -c unlimited` 并调用 [ci-linux-crash-capture.py](https://github.com/sena-nana/NanaUI/blob/main/scripts/ci-linux-crash-capture.py)；若发生原生崩溃，失败阶段会提取完整线程回溯至日志并上传 `linux-crash-diagnostics` 工件。
 
 ## 本地安全执行方式
