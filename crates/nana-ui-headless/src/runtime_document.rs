@@ -775,11 +775,16 @@ fn accumulate_hit_origin_only(
     seeds.sort_unstable();
     seeds.dedup();
     noted.merge_slice(&seeds);
+    let mut origin = 0usize;
     for &id in noted.as_slice() {
+        while origin < work.hit_origin_only.len() && work.hit_origin_only[origin] < id {
+            origin += 1;
+        }
+        let origin_moved = work.hit_origin_only.get(origin) == Some(&id);
         if blocked.contains(&id) {
             continue;
         }
-        if work.hit_origin_only.binary_search(&id).is_ok() {
+        if origin_moved {
             hit_origin_only.insert(id);
         } else {
             hit_origin_only.remove(&id);
@@ -813,6 +818,14 @@ impl SortedIds {
 
     /// Insert one id, keeping the order. Ascending ids append in O(1).
     fn insert(&mut self, id: StableNodeId) {
+        match self.0.last().copied() {
+            Some(last) if last == id => return,
+            Some(last) if last < id => {
+                self.0.push(id);
+                return;
+            }
+            _ => {}
+        }
         if let Err(index) = self.0.binary_search(&id) {
             self.0.insert(index, id);
         }
@@ -1069,8 +1082,16 @@ mod tests {
         // A later pass whose ids all follow the set appends in place.
         ids.merge_slice(&[id(7)]);
         assert_eq!(ids.as_slice(), [id(1), id(2), id(4), id(5), id(7)]);
+        ids.insert(id(8));
+        ids.insert(id(8));
+        ids.insert(id(3));
+        assert_eq!(
+            ids.as_slice(),
+            [id(1), id(2), id(3), id(4), id(5), id(7), id(8)]
+        );
         assert!(ids.contains(&id(4)));
-        assert!(!ids.contains(&id(3)));
+        assert!(ids.contains(&id(3)));
+        assert!(!ids.contains(&id(6)));
 
         let a = [id(1), id(2), id(4), id(5)];
         let b = [id(2), id(3), id(5), id(6)];
