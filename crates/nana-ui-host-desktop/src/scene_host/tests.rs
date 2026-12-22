@@ -1009,6 +1009,19 @@ fn window_commands_route_by_known_ids_without_a_surface() {
         route_window_command(&WindowCommand::Drag(WindowId(3)), &known),
         RoutedWindowCommand::Ignore
     );
+    let held = |id| WindowCommand::TakeHeldDrag {
+        id,
+        from: WindowId::PRIMARY,
+        grab: (12.0, 8.0),
+    };
+    assert_eq!(
+        route_window_command(&held(tool), &known),
+        RoutedWindowCommand::TakeHeldDrag(tool)
+    );
+    assert_eq!(
+        route_window_command(&held(WindowId(3)), &known),
+        RoutedWindowCommand::Ignore
+    );
 }
 
 #[test]

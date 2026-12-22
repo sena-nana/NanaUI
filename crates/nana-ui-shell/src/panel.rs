@@ -754,6 +754,8 @@ mod tests {
                 y: 20.0,
                 dx: 0.0,
                 dy: 0.0,
+                window_x: 100.0,
+                window_y: 20.0,
                 modifiers: nana_ui_input::InputModifiers::default(),
             });
             view_cx.emit(PointerDragged {
@@ -762,6 +764,8 @@ mod tests {
                 y: 20.0,
                 dx: -60.0,
                 dy: 0.0,
+                window_x: 40.0,
+                window_y: 20.0,
                 modifiers: nana_ui_input::InputModifiers::default(),
             });
         })

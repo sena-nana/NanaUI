@@ -372,7 +372,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
                 #[cfg(target_os = "windows")]
                 if geometry_changed && !self.frame_resize_active(id) {
-                    self.redraw_resized(event_loop, id);
+                    self.redraw_if_due(event_loop, id);
                 }
                 #[cfg(not(target_os = "windows"))]
                 if geometry_changed && !native_live_resize {
@@ -424,7 +424,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.refresh_surface_hdr_info(id);
                 }
                 self.sync_window_visibility(event_loop, id);
-                if !*focused {
+                if !*focused && !self.focus_went_to_follower(id) {
                     let gesture_was_active = self.forward_gesture_active(id);
                     self.input_mut(id).clear_pointers();
                     #[cfg(any(target_os = "macos", target_os = "windows"))]

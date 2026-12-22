@@ -15,6 +15,34 @@ pub(super) fn uses_host_managed_drag(
         || (cfg!(target_os = "macos") && has_underlay)
 }
 
+/// `grab`, a point in the content logical coordinates of `window` under
+/// `content_zoom`, as an offset from the frame's top-left corner in the
+/// screen units the platform places windows in: physical pixels on Windows,
+/// points on macOS.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn frame_offset(
+    window: &dyn winit::window::Window,
+    content_zoom: f32,
+    grab: (f32, f32),
+) -> (f64, f64) {
+    let surface = window.surface_position();
+    let zoom = f64::from(content_zoom);
+    let scale = window.scale_factor();
+    let (surface_x, surface_y, per_unit) = if cfg!(target_os = "macos") {
+        (
+            f64::from(surface.x) / scale,
+            f64::from(surface.y) / scale,
+            zoom,
+        )
+    } else {
+        (f64::from(surface.x), f64::from(surface.y), zoom * scale)
+    };
+    (
+        surface_x + f64::from(grab.0) * per_unit,
+        surface_y + f64::from(grab.1) * per_unit,
+    )
+}
+
 /// Gap between full surface commits while a live-resize gesture is moving
 /// the frame. One display frame: intermediate steps keep the last drawable
 /// (AppKit may scale it) instead of reconfiguring and laying out every pixel.
@@ -394,8 +422,71 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let Some(live) = live else {
             return false;
         };
-        self.live_frame_move = Some((id, button, live));
+        self.live_frame_move = Some(FrameMove {
+            pointer: id,
+            window: id,
+            button,
+            live,
+        });
         true
+    }
+
+    /// [`WindowCommand::TakeHeldDrag`]: moves `id` with the button held on
+    /// `from`.
+    pub(in crate::scene_host) fn take_held_drag(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        from: WindowId,
+        grab: (f32, f32),
+    ) -> Result<(), nana_ui_renderer::WindowError> {
+        if !grab.0.is_finite() || !grab.1.is_finite() {
+            return Err(nana_ui_renderer::WindowError::InvalidParameter(
+                "drag grab point is not finite".into(),
+            ));
+        }
+        let Some(window) = self.window(id).cloned() else {
+            return Err(nana_ui_renderer::WindowError::WindowClosed);
+        };
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            let held = self
+                .window_contexts
+                .contains_key(&from)
+                .then(|| held_mouse_button(self.input_of(from).buttons()))
+                .flatten();
+            // A move already running ends first: there is one pointer.
+            self.end_live_frame_move(event_loop, id);
+            self.end_live_frame_move(event_loop, from);
+            // Placed before it is shown, so it never appears anywhere else.
+            let offset = frame_offset(window.as_ref(), self.content_zoom_of(id), grab);
+            let live = (!covers_display(window.as_ref()))
+                .then(|| nana_window::LiveFrameMove::begin_holding(window.as_ref(), offset))
+                .flatten();
+            // Released already: nothing is left to hand over, so the window
+            // takes focus as it shows, as at the end of a followed drag.
+            self.set_window_shown(event_loop, id, true, held.is_none());
+            self.sync_geometry(id);
+            if let Some((button, live)) = held.zip(live) {
+                self.live_frame_move = Some(FrameMove {
+                    pointer: from,
+                    window: id,
+                    button,
+                    live,
+                });
+            }
+            // The moves that follow keep the message queue busy, and
+            // `WM_PAINT` waits for an empty one: draw the window's first frame
+            // here, or it stays blank until the pointer rests.
+            #[cfg(target_os = "windows")]
+            self.redraw_if_due(event_loop, id);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (from, window);
+            self.set_window_shown(event_loop, id, true, false);
+        }
+        Ok(())
     }
 
     /// Drives a running window move, and reports whether it took the event.
@@ -413,14 +504,22 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let _ = (event_loop, id, input);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if let Some((session, owner, live)) = self.live_frame_move
-            && session == id
+        if let Some(FrameMove {
+            pointer,
+            window: moving,
+            button: owner,
+            live,
+        }) = self.live_frame_move
+            // The two differ for a window that took a drag over: the pointer
+            // stays with the window that was pressed, while Windows has given
+            // the keyboard to the one it showed.
+            && (pointer == id || (moving == id && matches!(input, InputPayload::Key(_))))
         {
             match input {
                 InputPayload::Pointer(PointerInput { phase, button, .. }) => {
                     match frame_move_step(*phase, *button, owner) {
                         FrameMoveStep::Follow => {
-                            if let Some(window) = self.window(id) {
+                            if let Some(window) = self.window(moving) {
                                 let _ = live.update(window.as_ref());
                             }
                             // Unlike a resize, a move leaves the drawable
@@ -429,9 +528,24 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                             // pointer without a repaint. Only the recorded
                             // geometry has to keep up, for the persisted frame
                             // and for screen coordinates.
-                            self.sync_geometry(id);
+                            self.sync_geometry(moving);
+                            // A drag taken over is the exception: its moves
+                            // keep the queue busy, so both windows are drawn
+                            // from here, at the frame rate.
+                            #[cfg(target_os = "windows")]
+                            if moving != pointer {
+                                self.redraw_if_due(event_loop, moving);
+                                self.redraw_if_due(event_loop, pointer);
+                            }
                         }
-                        FrameMoveStep::Finish => self.end_live_frame_move(event_loop, id),
+                        FrameMoveStep::Finish => {
+                            self.end_live_frame_move(event_loop, id);
+                            // Letting go puts the user on a window that
+                            // took the drag over.
+                            if moving != pointer {
+                                self.focus_window(moving);
+                            }
+                        }
                         FrameMoveStep::Hold => {}
                     }
                     return true;
@@ -443,10 +557,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 // Escape puts the window back, the same way the system move
                 // loop answers it.
                 InputPayload::Key(key) if key.is_pressed() && key.logical.0 == "Escape" => {
-                    if let Some(window) = self.window(id) {
+                    if let Some(window) = self.window(moving) {
                         let _ = live.cancel(window.as_ref());
                     }
-                    self.sync_geometry(id);
+                    self.sync_geometry(moving);
                     self.end_live_frame_move(event_loop, id);
                     return true;
                 }
@@ -456,7 +570,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         false
     }
 
-    /// Ends the window move for `id` if one is running.
+    /// Ends the window move that `id` holds the pointer of, or is moved by,
+    /// if one is running.
     ///
     /// The gesture kept its own events while the window followed it, so the
     /// document is told it ended — otherwise a press it never saw released
@@ -467,13 +582,34 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         event_loop: &dyn ActiveEventLoop,
         id: WindowId,
     ) {
-        if self
+        if let Some(ended) = self
             .live_frame_move
-            .take_if(|(session, _, _)| *session == id)
-            .is_some()
+            .take_if(|held| held.pointer == id || held.window == id)
         {
-            self.dispatch_pointer_cancel(event_loop, id);
-            self.request_redraw(id);
+            self.dispatch_pointer_cancel(event_loop, ended.pointer);
+            self.request_redraw(ended.pointer);
+            self.request_redraw(ended.window);
+        }
+    }
+
+    /// Whether the focus `id` just lost went to the window following its
+    /// pointer. Windows activates a window as it is shown, so a window taking
+    /// a drag over takes focus with it; the drag goes on.
+    pub(in crate::scene_host) fn focus_went_to_follower(&self, id: WindowId) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            self.live_frame_move.as_ref().is_some_and(|held| {
+                held.pointer == id
+                    && held.window != id
+                    && self
+                        .window(held.window)
+                        .is_some_and(|window| window.has_focus())
+            })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = id;
+            false
         }
     }
 
@@ -483,7 +619,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             self.live_frame_move
                 .as_ref()
-                .is_some_and(|(session, _, _)| *session == id)
+                .is_some_and(|held| held.pointer == id)
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -553,7 +689,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                         // the native live-resize path already does.
                         self.sync_geometry(id);
                         #[cfg(target_os = "windows")]
-                        self.redraw_resized(event_loop, id);
+                        self.redraw_if_due(event_loop, id);
                         #[cfg(not(target_os = "windows"))]
                         self.redraw(event_loop, id);
                     }

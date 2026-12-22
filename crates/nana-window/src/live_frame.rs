@@ -218,6 +218,12 @@ impl FrameGrab {
     /// The top-left, top-down origin that puts a `width` x `height` frame
     /// under `(x, y)` at this grab. The vertical offset keeps the cursor
     /// inside the frame when the restored frame is shorter.
+    /// The grab for a frame `width` wide held `(x, y)` from its top-left
+    /// corner.
+    fn offset(width: f64, x: f64, y: f64) -> Self {
+        Self::at(0.0, 0.0, width, x, y)
+    }
+
     fn origin(self, width: f64, height: f64, x: f64, y: f64) -> (f64, f64) {
         let down = self.down.min((height - 1.0).max(0.0));
         (x - self.across * width, y - down)
@@ -239,6 +245,20 @@ impl LiveFrameMove {
             mouse.x,
             -mouse.y,
         ))
+    }
+
+    /// Starts a move with the frame placed so that the point `offset` from
+    /// its top-left corner, in screen points, is under the cursor. For a
+    /// window taking over a gesture that did not start on it.
+    pub fn begin_holding<W: HasWindowHandle + ?Sized>(
+        window: &W,
+        offset: (f64, f64),
+    ) -> Option<Self> {
+        let width = crate::chrome::appkit_movable_window(window)?
+            .frame()
+            .size
+            .width;
+        Self::begin_at(window, FrameGrab::offset(width, offset.0, offset.1))
     }
 
     /// Starts a move with the (just restored) frame placed under the cursor
@@ -417,6 +437,18 @@ impl LiveFrameMove {
             f64::from(mouse.x),
             f64::from(mouse.y),
         ))
+    }
+
+    /// Starts a move with the frame placed so that the point `offset` from
+    /// its top-left corner, in screen pixels, is under the cursor. For a
+    /// window taking over a gesture that did not start on it.
+    pub fn begin_holding<W: HasWindowHandle + ?Sized>(
+        window: &W,
+        offset: (f64, f64),
+    ) -> Option<Self> {
+        let (rect, _) = Self::window_rect_and_cursor(crate::chrome::win32_movable_hwnd(window)?)?;
+        let width = f64::from(rect.right - rect.left);
+        Self::begin_at(window, FrameGrab::offset(width, offset.0, offset.1))
     }
 
     /// Starts a move with the (just restored) frame placed under the cursor

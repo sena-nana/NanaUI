@@ -395,6 +395,8 @@ slots / overlay 组装接口。`mount` 仍用于按 key 构造并销毁缺席组
 
 `header_parts(drag_handle, trailing)` 把标题栏拆成收缩到内容的拖动柄与右侧控件；两者之间的空隙默认透传指针，`header_fill_drag(true)` 会让拖动面伸到右侧控件之前，同时仍把 `trailing` 保持为独立可交互区域。磁吸默认关闭，设置 `snap_targets(IntoProp<Vec<FloatingPaneRect>>)`、`snap_threshold`（默认 10 px）、`snap_gap`（默认 12 px）、`envelope_insets` / `envelope_for_rect` 或 `on_snap_guides` 时启用，也可由 `snap_enabled` 显式开关。拖动和缩放会让外包络吸附到安全区边缘、兄弟矩形的齐边与间隔；`on_snap_guides` 在操作中给出活动的 1 px `SnapGuide`，松开或取消时传入空列表，`snap_guides_overlay(guides)` 提供对应的整舞台指针透传引导线层。
 
+`on_drag_out(area, handler)` 允许标题栏拖动把面板拖出 `area`（例如窗口范围，与 `rect` 同一坐标空间；`None` 时照常夹取）。指针第一次离开它就结束这次拖动：面板停在起点，`on_change` 收不到任何值，`handler` 收到一次 `FloatingDragOut { pointer, grab }`。配合 `WindowHandle::take_held_drag` 即可把面板拖成跟手的独立窗口。`PointerDragged` 的 `window_x` / `window_y` 给出指针在窗口里的逻辑坐标。
+
 ## 扩展控件
 
 | 目标 | 路径 |

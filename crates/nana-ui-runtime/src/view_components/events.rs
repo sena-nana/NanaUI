@@ -96,6 +96,8 @@ pub enum PointerDragPhase {
 /// drag holds the pointer; `dx` / `dy` are the travel from the press point
 /// in logical px as the window measures it, so a node that moves while it is
 /// dragged (a handle following its value) does not change them.
+/// `window_x` / `window_y` are the pointer in the window's logical px, for
+/// asking where on the window it is rather than how far it went.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerDragged {
     pub phase: PointerDragPhase,
@@ -103,6 +105,8 @@ pub struct PointerDragged {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
+    pub window_x: f32,
+    pub window_y: f32,
     pub modifiers: nana_ui_input::InputModifiers,
 }
 

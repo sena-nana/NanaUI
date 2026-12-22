@@ -405,7 +405,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     #[cfg(target_os = "windows")]
-    pub(super) fn redraw_resized(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
+    pub(super) fn redraw_if_due(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
         if !self.can_present(id) || self.startup_holds(id) || self.render_suspended {
             self.request_redraw_urgent(id);
             return;
@@ -790,6 +790,7 @@ pub(super) enum RoutedWindowCommand {
     OpenFileDialog(WindowId),
     SetApplicationIcon,
     Drag(WindowId),
+    TakeHeldDrag(WindowId),
     SetShadow(WindowId),
     SetContentZoom(WindowId),
     SetSizeLimits(WindowId),
@@ -847,6 +848,9 @@ pub(super) fn route_window_command(
         WindowCommand::OpenFileDialog { id, .. } => RoutedWindowCommand::OpenFileDialog(*id),
         WindowCommand::SetApplicationIcon { .. } => RoutedWindowCommand::SetApplicationIcon,
         WindowCommand::Drag(id) if known(*id) => RoutedWindowCommand::Drag(*id),
+        WindowCommand::TakeHeldDrag { id, .. } if known(*id) => {
+            RoutedWindowCommand::TakeHeldDrag(*id)
+        }
         WindowCommand::SetShadow { id, .. } if known(*id) => RoutedWindowCommand::SetShadow(*id),
         WindowCommand::SetContentZoom { id, .. } if known(*id) => {
             RoutedWindowCommand::SetContentZoom(*id)

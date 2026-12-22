@@ -400,6 +400,8 @@ The public identity is `StableNodeId` / `Entity<V>`. Do not depend on the intern
 
 `header_parts(drag_handle, trailing)` splits the header into a shrink-wrapped drag handle and trailing controls; the middle gap passes pointers through by default, while `header_fill_drag(true)` extends the drag surface up to the trailing controls without making them part of it. Magnetic snapping is off until configured by `snap_targets(IntoProp<Vec<FloatingPaneRect>>)`, `snap_threshold` (10 px by default), `snap_gap` (12 px by default), `envelope_insets` / `envelope_for_rect`, or `on_snap_guides`; `snap_enabled` toggles it explicitly. Dragging and resizing snap the pane's composite envelope to safe-area edges, sibling edges, and gap spacing. `on_snap_guides` receives active 1 px `SnapGuide`s during the gesture and an empty list on release or cancel; `snap_guides_overlay(guides)` provides the matching pointer-transparent full-stage guide layer.
 
+`on_drag_out(area, handler)` lets a header drag take the pane out of `area` (such as the window bounds, in the same space as `rect`; while `None` the pane is clamped as usual). The first sample with the pointer outside it ends the drag: the pane stays where the drag began, `on_change` hears nothing, and `handler` gets one `FloatingDragOut { pointer, grab }`. With `WindowHandle::take_held_drag` the panel becomes a window of its own that follows the pointer. `PointerDragged::window_x` / `window_y` give the pointer in the window's logical coordinates.
+
 ## Extension controls
 
 | Goal | Path |

@@ -488,14 +488,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             live.end(window.as_ref());
         }
-        // A window that goes away takes its move with it; the gesture has no
-        // document left to tell.
+        // A window that goes away takes its move with it. A document that
+        // holds the pointer and outlives the moved window is told its gesture
+        // ended; a window that goes away itself has none left to tell.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if self
-            .live_frame_move
-            .is_some_and(|(session, _, _)| session == id)
+        if let Some(held) = self.live_frame_move
+            && (held.pointer == id || held.window == id)
         {
             self.live_frame_move = None;
+            if held.pointer != id {
+                self.dispatch_pointer_cancel(event_loop, held.pointer);
+            }
         }
         // Cleared before `Closed` runs, so a window that callback reopens with the
         // same identity is not treated as closing.
@@ -700,6 +703,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
         visible: bool,
     ) {
+        let focus_on_show = self.settings_of(id).focus_on_show;
+        self.set_window_shown(event_loop, id, visible, focus_on_show);
+    }
+
+    /// [`Self::set_window_visible`] with whether showing takes focus chosen
+    /// by the caller rather than the window's descriptor.
+    pub(in crate::scene_host) fn set_window_shown(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        visible: bool,
+        focus_on_show: bool,
+    ) {
         if visible {
             // The owner may have moved while the popup was hidden.
             self.place_popup(event_loop, id);
@@ -714,7 +730,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         } else {
             return;
         }
-        let focus_on_show = self.settings_of(id).focus_on_show;
         self.mutate_window_visibility(id, |window| {
             set_native_visible(window, visible, focus_on_show)
         });

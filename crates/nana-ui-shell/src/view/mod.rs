@@ -32,7 +32,7 @@ pub use capsule_bar::{
 };
 pub use controls::{app_title_bar, fields, panel, settings_card, sidebar_row};
 pub use floating_pane::{
-    DEFAULT_SNAP_GAP, DEFAULT_SNAP_THRESHOLD, EnvelopeInsets, FloatingPane,
+    DEFAULT_SNAP_GAP, DEFAULT_SNAP_THRESHOLD, EnvelopeInsets, FloatingDragOut, FloatingPane,
     FloatingPaneGeometryMemory, FloatingPaneRect, FloatingPaneStack, FloatingResizeHandles,
     ResizeCorner, ResizeEdges, ResizeHandleInsets, SnapAxis, SnapGuide, SnapGuidesOverlay,
     SnapKind, SnapResult, clamp_rect_with_envelope, floating_pane, floating_resize_handles,

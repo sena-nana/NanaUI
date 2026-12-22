@@ -287,6 +287,8 @@ impl AppContext {
                 y: local_y,
                 dx,
                 dy,
+                window_x: x,
+                window_y: y,
                 modifiers,
             },
         )

@@ -1494,6 +1494,23 @@ pub enum WindowCommand {
     Focus(WindowId),
     /// Start a native window move from the current pointer gesture.
     Drag(WindowId),
+    /// Have `id` take over the pointer button held on `from`: `id` is placed
+    /// so that `grab`, a point in its content logical coordinates, is under
+    /// the cursor, shown if it is hidden, and follows the pointer until the
+    /// button is released, which focuses it. Windows focuses it as soon as
+    /// it is shown; the drag goes on. With no
+    /// button held on `from` (already released) it is only placed and shown.
+    ///
+    /// For a gesture that began as something inside one window and continues
+    /// as a window of its own, such as a panel dragged out of its window.
+    /// Open the new window with `visible: false` so `from` keeps the pointer
+    /// until this arrives. The host follows the pointer on macOS and Windows;
+    /// elsewhere the window is only shown.
+    TakeHeldDrag {
+        id: WindowId,
+        from: WindowId,
+        grab: (f32, f32),
+    },
     /// Change the desktop shadow of an open window. The applied outcome is
     /// reported through the window's presentation, not assumed.
     SetShadow {

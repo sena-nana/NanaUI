@@ -138,6 +138,18 @@ pub fn run_runtime_with<Program: RuntimeProgram>(
 
 pub use nana_ui_renderer::CompositionWork;
 
+/// A running host-driven window move: `window` follows the pointer that
+/// `pointer` holds with `button`. The two differ when a window took over a
+/// drag that began in another ([`WindowCommand::TakeHeldDrag`]).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(Debug, Clone, Copy)]
+struct FrameMove {
+    pointer: WindowId,
+    window: WindowId,
+    button: i16,
+    live: nana_window::LiveFrameMove,
+}
+
 struct WindowContext {
     surface_retry: Option<Instant>,
     surface_generation: u64,
@@ -280,7 +292,7 @@ struct WindowManager<Program: RuntimeProgram> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     live_frame_resize: Option<(WindowId, nana_window::LiveFrameResize)>,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    live_frame_move: Option<(WindowId, i16, nana_window::LiveFrameMove)>,
+    live_frame_move: Option<FrameMove>,
     #[cfg(target_os = "macos")]
     present_transaction_pinned: HashSet<WindowId>,
     #[cfg(target_os = "macos")]

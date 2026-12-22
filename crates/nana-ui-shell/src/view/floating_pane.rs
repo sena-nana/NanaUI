@@ -2037,6 +2037,38 @@ impl BoundsSource {
 }
 
 type RectChangeCallback = Arc<Mutex<Box<dyn FnMut(FloatingPaneRect) + Send + 'static>>>;
+type DragOutCallback = Arc<Mutex<Box<dyn FnMut(FloatingDragOut) + Send + 'static>>>;
+
+/// A header drag that left the area given to [`FloatingPane::on_drag_out`],
+/// in the space of the pane's rect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FloatingDragOut {
+    /// Where the pointer is.
+    pub pointer: (f32, f32),
+    /// Where on the pane it was taken hold of, from the pane's top-left
+    /// corner.
+    pub grab: (f32, f32),
+}
+
+struct DragOut {
+    area: PropSource<Option<LayoutBox>>,
+    handler: DragOutCallback,
+}
+
+impl DragOut {
+    /// What to report if this sample of a drag of the pane from `start` has
+    /// left the area.
+    fn left(&mut self, start: FloatingPaneRect, drag: &PointerDragged) -> Option<FloatingDragOut> {
+        let area = untrack(|| self.area.get())?;
+        let (x, y) = (drag.window_x, drag.window_y);
+        let inside =
+            x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height;
+        (!inside).then_some(FloatingDragOut {
+            pointer: (x, y),
+            grab: (x - drag.dx - start.x, y - drag.dy - start.y),
+        })
+    }
+}
 type SnapGuidesCallback = Arc<Mutex<Box<dyn FnMut(Vec<SnapGuide>) + Send + 'static>>>;
 type EnvelopeResolver =
     Arc<dyn Fn(FloatingPaneRect, LayoutBox) -> EnvelopeInsets + Send + Sync + 'static>;
@@ -2561,6 +2593,7 @@ pub struct FloatingPane {
     content: AnyView,
     content_height: Option<ContentHeight>,
     on_change: Option<RectChangeCallback>,
+    drag_out: Option<DragOut>,
 }
 
 /// Create a [`FloatingPane`] driven by `rect` containing `content`.
@@ -2594,10 +2627,30 @@ pub fn floating_pane<V: IntoView>(rect: Signal<FloatingPaneRect>, content: V) ->
         content: content.into_any(),
         content_height: None,
         on_change: None,
+        drag_out: None,
     }
 }
 
 impl FloatingPane {
+    /// Let a header drag take the pane out of `area`, such as the window's
+    /// bounds, both in the space of the pane's rect (the viewport's). The
+    /// first sample with the pointer outside it ends the drag: the pane is
+    /// left where the drag began, nothing is reported to
+    /// [`Self::on_change`], and `handler` is told once, so the application
+    /// can carry the gesture on elsewhere. While `area` is `None` the pane
+    /// stays clamped to its bounds as usual.
+    pub fn on_drag_out(
+        mut self,
+        area: impl IntoProp<Option<LayoutBox>>,
+        handler: impl FnMut(FloatingDragOut) + Send + 'static,
+    ) -> Self {
+        self.drag_out = Some(DragOut {
+            area: area.into_source(),
+            handler: Arc::new(Mutex::new(Box::new(handler))),
+        });
+        self
+    }
+
     /// Default geometry restored when the header is double-clicked or `Home` is
     /// pressed on a focused resize handle.
     pub fn default_rect(mut self, rect: impl IntoProp<FloatingPaneRect>) -> Self {
@@ -2892,6 +2945,7 @@ impl IntoView for FloatingPane {
             let bounds_drag = Arc::clone(&bounds);
             let snap_reset = snap.clone();
             let snap_drag = snap.clone();
+            let mut drag_out = self.drag_out;
 
             let drag_sizing = if !split_header {
                 DragSurfaceSizing::FullBar
@@ -2935,7 +2989,25 @@ impl IntoView for FloatingPane {
                         }
                     }
                     PointerDragPhase::Moved => {
-                        if let Some(start) = *drag_origin.lock().unwrap() {
+                        let origin = *drag_origin.lock().unwrap();
+                        if let Some(start) = origin {
+                            if let Some(out) = drag_out.as_mut()
+                                && let Some(left) = out.left(start, drag)
+                            {
+                                *drag_origin.lock().unwrap() = None;
+                                *drag_last.lock().unwrap() = None;
+                                snap_drag.emit_guides(Vec::new());
+                                snap_drag.emit_preview(start);
+                                if drag_preview_transform {
+                                    drag_preview.set(None);
+                                } else {
+                                    publish_rect(rect, &drag_cb, start);
+                                }
+                                if let Ok(mut handler) = out.handler.lock() {
+                                    handler(left);
+                                }
+                                return;
+                            }
                             let area = untrack(|| bounds_drag.lock().unwrap().resolve());
                             let raw = FloatingPaneRect::new(
                                 start.x + drag.dx,
@@ -3621,6 +3693,99 @@ mod tests {
         assert_eq!(cx.pointer_target(document, 404.0, 94.0), Some(trailing_id));
         assert_ne!(drag_surface, trailing_wrap);
         assert_eq!(cx.world().parent_id(trailing_id), Some(trailing_wrap));
+    }
+
+    #[test]
+    fn a_header_drag_that_leaves_the_drag_out_area_is_handed_over_once() {
+        use nana_ui_input::PointerPhase;
+        use nana_ui_runtime::HeadlessInput;
+
+        for preview in [true, false] {
+            let document = DocumentId::new(1).unwrap();
+            let mut cx = new_context();
+            let initial = FloatingPaneRect::new(400.0, 200.0, 340.0, 280.0);
+            let rect = signal(initial);
+            let enabled = signal(false);
+            let reported = Arc::new(Mutex::new(Vec::new()));
+            let left = Arc::new(Mutex::new(Vec::new()));
+            let (on_change, on_drag_out) = (Arc::clone(&reported), Arc::clone(&left));
+            cx.mount_view_root(document, move || {
+                let pane = floating_pane(rect, text("Body"))
+                    .viewport((1280.0, 800.0))
+                    .min_size(220.0, 180.0)
+                    .chromeless(true)
+                    .drag_preview_transform(preview)
+                    .on_change(move |next| on_change.lock().unwrap().push(next))
+                    .on_drag_out(
+                        move || {
+                            enabled.get().then_some(LayoutBox {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1280.0,
+                                height: 800.0,
+                            })
+                        },
+                        move |out| on_drag_out.lock().unwrap().push(out),
+                    )
+                    .header_parts(
+                        widget(Stack::row(0.0).with_layout(|l| {
+                            l.width = Some(LengthSpec::Px(110.0));
+                            l.height = Some(LengthSpec::Px(30.0));
+                        })),
+                        widget(Stack::row(0.0)),
+                    )
+                    .header_fill_drag(true);
+                widget(Stack::fill_column(0.0)).children(pane).into_any()
+            })
+            .unwrap();
+            let drag = |cx: &mut AppContext, to: (f32, f32)| {
+                cx.flush_reactive().unwrap();
+                cx.layout_document(document, LayoutViewport::new(1280.0, 800.0))
+                    .unwrap();
+                cx.rebuild_hit_test(document);
+                let at = rect.get_untracked();
+                let press = (at.x + 60.0, at.y + 12.0);
+                let mut input = HeadlessInput::bind(cx, document);
+                input
+                    .pointer(cx, PointerPhase::Down, press.0, press.1)
+                    .unwrap();
+                input.pointer(cx, PointerPhase::Move, to.0, to.1).unwrap();
+                input
+                    .pointer(cx, PointerPhase::Move, to.0 - 20.0, to.1)
+                    .unwrap();
+                input
+                    .pointer(cx, PointerPhase::Up, to.0 - 20.0, to.1)
+                    .unwrap();
+                cx.flush_reactive().unwrap();
+            };
+
+            // Without an area the pane is clamped as usual.
+            drag(&mut cx, (-30.0, 300.0));
+            assert!(left.lock().unwrap().is_empty());
+            assert!(
+                rect.get_untracked().x < initial.x,
+                "preview={preview} rect={:?}",
+                rect.get_untracked()
+            );
+
+            rect.set(initial);
+            reported.lock().unwrap().clear();
+            enabled.set(true);
+            drag(&mut cx, (-30.0, 300.0));
+            assert_eq!(
+                left.lock().unwrap().as_slice(),
+                &[FloatingDragOut {
+                    pointer: (-30.0, 300.0),
+                    grab: (60.0, 12.0),
+                }],
+                "preview={preview}"
+            );
+            assert_eq!(rect.get_untracked(), initial, "preview={preview}");
+            assert!(
+                reported.lock().unwrap().iter().all(|next| *next == initial),
+                "preview={preview}"
+            );
+        }
     }
 
     #[test]

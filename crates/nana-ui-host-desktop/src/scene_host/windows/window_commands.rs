@@ -228,6 +228,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             RoutedWindowCommand::Drag(id) => {
                 let _ = self.begin_window_move(event_loop, id);
             }
+            RoutedWindowCommand::TakeHeldDrag(id) => {
+                let WindowCommand::TakeHeldDrag { from, grab, .. } = command else {
+                    return;
+                };
+                let _ = self.take_held_drag(event_loop, id, from, grab);
+            }
             RoutedWindowCommand::SetShadow(id) => {
                 let WindowCommand::SetShadow { shadow, .. } = command else {
                     return;
@@ -764,6 +770,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
             Control::Command(WindowCommand::Drag(_)) => {
                 self.begin_window_move(event_loop, id)?;
+            }
+            Control::Command(WindowCommand::TakeHeldDrag { from, grab, .. }) => {
+                self.take_held_drag(event_loop, id, from, grab)?;
             }
             Control::Command(WindowCommand::SetMousePassthrough { enabled, .. }) => {
                 self.set_mouse_passthrough_mode(

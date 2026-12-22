@@ -767,6 +767,16 @@ impl WindowHandle {
         self.control(Control::Redraw)
     }
 
+    /// Continues the drag held on `from` as a move of this window; see
+    /// [`WindowCommand::TakeHeldDrag`].
+    pub fn take_held_drag(&self, from: WindowId, grab: (f32, f32)) -> WindowRequest<()> {
+        self.control(Control::Command(WindowCommand::TakeHeldDrag {
+            id: self.id,
+            from,
+            grab,
+        }))
+    }
+
     /// Starts a native drag from the press being handled; the host then ends the
     /// gesture with a pointer `Cancel`. macOS requires a left-button press event.
     pub fn begin_drag(&self) -> WindowRequest<()> {
