@@ -3412,12 +3412,14 @@ mod tests {
             .mount_view_root(document, || {
                 let inspector = entity_ref::<Text>();
                 let empty = entity_ref::<EmptyState>();
-                let mut fixed_inspector = nana_ui_runtime::NodeStyle::default();
-                fixed_inspector.layout = Arc::new(LayoutStyle {
-                    width: Some(LengthSpec::Px(240.0)),
-                    height: Some(LengthSpec::Px(60.0)),
-                    ..LayoutStyle::default()
-                });
+                let fixed_inspector = nana_ui_runtime::NodeStyle {
+                    layout: Arc::new(LayoutStyle {
+                        width: Some(LengthSpec::Px(240.0)),
+                        height: Some(LengthSpec::Px(60.0)),
+                        ..LayoutStyle::default()
+                    }),
+                    ..Default::default()
+                };
                 let view = widget(Stack::row(8.0)).children((
                     widget(EmptyState::new("Stage placeholder")).entity_ref(empty),
                     widget(Button::new("Action")),

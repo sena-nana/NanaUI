@@ -63,7 +63,7 @@ pub enum HostWindowRequest {
     SurfaceInfo(WindowId, u64, Reply<WindowSurfaceInfo>),
 }
 
-pub struct CreateReply(Reply<nana_ui_headless::WindowHandle>, WindowService);
+pub struct CreateReply(Reply<nana_ui_headless::WindowHandle>);
 
 impl CreateReply {
     pub fn finish(self, value: Result<WindowHandle, WindowError>) {
@@ -92,26 +92,12 @@ pub enum Request {
 
 pub struct WindowRequestReceiver {
     receiver: mpsc::Receiver<HeadlessRequest>,
-    service: WindowService,
 }
 
 impl WindowRequestReceiver {
     pub fn try_recv(&self) -> Result<Request, mpsc::TryRecvError> {
         loop {
             let req = self.receiver.try_recv()?;
-            if let Some(converted) = self.convert_request(req) {
-                return Ok(converted);
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn recv_timeout(
-        &self,
-        timeout: std::time::Duration,
-    ) -> Result<Request, mpsc::RecvTimeoutError> {
-        loop {
-            let req = self.receiver.recv_timeout(timeout)?;
             if let Some(converted) = self.convert_request(req) {
                 return Ok(converted);
             }
@@ -139,10 +125,7 @@ impl WindowRequestReceiver {
             HeadlessRequest::ScreenToContentPoint(id, generation, pos, reply) => {
                 Some(Request::ScreenToContentPoint(id, generation, pos, reply))
             }
-            HeadlessRequest::Create(desc, reply) => Some(Request::Create(
-                desc,
-                CreateReply(reply, self.service.clone()),
-            )),
+            HeadlessRequest::Create(desc, reply) => Some(Request::Create(desc, CreateReply(reply))),
             HeadlessRequest::Control(id, generation, control, reply) => {
                 Some(Request::Control(id, generation, control, reply))
             }
@@ -199,7 +182,7 @@ impl WindowService {
     pub(crate) fn channel(wake: Arc<dyn Fn() + Send + Sync>) -> (Self, WindowRequestReceiver) {
         let (inner, receiver) = nana_ui_headless::WindowService::channel(wake);
         let service = Self(inner);
-        (service.clone(), WindowRequestReceiver { receiver, service })
+        (service, WindowRequestReceiver { receiver })
     }
 
     pub fn create_window(&self, descriptor: WindowDescriptor) -> WindowRequest<WindowHandle> {

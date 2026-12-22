@@ -17,5 +17,5 @@ path = "src/lib.rs"
 
 [dependencies]
 i_overlay.workspace = true
-nana-text = { workspace = true, default-features = false }
-nana-ui-core = { workspace = true, default-features = false }
+nana-text.workspace = true
+nana-ui-core.workspace = true

@@ -586,8 +586,10 @@ fn gpu_paint_storage_pays_for_its_own_stops_only() {
     assert_eq!(std::mem::size_of_val(&plain), 192);
     assert_eq!(std::mem::size_of::<QuadPaintData>(), 544);
 
-    let mut gradient = QuadPaintData::default();
-    gradient.flags = PAINT_GRADIENT;
+    let mut gradient = QuadPaintData {
+        flags: PAINT_GRADIENT,
+        ..Default::default()
+    };
     pack_gradient_stops(&mut gradient, &make_stops(2));
     pool.clear();
     rows.clear();
@@ -603,8 +605,10 @@ fn gpu_paint_storage_pays_for_its_own_stops_only() {
     assert_eq!(pool.len() * 4, 56);
     assert_eq!(192 + pool.len() * 4, 248);
 
-    let mut full = QuadPaintData::default();
-    full.flags = PAINT_GRADIENT | PAINT_MASK;
+    let mut full = QuadPaintData {
+        flags: PAINT_GRADIENT | PAINT_MASK,
+        ..Default::default()
+    };
     pack_gradient_stops(&mut full, &make_stops(8));
     pack_mask_stops(&mut full, &make_stops(8));
     pool.clear();
@@ -612,9 +616,11 @@ fn gpu_paint_storage_pays_for_its_own_stops_only() {
     assert_eq!(pool.len(), 8 * 5 + 8 * 2);
     assert_eq!(192 + pool.len() * 4, 416, "no regression at maximum stops");
 
-    let mut polygon = QuadPaintData::default();
-    polygon.flags = PAINT_POLYGON;
-    polygon.polygon_count = 4;
+    let polygon = QuadPaintData {
+        flags: PAINT_POLYGON,
+        polygon_count: 4,
+        ..Default::default()
+    };
     pool.clear();
     rows.clear();
     let first = push_gpu_paint(&polygon, &mut pool, &mut rows);
@@ -640,11 +646,13 @@ fn gpu_paint_storage_pays_for_its_own_stops_only() {
         "no regression at maximum stops plus a polygon clip"
     );
 
-    let mut masked = QuadPaintData::default();
-    masked.flags = PAINT_PRESENTATION_MASK;
-    masked.url_tex_index = 3;
-    masked.presentation0 = [0.25, 1.0, 0.0, 0.0];
-    masked.target0 = [2.0, 3.0, 16.0, 12.0];
+    let masked = QuadPaintData {
+        flags: PAINT_PRESENTATION_MASK,
+        url_tex_index: 3,
+        presentation0: [0.25, 1.0, 0.0, 0.0],
+        target0: [2.0, 3.0, 16.0, 12.0],
+        ..Default::default()
+    };
     rows.clear();
     let first_mask = push_gpu_paint(&masked, &mut pool, &mut rows);
     assert_eq!(first_mask.url_tex_index, 3 | 4);
@@ -723,9 +731,11 @@ fn staged_paints_move_their_headers_and_stops_and_remap_instances() {
             .collect()
     };
     let gradient = |angle: f32, count| {
-        let mut paint = QuadPaintData::default();
-        paint.flags = PAINT_GRADIENT;
-        paint.grad_angle = angle;
+        let mut paint = QuadPaintData {
+            flags: PAINT_GRADIENT,
+            grad_angle: angle,
+            ..Default::default()
+        };
         pack_gradient_stops(&mut paint, &stops(count));
         paint
     };

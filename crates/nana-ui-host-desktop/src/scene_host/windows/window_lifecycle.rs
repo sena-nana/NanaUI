@@ -42,6 +42,8 @@ fn attach_auxiliary(
     nana_window::AuxiliaryWindow::attach(parent, window).map_err(|error| error.to_string())
 }
 
+/// Advance a native window's input endpoint identity without ever reusing it.
+/// This deliberately has the same exhaustion policy as `InputSequencer`.
 pub(super) fn next_input_generation(generation: u64) -> u64 {
     generation
         .checked_add(1)

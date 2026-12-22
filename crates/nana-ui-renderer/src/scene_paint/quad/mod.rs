@@ -1325,13 +1325,13 @@ impl QuadPipelineTarget {
                 paint.polygon_count = ((paint_row_span.start + polygon_start) << 4) | polygon_count;
             }
             if paint.grad_stop_count != 0 {
-                paint.grad_stop_start = (paint.grad_stop_start & 0x7fff_ffff)
-                    + paint_stop_span.start
+                paint.grad_stop_start = ((paint.grad_stop_start & 0x7fff_ffff)
+                    + paint_stop_span.start)
                     | (paint.grad_stop_start & 0x8000_0000);
             }
             if paint.mask_stop_count != 0 {
-                paint.mask_stop_start = (paint.mask_stop_start & 0x7fff_ffff)
-                    + paint_stop_span.start
+                paint.mask_stop_start = ((paint.mask_stop_start & 0x7fff_ffff)
+                    + paint_stop_span.start)
                     | (paint.mask_stop_start & 0x8000_0000);
             }
         }

@@ -58,7 +58,7 @@ pub use nana_gpu::{
     PipelineCacheRefusal, PipelineCacheStore, ResourceBinding, ResourceClass, ResourceSet,
     ResourceTable, RetainedWrites, ShaderInterface, ShaderStage, VertexAttribute,
 };
-#[cfg(feature = "native-export")]
+#[cfg(all(windows, feature = "native-export"))]
 pub use nana_gpu::{
     NATIVE_EXPORT_FORMAT, NATIVE_EXPORT_SLOTS, NativeExportDeferral, NativeExportError,
     NativeExportOutcome, NativeExportPool, NativeExportRetirement, NativeFrameToken,

@@ -1284,7 +1284,7 @@ impl RichTextEditor {
                         position: (x, y),
                     });
                 }
-                2 | _ => {
+                _ => {
                     view.state.dragging = None;
                 }
             }

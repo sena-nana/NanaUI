@@ -361,12 +361,10 @@ pub(super) fn try_blit_cached_dest(
         .backdrop
         .as_ref()
         .is_some_and(BackdropPipeline::needs_backdrop)
-    {
-        if let (Some(pipeline), Some(target)) =
+        && let (Some(pipeline), Some(target)) =
             (core.backdrop.as_ref(), target_res.backdrop.as_mut())
-        {
-            pipeline.finish_frame(target, &core.device, Some(gpu_work));
-        }
+    {
+        pipeline.finish_frame(target, &core.device, Some(gpu_work));
     }
     dest.set_presentation_parameters(&core.queue, frame.presentation_parameters, Some(gpu_work));
     let encode_started = Instant::now();

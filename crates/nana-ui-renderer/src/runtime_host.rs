@@ -843,11 +843,6 @@ impl FrameSchedule {
             .map(|pending| self.pace_deadline(min_interval, now).unwrap_or(pending))
     }
 
-    #[cfg(test)]
-    pub(crate) fn requested_at(&self) -> Option<Instant> {
-        self.requested
-    }
-
     fn armed_deadline(&self, demand: FrameDemand, now: Instant) -> Option<Instant> {
         if self.demand == demand {
             self.deadline

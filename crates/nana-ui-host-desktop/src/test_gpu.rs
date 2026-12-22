@@ -51,87 +51,9 @@ pub(crate) fn lock() -> GpuTestGuard {
     GpuTestGuard
 }
 
-/// Runs an isolated child test binary with a wall-clock timeout so a hung
-/// child never stalls the parent `cargo test` runner.
-pub(crate) fn run_child_with_timeout(test_filter: &str, env_key: &str, env_val: &str) {
-    let exe = std::env::current_exe().expect("locate test executable");
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["--exact", test_filter, "--test-threads=1", "--nocapture"])
-        .env(env_key, env_val)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().expect("spawn isolated test child");
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let stdout_reader = std::thread::spawn(move || {
-        use std::io::Read as _;
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        use std::io::Read as _;
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(format!(
-                    "isolated child test `{test_filter}` timed out after 15s"
-                ));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(format!(
-                    "failed waiting on isolated child test `{test_filter}`: {error}"
-                ));
-            }
-        }
-    };
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
-    match status {
-        Ok(status) => assert!(
-            status.success(),
-            "isolated child test `{test_filter}` failed ({status}):\n{}\n{}",
-            String::from_utf8_lossy(&stdout),
-            String::from_utf8_lossy(&stderr),
-        ),
-        Err(message) => panic!(
-            "{message}:\n{}\n{}",
-            String::from_utf8_lossy(&stdout),
-            String::from_utf8_lossy(&stderr),
-        ),
-    }
-}
-
 use nana_gpu::{
     __framework, GpuContext, GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages,
 };
-
-/// The process-wide test device and queue.
-pub(crate) fn device() -> (wgpu::Device, wgpu::Queue) {
-    let gpu = context();
-    (
-        __framework::device(&gpu).clone(),
-        __framework::queue(&gpu).clone(),
-    )
-}
 
 /// A sampled RGBA8 texture on the test device.
 pub(crate) fn texture(width: u32, height: u32) -> GpuTexture {
@@ -144,24 +66,6 @@ pub(crate) fn texture(width: u32, height: u32) -> GpuTexture {
             usage: GpuTextureUsages::SAMPLED | GpuTextureUsages::COPY_DST,
         })
         .expect("test texture")
-}
-
-/// The texture behind a test view, on the test device.
-pub(crate) fn wrap_view(view: &wgpu::TextureView) -> GpuTexture {
-    __framework::texture_from_wgpu(&context(), view.texture().clone())
-}
-
-/// The process-wide test device adopted again, as a context of its own: its
-/// policy counters and frame slots belong to the calling test alone. Tests
-/// running beside it share [`context`], so a test that counts what its own
-/// frames did, or must not wait on another test's frame, uses this one.
-pub(crate) fn private_context() -> GpuContext {
-    let gpu = context();
-    __framework::adopt(
-        __framework::adapter(&gpu).clone(),
-        __framework::device(&gpu).clone(),
-        __framework::queue(&gpu).clone(),
-    )
 }
 
 /// Process-wide WGPU adapter; keeps `wgpu::Instance` alive until process exit.

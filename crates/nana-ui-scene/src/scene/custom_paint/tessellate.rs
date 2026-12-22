@@ -189,6 +189,7 @@ pub(super) fn tessellate<'a>(contours: impl Iterator<Item = &'a Contour>) -> Opt
         return None;
     }
     let mut int_shape: IntShape<i32> = Vec::with_capacity(contours.len());
+    #[allow(clippy::type_complexity)]
     let mut point_map: HashMap<
         (i32, i32),
         ([usize; 2], [f32; 2]),

@@ -6,10 +6,6 @@ pub(in crate::scene_host) fn content_aspect_ratio(settings: &WindowDescriptor) -
     settings.content_aspect_ratio.map(f64::from)
 }
 
-/// Gap between full surface commits while a live-resize gesture is moving
-/// the frame. One display frame: intermediate steps keep the last drawable
-/// (AppKit may scale it) instead of reconfiguring and laying out every pixel.
-
 impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(in crate::scene_host) fn apply_window_command(
         &mut self,

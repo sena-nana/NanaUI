@@ -9463,10 +9463,10 @@ fn duplicate_run_members_fall_back_and_move_once() {
 
 #[test]
 fn shared_run_under_a_shifted_parent_uses_member_page_origins() {
-    let parent_y = -236.8757629_f32;
+    let parent_y = -236.875_76_f32;
     let row3_y = 92.73069_f32;
     let row4_y = 40.0_f32;
-    let delta_y = 9.6631317_f32;
+    let delta_y = 9.663_132_f32;
     let child_offset = 13.37_f32;
     let mut root = node(1, None, &[2]);
     root.kind = Arc::new(NodeKind::Document);

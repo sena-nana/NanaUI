@@ -2371,8 +2371,7 @@ mod tests {
         });
         let nodes = [Node::Expr(cycle_block)];
         let err = expand_checked(&quote!(rt), &nodes)
-            .err()
-            .expect("cyclic computed in template block must error");
+            .expect_err("cyclic computed in template block must error");
         assert!(err.to_string().contains("cyclic computed"), "{err}");
 
         let warn_block: Expr = syn::parse_quote!({

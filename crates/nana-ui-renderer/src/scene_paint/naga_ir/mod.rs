@@ -614,6 +614,7 @@ pub(in crate::scene_paint) mod tests {
         // No hosted gate needed; all non-chart shaders are compiled unconditionally.
         let out_dir = dir();
         let mut buffers: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        #[allow(clippy::type_complexity)]
         let mut rows: Vec<(Option<&'static str>, u64, String, u8, u32, u32)> = Vec::new();
 
         for program in builtin_programs() {

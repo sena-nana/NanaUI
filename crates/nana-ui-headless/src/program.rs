@@ -231,10 +231,6 @@ impl<Message: Send + 'static> WindowContextTag for HeadlessProgramContext<Messag
 }
 
 impl<Message: Send + 'static> HeadlessProgramContext<Message> {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Host-owned resources form one callback context"
-    )]
     pub fn new(
         window_id: WindowId,
         geometry: WindowGeometry,

@@ -1951,8 +1951,10 @@ impl TextTargetGpu {
         let indices: Vec<u32> = bytemuck::pod_collect_to_vec(&read(&self.indices));
         let color_bytes = read(&self.glyph_colors);
         let words = color_bytes
-            .chunks_exact(COLOR_WORD_BYTES as usize)
-            .map(|word| u32::from_ne_bytes(word.try_into().expect("one word")))
+            .as_chunks::<{ COLOR_WORD_BYTES as usize }>()
+            .0
+            .iter()
+            .map(|word| u32::from_ne_bytes(*word))
             .collect::<Vec<_>>();
         let capacity = self.instance_capacity;
         let mut glyph_colors = vec![[0; 4]; capacity];
@@ -2338,13 +2340,14 @@ impl TextPresentationData {
         (self.polygon_count >= 3).then_some(&self.polygon)
     }
 
+    #[allow(clippy::wrong_self_convention)] // Large enough to pass by reference.
     pub(super) fn to_gpu(&self, polygon_start: u32) -> TextPresentationGpu {
         let polygon_count = self.polygon_count.min(8);
         let packed_polygon_count = if polygon_count >= 3 {
             debug_assert!(polygon_start <= (u32::MAX >> 4));
-            (polygon_start << 4) | u32::from(polygon_count)
+            (polygon_start << 4) | polygon_count
         } else {
-            u32::from(polygon_count)
+            polygon_count
         };
         TextPresentationGpu {
             affine: self.affine,

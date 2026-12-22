@@ -3546,7 +3546,7 @@ mod site_tests {
             patch: &EMPTY_PATCH,
             query: Some(&CONTAINER_Q),
         }];
-        static RULE_MEDIA: [(usize, &'static SheetMediaQuery); 1] = [(0, &DARK_MQ)];
+        static RULE_MEDIA: [(usize, &SheetMediaQuery); 1] = [(0, &DARK_MQ)];
         static SHEET: Sheet = Sheet::with_hot(&RULES, &[], &[], "HotResponsiveMediaUnit", &["box"])
             .with_media(&RULE_MEDIA);
 

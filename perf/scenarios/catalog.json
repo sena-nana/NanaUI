@@ -216,7 +216,7 @@
     },
     {
       "id": "scroll-and-sticky",
-      "source": "crates/nana-ui-scene/tests/scene_contracts/sticky_scroll.rs",
+      "source": "crates/nana-ui/tests/scene_contracts/sticky_scroll.rs",
       "filter": "issue200_sticky",
       "counters": [
         "layout_nodes",
@@ -244,8 +244,8 @@
     },
     {
       "id": "virtualization",
-      "source": "crates/nana-ui-runtime/src/world/tests/incremental_work.rs",
-      "filter": "issue262",
+      "source": "crates/nana-ui-widgets/src/virtualize_retained/tests.rs",
+      "filter": "measured_virtual_list_reads_row_heights_back_and_keeps_the_top_row_in_place",
       "counters": [
         "entities_spawned",
         "entities_despawned",
@@ -270,13 +270,13 @@
     },
     {
       "id": "authoring-parity",
-      "source": "crates/nana-ui-runtime/tests/contracts/view_macro.rs",
+      "source": "crates/nana-ui/tests/ui_contracts/view_macro.rs",
       "filter": "issue204",
       "counters": []
     },
     {
       "id": "native-mixed-inline",
-      "source": "crates/nana-ui-scene/tests/scene_contracts/inline_content.rs",
+      "source": "crates/nana-ui/tests/scene_contracts/inline_content.rs",
       "filter": "paint_and_equal_atomic_metrics_do_not_reflow_the_inline_parent",
       "counters": [
         "inline_reflows",
@@ -310,7 +310,7 @@
     },
     {
       "id": "frame-stack",
-      "source": "crates/nana-ui-scene/tests/deep_tree_stack.rs",
+      "source": "crates/nana-ui/tests/scene_contracts/deep_tree_stack.rs",
       "filter": "a_tree_as_deep_as_allowed_runs_every_frame_pass_on_a_small_stack",
       "counters": []
     }

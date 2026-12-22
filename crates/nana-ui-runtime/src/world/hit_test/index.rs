@@ -614,18 +614,18 @@ impl HitIndex {
             }
         }
         self.root_bounds.set_many(&roots);
-        if let Some(&(first, _, _)) = pending.first() {
-            if pending.iter().all(|&(parent, _, _)| parent == first) {
-                let changes: Vec<_> = pending
-                    .iter()
-                    .map(|&(_, slot, bounds)| (slot, bounds))
-                    .collect();
-                if let Some(node) = self.entries.get_mut(&first) {
-                    node.child_bounds.set_many(&changes);
-                }
-                self.refresh_bounds_of(&[first]);
-                return;
+        if let Some(&(first, _, _)) = pending.first()
+            && pending.iter().all(|&(parent, _, _)| parent == first)
+        {
+            let changes: Vec<_> = pending
+                .iter()
+                .map(|&(_, slot, bounds)| (slot, bounds))
+                .collect();
+            if let Some(node) = self.entries.get_mut(&first) {
+                node.child_bounds.set_many(&changes);
             }
+            self.refresh_bounds_of(&[first]);
+            return;
         }
         let mut by_parent: crate::NodeMap<Vec<(usize, Bounds)>> = crate::NodeMap::default();
         for (parent, slot, bounds) in pending {

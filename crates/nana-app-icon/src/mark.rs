@@ -25,11 +25,15 @@ pub(crate) fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Strin
     let rgba = match info.color_type {
         png::ColorType::Rgba => data.to_vec(),
         png::ColorType::Rgb => data
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|px| [px[0], px[1], px[2], 255])
             .collect(),
         png::ColorType::GrayscaleAlpha => data
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|px| [px[0], px[0], px[0], px[1]])
             .collect(),
         png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
@@ -140,6 +144,7 @@ pub(crate) fn resize_lanczos3_rgba(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blit_rgba_into(
     canvas: &mut [u8],
     canvas_w: u32,
@@ -176,7 +181,7 @@ pub fn rasterize(size: u32) -> Vec<u8> {
         let (w, h, mut rgba) = decode_png_rgba(include_bytes!("../assets/nana.png"))
             .expect("bundled Nana icon must be a valid PNG");
         // Filter in premultiplied space to avoid dark fringes at transparent edges.
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             let alpha = u16::from(px[3]);
             for channel in &mut px[..3] {
                 *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
@@ -192,7 +197,7 @@ pub fn rasterize(size: u32) -> Vec<u8> {
     let width = ((*src_w as f64 * scale).round() as u32).max(1);
     let height = ((*src_h as f64 * scale).round() as u32).max(1);
     let mut resized = resize_lanczos3_rgba(source, *src_w, *src_h, width, height);
-    for px in resized.chunks_exact_mut(4) {
+    for px in resized.as_chunks_mut::<4>().0 {
         let alpha = u32::from(px[3]);
         for channel in &mut px[..3] {
             *channel = if alpha == 0 {

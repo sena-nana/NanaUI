@@ -615,6 +615,7 @@ fn project_sticky_resolved(
     [x, y]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sticky_axis(
     origin: f32,
     size: f32,

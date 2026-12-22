@@ -5,11 +5,10 @@ use nana_ui_core::{CompiledTheme, ThemeAppearance, builtin_theme_arc};
 use nana_ui_headless::{DocumentAccessError, RuntimeDocument};
 use nana_ui_platform::{MaterialEffect, WindowEvent, WindowId};
 use nana_ui_renderer::{
-    CompositionWork, FrameDemand, GpuBackendPolicy, HostFailure, HostTextureBinding,
-    HostTextureRegistry, HostTextureRgba8Format, ResolvedWindowPresentation, RoutedInput,
-    RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate, RuntimeRedraw,
-    SceneGpuRendererRegistry, SceneResourceProducerRegistry, StartupStatus, StartupTakeover,
-    WindowOutputConfig, WindowOutputFrame, WindowOutputStatus,
+    FrameDemand, GpuBackendPolicy, HostFailure, HostTextureBinding, HostTextureRegistry,
+    HostTextureRgba8Format, RoutedInput, RuntimeProgram, RuntimeProgramContext,
+    RuntimeProgramUpdate, SceneGpuRendererRegistry, SceneResourceProducerRegistry, StartupStatus,
+    StartupTakeover, WindowOutputConfig, WindowOutputFrame, WindowOutputStatus,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -566,6 +565,7 @@ impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nana_ui_renderer::{CompositionWork, ResolvedWindowPresentation, RuntimeRedraw};
 
     struct Overlay {
         overlay: WindowId,

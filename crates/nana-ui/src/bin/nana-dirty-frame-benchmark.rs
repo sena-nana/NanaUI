@@ -649,6 +649,7 @@ fn nana_text_shaper() -> NanaTextEngineShaper {
     )))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn measure(
     engine: Engine,
     shape: Shape,

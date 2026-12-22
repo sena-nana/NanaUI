@@ -14,6 +14,7 @@ pub(super) struct VisibilityIndex {
     /// Coalesced primitive ranges owned by a stable origin-only run, keyed
     /// by the run handle, member snapshot and plan pointer that indexed its
     /// offsets. A reused handle with another membership cannot hit this.
+    #[allow(clippy::type_complexity)]
     origin_run_ranges: HashMap<u64, (usize, Arc<[StableNodeId]>, Vec<std::ops::Range<usize>>)>,
     /// Set once the scroll fast path has moved bounds by an offset instead of
     /// re-deriving them, for [`UiScene::audit_retained_projection`].

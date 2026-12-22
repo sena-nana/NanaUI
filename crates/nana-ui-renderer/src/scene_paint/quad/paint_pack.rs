@@ -300,6 +300,7 @@ impl QuadPipeline {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn create_url_bind_group_with(
         &self,
         device: &wgpu::Device,

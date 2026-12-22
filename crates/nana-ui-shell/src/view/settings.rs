@@ -586,7 +586,7 @@ mod tests {
                 (row.label_slot.unwrap(), row.hint_slot.unwrap())
             })
             .unwrap();
-        let assembled = cx_assembled_slot::<crate::settings::SettingsRowAssembled>(&cx, row)
+        let assembled = cx_assembled_slot::<crate::settings::SettingsRowAssembled>(cx, row)
             .copied()
             .unwrap();
         (
@@ -1445,7 +1445,7 @@ mod tests {
                     (row.control.unwrap(), row.trailing)
                 })
                 .unwrap();
-            let copy = cx_assembled_slot::<crate::settings::SettingsRowAssembled>(&cx, row)
+            let copy = cx_assembled_slot::<crate::settings::SettingsRowAssembled>(cx, row)
                 .and_then(|s| s.copy_slot)
                 .unwrap();
             (control, copy, trailing)

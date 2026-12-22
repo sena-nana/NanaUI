@@ -17,17 +17,6 @@ pub(crate) enum DesktopHostWindowRequest {
     Native(WindowId, u64, NativeCallback),
 }
 
-pub(crate) const fn surface_present_mode_from_wgpu(mode: wgpu::PresentMode) -> SurfacePresentMode {
-    match mode {
-        wgpu::PresentMode::AutoVsync => SurfacePresentMode::AutoVsync,
-        wgpu::PresentMode::AutoNoVsync => SurfacePresentMode::AutoNoVsync,
-        wgpu::PresentMode::Fifo => SurfacePresentMode::Fifo,
-        wgpu::PresentMode::FifoRelaxed => SurfacePresentMode::FifoRelaxed,
-        wgpu::PresentMode::Immediate => SurfacePresentMode::Immediate,
-        wgpu::PresentMode::Mailbox => SurfacePresentMode::Mailbox,
-    }
-}
-
 #[cfg(target_os = "windows")]
 pub(crate) const fn surface_present_mode_to_wgpu(mode: SurfacePresentMode) -> wgpu::PresentMode {
     match mode {

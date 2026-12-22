@@ -879,6 +879,7 @@ fn create_pattern_bind_group(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mesh_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,

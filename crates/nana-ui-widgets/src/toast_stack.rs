@@ -1282,7 +1282,7 @@ mod tests {
 
         let gap = ToastRecipe::DEFAULT.stack_gap;
         let as_tall_as_its_toasts = |context: &AppContext| {
-            let shown = ToastStack::shown(&context, stack);
+            let shown = ToastStack::shown(context, stack);
             let heights: f32 = shown
                 .iter()
                 .map(|toast| bounds(context, slot_of(context, *toast)).height)

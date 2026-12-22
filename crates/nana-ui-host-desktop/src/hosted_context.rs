@@ -13,10 +13,10 @@ use nana_ui_renderer::__framework::{
     bootstrapped_device_from_wgpu, bootstrapped_device_into_parts, clamp_surface_extent,
     gpu_power_to_wgpu, instance_descriptor, live_resize_policy_change, on_preferred_backend,
     paint_options_for_surface_profile_raw, pick_adapter_with_capabilities, preferred_alpha_mode,
-    preferred_backend, preferred_live_present_mode, preferred_surface_format_for_adapter,
-    profile_color_space, profile_format, record_surface_hdr, request_shared_device,
-    resolve_surface_profile_with_format_support, resolve_tone_map_headroom, steady_frame_latency,
-    surface_alpha_mode_from_wgpu, surface_present_mode_from_wgpu, surface_size_changed,
+    preferred_backend, preferred_surface_format_for_adapter, profile_color_space, profile_format,
+    record_surface_hdr, request_shared_device, resolve_surface_profile_with_format_support,
+    steady_frame_latency, surface_alpha_mode_from_wgpu, surface_present_mode_from_wgpu,
+    surface_size_changed,
 };
 #[cfg(test)]
 use nana_ui_renderer::__framework::{preferred_surface_format, resolve_surface_profile_internal};
@@ -342,26 +342,6 @@ impl HostedGpuSurface {
     #[cfg(feature = "wgpu-interop")]
     pub fn display_hdr_info(&self) -> wgpu::DisplayHdrInfo {
         self.hdr_info.clone()
-    }
-
-    /// Cached multiplier above SDR reference white that the display can drive.
-    /// Active HDR surfaces without live platform metadata fall back to the
-    /// conservative default HDR budget (`16.0`), while SDR surfaces use `1.0`.
-    /// This is advisory and must never be used as the sole HDR capability test.
-    pub(crate) fn tone_map_headroom(&self) -> f32 {
-        resolve_tone_map_headroom(self.profile, &self.hdr_info)
-    }
-
-    /// Cached SDR reference white in nits.  wgpu only reports it on platforms
-    /// with absolute luminance metadata; the 80-nit fallback matches the
-    /// scRGB convention used by the presentation pipeline and wgpu's HDR
-    /// reference example.
-    pub(crate) fn reference_white_nits(&self) -> f32 {
-        self.hdr_info
-            .luminance
-            .and_then(|luminance| luminance.sdr_white_nits)
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .unwrap_or(80.0)
     }
 
     /// Snapshot the event-cached presentation parameters for the Scene
@@ -1579,11 +1559,12 @@ mod tests {
     use super::dx12_shader_compiler;
     use super::{
         GpuBackendPolicy, SurfacePresentationPolicy, alpha_mode_needs_surface_recreate,
-        live_resize_policy_change, preferred_alpha_mode, preferred_live_present_mode,
-        preferred_surface_format, profile_color_space, profile_format,
-        resolve_surface_profile_internal, resolve_surface_profile_with_format_support,
-        steady_frame_latency, surface_profile_changed, surface_size_changed,
+        live_resize_policy_change, preferred_alpha_mode, preferred_surface_format,
+        profile_color_space, profile_format, resolve_surface_profile_internal,
+        resolve_surface_profile_with_format_support, steady_frame_latency, surface_profile_changed,
+        surface_size_changed,
     };
+    use nana_ui_renderer::__framework::{preferred_live_present_mode, resolve_tone_map_headroom};
     use nana_ui_renderer::SurfaceProfileFallback;
 
     #[cfg(target_os = "windows")]
@@ -2341,11 +2322,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::resolve_tone_map_headroom(hdr_profile, &wgpu::DisplayHdrInfo::default()),
+            resolve_tone_map_headroom(hdr_profile, &wgpu::DisplayHdrInfo::default()),
             16.0
         );
         assert_eq!(
-            super::resolve_tone_map_headroom(wide_fallback, &wgpu::DisplayHdrInfo::default()),
+            resolve_tone_map_headroom(wide_fallback, &wgpu::DisplayHdrInfo::default()),
             1.0
         );
     }

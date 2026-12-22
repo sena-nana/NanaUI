@@ -23,11 +23,10 @@ use nana_ui_runtime::{
 
 use nana_ui_renderer::output::OutputTraceSnapshot;
 use nana_ui_renderer::{
-    CompositionWork, FrameDemand, GpuBackendPolicy, HostFailure, HostTextureRegistry,
-    NativeContentRegion, ResolvedWindowPresentation, RoutedInput, RuntimeProgram,
-    RuntimeProgramContext, RuntimeProgramUpdate, SceneGpuRendererRegistry,
-    SceneResourceProducerRegistry, StartupError, StartupPhase, StartupStatus, StartupTakeover,
-    WindowOutputConfig, WindowOutputFrame, WindowOutputStatus,
+    FrameDemand, GpuBackendPolicy, HostFailure, HostTextureRegistry, NativeContentRegion,
+    RoutedInput, RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate,
+    SceneGpuRendererRegistry, SceneResourceProducerRegistry, StartupError, StartupPhase,
+    StartupStatus, StartupTakeover, WindowOutputConfig, WindowOutputFrame, WindowOutputStatus,
 };
 
 /// The message type a launch shares with the program it builds.
@@ -648,6 +647,7 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nana_ui_renderer::{CompositionWork, ResolvedWindowPresentation};
     use nana_ui_runtime::DocumentId;
 
     const SCENE: SemanticColor = SemanticColor::rgb8(20, 80, 160);

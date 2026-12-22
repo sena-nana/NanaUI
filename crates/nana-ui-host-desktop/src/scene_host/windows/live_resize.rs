@@ -3,8 +3,6 @@
 use super::*;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::winit_input::{FrameMoveStep, PRIMARY_MOUSE_BUTTON, frame_move_step, held_mouse_button};
-#[cfg(any(target_os = "macos", test))]
-use nana_diagnostics::{framework::window as diagnostics_window, metric};
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn uses_host_managed_drag(
@@ -17,8 +15,9 @@ pub(super) fn uses_host_managed_drag(
         || (cfg!(target_os = "macos") && has_underlay)
 }
 
-/// The content aspect ratio of a checked descriptor, for [`LiveSizeMove`].
-
+/// Gap between full surface commits while a live-resize gesture is moving
+/// the frame. One display frame: intermediate steps keep the last drawable
+/// (AppKit may scale it) instead of reconfiguring and laying out every pixel.
 #[cfg(any(target_os = "macos", test))]
 pub(in crate::scene_host) const LIVE_RESIZE_COMMIT_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -89,9 +88,6 @@ pub(in crate::scene_host) fn live_resize_commit_due(
 ) -> bool {
     presented_at.is_none_or(|at| now.saturating_duration_since(at) >= LIVE_RESIZE_COMMIT_INTERVAL)
 }
-
-/// Advance a native window's input endpoint identity without ever reusing it.
-/// This deliberately has the same exhaustion policy as `InputSequencer`.
 
 impl<Program: RuntimeProgram> WindowManager<Program> {
     /// Refreshes the cached window geometry from the live window state and

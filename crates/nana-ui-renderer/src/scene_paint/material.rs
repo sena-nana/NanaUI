@@ -661,7 +661,7 @@ pub(super) fn assert_default_limits_take(device: &wgpu::Device, groups: &[&wgpu:
     );
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let groups = groups.iter().copied().map(Some).collect::<Vec<_>>();
-    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+    let _ = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("material binding budget"),
         bind_group_layouts: &groups,
         immediate_size: 0,

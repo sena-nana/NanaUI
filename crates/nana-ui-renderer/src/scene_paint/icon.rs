@@ -2580,7 +2580,11 @@ mod tests {
         pipeline.upload(&mut target, &device, &queue, 2.0, None);
         let unclipped = draw(&pipeline, &target, &device, &queue);
         assert!(
-            unclipped.chunks_exact(4).any(|pixel| pixel[3] > 0),
+            unclipped
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0),
             "the baseline icon must paint"
         );
 
@@ -2616,7 +2620,9 @@ mod tests {
         let clipped = draw(&pipeline, &target, &device, &queue);
         assert!(
             clipped
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|pixel| pixel[..3].iter().all(|&channel| channel == 0)),
             "a grown clip buffer must rebind before drawing its first new clip row"
         );

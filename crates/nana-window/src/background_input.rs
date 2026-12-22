@@ -5,12 +5,15 @@
 //! `WH_KEYBOARD_LL` / `WH_MOUSE_LL` / `GetForegroundWindow`; macOS
 //! `AXIsProcessTrusted` + `CGEventSourceKeyState` / `NSApplication`).
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+#[cfg(target_os = "windows")]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 
+#[cfg(target_os = "windows")]
+use nana_ui_platform::BackgroundWheelDirection;
 use nana_ui_platform::{
     BackgroundInputCode, BackgroundInputEventSink, BackgroundInputMonitor,
-    BackgroundInputMonitorSupport, BackgroundMouseButton, BackgroundWheelDirection,
-    HeldInputTracker,
+    BackgroundInputMonitorSupport, BackgroundMouseButton, HeldInputTracker,
 };
 
 /// Returns whether the current process owns the OS foreground / active window.

@@ -320,12 +320,8 @@ impl ButtonRecipeDraft {
 
     #[must_use]
     pub fn over(&self, outer: &Self) -> Self {
-        let mut variants = [ButtonVariantDraft::EMPTY; 8];
-        for i in 0..8 {
-            variants[i] = self.variants[i].over(&outer.variants[i]);
-        }
         Self {
-            variants,
+            variants: std::array::from_fn(|i| self.variants[i].over(&outer.variants[i])),
             invalid_border: self.invalid_border.or(outer.invalid_border),
         }
     }

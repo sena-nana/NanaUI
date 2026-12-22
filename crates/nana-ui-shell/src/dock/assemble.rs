@@ -2846,7 +2846,7 @@ mod tests {
     }
 
     fn tab_option_nodes(context: &AppContext, dock: Entity<Dock>) -> Vec<(Arc<str>, StableNodeId)> {
-        let chrome = cx_assembled_slot::<DockChrome>(&context, dock.stable_id())
+        let chrome = cx_assembled_slot::<DockChrome>(context, dock.stable_id())
             .cloned()
             .unwrap();
         let strip = match chrome {

@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nana_ui_platform::{
-    FullscreenMode, MaterialEffect, MaterialFallback, MaterialOutcome, WindowDescriptor,
-    WindowSurfacePreference,
+    FullscreenMode, MaterialEffect, MaterialFallback, MaterialOutcome, WindowSurfacePreference,
 };
 
 pub use nana_ui_headless::program::{
@@ -357,10 +356,6 @@ pub(crate) fn demote_unpresentable(
         return MaterialOutcome::solid(MaterialFallback::NativeMaterialUnavailable);
     }
     applied
-}
-
-pub(crate) fn system_caption(settings: &WindowDescriptor) -> bool {
-    settings.system_caption
 }
 
 #[cfg(test)]

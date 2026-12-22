@@ -339,6 +339,7 @@ impl UiScene {
     /// Emit a painted node's own primitives. The built-in ones, if the
     /// recording asked for them, are already in; they get the path clips,
     /// local transform and opacity active at `draw_default()`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_custom_paint(
         &mut self,
         node: &SceneNodeMeta,

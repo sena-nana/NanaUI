@@ -9312,8 +9312,6 @@ fn putting_a_child_back_where_it_is_or_reparking_it_is_no_work() {
     assert!(context.world().has_pending_work());
 }
 
-/// Assemblers run on every write and re-append their parts in order.
-
 /// Projections that emitted a mutation the world then ignored, on every
 /// projection: each such write bumped the generation of an unchanged tree.
 #[test]

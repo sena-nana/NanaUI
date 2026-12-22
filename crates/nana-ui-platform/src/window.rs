@@ -1389,6 +1389,8 @@ impl WindowGeometry {
     }
 }
 
+// `Open` carries a whole descriptor; commands are rare and never kept in bulk.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowCommand {
     /// Disable native pointer hit testing. Always emits MousePassthroughChanged.

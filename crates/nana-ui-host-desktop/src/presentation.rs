@@ -321,9 +321,11 @@ mod tests {
             CompositionAvailability::Unavailable,
         );
         assert_eq!(explicit.resolved, WindowSurfaceTarget::NativeWindow);
+        // Elsewhere there is no composition target to ask for, so none to
+        // fall back from.
         assert_eq!(
             explicit.fallback,
-            Some(SurfaceTargetFallback::BackendUnavailable)
+            PLATFORM_HAS_COMPOSITION_TARGET.then_some(SurfaceTargetFallback::BackendUnavailable)
         );
     }
 }

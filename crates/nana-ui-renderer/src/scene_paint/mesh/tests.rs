@@ -2591,7 +2591,9 @@ fn path_node_mask_reads_its_non_uniform_scene_map_from_binding_five() {
     let masked = render(&mut pipeline, &mut target, Some(&mask));
     let alpha = |pixels: &[u8], x: usize, y: usize| pixels[(y * 64 + x) * 4 + 3];
     let painted = unmasked
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|pixel| pixel[3] > 0)
         .count();
     assert_eq!(

@@ -6445,7 +6445,9 @@ pub(super) fn readback_rgba(
     device
         .poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(10)),
+            // A software adapter compiles the path shaders inside the draw:
+            // WARP on a CI runner takes about ten seconds for the first one.
+            timeout: Some(std::time::Duration::from_secs(15)),
         })
         .expect("document-order readback poll");
     let mapped = slice

@@ -1915,7 +1915,7 @@ mod tests {
 
     /// The parts `assemble_toast` built for `toast`.
     fn parts_of(context: &AppContext, toast: Entity<Toast>) -> ToastParts {
-        nana_ui_runtime::__framework::cx_assembled_slot::<ToastParts>(&context, toast.stable_id())
+        nana_ui_runtime::__framework::cx_assembled_slot::<ToastParts>(context, toast.stable_id())
             .copied()
             .expect("the toast is assembled")
     }

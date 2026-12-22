@@ -1064,7 +1064,7 @@ mod accessibility_tests {
                 .document
                 .context_mut()
                 .update_component(button, move |btn, _| {
-                    btn.label = format!("Label {i}").into();
+                    btn.label = format!("Label {i}");
                 })
                 .unwrap();
             runtime.prepare_frame(Instant::now()).unwrap();

@@ -203,6 +203,7 @@ impl NodeStore {
 
 /// Core `TextArea` overlay projection commands implemented directly on [`TextEditorOverlayCmd`]
 /// so `TextArea` stays decoupled from `nana-ui-code-editor`.
+#[allow(clippy::enum_variant_names)] // Named after what each one sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextAreaOverlaySyncCmd {
     SetInlays {

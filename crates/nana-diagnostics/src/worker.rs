@@ -497,11 +497,7 @@ pub(crate) fn run(shared: Arc<Shared>, wake_rx: Receiver<()>) {
     let mut next_clock = start;
     let mut replies: Vec<Sender<()>> = Vec::new();
 
-    loop {
-        match wake_rx.recv_timeout(config.poll_interval) {
-            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
+    while let Ok(()) | Err(RecvTimeoutError::Timeout) = wake_rx.recv_timeout(config.poll_interval) {
         while wake_rx.try_recv().is_ok() {}
         // Every `Diagnostics` handle is gone: nobody can ask for a shutdown,
         // so do it now rather than poll forever. The two references left are

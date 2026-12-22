@@ -5373,7 +5373,9 @@ fn extended_linear_authoring_color_uploads_to_the_parallel_table() {
         wgpu::TextureFormat::Rgba16Float,
     );
     let linear_min_red = linear_pixels
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|pixel| super::super::motion::f16_to_f32(u16::from_le_bytes([pixel[0], pixel[1]])))
         .fold(f32::INFINITY, f32::min);
     assert!(
@@ -5439,7 +5441,9 @@ fn reused_linear_color_survives_a_clock_only_update() {
     );
     let min_red = |pixels: &[u8]| {
         pixels
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|pixel| super::super::motion::f16_to_f32(u16::from_le_bytes([pixel[0], pixel[1]])))
             .fold(f32::INFINITY, f32::min)
     };

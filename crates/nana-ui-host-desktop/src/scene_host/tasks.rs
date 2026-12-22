@@ -5,7 +5,7 @@ use std::sync::mpsc::Sender;
 
 use super::schedule;
 
-pub(crate) use nana_ui_headless::tasks::{TaskPool, spawn_detached_task_workers};
+pub(crate) use nana_ui_headless::tasks::TaskPool;
 
 pub(super) fn spawn_task_workers<Message: Send + 'static>(
     message_tx: Sender<Message>,
