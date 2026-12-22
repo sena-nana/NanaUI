@@ -251,6 +251,7 @@ pub(super) struct EntryStore {
     instances: Vec<GlyphInstance>,
     /// 16-byte authoring-color row per glyph arena slot. A packed sRGB own
     /// color occupies its first word; a linear scRGB own color fills all four.
+    /// Empty until a glyph has a color of its own: most text only inherits.
     glyph_colors: Vec<GlyphColorRow>,
     handles: Vec<GlyphAtlasEntryId>,
     /// Free blocks by capacity. Blocks are only ever reused at their own
@@ -309,9 +310,13 @@ impl EntryStore {
         &self.instances[start..start + entry.capacity as usize]
     }
 
+    /// The block's color rows, or none while no glyph in the store has a
+    /// color of its own.
     pub(super) fn glyph_colors(&self, entry: &TextGpuEntry) -> &[GlyphColorRow] {
         let start = entry.block as usize;
-        &self.glyph_colors[start..start + entry.capacity as usize]
+        self.glyph_colors
+            .get(start..start + entry.capacity as usize)
+            .unwrap_or(&[])
     }
 
     /// Point every instance of `id` at `run`. Returns whether anything moved.
@@ -489,7 +494,12 @@ impl EntryStore {
         let entry = self.entries[id as usize].as_ref().expect("building");
         let slot = entry.block as usize + offset as usize;
         self.instances[slot] = instance;
-        self.glyph_colors[slot] = glyph_color;
+        if self.glyph_colors.is_empty() && instance.side_color_words() != 0 {
+            self.glyph_colors.resize(self.instances.len(), [0; 4]);
+        }
+        if let Some(row) = self.glyph_colors.get_mut(slot) {
+            *row = glyph_color;
+        }
         self.handles[slot] = handle;
     }
 
@@ -512,7 +522,9 @@ impl EntryStore {
         let start = entry.block as usize;
         let end = start + entry.capacity as usize;
         self.instances[start + placed as usize..end].fill(GlyphInstance::VACANT);
-        self.glyph_colors[start + placed as usize..end].fill([0; 4]);
+        if let Some(vacated) = self.glyph_colors.get_mut(start + placed as usize..end) {
+            vacated.fill([0; 4]);
+        }
         self.handles[start + placed as usize..end].fill(GlyphAtlasEntryId::STALE);
     }
 
@@ -597,15 +609,21 @@ impl EntryStore {
         }
         let live = self.instances.len() - free;
         let mut instances = Vec::with_capacity(live);
-        let mut glyph_colors = Vec::with_capacity(live);
+        let mut glyph_colors = Vec::new();
         let mut handles = Vec::with_capacity(live);
         for entry in self.entries.iter_mut().flatten() {
             let start = entry.block as usize;
             let end = start + entry.capacity as usize;
             entry.block = instances.len() as u32;
             instances.extend_from_slice(&self.instances[start..end]);
-            glyph_colors.extend_from_slice(&self.glyph_colors[start..end]);
+            if let Some(rows) = self.glyph_colors.get(start..end) {
+                glyph_colors.extend_from_slice(rows);
+            }
             handles.extend_from_slice(&self.handles[start..end]);
+        }
+        // The colored text may be what closed.
+        if instances.iter().all(|glyph| glyph.side_color_words() == 0) {
+            glyph_colors = Vec::new();
         }
         self.instances = instances;
         self.glyph_colors = glyph_colors;
@@ -642,8 +660,9 @@ impl EntryStore {
             self.instances.len() + capacity as usize,
             GlyphInstance::VACANT,
         );
-        self.glyph_colors
-            .resize(self.glyph_colors.len() + capacity as usize, [0; 4]);
+        if !self.glyph_colors.is_empty() {
+            self.glyph_colors.resize(self.instances.len(), [0; 4]);
+        }
         self.handles.resize(
             self.handles.len() + capacity as usize,
             GlyphAtlasEntryId::STALE,

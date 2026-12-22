@@ -47,7 +47,7 @@ use crate::gpu_work::{GpuWorkSink, ManagedBuffer};
 /// Zero is never given out.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-fn next_generation() -> u64 {
+pub(super) fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
@@ -144,8 +144,8 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
     }
 
     /// The rows the buffer holds, from its first; none when nothing in it can
-    /// be relied on. For a family that asks by its rows' own equality, not
-    /// their bytes, whether a frame changed anything: see [`Self::is_current`].
+    /// be relied on.
+    #[cfg(test)]
     pub(super) fn uploaded(&self) -> &[T] {
         &self.uploaded
     }
@@ -172,7 +172,9 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
     }
 
     /// Whether the buffer already holds exactly the frame's rows, byte for
-    /// byte, so a flush that replaces nothing writes nothing.
+    /// byte, so a flush that replaces nothing writes nothing. A frame needs no
+    /// such check: an upload that finds nothing changed says it wrote nothing.
+    #[cfg(test)]
     pub(super) fn is_current(&self) -> bool {
         bytemuck::cast_slice::<T, u8>(&self.pending)
             == bytemuck::cast_slice::<T, u8>(&self.uploaded)
@@ -247,7 +249,13 @@ impl<T: Pod, B> RetainedBuffer<T, B> {
             bytemuck::cast_slice(&self.uploaded),
             bytemuck::cast_slice(&self.pending),
         );
-        self.uploaded.clone_from(&self.pending);
+        if wrote == 0 {
+            // Every row was already there: the buffer holds the frame's rows
+            // and perhaps more, so there is nothing to copy.
+            self.uploaded.truncate(self.pending.len());
+        } else {
+            self.uploaded.clone_from(&self.pending);
+        }
         wrote
     }
 }

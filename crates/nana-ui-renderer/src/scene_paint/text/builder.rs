@@ -103,8 +103,8 @@ pub(super) struct SpanColors {
     pub(super) default: [f32; 4],
     pub(super) default_paint_color: Option<nana_ui_core::PaintColor>,
     /// Identity of the whole mapping, for [`TextGpuEntry::colors`]. Zero for
-    /// solid text, which is the case that may be recoloured without rebuilding
-    /// anything.
+    /// solid text in the run's own colour, which is the case that may be
+    /// recoloured without rebuilding anything.
     pub(super) fingerprint: u64,
 }
 
@@ -149,7 +149,9 @@ impl SpanColors {
         // carry their own colour: a span that happens to paint the default
         // inherits the run row, and would keep inheriting a *different* one
         // after a recolour if this did not notice.
-        let fingerprint = if kept.is_empty() {
+        // An explicit default is carried by the glyphs themselves, spans or
+        // not, so a change of it rebuilds them.
+        let fingerprint = if kept.is_empty() && default_paint_color.is_none() {
             0
         } else {
             let mut hasher = ShapeHasher::default();

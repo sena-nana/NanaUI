@@ -2927,10 +2927,19 @@ fn stage_write(writes: &mut Vec<ArenaWrite>, staged: usize, offset: u32, len: u3
     });
 }
 
+/// Color words one copy re-sends rather than split into two: a copy command
+/// costs far more to record than these bytes do to stage. Text whose color
+/// changes every few glyphs (highlighted code) would otherwise make a copy
+/// for each.
+const COLOR_COPY_GAP: u32 = 64;
+
 /// Stage only the words each glyph selects from the optional authoring-color
 /// buffer. Its first `capacity` words are one packed sRGB color per slot;
-/// after them every slot has a four-word linear scRGB row. Both regions
-/// coalesce contiguous writes, while inherited text adds no bytes.
+/// after them every slot has a four-word linear scRGB row. In both regions a
+/// write runs on across a gap of at most [`COLOR_COPY_GAP`] words, zeros a
+/// slot that does not select them never reads; inherited text adds no bytes.
+///
+/// `colors` is empty when no glyph in the store has a color of its own.
 fn stage_glyph_colors(
     writes: &mut Vec<ArenaWrite>,
     staging: &mut Vec<u32>,
@@ -2939,25 +2948,33 @@ fn stage_glyph_colors(
     instances: &[GlyphInstance],
     colors: &[GlyphColorRow],
 ) {
-    for index in 0..instances.len() {
-        if instances[index].uses_linear_color() || instances[index].side_color_words() == 0 {
-            continue;
-        }
-        stage_write(writes, staging.len(), offset + index as u32, 1);
-        staging.push(colors[index][0]);
+    if colors.is_empty() {
+        return;
     }
-    for index in 0..instances.len() {
-        if !instances[index].uses_linear_color() {
-            continue;
+    let mut stage = |linear: bool, words: u32, base: u32| {
+        // The word after the last one staged, within this block and region.
+        let mut end: Option<u32> = None;
+        for (index, instance) in instances.iter().enumerate() {
+            if instance.side_color_words() == 0 || instance.uses_linear_color() != linear {
+                continue;
+            }
+            let at = base + index as u32 * words;
+            if let Some(end) = end
+                && at - end <= COLOR_COPY_GAP
+            {
+                let gap = at - end;
+                if gap != 0 {
+                    stage_write(writes, staging.len(), end, gap);
+                    staging.resize(staging.len() + gap as usize, 0);
+                }
+            }
+            stage_write(writes, staging.len(), at, words);
+            staging.extend_from_slice(&colors[index][..words as usize]);
+            end = Some(at + words);
         }
-        stage_write(
-            writes,
-            staging.len(),
-            capacity + (offset + index as u32) * 4,
-            4,
-        );
-        staging.extend_from_slice(&colors[index]);
-    }
+    };
+    stage(false, 1, offset);
+    stage(true, 4, capacity + offset * 4);
 }
 
 fn alloc_run_slot(target: &mut TextPipelineTarget) -> usize {

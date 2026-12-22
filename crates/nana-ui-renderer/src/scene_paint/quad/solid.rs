@@ -3,36 +3,28 @@
 use super::paint_pack::{GpuQuadPaint, PaintInternKey, QuadPaintData, push_gpu_paint};
 use super::*;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub(in crate::scene_paint) struct GpuQuadFragment {
-    pub(super) rect: [f32; 4],
-    pub(super) inv_abcd: [f32; 4],
-    pub(super) inv_ef_radius: [f32; 4],
-    pub(super) border_color: [f32; 4],
-    pub(super) border_widths: [f32; 4],
-    pub(super) shadow_color: [f32; 4],
+/// One row of the fragment table: a clip ([`clip_row`]) or a border and
+/// shadow style ([`style_row`]). Kept apart so that quads of different styles
+/// share their clip, and quads of different clips their style.
+pub(in crate::scene_paint) type QuadFragmentRow = [[f32; 4]; 3];
+
+const _: () = assert!(std::mem::size_of::<QuadFragmentRow>() == 48);
+pub(super) type QuadFragmentKey = [u32; 12];
+
+pub(super) fn clip_row(clip: FragmentClip) -> QuadFragmentRow {
+    [
+        clip.rect,
+        clip.inv_abcd,
+        [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius, 0.0],
+    ]
 }
 
-const _: () = assert!(std::mem::size_of::<GpuQuadFragment>() == 96);
-pub(super) type QuadFragmentKey = [u32; 24];
-
-impl GpuQuadFragment {
-    pub(super) fn new(
-        clip: FragmentClip,
-        border_color: [f32; 4],
-        border_widths: [f32; 4],
-        shadow_color: [f32; 4],
-    ) -> Self {
-        Self {
-            rect: clip.rect,
-            inv_abcd: clip.inv_abcd,
-            inv_ef_radius: [clip.inv_ef[0], clip.inv_ef[1], clip.corner_radius, 0.0],
-            border_color,
-            border_widths,
-            shadow_color,
-        }
-    }
+pub(super) fn style_row(
+    border_color: [f32; 4],
+    border_widths: [f32; 4],
+    shadow_color: [f32; 4],
+) -> QuadFragmentRow {
+    [border_color, border_widths, shadow_color]
 }
 
 #[repr(C)]
@@ -53,10 +45,11 @@ pub(in crate::scene_paint) struct SolidInstance {
     pub(super) snap_paint: [u32; 2],
     pub(super) affine_abcd: [f32; 4],
     pub(super) affine_ef: [f32; 4],
-    pub(super) fragment_index: u32,
+    /// The quad's clip row, then its style row, in the fragment table.
+    pub(super) fragment_rows: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<SolidInstance>() == 116);
+const _: () = assert!(std::mem::size_of::<SolidInstance>() == 120);
 
 pub(super) fn collect_shadows(
     primary: Option<ComponentElevation>,
@@ -130,7 +123,7 @@ pub(super) fn intern_paint(
     pending_paint: &mut Vec<GpuQuadPaint>,
     pending_stops: &mut Vec<f32>,
     pending_rows: &mut Vec<[f32; 4]>,
-    paint_intern: &mut HashMap<PaintInternKey, u32>,
+    paint_intern: &mut RowMap<PaintInternKey>,
     paint: QuadPaintData,
 ) -> u32 {
     if pending_paint.is_empty() {
@@ -198,12 +191,10 @@ pub(super) fn push_solid_instance(
     } else {
         [0.0; 4]
     };
-    let fragment_index = target.intern_fragment_slot(GpuQuadFragment::new(
-        fragment_clip,
-        border_top,
-        border_widths,
-        shadow_color,
-    ));
+    let fragment_rows = [
+        target.intern_fragment_row(clip_row(fragment_clip)),
+        target.intern_fragment_row(style_row(border_top, border_widths, shadow_color)),
+    ];
     target.push_instance_row(
         paint_url,
         SolidInstance {
@@ -242,7 +233,7 @@ pub(super) fn push_solid_instance(
                 instance_persp[0],
                 instance_persp[1],
             ],
-            fragment_index,
+            fragment_rows,
         },
     );
 }
@@ -348,7 +339,7 @@ pub(super) const SOLID_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_at
     7 => Uint32x2,
     8 => Float32x4,
     9 => Float32x4,
-    10 => Uint32,
+    10 => Uint32x2,
 );
 
 /// [`solid_pipeline`] with its vertex and fragment stages in modules of their

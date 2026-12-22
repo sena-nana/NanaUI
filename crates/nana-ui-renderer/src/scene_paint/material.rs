@@ -647,3 +647,28 @@ pub(super) fn program_source_at(
     }
     result
 }
+
+/// Whether `device`, held to WebGPU's default limits, takes a pipeline over
+/// `groups`. A layout past a limit is refused when a material first draws,
+/// and the surface or glyphs then quietly paint without it.
+#[cfg(test)]
+pub(super) fn assert_default_limits_take(device: &wgpu::Device, groups: &[&wgpu::BindGroupLayout]) {
+    let default = wgpu::Limits::default().max_storage_buffers_per_shader_stage;
+    assert_eq!(
+        device.limits().max_storage_buffers_per_shader_stage,
+        default,
+        "the test device must have the limit product devices ask for"
+    );
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let groups = groups.iter().copied().map(Some).collect::<Vec<_>>();
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("material binding budget"),
+        bind_group_layouts: &groups,
+        immediate_size: 0,
+    });
+    let error = pollster::block_on(scope.pop());
+    assert!(
+        error.is_none(),
+        "material pipeline layout refused: {error:?}"
+    );
+}

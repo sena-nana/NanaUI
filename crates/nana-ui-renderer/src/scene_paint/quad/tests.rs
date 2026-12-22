@@ -134,13 +134,14 @@ fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
             scene_paint::clip::FragmentClip::PASS,
         );
     }
-    assert_eq!(target.fragments.pending().len(), 1);
+    // One clip row and one style row.
+    assert_eq!(target.fragments.pending().len(), 2);
     assert!(
         target
             .instances
             .pending()
             .iter()
-            .all(|instance| instance.fragment_index == 0)
+            .all(|instance| instance.fragment_rows == [0, 1])
     );
     pipeline.upload(
         &mut target,
@@ -168,7 +169,8 @@ fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
             clip,
         );
     }
-    assert_eq!(target.fragments.pending().len(), 6);
+    // Six clips and the style they share.
+    assert_eq!(target.fragments.pending().len(), 7);
     let growth_work = GpuWorkSink::new();
     pipeline.upload(
         &mut target,
@@ -182,10 +184,10 @@ fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
     assert!(
         growth_work.buffer_events().iter().any(|event| matches!(
             event,
-            BufferEvent::Replace { label, size: 768 }
+            BufferEvent::Replace { label, size: 384 }
                 if *label == "nana-ui.scene.quad.fragments"
         )),
-        "six clips must grow the quad clip pool to eight rows"
+        "seven rows must grow the fragment table to eight"
     );
     assert_ne!(target.fallback_bind_group, before_growth);
 
@@ -206,7 +208,7 @@ fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
         if work.buffer_events().iter().any(|event| {
             matches!(
                 event,
-                BufferEvent::Replace { label, size: 384 }
+                BufferEvent::Replace { label, size: 192 }
                     if *label == "nana-ui.scene.quad.fragments"
             )
         }) {
@@ -215,7 +217,7 @@ fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
             break;
         }
     }
-    assert!(shrank, "idle quad clip pool must return to four rows");
+    assert!(shrank, "idle fragment table must return to four rows");
 
     target.begin_frame(1.0);
     push_plain_quad(
@@ -236,8 +238,8 @@ fn shared_quad_clips_deduplicate_grow_rebind_and_shrink() {
         1.0,
         None,
     );
-    assert_eq!(target.fragments.pending().len(), 1);
-    assert_eq!(target.instances.pending()[0].fragment_index, 0);
+    assert_eq!(target.fragments.pending().len(), 2);
+    assert_eq!(target.instances.pending()[0].fragment_rows, [0, 1]);
 }
 
 #[test]
@@ -280,24 +282,25 @@ fn staged_quad_clips_deduplicate_relocate_and_remap_instances() {
     );
     let first = target.commit_stage(QuadBucketSpan::default());
     assert_eq!(first.fragments.start, 0);
-    assert_eq!(first.fragments.len, 1);
-    assert_eq!(first.fragments.cap, 1);
+    assert_eq!(first.fragments.len, 2);
+    assert_eq!(first.fragments.cap, 2);
     assert!(
         target.instances.pending()[..2]
             .iter()
-            .all(|instance| instance.fragment_index == 0)
+            .all(|instance| instance.fragment_rows == [0, 1])
     );
 
     target.begin_stage();
     push(&mut target, &mut pipeline, 0.0, clip(10.0));
     push(&mut target, &mut pipeline, 8.0, clip(20.0));
     let second = target.commit_stage(first);
-    assert_eq!(second.fragments.start, 1);
-    assert_eq!(second.fragments.len, 2);
-    assert_eq!(second.fragments.cap, 2);
+    // Two clips and their one style outgrow the first commit's two rows.
+    assert_eq!(second.fragments.start, 2);
+    assert_eq!(second.fragments.len, 3);
+    assert_eq!(second.fragments.cap, 4);
     let start = second.instances.start as usize;
-    assert_eq!(target.instances.pending()[start].fragment_index, 1);
-    assert_eq!(target.instances.pending()[start + 1].fragment_index, 2);
+    assert_eq!(target.instances.pending()[start].fragment_rows, [2, 3]);
+    assert_eq!(target.instances.pending()[start + 1].fragment_rows, [4, 3]);
 
     target.release_bucket(second);
     target.begin_stage();
@@ -305,8 +308,8 @@ fn staged_quad_clips_deduplicate_relocate_and_remap_instances() {
     let third = target.commit_stage(QuadBucketSpan::default());
     assert_eq!(third.fragments.start, 0);
     assert_eq!(
-        target.instances.pending()[third.instances.start as usize].fragment_index,
-        0
+        target.instances.pending()[third.instances.start as usize].fragment_rows,
+        [0, 1]
     );
 }
 
@@ -508,46 +511,46 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
     }
     step("shared idle window elapsed", frame(0, 0, None, None));
 
-    // 116-byte instances; 192-byte paint rows plus separate stop, shared vec4
+    // 120-byte instances; 192-byte paint rows plus separate stop, shared vec4
     // row and fragment tables, with the first paint row reserved.
     let expected = [
-        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/29696 0+1508; write paint/3072 0+768; write paint/128 0+120; write paint/384 0+96",
+        "first: write uniforms/80 0+80; replace nana-ui.scene.quad.paint_stops 128; write instances/30720 0+1560; write paint/3072 0+768; write paint/128 0+120; write paint/192 0+96",
         "same: ",
-        "one instance: write instances/29696 576+64",
+        "one instance: write instances/30720 576+64",
         "one paint row: write paint/3072 384+64",
         // A frame without quads writes nothing and forgets nothing.
         "empty: ",
         "after empty: ",
-        "instances grow: replace nana-ui.scene.quad.instances 59392; \
-         write instances/59392 0+35148; write paint/3072 384+64",
+        "instances grow: replace nana-ui.scene.quad.instances 61440; \
+         write instances/61440 0+36360; write paint/3072 384+64",
         "paint grows: replace nana-ui.scene.quad.paint 6144; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/59392 35136+1984; write paint/6144 0+4032; write paint/1024 0+800",
-        "both grow: replace nana-ui.scene.quad.instances 237568; \
+         write instances/61440 36352+2048; write paint/6144 0+4032; write paint/1024 0+800",
+        "both grow: replace nana-ui.scene.quad.instances 245760; \
          replace nana-ui.scene.quad.paint 12288; \
          replace nana-ui.scene.quad.paint_stops 2048; \
-         write instances/237568 0+236640; write paint/12288 0+7872; write paint/2048 0+1600",
-        "smaller: write instances/237568 11584+2304",
+         write instances/245760 0+244800; write paint/12288 0+7872; write paint/2048 0+1600",
+        "smaller: write instances/245760 11968+2432",
         // All three buffers are brought to fit together.
-        "window elapsed: replace nana-ui.scene.quad.instances 29696; \
+        "window elapsed: replace nana-ui.scene.quad.instances 30720; \
          replace nana-ui.scene.quad.paint 6144; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/29696 0+13920; write paint/6144 0+4032; write paint/1024 0+800",
+         write instances/30720 0+14400; write paint/6144 0+4032; write paint/1024 0+800",
         "settled: ",
-        "grown again: replace nana-ui.scene.quad.instances 59392; \
-         write instances/59392 0+37120",
+        "grown again: replace nana-ui.scene.quad.instances 61440; \
+         write instances/61440 0+38400",
         // Back to all floors, without a write.
-        "idle window elapsed: replace nana-ui.scene.quad.instances 29696; \
+        "idle window elapsed: replace nana-ui.scene.quad.instances 30720; \
          replace nana-ui.scene.quad.paint 3072; \
          replace nana-ui.scene.quad.paint_stops 64",
         "after idle: replace nana-ui.scene.quad.paint_stops 128; \
-         write instances/29696 0+1508; write paint/3072 0+768; write paint/128 0+120",
-        "both grow again: replace nana-ui.scene.quad.instances 237568; \
+         write instances/30720 0+1560; write paint/3072 0+768; write paint/128 0+120",
+        "both grow again: replace nana-ui.scene.quad.instances 245760; \
          replace nana-ui.scene.quad.paint 12288; \
          replace nana-ui.scene.quad.paint_stops 2048; \
-         write instances/237568 0+236640; write paint/12288 0+7872; write paint/2048 0+1600",
-        "instances oversized: write instances/237568 11584+4656",
-        "paint oversized: write instances/237568 11584+162764",
+         write instances/245760 0+244800; write paint/12288 0+7872; write paint/2048 0+1600",
+        "instances oversized: write instances/245760 11968+4800",
+        "paint oversized: write instances/245760 11968+168392",
         // Only the paint buffers are off their fit by now, and it was the
         // instances that started the count.
         "shared window elapsed: replace nana-ui.scene.quad.paint 3072; \
@@ -555,9 +558,9 @@ fn the_instance_and_paint_buffers_are_replaced_and_written_only_as_frames_need()
          write paint/3072 0+768; write paint/128 0+120",
         "paint grows alone: replace nana-ui.scene.quad.paint 6144; \
          replace nana-ui.scene.quad.paint_stops 1024; \
-         write instances/237568 1152+2304; write paint/6144 0+4032; write paint/1024 0+800",
-        "instances settle: replace nana-ui.scene.quad.instances 29696; \
-         write instances/29696 0+3480",
+         write instances/245760 1152+2432; write paint/6144 0+4032; write paint/1024 0+800",
+        "instances settle: replace nana-ui.scene.quad.instances 30720; \
+         write instances/30720 0+3600",
         "shared idle window elapsed: replace nana-ui.scene.quad.paint 3072; \
          replace nana-ui.scene.quad.paint_stops 64",
     ];
@@ -669,49 +672,39 @@ fn gpu_paint_storage_pays_for_its_own_stops_only() {
     );
 }
 
+/// Quads share a clip row whatever their borders, and a style row whatever
+/// their clips: a list whose every border differs still holds one clip.
 #[test]
-fn quad_fragment_styles_deduplicate_without_worst_case_growth() {
+fn quad_clips_and_styles_are_shared_apart() {
     let (device, _) = quad_paint_test_device();
     let pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut target = pipeline.new_target(&device);
-    assert_eq!(std::mem::size_of::<SolidInstance>(), 116);
-    assert_eq!(std::mem::size_of::<GpuQuadFragment>(), 96);
-    assert_eq!(
-        116 + 96,
-        164 + 48,
-        "one unique clip/style pair occupies the same bytes as before"
-    );
-    assert_eq!(
-        100 * 116 + 96,
-        11_696,
-        "100 quads sharing one fragment record"
-    );
-    assert!(
-        11_696 * 100 < 16_448 * 100,
-        "shared styles must beat the former 164 B instance plus 48 B clip"
-    );
-
     target.begin_frame(1.0);
-    let mut clip = scene_paint::clip::FragmentClip::PASS;
-    clip.rect = [4.0, 8.0, 200.0, 120.0];
-    let first = GpuQuadFragment::new(clip, [0.2, 0.4, 0.8, 1.0], [2.0; 4], [0.0; 4]);
-    let second = GpuQuadFragment::new(clip, [0.2, 0.4, 0.8, 1.0], [3.0; 4], [0.0; 4]);
-    let third = GpuQuadFragment::new(clip, [0.2, 0.4, 0.8, 1.0], [2.0; 4], [0.1, 0.2, 0.3, 0.4]);
-    let a = target.intern_fragment_slot(first);
-    let a_again = target.intern_fragment_slot(first);
-    let b = target.intern_fragment_slot(second);
-    let c = target.intern_fragment_slot(third);
-    assert_eq!(a, a_again);
-    assert_ne!(a, b, "a border-width change gets its own fragment");
-    assert_ne!(a, c, "a shadow-color change gets its own fragment");
+    let clip = |x: f32| {
+        let mut clip = scene_paint::clip::FragmentClip::PASS;
+        clip.rect = [x, 8.0, 200.0, 120.0];
+        clip_row(clip)
+    };
+    let blue = [0.2, 0.4, 0.8, 1.0];
+    let shadow = [0.1, 0.2, 0.3, 0.4];
+    let shared_clip = target.intern_fragment_row(clip(4.0));
+    let style = target.intern_fragment_row(style_row(blue, [2.0; 4], [0.0; 4]));
+    let wider = target.intern_fragment_row(style_row(blue, [3.0; 4], [0.0; 4]));
+    let shadowed = target.intern_fragment_row(style_row(blue, [2.0; 4], shadow));
+    let other_clip = target.intern_fragment_row(clip(5.0));
     assert_eq!(
-        target.fragments.pending()[a as usize].border_widths,
-        [2.0; 4]
+        [shared_clip, style, wider, shadowed, other_clip],
+        [0, 1, 2, 3, 4],
+        "each distinct clip or style is a row of its own"
     );
+    assert_eq!(target.intern_fragment_row(clip(4.0)), shared_clip);
     assert_eq!(
-        target.fragments.pending()[c as usize].shadow_color,
-        [0.1, 0.2, 0.3, 0.4]
+        target.intern_fragment_row(style_row(blue, [2.0; 4], [0.0; 4])),
+        style
     );
+    assert_eq!(target.fragments.pending().len(), 5);
+    assert_eq!(target.fragments.pending()[wider as usize][1], [3.0; 4]);
+    assert_eq!(target.fragments.pending()[shadowed as usize][2], shadow);
 }
 
 #[test]
@@ -2301,4 +2294,20 @@ fn alpha_split_png_data_url() -> String {
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
+}
+
+#[test]
+fn a_surface_material_fits_the_default_binding_limits() {
+    let (device, _) = quad_paint_test_device();
+    let pipeline = QuadPipeline::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let material = &pipeline.material_device.layout;
+    scene_paint::material::assert_default_limits_take(
+        &device,
+        &[
+            &pipeline.bind_layout,
+            &pipeline.motion_layout,
+            material,
+            material,
+        ],
+    );
 }

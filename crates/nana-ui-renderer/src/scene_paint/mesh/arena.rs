@@ -172,6 +172,9 @@ pub(super) struct PathSlot {
     /// Packed linear straight-alpha rows for this mesh's distinct vertex
     /// colours, first use first: what `append_retained` copies to the arena.
     pub(super) palette: Vec<[f32; 4]>,
+    /// Which palette row each vertex uses, as runs of vertices sharing one,
+    /// so writing the slot again neither converts nor looks up a colour.
+    pub(super) color_runs: Vec<ColorRun>,
     pub(super) first_index: u32,
     pub(super) index_count: u32,
     /// The last frame that drew it.
@@ -506,7 +509,7 @@ impl PathBuffers {
         let id = self.next_slot;
         self.next_slot += 1;
         let (_, vertex_count, index_count) = probe;
-        let palette = vertex_color_palette(mesh);
+        let (palette, color_runs) = vertex_color_palette(mesh);
         let color_count = palette.len() as u32;
         self.slots.insert(
             id,
@@ -519,6 +522,7 @@ impl PathBuffers {
                 first_color: self.color_end,
                 color_count,
                 palette,
+                color_runs,
                 first_index: self.index_end,
                 index_count,
                 frame: self.frame,
@@ -766,30 +770,15 @@ impl PathBuffers {
         rebind |= self
             .gradient_stops
             .resize(device, gpu_work, stops, Resize::GrowOnly);
-        let headers_dirty = self.gradients.pending() != self.gradients.uploaded();
-        let spaces_dirty = self.gradient_spaces.pending() != self.gradient_spaces.uploaded();
-        let stops_dirty = self.gradient_stops.pending() != self.gradient_stops.uploaded();
-        if headers_dirty {
-            self.gradients.upload(queue, gpu_work);
-        }
-        if spaces_dirty {
-            self.gradient_spaces.upload(queue, gpu_work);
-        }
-        if stops_dirty {
-            self.gradient_stops.upload(queue, gpu_work);
-        }
+        let mut wrote = self.gradients.upload(queue, gpu_work)
+            + self.gradient_spaces.upload(queue, gpu_work)
+            + self.gradient_stops.upload(queue, gpu_work);
         self.instances
             .resize(device, gpu_work, instances, Resize::GrowOnly);
-        let insts_dirty = self.instances.pending() != self.instances.uploaded();
-        if insts_dirty {
-            self.instances.upload(queue, gpu_work);
-        }
+        wrote += self.instances.upload(queue, gpu_work);
         let had_unwritten = !self.unwritten.is_empty() || self.rewrite;
         rebind |= self.upload_arena(device, queue, gpu_work);
-        (
-            rebind,
-            headers_dirty || spaces_dirty || stops_dirty || insts_dirty || had_unwritten,
-        )
+        (rebind, wrote != 0 || had_unwritten)
     }
 
     /// Returns whether a buffer the bind group names (a gradient table or the
@@ -817,22 +806,12 @@ impl PathBuffers {
             .gradient_spaces
             .resize(device, gpu_work, spaces, resize);
         rebind |= self.gradient_stops.resize(device, gpu_work, stops, resize);
-        // Each table by its rows' own equality, as it always was: a zero
-        // that changed sign is not sent.
-        if self.gradients.pending() != self.gradients.uploaded() {
-            self.gradients.upload(queue, gpu_work);
-        }
-        if self.gradient_spaces.pending() != self.gradient_spaces.uploaded() {
-            self.gradient_spaces.upload(queue, gpu_work);
-        }
-        if self.gradient_stops.pending() != self.gradient_stops.uploaded() {
-            self.gradient_stops.upload(queue, gpu_work);
-        }
+        self.gradients.upload(queue, gpu_work);
+        self.gradient_spaces.upload(queue, gpu_work);
+        self.gradient_stops.upload(queue, gpu_work);
         rebind |= self.upload_arena(device, queue, gpu_work);
         self.instances.resize(device, gpu_work, instances, resize);
-        if self.instances.pending() != self.instances.uploaded() {
-            self.instances.upload(queue, gpu_work);
-        }
+        self.instances.upload(queue, gpu_work);
         rebind
     }
 
@@ -1114,27 +1093,45 @@ fn packed_vertex_color(paint: Option<[f32; 4]>, color: [f32; 4]) -> [f32; 4] {
     }
 }
 
-/// `mesh`'s distinct vertex colours, one packed row each in first-use order.
-fn vertex_color_palette(mesh: &nana_ui_scene::PathMesh) -> Vec<[f32; 4]> {
+/// `len` vertices in a row using palette row `row`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ColorRun {
+    pub(super) len: u32,
+    pub(super) row: u32,
+}
+
+/// `mesh`'s distinct vertex colours, one packed row each in first-use order,
+/// and the row each vertex uses.
+fn vertex_color_palette(mesh: &nana_ui_scene::PathMesh) -> (Vec<[f32; 4]>, Vec<ColorRun>) {
     let paint = mesh.paint_color.map(pack_paint_color);
-    let mut index: HashMap<[u32; 4], u32> = HashMap::new();
+    let mut index: RowMap<[u32; 4]> = RowMap::default();
     let mut palette: Vec<[f32; 4]> = Vec::new();
-    let mut last = ([f32::NAN; 4], [0u32; 4]);
+    let mut runs: Vec<ColorRun> = Vec::new();
+    let mut last = [f32::NAN; 4];
     for vertex in &mesh.vertices {
         // A mesh is mostly one colour: convert it to linear once, not
         // three `powf`s a vertex.
-        if vertex.color == last.0 {
+        if vertex.color == last
+            && let Some(run) = runs.last_mut()
+        {
+            run.len += 1;
             continue;
         }
+        last = vertex.color;
         let packed = packed_vertex_color(paint, vertex.color);
-        last = (vertex.color, packed.map(f32::to_bits));
-        index.entry(last.1).or_insert_with(|| {
-            let row = palette.len() as u32;
+        let row = *index.entry(packed.map(f32::to_bits)).or_insert_with(|| {
             palette.push(packed);
-            row
+            palette.len() as u32 - 1
         });
+        match runs.last_mut() {
+            Some(run) if run.row == row => run.len += 1,
+            _ => runs.push(ColorRun { len: 1, row }),
+        }
     }
-    palette
+    // Slots outlive the frame that placed them.
+    palette.shrink_to_fit();
+    runs.shrink_to_fit();
+    (palette, runs)
 }
 
 /// `slot`'s mesh as the arena holds it: vertices node-local, their colour
@@ -1149,27 +1146,21 @@ fn append_retained(
     indices: &mut Vec<u32>,
 ) {
     let mesh = &slot.mesh;
-    let paint = mesh.paint_color.map(pack_paint_color);
-    let rows: HashMap<[u32; 4], u32> = slot
-        .palette
-        .iter()
-        .enumerate()
-        .map(|(row, color)| (color.map(f32::to_bits), row as u32))
-        .collect();
-    let mut last = ([f32::NAN; 4], 0u32);
-    for vertex in &mesh.vertices {
-        if vertex.color != last.0 {
-            let packed = packed_vertex_color(paint, vertex.color).map(f32::to_bits);
-            last = (vertex.color, rows[&packed]);
-        }
-        vertices.push(GpuPathVertex {
+    let mut rest = mesh.vertices.as_slice();
+    vertices.reserve(rest.len());
+    for run in &slot.color_runs {
+        let (run_vertices, after) = rest.split_at(run.len as usize);
+        rest = after;
+        let color_index = first_color + run.row;
+        vertices.extend(run_vertices.iter().map(|vertex| GpuPathVertex {
             position: vertex.position,
             extrude: vertex.extrude,
             paint_pos: vertex.paint_pos,
             coverage: vertex.coverage,
-            color_index: first_color + last.1,
-        });
+            color_index,
+        }));
     }
+    debug_assert!(rest.is_empty(), "the runs cover every vertex");
     colors.extend_from_slice(&slot.palette);
     indices.extend(mesh.indices.iter().map(|index| first_vertex + index));
 }

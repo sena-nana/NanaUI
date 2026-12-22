@@ -12,6 +12,7 @@ use super::{
     clip::{FragmentClip, LogicalRect},
     color::{orthographic_scaled, pack_linear, pack_paint_color, with_opacity},
     retained_buffer::RetainedBuffer,
+    row_hash::RowMap,
     util::{BufferKind, CapacityPolicy, IdleDecay, Realloc, Resize, ShadowUniform, Slack},
 };
 use crate::{PhysicalRect, gpu_work::ManagedBuffer};

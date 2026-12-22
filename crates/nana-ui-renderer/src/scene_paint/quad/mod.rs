@@ -18,6 +18,7 @@ use super::{
         stops_interpolate_in_srgb,
     },
     retained_buffer::{BufferSpan, RetainedBuffer, SpanArena},
+    row_hash::RowMap,
     url_texture_cache::{Demand, LayerDemand, UrlTextureCache, cache_key},
     util::{BufferKind, CapacityPolicy, Realloc, Resize, ShadowUniform, Slack},
 };
@@ -59,7 +60,7 @@ pub(super) const PAINT_ROWS: BufferKind = BufferKind::storage(
 );
 pub(super) const FRAGMENTS: BufferKind = BufferKind::storage(
     "nana-ui.scene.quad.fragments",
-    std::mem::size_of::<GpuQuadFragment>() as u64,
+    std::mem::size_of::<QuadFragmentRow>() as u64,
 );
 /// The instance buffer and the three paint tables share one shrink window,
 /// counted while any is oversized. When it elapses they are snapped to their
@@ -142,7 +143,7 @@ pub(super) fn quad_layout_key() -> u64 {
             LogicalBindingType::StorageBuffer { read_only: true },
             QUAD_FRAGMENT,
         )
-        .min_size(std::mem::size_of::<GpuQuadFragment>() as u64),
+        .min_size(std::mem::size_of::<QuadFragmentRow>() as u64),
     ])
     .expect("quad table")
     .layout_key()
@@ -167,9 +168,9 @@ pub(super) struct QuadStage {
     pub(super) urls: Vec<Option<String>>,
     pub(super) materials: Vec<(u64, u64, bool)>,
     pub(super) paints: Vec<QuadPaintData>,
-    pub(super) paint_intern: HashMap<PaintInternKey, u32>,
-    pub(super) fragments: Vec<GpuQuadFragment>,
-    pub(super) fragment_intern: HashMap<QuadFragmentKey, u32>,
+    pub(super) paint_intern: RowMap<PaintInternKey>,
+    pub(super) fragments: Vec<QuadFragmentRow>,
+    pub(super) fragment_intern: RowMap<QuadFragmentKey>,
     pub(super) paint_rows: Vec<[f32; 4]>,
 }
 
@@ -314,7 +315,7 @@ impl QuadPipeline {
                     LogicalBindingType::StorageBuffer { read_only: true },
                     QUAD_FRAGMENT,
                 )
-                .min_size(std::mem::size_of::<GpuQuadFragment>() as u64),
+                .min_size(std::mem::size_of::<QuadFragmentRow>() as u64),
             ])
             .expect("quad logical resource table is valid")
             .for_generation(policy.generation());
@@ -390,7 +391,7 @@ impl QuadPipeline {
                             ty: wgpu::BufferBindingType::Storage { read_only: true },
                             has_dynamic_offset: false,
                             min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
-                                GpuQuadFragment,
+                                QuadFragmentRow,
                             >()
                                 as u64),
                         },
@@ -433,6 +434,7 @@ impl QuadPipeline {
             RetainedBuffer::new(device, FRAGMENTS, FRAGMENT_CAPACITY, Realloc::Recorded);
         let instances =
             RetainedBuffer::new(device, INSTANCES, INSTANCE_CAPACITY, Realloc::Recorded);
+        let binding_generation = super::retained_buffer::next_generation();
         let fallback_bind_group = Some(self.create_url_bind_group_with(
             device,
             uniforms.buffer(),
@@ -445,7 +447,7 @@ impl QuadPipeline {
         ));
         QuadPipelineTarget {
             uniforms,
-            bound_paint: 1,
+            bound_paint: binding_generation,
             paint,
             paint_stops,
             paint_rows,
@@ -453,8 +455,8 @@ impl QuadPipeline {
             fallback_bind_group,
             url_bind_groups: HashMap::new(),
             instances,
-            binding_generation: 1,
-            paint_intern: HashMap::new(),
+            binding_generation,
+            paint_intern: RowMap::default(),
             pending_urls: Vec::new(),
             pending_materials: Vec::new(),
             last_surface_paint_index: 0,
@@ -463,7 +465,7 @@ impl QuadPipeline {
             paint_stop_arena: SpanArena::default(),
             paint_row_arena: SpanArena::default(),
             static_paint_end: 1,
-            fragment_intern: HashMap::new(),
+            fragment_intern: RowMap::default(),
             fragment_arena: SpanArena::default(),
             static_fragment_end: 0,
             stage: QuadStage::default(),
@@ -1021,18 +1023,10 @@ impl QuadPipeline {
         };
         target.resize_buffers(device, instances, paint, resize, gpu_work);
         target.instances.upload(queue, gpu_work);
-        if target.paint.pending() != target.paint.uploaded() {
-            target.paint.upload(queue, gpu_work);
-        }
-        if target.paint_stops.pending() != target.paint_stops.uploaded() {
-            target.paint_stops.upload(queue, gpu_work);
-        }
-        if target.paint_rows.pending() != target.paint_rows.uploaded() {
-            target.paint_rows.upload(queue, gpu_work);
-        }
-        if target.fragments.pending() != target.fragments.uploaded() {
-            target.fragments.upload(queue, gpu_work);
-        }
+        target.paint.upload(queue, gpu_work);
+        target.paint_stops.upload(queue, gpu_work);
+        target.paint_rows.upload(queue, gpu_work);
+        target.fragments.upload(queue, gpu_work);
         self.rebuild_url_bind_groups(target, device, url_cache);
         if let Some(work) = gpu_work {
             work.record_batch_rebuild();
@@ -1068,31 +1062,16 @@ impl QuadPipeline {
             let (instances, paint) = (target.instances.len(), target.paint.len());
             target.resize_buffers(device, instances, paint, Resize::GrowOnly, gpu_work);
         }
-        let inst_dirty = !target.instances.is_current();
-        let paint_dirty = !target.paint.is_current();
-        let stops_dirty = !target.paint_stops.is_current();
-        let rows_dirty = !target.paint_rows.is_current();
-        let fragments_dirty = !target.fragments.is_current();
-        if inst_dirty {
-            target.instances.upload(queue, gpu_work);
-        }
-        if paint_dirty {
-            target.paint.upload(queue, gpu_work);
-        }
-        if stops_dirty {
-            target.paint_stops.upload(queue, gpu_work);
-        }
-        if rows_dirty {
-            target.paint_rows.upload(queue, gpu_work);
-        }
-        if fragments_dirty {
-            target.fragments.upload(queue, gpu_work);
-        }
+        let wrote = target.instances.upload(queue, gpu_work)
+            + target.paint.upload(queue, gpu_work)
+            + target.paint_stops.upload(queue, gpu_work)
+            + target.paint_rows.upload(queue, gpu_work)
+            + target.fragments.upload(queue, gpu_work);
         if target.urls_dirty || target.bound_paint != target.binding_generation {
             self.rebuild_url_bind_groups(target, device, url_cache);
             target.urls_dirty = false;
         }
-        if (inst_dirty || paint_dirty || stops_dirty || rows_dirty || fragments_dirty)
+        if wrote != 0
             && let Some(work) = gpu_work
         {
             work.record_batch_rebuild();
@@ -1205,7 +1184,7 @@ pub(in crate::scene_paint) struct QuadPipelineTarget {
     pub(super) paint: RetainedBuffer<GpuQuadPaint>,
     pub(super) paint_stops: RetainedBuffer<f32>,
     pub(super) paint_rows: RetainedBuffer<[f32; 4]>,
-    pub(super) fragments: RetainedBuffer<GpuQuadFragment>,
+    pub(super) fragments: RetainedBuffer<QuadFragmentRow>,
     pub(super) fallback_bind_group: Option<wgpu::BindGroup>,
     pub(super) url_bind_groups: HashMap<String, wgpu::BindGroup>,
     /// The generation of the paint tables those bind groups name.
@@ -1213,8 +1192,8 @@ pub(in crate::scene_paint) struct QuadPipelineTarget {
     /// Keeps the shrink window it shares with `paint`.
     pub(super) instances: RetainedBuffer<SolidInstance>,
     binding_generation: u64,
-    pub(super) paint_intern: HashMap<PaintInternKey, u32>,
-    pub(super) fragment_intern: HashMap<QuadFragmentKey, u32>,
+    pub(super) paint_intern: RowMap<PaintInternKey>,
+    pub(super) fragment_intern: RowMap<QuadFragmentKey>,
     pub(super) pending_urls: Vec<Option<String>>,
     pub(super) pending_materials: Vec<(u64, u64, bool)>,
     pub(super) last_surface_paint_index: u32,
@@ -1364,7 +1343,7 @@ impl QuadPipelineTarget {
         );
         let fragment_span = self.fragment_arena.commit(
             self.fragments.pending_mut(),
-            GpuQuadFragment::zeroed(),
+            QuadFragmentRow::zeroed(),
             prev.fragments,
             &self.stage.fragments,
         );
@@ -1372,9 +1351,10 @@ impl QuadPipelineTarget {
             if (inst.snap_paint[1] & STAGE_PAINT_BIT) != 0 {
                 inst.snap_paint[1] = paint_span.start + (inst.snap_paint[1] & !STAGE_PAINT_BIT);
             }
-            if (inst.fragment_index & STAGE_FRAGMENT_BIT) != 0 {
-                inst.fragment_index =
-                    fragment_span.start + (inst.fragment_index & !STAGE_FRAGMENT_BIT);
+            for row in &mut inst.fragment_rows {
+                if (*row & STAGE_FRAGMENT_BIT) != 0 {
+                    *row = fragment_span.start + (*row & !STAGE_FRAGMENT_BIT);
+                }
             }
         }
         let had_prev_urls = prev.instances.range().any(|idx| {
@@ -1487,8 +1467,8 @@ impl QuadPipelineTarget {
         }
     }
 
-    pub(super) fn intern_fragment_slot(&mut self, fragment: GpuQuadFragment) -> u32 {
-        let bits = bytemuck::cast::<GpuQuadFragment, QuadFragmentKey>(fragment);
+    pub(super) fn intern_fragment_row(&mut self, fragment: QuadFragmentRow) -> u32 {
+        let bits = bytemuck::cast::<QuadFragmentRow, QuadFragmentKey>(fragment);
         if self.stage.active {
             if let Some(&idx) = self.fragment_intern.get(&bits)
                 && idx < self.static_fragment_end
@@ -1675,7 +1655,7 @@ impl QuadPipelineTarget {
         let fragments = self.fragments.len();
         let fragments_replaced = self.fragments.resize(device, gpu_work, fragments, resize);
         if paint_replaced || stops_replaced || rows_replaced || fragments_replaced {
-            self.binding_generation = self.binding_generation.wrapping_add(1).max(1);
+            self.binding_generation = super::retained_buffer::next_generation();
         }
         if paint_replaced && resize == Resize::SnapToFit {
             self.paint_intern.clear();
@@ -1703,7 +1683,7 @@ use solid::SOLID_ATTRIBUTES;
 #[cfg(feature = "runtime-wgsl")]
 use solid::try_solid_pipeline;
 use solid::{
-    GpuQuadFragment, QuadFragmentKey, SolidInstance, apply_presentation_masks, collect_shadows,
+    QuadFragmentKey, QuadFragmentRow, SolidInstance, apply_presentation_masks, collect_shadows,
     pack_border_styles, push_solid_instance, resolved_instance_border, shadow_only_paint,
     try_cached_solid_pipeline,
 };

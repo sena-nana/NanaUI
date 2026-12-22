@@ -5,6 +5,11 @@ use std::ops::Range;
 /// Granularity of the comparison: a change anywhere in a block sends the block.
 const BLOCK: usize = 64;
 
+/// Unchanged bytes are skipped this many at a time: most of a frame's rows
+/// are the frame before's, and one long comparison is far cheaper than its
+/// length in blocks.
+const SKIP: usize = 4 * 1024;
+
 /// Unchanged bytes one write re-sends rather than split into two writes: a
 /// `queue.write_buffer` costs about 32 000 instructions on Metal, a byte about
 /// one, so a gap this size is still cheaper than another call.
@@ -45,16 +50,23 @@ pub(super) fn upload_changed(
 /// `next`: changed blocks, joined across gaps of at most [`MERGE_GAP`].
 fn changed_ranges(previous: &[u8], next: &[u8], mut write: impl FnMut(Range<usize>)) {
     let mut run: Option<Range<usize>> = None;
-    for offset in (0..next.len()).step_by(BLOCK) {
-        let end = (offset + BLOCK).min(next.len());
-        if previous.get(offset..end) == Some(&next[offset..end]) {
+    let same = |range: Range<usize>| previous.get(range.clone()) == Some(&next[range]);
+    for chunk in (0..next.len()).step_by(SKIP) {
+        let chunk_end = (chunk + SKIP).min(next.len());
+        if same(chunk..chunk_end) {
             continue;
         }
-        match &mut run {
-            Some(run) if offset - run.end <= MERGE_GAP => run.end = end,
-            _ => {
-                if let Some(done) = run.replace(offset..end) {
-                    write(done);
+        for offset in (chunk..chunk_end).step_by(BLOCK) {
+            let end = (offset + BLOCK).min(chunk_end);
+            if same(offset..end) {
+                continue;
+            }
+            match &mut run {
+                Some(run) if offset - run.end <= MERGE_GAP => run.end = end,
+                _ => {
+                    if let Some(done) = run.replace(offset..end) {
+                        write(done);
+                    }
                 }
             }
         }

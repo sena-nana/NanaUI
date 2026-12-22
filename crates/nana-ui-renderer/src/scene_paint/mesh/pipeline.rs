@@ -663,32 +663,6 @@ impl MeshPipeline {
             target.motions.invalidate();
             return;
         }
-        // The instances by their own equality, as they always were: a zero
-        // that changed sign is no change, a NaN always one.
-        if !shrink_now
-            && target.instances.pending() == target.instances.uploaded()
-            && target.clips.is_current()
-            && target.clip_polygons.is_current()
-            && target.transforms.is_current()
-            && target.motions.is_current()
-        {
-            if rebind {
-                target.bind_group = mesh_bind_group(
-                    device,
-                    &self.bind_layout,
-                    target.uniforms.buffer(),
-                    target.clips.buffer(),
-                    target.clip_polygons.buffer(),
-                    target.transforms.buffer(),
-                    target.motions.buffer(),
-                    target.paths.gradients.buffer(),
-                    target.paths.gradient_spaces.buffer(),
-                    target.paths.gradient_stops.buffer(),
-                    &target.paths.colors,
-                );
-            }
-            return;
-        }
         let resize = Resize::shrink_oversized_if(shrink_now);
         let (instances, clips, clip_polygons, transforms, motions) = (
             target.instances.len(),
@@ -721,20 +695,14 @@ impl MeshPipeline {
                 &target.paths.colors,
             );
         }
-        target.instances.upload(queue, gpu_work);
-        if target.clips.pending() != target.clips.uploaded() {
-            target.clips.upload(queue, gpu_work);
-        }
-        if target.clip_polygons.pending() != target.clip_polygons.uploaded() {
-            target.clip_polygons.upload(queue, gpu_work);
-        }
-        if target.transforms.pending() != target.transforms.uploaded() {
-            target.transforms.upload(queue, gpu_work);
-        }
-        if target.motions.pending() != target.motions.uploaded() {
-            target.motions.upload(queue, gpu_work);
-        }
-        if let Some(work) = gpu_work {
+        let wrote = target.instances.upload(queue, gpu_work)
+            + target.clips.upload(queue, gpu_work)
+            + target.clip_polygons.upload(queue, gpu_work)
+            + target.transforms.upload(queue, gpu_work)
+            + target.motions.upload(queue, gpu_work);
+        if (wrote != 0 || shrink_now)
+            && let Some(work) = gpu_work
+        {
             work.record_batch_rebuild();
         }
     }
@@ -827,33 +795,12 @@ impl MeshPipeline {
                 &target.paths.colors,
             );
         }
-        let inst_dirty = target.instances.pending() != target.instances.uploaded();
-        let clips_dirty = !target.clips.is_current();
-        let clip_polygons_dirty = !target.clip_polygons.is_current();
-        let transforms_dirty = !target.transforms.is_current();
-        let motions_dirty = !target.motions.is_current();
-        if inst_dirty {
-            target.instances.upload(queue, gpu_work);
-        }
-        if clips_dirty {
-            target.clips.upload(queue, gpu_work);
-        }
-        if clip_polygons_dirty {
-            target.clip_polygons.upload(queue, gpu_work);
-        }
-        if transforms_dirty {
-            target.transforms.upload(queue, gpu_work);
-        }
-        if motions_dirty {
-            target.motions.upload(queue, gpu_work);
-        }
-        if (inst_dirty
-            || clips_dirty
-            || clip_polygons_dirty
-            || transforms_dirty
-            || motions_dirty
-            || paths_dirty
-            || rebind)
+        let wrote = target.instances.upload(queue, gpu_work)
+            + target.clips.upload(queue, gpu_work)
+            + target.clip_polygons.upload(queue, gpu_work)
+            + target.transforms.upload(queue, gpu_work)
+            + target.motions.upload(queue, gpu_work);
+        if (wrote != 0 || paths_dirty || rebind)
             && let Some(work) = gpu_work
         {
             work.record_batch_rebuild();

@@ -54,6 +54,7 @@ pub(crate) fn precompiled_host_texture(
 mod presentation_color;
 mod quad;
 mod retained_buffer;
+mod row_hash;
 mod surface_cursor;
 mod text;
 

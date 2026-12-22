@@ -1372,18 +1372,10 @@ impl IconPipeline {
                 target.colors.buffer(),
             );
         }
-        if !target.instances.is_current() {
-            target.instances.upload(queue, work);
-        }
-        if !target.fragments.is_current() {
-            target.fragments.upload(queue, work);
-        }
-        if !target.colors.is_current() {
-            target.colors.upload(queue, work);
-        }
-        if !target.motions.is_current() {
-            target.motions.upload(queue, work);
-        }
+        target.instances.upload(queue, work);
+        target.fragments.upload(queue, work);
+        target.colors.upload(queue, work);
+        target.motions.upload(queue, work);
     }
 
     fn maybe_shrink_atlas(

@@ -627,81 +627,36 @@ pub(in crate::scene_paint) fn precompiled_inputs(dual_source: bool) -> (String, 
     (text_shader(dual_source), text_layout_key())
 }
 
-/// The stages that see text runs (binding 1). Only the vertex stage reads
-/// them; were the fragment stage to see them too, the material pipeline
-/// layout would hold nine fragment storage buffers, past the default limit
-/// of eight, and every text material would be rejected.
-///
-/// Apple targets keep the fragment stage: Metal numbers each stage's
-/// buffers from the bindings that stage sees, and the precompiled MSL was
-/// captured with binding 1 visible to it. Narrow it there once
-/// `regenerate_precompiled_msl` has run on a Mac.
-#[cfg(not(target_vendor = "apple"))]
-const TEXT_RUN_STAGES: &[nana_gpu::ShaderStage] = &[nana_gpu::ShaderStage::Vertex];
-#[cfg(target_vendor = "apple")]
-const TEXT_RUN_STAGES: &[nana_gpu::ShaderStage] = &[
-    nana_gpu::ShaderStage::Vertex,
-    nana_gpu::ShaderStage::Fragment,
-];
-/// [`TEXT_RUN_STAGES`] for the layout built without a policy.
-#[cfg(not(target_vendor = "apple"))]
-const TEXT_RUN_WGPU_STAGES: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX;
-#[cfg(target_vendor = "apple")]
-const TEXT_RUN_WGPU_STAGES: wgpu::ShaderStages = wgpu::ShaderStages::VERTEX_FRAGMENT;
+/// The text globals table, group 0 of every text program. Only the vertex
+/// stage reads the runs (binding 1): were the fragment stage to see them too,
+/// a text material's pipeline would hold nine fragment storage buffers, past
+/// the default limit of eight, and every text material would be rejected.
+fn globals_table() -> nana_gpu::ResourceTable {
+    use nana_gpu::{LogicalBinding, LogicalBindingType, ShaderStage};
+    let both = &[ShaderStage::Vertex, ShaderStage::Fragment];
+    let vertex = &[ShaderStage::Vertex];
+    let fragment = &[ShaderStage::Fragment];
+    let storage = LogicalBindingType::StorageBuffer { read_only: true };
+    nana_gpu::ResourceTable::new(vec![
+        LogicalBinding::new(0, LogicalBindingType::UniformBuffer, both)
+            .min_size(std::mem::size_of::<Globals>() as u64),
+        LogicalBinding::new(1, storage, vertex).min_size(std::mem::size_of::<TextRunGpu>() as u64),
+        LogicalBinding::new(2, storage, both)
+            .min_size(std::mem::size_of::<TextPresentationGpu>() as u64),
+        LogicalBinding::new(3, storage, vertex).min_size(INSTANCE_BYTES),
+        LogicalBinding::new(4, storage, both).min_size(FX_WORD_BYTES),
+        LogicalBinding::new(5, storage, vertex).min_size(GLYPH_COLOR_BYTES),
+        LogicalBinding::new(6, storage, fragment).min_size(std::mem::size_of::<[f32; 4]>() as u64),
+    ])
+    .expect("text globals table")
+}
 
 fn text_layout_key() -> u64 {
     let vertex_fragment = &[
         nana_gpu::ShaderStage::Vertex,
         nana_gpu::ShaderStage::Fragment,
     ];
-    let vertex = &[nana_gpu::ShaderStage::Vertex];
-    let fragment = &[nana_gpu::ShaderStage::Fragment];
-    let globals = nana_gpu::ResourceTable::new(vec![
-        nana_gpu::LogicalBinding::new(
-            0,
-            nana_gpu::LogicalBindingType::UniformBuffer,
-            vertex_fragment,
-        )
-        .min_size(std::mem::size_of::<Globals>() as u64),
-        nana_gpu::LogicalBinding::new(
-            1,
-            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            TEXT_RUN_STAGES,
-        )
-        .min_size(std::mem::size_of::<TextRunGpu>() as u64),
-        nana_gpu::LogicalBinding::new(
-            2,
-            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            vertex_fragment,
-        )
-        .min_size(std::mem::size_of::<TextPresentationGpu>() as u64),
-        nana_gpu::LogicalBinding::new(
-            3,
-            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            vertex,
-        )
-        .min_size(INSTANCE_BYTES),
-        nana_gpu::LogicalBinding::new(
-            4,
-            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            vertex_fragment,
-        )
-        .min_size(FX_WORD_BYTES),
-        nana_gpu::LogicalBinding::new(
-            5,
-            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            vertex,
-        )
-        .min_size(GLYPH_COLOR_BYTES),
-        nana_gpu::LogicalBinding::new(
-            6,
-            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-            fragment,
-        )
-        .min_size(std::mem::size_of::<[f32; 4]>() as u64),
-    ])
-    .expect("text globals table")
-    .layout_key();
+    let globals = globals_table().layout_key();
     let atlas = nana_gpu::ResourceTable::new(vec![
         nana_gpu::LogicalBinding::new(
             0,
@@ -743,10 +698,10 @@ pub(super) struct TextTargetGpu {
     /// draw's.
     instances: ManagedBuffer,
     instance_capacity: usize,
-    /// Optional authoring color per glyph, parallel to `instances`. A
-    /// non-linear own sRGB color writes its first word; an extended linear
-    /// scRGB color writes all four.
+    /// The authoring colors of glyphs that have their own: see
+    /// [`ColorRegions`] for how much of the table there is.
     glyph_colors: ManagedBuffer,
+    color_regions: ColorRegions,
     /// The draw-order index table, bound as the per-instance vertex buffer.
     indices: ManagedBuffer,
     index_capacity: usize,
@@ -778,6 +733,52 @@ pub(super) struct TextTargetGpu {
     table_shrink: IdleDecay,
     /// GPU allocations this target could not avoid this frame.
     allocations: usize,
+}
+
+/// How much of the glyph-color table a target has. Each region is a word (or
+/// four) for every arena slot, so a target holds only those its text has used:
+/// most text inherits its run's color, and most colored text is packed sRGB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ColorRegions {
+    /// No glyph in the arena has a color of its own. The buffer is the least
+    /// the binding allows, and nothing reads it.
+    None,
+    /// One packed sRGB word a slot.
+    Packed,
+    /// The packed words, then a four-word linear scRGB row a slot.
+    Linear,
+}
+
+impl ColorRegions {
+    /// The regions `writes` land in, over an arena of `capacity` slots.
+    fn needed(writes: &[ArenaWrite], capacity: usize) -> Self {
+        writes
+            .iter()
+            .map(|write| write.offset + (write.staged.end - write.staged.start))
+            .max()
+            .map_or(Self::None, |end| {
+                if end as usize > capacity {
+                    Self::Linear
+                } else {
+                    Self::Packed
+                }
+            })
+    }
+
+    /// Words of the table over an arena of `capacity` slots.
+    const fn words(self, capacity: usize) -> usize {
+        match self {
+            Self::None => GLYPH_COLOR_WORDS,
+            Self::Packed => {
+                if capacity > GLYPH_COLOR_WORDS {
+                    capacity
+                } else {
+                    GLYPH_COLOR_WORDS
+                }
+            }
+            Self::Linear => capacity * GLYPH_COLOR_WORDS,
+        }
+    }
 }
 
 pub(super) struct TextGpu {
@@ -834,58 +835,7 @@ impl TextGpu {
         precompiled: bool,
     ) -> Result<Self, super::super::validate::ScenePaintError> {
         let globals_layout = if let Some(policy) = policy {
-            let vertex_fragment = &[
-                nana_gpu::ShaderStage::Vertex,
-                nana_gpu::ShaderStage::Fragment,
-            ];
-            let vertex = &[nana_gpu::ShaderStage::Vertex];
-            let fragment = &[nana_gpu::ShaderStage::Fragment];
-            let table = nana_gpu::ResourceTable::new(vec![
-                nana_gpu::LogicalBinding::new(
-                    0,
-                    nana_gpu::LogicalBindingType::UniformBuffer,
-                    vertex_fragment,
-                )
-                .min_size(std::mem::size_of::<Globals>() as u64),
-                nana_gpu::LogicalBinding::new(
-                    1,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    TEXT_RUN_STAGES,
-                )
-                .min_size(std::mem::size_of::<TextRunGpu>() as u64),
-                nana_gpu::LogicalBinding::new(
-                    2,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    vertex_fragment,
-                )
-                .min_size(std::mem::size_of::<TextPresentationGpu>() as u64),
-                nana_gpu::LogicalBinding::new(
-                    3,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    vertex,
-                )
-                .min_size(INSTANCE_BYTES),
-                nana_gpu::LogicalBinding::new(
-                    4,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    vertex_fragment,
-                )
-                .min_size(FX_WORD_BYTES),
-                nana_gpu::LogicalBinding::new(
-                    5,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    vertex,
-                )
-                .min_size(GLYPH_COLOR_BYTES),
-                nana_gpu::LogicalBinding::new(
-                    6,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    fragment,
-                )
-                .min_size(std::mem::size_of::<[f32; 4]>() as u64),
-            ])
-            .expect("text globals logical table is valid")
-            .for_generation(policy.generation());
+            let table = globals_table().for_generation(policy.generation());
             let logical =
                 nana_gpu::__framework::logical_layout(device, policy.generation(), &table)
                     .expect("text globals logical layout matches the device");
@@ -908,7 +858,7 @@ impl TextGpu {
                     },
                     storage_entry(
                         1,
-                        TEXT_RUN_WGPU_STAGES,
+                        wgpu::ShaderStages::VERTEX,
                         std::mem::size_of::<TextRunGpu>() as u64,
                     ),
                     storage_entry(
@@ -1104,12 +1054,7 @@ impl TextGpu {
             };
             #[cfg(feature = "runtime-wgsl")]
             let built = {
-                let layouts = [
-                    self.globals_layout.clone(),
-                    atlas.layout().clone(),
-                    self.motion_layout.clone(),
-                    self.material_device.text_layout.clone(),
-                ];
+                let layouts = self.material_layouts(atlas.layout());
                 let (worker, format, owned) = (device.clone(), self.format, sources.clone());
                 self.material_device.pipeline((if dual{13}else{12},format,1,key,0),&sources.iter().collect::<Vec<_>>(),device,self.material_waker.as_ref(),move || {
                     let device = worker;
@@ -1172,6 +1117,20 @@ fn shade(input:VsOut)->TextShade {
         if pruned_materials {
             self.material_device.trim();
         }
+    }
+
+    /// The groups a text material's pipeline binds, in order.
+    #[cfg(any(test, feature = "runtime-wgsl"))]
+    pub(super) fn material_layouts(
+        &self,
+        atlas: &wgpu::BindGroupLayout,
+    ) -> [wgpu::BindGroupLayout; 4] {
+        [
+            self.globals_layout.clone(),
+            atlas.clone(),
+            self.motion_layout.clone(),
+            self.material_device.text_layout.clone(),
+        ]
     }
 
     pub(super) fn set_material_waker(&mut self, wake: super::super::material::MaterialWaker) {
@@ -1302,7 +1261,9 @@ fn shade(input:VsOut)->TextShade {
         //
         // These two follow capacities the arena and the order chose; the
         // target decides nothing but whether it already has them.
-        if frame.arena_capacity != 0 && frame.arena_capacity != target.instance_capacity as u32 {
+        let arena_replaced =
+            frame.arena_capacity != 0 && frame.arena_capacity != target.instance_capacity as u32;
+        if arena_replaced {
             target.instance_capacity = frame.arena_capacity as usize;
             INSTANCES.replace(
                 device,
@@ -1311,15 +1272,42 @@ fn shade(input:VsOut)->TextShade {
                 target.instance_capacity,
                 Realloc::Unrecorded,
             );
+            target.allocations += 1;
+            rebind = true;
+        }
+        // The color table follows the arena's capacity, with the regions this
+        // frame writes. A repack writes every colored glyph it places, so a
+        // table that replaces another at a new capacity carries nothing over
+        // and drops the regions no longer used. At the same capacity it only
+        // gains a region, and keeps what the packed one held.
+        let regions = ColorRegions::needed(frame.glyph_color_writes, target.instance_capacity);
+        let held = target.color_regions;
+        let replace_colors = if arena_replaced {
+            regions.max(held) != ColorRegions::None
+        } else {
+            regions > held
+        };
+        if replace_colors {
+            let old = (!arena_replaced && held != ColorRegions::None)
+                .then(|| wgpu::Buffer::clone(&target.glyph_colors));
             GLYPH_COLORS.replace(
                 device,
                 work,
                 &mut target.glyph_colors,
-                target.instance_capacity,
+                regions.words(target.instance_capacity),
                 Realloc::Unrecorded,
             );
-            // `instances` and `glyph-colors` are two physical GPU buffers.
-            target.allocations += 2;
+            if let Some(old) = old {
+                encoder.copy_buffer_to_buffer(
+                    &old,
+                    0,
+                    &target.glyph_colors,
+                    0,
+                    held.words(target.instance_capacity) as u64 * COLOR_WORD_BYTES,
+                );
+            }
+            target.color_regions = regions;
+            target.allocations += 1;
             rebind = true;
         }
         if frame.order_capacity != 0 && frame.order_capacity != target.index_capacity as u32 {
@@ -1612,8 +1600,8 @@ pub(super) struct FrameUpload<'a> {
     pub arena_capacity: u32,
     pub writes: &'a [ArenaWrite],
     pub staging: &'a [GlyphInstance],
-    /// Word offsets and contiguous staged words in the 20 B/slot color layout:
-    /// capacity packed-sRGB words followed by four linear words per slot.
+    /// Word offsets and contiguous staged words in the color table: a packed
+    /// sRGB word per arena slot, then four linear words per slot.
     pub glyph_color_writes: &'a [ArenaWrite],
     pub glyph_color_staging: &'a [u32],
     /// Index slots the draw order must hold, likewise.
@@ -1754,18 +1742,22 @@ fn build_text_pipeline_desc(
 
 const INSTANCE_BYTES: u64 = std::mem::size_of::<GlyphInstance>() as u64;
 const COLOR_WORD_BYTES: u64 = std::mem::size_of::<f32>() as u64;
-/// One packed-sRGB word per slot fills the first capacity words, then each
-/// slot has a four-word linear scRGB row: 4 + 16 bytes per slot in one
-/// storage buffer and one binding.
-const GLYPH_COLOR_BYTES: u64 = COLOR_WORD_BYTES * 5;
+/// Words a slot has once the table holds both its [`ColorRegions`], one
+/// packed-sRGB word and a four-word linear scRGB row, and the least words a
+/// table is given.
+const GLYPH_COLOR_WORDS: usize = 5;
+/// The binding's least size.
+const GLYPH_COLOR_BYTES: u64 = COLOR_WORD_BYTES * GLYPH_COLOR_WORDS as u64;
 const FX_WORD_BYTES: u64 = 4;
 const INITIAL_FX_WORDS: usize = 64;
 const INDEX_BYTES: u64 = std::mem::size_of::<u32>() as u64;
 
 const INSTANCES: BufferKind =
     BufferKind::storage("nana-ui.scene.text.instances", INSTANCE_BYTES).with_usage(READ_BACK);
+/// Sized in words, and copied from when it gains a region.
 const GLYPH_COLORS: BufferKind =
-    BufferKind::storage("nana-ui.scene.text.glyph-colors", GLYPH_COLOR_BYTES).with_usage(READ_BACK);
+    BufferKind::storage("nana-ui.scene.text.glyph-colors", COLOR_WORD_BYTES)
+        .with_usage(wgpu::BufferUsages::COPY_SRC);
 const INDICES: BufferKind =
     BufferKind::vertex("nana-ui.scene.text.indices", INDEX_BYTES).with_usage(READ_BACK);
 /// The ring is sized in bytes.
@@ -1982,6 +1974,12 @@ impl TextTargetGpu {
         (instances, indices, glyph_colors)
     }
 
+    /// The regions of the glyph-color table held, and its size in bytes.
+    #[cfg(test)]
+    pub(super) fn color_table(&self) -> (ColorRegions, u64) {
+        (self.color_regions, self.glyph_colors.size())
+    }
+
     pub(super) fn take_allocations(&mut self) -> usize {
         std::mem::take(&mut self.allocations)
     }
@@ -2025,7 +2023,8 @@ impl TextTargetGpu {
         let mut target = Self {
             instances: INSTANCES.create(device, INITIAL_INSTANCES),
             instance_capacity: INITIAL_INSTANCES,
-            glyph_colors: GLYPH_COLORS.create(device, INITIAL_INSTANCES),
+            glyph_colors: GLYPH_COLORS.create(device, GLYPH_COLOR_WORDS),
+            color_regions: ColorRegions::None,
             indices: INDICES.create(device, INITIAL_INSTANCES),
             index_capacity: INITIAL_INSTANCES,
             staging: STAGING.create(device, MIN_STAGING as usize),

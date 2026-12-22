@@ -1,15 +1,16 @@
 // Adapted from historical Iced (MIT).
-struct QuadFragment {
-    rect: vec4<f32>,
-    inv_abcd: vec4<f32>,
-    inv_ef_radius: vec4<f32>,
-    border_color: vec4<f32>,
-    border_widths: vec4<f32>,
-    shadow_color: vec4<f32>,
+// A clip row holds the clip's rect, its inverse `abcd`, then its inverse `ef`
+// and corner radius; a style row the border colour, border widths and shadow
+// colour. Both are three vec4s, so one table holds them and each is shared
+// by every quad that has the same one.
+struct QuadFragmentRow {
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
 }
 
 @group(0) @binding(6)
-var<storage, read> quad_fragments: array<QuadFragment>;
+var<storage, read> quad_fragments: array<QuadFragmentRow>;
 
 struct SolidVertexInput {
     @builtin(vertex_index) vertex_index: u32,
@@ -24,7 +25,8 @@ struct SolidVertexInput {
     @location(7) snap_paint: vec2<u32>,
     @location(8) affine_abcd: vec4<f32>,
     @location(9) affine_ef: vec4<f32>,
-    @location(10) fragment_index: u32,
+    // The clip row, then the style row.
+    @location(10) fragment_rows: vec2<u32>,
 }
 
 struct SolidVertexOutput {
@@ -40,7 +42,7 @@ struct SolidVertexOutput {
     @location(6) local_pos: vec2<f32>,
     // Screen-linear: the fragment's own paint position.
     @location(7) @interpolate(linear) world_pos: vec2<f32>,
-    @location(8) @interpolate(flat) fragment_index: u32,
+    @location(8) @interpolate(flat) fragment_rows: vec2<u32>,
     @location(9) @interpolate(flat) paint_index: u32,
 }
 
@@ -195,7 +197,7 @@ fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
     out.shadow_radii = vec2<f32>(shadow_blur_radius, shadow_spread_radius) * globals.scale;
     out.local_pos = local;
     out.world_pos = world;
-    out.fragment_index = input.fragment_index;
+    out.fragment_rows = input.fragment_rows;
     out.paint_index = input.snap_paint.y;
 
     return out;
@@ -209,24 +211,25 @@ fn solid_fs_main(
     let local_dx = dpdx(input.local_pos);
     let local_dy = dpdy(input.local_pos);
     let clip_motion_id = select(0u, paint_buffer.items[input.paint_index].clip_motion_id, input.paint_index != 0u);
-    let fragment = quad_fragments[input.fragment_index];
-    let border_widths = fragment.border_widths * globals.scale;
-    let border_color = premultiply(fragment.border_color);
-    let shadow_color = premultiply(fragment.shadow_color);
-    var clip_rect = fragment.rect;
-    var clip_radii = vec4<f32>(fragment.inv_ef_radius.z);
+    let clip_row = quad_fragments[input.fragment_rows.x];
+    let style_row = quad_fragments[input.fragment_rows.y];
+    let border_color = premultiply(style_row.a);
+    let border_widths = style_row.b * globals.scale;
+    let shadow_color = premultiply(style_row.c);
+    var clip_rect = clip_row.a;
+    var clip_radii = vec4<f32>(clip_row.c.z);
     if (clip_motion_id != 0u) {
         let clip_eval = motion_sample_clip(clip_motion_id);
         if (clip_eval.applies != 0u) {
-            clip_rect = vec4<f32>(fragment.rect.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
+            clip_rect = vec4<f32>(clip_row.a.xy + clip_eval.rect.xy, max(clip_eval.rect.zw, vec2<f32>(0.0)));
             clip_radii = clip_eval.radii;
         }
     }
     let clip_cover = fragment_clip_coverage_radii(
         input.world_pos,
         clip_rect,
-        fragment.inv_abcd,
-        fragment.inv_ef_radius.xy,
+        clip_row.b,
+        clip_row.c.xy,
         clip_radii,
         0u,
         vec4<f32>(0.0),

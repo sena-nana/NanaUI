@@ -5624,6 +5624,95 @@ fn linear_then_own_then_inherited_ignores_stale_color_regions() {
     );
 }
 
+/// A target holds only the color regions its text has used, and gaining the
+/// linear one keeps the packed colors already there: the paragraph holding
+/// them is not written again.
+#[test]
+fn the_color_table_grows_by_region_and_keeps_what_it_held() {
+    use pipeline::ColorRegions;
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let frame = |pipeline: &mut TextPipeline, linear: bool| {
+        pipeline.begin_frame([128, 64]);
+        let spans = [SceneTextSpan {
+            start: 0,
+            end: 2,
+            color: nana_ui_core::PaintColor::srgb([1.0, 0.125, 0.05, 1.0]),
+        }];
+        for (node, spans) in [(1, &spans[..]), (if linear { 3 } else { 2 }, &[][..])] {
+            pipeline.set_paint_color_override((node == 3).then_some(
+                nana_ui_core::PaintColor::LinearScRgb {
+                    channels: [0.2, 0.4, 0.8],
+                    alpha: 1.0,
+                },
+            ));
+            pipeline
+                .prepare(
+                    &device,
+                    LogicalRect::from_xywh(0.0, (node.min(2) - 1) as f32 * 24.0, 128.0, 24.0),
+                    LogicalRect::from_xywh(0.0, 0.0, 128.0, 64.0),
+                    1.0,
+                    "Hi",
+                    Some([1.0; 4]),
+                    16.0,
+                    None,
+                    None,
+                    None,
+                    false,
+                    nana_ui_core::TextWrapBreak::Word,
+                    false,
+                    false,
+                    None,
+                    TextShaping::Auto,
+                    TextHorizontalAlignment::Start,
+                    TextVerticalAlignment::Top,
+                    spans,
+                    0.0,
+                    &[],
+                    &SceneTextOpenType::default(),
+                    clip::IDENTITY_AFFINE,
+                    [0.0; 2],
+                    clip::FragmentClip::PASS,
+                    1.0,
+                    [0.0, 0.0],
+                    row_key(node),
+                    UNTRACKED_REVISION,
+                    None,
+                    true,
+                )
+                .expect("text must prepare");
+        }
+        pipeline.set_paint_color_override(None);
+        pipeline.flush_runs();
+        pipeline.upload(&device, &queue, None);
+    };
+    assert_eq!(pipeline.target.gpu.color_table(), (ColorRegions::None, 20));
+
+    frame(&mut pipeline, false);
+    let slots = u64::from(pipeline.target.arena.capacity());
+    assert_eq!(
+        pipeline.target.gpu.color_table(),
+        (ColorRegions::Packed, slots * 4)
+    );
+    assert_gpu_holds_the_shadow(&device, &queue, &pipeline, "packed colors");
+
+    frame(&mut pipeline, true);
+    assert_eq!(u64::from(pipeline.target.arena.capacity()), slots);
+    assert_eq!(
+        pipeline.target.gpu.color_table(),
+        (ColorRegions::Linear, slots * 20)
+    );
+    assert_gpu_holds_the_shadow(&device, &queue, &pipeline, "a linear color joins");
+}
+
+#[test]
+fn a_text_material_fits_the_default_binding_limits() {
+    let (device, queue) = test_device();
+    let pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let layouts = pipeline.gpu.material_layouts(pipeline.atlas.layout());
+    super::super::material::assert_default_limits_take(&device, &layouts.each_ref());
+}
+
 #[test]
 fn shrinking_runs_buffer_reuploads_runs_and_resets_idle_decay() {
     let (device, queue) = test_device();
@@ -5921,7 +6010,7 @@ fn sparse_glyph_colors_stage_only_flagged_words() {
             .iter()
             .map(|write| (write.offset, write.staged.clone()))
             .collect::<Vec<_>>(),
-        [(5, 0..1), (20, 1..9), (32, 9..13)]
+        [(5, 0..1), (20, 1..17)]
     );
     assert_eq!(
         staging,
@@ -5929,10 +6018,57 @@ fn sparse_glyph_colors_stage_only_flagged_words() {
             .into_iter()
             .chain(colors[1])
             .chain(colors[2])
+            // The packed glyph between two linear ones: its unread row.
+            .chain([0; 4])
             .chain(colors[4])
             .collect::<Vec<_>>(),
         "one linear row per slot, one word for sRGB, and nothing for inheritance"
     );
+}
+
+/// Text whose color changes every other glyph is one copy, not one a glyph;
+/// a long inherited stretch still splits it and is not staged.
+#[test]
+fn alternating_glyph_colors_share_a_copy_across_small_gaps() {
+    let plain = GlyphInstance::new([0, 0], [4, 4], [0, 0], 0);
+    let own = GlyphInstance::new([0, 0], [4, 4], [0, 0], pipeline::INSTANCE_OWN_COLOR);
+    let mut instances = Vec::new();
+    for _ in 0..20 {
+        instances.extend([own, plain]);
+    }
+    instances.extend([plain; 100]);
+    instances.push(own);
+    let colors = instances
+        .iter()
+        .enumerate()
+        .map(|(slot, glyph)| match glyph.side_color_words() {
+            0 => [0; 4],
+            _ => [slot as u32 + 1, 0, 0, 0],
+        })
+        .collect::<Vec<_>>();
+    let mut writes = Vec::new();
+    let mut staging = Vec::new();
+    stage_glyph_colors(&mut writes, &mut staging, 512, 7, &instances, &colors);
+    assert_eq!(
+        writes
+            .iter()
+            .map(|write| (write.offset, write.staged.clone()))
+            .collect::<Vec<_>>(),
+        [(7, 0..39), (147, 39..40)]
+    );
+    for write in &writes {
+        for (at, word) in (write.offset..).zip(&staging[write.staged.start as usize..]) {
+            if at >= write.offset + write.staged.end - write.staged.start {
+                break;
+            }
+            assert_eq!(*word, colors[at as usize - 7][0], "slot {at}");
+        }
+    }
+
+    writes.clear();
+    staging.clear();
+    stage_glyph_colors(&mut writes, &mut staging, 512, 7, &[plain; 4], &[]);
+    assert!(writes.is_empty() && staging.is_empty(), "no colors at all");
 }
 
 /// A table replaced is an allocation the frame reports and a bind group
@@ -6009,8 +6145,8 @@ fn a_replaced_presentation_or_fx_table_is_counted_and_rebound() {
     assert!(
         replaced
             .iter()
-            .any(|event| event.starts_with("replace nana-ui.scene.text.glyph-colors ")),
-        "the parallel color table follows the arena capacity: {replaced:?}"
+            .all(|event| !event.starts_with("replace nana-ui.scene.text.glyph-colors ")),
+        "text that only inherits its color holds no color table: {replaced:?}"
     );
     assert_eq!(
         pipeline.target.frame_gpu_allocations,
@@ -6053,5 +6189,47 @@ fn a_frame_never_uploaded_is_not_what_the_next_one_is_compared_with() {
     assert_eq!(
         text_table_events(&device, &queue, &mut pipeline, frame(0.5, 5.0)),
         [""; 0]
+    );
+}
+
+/// A label in an explicit linear colour carries it in its glyphs, so they are
+/// rebuilt when it changes though the label has no spans.
+#[test]
+fn a_retained_label_follows_a_change_of_its_linear_color() {
+    let (device, queue) = test_device();
+    let paint = |pipeline: &mut TextPipeline, channels: [f32; 3]| {
+        let color = nana_ui_core::PaintColor::LinearScRgb {
+            channels,
+            alpha: 1.0,
+        };
+        pipeline.set_paint_color_override(Some(color));
+        paint_text_with_spans_format(
+            &device,
+            &queue,
+            pipeline,
+            ("Hi", 24.0),
+            LogicalRect::from_xywh(16.0, 24.0, 96.0, 32.0),
+            LogicalRect::from_xywh(0.0, 0.0, 128.0, 64.0),
+            clip::IDENTITY_AFFINE,
+            [0.0; 2],
+            clip::FragmentClip::PASS,
+            [128, 64],
+            &[],
+            color.to_srgb(),
+            wgpu::Color::BLACK,
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .0
+    };
+    let mut kept = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    paint(&mut kept, [1.0, 0.0, 0.0]);
+    let mut fresh = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let (recoloured, expected) = (
+        paint(&mut kept, [0.0, 1.0, 0.0]),
+        paint(&mut fresh, [0.0, 1.0, 0.0]),
+    );
+    assert!(
+        recoloured == expected,
+        "the label must paint its new colour"
     );
 }
