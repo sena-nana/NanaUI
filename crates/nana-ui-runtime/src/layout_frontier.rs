@@ -34,40 +34,71 @@ struct DependencyLink {
 /// One node's links in insertion order. A repeated edge merges into the one
 /// held: past [`Adjacency::SCANNED`] links they are indexed by target, since
 /// scanning the list made a parent whose children all carry a link quadratic
-/// in its child count. Most nodes hold a link or two, and an index each cost
-/// a pass that moves a long run of siblings an allocation per sibling.
+/// in its child count. Most nodes hold a link or two — a parent edge and the
+/// next sibling — so those two live inline and only a longer list spills to
+/// the heap; the by-target index is built only when the list passes the
+/// scanned bound, keeping a small node free of both an allocation and a map.
 #[derive(Debug, Clone, Default)]
 struct Adjacency {
-    links: Vec<DependencyLink>,
-    by_target: NodeMap<usize>,
+    first: Option<DependencyLink>,
+    second: Option<DependencyLink>,
+    rest: Vec<DependencyLink>,
+    by_target: Option<Box<NodeMap<usize>>>,
 }
 
 impl Adjacency {
     /// Links looked through one by one before they are indexed.
     const SCANNED: usize = 8;
 
+    fn len(&self) -> usize {
+        usize::from(self.first.is_some()) + usize::from(self.second.is_some()) + self.rest.len()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &DependencyLink> {
+        self.first
+            .iter()
+            .chain(self.second.iter())
+            .chain(self.rest.iter())
+    }
+
+    fn get_mut(&mut self, index: usize) -> &mut DependencyLink {
+        match index {
+            0 => self.first.as_mut().expect("link 0 is present"),
+            1 => self.second.as_mut().expect("link 1 is present"),
+            _ => &mut self.rest[index - 2],
+        }
+    }
+
     fn add(&mut self, target: StableNodeId, footprint: LayoutDependencyFootprint) {
-        let held = if self.links.len() <= Self::SCANNED {
-            self.links.iter().position(|link| link.target == target)
+        let len = self.len();
+        let held = if let Some(by_target) = self.by_target.as_ref().filter(|_| len > Self::SCANNED)
+        {
+            by_target.get(&target).copied()
         } else {
-            self.by_target.get(&target).copied()
+            self.iter().position(|link| link.target == target)
         };
         if let Some(index) = held {
-            self.links[index].footprint = self.links[index].footprint.union(footprint);
+            let link = self.get_mut(index);
+            link.footprint = link.footprint.union(footprint);
             return;
         }
-        if self.links.len() == Self::SCANNED {
-            self.by_target = self
-                .links
+        if len == Self::SCANNED {
+            let by_target: NodeMap<usize> = self
                 .iter()
                 .enumerate()
                 .map(|(index, link)| (link.target, index))
                 .collect();
+            self.by_target = Some(Box::new(by_target));
         }
-        if self.links.len() >= Self::SCANNED {
-            self.by_target.insert(target, self.links.len());
+        if let Some(by_target) = self.by_target.as_mut().filter(|_| len >= Self::SCANNED) {
+            by_target.insert(target, len);
         }
-        self.links.push(DependencyLink { target, footprint });
+        let link = DependencyLink { target, footprint };
+        match len {
+            0 => self.first = Some(link),
+            1 => self.second = Some(link),
+            _ => self.rest.push(link),
+        }
     }
 }
 
@@ -161,23 +192,23 @@ impl LayoutDependencyGraph {
         self.isolated.insert(node);
     }
 
-    fn parents(&self, node: StableNodeId) -> &[DependencyLink] {
+    fn parents(&self, node: StableNodeId) -> impl Iterator<Item = &DependencyLink> {
         Self::links(&self.parents, node)
     }
 
-    fn children(&self, node: StableNodeId) -> &[DependencyLink] {
+    fn children(&self, node: StableNodeId) -> impl Iterator<Item = &DependencyLink> {
         Self::links(&self.children, node)
     }
 
-    fn contexts(&self, node: StableNodeId) -> &[DependencyLink] {
+    fn contexts(&self, node: StableNodeId) -> impl Iterator<Item = &DependencyLink> {
         Self::links(&self.contexts, node)
     }
 
-    fn links(adjacency: &NodeMap<Adjacency>, node: StableNodeId) -> &[DependencyLink] {
-        adjacency
-            .get(&node)
-            .map(|adjacency| adjacency.links.as_slice())
-            .unwrap_or(&[])
+    fn links(
+        adjacency: &NodeMap<Adjacency>,
+        node: StableNodeId,
+    ) -> impl Iterator<Item = &DependencyLink> {
+        adjacency.get(&node).into_iter().flat_map(Adjacency::iter)
     }
 
     fn is_isolated(&self, node: StableNodeId) -> bool {
@@ -203,10 +234,7 @@ impl LayoutDependencyGraph {
     }
 
     fn link_count(adjacency: &NodeMap<Adjacency>) -> usize {
-        adjacency
-            .values()
-            .map(|adjacency| adjacency.links.len())
-            .sum()
+        adjacency.values().map(Adjacency::len).sum()
     }
 
     fn add_link(
@@ -802,13 +830,13 @@ mod tests {
                 for target in 0..count {
                     links.add(node(target), footprint);
                 }
-                assert_eq!(links.links.len(), count, "{count} links");
+                assert_eq!(links.len(), count, "{count} links");
             }
             for target in (0..count).rev() {
                 links.add(node(target), inline);
             }
-            assert_eq!(links.links.len(), count, "{count} links");
-            for (index, link) in links.links.iter().enumerate() {
+            assert_eq!(links.len(), count, "{count} links");
+            for (index, link) in links.iter().enumerate() {
                 assert_eq!(link.target, node(index), "{count} links");
                 assert_eq!(link.footprint, inline.union(block), "{count} links");
             }
