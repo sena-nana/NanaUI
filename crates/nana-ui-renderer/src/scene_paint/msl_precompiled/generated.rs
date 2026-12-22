@@ -11,7 +11,7 @@ pub(super) const FORK_MSL_HASH: u64 = 0x9a29327006d4f951;
 #[cfg(test)]
 pub(super) const MSL_LANG_VERSION: (u8, u8) = (3, 0);
 
-pub(super) const UNCOMPRESSED_LEN: usize = 1582379;
+pub(super) const UNCOMPRESSED_LEN: usize = 1582775;
 
 pub(super) static STAGES: &[MslStage] = &[
     MslStage {
@@ -370,7 +370,7 @@ pub(super) static STAGES: &[MslStage] = &[
         len: 61324,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_gamma_premultiplied",
         msl_entry: "fs_gamma_premultiplied",
         constants: &[],
@@ -380,7 +380,7 @@ pub(super) static STAGES: &[MslStage] = &[
         len: 1700,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_main",
         msl_entry: "fs_main",
         constants: &[],
@@ -390,7 +390,7 @@ pub(super) static STAGES: &[MslStage] = &[
         len: 720,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -401,10 +401,10 @@ pub(super) static STAGES: &[MslStage] = &[
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
         offset: 1017489,
-        len: 10553,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -414,11 +414,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1028042,
-        len: 10552,
+        offset: 1028053,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -428,11 +428,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1038594,
-        len: 10553,
+        offset: 1038616,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -442,11 +442,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1049147,
-        len: 10552,
+        offset: 1049180,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -456,11 +456,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1059699,
-        len: 10553,
+        offset: 1059743,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -470,11 +470,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1070252,
-        len: 10552,
+        offset: 1070307,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -484,11 +484,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1080804,
-        len: 10553,
+        offset: 1080870,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -498,11 +498,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1091357,
-        len: 10552,
+        offset: 1091434,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -512,11 +512,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1101909,
-        len: 10553,
+        offset: 1101997,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -526,11 +526,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1112462,
-        len: 10552,
+        offset: 1112561,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -540,11 +540,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1123014,
-        len: 10553,
+        offset: 1123124,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -554,11 +554,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1133567,
-        len: 10552,
+        offset: 1133688,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -568,11 +568,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1144119,
-        len: 10553,
+        offset: 1144251,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -582,11 +582,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1154672,
-        len: 10552,
+        offset: 1154815,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -596,11 +596,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1165224,
-        len: 10553,
+        offset: 1165378,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -610,11 +610,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1175777,
-        len: 10552,
+        offset: 1175942,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -624,11 +624,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1186329,
-        len: 10553,
+        offset: 1186505,
+        len: 10564,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -638,11 +638,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1196882,
-        len: 10552,
+        offset: 1197069,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -652,11 +652,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1207434,
-        len: 10552,
+        offset: 1207632,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -666,11 +666,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1217986,
-        len: 10551,
+        offset: 1218195,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -680,11 +680,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1228537,
-        len: 10552,
+        offset: 1228757,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -694,11 +694,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1239089,
-        len: 10551,
+        offset: 1239320,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -708,11 +708,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1249640,
-        len: 10552,
+        offset: 1249882,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -722,11 +722,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1260192,
-        len: 10551,
+        offset: 1260445,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -736,11 +736,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1270743,
-        len: 10552,
+        offset: 1271007,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -750,11 +750,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1281295,
-        len: 10551,
+        offset: 1281570,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -764,11 +764,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1291846,
-        len: 10552,
+        offset: 1292132,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -778,11 +778,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1302398,
-        len: 10551,
+        offset: 1302695,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -792,11 +792,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1312949,
-        len: 10552,
+        offset: 1313257,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -806,11 +806,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1323501,
-        len: 10551,
+        offset: 1323820,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -820,11 +820,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1334052,
-        len: 10552,
+        offset: 1334382,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -834,11 +834,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1344604,
-        len: 10551,
+        offset: 1344945,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -848,11 +848,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1355155,
-        len: 10552,
+        offset: 1355507,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -862,11 +862,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1365707,
-        len: 10551,
+        offset: 1366070,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -876,11 +876,11 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1376258,
-        len: 10552,
+        offset: 1376632,
+        len: 10563,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_present",
         msl_entry: "fs_present",
         constants: &[
@@ -890,27 +890,27 @@ pub(super) static STAGES: &[MslStage] = &[
         ],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1386810,
-        len: 10551,
+        offset: 1387195,
+        len: 10562,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "fs_solid_clear",
         msl_entry: "fs_solid_clear",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1397361,
+        offset: 1397757,
         len: 361,
     },
     MslStage {
-        source_hash: 0x95971e11973ff40b,
+        source_hash: 0x9fe156660835a48f,
         entry: "vs_main",
         msl_entry: "vs_main",
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1397722,
+        offset: 1398118,
         len: 980,
     },
     MslStage {
@@ -920,7 +920,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1398702,
+        offset: 1399098,
         len: 71158,
     },
     MslStage {
@@ -940,7 +940,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1469860,
+        offset: 1470256,
         len: 53314,
     },
     MslStage {
@@ -950,7 +950,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1523174,
+        offset: 1523570,
         len: 2824,
     },
     MslStage {
@@ -960,7 +960,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1525998,
+        offset: 1526394,
         len: 3044,
     },
     MslStage {
@@ -970,7 +970,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[(1, 0, 0), (1, 1, 0)],
-        offset: 1529042,
+        offset: 1529438,
         len: 39787,
     },
     MslStage {
@@ -980,7 +980,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1568829,
+        offset: 1569225,
         len: 3458,
     },
     MslStage {
@@ -990,7 +990,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1572287,
+        offset: 1572683,
         len: 1668,
     },
     MslStage {
@@ -1000,7 +1000,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1573955,
+        offset: 1574351,
         len: 4180,
     },
     MslStage {
@@ -1010,7 +1010,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1578135,
+        offset: 1578531,
         len: 913,
     },
     MslStage {
@@ -1020,7 +1020,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1579048,
+        offset: 1579444,
         len: 424,
     },
     MslStage {
@@ -1030,7 +1030,7 @@ pub(super) static STAGES: &[MslStage] = &[
         constants: &[],
         workgroup_size: (0, 0, 0),
         sized_bindings: &[],
-        offset: 1579472,
+        offset: 1579868,
         len: 2907,
     },
     MslStage {

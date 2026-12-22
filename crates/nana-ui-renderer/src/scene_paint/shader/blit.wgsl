@@ -194,8 +194,11 @@ fn presentation_rgb(straight: vec3<f32>, mode: u32) -> vec3<f32> {
             }
             return hlg_oetf3(display * pow(luminance, (1.0 - 1.2) / 1.2));
         }
-        default: { return straight; }
+        default: {}
     }
+    // After the switch, not in `default`: with optimization on, FXC does not
+    // see that every case returns once one of them returns from inside an `if`.
+    return straight;
 }
 
 fn present_sample(input: VertexOutput, mode: u32, gamma_alpha: bool, srgb_target: bool) -> vec4<f32> {
