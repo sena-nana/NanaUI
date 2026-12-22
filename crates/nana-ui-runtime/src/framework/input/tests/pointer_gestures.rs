@@ -466,3 +466,220 @@ fn a_chip_pinned_right_in_a_scrolled_overlay_scrubs_and_opens_after() {
     pointer(&mut cx, PointerPhase::Up, at, 310);
     assert!(open(&cx));
 }
+
+type Pinches = Arc<Mutex<Vec<(PointerDragPhase, [f32; 4])>>>;
+
+/// A listening pad 400 x 300 at the origin with a button in it, inside a
+/// scroll view whose content is taller than it.
+struct PinchPad {
+    cx: AppContext,
+    input: HeadlessInput,
+    ms: u64,
+    scroll: StableNodeId,
+    button: StableNodeId,
+    pinches: Pinches,
+    clicks: Arc<Mutex<u32>>,
+}
+
+impl PinchPad {
+    fn new() -> Self {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let root = cx.create_component(doc, Stack::column(0.0)).unwrap();
+        let pinches = Pinches::default();
+        let clicks = Arc::new(Mutex::new(0));
+        let (_, (scroll, button)) = cx
+            .mount_view(root.stable_id(), || {
+                let scroll = entity_ref::<crate::ScrollView>();
+                let button = entity_ref::<crate::Button>();
+                let heard = Arc::clone(&pinches);
+                let clicked = Arc::clone(&clicks);
+                let pad = widget(Stack::column(0.0).hittable().with_layout(|layout| {
+                    layout.width = Some(LengthSpec::Px(400.0));
+                    layout.height = Some(LengthSpec::Px(900.0));
+                }))
+                .on(move |event: &crate::PointerPinched| {
+                    let told = [event.x, event.y, event.dx, event.scale];
+                    heard.lock().unwrap().push((event.phase, told));
+                })
+                .children(
+                    crate::view::button("Tap")
+                        .entity_ref(button)
+                        .on(move |_: &crate::Activate| *clicked.lock().unwrap() += 1),
+                );
+                let view = widget(
+                    crate::ScrollView::new(crate::ScrollAxes::Vertical).with_layout(|layout| {
+                        layout.width = Some(LengthSpec::Px(400.0));
+                        layout.height = Some(LengthSpec::Px(300.0));
+                    }),
+                )
+                .entity_ref(scroll)
+                .children(pad);
+                with_refs(view, (scroll, button))
+            })
+            .unwrap();
+        let input = HeadlessInput::bind(&mut cx, doc);
+        let mut pad = Self {
+            cx,
+            input,
+            ms: 0,
+            scroll: scroll.stable_id(),
+            button: button.stable_id(),
+            pinches,
+            clicks,
+        };
+        pad.layout();
+        pad
+    }
+
+    fn layout(&mut self) {
+        let doc = DocumentId::new(1).unwrap();
+        self.cx
+            .layout_document(doc, LayoutViewport::new(400.0, 300.0))
+            .unwrap();
+        self.cx.rebuild_hit_test(doc);
+    }
+
+    fn route(&mut self, payload: InputPayload) -> bool {
+        self.ms += 10;
+        self.input.set_now(Duration::from_millis(self.ms));
+        let handled = self.input.route(&mut self.cx, payload).unwrap().handled;
+        self.layout();
+        handled
+    }
+
+    /// Finger 1 is the primary one, as a platform reports it.
+    fn finger(&mut self, id: u64, phase: PointerPhase, x: f32, y: f32) {
+        self.route(InputPayload::Pointer(PointerInput {
+            pointer_id: PointerId(id),
+            pointer_type: PointerType::Touch,
+            is_primary: id == 1,
+            ..PointerInput::mouse(phase, x, y)
+        }));
+    }
+
+    fn on_button(&self) -> (f32, f32) {
+        let b = self.cx.world().layout_box(self.button).unwrap();
+        (b.x + b.width / 2.0, b.y + b.height / 2.0)
+    }
+
+    fn heard(&self) -> Vec<(PointerDragPhase, [f32; 4])> {
+        std::mem::take(&mut *self.pinches.lock().unwrap())
+    }
+}
+
+/// The second finger turns the first one's press into a gesture, and what is
+/// left of the touch afterwards does nothing.
+#[test]
+fn two_fingers_pan_and_scale_the_node_under_both() {
+    use PointerDragPhase::{Ended, Moved, Started};
+    let mut pad = PinchPad::new();
+    let (x, y) = pad.on_button();
+    pad.finger(1, PointerPhase::Down, x, y);
+    pad.finger(2, PointerPhase::Down, x + 100.0, y);
+    pad.finger(2, PointerPhase::Move, x + 200.0, y);
+    // Both 20 further: a pan alone.
+    pad.finger(1, PointerPhase::Move, x + 20.0, y);
+    pad.finger(2, PointerPhase::Move, x + 220.0, y);
+    assert_eq!(
+        pad.heard(),
+        [
+            (Started, [x + 50.0, y, 0.0, 1.0]),
+            (Moved, [x + 100.0, y, 50.0, 2.0]),
+            (Moved, [x + 110.0, y, 60.0, 1.8]),
+            (Moved, [x + 120.0, y, 70.0, 2.0]),
+        ]
+    );
+    pad.finger(2, PointerPhase::Up, x + 220.0, y);
+    assert_eq!(pad.heard(), [(Ended, [x + 120.0, y, 70.0, 2.0])]);
+    // Finger 1 is over the button again, and neither scrolls nor taps it.
+    pad.finger(1, PointerPhase::Move, x, y + 80.0);
+    pad.finger(1, PointerPhase::Move, x, y);
+    pad.finger(1, PointerPhase::Up, x, y);
+    assert_eq!(*pad.clicks.lock().unwrap(), 0);
+    assert_eq!(pad.cx.world().scroll_offset(pad.scroll).unwrap().y, 0.0);
+    // The next touch is an ordinary one.
+    pad.finger(1, PointerPhase::Down, x, y);
+    pad.finger(1, PointerPhase::Up, x, y);
+    assert_eq!(*pad.clicks.lock().unwrap(), 1);
+    assert!(pad.heard().is_empty());
+}
+
+#[test]
+fn a_finger_that_already_scrolls_goes_on_scrolling() {
+    let mut pad = PinchPad::new();
+    pad.finger(1, PointerPhase::Down, 200.0, 250.0);
+    pad.finger(1, PointerPhase::Move, 200.0, 200.0);
+    let scrolled = pad.cx.world().scroll_offset(pad.scroll).unwrap().y;
+    pad.finger(2, PointerPhase::Down, 300.0, 200.0);
+    pad.finger(1, PointerPhase::Move, 200.0, 170.0);
+    let further = pad.cx.world().scroll_offset(pad.scroll).unwrap().y;
+    assert!(further > scrolled, "{scrolled} -> {further}");
+    assert!(pad.heard().is_empty());
+}
+
+#[test]
+fn losing_the_window_cancels_a_pinch() {
+    let mut pad = PinchPad::new();
+    pad.finger(1, PointerPhase::Down, 100.0, 200.0);
+    pad.finger(2, PointerPhase::Down, 200.0, 200.0);
+    pad.heard();
+    pad.route(InputPayload::Focus { focused: false });
+    let phases: Vec<_> = pad.heard().iter().map(|(phase, _)| *phase).collect();
+    assert_eq!(phases, [PointerDragPhase::Cancelled]);
+    // Nothing of it is left for the fingers that come next.
+    pad.route(InputPayload::Focus { focused: true });
+    let (x, y) = pad.on_button();
+    pad.finger(1, PointerPhase::Down, x, y);
+    pad.finger(1, PointerPhase::Up, x, y);
+    assert_eq!(*pad.clicks.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_touchpad_pinch_is_the_same_gesture_under_the_pointer() {
+    use PointerDragPhase::{Ended, Moved, Started};
+    let mut pad = PinchPad::new();
+    let pinch = |phase, x, scale| {
+        InputPayload::Pinch(nana_ui_input::PinchInput {
+            pointer_id: PointerId(1),
+            phase,
+            x,
+            y: 150.0,
+            scale,
+            modifiers: Default::default(),
+        })
+    };
+    assert!(pad.route(pinch(PointerPhase::Down, 50.0, 1.0)));
+    pad.route(pinch(PointerPhase::Move, 50.0, 2.0));
+    pad.route(pinch(PointerPhase::Move, 50.0, 0.25));
+    pad.route(pinch(PointerPhase::Up, 50.0, 1.0));
+    assert_eq!(
+        pad.heard(),
+        [
+            (Started, [50.0, 150.0, 0.0, 1.0]),
+            (Moved, [50.0, 150.0, 0.0, 2.0]),
+            (Moved, [50.0, 150.0, 0.0, 0.5]),
+            (Ended, [50.0, 150.0, 0.0, 0.5]),
+        ]
+    );
+    // Over nothing that listens, it is nobody's.
+    assert!(!pad.route(pinch(PointerPhase::Down, 700.0, 1.0)));
+    assert!(!pad.route(pinch(PointerPhase::Move, 700.0, 2.0)));
+
+    // A program that claims its beginning keeps all of it.
+    let begin = pad.input.stamp(pinch(PointerPhase::Down, 50.0, 1.0));
+    let hit = pad
+        .cx
+        .probe_input(&begin)
+        .expect("a pinch is offered")
+        .pointer_hit;
+    assert!(hit.is_some());
+    let mut services = HeadlessHostServices::default();
+    let claimed = pad
+        .cx
+        .route_input_with_claim(&begin, InputClaim::Claim, &mut services, None)
+        .unwrap();
+    assert_eq!((claimed.claimed, claimed.pointer_hit), (true, hit));
+    assert!(!pad.route(pinch(PointerPhase::Move, 50.0, 2.0)));
+    assert!(pad.heard().is_empty());
+}

@@ -717,6 +717,17 @@ pub enum PressOutcome {
     Consumed,
 }
 
+/// A component's own two-finger gesture ([`crate::PointerPinched`]).
+#[derive(Clone, Copy)]
+pub struct PinchOps {
+    /// Whether the node answers a gesture that begins at this point of its
+    /// own layout px. Asked before the fingers' presses are taken back;
+    /// `false` leaves the gesture to an ancestor.
+    pub accepts: fn(&AppContext, StableNodeId, f32, f32) -> bool,
+    pub pinched:
+        fn(&mut AppContext, StableNodeId, &crate::PointerPinched) -> Result<(), FrameworkError>,
+}
+
 /// Per-node pointer, scroll, drag-end and focus-entry dispatch behavior.
 #[derive(Clone, Copy, Default)]
 pub struct PointerOps {
@@ -769,6 +780,7 @@ pub struct PointerOps {
         ) -> Handled,
     >,
     pub close_text_atom: Option<fn(&mut AppContext, DocumentId, &str) -> Handled>,
+    pub pinch: Option<PinchOps>,
 }
 
 impl PointerOps {
@@ -796,6 +808,7 @@ impl PointerOps {
         hold_scrollbars: None,
         minimap_navigate: None,
         close_text_atom: None,
+        pinch: None,
     };
 }
 

@@ -18,14 +18,15 @@ pub(crate) use nana_ui_input::{
 pub(crate) use nana_ui_input::{mouse_button_mask, screen_position};
 use nana_ui_platform::{
     CompositionInput, DeviceId, FileDragInput, InputModifiers, InputPayload, KeyInput, KeyState,
-    LogicalKey, PhysicalKey, PointerId, PointerInput, PointerPhase, PointerType, SystemAppearance,
-    WheelInput, WheelUnit, WindowEvent, WindowGeometry, WindowId,
+    LogicalKey, PhysicalKey, PinchInput, PointerId, PointerInput, PointerPhase, PointerType,
+    SystemAppearance, WheelInput, WheelUnit, WindowEvent, WindowGeometry, WindowId,
 };
 use winit::data_transfer::{DataTransferId, TypeHint};
 use winit::dpi::PhysicalPosition;
 use winit::event::{
     ButtonSource, DeviceId as WinitDeviceId, ElementState, MouseButton, MouseScrollDelta,
-    PointerKind, PointerSource, TabletToolData, TabletToolKind, WindowEvent as WinitWindowEvent,
+    PointerKind, PointerSource, TabletToolData, TabletToolKind, TouchPhase,
+    WindowEvent as WinitWindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, DndAction};
 use winit::keyboard::{Key, ModifiersState, PhysicalKey as WinitPhysicalKey};
@@ -38,6 +39,9 @@ use winit::window::Theme as WinitTheme;
 const FILE_DROP_ACTIONS: &[DndAction] = &[DndAction::Copy, DndAction::Link];
 #[cfg(not(target_os = "macos"))]
 const FILE_DROP_ACTIONS: &[DndAction] = &[DndAction::Copy];
+
+/// Pinching a touchpad together never reaches a scale of zero.
+const MIN_MAGNIFICATION: f32 = 0.05;
 
 /// What a pointer event does to a running host-driven window move.
 #[cfg_attr(
@@ -104,6 +108,8 @@ impl LoweredInput {
 #[derive(Debug, Default)]
 pub(crate) struct WinitInputAdapter {
     pub pointer: PointerState,
+    /// The running touchpad pinch's scale since it began.
+    magnification: Option<f32>,
     pub drag: DragTransferTracker<DataTransferId, AsyncRequestSerial>,
 }
 
@@ -181,6 +187,7 @@ impl WinitInputAdapter {
             | WinitWindowEvent::PointerButton { .. }
             | WinitWindowEvent::PointerLeft { .. }
             | WinitWindowEvent::MouseWheel { .. }
+            | WinitWindowEvent::PinchGesture { .. }
             | WinitWindowEvent::Ime(_) => true,
             WinitWindowEvent::KeyboardInput {
                 event,
@@ -328,6 +335,44 @@ impl WinitInputAdapter {
                         delta_x,
                         delta_y,
                         unit,
+                        modifiers,
+                    }),
+                    None,
+                )
+            }
+            WinitWindowEvent::PinchGesture {
+                device_id,
+                delta,
+                phase,
+            } => {
+                let phase = match phase {
+                    TouchPhase::Started => PointerPhase::Down,
+                    TouchPhase::Moved => PointerPhase::Move,
+                    TouchPhase::Ended => PointerPhase::Up,
+                    TouchPhase::Cancelled => PointerPhase::Cancel,
+                };
+                // The deltas add up to the scale since the pinch began; the
+                // platform may report NaN.
+                let before = match phase {
+                    PointerPhase::Down => 1.0,
+                    _ => self.magnification.unwrap_or(1.0),
+                };
+                let delta = if delta.is_finite() {
+                    *delta as f32
+                } else {
+                    0.0
+                };
+                let magnification = (before + delta).max(MIN_MAGNIFICATION);
+                self.magnification = Some(magnification);
+                // The pinch happens under the mouse, like the wheel.
+                (
+                    device_id,
+                    InputPayload::Pinch(PinchInput {
+                        pointer_id: PointerId(1),
+                        phase,
+                        x: self.pointer.cursor.0,
+                        y: self.pointer.cursor.1,
+                        scale: magnification / before,
                         modifiers,
                     }),
                     None,
@@ -1187,6 +1232,38 @@ mod tests {
             tablet_pointer_id(Some(pen), TabletToolKind::Eraser)
         );
         assert_ne!(pointer_id.0, 1000);
+    }
+
+    #[test]
+    fn a_touchpad_pinch_reports_each_step_as_a_factor() {
+        let mut adapter = WinitInputAdapter::default();
+        adapter.set_cursor((8.0, 16.0));
+        let mut step = |phase, delta| {
+            let event = WinitWindowEvent::PinchGesture {
+                device_id: None,
+                delta,
+                phase,
+            };
+            assert!(WinitInputAdapter::accepts(&event));
+            let Some(InputPayload::Pinch(pinch)) = map_input(&mut adapter, &event, 2.0, None)
+            else {
+                panic!("expected a pinch");
+            };
+            assert_eq!(
+                (pinch.pointer_id, pinch.x, pinch.y),
+                (PointerId(1), 8.0, 16.0)
+            );
+            (pinch.phase, pinch.scale)
+        };
+        assert_eq!(step(TouchPhase::Started, 0.0), (PointerPhase::Down, 1.0));
+        assert_eq!(step(TouchPhase::Moved, 0.5), (PointerPhase::Move, 1.5));
+        // 1.5 to 3: the deltas add up, the factors multiply.
+        assert_eq!(step(TouchPhase::Moved, 1.5), (PointerPhase::Move, 2.0));
+        assert_eq!(step(TouchPhase::Moved, f64::NAN), (PointerPhase::Move, 1.0));
+        let (_, together) = step(TouchPhase::Moved, -9.0);
+        assert!(together > 0.0);
+        assert_eq!(step(TouchPhase::Ended, 0.0), (PointerPhase::Up, 1.0));
+        assert_eq!(step(TouchPhase::Started, 0.25), (PointerPhase::Down, 1.25));
     }
 
     #[test]

@@ -24,6 +24,15 @@ pub(crate) const CHART_POINTER: NodePointerHooks<Chart> = NodePointerHooks {
     wheel: chart_wheel,
 };
 
+pub(crate) static CHART_POINTER_OPS: nana_ui_runtime::__framework::hooks::PointerOps =
+    nana_ui_runtime::__framework::hooks::PointerOps {
+        pinch: Some(nana_ui_runtime::__framework::hooks::PinchOps {
+            accepts: |cx, id, x, y| !pinch_axes(cx, id, [x, y]).is_empty(),
+            pinched: chart_pinched,
+        }),
+        ..nana_ui_runtime::__framework::hooks::PointerOps::EMPTY
+    };
+
 /// The smallest zoom window, percent.
 const MIN_ZOOM_SPAN: f64 = 1.0;
 /// A press that moves less than this is a click.
@@ -367,7 +376,8 @@ fn chart_drag(
                 cx.update_component(chart, |chart, _| chart.selection = selection)?;
             }
         }
-        ChartDrag::Press { .. } => {}
+        // Its own events move it ([`chart_pinched`]).
+        ChartDrag::Press { .. } | ChartDrag::Pinch { .. } => {}
     }
     hide_tooltip(cx, chart.stable_id())?;
     Ok(true)
@@ -570,6 +580,73 @@ fn chart_wheel(cx: &mut AppContext, chart: Entity<Chart>, wheel: NodeWheel) -> H
     Ok(true)
 }
 
+/// The axes two fingers around `at` zoom: those the wheel zooms.
+fn pinch_axes(cx: &AppContext, id: StableNodeId, at: [f32; 2]) -> Vec<ZoomAxisLayout> {
+    let Some((spec, layout)) = shown(cx, id) else {
+        return Vec::new();
+    };
+    if !layout.plot.is_some_and(|plot| inside(plot, at[0], at[1])) {
+        return Vec::new();
+    }
+    inside_axes(&spec, &layout, |zoom| zoom.zoom_on_wheel)
+}
+
+/// What was between the fingers when they landed stays between them. Every
+/// event is measured from there, not from the last one, so a layout that
+/// follows a frame later changes nothing.
+fn chart_pinched(
+    cx: &mut AppContext,
+    id: StableNodeId,
+    pinch: &PointerPinched,
+) -> Result<(), FrameworkError> {
+    let chart = Entity::<Chart>::from_stable_id(id);
+    let at = [pinch.x, pinch.y];
+    match pinch.phase {
+        PointerDragPhase::Started => {
+            hide_tooltip(cx, id)?;
+            let mut axes = Vec::new();
+            for axis in pinch_axes(cx, id, at) {
+                let target = (axis.axis, axis.index);
+                let window = zoom_window(cx, chart, target)?;
+                let held = axis.percent_at(axis.along(at)).clamp(window.0, window.1);
+                axes.push((
+                    ZoomMove {
+                        target,
+                        window,
+                        per_px: axis.per_px(),
+                        vertical: axis.vertical,
+                    },
+                    held,
+                ));
+            }
+            cx.update_component(chart, |chart, _| {
+                chart.drag = Some(ChartDrag::Pinch { from: at, axes });
+            })
+        }
+        PointerDragPhase::Moved => {
+            let Some(ChartDrag::Pinch { from, axes }) =
+                cx.read(chart, |chart| chart.drag.clone())?
+            else {
+                return Ok(());
+            };
+            for (axis, held) in axes {
+                let along = usize::from(axis.vertical);
+                let span = axis.window.1 - axis.window.0;
+                let next_span = (span / f64::from(pinch.scale)).clamp(MIN_ZOOM_SPAN, 100.0);
+                let shrink = if span > 0.0 { next_span / span } else { 1.0 };
+                let travel = f64::from(at[along] - from[along]) * axis.per_px;
+                let start = held - (held - axis.window.0 + travel) * shrink;
+                let start = start.clamp(0.0, 100.0 - next_span);
+                set_zoom(cx, chart, axis.target, (start, start + next_span))?;
+            }
+            Ok(())
+        }
+        PointerDragPhase::Ended | PointerDragPhase::Cancelled => {
+            cx.update_component(chart, |chart, _| chart.drag = None)
+        }
+    }
+}
+
 struct ChartTooltipTag;
 
 /// Keeps every open chart tooltip on its pointer after a layout pass.
@@ -755,7 +832,10 @@ mod tests {
         Animation, Axis, ChartOption, DataZoom, Legend, LineSeries, PieItem, PieLabelPosition,
         PieSeries,
     };
-    use nana_ui_input::{InputModifiers, InputPayload, PointerPhase, WheelInput, WheelUnit};
+    use nana_ui_input::{
+        InputModifiers, InputPayload, PointerInput, PointerPhase, PointerType, WheelInput,
+        WheelUnit,
+    };
     use nana_ui_runtime::*;
     use nana_ui_runtime::{HeadlessInput, LayoutViewport};
 
@@ -968,6 +1048,40 @@ mod tests {
         // Outside the plot the wheel is not the chart's.
         let outcome = input.route(&mut context, wheel(590.0, 390.0)).unwrap();
         assert!(!outcome.handled);
+    }
+
+    /// Fingers a quarter in from each side move to the sides: what was under
+    /// each stays under it, so the middle half fills the plot.
+    #[test]
+    fn two_fingers_zoom_what_is_between_them() {
+        let option = weekly().data_zoom(DataZoom::inside());
+        let (mut context, document, chart, _) = chart_in(option);
+        let plot = layout_of(&context, chart).plot.unwrap();
+        let (w, y) = (plot[2] - plot[0], (plot[1] + plot[3]) * 0.5);
+        let mut input = HeadlessInput::bind(&mut context, document);
+        let mut finger = |id: u64, phase, at: f32| {
+            let payload = InputPayload::Pointer(PointerInput {
+                pointer_id: nana_ui_input::PointerId(id),
+                pointer_type: PointerType::Touch,
+                is_primary: id == 1,
+                ..PointerInput::mouse(phase, plot[0] + w * at, y)
+            });
+            input.route(&mut context, payload).unwrap();
+        };
+        finger(1, PointerPhase::Down, 0.25);
+        finger(2, PointerPhase::Down, 0.75);
+        finger(1, PointerPhase::Move, 0.0);
+        finger(2, PointerPhase::Move, 1.0);
+        finger(2, PointerPhase::Up, 1.0);
+        // The finger left behind pans nothing.
+        finger(1, PointerPhase::Move, 0.5);
+        finger(1, PointerPhase::Up, 0.5);
+        let window = windows(&context, chart)[0];
+        assert!(
+            (window.0 - 25.0).abs() < 0.1 && (window.1 - 75.0).abs() < 0.1,
+            "{window:?}"
+        );
+        assert!(context.read(chart, |chart| chart.drag.is_none()).unwrap());
     }
 
     fn wheel_at(x: f32, y: f32, delta_y: f32) -> InputPayload {

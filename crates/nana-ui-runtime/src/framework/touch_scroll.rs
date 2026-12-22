@@ -475,6 +475,15 @@ impl AppContext {
         }
     }
 
+    /// Whether this finger scrolls, or stopped a fling and is waiting to.
+    pub(super) fn touch_scrolls(&self, document: DocumentId, pointer_id: u64) -> bool {
+        self.component_lifecycle
+            .touch_scroll
+            .gestures
+            .get(&(document, pointer_id))
+            .is_some_and(|gesture| gesture.drag.is_some() || gesture.caught.is_some())
+    }
+
     /// Where the ordinary pointer path landed a touch press.
     pub(super) fn note_touch_target(
         &mut self,

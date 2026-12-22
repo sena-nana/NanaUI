@@ -553,7 +553,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 // The pointer is holding the window, so a wheel that reaches
                 // the document would zoom or scroll whatever is under it in
                 // the middle of repositioning the window.
-                InputPayload::Wheel(_) => return true,
+                InputPayload::Wheel(_) | InputPayload::Pinch(_) => return true,
                 // Escape puts the window back, the same way the system move
                 // loop answers it.
                 InputPayload::Key(key) if key.is_pressed() && key.logical.0 == "Escape" => {

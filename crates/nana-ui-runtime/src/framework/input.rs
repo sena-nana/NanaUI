@@ -327,6 +327,8 @@ pub(crate) struct InputState {
     caret_blink: blink::CaretBlink,
     /// Primary presses that may become a [`crate::PointerDragged`] drag.
     pub(super) drags: HashMap<(DocumentId, u64), gestures::ViewDrag>,
+    /// The fingers down and the two-finger gestures they make.
+    pub(super) pinches: gestures::Pinches,
     /// Which pointer gesture events any node has listened for, ever: until
     /// one has, routing does no work for them.
     pub(super) gesture_listeners: gestures::GestureListeners,
@@ -363,6 +365,7 @@ impl Default for InputState {
             hook_buttons: HashMap::new(),
             caret_blink: blink::CaretBlink::default(),
             drags: HashMap::new(),
+            pinches: gestures::Pinches::default(),
             gesture_listeners: gestures::GestureListeners::default(),
             active_drags: Vec::new(),
             armed_drags: Vec::new(),
@@ -544,6 +547,7 @@ impl InputState {
         let (pointer, sample) = match payload {
             InputPayload::Pointer(pointer) => (pointer.pointer_id, Some(pointer)),
             InputPayload::Wheel(wheel) => (wheel.pointer_id, None),
+            InputPayload::Pinch(pinch) => (pinch.pointer_id, None),
             InputPayload::PointerEnter { pointer_id, .. }
             | InputPayload::PointerLeave { pointer_id } => (*pointer_id, None),
             _ => return None,
@@ -692,6 +696,7 @@ impl AppContext {
         self.input.routing_modifiers = match &event.payload {
             InputPayload::Pointer(pointer) => pointer.modifiers,
             InputPayload::Wheel(wheel) => wheel.modifiers,
+            InputPayload::Pinch(pinch) => pinch.modifiers,
             InputPayload::Key(key) => key.modifiers,
             _ => InputModifiers::empty(),
         };
@@ -782,6 +787,12 @@ impl AppContext {
                 wheel.x,
                 wheel.y,
             ),
+            InputPayload::Pinch(pinch) => self.peek_overlay_pointer_target(
+                document,
+                local(pinch.pointer_id),
+                pinch.x,
+                pinch.y,
+            ),
             _ => None,
         };
         Some(InputProbe {
@@ -796,6 +807,8 @@ impl AppContext {
         match payload {
             InputPayload::Key(_) | InputPayload::Wheel(_) => true,
             InputPayload::Pointer(pointer) => pointer.phase == PointerPhase::Down,
+            // Claiming its beginning claims it: nothing listens to the rest.
+            InputPayload::Pinch(pinch) => pinch.phase == PointerPhase::Down,
             _ => false,
         }
     }
@@ -1014,6 +1027,10 @@ impl AppContext {
                 self.note_input_time(now);
                 *landed = self.peek_overlay_pointer_target(document, local, wheel.x, wheel.y);
             }
+            InputPayload::Pinch(pinch) => {
+                self.note_input_time(now);
+                *landed = self.peek_overlay_pointer_target(document, local, pinch.x, pinch.y);
+            }
             InputPayload::Key(key) => {
                 self.note_input_time(now);
                 if key.state == KeyState::Pressed {
@@ -1096,6 +1113,11 @@ impl AppContext {
                 };
                 self.note_input_time(now);
                 self.dispatch_wheel(document, &wheel, &mut landed)?
+            }
+            InputPayload::Pinch(pinch) => {
+                let local = local.expect("pointer resolved above");
+                self.note_input_time(now);
+                self.dispatch_touchpad_pinch(document, local, pinch, &mut landed)?
             }
             InputPayload::PointerEnter { x, y, .. } => {
                 let local = local.expect("pointer resolved above");
@@ -1483,6 +1505,7 @@ impl AppContext {
             .collect();
         for identity in identities {
             let pointer = identity.local;
+            self.cancel_pinch(document, pointer)?;
             let (x, y) = self
                 .pointer_position(document, pointer)
                 .unwrap_or((0.0, 0.0));

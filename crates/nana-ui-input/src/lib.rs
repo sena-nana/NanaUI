@@ -15,8 +15,8 @@ pub use canonical::{
     CanonicalInputEvent, CommittedText, CompositionInput, DeviceId, EndpointGeneration,
     FileDragInput, FocusDirection, InputEndpoint, InputMetadata, InputPayload, InputSequence,
     InputSequencer, InputSourceId, InputTimestamp, KeyInput, KeyState, LogicalKey, NavigationInput,
-    NavigationIntent, NavigationSource, PhysicalKey, PointerId, PointerInput, WheelInput,
-    WheelUnit,
+    NavigationIntent, NavigationSource, PhysicalKey, PinchInput, PointerId, PointerInput,
+    WheelInput, WheelUnit,
 };
 pub use host_services::{
     CursorIcon, HeadlessHostServices, HostServiceError, HostServices, SurroundingText,

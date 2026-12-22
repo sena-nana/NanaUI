@@ -338,12 +338,12 @@ pub use view_components::{
     IconButtonTooltip, IconGlyph, IconVisual, List, ListItem, ListItemRole, ListItemSlots,
     ListItemVisual, ListSelectionRequested, NumberChanged, NumberScrubbing, OverlayChanged,
     OverlayClosing, OverlayHost, PointerDragPhase, PointerDragged, PointerHoverChanged,
-    PointerMoved, RangeAdjustment, RangeChanged, RangeDragging, RangeInput, RowToolsPresence,
-    RowToolsRest, ScrollAnchor, ScrollAxes, ScrollChanged, ScrollLaidOut, ScrollView,
-    ScrollViewportChanged, ScrollbarDragState, ScrollbarVisual, SecondaryPress, SizeChanged, Stack,
-    Switch, SwitchVisual, Table, TableCell, TableCellFocused, TableRow, Text, TextArea,
-    TextChanged, TextClamped, TextInput, TextSubmitted, ToggleChanged, Tooltip, TrailingAlign,
-    UserScroll,
+    PointerMoved, PointerPinched, RangeAdjustment, RangeChanged, RangeDragging, RangeInput,
+    RowToolsPresence, RowToolsRest, ScrollAnchor, ScrollAxes, ScrollChanged, ScrollLaidOut,
+    ScrollView, ScrollViewportChanged, ScrollbarDragState, ScrollbarVisual, SecondaryPress,
+    SizeChanged, Stack, Switch, SwitchVisual, Table, TableCell, TableCellFocused, TableRow, Text,
+    TextArea, TextChanged, TextClamped, TextInput, TextSubmitted, ToggleChanged, Tooltip,
+    TrailingAlign, UserScroll,
 };
 /// Scene and painter internal contract shared with `nana-ui-scene`, `nana-ui`,
 /// `nana-ui-devtools`, and host benchmarks/snapshot tools.

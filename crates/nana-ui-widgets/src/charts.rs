@@ -180,6 +180,12 @@ pub(crate) enum ChartDrag {
         from: [f32; 2],
         axes: Vec<ZoomMove>,
     },
+    /// Two fingers holding what was between them when they landed at `from`:
+    /// each axis with the percent that was there.
+    Pinch {
+        from: [f32; 2],
+        axes: Vec<(ZoomMove, f64)>,
+    },
     /// Drawing a zoom selection box from `from`; a press that does not
     /// move is a click on `hover`.
     Select { from: [f32; 2], hover: [u32; 2] },
@@ -304,6 +310,7 @@ impl ComponentView for Chart {
         nana_ui_runtime::scene_contract::TypeBehavior {
             capabilities: Some(install_chart_capabilities),
             pointer: Some(&crate::charts_tooltip::CHART_POINTER),
+            pointer_ops: Some(&crate::charts_tooltip::CHART_POINTER_OPS),
             park: Some(|chart| {
                 let mut changed = chart.drag.take().is_some();
                 if chart.hover != crate::ChartHoverVisual::default() {

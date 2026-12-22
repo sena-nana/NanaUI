@@ -124,6 +124,8 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 
 拖动：给节点挂 `PointerDragged` 处理函数，主键在它的子树里按下并拖动时，最内层挂了处理函数的节点收到这次拖动。按下后移动不超过 4 px（手指用触摸滚动的阈值）就松开，仍是普通的按下：聚焦、激活、打开 `Popover`，都和以前一样，不发任何拖动事件。超过阈值就成了拖动：先发 `Started`（按下点，位移为 0），再每个采样发一次 `Moved`（越过阈值的那一次也算），松开发 `Ended`，指针被取消或节点丢了抓取发 `Cancelled`。从 `Started` 起节点抓住指针（节点自己不接指针时，比如没有 `.hittable()` 的布局 `Stack`，由按下落到的控件抓住），按下时的控件不再显示按下态，松开也不激活（`Popover` 不打开，按钮不点击）；焦点留在按下时去的地方。`x`、`y` 是节点自己的布局坐标，`dx`、`dy` 是从按下点算起的位移，按窗口的逻辑像素量，节点跟着值移动也不影响它。按下已经被别的控件拿走（滑块、文本光标与选择、滚动条）时不成为拖动。键盘和滚轮不受影响。滚动区里的手指先由滚动区判断：在这个方向上能滚就滚动，拖动不开始。和 `PointerHoverChanged` 一样，`Stack` 要 `.hittable()` 才接得住按下。框架只报告拖到哪里，拖动意味着什么是应用的事。
 
+双指：给节点挂 `PointerPinched` 处理函数，两根手指都落在它的子树里时，最内层挂了处理函数的节点收到这次手势；触控板捏合（macOS 与 Wayland）发生在指针下的节点上，走同一个事件。第二根手指落下发 `Started`，每个采样发一次 `Moved`，任一手指抬起发 `Ended`，被取消时发 `Cancelled`。`x`、`y` 是两指中点在节点自己的布局坐标；`dx`、`dy` 是中点从 `Started` 起的位移（窗口逻辑像素；触控板恒为 0，它的平移仍是滚轮事件），`scale` 是相对 `Started` 的倍数。从 `Started` 起第一根手指的按下作废，松开不激活；手势结束后还留在屏幕上的手指不再点击、拖动或滚动。已经在滚动的手指，以及被别的控件（滑块、滚动条）拿走的手指保持原样，第二根手指不形成手势。图表在绘图区内用它缩放和平移（见 [图表](/components/chart)）。
+
 键盘焦点用 `FocusWithinChanged` 报告，规则和悬停相同：焦点进入节点子树时收到 `focused: true`，离开时收到 `false`，在子树内移动不重复发。监听者正在 `update_component` 里时，事件等这次更新结束再送到。`VisibilitySpec::Hidden` 的节点不进 Tab 顺序，所以悬停才露出的工具要用 `opacity: 0` 收起，让 Tab 仍能落到它们上面，再在 `FocusWithinChanged` 里和悬停一起显出来。
 
 `view::RevealState` 把悬停与焦点位于子树内这两件事合成一个响应式状态：`RevealState::new().listen(container)` 在容器上监听 `PointerHoverChanged` 与 `FocusWithinChanged`，`reveal_within(state, target, always_visible)` 或 `state.bind_opacity(target, always_visible)` 只把目标的不透明度在 `0` / `1` 之间切换，保留布局盒与 Tab 顺序。`always_visible` 为真时目标始终显示，适合由应用另外控制的固定工具。

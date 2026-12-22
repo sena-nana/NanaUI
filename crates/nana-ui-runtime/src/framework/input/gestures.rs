@@ -10,16 +10,32 @@
 //! the listening node, or, when that node takes no pointer itself (a layout
 //! `Stack` that is not hittable), by the node the press landed on, since
 //! routing makes the capture owner the hovered node on every sample.
+//!
+//! Two fingers on one node, or a touchpad pinch over it, are its
+//! [`PointerPinched`]. The second finger decides: a press the first one made
+//! is taken back and the gesture owns both until one lifts, except that a
+//! finger already scrolling or captured by another control keeps what it
+//! does. The finger that stays down afterwards means nothing until it lifts.
 
 use std::any::TypeId;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
-use nana_ui_input::{InputModifiers, PointerType};
+use nana_ui_input::{
+    InputDisposition, InputModifiers, PinchInput, PointerInput, PointerPhase, PointerType,
+};
 
 use super::super::emit_erased;
 use super::super::touch_scroll::TOUCH_SLOP;
 use crate::{
     AppContext, DocumentId, FrameworkError, MutationQueue, PointerDragPhase, PointerDragged,
-    PointerMoved, StableNodeId,
+    PointerMoved, PointerPinched, StableNodeId,
+};
+
+const CONSUMED: InputDisposition = InputDisposition {
+    handled: true,
+    prevent_default: true,
+    claimed: false,
 };
 
 /// How far a mouse or pen press travels before it is a drag, in logical px.
@@ -53,6 +69,42 @@ pub(crate) struct ViewDrag {
     origin: (f32, f32),
     slop: f32,
     started: bool,
+}
+
+/// The fingers down and the two-finger gestures they make.
+#[derive(Debug, Default)]
+pub(crate) struct Pinches {
+    /// Where each finger is, in window coordinates.
+    touches: HashMap<(DocumentId, u64), (f32, f32)>,
+    active: Vec<Pinch>,
+    /// Fingers whose gesture is over, until they lift.
+    spent: HashSet<(DocumentId, u64)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Pinch {
+    document: DocumentId,
+    node: StableNodeId,
+    /// The two fingers; a touchpad's one pointer twice.
+    pointers: [u64; 2],
+    /// Between the fingers when it began, in window coordinates.
+    origin: (f32, f32),
+    /// Between the fingers now.
+    center: (f32, f32),
+    /// The fingers' distance when it began.
+    spread: f32,
+    scale: f32,
+}
+
+/// Fingers this close together (logical px) no longer tell a scale.
+const MIN_SPREAD: f32 = 1.0;
+
+/// The point between two fingers and their distance.
+fn center_and_spread(a: (f32, f32), b: (f32, f32)) -> ((f32, f32), f32) {
+    (
+        ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5),
+        (a.0 - b.0).hypot(a.1 - b.1).max(MIN_SPREAD),
+    )
 }
 
 impl AppContext {
@@ -292,5 +344,319 @@ impl AppContext {
                 modifiers,
             },
         )
+    }
+
+    /// A finger's sample before scrolling and the ordinary pointer path:
+    /// `Some` when a two-finger gesture took it.
+    pub(super) fn touch_pinch_pointer(
+        &mut self,
+        document: DocumentId,
+        pointer: &PointerInput,
+        now: Duration,
+        landed: &mut Option<StableNodeId>,
+    ) -> Result<Option<InputDisposition>, FrameworkError> {
+        let id = pointer.pointer_id.0;
+        let key = (document, id);
+        let at = (pointer.x, pointer.y);
+        let modifiers = pointer.modifiers;
+        let active = self.input.pinches.active_with(document, id);
+        match pointer.phase {
+            PointerPhase::Down => {
+                self.forget_lifted_fingers(document);
+                let others: Vec<_> = self
+                    .input
+                    .pinches
+                    .touches
+                    .iter()
+                    .filter(|((owner, other), _)| *owner == document && *other != id)
+                    .map(|((_, other), at)| (*other, *at))
+                    .collect();
+                self.input.pinches.touches.insert(key, at);
+                let joins_spent = others.iter().any(|(other, _)| {
+                    self.input.pinches.spent.contains(&(document, *other))
+                        || self.input.pinches.active_with(document, *other).is_some()
+                });
+                if joins_spent {
+                    // A further finger, or one landing beside what is left of
+                    // a gesture, starts nothing.
+                    self.input.pinches.spent.insert(key);
+                } else if let [(first, first_at)] = others[..] {
+                    let Some(node) = self.pinch_target(document, first, first_at, at) else {
+                        return Ok(None);
+                    };
+                    let cancel = PointerInput {
+                        phase: PointerPhase::Cancel,
+                        pointer_id: nana_ui_input::PointerId(first),
+                        x: first_at.0,
+                        y: first_at.1,
+                        button: -1,
+                        buttons: 0,
+                        is_primary: true,
+                        ..*pointer
+                    };
+                    self.dispatch_pointer(document, &cancel, now, None, &mut None)?;
+                    self.input
+                        .pinches
+                        .touches
+                        .insert((document, first), first_at);
+                    let (center, spread) = center_and_spread(first_at, at);
+                    let pinch = Pinch {
+                        document,
+                        node,
+                        pointers: [first, id],
+                        origin: center,
+                        center,
+                        spread,
+                        scale: 1.0,
+                    };
+                    self.input.pinches.active.push(pinch);
+                    *landed = Some(node);
+                    self.emit_pinch(pinch, PointerDragPhase::Started, modifiers)?;
+                } else {
+                    return Ok(None);
+                }
+            }
+            PointerPhase::Move => {
+                if let Some(touch) = self.input.pinches.touches.get_mut(&key) {
+                    *touch = at;
+                }
+                if let Some(index) = active {
+                    let pinches = &mut self.input.pinches;
+                    let pinch = &mut pinches.active[index];
+                    let [a, b] = pinch
+                        .pointers
+                        .map(|id| pinches.touches.get(&(document, id)).copied().unwrap_or(at));
+                    let (center, spread) = center_and_spread(a, b);
+                    pinch.center = center;
+                    pinch.scale = spread / pinch.spread;
+                    let pinch = *pinch;
+                    *landed = Some(pinch.node);
+                    if self.world.contains(pinch.node) {
+                        self.emit_pinch(pinch, PointerDragPhase::Moved, modifiers)?;
+                    } else {
+                        self.end_pinch(index, PointerDragPhase::Cancelled, modifiers)?;
+                    }
+                } else if !self.input.pinches.spent.contains(&key) {
+                    return Ok(None);
+                }
+            }
+            PointerPhase::Up | PointerPhase::Cancel => {
+                self.input.pinches.touches.remove(&key);
+                if let Some(index) = active {
+                    let phase = if pointer.phase == PointerPhase::Up {
+                        PointerDragPhase::Ended
+                    } else {
+                        PointerDragPhase::Cancelled
+                    };
+                    *landed = Some(self.input.pinches.active[index].node);
+                    self.end_pinch(index, phase, modifiers)?;
+                    self.input.pinches.spent.remove(&key);
+                } else if !self.input.pinches.spent.remove(&key) {
+                    return Ok(None);
+                }
+            }
+        }
+        self.set_pointer_location(document, id, Some(at));
+        Ok(Some(CONSUMED))
+    }
+
+    /// A pinch the platform recognized, over whatever is under its pointer.
+    pub(super) fn dispatch_touchpad_pinch(
+        &mut self,
+        document: DocumentId,
+        pointer_id: u64,
+        input: &PinchInput,
+        landed: &mut Option<StableNodeId>,
+    ) -> Result<InputDisposition, FrameworkError> {
+        let at = (input.x, input.y);
+        let modifiers = input.modifiers;
+        if input.phase == PointerPhase::Down {
+            // One the platform never ended.
+            if let Some(index) = self.input.pinches.active_with(document, pointer_id) {
+                self.end_pinch(index, PointerDragPhase::Cancelled, modifiers)?;
+            }
+            let hit = self.peek_overlay_pointer_target(document, None, at.0, at.1);
+            let Some(node) = self.pinch_listener(hit, None, at) else {
+                return Ok(InputDisposition::default());
+            };
+            let pinch = Pinch {
+                document,
+                node,
+                pointers: [pointer_id; 2],
+                origin: at,
+                center: at,
+                spread: 1.0,
+                scale: 1.0,
+            };
+            self.input.pinches.active.push(pinch);
+            self.emit_pinch(pinch, PointerDragPhase::Started, modifiers)?;
+        }
+        let Some(index) = self.input.pinches.active_with(document, pointer_id) else {
+            return Ok(InputDisposition::default());
+        };
+        let pinch = &mut self.input.pinches.active[index];
+        let scale = pinch.scale * input.scale;
+        let changed = scale.is_normal() && scale > 0.0 && scale != pinch.scale;
+        if changed {
+            pinch.scale = scale;
+        }
+        let pinch = *pinch;
+        *landed = Some(pinch.node);
+        if !self.world.contains(pinch.node) || input.phase == PointerPhase::Cancel {
+            self.end_pinch(index, PointerDragPhase::Cancelled, modifiers)?;
+        } else {
+            if changed {
+                self.emit_pinch(pinch, PointerDragPhase::Moved, modifiers)?;
+            }
+            if input.phase == PointerPhase::Up
+                && let Some(index) = self.input.pinches.active_with(document, pointer_id)
+            {
+                self.end_pinch(index, PointerDragPhase::Ended, modifiers)?;
+            }
+        }
+        Ok(CONSUMED)
+    }
+
+    /// The pointer went away without lifting: its source lost focus or
+    /// disconnected.
+    pub(super) fn cancel_pinch(
+        &mut self,
+        document: DocumentId,
+        pointer_id: u64,
+    ) -> Result<(), FrameworkError> {
+        let key = (document, pointer_id);
+        self.input.pinches.touches.remove(&key);
+        if let Some(index) = self.input.pinches.active_with(document, pointer_id) {
+            self.end_pinch(index, PointerDragPhase::Cancelled, InputModifiers::empty())?;
+        }
+        self.input.pinches.spent.remove(&key);
+        Ok(())
+    }
+
+    /// End a gesture; fingers still down mean nothing until they lift.
+    fn end_pinch(
+        &mut self,
+        index: usize,
+        phase: PointerDragPhase,
+        modifiers: InputModifiers,
+    ) -> Result<(), FrameworkError> {
+        let pinches = &mut self.input.pinches;
+        let pinch = pinches.active.remove(index);
+        for id in pinch.pointers {
+            let key = (pinch.document, id);
+            if pinches.touches.contains_key(&key) {
+                pinches.spent.insert(key);
+            }
+        }
+        self.emit_pinch(pinch, phase, modifiers)
+    }
+
+    /// Fingers whose lift the host never reported have no position any more.
+    fn forget_lifted_fingers(&mut self, document: DocumentId) {
+        let mut pinches = std::mem::take(&mut self.input.pinches);
+        pinches.touches.retain(|(owner, pointer), _| {
+            *owner != document || self.pointer_position(document, *pointer).is_some()
+        });
+        let touches = &pinches.touches;
+        pinches.spent.retain(|key| touches.contains_key(key));
+        self.input.pinches = pinches;
+    }
+
+    /// The node whose gesture two fingers at `first_at` and `second_at`
+    /// make, unless the first one is already doing something else.
+    fn pinch_target(
+        &self,
+        document: DocumentId,
+        first: u64,
+        first_at: (f32, f32),
+        second_at: (f32, f32),
+    ) -> Option<StableNodeId> {
+        if self.touch_scrolls(document, first) {
+            return None;
+        }
+        let hit = |at: (f32, f32)| self.peek_overlay_pointer_target(document, None, at.0, at.1);
+        let node = self.pinch_listener(
+            hit(second_at),
+            Some(hit(first_at)?),
+            center_and_spread(first_at, second_at).0,
+        )?;
+        let free = match self.world.pointer_capture(document, first) {
+            None => true,
+            // Its own press, or its own drag held by the node pressed.
+            Some(owner) => {
+                owner == node
+                    || self
+                        .input
+                        .drags
+                        .get(&(document, first))
+                        .is_some_and(|drag| drag.node == node && drag.holder == owner)
+            }
+        };
+        free.then_some(node)
+    }
+
+    /// The innermost node at or above `hit`, and above `also`, that listens
+    /// for a gesture around `at`.
+    fn pinch_listener(
+        &self,
+        hit: Option<StableNodeId>,
+        also: Option<StableNodeId>,
+        at: (f32, f32),
+    ) -> Option<StableNodeId> {
+        let above = |id: StableNodeId| {
+            std::iter::successors(Some(id), |id: &StableNodeId| self.world.parent_id(*id))
+        };
+        above(hit?).find(|id| {
+            let listens = self
+                .lifecycle
+                .event_handlers
+                .contains_key(&(*id, TypeId::of::<PointerPinched>()))
+                || self.pinch_ops(*id).is_some_and(|ops| {
+                    self.node_local(*id, at.0, at.1)
+                        .is_some_and(|(x, y)| (ops.accepts)(self, *id, x, y))
+                });
+            listens && also.is_none_or(|also| above(also).any(|over| over == *id))
+        })
+    }
+
+    fn pinch_ops(&self, id: StableNodeId) -> Option<crate::framework::hooks::PinchOps> {
+        self.behavior(id)
+            .and_then(|behavior| behavior.pointer_ops)
+            .and_then(|ops| ops.pinch)
+    }
+
+    fn emit_pinch(
+        &mut self,
+        pinch: Pinch,
+        phase: PointerDragPhase,
+        modifiers: InputModifiers,
+    ) -> Result<(), FrameworkError> {
+        if !self.world.contains(pinch.node) {
+            return Ok(());
+        }
+        let Some((x, y)) = self.node_local(pinch.node, pinch.center.0, pinch.center.1) else {
+            return Ok(());
+        };
+        let event = PointerPinched {
+            phase,
+            x,
+            y,
+            dx: pinch.center.0 - pinch.origin.0,
+            dy: pinch.center.1 - pinch.origin.1,
+            scale: pinch.scale,
+            modifiers,
+        };
+        if let Some(ops) = self.pinch_ops(pinch.node) {
+            (ops.pinched)(self, pinch.node, &event)?;
+        }
+        self.emit_to(pinch.node, event)
+    }
+}
+
+impl Pinches {
+    fn active_with(&self, document: DocumentId, pointer_id: u64) -> Option<usize> {
+        self.active
+            .iter()
+            .position(|pinch| pinch.document == document && pinch.pointers.contains(&pointer_id))
     }
 }

@@ -88,7 +88,7 @@ The hovered item is emphasized: points grow, pie sectors move outward, bars brig
 
 ## Zoom
 
-`DataZoom::inside()`: wheel zoom inside the plot area (centered on the pointer), drag to pan. `DataZoom::slider()`: a track with a preview; drag the window or its ends. `DataZoom::select()`: drag a box in the plot area and release to zoom to it; a double click goes back to the initial window. `.range(start, end)` is the initial window (percent). When the window moves the chart redraws immediately, without a transition.
+`DataZoom::inside()`: wheel zoom inside the plot area (centered on the pointer), drag to pan; two fingers or a touchpad pinch zoom too, keeping what is under the fingers under them. `DataZoom::slider()`: a track with a preview; drag the window or its ends. `DataZoom::select()`: drag a box in the plot area and release to zoom to it; a double click goes back to the initial window. `.range(start, end)` is the initial window (percent). When the window moves the chart redraws immediately, without a transition.
 
 Zoom works on the x axis by default; `.y_axis(0)` moves it to the y axis, counted by position on screen like ECharts' `yAxisIndex` (on a horizontal bar chart the x axis is the value axis). A y axis' slider sits to the right of the chart. Several zoom entries on the same axis share one window, so the wheel and the slider always agree. With a `DataZoom::select()` on both x and y, box selection zooms both directions:
 

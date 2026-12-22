@@ -94,6 +94,11 @@ impl AppContext {
         // A finger past the slop scrolls; until then the press is ordinary.
         let touch = pointer.pointer_type == PointerType::Touch;
         if touch
+            && let Some(disposition) = self.touch_pinch_pointer(document, pointer, now, landed)?
+        {
+            return Ok(disposition);
+        }
+        if touch
             && let Some(disposition) = self.touch_scroll_pointer(document, pointer, now, landed)?
         {
             return Ok(disposition);

@@ -275,11 +275,12 @@ impl ScriptedInput {
     }
 }
 
-/// Where a pointer or wheel event is, if it has a place.
+/// Where a pointer, wheel or pinch event is, if it has a place.
 pub(super) fn event_point(event: &InputPayload) -> Option<LogicalPoint> {
     match event {
         InputPayload::Pointer(pointer) => Some(LogicalPoint::new(pointer.x, pointer.y)),
         InputPayload::Wheel(wheel) => Some(LogicalPoint::new(wheel.x, wheel.y)),
+        InputPayload::Pinch(pinch) => Some(LogicalPoint::new(pinch.x, pinch.y)),
         _ => None,
     }
 }

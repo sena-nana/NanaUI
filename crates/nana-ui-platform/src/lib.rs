@@ -191,7 +191,7 @@ pub use nana_ui_input::{
     InputDisposition, InputEndpoint, InputMetadata, InputModifiers, InputPayload, InputSequence,
     InputSequencer, InputSourceId, InputTimestamp, InternalPayloadToken, KeyInput, KeyState,
     LazyFnProvider, LogicalKey, MAX_MIME_LEN, NavigationInput, NavigationIntent, NavigationSource,
-    PhysicalKey, PointerId, PointerInput, PointerPhase, PointerType, SurroundingText,
+    PhysicalKey, PinchInput, PointerId, PointerInput, PointerPhase, PointerType, SurroundingText,
     TextInputContext, TextInputPurpose, TransferAction, TransferCachePolicy, TransferEntry,
     TransferEntryMeta, TransferError, TransferImage, TransferLifetime, TransferOrigin,
     TransferProvider, UnsupportedHostServices, WheelInput, WheelUnit, file_uri_to_path,
