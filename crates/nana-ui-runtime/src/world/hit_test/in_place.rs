@@ -72,12 +72,7 @@ impl UiWorld {
         let mut handled = Vec::new();
         for batch in batches {
             let run = batch.run;
-            if run.members.len() < 4
-                || !run
-                    .members
-                    .iter()
-                    .all(|member| origin_only.binary_search(member).is_ok())
-            {
+            if run.members.len() < 4 || !members_all_in_origin_only(&run.members, origin_only) {
                 continue;
             }
             let known = self
@@ -155,7 +150,9 @@ impl UiWorld {
             handled.extend(run.members.iter().copied());
         }
         if !handled.is_empty() {
-            handled.sort_unstable();
+            if !handled.is_sorted() {
+                handled.sort_unstable();
+            }
             handled.dedup();
             self.bump_last_counters(|counters| {
                 counters.hit_test_entries_moved = counters
@@ -627,4 +624,33 @@ impl UiWorld {
                 .saturating_add(touched.len());
         });
     }
+}
+
+/// Whether every member is in the ascending, duplicate-free `origin_only`
+/// list. Consecutive sibling runs are usually ascending too, so walk both
+/// lists together; unsorted run members keep the binary-search fallback.
+fn members_all_in_origin_only(members: &[StableNodeId], origin_only: &[StableNodeId]) -> bool {
+    if members.len() > origin_only.len() {
+        return false;
+    }
+    if !members.is_sorted() {
+        return members
+            .iter()
+            .all(|member| origin_only.binary_search(member).is_ok());
+    }
+    let Some(first) = members.first() else {
+        return true;
+    };
+    let Ok(mut origin) = origin_only.binary_search(first) else {
+        return false;
+    };
+    for &member in members {
+        while origin < origin_only.len() && origin_only[origin] < member {
+            origin += 1;
+        }
+        if origin_only.get(origin) != Some(&member) {
+            return false;
+        }
+    }
+    true
 }

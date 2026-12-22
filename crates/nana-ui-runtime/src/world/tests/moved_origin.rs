@@ -353,6 +353,22 @@ fn one_hit_run_handle_cannot_name_two_member_snapshots() {
 }
 
 #[test]
+fn unsorted_run_members_still_match_origin_evidence() {
+    let (mut world, _retained, document, _viewport) = setup_rows();
+    let origin_only: Vec<_> = (0..ROWS).map(row_id).collect();
+    let members: Arc<[StableNodeId]> = [row_id(5), row_id(1), row_id(4), row_id(2)].into();
+    let run = nana_ui_scene_ir::ExtractedMoveRun {
+        id: 9,
+        members,
+        delta: [0.0, 0.0],
+    };
+
+    let handled = world.apply_hit_origin_runs(document, &[run], &origin_only);
+    assert_eq!(handled, [row_id(1), row_id(2), row_id(4), row_id(5)]);
+    assert_eq!(world.hit_origin_run_count(document), 1);
+}
+
+#[test]
 fn ordinary_hit_work_prunes_the_cached_origin_run() {
     let (mut world, mut retained, document, viewport) = setup_rows();
     let mut edit = MutationQueue::new();
