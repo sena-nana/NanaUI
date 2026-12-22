@@ -691,6 +691,40 @@ mod stack_preset_tests {
     }
 
     #[test]
+    fn list_item_accessible_name_stands_in_for_the_label_only() {
+        let spoken = |item: ListItem| {
+            let (world, id) = project_one(&item);
+            assert_eq!(world.text(id), Some("wave"));
+            world.accessibility(id).unwrap().label.clone()
+        };
+        assert_eq!(spoken(ListItem::new("wave")).as_deref(), Some("wave"));
+        assert_eq!(
+            spoken(ListItem::new("wave").accessible_name("wave, Idle")).as_deref(),
+            Some("wave, Idle")
+        );
+        assert_eq!(
+            spoken(
+                ListItem::new("wave")
+                    .accessible_name("wave, Idle")
+                    .note("note")
+                    .detail("detail")
+            )
+            .as_deref(),
+            Some("wave, Idle note  detail")
+        );
+        // Inline content speaks its own text, unless the row is named.
+        assert_eq!(
+            spoken(
+                ListItem::new("")
+                    .content("wave")
+                    .accessible_name("wave, Idle")
+            )
+            .as_deref(),
+            Some("wave, Idle")
+        );
+    }
+
+    #[test]
     fn start_aligned_button_places_its_group_at_the_content_edge() {
         let layout_label_x = |align: TextHorizontalAlignment| {
             let mut context = crate::AppContext::new();

@@ -46,6 +46,10 @@ impl ListItemAssembled {
 pub struct ListItem {
     pub label: String,
     pub content: Option<Arc<crate::InlineContent>>,
+    /// Spoken in place of [`Self::label`] when the two must differ, such as
+    /// rows that only their place on screen tells apart. Empty keeps the
+    /// visible label. [`Self::note`] and [`Self::detail`] still follow it.
+    pub accessible_name: String,
     /// 紧跟主文本的次要文字（如译名后的原文）：非空且未挂 content 槽时，
     /// 在主文本之后渲染为与 detail 同字号、同取色的文本区，不改变行高。
     /// 放不下时先让给主文本与 detail，宽度不够就不画；无障碍名照样带上。
@@ -633,6 +637,7 @@ impl ListItem {
         Self {
             label: label.into(),
             content: None,
+            accessible_name: String::new(),
             note: String::new(),
             detail: String::new(),
             selected: false,
@@ -671,6 +676,12 @@ impl ListItem {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// See [`Self::accessible_name`](field@Self::accessible_name).
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = name.into();
         self
     }
 
@@ -1295,17 +1306,25 @@ impl ListItem {
             }
         }
         // A note that does not fit is not drawn, but it is still said.
-        let inline_a11y =
-            draws_parts && self.content.is_some() && self.note.is_empty() && self.detail.is_empty();
+        let named = !self.accessible_name.is_empty();
+        let inline_a11y = !named
+            && draws_parts
+            && self.content.is_some()
+            && self.note.is_empty()
+            && self.detail.is_empty();
         let label_arc = if inline_a11y {
             None
-        } else if shares_plain_label {
+        } else if shares_plain_label && !named {
             Some(match world.accessible_label_arc(id) {
                 Some(current) if *current == *self.label => current,
                 _ => shared_label(&mut shared, self.label.as_str()),
             })
         } else {
-            let mut accessible = self.label.clone();
+            let mut accessible = if named {
+                self.accessible_name.clone()
+            } else {
+                self.label.clone()
+            };
             if exposes_secondary && !self.note.is_empty() {
                 accessible.push(' ');
                 accessible.push_str(&self.note);

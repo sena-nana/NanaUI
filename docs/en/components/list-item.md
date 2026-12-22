@@ -94,11 +94,12 @@ Slots are the row's own child nodes. Those with a `key` on their root can be fou
 
 ## Properties
 
-The fields are `label: String`, `note: String`, `detail: String`, `selected: bool`, `disabled: bool`, `read_only: bool`, `tooltip: Option<IconButtonTooltip>`, `role: ListItemRole`, `has_popup: bool`, and `keep_tools: bool`. There is no `model`. Selection is not toggled by the control itself.
+The fields are `label: String`, `accessible_name: String`, `note: String`, `detail: String`, `selected: bool`, `disabled: bool`, `read_only: bool`, `tooltip: Option<IconButtonTooltip>`, `role: ListItemRole`, `has_popup: bool`, and `keep_tools: bool`. There is no `model`. Selection is not toggled by the control itself.
 
 | Property | Type | Description |
 | --- | --- | --- |
 | `label` | `String` | Constructor argument and also the readable main text. Child text writes to the same field |
+| `accessible_name` | `String` | Spoken by screen readers in place of `label`; the drawing does not change. An empty string speaks `label`. `note` and `detail` still follow it. For rows with the same name that only position or indentation tells apart |
 | `note` | `String` | An empty string means none. When non-empty and there is no content slot, it is drawn right after the main text as secondary text; truncated or not drawn when it does not fit, and still included in the accessible name |
 | `detail` | `String` | An empty string means nothing is drawn at the row end; adds no row height. When non-empty and there is no content slot, it is drawn at the row end |
 | `selected` | `bool` | Written by the application. Selection is not toggled by the control itself. Maps to selected in accessibility |

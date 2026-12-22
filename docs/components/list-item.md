@@ -94,11 +94,12 @@ widget(ListItem::new("模型").tools_rest(RowToolsRest::Reserve))
 
 ## 属性
 
-字段是 `label: String`、`note: String`、`detail: String`、`selected: bool`、`disabled: bool`、`read_only: bool`、`tooltip: Option<IconButtonTooltip>`、`role: ListItemRole`、`has_popup: bool`、`keep_tools: bool`。没有 `model`。选中不由控件自己翻。
+字段是 `label: String`、`accessible_name: String`、`note: String`、`detail: String`、`selected: bool`、`disabled: bool`、`read_only: bool`、`tooltip: Option<IconButtonTooltip>`、`role: ListItemRole`、`has_popup: bool`、`keep_tools: bool`。没有 `model`。选中不由控件自己翻。
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `label` | `String` | 构造参数，也是可读的主文本。子文本写入同一字段 |
+| `accessible_name` | `String` | 读屏念它而不是 `label`，画面不变；空字符串表示念 `label`。`note` 和 `detail` 照样跟在后面。用于只靠位置或缩进区分的同名行 |
 | `note` | `String` | 空字符串表示没有。非空、又没有 content 槽时紧跟主文本画成次要文字，放不下时省略或不画，无障碍名照样带上 |
 | `detail` | `String` | 空字符串表示不画行尾补充，不增加行高。非空、又没有 content 槽时画在行尾 |
 | `selected` | `bool` | 由应用写。选中不由控件自己翻。无障碍映射选中 |

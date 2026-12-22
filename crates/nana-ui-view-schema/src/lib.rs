@@ -147,6 +147,7 @@ macro_rules! for_each_runtime_core_control {
             ListItem => list_item(label: text) for ListItem {
                 inline_content: InlineContent = inline,
                 label: String = set,
+                accessible_name: String = set,
                 note: String = set,
                 detail: String = set,
                 tooltip: Option<Arc<str>> = tooltip_text,
