@@ -258,6 +258,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 
 - 构建期间，`Staged` 用 `Launch::document` 回答主窗口的文档（其他窗口这时不会打开），用 `Launch::theme_mode` / `window_material_mode` / `window_background` 回答外观，消息交给 `Launch::update`。
 - `Launch::update` 返回 `LaunchUpdate::Ready(program, update)` 后，`Staged` 把动画时钟交给程序，此后**所有**钩子原样转给它；`RuntimeProgram` 以后新增的钩子也一样，应用不必逐个转发。
+- 构建期间宿主发来的窗口状态事件（指针在场、焦点、可见性、几何、窗口模式、显示器、系统外观与偏好）只在变化时发送，之后不会重发。`Staged` 保留每种的最后一条，在程序建好时按到达顺序各交给它的 `window_event` 一次。`Ready`、`CloseRequested` 与各种请求的答复不补发。
 - 启动画面：`Staged` 对宿主回答 `Deferred`；程序建好、且它自己的 `startup_takeover()` 是 `Immediate` 时，由 `Staged` 代它申请接管，宿主还没发票据就每 50 ms 再问一次，超过 `Launch::TAKEOVER_TIMEOUT`（默认 30 s）调用 `Launch::takeover_failed`（默认退出）。程序回答 `Deferred` 时自己去接管。
 - 关联函数 `gpu_backend_policy` / `startup_window_material_mode` 取最终程序的。
 

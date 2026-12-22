@@ -6,7 +6,9 @@
 //! answers for a [`Launch`] (a placeholder document and launch messages) until
 //! the launch hands over the real program, then forwards every hook to that
 //! program unchanged, so a hook added to [`RuntimeProgram`] reaches it without
-//! the application forwarding anything. Once the program exists, `Staged`
+//! the application forwarding anything. Window state the host reported in the
+//! meantime, and will not report again until it changes, is handed over with
+//! the program. Once the program exists, `Staged`
 //! takes the splash over for it when the program's own
 //! [`RuntimeProgram::startup_takeover`] is [`StartupTakeover::Immediate`],
 //! retrying while the host has no ticket yet.
@@ -99,6 +101,7 @@ struct HostReported {
     reduced_motion: bool,
     high_contrast: bool,
     eyedropper: bool,
+    wheel_scroll_lines: Option<[f32; 2]>,
 }
 
 impl HostReported {
@@ -108,6 +111,7 @@ impl HostReported {
             reduced_motion: context.system_reduced_motion(),
             high_contrast: context.world().high_contrast(),
             eyedropper: context.world().eyedropper_supported(),
+            wheel_scroll_lines: context.system_wheel_scroll_lines(),
         }
     }
 
@@ -116,6 +120,57 @@ impl HostReported {
         context.set_system_reduced_motion(self.reduced_motion);
         context.set_high_contrast(self.high_contrast);
         context.set_eyedropper_supported(self.eyedropper);
+        if let Some(lines) = self.wheel_scroll_lines {
+            context.set_system_wheel_scroll_lines(lines);
+        }
+    }
+}
+
+/// The last of each window state event the host sent while launching. The host
+/// sends these only on change, so what the program missed is delivered to it
+/// once, in the order the host last sent them.
+#[derive(Default)]
+struct MissedWindowState(Vec<WindowEvent>);
+
+impl MissedWindowState {
+    fn record(&mut self, event: WindowEvent) {
+        if !reports_state(&event) {
+            return;
+        }
+        let kind = std::mem::discriminant(&event);
+        self.0.retain(|held| std::mem::discriminant(held) != kind);
+        self.0.push(event);
+    }
+}
+
+/// Whether `event` says what a window's state now is. The others answer a
+/// request, ask for something, or mark a moment, and mean nothing later. Only
+/// the primary window exists while launching, so its state is all there is.
+fn reports_state(event: &WindowEvent) -> bool {
+    match event {
+        WindowEvent::Resized { .. }
+        | WindowEvent::Moved { .. }
+        | WindowEvent::VisibilityChanged { .. }
+        | WindowEvent::FocusChanged { .. }
+        | WindowEvent::ReducedMotionChanged { .. }
+        | WindowEvent::HighContrastChanged { .. }
+        | WindowEvent::ReducedTransparencyChanged { .. }
+        | WindowEvent::TextScaleChanged { .. }
+        | WindowEvent::PointerPresenceChanged { .. }
+        | WindowEvent::PassthroughPointerObserved { .. }
+        | WindowEvent::AppearanceChanged { .. }
+        | WindowEvent::ModeChanged { .. }
+        | WindowEvent::DisplaysChanged { .. } => true,
+        WindowEvent::FileDialogRejected { .. }
+        | WindowEvent::FileDialogCompleted { .. }
+        | WindowEvent::OpenFailed { .. }
+        | WindowEvent::MousePassthroughChanged { .. }
+        | WindowEvent::SkipTaskbarChanged { .. }
+        | WindowEvent::Ready { .. }
+        | WindowEvent::CloseRequested { .. }
+        | WindowEvent::Closed { .. }
+        | WindowEvent::PopupPlaced { .. }
+        | WindowEvent::PopupDismissed { .. } => false,
     }
 }
 
@@ -133,6 +188,7 @@ pub struct Staged<L: Launch> {
     stage: Stage<L>,
     /// The clock the host gave last, for the program once it exists.
     animation_epoch: Option<Instant>,
+    missed: MissedWindowState,
     takeover: Takeover,
 }
 
@@ -170,7 +226,7 @@ impl<L: Launch> Staged<L> {
     fn ready(
         &mut self,
         mut program: L::Program,
-        update: RuntimeProgramUpdate,
+        mut update: RuntimeProgramUpdate,
         context: &RuntimeProgramContext<LaunchMessage<L>>,
     ) -> RuntimeProgramUpdate {
         if let Some(epoch) = self.animation_epoch {
@@ -184,6 +240,9 @@ impl<L: Launch> Staged<L> {
                 crate::runtime_host::register_hosted_builtins(document.context_mut());
                 host.apply(document);
             });
+        }
+        for event in std::mem::take(&mut self.missed.0) {
+            update = update.merge(program.window_event(event, context));
         }
         let immediate = program.startup_takeover() == StartupTakeover::Immediate;
         self.stage = Stage::Running(program);
@@ -316,6 +375,7 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
             Self {
                 stage: Stage::Launching(launch),
                 animation_epoch: None,
+                missed: MissedWindowState::default(),
                 takeover: Takeover {
                     settled: false,
                     retry_at: None,
@@ -564,9 +624,13 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
         event: WindowEvent,
         context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
-        self.program_mut()
-            .map(|program| program.window_event(event, context))
-            .unwrap_or_default()
+        match &mut self.stage {
+            Stage::Running(program) => program.window_event(event, context),
+            Stage::Launching(_) => {
+                self.missed.record(event);
+                RuntimeProgramUpdate::default()
+            }
+        }
     }
 
     fn frame_demand(&self, id: WindowId) -> FrameDemand {
@@ -663,6 +727,7 @@ mod tests {
         document: RuntimeDocument,
         clock: Option<Instant>,
         updates: usize,
+        window_events: Vec<WindowEvent>,
     }
 
     impl RuntimeProgram for Built {
@@ -713,6 +778,22 @@ mod tests {
         fn sync_animation_clock(&mut self, epoch: Instant) {
             self.clock = Some(epoch);
         }
+
+        fn window_event(
+            &mut self,
+            event: WindowEvent,
+            _: &RuntimeProgramContext<u8>,
+        ) -> RuntimeProgramUpdate {
+            let id = nana_ui_headless::event_window(&event);
+            self.window_events.push(event);
+            RuntimeProgramUpdate {
+                window_commands: vec![nana_ui_platform::host::WindowCommand::SetAlwaysOnTop {
+                    id,
+                    always_on_top: true,
+                }],
+                ..RuntimeProgramUpdate::default()
+            }
+        }
     }
 
     /// Builds [`Built`] on its second message.
@@ -745,6 +826,7 @@ mod tests {
                     document: document(1),
                     clock: None,
                     updates: 0,
+                    window_events: Vec::new(),
                 },
                 RuntimeProgramUpdate::redraw_all(),
             )
@@ -883,6 +965,7 @@ mod tests {
                 context.set_system_reduced_motion(true);
                 context.set_high_contrast(true);
                 context.set_eyedropper_supported(true);
+                context.set_system_wheel_scroll_lines([2.0, 3.0]);
             })
             .unwrap();
 
@@ -890,13 +973,14 @@ mod tests {
         staged.update(0, &context);
         assert_eq!(document_id(&staged), Some(1));
 
-        let (reduced, high_contrast, eyedropper) = staged
+        let (reduced, high_contrast, eyedropper, wheel_lines) = staged
             .with_document(WindowId::PRIMARY, |document| {
                 let context = document.context();
                 (
                     context.system_reduced_motion(),
                     context.world().high_contrast(),
                     context.world().eyedropper_supported(),
+                    context.wheel_scroll_lines(),
                 )
             })
             .unwrap()
@@ -904,5 +988,56 @@ mod tests {
         assert!(reduced, "system reduce motion");
         assert!(high_contrast, "high contrast");
         assert!(eyedropper, "screen color picking");
+        assert_eq!(wheel_lines, [2.0, 3.0], "system lines per wheel notch");
+    }
+
+    /// The host reports window state only on change, so what it reported
+    /// while launching (a pointer already over the window) reaches the
+    /// program when it is built: the latest of each kind, once, with the
+    /// program's answers. Requests and moments are not repeated.
+    #[test]
+    fn window_state_reported_while_launching_reaches_the_built_program() {
+        let context = context();
+        let id = WindowId::PRIMARY;
+        let presence = |inside| WindowEvent::PointerPresenceChanged { id, inside };
+        let focus = |focused| WindowEvent::FocusChanged { id, focused };
+        let (mut staged, _) = Staged::<Booting>::initialize(&context).unwrap();
+
+        for event in [
+            WindowEvent::Ready {
+                id,
+                geometry: nana_ui_platform::WindowGeometry::default(),
+            },
+            presence(true),
+            focus(true),
+            presence(false),
+            WindowEvent::CloseRequested { id },
+            presence(true),
+        ] {
+            assert_eq!(
+                staged.window_event(event, &context),
+                RuntimeProgramUpdate::default()
+            );
+        }
+        staged.update(0, &context);
+        let handed_over = staged.update(0, &context);
+
+        assert_eq!(
+            staged.program().unwrap().window_events,
+            [focus(true), presence(true)]
+        );
+        assert_eq!(
+            handed_over.redraw,
+            RuntimeProgramUpdate::redraw_all().redraw
+        );
+        assert_eq!(handed_over.window_commands.len(), 2, "its answers apply");
+
+        staged.window_event(presence(false), &context);
+        staged.update(0, &context);
+        assert_eq!(
+            staged.program().unwrap().window_events,
+            [focus(true), presence(true), presence(false)],
+            "forwarded directly from now on"
+        );
     }
 }

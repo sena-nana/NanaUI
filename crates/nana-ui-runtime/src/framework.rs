@@ -1786,6 +1786,13 @@ impl AppContext {
         }
     }
 
+    /// The system amount last reported through
+    /// [`Self::set_system_wheel_scroll_lines`], whatever the application
+    /// chose; `None` before any report.
+    pub fn system_wheel_scroll_lines(&self) -> Option<[f32; 2]> {
+        self.lifecycle.system_wheel_scroll_lines
+    }
+
     /// The application's own lines per notch, over the system's (a fixed
     /// scroll distance of its own). [`Self::follow_system_wheel_scroll_lines`]
     /// drops it. A negative or non-finite count is ignored.
