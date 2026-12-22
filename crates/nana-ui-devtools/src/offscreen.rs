@@ -319,6 +319,14 @@ impl OffscreenSnapshots {
         })
     }
 
+    /// How long one submission may take. A software adapter translates a
+    /// shader inside the first draw that uses it, and an application's
+    /// material has no precompiled stage to shorten that.
+    fn draw_wait(&self) -> std::time::Duration {
+        let software = __framework::adapter_info(&self.gpu).device_type == wgpu::DeviceType::Cpu;
+        std::time::Duration::from_secs(if software { 90 } else { 15 })
+    }
+
     /// Egress for the `http(s)` `url(...)` images of the scenes painted next;
     /// see [`SceneWgpuPainter::set_resource_fetch_host`].
     pub fn set_resource_fetch_host(&mut self, host: Option<nana_ui_platform::SharedFetchHost>) {
@@ -502,7 +510,7 @@ impl OffscreenSnapshots {
                             submission_index: Some(
                                 __framework::submission_index(&clear_submit).clone(),
                             ),
-                            timeout: Some(std::time::Duration::from_secs(15)),
+                            timeout: Some(self.draw_wait()),
                         })
                         .map_err(|error| format!("snapshot clear poll failed: {error:?}"))?;
                 }
@@ -536,7 +544,7 @@ impl OffscreenSnapshots {
                     __framework::device(&self.gpu)
                         .poll(wgpu::PollType::Wait {
                             submission_index: Some(__framework::submission_index(&paint).clone()),
-                            timeout: Some(std::time::Duration::from_secs(15)),
+                            timeout: Some(self.draw_wait()),
                         })
                         .map_err(|error| format!("snapshot paint poll failed: {error:?}"))?;
                 }
