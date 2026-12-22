@@ -84,8 +84,10 @@ pub fn resize(window: HWND, width: u32, height: u32) {
     pump();
 }
 
-/// A surface for `window`, which must outlive it.
-pub fn surface(instance: &wgpu::Instance, window: HWND) -> wgpu::Surface<'static> {
+/// A surface for `window`, which must outlive it, or `None` when the machine
+/// has none of the instance's backends (no Vulkan loader, for one): the caller
+/// then reports a missing adapter.
+pub fn surface(instance: &wgpu::Instance, window: HWND) -> Option<wgpu::Surface<'static>> {
     let mut handle =
         wgpu::rwh::Win32WindowHandle::new(NonZeroIsize::new(window.0 as isize).unwrap());
     let module = unsafe { GetModuleHandleW(None) }.unwrap();
@@ -99,7 +101,7 @@ pub fn surface(instance: &wgpu::Instance, window: HWND) -> wgpu::Surface<'static
             raw_window_handle: wgpu::rwh::RawWindowHandle::Win32(handle),
         })
     }
-    .unwrap()
+    .ok()
 }
 
 /// Record a clear of `view`.

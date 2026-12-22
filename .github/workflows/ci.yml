@@ -167,7 +167,7 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 10
         env:
-          NANA_REQUIRE_WGPU_FORK_TESTS: "1"
+          NANA_REQUIRE_WGPU_FORK_TESTS: dx12
         run: cargo test -p nana-wgpu-fork-tests --locked -- --test-threads=1 --nocapture
       # Issue #242: measured output work, never a prerecorded zero fixture.
       # Linux has lavapipe, macOS Metal and Windows the hosted GPU/WARP path.

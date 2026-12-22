@@ -58,8 +58,9 @@ Package names are prefixed with `nana-` (`nana-wgpu`, `nana-wgpu-core`, `nana-wg
     with both `BufferMemory::Dedicated` (compute write + readback + HAL counter
     accounting) and `BufferMemory::External` (`drop_callback` invocation).
 
-  A GPU test without an adapter skips; `NANA_REQUIRE_WGPU_FORK_TESTS=1`
-  makes it fail instead, as the Windows CI job does for DX12.
+  A GPU test without an adapter skips; `NANA_REQUIRE_WGPU_FORK_TESTS`
+  names the backends whose tests fail instead (`dx12,vulkan`; `1` for every
+  one). The Windows CI job asks for `dx12`, all its runner has.
   Keep any GPU load in these tests small and bounded.
 
 ## Moving to a new upstream version

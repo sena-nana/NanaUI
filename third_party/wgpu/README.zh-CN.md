@@ -25,7 +25,7 @@
   - `rasterizer_ordered_storage` 在所有系统上检查 naga 对 `rasterizer_ordered` 存储纹理的 WGSL/HLSL/SPIR-V/MSL 处理，并在 DX12、Vulkan（及 Apple 平台上的 Metal）上运行校验与高竞争重叠混合顺序测试；
   - `vulkan_buffer_from_raw` 测试 `wgpu_hal::vulkan::Device::buffer_from_raw` 的 `BufferMemory::Dedicated`（计算着色器写入 + 回读 + HAL 计数器核对）与 `BufferMemory::External`（`drop_callback` 调用）。
 
-  没有适配器时 GPU 测试会跳过；设 `NANA_REQUIRE_WGPU_FORK_TESTS=1` 则改为失败，Windows CI 对 DX12 就是这样跑的。这些测试里的 GPU 负载要小且有上限。
+  没有适配器时 GPU 测试会跳过；用 `NANA_REQUIRE_WGPU_FORK_TESTS` 列出后端（`dx12,vulkan`；`1` 表示全部），这些后端的测试就改为失败。Windows CI 设的是 `dx12`，运行机上只有它。这些测试里的 GPU 负载要小且有上限。
 
 ## 升级到新的上游版本
 

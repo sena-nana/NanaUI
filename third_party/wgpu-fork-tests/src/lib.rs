@@ -1,9 +1,9 @@
 //! Tests for NanaUI's changes to its wgpu fork (`third_party/wgpu`).
 //!
 //! The library only holds what the GPU tests share. A test that finds no
-//! adapter for its backend skips; with `NANA_REQUIRE_WGPU_FORK_TESTS=1` it
-//! fails instead, so CI on a machine that has the backend cannot pass by
-//! skipping.
+//! adapter for its backend skips; `NANA_REQUIRE_WGPU_FORK_TESTS` names the
+//! backends (`dx12`, `dx12,vulkan`; `1` for every one) whose tests fail
+//! instead, so CI on a machine that has the backend cannot pass by skipping.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
@@ -49,16 +49,25 @@ pub fn gpu_lock() -> GpuTestGuard {
     GpuTestGuard
 }
 
-/// Whether a missing adapter must fail the test instead of skipping it.
+/// The backends whose missing adapter must fail a test instead of skipping it.
+fn required_backends() -> wgpu::Backends {
+    match std::env::var("NANA_REQUIRE_WGPU_FORK_TESTS").as_deref() {
+        Ok("1") => wgpu::Backends::all(),
+        Ok(names) => wgpu::Backends::from_comma_list(names),
+        Err(_) => wgpu::Backends::empty(),
+    }
+}
+
+/// Whether any backend is required, which also runs the windowed stress tests.
 pub fn adapter_required() -> bool {
-    std::env::var_os("NANA_REQUIRE_WGPU_FORK_TESTS").is_some_and(|value| value == "1")
+    !required_backends().is_empty()
 }
 
 /// Skip (or, when required, fail) a test that has no adapter to run on.
 pub fn no_adapter(test: &str, backend: wgpu::Backends) {
     assert!(
-        !adapter_required(),
-        "{test}: no {backend:?} adapter, and NANA_REQUIRE_WGPU_FORK_TESTS=1"
+        !required_backends().intersects(backend),
+        "{test}: no {backend:?} adapter, and NANA_REQUIRE_WGPU_FORK_TESTS asks for one"
     );
     println!("{test}: skipped, no {backend:?} adapter");
 }
