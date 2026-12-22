@@ -2760,6 +2760,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "ashpd",
  "async-channel",
+ "async-io",
  "async-process",
  "block2 0.6.2",
  "futures-lite",
