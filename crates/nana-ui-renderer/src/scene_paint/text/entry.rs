@@ -277,8 +277,8 @@ impl EntryStore {
     }
 
     /// Record that an entry answered a frame without being resolved again.
-    pub(super) fn note_reuse(&mut self) {
-        self.reused += 1;
+    pub(super) fn note_reuse(&mut self, entries: u64) {
+        self.reused += entries;
     }
 
     pub(super) fn counters(&self) -> EntryCounters {

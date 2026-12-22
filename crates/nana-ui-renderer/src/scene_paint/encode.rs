@@ -51,6 +51,49 @@ impl GroupExtent {
     }
 }
 
+/// What one draw can change of what it draws onto. `batched` yields what each
+/// batched command paints, in their order.
+fn draw_extent(
+    command: &DrawCommand,
+    batched: &mut std::slice::Iter<'_, PhysicalRect>,
+) -> GroupExtent {
+    match command {
+        DrawCommand::Quads { .. }
+        | DrawCommand::Mesh { .. }
+        | DrawCommand::Path { .. }
+        | DrawCommand::Text { .. }
+        | DrawCommand::Icon { .. }
+        | DrawCommand::InlineGpu { .. } => batched
+            .next()
+            .map_or(GroupExtent::All, |rect| GroupExtent::Rect(*rect)),
+        // A mask only takes away from the layer it is applied to.
+        DrawCommand::PathMask { .. } => GroupExtent::Empty,
+        // A custom renderer may open its own pass, which nothing
+        // scissors to the bounds it was given.
+        DrawCommand::Custom { .. }
+        | DrawCommand::HostTexture(_)
+        | DrawCommand::Backdrop { .. }
+        | DrawCommand::PushGroup { .. }
+        | DrawCommand::PopGroup => GroupExtent::All,
+    }
+}
+
+/// [`draw_extent`] of each of `commands`.
+pub(super) fn draw_extents_into(
+    commands: &[DrawCommand],
+    painted: &[PhysicalRect],
+    extents: &mut Vec<GroupExtent>,
+) {
+    let mut batched = painted.iter();
+    extents.clear();
+    extents.extend(
+        commands
+            .iter()
+            .map(|command| draw_extent(command, &mut batched)),
+    );
+    debug_assert!(batched.next().is_none(), "bounds of no command");
+}
+
 /// Each group's extent, by slot: the union of what its commands paint, and
 /// the whole target once anything in it has no known bounds or its filter
 /// can move pixels past what was drawn.
@@ -70,21 +113,6 @@ pub(super) fn group_extents_into(
     let mut batched = painted.iter();
     for command in commands {
         let drawn = match command {
-            DrawCommand::Quads { .. }
-            | DrawCommand::Mesh { .. }
-            | DrawCommand::Path { .. }
-            | DrawCommand::Text { .. }
-            | DrawCommand::Icon { .. }
-            | DrawCommand::InlineGpu { .. } => batched
-                .next()
-                .map_or(GroupExtent::All, |rect| GroupExtent::Rect(*rect)),
-            // A mask only takes away from the layer it is applied to.
-            DrawCommand::PathMask { .. } => GroupExtent::Empty,
-            // A custom renderer may open its own pass, which nothing
-            // scissors to the bounds it was given.
-            DrawCommand::Custom { .. }
-            | DrawCommand::HostTexture(_)
-            | DrawCommand::Backdrop { .. } => GroupExtent::All,
             DrawCommand::PushGroup { slot, .. } => {
                 stack.push((*slot, GroupExtent::Empty));
                 continue;
@@ -102,6 +130,7 @@ pub(super) fn group_extents_into(
                 }
                 extent
             }
+            command => draw_extent(command, &mut batched),
         };
         if let Some((_, extent)) = stack.last_mut() {
             *extent = extent.union(drawn);
@@ -149,6 +178,8 @@ pub(super) fn encode_ordered(
     dest_physical: [u32; 2],
     base_clear: Option<frame_plan::BaseClearAction>,
     commands: &[DrawCommand],
+    // What each of `commands` can change.
+    extents: &[GroupExtent],
     dest_passes: &mut DestPassCounts,
     partial_damage: Option<PhysicalRect>,
 ) {
@@ -476,7 +507,17 @@ pub(super) fn encode_ordered(
                     Some(dmg) => crate::gpu_view::intersect_physical(scissor, dmg),
                     None => scissor,
                 };
+                // A repaint of part of the dest passes over what draws
+                // nothing there, unless it may have moved since.
+                let near = root_partial_damage.filter(|_| pipelines.group_extents_exact);
                 while index < commands.len() {
+                    if let Some(near) = near
+                        && let Some(GroupExtent::Rect(rect)) = extents.get(index)
+                        && !overlaps_physical(*rect, near)
+                    {
+                        index += 1;
+                        continue;
+                    }
                     match &commands[index] {
                         DrawCommand::PushGroup { .. } | DrawCommand::PopGroup => break,
                         DrawCommand::Backdrop { .. } => break,

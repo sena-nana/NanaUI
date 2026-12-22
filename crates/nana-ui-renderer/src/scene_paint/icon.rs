@@ -1472,6 +1472,16 @@ impl IconPipeline {
         })
     }
 
+    /// The first instance of a run that one call draws, if the run is one.
+    pub(super) fn run_instance(
+        target: &IconPipelineTarget,
+        first: usize,
+        count: usize,
+    ) -> Option<u32> {
+        Self::slots_are_contiguous_instances(target, first, count)
+            .then(|| target.frame_slots[first].first_instance)
+    }
+
     /// Draw one run of adjacent slots as a single call, whatever glyphs it
     /// holds: they all sample the same atlas and the same bind group.
     #[allow(clippy::too_many_arguments)]

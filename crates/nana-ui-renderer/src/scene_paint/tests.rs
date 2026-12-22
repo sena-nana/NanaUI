@@ -5987,7 +5987,7 @@ fn translucent_parent(
     }
 }
 
-fn overflowing_text_child(
+pub(super) fn overflowing_text_child(
     value: u64,
     parent: u64,
     x: f32,
@@ -6199,7 +6199,7 @@ fn extracted_div(
     }
 }
 
-fn colored_quad_node(
+pub(super) fn colored_quad_node(
     value: u64,
     x: f32,
     y: f32,

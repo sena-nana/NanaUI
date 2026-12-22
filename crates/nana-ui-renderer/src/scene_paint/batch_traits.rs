@@ -5,7 +5,9 @@
 //! the batch reads the answers; nothing walks the commands again to ask.
 
 use super::DrawCommand;
+use super::PhysicalRect;
 use super::dest::{GroupSlot, blend_clears_outside, slot_reads_backdrop};
+use super::encode::{GroupExtent, draw_extents_into};
 
 /// What a command is to these traits; every other draw is `Other`.
 #[derive(Clone, Copy)]
@@ -50,6 +52,8 @@ pub(super) struct BatchTraits {
     /// Where the `HostTexture` commands are, in list order, so that what a
     /// frame asks of each slot costs the host textures and not the list.
     pub(super) host_texture_commands: Vec<usize>,
+    /// What each command can change of what it draws onto.
+    pub(super) draw_extents: Vec<GroupExtent>,
     scissored_repaint: bool,
     text_free_prefix: Option<usize>,
 }
@@ -57,7 +61,14 @@ pub(super) struct BatchTraits {
 impl BatchTraits {
     /// Derive every trait of `commands` and `group_slots` in one pass,
     /// replacing what was here.
-    pub(super) fn derive(&mut self, commands: &[DrawCommand], group_slots: &[GroupSlot]) {
+    /// `painted` is what the batched commands paint, in their order.
+    pub(super) fn derive(
+        &mut self,
+        commands: &[DrawCommand],
+        painted: &[PhysicalRect],
+        group_slots: &[GroupSlot],
+    ) {
+        draw_extents_into(commands, painted, &mut self.draw_extents);
         self.derive_roles(commands.iter().map(Role::of), group_slots);
     }
 
@@ -284,15 +295,15 @@ mod tests {
             ]
         };
         let mut traits = BatchTraits::default();
-        traits.derive(&group(quads()), &slots);
+        traits.derive(&group(quads()), &[], &slots);
         assert!(traits.has_backdrop && traits.supports_partial_damage(true));
         assert_eq!(traits.top_level_backdrops, [4, 6]);
 
-        traits.derive(&group(DrawCommand::Backdrop { index: 5 }), &slots);
+        traits.derive(&group(DrawCommand::Backdrop { index: 5 }), &[], &slots);
         assert_eq!(traits.top_level_backdrops, [4, 6]);
         assert!(!traits.supports_partial_damage(true));
 
-        traits.derive(&group(mask), &slots);
+        traits.derive(&group(mask), &[], &slots);
         assert!(!traits.supports_partial_damage(true));
     }
 

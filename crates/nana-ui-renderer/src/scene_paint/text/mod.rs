@@ -599,6 +599,20 @@ pub(super) struct TextRequest<'a> {
     pub(super) opaque_backdrop: bool,
 }
 
+/// What drawing text again as it is counts as.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct TextReuse {
+    entries: u64,
+    layouts: usize,
+}
+
+impl TextReuse {
+    pub(super) fn add(&mut self, other: Self) {
+        self.entries += other.entries;
+        self.layouts += other.layouts;
+    }
+}
+
 impl TextPipeline {
     #[cfg(test)]
     pub(super) fn new(
@@ -1022,17 +1036,26 @@ impl TextPipeline {
         &mut self,
         target: &mut TextPipelineTarget,
         cached: &CachedTextRun,
-    ) {
+    ) -> TextReuse {
+        let mut reuse = TextReuse::default();
         if target.entries.lookup(cached.entry_key) == Some(cached.entry) {
             let frame = target.frame;
             if let Some(entry) = target.entries.get_mut(cached.entry) {
                 entry.last_used = frame;
             }
-            target.entries.note_reuse();
+            reuse.entries = 1;
         }
         if !cached.is_retained_paragraph {
-            self.layout_hits += 1;
+            reuse.layouts = 1;
         }
+        self.note_reuse(target, reuse);
+        reuse
+    }
+
+    /// Counts text drawn again as it is.
+    pub(super) fn note_reuse(&mut self, target: &mut TextPipelineTarget, reuse: TextReuse) {
+        target.entries.note_reuse(reuse.entries);
+        self.layout_hits += reuse.layouts;
     }
 
     pub(super) fn replay_cached(
@@ -1071,7 +1094,7 @@ impl TextPipeline {
             }
             entry.last_used = frame;
         }
-        target.entries.note_reuse();
+        target.entries.note_reuse(1);
         if !cached.is_retained_paragraph {
             self.layout_hits += 1;
         }
@@ -1469,7 +1492,7 @@ impl TextPipeline {
                 // The paragraph, its sub-pixel phase and the face set are all
                 // the ones these instances were resolved from. Nothing below
                 // this line reads a glyph.
-                target.entries.note_reuse();
+                target.entries.note_reuse(1);
                 target.counters.nodes_skipped += 1;
                 id
             }

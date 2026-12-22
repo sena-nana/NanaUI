@@ -82,6 +82,8 @@ pub(super) struct DestHeld {
 /// Per-target cached batch, what the dest holds, and streaming-frame streak.
 pub(super) struct TargetFrameCache {
     pub(super) prepared_batch: Option<PreparedBatch>,
+    /// Whether `prepared_batch` is of the last frame that was built.
+    pub(super) batch_stands: bool,
     pub(super) span_cache: Option<Box<super::span_cache::BucketedBatchCache>>,
     pub(super) dest: Option<DestHeld>,
     pub(super) last_encoded_key: Option<FrameKey>,
@@ -96,6 +98,7 @@ impl Default for TargetFrameCache {
     fn default() -> Self {
         Self {
             prepared_batch: None,
+            batch_stands: false,
             span_cache: None,
             dest: None,
             last_encoded_key: None,
@@ -445,6 +448,8 @@ pub(super) fn prepare_or_reuse_batch(
     }
 
     let mut cache = target_res.cache.span_cache.take().unwrap_or_default();
+    // Until this frame's is committed.
+    cache.batch_stands = std::mem::take(&mut target_res.cache.batch_stands);
     let result = super::span_cache::prepare_incremental_or_cold(
         &mut cache,
         core,
@@ -2127,7 +2132,7 @@ pub(super) fn encode_frame(
     let dest_physical = frame.dest_physical;
 
     let scratch = &mut core.encode_scratch;
-    let (commands, max_group_depth, group_extents) = if reused {
+    let (commands, max_group_depth, group_extents, extents) = if reused {
         let cached = target_res
             .cache
             .prepared_batch
@@ -2137,12 +2142,14 @@ pub(super) fn encode_frame(
             cached.commands.as_slice(),
             cached.max_group_depth,
             cached.group_extents.as_slice(),
+            cached.traits.draw_extents.as_slice(),
         )
     } else {
         (
             scratch.commands.as_slice(),
             scratch.max_group_depth,
             scratch.group_extents.as_slice(),
+            scratch.traits.draw_extents.as_slice(),
         )
     };
 
@@ -2194,16 +2201,17 @@ pub(super) fn encode_frame(
                 dest_physical,
                 plan.base_clear,
                 commands,
+                extents,
                 &mut plan.dest_passes,
                 plan.dest_damage,
             );
         }
         SurfaceRouting::Retained => {
             let retained_dest = dest.expect("dest target");
-            let (rest_clear, rest) = match plan.prefix {
+            let (rest_clear, rest, rest_extents) = match plan.prefix {
                 PrefixUse::Restore(split) => {
                     retained_dest.restore_prefix(encoder, &mut plan.dest_passes);
-                    (None, &commands[split..])
+                    (None, &commands[split..], &extents[split..])
                 }
                 PrefixUse::Store(split) => {
                     encode_ordered(
@@ -2216,13 +2224,14 @@ pub(super) fn encode_frame(
                         dest_physical,
                         plan.base_clear,
                         &commands[..split],
+                        &extents[..split],
                         &mut plan.dest_passes,
                         None,
                     );
                     retained_dest.store_prefix(encoder, &mut plan.dest_passes);
-                    (None, &commands[split..])
+                    (None, &commands[split..], &extents[split..])
                 }
-                PrefixUse::Paint => (plan.base_clear, commands),
+                PrefixUse::Paint => (plan.base_clear, commands, extents),
             };
             encode_ordered(
                 &mut ordered,
@@ -2234,6 +2243,7 @@ pub(super) fn encode_frame(
                 dest_physical,
                 rest_clear,
                 rest,
+                rest_extents,
                 &mut plan.dest_passes,
                 plan.dest_damage,
             );
@@ -2331,6 +2341,7 @@ pub(super) fn commit_frame_cache(
         std::mem::swap(&mut slot.group_extents, &mut scratch.group_extents);
         slot.opaque_cover_quad = scratch.opaque_cover_quad;
         std::mem::swap(&mut slot.traits, &mut scratch.traits);
+        target_res.cache.batch_stands = true;
     }
     // Pixels the GPU moves between frames are described by no cursor: what
     // comes after them is not their damage away.

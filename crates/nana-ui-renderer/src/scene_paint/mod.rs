@@ -188,5 +188,8 @@ mod presentation_tests;
 #[cfg(test)]
 mod scroll_fade_tests;
 
+#[cfg(test)]
+mod kept_frame_tests;
+
 #[cfg(all(test, feature = "rich-text"))]
 mod glyph_prefix_tests;

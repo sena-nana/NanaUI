@@ -39,10 +39,10 @@ use super::host_texture::PreparedHostTexture;
 use super::icon::{IconBucketSpan, IconPipeline};
 use super::mesh::{MeshBucketSpan, MeshRange, PathRange};
 use super::natural_sizes::RetainedNaturalQuad;
-use super::op_marks::OpMarks;
+use super::op_marks::{OpMarks, Refreshed};
 use super::quad::{QuadBucketSpan, remap_stage_paint};
 use super::retained_buffer::BufferSpan;
-use super::text::{CachedTextRun, PreparedText, TextPipeline, UNTRACKED_REVISION};
+use super::text::{CachedTextRun, PreparedText, TextPipeline, TextReuse, UNTRACKED_REVISION};
 use super::url_texture_cache::RetainedUrlUse;
 use super::validate::{ResolvedCustomNodes, ScenePaintError};
 use crate::PhysicalRect;
@@ -200,6 +200,9 @@ enum RecordedCmd {
     Icon {
         first: usize,
         count: usize,
+        /// Where its instances begin, if one call draws them: whether it and
+        /// its neighbours are one draw. Known once the bucket is in place.
+        instance: Option<u32>,
         scissor: PhysicalRect,
         painted: PhysicalRect,
     },
@@ -242,6 +245,69 @@ enum RecordedCmd {
         bounds: PhysicalRect,
         clip: PhysicalRect,
     },
+}
+
+impl RecordedCmd {
+    fn same_draw(&self, was: &Self) -> bool {
+        match (self, was) {
+            (
+                Self::Quads {
+                    range,
+                    scissor,
+                    painted,
+                    opaque_cover,
+                },
+                Self::Quads {
+                    range: was_range,
+                    scissor: was_scissor,
+                    painted: was_painted,
+                    opaque_cover: was_cover,
+                },
+            ) => {
+                range == was_range
+                    && (scissor, painted) == (was_scissor, was_painted)
+                    && opaque_cover == was_cover
+            }
+            (
+                Self::Icon {
+                    first,
+                    count,
+                    instance,
+                    scissor,
+                    painted,
+                },
+                Self::Icon {
+                    first: was_first,
+                    count: was_count,
+                    instance: was_instance,
+                    scissor: was_scissor,
+                    painted: was_painted,
+                },
+            ) => {
+                (first, count) == (was_first, was_count)
+                    && instance.is_some()
+                    && instance == was_instance
+                    && (scissor, painted) == (was_scissor, was_painted)
+            }
+            (
+                Self::Mesh {
+                    range,
+                    scissor,
+                    painted,
+                },
+                Self::Mesh {
+                    range: was_range,
+                    scissor: was_scissor,
+                    painted: was_painted,
+                },
+            ) => {
+                (range.first_instance, range.instance_count)
+                    == (was_range.first_instance, was_range.instance_count)
+                    && (scissor, painted) == (was_scissor, was_painted)
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -331,6 +397,27 @@ struct CachedBucket {
 }
 
 impl CachedBucket {
+    /// Whether the commands of a frame that drew `was` draw this one in its
+    /// place: the same draws of the same buffer rows, whatever those hold.
+    /// `false` for what is not told apart here.
+    fn same_commands(&self, was: &Self) -> bool {
+        !self.has_text
+            && self.trailing_pops == was.trailing_pops
+            && self.cmds.len() == was.cmds.len()
+            && self.ops.len() == was.ops.len()
+            && self.ops.iter().zip(&was.ops).all(|(op, was)| {
+                op.prefix_pops == was.prefix_pops
+                    && op.cmd_range == was.cmd_range
+                    && (Arc::ptr_eq(&op.opacity_groups, &was.opacity_groups)
+                        || op.opacity_groups == was.opacity_groups)
+            })
+            && self
+                .cmds
+                .iter()
+                .zip(&was.cmds)
+                .all(|(cmd, was)| cmd.same_draw(was))
+    }
+
     /// Whether this bucket emits any non-text draw/group command that breaks text merging.
     fn text_topology_bits(&self) -> (usize, bool) {
         let mut text_count = 0usize;
@@ -375,6 +462,21 @@ pub(super) struct BucketedBatchCache {
     buckets: Vec<CachedBucket>,
     op_scratch: EncodeScratch,
     planned: Vec<PlannedBucket>,
+    /// The [`VisibleDraws::version`] that `planned` cuts, and the one that
+    /// `buckets` were built of, one for each of `planned`; zero for none.
+    planned_of: u64,
+    built_of: u64,
+    /// Which of `planned` may draw otherwise than their bucket, while
+    /// `built_of` says that the others do not.
+    dirty: Vec<usize>,
+    /// Whether the prepared batch of the target is the last frame's, whose
+    /// commands were put together from `buckets`.
+    pub(super) batch_stands: bool,
+    #[cfg(test)]
+    pub(super) kept_batches: usize,
+    /// What the text of `buckets` counted as when it was drawn again as it
+    /// is: the same every time, until a frame builds other commands.
+    text_reuse: Option<TextReuse>,
     draws: VisibleDraws,
     marks: OpMarks,
     head_by_node: HashMap<StableNodeId, usize>,
@@ -912,14 +1014,38 @@ pub(super) fn fingerprint_operation(
 
 /// Brings the marks up to the frame's operations and cuts them into buckets.
 fn partition_operations(
+    cache: &mut BucketedBatchCache,
     scene: &UiScene,
     draws: &VisibleDraws,
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
-    planned: &mut Vec<PlannedBucket>,
-    marks: &mut OpMarks,
 ) {
+    let refreshed = cache.marks.refresh(scene, draws, gpu_renderers);
+    let fps = cache.marks.fingerprints();
+    if matches!(refreshed, Refreshed::Touched) && cache.planned_of == draws.version() {
+        // The same cuts: only what the buckets with a change in them draw is
+        // summed up again.
+        let mut last = usize::MAX;
+        for &at in cache.marks.touched() {
+            let of = cache
+                .planned
+                .partition_point(|plan| plan.fps_range.end <= at as usize);
+            if of != last {
+                last = of;
+                cache.planned[of].bucket_hash =
+                    hash_bucket(&fps[cache.planned[of].fps_range.clone()]);
+                cache.dirty.push(of);
+            }
+        }
+        return;
+    }
+    cut_buckets(draws, &mut cache.planned, &cache.marks);
+    cache.planned_of = draws.version();
+    cache.built_of = 0;
+    cache.dirty.clear();
+}
+
+fn cut_buckets(draws: &VisibleDraws, planned: &mut Vec<PlannedBucket>, marks: &OpMarks) {
     planned.clear();
-    marks.refresh(scene, draws, gpu_renderers);
     let all_fps = marks.fingerprints();
     let mut cur_start = 0usize;
     let mut cur_fps_start = 0usize;
@@ -968,6 +1094,15 @@ fn partition_operations(
     }
 }
 
+fn hash_bucket(fps: &[OpFingerprint]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for fp in fps {
+        hash ^= (fp.hash as u64) ^ ((fp.hash >> 64) as u64);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
 fn seal_planned_bucket(
     ops_range: Range<usize>,
     fps_range: Range<usize>,
@@ -977,14 +1112,9 @@ fn seal_planned_bucket(
     is_volatile: bool,
 ) -> PlannedBucket {
     let fps = &all_fps[fps_range.clone()];
-    let anchor_node = fps[0].node;
-    let mut bucket_hash = 0xcbf2_9ce4_8422_2325_u64;
-    for fp in fps {
-        bucket_hash ^= (fp.hash as u64) ^ ((fp.hash >> 64) as u64);
-        bucket_hash = bucket_hash.wrapping_mul(0x0100_0000_01b3);
-    }
+    let bucket_hash = hash_bucket(fps);
     PlannedBucket {
-        anchor_node,
+        anchor_node: fps[0].node,
         ops_range,
         fps_range,
         bucket_hash,
@@ -1049,6 +1179,7 @@ fn convert_op_scratch_to_recorded_cmds(
                 out.push(RecordedCmd::Icon {
                     first,
                     count,
+                    instance: None,
                     scissor,
                     painted,
                 });
@@ -1235,6 +1366,7 @@ fn stitch_buckets(
                         count,
                         scissor,
                         painted,
+                        ..
                     } => {
                         push_icon_run(
                             &mut scratch.commands,
@@ -1520,8 +1652,14 @@ fn build_bucket_ops(
                 RecordedCmd::Backdrop(req) => {
                     req.paint_index = remap_stage_paint(req.paint_index, quad_span);
                 }
-                RecordedCmd::Icon { first, .. } => {
+                RecordedCmd::Icon {
+                    first,
+                    count,
+                    instance,
+                    ..
+                } => {
                     *first += icon_span.slots.start as usize;
+                    *instance = IconPipeline::run_instance(&target_res.icons, *first, *count);
                 }
                 RecordedCmd::Mesh { range, .. } => {
                     range.first_instance += mesh_span.instances.start;
@@ -1841,13 +1979,7 @@ fn prepare_draws(
             cache.rearm_skip = 0;
             cache.probe_root = None;
         } else {
-            partition_operations(
-                scene,
-                draws,
-                gpu_renderers,
-                &mut cache.planned,
-                &mut cache.marks,
-            );
+            partition_operations(cache, scene, draws, gpu_renderers);
             if cache.probe_root.as_ref() == Some(&root_key) {
                 let matched_count = count_probe_matches(cache);
                 if !cache.planned.is_empty() && matched_count * 2 < cache.planned.len() {
@@ -1870,6 +2002,7 @@ fn prepare_draws(
                 cache.probe_root = None;
             } else {
                 std::mem::swap(&mut cache.planned, &mut cache.probe_planned);
+                cache.planned_of = 0;
                 cache.probe_fps.clear();
                 cache
                     .probe_fps
@@ -1892,13 +2025,7 @@ fn prepare_draws(
     }
 
     if can_incremental {
-        partition_operations(
-            scene,
-            draws,
-            gpu_renderers,
-            &mut cache.planned,
-            &mut cache.marks,
-        );
+        partition_operations(cache, scene, draws, gpu_renderers);
         if let Some(batch) = try_incremental(
             cache,
             core,
@@ -1910,6 +2037,7 @@ fn prepare_draws(
             host_textures,
             gpu_renderers,
             gpu_work,
+            resolved,
             batch_started,
         )? {
             return Ok(batch);
@@ -2004,6 +2132,51 @@ fn count_probe_matches(cache: &mut BucketedBatchCache) -> usize {
     matched_count
 }
 
+/// Puts the commands of the last frame back into the scratch they were built
+/// in, if nothing they name was replaced since. They are taken: a frame that fails leaves none to be drawn again.
+fn take_batch(
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    resolved: &ResolvedCustomNodes,
+) -> bool {
+    let version = core.resource_version();
+    let Some(batch) = target_res.cache.prepared_batch.take_if(|batch| {
+        batch.resource_version == version
+            && batch.resources == resolved.resources
+            && batch.renderers == resolved.renderers
+    }) else {
+        return false;
+    };
+    let scratch = &mut core.encode_scratch;
+    scratch.commands = batch.commands;
+    scratch.max_group_depth = batch.max_group_depth;
+    scratch.group_slots = batch.group_slots;
+    scratch.group_extents = batch.group_extents;
+    scratch.opaque_cover_quad = batch.opaque_cover_quad;
+    scratch.traits = batch.traits;
+    true
+}
+
+/// What a frame that keeps its commands does for the textures they sample.
+fn refresh_host_textures(
+    core: &mut PainterCore,
+    target_res: &mut TargetResources,
+    host_textures: Option<&HostTextureRegistry>,
+) {
+    for index in 0..core.encode_scratch.traits.host_texture_commands.len() {
+        let command = core.encode_scratch.traits.host_texture_commands[index];
+        if let DrawCommand::HostTexture(prepared) = &core.encode_scratch.commands[command] {
+            core.host_textures.refresh_binding(
+                &mut target_res.host_textures,
+                prepared,
+                &core.url_cache,
+                &core.device,
+                host_textures,
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_incremental(
     cache: &mut BucketedBatchCache,
@@ -2016,6 +2189,7 @@ fn try_incremental(
     host_textures: Option<&HostTextureRegistry>,
     gpu_renderers: Option<&SceneGpuRendererRegistry>,
     gpu_work: &GpuWorkSink,
+    resolved: &ResolvedCustomNodes,
     batch_started: std::time::Instant,
 ) -> Result<Option<PreparedFrameBatch>, ScenePaintError> {
     let scale = frame.scale;
@@ -2030,8 +2204,34 @@ fn try_incremental(
     cache.claimed.resize(prev_len, false);
     let mut matched_count = 0usize;
     // Most frames change a few primitives and leave the page as it is: a bucket
-    // is where it was, and nothing has to be looked up.
+    // is where it was, and nothing has to be looked up -- nor even compared,
+    // where the scene said which of them changed.
+    let known = cache.built_of != 0 && cache.built_of == cache.planned_of;
+    debug_assert!(!known || planned_len == prev_len);
+    if known {
+        cache.dirty.sort_unstable();
+        cache.dirty.dedup();
+        cache.matched.clear();
+        cache.matched.extend((0..planned_len).map(Some));
+        cache.claimed.fill(true);
+        for &pi in &cache.dirty {
+            cache.matched[pi] = None;
+            cache.claimed[pi] = false;
+        }
+        matched_count = planned_len - cache.dirty.len();
+        #[cfg(debug_assertions)]
+        for (pi, plan) in cache.planned.iter().enumerate() {
+            assert!(
+                cache.matched[pi].is_none()
+                    || plan.matches(cache.marks.fingerprints(), &cache.buckets[pi]),
+                "a bucket no change was named in draws otherwise"
+            );
+        }
+    }
     for (pi, plan) in cache.planned.iter().enumerate() {
+        if cache.matched[pi].is_some() {
+            continue;
+        }
         if cache
             .buckets
             .get(pi)
@@ -2088,6 +2288,8 @@ fn try_incremental(
     cache.churn_streak = 0;
     cache.rearm_skip = 0;
     cache.probe_root = None;
+    // Until this frame is done the buckets are of none.
+    cache.built_of = 0;
 
     // Second pass: pair dirty buckets sharing `anchor_node` with an unclaimed old bucket
     // so `SpanArena::commit` overwrites their slots in-place without moving neighbors.
@@ -2155,26 +2357,21 @@ fn try_incremental(
     }
 
     let mut op_scratch = std::mem::take(&mut cache.op_scratch);
-    let mut prev_slots = std::mem::take(&mut cache.prev_slots);
-    prev_slots.clear();
-    prev_slots.extend(cache.buckets.drain(..).map(Some));
     let mut new_buckets = std::mem::take(&mut cache.new_buckets);
     new_buckets.clear();
-
-    for pi in 0..planned_len {
-        if let Some(oi) = cache.matched[pi] {
-            let bucket = prev_slots[oi].take().expect("matched bucket");
-            core.url_cache.replay_bucket_uses(&bucket.url_uses);
-            target_res
-                .natural_sizes
-                .replay_bucket(&core.url_cache, &bucket.natural_quads);
-            new_buckets.push(bucket);
-        } else {
-            let prev_spans = cache.paired[pi].and_then(|oi| {
-                prev_slots[oi]
-                    .as_ref()
-                    .map(|b| (b.quad_span, b.icon_span, b.mesh_span))
-            });
+    // Whether each bucket built again is drawn by the commands the one it
+    // stands in for was.
+    let mut same_commands = settled;
+    if settled {
+        std::mem::swap(&mut new_buckets, &mut cache.buckets);
+        for (pi, held) in new_buckets.iter_mut().enumerate() {
+            if cache.matched[pi].is_some() {
+                core.url_cache.replay_bucket_uses(&held.url_uses);
+                target_res
+                    .natural_sizes
+                    .replay_bucket(&core.url_cache, &held.natural_quads);
+                continue;
+            }
             let bucket = build_bucket_ops(
                 &cache.planned[pi],
                 cache.marks.fingerprints(),
@@ -2189,15 +2386,55 @@ fn try_incremental(
                 gpu_work,
                 &mut op_scratch,
                 true,
-                prev_spans,
+                Some((held.quad_span, held.icon_span, held.mesh_span)),
                 true,
                 rebuild_text,
             )?;
-            new_buckets.push(bucket);
+            same_commands &= bucket.same_commands(held);
+            *held = bucket;
         }
+    } else {
+        let mut prev_slots = std::mem::take(&mut cache.prev_slots);
+        prev_slots.clear();
+        prev_slots.extend(cache.buckets.drain(..).map(Some));
+        for pi in 0..planned_len {
+            if let Some(oi) = cache.matched[pi] {
+                let bucket = prev_slots[oi].take().expect("matched bucket");
+                core.url_cache.replay_bucket_uses(&bucket.url_uses);
+                target_res
+                    .natural_sizes
+                    .replay_bucket(&core.url_cache, &bucket.natural_quads);
+                new_buckets.push(bucket);
+            } else {
+                let prev_spans = cache.paired[pi].and_then(|oi| {
+                    prev_slots[oi]
+                        .as_ref()
+                        .map(|b| (b.quad_span, b.icon_span, b.mesh_span))
+                });
+                let bucket = build_bucket_ops(
+                    &cache.planned[pi],
+                    cache.marks.fingerprints(),
+                    pi,
+                    operations,
+                    core,
+                    target_res,
+                    scene,
+                    frame,
+                    host_textures,
+                    gpu_renderers,
+                    gpu_work,
+                    &mut op_scratch,
+                    true,
+                    prev_spans,
+                    true,
+                    rebuild_text,
+                )?;
+                new_buckets.push(bucket);
+            }
+        }
+        prev_slots.clear();
+        cache.prev_slots = prev_slots;
     }
-    prev_slots.clear();
-    cache.prev_slots = prev_slots;
 
     // If an incremental dirty icon repacked the icon atlas, UV entries across static
     // buckets shifted; fall back to one clean cold pass rather than serving stale UVs.
@@ -2212,9 +2449,29 @@ fn try_incremental(
         return Ok(None);
     }
 
-    let mut new_sig = compute_text_topology_sig(&new_buckets);
+    // The commands of the last frame name every draw of this one: nothing is
+    // put together again.
+    let kept = if same_commands
+        && !rebuild_text
+        && !any_inline_gpu
+        && target_res.backdrop.is_none()
+        && resolved.cacheable
+        && cache.batch_stands
+    {
+        take_batch(core, target_res, resolved)
+    } else {
+        false
+    };
+
+    let mut new_sig = if kept {
+        cache.text_topology_sig
+    } else {
+        compute_text_topology_sig(&new_buckets)
+    };
     let mut final_rebuild_text = rebuild_text || new_sig != cache.text_topology_sig;
-    let stitched = if final_rebuild_text {
+    let stitched = if kept {
+        true
+    } else if final_rebuild_text {
         false
     } else {
         let unfolded_split = stitch_buckets(
@@ -2273,30 +2530,45 @@ fn try_incremental(
     if final_rebuild_text {
         core.text.flush_runs(&mut target_res.text);
         cache.text_atlas_epoch = core.text.placement_epoch();
+        cache.text_reuse = None;
     } else {
         TextPipeline::note_reused_frame_target(&mut target_res.text);
-        for bucket in &new_buckets {
-            if !bucket.has_text {
-                continue;
-            }
-            for op in &bucket.ops {
-                for cmd in &bucket.cmds[op.cmd_range.clone()] {
-                    if let RecordedCmd::Text {
-                        cached: Some(cached),
-                        ..
-                    } = cmd
-                    {
-                        core.text
-                            .note_bucket_text_reused(&mut target_res.text, cached);
+        match cache.text_reuse.filter(|_| kept) {
+            Some(reuse) => core.text.note_reuse(&mut target_res.text, reuse),
+            None => {
+                let mut reuse = TextReuse::default();
+                for bucket in new_buckets.iter().filter(|bucket| bucket.has_text) {
+                    for op in &bucket.ops {
+                        for cmd in &bucket.cmds[op.cmd_range.clone()] {
+                            if let RecordedCmd::Text {
+                                cached: Some(cached),
+                                ..
+                            } = cmd
+                            {
+                                reuse.add(
+                                    core.text
+                                        .note_bucket_text_reused(&mut target_res.text, cached),
+                                );
+                            }
+                        }
                     }
                 }
+                cache.text_reuse = kept.then_some(reuse);
             }
         }
     }
     if any_inline_gpu {
         core.inline_gpu.finish_frame(&mut target_res.inline_gpu);
     }
-    target_res.painted_demand.commit(host_textures);
+    if kept {
+        #[cfg(test)]
+        {
+            cache.kept_batches += 1;
+        }
+        refresh_host_textures(core, target_res, host_textures);
+    } else {
+        target_res.painted_demand.commit(host_textures);
+    }
     core.url_cache.commit_demand(target_res.painted_demand.id());
     target_res.natural_sizes.end_pass();
     let batch_duration = batch_started.elapsed();
@@ -2349,18 +2621,24 @@ fn try_incremental(
     }
     let upload_duration = upload_started.elapsed();
 
-    let scratch = &mut core.encode_scratch;
-    group_extents_into(
-        &scratch.commands,
-        &scratch.batching.painted,
-        &scratch.group_slots,
-        &mut scratch.group_extents,
-        &mut scratch.group_extent_stack,
-    );
-    scratch
-        .traits
-        .derive(&scratch.commands, &scratch.group_slots);
+    if !kept {
+        let scratch = &mut core.encode_scratch;
+        group_extents_into(
+            &scratch.commands,
+            &scratch.batching.painted,
+            &scratch.group_slots,
+            &mut scratch.group_extents,
+            &mut scratch.group_extent_stack,
+        );
+        scratch.traits.derive(
+            &scratch.commands,
+            &scratch.batching.painted,
+            &scratch.group_slots,
+        );
+    }
 
+    cache.built_of = cache.planned_of;
+    cache.dirty.clear();
     cache.text_topology_sig = new_sig;
     std::mem::swap(&mut cache.buckets, &mut new_buckets);
     new_buckets.clear();
@@ -2472,9 +2750,11 @@ fn finish_and_upload_cold(
         &mut scratch.group_extents,
         &mut scratch.group_extent_stack,
     );
-    scratch
-        .traits
-        .derive(&scratch.commands, &scratch.group_slots);
+    scratch.traits.derive(
+        &scratch.commands,
+        &scratch.batching.painted,
+        &scratch.group_slots,
+    );
 
     PreparedFrameBatch {
         reused: false,
@@ -2535,13 +2815,7 @@ fn build_retained_cold(
 ) -> Result<PreparedFrameBatch, ScenePaintError> {
     let operations = draws.operations();
     begin_cold_pipelines(core, target_res, frame);
-    partition_operations(
-        scene,
-        draws,
-        gpu_renderers,
-        &mut cache.planned,
-        &mut cache.marks,
-    );
+    partition_operations(cache, scene, draws, gpu_renderers);
     let mut op_scratch = std::mem::take(&mut cache.op_scratch);
     cache.buckets.clear();
     for pi in 0..cache.planned.len() {
@@ -2594,6 +2868,8 @@ fn build_retained_cold(
         batch_started,
     );
 
+    cache.built_of = cache.planned_of;
+    cache.dirty.clear();
     root_key.icon_atlas_epoch = IconPipeline::atlas_epoch(&target_res.icons);
     cache.root = Some(root_key);
     cache.text_atlas_epoch = core.text.placement_epoch();
