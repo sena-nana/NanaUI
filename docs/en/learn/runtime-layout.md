@@ -81,7 +81,7 @@ The incremental entry point `layout_document_with_frontier` (`layout_engine.rs`)
 
 - `LayoutDependencyGraph` (`layout_frontier.rs`) maintains bidirectional parent-child edges (`add_parent_dependency_split` accounts upward metric dependencies and downward constraint dependencies separately, so a seed that affects only position, `placement-only`, does not drag the whole ancestor chain into remeasurement), same-context sibling edges (Flex lines / Grid tracks), and layout isolation boundaries.
 - Invalidation keeps spreading outward only when a child's output change (classified by `LayoutResult::metric_delta` as `INTRINSIC_INLINE/BLOCK`, `BASELINE`, `USED_SIZE`, `PLACEMENT`, `layout_result.rs`) hits a footprint that the parent edge actually declares it consumes.
-- **Exact seeding on viewport resize**: each box records the viewport axes it actually read in `viewport_basis` (`vw` records only width, `vh` only height, `position: fixed` both axes, an ordinary box `0`, `layout_engine.rs`). When the window changes only its height, `UiWorld::viewport_resize_seeds` (`world.rs`) does not pull subtrees that use only `vw` or do not depend on viewport height into relayout.
+- **Exact seeding on viewport resize**: each box records the viewport axes it actually read in `viewport_basis` (`vw` records only width, `vh` only height, `position: fixed` both axes, an ordinary box `0`, `layout_engine.rs`). When the window changes only its height, `UiWorld::viewport_resize_seeds` (`world/viewport_env.rs`) does not pull subtrees that use only `vw` or do not depend on viewport height into relayout.
 
 ### 4. Text measurement feedback loop and scroll extent model
 

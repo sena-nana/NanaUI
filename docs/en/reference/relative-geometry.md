@@ -184,7 +184,7 @@ Clipping, the menu, and the painter belong to the entry alone and may change fre
 
 ### 4.4 Still patched whole
 
-Branches under perspective and 3D contexts, a transform switching between "hands out local coordinates" and "does not", `HitEntry::scroll` disagreeing with the current scroll, and a changed child list or stacking all go through `patch_hit_subtree`. Reason: their descendants' transforms contain theirs (perspective does not enter the affine; a 3D context must pass the transform down), so a change in one changes all.
+Branches under perspective and 3D contexts, a transform switching between "hands out local coordinates" and "does not", `HitEntry::scroll` disagreeing with the current scroll, and changed stacking all go through `patch_hit_subtree`. Reason: their descendants' transforms contain theirs (perspective does not enter the affine; a 3D context must pass the transform down), so a change in one changes all. When the child list changes but what the entry hands its children does not, the children it keeps stay as they are and are numbered by the new list, and only the added ones (at most 8 at a time) get a branch built. A child entry that changed parents or hangs from the viewport or a clip parent, or more additions than that, still rebuilds the whole branch.
 
 ## 5. Extraction and Scene
 
@@ -277,7 +277,9 @@ A box in `SystemWork::transform_kept` must additionally: not have been translate
 | `node_space.rs` | `NodeSpace` bits and derived answers |
 | `store.rs` | `NodeRecord::space`, `note_node_space`, the `space_pins` / `page_bound` indexes, `check_node_spaces` |
 | `layout_result.rs` | `LayoutFrame`, the local `LayoutResult` |
-| `world.rs` | `layout_box`, `layout_origin`, `record_layout_origin`, `layout_box_from`, `local_widget_paint`, `publish_layout_results`, `layout_result_projects_new_geometry`, `layout_result_reshapes` |
+| `world.rs` | `layout_result_projects_new_geometry`, `layout_result_reshapes` |
+| `world/layout_boxes.rs` | `layout_box`, `layout_origin`, `record_layout_origin`, `local_widget_paint` |
+| `world/layout_results.rs` | `layout_box_from`, `publish_layout_results` |
 | `world/mutation/mod.rs` | `write_local_layout`, `reframe_layouts`, `settle_layout_moves`, `mark_transform_kept` |
 | `world/extraction.rs` | `extract_nodes_reusing`, `keeps_select_menu`, `check_records_kept_under_moves` |
 | `world/geometry.rs` | `local_select_menu_room`, `local_select_menu_surface` |

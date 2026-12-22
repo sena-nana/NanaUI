@@ -81,7 +81,7 @@ flowchart TD
 
 - `LayoutDependencyGraph`（`layout_frontier.rs`）维护父子双向边（`add_parent_dependency_split` 将上行度量依赖与下行约束依赖分开记账，防止仅影响位置 `placement-only` 的种子把整条祖先链拖进重测）、同上下文兄弟边（Flex 行 / Grid 轨道）与布局隔离边界。
 - 只有当子节点的输出变化（由 `LayoutResult::metric_delta` 分类为 `INTRINSIC_INLINE/BLOCK`、`BASELINE`、`USED_SIZE`、`PLACEMENT`，`layout_result.rs`）命中了父边实际声明消费的足迹时，失效才会继续向外扩散。
-- **视口缩放（Viewport Resize）精确播种**：每个盒子记录自己实际读取的视口轴 `viewport_basis`（`vw` 只记宽、`vh` 只记高、`position: fixed` 记双轴、普通盒子记 `0`，`layout_engine.rs`）。当窗口仅改变高度时，`UiWorld::viewport_resize_seeds`（`world.rs`）不会把只用了 `vw` 或不依赖视口高度的子树拉入重排。
+- **视口缩放（Viewport Resize）精确播种**：每个盒子记录自己实际读取的视口轴 `viewport_basis`（`vw` 只记宽、`vh` 只记高、`position: fixed` 记双轴、普通盒子记 `0`，`layout_engine.rs`）。当窗口仅改变高度时，`UiWorld::viewport_resize_seeds`（`world/viewport_env.rs`）不会把只用了 `vw` 或不依赖视口高度的子树拉入重排。
 
 ### 4. 文本测量反馈环与滚动范围模型
 

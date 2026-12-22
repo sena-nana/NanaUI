@@ -98,7 +98,7 @@ Each `commit` marks a 9-bit `DirtyMask` on affected nodes (`crates/nana-ui-runti
 
 When the host calls `RuntimeDocument::flush` (`crates/nana-ui-headless/src/runtime_document.rs`), the frame transaction advances in this strict order:
 
-1. **Drain reactive and async tasks**: `AppContext::take_system_work` (`framework/frame.rs`) first runs `poll_tasks()` and `flush_reactive()`, then sorts `SystemWork` out of the sorted dirty entities from `UiWorld::take_system_work` (`world.rs`).
+1. **Drain reactive and async tasks**: `AppContext::take_system_work` (`framework/frame.rs`) first runs `poll_tasks()` and `flush_reactive()`, then sorts `SystemWork` out of the sorted dirty entities from `UiWorld::take_system_work` (`world/system_work.rs`).
 2. **Style → text shaping → incremental layout loop (capped at `MAX_FRAME_PASSES = 8`)**: runs `resolve_styles` → `shape_text` → merge the new layout seeds produced by text → `layout_document_for_viewport` / `layout_document_with_frontier` in order, and when needed runs at most `POST_LAYOUT_SHAPE_PASSES = 4` rounds of "reshape after layout fixes widths → layout again" feedback until it converges (if it has not converged after 8 rounds, it returns `FrameworkError::FrameDidNotSettle` and restores the dirty work).
 3. **One-shot finish (after Settle)**: once layout has fully converged, it runs in one pass: hit-test index update (`apply_hit_test_work`) → incremental accessibility projection (`project_accessibility_delta`) → render extraction (`extract_nodes` + `scene.apply_delta`) → compositor presentation binding (`apply_presentation`).
 
@@ -121,7 +121,10 @@ Application / view functions / components ──write──▶ MutationQueue (in
 
 | File path | Core content |
 | --- | --- |
-| `crates/nana-ui-runtime/src/world.rs` | The `UiWorld` body, `StableNodeId` / `IdHasher`, `CommitReport`, `take_system_work` |
+| `crates/nana-ui-runtime/src/world.rs` | The `UiWorld` body, `StableNodeId` / `IdHasher`, `CommitReport` |
+| `crates/nana-ui-runtime/src/world/system_work.rs` | `take_system_work` and the work counters |
+| `crates/nana-ui-runtime/src/world/hierarchy.rs`, `presence.rs` | Linking, numbering, mounting and retiring nodes; whether a node is live and takes a pointer |
+| `crates/nana-ui-runtime/src/world/layout_inputs.rs`, `layout_invalidation.rs`, `layout_results.rs`, `layout_boxes.rs` | What layout reads, how far a change reaches, publishing results, where boxes stand |
 | `crates/nana-ui-runtime/src/store.rs` | `NodeStore`, `NodeRecord`, `Hierarchy`, and all sparse side tables |
 | `crates/nana-ui-runtime/src/store/paged.rs` | `Slots<T>` and 64-slot sparse-compressed pages (immediate empty-page reclamation) |
 | `crates/nana-ui-runtime/src/view/node.rs` | `ViewBuilder::run_trampoline` heap-iterative view mounting trampoline |

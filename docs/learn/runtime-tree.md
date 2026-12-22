@@ -98,7 +98,7 @@ flowchart LR
 
 当宿主调用 `RuntimeDocument::flush`（`crates/nana-ui-headless/src/runtime_document.rs`）时，帧事务按以下严格顺序推进：
 
-1. **排空响应式与异步任务**：`AppContext::take_system_work`（`framework/frame.rs`）先执行 `poll_tasks()` 与 `flush_reactive()`，再从 `UiWorld::take_system_work`（`world.rs`）按排序后的脏实体分拣出 `SystemWork`。
+1. **排空响应式与异步任务**：`AppContext::take_system_work`（`framework/frame.rs`）先执行 `poll_tasks()` 与 `flush_reactive()`，再从 `UiWorld::take_system_work`（`world/system_work.rs`）按排序后的脏实体分拣出 `SystemWork`。
 2. **样式 → 文本整形 → 增量布局循环（上限 `MAX_FRAME_PASSES = 8`）**：依次执行 `resolve_styles` → `shape_text` → 合并文本产生的新布局种子 → `layout_document_for_viewport` / `layout_document_with_frontier`，并在需要时执行至多 `POST_LAYOUT_SHAPE_PASSES = 4` 轮「布局定宽后重整形 → 再布局」反馈直至收敛（超过 8 轮未收敛则返回 `FrameworkError::FrameDidNotSettle` 并还原脏工作）。
 3. **一次性收尾（Settle 之后）**：在布局完全收敛后，一次性执行命中测试索引更新（`apply_hit_test_work`）→ 无障碍增量投影（`project_accessibility_delta`）→ 渲染抽取（`extract_nodes` + `scene.apply_delta`）→ 合成器呈现绑定（`apply_presentation`）。
 
@@ -121,7 +121,10 @@ flowchart LR
 
 | 文件路径 | 核心内容 |
 | --- | --- |
-| `crates/nana-ui-runtime/src/world.rs` | `UiWorld` 主体、`StableNodeId` / `IdHasher`、`CommitReport`、`take_system_work` |
+| `crates/nana-ui-runtime/src/world.rs` | `UiWorld` 主体、`StableNodeId` / `IdHasher`、`CommitReport` |
+| `crates/nana-ui-runtime/src/world/system_work.rs` | `take_system_work` 与工作计数 |
+| `crates/nana-ui-runtime/src/world/hierarchy.rs`、`presence.rs` | 父子链接、编号、挂载与退役；节点是否在场、可否接收指针 |
+| `crates/nana-ui-runtime/src/world/layout_inputs.rs`、`layout_invalidation.rs`、`layout_results.rs`、`layout_boxes.rs` | 布局读什么、什么变化影响多远、结果的发布、盒子的位置 |
 | `crates/nana-ui-runtime/src/store.rs` | `NodeStore`、`NodeRecord`、`Hierarchy` 与全部稀疏侧表 |
 | `crates/nana-ui-runtime/src/store/paged.rs` | `Slots<T>` 与 64 槽位稀疏压缩分页表（空页即时释放） |
 | `crates/nana-ui-runtime/src/view/node.rs` | `ViewBuilder::run_trampoline` 堆迭代视图装配弹跳器 |

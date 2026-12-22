@@ -184,7 +184,7 @@ abs(child) = abs(frame) + local(child)
 
 ### 4.4 仍整棵修补的
 
-透视与 3D 上下文下的分支、变换在「交出本地坐标」与「不交」之间切换、`HitEntry::scroll` 与现在的滚动不一致、子节点列表或层叠变了，都走 `patch_hit_subtree`。原因：这些条目的子孙变换里含着它们的变换（透视并不进仿射，3D 上下文要把变换往下传），一变就都变。
+透视与 3D 上下文下的分支、变换在「交出本地坐标」与「不交」之间切换、`HitEntry::scroll` 与现在的滚动不一致、层叠变了，都走 `patch_hit_subtree`。原因：这些条目的子孙变换里含着它们的变换（透视并不进仿射，3D 上下文要把变换往下传），一变就都变。子节点列表变了而自己交给子节点的东西没变时，留下的子条目原样保留、按新列表重新编号，只为新加的子节点（一次至多 8 个）建分支；子条目换了父节点、挂到视口或裁剪父节点上，或新加的更多时，仍重建整枝。
 
 ## 5. 提取与 Scene
 
@@ -277,7 +277,9 @@ abs(child) = abs(frame) + local(child)
 | `node_space.rs` | `NodeSpace` 的位与派生答案 |
 | `store.rs` | `NodeRecord::space`、`note_node_space`、`space_pins` / `page_bound` 索引、`check_node_spaces` |
 | `layout_result.rs` | `LayoutFrame`、本地 `LayoutResult` |
-| `world.rs` | `layout_box`、`layout_origin`、`record_layout_origin`、`layout_box_from`、`local_widget_paint`、`publish_layout_results`、`layout_result_projects_new_geometry`、`layout_result_reshapes` |
+| `world.rs` | `layout_result_projects_new_geometry`、`layout_result_reshapes` |
+| `world/layout_boxes.rs` | `layout_box`、`layout_origin`、`record_layout_origin`、`local_widget_paint` |
+| `world/layout_results.rs` | `layout_box_from`、`publish_layout_results` |
 | `world/mutation/mod.rs` | `write_local_layout`、`reframe_layouts`、`settle_layout_moves`、`mark_transform_kept` |
 | `world/extraction.rs` | `extract_nodes_reusing`、`keeps_select_menu`、`check_records_kept_under_moves` |
 | `world/geometry.rs` | `local_select_menu_room`、`local_select_menu_surface` |
