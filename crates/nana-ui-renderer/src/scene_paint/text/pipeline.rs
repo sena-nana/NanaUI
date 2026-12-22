@@ -1932,9 +1932,9 @@ impl TextTargetGpu {
             });
             encoder.copy_buffer_to_buffer(source, 0, &buffer, 0, size);
             queue.submit([encoder.finish()]);
-            buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-                result.expect("read back");
-            });
+            // Not a panic here: a poll that times out drops the buffer while
+            // unwinding, which calls this, and a second panic aborts.
+            buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             device
                 .poll(wgpu::PollType::Wait {
                     submission_index: None,

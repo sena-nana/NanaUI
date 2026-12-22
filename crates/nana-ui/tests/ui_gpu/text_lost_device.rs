@@ -25,6 +25,9 @@ fn device() -> GpuContext {
     .expect("GPU tests require a WGPU adapter");
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("text lost device"),
+        // As a host's device: the painter then loads its precompiled stages.
+        // Without them WARP needs about ten seconds for the first quad.
+        required_features: adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS,
         ..Default::default()
     }))
     .expect("GPU tests require a WGPU device");
