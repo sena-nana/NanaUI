@@ -77,7 +77,6 @@ impl UiWorld {
                 }
             };
         }
-        let center = line.metrics.baseline_y_px;
         let ascent = if font_ascent > 0.0 {
             font_ascent
         } else {
@@ -88,24 +87,7 @@ impl UiWorld {
         } else {
             line.metrics.descent_px
         };
-        let half_leading = (height - (ascent + descent)) * 0.5;
-        match kind {
-            nana_ui_core::UsedBaselineKind::Central => center,
-            nana_ui_core::UsedBaselineKind::Alphabetic => {
-                if writing.block_reversed() {
-                    top + half_leading + ascent
-                } else {
-                    top + half_leading + descent
-                }
-            }
-            nana_ui_core::UsedBaselineKind::Ideographic => {
-                if writing.block_reversed() {
-                    (center + 0.5 * (ascent + descent)).min(top + height)
-                } else {
-                    (center - 0.5 * (ascent + descent)).max(top)
-                }
-            }
-        }
+        top + writing.line_baseline(kind, ascent, descent, height)
     }
 
     pub(super) fn native_text_fragments(

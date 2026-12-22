@@ -4,7 +4,7 @@ Rust 的第一路径用控件自己的布局。你不写 CSS。排行、列和�
 
 这篇只描述 `nana-ui-css` 能映射的那一部分网页 CSS。`.vue` 方言的 `<style>`、`view!`、`stylesheet!` 与 `css!` 在构建期用它。你用它排界面骨架。
 
-构建期编译覆盖类与复合类选择器（`.card`、`.card.active`）、静态子代（`>`）与后代（` `）组合器、主体及祖先交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`、`.card:hover .icon`）、绘制级伪元素（`::placeholder`、`::selection`、`::-webkit-scrollbar*`）、元素级静态 `--*` 自定义属性、内联 `style="..."` 与 `css!`，以及 `@layer`、`@media`、`@container`、`@supports`、`@keyframes`/`animation`/`transition` 与 `@font-face`。诊断按严重级别分层：语法错误、非法属性值、未知属性与不支持的选择器或 `@` 规则直接报编译错误；已知可安全忽略的厂商前缀属性（如 `-moz-*`、`-ms-*`）报编译警告；非法声明绝不覆盖先前级联出的值。`tools/css-parity` 用 156 组夹具对照浏览器校验盒模型。
+构建期编译覆盖类与复合类选择器（`.card`、`.card.active`）、静态子代（`>`）与后代（` `）组合器、主体及祖先交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`、`.card:hover .icon`）、绘制级伪元素（`::placeholder`、`::selection`、`::-webkit-scrollbar*`）、元素级静态 `--*` 自定义属性、内联 `style="..."` 与 `css!`，以及 `@layer`、`@media`、`@container`、`@supports`、`@keyframes`/`animation`/`transition` 与 `@font-face`。诊断按严重级别分层：语法错误、非法属性值、未知属性与不支持的选择器或 `@` 规则直接报编译错误；已知可安全忽略的厂商前缀属性（如 `-moz-*`、`-ms-*`）报编译警告；非法声明绝不覆盖先前级联出的值。`tools/css-parity` 用 158 组夹具对照浏览器校验盒模型。
 
 它不是浏览器里的 CSS 引擎。没有完整的选择器世界。对不上，就改布局。不靠容差假装一致。
 
@@ -622,7 +622,7 @@ fit 只有一份数学：`ContentFit::fitted_size`（`nana-ui-core`）。fit 是
 
 flex 容器的基线（CSS Flexbox §8.5，按 Chrome 152 实测，#394）从 `arrange_flow` 给出的项目位置读（`inline::flex_first_baseline`）：取画面上最上面的一行——`wrap-reverse` 把首行排到交叉轴末端，所以取的是交叉坐标最小的那一行，它的基线从项目远侧量——行里有按 `align-self: baseline` 对齐的项目时取它们共享的基线，否则取这一行里最靠行内起点的项目的首个基线；纵向的 flex 取最靠行内起点的一列里最上面的项目。所以 `row-reverse` 取最左边的项目、`column-reverse` 取最上面的，不是流里的第一个。项目没有行盒时取它的边框盒底边。flex 容器的末基线就是首基线：以 flex 容器结尾的行内原子也按它的首基线对齐。一个盒子自己没有文字、流里也没有任何行盒时没有基线，按 CSS Align §9.1 取边框盒底边（`baseline_metrics`），不再用字体的近似 ascent。flex 容器的任何流内项目都可能是它取基线的那一个，所以这些项目也读内容（`atom_baseline_reads_content`），固定尺寸的项目里换字号也会让外面的行重新对齐。
 grid 容器的基线（CSS Grid 2 §11.8，按 Chrome 实测）同样从项目的位置读（`grid::arrange_grid_2d`、`inline::grid_first_baseline`）：取有项目起始的第一行，行里有按基线对齐的项目时取它们共享的基线，否则取这一行里 grid 顺序的第一个项目（列号最小的，RTL 下在最右边，不看 DOM 顺序；跨行的项目算在它起始的那一行），没有行盒时取它的边框盒底边；末基线也就是首基线。grid 项目同样读内容。
-门禁在 `world/tests/layout_foundations.rs`（含竖排基线 #395 与基线扩展/跨度门禁 #409），Chrome 与对照测例是 css-parity `T-FX01`–`T-FX04`、`T-GB01`–`T-GB03`、`T-G37`、`T-WM01`。按基线对齐的 flex 行交叉尺寸按 `max_ascent + max_descent` 合并非基线项扩展（`inline::flex_baseline_line_metrics`），grid 轨道按 CSS Grid 2 §12.5 baseline shim 扩展单个 `auto` 行（`grid::apply_grid_row_baseline_shim`），跨行/跨列 `auto` 轨道按差额均分（`grid::distribute_spanned_auto_tracks`），且定宽 `inline-flex`（column）/`inline-grid` 内的自动宽度 `display: grid` 拉伸铺满容器内宽（`measure::parent_stretches_inline_auto_width`）。
+门禁在 `world/tests/layout_foundations.rs`（含竖排基线 #395 与基线扩展/跨度门禁 #409），Chrome 与对照测例是 css-parity `T-FX01`–`T-FX04`、`T-GB01`–`T-GB03`、`T-G37`、`T-WM01`–`T-WM03`。按基线对齐的 flex 行交叉尺寸按 `max_ascent + max_descent` 合并非基线项扩展（`inline::flex_baseline_line_metrics`），grid 轨道按 CSS Grid 2 §12.5 baseline shim 扩展单个 `auto` 行（`grid::apply_grid_row_baseline_shim`），跨行/跨列 `auto` 轨道按差额均分（`grid::distribute_spanned_auto_tracks`），且定宽 `inline-flex`（column）/`inline-grid` 内的自动宽度 `display: grid` 拉伸铺满容器内宽（`measure::parent_stretches_inline_auto_width`）。
 
 原子的基线随内容移动，失效也跟着走：固定尺寸的 `inline-flex` / `inline-grid` 原子（不论 `overflow`）和 `overflow` 为 visible 的其他行内原子在 `Inline` 上下文里不再是度量边界（`UiWorld::atom_baseline_reads_content`），它里面的变化会让这一行重新对齐；这样的原子流里的流内子项（再往下也一样）是找基线所在行盒的地方，固定尺寸也不是边界，frontier 也不在它那里停（`has_definite_size` 读同一个函数）。`overflow` 非 visible 的非 flex / grid 原子和替换内容的位置只看自己的盒子，仍然是边界，里面的变化不重排这一行。IFC 的 measure plan 记下每个原子在行上的 ascent，盒子尺寸没变但 ascent 变了时重新测量该容器；ascent 没变（后代文字改了但基线所在的行没动）时沿用计划，盒子都不动。
 
@@ -1353,7 +1353,7 @@ prelude 是 `[名字] 条件`：
 - 未知的 `@supports` 谓词。
 - `@import … layer()` 和 `supports()`。
 - `display: block` / `flow-root` / `inline-block` / `contents`，以及 CSS `float` / `clear`（核心模型为 `Flex + Grid + Inline + Layers`；需要流内并排容器时请用 `inline-flex` / `inline-grid`）。
-- 完整 IFC。行内原子现已支持 `vertical-align` 细分（`baseline`/`sub`/`super`/`text-top`/`text-bottom`/`middle`/`top`/`bottom` 及 `<length>`/`<percentage>`）与 `dominant-baseline`（`auto`/`central`/`alphabetic`/`ideographic`）竖排基线及后代推导（#395），但仍没有跨节点 inline 拆箱。`subgrid` 仍不推导后代首末行位置，继续按自身字体近似。
+- 完整 IFC。行内原子现已支持 `vertical-align` 细分（`baseline`/`sub`/`super`/`text-top`/`text-bottom`/`middle`/`top`/`bottom` 及 `<length>`/`<percentage>`）与 `dominant-baseline`（`auto`/`central`/`alphabetic`/`ideographic`；Chrome 在 HTML 行内布局里不读这个属性，只按 `text-orientation` 选基线，所以显式取值没有浏览器对照）竖排基线及后代推导（#395），但仍没有跨节点 inline 拆箱。`subgrid` 仍不推导后代首末行位置，继续按自身字体近似。
 - 轨道列表 token 形式的 `subgrid`。
 - 用 `position: fixed` 当 Dialog 或 Drawer。走 Nana 的浮层。
 - 自定义 `url()` 光标图。

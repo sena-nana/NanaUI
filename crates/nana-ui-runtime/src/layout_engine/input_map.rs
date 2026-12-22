@@ -1001,34 +1001,7 @@ impl<'a> LayoutInputMap<'a> {
             .unwrap_or(font * nana_ui_core::TEXT_APPROX_ASCENT_EM);
         let line_h = text_line_box_height_px(font, style.line_height);
         let font_descent = (font - font_ascent).max(0.0);
-        let half_leading = (line_h - (font_ascent + font_descent)) * 0.5;
-        let approx_in_line = if !writing.is_vertical() {
-            match kind {
-                nana_ui_core::UsedBaselineKind::Alphabetic => font_ascent + half_leading,
-                nana_ui_core::UsedBaselineKind::Central => line_h * 0.5,
-                nana_ui_core::UsedBaselineKind::Ideographic => {
-                    (font_ascent + half_leading + font_descent).min(line_h)
-                }
-            }
-        } else {
-            match kind {
-                nana_ui_core::UsedBaselineKind::Central => line_h * 0.5,
-                nana_ui_core::UsedBaselineKind::Alphabetic => {
-                    if writing.block_reversed() {
-                        font_ascent + half_leading
-                    } else {
-                        font_descent + half_leading
-                    }
-                }
-                nana_ui_core::UsedBaselineKind::Ideographic => {
-                    if writing.block_reversed() {
-                        (line_h * 0.5 + 0.5 * (font_ascent + font_descent)).min(line_h)
-                    } else {
-                        (line_h * 0.5 - 0.5 * (font_ascent + font_descent)).max(0.0)
-                    }
-                }
-            }
-        };
+        let approx_in_line = writing.line_baseline(kind, font_ascent, font_descent, line_h);
         let approximate = Some(chrome_block_start + approx_in_line);
         if button_with_label {
             // A labelled button's baseline belongs to its internal label
