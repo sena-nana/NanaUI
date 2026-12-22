@@ -557,11 +557,11 @@ mod tests {
         assert!(covers_whole_window(&InputRegionSnapshot::default()));
     }
 
-    /// Reads the shape the X server holds: `xvfb-run cargo test -p nana-window
+    /// Asks the X server which window takes the pointer: `xvfb-run cargo test -p nana-window
     /// --lib -- --ignored live_x11 --test-threads=1`.
     #[test]
     #[ignore = "needs an X server"]
-    fn live_x11_every_mode_leaves_its_own_input_shape() {
+    fn live_x11_every_mode_takes_input_where_it_says() {
         use std::ptr::NonNull;
         use std::sync::Arc;
 
@@ -588,31 +588,47 @@ mod tests {
         }
 
         let xlib = x11_dl::xlib::Xlib::open().expect("libX11");
-        let xfixes = x11_dl::xfixes::Xlib::open().expect("libXfixes");
         // SAFETY: plain Xlib calls on a display and window this test owns.
         let window = unsafe {
             let display = (xlib.XOpenDisplay)(std::ptr::null());
             assert!(!display.is_null(), "the test needs an X server");
             let root = (xlib.XDefaultRootWindow)(display);
-            Window(
-                display,
-                (xlib.XCreateSimpleWindow)(display, root, 0, 0, 400, 300, 0, 0, 0),
-            )
+            let window = (xlib.XCreateSimpleWindow)(display, root, 0, 0, 400, 300, 0, 0, 0);
+            (xlib.XMapWindow)(display, window);
+            (xlib.XSync)(display, 0);
+            Window(display, window)
         };
-        let shape = || unsafe {
-            let region =
-                (xfixes.XFixesCreateRegionFromWindow)(window.0, window.1, super::XSHAPE_INPUT);
-            let mut count = 0;
-            let rects = (xfixes.XFixesFetchRegion)(window.0, region, &mut count);
-            let read: Vec<_> = (0..count as usize)
-                .map(|index| *rects.add(index))
-                .map(|rect| (rect.x, rect.y, rect.width, rect.height))
-                .collect();
-            if !rects.is_null() {
-                (xlib.XFree)(rects.cast());
+        // SAFETY: as above.
+        let takes_pointer = |x, y| unsafe {
+            let root = (xlib.XDefaultRootWindow)(window.0);
+            (xlib.XWarpPointer)(window.0, 0, root, 0, 0, 0, 0, x, y);
+            let (mut over_root, mut child, mut mask) = (0, 0, 0);
+            let mut at = [0; 4];
+            let [root_x, root_y, window_x, window_y] = &mut at;
+            (xlib.XQueryPointer)(
+                window.0,
+                root,
+                &mut over_root,
+                &mut child,
+                root_x,
+                root_y,
+                window_x,
+                window_y,
+                &mut mask,
+            );
+            child == window.1
+        };
+        // The backend may write over its own connection, so its request can
+        // land after this one's question.
+        let settles_to = |expected: [bool; 2]| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let read = [takes_pointer(200, 120), takes_pointer(20, 20)];
+                if read == expected || std::time::Instant::now() > deadline {
+                    break read;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            (xfixes.XFixesDestroyRegion)(window.0, region);
-            read
         };
         let snapshot = |revision, x, y, width, height| {
             Arc::new(InputRegionSnapshot {
@@ -630,22 +646,18 @@ mod tests {
                 source_rect_count: 1,
             })
         };
-        let whole = vec![(0, 0, 400, 300)];
-
         let mut state = crate::interaction::WindowInteractionState::default();
-        let mut apply = |snapshot: &Arc<InputRegionSnapshot>, mode| {
+        let pill = snapshot(1, 100.0, 80.0, 200.0, 80.0);
+        let full = snapshot(2, 0.0, 0.0, 400.0, 300.0);
+        for (snapshot, mode, expected) in [
+            (&pill, MousePassthroughMode::Forward, [true, false]),
+            (&pill, MousePassthroughMode::Passthrough, [false, false]),
+            (&full, MousePassthroughMode::Off, [true, true]),
+        ] {
             state.apply(&window, snapshot, mode, 1.0);
             assert!(state.owns_input_shape(), "{mode:?}");
-            shape()
-        };
-        let pill = snapshot(1, 100.0, 80.0, 200.0, 80.0);
-        assert_eq!(
-            apply(&pill, MousePassthroughMode::Forward),
-            [(100, 80, 200, 80)]
-        );
-        assert_eq!(apply(&pill, MousePassthroughMode::Passthrough), []);
-        let full = snapshot(2, 0.0, 0.0, 400.0, 300.0);
-        assert_eq!(apply(&full, MousePassthroughMode::Off), whole);
+            assert_eq!(settles_to(expected), expected, "{mode:?}");
+        }
         // SAFETY: as above; nothing uses them afterwards.
         unsafe {
             (xlib.XDestroyWindow)(window.0, window.1);
