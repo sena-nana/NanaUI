@@ -707,6 +707,12 @@ impl AppContext {
             // Participation is published even when a context transition leaves
             // a fixed child's border box unchanged and placement reuses it.
             if !context_children.is_empty() {
+                // How a child takes part follows its parent's context: a box
+                // that only moved still has a result to build.
+                let taking_part: crate::NodeSet = context_children.iter().copied().collect();
+                for placement in &mut placements {
+                    placement.origin_only &= !taking_part.contains(&placement.id);
+                }
                 let mut included: crate::NodeSet = scope.iter().copied().collect();
                 for child in context_children {
                     if included.insert(child) {

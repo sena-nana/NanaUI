@@ -248,6 +248,59 @@ impl UiWorld {
         scrolled: bool,
         skips: &mut ShiftSkips,
     ) -> Option<HitEntry> {
+        let fresh = self.rebuilt_hit_entry(document, id, scrolled, skips)?;
+        let held = &self.hit_index.hit_test_index[&document].entries[&id].entry;
+        Arc::ptr_eq(&fresh.source_children, &held.source_children).then_some(fresh)
+    }
+
+    /// The children to build under `id`, whose child list changed and whose
+    /// entry [`Self::rebuilt_hit_entry`] built again: those without an entry.
+    /// `None` when the ones it holds are not all still its own, or when
+    /// taking the new ones in one at a time costs more than the whole branch.
+    fn hit_children_to_add(
+        &self,
+        document: DocumentId,
+        id: StableNodeId,
+        fresh: &HitEntry,
+    ) -> Option<Vec<StableNodeId>> {
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        let held = &index.entries.get(&id)?.children;
+        if held
+            .iter()
+            .flatten()
+            .any(|&child| self.parent_id(child) != Some(id))
+        {
+            return None;
+        }
+        let mut added = Vec::new();
+        for &child in fresh.source_children.iter() {
+            match index.entries.get(&child) {
+                Some(hit) if hit.parent == Some(id) => {}
+                // Hangs from the viewport, from a clip parent or still from
+                // the parent it left.
+                Some(_) => return None,
+                None if self.node_has_hit_box(child) => {
+                    if added.len() == MAX_ADDED_HIT_CHILDREN {
+                        return None;
+                    }
+                    added.push(child);
+                }
+                None => {}
+            }
+        }
+        Some(added)
+    }
+
+    /// [`Self::rebuilt_hit_entry_in_place`], whatever became of the child
+    /// list: an entry whose children differ hands the ones it keeps what it
+    /// handed them.
+    fn rebuilt_hit_entry(
+        &self,
+        document: DocumentId,
+        id: StableNodeId,
+        scrolled: bool,
+        skips: &mut ShiftSkips,
+    ) -> Option<HitEntry> {
         let index = self.hit_index.hit_test_index.get(&document)?;
         let hit = index.entries.get(&id)?;
         let held = &hit.entry;
@@ -333,7 +386,6 @@ impl UiWorld {
             || fresh.local_children != held.local_children
             || (!held.local_children && fresh.transform != held.transform)
             || fresh.scroll != held.scroll
-            || !Arc::ptr_eq(&fresh.source_children, &held.source_children)
             || fresh.z_index != held.z_index
             || fresh.stacking != held.stacking
             || self
@@ -470,11 +522,15 @@ impl UiWorld {
             return false;
         }
         // An entry that hands its children what it handed them is built
-        // again on its own, in place; the rest patch the subtrees over them. Entries below a dirty one keep theirs,
-        // being in their own boxes' coordinates, but for the pinned.
+        // again on its own, in place; the rest patch the subtrees over them.
+        // Entries below a dirty one keep theirs, being in their own boxes'
+        // coordinates, but for the pinned. One whose child list changed
+        // keeps the children it had and has the new ones built.
         let mut rest = self.pinned_hit_entries_under(document, dirty);
         let mut rebuilt = Vec::new();
         let mut shifted = Vec::new();
+        // Entries whose child list changed around children they keep.
+        let mut relisted = Vec::new();
         let dirty_ancestors: crate::NodeSet = dirty.iter().copied().collect();
         let plain_origins: crate::NodeMap<[f32; 2]> = dirty
             .iter()
@@ -493,23 +549,49 @@ impl UiWorld {
             if plain_origins.contains_key(&id) {
                 continue;
             }
-            if let Some(entry) = self.rebuilt_hit_entry_in_place(document, id, false, &mut skips) {
-                in_place.insert(id);
-                rebuilt.push((id, entry));
-            } else {
+            let Some(entry) = self.rebuilt_hit_entry(document, id, false, &mut skips) else {
                 rest.push(id);
+                continue;
+            };
+            let same_children = Arc::ptr_eq(
+                &entry.source_children,
+                &self.hit_index.hit_test_index[&document].entries[&id]
+                    .entry
+                    .source_children,
+            );
+            if !same_children {
+                let Some(added) = self.hit_children_to_add(document, id, &entry) else {
+                    rest.push(id);
+                    continue;
+                };
+                rest.extend(added);
+                relisted.push(id);
             }
+            in_place.insert(id);
+            rebuilt.push((id, entry));
         }
+        // What a patched subtree builds: every entry under its root. A child
+        // added to or taken from a long list patches the list, and moves each
+        // child after it; those are not built here to be built again there.
+        let patched: crate::NodeSet = rest.iter().copied().collect();
         for &id in dirty {
             let Some(&origin) = plain_origins.get(&id) else {
                 continue;
             };
-            let ancestors_safe =
-                std::iter::successors(self.parent_id(id), |&at| self.parent_id(at))
-                    .filter(|ancestor| dirty_ancestors.contains(ancestor))
-                    .all(|ancestor| {
-                        in_place.contains(&ancestor) || plain_origins.contains_key(&ancestor)
-                    });
+            let mut ancestors_safe = true;
+            let mut covered = false;
+            for ancestor in std::iter::successors(self.parent_id(id), |&at| self.parent_id(at)) {
+                if patched.contains(&ancestor) {
+                    covered = true;
+                    break;
+                }
+                ancestors_safe &= !dirty_ancestors.contains(&ancestor)
+                    || in_place.contains(&ancestor)
+                    || plain_origins.contains_key(&ancestor);
+            }
+            if covered {
+                continue;
+            }
             if ancestors_safe {
                 shifted.push((id, origin));
             } else if let Some(entry) =
@@ -522,6 +604,11 @@ impl UiWorld {
         }
         self.replace_shifted_hit_origins(document, &shifted);
         let _replaced = self.replace_hit_entries_in_place(document, rebuilt);
+        if let Some(index) = self.hit_index.hit_test_index.get_mut(&document) {
+            for &id in &relisted {
+                index.relist_children(id);
+            }
+        }
         let Some(roots) = self.minimal_hit_patch_roots(document, &rest) else {
             return false;
         };
@@ -530,7 +617,11 @@ impl UiWorld {
                 return false;
             }
         }
-        if !rest.is_empty()
+        if !relisted.is_empty() {
+            // A child gone may have been a region of the window.
+            self.hit_index.region_epoch = self.hit_index.region_epoch.wrapping_add(1);
+        }
+        if !(rest.is_empty() && relisted.is_empty())
             && let Some(index) = self.hit_index.hit_test_index.get_mut(&document)
         {
             index.origin_runs.clear();
@@ -625,6 +716,10 @@ impl UiWorld {
         });
     }
 }
+
+/// Most children one entry takes in one at a time. Each sorts and indexes the
+/// whole list again, at about a tenth of what building the list takes.
+const MAX_ADDED_HIT_CHILDREN: usize = 8;
 
 /// Whether every member is in the ascending, duplicate-free `origin_only`
 /// list. Consecutive sibling runs are usually ascending too, so walk both

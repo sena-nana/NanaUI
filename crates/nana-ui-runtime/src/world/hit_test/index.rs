@@ -491,6 +491,29 @@ impl HitIndex {
         }
     }
 
+    /// Number the children `id` holds by its new child list, and put them in
+    /// its paint order.
+    pub(super) fn relist_children(&mut self, id: StableNodeId) {
+        let Some(node) = self.entries.get_mut(&id) else {
+            return;
+        };
+        let listed = Arc::clone(&node.entry.source_children);
+        let mut children = std::mem::take(&mut node.children);
+        for (order, child) in listed.iter().enumerate() {
+            if let Some(hit) = self.entries.get_mut(child) {
+                hit.entry.order = order;
+            }
+        }
+        children.retain(Option::is_some);
+        children.sort_by_cached_key(|child| {
+            child
+                .and_then(|child| self.entries.get(&child))
+                .map(|hit| (hit.entry.z_index, hit.entry.order))
+        });
+        self.entries.get_mut(&id).unwrap().children = children;
+        self.reindex_children(Some(id));
+    }
+
     // Only structural sibling changes rebuild a range index. Geometry and
     // scrolling update one leaf per ancestor, without scanning siblings.
     fn reindex_children(&mut self, parent: Option<StableNodeId>) {

@@ -1418,10 +1418,14 @@ fn place_level(
                 )
             {
                 intrinsic.origin_only_nodes.insert(id);
-                intrinsic.note_moved_subtree_kept();
-                #[cfg(any(test, feature = "layout-verify"))]
-                super::verify::note_kept_subtree(id);
-                return Ok(());
+                // A box with no children has no walk to save. Its body still
+                // runs; what a move of it leaves alone is as sure.
+                if !head.facts.children.is_empty() {
+                    intrinsic.note_moved_subtree_kept();
+                    #[cfg(any(test, feature = "layout-verify"))]
+                    super::verify::note_kept_subtree(id);
+                    return Ok(());
+                }
             }
             // A leaf has no subtree to wait: placing it here descends no
             // further.
@@ -1532,7 +1536,7 @@ fn keeps_moved_subtree(
     let Some(scope) = scope else {
         return false;
     };
-    if facts.children.is_empty() || facts.has_overlay_slots {
+    if facts.has_overlay_slots {
         return false;
     }
     // Affected only to be placed again: reached by an edge from its parent
