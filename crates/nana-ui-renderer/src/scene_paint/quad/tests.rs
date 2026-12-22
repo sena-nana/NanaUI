@@ -1569,7 +1569,11 @@ fn presentation_masks_read_parameters_and_target_at_nonzero_pool_offsets() {
     let mut pipeline = QuadPipeline::new(&device, format);
     let mut target = pipeline.new_target(&device);
     let mut url_cache = UrlTextureCache::default();
-    let motion = scene_paint::motion::MotionGpuResources::new(&device, pipeline.motion_layout());
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        &device,
+        pipeline.motion_layout(),
+        "nana-ui test motion",
+    );
     let material = MaterialRef::new(MaterialProgram::new(
         "fn material(i:MaterialInput)->vec4<f32>{\
          return vec4<f32>(i.progress,i.uv.x,i.size.x/32.,\
@@ -1690,7 +1694,7 @@ fn presentation_masks_read_parameters_and_target_at_nonzero_pool_offsets() {
                 width: 96,
                 height: 48,
             },
-            motion.dummy_bind_group(),
+            &motion,
             None,
         );
     }
@@ -1720,7 +1724,11 @@ fn plain_fast_path_matches_extended_path_pixel_for_pixel() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut pipeline = QuadPipeline::new(&device, format);
     let url_cache = UrlTextureCache::default();
-    let motion = scene_paint::motion::MotionGpuResources::new(&device, pipeline.motion_layout());
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        &device,
+        pipeline.motion_layout(),
+        "nana-ui test motion",
+    );
     let mut render_with_paint_index = |force_extended: bool| -> Vec<u8> {
         let mut target = pipeline.new_target(&device);
         let mut cache = UrlTextureCache::default();
@@ -1816,7 +1824,7 @@ fn plain_fast_path_matches_extended_path_pixel_for_pixel() {
                     width: 64,
                     height: 64,
                 },
-                motion.dummy_bind_group(),
+                &motion,
                 None,
             );
         }
@@ -1837,7 +1845,11 @@ fn polygon_clip_reads_vertices_from_the_shared_pool() {
     let mut pipeline = QuadPipeline::new(&device, format);
     let mut target = pipeline.new_target(&device);
     let mut url_cache = UrlTextureCache::default();
-    let motion = scene_paint::motion::MotionGpuResources::new(&device, pipeline.motion_layout());
+    let motion = scene_paint::motion::dummy_motion_bind_group(
+        &device,
+        pipeline.motion_layout(),
+        "nana-ui test motion",
+    );
     let surface = QuadSurfacePaint {
         polygon_clip: Some(vec![[0.0, 0.0], [56.0, 0.0], [0.0, 56.0]]),
         ..Default::default()
@@ -1913,7 +1925,7 @@ fn polygon_clip_reads_vertices_from_the_shared_pool() {
                 width: 64,
                 height: 64,
             },
-            motion.dummy_bind_group(),
+            &motion,
             None,
         );
     }

@@ -788,16 +788,6 @@ impl UrlTextureCache {
         (width > 0 && height > 0).then_some([width, height])
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn load(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        url: &str,
-    ) -> Option<(u32, u32)> {
-        self.load_with_work(device, queue, url, None)
-    }
-
     /// [`Self::load_image`] for a use that needs every texel of the image.
     pub(crate) fn load_with_work(
         &mut self,

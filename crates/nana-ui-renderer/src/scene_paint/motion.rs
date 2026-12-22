@@ -92,14 +92,10 @@ pub(super) struct MotionGpuResources {
     uploads_invalidated: bool,
     bind_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
-    #[allow(dead_code)]
-    dummy_bind_group: wgpu::BindGroup,
     /// The parity evaluator, built by the first test readback. Product present
     /// never reads a sample back, so a painter never compiles its eval shader.
     #[cfg(test)]
     eval: Option<Option<MotionEval>>,
-    #[allow(dead_code)]
-    policy: Option<nana_gpu::GpuDeviceState>,
     /// Format used by the private evaluator target. Rgba32Float is preferred
     /// when the adapter exposes it as a color target; Rgba16Float is the
     /// portable fallback and Rgba8Unorm is the final safety net.
@@ -119,13 +115,12 @@ impl MotionGpuResources {
         // Tests only receive the raw device, not its adapter. Rgba16Float is
         // guaranteed as a renderable/copyable format by WebGPU and avoids
         // constructing an Rgba32Float pipeline on adapters that reject it.
-        Self::new_with_policy(device, layout, None, wgpu::TextureFormat::Rgba16Float)
+        Self::with_eval_format(device, layout, wgpu::TextureFormat::Rgba16Float)
     }
 
-    pub(crate) fn new_with_policy(
+    pub(crate) fn with_eval_format(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        policy: Option<&nana_gpu::GpuDeviceState>,
         eval_format: wgpu::TextureFormat,
     ) -> Self {
         let bind_layout = layout.clone();
@@ -140,8 +135,6 @@ impl MotionGpuResources {
             keyframes.buffer(),
             time.buffer(),
         );
-        let dummy_bind_group =
-            dummy_motion_bind_group(device, &bind_layout, "nana-ui.scene.motion.dummy");
         Self {
             descriptors,
             keyframes,
@@ -151,10 +144,8 @@ impl MotionGpuResources {
             uploads_invalidated: false,
             bind_layout,
             bind_group,
-            dummy_bind_group,
             #[cfg(test)]
             eval: None,
-            policy: policy.cloned(),
             eval_format,
             last_source: 0,
             last_structure_epoch: u64::MAX,
@@ -163,18 +154,8 @@ impl MotionGpuResources {
         }
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn bind_layout(&self) -> &wgpu::BindGroupLayout {
-        &self.bind_layout
-    }
-
     pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn dummy_bind_group(&self) -> &wgpu::BindGroup {
-        &self.dummy_bind_group
     }
 
     pub fn last_work(&self) -> MotionWorkCounters {
@@ -493,6 +474,7 @@ pub(crate) fn motion_layout_key() -> u64 {
     .layout_key()
 }
 
+#[cfg(test)]
 pub(crate) fn dummy_motion_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,

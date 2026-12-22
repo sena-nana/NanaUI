@@ -623,10 +623,9 @@ impl SceneWgpuPainter {
         let text = text?;
         let host_textures = host_textures?;
         let dest_pipelines = dest_pipelines?;
-        let motion = MotionGpuResources::new_with_policy(
+        let motion = MotionGpuResources::with_eval_format(
             device,
             quads.motion_layout(),
-            Some(policy),
             eval_format_for_gpu(gpu),
         );
         Ok(Self {
