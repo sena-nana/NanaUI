@@ -456,14 +456,23 @@ impl LayoutFrontier {
     where
         I: IntoIterator<Item = LayoutFrontierSeed>,
     {
+        let graph_edges = graph.edges();
         let mut frontier = Self {
-            graph_edges: graph.edges(),
+            graph_edges,
             scratch_entries: graph.scratch_entries(),
             constraint: graph.constraint,
             ..Self::default()
         };
         let mut pending = VecDeque::new();
         let seeds = seeds.into_iter().collect::<Vec<_>>();
+        // Every entry is a seed or the target of one graph link. A component
+        // with links has at most one more node than its edges, and every
+        // component the walk reaches contains a seed; isolated seeds count
+        // directly. This bounds the entries without reserving the flag sets,
+        // which can be sparse.
+        frontier
+            .entries
+            .reserve(graph_edges.saturating_add(seeds.len()));
         // An isolation boundary stops metrics exported by descendants, but a
         // seed on the isolated box itself (for example, a fixed island whose
         // own size changed) still has to reach its parent's placement. Keep
