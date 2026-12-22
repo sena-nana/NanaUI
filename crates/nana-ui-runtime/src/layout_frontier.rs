@@ -484,8 +484,7 @@ impl LayoutFrontier {
                 frontier.local_subtree_fallbacks =
                     frontier.local_subtree_fallbacks.saturating_add(1);
             }
-            let (existed, changed) =
-                frontier.insert_and_refresh(seed.node, seed.invalidation, true);
+            let (existed, changed) = frontier.insert_and_merge(seed.node, seed.invalidation, true);
             if existed {
                 frontier.seed_merges = frontier.seed_merges.saturating_add(1);
             }
@@ -594,7 +593,7 @@ impl LayoutFrontier {
                         parent_invalidation.kind = InvalidationKind::PLACEMENT;
                     }
                     let (existed, changed) =
-                        frontier.insert_and_refresh(link.target, parent_invalidation, false);
+                        frontier.insert_and_merge(link.target, parent_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
@@ -641,7 +640,7 @@ impl LayoutFrontier {
                             .union(InvalidationKind::WRITING_CONTEXT);
                     }
                     let (existed, changed) =
-                        frontier.insert_and_refresh(link.target, child_invalidation, false);
+                        frontier.insert_and_merge(link.target, child_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
@@ -678,7 +677,7 @@ impl LayoutFrontier {
                         context_invalidation.affected_axes = carried;
                     }
                     let (existed, changed) =
-                        frontier.insert_and_refresh(link.target, context_invalidation, false);
+                        frontier.insert_and_merge(link.target, context_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
@@ -691,54 +690,80 @@ impl LayoutFrontier {
                 }
             }
         }
+        frontier.rebuild_sets();
         frontier
     }
 
     /// Merge `invalidation` into `node`'s entry, mark whether a mutation
-    /// queued it, and refresh the sets that mirror its flags. One entry-table
-    /// lookup answers both questions and the set refresh, where the walk used
-    /// to look the node up three times.
-    fn insert_and_refresh(
+    /// queued it, and answer whether its merged flags changed. The flag sets
+    /// are projections of `entries`, built once after the walk.
+    fn insert_and_merge(
         &mut self,
         node: StableNodeId,
         invalidation: LayoutInvalidation,
         seed: bool,
     ) -> (bool, bool) {
-        let (existed, changed, entry) = match self.entries.entry(node) {
+        match self.entries.entry(node) {
             std::collections::hash_map::Entry::Occupied(mut slot) => {
                 let entry = slot.get_mut();
                 let changed = entry.merge(invalidation);
                 entry.seed |= seed;
-                (true, changed, *entry)
+                (true, changed)
             }
             std::collections::hash_map::Entry::Vacant(slot) => {
                 let mut entry = FrontierEntry::default();
                 let changed = entry.merge(invalidation);
                 entry.seed = seed;
                 slot.insert(entry);
-                (false, changed, entry)
+                (false, changed)
             }
-        };
-        self.refresh_sets(node, &entry);
-        (existed, changed)
+        }
     }
 
-    fn refresh_sets(&mut self, node: StableNodeId, entry: &FrontierEntry) {
-        self.all.insert(node);
-        if entry.measure {
-            self.measure.insert(node);
+    /// Materialize the read-side flag sets once from the completed entry
+    /// table. Counting first gives each set its exact capacity, avoiding
+    /// provisional growth and repeated inserts when edges merge on one node.
+    fn rebuild_sets(&mut self) {
+        let mut measure = 0;
+        let mut placement = 0;
+        let mut contexts = 0;
+        let mut writing = 0;
+        let mut scroll = 0;
+        for entry in self.entries.values() {
+            measure += usize::from(entry.measure);
+            placement += usize::from(entry.placement);
+            contexts += usize::from(entry.context);
+            writing += usize::from(entry.writing);
+            scroll += usize::from(entry.scroll);
         }
-        if entry.placement {
-            self.placement.insert(node);
-        }
-        if entry.context {
-            self.contexts.insert(node);
-        }
-        if entry.writing {
-            self.writing.insert(node);
-        }
-        if entry.scroll {
-            self.scroll.insert(node);
+
+        self.all =
+            NodeSet::with_capacity_and_hasher(self.entries.len(), crate::BuildIdHasher::default());
+        self.measure = NodeSet::with_capacity_and_hasher(measure, crate::BuildIdHasher::default());
+        self.placement =
+            NodeSet::with_capacity_and_hasher(placement, crate::BuildIdHasher::default());
+        self.contexts =
+            NodeSet::with_capacity_and_hasher(contexts, crate::BuildIdHasher::default());
+        self.writing = NodeSet::with_capacity_and_hasher(writing, crate::BuildIdHasher::default());
+        self.scroll = NodeSet::with_capacity_and_hasher(scroll, crate::BuildIdHasher::default());
+
+        for (&node, entry) in &self.entries {
+            self.all.insert(node);
+            if entry.measure {
+                self.measure.insert(node);
+            }
+            if entry.placement {
+                self.placement.insert(node);
+            }
+            if entry.context {
+                self.contexts.insert(node);
+            }
+            if entry.writing {
+                self.writing.insert(node);
+            }
+            if entry.scroll {
+                self.scroll.insert(node);
+            }
         }
     }
 
