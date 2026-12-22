@@ -306,6 +306,8 @@ fn later(context: &RuntimeProgramContext<Message>, delay: Duration, message: Mes
 /// Post an Escape press to `window` only; nothing is sent to the desktop.
 fn post_escape(window: &WindowHandle) {
     #[cfg(target_os = "windows")]
+    use nana_ui::DesktopWindowHandleExt as _;
+    #[cfg(target_os = "windows")]
     drop(window.with_native_handle(|handle| {
         use raw_window_handle::RawWindowHandle;
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};

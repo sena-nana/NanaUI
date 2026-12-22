@@ -869,8 +869,8 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
 
         let excluded_overlay = SetWindowDisplayAffinity(overlay, WDA_EXCLUDEFROMCAPTURE).is_ok();
         let mut excluded_loupe = true;
-        if loupe_registered {
-            if let Ok(loupe) = CreateWindowExW(
+        if loupe_registered
+            && let Ok(loupe) = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                 PCWSTR(loupe_class.as_ptr()),
                 None,
@@ -883,10 +883,10 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
                 None,
                 Some(hinstance),
                 Some(state_ptr.cast()),
-            ) {
-                excluded_loupe = SetWindowDisplayAffinity(loupe, WDA_EXCLUDEFROMCAPTURE).is_ok();
-                state.loupe_hwnd = loupe;
-            }
+            )
+        {
+            excluded_loupe = SetWindowDisplayAffinity(loupe, WDA_EXCLUDEFROMCAPTURE).is_ok();
+            state.loupe_hwnd = loupe;
         }
         // Defer virtual-screen snapshot until `WDA_EXCLUDEFROMCAPTURE` is unavailable, while both
         // temporary sampler windows are still hidden prior to `ShowWindow`.
