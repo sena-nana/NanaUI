@@ -9,7 +9,9 @@ use nana_ui_core::{
 
 use nana_ui_runtime::__framework::hooks::{TypeBehavior, WindowChromeSync};
 use nana_ui_runtime::__framework::view_components::project_common;
-use nana_ui_runtime::__framework::{world_nodes_of_component, world_widget_visual_ref};
+use nana_ui_runtime::__framework::{
+    cx_capabilities, world_nodes_of_component, world_widget_visual_ref,
+};
 use nana_ui_runtime::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, DocumentId, Entity,
     FrameworkError, IconButton, IconVisual, Icons, InteractionState, MutationQueue, NodeKind,
@@ -478,6 +480,7 @@ impl ComponentView for AppTitleBar {
             caps.set(WindowChromeSync(Self::set_title_bars_maximized));
         }),
         slot_assembler: Some(Self::assemble),
+        control: Some(&crate::view::controls::control_fields::AppTitleBar),
         ..TypeBehavior::NONE
     };
 
@@ -1107,8 +1110,14 @@ impl AppTitleBar {
     /// What a host calls when its window is maximized or restored: the
     /// title bars of `document` show the matching control. A document
     /// without one has nothing to do.
+    ///
+    /// Reached through the capability a title bar installs with its first
+    /// node, so a host that calls this links no title bar an application
+    /// does not create.
     pub fn sync_maximized(cx: &mut AppContext, document: DocumentId, maximized: bool) {
-        Self::set_title_bars_maximized(cx, document, maximized);
+        if let Some(sync) = cx_capabilities(cx).get::<WindowChromeSync>().copied() {
+            (sync.0)(cx, document, maximized);
+        }
     }
 }
 
@@ -2704,5 +2713,23 @@ mod tests {
             ),
             Some(Icons::Restore)
         );
+    }
+
+    #[test]
+    fn a_host_sync_reaches_the_title_bars_there_are() {
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        crate::register_builtins(&mut cx);
+        // No title bar yet: nothing to do, and nothing linked to do it.
+        AppTitleBar::sync_maximized(&mut cx, document, true);
+        assert!(cx_capabilities(&cx).get::<WindowChromeSync>().is_none());
+
+        let bar = cx
+            .create_component(document, AppTitleBar::new("Files"))
+            .unwrap();
+        AppTitleBar::sync_maximized(&mut cx, document, true);
+        assert!(cx.read(bar, |bar| bar.maximized).unwrap());
+        AppTitleBar::sync_maximized(&mut cx, document, false);
+        assert!(!cx.read(bar, |bar| bar.maximized).unwrap());
     }
 }

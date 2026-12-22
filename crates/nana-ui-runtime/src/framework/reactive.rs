@@ -1648,15 +1648,20 @@ impl AppContext {
                     .map(|(_, at)| *at)
             })
         };
+        let of_type = self.behavior(node).and_then(|behavior| behavior.control);
+        let inspect = |view: &dyn std::any::Any| {
+            crate::view::inspect_control(view)
+                .or_else(|| of_type.and_then(|control| (control.inspect)(view)))
+        };
         let (control, fields) = self
             .store
             .views
             .get(&node)
-            .and_then(|view| crate::view::inspect_control_with(&self.capabilities, &**view))
+            .and_then(|view| inspect(&**view))
             .or_else(|| {
                 self.world
                     .elided_view(node)
-                    .and_then(|view| crate::view::inspect_control_with(&self.capabilities, &*view))
+                    .and_then(|view| inspect(&*view))
             })
             .map_or((None, Vec::new()), |(tag, fields)| (Some(tag), fields));
         Some(crate::view::Inspection {

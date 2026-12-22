@@ -6,7 +6,7 @@ Application shell, workspace, dock, window chrome, settings, and navigation-over
 
 - Provides `AppShell`, `DesktopShell`, `AppTitleBar`, `AppMenuBar`, `Workspace` (`WorkspaceModel`, `WorkspaceLayout`), `SplitPane` (`SplitPaneModel`), `PaneChrome`, `PaneSection`, `Panel`, `DockedCallout`, `DynamicForm`, `SettingsPage`, `SettingsRow`, `AppearanceSection` (`SettingsModel`, `AppearanceSettings`), `SidebarSection`, and `Spotlight`.
 - Provides `AreaLayout` behind `area-layout` and `Dock` / `DockController` behind `dock`.
-- Registers shell component behaviors via `SHELL_COMPONENTS` and `register_builtins`.
+- Registers shell component descriptors via `SHELL_COMPONENTS` and `register_builtins`; a component's behavior and capabilities come with its first node.
 
 ## Features
 

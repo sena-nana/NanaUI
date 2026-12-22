@@ -133,7 +133,7 @@ pub use crate::query::query_matches;
 pub use crate::schedule::DirtyMask;
 pub use crate::store::NodeStore;
 pub use crate::text_editing::{CursorEdit, apply_cursor_edits, apply_replacement};
-pub use crate::view::controls::{FieldText, edit_control, inspect_control, inspect_control_with};
+pub use crate::view::controls::{FieldText, edit_control, inspect_control};
 pub use crate::world::inline_content::project_control_content;
 pub use crate::world::{
     BlockExtentReads, EditorFrame, PROGRESS_GIRTH, REORDER_PREVIEW_Z_INDEX, ReorderMotionDrag,

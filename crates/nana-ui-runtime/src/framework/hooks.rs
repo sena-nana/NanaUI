@@ -273,6 +273,10 @@ pub struct TypeBehavior<C: View> {
     pub is_overlay_open: Option<fn(&C) -> bool>,
     /// Secondary press fallback inside a node whose child surfaces are pointer-transparent.
     pub secondary_press_at: Option<fn(&mut AppContext, StableNodeId, f32, f32) -> Handled>,
+    /// The control's bindable fields as text, for [`AppContext::inspect`] and
+    /// [`AppContext::set_field`]. The runtime's own controls are found through
+    /// its control table instead.
+    pub control: Option<&'static ControlFields>,
 }
 
 impl<C: View> TypeBehavior<C> {
@@ -300,6 +304,7 @@ impl<C: View> TypeBehavior<C> {
         inline_elision: None,
         is_overlay_open: None,
         secondary_press_at: None,
+        control: None,
     };
 }
 
@@ -327,6 +332,7 @@ pub(crate) struct ErasedBehavior {
     pub(crate) inline_elision: Option<ErasedInlineElision>,
     pub(crate) is_overlay_open: Option<fn(&AppContext, StableNodeId) -> bool>,
     pub(crate) secondary_press_at: Option<fn(&mut AppContext, StableNodeId, f32, f32) -> Handled>,
+    pub(crate) control: Option<&'static ControlFields>,
 }
 
 impl ErasedBehavior {
@@ -418,6 +424,7 @@ impl ErasedBehavior {
                 }) as _
             }),
             secondary_press_at: behavior.secondary_press_at,
+            control: behavior.control,
         }
     }
 }
@@ -1287,17 +1294,21 @@ struct PointerHookExtensions(hashbrown::HashMap<TypeId, &'static dyn ErasedPoint
 #[derive(Default)]
 struct PointerOpsExtensions(hashbrown::HashMap<TypeId, &'static PointerOps>);
 
-/// Control inspector hook for extracted widget/shell crates.
-#[derive(Clone, Copy)]
-pub struct InspectControlHook(
-    pub fn(&dyn Any) -> Option<(&'static str, Vec<(&'static str, String)>)>,
-);
+/// A control type's tag and its `(field, value)` pairs, or `None` for a view
+/// of another type.
+pub type InspectControlFn = fn(&dyn Any) -> Option<(&'static str, Vec<(&'static str, String)>)>;
+/// Writes one field of the control at a node from text, or `None` when the
+/// node holds another type.
+pub type EditControlFn =
+    fn(&mut AppContext, StableNodeId, &str, &str) -> Option<Result<(), String>>;
 
-/// Control field editor hook for extracted widget/shell crates.
+/// Reading and writing one control type's bindable fields as text
+/// ([`TypeBehavior::control`]).
 #[derive(Clone, Copy)]
-pub struct EditControlHook(
-    pub fn(&mut AppContext, StableNodeId, &str, &str) -> Option<Result<(), String>>,
-);
+pub struct ControlFields {
+    pub inspect: InspectControlFn,
+    pub edit: EditControlFn,
+}
 
 pub type HoverMoveFn =
     fn(&mut AppContext, DocumentId, Option<StableNodeId>, f32, f32, Duration) -> Handled;
@@ -1595,13 +1606,5 @@ impl CapabilityRegistry {
     pub(crate) fn pointer_ops_for(&self, type_id: TypeId) -> Option<&'static PointerOps> {
         self.get::<PointerOpsExtensions>()
             .and_then(|table| table.0.get(&type_id).copied())
-    }
-
-    pub fn add_inspect_control(&mut self, hook: InspectControlHook) {
-        self.push_unique(hook, |a, b| a.0 as usize == b.0 as usize);
-    }
-
-    pub fn add_edit_control(&mut self, hook: EditControlHook) {
-        self.push_unique(hook, |a, b| a.0 as usize == b.0 as usize);
     }
 }

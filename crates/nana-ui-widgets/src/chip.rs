@@ -192,6 +192,7 @@ impl ComponentView for Chip {
         nana_ui_runtime::scene_contract::TypeBehavior {
             activation: Some(Chip::activate),
             assembler: Some(Chip::assemble),
+            control: Some(&crate::view::controls::control_fields::Chip),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

@@ -101,6 +101,7 @@ impl ComponentView for SettingsCard {
 
     const BEHAVIOR: TypeBehavior<Self> = TypeBehavior {
         lifecycle: Some(sync_settings_card),
+        control: Some(&crate::view::controls::control_fields::SettingsCard),
         ..TypeBehavior::NONE
     };
 
@@ -188,6 +189,7 @@ impl SettingsGroup {
 impl ComponentView for SettingsGroup {
     const BEHAVIOR: TypeBehavior<Self> = TypeBehavior {
         lifecycle: Some(sync_settings_group),
+        control: Some(&crate::view::controls::control_fields::SettingsGroup),
         ..TypeBehavior::NONE
     };
 

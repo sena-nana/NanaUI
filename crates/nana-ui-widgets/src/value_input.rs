@@ -1021,6 +1021,7 @@ impl ComponentView for NumberInput {
         pointer: Some(&NUMBER_SCRUB_POINTER),
         a11y: Some(&NUMBER_INPUT_A11Y),
         focus: Some(&NUMBER_INPUT_FOCUS),
+        control: Some(&crate::view::controls::control_fields::NumberInput),
         ..TypeBehavior::NONE
     };
 

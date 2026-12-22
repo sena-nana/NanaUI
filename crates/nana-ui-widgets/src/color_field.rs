@@ -250,6 +250,7 @@ impl ComponentView for ColorField {
             assembler: Some(ColorField::assemble),
             is_overlay_open: Some(|field| field.opened || field.sampling),
             capabilities: Some(install_color_picker_capabilities),
+            control: Some(&crate::view::controls::control_fields::ColorField),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

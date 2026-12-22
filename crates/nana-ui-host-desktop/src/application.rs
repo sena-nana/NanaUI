@@ -862,13 +862,9 @@ mod tests {
     }
 
     #[test]
-    fn hosted_application_window_registers_shell_and_editor_capabilities() {
+    fn hosted_application_window_registers_descriptors_and_text_area_capabilities() {
         use nana_ui_runtime::__framework::cx_capabilities;
-        use nana_ui_runtime::__framework::hooks::{
-            EditControlHook, InspectControlHook, MenuBarOps,
-        };
-        #[cfg(feature = "components")]
-        use nana_ui_runtime::__framework::hooks::{RichTextMeasureOps, TouchTextDragOps};
+        use nana_ui_runtime::__framework::hooks::{MenuBarOps, NumericStepOps, ToastOps};
 
         let window = ApplicationWindow::new();
         let cx = window.document.context();
@@ -897,15 +893,15 @@ mod tests {
         );
 
         let caps = cx_capabilities(cx);
-        assert!(caps.get::<MenuBarOps>().is_some());
-        assert!(caps.handlers::<InspectControlHook>().len() >= 2);
-        assert!(caps.handlers::<EditControlHook>().len() >= 2);
+        // A component's own capabilities wait for its first node: named here,
+        // they would link every component into every application.
+        assert!(caps.get::<MenuBarOps>().is_none());
+        assert!(caps.get::<NumericStepOps>().is_none());
+        assert!(caps.get::<ToastOps>().is_none());
 
         #[cfg(feature = "code-editor")]
         {
-            use nana_ui_runtime::__framework::hooks::{
-                CodeEditorOps, NoteRichEditorScrollHook, RichEditorOps,
-            };
+            use nana_ui_runtime::__framework::hooks::{CodeEditorOps, RichEditorOps};
 
             assert_eq!(
                 cx.resolve_component_tag("rich-text-editor")
@@ -918,14 +914,7 @@ mod tests {
                 Some("nana.find-replace-bar")
             );
             assert!(caps.get::<CodeEditorOps>().is_some());
-            assert!(caps.get::<RichEditorOps>().is_some());
-            assert!(caps.get::<NoteRichEditorScrollHook>().is_some());
-        }
-
-        #[cfg(feature = "components")]
-        {
-            assert!(caps.get::<RichTextMeasureOps>().is_some());
-            assert!(caps.get::<TouchTextDragOps>().is_some());
+            assert!(caps.get::<RichEditorOps>().is_none());
         }
     }
 }

@@ -548,13 +548,9 @@ mod tests {
     }
 
     #[test]
-    fn register_builtins_resolves_extracted_descriptors_and_capabilities() {
+    fn register_builtins_resolves_extracted_descriptors_and_text_area_capabilities() {
         use nana_ui_runtime::__framework::cx_capabilities;
-        #[cfg(feature = "rich-text")]
-        use nana_ui_runtime::__framework::hooks::TouchTextDragOps;
-        use nana_ui_runtime::__framework::hooks::{
-            CodeEditorOps, MenuBarOps, NoteRichEditorScrollHook, RichEditorOps,
-        };
+        use nana_ui_runtime::__framework::hooks::{CodeEditorOps, MenuBarOps, RichEditorOps};
 
         let rich = crate::runtime::component_descriptors::builtin_component("rich-text-editor")
             .expect("rich-text-editor descriptor");
@@ -593,33 +589,20 @@ mod tests {
         );
 
         let caps = cx_capabilities(&cx);
-        assert!(caps.get::<MenuBarOps>().is_some(), "MenuBarOps registered");
-        assert!(
-            caps.get::<NoteRichEditorScrollHook>().is_some(),
-            "NoteRichEditorScrollHook registered"
-        );
         assert!(
             caps.get::<CodeEditorOps>().is_some(),
-            "CodeEditorOps registered"
+            "CodeEditorOps serve the runtime's TextArea"
         );
-        assert!(
-            caps.get::<RichEditorOps>().is_some(),
-            "RichEditorOps registered"
-        );
-        #[cfg(feature = "rich-text")]
-        assert!(
-            caps.get::<TouchTextDragOps>().is_some(),
-            "TouchTextDragOps registered when rich-text is enabled"
-        );
+        // A component's own capabilities come with its first node.
+        assert!(caps.get::<MenuBarOps>().is_none());
+        assert!(caps.get::<RichEditorOps>().is_none());
     }
 
     #[cfg(feature = "hosted")]
     #[test]
-    fn hosted_application_window_wires_code_editor_and_shell_capabilities() {
+    fn hosted_application_window_wires_text_area_capabilities() {
         use nana_ui_runtime::__framework::cx_capabilities;
-        use nana_ui_runtime::__framework::hooks::{
-            CodeEditorOps, MenuBarOps, NoteRichEditorScrollHook, RichEditorOps,
-        };
+        use nana_ui_runtime::__framework::hooks::{CodeEditorOps, MenuBarOps, RichEditorOps};
 
         let window = crate::ApplicationWindow::new();
         let cx = window.document.context();
@@ -634,18 +617,12 @@ mod tests {
             Some("nana.find-replace-bar")
         );
         let caps = cx_capabilities(cx);
-        assert!(caps.get::<MenuBarOps>().is_some(), "MenuBarOps registered");
         assert!(
             caps.get::<CodeEditorOps>().is_some(),
-            "CodeEditorOps registered on hosted ApplicationWindow"
+            "CodeEditorOps serve the runtime's TextArea"
         );
-        assert!(
-            caps.get::<RichEditorOps>().is_some(),
-            "RichEditorOps registered on hosted ApplicationWindow"
-        );
-        assert!(
-            caps.get::<NoteRichEditorScrollHook>().is_some(),
-            "NoteRichEditorScrollHook registered on hosted ApplicationWindow"
-        );
+        // A component's own capabilities come with its first node.
+        assert!(caps.get::<MenuBarOps>().is_none());
+        assert!(caps.get::<RichEditorOps>().is_none());
     }
 }

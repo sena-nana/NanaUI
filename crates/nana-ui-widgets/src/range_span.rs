@@ -623,6 +623,7 @@ impl ComponentView for RangeSpanField {
             }),
             lifecycle: Some(RangeSpanField::sync),
             pointer_ops: Some(&RANGE_SPAN_POINTER_OPS),
+            control: Some(&crate::view::controls::control_fields::RangeSpanField),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

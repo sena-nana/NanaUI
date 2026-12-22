@@ -63,16 +63,17 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
         .find(|entry| entry.type_id == tag || entry.tags.contains(&normalized.as_str()))
 }
 
-/// Register code-editor and rich-text-editor component descriptors and runtime capabilities on `cx`.
+/// Register the code-editor and rich-text-editor component descriptors, and the
+/// code editing the runtime's `TextArea` gains from this crate, on `cx`.
+///
+/// [`RichTextEditor`]'s own capabilities come with its first node.
 ///
 /// With `syntax-highlighting` this also installs the built-in `"highlight"`
 /// presenter, unless the application already registered its own under that name.
 pub fn register_capabilities(cx: &mut nana_ui_runtime::AppContext) {
     cx.register_component_descriptors(CODE_EDITOR_COMPONENTS);
-    let caps = nana_ui_runtime::__framework::cx_capabilities_mut(cx);
-    caps.set_code_editor_ops(&text_edit::code_intel::CODE_EDITOR_OPS);
-    caps.set_rich_editor_ops(&rich_text_editor::RICH_EDITOR_OPS);
-    caps.set_note_rich_editor_scroll(RichTextEditor::note_scroll);
+    nana_ui_runtime::__framework::cx_capabilities_mut(cx)
+        .set_code_editor_ops(&text_edit::code_intel::CODE_EDITOR_OPS);
     #[cfg(feature = "syntax-highlighting")]
     if !cx
         .world()
@@ -124,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn register_capabilities_wires_descriptors_and_scroll_hook() {
+    fn register_capabilities_wires_descriptors_and_the_text_area_ops_only() {
         let mut cx = AppContext::new();
         register_capabilities(&mut cx);
 
@@ -146,8 +147,8 @@ mod tests {
 
         let caps = cx_capabilities(&cx);
         assert!(caps.get::<CodeEditorOps>().is_some());
-        assert!(caps.get::<RichEditorOps>().is_some());
-        assert!(caps.get::<NoteRichEditorScrollHook>().is_some());
+        assert!(caps.get::<RichEditorOps>().is_none());
+        assert!(caps.get::<NoteRichEditorScrollHook>().is_none());
     }
 
     #[test]
@@ -163,6 +164,7 @@ mod tests {
                 .get::<NoteRichEditorScrollHook>()
                 .is_some()
         );
+        assert!(cx_capabilities(&cx).get::<RichEditorOps>().is_some());
 
         let target = ScrollOffset { x: 8.0, y: 24.0 };
         cx_note_rich_editor_scroll(&mut cx, editor.stable_id(), target).unwrap();

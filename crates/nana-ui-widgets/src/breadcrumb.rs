@@ -222,6 +222,12 @@ impl Default for Breadcrumb {
 }
 
 impl ComponentView for Breadcrumb {
+    const BEHAVIOR: nana_ui_runtime::scene_contract::TypeBehavior<Self> =
+        nana_ui_runtime::scene_contract::TypeBehavior {
+            control: Some(&crate::view::controls::control_fields::Breadcrumb),
+            ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
+        };
+
     fn share_layouts(
         &mut self,
         share: &mut dyn FnMut(&mut std::sync::Arc<nana_ui_core::LayoutStyle>),

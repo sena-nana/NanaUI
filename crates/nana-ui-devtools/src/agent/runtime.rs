@@ -1643,17 +1643,6 @@ mod tests {
                     .map(ComponentTypeId::as_str),
                 Some("nana.area-layout")
             );
-            let caps = nana_ui_runtime::__framework::cx_capabilities(session.document().context());
-            assert!(
-                caps.get::<nana_ui_runtime::__framework::hooks::MenuBarOps>()
-                    .is_some(),
-                "shell MenuBarOps capability should be wired when components/shell is enabled"
-            );
-            assert!(
-                caps.get::<nana_ui_runtime::__framework::hooks::TouchTextDragOps>()
-                    .is_some(),
-                "widget TouchTextDragOps capability should be wired when components/rich-text is enabled"
-            );
         }
     }
 }

@@ -867,6 +867,10 @@ impl ComponentView for DynamicForm {
 
     const BEHAVIOR: TypeBehavior<Self> = TypeBehavior {
         capabilities: Some(|caps| {
+            // The first canceller to answer takes Escape, and a number field
+            // of the form reverts itself before its draft is dropped. The form
+            // exists before its fields, so it installs theirs first.
+            nana_ui_widgets::install_number_input_capabilities(caps);
             caps.add_edit_canceller(DynamicForm::cancel_focused_draft);
         }),
         assembler: Some(DynamicForm::assemble),

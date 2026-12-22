@@ -1,18 +1,16 @@
 //! Declarative element builders, field writers, extension traits, and
 //! control inspection/editing hooks for shell components.
 
-use std::any::Any;
 use std::panic::Location;
 use std::sync::Arc;
 
 use nana_ui_core::{CardKind, ControlSize};
+use nana_ui_runtime::__framework::hooks::ControlFields;
 use nana_ui_runtime::__framework::{FieldText, cx_view_is};
 use nana_ui_runtime::view::{
     El, FieldWrite, IntoProp, NodeBindings, PropSource, StyledComponent, widget,
 };
-use nana_ui_runtime::{
-    AppContext, Entity, NodeStyle, RowToolsPresence, RowToolsRest, StableNodeId,
-};
+use nana_ui_runtime::{Entity, NodeStyle, RowToolsPresence, RowToolsRest};
 
 use crate::{
     AppTitleBar, CollapsibleHeaderChrome, DisclosurePlacement, HintPlacement, Panel, PanelEdge,
@@ -233,33 +231,6 @@ edited_in_code!(
     DisclosurePlacement
 );
 
-pub fn inspect_control(view: &dyn Any) -> Option<(&'static str, Vec<(&'static str, String)>)> {
-    macro_rules! inspectors {
-        ($(
-            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
-                $($field:ident: $ty:ty = $write:ident),* $(,)?
-            }
-            $(on { $($on:ident: $on_event:ident),* $(,)? })?
-            $(with { $($with:ident: $with_event:ident),* $(,)? })?
-            $(model $model:ident: $model_ty:ty => $model_event:ident |$event:ident| $from_event:expr)?
-            ;
-        )*) => {$(
-            if let Some(control) = view.downcast_ref::<$component>() {
-                let _ = control;
-                return Some((
-                    stringify!($tag),
-                    vec![$((
-                        stringify!($field),
-                        format!("{:?}", &control.$field),
-                    )),*],
-                ));
-            }
-        )*};
-    }
-    nana_ui_view_schema::for_each_shell_control!(inspectors);
-    None
-}
-
 trait ShellFieldText: Sized {
     fn parse_shell_field(text: &str) -> Result<Self, String>;
 }
@@ -296,38 +267,70 @@ impl ShellFieldText for Option<HintPlacement> {
     }
 }
 
-pub fn edit_control(
-    cx: &mut AppContext,
-    node: StableNodeId,
-    field: &str,
-    text: &str,
-) -> Option<Result<(), String>> {
-    macro_rules! editors {
-        ($(
-            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
-                $($field:ident: $ty:ty = $write:ident),* $(,)?
-            }
-            $(on { $($on:ident: $on_event:ident),* $(,)? })?
-            $(with { $($with:ident: $with_event:ident),* $(,)? })?
-            $(model $model:ident: $model_ty:ty => $model_event:ident |$event:ident| $from_event:expr)?
-            ;
-        )*) => {$(
-            if cx_view_is::<$component>(cx, node) {
-                return Some(match field {
-                    $(stringify!($field) => <$ty as ShellFieldText>::parse_shell_field(text).and_then(|value| {
-                        cx.update_component(Entity::<$component>::from_stable_id(node), |control, _| {
-                            <generated::$function::$field as FieldWrite<$component, $ty>>::write(control, value)
-                        })
-                        .map_err(|error| error.to_string())
-                    }),)*
-                    other => Err(format!(
-                        "`<{}>` has no field `{other}`",
-                        stringify!($tag)
-                    )),
-                });
-            }
-        )*};
-    }
-    nana_ui_view_schema::for_each_shell_control!(editors);
-    None
+macro_rules! control_fields {
+    ($(
+        $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
+            $($field:ident: $ty:ty = $write:ident),* $(,)?
+        }
+        $(on { $($on:ident: $on_event:ident),* $(,)? })?
+        $(with { $($with:ident: $with_event:ident),* $(,)? })?
+        $(model $model:ident: $model_ty:ty => $model_event:ident |$event:ident| $from_event:expr)?
+        ;
+    )*) => {
+        /// Each control's fields as text, one static per type so a program
+        /// links those of the types it creates ([`TypeBehavior::control`]).
+        ///
+        /// [`TypeBehavior::control`]: nana_ui_runtime::scene_contract::TypeBehavior::control
+        #[allow(non_upper_case_globals)]
+        pub(crate) mod control_fields {
+            use super::*;
+
+            $(
+            pub(crate) static $component: ControlFields = ControlFields {
+                inspect: |view| {
+                    let control = view.downcast_ref::<super::$component>()?;
+                    let _ = control;
+                    Some((
+                        stringify!($tag),
+                        vec![$((
+                            stringify!($field),
+                            format!("{:?}", &control.$field),
+                        )),*],
+                    ))
+                },
+                edit: |cx, node, field, text| {
+                    if !cx_view_is::<super::$component>(cx, node) {
+                        return None;
+                    }
+                    Some(match field {
+                        $(stringify!($field) => <$ty as ShellFieldText>::parse_shell_field(text).and_then(|value| {
+                            cx.update_component(Entity::<super::$component>::from_stable_id(node), |control, _| {
+                                <generated::$function::$field as FieldWrite<super::$component, $ty>>::write(control, value)
+                            })
+                            .map_err(|error| error.to_string())
+                        }),)*
+                        other => Err(format!(
+                            "`<{}>` has no field `{other}`",
+                            stringify!($tag)
+                        )),
+                    })
+                },
+            };
+            )*
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn every_control_of_the_table_carries_its_fields() {
+            use nana_ui_runtime::ComponentView;
+            $(
+            let control = <$component as ComponentView>::BEHAVIOR
+                .control
+                .expect(concat!(stringify!($component), "::BEHAVIOR names its control fields"));
+            assert!(std::ptr::eq(control, &control_fields::$component));
+            )*
+        }
+    };
 }
+
+nana_ui_view_schema::for_each_shell_control!(control_fields);

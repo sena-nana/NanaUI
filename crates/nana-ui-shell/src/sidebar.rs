@@ -809,6 +809,7 @@ impl ComponentView for SidebarRow {
         lifecycle: Some(reveal_sidebar_row_tools),
         activation: Some(SidebarRow::activate),
         slot_assembler: Some(assemble_sidebar_row_tools),
+        control: Some(&crate::view::controls::control_fields::SidebarRow),
         ..TypeBehavior::NONE
     };
 

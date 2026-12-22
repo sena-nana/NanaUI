@@ -2200,21 +2200,6 @@ pub fn inspect_control(view: &dyn Any) -> Option<(&'static str, Vec<(&'static st
     None
 }
 
-pub fn inspect_control_with(
-    caps: &crate::framework::CapabilityRegistry,
-    view: &dyn Any,
-) -> Option<(&'static str, Vec<(&'static str, String)>)> {
-    if let Some(res) = inspect_control(view) {
-        return Some(res);
-    }
-    for hook in caps.handlers::<crate::framework::InspectControlHook>() {
-        if let Some(res) = (hook.0)(view) {
-            return Some(res);
-        }
-    }
-    None
-}
-
 /// Write `field` of the built-in control at `node` from `text`, as its
 /// binding would. `None` when the node is not a built-in control.
 pub fn edit_control(
@@ -2250,17 +2235,8 @@ pub fn edit_control(
         )*};
     }
     nana_ui_view_schema::for_each_runtime_core_control!(editors);
-    let mut index = 0;
-    while let Some(hook) = cx
-        .capabilities
-        .handler_at::<crate::framework::EditControlHook>(index)
-    {
-        index += 1;
-        if let Some(res) = (hook.0)(cx, node, field, text) {
-            return Some(res);
-        }
-    }
-    None
+    let control = cx.behavior(node)?.control?;
+    (control.edit)(cx, node, field, text)
 }
 
 impl<K> El<ListItem, K> {

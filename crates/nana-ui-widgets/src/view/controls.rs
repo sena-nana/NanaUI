@@ -1,18 +1,18 @@
 //! Declarative element builders, field writers, extension traits, and
 //! control inspection/editing hooks for widget components.
 
-use std::any::Any;
 use std::sync::Arc;
 
 use nana_ui_core::ContentFit;
 use nana_ui_runtime::__framework::FieldText;
+use nana_ui_runtime::__framework::hooks::ControlFields;
 use nana_ui_runtime::view::{
     El, FieldWrite, InlineContentTarget, InteractiveIdle, IntoProp, IntoView, NodeBindings,
     PropSource, StyledComponent, Writable, widget,
 };
 use nana_ui_runtime::{
-    Activate, AppContext, Entity, InlineContent, MediaTimeMapping, NodeStyle, NumberChanged,
-    NumberSubmitted, RangeChanged, RangeInput, StableNodeId, TextureSlotName, TreeNode,
+    Activate, Entity, InlineContent, MediaTimeMapping, NodeStyle, NumberChanged, NumberSubmitted,
+    RangeChanged, RangeInput, TextureSlotName, TreeNode,
 };
 
 use crate::{
@@ -665,16 +665,18 @@ impl FieldWrite<crate::ReorderList, Vec<crate::ReorderItem>> for fields::reorder
 }
 
 #[cfg(feature = "reorder-list")]
-impl FieldWrite<crate::ReorderList, Option<StableNodeId>> for fields::reorder_list::drop_zone {
+impl FieldWrite<crate::ReorderList, Option<nana_ui_runtime::StableNodeId>>
+    for fields::reorder_list::drop_zone
+{
     const FIELD: &'static str = "ReorderList.drop_zone";
 
-    fn write(target: &mut crate::ReorderList, zone: Option<StableNodeId>) {
+    fn write(target: &mut crate::ReorderList, zone: Option<nana_ui_runtime::StableNodeId>) {
         if target.drop_zone != zone {
             target.drop_zone = zone;
         }
     }
 
-    fn differs(target: &crate::ReorderList, zone: &Option<StableNodeId>) -> bool {
+    fn differs(target: &crate::ReorderList, zone: &Option<nana_ui_runtime::StableNodeId>) -> bool {
         target.drop_zone != *zone
     }
 }
@@ -733,44 +735,6 @@ impl StyledComponent for crate::ReorderList {
     fn node_style_mut(&mut self) -> &mut NodeStyle {
         &mut self.style
     }
-}
-
-pub fn inspect_control(view: &dyn Any) -> Option<(&'static str, Vec<(&'static str, String)>)> {
-    macro_rules! inspectors {
-        ($(
-            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
-                $($field:ident: $ty:ty = $write:ident),* $(,)?
-            }
-            $(on { $($on:ident: $on_event:ident),* $(,)? })?
-            $(with { $($with:ident: $with_event:ident),* $(,)? })?
-            $(model $model:ident: $model_ty:ty => $model_event:ident |$event:ident| $from_event:expr)?
-            ;
-        )*) => {$(
-            if let Some(control) = view.downcast_ref::<$component>() {
-                let _ = control;
-                return Some((
-                    stringify!($tag),
-                    vec![$((
-                        stringify!($field),
-                        format!("{:?}", inspectors!(@read $write control, $field)),
-                    )),*],
-                ));
-            }
-        )*};
-        (@read inline $control:ident, $field:ident) => { &$control.content };
-        (@read set $control:ident, $field:ident) => { &$control.$field };
-        (@read name $control:ident, $field:ident) => { &$control.$field };
-        (@read assign $control:ident, $field:ident) => { $control.$field() };
-        (@read clamp $control:ident, $field:ident) => { &$control.$field };
-        (@read span_low $control:ident, $field:ident) => { &$control.low };
-        (@read span_high $control:ident, $field:ident) => { &$control.high };
-        (@read span $control:ident, $field:ident) => { &($control.low, $control.high) };
-        (@read curve $control:ident, $field:ident) => { &$control.values };
-        (@read color_value $control:ident, $field:ident) => { &$control.$field };
-        (@read builder $control:ident, $field:ident) => { &$control.$field };
-    }
-    nana_ui_view_schema::for_each_widget_control!(inspectors);
-    None
 }
 
 trait WidgetFieldText: Sized {
@@ -840,48 +804,91 @@ widget_edited_in_code!(
     nana_ui_core::ControlSize,
 );
 
-pub fn edit_control(
-    cx: &mut AppContext,
-    node: StableNodeId,
-    field: &str,
-    text: &str,
-) -> Option<Result<(), String>> {
-    macro_rules! editors {
-        ($(
-            $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
-                $($field:ident: $ty:ty = $write:ident),* $(,)?
-            }
-            $(on { $($on:ident: $on_event:ident),* $(,)? })?
-            $(with { $($with:ident: $with_event:ident),* $(,)? })?
-            $(model $model:ident: $model_ty:ty => $model_event:ident |$event:ident| $from_event:expr)?
-            ;
-        )*) => {$(
-            if nana_ui_runtime::__framework::cx_view_is::<$component>(cx, node) {
-                return Some(match field {
-                    $(stringify!($field) => <$ty as WidgetFieldText>::parse_field(text).and_then(|value| {
-                        cx.update_component(Entity::<$component>::from_stable_id(node), |control, _| {
-                            <generated::$function::$field as FieldWrite<$component, $ty>>::write(control, value)
-                        })
-                        .map_err(|error| error.to_string())
-                    }),)*
-                    other => Err(format!(
-                        "`<{}>` has no field `{other}`",
-                        stringify!($tag)
-                    )),
-                });
-            }
-        )*};
-    }
-    nana_ui_view_schema::for_each_widget_control!(editors);
-    None
+macro_rules! control_fields {
+    ($(
+        $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
+            $($field:ident: $ty:ty = $write:ident),* $(,)?
+        }
+        $(on { $($on:ident: $on_event:ident),* $(,)? })?
+        $(with { $($with:ident: $with_event:ident),* $(,)? })?
+        $(model $model:ident: $model_ty:ty => $model_event:ident |$event:ident| $from_event:expr)?
+        ;
+    )*) => {
+        /// Each control's fields as text, one static per type so a program
+        /// links those of the types it creates ([`TypeBehavior::control`]).
+        ///
+        /// [`TypeBehavior::control`]: nana_ui_runtime::scene_contract::TypeBehavior::control
+        #[allow(non_upper_case_globals)]
+        pub(crate) mod control_fields {
+            use super::*;
+
+            $(
+            pub(crate) static $component: ControlFields = ControlFields {
+                inspect: |view| {
+                    let control = view.downcast_ref::<super::$component>()?;
+                    let _ = control;
+                    Some((
+                        stringify!($tag),
+                        vec![$((
+                            stringify!($field),
+                            format!("{:?}", control_fields!(@read $write control, $field)),
+                        )),*],
+                    ))
+                },
+                edit: |cx, node, field, text| {
+                    if !nana_ui_runtime::__framework::cx_view_is::<super::$component>(cx, node) {
+                        return None;
+                    }
+                    Some(match field {
+                        $(stringify!($field) => <$ty as WidgetFieldText>::parse_field(text).and_then(|value| {
+                            cx.update_component(Entity::<super::$component>::from_stable_id(node), |control, _| {
+                                <generated::$function::$field as FieldWrite<super::$component, $ty>>::write(control, value)
+                            })
+                            .map_err(|error| error.to_string())
+                        }),)*
+                        other => Err(format!(
+                            "`<{}>` has no field `{other}`",
+                            stringify!($tag)
+                        )),
+                    })
+                },
+            };
+            )*
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn every_control_of_the_table_carries_its_fields() {
+            use nana_ui_runtime::ComponentView;
+            $(
+            let control = <$component as ComponentView>::BEHAVIOR
+                .control
+                .expect(concat!(stringify!($component), "::BEHAVIOR names its control fields"));
+            assert!(std::ptr::eq(control, &control_fields::$component));
+            )*
+        }
+    };
+    (@read inline $control:ident, $field:ident) => { &$control.content };
+    (@read set $control:ident, $field:ident) => { &$control.$field };
+    (@read name $control:ident, $field:ident) => { &$control.$field };
+    (@read assign $control:ident, $field:ident) => { $control.$field() };
+    (@read clamp $control:ident, $field:ident) => { &$control.$field };
+    (@read span_low $control:ident, $field:ident) => { &$control.low };
+    (@read span_high $control:ident, $field:ident) => { &$control.high };
+    (@read span $control:ident, $field:ident) => { &($control.low, $control.high) };
+    (@read curve $control:ident, $field:ident) => { &$control.values };
+    (@read color_value $control:ident, $field:ident) => { &$control.$field };
+    (@read builder $control:ident, $field:ident) => { &$control.$field };
 }
+
+nana_ui_view_schema::for_each_widget_control!(control_fields);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::view::{RangeSpanElExt, chip, range_span};
     use nana_ui_runtime::view::{icon, inline_pieces};
-    use nana_ui_runtime::{DocumentId, Icons};
+    use nana_ui_runtime::{AppContext, DocumentId, Icons};
 
     #[test]
     fn widget_enum_const_prop_and_chip_inline_target_mount() {

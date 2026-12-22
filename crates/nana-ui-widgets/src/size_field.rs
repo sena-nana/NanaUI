@@ -174,6 +174,7 @@ impl ComponentView for SizeField {
     const BEHAVIOR: nana_ui_runtime::scene_contract::TypeBehavior<Self> =
         nana_ui_runtime::scene_contract::TypeBehavior {
             assembler: Some(SizeField::assemble),
+            control: Some(&crate::view::controls::control_fields::SizeField),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
     fn wants_metrics_reproject() -> bool {

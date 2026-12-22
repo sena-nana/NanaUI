@@ -372,6 +372,7 @@ impl ComponentView for TreeView {
                 caps.add_virtual_a11y(apply_tree_virtual_a11y_action);
             }),
             pointer: Some(&TREE_POINTER),
+            control: Some(&crate::view::controls::control_fields::TreeView),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

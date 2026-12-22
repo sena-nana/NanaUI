@@ -204,6 +204,7 @@ impl ComponentView for Panel {
     const BEHAVIOR: TypeBehavior<Self> = TypeBehavior {
         overlay: Some(&PANEL_OVERLAY),
         slot_assembler: Some(Panel::assemble),
+        control: Some(&crate::view::controls::control_fields::Panel),
         ..TypeBehavior::NONE
     };
 

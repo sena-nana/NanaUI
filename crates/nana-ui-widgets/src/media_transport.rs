@@ -696,6 +696,7 @@ impl ComponentView for MediaTransportBar {
         nana_ui_runtime::scene_contract::TypeBehavior {
             capabilities: Some(install_media_transport_capabilities),
             assembler: Some(MediaTransportBar::assemble),
+            control: Some(&crate::view::controls::control_fields::MediaTransportBar),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

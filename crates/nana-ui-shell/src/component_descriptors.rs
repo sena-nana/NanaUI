@@ -1,8 +1,6 @@
 //! Shell component identity declarations shared by registration and capability queries.
 //! These are metadata only; `ComponentRegistry` remains the sole instantiation ABI.
 
-use nana_ui_runtime::__framework::cx_capabilities_mut;
-use nana_ui_runtime::__framework::hooks::{EditControlHook, InspectControlHook};
 pub use nana_ui_runtime::component_descriptors::ComponentDescriptor;
 use nana_ui_runtime::{AppContext, normalize_tag};
 
@@ -51,15 +49,16 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
         .find(|entry| entry.type_id == tag || entry.tags.contains(&normalized.as_str()))
 }
 
-/// Registers widget + shell component descriptors and shell capability hooks on `cx`.
+/// Registers widget and shell component descriptors on `cx`.
+///
+/// A shell component's capabilities come with its first node
+/// ([`TypeBehavior::capabilities`]), so a program links only those of the
+/// components it creates.
+///
+/// [`TypeBehavior::capabilities`]: nana_ui_runtime::scene_contract::TypeBehavior::capabilities
 pub fn register_builtins(cx: &mut AppContext) {
     nana_ui_widgets::register_builtins(cx);
     cx.register_component_descriptors(SHELL_COMPONENTS);
-    let caps = cx_capabilities_mut(cx);
-    caps.add_inspect_control(InspectControlHook(crate::view::controls::inspect_control));
-    caps.add_edit_control(EditControlHook(crate::view::controls::edit_control));
-    caps.add_edit_canceller(crate::DynamicForm::cancel_focused_draft);
-    caps.set_menu_bar_ops(&crate::app_menu_bar::MENU_BAR_OPS);
 }
 
 #[cfg(test)]
@@ -80,30 +79,79 @@ mod tests {
     }
 
     #[test]
-    fn menu_bar_ops_wired_by_register_builtins_and_component_behavior() {
+    fn menu_bar_ops_come_with_the_first_menu_bar() {
         let mut cx = AppContext::new();
-        assert!(cx_capabilities(&cx).get::<MenuBarOps>().is_none());
         register_builtins(&mut cx);
-        let ops = cx_capabilities(&cx)
-            .get::<MenuBarOps>()
-            .copied()
-            .expect("register_builtins wires MenuBarOps");
-        assert!((ops.menu_aim_deadline)(&cx).is_none());
+        assert!(cx_capabilities(&cx).get::<MenuBarOps>().is_none());
 
-        let mut bare = AppContext::new();
         let doc = DocumentId::new(1).unwrap();
-        let bar = bare
+        let bar = cx
             .create_component(
                 doc,
                 crate::AppMenuBar::new(nana_ui_core::MenuBar::default()),
             )
             .unwrap();
-        let behavior_ops = cx_capabilities(&bare)
+        let ops = cx_capabilities(&cx)
             .get::<MenuBarOps>()
             .copied()
             .expect("AppMenuBar::BEHAVIOR wires MenuBarOps");
-        assert!((behavior_ops.is_menu_bar_node)(&bare, bar.stable_id()));
-        (behavior_ops.cancel_alt)(&mut bare);
-        assert!((behavior_ops.menu_aim_deadline)(&bare).is_none());
+        assert!((ops.is_menu_bar_node)(&cx, bar.stable_id()));
+        (ops.cancel_alt)(&mut cx);
+        assert!((ops.menu_aim_deadline)(&cx).is_none());
+    }
+
+    #[test]
+    fn a_shell_control_is_inspected_and_edited_through_its_type() {
+        let mut cx = AppContext::new();
+        register_builtins(&mut cx);
+        let doc = DocumentId::new(1).unwrap();
+        let panel = cx
+            .create_component(doc, crate::Panel::new("Files"))
+            .unwrap();
+        let node = panel.stable_id();
+
+        let inspection = cx.inspect(node).unwrap();
+        assert_eq!(inspection.control, Some("Panel"));
+        let label = |cx: &AppContext| {
+            let fields = cx.inspect(node).unwrap().fields;
+            let field = fields.into_iter().find(|field| field.name == "label");
+            field.expect("label").value
+        };
+        assert_eq!(label(&cx), "\"Files\"");
+        cx.set_field(node, "label", "Search").unwrap();
+        assert_eq!(label(&cx), "\"Search\"");
+        assert!(
+            cx.set_field(node, "nope", "1")
+                .unwrap_err()
+                .contains("nope")
+        );
+    }
+
+    #[test]
+    fn a_number_field_of_a_form_cancels_before_the_form_does() {
+        use nana_ui_runtime::__framework::hooks::EditCancellerHook;
+        let doc = DocumentId::new(1).unwrap();
+        let cancellers = |cx: &AppContext| {
+            cx_capabilities(cx)
+                .handlers::<EditCancellerHook>()
+                .iter()
+                .map(|hook| hook.0 as usize)
+                .collect::<Vec<_>>()
+        };
+        let mut numbers = AppContext::new();
+        numbers
+            .create_component(doc, nana_ui_widgets::NumberInput::new(1.0))
+            .unwrap();
+        let number = cancellers(&numbers)[0];
+
+        let mut cx = AppContext::new();
+        cx.create_component(doc, crate::DynamicForm::default())
+            .unwrap();
+        let order = cancellers(&cx);
+        let form = crate::DynamicForm::cancel_focused_draft
+            as fn(&mut AppContext, DocumentId) -> Result<bool, nana_ui_runtime::FrameworkError>
+            as usize;
+        let at = |hook| order.iter().position(|entry| *entry == hook).unwrap();
+        assert!(at(number) < at(form));
     }
 }

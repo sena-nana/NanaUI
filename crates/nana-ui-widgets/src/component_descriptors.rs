@@ -1,7 +1,6 @@
 //! Builtin identity declarations and capability registration for `nana-ui-widgets`.
 
 use nana_ui_runtime::__framework::cx_capabilities_mut;
-use nana_ui_runtime::__framework::hooks::{EditControlHook, InspectControlHook};
 pub use nana_ui_runtime::component_descriptors::ComponentDescriptor;
 use nana_ui_runtime::{AppContext, normalize_tag};
 
@@ -57,23 +56,102 @@ pub fn builtin_component(tag: &str) -> Option<&'static ComponentDescriptor> {
         .find(|entry| entry.type_id == tag || entry.tags.contains(&normalized.as_str()))
 }
 
-/// Registers widget descriptors and widget capability hooks on `cx`.
+/// Registers widget descriptors, and the capabilities widgets add to types of
+/// the runtime (`TableCell`, `ListItem`).
+///
+/// A widget's own capabilities stay out: its [`TypeBehavior::capabilities`]
+/// and [`TypeBehavior::control`] install them with its first node, so a
+/// program links only those of the widgets it creates.
+///
+/// [`TypeBehavior::capabilities`]: nana_ui_runtime::scene_contract::TypeBehavior::capabilities
+/// [`TypeBehavior::control`]: nana_ui_runtime::scene_contract::TypeBehavior::control
 pub fn register_builtins(cx: &mut AppContext) {
     cx.register_component_descriptors(WIDGET_COMPONENTS);
     let caps = cx_capabilities_mut(cx);
-    caps.add_inspect_control(InspectControlHook(crate::view::controls::inspect_control));
-    caps.add_edit_control(EditControlHook(crate::view::controls::edit_control));
     caps.add_collection_nav(&crate::data_table::TABLE_COLLECTION_NAV);
     caps.add_edit_canceller(crate::data_table::DataTable::cancel_column_resize);
     caps.add_pointer_hooks::<nana_ui_runtime::TableCell>(&crate::data_table::TABLE_CELL_POINTER);
     caps.add_pointer_ops::<nana_ui_runtime::TableCell>(&crate::data_table::TABLE_CELL_POINTER_OPS);
     crate::list_selection::install_list_selection_capabilities(caps);
-    crate::toast::install_toast_capabilities(caps);
-    crate::value_input::install_number_input_capabilities(caps);
-    crate::media_transport::install_media_transport_capabilities(caps);
-    crate::color_field::install_color_picker_capabilities(caps);
-    #[cfg(feature = "charts")]
-    crate::charts::install_chart_capabilities(caps);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nana_ui_runtime::__framework::cx_capabilities;
+    use nana_ui_runtime::__framework::hooks::{
+        AutoOverlayOps, ColorPickerOps, NumericStepOps, ToastOps,
+    };
+    use nana_ui_runtime::{ComponentTypeId, DocumentId};
+
+    #[test]
+    fn descriptors_resolve_before_any_widget_exists() {
+        let mut cx = AppContext::new();
+        register_builtins(&mut cx);
+        for entry in WIDGET_COMPONENTS.iter().filter(|entry| entry.compiled) {
+            for tag in entry.tags {
+                assert_eq!(
+                    cx.resolve_component_tag(tag).map(ComponentTypeId::as_str),
+                    Some(entry.type_id)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_widgets_capabilities_come_with_its_first_node() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        register_builtins(&mut cx);
+        let caps = cx_capabilities(&cx);
+        assert!(caps.get::<NumericStepOps>().is_none());
+        assert!(caps.get::<ToastOps>().is_none());
+        assert!(caps.get::<ColorPickerOps>().is_none());
+        assert!(caps.get::<AutoOverlayOps>().is_none());
+
+        cx.create_component(doc, crate::NumberInput::new(1.0))
+            .unwrap();
+        assert!(cx_capabilities(&cx).get::<NumericStepOps>().is_some());
+        cx.create_component(doc, crate::Toast::new("Saved", crate::ToastTone::Info))
+            .unwrap();
+        assert!(cx_capabilities(&cx).get::<ToastOps>().is_some());
+        cx.create_component(doc, crate::ColorField::new([0.0, 0.0, 0.0, 1.0]))
+            .unwrap();
+        assert!(cx_capabilities(&cx).get::<ColorPickerOps>().is_some());
+        cx.create_component(doc, crate::MediaTransportBar::new())
+            .unwrap();
+        assert!(cx_capabilities(&cx).get::<AutoOverlayOps>().is_some());
+    }
+
     #[cfg(feature = "rich-text")]
-    crate::rich_text::install_rich_text_capabilities(caps);
+    #[test]
+    fn rich_text_capabilities_come_with_its_first_node() {
+        use nana_ui_runtime::__framework::hooks::{RichTextMeasureOps, TouchTextDragOps};
+        let mut cx = AppContext::new();
+        register_builtins(&mut cx);
+        assert!(cx_capabilities(&cx).get::<TouchTextDragOps>().is_none());
+        cx.create_component(DocumentId::new(1).unwrap(), crate::NativeMarkdown::new())
+            .unwrap();
+        assert!(cx_capabilities(&cx).get::<TouchTextDragOps>().is_some());
+        assert!(cx_capabilities(&cx).get::<RichTextMeasureOps>().is_some());
+    }
+
+    #[test]
+    fn a_widget_control_is_inspected_and_edited_through_its_type() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        register_builtins(&mut cx);
+        let chip = cx.create_component(doc, crate::Chip::new("Tag")).unwrap();
+        let number = cx
+            .create_component(doc, crate::NumberInput::new(1.0))
+            .unwrap();
+
+        assert_eq!(cx.inspect(chip.stable_id()).unwrap().control, Some("Chip"));
+        let inspection = cx.inspect(number.stable_id()).unwrap();
+        assert_eq!(inspection.control, Some("NumberInput"));
+        assert!(!inspection.fields.is_empty());
+        cx.set_field(number.stable_id(), "value", "4").unwrap();
+        assert_eq!(cx.read(number, |input| input.value).unwrap(), 4.0);
+        assert!(cx.set_field(chip.stable_id(), "nope", "1").is_err());
+    }
 }

@@ -6,7 +6,7 @@
 
 - 提供 `AppShell`、`DesktopShell`、`AppTitleBar`、`AppMenuBar`、`Workspace`（`WorkspaceModel`、`WorkspaceLayout`）、`SplitPane`（`SplitPaneModel`）、`PaneChrome`、`PaneSection`、`Panel`、`DockedCallout`、`DynamicForm`、`SettingsPage`、`SettingsRow`、`AppearanceSection`（`SettingsModel`、`AppearanceSettings`）、`SidebarSection` 与 `Spotlight`。
 - 按 feature 提供 `AreaLayout`（`area-layout`）与 `Dock` / `DockController`（`dock`）。
-- 通过 `SHELL_COMPONENTS` 与 `register_builtins` 注册壳层组件行为。
+- 通过 `SHELL_COMPONENTS` 与 `register_builtins` 注册壳层组件描述符；组件的行为与能力随它的第一个节点安装。
 
 ## 特性
 

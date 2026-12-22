@@ -398,6 +398,7 @@ impl ComponentView for CurveField {
             }),
             lifecycle: Some(CurveField::sync_field),
             pointer_ops: Some(&CURVE_POINTER_OPS),
+            control: Some(&crate::view::controls::control_fields::CurveField),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

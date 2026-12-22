@@ -923,21 +923,15 @@ mod tests {
 
         #[cfg(feature = "components")]
         {
-            let (workspace_tag, has_menu_bar_ops) = host
+            let workspace_tag = host
                 .with_document(WindowId::PRIMARY, |doc| {
-                    let tag = doc
-                        .context()
+                    doc.context()
                         .resolve_component_tag("workspace")
-                        .map(|id| id.as_str().to_owned());
-                    let has_ops = nana_ui_runtime::__framework::cx_capabilities(doc.context())
-                        .get::<nana_ui_runtime::__framework::hooks::MenuBarOps>()
-                        .is_some();
-                    (tag, has_ops)
+                        .map(|id| id.as_str().to_owned())
                 })
                 .expect("document access")
                 .expect("primary document");
             assert_eq!(workspace_tag.as_deref(), Some("nana.workspace"));
-            assert!(has_menu_bar_ops);
         }
     }
 }

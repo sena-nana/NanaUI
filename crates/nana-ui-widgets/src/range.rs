@@ -724,6 +724,7 @@ impl ComponentView for RangeField {
             pointer_ops: Some(&RANGE_POINTER_OPS),
             a11y: Some(&RANGE_A11Y),
             slot_projector: Some(Self::project_with_slots),
+            control: Some(&crate::view::controls::control_fields::RangeField),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 

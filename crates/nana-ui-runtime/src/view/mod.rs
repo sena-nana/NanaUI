@@ -69,7 +69,7 @@ pub use controls::{
     spinner, status_badge, status_dot, switch, t, tabs, text, text_area, text_input, texture,
     theme_scope, thumbnail,
 };
-pub(crate) use controls::{edit_control, inspect_control_with};
+pub(crate) use controls::{edit_control, inspect_control};
 pub use disclosure::{
     Collapse, DisclosureHeaderButton, DisclosureToggle, InlineExpansion, collapse,
     disclosure_toggle, inline_expansion,
