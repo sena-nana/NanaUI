@@ -47,23 +47,23 @@ use crate::virtualize_retained::{
     VirtualList, VirtualListItems, VirtualTable, VirtualTableItems, VirtualTree, VirtualTreeItems,
 };
 
-const ROW: f32 = 24.0;
+pub(super) const ROW: f32 = 24.0;
 const VISIBLE: usize = 40;
 const OVERSCAN: usize = 8;
 /// The most rows a window can hold: the visible rows, the overscan on each
 /// side, and a row cut by each edge.
 const WINDOW: usize = VISIBLE + 2 * OVERSCAN + 2;
 
-fn document() -> DocumentId {
+pub(super) fn document() -> DocumentId {
     DocumentId::new(1).unwrap()
 }
 
-fn viewport() -> LayoutViewport {
+pub(super) fn viewport() -> LayoutViewport {
     LayoutViewport::new(320.0, VISIBLE as f32 * ROW)
 }
 
 /// A ScrollView the size of the viewport holding an empty List.
-fn port(cx: &mut AppContext) -> (Entity<ScrollView>, Entity<List>) {
+pub(super) fn port(cx: &mut AppContext) -> (Entity<ScrollView>, Entity<List>) {
     let scroll = cx
         .create_component(document(), ScrollView::new(ScrollAxes::Vertical))
         .unwrap();
@@ -123,12 +123,12 @@ fn row_view(row: Row) -> Text {
 
 /// What one virtual list pass cost, observed from mounted rows and lookups.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Pass {
+pub(super) struct Pass {
     metric_updates: usize,
     repositioned: usize,
     scanned: usize,
     extent_updates: usize,
-    materialized: usize,
+    pub(super) materialized: usize,
 }
 
 fn container_layouts<C: ComponentView>(
@@ -176,10 +176,10 @@ fn count_repositioned<C: ComponentView>(
 }
 
 /// A measured feed of `rows` rows.
-struct Feed {
-    cx: AppContext,
+pub(super) struct Feed {
+    pub(super) cx: AppContext,
     shaper: NanaTextEngineShaper,
-    scroll: Entity<ScrollView>,
+    pub(super) scroll: Entity<ScrollView>,
     list: Entity<List>,
     items: VirtualListItems<u64, Text>,
     layout: VirtualListLayout,
@@ -193,7 +193,7 @@ struct Feed {
 }
 
 impl Feed {
-    fn new(rows: usize) -> Self {
+    pub(super) fn new(rows: usize) -> Self {
         let mut cx = AppContext::new();
         let (scroll, list) = port(&mut cx);
         let mut feed = Self {
@@ -215,12 +215,12 @@ impl Feed {
         feed
     }
 
-    fn frame(&mut self) -> FrameStats {
+    pub(super) fn frame(&mut self) -> FrameStats {
         product_frame(&mut self.cx, document(), viewport(), &mut self.shaper)
     }
 
     /// One sync of the list, as a frame hook runs it: what it cost.
-    fn sync(&mut self) -> Pass {
+    pub(super) fn sync(&mut self) -> Pass {
         let before_layouts = container_layouts(&self.cx, self.items.mounted_keys(), |k| {
             self.items.entity(k)
         });
@@ -292,7 +292,7 @@ impl Feed {
         panic!("the feed keeps moving");
     }
 
-    fn scroll_to_row(&mut self, index: usize) {
+    pub(super) fn scroll_to_row(&mut self, index: usize) {
         self.cx
             .scroll_to(
                 self.scroll,
@@ -305,7 +305,7 @@ impl Feed {
         self.settle();
     }
 
-    fn mounted(&self) -> Vec<u64> {
+    pub(super) fn mounted(&self) -> Vec<u64> {
         self.items.mounted_keys().to_vec()
     }
 
@@ -344,15 +344,15 @@ impl Feed {
 
 /// A visible row grows by 8 px: a sync that reads it back and moves the rows
 /// below, and the frames around it.
-struct Growth {
-    laid: FrameStats,
-    pass: Pass,
-    placed: FrameStats,
-    lookups: usize,
+pub(super) struct Growth {
+    pub(super) laid: FrameStats,
+    pub(super) pass: Pass,
+    pub(super) placed: FrameStats,
+    pub(super) lookups: usize,
 }
 
 /// Grow the row at `at` in the window by 8 px.
-fn grow(feed: &mut Feed, at: usize) -> Growth {
+pub(super) fn grow(feed: &mut Feed, at: usize) -> Growth {
     let key = feed.mounted()[at];
     feed.edit(
         key,

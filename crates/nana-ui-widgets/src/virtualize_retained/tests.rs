@@ -2,6 +2,7 @@ use super::*;
 use crate::virtual_table::TableColumn;
 use nana_ui_runtime::{DocumentId, NodeKind, TextInput};
 
+mod collection_cost;
 mod virtual_scroll;
 
 fn document() -> DocumentId {
