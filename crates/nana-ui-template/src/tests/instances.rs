@@ -349,3 +349,32 @@ fn long_text_is_cut() {
     // Joining does not multiply it either.
     assert_eq!(shown("asset.n + asset.n", data), "");
 }
+
+#[test]
+fn a_filling_view_takes_the_space_it_is_given() {
+    use nana_ui_runtime::LengthSpec;
+    use nana_ui_runtime::view::{IntoView, column};
+    let template = super::parse(
+        "<template><Column class=\"all\"><Text>a</Text></Column></template>
+         <style>.all { width: 100%; height: 100% }</style>",
+    )
+    .unwrap();
+    let mut stage = Stage::new();
+    let id = stage.parent;
+    let card = stage
+        .document
+        .context_mut()
+        .mount_view(id, || {
+            let filling = crate::Instance::new(&template, json!({})).unwrap();
+            column()
+                .width(LengthSpec::Px(120.0))
+                .height(LengthSpec::Px(80.0))
+                .children(vec![filling.filling_view()])
+                .into_any()
+        })
+        .unwrap();
+    stage.settle();
+    let root = stage.nodes(card.roots()[0])[2];
+    let bounds = stage.document.context().world().layout_box(root).unwrap();
+    assert_eq!((bounds.width, bounds.height), (120.0, 80.0));
+}

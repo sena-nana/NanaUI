@@ -40,6 +40,8 @@ let instance = Instance::new(&template, data)?;
 instance.view()
 ```
 
+`view()` 的高度随内容。大小由宿主定的卡片用 `filling_view()`：它占满宿主给的框，模板的根元素写 `height: 100%` 就能铺满。
+
 ## 文件里能写什么
 
 ```html

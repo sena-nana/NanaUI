@@ -108,10 +108,22 @@ impl Instance {
     /// updates change them in place. Empty once the scope the instance was
     /// made in is gone.
     pub fn view(&self) -> AnyView {
+        self.framed(false)
+    }
+
+    /// Like [`Instance::view`], but the container takes the whole of the
+    /// space the host gives it instead of the height of its content. For a
+    /// card whose size the host decides: the template's root can cover it
+    /// with `height: 100%`.
+    pub fn filling_view(&self) -> AnyView {
+        self.framed(true)
+    }
+
+    fn framed(&self, fill: bool) -> AnyView {
         if self.data.defined_at().is_none() {
             return ().into_any();
         }
-        render::instance(&self.template, self.data)
+        render::instance(&self.template, self.data, fill)
     }
 
     /// Show `data` instead. Only what it changes is touched; equal data

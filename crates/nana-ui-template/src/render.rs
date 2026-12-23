@@ -12,7 +12,9 @@ use nana_ui_runtime::view::{
     AnyView, FieldWrite, IntoView, PropSource, Signal, StyledComponent, column, computed, dynamic,
     each, inline_pieces, progress, row, text, widget,
 };
-use nana_ui_runtime::{InlineFlow, LayoutStyle, OverflowSpec, PositionSpec, Progress, Stack};
+use nana_ui_runtime::{
+    InlineFlow, LayoutStyle, LengthSpec, OverflowSpec, PositionSpec, Progress, Stack,
+};
 use serde_json::Value;
 
 use crate::allow::{Attr, Component};
@@ -26,7 +28,10 @@ use crate::template::Template;
 /// in its place. The container cuts off what the template paints outside of
 /// it, and orders the template's layers among themselves instead of among
 /// the host's.
-pub(crate) fn instance(template: &Template, data: Signal<Arc<Value>>) -> AnyView {
+///
+/// `fill` gives the container the size of the space it is put in, so that a
+/// root of 100% height covers it. Otherwise it is as high as its content.
+pub(crate) fn instance(template: &Template, data: Signal<Arc<Value>>, fill: bool) -> AnyView {
     static FRAME: LazyLock<Arc<LayoutStyle>> = LazyLock::new(|| {
         let mut layout = LayoutStyle::clone(&Stack::column(0.0).node_style().layout);
         layout.position = PositionSpec::Relative;
@@ -43,6 +48,9 @@ pub(crate) fn instance(template: &Template, data: Signal<Arc<Value>>) -> AnyView
     };
     let mut frame = Stack::column(0.0);
     frame.node_style_mut().layout = Arc::clone(&FRAME);
+    if fill {
+        frame = frame.width(LengthSpec::Fill).height(LengthSpec::Fill);
+    }
     widget(frame)
         .children(element(&template.0.root, &env))
         .into_any()
