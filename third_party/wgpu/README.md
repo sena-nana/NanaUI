@@ -56,7 +56,10 @@ Package names are prefixed with `nana-` (`nana-wgpu`, `nana-wgpu-core`, `nana-wg
     Apple) Metal;
   - `vulkan_buffer_from_raw` checks `wgpu_hal::vulkan::Device::buffer_from_raw`
     with both `BufferMemory::Dedicated` (compute write + readback + HAL counter
-    accounting) and `BufferMemory::External` (`drop_callback` invocation).
+    accounting) and `BufferMemory::External` (`drop_callback` invocation);
+  - `encoding_overhead` checks that the cheaper Metal encoding below does not
+    show: empty command buffers, rebinding between dispatches and reused
+    staging buffers, on every backend the machine has.
 
   A GPU test without an adapter skips; `NANA_REQUIRE_WGPU_FORK_TESTS`
   names the backends whose tests fail instead (`dx12,vulkan`; `1` for every
@@ -352,6 +355,35 @@ byte-oriented shared slots such as NDI UYVA export).
   where destroying a `BufferMemoryBacking::VulkanMemory` raw buffer subtracted
   its size from `counters.buffer_memory` even though `add_raw_buffer` never
   added it (matching `destroy_texture` for `TextureMemory::Dedicated`).
+
+### Cheaper per-frame encoding on Metal
+
+An application that draws every frame pays for wgpu's bookkeeping every frame.
+No public API changes and none of this is visible in results.
+
+- **`wgpu-hal` Metal, command buffers on first use**: `begin_encoding` no
+  longer creates an `MTLCommandBuffer`; the first encoder or debug group does.
+  `wgpu-core` opens command buffers around every pass, submission and present
+  for barriers, and Metal has none to record, so most stayed empty while still
+  being created, committed and completed. A finished command buffer nothing was
+  encoded into is skipped by `submit`, whose fence goes on the last one with
+  work (or on an extra one if there is none, as for an empty submission). The
+  queue's budget (`MAX_COMMAND_BUFFERS`) is still checked in `begin_encoding`;
+  an empty command buffer gives its place back when it is finished.
+  `CommandEncoder::raw_command_buffer` creates the command buffer if it is
+  recording, so `as_hal_mut` users see no difference.
+- **`wgpu-hal` Metal, repeated bindings**: each pass remembers the buffer and
+  offset, texture and sampler in every slot. Binding the same resource again
+  makes no driver call, and a buffer whose offset alone changed only gets the
+  new offset.
+- **`wgpu-core`, staging buffers reused on Metal**: the staging buffer behind
+  `Queue::write_buffer`, `write_buffer_with`, `write_texture` and
+  `mapped_at_creation` goes back to a pool on the `Device` once the GPU is done
+  with it, instead of being destroyed. Sizes round up to a power of two between
+  256 bytes and 1 MiB; larger ones are not kept, and the pool holds at most
+  8 MiB. The unwritten parts of a `write_buffer_with` view still read as zero.
+  Other backends allocate staging buffers out of larger blocks and are
+  unchanged.
 
 #### Deferred fork audit notes (dynamic cull mode & Metal Framebuffer Fetch)
 

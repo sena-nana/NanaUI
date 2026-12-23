@@ -696,7 +696,12 @@ impl Queue {
 
         self.device.check_is_valid()?;
 
-        let staging_buffer = StagingBuffer::new(&self.device, buffer_size)?;
+        let mut staging_buffer = StagingBuffer::new(&self.device, buffer_size)?;
+        // The caller may leave parts of it unwritten. Those read as zero, as in
+        // a new buffer, rather than as an earlier upload.
+        if staging_buffer.is_reused() {
+            staging_buffer.write_zeros();
+        }
         let ptr = unsafe { staging_buffer.ptr() };
 
         Ok((staging_buffer, ptr))

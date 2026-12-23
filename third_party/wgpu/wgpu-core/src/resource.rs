@@ -20,8 +20,8 @@ use crate::device::trace;
 use crate::{
     binding_model::{BindGroup, BindingError},
     device::{
-        queue, resource::DeferredDestroy, BufferMapPendingClosure, Device, DeviceError,
-        DeviceMismatch, HostMap, MissingDownlevelFlags, MissingFeatures,
+        queue, resource::DeferredDestroy, staging_pool::StagingPool, BufferMapPendingClosure,
+        Device, DeviceError, DeviceMismatch, HostMap, MissingDownlevelFlags, MissingFeatures,
     },
     hal_label,
     init_tracker::{BufferInitTracker, TextureInitTracker},
@@ -1246,6 +1246,10 @@ unsafe impl Sync for StagingBuffer {}
 #[derive(Debug)]
 pub struct StagingBuffer {
     raw: Box<dyn hal::DynBuffer>,
+    /// Size of `raw` if it came from and returns to the device's staging pool.
+    pooled_capacity: Option<u64>,
+    /// Whether `raw` still holds an earlier upload.
+    reused: bool,
     device: Arc<Device>,
     pub(crate) size: wgt::BufferSize,
     is_coherent: bool,
@@ -1255,20 +1259,34 @@ pub struct StagingBuffer {
 impl StagingBuffer {
     pub(crate) fn new(device: &Arc<Device>, size: wgt::BufferSize) -> Result<Self, DeviceError> {
         profiling::scope!("StagingBuffer::new");
+        let pooled_capacity = device
+            .staging_pool
+            .as_ref()
+            .and_then(|_| StagingPool::capacity_for(size.get()));
         let stage_desc = hal::BufferDescriptor {
             label: hal_label(Some("(wgpu internal) Staging"), device.instance_flags),
-            size: size.get(),
+            size: pooled_capacity.unwrap_or(size.get()),
             usage: wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC,
             memory_flags: hal::MemoryFlags::TRANSIENT,
         };
 
-        let raw = unsafe { device.raw().create_buffer(&stage_desc) }
-            .map_err(|e| device.handle_hal_error(e))?;
+        let reused = match (&device.staging_pool, pooled_capacity) {
+            (Some(pool), Some(capacity)) => pool.lock().take(capacity),
+            _ => None,
+        };
+        let is_reused = reused.is_some();
+        let raw = match reused {
+            Some(raw) => raw,
+            None => unsafe { device.raw().create_buffer(&stage_desc) }
+                .map_err(|e| device.handle_hal_error(e))?,
+        };
         let mapping = unsafe { device.raw().map_buffer(raw.as_ref(), 0..size.get()) }
             .map_err(|e| device.handle_hal_error(e))?;
 
         let staging_buffer = StagingBuffer {
             raw,
+            pooled_capacity,
+            reused: is_reused,
             device: device.clone(),
             size,
             is_coherent: mapping.is_coherent,
@@ -1287,6 +1305,11 @@ impl StagingBuffer {
     #[cfg(feature = "trace")]
     pub(crate) fn get_data(&self) -> &[u8] {
         unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.size.get() as usize) }
+    }
+
+    /// Whether the contents are left over from an earlier upload.
+    pub(crate) fn is_reused(&self) -> bool {
+        self.reused
     }
 
     pub(crate) fn write_zeros(&mut self) {
@@ -1341,11 +1364,16 @@ impl StagingBuffer {
         unsafe { device.unmap_buffer(self.raw.as_ref()) };
 
         let StagingBuffer {
-            raw, device, size, ..
+            raw,
+            pooled_capacity,
+            device,
+            size,
+            ..
         } = self;
 
         FlushedStagingBuffer {
             raw: ManuallyDrop::new(raw),
+            pooled_capacity,
             device,
             size,
         }
@@ -1358,6 +1386,7 @@ crate::impl_storage_item!(StagingBuffer);
 #[derive(Debug)]
 pub struct FlushedStagingBuffer {
     raw: ManuallyDrop<Box<dyn hal::DynBuffer>>,
+    pooled_capacity: Option<u64>,
     device: Arc<Device>,
     pub(crate) size: wgt::BufferSize,
 }
@@ -1370,9 +1399,18 @@ impl FlushedStagingBuffer {
 
 impl Drop for FlushedStagingBuffer {
     fn drop(&mut self) {
-        resource_log!("Destroy raw StagingBuffer");
         // SAFETY: We are in the Drop impl and we don't use self.raw anymore after this point.
         let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
+        // The GPU is done with the buffer (it would be destroyed here
+        // otherwise), so the next upload can have it.
+        let raw = match (&self.device.staging_pool, self.pooled_capacity) {
+            (Some(pool), Some(capacity)) => pool.lock().put(capacity, raw),
+            _ => Some(raw),
+        };
+        let Some(raw) = raw else {
+            return;
+        };
+        resource_log!("Destroy raw StagingBuffer");
         unsafe { self.device.raw().destroy_buffer(raw) };
     }
 }

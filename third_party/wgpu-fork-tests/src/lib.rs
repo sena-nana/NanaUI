@@ -96,8 +96,18 @@ pub fn device(
             adapter
         }
     }?;
+    let required_features = adapter.features() & features;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & features,
+        required_features,
+        required_limits: wgpu::Limits {
+            // The least every adapter with the feature has.
+            max_immediate_size: if required_features.contains(wgpu::Features::IMMEDIATES) {
+                128
+            } else {
+                0
+            },
+            ..Default::default()
+        },
         ..Default::default()
     }))
     .ok()?;

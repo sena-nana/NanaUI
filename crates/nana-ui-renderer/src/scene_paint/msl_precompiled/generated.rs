@@ -6,7 +6,7 @@ use super::MslStage;
 pub(super) const WGPU: &str = "30.0.1-nana.1";
 
 #[cfg(test)]
-pub(super) const FORK_MSL_HASH: u64 = 0x9a29327006d4f951;
+pub(super) const FORK_MSL_HASH: u64 = 0xaef8453d627f4b94;
 
 #[cfg(test)]
 pub(super) const MSL_LANG_VERSION: (u8, u8) = (3, 0);

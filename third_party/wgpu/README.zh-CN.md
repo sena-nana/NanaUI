@@ -24,6 +24,7 @@
   - `device_lost_poll` 不重置 GPU 就让设备丢失（Vulkan 用 hal 的测试专用 `simulate_device_lost`，DX12 用 `ID3D12Device5::RemoveDevice`），检查 poll 报 `PollError::DeviceLost`、丢失回调只调一次、挂起的回调都有结果；
   - `rasterizer_ordered_storage` 在所有系统上检查 naga 对 `rasterizer_ordered` 存储纹理的 WGSL/HLSL/SPIR-V/MSL 处理，并在 DX12、Vulkan（及 Apple 平台上的 Metal）上运行校验与高竞争重叠混合顺序测试；
   - `vulkan_buffer_from_raw` 测试 `wgpu_hal::vulkan::Device::buffer_from_raw` 的 `BufferMemory::Dedicated`（计算着色器写入 + 回读 + HAL 计数器核对）与 `BufferMemory::External`（`drop_callback` 调用）。
+  - `encoding_overhead` 检查下文 Metal 编码的省法不会显露出来：空命令缓冲、两次派发之间的重新绑定和复用的暂存缓冲，在机器上有的每个后端上运行。
 
   没有适配器时 GPU 测试会跳过；用 `NANA_REQUIRE_WGPU_FORK_TESTS` 列出后端（`dx12,vulkan`；`1` 表示全部），这些后端的测试就改为失败。Windows CI 设的是 `dx12`，运行机上只有它。这些测试里的 GPU 负载要小且有上限。
 
@@ -140,6 +141,14 @@ NanaUI 在 Apple 平台上通过 `Device::create_shader_module_passthrough` 直�
 
 - **`wgpu-hal` Vulkan**：增量新增 `wgpu_hal::vulkan::BufferMemory`（`Dedicated` / `External`）、`wgpu_hal::vulkan::Device::buffer_from_raw` 与 `pub use ash;`（保持现有 `Buffer::from_raw*` 构造不变）。
 - **`wgpu-hal` Vulkan（`destroy_buffer`）**：修复上游计数下溢缺陷——销毁 `BufferMemoryBacking::VulkanMemory` 原始缓冲时原本会从 `counters.buffer_memory` 减去其大小，但 `add_raw_buffer` 从未加过该值（对齐 `destroy_texture` 对 `TextureMemory::Dedicated` 的处理）。
+
+### Metal 上更省的逐帧编码
+
+每帧都绘制的应用，每帧都要付出 wgpu 的记账开销。以下改动不改公开 API，也不影响结果。
+
+- **`wgpu-hal` Metal，命令缓冲用到才创建**：`begin_encoding` 不再创建 `MTLCommandBuffer`，由第一个编码器或调试组创建。`wgpu-core` 会在每个通道、每次提交和每次呈现前后各开一个命令缓冲放屏障，而 Metal 没有屏障要录，于是它们大多是空的，却照样被创建、提交和等待完成。结束时什么都没编码的命令缓冲由 `submit` 跳过，围栏挂在最后一个有内容的命令缓冲上（一个都没有时像空提交那样另建一个）。队列配额（`MAX_COMMAND_BUFFERS`）仍在 `begin_encoding` 检查，空命令缓冲在结束时归还名额。`CommandEncoder::raw_command_buffer` 在录制中会创建命令缓冲，`as_hal_mut` 的使用者感觉不到差别。
+- **`wgpu-hal` Metal，重复绑定**：每个通道记住各槽位上的缓冲与偏移、纹理和采样器。再次绑定同一资源不再调用驱动；只有偏移变化的缓冲只更新偏移。
+- **`wgpu-core`，Metal 上复用暂存缓冲**：`Queue::write_buffer`、`write_buffer_with`、`write_texture` 与 `mapped_at_creation` 背后的暂存缓冲在 GPU 用完后回到 `Device` 上的池里，不再销毁。大小向上取到 256 字节至 1 MiB 之间的 2 的幂，更大的不保留，池最多持有 8 MiB。`write_buffer_with` 视图里没写到的部分仍读作零。其他后端本就从大块内存里切分暂存缓冲，保持不变。
 
 #### 暂缓的 fork 审计结论（动态剔除模式与 Metal Framebuffer Fetch）
 

@@ -6,8 +6,8 @@ use objc2_foundation::{NSRange, NSString, NSUInteger};
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLBlitCommandEncoder,
     MTLBlitPassDescriptor, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
-    MTLCommandQueue, MTLComputeCommandEncoder, MTLComputePassDescriptor, MTLCounterDontSample,
-    MTLDevice, MTLLoadAction, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLComputeCommandEncoder, MTLComputePassDescriptor, MTLCounterDontSample, MTLDevice,
+    MTLLoadAction, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLResidencySet, MTLResidencySetDescriptor, MTLSamplerState, MTLScissorRect, MTLSize,
     MTLStoreAction, MTLTexture, MTLVertexAmplificationViewMapping, MTLViewport,
     MTLVisibilityResultMode,
@@ -20,11 +20,13 @@ use super::{
 use crate::CommandEncoder as _;
 use alloc::{
     borrow::{Cow, ToOwned as _},
+    string::String,
     sync::Arc,
     vec::Vec,
 };
 use core::{ops::Range, ptr::NonNull, sync::atomic};
 use smallvec::SmallVec;
+use std::sync::OnceLock;
 
 // has to match `Temp::binding_sizes`
 const WORD_SIZE: usize = 4;
@@ -39,6 +41,7 @@ impl Default for super::CommandState {
             raw_primitive_type: MTLPrimitiveType::Point,
             index: None,
             stage_infos: Default::default(),
+            bound: Default::default(),
             storage_buffer_length_map: Default::default(),
             vertex_buffer_size_map: Default::default(),
             immediates: Vec::new(),
@@ -70,12 +73,25 @@ impl Encoder<'_> {
         }
     }
 
+    /// Binds `buffer`, unless `bound` says the slot already holds it.
     fn set_buffer(
         &self,
-        buffer: Option<&ProtocolObject<dyn MTLBuffer>>,
+        bound: &mut super::BoundSlots,
+        buffer: &ProtocolObject<dyn MTLBuffer>,
         offset: NSUInteger,
         index: NSUInteger,
     ) {
+        let ptr = NonNull::from(buffer);
+        match bound.buffers.replace(index, (ptr, offset)) {
+            Some((bound_ptr, bound_offset)) if bound_ptr == ptr => {
+                if bound_offset != offset {
+                    self.set_buffer_offset(offset, index);
+                }
+                return;
+            }
+            _ => {}
+        }
+        let buffer = Some(buffer);
         unsafe {
             match *self {
                 Self::Vertex(enc) => enc.setVertexBuffer_offset_atIndex(buffer, offset, index),
@@ -87,11 +103,26 @@ impl Encoder<'_> {
         }
     }
 
+    /// Moves the offset of the buffer already bound at `index`.
+    fn set_buffer_offset(&self, offset: NSUInteger, index: NSUInteger) {
+        unsafe {
+            match *self {
+                Self::Vertex(enc) => enc.setVertexBufferOffset_atIndex(offset, index),
+                Self::Fragment(enc) => enc.setFragmentBufferOffset_atIndex(offset, index),
+                Self::Task(enc) => enc.setObjectBufferOffset_atIndex(offset, index),
+                Self::Mesh(enc) => enc.setMeshBufferOffset_atIndex(offset, index),
+                Self::Compute(enc) => enc.setBufferOffset_atIndex(offset, index),
+            }
+        }
+    }
+
     fn set_acceleration_structure(
         &self,
+        bound: &mut super::BoundSlots,
         buffer: Option<&ProtocolObject<dyn MTLAccelerationStructure>>,
         index: NSUInteger,
     ) {
+        bound.buffers.clear_slot(index);
         unsafe {
             match *self {
                 Self::Vertex(enc) => {
@@ -111,7 +142,15 @@ impl Encoder<'_> {
         }
     }
 
-    fn set_bytes(&self, bytes: NonNull<core::ffi::c_void>, length: NSUInteger, index: NSUInteger) {
+    fn set_bytes(
+        &self,
+        bound: &mut super::BoundSlots,
+        bytes: NonNull<core::ffi::c_void>,
+        length: NSUInteger,
+        index: NSUInteger,
+    ) {
+        // The bytes share the buffer slots.
+        bound.buffers.clear_slot(index);
         unsafe {
             match *self {
                 Self::Vertex(enc) => enc.setVertexBytes_length_atIndex(bytes, length, index),
@@ -123,11 +162,18 @@ impl Encoder<'_> {
         }
     }
 
+    /// Binds `state`, unless `bound` says the slot already holds it.
     fn set_sampler_state(
         &self,
-        state: Option<&ProtocolObject<dyn MTLSamplerState>>,
+        bound: &mut super::BoundSlots,
+        state: &ProtocolObject<dyn MTLSamplerState>,
         index: NSUInteger,
     ) {
+        let ptr = NonNull::from(state);
+        if bound.samplers.replace(index, ptr) == Some(ptr) {
+            return;
+        }
+        let state = Some(state);
         unsafe {
             match *self {
                 Self::Vertex(enc) => enc.setVertexSamplerState_atIndex(state, index),
@@ -139,7 +185,18 @@ impl Encoder<'_> {
         }
     }
 
-    fn set_texture(&self, texture: Option<&ProtocolObject<dyn MTLTexture>>, index: NSUInteger) {
+    /// Binds `texture`, unless `bound` says the slot already holds it.
+    fn set_texture(
+        &self,
+        bound: &mut super::BoundSlots,
+        texture: &ProtocolObject<dyn MTLTexture>,
+        index: NSUInteger,
+    ) {
+        let ptr = NonNull::from(texture);
+        if bound.textures.replace(index, ptr) == Some(ptr) {
+            return;
+        }
+        let texture = Some(texture);
         unsafe {
             match *self {
                 Self::Vertex(enc) => enc.setVertexTexture_atIndex(texture, index),
@@ -153,15 +210,30 @@ impl Encoder<'_> {
 }
 
 impl super::CommandEncoder {
+    /// The Metal command buffer being recorded into, or `None` when the encoder
+    /// is not recording.
+    ///
+    /// NanaUI fork: the command buffer is created when it is first needed, so
+    /// this creates it.
     pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
-        self.raw_cmd_buf.as_deref()
+        let recording = self.recording.as_ref()?;
+        Some(recording.command_buffer(&self.shared, &self.queue_shared))
+    }
+
+    /// The Metal command buffer to encode into. Must be recording.
+    fn command_buffer(&self) -> Retained<ProtocolObject<dyn MTLCommandBuffer>> {
+        self.recording
+            .as_ref()
+            .unwrap()
+            .command_buffer(&self.shared, &self.queue_shared)
+            .to_owned()
     }
 
     fn enter_blit(&mut self) -> Retained<ProtocolObject<dyn MTLBlitCommandEncoder>> {
         if self.state.blit.is_none() {
             self.leave_acceleration_structure_builder();
             debug_assert!(self.state.render.is_none() && self.state.compute.is_none());
-            let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
+            let cmd_buf = self.command_buffer();
 
             // This code path is currently unused since the written timestamp is always 0.
             // We should see if we can get it working again, if not remove the code.
@@ -271,7 +343,7 @@ impl super::CommandEncoder {
                     && self.state.compute.is_none()
                     && self.state.blit.is_none()
             );
-            let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
+            let cmd_buf = self.command_buffer();
             autoreleasepool(|_| {
                 self.state.acceleration_structure_builder =
                     cmd_buf.accelerationStructureCommandEncoder().to_owned();
@@ -333,6 +405,7 @@ impl super::CommandEncoder {
             S::Compute => group.counters.cs.buffers,
             S::RayGeneration | S::AnyHit | S::ClosestHit | S::Miss => unimplemented!(),
         };
+        let bound = &mut self.state.bound[encoder.stage()];
         let mut changes_sizes_buffer = false;
         for index in 0..buffers {
             let res = &group.buffers[(index_base.buffers + index) as usize];
@@ -344,12 +417,12 @@ impl super::CommandEncoder {
                     binding_size,
                     binding_location,
                 } => {
-                    let buffer = Some(unsafe { ptr.as_ref() });
+                    let buffer = unsafe { ptr.as_ref() };
                     if let Some(dyn_index) = dynamic_index {
                         offset += dynamic_offsets[*dyn_index as usize] as wgt::BufferAddress;
                     }
                     let index = (resource_indices.buffers + index) as usize;
-                    encoder.set_buffer(buffer, offset as usize, index);
+                    encoder.set_buffer(bound, buffer, offset as usize, index);
                     let br = naga::ResourceBinding {
                         group: group_index,
                         binding: *binding_location,
@@ -364,9 +437,9 @@ impl super::CommandEncoder {
                     array_element_sizes,
                     binding_location,
                 } => {
-                    let buffer = Some(unsafe { ptr.as_ref() });
+                    let buffer = unsafe { ptr.as_ref() };
                     let index = (resource_indices.buffers + index) as usize;
-                    encoder.set_buffer(buffer, 0, index);
+                    encoder.set_buffer(bound, buffer, 0, index);
                     let br = naga::ResourceBinding {
                         group: group_index,
                         binding: *binding_location,
@@ -381,7 +454,7 @@ impl super::CommandEncoder {
                 super::BufferLikeResource::AccelerationStructure(ptr) => {
                     let buffer = Some(unsafe { ptr.as_ref() });
                     let index = (resource_indices.buffers + index) as usize;
-                    encoder.set_acceleration_structure(buffer, index);
+                    encoder.set_acceleration_structure(bound, buffer, index);
                 }
             }
         }
@@ -393,9 +466,11 @@ impl super::CommandEncoder {
                 let bytes_ptr = NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap();
                 let length = sizes.len() * WORD_SIZE;
                 let index = index as _;
-                encoder.set_bytes(bytes_ptr, length, index);
+                let bound = &mut self.state.bound[encoder.stage()];
+                encoder.set_bytes(bound, bytes_ptr, length, index);
             }
         }
+        let bound = &mut self.state.bound[encoder.stage()];
         let samplers = match encoder.stage() {
             S::Vertex => group.counters.vs.samplers,
             S::Fragment => group.counters.fs.samplers,
@@ -407,8 +482,8 @@ impl super::CommandEncoder {
         for index in 0..samplers {
             let res = group.samplers[(index_base.samplers + index) as usize];
             let index = (resource_indices.samplers + index) as usize;
-            let state = Some(unsafe { res.as_ref() });
-            encoder.set_sampler_state(state, index);
+            let state = unsafe { res.as_ref() };
+            encoder.set_sampler_state(bound, state, index);
         }
 
         let textures = match encoder.stage() {
@@ -422,8 +497,8 @@ impl super::CommandEncoder {
         for index in 0..textures {
             let res = group.textures[(index_base.textures + index) as usize];
             let index = (resource_indices.textures + index) as usize;
-            let texture = Some(unsafe { res.as_ref() });
-            encoder.set_texture(texture, index);
+            let texture = unsafe { res.as_ref() };
+            encoder.set_texture(bound, texture, index);
         }
     }
 }
@@ -438,6 +513,9 @@ impl super::CommandState {
         self.stage_infos.ts.clear();
         self.stage_infos.ms.clear();
         self.immediates.clear();
+        for stage in self.bound.iter_mut() {
+            stage.clear();
+        }
     }
 
     fn make_sizes_buffer_update<'a>(
@@ -477,13 +555,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
     type A = super::Api;
 
     unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
-        let queue = &self.queue_shared.raw;
-        let retain_references = self.shared.settings.retain_command_buffer_references;
-        let relay = self.queue_shared.relay.get();
-
         // Guard against exhausting Metal's command buffer budget. Use the hard
         // limit (`MAX_COMMAND_BUFFERS`) so we fail before Metal can hang inside
         // `new_command_buffer`.
+        //
+        // The command buffer itself is created on first use (see `Recording`),
+        // but its place in the budget is taken here, where running out can
+        // still be reported.
         let previous = self
             .queue_shared
             .command_buffer_created_not_submitted
@@ -500,32 +578,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
             return Err(crate::DeviceError::Lost);
         }
 
-        let raw = autoreleasepool(move |_| {
-            let cmd_buf_ref = if retain_references {
-                queue.commandBuffer()
-            } else {
-                queue.commandBufferWithUnretainedReferences()
-            }
-            .unwrap();
-            if let Some(label) = label {
-                cmd_buf_ref.setLabel(Some(&NSString::from_str(label)));
-            }
-            // If strict event sync is enabled on this queue, gate the
-            // CB on the relay event at the value the next submit will
-            // signal. The CB pauses at the start until the relay fires.
-            if let Some(relay) = relay {
-                let expected = relay.next_release_value.load(atomic::Ordering::Acquire);
-                cmd_buf_ref.encodeWaitForEvent_value(relay.event.as_ref(), expected);
-            }
-            cmd_buf_ref.to_owned()
-        });
-
         // Queries should either be closed out, or cleared in `discard_encoding`.
         // This assertion is here mainly to facilitate comparison with the other
         // backends, which clear in `begin_encoding` rather than `discard_encoding`.
         debug_assert!(self.state.pending_timer_queries.is_empty());
 
-        self.raw_cmd_buf = Some(raw);
+        self.recording = Some(super::Recording {
+            label: label.map(String::from),
+            raw: OnceLock::new(),
+        });
 
         Ok(())
     }
@@ -542,11 +603,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
             encoder.endEncoding();
         }
         self.state.pending_timer_queries.clear();
-        let had_command_buffer = self.raw_cmd_buf.is_some();
-        // Clear the Option first so the underlying `metal::CommandBuffer` is
+        // Take the Option first so the underlying `metal::CommandBuffer` is
         // dropped before we update the counter.
-        self.raw_cmd_buf = None;
-        if had_command_buffer {
+        if self.recording.take().is_some() {
             self.queue_shared
                 .command_buffer_created_not_submitted
                 .fetch_sub(1, atomic::Ordering::AcqRel);
@@ -566,8 +625,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
         debug_assert!(self.state.compute.is_none());
         debug_assert!(self.state.pending_timer_queries.is_empty());
 
+        let raw = self.recording.take().unwrap().raw.into_inner();
+        if raw.is_none() {
+            // Nothing was encoded, so there is nothing to submit: give back the
+            // place in the budget taken by `begin_encoding`.
+            self.queue_shared
+                .command_buffer_created_not_submitted
+                .fetch_sub(1, atomic::Ordering::AcqRel);
+        }
+
         Ok(super::CommandBuffer {
-            raw: self.raw_cmd_buf.take().unwrap(),
+            raw,
             queue_shared: Arc::clone(&self.queue_shared),
         })
     }
@@ -1049,7 +1117,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
             if let Some(mv) = desc.multiview_mask {
                 descriptor.setRenderTargetArrayLength(32 - mv.leading_zeros() as usize);
             }
-            let raw = self.raw_cmd_buf.as_ref().unwrap();
+            let raw = self.command_buffer();
             let encoder = raw.renderCommandEncoderWithDescriptor(&descriptor).unwrap();
             if let Some(mv) = desc.multiview_mask {
                 // Most likely the API just wasn't thought about enough. It's not like they ever allow you
@@ -1200,53 +1268,48 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         let bytes = NonNull::new(state_pc.as_ptr().cast_mut().cast()).unwrap();
         if let Some(ref compute) = self.state.compute {
-            unsafe {
-                compute.setBytes_length_atIndex(
-                    bytes,
-                    layout.total_immediates as usize * WORD_SIZE,
-                    layout.immediates_infos.cs.unwrap().buffer_index as usize,
-                )
-            };
+            Encoder::Compute(compute).set_bytes(
+                &mut self.state.bound[naga::ShaderStage::Compute],
+                bytes,
+                layout.total_immediates as usize * WORD_SIZE,
+                layout.immediates_infos.cs.unwrap().buffer_index as usize,
+            );
         }
         if let Some(ref render) = self.state.render {
             if let Some(vs) = layout.immediates_infos.vs {
-                unsafe {
-                    render.setVertexBytes_length_atIndex(
-                        bytes,
-                        layout.total_immediates as usize * WORD_SIZE,
-                        vs.buffer_index as _,
-                    )
-                }
+                Encoder::Vertex(render).set_bytes(
+                    &mut self.state.bound[naga::ShaderStage::Vertex],
+                    bytes,
+                    layout.total_immediates as usize * WORD_SIZE,
+                    vs.buffer_index as _,
+                );
             }
             if let Some(fs) = layout.immediates_infos.fs {
-                unsafe {
-                    render.setFragmentBytes_length_atIndex(
-                        bytes,
-                        layout.total_immediates as usize * WORD_SIZE,
-                        fs.buffer_index as _,
-                    )
-                }
+                Encoder::Fragment(render).set_bytes(
+                    &mut self.state.bound[naga::ShaderStage::Fragment],
+                    bytes,
+                    layout.total_immediates as usize * WORD_SIZE,
+                    fs.buffer_index as _,
+                );
             }
             if let Some(ts) = layout.immediates_infos.ts {
                 if self.shared.private_caps.mesh_shaders {
-                    unsafe {
-                        render.setObjectBytes_length_atIndex(
-                            bytes,
-                            layout.total_immediates as usize * WORD_SIZE,
-                            ts.buffer_index as _,
-                        )
-                    }
+                    Encoder::Task(render).set_bytes(
+                        &mut self.state.bound[naga::ShaderStage::Task],
+                        bytes,
+                        layout.total_immediates as usize * WORD_SIZE,
+                        ts.buffer_index as _,
+                    );
                 }
             }
             if let Some(ms) = layout.immediates_infos.ms {
                 if self.shared.private_caps.mesh_shaders {
-                    unsafe {
-                        render.setMeshBytes_length_atIndex(
-                            bytes,
-                            layout.total_immediates as usize * WORD_SIZE,
-                            ms.buffer_index as _,
-                        )
-                    }
+                    Encoder::Mesh(render).set_bytes(
+                        &mut self.state.bound[naga::ShaderStage::Mesh],
+                        bytes,
+                        layout.total_immediates as usize * WORD_SIZE,
+                        ms.buffer_index as _,
+                    );
                 }
             }
         }
@@ -1260,14 +1323,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn begin_debug_marker(&mut self, group_label: &str) {
         if let Some(encoder) = self.active_encoder() {
             encoder.pushDebugGroup(&NSString::from_str(group_label));
-        } else if let Some(ref buf) = self.raw_cmd_buf {
+        } else if let Some(buf) = self.raw_command_buffer() {
             buf.pushDebugGroup(&NSString::from_str(group_label));
         }
     }
     unsafe fn end_debug_marker(&mut self) {
         if let Some(encoder) = self.active_encoder() {
             encoder.popDebugGroup();
-        } else if let Some(ref buf) = self.raw_cmd_buf {
+        } else if let Some(buf) = self.raw_command_buffer() {
             buf.popDebugGroup();
         }
     }
@@ -1313,13 +1376,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .state
                 .make_sizes_buffer_update(naga::ShaderStage::Vertex, &mut self.temp.binding_sizes)
             {
-                unsafe {
-                    encoder.setVertexBytes_length_atIndex(
-                        NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
-                        sizes.len() * WORD_SIZE,
-                        index as _,
-                    )
-                };
+                Encoder::Vertex(encoder).set_bytes(
+                    &mut self.state.bound[naga::ShaderStage::Vertex],
+                    NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
+                    sizes.len() * WORD_SIZE,
+                    index as _,
+                );
             }
         }
         if pipeline.fs_info.is_some() {
@@ -1327,13 +1389,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .state
                 .make_sizes_buffer_update(naga::ShaderStage::Fragment, &mut self.temp.binding_sizes)
             {
-                unsafe {
-                    encoder.setFragmentBytes_length_atIndex(
-                        NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
-                        sizes.len() * WORD_SIZE,
-                        index as _,
-                    )
-                };
+                Encoder::Fragment(encoder).set_bytes(
+                    &mut self.state.bound[naga::ShaderStage::Fragment],
+                    NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
+                    sizes.len() * WORD_SIZE,
+                    index as _,
+                );
             }
         }
         if let Some(ts_info) = &pipeline.ts_info {
@@ -1362,13 +1423,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .state
                 .make_sizes_buffer_update(naga::ShaderStage::Task, &mut self.temp.binding_sizes)
             {
-                unsafe {
-                    encoder.setObjectBytes_length_atIndex(
-                        NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
-                        sizes.len() * WORD_SIZE,
-                        index as _,
-                    )
-                };
+                Encoder::Task(encoder).set_bytes(
+                    &mut self.state.bound[naga::ShaderStage::Task],
+                    NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
+                    sizes.len() * WORD_SIZE,
+                    index as _,
+                );
             }
         }
         if let Some(_ms_info) = &pipeline.ms_info {
@@ -1381,13 +1441,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .state
                 .make_sizes_buffer_update(naga::ShaderStage::Mesh, &mut self.temp.binding_sizes)
             {
-                unsafe {
-                    encoder.setMeshBytes_length_atIndex(
-                        NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
-                        sizes.len() * WORD_SIZE,
-                        index as _,
-                    )
-                };
+                Encoder::Mesh(encoder).set_bytes(
+                    &mut self.state.bound[naga::ShaderStage::Mesh],
+                    NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
+                    sizes.len() * WORD_SIZE,
+                    index as _,
+                );
             }
         }
     }
@@ -1413,13 +1472,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) {
         let buffer_index = MAX_BUFFERS - 1 - index;
         let encoder = self.state.render.as_ref().unwrap();
-        unsafe {
-            encoder.setVertexBuffer_offset_atIndex(
-                Some(&binding.buffer.raw),
-                binding.offset as usize,
-                buffer_index as usize,
-            )
-        };
+        Encoder::Vertex(encoder).set_buffer(
+            &mut self.state.bound[naga::ShaderStage::Vertex],
+            &binding.buffer.raw,
+            binding.offset as usize,
+            buffer_index as usize,
+        );
 
         let buffer_size = binding.resolve_size();
         if buffer_size > 0 {
@@ -1435,13 +1493,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .state
             .make_sizes_buffer_update(naga::ShaderStage::Vertex, &mut self.temp.binding_sizes)
         {
-            unsafe {
-                encoder.setVertexBytes_length_atIndex(
-                    NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
-                    sizes.len() * WORD_SIZE,
-                    index as _,
-                )
-            };
+            Encoder::Vertex(encoder).set_bytes(
+                &mut self.state.bound[naga::ShaderStage::Vertex],
+                NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
+                sizes.len() * WORD_SIZE,
+                index as _,
+            );
         }
     }
 
@@ -1689,7 +1746,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         debug_assert!(self.state.compute.is_none());
         debug_assert!(self.state.render.is_none());
 
-        let raw = self.raw_cmd_buf.as_ref().unwrap();
+        let raw = self.command_buffer();
 
         autoreleasepool(|_| {
             // TimeStamp Queries and ComputePassDescriptor were both introduced in Metal 2.3 (macOS 11, iOS 14)
@@ -1771,13 +1828,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .state
             .make_sizes_buffer_update(naga::ShaderStage::Compute, &mut self.temp.binding_sizes)
         {
-            unsafe {
-                encoder.setBytes_length_atIndex(
-                    NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
-                    sizes.len() * WORD_SIZE,
-                    index as _,
-                )
-            };
+            Encoder::Compute(encoder).set_bytes(
+                &mut self.state.bound[naga::ShaderStage::Compute],
+                NonNull::new(sizes.as_ptr().cast_mut().cast()).unwrap(),
+                sizes.len() * WORD_SIZE,
+                index as _,
+            );
         }
 
         // update the threadgroup memory sizes
@@ -1897,18 +1953,22 @@ impl crate::CommandEncoder for super::CommandEncoder {
         command_buffers: &[&super::CommandBuffer],
         dependencies: &[&super::AccelerationStructure],
     ) {
-        let Some(first_command_buffer) = command_buffers.first() else {
+        // Command buffers nothing was encoded into have nothing to depend on.
+        let mut command_buffers = command_buffers
+            .iter()
+            .filter_map(|command_buffer| command_buffer.raw.as_ref())
+            .peekable();
+        let Some(first_command_buffer) = command_buffers.peek() else {
             return;
         };
         let desc = MTLResidencySetDescriptor::new();
-        desc.setLabel(first_command_buffer.raw.label().as_deref());
+        desc.setLabel(first_command_buffer.label().as_deref());
         let residency_set = first_command_buffer
-            .raw
             .device()
             .newResidencySetWithDescriptor_error(&desc)
             .unwrap();
         for command_buffer in command_buffers {
-            command_buffer.raw.useResidencySet(&residency_set);
+            command_buffer.useResidencySet(&residency_set);
         }
         for dependency in dependencies {
             residency_set.addAllocation(ProtocolObject::from_ref(&*dependency.raw));
@@ -1965,7 +2025,11 @@ impl Drop for super::CommandBuffer {
         // `command_buffer_created_not_submitted` is usually decremented when the command
         // buffer is submitted. But if we're dropping a command buffer that was never
         // submitted, we need to decrement the count here.
-        let status = self.raw.status();
+        // One nothing was encoded into was never counted beyond `end_encoding`.
+        let Some(ref raw) = self.raw else {
+            return;
+        };
+        let status = raw.status();
         if status == MTLCommandBufferStatus::NotEnqueued
             || status == MTLCommandBufferStatus::Enqueued
         {
