@@ -697,11 +697,10 @@ impl Queue {
         self.device.check_is_valid()?;
 
         let mut staging_buffer = StagingBuffer::new(&self.device, buffer_size)?;
-        // The caller may leave parts of it unwritten. Those read as zero, as in
-        // a new buffer, rather than as an earlier upload.
-        if staging_buffer.is_reused() {
-            staging_buffer.write_zeros();
-        }
+        // The caller may leave parts of it unwritten. Those read as zero rather
+        // than as an earlier upload: a buffer from the pool holds one, and so
+        // can a new one, which most backends carve out of recycled memory.
+        staging_buffer.write_zeros();
         let ptr = unsafe { staging_buffer.ptr() };
 
         Ok((staging_buffer, ptr))

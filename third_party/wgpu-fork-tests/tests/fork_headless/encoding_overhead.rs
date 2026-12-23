@@ -4,6 +4,8 @@
 //! None of it may be visible, so these check results through the public API.
 //! They run on every backend the machine has.
 
+use std::time::Duration;
+
 use nana_wgpu_fork_tests::{device, no_adapter};
 
 const BACKENDS: [wgpu::Backends; 3] = [
@@ -14,6 +16,9 @@ const BACKENDS: [wgpu::Backends; 3] = [
 
 /// Offset alignment every adapter accepts.
 const STRIDE: u64 = 256;
+
+/// Software adapters take their time; a hung device still fails the test.
+const GPU_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn on_each_backend(
     test: &str,
@@ -52,7 +57,12 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Buffer) -> Vec<
     queue.submit([encoder.finish()]);
     to.slice(..)
         .map_async(wgpu::MapMode::Read, |result| result.unwrap());
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_TIMEOUT),
+        })
+        .unwrap();
     to.slice(..).get_mapped_range().unwrap().to_vec()
 }
 
@@ -98,7 +108,7 @@ fn empty_command_buffers_complete_and_cost_no_budget() {
             device
                 .poll(wgpu::PollType::Wait {
                     submission_index: Some(index),
-                    timeout: None,
+                    timeout: Some(GPU_TIMEOUT),
                 })
                 .unwrap();
             receiver.try_recv().unwrap();

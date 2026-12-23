@@ -1248,8 +1248,6 @@ pub struct StagingBuffer {
     raw: Box<dyn hal::DynBuffer>,
     /// Size of `raw` if it came from and returns to the device's staging pool.
     pooled_capacity: Option<u64>,
-    /// Whether `raw` still holds an earlier upload.
-    reused: bool,
     device: Arc<Device>,
     pub(crate) size: wgt::BufferSize,
     is_coherent: bool,
@@ -1274,7 +1272,6 @@ impl StagingBuffer {
             (Some(pool), Some(capacity)) => pool.lock().take(capacity),
             _ => None,
         };
-        let is_reused = reused.is_some();
         let raw = match reused {
             Some(raw) => raw,
             None => unsafe { device.raw().create_buffer(&stage_desc) }
@@ -1286,7 +1283,6 @@ impl StagingBuffer {
         let staging_buffer = StagingBuffer {
             raw,
             pooled_capacity,
-            reused: is_reused,
             device: device.clone(),
             size,
             is_coherent: mapping.is_coherent,
@@ -1305,11 +1301,6 @@ impl StagingBuffer {
     #[cfg(feature = "trace")]
     pub(crate) fn get_data(&self) -> &[u8] {
         unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.size.get() as usize) }
-    }
-
-    /// Whether the contents are left over from an earlier upload.
-    pub(crate) fn is_reused(&self) -> bool {
-        self.reused
     }
 
     pub(crate) fn write_zeros(&mut self) {
