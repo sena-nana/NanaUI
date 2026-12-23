@@ -1,5 +1,6 @@
 //! Tests of whole templates; what they share is here.
 
+mod attacks;
 mod expressions;
 mod hostile;
 mod instances;
@@ -38,11 +39,10 @@ pub(super) fn host() -> AllowList {
     allow
         .component(
             Component::new("AssetImage", |props| {
-                props
-                    .style(text(props.get("asset").map(|asset| {
-                        format!("image:{}", asset["id"].as_str().unwrap_or("none"))
-                    })))
-                    .into_any()
+                let image = props
+                    .get("asset")
+                    .map(|asset| format!("image:{}", asset["id"].as_str().unwrap_or("none")));
+                props.style(text(image), |image| image).into_any()
             })
             .attr(Attr::json("asset").reads(["id", "kind"]))
             .attr(Attr::one_of("fit", ["cover", "contain"])),
@@ -152,10 +152,15 @@ impl Stage {
         out
     }
 
+    /// The nodes of a mounted template, without the container around it.
+    pub fn shown(&self, mounted: &MountedTemplate) -> Vec<StableNodeId> {
+        self.nodes(mounted.roots()[0]).split_off(1)
+    }
+
     /// Everything the mounted template shows as text, node by node.
     pub fn texts(&self, mounted: &MountedTemplate) -> Vec<String> {
         let world = self.document.context().world();
-        self.nodes(mounted.roots()[0])
+        self.shown(mounted)
             .into_iter()
             .filter_map(|id| world.text(id))
             .filter(|text| !text.is_empty())

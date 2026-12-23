@@ -2,6 +2,7 @@
 //! [`Node`]s. Everything a file can get wrong is found here, so mounting has
 //! nothing left to refuse.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use serde_json::{Number, Value};
 use crate::allow::{AllowList, Attr, AttrKind, BUILTIN_ELEMENTS, Component, is_name};
 use crate::diagnostic::{DiagnosticKind, Findings, quoted};
 use crate::expr::{self, Expr, Names};
-use crate::limits::Limits;
+use crate::limits::{Limits, MAX_ATTRIBUTES, MAX_CLASSES, MAX_MATCHES, MAX_TEXT_BYTES};
 use crate::markup::{RawAttr, RawElement, RawNode, decode};
 use crate::node::{
     AttrSource, AttrValue, Branch, Element, ElementStyle, Kind, Node, Piece, Repeat, TextPart,
@@ -18,7 +19,7 @@ use crate::node::{
 };
 use crate::paths::DataPath;
 use crate::render::progress_component;
-use crate::style::{Level, Styles};
+use crate::style::{ClassId, Level, Styles};
 
 /// What checking the elements gives besides the elements.
 #[derive(Default)]
@@ -48,16 +49,33 @@ pub(crate) fn compile(
         notes: Notes::default(),
         loops: Vec::new(),
         outer: Vec::new(),
+        in_line: false,
+        tries: 0,
     };
     let root = compiler.root(nodes);
     (root, compiler.notes)
 }
 
+/// Selectors tried against an element while it is shown count as a binding
+/// per this many.
+const TRIES_PER_BINDING: usize = 32;
+
 /// An enclosing element, for matching selectors.
 struct Outer {
     tag: String,
-    classes: Vec<String>,
+    classes: Vec<ClassId>,
     bound: bool,
+}
+
+impl Outer {
+    fn level(&self, any: bool) -> Level<'_> {
+        Level {
+            tag: &self.tag,
+            fixed: &self.classes,
+            bound: &[],
+            any,
+        }
+    }
 }
 
 struct Compiler<'a> {
@@ -72,6 +90,10 @@ struct Compiler<'a> {
     /// Item and index names of the enclosing `v-for`s.
     loops: Vec<(String, Option<String>)>,
     outer: Vec<Outer>,
+    /// Whether the element at hand is inside an `Inline`.
+    in_line: bool,
+    /// Selectors tried so far.
+    tries: usize,
 }
 
 /// The attributes of one element, sorted by what they do.
@@ -269,8 +291,16 @@ impl<'a> Compiler<'a> {
     /// Sort the attributes of `raw`, refusing directives there are none of.
     fn attrs(&mut self, raw: &'a RawElement) -> Attrs<'a> {
         let mut attrs = Attrs::default();
-        for (at, attr) in raw.attrs.iter().enumerate() {
-            if raw.attrs[..at].iter().any(|other| other.name == attr.name) {
+        if let Some(more) = raw.attrs.get(MAX_ATTRIBUTES) {
+            self.findings.push(
+                more.at,
+                DiagnosticKind::Limit,
+                format!("an element has at most {MAX_ATTRIBUTES} attributes"),
+            );
+        }
+        let mut seen = HashSet::new();
+        for attr in raw.attrs.iter().take(MAX_ATTRIBUTES) {
+            if !seen.insert(attr.name.as_str()) {
                 self.findings.push(
                     attr.at,
                     DiagnosticKind::Attribute,
@@ -337,22 +367,30 @@ impl<'a> Compiler<'a> {
     /// Compile one element and what is inside it. Recurses as deep as the
     /// markup nests, which the reader has limited.
     fn element(&mut self, raw: &'a RawElement, attrs: &Attrs<'a>) -> Arc<Element> {
-        let classes: Vec<String> = match attrs.class {
-            Some(class) => self
-                .value(class)
-                .split_ascii_whitespace()
-                .map(str::to_owned)
-                .collect(),
-            None => Vec::new(),
-        };
+        let classes = attrs.class.map_or_else(Vec::new, |class| {
+            let (classes, too_many) = self.styles.classes(&self.value(class));
+            if too_many {
+                self.findings.push(
+                    class.at,
+                    DiagnosticKind::Limit,
+                    format!("an element has at most {MAX_CLASSES} classes"),
+                );
+            }
+            classes
+        });
         let bound_class = attrs.bound_class.and_then(|class| self.expression(class));
         self.outer.push(Outer {
             tag: raw.name.clone(),
             classes: classes.clone(),
             bound: attrs.bound_class.is_some(),
         });
-        let style = self.style();
+        let style = self.style(raw.at);
+        if self.in_line {
+            self.check_in_line(raw);
+        }
+        let around = std::mem::replace(&mut self.in_line, raw.name == "Inline");
         let kind = self.kind(raw, attrs);
+        self.in_line = around;
         self.outer.pop();
         Arc::new(Element {
             tag: raw.name.clone(),
@@ -364,22 +402,70 @@ impl<'a> Compiler<'a> {
     }
 
     /// Match the innermost open element now if the file decides its classes.
-    fn style(&self) -> ElementStyle {
-        let own = self.outer.last().is_some_and(|element| element.bound);
+    fn style(&mut self, at: usize) -> ElementStyle {
+        let Some(element) = self.outer.last() else {
+            return ElementStyle::Fixed(Arc::default());
+        };
+        let own = element.bound;
         let outside = self.styles_read_ancestors && self.outer.iter().any(|element| element.bound);
+        let tries = self.styles.tries(&element.tag, &element.classes, own);
         if !self.styles.is_empty() && (own || outside) {
-            return ElementStyle::Bound;
+            return ElementStyle::Bound {
+                cost: 1 + tries / TRIES_PER_BINDING,
+            };
+        }
+        if !self.spend(tries, at) {
+            return ElementStyle::Fixed(Arc::default());
+        }
+        let path: Vec<Level<'_>> = self.outer.iter().map(|outer| outer.level(false)).collect();
+        ElementStyle::Fixed(self.styles.matching(&path))
+    }
+
+    /// Take `tries` from the selectors a file may have tried. Without an end
+    /// to them, the time goes with elements times selectors.
+    fn spend(&mut self, tries: usize, at: usize) -> bool {
+        let had = self.tries <= MAX_MATCHES;
+        self.tries = self.tries.saturating_add(tries);
+        let has = self.tries <= MAX_MATCHES;
+        if had && !has {
+            self.findings.push(
+                at,
+                DiagnosticKind::Limit,
+                "too many selectors apply to too many elements",
+            );
+        }
+        has
+    }
+
+    /// Refuse what the runtime cannot place in a line of text. It fails the
+    /// host's whole frame over it, so what a `:class` could bring some day
+    /// counts as well.
+    fn check_in_line(&mut self, raw: &RawElement) {
+        // Something unknown is refused for that already.
+        let known = BUILTIN_ELEMENTS.contains(&raw.name.as_str())
+            || self.allow.components.contains_key(&raw.name);
+        if raw.name != "Text" {
+            if known {
+                self.findings.push(
+                    raw.at,
+                    DiagnosticKind::Syntax,
+                    "`<Inline>` holds only text and `<Text>`",
+                );
+            }
+            return;
+        }
+        if !self.spend(self.styles.tries("", &[], true), raw.at) {
+            return;
         }
         let path: Vec<Level<'_>> = self
             .outer
             .iter()
-            .map(|element| Level {
-                tag: &element.tag,
-                fixed: &element.classes,
-                bound: "",
-            })
+            .map(|outer| outer.level(outer.bound))
             .collect();
-        ElementStyle::Fixed(self.styles.matching(&path))
+        if let Some(property) = self.styles.not_inline(&path) {
+            let message = format!("`{property}` cannot apply to `<Text>` inside `<Inline>`");
+            self.findings.push(raw.at, DiagnosticKind::Style, message);
+        }
     }
 
     fn kind(&mut self, raw: &'a RawElement, attrs: &Attrs<'a>) -> Kind {
@@ -508,6 +594,7 @@ impl<'a> Compiler<'a> {
 
     /// Add the text at `range` to `run`, splitting at `{{ }}`.
     fn text(&mut self, range: &Range<usize>, run: &mut TextRun) {
+        let start = range.start;
         let mut at = range.start;
         while at < range.end {
             let rest = &self.source[at..range.end];
@@ -525,6 +612,13 @@ impl<'a> Compiler<'a> {
             } else {
                 break;
             }
+        }
+        if run.literal_bytes() > MAX_TEXT_BYTES {
+            self.findings.push(
+                start,
+                DiagnosticKind::Limit,
+                format!("one text has at most {MAX_TEXT_BYTES} bytes"),
+            );
         }
     }
 
@@ -634,6 +728,9 @@ impl<'a> Compiler<'a> {
         }
         let text = self.value(attr);
         let value = match &known.kind {
+            AttrKind::Text if text.len() > MAX_TEXT_BYTES => {
+                Err(format!("takes at most {MAX_TEXT_BYTES} bytes of text"))
+            }
             AttrKind::Text => Ok(Value::String(text)),
             AttrKind::Number => text
                 .trim()

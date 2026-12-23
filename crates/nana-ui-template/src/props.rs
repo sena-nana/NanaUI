@@ -1,14 +1,15 @@
 //! What a host component reads its attributes and styles through.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use nana_ui_runtime::LayoutStyle;
-use nana_ui_runtime::view::{El, FieldWrite, PropSource, StyledComponent};
+use nana_ui_runtime::view::{El, FieldWrite, PropSource, StyledComponent, signal};
 use serde_json::{Number, Value};
 
 use crate::allow::AttrKind;
 use crate::env::Env;
 use crate::expr::{Val, text_of};
+use crate::limits::MAX_TEXT_BYTES;
 use crate::node::{AttrSource, AttrValue, Element, ElementStyle, Kind};
 use crate::style::Matched;
 use crate::template::Compiled;
@@ -34,15 +35,101 @@ impl Props {
         }
     }
 
-    /// Apply the styles the template gives this element, on top of the look
-    /// `element` has so far. Styles have no effect on a component that does
-    /// not call this.
+    /// Build `element` with `build` and lay the styles the template gives it
+    /// over the result: over the look `element` starts with and over
+    /// whatever `build` binds, whenever either changes. Styles have no
+    /// effect on a component that does not use this.
+    ///
+    /// ```ignore
+    /// props.style(column(), |column| column.width(width))
+    /// ```
     #[track_caller]
-    pub fn style<C, K>(&self, element: El<C, K>) -> El<C, K>
+    pub fn style<C, K, K2>(
+        &self,
+        element: El<C, K>,
+        build: impl FnOnce(El<C, K>) -> El<C, K2>,
+    ) -> El<C, K2>
     where
         C: StyledComponent + nana_ui_runtime::ComponentView,
     {
-        styled(element, &self.env, &self.element)
+        if let ElementStyle::Fixed(matched) = &self.element.style
+            && matched.is_empty()
+        {
+            return build(element);
+        }
+        // Bindings of one node run together and in the order they were
+        // added, so the host's sit between taking the template's styles off
+        // and putting them back on.
+        let layers = Arc::new(Layers::default());
+        let element = element.prop::<Arc<Layers>, StylesOff>(signal(Arc::clone(&layers)));
+        let env = self.env.clone();
+        let own = Arc::clone(&self.element);
+        build(element).prop::<Layered, StylesOn>(PropSource::Dyn(Box::new(move || Layered {
+            template: Arc::clone(&env.template),
+            matched: match &own.style {
+                ElementStyle::Fixed(matched) => Arc::clone(matched),
+                ElementStyle::Bound { .. } => env.matched(),
+            },
+            layers: Arc::clone(&layers),
+        })))
+    }
+}
+
+/// What lies under the template's styles on one node of a host component.
+#[derive(Default)]
+struct Layers(Mutex<Option<(Arc<LayoutStyle>, Matched)>>);
+
+impl Layers {
+    fn get(&self) -> MutexGuard<'_, Option<(Arc<LayoutStyle>, Matched)>> {
+        // Holds one assignment at a time: a panic leaves nothing half done.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Clone)]
+struct Layered {
+    template: Arc<Compiled>,
+    matched: Matched,
+    layers: Arc<Layers>,
+}
+
+/// Puts back the layout the host left before the template's styles.
+struct StylesOff;
+
+impl<C: StyledComponent> FieldWrite<C, Arc<Layers>> for StylesOff {
+    const FIELD: &'static str = "style.layout";
+
+    fn write(target: &mut C, layers: Arc<Layers>) {
+        if let Some((under, _)) = &*layers.get() {
+            target.node_style_mut().layout = Arc::clone(under);
+        }
+    }
+
+    /// Alone it changes nothing: [`StylesOn`] always follows.
+    fn differs(_: &C, _: &Arc<Layers>) -> bool {
+        false
+    }
+}
+
+/// Lays the template's styles over what the host's bindings left.
+struct StylesOn;
+
+impl<C: StyledComponent> FieldWrite<C, Layered> for StylesOn {
+    const FIELD: &'static str = "style.layout";
+
+    fn write(target: &mut C, value: Layered) {
+        let under = Arc::clone(&target.node_style().layout);
+        target.node_style_mut().layout = value.template.styles.layout(&under, &value.matched);
+        *value.layers.get() = Some((under, value.matched));
+    }
+
+    /// Other rules. A change of the host's own bindings shows in those.
+    fn differs(_: &C, value: &Layered) -> bool {
+        value
+            .layers
+            .get()
+            .as_ref()
+            .is_none_or(|(_, matched)| *matched != value.matched)
     }
 }
 
@@ -127,7 +214,10 @@ fn coerce(kind: &AttrKind, value: Val<'_>) -> Result<Value, &'static str> {
     match kind {
         AttrKind::Json => Ok(value.into_json()),
         AttrKind::Text => text_of(&value)
-            .map(|text| Value::String(text.into_owned()))
+            .map(|text| {
+                let end = text.floor_char_boundary(MAX_TEXT_BYTES);
+                Value::String(text[..end].to_owned())
+            })
             .ok_or("the attribute takes text"),
         AttrKind::Number => value
             .as_number()
@@ -147,7 +237,7 @@ fn coerce(kind: &AttrKind, value: Val<'_>) -> Result<Value, &'static str> {
     }
 }
 
-/// The template's rules for an element, written over the layout the element
+/// The template's rules for one of its own elements, written over the layout the element
 /// was built with.
 #[derive(Clone)]
 struct Composed {
@@ -198,7 +288,7 @@ where
             matched: Arc::clone(matched),
             base: None,
         }),
-        ElementStyle::Bound => {
+        ElementStyle::Bound { .. } => {
             let env = env.clone();
             let base = Arc::new(OnceLock::new());
             PropSource::Dyn(Box::new(move || Composed {

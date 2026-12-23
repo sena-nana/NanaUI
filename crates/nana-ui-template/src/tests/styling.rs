@@ -25,7 +25,7 @@ fn styled(markup: &str, css: &str) -> Template {
 fn paddings(stage: &Stage, mounted: &MountedTemplate) -> Vec<(String, f32)> {
     let world = stage.document.context().world();
     stage
-        .nodes(mounted.roots()[0])
+        .shown(mounted)
         .into_iter()
         .filter_map(|id| {
             let text = world.text(id).filter(|text| !text.is_empty())?;
@@ -81,20 +81,28 @@ fn rules_cascade() {
 fn a_selector_reaches_through_any_number_of_levels() {
     let deep = format!(
         "{}<Text class=\"x\">t</Text>{}",
-        "<Column class=\"a\">".repeat(31),
-        "</Column>".repeat(31)
+        "<Column class=\"a\">".repeat(11),
+        "</Column>".repeat(11)
     );
     let chain = |parts: usize, with: &str| {
         format!("{}.x {{ padding: 1px }}", format!(".a{with}").repeat(parts))
     };
-    assert_eq!(padding_of(&deep, &chain(31, " ")), 1.0);
-    assert_eq!(padding_of(&deep, &chain(31, " > ")), 1.0);
-    assert_eq!(padding_of(&deep, &chain(32, " ")), 0.0);
-    // The classic trap for a matcher that tries places one by one.
-    assert_eq!(padding_of(&deep, &format!(".b {}", chain(30, " "))), 0.0);
+    assert_eq!(padding_of(&deep, &chain(3, " ")), 1.0);
+    assert_eq!(padding_of(&deep, &chain(3, " > ")), 1.0);
+    assert_eq!(padding_of(&deep, &format!(".b {}", chain(2, " "))), 0.0);
     assert_eq!(
-        padding_of(&deep, &format!(".a > .b {}", chain(28, " "))),
+        padding_of(&deep, &format!(".a > .b {}", chain(1, " "))),
         0.0
+    );
+    // `.o` is the parent of the second level only: a `.a` between must be
+    // found further in, not at the first place that fits.
+    let mixed = "<Column class=\"o\"><Column class=\"a\"><Column class=\"a\">\
+                 <Column class=\"b\"><Text class=\"x\">t</Text></Column>\
+                 </Column></Column></Column>";
+    assert_eq!(
+        padding_of(mixed, ".o > .a .x { padding: 1px }"),
+        1.0,
+        "the nearest `.a` is not the child of `.o`"
     );
 }
 
@@ -139,7 +147,7 @@ fn styles_reach_layout_and_paint() {
     );
     let mut stage = Stage::new();
     let mounted = stage.mount(&template, json!({}));
-    let nodes = stage.nodes(mounted.roots()[0]);
+    let nodes = stage.shown(&mounted);
     let world = stage.document.context().world();
     let card = world.layout_box(nodes[0]).unwrap();
     assert_eq!((card.width, card.height), (120.0, 60.0));
@@ -160,7 +168,7 @@ fn theme_switches_are_followed() {
     let mut stage = Stage::new();
     stage.theme(ThemeAppearance::Dark);
     let mounted = stage.mount(&template, json!({}));
-    let id = stage.nodes(mounted.roots()[0])[1];
+    let id = stage.shown(&mounted)[1];
     let colors = |stage: &Stage| {
         let world = stage.document.context().world();
         let style = world.computed_style(id).unwrap();
@@ -208,7 +216,7 @@ fn instances_share_layouts_and_release_them() {
     let mounts: Vec<_> = (0..3).map(|_| stage.mount(&template, json!({}))).collect();
     let layouts: Vec<_> = mounts
         .iter()
-        .map(|mounted| layout(&stage, stage.nodes(mounted.roots()[0])[1]))
+        .map(|mounted| layout(&stage, stage.shown(mounted)[1]))
         .collect();
     assert!(
         layouts
@@ -232,7 +240,7 @@ fn reloading_does_not_pile_up_layouts() {
             let css = format!(".a {{ padding: {}px; color: var(--text) }}", round % 1000);
             let template = styled("<Column><Text class=\"a\">1</Text></Column>", &css);
             let mounted = stage.mount(&template, json!({}));
-            let id = stage.nodes(mounted.roots()[0])[1];
+            let id = stage.shown(&mounted)[1];
             weak.push(Arc::downgrade(&layout(&stage, id)));
             stage.unmount(mounted);
         }
@@ -252,10 +260,10 @@ fn reloading_does_not_pile_up_layouts() {
 fn extreme_sizes_stay_finite() {
     let mut stage = Stage::new();
     let mut nested = |declarations: &str| {
-        let depth = 31;
+        let depth = 11;
         let source = format!(
             "<template>{}<Text class=\"a\">x</Text>{}</template>\
-             <style>.a {{ position: relative; {declarations} }}</style>",
+             <style>.a {{ {declarations} }}</style>",
             "<Column class=\"a\">".repeat(depth),
             "</Column>".repeat(depth),
         );
@@ -295,8 +303,8 @@ fn extreme_sizes_stay_finite() {
         "inset",
     ];
     let values = [
-        "10000px", "200%", "10000em", "10000rem", "10000vw", "-10000px", "-200%", "-10000em",
-        "10000", "0.00001", "0", "-10000",
+        "2000px", "200px", "100px", "100%", "20em", "12.5rem", "5em", "-1em", "1000", "10", "0.1",
+        "0.00001", "0", "-1000",
     ];
     let mut accepted = 0;
     for property in properties {
@@ -307,16 +315,47 @@ fn extreme_sizes_stay_finite() {
     assert!(accepted > 100, "only {accepted} accepted");
     // Everything that multiplies, at once.
     for together in [
-        "width: 200%; padding: 200%; margin: -200%; min-height: 200%",
-        "width: 200%; padding: 200%; margin: 200%; height: 200%; left: 200%; border-width: 10000px",
-        "font-size: 10000em; width: 10000em; padding: 10000em; margin: -10000em; line-height: 10000",
-        "flex: 10000 10000 200%; padding: 200%; aspect-ratio: 10000; width: 200%",
-        "aspect-ratio: 0.00001; width: 200%; margin: -200%; gap: 200%",
+        "width: 100%; padding: 2000px; margin: 2000px; min-height: 2000px",
+        "font-size: 200px; width: 20em; padding: 20em; margin: 20em; gap: 20em; line-height: 10",
+        "position: relative; left: 100%; top: 2000px; border-width: 2000px; height: 100%",
+        "flex: 1000 1000 100%; padding: 20em; aspect-ratio: 10; width: 100%",
+        "aspect-ratio: 0.1; width: 100%; margin: 20em; gap: 2000px",
     ] {
         assert!(nested(together), "{together}");
     }
-    for value in ["10001px", "1e999px", "201%", "-1e30%", "1e300"] {
-        assert!(!nested(&format!("width: {value}")), "{value}");
+    for refused in [
+        "width: 2001px",
+        "width: 1e999px",
+        "width: 101%",
+        "width: 20.1em",
+        "width: 10vw",
+        "width: 1in",
+        "width: -1px",
+        "font-size: 201px",
+        "font-size: 13rem",
+        "font-size: 1em",
+        "font-size: 120%",
+        "font-size: larger",
+        "font-size: 0",
+        "margin: 5%",
+        "margin: -1px",
+        "margin-left: -0.1em",
+        "padding: 1px 5%",
+        "min-width: 100%",
+        "min-height: 1%",
+        "gap: 10%",
+        "left: -1px",
+        "inset: 0 -4px",
+        "z-index: 11",
+        "z-index: -1",
+        "aspect-ratio: 1 / 11",
+        "aspect-ratio: 1 / 0",
+        "aspect-ratio: 0",
+        "align-items: baseline",
+        "align-self: last baseline",
+        "letter-spacing: -30px",
+    ] {
+        assert!(!nested(refused), "{refused}");
     }
 }
 
@@ -437,8 +476,12 @@ fn no_accepted_value_is_kept_for_good() {
                 continue;
             };
             accepted += 1;
-            let mounted = stage.mount(&template, json!({}));
-            let layout = format!("{:?}", layout(&stage, mounted.roots()[0]));
+            let parent = stage.parent;
+            let mounted = template
+                .mount(stage.document.context_mut(), parent, json!({}))
+                .unwrap_or_else(|error| panic!("{property}: {value}: {error}"));
+            stage.settle();
+            let layout = format!("{:?}", layout(&stage, stage.shown(&mounted)[0]));
             assert!(
                 !layout.contains("ThemePair") && !layout.contains("Calc("),
                 "{property}: {value} gives {layout}"

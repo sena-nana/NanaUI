@@ -212,7 +212,6 @@ fn styles() {
         ".a { width: clamp(1px, 2%, 3px) }",
         ".a { color: light-dark(red, blue) }",
         ".a { color: color-mix(in srgb, var(--accent), white) }",
-        ".a { color: color-mix(in srgb, accent 20%, white) }",
         ".a { color: color-mix(in srgb, var(--accent) 20%, var(--text) 20%) }",
         ".a { color: color-mix(in srgb, color-mix(in srgb, var(--accent), transparent), red) }",
         ".a { color: theme(text) }",

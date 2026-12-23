@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::expr::{Expr, Local, Locals, Scope, Val, evaluate, text_of};
 use crate::limits::MAX_TEXT_BYTES;
 use crate::node::{Element, TextPart, TextRun};
-use crate::style::{Level, Matched};
+use crate::style::{ClassId, Level, Matched};
 use crate::template::Compiled;
 
 /// The data, loop rows and classes around one place of one instance. Cheap
@@ -32,7 +32,7 @@ pub(crate) struct Row {
 pub(crate) struct ClassPath {
     pub outer: Option<Arc<ClassPath>>,
     pub element: Arc<Element>,
-    pub bound: Option<Computed<String>>,
+    pub bound: Option<Computed<Vec<ClassId>>>,
 }
 
 impl Env {
@@ -54,6 +54,11 @@ impl Env {
         inner: Option<&Local>,
         use_value: impl FnOnce(Val<'_>) -> R,
     ) -> R {
+        // A host may keep a component's attribute longer than the instance.
+        let gone = || self.data.defined_at().is_none();
+        if (expr.reads_data || expr.reads_locals) && gone() {
+            return use_value(Val::Null);
+        }
         let data = expr.reads_data.then(|| self.data.get());
         let mut rows = Vec::new();
         if expr.reads_locals {
@@ -102,13 +107,21 @@ impl Env {
     }
 
     /// The classes `expr` gives now.
-    pub fn class(&self, expr: &Expr) -> String {
+    pub fn classes(&self, expr: &Expr) -> Vec<ClassId> {
         self.eval(expr, |value| match value {
-            Val::Null => String::new(),
-            Val::Text(classes) => classes.into_owned(),
+            Val::Null => Vec::new(),
+            Val::Text(names) => {
+                let end = names.floor_char_boundary(MAX_TEXT_BYTES);
+                let (classes, too_many) = self.template.styles.classes(&names[..end]);
+                if too_many || end < names.len() {
+                    self.template
+                        .warn(expr, "too many classes; the last were left out");
+                }
+                classes
+            }
             _ => {
                 self.template.warn(expr, "`:class` needs text");
-                String::new()
+                Vec::new()
             }
         })
     }
@@ -118,10 +131,7 @@ impl Env {
         let mut path = Vec::new();
         let mut next = self.classes.as_ref();
         while let Some(element) = next {
-            let bound = element
-                .bound
-                .as_ref()
-                .map_or_else(String::new, Computed::get);
+            let bound = element.bound.as_ref().map_or_else(Vec::new, Computed::get);
             path.push((element, bound));
             next = element.outer.as_ref();
         }
@@ -132,6 +142,7 @@ impl Env {
                 tag: &place.element.tag,
                 fixed: &place.element.classes,
                 bound,
+                any: false,
             })
             .collect();
         self.template.styles.matching(&levels)

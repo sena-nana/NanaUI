@@ -22,7 +22,7 @@ fn shows_data_and_follows_it() {
         json!({ "asset": { "id": "a1", "fields": { "episode": 7 } } }),
     );
     assert_eq!(stage.texts(&mounted), ["image:a1", "第 7 集"]);
-    let nodes = stage.nodes(mounted.roots()[0]);
+    let nodes = stage.shown(&mounted);
 
     // The same branch keeps its nodes.
     mounted
@@ -30,7 +30,7 @@ fn shows_data_and_follows_it() {
         .unwrap();
     stage.settle();
     assert_eq!(stage.texts(&mounted), ["image:a2", "第 8 集"]);
-    assert_eq!(stage.nodes(mounted.roots()[0]), nodes);
+    assert_eq!(stage.shown(&mounted), nodes);
 
     mounted
         .update(json!({ "asset": { "id": "a2", "rating": 4 } }))
@@ -83,7 +83,7 @@ fn rows_follow_their_keys() {
     );
     let rows = |stage: &Stage| {
         let world = stage.document.context().world();
-        world.node(mounted.roots()[0]).unwrap().children
+        world.node(stage.shown(&mounted)[0]).unwrap().children
     };
     let before = rows(&stage);
     assert_eq!(
@@ -243,13 +243,13 @@ fn an_instance_stays_under_the_node_limit() {
     assert_eq!(template.node_count(&data(3, 2)), 10);
     let mut stage = Stage::new();
     let mounted = stage.mount(&template, data(3, 2));
-    assert_eq!(stage.nodes(mounted.roots()[0]).len(), 10);
+    assert_eq!(stage.shown(&mounted).len(), 10);
 
     // Refused as a whole: what is shown stays.
     let over = InstanceError::TooManyNodes { limit: 10 };
     assert_eq!(mounted.update(data(2, 9)), Err(over));
     stage.settle();
-    assert_eq!(stage.nodes(mounted.roots()[0]).len(), 10);
+    assert_eq!(stage.shown(&mounted).len(), 10);
     let parent = stage.parent;
     assert!(matches!(
         template.mount(stage.document.context_mut(), parent, data(1000, 1000)),
@@ -271,7 +271,7 @@ fn counts_what_it_mounts() {
         let mut stage = Stage::new();
         let mounted = stage.mount(&template, data.clone());
         assert_eq!(
-            stage.nodes(mounted.roots()[0]).len(),
+            stage.shown(&mounted).len(),
             template.node_count(&data),
             "{markup}"
         );

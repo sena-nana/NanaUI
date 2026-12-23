@@ -26,6 +26,8 @@ pub(crate) struct Expr {
     pub reads_data: bool,
     /// Reads a `v-for` variable.
     pub reads_locals: bool,
+    /// Bindings it counts as: long ones cost more to keep and to run.
+    pub cost: usize,
     /// Its place in the template's table of run-time warnings.
     pub site: usize,
 }
@@ -38,6 +40,7 @@ impl Expr {
             node: Node::Null,
             reads_data: false,
             reads_locals: false,
+            cost: 1,
             site: 0,
         }
     }

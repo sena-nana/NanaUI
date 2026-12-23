@@ -164,7 +164,7 @@ fn host() -> AllowList {
                     .get("asset")
                     .map(|asset| TextureSlotName::new(asset["id"].as_str().unwrap_or_default()));
                 props
-                    .style(thumbnail().decorative(true).resource(slot))
+                    .style(thumbnail(), |image| image.decorative(true).resource(slot))
                     .into_any()
             })
             .attr(Attr::json("asset").reads(["id"])),
@@ -202,6 +202,14 @@ impl Cards {
         match self {
             Self::Template(..) => "template",
             Self::Compiled(..) => "view!",
+        }
+    }
+
+    /// Nodes of one card. A template adds the container it is clipped to.
+    fn card_nodes(&self) -> usize {
+        match self {
+            Self::Template(..) => 9,
+            Self::Compiled(..) => 8,
         }
     }
 
@@ -301,6 +309,9 @@ fn drawn(cards: &Cards) -> Vec<String> {
     page.frame();
     let world = page.document.context().world();
     let mut nodes = mounted.roots().to_vec();
+    if cards.card_nodes() == 9 {
+        nodes = world.node(nodes[0]).unwrap().children;
+    }
     let mut lines = Vec::new();
     while let Some(id) = nodes.pop() {
         nodes.extend(world.node(id).unwrap().children);
@@ -336,7 +347,12 @@ fn measure_page(cards: &Cards, round: &mut Round) {
     }));
     let made = ALLOCATIONS.load(Ordering::Relaxed) - allocations;
     round.push(timed(|| page.frame()));
-    assert_eq!(page.nodes(), CARDS * 8 + 1, "{}", cards.name());
+    assert_eq!(
+        page.nodes(),
+        CARDS * cards.card_nodes() + 1,
+        "{}",
+        cards.name()
+    );
     round.push(made as f64 / CARDS as f64);
     let held = LIVE.load(Ordering::Relaxed) - live;
     round.push(held as f64 / CARDS as f64 / 1024.0);
@@ -408,7 +424,8 @@ fn measure_scroll(cards: &Cards, step: f32, round: &mut Round) {
         }));
         let shown = page.nodes();
         assert!(
-            (VIEWPORT.1 / ROW_HEIGHT * columns) as usize * 8 <= shown && shown < CARDS * 4,
+            (VIEWPORT.1 / ROW_HEIGHT * columns) as usize * cards.card_nodes() <= shown
+                && shown < CARDS * 4,
             "{shown} nodes for {} at {offset}",
             cards.name()
         );

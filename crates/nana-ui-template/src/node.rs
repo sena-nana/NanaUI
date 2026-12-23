@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use crate::allow::{AttrKind, Component};
 use crate::expr::Expr;
-use crate::style::Matched;
+use crate::limits::{BINDINGS_PER_NODE, MAX_TEXT_BYTES};
+use crate::style::{ClassId, Matched};
 
 pub(crate) enum Node {
     Element(Arc<Element>),
@@ -29,8 +30,8 @@ pub(crate) struct Repeat {
 
 pub(crate) struct Element {
     pub tag: String,
-    /// Classes from `class`.
-    pub classes: Vec<String>,
+    /// Classes from `class`, sorted.
+    pub classes: Vec<ClassId>,
     /// Classes from `:class`.
     pub bound_class: Option<Expr>,
     pub style: ElementStyle,
@@ -42,7 +43,8 @@ pub(crate) enum ElementStyle {
     /// Known from the file alone.
     Fixed(Matched),
     /// Depends on a `:class`, its own or one further out.
-    Bound,
+    /// Trying them costs as much as `cost` bindings.
+    Bound { cost: usize },
 }
 
 pub(crate) enum Kind {
@@ -90,35 +92,189 @@ pub(crate) enum AttrSource {
     Bound(Expr),
 }
 
+/// What something takes of an instance's limits.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Cost {
+    pub nodes: usize,
+    pub bindings: usize,
+    /// Bytes shown.
+    pub text: usize,
+}
+
+impl Cost {
+    /// The limits of an instance.
+    pub fn limit(nodes: usize, text: usize) -> Self {
+        Self {
+            nodes,
+            bindings: nodes.saturating_mul(BINDINGS_PER_NODE),
+            text,
+        }
+    }
+
+    pub fn within(self, limit: Self) -> bool {
+        self.nodes <= limit.nodes && self.bindings <= limit.bindings && self.text <= limit.text
+    }
+
+    fn bindings(bindings: usize) -> Self {
+        Self {
+            bindings,
+            ..Self::default()
+        }
+    }
+
+    fn zip(self, other: Self, with: fn(usize, usize) -> usize) -> Self {
+        Self {
+            nodes: with(self.nodes, other.nodes),
+            bindings: with(self.bindings, other.bindings),
+            text: with(self.text, other.text),
+        }
+    }
+}
+
+impl std::ops::Add for Cost {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        self.zip(other, usize::saturating_add)
+    }
+}
+
+/// The least and the most something costs, whatever the data. `None` when
+/// there is no most.
+pub(crate) type Span = (Cost, Option<Cost>);
+
+fn both((least, most): Span, (more_least, more_most): Span) -> Span {
+    (least + more_least, most.zip(more_most).map(|(a, b)| a + b))
+}
+
+/// What a `v-if` chain costs besides the branch shown: its conditions stay,
+/// whether one holds or not.
+pub(crate) fn choice_cost(branches: &[Branch]) -> Cost {
+    let tests = branches.iter().filter_map(|branch| branch.test.as_ref());
+    Cost::bindings(1 + tests.map(|test| test.cost).sum::<usize>())
+}
+
+impl Repeat {
+    /// The loop itself, without rows.
+    pub fn own_cost(&self) -> Cost {
+        Cost::bindings(1 + self.list.cost)
+    }
+
+    /// Each row, without its element.
+    pub fn row_cost(&self) -> Cost {
+        Cost::bindings(self.key.cost)
+    }
+}
+
 impl Node {
-    /// The most nodes this can become, or `None` when that is up to the
-    /// data.
-    pub fn most(&self) -> Option<usize> {
+    fn span(&self) -> Span {
         match self {
-            Self::Element(element) => element.most(),
-            Self::Choice(branches) => branches
-                .iter()
-                .map(|branch| branch.element.most())
-                .try_fold(0, |most, branch| Some(most.max(branch?))),
-            Self::Repeat(_) => None,
+            Self::Element(element) => element.span(),
+            Self::Choice(branches) => {
+                let own = choice_cost(branches);
+                let mut least: Option<Cost> = None;
+                let mut most = Some(Cost::default());
+                for branch in branches.iter() {
+                    let (low, high) = branch.element.span();
+                    least = Some(least.map_or(low, |least| least.zip(low, usize::min)));
+                    most = most.zip(high).map(|(a, b)| a.zip(b, usize::max));
+                }
+                // Without `v-else` it may show nothing.
+                if branches.last().is_none_or(|last| last.test.is_some()) {
+                    least = None;
+                }
+                both((own, Some(own)), (least.unwrap_or_default(), most))
+            }
+            Self::Repeat(repeat) => (repeat.own_cost(), None),
+        }
+    }
+}
+
+impl TextRun {
+    /// Bytes written in the file.
+    pub fn literal_bytes(&self) -> usize {
+        self.0
+            .iter()
+            .map(|part| match part {
+                TextPart::Literal(text) => text.len(),
+                TextPart::Value(_) => 0,
+            })
+            .sum()
+    }
+
+    fn bindings(&self) -> usize {
+        self.0
+            .iter()
+            .map(|part| match part {
+                TextPart::Literal(_) => 0,
+                TextPart::Value(expr) => expr.cost,
+            })
+            .sum()
+    }
+
+    fn span(&self) -> (usize, usize) {
+        let least = self.literal_bytes();
+        let varies = |part: &TextPart| matches!(part, TextPart::Value(_));
+        let most = if self.0.iter().any(varies) {
+            MAX_TEXT_BYTES
+        } else {
+            least
+        };
+        (least.min(MAX_TEXT_BYTES), most.min(MAX_TEXT_BYTES))
+    }
+}
+
+impl AttrValue {
+    fn text_span(&self) -> (usize, usize) {
+        match (&self.kind, &self.source) {
+            (AttrKind::Text, AttrSource::Fixed(value)) => {
+                let bytes = value.as_str().map_or(0, str::len);
+                (bytes, bytes)
+            }
+            (AttrKind::Text, AttrSource::Bound(_)) => (0, MAX_TEXT_BYTES),
+            _ => (0, 0),
         }
     }
 }
 
 impl Element {
-    /// Nodes this element is itself, its children not counted.
-    pub fn own_nodes(&self) -> usize {
+    /// What this element takes itself, its children and texts that depend on
+    /// data not counted.
+    pub fn own_cost(&self) -> Cost {
+        let class = self.bound_class.as_ref().map_or(0, |class| class.cost);
+        let style = match self.style {
+            ElementStyle::Fixed(_) => 0,
+            ElementStyle::Bound { cost } => cost,
+        };
+        let mut cost = Cost {
+            nodes: 1,
+            bindings: class + style,
+            text: 0,
+        };
         match &self.kind {
-            Kind::Component(component, _) => component.nodes,
-            Kind::Inline(pieces) => {
-                // Inside text a choice or a loop needs a box of its own.
-                1 + pieces
-                    .iter()
-                    .filter(|piece| matches!(piece, Piece::Node(Node::Choice(_) | Node::Repeat(_))))
-                    .count()
+            Kind::Component(component, attrs) => {
+                cost.nodes = component.nodes;
+                for attr in attrs {
+                    if let AttrSource::Bound(expr) = &attr.source {
+                        cost.bindings += expr.cost;
+                    }
+                }
             }
-            Kind::Column(_) | Kind::Row(_) | Kind::Text(_) => 1,
+            Kind::Inline(pieces) => {
+                for piece in pieces {
+                    match piece {
+                        // Inside text a choice or a loop needs a box of its
+                        // own.
+                        Piece::Node(Node::Choice(_) | Node::Repeat(_)) => cost.nodes += 1,
+                        Piece::Node(Node::Element(_)) => {}
+                        Piece::Text(run) => cost.bindings += run.bindings(),
+                    }
+                }
+            }
+            Kind::Text(run) => cost.bindings += run.bindings(),
+            Kind::Column(_) | Kind::Row(_) => {}
         }
+        cost
     }
 
     /// The nodes inside.
@@ -136,9 +292,38 @@ impl Element {
         }
     }
 
-    pub fn most(&self) -> Option<usize> {
+    /// The texts this element shows itself.
+    pub fn runs(&self) -> Vec<&TextRun> {
+        match &self.kind {
+            Kind::Text(run) => vec![run],
+            Kind::Inline(pieces) => pieces
+                .iter()
+                .filter_map(|piece| match piece {
+                    Piece::Text(run) => Some(&**run),
+                    Piece::Node(_) => None,
+                })
+                .collect(),
+            Kind::Column(_) | Kind::Row(_) | Kind::Component(..) => Vec::new(),
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        let attrs = match &self.kind {
+            Kind::Component(_, attrs) => attrs.as_slice(),
+            _ => &[],
+        };
+        let texts = self.runs().into_iter().map(TextRun::span);
+        let (least, most) = texts
+            .chain(attrs.iter().map(AttrValue::text_span))
+            .fold((0, 0), |(a, b), (least, most)| (a + least, b + most));
+        let own = |text| Cost {
+            text,
+            ..self.own_cost()
+        };
         self.children()
             .into_iter()
-            .try_fold(self.own_nodes(), |sum, child| Some(sum + child.most()?))
+            .fold((own(least), Some(own(most))), |sum, child| {
+                both(sum, child.span())
+            })
     }
 }

@@ -613,7 +613,7 @@ mounted.update(json!({ "asset": { "name": "New cover" } }))?;
 mounted.unmount(cx)?;
 ```
 
-Any number of instances share one parse. The styles apply to the template alone, follow theme switches, and leave nothing behind once the last instance and the template are released. Do not use it for an application's own views: its expressions are evaluated again whenever the data changes, so updates are somewhat slower than with `view!`; fewer styles are available; and a misspelt field name just gives nothing. The [crate's README](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.md) lists everything a template may hold, and the limits.
+Any number of instances share one parse. Each shows in a container that clips it, so it paints only inside its own place. The styles apply to the template alone, follow theme switches, and leave nothing behind once the last instance and the template are released. Do not use it for an application's own views: its expressions are evaluated again whenever the data changes, so updates are somewhat slower than with `view!`; fewer styles are available; and a misspelt field name just gives nothing. The [crate's README](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.md) lists everything a template may hold, and the limits.
 
 ## Control-level tree shaking (on-demand registration)
 

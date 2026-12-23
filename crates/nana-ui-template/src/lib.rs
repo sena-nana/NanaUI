@@ -12,7 +12,7 @@
 //! allow.component(
 //!     Component::new("AssetImage", |props| {
 //!         let slot = props.get("asset").map(|asset| slot_name(asset));
-//!         props.style(thumbnail().resource(slot)).into_any()
+//!         props.style(thumbnail(), |image| image.resource(slot)).into_any()
 //!     })
 //!     .attr(Attr::json("asset").reads(["id"])),
 //! )?;

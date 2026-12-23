@@ -10,10 +10,10 @@ use crate::allow::AllowList;
 use crate::compile::{Notes, compile};
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Findings, Positions};
 use crate::expr::Expr;
-use crate::instance::{InstanceError, MountError, MountedTemplate, count_nodes, mount};
+use crate::instance::{InstanceError, MountError, MountedTemplate, cost, mount};
 use crate::limits::Limits;
 use crate::markup;
-use crate::node::{Element, ElementStyle, Kind, Node, Piece};
+use crate::node::{Cost, Element, ElementStyle, Kind, Node, Piece};
 use crate::paths::{DataPath, collapse};
 use crate::style::Styles;
 
@@ -24,8 +24,8 @@ pub(crate) struct Compiled {
     /// Whether any element's rules depend on a `:class`.
     pub follows_classes: bool,
     paths: Vec<DataPath>,
-    max_nodes: usize,
-    /// Whether an instance may go over `max_nodes`, given the data for it.
+    limit: Cost,
+    /// Whether an instance may go over `limit`, given the data for it.
     may_exceed: bool,
     sites: Vec<Site>,
     warnings: Mutex<Vec<Diagnostic>>,
@@ -58,14 +58,29 @@ impl Compiled {
         }
     }
 
-    /// Refuse data that would show more nodes than the limit allows.
+    /// Refuse data that would cost more than an instance may.
     pub fn check(&self, data: &Value) -> Result<(), InstanceError> {
-        if self.may_exceed && count_nodes(&self.root, data, self.max_nodes) > self.max_nodes {
-            return Err(InstanceError::TooManyNodes {
-                limit: self.max_nodes,
-            });
+        if !self.may_exceed {
+            return Ok(());
         }
-        Ok(())
+        match exceeded(cost(&self.root, data, self.limit), self.limit) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The first limit `cost` goes over.
+fn exceeded(cost: Cost, limit: Cost) -> Option<InstanceError> {
+    if cost.nodes > limit.nodes {
+        Some(InstanceError::TooManyNodes { limit: limit.nodes })
+    } else if cost.bindings > limit.bindings {
+        let limit = limit.bindings;
+        Some(InstanceError::TooManyBindings { limit })
+    } else if cost.text > limit.text {
+        Some(InstanceError::TooMuchText { limit: limit.text })
+    } else {
+        None
     }
 }
 
@@ -108,15 +123,15 @@ impl Template {
             &styles,
             &mut findings,
         );
-        let most = root.as_ref().and_then(|root| root.most());
-        if let (Some(root), Some(most)) = (&root, most)
-            && root_always_exceeds(root, most, limits.nodes)
-        {
-            let limit = limits.nodes;
+        let limit = Cost::limit(limits.nodes, limits.text_bytes);
+        let (least, most) = root
+            .as_ref()
+            .map_or_else(Default::default, |root| root.span());
+        if let Some(error) = exceeded(least, limit) {
             findings.push(
                 0,
                 DiagnosticKind::Limit,
-                format!("the template always shows more than {limit} nodes"),
+                format!("no data can fit the template: {error}"),
             );
         }
         let root = match root {
@@ -128,8 +143,8 @@ impl Template {
             root,
             styles,
             paths: collapse(paths),
-            max_nodes: limits.nodes,
-            may_exceed: most.is_none_or(|most| most > limits.nodes),
+            limit,
+            may_exceed: most.is_none_or(|most| !most.within(limit)),
             sites: place(source, &sites),
             warnings: Mutex::default(),
         })))
@@ -156,7 +171,12 @@ impl Template {
     /// How many nodes `data` would show, counted up to one more than the
     /// template's limit.
     pub fn node_count(&self, data: &Value) -> usize {
-        count_nodes(&self.0.root, data, self.0.max_nodes)
+        let limit = Cost {
+            nodes: self.0.limit.nodes,
+            bindings: usize::MAX,
+            text: usize::MAX,
+        };
+        cost(&self.0.root, data, limit).nodes
     }
 
     /// Show `data` as the last child of `parent`. Inside a view, make an
@@ -181,18 +201,6 @@ impl std::fmt::Debug for Template {
     }
 }
 
-/// Whether no data could bring the template under `limit`: it is over, and
-/// has no `v-if` that could leave something out.
-fn root_always_exceeds(root: &Element, most: usize, limit: usize) -> bool {
-    fn chooses(element: &Element) -> bool {
-        element.children().into_iter().any(|node| match node {
-            Node::Element(child) => chooses(child),
-            Node::Choice(_) | Node::Repeat(_) => true,
-        })
-    }
-    most > limit && !chooses(root)
-}
-
 /// Whether anything in `element` waits for a `:class` to know its rules.
 fn follows_classes(element: &Element) -> bool {
     let inside = |node: &Node| match node {
@@ -202,7 +210,7 @@ fn follows_classes(element: &Element) -> bool {
             .any(|branch| follows_classes(&branch.element)),
         Node::Repeat(repeat) => follows_classes(&repeat.element),
     };
-    matches!(element.style, ElementStyle::Bound)
+    matches!(element.style, ElementStyle::Bound { .. })
         || match &element.kind {
             Kind::Column(nodes) | Kind::Row(nodes) => nodes.iter().any(inside),
             Kind::Inline(pieces) => pieces

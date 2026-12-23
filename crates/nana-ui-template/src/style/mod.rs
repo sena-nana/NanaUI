@@ -27,14 +27,18 @@ use nana_ui_runtime::LayoutStyle;
 
 use crate::allow::AllowList;
 use crate::diagnostic::{DiagnosticKind, Findings};
-use crate::limits::Limits;
+use crate::limits::{Limits, MAX_CLASSES, MAX_DECLARATIONS};
 
-pub(crate) use select::Level;
 use select::Selector;
+pub(crate) use select::{ClassId, Level};
 
 /// Composed layouts kept per template. A `:class` built from data could
 /// otherwise add one per value ever seen.
 const MAX_CACHED_LAYOUTS: usize = 1024;
+
+/// Starting layouts remembered per match. A host may give a component a
+/// starting layout that changes all the time.
+const MAX_CACHED_BASES: usize = 8;
 
 /// The declarations of one rule that share an importance, in the order they
 /// apply.
@@ -63,10 +67,15 @@ type LayoutCache = HashMap<Matched, Vec<(Arc<LayoutStyle>, Arc<LayoutStyle>)>>;
 pub(crate) struct Styles {
     /// Two per rule: its normal declarations, then its `!important` ones.
     blocks: Vec<Block>,
+    /// For each rule, the first property that has no place inside a line of
+    /// text, if it sets one.
+    not_inline: Vec<Option<String>>,
     entries: Vec<Entry>,
     /// Entries by the class or element name their last part needs, so an
     /// element looks only at rules that could apply to it.
-    by_class: HashMap<String, Vec<u32>>,
+    by_class: Vec<Vec<u32>>,
+    /// Numbers of the class names selectors mention.
+    class_ids: HashMap<String, ClassId>,
     by_tag: HashMap<String, Vec<u32>>,
     anywhere: Vec<u32>,
     cache: Mutex<LayoutCache>,
@@ -97,7 +106,8 @@ impl Styles {
                 findings,
             };
             if !sheet.read(&mut styles) {
-                break;
+                // Refused and half read: nothing should match against it.
+                return Self::default();
             }
         }
         styles
@@ -125,13 +135,11 @@ impl Styles {
         let Some(element) = path.last() else {
             return Arc::default();
         };
-        let mut candidates: Vec<u32> = self.anywhere.clone();
-        candidates.extend(self.by_tag.get(element.tag).into_iter().flatten());
-        for class in element.classes() {
-            candidates.extend(self.by_class.get(class).into_iter().flatten());
-        }
         let mut rules: Vec<(u32, Specificity)> = Vec::new();
-        for entry in candidates.into_iter().map(|at| &self.entries[at as usize]) {
+        let candidates = self
+            .candidates(element.tag, element.fixed)
+            .chain(self.of_classes(element.bound));
+        for entry in candidates.map(|at| &self.entries[at as usize]) {
             if entry.selector.matches(path) {
                 rules.push((entry.rule, entry.specificity));
             }
@@ -148,6 +156,64 @@ impl Styles {
                 .filter(|block| !self.blocks[*block as usize].ops.is_empty())
         };
         important(0).chain(important(1)).collect()
+    }
+
+    fn of_classes(&self, classes: &[ClassId]) -> impl Iterator<Item = u32> {
+        classes
+            .iter()
+            .flat_map(|class| &self.by_class[*class as usize])
+            .copied()
+    }
+
+    /// Selectors that could apply to an element with this name and classes.
+    fn candidates(&self, tag: &str, classes: &[ClassId]) -> impl Iterator<Item = u32> {
+        self.anywhere
+            .iter()
+            .chain(self.by_tag.get(tag).into_iter().flatten())
+            .copied()
+            .chain(self.of_classes(classes))
+    }
+
+    /// How many selectors [`Self::matching`] tries for an element. `any`
+    /// when its classes come from data and could be any.
+    pub fn tries(&self, tag: &str, classes: &[ClassId], any: bool) -> usize {
+        if any {
+            self.entries.len()
+        } else {
+            self.candidates(tag, classes).count()
+        }
+    }
+
+    /// The numbers of the classes in `names`, sorted, and whether some were
+    /// left out because there are too many.
+    pub fn classes(&self, names: &str) -> (Vec<ClassId>, bool) {
+        let mut cut = false;
+        let mut seen: Vec<&str> = Vec::new();
+        for name in names.split_whitespace() {
+            if seen.contains(&name) {
+                continue;
+            }
+            if seen.len() == MAX_CLASSES {
+                cut = true;
+                break;
+            }
+            seen.push(name);
+        }
+        let mut ids: Vec<ClassId> = seen
+            .into_iter()
+            .filter_map(|name| self.class_ids.get(name).copied())
+            .collect();
+        ids.sort_unstable();
+        (ids, cut)
+    }
+
+    /// A property that could reach the last of `path` and has no place
+    /// inside a line of text.
+    pub fn not_inline(&self, path: &[Level<'_>]) -> Option<&str> {
+        self.entries.iter().find_map(|entry| {
+            let property = self.not_inline[entry.rule as usize].as_deref()?;
+            entry.selector.matches(path).then_some(property)
+        })
     }
 
     /// `base` with the matched blocks applied. The same pair of arguments
@@ -171,11 +237,16 @@ impl Styles {
             apply_style_ops(&mut layout, &self.blocks[*block as usize].ops);
         }
         let layout = Arc::new(layout);
-        if cache.len() < MAX_CACHED_LAYOUTS {
-            cache
-                .entry(Arc::clone(matched))
-                .or_default()
-                .push((Arc::clone(base), Arc::clone(&layout)));
+        let room = cache.len() < MAX_CACHED_LAYOUTS;
+        let known = match cache.get_mut(matched) {
+            Some(known) => Some(known),
+            None if room => Some(cache.entry(Arc::clone(matched)).or_default()),
+            None => None,
+        };
+        if let Some(known) = known
+            && known.len() < MAX_CACHED_BASES
+        {
+            known.push((Arc::clone(base), Arc::clone(&layout)));
         }
         layout
     }
@@ -185,11 +256,21 @@ impl Styles {
         self.cache.lock().unwrap().len()
     }
 
+    fn class_id(&mut self, name: &str) -> ClassId {
+        if let Some(id) = self.class_ids.get(name) {
+            return *id;
+        }
+        let id = self.by_class.len() as ClassId;
+        self.by_class.push(Vec::new());
+        self.class_ids.insert(name.to_owned(), id);
+        id
+    }
+
     fn index(&mut self, selector: Selector, specificity: Specificity, rule: u32) {
         let at = self.entries.len() as u32;
         let (tag, class) = selector.subject();
         match (class, tag) {
-            (Some(class), _) => self.by_class.entry(class.to_owned()).or_default().push(at),
+            (Some(class), _) => self.by_class[class as usize].push(at),
             (None, Some(tag)) => self.by_tag.entry(tag.to_owned()).or_default().push(at),
             (None, None) => self.anywhere.push(at),
         }
@@ -261,17 +342,28 @@ impl SheetReader<'_> {
                     self.over(selector.span, format!("more than {limit} selectors"));
                     return false;
                 }
-                match Selector::new(selector) {
+                match Selector::new(selector, &mut |name| styles.class_id(name)) {
                     Ok(checked) => styles.index(checked, selector.specificity(), number),
                     Err(reason) => self.refuse(selector.span, reason),
                 }
             }
+            if items.len() > MAX_DECLARATIONS {
+                self.over(
+                    rule.span,
+                    format!("a rule has at most {MAX_DECLARATIONS} declarations"),
+                );
+                return false;
+            }
+            let mut not_inline = None;
             let mut normal = Vec::new();
             let mut important = Vec::new();
             for item in items {
                 match item {
                     StyleBlockItem::Declaration(declaration) => {
                         if let Some(declaration) = self.declaration(declaration) {
+                            if not_inline.is_none() && !check::fits_inline(&declaration) {
+                                not_inline = Some(declaration.name.clone());
+                            }
                             if declaration.important {
                                 important.push(declaration);
                             } else {
@@ -284,6 +376,7 @@ impl SheetReader<'_> {
                     }
                 }
             }
+            styles.not_inline.push(not_inline);
             for declarations in [normal, important] {
                 let block = self.compile(&declarations);
                 styles.blocks.push(block);
@@ -309,6 +402,14 @@ impl SheetReader<'_> {
                 self.base + span.start,
                 DiagnosticKind::UnknownVariable,
                 format!("`{}` is not a variable the host provides", short(name)),
+            );
+            return None;
+        }
+        if let Some((span, name)) = check::role_name(&declaration.value) {
+            self.findings.push(
+                self.base + span.start,
+                DiagnosticKind::UnknownVariable,
+                format!("`{name}` is a colour of the theme; use a variable the host provides"),
             );
             return None;
         }

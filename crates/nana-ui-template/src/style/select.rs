@@ -2,32 +2,43 @@
 
 use nana_ui_css::{Combinator, ComplexSelector, CompoundSelector, TypeSelector};
 
+use crate::limits::MAX_SELECTOR_PARTS;
+
+/// Number of a class name some selector mentions. Names no selector
+/// mentions have none: they cannot change what matches.
+pub(crate) type ClassId = u32;
+
 /// One element on the way from the root of a template.
 pub(crate) struct Level<'a> {
     pub tag: &'a str,
-    /// Classes from `class`.
-    pub fixed: &'a [String],
-    /// Classes from `:class`, separated by spaces.
-    pub bound: &'a str,
+    /// Classes from `class`, sorted.
+    pub fixed: &'a [ClassId],
+    /// Classes from `:class`, sorted.
+    pub bound: &'a [ClassId],
+    /// Whether it may have any class at all: asks what could match some
+    /// day instead of what does.
+    pub any: bool,
 }
 
 impl Level<'_> {
-    pub fn classes(&self) -> impl Iterator<Item = &str> {
-        self.fixed
-            .iter()
-            .map(String::as_str)
-            .chain(self.bound.split_whitespace())
+    fn has(&self, class: ClassId) -> bool {
+        self.any
+            || self.fixed.binary_search(&class).is_ok()
+            || self.bound.binary_search(&class).is_ok()
     }
 }
 
 /// Conditions on one element: a name and classes.
 struct Part {
     tag: Option<String>,
-    classes: Vec<String>,
+    classes: Vec<ClassId>,
 }
 
 impl Part {
-    fn new(compound: &CompoundSelector) -> Result<Self, &'static str> {
+    fn new(
+        compound: &CompoundSelector,
+        class: &mut dyn FnMut(&str) -> ClassId,
+    ) -> Result<Self, &'static str> {
         if compound.id.is_some() || !compound.extra_ids.is_empty() {
             return Err("`#id` selectors are not available in templates; use a class");
         }
@@ -40,21 +51,28 @@ impl Part {
         if compound.nesting {
             return Err("`&` is not available in templates");
         }
+        let mut classes: Vec<ClassId> = Vec::new();
+        for name in &compound.classes {
+            let id = class(name);
+            if !classes.contains(&id) {
+                classes.push(id);
+            }
+            if classes.len() > MAX_SELECTOR_PARTS {
+                return Err("a selector can ask for at most 4 classes on one element");
+            }
+        }
         Ok(Self {
             tag: match &compound.type_sel {
                 Some(TypeSelector::Tag(tag)) => Some(tag.clone()),
                 Some(TypeSelector::Universal) | None => None,
             },
-            classes: compound.classes.clone(),
+            classes,
         })
     }
 
     fn matches(&self, level: &Level<'_>) -> bool {
         self.tag.as_deref().is_none_or(|tag| tag == level.tag)
-            && self
-                .classes
-                .iter()
-                .all(|class| level.classes().any(|found| found == class))
+            && self.classes.iter().all(|class| level.has(*class))
     }
 }
 
@@ -67,8 +85,15 @@ pub(super) struct Selector {
 }
 
 impl Selector {
-    pub fn new(selector: &ComplexSelector) -> Result<Self, &'static str> {
-        let mut parts = vec![Part::new(&selector.head)?];
+    /// `class` gives the number of a class name.
+    pub fn new(
+        selector: &ComplexSelector,
+        class: &mut dyn FnMut(&str) -> ClassId,
+    ) -> Result<Self, &'static str> {
+        if selector.rest.len() >= MAX_SELECTOR_PARTS {
+            return Err("a selector can name at most 4 elements, one inside another");
+        }
+        let mut parts = vec![Part::new(&selector.head, class)?];
         let mut direct = Vec::new();
         for (combinator, compound) in &selector.rest {
             direct.push(match combinator {
@@ -76,7 +101,7 @@ impl Selector {
                 Combinator::Descendant => false,
                 _ => return Err("sibling selectors are not available in templates"),
             });
-            parts.push(Part::new(compound)?);
+            parts.push(Part::new(compound, class)?);
         }
         let subject = parts.pop().ok_or("selector is empty")?;
         let outer = direct.into_iter().zip(parts).rev().collect();
@@ -88,10 +113,10 @@ impl Selector {
     }
 
     /// The element name and one class the subject needs.
-    pub fn subject(&self) -> (Option<&str>, Option<&str>) {
+    pub fn subject(&self) -> (Option<&str>, Option<ClassId>) {
         (
             self.subject.tag.as_deref(),
-            self.subject.classes.first().map(String::as_str),
+            self.subject.classes.first().copied(),
         )
     }
 

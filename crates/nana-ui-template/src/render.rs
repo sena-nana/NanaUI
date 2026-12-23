@@ -6,13 +6,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use nana_ui_runtime::view::{
-    AnyView, FieldWrite, IntoView, PropSource, column, computed, dynamic, each, inline_pieces,
-    progress, row, text, widget,
+    AnyView, FieldWrite, IntoView, PropSource, Signal, StyledComponent, column, computed, dynamic,
+    each, inline_pieces, progress, row, text, widget,
 };
-use nana_ui_runtime::{InlineFlow, Progress};
+use nana_ui_runtime::{InlineFlow, LayoutStyle, OverflowSpec, PositionSpec, Progress, Stack};
 use serde_json::Value;
 
 use crate::allow::{Attr, Component};
@@ -20,6 +20,33 @@ use crate::env::{ClassPath, Env, Row};
 use crate::expr::{Expr, Local, Val, text_of};
 use crate::node::{Branch, Element, Kind, Node, Piece, Repeat, TextRun};
 use crate::props::{Props, styled};
+use crate::template::Template;
+
+/// The view of an instance: the template's root in a container that keeps it
+/// in its place. The container cuts off what the template paints outside of
+/// it, and orders the template's layers among themselves instead of among
+/// the host's.
+pub(crate) fn instance(template: &Template, data: Signal<Arc<Value>>) -> AnyView {
+    static FRAME: LazyLock<Arc<LayoutStyle>> = LazyLock::new(|| {
+        let mut layout = LayoutStyle::clone(&Stack::column(0.0).node_style().layout);
+        layout.position = PositionSpec::Relative;
+        layout.isolation = true;
+        layout.overflow_x = OverflowSpec::Hidden;
+        layout.overflow_y = OverflowSpec::Hidden;
+        Arc::new(layout)
+    });
+    let env = Env {
+        template: Arc::clone(&template.0),
+        data,
+        row: None,
+        classes: None,
+    };
+    let mut frame = Stack::column(0.0);
+    frame.node_style_mut().layout = Arc::clone(&FRAME);
+    widget(frame)
+        .children(element(&template.0.root, &env))
+        .into_any()
+}
 
 /// Build `element`. Recurses as deep as the markup nests, which the reader
 /// has limited.
@@ -63,7 +90,7 @@ fn enter(element: &Arc<Element>, env: &Env) -> Env {
                 element
                     .bound_class
                     .as_ref()
-                    .map_or_else(String::new, |class| env.class(class))
+                    .map_or_else(Vec::new, |class| env.classes(class))
             })
         });
         inner.classes = Some(Arc::new(ClassPath {
@@ -259,12 +286,14 @@ pub(crate) fn progress_component() -> Component {
             .get("thickness")
             .map(|thickness| thickness.as_f64().map(|thickness| thickness as f32));
         props
-            .style(progress(1.0))
-            .prop::<f64, ProgressMax>(props.get("max").number())
-            .value(props.get("value").number())
-            .label(label)
-            .indeterminate(props.get("indeterminate").bool())
-            .thickness(thickness)
+            .style(progress(1.0), |progress| {
+                progress
+                    .prop::<f64, ProgressMax>(props.get("max").number())
+                    .value(props.get("value").number())
+                    .label(label)
+                    .indeterminate(props.get("indeterminate").bool())
+                    .thickness(thickness)
+            })
             .into_any()
     })
     .attr(Attr::number("value"))

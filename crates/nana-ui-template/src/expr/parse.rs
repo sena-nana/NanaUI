@@ -48,6 +48,7 @@ pub(crate) fn parse(source: &str, names: Names<'_>, site: usize) -> Result<Expr,
         node,
         reads_data: parser.reads_data,
         reads_locals: parser.reads_locals,
+        cost: 1 + tokens.len() / 16,
         site,
     })
 }

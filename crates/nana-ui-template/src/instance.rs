@@ -4,13 +4,14 @@ use std::cell::Cell;
 use std::fmt;
 use std::sync::Arc;
 
-use nana_ui_runtime::view::{AnyView, Signal, signal};
+use nana_ui_runtime::view::{AnyView, IntoView, Signal, signal};
 use nana_ui_runtime::{AppContext, FrameworkError, MountedView, StableNodeId};
 use serde_json::Value;
 
-use crate::env::Env;
-use crate::expr::{Expr, Locals, Scope, Val, evaluate};
-use crate::node::{Element, Node};
+use crate::allow::AttrKind;
+use crate::expr::{Expr, Locals, Scope, Val, evaluate, text_of};
+use crate::limits::MAX_TEXT_BYTES;
+use crate::node::{AttrSource, Cost, Element, Kind, Node, TextPart, TextRun, choice_cost};
 use crate::render;
 use crate::template::Template;
 
@@ -21,6 +22,12 @@ pub enum InstanceError {
     /// The data would show more nodes than
     /// [`Limits::nodes`](crate::Limits::nodes).
     TooManyNodes { limit: usize },
+    /// The data would keep more conditions, loops, rows and values bound
+    /// than four for each of [`Limits::nodes`](crate::Limits::nodes).
+    TooManyBindings { limit: usize },
+    /// The data would show more text than
+    /// [`Limits::text_bytes`](crate::Limits::text_bytes).
+    TooMuchText { limit: usize },
     /// The view the instance belonged to is gone.
     Unmounted,
 }
@@ -30,6 +37,12 @@ impl fmt::Display for InstanceError {
         match self {
             Self::TooManyNodes { limit } => {
                 write!(formatter, "the data shows more than {limit} nodes")
+            }
+            Self::TooManyBindings { limit } => {
+                write!(formatter, "the data keeps more than {limit} values bound")
+            }
+            Self::TooMuchText { limit } => {
+                write!(formatter, "the data shows more than {limit} bytes of text")
             }
             Self::Unmounted => formatter.write_str("the template is no longer shown"),
         }
@@ -79,7 +92,8 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Fails when `data` would show too many nodes.
+    /// Fails when `data` would go over what the template's limits give one
+    /// instance.
     #[track_caller]
     pub fn new(template: &Template, data: impl Into<Arc<Value>>) -> Result<Self, InstanceError> {
         let data = data.into();
@@ -90,17 +104,14 @@ impl Instance {
         })
     }
 
-    /// The controls showing the data. Later updates change them in place.
+    /// The controls showing the data, in a container that clips them. Later
+    /// updates change them in place. Empty once the scope the instance was
+    /// made in is gone.
     pub fn view(&self) -> AnyView {
-        render::element(
-            &self.template.0.root,
-            &Env {
-                template: Arc::clone(&self.template.0),
-                data: self.data,
-                row: None,
-                classes: None,
-            },
-        )
+        if self.data.defined_at().is_none() {
+            return ().into_any();
+        }
+        render::instance(&self.template, self.data)
     }
 
     /// Show `data` instead. Only what it changes is touched; equal data
@@ -164,24 +175,24 @@ pub(crate) fn mount(
     Ok(MountedTemplate { instance, view })
 }
 
-/// Nodes `root` shows for `data`, stopping once past `limit`: the walk is
+/// What `root` costs for `data`, stopping once past `limit`: the walk is
 /// then bounded by the limit, however long the lists are.
-pub(crate) fn count_nodes(root: &Element, data: &Value, limit: usize) -> usize {
+pub(crate) fn cost(root: &Element, data: &Value, limit: Cost) -> Cost {
     let mut counter = Counter {
         data,
         rows: Vec::new(),
         limit,
-        count: 0,
+        cost: Cost::default(),
     };
     counter.element(root);
-    counter.count
+    counter.cost
 }
 
 struct Counter<'a> {
     data: &'a Value,
     rows: Vec<(&'a Value, usize)>,
-    limit: usize,
-    count: usize,
+    limit: Cost,
+    cost: Cost,
 }
 
 impl<'a> Counter<'a> {
@@ -194,42 +205,90 @@ impl<'a> Counter<'a> {
         use_value(evaluate(&expr.node, scope, &Cell::new(None)))
     }
 
+    /// Count `more`, and say whether there is room to go on.
+    fn add(&mut self, more: Cost) -> bool {
+        self.cost = self.cost + more;
+        self.cost.within(self.limit)
+    }
+
+    fn text(&self, run: &'a TextRun) -> usize {
+        let parts = run.0.iter().map(|part| match part {
+            TextPart::Literal(text) => text.len(),
+            TextPart::Value(expr) => self.bytes(expr),
+        });
+        parts.sum::<usize>().min(MAX_TEXT_BYTES)
+    }
+
+    fn bytes(&self, expr: &'a Expr) -> usize {
+        self.eval(expr, |value| text_of(&value).map_or(0, |text| text.len()))
+    }
+
     fn element(&mut self, element: &'a Element) {
-        self.count += element.own_nodes();
+        // What is over is not worth evaluating.
+        if !self.add(element.own_cost()) {
+            return;
+        }
+        let mut text: usize = element.runs().into_iter().map(|run| self.text(run)).sum();
+        if let Kind::Component(_, attrs) = &element.kind {
+            for attr in attrs.iter().filter(|attr| attr.kind == AttrKind::Text) {
+                let bytes = match &attr.source {
+                    AttrSource::Fixed(value) => value.as_str().map_or(0, str::len),
+                    AttrSource::Bound(expr) => self.bytes(expr),
+                };
+                text += bytes.min(MAX_TEXT_BYTES);
+            }
+        }
+        let shown = Cost {
+            text,
+            ..Cost::default()
+        };
+        if !self.add(shown) {
+            return;
+        }
         for node in element.children() {
-            if self.count > self.limit {
+            if !self.cost.within(self.limit) {
                 return;
             }
-            match node {
-                Node::Element(child) => self.element(child),
-                Node::Choice(branches) => {
-                    let chosen = branches.iter().find(|branch| {
-                        branch
-                            .test
-                            .as_ref()
-                            .is_none_or(|test| self.eval(test, |value| value.truthy()))
-                    });
-                    if let Some(branch) = chosen {
-                        self.element(&branch.element);
-                    }
+            self.node(node);
+        }
+    }
+
+    fn node(&mut self, node: &'a Node) {
+        match node {
+            Node::Element(child) => self.element(child),
+            Node::Choice(branches) => {
+                if !self.add(choice_cost(branches)) {
+                    return;
                 }
-                Node::Repeat(repeat) => {
-                    let scope = Scope {
-                        data: self.data,
-                        locals: Locals::Borrowed(&self.rows),
-                    };
-                    let list = match evaluate(&repeat.list.node, scope, &Cell::new(None)) {
-                        Val::Json(Value::Array(items)) => items,
-                        _ => continue,
-                    };
-                    for (index, item) in list.iter().enumerate() {
-                        if self.count > self.limit {
-                            return;
-                        }
-                        self.rows.push((item, index));
-                        self.element(&repeat.element);
-                        self.rows.pop();
+                let chosen = branches.iter().find(|branch| {
+                    branch
+                        .test
+                        .as_ref()
+                        .is_none_or(|test| self.eval(test, |value| value.truthy()))
+                });
+                if let Some(branch) = chosen {
+                    self.element(&branch.element);
+                }
+            }
+            Node::Repeat(repeat) => {
+                if !self.add(repeat.own_cost()) {
+                    return;
+                }
+                let scope = Scope {
+                    data: self.data,
+                    locals: Locals::Borrowed(&self.rows),
+                };
+                let list = match evaluate(&repeat.list.node, scope, &Cell::new(None)) {
+                    Val::Json(Value::Array(items)) => items,
+                    _ => return,
+                };
+                for (index, item) in list.iter().enumerate() {
+                    if !self.add(repeat.row_cost()) {
+                        return;
                     }
+                    self.rows.push((item, index));
+                    self.element(&repeat.element);
+                    self.rows.pop();
                 }
             }
         }

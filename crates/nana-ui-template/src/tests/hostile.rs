@@ -233,7 +233,7 @@ fn shuffled_pieces() {
 
 #[test]
 fn a_mounted_template_at_every_limit_holds() {
-    let (depth, operators) = (32, 62);
+    let (depth, operators) = (12, 62);
     let source = format!(
         "<template>{}<Text :class=\"{}asset.a\">x</Text>{}</template><style>.a .a {{ color: red }}</style>",
         "<Column :class=\"asset.a\">".repeat(depth - 1),
@@ -251,7 +251,7 @@ fn a_mounted_template_at_every_limit_holds() {
             let template = Template::parse(&source, &limits, &host()).unwrap();
             let mut stage = super::Stage::new();
             let mounted = stage.mount(&template, serde_json::json!({ "asset": { "a": "a" } }));
-            assert_eq!(stage.nodes(mounted.roots()[0]).len(), depth);
+            assert_eq!(stage.shown(&mounted).len(), depth);
             stage.unmount(mounted);
         })
         .unwrap()

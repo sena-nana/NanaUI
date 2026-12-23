@@ -17,7 +17,7 @@ allow.formatter("size", |values| Some(human_size(values.first()?.as_u64()?)))?;
 allow.component(
     Component::new("AssetImage", |props| {
         let slot = props.get("asset").map(|asset| slot_of(asset));
-        props.style(thumbnail().resource(slot)).into_any()
+        props.style(thumbnail(), |image| image.resource(slot)).into_any()
     })
     .attr(Attr::json("asset").reads(["id"])),
 )?;
@@ -57,16 +57,50 @@ instance.view()
 ```
 
 - **区块**：一个 `<template>`，里面一个根元素；`<style>` 个数不限。`<script>` 和其他区块一律拒绝。
-- **元素**：`Column`、`Row`、`Inline`、`Text`、`Progress`（`value`、`max`、`label`、`indeterminate`、`thickness`），以及宿主登记的组件，精确到每个属性。都可以写 `class` 和 `:class`。
+- **元素**：`Column`、`Row`、`Inline`、`Text`、`Progress`（`value`、`max`、`label`、`indeterminate`、`thickness`），以及宿主登记的组件，精确到每个属性。都可以写 `class` 和 `:class`。`Inline` 里只能放文字和 `Text`。
 - **指令**：`v-if`、`v-else-if`、`v-else`、`v-for`（必须有 `:key`）、`:属性` 和 `{{ }}`。模板只显示数据，事件和 `v-model` 会被拒绝。
 - **表达式**：取字段、下标、字面量、`!`、比较、`&&`、`||`、`? :`、加减乘除，以及宿主的格式化函数。缺少的值得到空，不报错。类型不符时用属性的默认值，并且只记一次，用 `Template::take_warnings` 取走。
-- **样式**：布局、间距、文字、颜色、边框和圆角；选择器支持元素名、类、后代和子元素。只作用于本模板。动画、加载、跟随窗口变化、脱离自身位置的写法都会被拒绝，宿主没有给值的 `var()` 也一样。引用主题的值跟随主题切换。
+- **样式**：布局、间距、文字、颜色、边框和圆角；选择器支持元素名、类、后代和子元素。只作用于本模板。动画、加载、跟随窗口变化的写法都会被拒绝；宿主没有给值的 `var()`、直接写主题颜色名（`color: accent`）也一样。引用主题的值跟随主题切换。
+
+每个实例都放在自己的容器里：容器负责裁剪，并把模板的层级与宿主的隔开，所以模板只能画在自己的位置内。容器高度随内容，在列里横向撑满。`position: absolute` 相对于模板里最近的定位元素，没有时相对于容器。
+
+宿主组件用 `props.style(element, |element| …)` 把模板的样式叠在自己的样式之上。闭包里绑定的值随时可以变；模板规则设了同一属性时，以规则为准。
 
 `Template::data_paths` 列出模板读了哪些数据，宿主可以据此判断一次变化是否相关。
 
 ## 上限
 
-`Limits` 限制文件大小、样式规则数、选择器数、元素数、元素嵌套、表达式嵌套和每个实例的节点数。超出时返回带位置的错误，不会 panic，任何畸形输入也是如此。`calc()`、`min()`、`max()`、`clamp()` 和 `light-dark()` 不可用，因为引擎会把它们的结果保留到进程结束，而模板的最后一个实例消失后不应留下任何东西。
+超出上限时返回带位置的错误，不会 panic，任何畸形输入也是如此。宿主可以在 `Limits` 里设置的：
+
+| 字段 | 默认值 | 限制什么 |
+| --- | --- | --- |
+| `source_bytes` | 256 KB | 整个文件 |
+| `style_rules`、`selectors` | 500、2000 | 全部 `<style>` 合计 |
+| `elements` | 5000 | 文件里写出的元素 |
+| `tag_depth` | 12，最大 12 | 元素嵌套 |
+| `expression_depth` | 16，最大 64 | 运算、取值和括号的嵌套 |
+| `nodes` | 5000 | 一个实例显示的节点；绑定数另限为它的四倍，条件、循环、行、绑定的属性和文字都算，不论是否显示 |
+| `text_bytes` | 32 KB | 一个实例显示的文字 |
+
+数据会让实例超出 `nodes` 或 `text_bytes` 时整体拒绝，已显示的内容不变。其余上限是固定的：
+
+| | |
+| --- | --- |
+| 单段文字 | 4 KB。写死的文字超出时拒绝，数据里的截断并记警告 |
+| 每个元素的属性 | 64 |
+| 每个元素的类 | 32 个（去重后）。`class` 超出时拒绝，`:class` 超出的部分忽略并记警告 |
+| 选择器 | 4 级，每级 4 个类 |
+| 每条规则的声明 | 64 |
+| 解析时拿选择器比对元素的次数 | 200,000 |
+| 长度 | 0 到 2000px、20em、20rem 或 100%；其他单位不可用 |
+| `margin`、`padding`、`min-width`、`min-height` 和间隙 | 不能用百分比 |
+| `font-size` | 1 到 200px，或 0.1 到 12.5rem |
+| `letter-spacing` | -20 到 100px，-1 到 5em |
+| `line-height` | 倍数最大 10，或一个长度 |
+| `aspect-ratio` | 1 / 10 到 10 / 1 |
+| `z-index` | 0 到 10 |
+
+`display` 只有 `flex`、`block` 和 `none`，`baseline` 对齐不可用：其他取值会让每一层布局不止一次，嵌套后成倍增长。可能命中 `Inline` 内 `Text` 的样式只能是文字、颜色、边框、内边距和外边距。`calc()`、`min()`、`max()`、`clamp()` 和 `light-dark()` 不可用，因为引擎会把它们的结果保留到进程结束，而模板的最后一个实例消失后不应留下任何东西。
 
 文件由本 crate 自己的解析器读取。`nana-ui-sfc` 的解析器通过 `syn` 产出 Rust 代码，要求有脚本，并且信任输入。
 

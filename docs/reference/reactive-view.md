@@ -613,7 +613,7 @@ mounted.update(json!({ "asset": { "name": "新封面" } }))?;
 mounted.unmount(cx)?;
 ```
 
-一份解析结果可以给任意多个实例共用。样式只作用于本模板，跟随主题切换，最后一个实例和模板都释放后不留数据。应用自己的界面不要用它：数据一变就要重新求值，更新比 `view!` 慢一些；能写的样式少；拼错的字段名到运行时也只是得到空。完整的写法清单和上限见 [crate 说明](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.zh-CN.md)。
+一份解析结果可以给任意多个实例共用。每个实例有自己的裁剪容器，画不到自己的位置之外。样式只作用于本模板，跟随主题切换，最后一个实例和模板都释放后不留数据。应用自己的界面不要用它：数据一变就要重新求值，更新比 `view!` 慢一些；能写的样式少；拼错的字段名到运行时也只是得到空。完整的写法清单和上限见 [crate 说明](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.zh-CN.md)。
 
 ## 控件级摇树（按需注册）
 
