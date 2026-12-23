@@ -653,3 +653,114 @@ fn random_layout(seed: u64) -> String {
         ),
     )
 }
+
+/// Every declaration a file may hold, on a line of text, on a piece of it
+/// and on the boxes around: refused, or shown. The pairs meet through a
+/// class from data as well, which no check at parse time can rule out.
+#[test]
+fn no_style_on_a_line_of_text_fails_the_frame() {
+    let values = [
+        "0",
+        "1",
+        "10",
+        "4px",
+        "2000px",
+        "50%",
+        "100%",
+        "20em",
+        "1rem",
+        "auto",
+        "none",
+        "normal",
+        "min-content",
+        "fit-content",
+        "center",
+        "stretch",
+        "row",
+        "wrap",
+        "1 1 0",
+        "0.1",
+        "hidden",
+        "absolute",
+        "relative",
+        "block",
+        "flex",
+        "underline",
+        "nowrap",
+        "pre",
+        "break-all",
+        "red",
+        "1px solid red",
+        "bold",
+        "inherit",
+        "initial",
+        "unset",
+    ];
+    let properties = [
+        "display",
+        "flex",
+        "flex-direction",
+        "flex-wrap",
+        "order",
+        "align-items",
+        "align-self",
+        "align-content",
+        "justify-content",
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "max-width",
+        "max-height",
+        "aspect-ratio",
+        "overflow",
+        "position",
+        "top",
+        "inset",
+        "z-index",
+        "gap",
+        "padding",
+        "margin",
+        "font-size",
+        "font-weight",
+        "line-height",
+        "letter-spacing",
+        "text-align",
+        "text-decoration",
+        "text-overflow",
+        "white-space",
+        "word-break",
+        "overflow-wrap",
+        "line-clamp",
+        "background",
+        "opacity",
+        "border",
+        "border-width",
+        "border-radius",
+    ];
+    let mut shown = 0;
+    for (place, on_line, class) in [
+        ("line", "line", ""),
+        ("piece", "", "piece"),
+        ("around", "", ""),
+    ] {
+        for property in properties {
+            for value in values {
+                let declaration = format!("{property}: {value}");
+                let source = with_css(
+                    &format!(
+                        "<Row class=\"box\"><Column :class=\"asset.c\"><Inline class=\"{on_line}\">a \
+                         <Text class=\"{class}\">b</Text> <Text v-if=\"asset.c\">c d</Text></Inline>\
+                         </Column></Row>"
+                    ),
+                    &format!(".{place} {{ {declaration} }} .box {{ height: 50px }}"),
+                );
+                if parse(&source).is_ok() {
+                    shown += 1;
+                    refused_or_shown(&source, json!({ "asset": { "c": "around" } }));
+                }
+            }
+        }
+    }
+    assert!(shown > 700, "only {shown} shown");
+}
