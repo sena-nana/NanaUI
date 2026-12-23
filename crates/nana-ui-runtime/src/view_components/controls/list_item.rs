@@ -473,7 +473,16 @@ impl crate::WidgetVisual for ListItemVisual {
             .and_then(|slot| ctx.slot_box(slot))
             .or_else(|| part(crate::LayoutPartKind::TextContent))
             .unwrap_or(ctx.content);
-        let mut out = crate::WidgetPaintOutput::default();
+        let mut out = crate::WidgetPaintOutput {
+            root_surface: ctx
+                .contrast_edge()
+                .map(|(color, width)| crate::WidgetRootSurface {
+                    border_color: Some(Some(color)),
+                    border_width: Some(width),
+                    ..Default::default()
+                }),
+            ..Default::default()
+        };
         out.push(
             crate::NODE_TEXT_SLOT,
             crate::WidgetPaintOp::NodeText(crate::WidgetNodeText::at(text_box)),

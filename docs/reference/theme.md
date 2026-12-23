@@ -990,8 +990,8 @@ style.color_overrides = Some(Arc::new(modeler));
 | `SelectRecipe` | `Select`、`Dropdown`、`SearchDropdown` | 触发框底色/箭头、弹层选中底、面板抬升 `ElevationRole`、勾选列宽/字重、无效打开边框宽度，以及共享菜单行几何；触发框描不描边（`bordered`）、悬停底色（`hover_background`）、数值与箭头之间的分隔线（`handle_divider`，写了它箭头就在自己那一格里居中）、焦点画法（`focus`） |
 | `TabsRecipe` | `Tabs`、`SegmentedOption` | 标签的背景、前景、字重、间距与图标间距，以及分段选项的内边距。分段的颜色与字重在 `SegmentedRecipe` |
 | `SegmentedRecipe` | `SegmentedControl` 与它的 `SegmentedOption` | 选项嵌在轨道里还是铺满轨道（`fit`）、轨道底色与描边、分隔线的颜色和长度、选中项两侧画不画分隔线、各状态的前景与底色、常态与选中的字重、焦点画法 |
-| `SwitchRecipe` | `Switch` | 关（`off`）与开（`on`）各一份轨道、描边和滑块颜色，滑块宽高比 `thumb_aspect`，禁用时的强度 `disabled_opacity`；轨道尺寸仍在 `ThemeMetrics::switch` |
-| `RangeRecipe` | `RangeField` | 滑块前一段（`filled`）、后一段（`rest`）、滑块（`thumb`）的颜色，数值滑块上的字色，禁用时整体变淡的强度；没写的颜色沿用控件自己的样式 |
+| `SwitchRecipe` | `Switch` | 关（`off`）与开（`on`）各一份轨道、描边和滑块颜色（都分平时、悬停、按下），滑块宽高比 `thumb_aspect`，禁用时的强度 `disabled_opacity`；轨道尺寸仍在 `ThemeMetrics::switch` |
+| `RangeRecipe` | `RangeField` | 滑块前一段（`filled`）、后一段（`rest`）、滑块（`thumb`）的颜色，滑块悬停与按下时的颜色（`hover_thumb`、`pressed_thumb`；没写按下就沿用悬停，都没写就不变），数值滑块上的字色，禁用时整体变淡的强度；没写的颜色沿用控件自己的样式 |
 | `ProgressRecipe` | `Progress` | 已完成与剩余之间的空隙 `gap`，`0` 是已完成的一段盖在整条轨道上 |
 | `TreeViewRecipe` | `TreeView` | 行高/缩进/展开箭头、`TreeViewVisual` 行背景与选中态、拖放标记线宽与高亮色 |
 | `MenuRecipe` + `ThemeToken::{MenuSurfacePadding, MenuItemGap}` | `Popover`、`ActionMenu`、`ActionMenuItem`、`AnchoredActionMenu`、`ContextMenu`、`AppMenuBar`、`MenuSurfaceVisual` | 菜单面板原子切换至 `MenuRecipe`：面板底色/圆角/抬升 `ElevationRole::from_shadow`、标志列宽 `mark_width`、菜单内边距与条目间距走主题布局令牌 |

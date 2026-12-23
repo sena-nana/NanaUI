@@ -759,6 +759,8 @@ fn the_range_recipe_tells_the_thumb_from_the_track_and_fades_a_disabled_one() {
         filled: Some(SemanticColorMix::role(Role::Muted)),
         rest: Some(SemanticColorMix::role(Role::Border)),
         thumb: None,
+        hover_thumb: Some(SemanticColorMix::role(Role::Hover)),
+        pressed_thumb: Some(SemanticColorMix::role(Role::Active)),
         thumb_foreground: Role::Text,
         disabled_opacity: Some(0.45),
     }))
@@ -780,6 +782,35 @@ fn the_range_recipe_tells_the_thumb_from_the_track_and_fades_a_disabled_one() {
             .map(nana_ui_core::PaintColor::to_srgb)
     };
     assert_eq!(ink(&cx), Some(palette.text.as_rgba_array()));
+
+    // The thumb alone answers the pointer, through a real press and release.
+    // It lands on the track: a click on the thumb itself opens its editor.
+    let (track, _) = geometry(&cx, range);
+    let (x, y) = (track.x + track.width * 0.8, track.y + track.height / 2.0);
+    let mut input = HeadlessInput::bind(&mut cx, document());
+    let pointer = |phase, x: f32, y: f32| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
+    let _ = cx.take_system_work();
+    input
+        .route(&mut cx, pointer(PointerPhase::Move, x, y))
+        .unwrap();
+    let work = cx.take_system_work();
+    assert!(
+        work.render_extraction.contains(&id),
+        "the pointer repaints it"
+    );
+    assert!(work.layout_frontier_seeds.is_empty());
+    assert_eq!(
+        fills(&cx),
+        [expected[0], expected[1], palette.hover.as_rgba_array()]
+    );
+    input
+        .route(&mut cx, pointer(PointerPhase::Down, x, y))
+        .unwrap();
+    assert_eq!(fills(&cx)[2], palette.active.as_rgba_array());
+    input
+        .route(&mut cx, pointer(PointerPhase::Up, x, y))
+        .unwrap();
+    assert_eq!(fills(&cx)[2], palette.hover.as_rgba_array());
 
     cx.update_component(range, |range, _| range.disabled = true)
         .unwrap();

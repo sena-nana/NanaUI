@@ -826,6 +826,10 @@ impl crate::WidgetVisual for ButtonVisual {
         } else {
             0.0
         };
+        let (border_color, border_width) = match ctx.contrast_edge() {
+            Some((color, width)) => (Some(color), width),
+            None => (border_color, border_width),
+        };
         let mut out = crate::WidgetPaintOutput {
             root_surface: Some(crate::WidgetRootSurface {
                 background: Some(background),

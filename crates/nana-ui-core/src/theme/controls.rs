@@ -352,6 +352,8 @@ recipe_part! {
         pub hover_border: Option<SemanticColorMix>,
         pub pressed_border: Option<SemanticColorMix>,
         pub thumb: SemanticColorMix,
+        pub hover_thumb: SemanticColorMix,
+        pub pressed_thumb: SemanticColorMix,
     }
 }
 
@@ -379,6 +381,11 @@ impl SwitchRecipe {
             SemanticColorRole::Background,
             0.78,
         );
+        const OFF_THUMB: SemanticColorMix = SemanticColorMix::new(
+            SemanticColorRole::Faint,
+            SemanticColorRole::Background,
+            0.70,
+        );
         Self {
             off: SwitchPaint {
                 track: TRACK,
@@ -395,7 +402,9 @@ impl SwitchRecipe {
                     Role::BorderStrong,
                     0.70,
                 )),
-                thumb: SemanticColorMix::new(Role::Faint, Role::Background, 0.70),
+                thumb: OFF_THUMB,
+                hover_thumb: OFF_THUMB,
+                pressed_thumb: OFF_THUMB,
             },
             on: SwitchPaint {
                 track: SemanticColorMix::role(Role::Accent),
@@ -405,6 +414,8 @@ impl SwitchRecipe {
                 hover_border: Some(SemanticColorMix::role(Role::AccentStrong)),
                 pressed_border: Some(SemanticColorMix::role(Role::AccentStrong)),
                 thumb: SemanticColorMix::role(Role::AccentText),
+                hover_thumb: SemanticColorMix::role(Role::AccentText),
+                pressed_thumb: SemanticColorMix::role(Role::AccentText),
             },
             thumb_aspect: 1.0,
             disabled_opacity: 0.55,
@@ -423,8 +434,8 @@ recipe! {
     ///
     /// A piece left `None` takes the field's own style: its background for
     /// the run before the thumb and the thumb itself, its border for the run
-    /// after it. A piece stated here is painted in that colour in every
-    /// state, whatever the field's own style says.
+    /// after it. A piece stated here is painted in that colour whatever the
+    /// field's own style says; only the thumb has colours for the pointer.
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct RangeRecipe, draft RangeRecipeDraft, slot range(RECIPE_RANGE) {
@@ -433,6 +444,11 @@ recipe! {
         /// The run of the track after the thumb.
         pub rest: Option<SemanticColorMix>,
         pub thumb: Option<SemanticColorMix>,
+        /// The thumb while the pointer is over the field; `None` keeps it as
+        /// it rests.
+        pub hover_thumb: Option<SemanticColorMix>,
+        /// The thumb while the field is held; `None` keeps the hovered one.
+        pub pressed_thumb: Option<SemanticColorMix>,
         /// The value written on a value thumb.
         pub thumb_foreground: SemanticColorRole,
         /// A disabled field keeps its resting colours at this strength.
@@ -446,6 +462,8 @@ impl RangeRecipe {
         filled: None,
         rest: None,
         thumb: None,
+        hover_thumb: None,
+        pressed_thumb: None,
         thumb_foreground: SemanticColorRole::AccentText,
         disabled_opacity: None,
     };

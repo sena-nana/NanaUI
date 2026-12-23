@@ -93,6 +93,23 @@ impl WidgetPaintCtx<'_> {
         self.style.border_paint()
     }
 
+    /// The edge a filled control without one of its own takes under system
+    /// high contrast, whose surfaces and quiet fills are one colour.
+    pub(crate) fn contrast_edge(&self) -> Option<(PaintColor, f32)> {
+        let filled = self
+            .background_paint()
+            .is_some_and(|fill| fill.to_srgb()[3] > 0.0);
+        (filled && self.border_paint().is_none() && self.world.high_contrast()).then(|| {
+            (
+                self.style_model
+                    .color(SemanticColorRole::Border)
+                    .as_rgba_array()
+                    .into(),
+                self.theme.border().hairline,
+            )
+        })
+    }
+
     /// [`Self::secondary_text_color`] as a slot paints it. A theme colour:
     /// always resolved sRGB.
     pub fn secondary_text_paint(&self) -> PaintColor {
@@ -117,6 +134,16 @@ impl WidgetPaintCtx<'_> {
 
     pub fn is_focus_visible(&self) -> bool {
         self.world.is_focus_visible_node(self.id)
+    }
+
+    /// Whether a pointer is over the node itself.
+    pub fn is_hovered(&self) -> bool {
+        self.world.widget_interaction_state(self.id).0
+    }
+
+    /// Whether a pointer holds the node itself down.
+    pub fn is_pressed(&self) -> bool {
+        self.world.widget_interaction_state(self.id).1
     }
 
     /// The node's own text as `UiScene` receives it, which a
@@ -1212,4 +1239,61 @@ pub fn push_component_image(
             opacity: 1.0,
         }),
     )));
+}
+
+#[cfg(test)]
+mod contrast_edge_tests {
+    use crate::{AppContext, Button, DocumentId, LayoutViewport, ListItem, StableNodeId};
+    use nana_ui_core::{ButtonKind, SemanticColorRole, ThemeDefinition};
+
+    #[test]
+    fn a_fill_without_an_edge_is_outlined_only_under_system_high_contrast() {
+        let document = DocumentId::new(1).unwrap();
+        let mut context = AppContext::new();
+        let mut theme = ThemeDefinition::NANA_LIGHT;
+        let mut variant = theme.components.button.variant(ButtonKind::Subtle);
+        variant.border = Some(None);
+        theme.components.button = theme.components.button.with(ButtonKind::Subtle, variant);
+        context.set_theme_definition(&theme.bump()).unwrap();
+        let button = context
+            .create_component(document, Button::new("Go").kind(ButtonKind::Subtle))
+            .unwrap()
+            .stable_id();
+        let mut filled = ListItem::new("Filled");
+        filled
+            .style
+            .set_background(Some(SemanticColorRole::Background));
+        filled.style.set_border(None);
+        let filled = context
+            .create_component(document, filled)
+            .unwrap()
+            .stable_id();
+        let mut bare = ListItem::new("Bare");
+        bare.style.set_border(None);
+        let bare = context
+            .create_component(document, bare)
+            .unwrap()
+            .stable_id();
+        context
+            .layout_document(document, LayoutViewport::new(200.0, 200.0))
+            .unwrap();
+        let edge = |context: &AppContext, id: StableNodeId| {
+            context
+                .world()
+                .widget_paint(id)
+                .and_then(|paint| paint.root_surface.clone())
+                .and_then(|surface| surface.border_color)
+                .flatten()
+                .is_some()
+        };
+        assert_eq!(
+            [button, filled, bare].map(|id| edge(&context, id)),
+            [false; 3]
+        );
+        context.set_high_contrast(true);
+        assert_eq!(
+            [button, filled, bare].map(|id| edge(&context, id)),
+            [true, true, false]
+        );
+    }
 }

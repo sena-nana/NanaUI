@@ -2194,7 +2194,7 @@ impl nana_ui_runtime::scene_contract::WidgetVisual for RangeVisual {
         &self,
         ctx: &nana_ui_runtime::scene_contract::WidgetPaintCtx<'_>,
     ) -> nana_ui_runtime::scene_contract::WidgetPaintOutput {
-        let geometry = self.geometry_in(
+        let mut geometry = self.geometry_in(
             ctx.id,
             ctx.world,
             ctx.content,
@@ -2202,6 +2202,23 @@ impl nana_ui_runtime::scene_contract::WidgetVisual for RangeVisual {
             ctx.style_model,
             ctx.secondary_text_color(),
         );
+        let recipe = ctx.theme.recipes().range();
+        let disabled = ctx
+            .world
+            .accessibility(ctx.id)
+            .is_some_and(|node| node.disabled);
+        let pointed = if disabled {
+            None
+        } else if ctx.is_pressed() {
+            recipe.pressed_thumb.or(recipe.hover_thumb)
+        } else if ctx.is_hovered() {
+            recipe.hover_thumb
+        } else {
+            None
+        };
+        if let Some(mix) = pointed {
+            geometry.paint.thumb = Some(mix.resolve(ctx.style_model).as_rgba_array());
+        }
         let focus_color = ctx
             .style_model
             .color(

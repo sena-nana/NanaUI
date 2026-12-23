@@ -1041,12 +1041,16 @@ impl crate::WidgetVisual for SwitchVisual {
         let (hovered, pressed, disabled) = ctx.world.widget_interaction_state(ctx.id);
         let recipe = ctx.theme.recipes().switch();
         let chrome = if self.checked { recipe.on } else { recipe.off };
-        let (track, edge) = if pressed {
-            (chrome.pressed_track, chrome.pressed_border)
+        let (track, edge, thumb) = if pressed {
+            (
+                chrome.pressed_track,
+                chrome.pressed_border,
+                chrome.pressed_thumb,
+            )
         } else if hovered {
-            (chrome.hover_track, chrome.hover_border)
+            (chrome.hover_track, chrome.hover_border, chrome.hover_thumb)
         } else {
-            (chrome.track, chrome.border)
+            (chrome.track, chrome.border, chrome.thumb)
         };
         let edge = if self.invalid {
             Some(SemanticColorMix::role(SemanticColorRole::Danger))
@@ -1064,7 +1068,7 @@ impl crate::WidgetVisual for SwitchVisual {
         };
         let track_background = paint(track);
         let track_border = edge.map(paint);
-        let thumb_background = paint(chrome.thumb);
+        let thumb_background = paint(thumb);
         let border_width = ctx.theme.border().hairline;
         let inset = control.height * (3.0 / 16.0);
         let thumb_extent =
@@ -1262,6 +1266,8 @@ mod switch_recipe_tests {
                 track: role(SemanticColorRole::Hover),
                 border: None,
                 thumb: role(SemanticColorRole::Faint),
+                hover_thumb: role(SemanticColorRole::Muted),
+                pressed_thumb: role(SemanticColorRole::Text),
                 ..SwitchRecipe::DEFAULT.off
             },
             thumb_aspect: 1.4,
@@ -1286,6 +1292,19 @@ mod switch_recipe_tests {
         assert_eq!(fill(&quads, 1), palette.faint.as_rgba_array());
         let thumb = quads[1].1.rect;
         assert!((thumb.width / thumb.height - 1.4).abs() < 0.001);
+
+        context.set_pointer_hover(document, 1, Some(id)).unwrap();
+        assert_eq!(
+            fill(&recipe_quads(&context, id), 1),
+            palette.muted.as_rgba_array()
+        );
+        context.press_pointer(document, 1, id).unwrap();
+        assert_eq!(
+            fill(&recipe_quads(&context, id), 1),
+            palette.text.as_rgba_array()
+        );
+        context.release_pointer(document, 1).unwrap();
+        context.set_pointer_hover(document, 1, None).unwrap();
 
         context
             .update_component(switch, |switch, _| switch.disabled = true)
