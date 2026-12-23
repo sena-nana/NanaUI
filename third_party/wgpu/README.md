@@ -381,9 +381,11 @@ No public API changes and none of this is visible in results.
   `mapped_at_creation` goes back to a pool on the `Device` once the GPU is done
   with it, instead of being destroyed. Sizes round up to a power of two between
   256 bytes and 1 MiB; larger ones are not kept, and the pool holds at most
-  8 MiB. The unwritten parts of a `write_buffer_with` view still read as zero.
-  Other backends allocate staging buffers out of larger blocks and are
-  unchanged.
+  8 MiB. Other backends allocate staging buffers out of larger blocks and do
+  not use the pool.
+- **`wgpu-core`, `write_buffer_with` views start zeroed**, on every backend.
+  Neither a pooled buffer nor a new one carved out of recycled memory is zero
+  by itself, so the parts a caller left unwritten could upload old data.
 
 #### Deferred fork audit notes (dynamic cull mode & Metal Framebuffer Fetch)
 
