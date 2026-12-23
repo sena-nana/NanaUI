@@ -814,7 +814,9 @@ impl UiScene {
     }
 
     /// Separate runs that can retain shared placement from those that need
-    /// the established per-record `ExtractedMove` path.
+    /// the established per-record `ExtractedMove` path. A frame of several
+    /// layout passes sends one run once per pass, in order: a member that
+    /// falls back is one move, by all of them.
     fn classify_move_runs(
         &mut self,
         runs: &[ExtractedMoveRun],
@@ -823,6 +825,8 @@ impl UiScene {
         tainted_ancestors: &NodeSet,
     ) -> Vec<ExtractedMoveRun> {
         let mut shared = Vec::new();
+        // Where each member that fell back stands in `moved`.
+        let mut fallen: NodeMap<usize> = NodeMap::default();
         for run in runs {
             if self.move_runs.has_members(run.id, &run.members) {
                 shared.push(run.clone());
@@ -843,6 +847,12 @@ impl UiScene {
                 if !emitted.insert(id) {
                     continue;
                 }
+                if let Some(&at) = fallen.get(&id) {
+                    let local_layout = &mut moved[at].local_layout;
+                    local_layout.x += run.delta[0];
+                    local_layout.y += run.delta[1];
+                    continue;
+                }
                 let Some(node) = self.nodes.get(&id) else {
                     continue;
                 };
@@ -852,6 +862,7 @@ impl UiScene {
                 let mut layout = node.layout;
                 layout.width = local_layout.width;
                 layout.height = local_layout.height;
+                fallen.insert(id, moved.len());
                 moved.push(ExtractedMove {
                     id,
                     layout,

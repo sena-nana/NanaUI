@@ -9207,6 +9207,54 @@ fn a_run_with_an_own_primitive_falls_back_to_ordinary_moves() {
     assert_eq!(scene.move_runs.run_ids().count(), 0);
 }
 
+/// Two layout passes in one frame send one run twice. A run that cannot
+/// share its placement moves its members by both, as a shared one does.
+#[test]
+fn a_run_sent_twice_in_one_delta_falls_back_by_both_moves() {
+    let mut root = node(1, None, &[2, 3]);
+    root.kind = Arc::new(NodeKind::Document);
+    root.local_layout = LayoutBox {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 300.0,
+    };
+    let placed = |mut entry: ExtractedNode, y: f32| {
+        entry.layout_frame = nana_ui_scene_ir::LayoutFrame::Parent;
+        entry.local_layout = LayoutBox {
+            x: 0.0,
+            y,
+            width: 80.0,
+            height: 20.0,
+        };
+        entry.layout = entry.local_layout;
+        entry
+    };
+    let mut scene = UiScene::new();
+    scene.apply_delta(
+        [
+            root,
+            placed(text_node(2, 1, "Owned text"), 10.0),
+            placed(node(3, Some(1), &[]), 30.0),
+        ],
+        [],
+    );
+    let members: Arc<[StableNodeId]> = [id(2), id(3)].into();
+    let run = |delta| nana_ui_scene_ir::ExtractedMoveRun {
+        id: 9,
+        members: Arc::clone(&members),
+        delta: [0.0, delta],
+    };
+    scene.apply_delta_with_move_runs([], [], [run(134.0), run(-18.0)], [], []);
+    assert_eq!(
+        scene.move_runs.run_ids().count(),
+        0,
+        "a member that paints keeps the run off the shared path"
+    );
+    assert_eq!(scene.node_layout_bounds(id(2)).unwrap().y, 126.0);
+    assert_eq!(scene.node_layout_bounds(id(3)).unwrap().y, 146.0);
+}
+
 #[test]
 fn reusing_a_run_id_with_other_members_rebuilds_culling_ranges() {
     let mut root = node(1, None, &[2, 3, 4, 5]);
