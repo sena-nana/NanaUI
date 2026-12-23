@@ -1,4 +1,4 @@
-#[cfg(feature = "dock")]
+#[cfg(feature = "components")]
 use crate::view::settings_row;
 use crate::view::*;
 use crate::{
@@ -12,7 +12,7 @@ use nana_ui_runtime::view::*;
 use nana_ui_runtime::view::{
     IntoView, button, column, entity_ref, row, signal, text, when, widget, with_refs,
 };
-#[cfg(feature = "dock")]
+#[cfg(feature = "components")]
 use nana_ui_runtime::view::{
     action_menu, action_menu_item, dynamic, each, list_item, segmented, segmented_option,
 };
@@ -653,7 +653,8 @@ fn shown(cx: &AppContext, id: StableNodeId) -> String {
 }
 
 #[test]
-#[cfg(feature = "dock")]
+// `components`: it mounts a dock and the widgets crate's reorder list together.
+#[cfg(feature = "components")]
 fn ac3_composites_penetrate_boxless_control_flow() {
     let (mut cx, document, parent) = setup();
     let controls = std::cell::Cell::new(None);
