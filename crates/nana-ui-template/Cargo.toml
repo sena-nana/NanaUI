@@ -19,6 +19,7 @@ path = "src/lib.rs"
 nana-ui-core.workspace = true
 nana-ui-css.workspace = true
 nana-ui-runtime.workspace = true
+nana-ui-widgets.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
@@ -26,7 +27,6 @@ nana-ui-core = { workspace = true, features = ["bundled-font-regular", "test-sup
 nana-ui-headless.workspace = true
 nana-ui-input.workspace = true
 nana-ui-runtime = { workspace = true, features = ["view-macro"] }
-nana-ui-widgets.workspace = true
 
 [[example]]
 name = "template-benchmark"

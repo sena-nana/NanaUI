@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Stage, file, host, parse};
+use super::interactions::{active, parse_active};
+use super::{Stage, file, parse};
 use crate::limits::HARD_TAG_DEPTH;
 use crate::{DiagnosticKind, InstanceError, Limits, MountError, Template};
 
@@ -466,7 +467,7 @@ fn accepted_styles_lay_out_in_time() {
             tag_depth: usize::MAX,
             ..Limits::default()
         };
-        let template = Template::parse(&source, &limits, &host())
+        let template = Template::parse(&source, &limits, &active())
             .unwrap_or_else(|found| panic!("seed {seed}: {source}: {found:?}"));
         let started = std::time::Instant::now();
         let tried = source.clone();
@@ -474,7 +475,7 @@ fn accepted_styles_lay_out_in_time() {
             let mut stage = Stage::new();
             let parent = stage.parent;
             template
-                .mount(stage.document.context_mut(), parent, json!({}))
+                .mount(stage.document.context_mut(), parent, rows())
                 .unwrap_or_else(|error| panic!("seed {seed}: {tried}: {error}"));
             stage.settle();
             stage.settle();
@@ -490,6 +491,35 @@ fn accepted_styles_lay_out_in_time() {
     if first > 0 {
         println!("{} ms: {}", slowest.0, slowest.1);
     }
+}
+
+/// Every control that is not text, each of `class`.
+fn every_control(class: &str) -> String {
+    let choices = "options='[\"one\", \"two\"]'";
+    [
+        "<Button label=\"Go\"".to_owned(),
+        "<TextInput value=\"x\"".to_owned(),
+        "<TextArea value=\"x y\"".to_owned(),
+        "<Switch label=\"On\"".to_owned(),
+        format!("<Select value=\"one\" {choices}"),
+        format!("<Segmented value=\"one\" {choices}"),
+        "<Slider value=\"3\" label=\"Size\"".to_owned(),
+        "<Progress value=\"0.5\"".to_owned(),
+        "<Table columns='[\"a\", { \"key\": \"b\", \"width\": 50 }]' :rows=\"asset.rows\""
+            .to_owned(),
+    ]
+    .map(|tag| format!("{tag} class=\"{class}\"/>"))
+    .concat()
+        + &format!(
+            "<VirtualList row-height=\"20\" class=\"{class}\">\
+             <Text v-for=\"r in asset.rows\" :key=\"r.a\">{{{{ r.a }}}}</Text></VirtualList>\
+             <Scroll class=\"{class}\"><Text>in it</Text></Scroll>"
+        )
+}
+
+fn rows() -> Value {
+    let rows: Vec<_> = (0..40).map(|n| json!({ "a": n, "b": "x" })).collect();
+    json!({ "asset": { "rows": rows } })
 }
 
 fn random_layout(seed: u64) -> String {
@@ -635,9 +665,23 @@ fn random_layout(seed: u64) -> String {
     let tags = [["Row", "Column"][next(2)], ["Row", "Column"][next(2)]];
     let siblings = next(2) == 1;
     let levels = HARD_TAG_DEPTH - 1;
-    let mut markup = String::from("<Text class=\"c\">some words to wrap</Text>");
+    // What is new is drawn last, so earlier seeds keep the styles they had.
+    let scrolls = next(3) == 0;
+    let (mut markup, levels) = match next(3) {
+        // Some of them hold something themselves.
+        0 => (every_control("c"), levels - 1),
+        _ => (
+            String::from("<Text class=\"c\">some words to wrap</Text>"),
+            levels,
+        ),
+    };
     for level in (0..levels).rev() {
-        let (tag, class) = (tags[level % 2], ["a", "b"][level % 2]);
+        let class = ["a", "b"][level % 2];
+        let tag = if scrolls && level % 3 == 0 {
+            "Scroll"
+        } else {
+            tags[level % 2]
+        };
         let more = if siblings {
             "<Text class=\"c\">x y</Text>"
         } else {
@@ -763,4 +807,52 @@ fn no_style_on_a_line_of_text_fails_the_frame() {
         }
     }
     assert!(shown > 700, "only {shown} shown");
+}
+
+/// The same declarations as above on every control: none has a layout of its
+/// own that a file can break.
+#[test]
+fn no_style_on_a_control_fails_the_frame() {
+    let declarations = [
+        "display: none",
+        "display: block",
+        "display: inline",
+        "display: inline-block",
+        "display: contents",
+        "flex: 1",
+        "flex: 0 0 auto",
+        "flex-direction: row-reverse",
+        "flex-wrap: wrap",
+        "width: 0; height: 0",
+        "width: 2000px; height: 2000px",
+        "width: min-content; height: fit-content",
+        "height: 50%; min-height: 100%",
+        "max-width: 1px; max-height: 1px",
+        "aspect-ratio: 0.1",
+        "position: absolute",
+        "position: absolute; inset: 0",
+        "padding: 2000px",
+        "margin: auto",
+        "overflow: visible",
+        "overflow: hidden",
+        "font-size: 1px",
+        "font-size: 200px",
+        "line-height: 0",
+        "white-space: pre-wrap",
+        "border: 40px solid red",
+        "opacity: 0",
+    ];
+    for css in declarations {
+        for around in ["Column", "Row", "Scroll"] {
+            let markup = format!("<{around}>{}</{around}>", every_control("p"));
+            let source = with_css(&markup, &format!(".p {{ {css} }}"));
+            let Ok(template) = parse_active(&source) else {
+                continue;
+            };
+            let mut stage = Stage::new();
+            let mounted = stage.mount(&template, rows());
+            stage.settle();
+            assert!(stage.shown(&mounted).len() > 20, "{css}");
+        }
+    }
 }

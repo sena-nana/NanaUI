@@ -70,6 +70,10 @@ pub(crate) enum Kind {
     Column(Vec<Node>),
     Row(Vec<Node>),
     Inline(Vec<Piece>),
+    /// Scrolls up and down.
+    Scroll(Vec<Node>),
+    /// `VirtualList`: the loop inside it, and how high each row is.
+    Virtual(Arc<Repeat>, f32),
     Text(Arc<TextRun>),
     Component(Arc<Component>, Vec<AttrValue>),
 }
@@ -141,12 +145,25 @@ impl Cost {
         }
     }
 
+    /// The larger of each.
+    pub fn max(self, other: Self) -> Self {
+        self.zip(other, usize::max)
+    }
+
     fn zip(self, other: Self, with: fn(usize, usize) -> usize) -> Self {
         Self {
             nodes: with(self.nodes, other.nodes),
             bindings: with(self.bindings, other.bindings),
             text: with(self.text, other.text),
         }
+    }
+}
+
+impl std::ops::Sub for Cost {
+    type Output = Self;
+
+    fn sub(self, other: Self) -> Self {
+        self.zip(other, usize::saturating_sub)
     }
 }
 
@@ -196,7 +213,7 @@ impl Node {
                 for branch in branches.iter() {
                     let (low, high) = branch.element.span();
                     least = Some(least.map_or(low, |least| least.zip(low, usize::min)));
-                    most = most.zip(high).map(|(a, b)| a.zip(b, usize::max));
+                    most = most.zip(high).map(|(a, b)| a.max(b));
                 }
                 // Without `v-else` it may show nothing.
                 if branches.last().is_none_or(|last| last.test.is_some()) {
@@ -294,15 +311,21 @@ impl Element {
                 }
             }
             Kind::Text(run) => cost.bindings += run.bindings(),
-            Kind::Column(_) | Kind::Row(_) => {}
+            Kind::Virtual(repeat, _) => {
+                // The part that scrolls and the list in it.
+                cost.nodes += 2;
+                cost.bindings += repeat.own_cost().bindings;
+            }
+            Kind::Column(_) | Kind::Row(_) | Kind::Scroll(_) => {}
         }
         cost
     }
 
-    /// The nodes inside.
+    /// The nodes inside, the rows of a `VirtualList` not among them: how
+    /// many it has says nothing about how many there are.
     pub fn children(&self) -> Vec<&Node> {
         match &self.kind {
-            Kind::Column(nodes) | Kind::Row(nodes) => nodes.iter().collect(),
+            Kind::Column(nodes) | Kind::Row(nodes) | Kind::Scroll(nodes) => nodes.iter().collect(),
             Kind::Inline(pieces) => pieces
                 .iter()
                 .filter_map(|piece| match piece {
@@ -310,7 +333,7 @@ impl Element {
                     Piece::Text(_) => None,
                 })
                 .collect(),
-            Kind::Text(_) | Kind::Component(..) => Vec::new(),
+            Kind::Text(_) | Kind::Component(..) | Kind::Virtual(..) => Vec::new(),
         }
     }
 
@@ -325,7 +348,11 @@ impl Element {
                     Piece::Node(_) => None,
                 })
                 .collect(),
-            Kind::Column(_) | Kind::Row(_) | Kind::Component(..) => Vec::new(),
+            Kind::Column(_)
+            | Kind::Row(_)
+            | Kind::Scroll(_)
+            | Kind::Virtual(..)
+            | Kind::Component(..) => Vec::new(),
         }
     }
 
@@ -342,9 +369,14 @@ impl Element {
             text,
             ..self.own_cost()
         };
+        let grows = match &self.kind {
+            Kind::Component(component, _) => component.grows.is_some(),
+            Kind::Virtual(..) => true,
+            _ => false,
+        };
         self.children()
             .into_iter()
-            .fold((own(least), Some(own(most))), |sum, child| {
+            .fold((own(least), (!grows).then(|| own(most))), |sum, child| {
                 both(sum, child.span())
             })
     }

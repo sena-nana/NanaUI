@@ -46,6 +46,30 @@ pub(crate) const MAX_EVENT_ARGS: usize = 8;
 /// Most an event carries, over all its arguments, in bytes of JSON.
 pub(crate) const MAX_EVENT_BYTES: usize = 16 * 1024;
 
+/// Most options of a `Select` or `Segmented`.
+pub(crate) const MAX_OPTIONS: usize = 500;
+
+/// Most columns of a `Table`.
+pub(crate) const MAX_COLUMNS: usize = 32;
+
+/// Most rows of a `VirtualList`: reading them and their keys goes with their
+/// number even though only the ones in view are built.
+pub(crate) const MAX_VIRTUAL_ROWS: usize = 10_000;
+
+/// Least and most height of a row of a `VirtualList`, in px.
+pub(crate) const VIRTUAL_ROW_HEIGHT: std::ops::RangeInclusive<f64> = 16.0..=2_000.0;
+
+/// Most rows of a `VirtualList` in view. It is never higher than this many,
+/// so that what it builds has an end whatever height it is given.
+pub(crate) const VIRTUAL_ROWS_IN_VIEW: usize = 100;
+
+/// Most rows of a `VirtualList` that exist at a time: those in view, the
+/// ones kept ready around them and one that holds the focus.
+pub(crate) const VIRTUAL_ROWS_BUILT: usize = VIRTUAL_ROWS_IN_VIEW + 12;
+
+/// Rows of a `VirtualList` that count as a binding for being kept track of.
+pub(crate) const VIRTUAL_ROWS_PER_BINDING: usize = 8;
+
 /// Bindings an instance may hold for every node it may show.
 pub(crate) const BINDINGS_PER_NODE: usize = 4;
 

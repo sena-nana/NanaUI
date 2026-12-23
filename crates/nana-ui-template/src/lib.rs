@@ -36,6 +36,7 @@
 
 mod allow;
 mod compile;
+mod control;
 mod diagnostic;
 mod env;
 mod event;

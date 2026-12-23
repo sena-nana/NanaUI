@@ -59,7 +59,7 @@ flowchart LR
 | `nana-ui-view-codegen` | Expands template element trees into view calls and compiles styles at build time | In: core, css, view-schema | [Authoring toolchain](/learn/toolchain) · `expand`, `compile_styles` |
 | `nana-ui-view-macros` | `view!`, `css!`, `stylesheet!`, `#[component]`, and `#[derive(Store)]` | In: view-codegen | [Reactive view](/reference/reactive-view) · proc-macro entry points |
 | `nana-ui-sfc` | Compiles `.vue` single-file components with Rust scripts into view functions | In: view-codegen | [Authoring toolchain](/learn/toolchain) · `Compiler`, `component()` |
-| `nana-ui-template` | Loads code-free `.vue` templates at run time and shows them as controls, within the host's allow list | In: core, css, runtime; linked only by hosts that need it | [Reactive view](/reference/reactive-view#templates-loaded-at-run-time) · `Template`, `AllowList`, `Instance` |
+| `nana-ui-template` | Loads code-free `.vue` templates at run time and shows them as controls, within the host's allow list | In: core, css, runtime, widgets; linked only by hosts that need it | [Reactive view](/reference/reactive-view#templates-loaded-at-run-time) · `Template`, `AllowList`, `Instance` |
 
 ## 4. Rich content and assets (8)
 

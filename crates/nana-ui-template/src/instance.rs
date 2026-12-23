@@ -1,6 +1,7 @@
 //! One use of a template, over its own data.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,10 +11,13 @@ use nana_ui_runtime::{AppContext, FrameworkError, MountedView, StableNodeId};
 use serde_json::Value;
 
 use crate::allow::AttrKind;
+use crate::control::grown;
 use crate::event::{Event, EventContext, Handler};
 use crate::expr::{Expr, Locals, Scope, Val, evaluate, text_of};
-use crate::limits::MAX_TEXT_BYTES;
-use crate::node::{AttrSource, Cost, Element, Kind, Node, TextPart, TextRun, choice_cost};
+use crate::limits::{
+    MAX_TEXT_BYTES, MAX_VIRTUAL_ROWS, VIRTUAL_ROWS_BUILT, VIRTUAL_ROWS_PER_BINDING,
+};
+use crate::node::{AttrSource, Cost, Element, Kind, Node, Repeat, TextPart, TextRun, choice_cost};
 use crate::render;
 use crate::template::Template;
 
@@ -347,12 +351,86 @@ impl<'a> Counter<'a> {
         if !self.add(shown) {
             return;
         }
+        if let Kind::Component(component, attrs) = &element.kind
+            && let Some(grows) = component.grows
+        {
+            let more = grown(grows, self.limit, &mut |name, read| match attrs
+                .iter()
+                .find(|attr| attr.name == name)
+                .map(|a| &a.source)
+            {
+                Some(AttrSource::Fixed(value)) => read(value),
+                Some(AttrSource::Bound(expr)) => self.eval(expr, |value| {
+                    if let Val::Json(value) = value {
+                        read(value);
+                    }
+                }),
+                None => {}
+            });
+            if !self.add(more) {
+                return;
+            }
+        }
+        if let Kind::Virtual(repeat, _) = &element.kind {
+            self.virtual_rows(repeat);
+        }
         for node in element.children() {
             if !self.cost.within(self.limit) {
                 return;
             }
             self.node(node);
         }
+    }
+
+    /// The items `repeat` goes over, for now.
+    fn items(&self, repeat: &'a Repeat) -> &'a [Value] {
+        let scope = Scope {
+            data: self.data,
+            state: self.state,
+            locals: Locals::Borrowed(&self.rows),
+        };
+        match evaluate(&repeat.list.node, scope, &Cell::new(None)) {
+            Val::Json(Value::Array(items)) => items,
+            _ => &[],
+        }
+    }
+
+    /// The rows of a `VirtualList` count as the most that can exist at a
+    /// time, wherever it is scrolled to.
+    fn virtual_rows(&mut self, repeat: &'a Repeat) {
+        let items = self.items(repeat);
+        let items = &items[..items.len().min(MAX_VIRTUAL_ROWS)];
+        let kept = Cost {
+            bindings: items.len() / VIRTUAL_ROWS_PER_BINDING,
+            ..Cost::default()
+        };
+        if !self.add(kept) {
+            return;
+        }
+        let around = self.cost;
+        let mut built = VecDeque::with_capacity(VIRTUAL_ROWS_BUILT);
+        let mut now = Cost::default();
+        let mut most = Cost::default();
+        for (index, item) in items.iter().enumerate() {
+            self.cost = Cost::default();
+            self.rows.push((item, index));
+            self.add(repeat.row_cost());
+            self.element(&repeat.element);
+            self.rows.pop();
+            if built.len() == VIRTUAL_ROWS_BUILT
+                && let Some(gone) = built.pop_front()
+            {
+                now = now - gone;
+            }
+            built.push_back(self.cost);
+            now = now + self.cost;
+            most = most.max(now);
+            self.cost = around + most;
+            if !self.cost.within(self.limit) {
+                return;
+            }
+        }
+        self.cost = around + most;
     }
 
     fn node(&mut self, node: &'a Node) {
@@ -376,16 +454,7 @@ impl<'a> Counter<'a> {
                 if !self.add(repeat.own_cost()) {
                     return;
                 }
-                let scope = Scope {
-                    data: self.data,
-                    state: self.state,
-                    locals: Locals::Borrowed(&self.rows),
-                };
-                let list = match evaluate(&repeat.list.node, scope, &Cell::new(None)) {
-                    Val::Json(Value::Array(items)) => items,
-                    _ => return,
-                };
-                for (index, item) in list.iter().enumerate() {
+                for (index, item) in self.items(repeat).iter().enumerate() {
                     if !self.add(repeat.row_cost()) {
                         return;
                     }

@@ -9,18 +9,19 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use nana_ui_runtime::view::{
-    AnyView, FieldWrite, IntoView, PropSource, StyledComponent, column, computed, dynamic, each,
-    inline_pieces, progress, row, text, widget,
+    AnyView, Computed, IntoView, PropSource, StyledComponent, column, computed, dynamic, each,
+    inline_pieces, row, text, widget,
 };
 use nana_ui_runtime::{
-    InlineFlow, LayoutStyle, LengthSpec, OverflowSpec, PositionSpec, Progress, Stack,
+    InlineFlow, LayoutStyle, LengthSpec, OverflowSpec, PositionSpec, ScrollAxes, ScrollView, Stack,
 };
+use nana_ui_widgets::view::each_virtual;
 use serde_json::Value;
 
-use crate::allow::{Attr, Component};
 use crate::env::{ClassPath, Env, Row};
 use crate::expr::{Expr, Local, Val, text_of};
 use crate::instance::Signals;
+use crate::limits::{MAX_VIRTUAL_ROWS, VIRTUAL_ROWS_IN_VIEW};
 use crate::node::{Branch, Element, Kind, Node, Piece, Repeat, TextRun};
 use crate::props::{Props, styled};
 use crate::template::Template;
@@ -68,6 +69,21 @@ pub(crate) fn element(element: &Arc<Element>, env: &Env) -> AnyView {
         Kind::Row(nodes) => styled(row(), &env, element)
             .children(children(nodes, &env))
             .into_any(),
+        Kind::Scroll(nodes) => styled(
+            widget(ScrollView::fill(ScrollAxes::Vertical)),
+            &env,
+            element,
+        )
+        .children(children(nodes, &env))
+        .into_any(),
+        Kind::Virtual(repeat, row_height) => {
+            // The template sizes the box around, not the part that scrolls:
+            // that one has to keep an end.
+            let around = Stack::column(0.0).with_layout(fills);
+            styled(widget(around), &env, element)
+                .children((virtual_rows(repeat, *row_height, &env),))
+                .into_any()
+        }
         Kind::Text(run) => styled(text(run_source(run, &env)), &env, element).into_any(),
         Kind::Inline(pieces) => {
             let mut content = inline_pieces();
@@ -177,12 +193,52 @@ struct Rows {
 /// looks its own item up by key, so a change to one item reaches one row,
 /// and a move reaches none.
 fn rows(repeat: &Arc<Repeat>, env: &Env) -> AnyView {
+    let (order, row) = keyed(repeat, env, usize::MAX);
+    each(order, RowKey::clone, row).into_any()
+}
+
+/// The rows of a `VirtualList`: the same, but only those in view exist.
+fn virtual_rows(repeat: &Arc<Repeat>, row_height: f32, env: &Env) -> AnyView {
+    let (order, row) = keyed(repeat, env, MAX_VIRTUAL_ROWS);
+    let scroll = ScrollView::fill(ScrollAxes::Vertical).with_layout(|layout| {
+        layout.max_height = Some(LengthSpec::Px(row_height * VIRTUAL_ROWS_IN_VIEW as f32));
+    });
+    each_virtual(order, RowKey::clone, row_height, row)
+        .scroll_view(scroll)
+        .into_any()
+}
+
+/// As large as the space there is, or as the content where that has no end.
+fn fills(layout: &mut LayoutStyle) {
+    let fill = ScrollView::fill(ScrollAxes::Vertical).style.layout;
+    *layout = LayoutStyle {
+        width: fill.width,
+        height: fill.height,
+        min_width: fill.min_width,
+        min_height: fill.min_height,
+        flex_grow: fill.flex_grow,
+        flex_shrink: fill.flex_shrink,
+        allow_shrink: fill.allow_shrink,
+        ..layout.clone()
+    };
+}
+
+/// The keys of a loop's first `most` rows in order, and what builds the row
+/// of one.
+fn keyed(
+    repeat: &Arc<Repeat>,
+    env: &Env,
+    most: usize,
+) -> (
+    Computed<Vec<RowKey>>,
+    impl Fn(RowKey) -> AnyView + Send + 'static,
+) {
     let rows = {
         let repeat = Arc::clone(repeat);
         let env = env.clone();
         let last = RefCell::new(Rows::default());
         computed(move || {
-            let rows = read_rows(&repeat, &env, &last.borrow());
+            let rows = read_rows(&repeat, &env, &last.borrow(), most);
             last.replace(rows.clone());
             rows
         })
@@ -190,7 +246,7 @@ fn rows(repeat: &Arc<Repeat>, env: &Env) -> AnyView {
     let order = computed(move || rows.with(|rows| rows.order.clone()));
     let repeat = Arc::clone(repeat);
     let env = env.clone();
-    each(order, RowKey::clone, move |key: RowKey| {
+    let build = move |key: RowKey| {
         // A row about to go may be read once more after its item has left:
         // it keeps showing what it showed.
         let last = RefCell::new(Local {
@@ -209,27 +265,34 @@ fn rows(repeat: &Arc<Repeat>, env: &Env) -> AnyView {
             local,
         }));
         element(&repeat.element, &env)
-    })
-    .into_any()
+    };
+    (order, build)
 }
 
 /// Read the list and give every item its key. Items equal to the ones they
 /// replace keep their allocation, which is what lets rows compare cheaply.
-fn read_rows(repeat: &Repeat, env: &Env, last: &Rows) -> Rows {
+fn read_rows(repeat: &Repeat, env: &Env, last: &Rows, most: usize) -> Rows {
     let items: Vec<Arc<Value>> = env.eval(&repeat.list, |list| match list {
         Val::Null => Vec::new(),
-        Val::Json(Value::Array(items)) => items
-            .iter()
-            .enumerate()
-            .map(|(at, item)| {
-                let same = last
-                    .order
-                    .get(at)
-                    .and_then(|key| last.by_key.get(key))
-                    .filter(|local| *local.item == *item);
-                same.map_or_else(|| Arc::new(item.clone()), |local| Arc::clone(&local.item))
-            })
-            .collect(),
+        Val::Json(Value::Array(items)) => {
+            if items.len() > most {
+                env.template
+                    .warn(&repeat.list, "the list is too long; its end is left out");
+            }
+            items
+                .iter()
+                .take(most)
+                .enumerate()
+                .map(|(at, item)| {
+                    let same = last
+                        .order
+                        .get(at)
+                        .and_then(|key| last.by_key.get(key))
+                        .filter(|local| *local.item == *item);
+                    same.map_or_else(|| Arc::new(item.clone()), |local| Arc::clone(&local.item))
+                })
+                .collect()
+        }
         _ => {
             env.template.warn(&repeat.list, "`v-for` needs a list");
             Vec::new()
@@ -266,48 +329,4 @@ fn place(key: &Expr, env: &Env, index: usize) -> RowKey {
     env.template
         .warn(key, "an item has no key; its place in the list is used");
     RowKey::Place(index)
-}
-
-/// Writes how much is complete. The control clamps what it is constructed
-/// with, but a changed field it takes as it is.
-struct ProgressMax;
-
-impl FieldWrite<Progress, f64> for ProgressMax {
-    const FIELD: &'static str = "Progress.max";
-
-    fn write(target: &mut Progress, value: f64) {
-        target.max = Progress::new(0.0, value).max;
-    }
-
-    fn differs(target: &Progress, value: &f64) -> bool {
-        target.max != Progress::new(0.0, *value).max
-    }
-}
-
-/// `Progress`, declared the way a host declares its own components.
-pub(crate) fn progress_component() -> Component {
-    Component::new("Progress", |props| {
-        let label = props.get("label").map(|label| {
-            let label = label.as_str().unwrap_or_default();
-            (!label.is_empty()).then(|| Arc::<str>::from(label))
-        });
-        let thickness = props
-            .get("thickness")
-            .map(|thickness| thickness.as_f64().map(|thickness| thickness as f32));
-        props
-            .style(progress(1.0), |progress| {
-                progress
-                    .prop::<f64, ProgressMax>(props.get("max").number())
-                    .value(props.get("value").number())
-                    .label(label)
-                    .indeterminate(props.get("indeterminate").bool())
-                    .thickness(thickness)
-            })
-            .into_any()
-    })
-    .attr(Attr::number("value"))
-    .attr(Attr::number("max").default_value(1))
-    .attr(Attr::text("label"))
-    .attr(Attr::bool("indeterminate"))
-    .attr(Attr::number("thickness").default_value(Value::Null))
 }

@@ -26,7 +26,7 @@ flowchart TB
   CSS["nana-ui-css"] --> Codegen["nana-ui-view-codegen"]
   Codegen --> Runtime
   CSS --> Template["nana-ui-template<br/>运行时模板"]
-  Template --> Runtime
+  Template --> Widgets
 ```
 
 ## Crate 边界与依赖方向

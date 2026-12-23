@@ -132,7 +132,7 @@ nana-ui-scene-ir       → nana-text, nana-ui-core
 nana-ui-sfc            → nana-ui-view-codegen
 nana-ui-shell          → nana-diagnostics, nana-ui-core, nana-ui-input, nana-ui-platform,
                          nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema, nana-ui-widgets
-nana-ui-template       → nana-ui-core, nana-ui-css, nana-ui-runtime
+nana-ui-template       → nana-ui-core, nana-ui-css, nana-ui-runtime, nana-ui-widgets
 nana-ui-view-codegen   → nana-ui-core, nana-ui-css, nana-ui-view-schema
 nana-ui-view-macros    → nana-ui-view-codegen
 nana-ui-view-schema    → （零工作区依赖）

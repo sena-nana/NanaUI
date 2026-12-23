@@ -280,7 +280,10 @@ fn follows_classes(element: &Element) -> bool {
     };
     matches!(element.style, ElementStyle::Bound { .. })
         || match &element.kind {
-            Kind::Column(nodes) | Kind::Row(nodes) => nodes.iter().any(inside),
+            Kind::Column(nodes) | Kind::Row(nodes) | Kind::Scroll(nodes) => {
+                nodes.iter().any(inside)
+            }
+            Kind::Virtual(repeat, _) => follows_classes(&repeat.element),
             Kind::Inline(pieces) => pieces
                 .iter()
                 .any(|piece| matches!(piece, Piece::Node(node) if inside(node))),

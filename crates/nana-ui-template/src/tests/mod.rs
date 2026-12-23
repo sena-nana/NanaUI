@@ -1,6 +1,7 @@
 //! Tests of whole templates; what they share is here.
 
 mod attacks;
+mod controls;
 mod expressions;
 mod hostile;
 mod instances;
@@ -11,8 +12,8 @@ mod styling;
 use nana_ui_core::ThemeAppearance;
 use nana_ui_headless::{NanaTextShaper, RuntimeDocument};
 use nana_ui_input::{
-    HeadlessHostServices, InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey,
-    PhysicalKey, PointerId, PointerInput, PointerPhase, PointerType,
+    CommittedText, HeadlessHostServices, InputModifiers, InputPayload, KeyInput, KeyState,
+    LogicalKey, PhysicalKey, PointerId, PointerInput, PointerPhase, PointerType,
 };
 use nana_ui_runtime::view::{IntoView, column, text};
 use nana_ui_runtime::{DocumentId, FrameworkError, HeadlessInput, LayoutViewport, StableNodeId};
@@ -197,6 +198,13 @@ impl Stage {
             state: KeyState::Pressed,
             repeat: false,
             modifiers: InputModifiers::default(),
+        }));
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        self.send(InputPayload::Text(CommittedText {
+            text: text.to_owned(),
+            key: None,
         }));
     }
 

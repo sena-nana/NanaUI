@@ -2,7 +2,7 @@
 
 use super::Compiler;
 use super::{Attrs, quoted};
-use crate::allow::BUILTIN_ELEMENTS;
+use crate::control::BUILTIN_ELEMENTS;
 use crate::diagnostic::DiagnosticKind;
 use crate::expr::{Node as ExprNode, split_call};
 use crate::limits::{MAX_EVENT_ARGS, MAX_EVENT_NAME};

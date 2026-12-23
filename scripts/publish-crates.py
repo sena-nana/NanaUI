@@ -118,10 +118,10 @@ def load_crates() -> tuple[tuple[CrateSpec, ...], tuple[CrateSpec, ...]]:
         _spec("nana-ui-accesskit", "crates/nana-ui-accesskit/Cargo.toml", False, 16, ws_version),
         _spec("nana-ui-code-editor", "crates/nana-ui-code-editor/Cargo.toml", False, 16, ws_version),
         _spec("nana-ui-headless", "crates/nana-ui-headless/Cargo.toml", False, 16, ws_version),
-        _spec("nana-ui-template", "crates/nana-ui-template/Cargo.toml", False, 16, ws_version),
         _spec("nana-ui-widgets", "crates/nana-ui-widgets/Cargo.toml", False, 16, ws_version),
         # Layer 17 (workspace layer 7)
         _spec("nana-ui-shell", "crates/nana-ui-shell/Cargo.toml", False, 17, ws_version),
+        _spec("nana-ui-template", "crates/nana-ui-template/Cargo.toml", False, 17, ws_version),
         # Layer 18 (workspace layer 8)
         _spec("nana-ui-renderer", "crates/nana-ui-renderer/Cargo.toml", False, 18, ws_version),
         # Layer 19 (workspace layer 9)

@@ -59,7 +59,7 @@ flowchart LR
 | `nana-ui-view-codegen` | 把模板元素树展开为视图调用，并在构建期编译样式 | 入：core、css、view-schema | [作者工具链](/learn/toolchain) · `expand`、`compile_styles` |
 | `nana-ui-view-macros` | `view!`、`css!`、`stylesheet!`、`#[component]` 与 `#[derive(Store)]` | 入：view-codegen | [响应式视图](/reference/reactive-view) · 过程宏入口 |
 | `nana-ui-sfc` | 把 Rust 脚本 `.vue` 单文件组件编译成视图函数 | 入：view-codegen | [作者工具链](/learn/toolchain) · `Compiler`、`component()` |
-| `nana-ui-template` | 运行时装载不含代码的 `.vue` 模板，按宿主的允许清单显示成控件 | 入：core、css、runtime；只由需要它的宿主链接 | [声明式视图](/reference/reactive-view#运行时装载的模板) · `Template`、`AllowList`、`Instance` |
+| `nana-ui-template` | 运行时装载不含代码的 `.vue` 模板，按宿主的允许清单显示成控件 | 入：core、css、runtime、widgets；只由需要它的宿主链接 | [声明式视图](/reference/reactive-view#运行时装载的模板) · `Template`、`AllowList`、`Instance` |
 
 ## 4. 富内容与资源（8）
 

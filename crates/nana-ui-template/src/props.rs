@@ -194,7 +194,7 @@ impl Prop {
                 return read(&attr.default);
             }
             // Handing over a field of the data copies nothing.
-            if attr.kind == AttrKind::Json
+            if attr.kind.is_data()
                 && let Val::Json(value) = value
             {
                 return read(value);
@@ -223,6 +223,24 @@ impl Prop {
         PropSource::Dyn(Box::new(move || prop.with(&read)))
     }
 
+    /// `read` applied to the attribute itself, again whenever what it read
+    /// changes: for a value that takes more than this attribute, or that
+    /// may have to be complained about.
+    pub(crate) fn derive<T: 'static>(
+        &self,
+        read: impl Fn(&Self) -> T + Send + 'static,
+    ) -> PropSource<T> {
+        let prop = self.clone();
+        PropSource::Dyn(Box::new(move || read(&prop)))
+    }
+
+    /// Note that the value is not what the control can use.
+    pub(crate) fn warn(&self, message: &str) {
+        if let Some(AttrSource::Bound(expr)) = self.attr().map(|attr| &attr.source) {
+            self.env.template.warn(expr, message);
+        }
+    }
+
     /// The value of a text or one-of attribute.
     pub fn text(&self) -> PropSource<String> {
         self.map(|value| value.as_str().unwrap_or_default().to_owned())
@@ -242,7 +260,7 @@ impl Prop {
 /// `value` as what an attribute of `kind` holds.
 pub(crate) fn coerce(kind: &AttrKind, value: Val<'_>) -> Result<Value, &'static str> {
     match kind {
-        AttrKind::Json => Ok(value.into_json()),
+        AttrKind::Json | AttrKind::Options | AttrKind::Columns => Ok(value.into_json()),
         AttrKind::Text => text_of(&value)
             .map(|text| {
                 let end = text.floor_char_boundary(MAX_TEXT_BYTES);

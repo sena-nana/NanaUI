@@ -4,23 +4,25 @@
 
 mod interact;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use serde_json::{Number, Value};
 
-use crate::allow::{AllowList, Attr, AttrKind, BUILTIN_ELEMENTS, Component, is_name};
+use crate::allow::{AllowList, Attr, AttrKind, Component, is_name};
+use crate::control::{self, BUILTIN_ELEMENTS, INTERACTIVE_ELEMENTS, check_list};
 use crate::diagnostic::{DiagnosticKind, Findings, quoted};
 use crate::expr::{self, Expr, Names};
-use crate::limits::{Limits, MAX_ATTRIBUTES, MAX_CLASSES, MAX_MATCHES, MAX_TEXT_BYTES};
+use crate::limits::{
+    Limits, MAX_ATTRIBUTES, MAX_CLASSES, MAX_MATCHES, MAX_TEXT_BYTES, VIRTUAL_ROW_HEIGHT,
+};
 use crate::markup::{RawAttr, RawElement, RawNode, decode};
 use crate::node::{
     AttrSource, AttrValue, Branch, Element, ElementStyle, Kind, ModelBinding, Node, Piece, Repeat,
     TextPart, TextRun,
 };
 use crate::paths::DataPath;
-use crate::render::progress_component;
 use crate::style::{ClassId, Level, Styles};
 
 /// What checking the elements gives besides the elements.
@@ -50,7 +52,7 @@ pub(crate) fn compile(
         limits,
         styles,
         styles_read_ancestors: styles.reads_ancestors(),
-        progress: Arc::new(progress_component()),
+        controls: control::components(allow),
         findings,
         notes: Notes::default(),
         loops: Vec::new(),
@@ -61,6 +63,9 @@ pub(crate) fn compile(
     let root = compiler.root(nodes);
     (root, compiler.notes)
 }
+
+/// How many of the values an attribute takes a message names.
+const NAMED_CHOICES: usize = 20;
 
 /// Selectors tried against an element while it is shown count as a binding
 /// per this many.
@@ -90,7 +95,7 @@ struct Compiler<'a> {
     limits: &'a Limits,
     styles: &'a Styles,
     styles_read_ancestors: bool,
-    progress: Arc<Component>,
+    controls: BTreeMap<String, Arc<Component>>,
     findings: &'a mut Findings,
     notes: Notes,
     /// Item and index names of the enclosing `v-for`s.
@@ -494,10 +499,10 @@ impl<'a> Compiler<'a> {
     }
 
     fn component(&self, raw: &RawElement) -> Option<Arc<Component>> {
-        match raw.name.as_str() {
-            "Progress" => Some(Arc::clone(&self.progress)),
-            name => self.allow.components.get(name).cloned(),
-        }
+        let controls = self.controls.get(&raw.name);
+        controls
+            .or_else(|| self.allow.components.get(&raw.name))
+            .cloned()
     }
 
     fn kind(
@@ -507,7 +512,20 @@ impl<'a> Compiler<'a> {
         model: Option<&ModelBinding>,
     ) -> Kind {
         if let Some(component) = self.component(raw) {
-            for child in &raw.children {
+            let inert = INTERACTIVE_ELEMENTS.contains(&raw.name.as_str())
+                && !self.allow.events
+                && self.allow.state.is_empty();
+            if inert {
+                self.findings.push(
+                    raw.at,
+                    DiagnosticKind::UnknownElement,
+                    format!(
+                        "{} is not available: this template has no events and no local state",
+                        quoted(&raw.name)
+                    ),
+                );
+            }
+            for child in raw.children.iter().filter(|_| !inert) {
                 let at = match child {
                     RawNode::Element(child) => child.at,
                     RawNode::Text(text) => {
@@ -518,15 +536,24 @@ impl<'a> Compiler<'a> {
                         text.start + (text_source.len() - text_source.trim_start().len())
                     }
                 };
+                let labelled = component.attrs.iter().any(|attr| attr.name == "label");
+                let hint = if labelled {
+                    "; give its text as `label`"
+                } else {
+                    ""
+                };
                 self.findings.push(
                     at,
                     DiagnosticKind::Syntax,
-                    format!("{} holds nothing", quoted(&raw.name)),
+                    format!("{} holds nothing{hint}", quoted(&raw.name)),
                 );
                 break;
             }
             let values = self.component_attrs(raw, attrs, &component, model);
             return Kind::Component(component, values);
+        }
+        if raw.name == "VirtualList" {
+            return self.virtual_list(raw, attrs);
         }
         if BUILTIN_ELEMENTS.contains(&raw.name.as_str()) {
             for (_, _, attr) in &attrs.plain {
@@ -536,6 +563,7 @@ impl<'a> Compiler<'a> {
         match raw.name.as_str() {
             "Column" => Kind::Column(self.nodes(&raw.children, "in `<Column>`")),
             "Row" => Kind::Row(self.nodes(&raw.children, "in `<Row>`")),
+            "Scroll" => Kind::Scroll(self.nodes(&raw.children, "in `<Scroll>`")),
             "Inline" => Kind::Inline(self.pieces(&raw.children)),
             "Text" => {
                 let mut run = TextRun::default();
@@ -571,6 +599,58 @@ impl<'a> Compiler<'a> {
                     if let RawNode::Element(child) = child {
                         self.child(child, &mut chain, &mut nodes);
                     }
+                }
+                Kind::Column(nodes)
+            }
+        }
+    }
+
+    /// A `VirtualList` has rows of one height, which the file says, and holds
+    /// the loop that makes them.
+    fn virtual_list(&mut self, raw: &'a RawElement, attrs: &Attrs<'a>) -> Kind {
+        let mut row_height = None;
+        for (name, bound, attr) in &attrs.plain {
+            if *name != "row-height" {
+                self.unknown_attr(raw, attr);
+                continue;
+            }
+            row_height = Some(1.0);
+            let height = self.value(attr).trim().parse::<f64>();
+            match height {
+                Ok(height) if !bound && VIRTUAL_ROW_HEIGHT.contains(&height) => {
+                    row_height = Some(height as f32);
+                }
+                _ => self.findings.push(
+                    attr.at,
+                    DiagnosticKind::Attribute,
+                    format!(
+                        "`row-height` takes a number of px from {} to {}, written as \
+                         `row-height=\"48\"`",
+                        VIRTUAL_ROW_HEIGHT.start(),
+                        VIRTUAL_ROW_HEIGHT.end()
+                    ),
+                ),
+            }
+        }
+        if row_height.is_none() {
+            self.findings.push(
+                raw.at,
+                DiagnosticKind::Attribute,
+                "`VirtualList` needs a `row-height`",
+            );
+        }
+        let found = self.findings.len();
+        let nodes = self.nodes(&raw.children, "in `<VirtualList>`");
+        match (nodes.as_slice(), row_height) {
+            ([Node::Repeat(repeat)], Some(height)) => Kind::Virtual(Arc::clone(repeat), height),
+            _ => {
+                // A loop that is wrong itself has been refused for that.
+                if !matches!(nodes.as_slice(), [Node::Repeat(_)]) && self.findings.len() == found {
+                    self.findings.push(
+                        raw.at,
+                        DiagnosticKind::Syntax,
+                        "`<VirtualList>` holds one element, and that one has `v-for`",
+                    );
                 }
                 Kind::Column(nodes)
             }
@@ -786,7 +866,29 @@ impl<'a> Compiler<'a> {
                 _ => Err("takes `true` or `false`".to_owned()),
             },
             AttrKind::OneOf(values) if values.contains(&text) => Ok(Value::String(text)),
-            AttrKind::OneOf(values) => Err(format!("takes one of {}", values.join(", "))),
+            AttrKind::OneOf(values) if values.is_empty() => {
+                Err("has nothing to choose from here".to_owned())
+            }
+            AttrKind::OneOf(values) => {
+                let more = if values.len() > NAMED_CHOICES {
+                    ", …"
+                } else {
+                    ""
+                };
+                let named = &values[..values.len().min(NAMED_CHOICES)];
+                Err(format!("takes one of {}{more}", named.join(", ")))
+            }
+            AttrKind::Options | AttrKind::Columns => serde_json::from_str(&text)
+                .map_err(|_| {
+                    format!(
+                        "takes a list; write it as JSON, or as `:{}` from data",
+                        known.name
+                    )
+                })
+                .and_then(|value| match check_list(&known.kind, &value) {
+                    Ok(()) => Ok(value),
+                    Err(problem) => Err(format!("is not right: {problem}")),
+                }),
             AttrKind::Json => Err(format!("takes data; write it as `:{}`", known.name)),
         };
         match value {

@@ -5,20 +5,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use nana_ui_core::Icon;
 use nana_ui_css::ComponentValue;
 use nana_ui_runtime::view::AnyView;
 use serde_json::Value;
 
+use crate::control::{BUILTIN_ELEMENTS, Grows, Icons};
 use crate::expr::{Formatter, STATE};
 use crate::limits::MAX_STATE_KEYS;
 use crate::props::Props;
 use crate::style;
 
-/// Elements every template has.
-pub(crate) const BUILTIN_ELEMENTS: [&str; 5] = ["Column", "Row", "Inline", "Text", "Progress"];
-
-/// What templates of one kind may use. [`Self::new`] has the built-in
-/// elements (`Column`, `Row`, `Inline`, `Text`, `Progress`) and nothing else.
+/// What templates of one kind may use. [`Self::new`] has the elements that
+/// only show something (`Column`, `Row`, `Inline`, `Text`, `Scroll`,
+/// `VirtualList`, `Table`, `Progress`) and nothing else. The ones that take
+/// input (`Button`, `TextInput`, `TextArea`, `Switch`, `Select`, `Segmented`,
+/// `Slider`) come with [`Self::events`] or [`Self::state`].
 #[derive(Clone, Default)]
 pub struct AllowList {
     pub(crate) data: BTreeSet<String>,
@@ -27,6 +29,7 @@ pub struct AllowList {
     pub(crate) variables: BTreeMap<String, Vec<ComponentValue>>,
     pub(crate) state: BTreeSet<String>,
     pub(crate) events: bool,
+    pub(crate) icons: Icons,
 }
 
 /// A registration the host got wrong.
@@ -76,6 +79,16 @@ impl AllowList {
         let value = style::variable_value(value)
             .map_err(|reason| AllowError(format!("value of `{name}`: {reason}")))?;
         self.variables.insert(name.to_owned(), value);
+        Ok(self)
+    }
+
+    /// Name an icon for the `icon` of buttons.
+    pub fn icon(&mut self, name: &str, icon: Icon) -> Result<&mut Self, AllowError> {
+        let valid = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        if name.is_empty() || !name.chars().all(valid) {
+            return Err(AllowError(format!("`{name}` is not an icon name")));
+        }
+        self.icons.insert(name.to_owned(), icon);
         Ok(self)
     }
 
@@ -155,6 +168,7 @@ pub struct Component {
     /// The attribute `v-model` binds.
     pub(crate) model: Option<String>,
     pub(crate) nodes: usize,
+    pub(crate) grows: Option<Grows>,
     pub(crate) build: Box<Build>,
 }
 
@@ -172,6 +186,7 @@ impl Component {
             events: Vec::new(),
             model: None,
             nodes: 1,
+            grows: None,
             build: Box::new(build),
         }
     }
@@ -204,6 +219,11 @@ impl Component {
         self.nodes = nodes.max(1);
         self
     }
+
+    pub(crate) fn grows(mut self, grows: Grows) -> Self {
+        self.grows = Some(grows);
+        self
+    }
 }
 
 /// An attribute of a [`Component`]: its name, type and default.
@@ -222,9 +242,25 @@ pub(crate) enum AttrKind {
     Bool,
     OneOf(Vec<String>),
     Json,
+    /// What a `Select` or `Segmented` offers. Unlike [`Self::Json`] it can be
+    /// written in the file, as JSON.
+    Options,
+    /// The columns of a `Table`, likewise.
+    Columns,
+}
+
+impl AttrKind {
+    /// Whether the attribute takes data as it is.
+    pub fn is_data(&self) -> bool {
+        matches!(self, Self::Json | Self::Options | Self::Columns)
+    }
 }
 
 impl Attr {
+    pub(crate) fn of(name: &str, kind: AttrKind) -> Self {
+        Self::new(name, kind, Value::Null)
+    }
+
     fn new(name: &str, kind: AttrKind, default: Value) -> Self {
         Self {
             name: name.to_owned(),
