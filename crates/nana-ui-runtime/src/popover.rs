@@ -2198,14 +2198,18 @@ pub fn resolve_anchored_surface(
             AnchorOverflow::Cap => (false, space_before),
         }
     };
+    let extent = match overflow {
+        AnchorOverflow::Shift => extent,
+        AnchorOverflow::Cap => extent.min((room_end - room_start).max(0.0)),
+    };
     let mut main = if after {
         anchor_end + gap
     } else {
         anchor_start - gap - extent
     };
-    if overflow == AnchorOverflow::Shift {
-        main = main.clamp(room_start, (room_end - extent).max(room_start));
-    }
+    // An anchor inside the room already leaves a capped surface inside it; one
+    // scrolled out of the room would take the surface along.
+    main = main.clamp(room_start, (room_end - extent).max(room_start));
     // Across the side: aligned to the anchor, then kept in the room.
     let (cross_anchor, cross_anchor_extent, cross_room, cross_room_extent, mut cross_extent) =
         if vertical {
@@ -4389,5 +4393,49 @@ mod tests {
 
         cx.advance_animations(std::time::Duration::from_millis(360));
         assert!(cx.read(popover, |p| p.open).unwrap());
+    }
+
+    /// A trigger scrolled out of the window leaves its capped surface at the
+    /// nearest edge, whole, on whichever side it went.
+    #[test]
+    fn a_capped_surface_stays_in_the_room_when_its_anchor_left_it() {
+        let room = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 960.0,
+            height: 600.0,
+        };
+        for (anchor_y, expected_y) in [(900.0, 400.0), (-300.0, 0.0)] {
+            for placement in [PopoverPlacement::Bottom, PopoverPlacement::Top] {
+                let anchor = LayoutBox {
+                    x: 100.0,
+                    y: anchor_y,
+                    width: 80.0,
+                    height: 24.0,
+                };
+                let surface = resolve_anchored_surface(
+                    anchor,
+                    240.0,
+                    200.0,
+                    room,
+                    placement,
+                    PopoverAlignment::Start,
+                    4.0,
+                    AnchorOverflow::Cap,
+                );
+                assert_eq!((surface.y, surface.height), (expected_y, 200.0));
+                let tall = resolve_anchored_surface(
+                    anchor,
+                    240.0,
+                    2_000.0,
+                    room,
+                    placement,
+                    PopoverAlignment::Start,
+                    4.0,
+                    AnchorOverflow::Cap,
+                );
+                assert_eq!((tall.y, tall.height), (0.0, 600.0));
+            }
+        }
     }
 }
