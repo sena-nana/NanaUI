@@ -775,6 +775,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         wake_deadline: None,
         host_work: Arc::clone(&host_work),
         host_work_deadline: None,
+        launches: None,
         windows,
         window_requests: Some(startup_requests),
         next_window_id: 1 << 63,

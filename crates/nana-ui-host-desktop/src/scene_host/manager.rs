@@ -196,6 +196,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             || !matches!(update.redraw, RuntimeRedraw::None);
         if update.exit {
             self.shutting_down = true;
+            self.close_launches();
             self.window_requests.take();
             self.browsers.clear();
             self.web_surfaces.clear();

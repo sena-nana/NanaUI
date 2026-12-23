@@ -893,6 +893,15 @@ pub mod host {
     /// message names the panic payload (the panic hook records the location).
     pub static TASK_PANICKED: EventDescriptor =
         EventDescriptor::new(D, 8, "host.task_panicked", Severity::Error, &[]);
+    /// Fault: the system refused what a single instance needs, and the
+    /// application runs without it. The message carries the reason.
+    pub static SINGLE_INSTANCE_UNAVAILABLE: EventDescriptor = EventDescriptor::new(
+        D,
+        9,
+        "host.single_instance_unavailable",
+        Severity::Warn,
+        &[],
+    );
 }
 
 pub mod persistence {

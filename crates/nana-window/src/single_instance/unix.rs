@@ -1,0 +1,178 @@
+//! A Unix socket, its path written into the lock file. The path is read from
+//! there rather than derived again, so two processes started with different
+//! environments still meet.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{Read, Seek, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use super::{LOCK_FILE, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
+
+pub(super) const SUPPORTED: bool = true;
+
+/// Both ends give up on a peer that stalls.
+const PEER_TIMEOUT: Duration = Duration::from_secs(2);
+const TAKEN: u8 = 1;
+
+pub(super) struct Listener {
+    path: PathBuf,
+    stopping: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Listener {
+    pub(super) fn start(
+        directory: &Path,
+        lock: &mut File,
+        inbox: LaunchInbox,
+    ) -> Result<Self, String> {
+        let text = |error: std::io::Error| error.to_string();
+        let key = directory_key(directory.as_os_str().as_bytes().iter().copied());
+        let path = socket_directory()?.join(format!("{key}.sock"));
+        // The lock is held: a socket still here belongs to a dead process.
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).map_err(text)?;
+        // The sticky bit keeps runtime-directory cleaners away from it.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o1600)).map_err(text)?;
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopping);
+        let thread = std::thread::Builder::new()
+            .name("nana-single-instance".into())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    if stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    match stream {
+                        Ok(stream) => receive(stream, &inbox),
+                        // Out of descriptors, say: do not spin on it.
+                        Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                    }
+                }
+            })
+            .map_err(text)?;
+        let listener = Self {
+            path,
+            stopping,
+            thread: Some(thread),
+        };
+        lock.set_len(0).map_err(text)?;
+        lock.rewind().map_err(text)?;
+        lock.write_all(listener.path.as_os_str().as_bytes())
+            .map_err(text)?;
+        Ok(listener)
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        // `accept` returns only for a connection.
+        let woken = UnixStream::connect(&self.path).is_ok();
+        let _ = std::fs::remove_file(&self.path);
+        if let Some(thread) = self.thread.take()
+            && woken
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn receive(mut stream: UnixStream, inbox: &LaunchInbox) {
+    let _ = stream.set_read_timeout(Some(PEER_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(PEER_TIMEOUT));
+    let mut message = Vec::new();
+    let read = (&mut stream)
+        .take(MAX_REQUEST as u64 + 1)
+        .read_to_end(&mut message);
+    if read.is_ok()
+        && let Some(request) = decode(&message)
+        && inbox.push(request)
+    {
+        let _ = stream.write_all(&[TAKEN]);
+    }
+}
+
+/// Whether the running instance took `message`.
+pub(super) fn forward(directory: &Path, message: &[u8]) -> bool {
+    let Ok(path) = std::fs::read(directory.join(LOCK_FILE)) else {
+        return false;
+    };
+    let send = || -> std::io::Result<bool> {
+        let mut stream = UnixStream::connect(PathBuf::from(OsString::from_vec(path)))?;
+        stream.set_read_timeout(Some(PEER_TIMEOUT))?;
+        stream.set_write_timeout(Some(PEER_TIMEOUT))?;
+        stream.write_all(message)?;
+        stream.shutdown(std::net::Shutdown::Write)?;
+        let mut answer = [0];
+        stream.read_exact(&mut answer)?;
+        Ok(answer == [TAKEN])
+    };
+    send().unwrap_or(false)
+}
+
+/// Every string ended by NUL, which no argument or path can hold: the working
+/// directory (empty when unknown), then the arguments.
+pub(super) fn encode(request: &LaunchRequest) -> Vec<u8> {
+    let directory = request.working_directory.as_deref().map(Path::as_os_str);
+    let mut message = Vec::new();
+    for part in std::iter::once(directory.unwrap_or_default())
+        .chain(request.arguments.iter().map(OsString::as_os_str))
+    {
+        message.extend_from_slice(part.as_bytes());
+        message.push(0);
+    }
+    message
+}
+
+fn decode(message: &[u8]) -> Option<LaunchRequest> {
+    if message.len() > MAX_REQUEST {
+        return None;
+    }
+    let mut parts = message
+        .strip_suffix(&[0])?
+        .split(|byte| *byte == 0)
+        .map(|part| OsString::from_vec(part.to_vec()));
+    let directory = parts.next()?;
+    Some(LaunchRequest {
+        working_directory: (!directory.is_empty()).then(|| directory.into()),
+        arguments: parts.collect(),
+    })
+}
+
+/// A directory only this user can enter.
+fn socket_directory() -> Result<PathBuf, String> {
+    unsafe extern "C" {
+        safe fn geteuid() -> u32;
+    }
+    let user = geteuid();
+    let private = |path: &Path| {
+        // Not following a link another user may have planted.
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+            metadata.is_dir() && metadata.uid() == user && metadata.mode() & 0o077 == 0
+        })
+    };
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+        && runtime.is_absolute()
+        && private(&runtime)
+    {
+        return Ok(runtime);
+    }
+    let path = std::env::temp_dir().join(format!("nana-{user}"));
+    let created = std::fs::DirBuilder::new().mode(0o700).create(&path);
+    if private(&path) {
+        return Ok(path);
+    }
+    Err(match created {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => error.to_string(),
+        _ => format!("{} is not private to this user", path.display()),
+    })
+}

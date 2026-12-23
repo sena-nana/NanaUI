@@ -26,6 +26,8 @@ impl NanaApplication {
             identity,
             paths: None,
             diagnostics: DiagnosticsConfig::disabled(),
+            #[cfg(feature = "hosted")]
+            single_instance: false,
             #[cfg(feature = "packaged-resources")]
             resource_packs: None,
             #[cfg(feature = "hosted")]
@@ -58,6 +60,8 @@ pub struct NanaApplicationBuilder {
     identity: ApplicationIdentity,
     paths: Option<ApplicationPaths>,
     diagnostics: DiagnosticsConfig,
+    #[cfg(feature = "hosted")]
+    single_instance: bool,
     #[cfg(feature = "packaged-resources")]
     resource_packs: Option<nana_ui_renderer::ResourcePackOptions>,
     #[cfg(feature = "hosted")]
@@ -99,6 +103,20 @@ impl NanaApplicationBuilder {
 
     pub fn diagnostics(mut self, config: DiagnosticsConfig) -> Self {
         self.diagnostics = config;
+        self
+    }
+
+    /// Run once per data directory: when [`Self::run`] finds another
+    /// instance on the same [`ApplicationPaths::data`], it hands this
+    /// process's command line to it
+    /// ([`nana_ui_host_desktop::RuntimeProgram::launch_requested`]) and
+    /// returns `Ok` without creating a window or the program.
+    ///
+    /// Read and write files under the data directory from the program, not
+    /// before `run`: until then this may still be the second instance.
+    #[cfg(feature = "hosted")]
+    pub fn single_instance(mut self) -> Self {
+        self.single_instance = true;
         self
     }
 
@@ -207,16 +225,7 @@ impl NanaApplicationBuilder {
         self,
         settings: nana_ui_host_desktop::WindowDescriptor,
     ) -> Result<(), nana_ui_host_desktop::HostedRunError> {
-        let startup = nana_ui_host_desktop::StartupOptions {
-            splash: self.splash,
-            pipeline_cache: self.pipeline_cache.clone(),
-            ..Default::default()
-        };
-        let session = self.start();
-        let result = nana_ui_host_desktop::run_runtime_with::<Program>(settings, startup);
-        record_run_result(&result);
-        drop(session);
-        result
+        self.run_hosted::<Program>(settings, None)
     }
 
     /// [`Self::run`] with a host-injected persistent store.
@@ -226,18 +235,83 @@ impl NanaApplicationBuilder {
         settings: nana_ui_host_desktop::WindowDescriptor,
         store: nana_ui_platform::SharedStore,
     ) -> Result<(), nana_ui_host_desktop::HostedRunError> {
+        self.run_hosted::<Program>(settings, Some(store))
+    }
+
+    #[cfg(feature = "hosted")]
+    fn run_hosted<Program: nana_ui_host_desktop::RuntimeProgram>(
+        mut self,
+        settings: nana_ui_host_desktop::WindowDescriptor,
+        store: Option<nana_ui_platform::SharedStore>,
+    ) -> Result<(), nana_ui_host_desktop::HostedRunError> {
+        // Before diagnostics: their files are the running instance's too.
+        let (instance, refused) = match self.claim_instance()? {
+            Claim::Run(instance) => (instance, None),
+            Claim::Refused(reason) => (None, Some(reason)),
+            Claim::Forwarded => return Ok(()),
+        };
         let startup = nana_ui_host_desktop::StartupOptions {
             splash: self.splash,
             pipeline_cache: self.pipeline_cache.clone(),
+            store,
+            launches: instance.as_ref().map(nana_window::SingleInstance::inbox),
             ..Default::default()
         };
         let session = self.start();
-        let result =
-            nana_ui_host_desktop::run_runtime_with::<Program>(settings, startup.with_store(store));
+        if let Some(reason) = refused {
+            nana_diagnostics::fault!(
+                nana_diagnostics::framework::host::SINGLE_INSTANCE_UNAVAILABLE;
+                "{reason}"
+            );
+        }
+        let result = nana_ui_host_desktop::run_runtime_with::<Program>(settings, startup);
         record_run_result(&result);
         drop(session);
+        // Last: the next instance may start once this one wrote everything.
+        drop(instance);
         result
     }
+
+    /// Never keeps the application from running because the system has no
+    /// means for it; only an instance that is there and does not answer does.
+    #[cfg(feature = "hosted")]
+    fn claim_instance(&mut self) -> Result<Claim, nana_ui_host_desktop::HostedRunError> {
+        use nana_window::{InstanceClaim, LaunchRequest, SingleInstance, SingleInstanceError};
+
+        // The packager's self-check opens no window and must report on this
+        // binary, whatever else runs.
+        #[cfg(feature = "packaged-resources")]
+        if std::env::var_os(nana_package::SELF_CHECK_ENV).is_some() {
+            return Ok(Claim::Run(None));
+        }
+        if !self.single_instance {
+            return Ok(Claim::Run(None));
+        }
+        // `start` reports the error if the paths do not resolve.
+        if self.paths.is_none() {
+            self.paths = ApplicationPaths::resolve(&self.identity).ok();
+        }
+        let Some(paths) = published_application_paths().or(self.paths.as_ref()) else {
+            return Ok(Claim::Run(None));
+        };
+        match SingleInstance::claim(paths.data(), &LaunchRequest::current()) {
+            Ok(InstanceClaim::Primary(instance)) => Ok(Claim::Run(Some(instance))),
+            Ok(InstanceClaim::Forwarded) => Ok(Claim::Forwarded),
+            Err(error @ SingleInstanceError::Unresponsive) => Err(
+                nana_ui_host_desktop::HostedRunError::Startup(error.to_string()),
+            ),
+            Err(SingleInstanceError::Unsupported) => Ok(Claim::Run(None)),
+            Err(SingleInstanceError::System(reason)) => Ok(Claim::Refused(reason)),
+        }
+    }
+}
+
+#[cfg(feature = "hosted")]
+enum Claim {
+    Run(Option<nana_window::SingleInstance>),
+    /// Run, although the system could not say whether another instance does.
+    Refused(String),
+    Forwarded,
 }
 
 fn install_diagnostics(

@@ -684,7 +684,12 @@ impl<Message: Send + 'static> PendingStartup<Message> {
                 startup,
             },
         )
-        .map(|ready| StartupStep::Ready(Box::new(ready)))
+        .map(|mut ready| {
+            if let Some(launches) = self.options.launches {
+                ready.receive_launches(launches);
+            }
+            StartupStep::Ready(Box::new(ready))
+        })
     }
 }
 
@@ -870,6 +875,11 @@ impl UnsplashedReveal {
 }
 
 impl HostStartup {
+    /// Before the primary window shows the program's first surface.
+    pub(super) fn in_progress(&self) -> bool {
+        self.active.is_some()
+    }
+
     fn new(
         handle: StartupHandle,
         splash: Option<NativeSplash>,
@@ -1087,6 +1097,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.startup.active = None;
         // The primary is visible now: its shadow companion can show.
         self.apply_window_shadow(WindowId::PRIMARY);
+        // Later starts waited for the window to be shown.
+        self.host_work.wake();
         startup_event(StartupMark::HandedOff, at);
         self.startup
             .publish(|status| status.timeline.handoff_completed = Some(at));

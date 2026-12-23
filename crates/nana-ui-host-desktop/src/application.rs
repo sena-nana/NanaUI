@@ -267,6 +267,16 @@ pub trait ApplicationState: Sized + 'static {
     ) -> RuntimeProgramUpdate {
         RuntimeProgramUpdate::default()
     }
+    /// The application was started again. See
+    /// [`RuntimeProgram::launch_requested`].
+    fn launch_requested(
+        &mut self,
+        _request: &nana_ui_platform::LaunchRequest,
+        _windows: &mut HashMap<WindowId, ApplicationWindow>,
+        _context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        RuntimeProgramUpdate::present(WindowId::PRIMARY)
+    }
     /// The startup moved to a later phase. See
     /// [`RuntimeProgram::startup_changed`].
     fn startup_changed(
@@ -380,6 +390,14 @@ impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {
     ) -> RuntimeProgramUpdate {
         self.state
             .notification_event(&event, &mut self.windows, context)
+    }
+    fn launch_requested(
+        &mut self,
+        request: nana_ui_platform::LaunchRequest,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        self.state
+            .launch_requested(&request, &mut self.windows, context)
     }
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,

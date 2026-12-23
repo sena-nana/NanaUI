@@ -91,6 +91,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.drain_browser_events(event_loop);
         self.drain_web_surface_events(event_loop);
         self.drain_notification_events(event_loop);
+        self.drain_launches(event_loop);
         // Views' futures whose wakers fired: what they write lands in the
         // next frame of the windows that read it.
         if nana_ui_runtime::view::poll_tasks() > 0 {
@@ -133,6 +134,39 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.apply_update(event_loop, update, None);
         }
     }
+
+    pub(super) fn receive_launches(&mut self, launches: nana_window::LaunchInbox) {
+        let wake = Arc::clone(&self.host_work);
+        launches.set_wake(move || wake.wake());
+        self.launches = Some(launches);
+    }
+
+    /// Tells later starts to wait for this process to end instead of handing
+    /// it requests it will not act on.
+    pub(super) fn close_launches(&self) {
+        if let Some(launches) = &self.launches {
+            launches.close();
+        }
+    }
+
+    fn drain_launches(&mut self, event_loop: &dyn ActiveEventLoop) {
+        // The usual answer shows the primary window, which startup is about to
+        // do itself, once there is a frame to show.
+        if self.startup.in_progress() && self.settings.visible {
+            return;
+        }
+        let Some(launches) = &self.launches else {
+            return;
+        };
+        for request in launches.take() {
+            if self.shutting_down || event_loop.exiting() {
+                return;
+            }
+            let update = self.program.launch_requested(request, &self.context());
+            self.apply_update(event_loop, update, None);
+        }
+    }
+
     pub(super) fn process_message(
         &mut self,
         event_loop: &dyn ActiveEventLoop,

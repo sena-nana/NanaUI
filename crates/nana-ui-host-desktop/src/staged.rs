@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use nana_ui_core::{CompiledTheme, SemanticColor, ThemeAppearance, builtin_theme_arc};
 use nana_ui_headless::{DocumentAccessError, RuntimeDocument};
-use nana_ui_platform::{InputClaim, MaterialEffect, WindowEvent, WindowId};
+use nana_ui_platform::{InputClaim, LaunchRequest, MaterialEffect, WindowEvent, WindowId};
 use nana_ui_runtime::{
     AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
 };
@@ -189,6 +189,8 @@ pub struct Staged<L: Launch> {
     /// The clock the host gave last, for the program once it exists.
     animation_epoch: Option<Instant>,
     missed: MissedWindowState,
+    /// Later starts of the application that arrived while launching.
+    launch_requests: Vec<LaunchRequest>,
     takeover: Takeover,
 }
 
@@ -243,6 +245,9 @@ impl<L: Launch> Staged<L> {
         }
         for event in std::mem::take(&mut self.missed.0) {
             update = update.merge(program.window_event(event, context));
+        }
+        for request in std::mem::take(&mut self.launch_requests) {
+            update = update.merge(program.launch_requested(request, context));
         }
         let immediate = program.startup_takeover() == StartupTakeover::Immediate;
         self.stage = Stage::Running(program);
@@ -367,6 +372,20 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
             .unwrap_or_default()
     }
 
+    fn launch_requested(
+        &mut self,
+        request: LaunchRequest,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        match self.program_mut() {
+            Some(program) => program.launch_requested(request, context),
+            None => {
+                self.launch_requests.push(request);
+                RuntimeProgramUpdate::default()
+            }
+        }
+    }
+
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(Self, Vec<Self::Message>), Self::Error> {
@@ -376,6 +395,7 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
                 stage: Stage::Launching(launch),
                 animation_epoch: None,
                 missed: MissedWindowState::default(),
+                launch_requests: Vec::new(),
                 takeover: Takeover {
                     settled: false,
                     retry_at: None,
@@ -728,6 +748,7 @@ mod tests {
         clock: Option<Instant>,
         updates: usize,
         window_events: Vec<WindowEvent>,
+        launch_requests: Vec<LaunchRequest>,
     }
 
     impl RuntimeProgram for Built {
@@ -757,6 +778,15 @@ mod tests {
         fn update(&mut self, _: u8, _: &RuntimeProgramContext<u8>) -> RuntimeProgramUpdate {
             self.updates += 1;
             RuntimeProgramUpdate::redraw(WindowId::PRIMARY)
+        }
+
+        fn launch_requested(
+            &mut self,
+            request: LaunchRequest,
+            _: &RuntimeProgramContext<u8>,
+        ) -> RuntimeProgramUpdate {
+            self.launch_requests.push(request);
+            RuntimeProgramUpdate::present(WindowId::PRIMARY)
         }
 
         fn theme(&self) -> Arc<CompiledTheme> {
@@ -827,6 +857,7 @@ mod tests {
                     clock: None,
                     updates: 0,
                     window_events: Vec::new(),
+                    launch_requests: Vec::new(),
                 },
                 RuntimeProgramUpdate::redraw_all(),
             )
@@ -950,6 +981,29 @@ mod tests {
             .filter(|name| !forwarded.contains(name))
             .collect();
         assert!(missing.is_empty(), "Staged does not forward {missing:?}");
+    }
+
+    /// A file the user opened while the application was still starting is
+    /// opened once the program exists.
+    #[test]
+    fn a_launch_request_during_the_launch_waits_for_the_program() {
+        let context = context();
+        let (mut staged, _) = Staged::<Booting>::initialize(&context).unwrap();
+        let request = LaunchRequest {
+            arguments: vec!["notes.txt".into()],
+            working_directory: None,
+        };
+        assert_eq!(
+            staged.launch_requested(request.clone(), &context),
+            RuntimeProgramUpdate::default()
+        );
+        staged.update(0, &context);
+        let handed_over = staged.update(0, &context);
+        assert_eq!(staged.program().unwrap().launch_requests, [request]);
+        assert_eq!(
+            handed_over.window_commands,
+            RuntimeProgramUpdate::present(WindowId::PRIMARY).window_commands
+        );
     }
 
     /// What the host reported into the placeholder when the primary window

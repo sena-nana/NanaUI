@@ -366,6 +366,27 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 | macOS | 13 及以上的主应用登录项（`SMAppService`）。登记的是正在运行的应用包，命令不起作用；不从应用包运行时是 `Unavailable` |
 | Linux | `$XDG_CONFIG_HOME/autostart/<id>.desktop` |
 
+## 单实例
+
+`NanaApplication::builder(identity).single_instance()` 让同一个数据目录只有一个实例在运行。再次启动时，新进程把命令行和工作目录交给正在运行的实例，`run` 不开窗口、不创建程序，直接返回 `Ok(())`。
+
+正在运行的实例通过 `launch_requested(LaunchRequest)`（`ApplicationState` 与 `RuntimeProgram` 都有）收到它。默认实现是 `RuntimeProgramUpdate::present(WindowId::PRIMARY)`：显示、还原并聚焦主窗口，关闭后藏进托盘的应用不用再写。要打开文件或链接的应用自己实现，从 `arguments` 取参数；其中的相对路径以 `working_directory` 为基准。实例还在启动时收到的请求，等主窗口显示后再交付。
+
+- 界限是 `ApplicationPaths::data`：两份便携版、两个系统用户各自运行自己的实例。
+- `run` 之前的代码在第二个进程里也会执行。数据目录里的文件在程序里读写，不要放在 `run` 之前。
+- 实例退出时不再接受请求。这时启动的进程等它写完并结束，再自己成为实例。应用要重启自己时，在 `run` 返回之后再启动新进程。
+- 实例崩溃不留痕迹，下一次启动照常运行。
+- 另一个实例在运行、10 秒内都没有回应时（例如它在同一用户的另一个登录会话里），`run` 返回 `HostedRunError::Startup`，不再开第二个。
+- 系统拒绝加锁或通信时，应用照常运行，不受单实例保护，并记一条 `host.single_instance_unavailable` 故障。
+
+| 平台 | 送达方式 | 把窗口带到前面 |
+| --- | --- | --- |
+| Windows | 发给隐藏窗口的 `WM_COPYDATA` | 新进程把前台权限让给正在运行的实例 |
+| macOS | Unix 套接字 | 直接启动可执行文件时生效。从 Finder 或 Dock 再次打开应用包由系统处理，不会启动第二个进程，也不产生 `LaunchRequest` |
+| Linux | `$XDG_RUNTIME_DIR` 里的 Unix 套接字 | X11 由窗口管理器决定。Wayland 不允许应用自行聚焦：请求照常送达，窗口不会自动到前面 |
+
+自己组装宿主时用 `SingleInstance::claim(directory, &request)`，把 `inbox()` 交给 `StartupOptions::with_launches`，并持有 `SingleInstance` 到最后一次写入之后。示例见 `crates/nana-ui/examples/single-instance.rs`。
+
 ## 路径规范化与显示
 
 公共路径接口位于 `nana_ui::path`（底层为 `nana_ui_platform::path`）：

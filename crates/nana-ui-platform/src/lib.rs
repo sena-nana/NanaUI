@@ -13,6 +13,7 @@ pub use background_worker::{
 };
 mod clipboard;
 mod fetch;
+mod launch;
 mod locale;
 mod material;
 mod notification;
@@ -56,6 +57,7 @@ pub use fetch::{
     DEFAULT_FETCH_TIMEOUT, FetchCancellation, FetchError, FetchErrorKind, FetchHead, FetchHost,
     FetchPolicy, FetchRequest, FetchResponse, FetchSink, SharedFetchHost, shared_fetch_host,
 };
+pub use launch::LaunchRequest;
 pub use locale::{negotiate_language, preferred_languages};
 pub use notification::{
     NotificationAction, NotificationBackendKind, NotificationCapability, NotificationDismissReason,

@@ -238,6 +238,7 @@ struct WindowManager<Program: RuntimeProgram> {
     wake_deadline: Option<Instant>,
     host_work: Arc<schedule::HostWorkWake>,
     host_work_deadline: Option<Instant>,
+    launches: Option<nana_window::LaunchInbox>,
     windows: WindowService,
     window_requests: Option<WindowRequestReceiver>,
     next_window_id: u64,

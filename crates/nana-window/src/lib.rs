@@ -41,6 +41,7 @@ mod reveal;
 #[cfg(target_os = "linux")]
 mod session_bus;
 pub mod shadow;
+mod single_instance;
 mod size_move;
 mod splash;
 mod system_settings;
@@ -117,6 +118,9 @@ pub use notification::{
 pub use pen::{PenFrame, PenInput};
 pub use pointer::pointer_in_client_area;
 pub use reveal::{RevealError, reveal_in_file_manager};
+pub use single_instance::{
+    InstanceClaim, LaunchInbox, LaunchRequest, SingleInstance, SingleInstanceError,
+};
 pub use size_move::LiveSizeMove;
 pub use splash::{
     LogoInfo, MAX_LOGO_DECODED_BYTES, MAX_LOGO_EDGE, MAX_LOGO_ENCODED_BYTES, NativeSplash,
