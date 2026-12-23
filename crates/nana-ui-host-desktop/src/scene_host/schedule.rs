@@ -151,8 +151,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
 
     fn drain_launches(&mut self, event_loop: &dyn ActiveEventLoop) {
         // The usual answer shows the primary window, which startup is about to
-        // do itself, once there is a frame to show.
-        if self.startup.in_progress() && self.settings.visible {
+        // do itself, once there is a frame to show; unless the application
+        // hid it.
+        if self.startup.in_progress()
+            && self
+                .window_contexts
+                .get(&WindowId::PRIMARY)
+                .is_some_and(|host| host.control_visible)
+        {
             return;
         }
         let Some(launches) = &self.launches else {

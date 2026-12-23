@@ -35,7 +35,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.finish_ready(event_loop, id);
                 }
             }
-            RoutedWindowCommand::Focus(id) => self.focus_window(id),
+            RoutedWindowCommand::Focus(id) => {
+                // Hidden by the application: showing it is a visibility
+                // change like any other, reported and repainted.
+                if self
+                    .window_contexts
+                    .get(&id)
+                    .is_some_and(|host| !host.control_visible)
+                {
+                    self.set_window_shown(event_loop, id, true, true);
+                }
+                self.focus_window(id);
+            }
             RoutedWindowCommand::Close(id) => self.close_window(event_loop, id),
             RoutedWindowCommand::SetTitle(id) => {
                 let WindowCommand::SetTitle { title, .. } = command else {
