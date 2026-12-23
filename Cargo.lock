@@ -2761,6 +2761,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nana-ui-template"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "nana-ui-core",
+ "nana-ui-css",
+ "nana-ui-headless",
+ "nana-ui-runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "nana-ui-view-codegen"
 version = "0.1.0-alpha.1"
 dependencies = [

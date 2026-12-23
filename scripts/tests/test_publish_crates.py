@@ -13,8 +13,8 @@ spec.loader.exec_module(publish_crates)
 
 
 class PublishCratesTests(unittest.TestCase):
-    def test_all_46_crates_resolve_non_empty_versions(self):
-        self.assertEqual(len(publish_crates.ALL_CRATES), 46)
+    def test_all_47_crates_resolve_non_empty_versions(self):
+        self.assertEqual(len(publish_crates.ALL_CRATES), 47)
         self.assertEqual(len(publish_crates.LEAF_VERIFY_CRATES), 7)
         self.assertIn("nana-path", publish_crates.LEAF_VERIFY_CRATES)
         ws_version = publish_crates.read_workspace_version()

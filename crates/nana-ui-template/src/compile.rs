@@ -1,0 +1,710 @@
+//! Checks the elements of a file against the allow list and turns them into
+//! [`Node`]s. Everything a file can get wrong is found here, so mounting has
+//! nothing left to refuse.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use serde_json::{Number, Value};
+
+use crate::allow::{AllowList, Attr, AttrKind, BUILTIN_ELEMENTS, Component, is_name};
+use crate::diagnostic::{DiagnosticKind, Findings, quoted};
+use crate::expr::{self, Expr, Names};
+use crate::limits::Limits;
+use crate::markup::{RawAttr, RawElement, RawNode, decode};
+use crate::node::{
+    AttrSource, AttrValue, Branch, Element, ElementStyle, Kind, Node, Piece, Repeat, TextPart,
+    TextRun,
+};
+use crate::paths::DataPath;
+use crate::render::progress_component;
+use crate::style::{Level, Styles};
+
+/// What checking the elements gives besides the elements.
+#[derive(Default)]
+pub(crate) struct Notes {
+    pub paths: Vec<DataPath>,
+    /// Byte offset of every expression, by [`Expr::site`].
+    pub sites: Vec<usize>,
+}
+
+/// Compile the contents of `<template>`. `None` when it has no usable root.
+pub(crate) fn compile(
+    source: &str,
+    nodes: &[RawNode],
+    allow: &AllowList,
+    limits: &Limits,
+    styles: &Styles,
+    findings: &mut Findings,
+) -> (Option<Arc<Element>>, Notes) {
+    let mut compiler = Compiler {
+        source,
+        allow,
+        limits,
+        styles,
+        styles_read_ancestors: styles.reads_ancestors(),
+        progress: Arc::new(progress_component()),
+        findings,
+        notes: Notes::default(),
+        loops: Vec::new(),
+        outer: Vec::new(),
+    };
+    let root = compiler.root(nodes);
+    (root, compiler.notes)
+}
+
+/// An enclosing element, for matching selectors.
+struct Outer {
+    tag: String,
+    classes: Vec<String>,
+    bound: bool,
+}
+
+struct Compiler<'a> {
+    source: &'a str,
+    allow: &'a AllowList,
+    limits: &'a Limits,
+    styles: &'a Styles,
+    styles_read_ancestors: bool,
+    progress: Arc<Component>,
+    findings: &'a mut Findings,
+    notes: Notes,
+    /// Item and index names of the enclosing `v-for`s.
+    loops: Vec<(String, Option<String>)>,
+    outer: Vec<Outer>,
+}
+
+/// The attributes of one element, sorted by what they do.
+#[derive(Default)]
+struct Attrs<'a> {
+    repeat: Option<&'a RawAttr>,
+    key: Option<&'a RawAttr>,
+    /// `v-if`, `v-else-if` or `v-else`.
+    choice: Option<&'a RawAttr>,
+    class: Option<&'a RawAttr>,
+    bound_class: Option<&'a RawAttr>,
+    /// The rest: name without `:`, and whether it had one.
+    plain: Vec<(&'a str, bool, &'a RawAttr)>,
+}
+
+impl<'a> Compiler<'a> {
+    fn root(&mut self, nodes: &'a [RawNode]) -> Option<Arc<Element>> {
+        let mut roots = Vec::new();
+        for node in nodes {
+            match node {
+                RawNode::Element(element) => roots.push(element),
+                RawNode::Text(range) => self.refuse_text(range, "directly in `<template>`"),
+            }
+        }
+        let Some((root, more)) = roots.split_first() else {
+            self.findings.push(
+                0,
+                DiagnosticKind::Block,
+                "`<template>` needs one root element",
+            );
+            return None;
+        };
+        for extra in more {
+            self.findings.push(
+                extra.at,
+                DiagnosticKind::Block,
+                "`<template>` has more than one root element",
+            );
+        }
+        let attrs = self.attrs(root);
+        for directive in [attrs.repeat, attrs.choice].into_iter().flatten() {
+            self.findings.push(
+                directive.at,
+                DiagnosticKind::Directive,
+                format!("the root element cannot have `{}`", directive.name),
+            );
+        }
+        self.stray_key(&attrs);
+        Some(self.element(root, &attrs))
+    }
+
+    fn refuse_text(&mut self, range: &Range<usize>, place: &str) {
+        let text = &self.source[range.clone()];
+        let blank = text.len() - text.trim_start().len();
+        if blank < text.len() {
+            self.findings.push(
+                range.start + blank,
+                DiagnosticKind::Syntax,
+                format!("text cannot stand {place}; put it in `<Text>`"),
+            );
+        }
+    }
+
+    /// The nodes among `children`, `v-if` chains joined.
+    fn nodes(&mut self, children: &'a [RawNode], place: &str) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        let mut chain: Vec<Branch> = Vec::new();
+        for child in children {
+            match child {
+                RawNode::Text(range) => self.refuse_text(range, place),
+                RawNode::Element(raw) => self.child(raw, &mut chain, &mut nodes),
+            }
+        }
+        close(&mut chain, &mut nodes);
+        nodes
+    }
+
+    /// Compile `raw` into `nodes`, or into the open `v-if` chain. A chain
+    /// stays in `chain` until something that is not part of it comes.
+    fn child(&mut self, raw: &'a RawElement, chain: &mut Vec<Branch>, nodes: &mut Vec<Node>) {
+        let attrs = self.attrs(raw);
+        if let (Some(repeat), Some(choice)) = (attrs.repeat, attrs.choice) {
+            self.findings.push(
+                repeat.at.max(choice.at),
+                DiagnosticKind::Directive,
+                format!(
+                    "`v-for` and `{}` cannot share an element; put one on an element around it",
+                    choice.name
+                ),
+            );
+        }
+        if let Some(directive) = attrs.choice {
+            let first = directive.name == "v-if";
+            if first {
+                close(chain, nodes);
+            } else if chain.last().is_none_or(|branch| branch.test.is_none()) {
+                self.findings.push(
+                    directive.at,
+                    DiagnosticKind::Directive,
+                    format!("`{}` has no `v-if` before it", directive.name),
+                );
+            }
+            let test = if directive.name == "v-else" {
+                if directive.value.is_some() {
+                    self.findings.push(
+                        directive.at,
+                        DiagnosticKind::Directive,
+                        "`v-else` takes no value",
+                    );
+                }
+                None
+            } else {
+                Some(self.expression(directive).unwrap_or_else(Expr::refused))
+            };
+            self.stray_key(&attrs);
+            let element = self.element(raw, &attrs);
+            chain.push(Branch { test, element });
+            return;
+        }
+        close(chain, nodes);
+        nodes.push(match attrs.repeat {
+            Some(repeat) => match self.repeat(raw, &attrs, repeat) {
+                Some(repeat) => Node::Repeat(Arc::new(repeat)),
+                None => return,
+            },
+            None => {
+                self.stray_key(&attrs);
+                Node::Element(self.element(raw, &attrs))
+            }
+        });
+    }
+
+    fn stray_key(&mut self, attrs: &Attrs<'_>) {
+        if let (Some(key), None) = (attrs.key, attrs.repeat) {
+            self.findings.push(
+                key.at,
+                DiagnosticKind::Directive,
+                "`:key` belongs on an element with `v-for`",
+            );
+        }
+    }
+
+    /// `v-for="item in list"` or `v-for="(item, index) in list"`.
+    fn repeat(
+        &mut self,
+        raw: &'a RawElement,
+        attrs: &Attrs<'a>,
+        directive: &RawAttr,
+    ) -> Option<Repeat> {
+        let malformed = "expected `v-for=\"item in list\"` or `v-for=\"(item, index) in list\"`";
+        let range = directive
+            .value
+            .clone()
+            .unwrap_or(directive.at..directive.at);
+        let text = &self.source[range.clone()];
+        let head = text.find(" in ").and_then(|split| {
+            let names = text[..split].trim();
+            let (item, index) = match names.strip_prefix('(').and_then(|n| n.strip_suffix(')')) {
+                Some(pair) => match pair.split_once(',') {
+                    Some((item, index)) => (item.trim(), Some(index.trim())),
+                    None => (pair.trim(), None),
+                },
+                None => (names, None),
+            };
+            let valid = is_name(item) && index.is_none_or(|index| is_name(index) && index != item);
+            valid.then(|| ((item.to_owned(), index.map(str::to_owned)), split + 4))
+        });
+        let Some((names, list_at)) = head else {
+            self.findings
+                .push(directive.at, DiagnosticKind::Directive, malformed);
+            return None;
+        };
+        let list = self.expression_at(range.start + list_at..range.end);
+        self.loops.push(names);
+        let key = match attrs.key {
+            Some(key) => self.expression(key),
+            None => {
+                self.findings.push(
+                    directive.at,
+                    DiagnosticKind::Directive,
+                    "`v-for` needs a `:key` that is different for every item",
+                );
+                None
+            }
+        };
+        let element = self.element(raw, attrs);
+        self.loops.pop();
+        Some(Repeat {
+            list: list?,
+            key: key?,
+            element,
+        })
+    }
+
+    /// Sort the attributes of `raw`, refusing directives there are none of.
+    fn attrs(&mut self, raw: &'a RawElement) -> Attrs<'a> {
+        let mut attrs = Attrs::default();
+        for (at, attr) in raw.attrs.iter().enumerate() {
+            if raw.attrs[..at].iter().any(|other| other.name == attr.name) {
+                self.findings.push(
+                    attr.at,
+                    DiagnosticKind::Attribute,
+                    format!("{} is given twice", quoted(&attr.name)),
+                );
+                continue;
+            }
+            let refusal = match attr.name.as_str() {
+                "v-for" => {
+                    attrs.repeat = Some(attr);
+                    continue;
+                }
+                "v-if" | "v-else-if" | "v-else" => {
+                    if let Some(other) = attrs.choice {
+                        format!(
+                            "`{}` and `{}` cannot share an element",
+                            other.name, attr.name
+                        )
+                    } else {
+                        attrs.choice = Some(attr);
+                        continue;
+                    }
+                }
+                ":key" => {
+                    attrs.key = Some(attr);
+                    continue;
+                }
+                "key" => "write the key as `:key=\"…\"`".to_owned(),
+                "class" => {
+                    attrs.class = Some(attr);
+                    continue;
+                }
+                ":class" => {
+                    attrs.bound_class = Some(attr);
+                    continue;
+                }
+                // Templates only show data for now. Both would become one
+                // more field of `Attrs`, checked against the allow list, and
+                // one more binding in `render`.
+                "v-model" => "`v-model` is not available: templates are read-only".to_owned(),
+                name if name.starts_with('@') || name.starts_with("v-on:") => {
+                    "events are not available: templates are read-only".to_owned()
+                }
+                name if name.starts_with("v-bind:") => {
+                    format!("write `v-bind:` as {}", quoted(&name["v-bind".len()..]))
+                }
+                name if name.starts_with("v-") || name.starts_with('#') => {
+                    format!("{} is not a directive templates have", quoted(name))
+                }
+                name => {
+                    match name.strip_prefix(':') {
+                        Some(name) => attrs.plain.push((name, true, attr)),
+                        None => attrs.plain.push((name, false, attr)),
+                    }
+                    continue;
+                }
+            };
+            self.findings
+                .push(attr.at, DiagnosticKind::Directive, refusal);
+        }
+        attrs
+    }
+
+    /// Compile one element and what is inside it. Recurses as deep as the
+    /// markup nests, which the reader has limited.
+    fn element(&mut self, raw: &'a RawElement, attrs: &Attrs<'a>) -> Arc<Element> {
+        let classes: Vec<String> = match attrs.class {
+            Some(class) => self
+                .value(class)
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            None => Vec::new(),
+        };
+        let bound_class = attrs.bound_class.and_then(|class| self.expression(class));
+        self.outer.push(Outer {
+            tag: raw.name.clone(),
+            classes: classes.clone(),
+            bound: attrs.bound_class.is_some(),
+        });
+        let style = self.style();
+        let kind = self.kind(raw, attrs);
+        self.outer.pop();
+        Arc::new(Element {
+            tag: raw.name.clone(),
+            classes,
+            bound_class,
+            style,
+            kind,
+        })
+    }
+
+    /// Match the innermost open element now if the file decides its classes.
+    fn style(&self) -> ElementStyle {
+        let own = self.outer.last().is_some_and(|element| element.bound);
+        let outside = self.styles_read_ancestors && self.outer.iter().any(|element| element.bound);
+        if !self.styles.is_empty() && (own || outside) {
+            return ElementStyle::Bound;
+        }
+        let path: Vec<Level<'_>> = self
+            .outer
+            .iter()
+            .map(|element| Level {
+                tag: &element.tag,
+                fixed: &element.classes,
+                bound: "",
+            })
+            .collect();
+        ElementStyle::Fixed(self.styles.matching(&path))
+    }
+
+    fn kind(&mut self, raw: &'a RawElement, attrs: &Attrs<'a>) -> Kind {
+        let component = match raw.name.as_str() {
+            "Progress" => Some(Arc::clone(&self.progress)),
+            name => self.allow.components.get(name).cloned(),
+        };
+        if let Some(component) = component {
+            for child in &raw.children {
+                let at = match child {
+                    RawNode::Element(child) => child.at,
+                    RawNode::Text(text) => {
+                        let text_source = &self.source[text.clone()];
+                        if text_source.trim().is_empty() {
+                            continue;
+                        }
+                        text.start + (text_source.len() - text_source.trim_start().len())
+                    }
+                };
+                self.findings.push(
+                    at,
+                    DiagnosticKind::Syntax,
+                    format!("{} holds nothing", quoted(&raw.name)),
+                );
+                break;
+            }
+            let values = self.component_attrs(raw, attrs, &component);
+            return Kind::Component(component, values);
+        }
+        if BUILTIN_ELEMENTS.contains(&raw.name.as_str()) {
+            for (_, _, attr) in &attrs.plain {
+                self.unknown_attr(raw, attr);
+            }
+        }
+        match raw.name.as_str() {
+            "Column" => Kind::Column(self.nodes(&raw.children, "in `<Column>`")),
+            "Row" => Kind::Row(self.nodes(&raw.children, "in `<Row>`")),
+            "Inline" => Kind::Inline(self.pieces(&raw.children)),
+            "Text" => {
+                let mut run = TextRun::default();
+                for child in &raw.children {
+                    match child {
+                        RawNode::Text(range) => self.text(range, &mut run),
+                        RawNode::Element(element) => self.findings.push(
+                            element.at,
+                            DiagnosticKind::Syntax,
+                            "`<Text>` holds only text; use `<Inline>` for elements inside text",
+                        ),
+                    }
+                }
+                trim(&mut run, true, true);
+                Kind::Text(Arc::new(run))
+            }
+            name => {
+                let kind = if name.eq_ignore_ascii_case("script") {
+                    DiagnosticKind::Script
+                } else {
+                    DiagnosticKind::UnknownElement
+                };
+                self.findings.push(
+                    raw.at,
+                    kind,
+                    format!("{} is not an element this template has", quoted(name)),
+                );
+                // Go on, so one unknown tag does not hide what is under it.
+                // Its text is not a second mistake.
+                let mut chain = Vec::new();
+                let mut nodes = Vec::new();
+                for child in &raw.children {
+                    if let RawNode::Element(child) = child {
+                        self.child(child, &mut chain, &mut nodes);
+                    }
+                }
+                Kind::Column(nodes)
+            }
+        }
+    }
+
+    fn unknown_attr(&mut self, raw: &RawElement, attr: &RawAttr) {
+        self.findings.push(
+            attr.at,
+            DiagnosticKind::Attribute,
+            format!(
+                "{} has no attribute {}",
+                quoted(&raw.name),
+                quoted(attr.name.trim_start_matches(':'))
+            ),
+        );
+    }
+
+    /// The contents of an `Inline`: text and elements in reading order.
+    fn pieces(&mut self, children: &'a [RawNode]) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        let mut chain = Vec::new();
+        let mut nodes = Vec::new();
+        for (at, child) in children.iter().enumerate() {
+            match child {
+                RawNode::Element(raw) => {
+                    self.child(raw, &mut chain, &mut nodes);
+                    pieces.extend(nodes.drain(..).map(Piece::Node));
+                }
+                RawNode::Text(range) => {
+                    let text = &self.source[range.clone()];
+                    // A line break between two elements is layout of the
+                    // file, not a space in the text. Neither is a blank
+                    // inside a `v-if` chain, or at either end.
+                    let blank = text.trim().is_empty();
+                    let ends = at == 0 || at + 1 == children.len();
+                    let chained = children.get(at + 1).is_some_and(continues_choice);
+                    if blank && (ends || chained || text.contains('\n')) {
+                        continue;
+                    }
+                    close(&mut chain, &mut nodes);
+                    pieces.extend(nodes.drain(..).map(Piece::Node));
+                    let mut run = TextRun::default();
+                    self.text(range, &mut run);
+                    trim(&mut run, at == 0, at + 1 == children.len());
+                    pieces.push(Piece::Text(Arc::new(run)));
+                }
+            }
+        }
+        close(&mut chain, &mut nodes);
+        pieces.extend(nodes.drain(..).map(Piece::Node));
+        pieces
+    }
+
+    /// Add the text at `range` to `run`, splitting at `{{ }}`.
+    fn text(&mut self, range: &Range<usize>, run: &mut TextRun) {
+        let mut at = range.start;
+        while at < range.end {
+            let rest = &self.source[at..range.end];
+            let open = rest.find("{{").unwrap_or(rest.len());
+            if open > 0 {
+                let literal = decode(&condense(&rest[..open]));
+                run.0.push(TextPart::Literal(literal));
+            }
+            at += open;
+            if let Some(close) = self.source[at..range.end].find("}}") {
+                if let Some(expr) = self.expression_at(at + 2..at + close) {
+                    run.0.push(TextPart::Value(expr));
+                }
+                at += close + 2;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// The attribute's text, decoded; empty without a value.
+    fn value(&self, attr: &RawAttr) -> String {
+        attr.value
+            .clone()
+            .map_or_else(String::new, |value| decode(&self.source[value]))
+    }
+
+    fn expression(&mut self, attr: &RawAttr) -> Option<Expr> {
+        match &attr.value {
+            Some(value) => self.expression_at(value.clone()),
+            None => {
+                self.findings.push(
+                    attr.at,
+                    DiagnosticKind::Expression,
+                    format!("{} needs an expression", quoted(&attr.name)),
+                );
+                None
+            }
+        }
+    }
+
+    fn expression_at(&mut self, range: Range<usize>) -> Option<Expr> {
+        let expr = self.parse(range)?;
+        expr.node.collect_paths(&mut self.notes.paths);
+        Some(expr)
+    }
+
+    /// Parse an expression without noting what it reads.
+    fn parse(&mut self, range: Range<usize>) -> Option<Expr> {
+        let names = Names {
+            data: &self.allow.data,
+            formatters: &self.allow.formatters,
+            loops: &self.loops,
+            max_depth: self.limits.expression_depth,
+        };
+        let site = self.notes.sites.len();
+        match expr::parse(&self.source[range.clone()], names, site) {
+            Ok(expr) => {
+                self.notes.sites.push(range.start);
+                Some(expr)
+            }
+            Err((offset, kind, message)) => {
+                self.findings.push(range.start + offset, kind, message);
+                None
+            }
+        }
+    }
+
+    /// The component's attributes in its own order, defaults filled in.
+    fn component_attrs(
+        &mut self,
+        raw: &RawElement,
+        attrs: &Attrs<'a>,
+        component: &Component,
+    ) -> Vec<AttrValue> {
+        for (name, _, attr) in &attrs.plain {
+            if !component.attrs.iter().any(|known| known.name == *name) {
+                self.unknown_attr(raw, attr);
+            }
+        }
+        component
+            .attrs
+            .iter()
+            .map(|known| {
+                let mut given = attrs.plain.iter().filter(|(name, ..)| *name == known.name);
+                let source = given
+                    .next()
+                    .and_then(|(_, bound, attr)| self.attr_source(known, *bound, attr))
+                    .unwrap_or_else(|| AttrSource::Fixed(known.default.clone()));
+                if let Some((_, _, attr)) = given.next() {
+                    self.findings.push(
+                        attr.at,
+                        DiagnosticKind::Attribute,
+                        format!("{} is given twice", quoted(&known.name)),
+                    );
+                }
+                AttrValue {
+                    name: known.name.clone(),
+                    kind: known.kind.clone(),
+                    default: known.default.clone(),
+                    source,
+                }
+            })
+            .collect()
+    }
+
+    fn attr_source(&mut self, known: &Attr, bound: bool, attr: &RawAttr) -> Option<AttrSource> {
+        if bound {
+            let Some(range) = attr.value.clone() else {
+                self.expression(attr);
+                return None;
+            };
+            let expr = self.parse(range)?;
+            // A component that says which fields it looks at depends on
+            // those, not on the whole value it is handed.
+            match (&known.reads, expr.node.data_path()) {
+                (Some(fields), Some(path)) => {
+                    let fields = fields.iter().map(|field| path.join(field));
+                    self.notes.paths.extend(fields);
+                }
+                _ => expr.node.collect_paths(&mut self.notes.paths),
+            }
+            return Some(AttrSource::Bound(expr));
+        }
+        let text = self.value(attr);
+        let value = match &known.kind {
+            AttrKind::Text => Ok(Value::String(text)),
+            AttrKind::Number => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .and_then(Number::from_f64)
+                .map(Value::Number)
+                .ok_or_else(|| "takes a number".to_owned()),
+            AttrKind::Bool => match text.as_str() {
+                "" | "true" => Ok(Value::Bool(true)),
+                "false" => Ok(Value::Bool(false)),
+                _ => Err("takes `true` or `false`".to_owned()),
+            },
+            AttrKind::OneOf(values) if values.contains(&text) => Ok(Value::String(text)),
+            AttrKind::OneOf(values) => Err(format!("takes one of {}", values.join(", "))),
+            AttrKind::Json => Err(format!("takes data; write it as `:{}`", known.name)),
+        };
+        match value {
+            Ok(value) => Some(AttrSource::Fixed(value)),
+            Err(reason) => {
+                self.findings.push(
+                    attr.at,
+                    DiagnosticKind::Attribute,
+                    format!("{} {reason}", quoted(&attr.name)),
+                );
+                None
+            }
+        }
+    }
+}
+
+/// End the open `v-if` chain, if any.
+fn close(chain: &mut Vec<Branch>, nodes: &mut Vec<Node>) {
+    if !chain.is_empty() {
+        nodes.push(Node::Choice(std::mem::take(chain).into()));
+    }
+}
+
+/// Whether `node` is a `v-else-if` or `v-else`.
+fn continues_choice(node: &RawNode) -> bool {
+    matches!(node, RawNode::Element(raw)
+        if raw.attrs.iter().any(|attr| matches!(attr.name.as_str(), "v-else-if" | "v-else")))
+}
+
+/// `text` with every run of ASCII white space as one space. Done before
+/// entities are decoded, so `&#32;` and `&nbsp;` stay.
+fn condense(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut blank = false;
+    for c in text.chars() {
+        if c.is_ascii_whitespace() {
+            if !blank {
+                out.push(' ');
+            }
+            blank = true;
+        } else {
+            out.push(c);
+            blank = false;
+        }
+    }
+    out
+}
+
+/// Drop the space the file's own line breaks leave at the ends of a text.
+fn trim(run: &mut TextRun, start: bool, end: bool) {
+    if start && let Some(TextPart::Literal(text)) = run.0.first_mut() {
+        *text = text.trim_start_matches(' ').to_owned();
+    }
+    if end && let Some(TextPart::Literal(text)) = run.0.last_mut() {
+        *text = text.trim_end_matches(' ').to_owned();
+    }
+    run.0
+        .retain(|part| !matches!(part, TextPart::Literal(text) if text.is_empty()));
+}

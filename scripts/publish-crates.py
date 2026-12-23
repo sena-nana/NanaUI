@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package and publish NanaUI's 46 crates.io packages in topological order."""
+"""Package and publish NanaUI's 47 crates.io packages in topological order."""
 
 from __future__ import annotations
 
@@ -118,6 +118,7 @@ def load_crates() -> tuple[tuple[CrateSpec, ...], tuple[CrateSpec, ...]]:
         _spec("nana-ui-accesskit", "crates/nana-ui-accesskit/Cargo.toml", False, 16, ws_version),
         _spec("nana-ui-code-editor", "crates/nana-ui-code-editor/Cargo.toml", False, 16, ws_version),
         _spec("nana-ui-headless", "crates/nana-ui-headless/Cargo.toml", False, 16, ws_version),
+        _spec("nana-ui-template", "crates/nana-ui-template/Cargo.toml", False, 16, ws_version),
         _spec("nana-ui-widgets", "crates/nana-ui-widgets/Cargo.toml", False, 16, ws_version),
         # Layer 17 (workspace layer 7)
         _spec("nana-ui-shell", "crates/nana-ui-shell/Cargo.toml", False, 17, ws_version),
@@ -293,7 +294,7 @@ def inspect_listed_package(crate: CrateSpec, ws_deps: dict) -> float:
 
 
 def run_check() -> int:
-    assert len(ALL_CRATES) == 46, f"expected 46 crates, found {len(ALL_CRATES)}"
+    assert len(ALL_CRATES) == 47, f"expected 47 crates, found {len(ALL_CRATES)}"
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
     root_manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     ws_deps = root_manifest.get("workspace", {}).get("dependencies", {})
@@ -465,8 +466,8 @@ def run_publish(allow_dirty: bool, wait_rate_limit: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Package all 46 crates locally and verify tarballs")
-    parser.add_argument("--publish", action="store_true", help="Publish all 46 crates to crates.io in topological order")
+    parser.add_argument("--check", action="store_true", help="Package all 47 crates locally and verify tarballs")
+    parser.add_argument("--publish", action="store_true", help="Publish all 47 crates to crates.io in topological order")
     parser.add_argument("--verify-tag", metavar="TAG", help="Verify git tag matches [workspace.package].version")
     parser.add_argument("--allow-dirty", action="store_true", help="Pass --allow-dirty to cargo publish")
     parser.add_argument("--wait-rate-limit", action="store_true", help="Sleep and retry on crates.io HTTP 429")

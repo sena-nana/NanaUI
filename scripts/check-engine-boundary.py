@@ -51,6 +51,7 @@ BACKEND_NEUTRAL_PACKAGES = {
     "nana-ui-scene",
     "nana-ui-scene-ir",
     "nana-ui-shell",
+    "nana-ui-template",
     "nana-ui-widgets",
 }
 # Issue #89. `nana-text` owns the text IR, and its *sources* must not name the
@@ -168,7 +169,9 @@ GPU_BACKEND_PACKAGES = {
 
 
 # The CSS engine runs in the view compilers; the product path below them
-# carries Style Model data, never CSS parsing.
+# carries Style Model data, never CSS parsing. `nana-ui-template` is the one
+# crate that runs the engine in a shipped application, over files a user
+# supplies; a host links it by choice, so nothing listed here may depend on it.
 CSS_FREE_PACKAGES = {
     "nana-path",
     "nana-ui-accesskit",

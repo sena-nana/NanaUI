@@ -1,0 +1,275 @@
+//! Builds the view of an instance from its template.
+//!
+//! Everything goes through the public view layer, the way `view!` output
+//! does: a control per element, a binding per value that can change,
+//! `dynamic` for `v-if` and `each` for `v-for`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use nana_ui_runtime::view::{
+    AnyView, FieldWrite, IntoView, PropSource, column, computed, dynamic, each, inline_pieces,
+    progress, row, text, widget,
+};
+use nana_ui_runtime::{InlineFlow, Progress};
+use serde_json::Value;
+
+use crate::allow::{Attr, Component};
+use crate::env::{ClassPath, Env, Row};
+use crate::expr::{Expr, Local, Val, text_of};
+use crate::node::{Branch, Element, Kind, Node, Piece, Repeat, TextRun};
+use crate::props::{Props, styled};
+
+/// Build `element`. Recurses as deep as the markup nests, which the reader
+/// has limited.
+pub(crate) fn element(element: &Arc<Element>, env: &Env) -> AnyView {
+    let env = enter(element, env);
+    match &element.kind {
+        Kind::Column(nodes) => styled(column(), &env, element)
+            .children(children(nodes, &env))
+            .into_any(),
+        Kind::Row(nodes) => styled(row(), &env, element)
+            .children(children(nodes, &env))
+            .into_any(),
+        Kind::Text(run) => styled(text(run_source(run, &env)), &env, element).into_any(),
+        Kind::Inline(pieces) => {
+            let mut content = inline_pieces();
+            for piece in pieces {
+                content = match piece {
+                    Piece::Text(run) => content.text(run_source(run, &env)),
+                    Piece::Node(child) => content.child(node(child, &env)),
+                };
+            }
+            styled(widget(InlineFlow::new("")), &env, element)
+                .inline_children(content)
+                .into_any()
+        }
+        Kind::Component(component, _) => (component.build)(&Props {
+            env,
+            element: Arc::clone(element),
+        }),
+    }
+}
+
+/// `env` for `element` and what is inside it.
+fn enter(element: &Arc<Element>, env: &Env) -> Env {
+    let mut inner = env.clone();
+    if env.template.follows_classes {
+        let bound = element.bound_class.as_ref().map(|_| {
+            let element = Arc::clone(element);
+            let env = env.clone();
+            computed(move || {
+                element
+                    .bound_class
+                    .as_ref()
+                    .map_or_else(String::new, |class| env.class(class))
+            })
+        });
+        inner.classes = Some(Arc::new(ClassPath {
+            outer: env.classes.clone(),
+            element: Arc::clone(element),
+            bound,
+        }));
+    }
+    inner
+}
+
+fn children(nodes: &[Node], env: &Env) -> Vec<AnyView> {
+    nodes.iter().map(|child| node(child, env)).collect()
+}
+
+fn node(node: &Node, env: &Env) -> AnyView {
+    match node {
+        Node::Element(child) => element(child, env),
+        Node::Choice(branches) => choice(branches, env),
+        Node::Repeat(repeat) => rows(repeat, env),
+    }
+}
+
+fn run_source(run: &Arc<TextRun>, env: &Env) -> PropSource<String> {
+    if run.is_constant() {
+        return PropSource::Const(env.text(run));
+    }
+    let run = Arc::clone(run);
+    let env = env.clone();
+    PropSource::Dyn(Box::new(move || env.text(&run)))
+}
+
+/// `v-if`: the number of the branch that holds is what the block switches
+/// on, so data that changes without changing it rebuilds nothing.
+fn choice(branches: &Arc<[Branch]>, env: &Env) -> AnyView {
+    let tests = Arc::clone(branches);
+    let tests_env = env.clone();
+    let branches = Arc::clone(branches);
+    let env = env.clone();
+    let chosen = move || {
+        tests.iter().position(|branch| {
+            branch
+                .test
+                .as_ref()
+                .is_none_or(|test| tests_env.eval(test, |value| value.truthy()))
+        })
+    };
+    dynamic(chosen, move |chosen: &Option<usize>| {
+        match chosen.and_then(|at| branches.get(at)) {
+            Some(branch) => element(&branch.element, &env),
+            None => ().into_any(),
+        }
+    })
+    .into_any()
+}
+
+/// What `:key` identifies a row by.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RowKey {
+    Text(Arc<str>),
+    Number(Arc<str>),
+    Bool(bool),
+    /// The key was missing, so the row goes by its place.
+    Place(usize),
+}
+
+/// The rows of a `v-for` right now.
+#[derive(Clone, Default, PartialEq)]
+struct Rows {
+    order: Vec<RowKey>,
+    by_key: HashMap<RowKey, Local>,
+}
+
+/// `v-for`. The list is read once per change into `rows`; each row then
+/// looks its own item up by key, so a change to one item reaches one row,
+/// and a move reaches none.
+fn rows(repeat: &Arc<Repeat>, env: &Env) -> AnyView {
+    let rows = {
+        let repeat = Arc::clone(repeat);
+        let env = env.clone();
+        let last = RefCell::new(Rows::default());
+        computed(move || {
+            let rows = read_rows(&repeat, &env, &last.borrow());
+            last.replace(rows.clone());
+            rows
+        })
+    };
+    let order = computed(move || rows.with(|rows| rows.order.clone()));
+    let repeat = Arc::clone(repeat);
+    let env = env.clone();
+    each(order, RowKey::clone, move |key: RowKey| {
+        // A row about to go may be read once more after its item has left:
+        // it keeps showing what it showed.
+        let last = RefCell::new(Local {
+            item: Arc::new(Value::Null),
+            index: 0,
+        });
+        let local = computed(move || {
+            if let Some(local) = rows.with(|rows| rows.by_key.get(&key).cloned()) {
+                last.replace(local);
+            }
+            last.borrow().clone()
+        });
+        let mut env = env.clone();
+        env.row = Some(Arc::new(Row {
+            outer: env.row.take(),
+            local,
+        }));
+        element(&repeat.element, &env)
+    })
+    .into_any()
+}
+
+/// Read the list and give every item its key. Items equal to the ones they
+/// replace keep their allocation, which is what lets rows compare cheaply.
+fn read_rows(repeat: &Repeat, env: &Env, last: &Rows) -> Rows {
+    let items: Vec<Arc<Value>> = env.eval(&repeat.list, |list| match list {
+        Val::Null => Vec::new(),
+        Val::Json(Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(at, item)| {
+                let same = last
+                    .order
+                    .get(at)
+                    .and_then(|key| last.by_key.get(key))
+                    .filter(|local| *local.item == *item);
+                same.map_or_else(|| Arc::new(item.clone()), |local| Arc::clone(&local.item))
+            })
+            .collect(),
+        _ => {
+            env.template.warn(&repeat.list, "`v-for` needs a list");
+            Vec::new()
+        }
+    });
+    let mut rows = Rows::default();
+    for (index, item) in items.into_iter().enumerate() {
+        let local = Local { item, index };
+        let key = row_key(repeat, env, &local);
+        if rows.by_key.contains_key(&key) {
+            env.template
+                .warn(&repeat.key, "two items have the same key; one is not shown");
+            continue;
+        }
+        rows.by_key.insert(key.clone(), local);
+        rows.order.push(key);
+    }
+    rows
+}
+
+fn row_key(repeat: &Repeat, env: &Env, local: &Local) -> RowKey {
+    env.eval_row(&repeat.key, local, |key| match key {
+        Val::Bool(value) => RowKey::Bool(value),
+        Val::Text(key) => RowKey::Text(key.into()),
+        Val::Null => place(&repeat.key, env, local.index),
+        key => match text_of(&key) {
+            Some(number) => RowKey::Number(number.into()),
+            None => place(&repeat.key, env, local.index),
+        },
+    })
+}
+
+fn place(key: &Expr, env: &Env, index: usize) -> RowKey {
+    env.template
+        .warn(key, "an item has no key; its place in the list is used");
+    RowKey::Place(index)
+}
+
+/// Writes how much is complete. The control clamps what it is constructed
+/// with, but a changed field it takes as it is.
+struct ProgressMax;
+
+impl FieldWrite<Progress, f64> for ProgressMax {
+    const FIELD: &'static str = "Progress.max";
+
+    fn write(target: &mut Progress, value: f64) {
+        target.max = Progress::new(0.0, value).max;
+    }
+
+    fn differs(target: &Progress, value: &f64) -> bool {
+        target.max != Progress::new(0.0, *value).max
+    }
+}
+
+/// `Progress`, declared the way a host declares its own components.
+pub(crate) fn progress_component() -> Component {
+    Component::new("Progress", |props| {
+        let label = props.get("label").map(|label| {
+            let label = label.as_str().unwrap_or_default();
+            (!label.is_empty()).then(|| Arc::<str>::from(label))
+        });
+        let thickness = props
+            .get("thickness")
+            .map(|thickness| thickness.as_f64().map(|thickness| thickness as f32));
+        props
+            .style(progress(1.0))
+            .prop::<f64, ProgressMax>(props.get("max").number())
+            .value(props.get("value").number())
+            .label(label)
+            .indeterminate(props.get("indeterminate").bool())
+            .thickness(thickness)
+            .into_any()
+    })
+    .attr(Attr::number("value"))
+    .attr(Attr::number("max").default_value(1))
+    .attr(Attr::text("label"))
+    .attr(Attr::bool("indeterminate"))
+    .attr(Attr::number("thickness").default_value(Value::Null))
+}
