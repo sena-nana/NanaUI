@@ -24,3 +24,9 @@ serde_json.workspace = true
 [dev-dependencies]
 nana-ui-core = { workspace = true, features = ["bundled-font-regular", "test-support"] }
 nana-ui-headless.workspace = true
+nana-ui-runtime = { workspace = true, features = ["view-macro"] }
+nana-ui-widgets.workspace = true
+
+[[example]]
+name = "template-benchmark"
+test = false

@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Loads `.vue` files that hold no code, a template and its styles, while the application runs, and shows them as NanaUI controls. It is meant for interface pieces a plugin or a user supplies: the host decides what a file may use, and a file cannot run anything.
 
-Views an application ships itself belong in `view!` or in `.vue` files compiled by [`nana-ui-sfc`](../nana-ui-sfc): those cost less at run time and check more at build time. This is the only crate that runs [`nana-ui-css`](../nana-ui-css) in a shipped application, so only hosts that load templates link it.
+Views an application ships itself belong in `view!` or in `.vue` files compiled by [`nana-ui-sfc`](../nana-ui-sfc): those update faster, and the compiler checks them. This is the only crate that runs [`nana-ui-css`](../nana-ui-css) in a shipped application, so only hosts that load templates link it.
 
 ## Example
 
