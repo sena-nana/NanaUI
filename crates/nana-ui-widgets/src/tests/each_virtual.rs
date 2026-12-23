@@ -174,6 +174,54 @@ fn a_measured_virtual_list_places_rows_at_their_laid_out_heights() {
     );
 }
 
+/// Heights known per item put every row at its place before it is built, so
+/// scrolling to a row's offset lands on it; an unusable estimate falls back
+/// to the shared one.
+#[test]
+fn a_virtual_list_places_unbuilt_rows_by_their_own_estimates() {
+    let height = |id: u32| 20.0 + (id % 3) as f32 * 30.0;
+    let (mut cx, document, parent) = setup();
+    let rows = virtual_list_ref::<u32>();
+    let handle = rows.clone();
+    let view = cx
+        .mount_view(parent, move || {
+            each_virtual(
+                signal((0..1_000).collect::<Vec<u32>>()),
+                |id| *id,
+                25.0,
+                move |id| {
+                    widget(Stack::column(0.0).with_layout(move |layout| {
+                        layout.height =
+                            Some(LengthSpec::Px(if id == 999 { 25.0 } else { height(id) }));
+                    }))
+                    .children(text(format!("行 {id}")))
+                },
+            )
+            .measured()
+            .row_estimate(move |id| if *id == 999 { f32::NAN } else { height(*id) })
+            .list_ref(handle)
+            .height(200.0)
+        })
+        .unwrap();
+    let scroll = Entity::<ScrollView>::from_stable_id(view.roots()[0]);
+    let settle = |cx: &mut AppContext| {
+        for _ in 0..3 {
+            cx.layout_document(document, LayoutViewport::new(320.0, 600.0))
+                .unwrap();
+            cx.flush_reactive().unwrap();
+        }
+    };
+    settle(&mut cx);
+    let before = (0..500).map(height).sum::<f32>();
+    assert_eq!(rows.item(&500).unwrap().offset, before);
+    assert_eq!(rows.item(&999).unwrap().extent, 25.0);
+
+    cx.scroll_to(scroll, nana_ui_runtime::ScrollOffset { x: 0.0, y: before })
+        .unwrap();
+    settle(&mut cx);
+    assert_eq!(rows.first_visible().map(|(key, _)| key), Some(500));
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct Task {
     id: u64,

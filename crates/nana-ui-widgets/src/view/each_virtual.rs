@@ -134,6 +134,9 @@ impl<K: Eq + Hash + Clone> VirtualSelectionRequest<K> {
     }
 }
 
+/// The height expected of one item's row: see [`EachVirtual::row_estimate`].
+type RowEstimate<T> = Box<dyn Fn(&T) -> f32 + Send + 'static>;
+
 /// `v-for` over many rows: see the module docs.
 pub struct EachVirtual<T, K, S, KF, RF> {
     items: S,
@@ -143,6 +146,7 @@ pub struct EachVirtual<T, K, S, KF, RF> {
     row_gap: f32,
     row_gap_theme: Option<nana_ui_core::SpacingStep>,
     measured: bool,
+    row_estimate: Option<RowEstimate<T>>,
     overscan: f32,
     container: Container,
     grid: Option<Grid>,
@@ -180,6 +184,7 @@ where
         row_gap: f32::default(),
         row_gap_theme: None,
         measured: false,
+        row_estimate: None,
         overscan: row_height.max(1.0) * 4.0,
         container: Container::Own(Box::new(ScrollView::new(ScrollAxes::Vertical))),
         grid: None,
@@ -207,6 +212,16 @@ impl<T, K, S, KF, RF> EachVirtual<T, K, S, KF, RF> {
     /// the row at the top of the viewport where it is.
     pub fn measured(mut self) -> Self {
         self.measured = true;
+        self
+    }
+
+    /// Each item's own expected row height, in place of the one given for all
+    /// of them; one that is not a finite number falls back to that. For rows
+    /// whose heights differ and are known up front, so scroll offsets and the
+    /// scrollbar are right before the rows are built. A grid row takes its
+    /// tallest item's.
+    pub fn row_estimate(mut self, estimate: impl Fn(&T) -> f32 + Send + 'static) -> Self {
+        self.row_estimate = Some(Box::new(estimate));
         self
     }
 
@@ -661,6 +676,7 @@ struct EachVirtualBinding<T: 'static, K: 'static, RF> {
     geometry: Geometry<K>,
     shared: Arc<Mutex<Shared<K>>>,
     row_height: f32,
+    row_estimate: Option<RowEstimate<T>>,
     measured: bool,
     overscan: f32,
     /// Bumped when the units change, so the range gate re-materializes.
@@ -924,13 +940,24 @@ where
                 }
                 // Units that stay keep the extent they were placed or
                 // measured at.
-                let estimate = self.row_height + self.grid.map_or(self.row_gap, |grid| grid.gap);
+                let gap = self.grid.map_or(self.row_gap, |grid| grid.gap);
+                let estimate = |members: &Range<usize>| {
+                    let own = self.row_estimate.as_ref().and_then(|estimate| {
+                        items.items[members.clone()]
+                            .iter()
+                            .map(|(_, item)| estimate(item))
+                            .filter(|height| height.is_finite())
+                            .reduce(f32::max)
+                    });
+                    own.map_or(self.row_height, |height| height.max(1.0)) + gap
+                };
                 let extents = units
                     .iter()
-                    .map(|(unit, _)| {
-                        kept.index
-                            .get(unit)
-                            .map_or(estimate, |&at| geometry.layout.extent(at..at + 1))
+                    .map(|(unit, members)| {
+                        kept.index.get(unit).map_or_else(
+                            || estimate(members),
+                            |&at| geometry.layout.extent(at..at + 1),
+                        )
                     })
                     .collect::<Vec<_>>();
                 geometry.layout = VirtualListLayout::new(extents);
@@ -1499,6 +1526,7 @@ where
             geometry: Geometry::default(),
             shared,
             row_height: self.row_height,
+            row_estimate: self.row_estimate,
             measured: self.measured,
             overscan: self.overscan,
             version: 0,
