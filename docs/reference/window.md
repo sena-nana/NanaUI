@@ -372,7 +372,7 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 
 正在运行的实例通过 `launch_requested(LaunchRequest)`（`ApplicationState` 与 `RuntimeProgram` 都有）收到它。默认实现是 `RuntimeProgramUpdate::present(WindowId::PRIMARY)`：显示、还原并聚焦主窗口，关闭后藏进托盘的应用不用再写。要打开文件或链接的应用自己实现，从 `arguments` 取参数；其中的相对路径以 `working_directory` 为基准。实例还在启动时收到的请求，等主窗口显示后再交付。
 
-- 界限是 `ApplicationPaths::data`：两份便携版、两个系统用户各自运行自己的实例。
+- 界限是 `ApplicationPaths::data`：两份便携版、两个系统用户各自运行自己的实例。文件放在别处的应用用 `single_instance_in(directory)` 指定那个目录。
 - `run` 之前的代码在第二个进程里也会执行。数据目录里的文件在程序里读写，不要放在 `run` 之前。
 - 实例退出时不再接受请求。这时启动的进程等它写完并结束，再自己成为实例。应用要重启自己时，在 `run` 返回之后再启动新进程。
 - 实例崩溃不留痕迹，下一次启动照常运行。

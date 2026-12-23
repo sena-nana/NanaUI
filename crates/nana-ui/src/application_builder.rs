@@ -27,7 +27,7 @@ impl NanaApplication {
             paths: None,
             diagnostics: DiagnosticsConfig::disabled(),
             #[cfg(feature = "hosted")]
-            single_instance: false,
+            single_instance: None,
             #[cfg(feature = "packaged-resources")]
             resource_packs: None,
             #[cfg(feature = "hosted")]
@@ -61,7 +61,7 @@ pub struct NanaApplicationBuilder {
     paths: Option<ApplicationPaths>,
     diagnostics: DiagnosticsConfig,
     #[cfg(feature = "hosted")]
-    single_instance: bool,
+    single_instance: Option<InstanceDirectory>,
     #[cfg(feature = "packaged-resources")]
     resource_packs: Option<nana_ui_renderer::ResourcePackOptions>,
     #[cfg(feature = "hosted")]
@@ -116,7 +116,16 @@ impl NanaApplicationBuilder {
     /// before `run`: until then this may still be the second instance.
     #[cfg(feature = "hosted")]
     pub fn single_instance(mut self) -> Self {
-        self.single_instance = true;
+        self.single_instance = Some(InstanceDirectory::Data);
+        self
+    }
+
+    /// [`Self::single_instance`] for an application that keeps its files
+    /// somewhere other than [`ApplicationPaths::data`]: one instance per
+    /// `directory`.
+    #[cfg(feature = "hosted")]
+    pub fn single_instance_in(mut self, directory: impl Into<std::path::PathBuf>) -> Self {
+        self.single_instance = Some(InstanceDirectory::At(directory.into()));
         self
     }
 
@@ -284,17 +293,21 @@ impl NanaApplicationBuilder {
         if std::env::var_os(nana_package::SELF_CHECK_ENV).is_some() {
             return Ok(Claim::Run(None));
         }
-        if !self.single_instance {
-            return Ok(Claim::Run(None));
-        }
-        // `start` reports the error if the paths do not resolve.
-        if self.paths.is_none() {
-            self.paths = ApplicationPaths::resolve(&self.identity).ok();
-        }
-        let Some(paths) = published_application_paths().or(self.paths.as_ref()) else {
-            return Ok(Claim::Run(None));
+        let directory = match self.single_instance.take() {
+            None => return Ok(Claim::Run(None)),
+            Some(InstanceDirectory::At(directory)) => directory,
+            Some(InstanceDirectory::Data) => {
+                // `start` reports the error if the paths do not resolve.
+                if self.paths.is_none() {
+                    self.paths = ApplicationPaths::resolve(&self.identity).ok();
+                }
+                match published_application_paths().or(self.paths.as_ref()) {
+                    Some(paths) => paths.data().to_path_buf(),
+                    None => return Ok(Claim::Run(None)),
+                }
+            }
         };
-        match SingleInstance::claim(paths.data(), &LaunchRequest::current()) {
+        match SingleInstance::claim(&directory, &LaunchRequest::current()) {
             Ok(InstanceClaim::Primary(instance)) => Ok(Claim::Run(Some(instance))),
             Ok(InstanceClaim::Forwarded) => Ok(Claim::Forwarded),
             Err(error @ SingleInstanceError::Unresponsive) => Err(
@@ -304,6 +317,13 @@ impl NanaApplicationBuilder {
             Err(SingleInstanceError::System(reason)) => Ok(Claim::Refused(reason)),
         }
     }
+}
+
+/// The directory a single instance has to itself.
+#[cfg(feature = "hosted")]
+enum InstanceDirectory {
+    Data,
+    At(std::path::PathBuf),
 }
 
 #[cfg(feature = "hosted")]

@@ -373,7 +373,7 @@ On Linux the tray, notifications, system settings, portal dialogs and the file m
 
 The running instance receives it through `launch_requested(LaunchRequest)`, on both `ApplicationState` and `RuntimeProgram`. The default is `RuntimeProgramUpdate::present(WindowId::PRIMARY)`: show, restore and focus the primary window, so an application that hides to the tray needs nothing more. An application that opens files or links implements it and reads `arguments`; relative paths in them are relative to `working_directory`. A request that arrives while the instance is still starting is delivered once the primary window shows.
 
-- The boundary is `ApplicationPaths::data`: two portable copies, or two system users, each run their own instance.
+- The boundary is `ApplicationPaths::data`: two portable copies, or two system users, each run their own instance. An application that keeps its files elsewhere names that directory with `single_instance_in(directory)`.
 - Code before `run` also executes in the second process. Read and write files in the data directory from the program, not before `run`.
 - An instance that is exiting takes no more requests. A process started then waits for it to finish writing and end, and becomes the instance itself. An application that restarts itself starts the new process after `run` returns.
 - A crashed instance leaves nothing behind; the next start runs normally.
