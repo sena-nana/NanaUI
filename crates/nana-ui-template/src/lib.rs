@@ -38,6 +38,7 @@ mod allow;
 mod compile;
 mod diagnostic;
 mod env;
+mod event;
 mod expr;
 mod instance;
 mod limits;
@@ -54,6 +55,7 @@ mod tests;
 
 pub use allow::{AllowError, AllowList, Attr, Component};
 pub use diagnostic::{Diagnostic, DiagnosticKind};
+pub use event::{Emitter, Event, EventContext, Model};
 pub use instance::{Instance, InstanceError, MountError, MountedTemplate};
 pub use limits::Limits;
 pub use paths::DataPath;

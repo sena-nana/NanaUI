@@ -2767,6 +2767,7 @@ dependencies = [
  "nana-ui-core",
  "nana-ui-css",
  "nana-ui-headless",
+ "nana-ui-input",
  "nana-ui-runtime",
  "nana-ui-widgets",
  "serde_json",

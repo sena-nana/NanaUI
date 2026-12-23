@@ -4,13 +4,18 @@ mod attacks;
 mod expressions;
 mod hostile;
 mod instances;
+mod interactions;
 mod refusals;
 mod styling;
 
 use nana_ui_core::ThemeAppearance;
 use nana_ui_headless::{NanaTextShaper, RuntimeDocument};
+use nana_ui_input::{
+    HeadlessHostServices, InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey,
+    PhysicalKey, PointerId, PointerInput, PointerPhase, PointerType,
+};
 use nana_ui_runtime::view::{IntoView, column, text};
-use nana_ui_runtime::{DocumentId, FrameworkError, LayoutViewport, StableNodeId};
+use nana_ui_runtime::{DocumentId, FrameworkError, HeadlessInput, LayoutViewport, StableNodeId};
 use serde_json::Value;
 
 use crate::{
@@ -92,6 +97,7 @@ pub(super) struct Stage {
     pub document: RuntimeDocument,
     pub parent: StableNodeId,
     shaper: NanaTextShaper,
+    input: HeadlessInput,
 }
 
 impl Stage {
@@ -102,10 +108,12 @@ impl Stage {
             .context_mut()
             .mount_view_root(id, || column())
             .unwrap();
+        let input = HeadlessInput::bind(document.context_mut(), id);
         Self {
             document,
             parent: view.roots()[0],
             shaper: NanaTextShaper::default(),
+            input,
         }
     }
 
@@ -138,6 +146,58 @@ impl Stage {
             .set_preset_theme(appearance)
             .unwrap();
         self.settle();
+    }
+
+    fn send(&mut self, payload: InputPayload) {
+        let event = self.input.stamp(payload);
+        let mut host = HeadlessHostServices::default();
+        self.document
+            .context_mut()
+            .route_input(&event, &mut host, Some(&mut self.shaper))
+            .unwrap();
+        self.settle();
+    }
+
+    pub fn pointer(&mut self, phase: PointerPhase, x: f32, y: f32) {
+        self.send(InputPayload::Pointer(PointerInput {
+            phase,
+            pointer_id: PointerId(1),
+            pointer_type: PointerType::Mouse,
+            x,
+            y,
+            screen_x: x,
+            screen_y: y,
+            button: 0,
+            buttons: u16::from(phase != PointerPhase::Up),
+            pressure: 0.5,
+            tangential_pressure: 0.0,
+            tilt_x: 0,
+            tilt_y: 0,
+            twist: 0,
+            is_primary: true,
+            activation_click: false,
+            click_count: u8::from(phase == PointerPhase::Down),
+            modifiers: InputModifiers::default(),
+        }));
+    }
+
+    /// Press and release in the middle of `id`.
+    pub fn click(&mut self, id: StableNodeId) {
+        let at = self.document.context().world().layout_box(id).unwrap();
+        let (x, y) = (at.x + at.width / 2.0, at.y + at.height / 2.0);
+        self.pointer(PointerPhase::Down, x, y);
+        self.pointer(PointerPhase::Up, x, y);
+    }
+
+    /// Press a key that types nothing.
+    pub fn key(&mut self, key: &'static str) {
+        self.send(InputPayload::Key(KeyInput {
+            physical: PhysicalKey(key.into()),
+            logical: LogicalKey(key.into()),
+            state: KeyState::Pressed,
+            repeat: false,
+            modifiers: InputModifiers::default(),
+        }));
     }
 
     /// `id` and everything under it, in order.

@@ -31,6 +31,21 @@ pub(crate) const MAX_DECLARATIONS: usize = 64;
 /// of them.
 pub(crate) const MAX_MATCHES: usize = 200_000;
 
+/// Most local state names a host declares for one kind of template.
+pub(crate) const MAX_STATE_KEYS: usize = 64;
+
+/// Most local state one instance holds, in bytes of JSON.
+pub(crate) const MAX_STATE_BYTES: usize = 64 * 1024;
+
+/// Longest event name, in bytes.
+pub(crate) const MAX_EVENT_NAME: usize = 64;
+
+/// Most arguments of one event.
+pub(crate) const MAX_EVENT_ARGS: usize = 8;
+
+/// Most an event carries, over all its arguments, in bytes of JSON.
+pub(crate) const MAX_EVENT_BYTES: usize = 16 * 1024;
+
 /// Bindings an instance may hold for every node it may show.
 pub(crate) const BINDINGS_PER_NODE: usize = 4;
 
@@ -56,7 +71,8 @@ pub struct Limits {
     /// Nodes one instance shows, rows of `v-for` included. It also bounds
     /// what an instance keeps besides nodes: four times as many bindings,
     /// which are conditions, loops, their rows, bound attributes and texts,
-    /// a long expression counting as several.
+    /// events, their arguments and `v-model`s, a long expression counting as
+    /// several.
     pub nodes: usize,
     /// Bytes of text one instance shows, text attributes included. A single
     /// text is cut at 4 KB.

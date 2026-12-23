@@ -9,7 +9,8 @@ use nana_ui_css::ComponentValue;
 use nana_ui_runtime::view::AnyView;
 use serde_json::Value;
 
-use crate::expr::Formatter;
+use crate::expr::{Formatter, STATE};
+use crate::limits::MAX_STATE_KEYS;
 use crate::props::Props;
 use crate::style;
 
@@ -24,6 +25,8 @@ pub struct AllowList {
     pub(crate) formatters: BTreeMap<String, Formatter>,
     pub(crate) components: BTreeMap<String, Arc<Component>>,
     pub(crate) variables: BTreeMap<String, Vec<ComponentValue>>,
+    pub(crate) state: BTreeSet<String>,
+    pub(crate) events: bool,
 }
 
 /// A registration the host got wrong.
@@ -91,11 +94,43 @@ impl AllowList {
         Ok(self)
     }
 
+    /// Declare a name of the local state each instance keeps, such as the
+    /// open tab. Templates read it as `state.name` and write it with
+    /// `v-model="state.name"`, nothing else. Without any, both are refused.
+    /// [`Instance::with_state`](crate::Instance::with_state) gives the
+    /// values to start from.
+    pub fn state(&mut self, name: &str) -> Result<&mut Self, AllowError> {
+        if !is_name(name) {
+            return Err(AllowError(format!("`{name}` cannot be a name")));
+        }
+        if self.state.is_empty() {
+            self.free_name(STATE)?;
+        }
+        if self.state.len() == MAX_STATE_KEYS && !self.state.contains(name) {
+            return Err(AllowError(format!(
+                "there can be at most {MAX_STATE_KEYS} names of local state"
+            )));
+        }
+        self.state.insert(name.to_owned());
+        Ok(self)
+    }
+
+    /// Let templates name events: `@click="open(asset.id)"`. What they send
+    /// goes to [`Instance::on_event`](crate::Instance::on_event). Without
+    /// this, a file with an event is refused.
+    pub fn events(&mut self) -> &mut Self {
+        self.events = true;
+        self
+    }
+
     fn free_name(&self, name: &str) -> Result<(), AllowError> {
         if !is_name(name) || matches!(name, "true" | "false" | "null" | "undefined") {
             return Err(AllowError(format!("`{name}` cannot be a name")));
         }
-        if self.data.contains(name) || self.formatters.contains_key(name) {
+        if self.data.contains(name)
+            || self.formatters.contains_key(name)
+            || (name == STATE && !self.state.is_empty())
+        {
             return Err(AllowError(format!("`{name}` is already in use")));
         }
         Ok(())
@@ -116,6 +151,9 @@ pub(crate) type Build = dyn Fn(&Props) -> AnyView + Send + Sync;
 pub struct Component {
     pub(crate) name: String,
     pub(crate) attrs: Vec<Attr>,
+    pub(crate) events: Vec<String>,
+    /// The attribute `v-model` binds.
+    pub(crate) model: Option<String>,
     pub(crate) nodes: usize,
     pub(crate) build: Box<Build>,
 }
@@ -131,6 +169,8 @@ impl Component {
         Self {
             name: name.into(),
             attrs: Vec::new(),
+            events: Vec::new(),
+            model: None,
             nodes: 1,
             build: Box::new(build),
         }
@@ -139,6 +179,22 @@ impl Component {
     pub fn attr(mut self, attr: Attr) -> Self {
         self.attrs.retain(|known| known.name != attr.name);
         self.attrs.push(attr);
+        self
+    }
+
+    /// Let a template name an event here: `@select="…"` for `select`. The
+    /// component sends it with [`Props::emitter`].
+    pub fn event(mut self, name: &str) -> Self {
+        if !self.events.iter().any(|known| known == name) {
+            self.events.push(name.to_owned());
+        }
+        self
+    }
+
+    /// Let `v-model` bind the attribute `name`: it then shows the local
+    /// state, and the component writes with [`Props::model`].
+    pub fn model(mut self, name: &str) -> Self {
+        self.model = Some(name.to_owned());
         self
     }
 

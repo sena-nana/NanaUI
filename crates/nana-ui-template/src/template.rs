@@ -4,14 +4,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nana_ui_runtime::{AppContext, StableNodeId};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::allow::AllowList;
-use crate::compile::{Notes, compile};
+use crate::compile::compile;
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Findings, Positions};
+use crate::event::fits;
 use crate::expr::Expr;
 use crate::instance::{InstanceError, MountError, MountedTemplate, cost, mount};
-use crate::limits::Limits;
+use crate::limits::{Limits, MAX_STATE_BYTES};
 use crate::markup;
 use crate::node::{Cost, Element, ElementStyle, Kind, Node, Piece};
 use crate::paths::{DataPath, collapse};
@@ -24,6 +25,11 @@ pub(crate) struct Compiled {
     /// Whether any element's rules depend on a `:class`.
     pub follows_classes: bool,
     paths: Vec<DataPath>,
+    /// Names of local state the host declared.
+    declared: Vec<String>,
+    no_state: Arc<Value>,
+    state_keys: Vec<String>,
+    event_names: Vec<String>,
     limit: Cost,
     /// Whether an instance may go over `limit`, given the data for it.
     may_exceed: bool,
@@ -42,7 +48,12 @@ impl Compiled {
     /// Note that `expr` met data it cannot use. Only the first time counts:
     /// a template shown a thousand times over wrong data is one mistake.
     pub fn warn(&self, expr: &Expr, message: &str) {
-        let Some(site) = self.sites.get(expr.site) else {
+        self.warn_at(expr.site, message);
+    }
+
+    /// [`Self::warn`] for a place by its number.
+    pub fn warn_at(&self, site: usize, message: &str) {
+        let Some(site) = self.sites.get(site) else {
             return;
         };
         if !site.warned.swap(true, Ordering::Relaxed) {
@@ -59,14 +70,50 @@ impl Compiled {
     }
 
     /// Refuse data that would cost more than an instance may.
-    pub fn check(&self, data: &Value) -> Result<(), InstanceError> {
+    pub fn check(&self, data: &Value, state: &Value) -> Result<(), InstanceError> {
         if !self.may_exceed {
             return Ok(());
         }
-        match exceeded(cost(&self.root, data, self.limit), self.limit) {
+        match exceeded(cost(&self.root, data, state, self.limit), self.limit) {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+}
+
+impl Compiled {
+    /// `given` as the state of an instance: every declared name, `null`
+    /// where it has none, and nothing else.
+    pub fn state(&self, given: &Value) -> Result<Arc<Value>, InstanceError> {
+        let fields = match given {
+            Value::Null => None,
+            Value::Object(fields) => Some(fields),
+            _ => return Err(InstanceError::InvalidState),
+        };
+        if fields.is_none() || self.declared.is_empty() {
+            return Ok(Arc::clone(&self.no_state));
+        }
+        let state: Map<String, Value> = self
+            .declared
+            .iter()
+            .map(|name| {
+                let value = fields.and_then(|fields| fields.get(name));
+                (name.clone(), value.cloned().unwrap_or_default())
+            })
+            .collect();
+        let state = Value::Object(state);
+        check_state(&state)?;
+        Ok(Arc::new(state))
+    }
+}
+
+/// Refuse more state than an instance may hold.
+pub(crate) fn check_state(state: &Value) -> Result<(), InstanceError> {
+    let limit = MAX_STATE_BYTES;
+    if fits(state, &mut { limit }) {
+        Ok(())
+    } else {
+        Err(InstanceError::TooMuchState { limit })
     }
 }
 
@@ -115,7 +162,7 @@ impl Template {
             return Err(findings.finish(source));
         };
         let styles = Styles::parse(source, &blocks.styles, allow, &limits, &mut findings);
-        let (root, Notes { paths, sites }) = compile(
+        let (root, notes) = compile(
             source,
             &blocks.template,
             allow,
@@ -142,10 +189,20 @@ impl Template {
             follows_classes: follows_classes(&root),
             root,
             styles,
-            paths: collapse(paths),
+            paths: collapse(notes.paths),
+            no_state: Arc::new(Value::Object(
+                allow
+                    .state
+                    .iter()
+                    .map(|name| (name.clone(), Value::Null))
+                    .collect(),
+            )),
+            declared: allow.state.iter().cloned().collect(),
+            state_keys: notes.state.into_iter().collect(),
+            event_names: notes.events.into_iter().collect(),
             limit,
             may_exceed: most.is_none_or(|most| !most.within(limit)),
-            sites: place(source, &sites),
+            sites: place(source, &notes.sites),
             warnings: Mutex::default(),
         })))
     }
@@ -154,6 +211,16 @@ impl Template {
     /// is equal at every one of these shows the same.
     pub fn data_paths(&self) -> &[DataPath] {
         &self.0.paths
+    }
+
+    /// The names of local state the template reads or writes, sorted.
+    pub fn state_keys(&self) -> &[String] {
+        &self.0.state_keys
+    }
+
+    /// The names of the events the template may send, sorted.
+    pub fn event_names(&self) -> &[String] {
+        &self.0.event_names
     }
 
     /// Type errors met while showing data, each place in the file once.
@@ -168,7 +235,8 @@ impl Template {
         )
     }
 
-    /// How many nodes `data` would show, counted up to one more than the
+    /// How many nodes `data` would show before any local state is set,
+    /// counted up to one more than the
     /// template's limit.
     pub fn node_count(&self, data: &Value) -> usize {
         let limit = Cost {
@@ -176,7 +244,7 @@ impl Template {
             bindings: usize::MAX,
             text: usize::MAX,
         };
-        cost(&self.0.root, data, limit).nodes
+        cost(&self.0.root, data, &self.0.no_state, limit).nodes
     }
 
     /// Show `data` as the last child of `parent`. Inside a view, make an

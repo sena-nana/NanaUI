@@ -1079,7 +1079,13 @@ impl<V: View> ViewContext<'_, V> {
     /// carries distinct user actions — typically a single application `enum`,
     /// where [`Self::dispatch_program`] would keep only the last of them.
     pub fn dispatch_program_all<M: Send + 'static>(&mut self, message: M) {
-        self.program_messages.push(Box::new(message));
+        self.dispatch_program_boxed(Box::new(message));
+    }
+
+    /// [`Self::dispatch_program_all`] for a message already boxed, by code
+    /// that passes messages on without knowing their type.
+    pub fn dispatch_program_boxed(&mut self, message: Box<dyn Any + Send>) {
+        self.program_messages.push(message);
     }
 }
 

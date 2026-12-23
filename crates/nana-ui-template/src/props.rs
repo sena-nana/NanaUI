@@ -8,6 +8,7 @@ use serde_json::{Number, Value};
 
 use crate::allow::AttrKind;
 use crate::env::Env;
+use crate::event::{Emitter, Model};
 use crate::expr::{Val, text_of};
 use crate::limits::MAX_TEXT_BYTES;
 use crate::node::{AttrSource, AttrValue, Element, ElementStyle, Kind};
@@ -32,6 +33,35 @@ impl Props {
             env: self.env.clone(),
             element: Arc::clone(&self.element),
             at,
+        }
+    }
+
+    /// Sends the event `name`, one of the component's
+    /// [`Component::event`](crate::Component::event)s:
+    ///
+    /// ```ignore
+    /// let select = props.emitter("select");
+    /// button("…").on_cx(move |_, _: &Activate, cx| select.emit(id.clone(), cx))
+    /// ```
+    pub fn emitter(&self, name: &str) -> Emitter {
+        Emitter {
+            env: self.env.clone(),
+            element: Arc::clone(&self.element),
+            at: self
+                .element
+                .events
+                .iter()
+                .position(|event| event.on == name),
+        }
+    }
+
+    /// Writes what `v-model` binds the component's
+    /// [`Component::model`](crate::Component::model) attribute to. Reading
+    /// it is [`Self::get`] of that attribute.
+    pub fn model(&self) -> Model {
+        Model {
+            env: self.env.clone(),
+            element: Arc::clone(&self.element),
         }
     }
 
@@ -210,7 +240,7 @@ impl Prop {
 }
 
 /// `value` as what an attribute of `kind` holds.
-fn coerce(kind: &AttrKind, value: Val<'_>) -> Result<Value, &'static str> {
+pub(crate) fn coerce(kind: &AttrKind, value: Val<'_>) -> Result<Value, &'static str> {
     match kind {
         AttrKind::Json => Ok(value.into_json()),
         AttrKind::Text => text_of(&value)

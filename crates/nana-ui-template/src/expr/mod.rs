@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::paths::DataPath;
 
 pub(crate) use eval::{Local, Locals, Scope, Val, evaluate, text_of};
-pub(crate) use parse::{Names, parse};
+pub(crate) use parse::{Names, STATE, parse, split_call};
 
 /// A host function that turns values into text. `None` for arguments it
 /// cannot format.
@@ -26,6 +26,10 @@ pub(crate) struct Expr {
     pub reads_data: bool,
     /// Reads a `v-for` variable.
     pub reads_locals: bool,
+    /// Reads the instance's local state.
+    pub reads_state: bool,
+    /// Which names of it, until the template has noted them.
+    pub state_keys: Vec<String>,
     /// Bindings it counts as: long ones cost more to keep and to run.
     pub cost: usize,
     /// Its place in the template's table of run-time warnings.
@@ -40,14 +44,26 @@ impl Expr {
             node: Node::Null,
             reads_data: false,
             reads_locals: false,
+            reads_state: false,
+            state_keys: Vec::new(),
             cost: 1,
             site: 0,
         }
     }
 
+    /// `state.key`, noted as the expression numbered `site`.
+    pub fn state(key: &str, site: usize) -> Self {
+        Self {
+            node: Node::Member(Box::new(Node::State), key.to_owned()),
+            reads_state: true,
+            site,
+            ..Self::refused()
+        }
+    }
+
     /// Gives the same value for every instance.
     pub fn is_constant(&self) -> bool {
-        !self.reads_data && !self.reads_locals
+        !self.reads_data && !self.reads_locals && !self.reads_state
     }
 }
 
@@ -58,6 +74,8 @@ pub(crate) enum Node {
     Text(Arc<str>),
     /// A top-level name of the data.
     Data(String),
+    /// The instance's local state.
+    State,
     /// The item of the `v-for` this many frames from the outermost.
     Item(usize),
     /// Its index.
@@ -95,6 +113,7 @@ impl Node {
             | Self::Number(_)
             | Self::Text(_)
             | Self::Data(_)
+            | Self::State
             | Self::Item(_)
             | Self::Index(_) => Vec::new(),
             Self::Member(of, _) | Self::Not(of) | Self::Negate(of) => vec![of],

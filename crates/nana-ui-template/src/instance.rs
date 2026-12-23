@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use nana_ui_runtime::view::{AnyView, IntoView, Signal, signal};
@@ -9,6 +10,7 @@ use nana_ui_runtime::{AppContext, FrameworkError, MountedView, StableNodeId};
 use serde_json::Value;
 
 use crate::allow::AttrKind;
+use crate::event::{Event, EventContext, Handler};
 use crate::expr::{Expr, Locals, Scope, Val, evaluate, text_of};
 use crate::limits::MAX_TEXT_BYTES;
 use crate::node::{AttrSource, Cost, Element, Kind, Node, TextPart, TextRun, choice_cost};
@@ -28,6 +30,10 @@ pub enum InstanceError {
     /// The data would show more text than
     /// [`Limits::text_bytes`](crate::Limits::text_bytes).
     TooMuchText { limit: usize },
+    /// The local state is neither an object nor `null`.
+    InvalidState,
+    /// The local state takes more than `limit` bytes.
+    TooMuchState { limit: usize },
     /// The view the instance belonged to is gone.
     Unmounted,
 }
@@ -43,6 +49,10 @@ impl fmt::Display for InstanceError {
             }
             Self::TooMuchText { limit } => {
                 write!(formatter, "the data shows more than {limit} bytes of text")
+            }
+            Self::InvalidState => formatter.write_str("the local state is not an object"),
+            Self::TooMuchState { limit } => {
+                write!(formatter, "the local state takes more than {limit} bytes")
             }
             Self::Unmounted => formatter.write_str("the template is no longer shown"),
         }
@@ -88,20 +98,89 @@ impl From<FrameworkError> for MountError {
 #[derive(Clone)]
 pub struct Instance {
     template: Template,
-    data: Signal<Arc<Value>>,
+    signals: Signals,
+}
+
+/// What an instance shows and where its events go. All of it belongs to the
+/// scope the instance was made in.
+#[derive(Clone, Copy)]
+pub(crate) struct Signals {
+    pub data: Signal<Arc<Value>>,
+    pub state: Signal<Arc<Value>>,
+    pub handler: Signal<Option<Handler>>,
+}
+
+impl Signals {
+    #[track_caller]
+    fn new(data: Arc<Value>, state: Arc<Value>) -> Self {
+        Self {
+            data: signal(data),
+            state: signal(state),
+            handler: signal(None),
+        }
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.data.defined_at().is_none()
+    }
 }
 
 impl Instance {
     /// Fails when `data` would go over what the template's limits give one
-    /// instance.
+    /// instance. All local state starts as `null`.
     #[track_caller]
     pub fn new(template: &Template, data: impl Into<Arc<Value>>) -> Result<Self, InstanceError> {
+        Self::with_state(template, data, &Value::Null)
+    }
+
+    /// Like [`Self::new`], with an object to start the local state from. It
+    /// takes the names declared with
+    /// [`AllowList::state`](crate::AllowList::state): others are left out,
+    /// and those `state` does not have start as `null`.
+    #[track_caller]
+    pub fn with_state(
+        template: &Template,
+        data: impl Into<Arc<Value>>,
+        state: &Value,
+    ) -> Result<Self, InstanceError> {
         let data = data.into();
-        template.0.check(&data)?;
+        let state = template.0.state(state)?;
+        template.0.check(&data, &state)?;
         Ok(Self {
             template: template.clone(),
-            data: signal(data),
+            signals: Signals::new(data, state),
         })
+    }
+
+    /// Send the template's events to `handler`, in place of any before. The
+    /// handler goes with the instance's scope; events nobody handles are
+    /// dropped.
+    pub fn on_event(&self, handler: impl Fn(Event, &mut EventContext<'_>) + 'static) {
+        if !self.signals.is_gone() {
+            self.signals.handler.set(Some(Rc::new(handler)));
+        }
+    }
+
+    /// The local state now, tracked like a signal; `null` once the scope the
+    /// instance was made in is gone.
+    pub fn state(&self) -> Arc<Value> {
+        if self.signals.is_gone() {
+            return Arc::default();
+        }
+        self.signals.state.get()
+    }
+
+    /// Replace all of the local state, read as [`Self::with_state`] does.
+    pub fn reset_state(&self, state: &Value) -> Result<(), InstanceError> {
+        if self.signals.is_gone() {
+            return Err(InstanceError::Unmounted);
+        }
+        let compiled = &self.template.0;
+        let state = compiled.state(state)?;
+        let data = self.signals.data.with_untracked(Arc::clone);
+        compiled.check(&data, &state)?;
+        self.signals.state.set_if_changed(state);
+        Ok(())
     }
 
     /// The controls showing the data, in a container that clips them. Later
@@ -120,25 +199,27 @@ impl Instance {
     }
 
     fn framed(&self, fill: bool) -> AnyView {
-        if self.data.defined_at().is_none() {
+        if self.signals.is_gone() {
             return ().into_any();
         }
-        render::instance(&self.template, self.data, fill)
+        render::instance(&self.template, self.signals, fill)
     }
 
     /// Show `data` instead. Only what it changes is touched; equal data
-    /// changes nothing.
+    /// changes nothing, and local state stays.
     pub fn update(&self, data: impl Into<Arc<Value>>) -> Result<(), InstanceError> {
         let data = data.into();
-        if self.data.defined_at().is_none() {
+        if self.signals.is_gone() {
             return Err(InstanceError::Unmounted);
         }
         let same = self
+            .signals
             .data
             .with_untracked(|current| Arc::ptr_eq(current, &data) || **current == *data);
         if !same {
-            self.template.0.check(&data)?;
-            self.data.set(data);
+            let state = self.signals.state.with_untracked(Arc::clone);
+            self.template.0.check(&data, &state)?;
+            self.signals.data.set(data);
         }
         Ok(())
     }
@@ -157,6 +238,11 @@ impl MountedTemplate {
         self.instance.update(data)
     }
 
+    /// The mounted instance, for its state and events.
+    pub fn instance(&self) -> &Instance {
+        &self.instance
+    }
+
     pub fn roots(&self) -> &[StableNodeId] {
         self.view.roots()
     }
@@ -173,13 +259,14 @@ pub(crate) fn mount(
     parent: StableNodeId,
     data: Arc<Value>,
 ) -> Result<MountedTemplate, MountError> {
-    template.0.check(&data)?;
+    let state = template.0.state(&Value::Null)?;
+    template.0.check(&data, &state)?;
     let mut made = None;
     let view = cx.mount_view(parent, || {
-        // The signal has to be made in here to belong to the mounted view.
+        // The signals have to be made in here to belong to the mounted view.
         let instance = Instance {
             template: template.clone(),
-            data: signal(data),
+            signals: Signals::new(data, state),
         };
         made.insert(instance).view()
     })?;
@@ -187,11 +274,12 @@ pub(crate) fn mount(
     Ok(MountedTemplate { instance, view })
 }
 
-/// What `root` costs for `data`, stopping once past `limit`: the walk is
+/// What `root` costs for `data` and `state`, stopping once past `limit`: the walk is
 /// then bounded by the limit, however long the lists are.
-pub(crate) fn cost(root: &Element, data: &Value, limit: Cost) -> Cost {
+pub(crate) fn cost(root: &Element, data: &Value, state: &Value, limit: Cost) -> Cost {
     let mut counter = Counter {
         data,
+        state,
         rows: Vec::new(),
         limit,
         cost: Cost::default(),
@@ -202,6 +290,7 @@ pub(crate) fn cost(root: &Element, data: &Value, limit: Cost) -> Cost {
 
 struct Counter<'a> {
     data: &'a Value,
+    state: &'a Value,
     rows: Vec<(&'a Value, usize)>,
     limit: Cost,
     cost: Cost,
@@ -211,6 +300,7 @@ impl<'a> Counter<'a> {
     fn eval<R>(&self, expr: &'a Expr, use_value: impl FnOnce(Val<'_>) -> R) -> R {
         let scope = Scope {
             data: self.data,
+            state: self.state,
             locals: Locals::Borrowed(&self.rows),
         };
         // Bindings meet the same error and report it.
@@ -288,6 +378,7 @@ impl<'a> Counter<'a> {
                 }
                 let scope = Scope {
                     data: self.data,
+                    state: self.state,
                     locals: Locals::Borrowed(&self.rows),
                 };
                 let list = match evaluate(&repeat.list.node, scope, &Cell::new(None)) {

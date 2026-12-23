@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use nana_ui_runtime::view::{
-    AnyView, FieldWrite, IntoView, PropSource, Signal, StyledComponent, column, computed, dynamic,
-    each, inline_pieces, progress, row, text, widget,
+    AnyView, FieldWrite, IntoView, PropSource, StyledComponent, column, computed, dynamic, each,
+    inline_pieces, progress, row, text, widget,
 };
 use nana_ui_runtime::{
     InlineFlow, LayoutStyle, LengthSpec, OverflowSpec, PositionSpec, Progress, Stack,
@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::allow::{Attr, Component};
 use crate::env::{ClassPath, Env, Row};
 use crate::expr::{Expr, Local, Val, text_of};
+use crate::instance::Signals;
 use crate::node::{Branch, Element, Kind, Node, Piece, Repeat, TextRun};
 use crate::props::{Props, styled};
 use crate::template::Template;
@@ -31,7 +32,7 @@ use crate::template::Template;
 ///
 /// `fill` gives the container the size of the space it is put in, so that a
 /// root of 100% height covers it. Otherwise it is as high as its content.
-pub(crate) fn instance(template: &Template, data: Signal<Arc<Value>>, fill: bool) -> AnyView {
+pub(crate) fn instance(template: &Template, signals: Signals, fill: bool) -> AnyView {
     static FRAME: LazyLock<Arc<LayoutStyle>> = LazyLock::new(|| {
         let mut layout = LayoutStyle::clone(&Stack::column(0.0).node_style().layout);
         layout.position = PositionSpec::Relative;
@@ -42,7 +43,7 @@ pub(crate) fn instance(template: &Template, data: Signal<Arc<Value>>, fill: bool
     });
     let env = Env {
         template: Arc::clone(&template.0),
-        data,
+        signals,
         row: None,
         classes: None,
     };

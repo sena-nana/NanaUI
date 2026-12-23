@@ -51,6 +51,7 @@ impl<'a> Locals<'a, '_> {
 #[derive(Clone, Copy)]
 pub(crate) struct Scope<'a, 'r> {
     pub data: &'a Value,
+    pub state: &'a Value,
     pub locals: Locals<'a, 'r>,
 }
 
@@ -68,7 +69,7 @@ pub(crate) enum Val<'a> {
 impl<'a> Val<'a> {
     /// `value` with its scalars out of JSON. Numbers stay there, where large
     /// integers are exact.
-    fn of(value: &'a Value) -> Self {
+    pub fn of(value: &'a Value) -> Self {
         match value {
             Value::Null => Self::Null,
             Value::Bool(value) => Self::Bool(*value),
@@ -153,6 +154,7 @@ pub(crate) fn evaluate<'a>(
         Node::Number(value) => Val::Number(*value),
         Node::Text(text) => Val::Text(Cow::Borrowed(text)),
         Node::Data(name) => scope.data.get(name).map_or(Val::Null, Val::of),
+        Node::State => Val::of(scope.state),
         Node::Item(depth) => scope
             .locals
             .get(*depth)

@@ -35,7 +35,26 @@ pub(crate) struct Element {
     /// Classes from `:class`.
     pub bound_class: Option<Expr>,
     pub style: ElementStyle,
+    pub events: Vec<EventBinding>,
+    pub model: Option<ModelBinding>,
     pub kind: Kind,
+}
+
+/// `@on="name(args)"`.
+pub(crate) struct EventBinding {
+    pub on: String,
+    pub name: String,
+    pub args: Vec<Expr>,
+    /// Stands for the whole attribute in warnings.
+    pub site: usize,
+}
+
+/// `v-model="state.key"`.
+pub(crate) struct ModelBinding {
+    pub key: String,
+    /// The type of the attribute it binds.
+    pub kind: AttrKind,
+    pub site: usize,
 }
 
 /// How an element finds the rules that apply to it.
@@ -248,9 +267,12 @@ impl Element {
         };
         let mut cost = Cost {
             nodes: 1,
-            bindings: class + style,
+            bindings: class + style + usize::from(self.model.is_some()),
             text: 0,
         };
+        for event in &self.events {
+            cost.bindings += 1 + event.args.iter().map(|arg| arg.cost).sum::<usize>();
+        }
         match &self.kind {
             Kind::Component(component, attrs) => {
                 cost.nodes = component.nodes;

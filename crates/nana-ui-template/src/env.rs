@@ -3,10 +3,11 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use nana_ui_runtime::view::{Computed, Signal};
+use nana_ui_runtime::view::Computed;
 use serde_json::Value;
 
 use crate::expr::{Expr, Local, Locals, Scope, Val, evaluate, text_of};
+use crate::instance::Signals;
 use crate::limits::MAX_TEXT_BYTES;
 use crate::node::{Element, TextPart, TextRun};
 use crate::style::{ClassId, Level, Matched};
@@ -17,7 +18,7 @@ use crate::template::Compiled;
 #[derive(Clone)]
 pub(crate) struct Env {
     pub template: Arc<Compiled>,
-    pub data: Signal<Arc<Value>>,
+    pub signals: Signals,
     pub row: Option<Arc<Row>>,
     pub classes: Option<Arc<ClassPath>>,
 }
@@ -55,11 +56,11 @@ impl Env {
         use_value: impl FnOnce(Val<'_>) -> R,
     ) -> R {
         // A host may keep a component's attribute longer than the instance.
-        let gone = || self.data.defined_at().is_none();
-        if (expr.reads_data || expr.reads_locals) && gone() {
+        if !expr.is_constant() && self.signals.is_gone() {
             return use_value(Val::Null);
         }
-        let data = expr.reads_data.then(|| self.data.get());
+        let data = expr.reads_data.then(|| self.signals.data.get());
+        let state = expr.reads_state.then(|| self.signals.state.get());
         let mut rows = Vec::new();
         if expr.reads_locals {
             let mut next = self.row.as_ref();
@@ -73,6 +74,7 @@ impl Env {
         let mismatch = Cell::new(None);
         let scope = Scope {
             data: data.as_deref().unwrap_or(&Value::Null),
+            state: state.as_deref().unwrap_or(&Value::Null),
             locals: Locals::Shared(&rows),
         };
         let value = evaluate(&expr.node, scope, &mismatch);

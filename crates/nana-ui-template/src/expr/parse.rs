@@ -1,6 +1,7 @@
 //! Parses an expression by operator precedence, within a depth limit.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::token::{Placed, Token, tokens};
 use super::{Binary, Expr, Formatter, Node};
@@ -13,8 +14,14 @@ pub(crate) struct Names<'a> {
     pub formatters: &'a BTreeMap<String, Formatter>,
     /// Item and index names of the enclosing `v-for`s, outermost first.
     pub loops: &'a [(String, Option<String>)],
+    /// Names of the local state; empty when templates have none, and
+    /// `state` is then a name like any other.
+    pub state: &'a std::collections::BTreeSet<String>,
     pub max_depth: usize,
 }
+
+/// What local state is called in expressions.
+pub(crate) const STATE: &str = "state";
 
 /// Why an expression is refused: byte offset in it, kind, message.
 pub(crate) type Refusal = (usize, DiagnosticKind, String);
@@ -33,6 +40,8 @@ pub(crate) fn parse(source: &str, names: Names<'_>, site: usize) -> Result<Expr,
         names,
         reads_data: false,
         reads_locals: false,
+        reads_state: false,
+        state_keys: Vec::new(),
     };
     let (node, _) = parser.conditional()?;
     if let Some((token, at)) = parser.tokens.get(parser.next) {
@@ -48,9 +57,53 @@ pub(crate) fn parse(source: &str, names: Names<'_>, site: usize) -> Result<Expr,
         node,
         reads_data: parser.reads_data,
         reads_locals: parser.reads_locals,
+        reads_state: parser.reads_state,
+        state_keys: parser.state_keys,
         cost: 1 + tokens.len() / 16,
         site,
     })
+}
+
+/// The name in `name` or `name(a, b)`, and where each argument stands.
+pub(crate) fn split_call(source: &str) -> Result<(String, Vec<Range<usize>>), Refusal> {
+    let expected = "expected `name` or `name(argument, …)`";
+    let tokens = tokens(source).map_err(|(at, message)| refuse(at, message))?;
+    let mut rest = tokens.iter();
+    let Some((Token::Name(name), _)) = rest.next() else {
+        return Err(refuse(0, expected));
+    };
+    let mut arguments = Vec::new();
+    match rest.next() {
+        None => Ok((name.clone(), arguments)),
+        Some((Token::Open, at)) => {
+            let mut start = at + 1;
+            let mut open = 0usize;
+            while let Some((token, at)) = rest.next() {
+                match token {
+                    Token::Open | Token::OpenSquare => open += 1,
+                    Token::Close if open == 0 => {
+                        if let Some((_, at)) = rest.next() {
+                            return Err(refuse(*at, expected));
+                        }
+                        // `name()` has none; `name(a,)` has an empty one,
+                        // which is refused for that.
+                        if !arguments.is_empty() || !source[start..*at].trim().is_empty() {
+                            arguments.push(start..*at);
+                        }
+                        return Ok((name.clone(), arguments));
+                    }
+                    Token::Close | Token::CloseSquare => open = open.saturating_sub(1),
+                    Token::Comma if open == 0 => {
+                        arguments.push(start..*at);
+                        start = at + 1;
+                    }
+                    _ => {}
+                }
+            }
+            Err(refuse(source.trim_end().len(), "expected `)`"))
+        }
+        Some((_, at)) => Err(refuse(*at, expected)),
+    }
 }
 
 fn refuse(at: usize, message: impl Into<String>) -> Refusal {
@@ -70,6 +123,8 @@ struct Parser<'a> {
     names: Names<'a>,
     reads_data: bool,
     reads_locals: bool,
+    reads_state: bool,
+    state_keys: Vec<String>,
 }
 
 impl Parser<'_> {
@@ -180,6 +235,9 @@ impl Parser<'_> {
 
     fn postfix(&mut self) -> Result<Built, Refusal> {
         let mut value = self.primary()?;
+        if matches!(value.0, Node::State) {
+            self.state_field()?;
+        }
         loop {
             let at = self.at();
             value = if self.take(&Token::Dot) {
@@ -197,6 +255,39 @@ impl Parser<'_> {
             } else {
                 return Ok(value);
             };
+        }
+    }
+
+    /// Check the field read of `state`, which must be a declared one. Alone,
+    /// `state` stands for all of it.
+    fn state_field(&mut self) -> Result<(), Refusal> {
+        let mut ahead = self.tokens[self.next..].iter();
+        let field = match (ahead.next(), ahead.next(), ahead.next()) {
+            (Some((Token::Dot, _)), Some((Token::Name(name), at)), _)
+            | (
+                Some((Token::OpenSquare, _)),
+                Some((Token::Text(name), at)),
+                Some((Token::CloseSquare, _)),
+            ) => Some((name, *at)),
+            (Some((Token::OpenSquare, at)), ..) => {
+                return Err(refuse(*at, "write the name out: `state.name`"));
+            }
+            _ => None,
+        };
+        match field {
+            Some((name, _)) if self.names.state.contains(name) => {
+                self.state_keys.push(name.clone());
+                Ok(())
+            }
+            Some((name, at)) => Err((
+                at,
+                DiagnosticKind::UnknownName,
+                format!("{} is not declared as local state", quoted(name)),
+            )),
+            None => {
+                self.state_keys.extend(self.names.state.iter().cloned());
+                Ok(())
+            }
         }
     }
 
@@ -244,6 +335,10 @@ impl Parser<'_> {
                     Node::Index(depth)
                 });
             }
+        }
+        if name == STATE && !self.names.state.is_empty() {
+            self.reads_state = true;
+            return Ok(Node::State);
         }
         if self.names.data.contains(&name) {
             self.reads_data = true;

@@ -2,7 +2,9 @@
 //! [`Node`]s. Everything a file can get wrong is found here, so mounting has
 //! nothing left to refuse.
 
-use std::collections::HashSet;
+mod interact;
+
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -14,8 +16,8 @@ use crate::expr::{self, Expr, Names};
 use crate::limits::{Limits, MAX_ATTRIBUTES, MAX_CLASSES, MAX_MATCHES, MAX_TEXT_BYTES};
 use crate::markup::{RawAttr, RawElement, RawNode, decode};
 use crate::node::{
-    AttrSource, AttrValue, Branch, Element, ElementStyle, Kind, Node, Piece, Repeat, TextPart,
-    TextRun,
+    AttrSource, AttrValue, Branch, Element, ElementStyle, Kind, ModelBinding, Node, Piece, Repeat,
+    TextPart, TextRun,
 };
 use crate::paths::DataPath;
 use crate::render::progress_component;
@@ -25,6 +27,10 @@ use crate::style::{ClassId, Level, Styles};
 #[derive(Default)]
 pub(crate) struct Notes {
     pub paths: Vec<DataPath>,
+    /// Names of local state read or written.
+    pub state: BTreeSet<String>,
+    /// Names of events sent.
+    pub events: BTreeSet<String>,
     /// Byte offset of every expression, by [`Expr::site`].
     pub sites: Vec<usize>,
 }
@@ -105,6 +111,9 @@ struct Attrs<'a> {
     choice: Option<&'a RawAttr>,
     class: Option<&'a RawAttr>,
     bound_class: Option<&'a RawAttr>,
+    model: Option<&'a RawAttr>,
+    /// Name after the `@`.
+    events: Vec<(&'a str, &'a RawAttr)>,
     /// The rest: name without `:`, and whether it had one.
     plain: Vec<(&'a str, bool, &'a RawAttr)>,
 }
@@ -337,12 +346,21 @@ impl<'a> Compiler<'a> {
                     attrs.bound_class = Some(attr);
                     continue;
                 }
-                // Templates only show data for now. Both would become one
-                // more field of `Attrs`, checked against the allow list, and
-                // one more binding in `render`.
-                "v-model" => "`v-model` is not available: templates are read-only".to_owned(),
-                name if name.starts_with('@') || name.starts_with("v-on:") => {
-                    "events are not available: templates are read-only".to_owned()
+                "v-model" if self.allow.state.is_empty() => {
+                    "`v-model` is not available: this template keeps no local state".to_owned()
+                }
+                "v-model" => {
+                    attrs.model = Some(attr);
+                    continue;
+                }
+                name if !self.allow.events
+                    && (name.starts_with('@') || name.starts_with("v-on:")) =>
+                {
+                    "events are not available in this template".to_owned()
+                }
+                name if name.starts_with("v-on:") => {
+                    let on = &name["v-on:".len()..];
+                    format!("write `v-on:` as {}", quoted(&format!("@{on}")))
                 }
                 name if name.starts_with("v-bind:") => {
                     format!("write `v-bind:` as {}", quoted(&name["v-bind".len()..]))
@@ -351,6 +369,10 @@ impl<'a> Compiler<'a> {
                     format!("{} is not a directive templates have", quoted(name))
                 }
                 name => {
+                    if let Some(on) = name.strip_prefix('@') {
+                        attrs.events.push((on, attr));
+                        continue;
+                    }
                     match name.strip_prefix(':') {
                         Some(name) => attrs.plain.push((name, true, attr)),
                         None => attrs.plain.push((name, false, attr)),
@@ -389,7 +411,8 @@ impl<'a> Compiler<'a> {
             self.check_in_line(raw);
         }
         let around = std::mem::replace(&mut self.in_line, raw.name == "Inline");
-        let kind = self.kind(raw, attrs);
+        let (events, model) = self.interactions(raw, attrs);
+        let kind = self.kind(raw, attrs, model.as_ref());
         self.in_line = around;
         self.outer.pop();
         Arc::new(Element {
@@ -397,6 +420,8 @@ impl<'a> Compiler<'a> {
             classes,
             bound_class,
             style,
+            events,
+            model,
             kind,
         })
     }
@@ -468,12 +493,20 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn kind(&mut self, raw: &'a RawElement, attrs: &Attrs<'a>) -> Kind {
-        let component = match raw.name.as_str() {
+    fn component(&self, raw: &RawElement) -> Option<Arc<Component>> {
+        match raw.name.as_str() {
             "Progress" => Some(Arc::clone(&self.progress)),
             name => self.allow.components.get(name).cloned(),
-        };
-        if let Some(component) = component {
+        }
+    }
+
+    fn kind(
+        &mut self,
+        raw: &'a RawElement,
+        attrs: &Attrs<'a>,
+        model: Option<&ModelBinding>,
+    ) -> Kind {
+        if let Some(component) = self.component(raw) {
             for child in &raw.children {
                 let at = match child {
                     RawNode::Element(child) => child.at,
@@ -492,7 +525,7 @@ impl<'a> Compiler<'a> {
                 );
                 break;
             }
-            let values = self.component_attrs(raw, attrs, &component);
+            let values = self.component_attrs(raw, attrs, &component, model);
             return Kind::Component(component, values);
         }
         if BUILTIN_ELEMENTS.contains(&raw.name.as_str()) {
@@ -655,12 +688,14 @@ impl<'a> Compiler<'a> {
             data: &self.allow.data,
             formatters: &self.allow.formatters,
             loops: &self.loops,
+            state: &self.allow.state,
             max_depth: self.limits.expression_depth,
         };
         let site = self.notes.sites.len();
         match expr::parse(&self.source[range.clone()], names, site) {
-            Ok(expr) => {
+            Ok(mut expr) => {
                 self.notes.sites.push(range.start);
+                self.notes.state.extend(expr.state_keys.drain(..));
                 Some(expr)
             }
             Err((offset, kind, message)) => {
@@ -676,6 +711,7 @@ impl<'a> Compiler<'a> {
         raw: &RawElement,
         attrs: &Attrs<'a>,
         component: &Component,
+        model: Option<&ModelBinding>,
     ) -> Vec<AttrValue> {
         for (name, _, attr) in &attrs.plain {
             if !component.attrs.iter().any(|known| known.name == *name) {
@@ -686,11 +722,16 @@ impl<'a> Compiler<'a> {
             .attrs
             .iter()
             .map(|known| {
+                let modelled = component.model.as_ref() == Some(&known.name);
                 let mut given = attrs.plain.iter().filter(|(name, ..)| *name == known.name);
-                let source = given
-                    .next()
-                    .and_then(|(_, bound, attr)| self.attr_source(known, *bound, attr))
-                    .unwrap_or_else(|| AttrSource::Fixed(known.default.clone()));
+                let source = if modelled && attrs.model.is_some() {
+                    model.map(|model| AttrSource::Bound(Expr::state(&model.key, model.site)))
+                } else {
+                    given
+                        .next()
+                        .and_then(|(_, bound, attr)| self.attr_source(known, *bound, attr))
+                };
+                let source = source.unwrap_or_else(|| AttrSource::Fixed(known.default.clone()));
                 if let Some((_, _, attr)) = given.next() {
                     self.findings.push(
                         attr.at,
