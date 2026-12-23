@@ -917,4 +917,68 @@ mod tests {
             assert!(caps.get::<RichEditorOps>().is_none());
         }
     }
+
+    #[test]
+    fn runtime_application_window_uploads_updates_and_removes_rgba8_slots() {
+        use nana_ui_renderer::HostTextureAlphaMode;
+
+        struct DummyState;
+        impl ApplicationState for DummyState {
+            type Message = ();
+            type Error = String;
+            fn initialize(_: &RuntimeProgramContext<()>) -> Result<Self, String> {
+                Ok(Self)
+            }
+            fn build(
+                &mut self,
+                _: &mut ApplicationWindow,
+                _: &RuntimeProgramContext<()>,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let gpu = crate::test_gpu::context();
+        let window_id = WindowId::PRIMARY;
+        let window = ApplicationWindow::new();
+        let binding = window
+            .upload_rgba8_texture(
+                &gpu,
+                "preview",
+                2,
+                2,
+                HostTextureRgba8Format::SrgbOpaque,
+                &[128u8; 16],
+            )
+            .expect("window upload");
+        assert_eq!(binding.width, 2);
+        assert_eq!(binding.height, 2);
+        assert_eq!(binding.alpha_mode, HostTextureAlphaMode::Opaque);
+
+        let app = RuntimeApplication {
+            state: DummyState,
+            windows: HashMap::from([(window_id, window)]),
+        };
+        let updated = app
+            .upload_rgba8_texture(
+                window_id,
+                &gpu,
+                "preview",
+                2,
+                2,
+                HostTextureRgba8Format::SrgbOpaque,
+                &[200u8; 16],
+            )
+            .expect("app update")
+            .expect("primary window open");
+        assert_eq!(updated.texture.id(), binding.texture.id());
+        assert_eq!(updated.texture.version(), 1);
+
+        assert!(app.remove_host_texture(window_id, "preview").is_some());
+        assert!(
+            app.host_textures_for(window_id)
+                .expect("primary registry")
+                .is_empty()
+        );
+    }
 }

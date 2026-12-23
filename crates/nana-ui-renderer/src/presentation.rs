@@ -361,6 +361,7 @@ pub(crate) fn demote_unpresentable(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wgpu::Backend::{Dx12, Gl, Vulkan};
 
     #[test]
     fn surface_handoff_stages_opaque_frame_and_commits_after_overlap() {
@@ -428,6 +429,122 @@ mod tests {
         assert_eq!(
             handoff.plan_for(true, false, true, Some(FullscreenMode::Borderless), false),
             SurfaceHandoffAction::StageOpaque
+        );
+    }
+
+    /// A window may ask to fail rather than present another way. That is the
+    /// only thing that makes an unavailable compositor a startup failure —
+    /// every other window falls back and keeps the application alive.
+    #[test]
+    fn only_a_window_that_requires_the_compositor_refuses_to_open_without_it() {
+        // The composition target itself, as Windows asks for it.
+        let required = WindowSurfaceTarget::Composition;
+
+        let refused = resolve_window_surface_target(
+            required,
+            WindowSurfacePreference::RequireComposition.requires_composition(),
+            CompositionAvailability::Unavailable,
+        );
+        assert_eq!(
+            refused.forbidden_fallback(),
+            Some(SurfaceTargetFallback::BackendUnavailable)
+        );
+
+        // The ordinary composition request takes the fallback instead.
+        let tolerant = resolve_window_surface_target(
+            WindowSurfaceTarget::Composition,
+            WindowSurfacePreference::Composition.requires_composition(),
+            CompositionAvailability::Unavailable,
+        );
+        assert_eq!(tolerant.forbidden_fallback(), None);
+        assert_eq!(tolerant.resolved, WindowSurfaceTarget::NativeWindow);
+
+        // And a window that got what it asked for has nothing forbidden.
+        assert_eq!(
+            resolve_window_surface_target(required, true, CompositionAvailability::Available)
+                .forbidden_fallback(),
+            None
+        );
+    }
+
+    /// Off Windows the native window surface is the system compositor's, so a
+    /// window that requires composition opens on it rather than refusing —
+    /// otherwise such an app could not start on macOS at all.
+    #[test]
+    fn requiring_composition_is_met_by_the_native_window_where_that_is_composited() {
+        let policy = GpuBackendPolicy::CompositionCapable;
+        let requested = window_surface_request(WindowSurfacePreference::RequireComposition, policy);
+        let resolved = resolve_window_surface_target(
+            requested,
+            WindowSurfacePreference::RequireComposition.requires_composition(),
+            CompositionAvailability::Unavailable,
+        );
+        if PLATFORM_HAS_COMPOSITION_TARGET {
+            assert_eq!(
+                resolved.forbidden_fallback(),
+                Some(SurfaceTargetFallback::BackendUnavailable)
+            );
+        } else {
+            assert_eq!(requested, WindowSurfaceTarget::NativeWindow);
+            assert_eq!(resolved.forbidden_fallback(), None);
+            assert_eq!(resolved.resolved, WindowSurfaceTarget::NativeWindow);
+        }
+    }
+
+    /// A replacement device can land on another backend. Whether the process
+    /// can still compose has to follow it, or a window opened after the switch
+    /// would be created without a redirection bitmap for a compositor the new
+    /// device cannot reach.
+    #[test]
+    fn availability_follows_the_device_a_recovery_landed_on() {
+        let wanted = GpuBackendPolicy::CompositionCapable;
+        assert_eq!(
+            CompositionAvailability::for_backend(wanted, Dx12),
+            if cfg!(target_os = "windows") {
+                CompositionAvailability::Available
+            } else {
+                CompositionAvailability::Unavailable
+            }
+        );
+        for backend in [Vulkan, Gl] {
+            assert_eq!(
+                CompositionAvailability::for_backend(wanted, backend),
+                CompositionAvailability::Unavailable,
+                "{backend:?} has no composition surface target"
+            );
+        }
+        // A process that never asked for it does not acquire it by recovering
+        // onto a backend that could have provided it.
+        assert_eq!(
+            CompositionAvailability::for_backend(GpuBackendPolicy::Plain, Dx12),
+            CompositionAvailability::Unavailable
+        );
+    }
+
+    /// Availability only constrains a window that asked to be composed. A
+    /// window on the native surface is never "fallen back".
+    #[test]
+    fn availability_only_answers_the_windows_that_asked() {
+        for availability in [
+            CompositionAvailability::Available,
+            CompositionAvailability::Unavailable,
+        ] {
+            assert_eq!(
+                resolve_window_surface_target(
+                    WindowSurfaceTarget::NativeWindow,
+                    false,
+                    availability
+                ),
+                ResolvedSurfaceTarget::honoured(WindowSurfaceTarget::NativeWindow, false)
+            );
+        }
+        assert_eq!(
+            resolve_window_surface_target(
+                WindowSurfaceTarget::Composition,
+                false,
+                CompositionAvailability::Available
+            ),
+            ResolvedSurfaceTarget::honoured(WindowSurfaceTarget::Composition, false)
         );
     }
 }

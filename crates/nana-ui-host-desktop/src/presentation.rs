@@ -101,7 +101,9 @@ pub(crate) fn resolve_window_presentation(
 mod tests {
     use super::*;
     use nana_ui_platform::{MaterialFallback, WindowSurfacePreference};
-    use nana_ui_renderer::__framework::PLATFORM_HAS_COMPOSITION_TARGET;
+    use nana_ui_renderer::__framework::{
+        PLATFORM_HAS_COMPOSITION_TARGET, presentation_resolved_target,
+    };
     use nana_ui_renderer::{GpuBackendPolicy, SurfaceTargetFallback, WindowSurfaceTarget};
     use wgpu::Backend::{Dx12, Gl, Vulkan};
     use wgpu::CompositeAlphaMode::{Opaque, PreMultiplied};
@@ -327,5 +329,63 @@ mod tests {
             explicit.fallback,
             PLATFORM_HAS_COMPOSITION_TARGET.then_some(SurfaceTargetFallback::BackendUnavailable)
         );
+    }
+
+    /// A window that could not be composed reports the plain path it is really
+    /// on, the target it asked for, and why — so a program can see the
+    /// difference instead of inferring it from the material.
+    #[test]
+    fn a_window_that_could_not_be_composed_reports_the_target_it_lost() {
+        for reason in [
+            SurfaceTargetFallback::BackendUnavailable,
+            SurfaceTargetFallback::TargetUnavailable,
+        ] {
+            let resolved = resolve_window_presentation(
+                &settings(),
+                MaterialEffect::Transparent,
+                MaterialOutcome::transparent(),
+                Opaque,
+                Dx12,
+                ResolvedSurfaceTarget::fell_back(WindowSurfaceTarget::Composition, reason, false),
+                NonClientRenderingStrategy::StripFrameStyles,
+            );
+            assert_eq!(
+                resolved.requested_target(),
+                WindowSurfaceTarget::Composition
+            );
+            assert_eq!(resolved.surface_target(), WindowSurfaceTarget::NativeWindow);
+            assert_eq!(resolved.target_fallback(), Some(reason));
+            // The plain DX12 path cannot present the transparency either, and
+            // that is a separate, separately reported outcome.
+            assert_eq!(resolved.effective().effect, MaterialEffect::Solid);
+            assert_eq!(resolved.chrome(), Some(NativeChromePolicy::OPAQUE));
+            // A later reconcile carries the same target verdict forward.
+            assert_eq!(
+                presentation_resolved_target(&resolved).fallback,
+                Some(reason)
+            );
+        }
+    }
+
+    /// The host owns no part of a system-caption window's frame, whatever it
+    /// presents.
+    #[test]
+    fn a_system_caption_window_has_no_host_chrome_policy() {
+        let settings = WindowDescriptor::new("caption").system_caption(true);
+        for (applied, alpha) in [
+            (MaterialOutcome::transparent(), PreMultiplied),
+            (MaterialOutcome::chosen_solid(), Opaque),
+        ] {
+            let resolved = resolve_window_presentation(
+                &settings,
+                applied.effect,
+                applied,
+                alpha,
+                Dx12,
+                ResolvedSurfaceTarget::honoured(WindowSurfaceTarget::NativeWindow, false),
+                NonClientRenderingStrategy::StripFrameStyles,
+            );
+            assert_eq!(resolved.chrome(), None);
+        }
     }
 }

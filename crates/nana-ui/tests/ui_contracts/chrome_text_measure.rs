@@ -506,3 +506,123 @@ fn signature_help_splits_at_measured_widths() {
         popup.prefix.bounds.x + popup.prefix.bounds.width
     );
 }
+
+#[test]
+#[cfg(feature = "bundled-fonts")]
+fn breadcrumb_segments_fit_wide_center_and_ellipsis_in_narrow_center() {
+    for center_width in [440.0, 90.0] {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let breadcrumb = context
+            .create_component(document, Breadcrumb::new())
+            .unwrap();
+        Breadcrumb::set_items(
+            &mut context,
+            breadcrumb,
+            vec![
+                BreadcrumbItem::new("未命名 1").tone(BreadcrumbTone::Parent),
+                BreadcrumbItem::new("shade")
+                    .tone(BreadcrumbTone::Current)
+                    .interactive(true),
+            ],
+        )
+        .unwrap();
+        let bar = context
+            .create_component(
+                document,
+                AppTitleBar::new("Nana")
+                    .center(breadcrumb.stable_id())
+                    .center_width(center_width),
+            )
+            .unwrap();
+        AppTitleBar::assemble(&mut context, bar).unwrap();
+
+        let mut shaper = NanaTextShaper::default();
+        let order = context.world().document_order(document);
+        context.shape_text(&order, &mut shaper).unwrap();
+        context
+            .layout_document(document, LayoutViewport::new(800.0, 400.0))
+            .unwrap();
+        let reshaped = context
+            .shape_text_for_layout(document, &mut shaper)
+            .unwrap();
+        if reshaped {
+            context
+                .layout_document(document, LayoutViewport::new(800.0, 400.0))
+                .unwrap();
+        }
+
+        let segments = context
+            .read(breadcrumb, |bar| bar.segment_nodes().to_vec())
+            .unwrap();
+        assert_eq!(segments.len(), 2);
+        let mut truncated = false;
+        for segment in segments {
+            let label = context
+                .world()
+                .text(segment)
+                .expect("segment text")
+                .to_owned();
+            let style = context
+                .world()
+                .computed_style(segment)
+                .expect("segment style")
+                .clone();
+            let metrics = context
+                .world()
+                .text_metrics(segment)
+                .expect("segment metrics");
+            let natural = shaper.shape(
+                segment,
+                &TextContent {
+                    value: label.clone().into(),
+                },
+                &style,
+                TextShapeConstraints {
+                    wrap: false,
+                    shaping: TextShaping::Advanced,
+                    ..TextShapeConstraints::default()
+                },
+            );
+            let bounds = context.world().layout_box(segment).expect("segment layout");
+            if center_width == 440.0 {
+                assert!(
+                    (metrics.width - natural.width).abs() < 0.5,
+                    "short breadcrumb {label:?} must keep natural width: metrics={} natural={}",
+                    metrics.width,
+                    natural.width
+                );
+            } else {
+                // A cut single line asks layout for its whole line
+                // (docs/reference/text-engine.md); what it paints is the retained
+                // layout, cut to the box.
+                assert!(
+                    (metrics.width - natural.width).abs() < 0.5,
+                    "narrow segment {label:?} must still ask for its whole line: metrics={} natural={}",
+                    metrics.width,
+                    natural.width
+                );
+                let (_, painted) = context
+                    .world()
+                    .text_layout(segment)
+                    .expect("segment retains its layout");
+                assert!(
+                    painted.bounds.width <= bounds.width + 0.5,
+                    "narrow segment {label:?} must paint inside its box: painted={} box={}",
+                    painted.bounds.width,
+                    bounds.width
+                );
+                truncated |= painted
+                    .overflow
+                    .contains(nana_ui::nana_text::OverflowFlags::ELLIPSIZED)
+                    && painted.bounds.width + 0.5 < natural.width;
+            }
+        }
+        if center_width < 440.0 {
+            assert!(
+                truncated,
+                "narrow breadcrumb center must shrink overflowing text"
+            );
+        }
+    }
+}
