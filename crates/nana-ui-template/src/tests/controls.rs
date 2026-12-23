@@ -509,3 +509,28 @@ fn hostile_data_shows_something_and_is_noted() {
     );
     assert!(template.take_warnings().len() > 10);
 }
+
+/// The example of the README.
+#[test]
+fn a_page_of_controls() {
+    let mut shown = Shown::new(
+        "<Column><Segmented v-model=\"state.tab\" :options=\"asset.tabs\" />\
+         <TextInput v-model=\"state.q\" placeholder=\"Search\" @submit=\"filter($event)\" />\
+         <VirtualList row-height=\"32\" class=\"list\">\
+         <Row v-for=\"item in asset.items\" :key=\"item.id\"><Text>{{ item.name }}</Text>\
+         <Button label=\"Open\" @click=\"open(item.id)\" /></Row></VirtualList></Column>",
+        json!({ "asset": { "tabs": ["all"], "items": [
+            { "id": 1, "name": "one" }, { "id": 2, "name": "two" }
+        ] } }),
+        &json!({ "tab": "all" }),
+    );
+    let buttons = shown.all::<Button>();
+    shown.press(buttons[1].stable_id());
+    assert_eq!(shown.sent(), sent("open", json!([2])));
+    // Moving an item moves its row, which still knows which one it is.
+    let data = json!({ "asset": { "items": [{ "id": 2 }, { "id": 1 }] } });
+    shown.instance.update(data).unwrap();
+    shown.stage.settle();
+    shown.press(buttons[1].stable_id());
+    assert_eq!(shown.sent(), sent("open", json!([2])));
+}

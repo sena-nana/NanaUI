@@ -600,7 +600,7 @@ Static dependencies are currently **only verified in debug. They are not used to
 
 The `.vue` files above are compiled at build time and ship with the application. A template from a plugin or a user does not exist yet at that point; a separate crate, `nana-ui-template`, loads it while the application runs. It is not part of the `nana-ui` facade: a host that needs it adds the dependency.
 
-Only the notation is alike. A run-time template **holds no code**: no `<script>`, no events, no `v-model`, and its expressions are limited to fields, indexes, literals, `!`, comparison, `&&`, `||`, `? :`, `+ - * /` and the formatters the host registers. Its data is one `serde_json::Value`, not signals. The host lists the data names, components, attributes and style variables a template may use; anything else is an error at parse time, with line and column.
+Only the notation is alike. A run-time template **holds no code**: no `<script>`, no assignment, and its expressions are limited to fields, indexes, literals, `!`, comparison, `&&`, `||`, `? :`, `+ - * /` and the formatters the host registers. Its data is one `serde_json::Value`, not signals. Where the host allows it, `v-model` writes to a state each instance keeps, and `@click="open(asset.id)"` hands a name and values to the host. The host lists the data names, state names, components, attributes, icons and style variables a template may use; anything else is an error at parse time, with line and column.
 
 ```rust
 let mut allow = AllowList::new();

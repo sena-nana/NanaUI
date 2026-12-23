@@ -22,6 +22,11 @@
 //! mounted.unmount(cx)?;
 //! ```
 //!
+//! A host that also calls [`AllowList::state`] and [`AllowList::events`] gets
+//! templates that do something: `v-model` writes local state of the instance
+//! ([`Instance::with_state`]), and `@click="open(asset.id)"` reaches the
+//! handler of [`Instance::on_event`] as an [`Event`].
+//!
 //! Nothing in a file can run code, reach the network or name a control the
 //! host did not list. A file outside those rules, or over its [`Limits`], is
 //! refused with line and column; no input panics or overflows the stack.

@@ -236,8 +236,7 @@ impl Template {
     }
 
     /// How many nodes `data` would show before any local state is set,
-    /// counted up to one more than the
-    /// template's limit.
+    /// counted up to one more than the template's limit.
     pub fn node_count(&self, data: &Value) -> usize {
         let limit = Cost {
             nodes: self.0.limit.nodes,
