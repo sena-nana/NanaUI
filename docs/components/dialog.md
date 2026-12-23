@@ -170,6 +170,8 @@ widget(Dialog::new("资源库"))
 | `header: DialogInsets { top, bottom, inline }` | 14 / 8 / 16 | 标题行的 `padding` |
 | `body: DialogInsets` | 8 / 10 / 16 | 正文的 `padding` |
 | `body_bottom_alone: Option<f32>` | `Some(16.0)` | 没有底栏时正文的下内边距；`None` 照 CSS 沿用 `body.bottom` |
+| `body_line_height: Option<LineHeightSpec>` | `None` | 确认框那段正文的 `line-height`；`None` 就是 `normal`。`.body` 槽里的内容用自己的行高 |
+| `body_gap: Option<f32>` | `None` | 确认框那段正文和下面 `.body` 槽之间的 `gap`；`None` 取主题的 `md` 间距 |
 | `footer: DialogInsets` | 0 / 14 / 16 | 底栏的 `padding`；底栏的内容盒是一个按钮的高度 |
 | `action_gap` | 8 | 底栏按钮之间的 `gap` |
 | `header_divider` / `footer_divider: Option<SemanticColorRole>` | `None` | 标题行的 `border-bottom`、底栏的 `border-top`，粗细是主题的 `border.hairline`，算进所在那一段的高度 |

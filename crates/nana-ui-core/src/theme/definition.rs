@@ -1005,6 +1005,13 @@ fn validate_dialog_recipe(
     for (token, value) in dialog.lengths() {
         check.length(token, value);
     }
+    if let Some(
+        crate::box_layout::LineHeightSpec::Relative(value)
+        | crate::box_layout::LineHeightSpec::Absolute(value),
+    ) = dialog.body_line_height
+    {
+        check.length("dialog.body_line_height", value);
+    }
     check.font_size("dialog.title.size", dialog.title.size);
     if let Some(weight) = dialog.title.weight {
         check.font_weight("dialog.title.weight", weight);
@@ -2048,6 +2055,16 @@ mod tests {
         assert!(matches!(
             runaway.compile(),
             Err(ThemeCompileError::NotFinite { token, .. }) if token == "dialog.title_max_width"
+        ));
+        let mut collapsed = dark();
+        collapsed.components.dialog = From::from(super::super::DialogRecipe {
+            body_line_height: Some(crate::box_layout::LineHeightSpec::Absolute(-1.0)),
+            ..super::super::DialogRecipe::DEFAULT
+        });
+        assert!(matches!(
+            collapsed.compile(),
+            Err(ThemeCompileError::NegativeLength { token, .. })
+                if token == "dialog.body_line_height"
         ));
         let mut unreadable = dark();
         unreadable.components.dialog = From::from(super::super::DialogRecipe {

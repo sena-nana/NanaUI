@@ -36,7 +36,7 @@
 
 use super::RadiusTier;
 use super::recipe::RecipeText;
-use crate::box_layout::LengthSpec;
+use crate::box_layout::{LengthSpec, LineHeightSpec};
 use crate::motion::Easing;
 use crate::style_model::SemanticColorRole;
 
@@ -170,6 +170,12 @@ recipe! {
         /// The body's bottom inset when no footer follows it. `None` keeps
         /// [`Self::body`]'s, as CSS padding would.
         pub body_bottom_alone: Option<f32>,
+        /// The line box of the dialog's own body text (a confirmation's
+        /// message): CSS `line-height`. `None` is the engine's `normal`.
+        pub body_line_height: Option<LineHeightSpec>,
+        /// Space between the dialog's own body text and the body slot under
+        /// it. `None` is the theme's `md` spacing step.
+        pub body_gap: Option<f32>,
         /// Insets of the footer, around its row of actions.
         pub footer: DialogInsets,
         /// Space between the footer's actions.
@@ -213,6 +219,8 @@ impl DialogRecipe {
         header: DialogInsets::new(super::space::XXL, super::space::MD, super::space::XXXL),
         body: DialogInsets::new(super::space::MD, super::space::LG, super::space::XXXL),
         body_bottom_alone: Some(super::space::XXXL),
+        body_line_height: None,
+        body_gap: None,
         footer: DialogInsets::new(0.0, super::space::XXL, super::space::XXXL),
         action_gap: super::space::MD,
         header_divider: None,
@@ -228,7 +236,7 @@ impl DialogRecipe {
     };
 
     /// The recipe's plain lengths with their token names, for validation.
-    pub(super) const fn lengths(&self) -> [(&'static str, f32); 15] {
+    pub(super) const fn lengths(&self) -> [(&'static str, f32); 16] {
         [
             ("dialog.icon_size", self.icon_size),
             ("dialog.close_size", self.close_size),
@@ -244,6 +252,13 @@ impl DialogRecipe {
                 "dialog.body_bottom_alone",
                 match self.body_bottom_alone {
                     Some(inset) => inset,
+                    None => 0.0,
+                },
+            ),
+            (
+                "dialog.body_gap",
+                match self.body_gap {
+                    Some(gap) => gap,
                     None => 0.0,
                 },
             ),

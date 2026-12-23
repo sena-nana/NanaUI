@@ -2407,6 +2407,7 @@ fn modal_frame_emits_distinct_scrim_surface_and_intrinsic_text_slots() {
         title: text("Delete project", 86.0, 20.0, 14.0, Some(600)),
         description: Some(text("This cannot be undone", 110.0, 18.0, 12.0, None)),
         body_text: None,
+        body_line_height: None,
         background: [0.1, 0.1, 0.1, 1.0],
         border: [0.3, 0.3, 0.3, 1.0],
         elevation: ComponentElevation {
@@ -2563,6 +2564,7 @@ fn modal_frame_paints_the_recipe_radius_and_section_dividers() {
         },
         description: None,
         body_text: None,
+        body_line_height: None,
         background: [0.1, 0.1, 0.1, 1.0],
         border: [0.0; 4],
         elevation: ComponentElevation {
@@ -2676,6 +2678,7 @@ fn a_modal_frames_layer_fades_and_turns_its_card_not_its_scrim() {
         },
         description: None,
         body_text: None,
+        body_line_height: None,
         background: [0.1, 0.1, 0.1, 1.0],
         border: [0.0; 4],
         elevation: ComponentElevation {
@@ -2832,6 +2835,7 @@ fn docked_drawer_extends_the_flush_edge_so_clipping_squares_that_side() {
         },
         description: None,
         body_text: None,
+        body_line_height: None,
         background: [0.1, 0.1, 0.1, 1.0],
         border: [0.0; 4],
         elevation: ComponentElevation {
@@ -3894,6 +3898,7 @@ fn modal_frame_child_focus_change_updates_focus_inset_clip() {
         },
         description: None,
         body_text: None,
+        body_line_height: None,
         background: [0.1, 0.1, 0.1, 1.0],
         border: [0.0; 4],
         elevation: ComponentElevation {

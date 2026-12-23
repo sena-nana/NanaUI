@@ -170,6 +170,8 @@ The card has three sections: header, body, footer. Each section's padding, the d
 | `header: DialogInsets { top, bottom, inline }` | 14 / 8 / 16 | The header's `padding` |
 | `body: DialogInsets` | 8 / 10 / 16 | The body's `padding` |
 | `body_bottom_alone: Option<f32>` | `Some(16.0)` | The body's bottom padding when there is no footer; `None` uses `body.bottom` as CSS would |
+| `body_line_height: Option<LineHeightSpec>` | `None` | The `line-height` of a confirm dialog's message; `None` is `normal`. Content in the `.body` slot keeps its own line height |
+| `body_gap: Option<f32>` | `None` | The `gap` between a confirm dialog's message and the `.body` slot under it; `None` takes the theme's `md` spacing step |
 | `footer: DialogInsets` | 0 / 14 / 16 | The footer's `padding`; the footer's content box is one button tall |
 | `action_gap` | 8 | The `gap` between footer buttons |
 | `header_divider` / `footer_divider: Option<SemanticColorRole>` | `None` | The header's `border-bottom` and the footer's `border-top`; the thickness is the theme's `border.hairline` and counts toward the height of the section it belongs to |

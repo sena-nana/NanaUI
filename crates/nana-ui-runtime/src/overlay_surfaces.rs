@@ -75,6 +75,9 @@ pub struct ModalFrameGeometry {
     pub title: crate::ComponentTextRegion,
     pub description: Option<crate::ComponentTextRegion>,
     pub body_text: Option<crate::ComponentTextRegion>,
+    /// The line box [`Self::body_text`] was measured with; `None` is the
+    /// engine's `normal`.
+    pub body_line_height: Option<nana_ui_core::LineHeightSpec>,
     pub background: [f32; 4],
     pub border: [f32; 4],
     pub elevation: crate::ComponentElevation,
@@ -108,6 +111,27 @@ impl ModalFrameGeometry {
             self.surface.y + self.surface.height / 2.0 - bounds.y,
         ]
     }
+}
+
+/// The line box of a modal frame's own body text. A drawer keeps the
+/// engine's: it does not read the dialog recipe.
+fn modal_body_line_height(
+    kind: ModalSurfaceKind,
+    recipe: &nana_ui_core::DialogRecipe,
+) -> Option<nana_ui_core::LineHeightSpec> {
+    match kind {
+        ModalSurfaceKind::Drawer(_) => None,
+        _ => recipe.body_line_height,
+    }
+}
+
+/// The space between a modal frame's own body text and its body slot.
+fn modal_body_gap(kind: ModalSurfaceKind, theme: &nana_ui_core::CompiledTheme) -> f32 {
+    match kind {
+        ModalSurfaceKind::Drawer(_) => None,
+        _ => theme.recipes().dialog().body_gap,
+    }
+    .unwrap_or(theme.spacing().md)
 }
 
 impl ModalFrameVisual {
@@ -300,6 +324,7 @@ impl ModalFrameVisual {
                         None,
                     )
                 }),
+            body_line_height: modal_body_line_height(self.kind, recipe),
             background: style_model
                 .color(nana_ui_core::SemanticColorRole::Surface)
                 .as_rgba_array(),
@@ -423,35 +448,38 @@ impl ModalFrameVisual {
                 );
             }
         }
-        let mut emit_text = |slot: u64, region: &crate::ComponentTextRegion| {
-            output.push_tagged(
-                crate::WidgetNodeText {
-                    bounds: crate::NodeTextBounds::At(region.bounds),
-                    clip: crate::NodeTextClip::None,
-                    adopt: crate::NodeTextAdopt::WhenRich,
-                    style: Some(Box::new(crate::WidgetTextStyleOverride {
-                        color: region.color,
-                        font_size: region.font_size,
-                        font_weight: region.font_weight,
-                        horizontal_alignment: crate::TextHorizontalAlignment::Start,
-                        vertical_alignment: crate::TextVerticalAlignment::Top,
-                        ellipsis: true,
-                        wrap: true,
-                        line_height: Some(None),
-                        ..Default::default()
-                    })),
-                }
-                .or_own(slot, region.content.clone(), node_text),
-            );
-        };
+        let mut emit_text =
+            |slot: u64,
+             region: &crate::ComponentTextRegion,
+             line_height: Option<nana_ui_core::LineHeightSpec>| {
+                output.push_tagged(
+                    crate::WidgetNodeText {
+                        bounds: crate::NodeTextBounds::At(region.bounds),
+                        clip: crate::NodeTextClip::None,
+                        adopt: crate::NodeTextAdopt::WhenRich,
+                        style: Some(Box::new(crate::WidgetTextStyleOverride {
+                            color: region.color,
+                            font_size: region.font_size,
+                            font_weight: region.font_weight,
+                            horizontal_alignment: crate::TextHorizontalAlignment::Start,
+                            vertical_alignment: crate::TextVerticalAlignment::Top,
+                            ellipsis: true,
+                            wrap: true,
+                            line_height: Some(line_height),
+                            ..Default::default()
+                        })),
+                    }
+                    .or_own(slot, region.content.clone(), node_text),
+                );
+            };
         if !geometry.title.content.is_empty() {
-            emit_text(12, &geometry.title);
+            emit_text(12, &geometry.title, None);
         }
         if let Some(description) = &geometry.description {
-            emit_text(13, description);
+            emit_text(13, description, None);
         }
         if let Some(body_text) = &geometry.body_text {
-            emit_text(14, body_text);
+            emit_text(14, body_text, geometry.body_line_height);
         }
         output
     }
@@ -605,7 +633,7 @@ impl crate::WidgetVisual for ModalFrameVisual {
             (
                 *node_theme.recipes().dialog(),
                 node_theme.border().hairline,
-                node_theme.spacing().md,
+                modal_body_gap(modal.kind, node_theme),
                 ControlSize::Medium.height_in(node_theme.metrics()),
             )
         };
@@ -833,7 +861,7 @@ impl crate::WidgetVisual for ModalFrameVisual {
         let mut body_style = style.clone();
         body_style.font_size = typography.body;
         body_style.font_weight = None;
-        body_style.line_height = None;
+        body_style.line_height = modal_body_line_height(self.kind, recipe);
         let title = shaper(
             &crate::TextContent {
                 value: self.title.to_string().into(),
@@ -2190,7 +2218,7 @@ impl UiWorld {
             .and_then(|id| self.component_layout_box(id))
             .map_or(0.0, |region| region.height);
         let body_gap = if body_copy > 0.0 && body_slot > 0.0 {
-            node_theme.spacing().md
+            modal_body_gap(kind, node_theme)
         } else {
             0.0
         };
@@ -2322,7 +2350,8 @@ mod tests {
                 width: constraints
                     .max_width
                     .map_or(natural_width, |width| natural_width.min(width)),
-                height: count.div_ceil(columns) as f32 * style.font_size * 1.2,
+                height: count.div_ceil(columns) as f32
+                    * nana_ui_core::text_line_box_height_px(style.font_size, style.line_height),
                 ascent: None,
             }
         }
@@ -3486,6 +3515,57 @@ mod tests {
 
         let ModalFrameGeometry { surface_paint, .. } = modal_geometry(&cx, plain.stable_id());
         assert!(surface_paint.is_none(), "the theme's card");
+    }
+
+    /// The recipe's body line height sizes the message's lines and its body
+    /// gap stands between the message and the slot, and the card grows by
+    /// exactly what they add. Left out, both are what dialogs always had.
+    #[test]
+    fn the_recipe_spaces_a_confirmations_message() {
+        use nana_ui_core::{DialogRecipe, LineHeightSpec};
+        let measure = |body_line_height, body_gap| {
+            let mut cx = AppContext::new();
+            let document = DocumentId::new(1).unwrap();
+            cx.set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_dialog(
+                DialogRecipe {
+                    body_line_height,
+                    body_gap,
+                    ..DialogRecipe::DEFAULT
+                },
+            ))
+            .unwrap();
+            let slot = cx
+                .create_detached_component(document, Button::new("slot"))
+                .unwrap();
+            let confirm = cx
+                .create_component(
+                    document,
+                    ConfirmDialog::new("Delete take", "This cannot be undone.")
+                        .body(slot.stable_id()),
+                )
+                .unwrap();
+            cx.assemble_confirm_dialog(confirm).unwrap();
+            shaped_layout(&mut cx, document, 800.0, 600.0);
+            let geometry = modal_geometry(&cx, confirm.stable_id());
+            let message = geometry.body_text.expect("message").bounds;
+            let slot = cx.world().layout_box(slot.stable_id()).unwrap();
+            (
+                message.height,
+                slot.y - (message.y + message.height),
+                geometry.surface.height,
+                geometry.body_line_height,
+            )
+        };
+        let (line, gap, card, height) = measure(None, None);
+        assert_eq!(height, None);
+        assert!((gap - nana_ui_core::theme::space::MD).abs() < 0.01, "{gap}");
+        let spec = Some(LineHeightSpec::Absolute(24.0));
+        let (tall_line, wide_gap, tall_card, height) = measure(spec, Some(12.0));
+        assert_eq!(height, spec, "painted as measured");
+        assert!((tall_line - 24.0).abs() < 0.01, "{tall_line}");
+        assert!((wide_gap - 12.0).abs() < 0.01, "{wide_gap}");
+        let grown = tall_line - line + wide_gap - gap;
+        assert!((tall_card - card - grown).abs() < 0.01);
     }
 
     /// A title held to the tab wraps at the tab, but the message still runs
