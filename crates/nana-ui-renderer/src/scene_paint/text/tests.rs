@@ -1169,6 +1169,22 @@ fn a_steady_frame_with_a_blurred_shadow_rasterizes_and_uploads_nothing() {
     );
 }
 
+/// The widest blur stays inside the ink its paragraph is batched and culled
+/// by; painting asserts that of every glyph it places.
+#[test]
+fn a_wide_shadow_stays_inside_its_ink() {
+    let (device, queue) = test_device();
+    let mut pipeline = TextPipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let shadow = SceneRichPaint::from_text_shadow(nana_ui_core::TextShadowSpec {
+        offset_x: 2.0,
+        offset_y: 0.0,
+        blur_radius: 24.0,
+        color: [0.0, 0.0, 0.0, 0.6].into(),
+    });
+    paint_effects(&device, &queue, &mut pipeline, shadow.as_ref());
+    assert!(pipeline.glyph_counters().glyph_rasterized > 0);
+}
+
 /// One entry, in CSS paint order: shadow layers under outlines under the
 /// underline under the fills, the strikeout on top.
 #[test]

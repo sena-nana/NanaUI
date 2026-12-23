@@ -49,7 +49,8 @@ impl SceneTextEffects {
             .iter()
             .map(|shadow| {
                 shadow.offset[0].abs().max(shadow.offset[1].abs())
-                    + shadow.blur_px.max(0.0)
+                    // Three deviations of the Gaussian, each half the radius.
+                    + shadow.blur_px.max(0.0) * 1.5
                     + shadow.spread_px.max(0.0)
             })
             .fold(0.0f32, f32::max);

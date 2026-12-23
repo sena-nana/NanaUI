@@ -1273,7 +1273,6 @@ impl TextPipeline {
         // zero.
         let effects_fingerprint = effects.as_ref().map_or(0, |effects| effects.revision);
         let fingerprint = combine_fingerprints(colors.fingerprint, effects_fingerprint);
-        let reach = effects.as_ref().map_or(0.0, |effects| effects.reach);
         // Nothing the shape key is made of can have changed: the scene has not
         // rewritten this primitive since these glyphs were resolved, and
         // neither the device scale nor the font set has moved. Assembling the
@@ -1406,7 +1405,11 @@ impl TextPipeline {
         // natural height — nothing at a normal line height, a few pixels at
         // `line-height: 1`. Horizontally the pad covers side bearings, which
         // an italic or a swash can push past the advance box.
-        // Shadows and outlines reach past the glyphs by what they say.
+        // Shadows and outlines reach past the glyphs by what they say, and a
+        // blurred mask is whole pixels with a clear one around them.
+        let reach = effects
+            .as_ref()
+            .map_or(0.0, |effects| effects.reach + 2.0 / raster);
         let pad_y = (size * 1.25 - line_height).max(0.0) + reach;
         let pad_x = size * 0.25 + reach;
         // Across, that is where the lines are and not the box they are aligned
