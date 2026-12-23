@@ -64,6 +64,8 @@ instance.view()
 
 An instance shows in a container of its own that clips it and keeps its layers apart from the host's, so a template paints only inside its place. The container is as high as its content and stretches across a column. `position: absolute` counts from the nearest positioned element of the template, or the container.
 
+Where the host decides the size, as in a card of a grid, use `Instance::filling_view()`: the container takes all of the space it is given, and a root with `height: 100%` covers it.
+
 A host component lays the template's styles over its own with `props.style(element, |element| …)`. What the closure binds may change at any time; where a rule of the template sets the same property, the rule wins.
 
 `Template::data_paths` lists the data a template reads, for a host that wants to know when a change matters.
