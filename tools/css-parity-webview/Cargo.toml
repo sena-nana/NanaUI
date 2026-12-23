@@ -27,4 +27,4 @@ nana-css-parity = { path = "../css-parity" }
 # Revisit when tao moves to gtk-rs with glib >= 0.20; do not churn the lockfile
 # chasing it in the meantime.
 wry = { version = "=0.55.1", default-features = true }
-tao = { version = "0.31", default-features = true }
+tao = { version = "0.37.2", default-features = true }
