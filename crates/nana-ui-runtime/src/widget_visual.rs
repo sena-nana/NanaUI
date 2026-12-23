@@ -505,7 +505,6 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         _bounds: LayoutBox,
         _content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         None
     }
@@ -978,10 +977,9 @@ impl WidgetVisualHandle {
         bounds: LayoutBox,
         content: LayoutBox,
         writing: nana_ui_core::WritingContext,
-        own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         self.0
-            .solve_content_parts(id, world, bounds, content, writing, own_frame)
+            .solve_content_parts(id, world, bounds, content, writing)
     }
 
     pub fn leading_parts(

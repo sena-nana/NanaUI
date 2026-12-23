@@ -379,7 +379,6 @@ impl crate::WidgetVisual for ListItemVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         if self.content.is_some() {
             return Some(crate::layout_engine::parts::NO_CONTENT_PARTS);
@@ -387,13 +386,6 @@ impl crate::WidgetVisual for ListItemVisual {
         let style = world.computed_style(id)?;
         let reverse = style.direction == nana_ui_core::DirSpec::Rtl;
         let gap = world.flex_row_main_gap(id, content.width, content.height);
-        let slot_box = |slot: StableNodeId| {
-            if own_frame {
-                world.layout_box_from(id, slot)
-            } else {
-                world.component_layout_box(slot)
-            }
-        };
         let mut left = content.x;
         let mut right = content.x + content.width;
         for (slot, start) in [(self.leading, true), (self.trailing, false)] {
@@ -404,7 +396,7 @@ impl crate::WidgetVisual for ListItemVisual {
             }) else {
                 continue;
             };
-            let Some(bounds) = slot_box(slot) else {
+            let Some(bounds) = world.layout_box_from(id, slot) else {
                 continue;
             };
             if start != reverse {

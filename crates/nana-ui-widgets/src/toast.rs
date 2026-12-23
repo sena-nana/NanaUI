@@ -1269,7 +1269,6 @@ impl nana_ui_runtime::scene_contract::WidgetVisual for ToastVisual {
         bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<nana_ui_runtime::__framework::layout_engine::parts::ContentParts> {
         let inputs = self.inputs(id, world);
         Some(if self.assembled {

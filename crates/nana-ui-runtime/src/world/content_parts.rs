@@ -49,52 +49,38 @@ impl UiWorld {
             }
             return parts;
         }
-        self.component_content_box(id)
-            .map_or(NO_CONTENT_PARTS, |content| {
-                self.solve_content_parts(id, content)
-            })
+        self.unpublished_content_parts(id)
     }
-    /// `id`'s parts in `content`, both on the page.
-    pub(super) fn solve_content_parts(&self, id: StableNodeId, content: LayoutBox) -> ContentParts {
-        self.solve_content_parts_in(
-            id,
-            content,
-            self.component_layout_box(id).unwrap_or(content),
-            false,
-        )
+
+    /// `id`'s parts while no result of its box is published, on the page.
+    /// Solved from its own origin and moved there, as a result's are: solved
+    /// where the box stands, a width differs from the published one in its
+    /// last bit, and text shaped in between is held to a budget that
+    /// publishing the same result again does not invalidate.
+    fn unpublished_content_parts(&self, id: StableNodeId) -> ContentParts {
+        let Some((origin, (bounds, content))) = self.layout_origin(id).zip(self.own_boxes(id))
+        else {
+            return NO_CONTENT_PARTS;
+        };
+        self.solve_content_parts_at(id, content, bounds)
+            .map(|part| part.map(|part| crate::LayoutResult::place_part(origin, &part)))
     }
-    /// [`Self::solve_content_parts`] with `content` and `bounds` measured
-    /// from `id`'s own border-box origin, as layout places them and a
-    /// result keeps its own geometry: the boxes of the slots a part steers
-    /// around are measured from it too.
+
+    /// The parts of `id` in `content` and `bounds`, measured from `id`'s own
+    /// border-box origin, as layout places them and a result keeps its own
+    /// geometry: the boxes of the slots a part steers around are measured
+    /// from it too.
     pub(crate) fn solve_content_parts_at(
         &self,
         id: StableNodeId,
         content: LayoutBox,
         bounds: LayoutBox,
     ) -> ContentParts {
-        self.solve_content_parts_in(id, content, bounds, true)
-    }
-
-    /// The parts of `id` in `content` and `bounds`, measured on the page or,
-    /// `own_frame`, from `id`'s own origin, with the slots' boxes in the
-    /// same space.
-    fn solve_content_parts_in(
-        &self,
-        id: StableNodeId,
-        content: LayoutBox,
-        bounds: LayoutBox,
-        own_frame: bool,
-    ) -> ContentParts {
-        if let Some(widget_visual) = self.widget_visual_ref(id) {
-            let writing = self.containing_writing(id);
-            if let Some(parts) =
-                widget_visual.solve_content_parts(id, self, bounds, content, writing, own_frame)
-            {
-                return parts;
-            }
-        }
-        NO_CONTENT_PARTS
+        self.widget_visual_ref(id)
+            .and_then(|visual| {
+                visual.solve_content_parts(id, self, bounds, content, self.containing_writing(id))
+            })
+            .unwrap_or(NO_CONTENT_PARTS)
     }
 
     /// Whether `id` lays its content out right to left (`direction: rtl`):
@@ -190,9 +176,6 @@ impl UiWorld {
             };
             return local_box.map(|bounds| crate::layout_result::place_box(origin, bounds));
         }
-        part_bounds(
-            &self.solve_content_parts(id, self.component_content_box(id)?),
-            kind,
-        )
+        part_bounds(&self.unpublished_content_parts(id), kind)
     }
 }

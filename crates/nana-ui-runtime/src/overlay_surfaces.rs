@@ -933,7 +933,6 @@ impl crate::WidgetVisual for ModalFrameVisual {
         bounds: crate::LayoutBox,
         _content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(world.modal_text_parts(id, bounds))
     }

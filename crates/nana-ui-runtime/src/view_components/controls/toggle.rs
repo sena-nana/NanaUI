@@ -323,7 +323,6 @@ impl crate::WidgetVisual for CheckboxVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
         let inputs = self.parts(
@@ -1010,7 +1009,6 @@ impl crate::WidgetVisual for SwitchVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(switch_parts(content, self.inputs(id, world)))
     }

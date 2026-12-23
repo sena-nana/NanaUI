@@ -797,7 +797,6 @@ impl crate::WidgetVisual for ButtonVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
         Some(button_content_parts(

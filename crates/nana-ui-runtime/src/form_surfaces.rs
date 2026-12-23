@@ -332,7 +332,6 @@ impl crate::WidgetVisual for FormFieldVisual {
         bounds: crate::LayoutBox,
         _content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let support = self.error.as_ref().or(self.hint.as_ref());
         let support_measure = support.map(|support| {

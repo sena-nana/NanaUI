@@ -452,7 +452,6 @@ impl crate::WidgetVisual for CardVisual {
         bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
         let line_tall = world.node_theme(id).typography().line_tall;

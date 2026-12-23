@@ -1624,18 +1624,25 @@ impl UiWorld {
                 meta.content_box,
             ));
         }
+        let (_, content) = self.own_boxes(id)?;
+        Some(crate::layout_result::place_box(
+            self.layout_origin(id)?,
+            content,
+        ))
+    }
+
+    /// The box layout last wrote for `id` and the content box in it, both
+    /// from the box's own origin.
+    fn own_boxes(&self, id: StableNodeId) -> Option<(LayoutBox, LayoutBox)> {
         let node = self.nodes.get(id)?;
-        let bounds = self.component_layout_box(id)?;
-        let padding = self.used_layout_padding(id);
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            ..self.nodes.local_layout(id)
+        };
         let border = node.resolved_layout.resolved_border_edges();
-        Some(LayoutBox {
-            x: bounds.x + border.left + padding.left,
-            y: bounds.y + border.top + padding.top,
-            width: (bounds.width - border.left - border.right - padding.left - padding.right)
-                .max(0.0),
-            height: (bounds.height - border.top - border.bottom - padding.top - padding.bottom)
-                .max(0.0),
-        })
+        let own = crate::LayoutResult::from_box(bounds, self.used_layout_padding(id), border);
+        Some((bounds, own.content_box))
     }
 
     pub fn accessibility(

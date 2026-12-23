@@ -555,7 +555,6 @@ impl WidgetVisual for StatusBadgeVisual {
         _bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(status_dot_content_parts(
             self.compact,
@@ -919,7 +918,6 @@ impl WidgetVisual for ValidationMessageVisual {
         _bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(status_dot_content_parts(
             self.compact,
@@ -1334,7 +1332,6 @@ impl WidgetVisual for EmptyStateVisual {
         _bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let inputs = world.empty_state_inputs(id)?;
         let presentation = world.empty_state_text(id).copied().unwrap_or_default();
@@ -1726,7 +1723,6 @@ impl WidgetVisual for LabeledValueVisual {
         _bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let reverse = world.right_to_left(id);
         let node_theme = world.node_theme(id);
@@ -1740,7 +1736,7 @@ impl WidgetVisual for LabeledValueVisual {
                     .node_style(*slot)
                     .is_none_or(|style| !style.layout.omits_box())
             })
-            .and_then(|slot| world.slot_box_in_frame(id, slot, own_frame));
+            .and_then(|slot| world.layout_box_from(id, slot));
         let mut area = content;
         if let Some(action) = action {
             if reverse {
@@ -2343,7 +2339,6 @@ impl WidgetVisual for ProgressVisual {
         _bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(progress_parts(content, self.inputs_for(id, world)))
     }

@@ -2182,7 +2182,6 @@ impl nana_ui_runtime::scene_contract::WidgetVisual for RangeVisual {
         _bounds: nana_ui_runtime::LayoutBox,
         content: nana_ui_runtime::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<nana_ui_runtime::__framework::layout_engine::parts::ContentParts> {
         Some(self.inputs(id, world).map_or(
             nana_ui_runtime::__framework::layout_engine::parts::NO_CONTENT_PARTS,

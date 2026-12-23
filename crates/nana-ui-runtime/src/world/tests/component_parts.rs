@@ -6921,3 +6921,111 @@ mod modal_theme_colors {
         );
     }
 }
+
+mod parts_before_publication {
+    //! A row's label budget is one number whether or not its layout result is
+    //! published. A text pass runs between a restyle, which sets the results
+    //! under it aside, and the layout that publishes them again; parts solved
+    //! on the page there and from the row's own origin here differ in the last
+    //! bit, and the label was stamped at a budget nothing later invalidated.
+
+    use std::sync::Arc;
+
+    use nana_ui_core::LengthSpec;
+
+    use crate::world::reflow_oracle::{bundled_face_shaper, product_frame};
+    use crate::{
+        AppContext, DocumentId, Entity, LayoutPartKind, LayoutViewport, ListItem, ListItemSlots,
+        StableNodeId, Stack, Text,
+    };
+
+    fn document() -> DocumentId {
+        DocumentId::new(1).unwrap()
+    }
+
+    fn viewport() -> LayoutViewport {
+        LayoutViewport::new(900.0, 200.0)
+    }
+
+    fn frame(cx: &mut AppContext) {
+        product_frame(cx, document(), viewport(), &mut bundled_face_shaper());
+    }
+
+    /// A row with a leading and a trailing child, `inset` from the page's
+    /// left edge, laid out once.
+    fn row_at(inset: f32) -> (AppContext, Entity<Stack>, Entity<ListItem>) {
+        let mut cx = AppContext::new();
+        let column = cx
+            .create_component(
+                document(),
+                Stack::column(0.0)
+                    .with_layout(|layout| layout.padding_left = Some(LengthSpec::Px(inset))),
+            )
+            .unwrap();
+        let mut row = ListItem::new("Document");
+        Arc::make_mut(&mut row.style.layout).width = Some(LengthSpec::Px(160.3));
+        let row = cx.create_detached_component(document(), row).unwrap();
+        cx.append_child(column, row).unwrap();
+        let side = |cx: &mut AppContext, text| {
+            cx.create_detached_component(document(), Text::new(text))
+                .unwrap()
+                .stable_id()
+        };
+        let (leading, trailing) = (side(&mut cx, "L"), side(&mut cx, "T"));
+        cx.set_list_item_slots(
+            row,
+            ListItemSlots {
+                leading: Some(leading),
+                content: None,
+                trailing: Some(trailing),
+            },
+        )
+        .unwrap();
+        frame(&mut cx);
+        (cx, column, row)
+    }
+
+    fn insets() -> impl Iterator<Item = f32> {
+        (0..40).map(|step| step as f32 * 17.37 + 0.1)
+    }
+
+    fn part_widths(cx: &AppContext, id: StableNodeId) -> Vec<(LayoutPartKind, u32)> {
+        cx.world()
+            .component_content_parts(id)
+            .iter()
+            .flatten()
+            .map(|part| (part.kind, part.bounds.width.to_bits()))
+            .collect()
+    }
+
+    #[test]
+    fn a_label_reshaped_while_its_result_is_set_aside_keeps_its_budget() {
+        for inset in insets() {
+            let (mut cx, column, _row) = row_at(inset);
+            for size in [15.0, 14.0] {
+                cx.update_component(column, |stack, _| {
+                    *stack = stack
+                        .clone()
+                        .with_layout(|layout| layout.font_size = Some(size));
+                })
+                .unwrap();
+                // Debug builds check every label a pass finds current
+                // against the budget it has now.
+                frame(&mut cx);
+            }
+        }
+    }
+
+    #[test]
+    fn parts_solved_before_publication_are_the_published_ones() {
+        for inset in insets() {
+            let (mut cx, _column, row) = row_at(inset);
+            let id = row.stable_id();
+            let published = part_widths(&cx, id);
+            assert!(!published.is_empty());
+            cx.world_mut().suppress_layout_results_subtree(id);
+            assert!(!cx.world().has_local_layout_result(id));
+            assert_eq!(part_widths(&cx, id), published, "a row at {inset}");
+        }
+    }
+}

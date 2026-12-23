@@ -1660,7 +1660,6 @@ impl WidgetVisual for MenuSurfaceVisual {
         bounds: LayoutBox,
         _content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         use crate::layout_engine::parts::{NO_CONTENT_PARTS, content_parts};
         if let Some(gap) = self.overlay.and_then(|overlay| overlay.trigger_label_gap)

@@ -372,19 +372,6 @@ impl UiWorld {
         })
     }
 
-    pub(crate) fn slot_box_in_frame(
-        &self,
-        owner: StableNodeId,
-        slot: StableNodeId,
-        own_frame: bool,
-    ) -> Option<LayoutBox> {
-        if own_frame {
-            self.layout_box_from(owner, slot)
-        } else {
-            self.component_layout_box(slot)
-        }
-    }
-
     pub(crate) fn clear_layout_results_subtree(&mut self, root: StableNodeId) {
         if !self.nodes.has_published_layouts() {
             return;

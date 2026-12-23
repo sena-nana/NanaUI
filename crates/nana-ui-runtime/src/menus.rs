@@ -1305,7 +1305,6 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
         bounds: LayoutBox,
         _content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(self.content_parts_for(id, world, bounds))
     }
