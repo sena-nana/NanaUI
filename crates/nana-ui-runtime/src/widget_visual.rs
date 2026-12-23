@@ -556,6 +556,14 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         false
     }
 
+    /// Returns `true` when this node's own paint depends on where its box
+    /// lies in its parent's: it is painted again when the box moves there or
+    /// the parent changes size, where another node's paint would only be
+    /// carried along.
+    fn paint_depends_on_placement(&self) -> bool {
+        false
+    }
+
     /// Pivot offset (relative to `bounds` origin) for presentation transform scaling.
     fn presentation_pivot(
         &self,
@@ -1038,6 +1046,10 @@ impl WidgetVisualHandle {
 
     pub fn paint_depends_on_child(&self, child: StableNodeId) -> bool {
         self.0.paint_depends_on_child(child)
+    }
+
+    pub fn paint_depends_on_placement(&self) -> bool {
+        self.0.paint_depends_on_placement()
     }
 
     pub fn presentation_pivot(

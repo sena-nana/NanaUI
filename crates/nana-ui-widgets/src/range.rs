@@ -754,6 +754,14 @@ impl ComponentView for RangeField {
         true
     }
 
+    fn wants_recipe_reproject() -> bool {
+        true
+    }
+
+    fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_RANGE
+    }
+
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
         self.project_with_parts(id, world, mutations, false);
     }
@@ -919,8 +927,19 @@ impl RangeField {
             // paints over the slot.
             effective_style.interaction.base.border = Some(nana_ui_core::SemanticColorRole::Danger);
         }
-        effective_style.interaction.disabled.foreground =
-            Some(nana_ui_core::SemanticColorRole::Muted);
+        match world.node_theme(id).recipes().range().disabled_opacity {
+            Some(opacity) => {
+                effective_style.interaction.disabled = nana_ui_runtime::SemanticPaint::default();
+                if self.disabled {
+                    let layout = Arc::make_mut(&mut effective_style.layout);
+                    layout.opacity = Some(layout.opacity.unwrap_or(1.0) * opacity);
+                }
+            }
+            None => {
+                effective_style.interaction.disabled.foreground =
+                    Some(nana_ui_core::SemanticColorRole::Muted);
+            }
+        }
         project_common(
             id,
             world,
@@ -957,6 +976,15 @@ pub const RANGE_MAXIMUM_SLOT: u64 = RANGE_MINIMUM_SLOT + 1;
 /// Slot used by [`RangeVisual`] for its value-thumb capsule label.
 pub const RANGE_THUMB_TEXT_SLOT: u64 = RANGE_MINIMUM_SLOT + 2;
 
+/// The theme's [`nana_ui_core::RangeRecipe`] resolved for one range. A piece
+/// it leaves out is painted by the node's own style.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RangePaint {
+    pub filled: Option<[f32; 4]>,
+    pub rest: Option<[f32; 4]>,
+    pub thumb: Option<[f32; 4]>,
+}
+
 /// Page- or node-local derived geometry for a [`RangeVisual`] node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RangeGeometry {
@@ -977,6 +1005,8 @@ pub struct RangeGeometry {
     pub caution: Option<nana_ui_runtime::RangeCaution>,
     /// Theme-resolved live cursor color when [`RangeVisual::indicator`] is set.
     pub indicator_color: Option<[f32; 4]>,
+    /// The track's colours the theme's range recipe states.
+    pub paint: RangePaint,
     /// Theme-resolved passive ticks along the track.
     pub ticks: Arc<[RangeGeometryTick]>,
 }
@@ -1278,6 +1308,15 @@ impl RangeVisual {
             }
         };
         let disabled = world.accessibility(id).is_some_and(|node| node.disabled);
+        let recipe = theme.recipes().range();
+        let resolve = |mix: Option<nana_ui_core::SemanticColorMix>| {
+            mix.map(|mix| mix.resolve(style_model).as_rgba_array())
+        };
+        let paint = RangePaint {
+            filled: resolve(recipe.filled),
+            rest: resolve(recipe.rest),
+            thumb: resolve(recipe.thumb),
+        };
         let indicator_color = self.indicator.map(|_| {
             style_model
                 .color(if disabled {
@@ -1342,6 +1381,7 @@ impl RangeVisual {
                 value_thumb: None,
                 caution: None,
                 indicator_color,
+                paint,
                 ticks,
             };
         }
@@ -1406,10 +1446,8 @@ impl RangeVisual {
                     style.font_size,
                     style.font_weight,
                 );
-                if !disabled {
-                    let on_accent = style_model
-                        .color(nana_ui_core::SemanticColorRole::AccentText)
-                        .as_rgba_array();
+                if !disabled || recipe.disabled_opacity.is_some() {
+                    let on_accent = style_model.color(recipe.thumb_foreground).as_rgba_array();
                     text.color = Some(match caution.filter(|caution| caution.thumb) {
                         Some(nana_ui_runtime::RangeCaution { color: warning, .. }) => {
                             let body = style_model
@@ -1506,6 +1544,7 @@ impl RangeVisual {
             }),
             value_thumb,
             indicator_color,
+            paint,
             ticks,
         }
     }
@@ -1623,7 +1662,16 @@ impl RangeVisual {
             ),
             _ => (piece, [rail_radius; 4]),
         };
-        let border_as_fill = style.border_color_in_authored_space();
+        let filled_paint = geometry
+            .paint
+            .filled
+            .map(Into::into)
+            .or_else(|| style.background_paint());
+        let rest_paint = geometry
+            .paint
+            .rest
+            .map(Into::into)
+            .or_else(|| style.border_color_in_authored_space());
         if let Some(thumb) = value_thumb {
             let capsule = thumb.capsule;
             let half = capsule.width / 2.0;
@@ -1649,7 +1697,7 @@ impl RangeVisual {
                 nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
                     nana_ui_runtime::scene_contract::WidgetQuad {
                         rect: after,
-                        fill: border_as_fill,
+                        fill: rest_paint,
                         corner_radius: after_radius,
                         ..nana_ui_runtime::scene_contract::WidgetQuad::default()
                     },
@@ -1660,7 +1708,7 @@ impl RangeVisual {
                 nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
                     nana_ui_runtime::scene_contract::WidgetQuad {
                         rect: before,
-                        fill: style.background_paint(),
+                        fill: filled_paint,
                         corner_radius: [rail_radius; 4],
                         ..nana_ui_runtime::scene_contract::WidgetQuad::default()
                     },
@@ -1690,7 +1738,7 @@ impl RangeVisual {
                 nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
                     nana_ui_runtime::scene_contract::WidgetQuad {
                         rect: plain,
-                        fill: border_as_fill,
+                        fill: rest_paint,
                         corner_radius: plain_radius,
                         ..nana_ui_runtime::scene_contract::WidgetQuad::default()
                     },
@@ -1704,7 +1752,7 @@ impl RangeVisual {
                             width: rail.width * ratio,
                             ..rail
                         },
-                        fill: style.background_paint(),
+                        fill: filled_paint,
                         corner_radius: [rail_radius; 4],
                         ..nana_ui_runtime::scene_contract::WidgetQuad::default()
                     },
@@ -1780,9 +1828,7 @@ impl RangeVisual {
                 nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
                     nana_ui_runtime::scene_contract::WidgetQuad {
                         rect: tick,
-                        fill: zone_fill
-                            .map(Into::into)
-                            .or_else(|| style.background_paint()),
+                        fill: zone_fill.map(Into::into).or(filled_paint),
                         border: style.border_paint().map(|color| (color, border_width)),
                         corner_radius: [border_width; 4],
                         ..nana_ui_runtime::scene_contract::WidgetQuad::default()
@@ -1953,6 +1999,7 @@ impl RangeVisual {
             .filter(|caution| caution.thumb)
             .map(|caution| caution.color);
         let thumb_fill = caution_thumb
+            .or(geometry.paint.thumb)
             .map(Into::into)
             .or_else(|| style.background_paint());
         let thumb_rect = match value_thumb {
@@ -2061,6 +2108,8 @@ impl nana_ui_runtime::scene_contract::WidgetVisual for RangeVisual {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::EFFECT)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_FAMILY)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_RANGE)
     }
 
     fn is_valid(&self) -> bool {

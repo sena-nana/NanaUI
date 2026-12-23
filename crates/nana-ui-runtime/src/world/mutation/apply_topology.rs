@@ -1464,6 +1464,22 @@ impl UiWorld {
         } else {
             self.mark_moved_by_layout(id, bits, true);
         }
+        let reads_placement = |world: &Self, id| {
+            world
+                .widget_visual_ref(id)
+                .is_some_and(crate::WidgetVisualHandle::paint_depends_on_placement)
+        };
+        if moved && reads_placement(self, id) {
+            self.mark(id, DirtyMask::RENDER);
+        }
+        if resized && self.nodes.has_widget_visuals() {
+            for index in 0..self.child_ids(id).len() {
+                let child = self.child_ids(id)[index];
+                if reads_placement(self, child) {
+                    self.mark(child, DirtyMask::RENDER);
+                }
+            }
+        }
     }
 
     /// Clear the reusable membership table before collecting one batch.

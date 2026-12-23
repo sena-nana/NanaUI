@@ -152,6 +152,15 @@ impl SemanticPaint {
         border: None,
     };
 
+    /// Fill with `mix`. A mix that is one role at full strength is stated as
+    /// that role.
+    pub fn set_background_mix(&mut self, mix: nana_ui_core::SemanticColorMix) {
+        (self.background, self.background_mix) = match mix.parts() {
+            (role, None, 10_000) => (Some(role), None),
+            _ => (None, Some(mix)),
+        };
+    }
+
     /// What a keyboard-focused control paints when it already reserves a
     /// border width. Colour only — growing a border would move its content.
     pub const FOCUS_BORDER: Self = Self {
@@ -965,6 +974,37 @@ impl NodeStyle {
             border: Some(field.disabled_border),
             ..SemanticPaint::default()
         };
+    }
+
+    /// Paint the states of a select's trigger: its field's, then what the
+    /// select recipe says beyond a text field. `focus_border` is the focused
+    /// edge the component itself takes.
+    pub(crate) fn apply_select_states(
+        &mut self,
+        recipe: &nana_ui_core::SelectRecipe,
+        invalid: bool,
+        opened: bool,
+        focus_border: SemanticColorRole,
+    ) {
+        self.apply_field_states(&recipe.field, invalid);
+        if !invalid {
+            if opened {
+                self.set_border(Some(recipe.open_border));
+            }
+            self.interaction.focused.border = Some(focus_border);
+        }
+        if let Some(mix) = recipe.hover_background {
+            self.interaction.hovered.set_background_mix(mix);
+        }
+        if recipe.focus == nana_ui_core::FocusMark::Ring {
+            self.interaction.focused = SemanticPaint::default();
+        }
+        if !recipe.bordered && !invalid {
+            self.set_border(None);
+            self.interaction.hovered.border = None;
+            self.interaction.focused.border = None;
+            self.interaction.disabled.border = None;
+        }
     }
 }
 

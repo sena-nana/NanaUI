@@ -987,14 +987,18 @@ style.color_overrides = Some(Arc::new(modeler));
 | 配方 / 令牌 | 覆盖控件与视觉 | 关键迁移内容 |
 | --- | --- | --- |
 | `InputRecipe` | `TextInput`、`NumberInput`、`TextArea`、`HostedTextarea` | 输入背景、常态/悬停/焦点/校验边框、聚焦底混色、占位符（`Faint`）、选区底、预编辑下划线、无效聚焦描边宽度、多行默认行高与最小高度倍率 |
-| `SelectRecipe` | `Select`、`Dropdown`、`SearchDropdown` | 触发框底色/箭头、弹层选中底、面板抬升 `ElevationRole`、勾选列宽/字重、无效打开边框宽度，以及共享菜单行几何 |
-| `TabsRecipe` | `Tabs`、`SegmentedOption` | 标签/分段滑块背景、前景、字重、间距、`Tab` 与分段胶囊的圆角与图标间距 |
+| `SelectRecipe` | `Select`、`Dropdown`、`SearchDropdown` | 触发框底色/箭头、弹层选中底、面板抬升 `ElevationRole`、勾选列宽/字重、无效打开边框宽度，以及共享菜单行几何；触发框描不描边（`bordered`）、悬停底色（`hover_background`）、数值与箭头之间的分隔线（`handle_divider`，写了它箭头就在自己那一格里居中）、焦点画法（`focus`） |
+| `TabsRecipe` | `Tabs`、`SegmentedOption` | 标签的背景、前景、字重、间距与图标间距，以及分段选项的内边距。分段的颜色与字重在 `SegmentedRecipe` |
+| `SegmentedRecipe` | `SegmentedControl` 与它的 `SegmentedOption` | 选项嵌在轨道里还是铺满轨道（`fit`）、轨道底色与描边、分隔线的颜色和长度、选中项两侧画不画分隔线、各状态的前景与底色、常态与选中的字重、焦点画法 |
+| `SwitchRecipe` | `Switch` | 关（`off`）与开（`on`）各一份轨道、描边和滑块颜色，滑块宽高比 `thumb_aspect`，禁用时的强度 `disabled_opacity`；轨道尺寸仍在 `ThemeMetrics::switch` |
+| `RangeRecipe` | `RangeField` | 滑块前一段（`filled`）、后一段（`rest`）、滑块（`thumb`）的颜色，数值滑块上的字色，禁用时整体变淡的强度；没写的颜色沿用控件自己的样式 |
+| `ProgressRecipe` | `Progress` | 已完成与剩余之间的空隙 `gap`，`0` 是已完成的一段盖在整条轨道上 |
 | `TreeViewRecipe` | `TreeView` | 行高/缩进/展开箭头、`TreeViewVisual` 行背景与选中态、拖放标记线宽与高亮色 |
 | `MenuRecipe` + `ThemeToken::{MenuSurfacePadding, MenuItemGap}` | `Popover`、`ActionMenu`、`ActionMenuItem`、`AnchoredActionMenu`、`ContextMenu`、`AppMenuBar`、`MenuSurfaceVisual` | 菜单面板原子切换至 `MenuRecipe`：面板底色/圆角/抬升 `ElevationRole::from_shadow`、标志列宽 `mark_width`、菜单内边距与条目间距走主题布局令牌 |
 
 ### 具名配方的统一形态
 
-`StatusRecipe`、`DialogRecipe`、`ScrollbarRecipe`、`ToastRecipe`、`ShapeRecipe`、`InputRecipe`、`SelectRecipe`、`TabsRecipe`、`TreeViewRecipe`、`MenuRecipe` 都由同一个声明生成两种形态：
+`StatusRecipe`、`DialogRecipe`、`ScrollbarRecipe`、`ToastRecipe`、`ShapeRecipe`、`InputRecipe`、`SelectRecipe`、`TabsRecipe`、`TreeViewRecipe`、`MenuRecipe`、`SegmentedRecipe`、`SwitchRecipe`、`RangeRecipe`、`ProgressRecipe` 都由同一个声明生成两种形态：
 
 - **配方**（如 `InputRecipe`）：每个字段都在，运行时读它。`theme.recipes().input()`，或按类型取 `theme.recipes().get::<InputRecipe>()`。
 - **草稿**（如 `InputRecipeDraft`）：同样的字段，每个可写可不写。主题定义、`ThemePatch` 和主题包 JSON 写的是草稿。
@@ -1004,6 +1008,10 @@ style.color_overrides = Some(Arc::new(modeler));
 - **定义**：`ThemeDefinition::with_recipe(配方)` 整体替换，`with_recipe_fields(草稿)` 只写几个字段；`with_dialog` / `with_toast` 等是前者的常量版。定义编译时每个字段都得写到，缺哪个就报哪个：`ThemeCompileError::MissingRecipe { slot: "input.field.focus_border", .. }`。
 - **补丁**：`ThemePatch::with_recipe(配方)` 与 `with_recipe_fields(草稿)`。两份补丁写同一配方时按字段合并，内层只盖住它写了的字段；`affected_mask` 是该配方的掩码，`describe_overrides` 列到字段（`recipes.input.field.border`）。
 - **主题包 JSON**：`"recipes": { "input": { "field": { "border": "Danger" } } }` 只改这一个字段。键在就算写了，`null` 也算（`"hover_background": null` 表示"没有悬停底色"）；键不在就沿用下层主题；未知键拒绝。
+
+**焦点画法**。`SegmentedRecipe::focus` 与 `SelectRecipe::focus` 取 `FocusMark`：`Paint`（默认）把控件自己的底色、文字或边框换成聚焦色；`Ring` 保留原来的颜色，在外面画主题的焦点环（`ThemeMetrics::focus_ring`）。底色已经表示"选中"的控件适合后者。
+
+**不描边的控件**。分段轨道、开关和选择器都能只靠底色成形。系统高对比打开时，运行时给没有描边的轨道、选中的分段、开关和触发框补上边框；无效状态的红框不受影响。
 
 **共用的字段组**。文本输入框和选择器的触发框是同一个盒子，它的底色、文字、占位符、常态/悬停/聚焦/禁用/无效边框和聚焦底混色只声明一次：`FieldChrome`，`InputRecipe::field` 与 `SelectRecipe::field` 都是它。字段组用 `recipe_part!` 声明，草稿随之嵌套（`FieldChromeDraft`），所以它在补丁和 JSON 里同样按字段写，缺字段时报完整路径（family 缺前景色则是 `families.Card.foreground`）。运行时两类控件经同一个函数把它画到样式上，各自只再补自己多出来的那几项（打开时的边框、`Select` 自己的聚焦边框）。
 

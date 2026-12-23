@@ -370,10 +370,12 @@ impl Dropdown {
         } else {
             recipe.field.background
         }));
-        style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.menu.opened {
-            style.set_border(Some(recipe.open_border));
-        }
+        style.apply_select_states(
+            recipe,
+            self.invalid,
+            self.menu.opened,
+            recipe.field.focus_border,
+        );
         let has_explicit_height = style.layout.height.is_some();
         {
             let layout = Arc::make_mut(&mut style.layout);
@@ -412,6 +414,7 @@ fn bare_field_style(
 ) -> NodeStyle {
     style.set_background(open.then_some(recipe.bare_open_background));
     style.set_border(invalid.then_some(recipe.field.invalid_border));
+    style.interaction.hovered.background_mix = None;
     style.interaction.hovered.background = Some(recipe.bare_hover_background);
     style.interaction.hovered.border = style.border_role();
     style.interaction.pressed.background = Some(recipe.bare_pressed_background);
@@ -504,6 +507,7 @@ impl ComponentView for Dropdown {
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
             trigger_content: None,
+            bare: self.bare_trigger,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));

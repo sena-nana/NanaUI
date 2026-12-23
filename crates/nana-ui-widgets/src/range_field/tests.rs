@@ -730,3 +730,65 @@ fn clicking_or_activating_a_value_thumb_in_a_scrolled_list_preserves_scroll_offs
         partial_scroll_y
     );
 }
+
+#[test]
+fn the_range_recipe_tells_the_thumb_from_the_track_and_fades_a_disabled_one() {
+    use nana_ui_core::{
+        RangeRecipe, SemanticColorMix, SemanticColorRole as Role, SemanticPalette, ThemeDefinition,
+    };
+    let (mut cx, range) = laid_out(RangeField::new(40.0, 0.0, 100.0, 1.0).value_thumb(true));
+    let id = range.stable_id();
+    let fills = |cx: &AppContext| {
+        cx.world()
+            .widget_paint(id)
+            .unwrap()
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(quad) => {
+                    quad.fill.map(nana_ui_core::PaintColor::to_srgb)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = fills(&cx);
+    assert_eq!(before[1], before[2], "one colour until a recipe says so");
+
+    cx.set_theme_definition(&ThemeDefinition::NANA_LIGHT.with_range(RangeRecipe {
+        filled: Some(SemanticColorMix::role(Role::Muted)),
+        rest: Some(SemanticColorMix::role(Role::Border)),
+        thumb: None,
+        thumb_foreground: Role::Text,
+        disabled_opacity: Some(0.45),
+    }))
+    .unwrap();
+    relayout(&mut cx);
+    let palette = SemanticPalette::light();
+    let expected = [
+        palette.border.as_rgba_array(),
+        palette.muted.as_rgba_array(),
+        palette.accent.as_rgba_array(),
+    ];
+    assert_eq!(fills(&cx), expected);
+    let ink = |cx: &AppContext| {
+        geometry(cx, range)
+            .1
+            .unwrap()
+            .text
+            .color
+            .map(nana_ui_core::PaintColor::to_srgb)
+    };
+    assert_eq!(ink(&cx), Some(palette.text.as_rgba_array()));
+
+    cx.update_component(range, |range, _| range.disabled = true)
+        .unwrap();
+    relayout(&mut cx);
+    assert_eq!(fills(&cx), expected, "the same colours");
+    assert_eq!(ink(&cx), Some(palette.text.as_rgba_array()));
+    assert_eq!(
+        cx.world().node_style(id).unwrap().layout.opacity,
+        Some(0.45),
+        "all of it fades together"
+    );
+}

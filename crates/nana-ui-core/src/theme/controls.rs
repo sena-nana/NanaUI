@@ -63,6 +63,18 @@ impl Default for FieldChrome {
     }
 }
 
+/// How a control shows keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum FocusMark {
+    /// Its own fill, text or edge changes to the focused colours.
+    #[default]
+    Paint,
+    /// It keeps its colours and the theme's focus ring
+    /// ([`super::ThemeMetrics::focus_ring`]) goes around it. For a control
+    /// whose fill already says something, such as "selected" or "on".
+    Ring,
+}
+
 recipe! {
     /// Recipe for single- and multi-line input controls (`TextInput`, `NumberInput`, `TextArea`).
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -129,6 +141,17 @@ recipe! {
         pub bare_hover_background: SemanticColorRole,
         pub bare_pressed_background: SemanticColorRole,
         pub menu_selected_background: SemanticColorRole,
+        /// Whether the trigger draws its edge. Without one the fill alone is
+        /// the box; an invalid trigger still draws its edge, and system high
+        /// contrast draws `field.border` around it.
+        pub bordered: bool,
+        /// The fill under the pointer, `None` for the resting one.
+        pub hover_background: Option<SemanticColorMix>,
+        /// A rule between the value and the arrow, from edge to edge: the
+        /// arrow then stands centred in a cell of its own.
+        pub handle_divider: Option<SemanticColorMix>,
+        /// How the trigger shows keyboard focus.
+        pub focus: FocusMark,
         pub menu_elevation: ElevationRole,
         pub checkmark_width: f32,
         pub checkmark_weight: u16,
@@ -148,6 +171,10 @@ impl SelectRecipe {
         bare_hover_background: SemanticColorRole::Hover,
         bare_pressed_background: SemanticColorRole::Active,
         menu_selected_background: SemanticColorRole::Selected,
+        bordered: true,
+        hover_background: None,
+        handle_divider: None,
+        focus: FocusMark::Paint,
         menu_elevation: ElevationRole::Dropdown,
         checkmark_width: 16.0,
         checkmark_weight: TypographyTokens::DEFAULT.bold,
@@ -216,6 +243,236 @@ impl TabsRecipe {
 }
 
 impl Default for TabsRecipe {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// How a `SegmentedControl`'s options sit in its track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum SegmentedFit {
+    /// Each option is a pill set in from the track's edge.
+    #[default]
+    Inset,
+    /// The options are cells that fill the track: they meet at a hairline,
+    /// follow the track's corners at its ends and are square between.
+    Flush,
+}
+
+recipe! {
+    /// Recipe for `SegmentedControl` tracks and their options.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SegmentedRecipe, draft SegmentedRecipeDraft, slot segmented(RECIPE_SEGMENTED) {
+        pub fit: SegmentedFit,
+        pub track_background: SemanticColorMix,
+        /// The track's edge, `None` for a track its fill alone draws. System
+        /// high contrast outlines a track without one, and its selected
+        /// option.
+        pub track_border: Option<SemanticColorRole>,
+        pub divider: SemanticColorMix,
+        /// The dividers' length as a share of the options' height.
+        pub divider_extent: f32,
+        /// Whether the selected option keeps the dividers on its two sides.
+        pub divide_selected: bool,
+        pub font_weight: TextWeight,
+        pub selected_font_weight: TextWeight,
+        pub foreground: SemanticColorRole,
+        pub hover_foreground: SemanticColorRole,
+        pub selected_foreground: SemanticColorRole,
+        pub disabled_foreground: SemanticColorRole,
+        pub hover_background: SemanticColorMix,
+        pub pressed_background: SemanticColorMix,
+        pub selected_background: SemanticColorMix,
+        pub selected_hover_background: SemanticColorMix,
+        pub selected_pressed_background: SemanticColorMix,
+        pub focus: FocusMark,
+    }
+}
+
+impl SegmentedRecipe {
+    pub const DEFAULT: Self = Self {
+        fit: SegmentedFit::Inset,
+        track_background: SemanticColorMix::role(SemanticColorRole::Background),
+        track_border: Some(SemanticColorRole::Border),
+        divider: SemanticColorMix::role(SemanticColorRole::Border),
+        divider_extent: 0.55,
+        divide_selected: true,
+        font_weight: TextWeight::Medium,
+        selected_font_weight: TextWeight::Medium,
+        foreground: SemanticColorRole::Muted,
+        hover_foreground: SemanticColorRole::Text,
+        selected_foreground: SemanticColorRole::Text,
+        disabled_foreground: SemanticColorRole::Faint,
+        hover_background: SemanticColorMix::role(SemanticColorRole::Hover),
+        pressed_background: SemanticColorMix::role(SemanticColorRole::Active),
+        selected_background: SemanticColorMix::role(SemanticColorRole::Selected),
+        selected_hover_background: SemanticColorMix::role(SemanticColorRole::SelectedHover),
+        selected_pressed_background: SemanticColorMix::role(SemanticColorRole::SelectedPressed),
+        focus: FocusMark::Paint,
+    };
+
+    pub(super) const fn mixes(&self) -> [(&'static str, SemanticColorMix); 7] {
+        [
+            ("segmented.track_background", self.track_background),
+            ("segmented.divider", self.divider),
+            ("segmented.hover_background", self.hover_background),
+            ("segmented.pressed_background", self.pressed_background),
+            ("segmented.selected_background", self.selected_background),
+            (
+                "segmented.selected_hover_background",
+                self.selected_hover_background,
+            ),
+            (
+                "segmented.selected_pressed_background",
+                self.selected_pressed_background,
+            ),
+        ]
+    }
+}
+
+impl Default for SegmentedRecipe {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+recipe_part! {
+    /// What a `Switch` paints in one position, on or off.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SwitchPaint, draft SwitchPaintDraft {
+        pub track: SemanticColorMix,
+        pub hover_track: SemanticColorMix,
+        pub pressed_track: SemanticColorMix,
+        /// The track's edge, `None` for none. An invalid switch draws a
+        /// danger edge either way, and system high contrast outlines a track
+        /// without one.
+        pub border: Option<SemanticColorMix>,
+        pub hover_border: Option<SemanticColorMix>,
+        pub pressed_border: Option<SemanticColorMix>,
+        pub thumb: SemanticColorMix,
+    }
+}
+
+recipe! {
+    /// Recipe for `Switch`. The track's size is [`super::SwitchMetrics`].
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SwitchRecipe, draft SwitchRecipeDraft, slot switch(RECIPE_SWITCH) {
+        parts {
+            pub off: SwitchPaint => SwitchPaintDraft,
+            pub on: SwitchPaint => SwitchPaintDraft,
+        }
+        /// The thumb's width over its height: `1` is a disc, more a capsule.
+        pub thumb_aspect: f32,
+        /// How strongly a disabled switch's track and thumb still show.
+        pub disabled_opacity: f32,
+    }
+}
+
+impl SwitchRecipe {
+    pub const DEFAULT: Self = {
+        use SemanticColorRole as Role;
+        const TRACK: SemanticColorMix = SemanticColorMix::new(
+            SemanticColorRole::Hover,
+            SemanticColorRole::Background,
+            0.78,
+        );
+        Self {
+            off: SwitchPaint {
+                track: TRACK,
+                hover_track: TRACK,
+                pressed_track: TRACK,
+                border: Some(SemanticColorMix::role(Role::BorderStrong)),
+                hover_border: Some(SemanticColorMix::new(
+                    Role::Accent,
+                    Role::BorderStrong,
+                    0.42,
+                )),
+                pressed_border: Some(SemanticColorMix::new(
+                    Role::Accent,
+                    Role::BorderStrong,
+                    0.70,
+                )),
+                thumb: SemanticColorMix::new(Role::Faint, Role::Background, 0.70),
+            },
+            on: SwitchPaint {
+                track: SemanticColorMix::role(Role::Accent),
+                hover_track: SemanticColorMix::role(Role::Accent),
+                pressed_track: SemanticColorMix::role(Role::AccentStrong),
+                border: Some(SemanticColorMix::role(Role::Accent)),
+                hover_border: Some(SemanticColorMix::role(Role::AccentStrong)),
+                pressed_border: Some(SemanticColorMix::role(Role::AccentStrong)),
+                thumb: SemanticColorMix::role(Role::AccentText),
+            },
+            thumb_aspect: 1.0,
+            disabled_opacity: 0.55,
+        }
+    };
+}
+
+impl Default for SwitchRecipe {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+recipe! {
+    /// Recipe for the track of `RangeField`.
+    ///
+    /// A piece left `None` takes the field's own style: its background for
+    /// the run before the thumb and the thumb itself, its border for the run
+    /// after it. A piece stated here is painted in that colour in every
+    /// state, whatever the field's own style says.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct RangeRecipe, draft RangeRecipeDraft, slot range(RECIPE_RANGE) {
+        /// The run of the track before the thumb.
+        pub filled: Option<SemanticColorMix>,
+        /// The run of the track after the thumb.
+        pub rest: Option<SemanticColorMix>,
+        pub thumb: Option<SemanticColorMix>,
+        /// The value written on a value thumb.
+        pub thumb_foreground: SemanticColorRole,
+        /// A disabled field keeps its resting colours at this strength.
+        /// `None` paints it in its style's disabled colours instead.
+        pub disabled_opacity: Option<f32>,
+    }
+}
+
+impl RangeRecipe {
+    pub const DEFAULT: Self = Self {
+        filled: None,
+        rest: None,
+        thumb: None,
+        thumb_foreground: SemanticColorRole::AccentText,
+        disabled_opacity: None,
+    };
+}
+
+impl Default for RangeRecipe {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+recipe! {
+    /// Recipe for `Progress` bars.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ProgressRecipe, draft ProgressRecipeDraft, slot progress(RECIPE_PROGRESS) {
+        /// The space between the fill and what is left of the track. `0`
+        /// lays the fill over a whole track.
+        pub gap: f32,
+    }
+}
+
+impl ProgressRecipe {
+    pub const DEFAULT: Self = Self { gap: 0.0 };
+}
+
+impl Default for ProgressRecipe {
     fn default() -> Self {
         Self::DEFAULT
     }

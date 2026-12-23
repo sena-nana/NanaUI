@@ -87,7 +87,16 @@ After an option is selected, the next binding states `.selected` again as you wr
 
 ## Layout
 
-An option is one row: the vertical ring first (`Indicator`, at the fixed control-size dimension, separated by `indicator_gap`), then the icon (`LeadingContent`, 1em of the label font size for segmented items, the control size's icon size for vertical ones, separated by the theme's `xs`), and the label takes the remaining width (`TextContent`). These are parts published by layout, and intrinsic measure, the paragraph budget, placement, and painting all read this one copy; the padding is only the option's own inset and no longer reserves space for the ring and icon. A segmented item's label is centered in its width; a vertical item's label is start-aligned. When the label is not vertically centered, the icon aligns to the center line of the label's first line. Selected, disabled, and hover states change only painting, not layout. In right-to-left direction, the ring and icon stay on the left and are not mirrored.
+An option is one row: the vertical ring first (`Indicator`, at the fixed control-size dimension, separated by `indicator_gap`), then the icon (`LeadingContent`, 1em of the label font size for segmented items, the control size's icon size for vertical ones, separated by the theme's `xs`), and the label takes the remaining width (`TextContent`). These are parts published by layout, and intrinsic measure, the paragraph budget, placement, and painting all read this one copy; the padding is only the option's own inset and no longer reserves space for the ring and icon. A segmented item's label is centered in its width, and with an icon the two stand together and are centered as one; a vertical item's label is start-aligned. When the label is not vertically centered, the icon aligns to the center line of the label's first line. Selected, disabled, and hover states change only painting, not layout, except that a theme giving the selected item another font weight has its text measured again. In right-to-left direction, the ring and icon stay on the left and are not mirrored.
+
+## Appearance
+
+Colours, dividers and how the options sit come from the theme's `SegmentedRecipe` (see [Theme](/reference/theme)). `fit` has two values:
+
+- `Inset` (the default): each option is a pill set in from the track's edge.
+- `Flush`: the options fill the track and meet at a hairline. The selected fill follows the track's corners at its ends and is square between; on several rows each cell takes the corners it actually reaches, and the track is no rounder than one row can be.
+
+When the selected weight differs from the resting one, a control that does not fill changes width with the selection. For a steady width use `.fill(true)`, or give both the same weight.
 
 ## Registration
 

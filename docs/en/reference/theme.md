@@ -987,14 +987,18 @@ Following `Button`, `Scrollbar`, `Dialog`, `Toast`, `Shape`, and `Status`, five 
 | Recipe / Token | Controls & Visuals Covered | Key Consolidated Slots |
 | --- | --- | --- |
 | `InputRecipe` | `TextInput`, `NumberInput`, `TextArea`, `HostedTextarea` | Fill, rest/hover/focus/invalid borders, focus background mix, placeholder role (`Faint`), selection fill, preedit underline, invalid focus border width, multiline relative line height & min-height factor |
-| `SelectRecipe` | `Select`, `Dropdown`, `SearchDropdown` | Trigger fill/handle, opened selected row background, menu `ElevationRole`, checkmark width & weight, invalid open border width, and menu geometry |
-| `TabsRecipe` | `Tabs`, `SegmentedOption` | Tab/segmented active indicator/pill fill, typography & weights, gaps, and tab/option chrome styling |
+| `SelectRecipe` | `Select`, `Dropdown`, `SearchDropdown` | Trigger fill/handle, opened selected row background, menu `ElevationRole`, checkmark width & weight, invalid open border width, and menu geometry; whether the trigger draws its edge (`bordered`), its fill under the pointer (`hover_background`), the rule between the value and the arrow (`handle_divider`; with one, the arrow stands centred in its own cell), and how it shows focus (`focus`) |
+| `TabsRecipe` | `Tabs`, `SegmentedOption` | Tab fill, foreground, weights, gaps and icon gap, plus the padding of a segmented option. A segment's colours and weights are in `SegmentedRecipe` |
+| `SegmentedRecipe` | `SegmentedControl` and its `SegmentedOption`s | Whether options sit inside the track or fill it (`fit`), track fill and edge, divider colour and length, whether the selected option keeps the dividers beside it, foreground and fill per state, resting and selected weights, and how focus shows |
+| `SwitchRecipe` | `Switch` | Track, edge and thumb colours once for `off` and once for `on`, the thumb's width over its height (`thumb_aspect`), and the strength of a disabled switch (`disabled_opacity`); the track's size stays in `ThemeMetrics::switch` |
+| `RangeRecipe` | `RangeField` | Colours of the run before the thumb (`filled`), the run after it (`rest`) and the thumb (`thumb`), the text on a value thumb, and how far a disabled field fades; a colour left out comes from the field's own style |
+| `ProgressRecipe` | `Progress` | The space between the fill and what is left (`gap`); `0` lays the fill over a whole track |
 | `TreeViewRecipe` | `TreeView` | Row height/indent/toggle metrics, `TreeViewVisual` row & selection fills, drop indicator width & highlight role |
 | `MenuRecipe` + `ThemeToken::{MenuSurfacePadding, MenuItemGap}` | `Popover`, `ActionMenu`, `ActionMenuItem`, `AnchoredActionMenu`, `ContextMenu`, `AppMenuBar`, `MenuSurfaceVisual` | Atomic cutover of menu surfaces to `MenuRecipe`: panel surface/radius/`ElevationRole` shadow (`ComponentElevation::from_shadow`), `mark_width`, menu surface padding & item gaps via `ThemeToken` |
 
 ### One shape for every named recipe
 
-`StatusRecipe`, `DialogRecipe`, `ScrollbarRecipe`, `ToastRecipe`, `ShapeRecipe`, `InputRecipe`, `SelectRecipe`, `TabsRecipe`, `TreeViewRecipe` and `MenuRecipe` each come from one declaration that writes two forms:
+`StatusRecipe`, `DialogRecipe`, `ScrollbarRecipe`, `ToastRecipe`, `ShapeRecipe`, `InputRecipe`, `SelectRecipe`, `TabsRecipe`, `TreeViewRecipe`, `MenuRecipe`, `SegmentedRecipe`, `SwitchRecipe`, `RangeRecipe` and `ProgressRecipe` each come from one declaration that writes two forms:
 
 - **The recipe** (`InputRecipe`): every field present; what the runtime reads. `theme.recipes().input()`, or by type, `theme.recipes().get::<InputRecipe>()`.
 - **The draft** (`InputRecipeDraft`): the same fields, each stated or not. A theme definition, a `ThemePatch` and a theme package's JSON all write drafts.
@@ -1004,6 +1008,10 @@ That makes three places behave alike:
 - **Definitions**: `ThemeDefinition::with_recipe(recipe)` replaces a recipe whole and `with_recipe_fields(draft)` states a few fields; `with_dialog`, `with_toast` and the like are the former, usable in constants. A definition must end up stating every field, and compilation names the one it left out: `ThemeCompileError::MissingRecipe { slot: "input.field.focus_border", .. }`.
 - **Patches**: `ThemePatch::with_recipe(recipe)` and `with_recipe_fields(draft)`. Two patches over the same recipe merge field by field, the inner one covering only what it states; `affected_mask` is that recipe's mask and `describe_overrides` lists fields (`recipes.input.field.border`).
 - **Theme package JSON**: `"recipes": { "input": { "field": { "border": "Danger" } } }` changes that one field. A key that is there is stated, `null` included (`"hover_background": null` means "no hover fill"); an absent key keeps the theme underneath; an unknown key is refused.
+
+**How focus shows.** `SegmentedRecipe::focus` and `SelectRecipe::focus` are a `FocusMark`: `Paint` (the default) changes the control's own fill, text or edge to the focused colours; `Ring` keeps its colours and draws the theme's focus ring (`ThemeMetrics::focus_ring`) around it. The second suits a control whose fill already means "selected".
+
+**Controls without an edge.** A segmented track, a switch and a select can each be drawn by their fill alone. Under system high contrast the runtime outlines a track, a selected segment, a switch or a trigger that has no edge; the danger edge of an invalid control is unaffected.
 
 **A shared group of fields.** A text input and a select trigger are the same box, and its fill, text, placeholder, resting/hovered/focused/disabled/invalid edge and focused fill mix are declared once: `FieldChrome`, which is both `InputRecipe::field` and `SelectRecipe::field`. A group is declared with `recipe_part!` and its draft nests (`FieldChromeDraft`), so a patch or a file states it field by field as well, and a missing field is reported by its whole path (a family without a foreground is `families.Card.foreground`). At runtime both kinds of control paint it onto a style through one function and add only what is their own (the open edge, `Select`'s own focused edge).
 

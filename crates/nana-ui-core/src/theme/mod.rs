@@ -305,6 +305,10 @@ macro_rules! for_each_recipe_slot {
             tabs: TabsRecipe, TabsRecipeDraft;
             tree_view: TreeViewRecipe, TreeViewRecipeDraft;
             menu: MenuRecipe, MenuRecipeDraft;
+            segmented: SegmentedRecipe, SegmentedRecipeDraft;
+            switch: SwitchRecipe, SwitchRecipeDraft;
+            range: RangeRecipe, RangeRecipeDraft;
+            progress: ProgressRecipe, ProgressRecipeDraft;
         }
     };
 }
@@ -327,9 +331,11 @@ pub mod tokens;
 
 pub use compiled::{CompiledTheme, builtin_theme, builtin_theme_arc};
 pub use controls::{
-    FieldChrome, FieldChromeDraft, InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft,
-    SelectRecipe, SelectRecipeDraft, TabsRecipe, TabsRecipeDraft, TreeViewRecipe,
-    TreeViewRecipeDraft,
+    FieldChrome, FieldChromeDraft, FocusMark, InputRecipe, InputRecipeDraft, MenuRecipe,
+    MenuRecipeDraft, ProgressRecipe, ProgressRecipeDraft, RangeRecipe, RangeRecipeDraft,
+    SegmentedFit, SegmentedRecipe, SegmentedRecipeDraft, SelectRecipe, SelectRecipeDraft,
+    SwitchPaint, SwitchPaintDraft, SwitchRecipe, SwitchRecipeDraft, TabsRecipe, TabsRecipeDraft,
+    TreeViewRecipe, TreeViewRecipeDraft,
 };
 pub use definition::{
     DesignTokens, FoundationTokens, ThemeCompileError, ThemeDefinition, ThemeGeneration, ThemeId,

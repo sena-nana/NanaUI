@@ -2275,6 +2275,7 @@ impl WidgetVisual for ProgressVisual {
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_STATUS)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_PROGRESS)
     }
 
     fn is_valid(&self) -> bool {
@@ -2374,6 +2375,18 @@ impl WidgetVisual for ProgressVisual {
             }
             ProgressMode::Still => track,
         };
+        // A known amount can stand clear of what is left of the track.
+        let gap = ctx.theme.recipes().progress().gap;
+        let rest = if gap > 0.0 && matches!(self.mode, ProgressMode::Value) && fill.width > 0.0 {
+            let taken = (fill.width + gap).min(track.width);
+            LayoutBox {
+                x: track.x + taken,
+                width: track.width - taken,
+                ..track
+            }
+        } else {
+            track
+        };
         let parts = ctx.content_parts();
         let part = |kind| crate::layout_engine::parts::part_bounds(&parts, kind);
         let typography = ctx.theme.typography();
@@ -2417,7 +2430,7 @@ impl WidgetVisual for ProgressVisual {
         out.push(
             3,
             WidgetPaintOp::Quad(WidgetQuad {
-                rect: track,
+                rect: rest,
                 fill: ctx.background_paint(),
                 corner_radius: [corner_radius; 4],
                 ..WidgetQuad::default()
@@ -4400,6 +4413,36 @@ mod tests {
         assert_eq!(accessibility.value.as_deref(), Some("40%"));
         assert_eq!(accessibility.numeric_maximum, Some(100.0));
         assert_eq!(accessibility.numeric_value, Some(40.0));
+    }
+
+    #[test]
+    fn a_progress_gap_parts_the_fill_from_what_is_left() {
+        let mut context = AppContext::new();
+        let progress = context
+            .create_component(document(), Progress::new(0.25, 1.0))
+            .unwrap();
+        let id = progress.stable_id();
+        layout(&mut context, id, 200.0, 6.0);
+        let (track, _) = progress_boxes(&context, id);
+        assert_eq!(track.width, 200.0, "no gap: the fill lies over the track");
+        context
+            .set_theme_definition(
+                &nana_ui_core::ThemeDefinition::NANA_DARK
+                    .with_progress(nana_ui_core::ProgressRecipe { gap: 2.0 }),
+            )
+            .unwrap();
+        for (value, fill_width, rest_width) in
+            [(0.25, 50.0, 148.0), (0.0, 0.0, 200.0), (1.0, 200.0, 0.0)]
+        {
+            context
+                .update_component(progress, |progress, _| progress.value = value)
+                .unwrap();
+            layout(&mut context, id, 200.0, 6.0);
+            let (rest, fill) = progress_boxes(&context, id);
+            assert!((fill.width - fill_width).abs() < 0.01, "{value}: {fill:?}");
+            assert!((rest.width - rest_width).abs() < 0.01, "{value}: {rest:?}");
+            assert!((rest.x + rest.width - track.x - 200.0).abs() < 0.01);
+        }
     }
 
     /// The sweep is a loop the bar starts itself: its segment comes in at

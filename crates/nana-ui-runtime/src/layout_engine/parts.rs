@@ -207,6 +207,24 @@ pub(crate) fn text_budget(mut parts: [Option<FlexPart>; 3], available: Size) -> 
 /// it.
 pub(crate) fn start_row_parts(
     bounds: LayoutBox,
+    inputs: [Option<FlexPart>; 3],
+    reverse: bool,
+) -> ContentParts {
+    row_parts(bounds, JustifySpec::Start, inputs, reverse)
+}
+
+/// [`start_row_parts`] with the row's parts centred together.
+pub(crate) fn centred_row_parts(
+    bounds: LayoutBox,
+    inputs: [Option<FlexPart>; 3],
+    reverse: bool,
+) -> ContentParts {
+    row_parts(bounds, JustifySpec::Center, inputs, reverse)
+}
+
+fn row_parts(
+    bounds: LayoutBox,
+    justify: JustifySpec,
     mut inputs: [Option<FlexPart>; 3],
     reverse: bool,
 ) -> ContentParts {
@@ -214,7 +232,7 @@ pub(crate) fn start_row_parts(
     content_parts(flex_parts(
         bounds,
         FlexDirection::Row,
-        JustifySpec::Start,
+        justify,
         reverse,
         inputs,
     ))

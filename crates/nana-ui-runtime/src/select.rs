@@ -344,13 +344,12 @@ impl Select {
         } else {
             recipe.field.background
         }));
-        style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.menu.opened {
-            style.set_border(Some(recipe.open_border));
-        }
-        if !self.invalid {
-            style.interaction.focused.border = Some(recipe.select_focus_border);
-        }
+        style.apply_select_states(
+            recipe,
+            self.invalid,
+            self.menu.opened,
+            recipe.select_focus_border,
+        );
         let has_explicit_height = style.layout.height.is_some();
         let needs_height = style.control_height_step().is_none() && !has_explicit_height;
         // The trigger's corner is the recipe's unless the application
@@ -497,6 +496,7 @@ impl crate::ComponentView for Select {
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
             trigger_content: None,
+            bare: false,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -542,6 +542,12 @@ impl crate::ComponentView for Select {
     }
 }
 
+/// Slots of the trigger's own chrome, past the label, arrow, hint and image
+/// and clear of the open menu's.
+const HANDLE_DIVIDER_SLOT: u64 = 1 << 20;
+const HIGH_CONTRAST_EDGE_SLOT: u64 = HANDLE_DIVIDER_SLOT + 1;
+const FOCUS_RING_SLOT: u64 = HANDLE_DIVIDER_SLOT + 2;
+
 /// Retained visual state for `Select`, `Dropdown`, and `SearchDropdown`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectVisual {
@@ -578,6 +584,8 @@ pub struct SelectVisual {
     pub overlay_mount: nana_ui_core::OverlayMount,
     /// Optional custom trigger node replacing the default text/arrow field.
     pub trigger_content: Option<StableNodeId>,
+    /// The trigger draws no box at rest. See [`crate::Dropdown::bare_trigger`].
+    pub bare: bool,
 }
 
 /// Resolved geometry for a select / dropdown trigger and its open menu.
@@ -605,6 +613,7 @@ fn select_trigger_parts_in(
     natural_label: Option<f32>,
     reverse: bool,
     typography: nana_ui_core::TypographyTokens,
+    handle_gap: f32,
 ) -> crate::layout_engine::parts::ContentParts {
     use crate::LayoutPartKind;
     use crate::layout_engine::Size;
@@ -620,7 +629,7 @@ fn select_trigger_parts_in(
         part
     });
     let image_lane = image_part.map_or(0.0, |part| part.preferred.width + part.gap_after);
-    let label_area = (bounds.width - handle_width - image_lane).max(0.0);
+    let label_area = (bounds.width - handle_width - handle_gap - image_lane).max(0.0);
     let label_natural =
         natural_label.unwrap_or_else(|| measure(label, size.text_size_in(typography)));
     let hint_size = size.caption_size_in(typography);
@@ -654,6 +663,7 @@ fn select_trigger_parts_in(
     });
     let mut spacer = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
     spacer.grow = if hint_fits { 1.0 } else { 0.0 };
+    spacer.gap_after = handle_gap;
     let handle = FlexPart::new(
         LayoutPartKind::TrailingContent,
         Size::new(handle_width, bounds.height),
@@ -705,7 +715,29 @@ impl SelectVisual {
             natural_label.or_else(|| world.text_natural_width(id)),
             reverse,
             typography,
+            self.handle_gap(world.node_theme(id)),
         )
+    }
+
+    /// What the divider before the arrow keeps clear on its value side.
+    fn handle_gap(&self, theme: &nana_ui_core::CompiledTheme) -> f32 {
+        if self.handle_divider(theme).is_some() {
+            theme.spacing().xs
+        } else {
+            0.0
+        }
+    }
+
+    /// The rule before the arrow. A bare trigger has no box for it to cross.
+    fn handle_divider(
+        &self,
+        theme: &nana_ui_core::CompiledTheme,
+    ) -> Option<nana_ui_core::SemanticColorMix> {
+        theme
+            .recipes()
+            .select()
+            .handle_divider
+            .filter(|_| !self.bare)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1129,6 +1161,7 @@ impl crate::WidgetVisual for SelectVisual {
         }
         crate::WidgetVisualContent {
             width: world.node_theme(id).typography().line
+                + self.handle_gap(world.node_theme(id))
                 + if self.options.iter().any(|option| option.image.is_some()) {
                     image_size(self.size) + IMAGE_GAP
                 } else {
@@ -1228,9 +1261,32 @@ impl crate::WidgetVisual for SelectVisual {
                     }),
                 );
             }
-            let center_x = geometry.handle.x + geometry.handle.width / 2.0;
-            let center_y = geometry.handle.y + geometry.handle.height / 2.0;
             let hairline = ctx.theme.border().hairline;
+            let mut center_x = geometry.handle.x + geometry.handle.width / 2.0;
+            let center_y = geometry.handle.y + geometry.handle.height / 2.0;
+            if let Some(divider) = self.handle_divider(ctx.theme) {
+                // The arrow's cell runs from the rule to the trigger's edge.
+                let (rule, outer) = if ctx.style.direction == nana_ui_core::DirSpec::Rtl {
+                    (geometry.handle.x + geometry.handle.width, ctx.bounds.x)
+                } else {
+                    (geometry.handle.x, ctx.bounds.x + ctx.bounds.width)
+                };
+                center_x = (rule + outer) / 2.0;
+                let edges = ctx.world.resolved_border_edges(ctx.id);
+                out.push(
+                    HANDLE_DIVIDER_SLOT,
+                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                        rect: LayoutBox {
+                            x: rule - hairline / 2.0,
+                            y: ctx.bounds.y + edges.top,
+                            width: hairline,
+                            height: (ctx.bounds.height - edges.top - edges.bottom).max(0.0),
+                        },
+                        fill: Some(divider.resolve(ctx.style_model).as_rgba_array().into()),
+                        ..Default::default()
+                    }),
+                );
+            }
             for (index, width) in [8.0_f32, 6.0, 4.0, 2.0].into_iter().enumerate() {
                 out.push(
                     3 + index as u64,
@@ -1246,6 +1302,42 @@ impl crate::WidgetVisual for SelectVisual {
                     }),
                 );
             }
+        }
+        let recipe = ctx.theme.recipes().select();
+        if !recipe.bordered && !self.bare && !self.invalid && ctx.world.high_contrast() {
+            out.push(
+                HIGH_CONTRAST_EDGE_SLOT,
+                crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                    rect: ctx.bounds,
+                    border: Some((
+                        ctx.style_model
+                            .color(recipe.field.border)
+                            .as_rgba_array()
+                            .into(),
+                        ctx.theme.border().hairline,
+                    )),
+                    corner_radius: [ctx
+                        .world
+                        .resolved_border_radius(ctx.id)
+                        .unwrap_or_default()
+                        .min(ctx.bounds.height / 2.0); 4],
+                    ..Default::default()
+                }),
+            );
+        }
+        if recipe.focus == nana_ui_core::FocusMark::Ring && ctx.is_focus_visible() {
+            out.push(
+                FOCUS_RING_SLOT,
+                crate::WidgetPaintOp::FocusRing {
+                    bounds: ctx.bounds,
+                    color: ctx
+                        .style_model
+                        .color(SemanticColorRole::FocusBorder)
+                        .as_rgba_array()
+                        .into(),
+                    extra_outset: 0.0,
+                },
+            );
         }
         if let Some(menu) = geometry.menu {
             let menu_recipe = ctx.theme.recipes().menu();
@@ -2524,6 +2616,101 @@ mod tests {
                 SelectOption::new("split", "Split").disabled(true),
                 SelectOption::new("preview", "Preview"),
             ])
+    }
+
+    fn recipe_quads(context: &AppContext, id: StableNodeId) -> Vec<(u64, crate::WidgetQuad)> {
+        context
+            .world()
+            .widget_paint(id)
+            .unwrap()
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::WidgetPaintOp::Quad(quad) => Some((op.slot, quad.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_borderless_select_cuts_a_cell_for_its_arrow_and_rings_its_focus() {
+        use nana_ui_core::{FocusMark, SelectRecipe, SemanticColorMix, ThemeDefinition};
+        let mut context = AppContext::new();
+        let select = context.create_component(document(), sample()).unwrap();
+        let id = select.stable_id();
+        let layout = |context: &mut AppContext| {
+            context
+                .layout_document(document(), crate::LayoutViewport::new(200.0, 60.0))
+                .unwrap();
+        };
+        layout(&mut context);
+        let plain = recipe_quads(&context, id);
+        assert_eq!(plain.len(), 4, "the arrow's strokes alone");
+
+        context
+            .set_theme_definition(&ThemeDefinition::NANA_LIGHT.with_select(SelectRecipe {
+                bordered: false,
+                hover_background: Some(SemanticColorMix::role(SemanticColorRole::Hover)),
+                handle_divider: Some(SemanticColorMix::role(SemanticColorRole::BorderStrong)),
+                focus: FocusMark::Ring,
+                ..SelectRecipe::DEFAULT
+            }))
+            .unwrap();
+        layout(&mut context);
+        let style = context.world().node_style(id).unwrap();
+        assert_eq!(style.border_role(), None);
+        assert_eq!(style.interaction.hovered.border, None);
+        assert_eq!(
+            style.interaction.hovered.background,
+            Some(SemanticColorRole::Hover)
+        );
+        assert_eq!(style.interaction.focused, crate::SemanticPaint::default());
+        let bounds = context.world().layout_box(id).unwrap();
+        let quads = recipe_quads(&context, id);
+        let rule = &quads
+            .iter()
+            .find(|(slot, _)| *slot == HANDLE_DIVIDER_SLOT)
+            .expect("the arrow's rule")
+            .1;
+        let arrow = &quads.iter().find(|(slot, _)| *slot == 3).unwrap().1.rect;
+        let cell = (rule.rect.x + rule.rect.width / 2.0 + bounds.width) / 2.0;
+        assert!((arrow.x + arrow.width / 2.0 - cell).abs() < 0.01);
+        let label = context
+            .world()
+            .layout_result(id)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|part| part.kind == crate::LayoutPartKind::TextContent)
+            .unwrap()
+            .bounds;
+        assert!(
+            label.x + label.width < rule.rect.x,
+            "the value keeps clear of the rule"
+        );
+
+        let rings = |context: &AppContext| {
+            context
+                .world()
+                .widget_paint(id)
+                .unwrap()
+                .ops
+                .iter()
+                .filter(|op| matches!(op.op, crate::WidgetPaintOp::FocusRing { .. }))
+                .count()
+        };
+        assert_eq!(rings(&context), 0);
+        context.focus_node(document(), id).unwrap();
+        assert_eq!(rings(&context), 1);
+
+        // An error still draws its edge.
+        context
+            .update_component(select, |select, _| select.invalid = true)
+            .unwrap();
+        assert_eq!(
+            context.world().node_style(id).unwrap().border_role(),
+            Some(SemanticColorRole::Danger)
+        );
     }
 
     #[test]

@@ -717,6 +717,10 @@ fn category_generations_dump(
             ThemeRecipeFamily::Shape => "shape",
             ThemeRecipeFamily::Status => "status",
             ThemeRecipeFamily::Family => "family",
+            ThemeRecipeFamily::Segmented => "segmented",
+            ThemeRecipeFamily::Switch => "switch",
+            ThemeRecipeFamily::Range => "range",
+            ThemeRecipeFamily::Progress => "progress",
         };
         recipes.insert(name.to_owned(), generations.recipes[family.index()]);
     }

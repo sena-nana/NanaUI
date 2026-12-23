@@ -25,8 +25,10 @@
 //! the whole reason the authoring and compiled forms are different types.
 
 use super::controls::{
-    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
-    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, ProgressRecipe,
+    ProgressRecipeDraft, RangeRecipe, RangeRecipeDraft, SegmentedRecipe, SegmentedRecipeDraft,
+    SelectRecipe, SelectRecipeDraft, SwitchRecipe, SwitchRecipeDraft, TabsRecipe, TabsRecipeDraft,
+    TreeViewRecipe, TreeViewRecipeDraft,
 };
 use super::dependency::ThemeDependencyMask;
 use super::dialog::{DialogRecipe, DialogRecipeDraft};

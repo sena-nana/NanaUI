@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::controls::{
-    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
-    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, ProgressRecipe,
+    ProgressRecipeDraft, RangeRecipe, RangeRecipeDraft, SegmentedRecipe, SegmentedRecipeDraft,
+    SelectRecipe, SelectRecipeDraft, SwitchRecipe, SwitchRecipeDraft, TabsRecipe, TabsRecipeDraft,
+    TreeViewRecipe, TreeViewRecipeDraft,
 };
 use super::definition::validate_compiled_theme;
 use super::dependency::ThemeDependencyMask;

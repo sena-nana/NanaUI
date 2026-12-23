@@ -297,3 +297,196 @@ fn segmented_pill_inset_lands_on_whole_device_pixels_on_every_side() {
         }
     }
 }
+
+fn flush() -> nana_ui_core::SegmentedRecipe {
+    nana_ui_core::SegmentedRecipe {
+        fit: SegmentedFit::Flush,
+        track_border: None,
+        divider_extent: 1.0,
+        divide_selected: false,
+        selected_font_weight: nana_ui_core::TextWeight::Semibold,
+        selected_background: nana_ui_core::SemanticColorMix::role(SemanticColorRole::Accent),
+        focus: FocusMark::Ring,
+        ..nana_ui_core::SegmentedRecipe::DEFAULT
+    }
+}
+
+fn install_flush(cx: &mut AppContext) {
+    cx.set_theme_definition(
+        &nana_ui_core::ThemeDefinition::NANA_LIGHT
+            .with_segmented(flush())
+            .with_shape(nana_ui_core::ShapeRecipe {
+                segmented: nana_ui_core::RadiusTier::Full,
+                ..nana_ui_core::ShapeRecipe::DEFAULT
+            }),
+    )
+    .unwrap();
+}
+
+fn quads(cx: &AppContext, id: StableNodeId) -> Vec<(u64, crate::WidgetQuad)> {
+    cx.world()
+        .widget_paint(id)
+        .unwrap()
+        .ops
+        .iter()
+        .filter_map(|op| match &op.op {
+            crate::WidgetPaintOp::Quad(quad) => Some((op.slot, quad.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn flush_segments_fill_the_track_and_only_unselected_neighbours_are_divided() {
+    let (mut cx, doc, control, options) = fixture(&["One", "Two", "Three"], true);
+    install_flush(&mut cx);
+    layout(&mut cx, doc, 400.0);
+    let track = cx.world().layout_box(control.stable_id()).unwrap();
+    let first = bounds(&cx, options[0]);
+    let last = bounds(&cx, options[2]);
+    assert!((first.x - track.x).abs() < 0.01);
+    assert!((last.x + last.width - track.x - track.width).abs() < 0.01);
+    for option in &options {
+        let cell = bounds(&cx, *option);
+        assert!((cell.height - track.height).abs() < 0.01, "{cell:?}");
+    }
+    let gap = bounds(&cx, options[1]).x - first.x - first.width;
+    assert!((gap - 1.0).abs() < 0.01, "cells meet at a hairline: {gap}");
+    let dividers = quads(&cx, control.stable_id());
+    assert_eq!(dividers.len(), 1, "only between Two and Three");
+    assert!((dividers[0].1.rect.height - track.height).abs() < 0.01);
+
+    let selected = cx.world().node_style(options[0].stable_id()).unwrap();
+    assert_eq!(
+        selected.interaction.selected.background,
+        Some(SemanticColorRole::Accent)
+    );
+    assert_eq!(selected.layout.font_weight, Some(600));
+    assert_eq!(
+        cx.world()
+            .node_style(options[1].stable_id())
+            .unwrap()
+            .layout
+            .font_weight,
+        Some(500)
+    );
+
+    cx.set_segmented_selection(control, Some(options[1]))
+        .unwrap();
+    assert!(
+        quads(&cx, control.stable_id()).is_empty(),
+        "the middle one has both dividers beside it"
+    );
+}
+
+/// The corner a cell takes is read from its place in the track, so a cell
+/// the width sends to another line is painted again though its size stays.
+#[test]
+fn flush_segments_on_more_lines_take_the_corners_they_reach() {
+    let (mut cx, doc, control, options) = fixture(&["AAAA", "BBBB", "CCCC"], false);
+    install_flush(&mut cx);
+    cx.set_segmented_selection(control, Some(options[2]))
+        .unwrap();
+    layout(&mut cx, doc, 640.0);
+    assert!(
+        quads(&cx, options[2].stable_id()).is_empty(),
+        "one line: the node's own surface has its corners"
+    );
+    let wide = bounds(&cx, options[2]);
+    let ids: Vec<_> = options.iter().map(|option| option.stable_id()).collect();
+    let _ = cx.world_mut().take_system_work();
+    let before = cx.world().extract_nodes(&ids);
+    layout(&mut cx, doc, wide.width * 2.0 + 8.0);
+    let cell = bounds(&cx, options[2]);
+    let track = cx.world().layout_box(control.stable_id()).unwrap();
+    assert!(cell.y > bounds(&cx, options[0]).y, "wrapped");
+    assert_eq!((cell.width, cell.height), (wide.width, wide.height));
+    let (extracted, moved) = cx.world().extract_nodes_reusing(&ids, |id| {
+        before
+            .iter()
+            .find(|node| node.id == id)
+            .map(|node| crate::SceneReuseInfo {
+                audit_record: Some(node),
+                overlay: None,
+            })
+    });
+    assert!(moved.is_empty(), "no cell is only carried along");
+    assert_eq!(extracted.len(), options.len());
+    let fill = quads(&cx, options[2].stable_id());
+    assert_eq!(fill.len(), 1);
+    let radius = cell.height / 2.0;
+    assert_eq!(fill[0].1.corner_radius, [0.0, 0.0, 0.0, radius]);
+    let shell = quads(&cx, control.stable_id());
+    let shell = shell
+        .iter()
+        .find(|(_, quad)| quad.rect.height == track.height)
+        .expect("the track draws itself");
+    let divider = quads(&cx, control.stable_id())
+        .into_iter()
+        .find(|(_, quad)| quad.rect.width == 1.0)
+        .expect("the first line is still divided");
+    assert!(divider.0 > shell.0, "over the track, which paints by slot");
+    assert_eq!(
+        shell.1.corner_radius, [radius; 4],
+        "no rounder than the cell in its corner"
+    );
+    assert!(fill[0].1.fill.is_some());
+}
+
+#[test]
+fn a_ring_marks_the_focused_segment_and_leaves_its_fill() {
+    let (mut cx, doc, _, options) = fixture(&["One", "Two"], true);
+    install_flush(&mut cx);
+    layout(&mut cx, doc, 300.0);
+    cx.focus_node(doc, options[0].stable_id()).unwrap();
+    let style = cx.world().node_style(options[0].stable_id()).unwrap();
+    assert_eq!(style.interaction.focused, SemanticPaint::default());
+    let ring = quads(&cx, options[0].stable_id());
+    let cell = bounds(&cx, options[0]);
+    assert_eq!(ring.len(), 1);
+    let ring = &ring[0].1;
+    assert!(ring.fill.is_none() && ring.border.is_some());
+    assert!(ring.rect.width > cell.width);
+    assert!(ring.corner_radius[0] > ring.corner_radius[1]);
+}
+
+#[test]
+fn an_icon_stands_against_its_label_in_a_filled_segment() {
+    let (mut cx, doc, _, options) = fixture(&["Code", "Preview"], true);
+    cx.update_component(options[0], |option, _| option.icon = Some(Icons::File))
+        .unwrap();
+    layout(&mut cx, doc, 400.0);
+    let result = cx.world().layout_result(options[0].stable_id()).unwrap();
+    let part = |kind| {
+        result
+            .parts
+            .iter()
+            .find(|part| part.kind == kind)
+            .unwrap()
+            .bounds
+    };
+    let icon = part(crate::LayoutPartKind::LeadingContent);
+    let label = part(crate::LayoutPartKind::TextContent);
+    let cell = bounds(&cx, options[0]);
+    assert!((label.x - icon.x - icon.width - nana_ui_core::space::XS).abs() < 0.01);
+    assert!((label.width - 28.0).abs() < 0.01);
+    let centre = (icon.x + label.x + label.width) / 2.0;
+    assert!(
+        (centre - cell.x - cell.width / 2.0).abs() < 0.5,
+        "{icon:?} {label:?}"
+    );
+}
+
+#[test]
+fn high_contrast_outlines_a_borderless_track_and_its_selection() {
+    let (mut cx, doc, control, options) = fixture(&["One", "Two"], true);
+    install_flush(&mut cx);
+    layout(&mut cx, doc, 300.0);
+    assert!(quads(&cx, options[0].stable_id()).is_empty());
+    cx.set_high_contrast(true);
+    layout(&mut cx, doc, 300.0);
+    for id in [control.stable_id(), options[0].stable_id()] {
+        assert!(quads(&cx, id).iter().any(|(_, quad)| quad.border.is_some()));
+    }
+    assert!(quads(&cx, options[1].stable_id()).is_empty());
+}

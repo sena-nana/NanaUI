@@ -529,6 +529,7 @@ impl ComponentView for SearchDropdown {
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
             trigger_content: self.trigger_content,
+            bare: false,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -576,10 +577,12 @@ impl ComponentView for SearchDropdown {
         } else {
             recipe.field.background
         }));
-        style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.menu.opened {
-            style.set_border(Some(recipe.open_border));
-        }
+        style.apply_select_states(
+            recipe,
+            self.invalid,
+            self.menu.opened,
+            recipe.field.focus_border,
+        );
         project_common(
             id,
             world,

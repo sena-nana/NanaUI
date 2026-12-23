@@ -17,6 +17,7 @@ use crate::{
     TextSignatureHelp, TextVerticalAlignment, UiWorld,
 };
 use crate::{AppContext, Entity};
+use nana_ui_core::{SemanticColorMix, SemanticColorRole};
 
 fn checkbox_style() -> NodeStyle {
     checkbox_style_for(nana_ui_core::ControlSize::Medium)
@@ -941,6 +942,8 @@ impl crate::WidgetVisual for SwitchVisual {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_FAMILY)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_SWITCH)
             .union(nana_ui_core::ThemeDependencyMask::EFFECT)
     }
 
@@ -1036,95 +1039,46 @@ impl crate::WidgetVisual for SwitchVisual {
         let hint_bounds = ctx.content_part(LayoutPartKind::Hint);
         let palette = ctx.style_model;
         let (hovered, pressed, disabled) = ctx.world.widget_interaction_state(ctx.id);
-        let mix = |foreground: [f32; 4], background: [f32; 4], amount: f32| {
-            let amount = amount.clamp(0.0, 1.0);
-            std::array::from_fn(|channel| {
-                foreground[channel] * amount + background[channel] * (1.0 - amount)
-            })
+        let recipe = ctx.theme.recipes().switch();
+        let chrome = if self.checked { recipe.on } else { recipe.off };
+        let (track, edge) = if pressed {
+            (chrome.pressed_track, chrome.pressed_border)
+        } else if hovered {
+            (chrome.hover_track, chrome.hover_border)
+        } else {
+            (chrome.track, chrome.border)
         };
-        let fade = |mut color: [f32; 4]| {
+        let edge = if self.invalid {
+            Some(SemanticColorMix::role(SemanticColorRole::Danger))
+        } else if edge.is_none() && ctx.world.high_contrast() {
+            Some(SemanticColorMix::role(SemanticColorRole::Border))
+        } else {
+            edge
+        };
+        let paint = |mix: SemanticColorMix| {
+            let mut color = mix.resolve(palette).as_rgba_array();
             if disabled {
-                color[3] *= 0.55;
+                color[3] *= recipe.disabled_opacity;
             }
             color
         };
-        let track_background = fade(if self.checked {
-            if pressed {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::AccentStrong)
-                    .as_rgba_array()
-            } else {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Accent)
-                    .as_rgba_array()
-            }
-        } else {
-            mix(
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Hover)
-                    .as_rgba_array(),
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Background)
-                    .as_rgba_array(),
-                0.78,
-            )
-        });
-        let track_border = fade(if self.invalid {
-            palette
-                .color(nana_ui_core::SemanticColorRole::Danger)
-                .as_rgba_array()
-        } else if self.checked {
-            if hovered || pressed {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::AccentStrong)
-                    .as_rgba_array()
-            } else {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Accent)
-                    .as_rgba_array()
-            }
-        } else if hovered || pressed {
-            mix(
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Accent)
-                    .as_rgba_array(),
-                palette
-                    .color(nana_ui_core::SemanticColorRole::BorderStrong)
-                    .as_rgba_array(),
-                if pressed { 0.70 } else { 0.42 },
-            )
-        } else {
-            palette
-                .color(nana_ui_core::SemanticColorRole::BorderStrong)
-                .as_rgba_array()
-        });
-        let thumb_background = fade(if self.checked {
-            palette
-                .color(nana_ui_core::SemanticColorRole::AccentText)
-                .as_rgba_array()
-        } else {
-            mix(
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Faint)
-                    .as_rgba_array(),
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Background)
-                    .as_rgba_array(),
-                0.70,
-            )
-        });
+        let track_background = paint(track);
+        let track_border = edge.map(paint);
+        let thumb_background = paint(chrome.thumb);
         let border_width = ctx.theme.border().hairline;
         let inset = control.height * (3.0 / 16.0);
         let thumb_extent =
             (control.height * (10.0 / 16.0)).min((control.width - 2.0 * inset).max(0.0));
-        let travel = (control.width - 2.0 * inset - thumb_extent).max(0.0);
+        let thumb_width =
+            (thumb_extent * recipe.thumb_aspect).min((control.width - 2.0 * inset).max(0.0));
+        let travel = (control.width - 2.0 * inset - thumb_width).max(0.0);
         let rtl = ctx.style.direction == nana_ui_core::DirSpec::Rtl;
         let progress = self.thumb_progress.clamp(0.0, 1.0);
         let progress = if rtl { 1.0 - progress } else { progress };
         let thumb = crate::LayoutBox {
             x: control.x + inset + travel * progress,
             y: control.y + (control.height - thumb_extent) / 2.0,
-            width: thumb_extent,
+            width: thumb_width,
             height: thumb_extent,
         };
         let label_color = ctx.text_paint();
@@ -1192,7 +1146,7 @@ impl crate::WidgetVisual for SwitchVisual {
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: control,
                 fill: Some(track_background.into()),
-                border: Some((track_border.into(), border_width)),
+                border: track_border.map(|color| (color.into(), border_width)),
                 corner_radius: [control.height / 2.0; 4],
                 ..crate::WidgetQuad::default()
             }),
@@ -1202,7 +1156,7 @@ impl crate::WidgetVisual for SwitchVisual {
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: thumb,
                 fill: Some(thumb_background.into()),
-                corner_radius: [thumb_extent / 2.0; 4],
+                corner_radius: [thumb_extent.min(thumb_width) / 2.0; 4],
                 ..crate::WidgetQuad::default()
             }),
         );
@@ -1262,4 +1216,85 @@ pub(crate) fn switch_thumb_progress(world: &UiWorld, id: StableNodeId) -> f32 {
         .widget_visual_as::<SwitchVisual>(id)
         .unwrap()
         .thumb_progress
+}
+
+#[cfg(test)]
+mod switch_recipe_tests {
+    use super::*;
+    use crate::{DocumentId, LayoutViewport, Switch};
+    use nana_ui_core::{SwitchPaint, SwitchRecipe, ThemeDefinition};
+
+    fn recipe_quads(context: &AppContext, id: StableNodeId) -> Vec<(u64, crate::WidgetQuad)> {
+        context
+            .world()
+            .widget_paint(id)
+            .unwrap()
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::WidgetPaintOp::Quad(quad) => Some((op.slot, quad.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_switch_recipe_drives_track_edge_and_thumb() {
+        let document = DocumentId::new(1).unwrap();
+        let mut context = AppContext::new();
+        let switch = context
+            .create_component(document, Switch::new("Auto", false))
+            .unwrap();
+        let id = switch.stable_id();
+        let layout = |context: &mut AppContext| {
+            context
+                .layout_document(document, LayoutViewport::new(200.0, 60.0))
+                .unwrap();
+        };
+        layout(&mut context);
+        let quads = recipe_quads(&context, id);
+        assert!(quads[0].1.border.is_some());
+        assert_eq!(quads[1].1.rect.width, quads[1].1.rect.height);
+
+        let role = SemanticColorMix::role;
+        let recipe = SwitchRecipe {
+            off: SwitchPaint {
+                track: role(SemanticColorRole::Hover),
+                border: None,
+                thumb: role(SemanticColorRole::Faint),
+                ..SwitchRecipe::DEFAULT.off
+            },
+            thumb_aspect: 1.4,
+            disabled_opacity: 0.45,
+            ..SwitchRecipe::DEFAULT
+        };
+        context
+            .set_theme_definition(&ThemeDefinition::NANA_LIGHT.with_switch(recipe))
+            .unwrap();
+        layout(&mut context);
+        let palette = nana_ui_core::SemanticPalette::light();
+        let fill = |quads: &[(u64, crate::WidgetQuad)], index: usize| {
+            quads[index]
+                .1
+                .fill
+                .map(nana_ui_core::PaintColor::to_srgb)
+                .unwrap()
+        };
+        let quads = recipe_quads(&context, id);
+        assert!(quads[0].1.border.is_none());
+        assert_eq!(fill(&quads, 0), palette.hover.as_rgba_array());
+        assert_eq!(fill(&quads, 1), palette.faint.as_rgba_array());
+        let thumb = quads[1].1.rect;
+        assert!((thumb.width / thumb.height - 1.4).abs() < 0.001);
+
+        context
+            .update_component(switch, |switch, _| switch.disabled = true)
+            .unwrap();
+        let quads = recipe_quads(&context, id);
+        assert!((fill(&quads, 1)[3] - palette.faint.a * 0.45).abs() < 0.001);
+
+        // Without a fill to tell them apart, system high contrast outlines it.
+        context.set_high_contrast(true);
+        assert!(recipe_quads(&context, id)[0].1.border.is_some());
+    }
 }

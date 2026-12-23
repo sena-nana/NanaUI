@@ -350,6 +350,28 @@ impl UiWorld {
         })
     }
 
+    /// `child`'s box in its parent and the parent's size, or `None` when it
+    /// is laid out somewhere else. Reads nothing of the page.
+    pub(crate) fn placement_in_parent(
+        &self,
+        child: StableNodeId,
+    ) -> Option<(LayoutBox, StableNodeId, [f32; 2])> {
+        let parent = self.nodes.get(child)?.hierarchy.parent?;
+        let placed = match self.nodes.layout_frame(child) {
+            crate::LayoutFrame::Parent => true,
+            crate::LayoutFrame::Block(block) => block == parent,
+            crate::LayoutFrame::Page => false,
+        };
+        placed.then(|| {
+            let outer = self.nodes.local_layout(parent);
+            (
+                self.nodes.local_layout(child),
+                parent,
+                [outer.width, outer.height],
+            )
+        })
+    }
+
     pub(crate) fn slot_box_in_frame(
         &self,
         owner: StableNodeId,
