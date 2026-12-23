@@ -1,10 +1,10 @@
 ---
-title: The 35-crate coverage matrix
+title: The 36-crate coverage matrix
 ---
 
-# 35-crate coverage matrix: which chapter covers each crate
+# 36-crate coverage matrix: which chapter covers each crate
 
-This page is the complete lookup ledger for the [Modules](/learn/) section: for all **35** crates under `crates/` (34 workspace members plus standalone `nana-icons-tabler`), it records responsibility, dependency direction, primary chapter, and key entry points. The dependency map matches [Modules and layers](/learn/modules-and-layers).
+This page is the complete lookup ledger for the [Modules](/learn/) section: for all **36** crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`), it records responsibility, dependency direction, primary chapter, and key entry points. The dependency map matches [Modules and layers](/learn/modules-and-layers).
 
 ```mermaid
 flowchart LR
@@ -42,7 +42,7 @@ flowchart LR
 | Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
 | --- | --- | --- | --- |
 | `nana-text` | The only text measurement, OpenType shaping, line breaking, glyph placement, and rasterization engine | In: core; optional svg-raster | [Text engine](/learn/text-engine) · `TextEngine`, `TextLayout`, `nana_text::raster` |
-| `nana-ui-css` | The only CSS parser, selector matcher, cascade, and Style Op generator | In: core; consumed at build time by view-codegen | [CSS engine](/learn/css-engine) · `parse_stylesheet`, `compile_declarations` |
+| `nana-ui-css` | The only CSS parser, selector matcher, cascade, and Style Op generator | In: core; out to build-time view-codegen, and template | [CSS engine](/learn/css-engine) · `parse_stylesheet`, `compile_declarations` |
 | `nana-ui-input` | Canonical input events, sequencing, bounded endpoints, and host-service contracts | In: core, diagnostics | [Input path](/learn/runtime-input) · `CanonicalInputEvent`, `HostServices` |
 | `nana-gpu` | Backend-neutral `GpuContext`, `FrameContext`, texture, generation, and submission contracts | In: diagnostics; out to renderer, hosts, frame-exchange | [GPU and frames](/learn/gpu-frame) · `GpuContext`, `FrameContext`, `GpuTexture` |
 | `nana-frame-exchange` | Bounded latest-frame exchange and leases across threads; owns neither device nor submission | In: gpu | [GPU and frames](/learn/gpu-frame) · `FrameExchange`, `FrameLease` |
@@ -51,7 +51,7 @@ flowchart LR
 | `nana-path` | Pure `std` path normalization, lexical cleanup, and read-only display-text contracts | In: no workspace dependency | [Windows and platforms](/learn/window-platform) · path cleanup, `PathText` display contract |
 | `nana-diagnostics` | Low-overhead structured events, metrics, faults, flight recorder, and `.nlog` | In: no workspace dependency; consumed by every layer | [Diagnostics](/reference/diagnostics) · `event!`, `metric!`, `fault!`, `span!` |
 
-## 3. Authoring toolchain (4)
+## 3. Authoring toolchain (5)
 
 | Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
 | --- | --- | --- | --- |
@@ -59,6 +59,7 @@ flowchart LR
 | `nana-ui-view-codegen` | Expands template element trees into view calls and compiles styles at build time | In: core, css, view-schema | [Authoring toolchain](/learn/toolchain) · `expand`, `compile_styles` |
 | `nana-ui-view-macros` | `view!`, `css!`, `stylesheet!`, `#[component]`, and `#[derive(Store)]` | In: view-codegen | [Reactive view](/reference/reactive-view) · proc-macro entry points |
 | `nana-ui-sfc` | Compiles `.vue` single-file components with Rust scripts into view functions | In: view-codegen | [Authoring toolchain](/learn/toolchain) · `Compiler`, `component()` |
+| `nana-ui-template` | Loads code-free `.vue` templates at run time and shows them as controls, within the host's allow list | In: core, css, runtime; linked only by hosts that need it | [Reactive view](/reference/reactive-view#templates-loaded-at-run-time) · `Template`, `AllowList`, `Instance` |
 
 ## 4. Rich content and assets (8)
 
@@ -82,7 +83,7 @@ flowchart LR
 
 ## Coverage totals
 
-The five groups contain `12 + 9 + 4 + 8 + 2 = 35` crates, covering all 35 crates under `crates/` (34 workspace members plus standalone `nana-icons-tabler`) at 100%.
+The five groups contain `12 + 9 + 5 + 8 + 2 = 36` crates, covering all 36 crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`) at 100%.
 
 ## Continue reading
 

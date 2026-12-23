@@ -87,7 +87,7 @@ view! {
 ## 给学习者的两个观察点
 
 1. **找汇合点比找分岔点更重要**：两条入口在 `UiMutation` / `UiWorld` 完全汇合，因此只要掌握一遍保留树 API，两条路径的内部行为就全部贯通。
-2. **CSS 只在构建时解析**：同一个引擎（`nana-ui-css`），由 `view-codegen` 在构建期为 `css!`、`stylesheet!` 与 `.vue` 的 `<style>` 调用；运行时只接收 Style Model 数据。
+2. **CSS 只在构建时解析**：同一个引擎（`nana-ui-css`），由 `view-codegen` 在构建期为 `css!`、`stylesheet!` 与 `.vue` 的 `<style>` 调用；运行时只接收 Style Model 数据。插件或用户提供的模板是另一回事：宿主可以链接 `nana-ui-template`，在运行时解析它们，见 [运行时装载的模板](/reference/reactive-view#运行时装载的模板)。
 
 ## 接着读
 

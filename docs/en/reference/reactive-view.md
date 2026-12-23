@@ -596,6 +596,25 @@ Each component's signals (reads, writes, passed out, folded or not) and each bin
 
 Static dependencies are currently **only verified in debug. They are not used to skip runtime tracking**: rerunning a node whose "value did not change" costs about 70 ns in total. Dependency tracking is only part of that. Release correctness is not staked on a token scan. The tests of `examples/reactive-sfc` assert that the number of verification failures is 0.
 
+### Templates loaded at run time
+
+The `.vue` files above are compiled at build time and ship with the application. A template from a plugin or a user does not exist yet at that point; a separate crate, `nana-ui-template`, loads it while the application runs. It is not part of the `nana-ui` facade: a host that needs it adds the dependency.
+
+Only the notation is alike. A run-time template **holds no code**: no `<script>`, no events, no `v-model`, and its expressions are limited to fields, indexes, literals, `!`, comparison, `&&`, `||`, `? :`, `+ - * /` and the formatters the host registers. Its data is one `serde_json::Value`, not signals. The host lists the data names, components, attributes and style variables a template may use; anything else is an error at parse time, with line and column.
+
+```rust
+let mut allow = AllowList::new();
+allow.data("asset")?;
+allow.variable("--text", "theme(text)")?;
+
+let template = Template::parse(&source, &Limits::default(), &allow)?;
+let mounted = template.mount(cx, parent, json!({ "asset": { "name": "Cover" } }))?;
+mounted.update(json!({ "asset": { "name": "New cover" } }))?;
+mounted.unmount(cx)?;
+```
+
+Any number of instances share one parse. The styles apply to the template alone, follow theme switches, and leave nothing behind once the last instance and the template are released. Do not use it for an application's own views: its expressions are evaluated again whenever the data changes, so updates are somewhat slower than with `view!`; fewer styles are available; and a misspelt field name just gives nothing. The [crate's README](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.md) lists everything a template may hold, and the limits.
+
 ## Control-level tree shaking (on-demand registration)
 
 `AppContext::new()` and `RuntimeDocument::new(document)` use on-demand registration by default: they no longer pre-register tag-based binder or reprojection tables for all built-in controls, and no compile-time `BuiltinComponents::Typed` / `ApplicationState::BUILTINS` switch is needed:

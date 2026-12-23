@@ -4,7 +4,7 @@ title: Reading the Code
 
 # Reading the Code
 
-This chapter answers a practical question: **faced with a repository of 35 crates under `crates/` (34 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
+This chapter answers a practical question: **faced with a repository of 36 crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ Before diving into source files thousands of lines long, spend 20 minutes buildi
 | 1 | `AGENTS.md` (repository root) | The most condensed form of the repository's architecture contracts: the single product path, supporting boundaries, and the nine non-negotiable red lines |
 | 2 | [`docs/reference/how-it-works.md`](/reference/how-it-works) | The core runtime model: one retained tree, the host owns the GPU, the 8-step lifecycle of a frame |
 | 3 | [`docs/reference/architecture.md`](/reference/architecture) | Crate boundaries, the Motion IR routing table, and the ownership table for global objects |
-| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 35 crates and an actual reading of the 142 normal dependency edges |
+| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 36 crates and an actual reading of the 146 normal dependency edges |
 | 5 | [Contracts and Invariants](/learn/contracts-and-invariants) | The design rationale behind the nine non-negotiable contracts, with read-only verification commands |
 
 Keep `AGENTS.md` at hand while reading the source. Nearly every design in the repository of the "why is this done in two steps, why not just pass the handle" kind ultimately maps to one of its non-negotiable contracts.
@@ -35,9 +35,9 @@ Keep `AGENTS.md` at hand while reading the source. Nearly every design in the re
 
 ```text
 NanaUI/
-├── Cargo.toml                  Workspace root manifest: 34 framework crate members + tools + platform + examples + fork tests
+├── Cargo.toml                  Workspace root manifest: 35 framework crate members + tools + platform + examples + fork tests
 ├── AGENTS.md                   Architecture contracts and development rules (the most important root document)
-├── crates/                     All 35 framework crates (34 members + nana-icons-tabler; full table at /learn/coverage-matrix)
+├── crates/                     All 36 framework crates (35 members + nana-icons-tabler; full table at /learn/coverage-matrix)
 ├── examples/                   7 workspace example packages (gallery, task workbench, SFC, and acceptance fixtures)
 ├── crates/nana-ui/examples/    30 single-file minimal topic examples (counter, GPU view, transparent window, Splash, accessibility, and more)
 ├── docs/                       VitePress docs site source (including the :::api dual-authoring check script)
@@ -109,5 +109,5 @@ After reading this section, use these three questions as a quick self-check (the
 ## Read next
 
 - [End-to-End Data Flow](/learn/flows): four complete paths that tie all subsystems together
-- [35-Crate Coverage Matrix](/learn/coverage-matrix): four-point quick reference for all 35 crates under `crates/`
+- [36-Crate Coverage Matrix](/learn/coverage-matrix): four-point quick reference for all 36 crates under `crates/`
 - [Evidence Checklist](/learn/evidence-checklist): verify every architecture claim yourself with read-only commands

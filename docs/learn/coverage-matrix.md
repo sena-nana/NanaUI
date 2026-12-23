@@ -1,10 +1,10 @@
 ---
-title: 35 crate 覆盖矩阵
+title: 36 crate 覆盖矩阵
 ---
 
-# 35 Crate 覆盖矩阵：每个 Crate 在哪一章、查什么
+# 36 Crate 覆盖矩阵：每个 Crate 在哪一章、查什么
 
-本页是 [模块](/learn/) 板块的全量检索底账：`crates/` 下全部 **35** 个 crate（34 个工作区成员 + 独立图标包 `nana-icons-tabler`）逐一给出职责、依赖方向、归属章节和关键入口。依赖关系与 [模块与分层](/learn/modules-and-layers) 一致。
+本页是 [模块](/learn/) 板块的全量检索底账：`crates/` 下全部 **36** 个 crate（35 个工作区成员 + 独立图标包 `nana-icons-tabler`）逐一给出职责、依赖方向、归属章节和关键入口。依赖关系与 [模块与分层](/learn/modules-and-layers) 一致。
 
 ```mermaid
 flowchart LR
@@ -42,7 +42,7 @@ flowchart LR
 | Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
 | --- | --- | --- | --- |
 | `nana-text` | 唯一文本测量、OpenType 整形、折行、字形定位与栅格化 | 入：core；可选 svg-raster | [文本引擎](/learn/text-engine) · `TextEngine`、`TextLayout`、`nana_text::raster` |
-| `nana-ui-css` | 唯一 CSS 解析、选择器、级联与 Style Op 生成器 | 入：core；只被构建期 view-codegen 消费 | [CSS 引擎](/learn/css-engine) · `parse_stylesheet`、`compile_declarations` |
+| `nana-ui-css` | 唯一 CSS 解析、选择器、级联与 Style Op 生成器 | 入：core；出：构建期 view-codegen、template | [CSS 引擎](/learn/css-engine) · `parse_stylesheet`、`compile_declarations` |
 | `nana-ui-input` | 规范输入事件、序列化、有界端点与宿主服务合同 | 入：core、diagnostics | [输入链路](/learn/runtime-input) · `CanonicalInputEvent`、`HostServices` |
 | `nana-gpu` | 与后端无关的 `GpuContext`、`FrameContext`、纹理和提交合同 | 入：diagnostics；出：renderer、host、frame-exchange | [GPU 与帧](/learn/gpu-frame) · `GpuContext`、`FrameContext`、`GpuTexture` |
 | `nana-frame-exchange` | 跨线程有界最新帧交换与租约，不拥有设备或提交权 | 入：gpu | [GPU 与帧](/learn/gpu-frame) · `FrameExchange`、`FrameLease` |
@@ -51,7 +51,7 @@ flowchart LR
 | `nana-path` | 纯 `std` 路径规范化、词法清理与只读展示文本合同 | 入：零工作区依赖 | [窗口与平台](/learn/window-platform) · 路径清理、`PathText` 展示合同 |
 | `nana-diagnostics` | 低开销结构化事件、指标、故障、飞行记录与 `.nlog` | 入：零工作区依赖；被各层消费 | [诊断](/reference/diagnostics) · `event!`、`metric!`、`fault!`、`span!` |
 
-## 3. 作者工具链（4）
+## 3. 作者工具链（5）
 
 | Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
 | --- | --- | --- | --- |
@@ -59,6 +59,7 @@ flowchart LR
 | `nana-ui-view-codegen` | 把模板元素树展开为视图调用，并在构建期编译样式 | 入：core、css、view-schema | [作者工具链](/learn/toolchain) · `expand`、`compile_styles` |
 | `nana-ui-view-macros` | `view!`、`css!`、`stylesheet!`、`#[component]` 与 `#[derive(Store)]` | 入：view-codegen | [响应式视图](/reference/reactive-view) · 过程宏入口 |
 | `nana-ui-sfc` | 把 Rust 脚本 `.vue` 单文件组件编译成视图函数 | 入：view-codegen | [作者工具链](/learn/toolchain) · `Compiler`、`component()` |
+| `nana-ui-template` | 运行时装载不含代码的 `.vue` 模板，按宿主的允许清单显示成控件 | 入：core、css、runtime；只由需要它的宿主链接 | [声明式视图](/reference/reactive-view#运行时装载的模板) · `Template`、`AllowList`、`Instance` |
 
 ## 4. 富内容与资源（8）
 
@@ -82,7 +83,7 @@ flowchart LR
 
 ## 覆盖统计
 
-五组分别为 `12 + 9 + 4 + 8 + 2 = 35`，100% 覆盖 `crates/` 下的全部 35 个 crate，即 34 个工作区成员与独立 `nana-icons-tabler`。
+五组分别为 `12 + 9 + 5 + 8 + 2 = 36`，100% 覆盖 `crates/` 下的全部 36 个 crate，即 35 个工作区成员与独立 `nana-icons-tabler`。
 
 ## 延伸阅读
 

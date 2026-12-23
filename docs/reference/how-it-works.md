@@ -124,7 +124,7 @@ Rust 声明式视图 / create_component ──┐
 .vue 方言（构建期编译成 Rust）      ─┴─► Style Model ─► UiWorld ─► UiScene ─► SceneWgpuPainter
 ```
 
-Rust 控件、`view!` 与 `.vue` 方言写出的界面，全部写入同一套 Style Model（Tokens + Semantics + Layout）并汇入同一棵 `UiWorld`。全框架只有一个 CSS 引擎 `nana-ui-css`：`.vue` 编译器、Rust `view!` 的 `<style>`、`stylesheet!` 与 `css!` 在构建时调用它并编译为 Style Model 补丁数据。
+Rust 控件、`view!` 与 `.vue` 方言写出的界面，全部写入同一套 Style Model（Tokens + Semantics + Layout）并汇入同一棵 `UiWorld`。全框架只有一个 CSS 引擎 `nana-ui-css`：`.vue` 编译器、Rust `view!` 的 `<style>`、`stylesheet!` 与 `css!` 在构建时调用它并编译为 Style Model 补丁数据；只有宿主自行链接的 `nana-ui-template` 会在运行时调用它，用来装载插件或用户提供的模板。
 
 NanaUI **没有整窗 WebView 壳**。若业务确实需要在窗口局部嵌入真实网页，只能使用显式的宿主原生例外 `runtime::BrowserView`（Runtime 节点负责布局、无障碍与生命周期，宿主管理原生 `WKWebView` 子视图，当前仅支持 macOS，且不进入离屏截图）。
 

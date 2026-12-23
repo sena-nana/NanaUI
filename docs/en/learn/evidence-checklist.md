@@ -27,7 +27,7 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 # How to read it: walk dependencies[] of every member package; an entry whose path falls inside crates/ and whose kind is empty (normal) is one normal dependency edge
 ```
 
-**Current reading**: the 34 root-workspace crates under `crates/` declare **141 normal path-dependency edges** (including optional dependencies); the standalone `nana-icons-tabler → nana-ui-core` edge adds one more, for **142 total**, all strictly forward and acyclic. Core mainline: `nana-ui-core` depends only on `nana-diagnostics`; `nana-ui-runtime` depends on `{core, text, input, scene-ir, view-schema, diagnostics}` plus optional `view-macros`; `nana-ui-scene` depends only on `{core, scene-ir, diagnostics}` and no longer on Runtime, chart models, or WGPU; `nana-ui-renderer` sits above Scene, `nana-ui-host-desktop` integrates windows and AccessKit, and `nana-ui` is only a facade. Test-only `dev-dependencies` are excluded from product edges; see [Modules and layers](/learn/modules-and-layers) for the full list.
+**Current reading**: the 35 root-workspace crates under `crates/` declare **145 normal path-dependency edges** (including optional dependencies); the standalone `nana-icons-tabler → nana-ui-core` edge adds one more, for **146 total**, all strictly forward and acyclic. Core mainline: `nana-ui-core` depends only on `nana-diagnostics`; `nana-ui-runtime` depends on `{core, text, input, scene-ir, view-schema, diagnostics}` plus optional `view-macros`; `nana-ui-scene` depends only on `{core, scene-ir, diagnostics}` and no longer on Runtime, chart models, or WGPU; `nana-ui-renderer` sits above Scene, `nana-ui-host-desktop` integrates windows and AccessKit, and `nana-ui` is only a facade. Test-only `dev-dependencies` are excluded from product edges; see [Modules and layers](/learn/modules-and-layers) for the full list.
 
 ### A2. No product-spine crate depends on the CSS engine
 
@@ -35,7 +35,7 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 rg "nana-ui-css" crates/nana-ui-core/Cargo.toml crates/nana-ui-runtime/Cargo.toml crates/nana-ui-scene-ir/Cargo.toml crates/nana-ui-scene/Cargo.toml crates/nana-ui-renderer/Cargo.toml crates/nana-ui-host-desktop/Cargo.toml crates/nana-ui/Cargo.toml
 ```
 
-**Current reading**: `0` hits. The only consumer of `nana-ui-css` inside `crates/` is `nana-ui-view-codegen` (build time); see B1.
+**Current reading**: `0` hits. The consumers of `nana-ui-css` inside `crates/` are `nana-ui-view-codegen` (build time) and `nana-ui-template` (templates loaded at run time); see B1.
 
 ## B. Inventory of single authoritative implementations
 
@@ -44,7 +44,7 @@ rg "nana-ui-css" crates/nana-ui-core/Cargo.toml crates/nana-ui-runtime/Cargo.tom
 ```powershell
 cargo tree -p nana-ui-css --depth 1                          # css -> core only, zero external deps, no retained-tree dependency
 rg -i "selector|cascade" crates/nana-ui-runtime/src -g '!tests'  # every hit is a comment/doc/ICU selectordinal
-rg "nana_ui_css" crates/*/src                                # only view-codegen (build time)
+rg "nana_ui_css" crates/*/src                                # view-codegen (build time) and template (run-time templates)
 ```
 
 **Current reading**: the module docs at `crates/nana-ui-runtime/src/view/style.rs` state `"No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it"`; `nana-ui-core` has no stylesheet parser, selector matching or cascade implementation (it only provides single-value enum keyword parsing, the `calc()` AST and the `--nana-*` semantic color token name mapping in `box_layout/mod.rs` / `geometry.rs` / `style_model.rs`); `nana-ui-scene` has a single benchmark comment; `nana-ui` has `0` hits.
@@ -90,5 +90,5 @@ rg "fn redraw" crates/nana-ui-host-desktop/src/scene_host/present.rs      # loca
 ## Read next
 
 - [Contracts and invariants](/learn/contracts-and-invariants): why the nine core contracts are designed this way and what violating them costs
-- [Modules and layers](/learn/modules-and-layers): the full list of 142 normal dependency edges and the layered diagram
-- [35-crate coverage matrix](/learn/coverage-matrix): the four-part quick-reference table for each crate
+- [Modules and layers](/learn/modules-and-layers): the full list of 146 normal dependency edges and the layered diagram
+- [36-crate coverage matrix](/learn/coverage-matrix): the four-part quick-reference table for each crate

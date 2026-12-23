@@ -8,7 +8,8 @@
 //! Build-time compilers (`nana-ui-view-codegen`, `nana-ui-sfc`, `css!`, `view!`)
 //! run this crate at compile time and emit pure Rust [`nana_ui_core`] data so
 //! CSS parsing never enters `nana-ui-core`, `nana-ui-runtime`, `nana-ui-scene`,
-//! or `nana-ui`.
+//! or `nana-ui`. `nana-ui-template` alone runs it in a shipped application,
+//! for templates a plugin or a user supplies.
 
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::type_complexity)]

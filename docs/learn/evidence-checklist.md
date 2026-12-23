@@ -27,7 +27,7 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 # 读法：遍历每个成员包的 dependencies[]，凡 path 落在 crates/ 内且 kind 为空（normal）的即一条普通依赖边
 ```
 
-**当前读数**：`crates/` 下 34 个工作区 crate 之间声明 **141 条普通路径依赖边**（含可选依赖），独立工作区 `nana-icons-tabler → nana-ui-core` 再加 1 条，共 **142 条**，全部严格前向且无环。核心主线：`nana-ui-core` 只依赖 `nana-diagnostics`；`nana-ui-runtime` 依赖 `{core, text, input, scene-ir, view-schema, diagnostics}` 与可选 `view-macros`；`nana-ui-scene` 只依赖 `{core, scene-ir, diagnostics}`，不再依赖 Runtime、图表模型或 WGPU；`nana-ui-renderer` 位于 Scene 之上，`nana-ui-host-desktop` 再集成窗口与 AccessKit；`nana-ui` 只做门面转发。测试专用 `dev-dependencies` 不计入产品边，完整清单见 [模块与分层](/learn/modules-and-layers)。
+**当前读数**：`crates/` 下 35 个工作区 crate 之间声明 **145 条普通路径依赖边**（含可选依赖），独立工作区 `nana-icons-tabler → nana-ui-core` 再加 1 条，共 **146 条**，全部严格前向且无环。核心主线：`nana-ui-core` 只依赖 `nana-diagnostics`；`nana-ui-runtime` 依赖 `{core, text, input, scene-ir, view-schema, diagnostics}` 与可选 `view-macros`；`nana-ui-scene` 只依赖 `{core, scene-ir, diagnostics}`，不再依赖 Runtime、图表模型或 WGPU；`nana-ui-renderer` 位于 Scene 之上，`nana-ui-host-desktop` 再集成窗口与 AccessKit；`nana-ui` 只做门面转发。测试专用 `dev-dependencies` 不计入产品边，完整清单见 [模块与分层](/learn/modules-and-layers)。
 
 ### A2. 产品主线 crate 均不依赖 CSS 引擎
 
@@ -35,7 +35,7 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 rg "nana-ui-css" crates/nana-ui-core/Cargo.toml crates/nana-ui-runtime/Cargo.toml crates/nana-ui-scene-ir/Cargo.toml crates/nana-ui-scene/Cargo.toml crates/nana-ui-renderer/Cargo.toml crates/nana-ui-host-desktop/Cargo.toml crates/nana-ui/Cargo.toml
 ```
 
-**当前读数**：`0` 命中。`nana-ui-css` 在 `crates/` 内的消费者仅有 `nana-ui-view-codegen`（构建期），详见 B1。
+**当前读数**：`0` 命中。`nana-ui-css` 在 `crates/` 内的消费者只有 `nana-ui-view-codegen`（构建期）和 `nana-ui-template`（运行时装载的模板），详见 B1。
 
 ## B. 唯一权威实现清单
 
@@ -44,7 +44,7 @@ rg "nana-ui-css" crates/nana-ui-core/Cargo.toml crates/nana-ui-runtime/Cargo.tom
 ```powershell
 cargo tree -p nana-ui-css --depth 1                          # css -> 仅 core，零外部依赖，无保留树依赖
 rg -i "selector|cascade" crates/nana-ui-runtime/src -g '!tests'  # 命中均为注释/文档/ICU selectordinal
-rg "nana_ui_css" crates/*/src                                # 仅 view-codegen（构建期）
+rg "nana_ui_css" crates/*/src                                # view-codegen（构建期）与 template（运行时模板）
 ```
 
 **当前读数**：`crates/nana-ui-runtime/src/view/style.rs` 模块文档写明 `"No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it"`；`nana-ui-core` 无样式表解析器、选择器匹配或级联实现（仅在 `box_layout/mod.rs` / `geometry.rs` / `style_model.rs` 中提供单值枚举关键字解析、`calc()` AST 与 `--nana-*` 语义色令牌名映射）；`nana-ui-scene` 仅一处基准测试注释；`nana-ui` 为 `0` 命中。
@@ -90,5 +90,5 @@ rg "fn redraw" crates/nana-ui-host-desktop/src/scene_host/present.rs      # 定�
 ## 接着读
 
 - [合同与不变量](/learn/contracts-and-invariants)：九条核心合同的设计缘由与违反后果
-- [模块与分层](/learn/modules-and-layers)：142 条普通依赖边全量清单与分层图
-- [35 crate 覆盖矩阵](/learn/coverage-matrix)：每个 crate 的四要素速查表
+- [模块与分层](/learn/modules-and-layers)：146 条普通依赖边全量清单与分层图
+- [36 crate 覆盖矩阵](/learn/coverage-matrix)：每个 crate 的四要素速查表

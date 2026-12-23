@@ -31,11 +31,12 @@ flowchart LR
 
 ## Dependencies and neighbors
 
-The sole normal dependency of `crates/nana-ui-css/Cargo.toml` is **`nana-ui-core`** (zero external dependencies), making it a clean layer-2 crate. Its only direct framework consumer is build-time `nana-ui-view-codegen` (plus the dev-only hot-reload path), and the parity tool `tools/css-parity` depends on it directly:
+The sole normal dependency of `crates/nana-ui-css/Cargo.toml` is **`nana-ui-core`** (zero external dependencies), making it a clean layer-2 crate. Its direct framework consumers are build-time `nana-ui-view-codegen` (plus the dev-only hot-reload path) and run-time `nana-ui-template`, and the parity tool `tools/css-parity` depends on it directly:
 
 | Consumer crate | When it consumes | Specific responsibility |
 | --- | --- | --- |
 | `nana-ui-view-codegen` | **Application build time** | Parses and cascades stylesheets for `view!`, `stylesheet!`, `css!`, and `.vue`, using `nana-ui-css`'s exhaustive codegen to emit static `StylePatch`, `SheetMediaQuery`, `FontFaceRule`, and motion data; in dev hot-reload mode emits `HotStylePatch::from_ops(ops)` |
+| `nana-ui-template` | **Application run time** | Parses the styles of templates a plugin or a user supplies: screens selectors, properties and values against its own list, turns the rest into `StyleOp`s with `compile_declarations`, and writes them into `LayoutStyle`s the template owns; no `Sheet` is involved and nothing stays once the template is released |
 | `tools/css-parity` | **Parity verification** | Maps CSS text across 158 fixtures onto `LayoutStyle` via `apply_css_text` / `compile_inline_css`, feeds it to `RuntimeLayoutEngine::layout_style_tree`, and compares geometry boxes |
 
 ## Key types and data

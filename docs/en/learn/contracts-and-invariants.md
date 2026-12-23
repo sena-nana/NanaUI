@@ -43,7 +43,7 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 - **Readings from the current repository**:
   - Searching `nana-ui-runtime` for `specificity | Selector | cascade | stylesheet | CssParser | tokenizer`: every hit is a comment, a test event name, or `view/style.rs` consuming the build-time compiled `Sheet` / `StylePatch` (its module header states explicitly: "No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it").
   - Searching `nana-ui-core`: only `SemanticColorRole::from_css_token_name` (mapping `--nana-*` variable names to semantic roles) and single-value keyword parsing; no stylesheet parser.
-  - Reading the dependency graph: the only direct consumer of `nana-ui-css` inside `crates/` is `nana-ui-view-codegen` (build time).
+  - Reading the dependency graph: the direct consumers of `nana-ui-css` inside `crates/` are `nana-ui-view-codegen` (build time) and `nana-ui-template` (code-free templates loaded at run time, linked by hosts that choose to).
 
 ## Contract three: input routing has one consumer (`AppContext::route_input`)
 
@@ -99,6 +99,6 @@ Contracts one through nine all point to the same architecture review question:
 
 ## Read next
 
-- [Modules and layers](/learn/modules-and-layers): a full reading of the dependency graph of 35 crates
+- [Modules and layers](/learn/modules-and-layers): a full reading of the dependency graph of 36 crates
 - [Authoring paths](/learn/authoring-paths): how the two authoring paths flow into the same tree
 - [Evidence checklist](/learn/evidence-checklist): automated recheck commands for the nine contracts

@@ -124,7 +124,7 @@ Rust declarative views / create_component ──┐
 .vue dialect (compiled to Rust at build time) ─┴─► Style Model ─► UiWorld ─► UiScene ─► SceneWgpuPainter
 ```
 
-UI written with Rust controls, `view!`, and the `.vue` dialect all writes into the same Style Model (Tokens + Semantics + Layout) and flows into the same `UiWorld`. The whole framework has only one CSS engine, `nana-ui-css`: the `.vue` compiler, the `<style>` of Rust `view!`, `stylesheet!`, and `css!` call it at build time and compile to Style Model patch data.
+UI written with Rust controls, `view!`, and the `.vue` dialect all writes into the same Style Model (Tokens + Semantics + Layout) and flows into the same `UiWorld`. The whole framework has only one CSS engine, `nana-ui-css`: the `.vue` compiler, the `<style>` of Rust `view!`, `stylesheet!`, and `css!` call it at build time and compile to Style Model patch data. Only `nana-ui-template`, which a host links by choice, calls it at run time, to load templates a plugin or a user supplies.
 
 NanaUI **has no full-window WebView shell**. If an application truly needs to embed a real web page in part of a window, the only option is the explicit host-native exception `runtime::BrowserView` (the Runtime node owns layout, accessibility, and lifecycle, while the host manages the native `WKWebView` child view; currently macOS only, and it does not appear in offscreen screenshots).
 

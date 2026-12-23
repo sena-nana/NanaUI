@@ -56,7 +56,7 @@ flowchart LR
 | 模块 | 唯一权威 | 消费方 | 深入阅读 |
 | --- | --- | --- | --- |
 | `nana-text` | 字体匹配、OpenType 整形、行布局、字形落位 | Runtime 测量、Painter 绘制 | [文本引擎](/learn/text-engine) |
-| `nana-ui-css` | CSS 解析、选择器匹配、级联和 Style Model 映射 | 仅构建期 `view-codegen` | [CSS 引擎](/learn/css-engine) |
+| `nana-ui-css` | CSS 解析、选择器匹配、级联和 Style Model 映射 | 构建期 `view-codegen`、运行时的 `nana-ui-template` | [CSS 引擎](/learn/css-engine) |
 | `nana-ui-input` | 规范输入事件、序列器、端点和 `HostServices` | Runtime 的唯一输入路由 | [输入链路](/learn/runtime-input) |
 | `nana-gpu` | `GpuContext`、`FrameContext`、`GpuTexture` | 宿主、Painter、帧交换 | [GPU 与帧](/learn/gpu-frame) |
 | `nana-frame-exchange` | 有界最新帧池、跨线程租约与载荷 | 独立 GPU 生产者、窗口侧绑定 | [GPU 与帧](/learn/gpu-frame) |
@@ -79,6 +79,7 @@ flowchart LR
 - [作者入口](/learn/authoring-paths)：Rust 与 `.vue` 两条写法在哪里汇合。
 - [编译工具链](/learn/toolchain)：schema、codegen、宏和 SFC 编译器各自负责什么。
 - `nana-ui-view-schema`、`nana-ui-view-codegen`、`nana-ui-view-macros`、`nana-ui-sfc` 都只服务构建期，不进入产品运行时。
+- `nana-ui-template` 是例外：它在运行时装载不含代码的 `.vue`，只由需要它的宿主链接。
 
 ### 平台、窗口与宿主
 
@@ -92,7 +93,7 @@ flowchart LR
 - `nana-svg-raster`、`nana-icons-tabler`、`nana-ui-viewport3d` 提供可选的资产与 3D 能力。
 - `nana-package` 是资源包的运行时读侧；`nana-packager` 是构建期写侧和校验 CLI。
 - `nana-ui-dev`、`nana-ui-devtools` 只服务开发期热重载、无头验证和诊断，不成为产品 UI 的壳。
-- 逐项职责见 [外围 crate](/learn/supporting-crates) 与 [35 crate 覆盖矩阵](/learn/coverage-matrix)。
+- 逐项职责见 [外围 crate](/learn/supporting-crates) 与 [36 crate 覆盖矩阵](/learn/coverage-matrix)。
 
 ## 文档分工
 
@@ -100,7 +101,7 @@ flowchart LR
 | --- | --- | --- |
 | [指南](/guide/introduction) | 应用开发者 | 怎么写界面、状态、样式和打包配置 |
 | [组件](/components/) | 应用开发者 | 每个内置控件接受什么、发出什么、归谁持有状态 |
-| **模块（本板块）** | 框架贡献者与进阶读者 | 35 个 crate 的边界、内部流程和跨层数据流 |
+| **模块（本板块）** | 框架贡献者与进阶读者 | 36 个 crate 的边界、内部流程和跨层数据流 |
 | [运行原理](/architecture/) | 应用开发者 | 用较短篇幅理解一帧、GPU、文本和窗口 |
 | [参考](/reference/how-it-works) | 所有人 | 精确 API、边界合同、预算和验证要求 |
 
@@ -109,7 +110,7 @@ flowchart LR
 <div class="next-steps">
   <a class="next-step" href="/learn/modules-and-layers">
     <p class="next-step-link">模块与分层</p>
-    <p class="next-step-caption">查看 35 个 crate 的依赖层级和 142 条普通依赖边。</p>
+    <p class="next-step-caption">查看 36 个 crate 的依赖层级和 146 条普通依赖边。</p>
   </a>
   <a class="next-step" href="/learn/flows">
     <p class="next-step-link">端到端数据流</p>

@@ -56,7 +56,7 @@ flowchart LR
 | Module | Single authority | Consumer | Deep dive |
 | --- | --- | --- | --- |
 | `nana-text` | Font matching, OpenType shaping, line layout, glyph placement | Runtime measurement, painter drawing | [Text engine](/learn/text-engine) |
-| `nana-ui-css` | CSS syntax, selectors, cascade, Style Model mapping | Build-time `view-codegen` only | [CSS engine](/learn/css-engine) |
+| `nana-ui-css` | CSS syntax, selectors, cascade, Style Model mapping | Build-time `view-codegen`, and `nana-ui-template` at run time | [CSS engine](/learn/css-engine) |
 | `nana-ui-input` | Canonical events, sequencing, endpoints, `HostServices` | Runtime's single input router | [Input pipeline](/learn/runtime-input) |
 | `nana-gpu` | `GpuContext`, `FrameContext`, `GpuTexture` | Host, painter, frame exchange | [GPU and frames](/learn/gpu-frame) |
 | `nana-frame-exchange` | Bounded latest-frame pool, cross-thread leases and payloads | GPU producers, window bindings | [GPU and frames](/learn/gpu-frame) |
@@ -79,6 +79,7 @@ flowchart LR
 - [Authoring paths](/learn/authoring-paths): where Rust and `.vue` authoring meet.
 - [Compiler toolchain](/learn/toolchain): the separate jobs of schema, codegen, macros, and the SFC compiler.
 - `nana-ui-view-schema`, `nana-ui-view-codegen`, `nana-ui-view-macros`, and `nana-ui-sfc` exist at build time and do not become runtime authorities.
+- `nana-ui-template` is the exception: it loads code-free `.vue` files at run time, and only hosts that need it link it.
 
 ### Platform, windows, and host integration
 
@@ -92,7 +93,7 @@ flowchart LR
 - `nana-svg-raster`, `nana-icons-tabler`, and `nana-ui-viewport3d` provide optional asset and 3D capabilities.
 - `nana-package` is the runtime read side of resource packages; `nana-packager` is the build-time writer and validation CLI.
 - `nana-ui-dev` and `nana-ui-devtools` serve development hot reload, headless verification, and diagnostics; they are not a product shell.
-- See [Supporting crates](/learn/supporting-crates) and the [35-crate coverage matrix](/learn/coverage-matrix).
+- See [Supporting crates](/learn/supporting-crates) and the [36-crate coverage matrix](/learn/coverage-matrix).
 
 ## Documentation layers
 
@@ -100,7 +101,7 @@ flowchart LR
 | --- | --- | --- |
 | [Guide](/guide/introduction) | Application developers | How to write views, state, styles, and packaging configuration |
 | [Components](/components/) | Application developers | What each built-in control accepts, emits, and who owns its state |
-| **Modules (this section)** | Framework contributors and advanced readers | Boundaries, internal processes, and cross-layer flows across 35 crates |
+| **Modules (this section)** | Framework contributors and advanced readers | Boundaries, internal processes, and cross-layer flows across 36 crates |
 | [Runtime walkthrough](/architecture/) | Application developers | A shorter explanation of a frame, GPU content, text, and windows |
 | [Reference](/reference/how-it-works) | Everyone | Exact APIs, contracts, budgets, and validation requirements |
 
@@ -109,7 +110,7 @@ flowchart LR
 <div class="next-steps">
   <a class="next-step" href="/learn/modules-and-layers">
     <p class="next-step-link">Modules and layers</p>
-    <p class="next-step-caption">See the 35 crates, their layers, and all 142 normal dependency edges.</p>
+    <p class="next-step-caption">See the 36 crates, their layers, and all 146 normal dependency edges.</p>
   </a>
   <a class="next-step" href="/learn/flows">
     <p class="next-step-link">End-to-end flows</p>

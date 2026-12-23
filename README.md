@@ -68,10 +68,10 @@ flowchart LR
 ```
 
 - **Single product path:** `nana-ui-core` (shared contracts) → `nana-ui-runtime` (`UiWorld`, layout, input, core primitives) & `nana-ui-widgets` / `nana-ui-shell` / `nana-ui-code-editor` → `nana-ui-scene` (backend-neutral `UiScene` & `FramePlan`) → `nana-ui-renderer` (`SceneWgpuPainter`, `SurfaceBootstrap`, off-window `output`) → `nana-ui-host-desktop` (desktop `winit` / `nana-window` / AccessKit host) → `nana-ui` (thin umbrella facade). Backend-neutral `nana-ui-headless` (`RuntimeDocument`, `ProgramDriver`, `HeadlessRuntime`) and `nana-ui-accesskit` decouple headless/mobile hosts from desktop windowing and WGPU.
-- **Build-time CSS only:** `nana-ui-css` runs at build time inside `view!`, `css!`, `stylesheet!` and `.vue` compilation to emit static Style Model patches; runtime crates contain zero CSS parsing.
+- **Build-time CSS:** `nana-ui-css` runs at build time inside `view!`, `css!`, `stylesheet!` and `.vue` compilation to emit static Style Model patches; the runtime crates contain zero CSS parsing. Only [`nana-ui-template`](crates/nana-ui-template), which loads code-free `.vue` files a plugin or a user supplies, parses CSS in a running application.
 - **Strict host ownership:** Your application holds `Window`, `Surface`, `GpuContext` and `FrameContext`; ordinary controls never see raw window handles (`nana-window` isolates materials, chrome and screen sampling).
 
-See [Runtime Overview](https://sena-nana.github.io/NanaUI/architecture/) for the application author mental model, or [Modules](https://sena-nana.github.io/NanaUI/learn/) for the 35-crate map, dependency layers, and end-to-end flows.
+See [Runtime Overview](https://sena-nana.github.io/NanaUI/architecture/) for the application author mental model, or [Modules](https://sena-nana.github.io/NanaUI/learn/) for the 36-crate map, dependency layers, and end-to-end flows.
 
 ## Features
 
@@ -338,10 +338,10 @@ Performance figures depend on the revision, toolchain, hardware, build profile, 
 
 ## Project layout
 
-Applications usually depend on `nana-ui` only. All 35 crates under `crates/` (34 workspace members + standalone `nana-icons-tabler`) plus the vendored `third_party/wgpu` fork are documented in [Architecture contracts](https://sena-nana.github.io/NanaUI/reference/architecture) and [Modules and layers](https://sena-nana.github.io/NanaUI/learn/modules-and-layers).
+Applications usually depend on `nana-ui` only. All 36 crates under `crates/` (35 workspace members + standalone `nana-icons-tabler`) plus the vendored `third_party/wgpu` fork are documented in [Architecture contracts](https://sena-nana.github.io/NanaUI/reference/architecture) and [Modules and layers](https://sena-nana.github.io/NanaUI/learn/modules-and-layers).
 
 <details>
-<summary><b>All 35 crates by architectural layer</b></summary>
+<summary><b>All 36 crates by architectural layer</b></summary>
 <br>
 
 | Layer | Crate | Description |
@@ -359,7 +359,7 @@ Applications usually depend on `nana-ui` only. All 35 crates under `crates/` (34
 | Core pipeline | [`nana-ui-runtime`](crates/nana-ui-runtime) | Retained UI tree (`UiWorld`), core primitives, iterative layout, input routing, focus, IME, accessibility IR |
 | Core pipeline | [`nana-ui-core`](crates/nana-ui-core) | Slimmed shared contracts: Style Model, OKLCH/Color 4, themes, geometry, Motion IR |
 | Engines & platform | [`nana-text`](crates/nana-text) | In-house text shaping, layout & glyph rasterization engine |
-| Engines & platform | [`nana-ui-css`](crates/nana-ui-css) | Build-time CSS parser, selector matching & cascade engine |
+| Engines & platform | [`nana-ui-css`](crates/nana-ui-css) | CSS parser, selector matching & cascade engine |
 | Engines & platform | [`nana-ui-input`](crates/nana-ui-input) | Canonical input events, sequencer & `HostServices` contract |
 | Engines & platform | [`nana-gpu`](crates/nana-gpu) | Backend-neutral GPU contract (`GpuContext`, `FrameContext`, `GpuTexture`) |
 | Engines & platform | [`nana-frame-exchange`](crates/nana-frame-exchange) | Bounded lock-free GPU frame exchange across threads |
@@ -368,6 +368,7 @@ Applications usually depend on `nana-ui` only. All 35 crates under `crates/` (34
 | Engines & platform | [`nana-path`](crates/nana-path) | Pure `std`-only path canonicalization, lexical normalization & display formatting |
 | Engines & platform | [`nana-diagnostics`](crates/nana-diagnostics) | Zero-I/O structured diagnostics & `.nlog` flight recorder |
 | Authoring toolchain | [`nana-ui-sfc`](crates/nana-ui-sfc) | `.vue` single-file component compiler (Rust scripts) |
+| Authoring toolchain | [`nana-ui-template`](crates/nana-ui-template) | Code-free `.vue` templates loaded at run time, limited to what the host allows |
 | Authoring toolchain | [`nana-ui-view-macros`](crates/nana-ui-view-macros) | `view!`, `css!` and `stylesheet!` proc macros |
 | Authoring toolchain | [`nana-ui-view-codegen`](crates/nana-ui-view-codegen) | Shared template code generator (internal) |
 | Authoring toolchain | [`nana-ui-view-schema`](crates/nana-ui-view-schema) | Single built-in control schema table (internal) |

@@ -87,7 +87,7 @@ The `UiMutation` vocabulary is defined in **`nana-ui-runtime`** (`crates/nana-ui
 ## Two things for learners to notice
 
 1. **Finding the convergence point matters more than finding the fork**: the two paths fully converge at `UiMutation` / `UiWorld`, so once you learn the retained tree API, the internal behavior of both paths follows.
-2. **CSS is parsed only at build time**: one engine (`nana-ui-css`), called by `view-codegen` at build time for `css!`, `stylesheet!` and `.vue` `<style>`; the runtime only receives Style Model data.
+2. **CSS is parsed only at build time**: one engine (`nana-ui-css`), called by `view-codegen` at build time for `css!`, `stylesheet!` and `.vue` `<style>`; the runtime only receives Style Model data. Templates from a plugin or a user are a separate matter: a host can link `nana-ui-template` to parse them at run time, see [Templates loaded at run time](/reference/reactive-view#templates-loaded-at-run-time).
 
 ## Read next
 

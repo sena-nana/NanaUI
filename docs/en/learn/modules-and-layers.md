@@ -1,6 +1,6 @@
 # Modules and layers
 
-This chapter answers three basic questions: **what each of the 35 crates under `crates/` owns**, **why dependencies flow in only one direction**, and **how to verify the current graph with one command**. Thirty-four crates belong to the root workspace; `nana-icons-tabler` is a standalone workspace.
+This chapter answers three basic questions: **what each of the 36 crates under `crates/` owns**, **why dependencies flow in only one direction**, and **how to verify the current graph with one command**. Thirty-five crates belong to the root workspace; `nana-icons-tabler` is a standalone workspace.
 
 ```mermaid
 flowchart TB
@@ -37,7 +37,7 @@ flowchart TB
 
 - **One authoritative retained tree**: `UiWorld` lives in `nana-ui-runtime`. Controls, text, input, focus, IME, and accessibility semantics all work around it; upper crates never keep a second tree.
 - **One scene and text authority**: Runtime emits `nana-ui-scene-ir`, Scene builds `UiScene`, and `nana-text` is the only measurement, shaping, and text-layout engine.
-- **Boundaries are enforced by dependency direction**: Scene never depends on Runtime or WGPU; Runtime never depends back on widgets, shell, or code-editor; CSS enters only at build time through `view-codegen`.
+- **Boundaries are enforced by dependency direction**: Scene never depends on Runtime or WGPU; Runtime never depends back on widgets, shell, or code-editor; the CSS engine enters only through `view-codegen` at build time and through `nana-ui-template`, which a host links by choice.
 
 ## Five responsibility groups
 
@@ -53,11 +53,11 @@ These crates split one retained UI product into reusable host boundaries: Core o
 
 They own text, CSS, input, GPU, frame exchange, native windows, platform services, path spelling, and diagnostics. Upper layers call these contracts instead of copying their implementations.
 
-### 3. Authoring toolchain (4)
+### 3. Authoring toolchain (5)
 
-`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` / `nana-ui-sfc`.
+`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` / `nana-ui-sfc`; `nana-ui-template`.
 
-`view!` and `.vue` share one control table and one code generator. The CSS parser runs at build time and emits ordinary Style Model data and view-function calls.
+`view!` and `.vue` share one control table and one code generator. The CSS parser runs at build time and emits ordinary Style Model data and view-function calls. `nana-ui-template` is not on that path: it loads code-free `.vue` files from a plugin or a user while the application runs, limited to what the host allows, and ends in the same Runtime view functions and Style Model data.
 
 ### 4. Rich content and assets (8)
 
@@ -71,7 +71,7 @@ These crates provide charts, Mermaid, 3D, SVG, icon catalogs, application icons,
 
 ## How dependencies flow
 
-The 34 root-workspace crates under `crates/` declare **141 normal path-dependency edges** (including optional dependencies). The standalone `nana-icons-tabler → nana-ui-core` adds one more, for **142 total**. Every edge points from an upper layer to a lower layer and the graph is acyclic. `dev-dependencies` are not product edges.
+The 35 root-workspace crates under `crates/` declare **145 normal path-dependency edges** (including optional dependencies). The standalone `nana-icons-tabler → nana-ui-core` adds one more, for **146 total**. Every edge points from an upper layer to a lower layer and the graph is acyclic. `dev-dependencies` are not product edges.
 
 Verify the graph with:
 
@@ -93,6 +93,7 @@ nana-path              → (no workspace dependency)
 nana-svg-raster        → (no workspace dependency)
 nana-text              → nana-ui-core, nana-svg-raster [optional]
 nana-ui                → nana-diagnostics, nana-frame-exchange [optional], nana-gpu [optional],
+                         nana-icons-tabler [optional],
                          nana-package [optional], nana-text, nana-ui-accesskit [optional],
                          nana-ui-charts [optional], nana-ui-code-editor, nana-ui-core,
                          nana-ui-headless, nana-ui-host-desktop [optional], nana-ui-input,
@@ -131,6 +132,7 @@ nana-ui-scene-ir       → nana-text, nana-ui-core
 nana-ui-sfc            → nana-ui-view-codegen
 nana-ui-shell          → nana-diagnostics, nana-ui-core, nana-ui-input, nana-ui-platform,
                          nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema, nana-ui-widgets
+nana-ui-template       → nana-ui-core, nana-ui-css, nana-ui-runtime
 nana-ui-view-codegen   → nana-ui-core, nana-ui-css, nana-ui-view-schema
 nana-ui-view-macros    → nana-ui-view-codegen
 nana-ui-view-schema    → (no workspace dependency)
@@ -152,7 +154,7 @@ If all three answers are no, check whether it belongs in an existing capability 
 
 ## Continue reading
 
-- [35-crate coverage matrix](/learn/coverage-matrix): responsibility, primary chapter, and key entry points for each crate.
+- [36-crate coverage matrix](/learn/coverage-matrix): responsibility, primary chapter, and key entry points for each crate.
 - [Contracts and invariants](/learn/contracts-and-invariants): the architecture guarded by these layers.
 - [Runtime overview](/architecture/): the end-to-end flow from input to pixels.
 - [Architecture contracts](/reference/architecture): the maintainer-facing boundary specification.

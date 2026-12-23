@@ -43,7 +43,7 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 - **当前仓库实跑读数**：
   - 在 `nana-ui-runtime` 中搜索 `specificity | Selector | cascade | stylesheet | CssParser | tokenizer`：全部命中均为注释、测试事件名或 `view/style.rs` 对构建期编译产物 `Sheet` / `StylePatch` 的消费（其模块头明确声明："No CSS is parsed and no selector is matched at run time, and this crate has no CSS in it"）。
   - 在 `nana-ui-core` 中搜索：仅有 `SemanticColorRole::from_css_token_name`（将 `--nana-*` 变量名映射为语义角色）与单值关键字解析，无样式表解析器。
-  - 依赖图实读：`nana-ui-css` 在 `crates/` 内的直接消费方只有 `nana-ui-view-codegen`（构建期）。
+  - 依赖图实读：`nana-ui-css` 在 `crates/` 内的直接消费方`nana-ui-view-codegen`（构建期）和 `nana-ui-template`（运行时装载不含代码的模板，由宿主选择链接）。
 
 ## 合同三：输入路由只有一个消费方（`AppContext::route_input`）
 
@@ -99,6 +99,6 @@ UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 
 ## 接着读
 
-- [模块与分层](/learn/modules-and-layers)：35 个 crate 依赖图的完整实读
+- [模块与分层](/learn/modules-and-layers)：36 个 crate 依赖图的完整实读
 - [作者入口](/learn/authoring-paths)：两条编写路径如何汇入同一棵树
 - [证据清单](/learn/evidence-checklist)：九条合同的自动化复核命令

@@ -31,11 +31,12 @@ flowchart LR
 
 ## 依赖与邻居
 
-`crates/nana-ui-css/Cargo.toml` 的普通依赖**只有 `nana-ui-core`**（零外部依赖），属于标准的第 2 层 crate。框架内唯一的直接消费方是构建期的 `nana-ui-view-codegen`（以及开发热重载路径），另有一致性工具 `tools/css-parity` 直接依赖它：
+`crates/nana-ui-css/Cargo.toml` 的普通依赖**只有 `nana-ui-core`**（零外部依赖），属于标准的第 2 层 crate。框架内的直接消费方是构建期的 `nana-ui-view-codegen`（以及开发热重载路径）和运行时的 `nana-ui-template`，另有一致性工具 `tools/css-parity` 直接依赖它：
 
 | 消费方 Crate | 消费时机 | 具体职责 |
 | --- | --- | --- |
 | `nana-ui-view-codegen` | **应用构建时** | 为 `view!`、`stylesheet!`、`css!` 与 `.vue` 解析并级联样式表，通过 `nana-ui-css` 的详尽代码生成器产出静态 `StylePatch`、`SheetMediaQuery`、`FontFaceRule` 与动效数据；开发热重载模式下产出 `HotStylePatch::from_ops(ops)` |
+| `nana-ui-template` | **应用运行时** | 解析插件或用户提供的模板样式：先按自己的清单筛选选择器、属性和取值，再用 `compile_declarations` 得到 `StyleOp`，写入模板自己持有的 `LayoutStyle`；不经过 `Sheet`，模板释放后不留数据 |
 | `tools/css-parity` | **一致性验证** | 通过 `apply_css_text` / `compile_inline_css` 将 158 组夹具的 CSS 文本映射为 `LayoutStyle`，送入 `RuntimeLayoutEngine::layout_style_tree` 比对几何盒 |
 
 ## 关键类型与数据

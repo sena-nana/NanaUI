@@ -596,6 +596,25 @@ pub mod views {
 
 静态依赖目前**只在 debug 里校验。不用来跳过运行时追踪**：一次"值没变"的节点重跑总共约 70 ns。依赖追踪只是其中一部分。release 的正确性不押在 token 扫描上。`examples/reactive-sfc` 的测试断言校验失败数为 0。
 
+### 运行时装载的模板
+
+上面的 `.vue` 在构建期编译，随应用发布。插件或用户提供的模板在构建时还不存在，由单独的 crate `nana-ui-template` 在运行时装载。它不在 `nana-ui` 门面里，需要的宿主自己加依赖。
+
+两者只有写法相像。运行时模板**不能含代码**：没有 `<script>`、没有事件和 `v-model`，表达式只有取字段、下标、字面量、`!`、比较、`&&`、`||`、`? :`、加减乘除和宿主登记的格式化函数。数据是一份 `serde_json::Value`，不是信号。能用哪些数据名、组件、属性和样式变量都由宿主列出，清单外的内容在解析时报错并给出行列号。
+
+```rust
+let mut allow = AllowList::new();
+allow.data("asset")?;
+allow.variable("--text", "theme(text)")?;
+
+let template = Template::parse(&source, &Limits::default(), &allow)?;
+let mounted = template.mount(cx, parent, json!({ "asset": { "name": "封面" } }))?;
+mounted.update(json!({ "asset": { "name": "新封面" } }))?;
+mounted.unmount(cx)?;
+```
+
+一份解析结果可以给任意多个实例共用。样式只作用于本模板，跟随主题切换，最后一个实例和模板都释放后不留数据。应用自己的界面不要用它：数据一变就要重新求值，更新比 `view!` 慢一些；能写的样式少；拼错的字段名到运行时也只是得到空。完整的写法清单和上限见 [crate 说明](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.zh-CN.md)。
+
 ## 控件级摇树（按需注册）
 
 `AppContext::new()` 与 `RuntimeDocument::new(document)` 默认就是按需注册：不再预登记全量内置控件的按标签构造表或重投影闭包，也不再需要 `BuiltinComponents::Typed` 或 `ApplicationState::BUILTINS` 编译期切换开关：
