@@ -381,6 +381,18 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
+    /// The application was started again and that start handed over to this
+    /// one (`NanaApplicationBuilder::single_instance`). Brings the primary
+    /// window back by default; a program that opens files or links reads them
+    /// from `request`.
+    fn launch_requested(
+        &mut self,
+        _request: nana_ui_platform::LaunchRequest,
+        _context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        RuntimeProgramUpdate::present(WindowId::PRIMARY)
+    }
+
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(Self, Vec<Self::Message>), Self::Error>;

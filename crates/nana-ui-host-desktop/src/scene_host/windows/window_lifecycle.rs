@@ -534,6 +534,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.apply_update(event_loop, update, None);
         }
         if self.window_contexts.is_empty() && !self.embedded {
+            self.close_launches();
             event_loop.exit();
         }
     }

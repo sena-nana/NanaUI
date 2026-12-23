@@ -501,6 +501,22 @@ impl RuntimeProgramUpdate {
         }
     }
 
+    /// Bring `id` in front of the user: shown if hidden, restored if
+    /// minimized, and focused as far as the system allows.
+    pub fn present(id: WindowId) -> Self {
+        Self {
+            redraw: RuntimeRedraw::None,
+            window_commands: vec![
+                WindowCommand::SetMinimized {
+                    id,
+                    minimized: false,
+                },
+                WindowCommand::Focus(id),
+            ],
+            exit: false,
+        }
+    }
+
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
         self.exit |= other.exit;

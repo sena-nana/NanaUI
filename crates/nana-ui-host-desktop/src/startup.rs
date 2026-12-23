@@ -12,6 +12,7 @@ pub use nana_ui_headless::startup::{
 };
 use nana_ui_platform::SharedStore;
 use nana_ui_renderer::{GpuAdapterChoice, GpuPowerPreference, PipelineCacheStore};
+use nana_window::LaunchInbox;
 pub use nana_window::validate_logo;
 
 /// What an application asks of its startup, before anything else of it runs.
@@ -27,6 +28,10 @@ pub struct StartupOptions {
     pub pipeline_cache: Option<Arc<dyn PipelineCacheStore>>,
     /// The host's persistent store.
     pub store: Option<SharedStore>,
+    /// Later starts of the application, delivered to
+    /// [`crate::RuntimeProgram::launch_requested`]; from
+    /// [`nana_window::SingleInstance::inbox`].
+    pub launches: Option<LaunchInbox>,
 }
 
 impl std::fmt::Debug for StartupOptions {
@@ -38,11 +43,12 @@ impl std::fmt::Debug for StartupOptions {
             .field("power_preference", &self.power_preference)
             .field("pipeline_cache", &self.pipeline_cache.is_some())
             .field("store", &self.store.is_some())
+            .field("launches", &self.launches.is_some())
             .finish()
     }
 }
 
-/// Stores compare by identity.
+/// Stores and inboxes compare by identity.
 impl PartialEq for StartupOptions {
     fn eq(&self, other: &Self) -> bool {
         self.splash == other.splash
@@ -50,6 +56,11 @@ impl PartialEq for StartupOptions {
             && self.power_preference == other.power_preference
             && match (&self.pipeline_cache, &other.pipeline_cache) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && match (&self.launches, &other.launches) {
+                (Some(a), Some(b)) => a.same(b),
                 (None, None) => true,
                 _ => false,
             }
@@ -64,6 +75,11 @@ impl StartupOptions {
 
     pub fn with_store(mut self, store: SharedStore) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    pub fn with_launches(mut self, launches: LaunchInbox) -> Self {
+        self.launches = Some(launches);
         self
     }
 

@@ -258,6 +258,10 @@ name = "application-counter"
 required-features = ["hosted", "bundled-fonts"]
 
 [[example]]
+name = "single-instance"
+required-features = ["hosted", "bundled-fonts"]
+
+[[example]]
 name = "reactive-counter"
 required-features = ["hosted", "bundled-fonts", "view-macro"]
 
