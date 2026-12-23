@@ -1536,7 +1536,7 @@ impl MeasurementKey {
 
 /// Work a layout pass ran. Frontier membership is recorded separately.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct LayoutExecutionStats {
+pub struct LayoutExecutionStats {
     pub measure_nodes: usize,
     pub measure_cache_hits: usize,
     pub measure_cache_misses: usize,

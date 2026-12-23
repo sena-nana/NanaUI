@@ -16,6 +16,14 @@ use nana_ui_core::{
 
 pub use crate::components::TextSnippetSession;
 use crate::editor_overlay::{TextFoldViewState, TextHoverViewState};
+#[cfg(feature = "test-support")]
+pub use crate::framework::input::test_input;
+#[cfg(feature = "test-support")]
+pub use crate::layout_engine::measure_trace;
+#[cfg(feature = "test-support")]
+pub use crate::world::cold_match::assert_matches_cold;
+#[cfg(feature = "test-support")]
+pub use crate::world::product_frame::{FrameStats, bundled_face_shaper, product_frame};
 use crate::{
     AnimationId, AppContext, CommitReport, ComponentView, ComputedStyle, ContentParts, DocumentId,
     Entity, FrameworkError, InlineContent, LayoutBox, LayoutFrontierSeed, LayoutViewport,
@@ -1537,4 +1545,62 @@ pub fn cx_complete_color_pick(
         .get::<crate::framework::hooks::ColorPickerOps>()
         .copied()
         .is_some_and(|ops| (ops.complete_color_pick)(cx, node, picked))
+}
+
+/// Internal state the sibling crates' own tests read. Nothing here is part of
+/// a normal build.
+#[cfg(feature = "test-support")]
+pub mod test_state {
+    use std::time::Duration;
+
+    use nana_ui_input::TextInputContext;
+
+    use crate::{
+        AppContext, DocumentId, LayoutViewport, StableNodeId, TextShapeConstraints, UiWorld,
+    };
+
+    /// Layout results this world has published. Unmoved over a frame means
+    /// every node kept the result it had.
+    pub fn layout_publishes(world: &UiWorld) -> u64 {
+        world.layout_publishes()
+    }
+
+    pub fn text_shape_constraints(world: &UiWorld, id: StableNodeId) -> TextShapeConstraints {
+        world.text_shape_constraints(id)
+    }
+
+    pub fn set_document_viewport(
+        world: &mut UiWorld,
+        document: DocumentId,
+        viewport: LayoutViewport,
+    ) {
+        world.set_document_viewport(document, viewport);
+    }
+
+    pub fn has_active_hover_track(world: &UiWorld, id: StableNodeId) -> bool {
+        world.has_active_hover_track(id)
+    }
+
+    /// The style layout reads, which hides a node its parent does not show.
+    pub fn layout_hidden(world: &UiWorld, id: StableNodeId) -> Option<bool> {
+        world.layout_style(id).map(|style| style.hidden)
+    }
+
+    /// Whether an overlay surface has closed, though its exit may still draw.
+    pub fn surface_closed(world: &UiWorld, id: StableNodeId) -> bool {
+        world.surface_closed(id)
+    }
+
+    pub fn text_input_context(cx: &AppContext, document: DocumentId) -> Option<TextInputContext> {
+        cx.text_input_context(document)
+    }
+
+    pub fn plain_drag_deadline(cx: &AppContext) -> Option<Duration> {
+        cx.plain_drag_deadline()
+    }
+
+    /// Whether any smooth wheel scroll is still running.
+    pub fn wheel_scrolling(cx: &AppContext) -> bool {
+        cx.wheel_scrolling()
+    }
 }

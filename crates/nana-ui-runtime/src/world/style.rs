@@ -2010,7 +2010,7 @@ impl UiWorld {
         [color, background, border]
     }
 
-    pub(super) fn has_active_hover_track(&self, target: StableNodeId) -> bool {
+    pub(crate) fn has_active_hover_track(&self, target: StableNodeId) -> bool {
         [
             crate::component_animation_kinds::HOVER,
             crate::component_animation_kinds::HOVER_FOREGROUND,

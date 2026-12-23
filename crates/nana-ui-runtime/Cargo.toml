@@ -33,6 +33,10 @@ snippet-transforms = ["dep:fancy-regex"]
 # Lay the document out again from nothing after every retained pass and
 # require the same boxes (always on in this crate's tests).
 layout-verify = []
+# The hand-driven product frame with its work counts and the routed test
+# gestures, for the tests of crates whose components hold the same gates.
+# Dev-dependencies only.
+test-support = []
 # Records the reactive causal chain into a preallocated ring for "why did this update".
 reactive-trace = []
 # The `view!` template macro over the view layer (a separate proc-macro crate).

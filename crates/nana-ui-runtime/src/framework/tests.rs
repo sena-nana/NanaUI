@@ -10746,3 +10746,121 @@ fn extension_register_behavior_installs_reprojectors_and_open_capabilities() {
     assert!(context.set_theme_definition(&rounder).unwrap());
     assert!(reprojects.load(Ordering::Relaxed) >= 2);
 }
+
+#[test]
+fn an_installed_compact_height_reaches_a_context_menu_search_field() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let menu = context
+        .create_component(
+            document,
+            crate::ContextMenu::new(24.0, 36.0)
+                .items([crate::ContextMenuItem::new("open", "Open")])
+                .searchable(true),
+        )
+        .unwrap();
+    context
+        .layout_document(document, crate::LayoutViewport::new(400.0, 400.0))
+        .unwrap();
+    let search_height = |context: &AppContext| {
+        context
+            .world()
+            .menu_surface_geometry(menu.stable_id())
+            .expect("menu geometry")
+            .search
+            .as_ref()
+            .map(|region| region.bounds.height)
+    };
+    assert_eq!(
+        search_height(&context),
+        Some(nana_ui_core::UI_METRICS.compact_control_height)
+    );
+    let mut metrics = nana_ui_core::UI_METRICS;
+    metrics.compact_control_height = 40.0;
+    assert!(
+        context
+            .set_style_tokens(
+                nana_ui_core::ThemeAppearance::Dark,
+                metrics,
+                nana_ui_core::SemanticPalette::dark(),
+                nana_ui_core::SemanticPalette::dark().surface,
+            )
+            .unwrap()
+    );
+    assert_eq!(search_height(&context), Some(40.0));
+}
+
+#[test]
+fn an_installed_compact_height_reaches_a_thumbnail() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let thumb = context
+        .create_component(document, crate::Thumbnail::empty())
+        .unwrap();
+    let extent_of = |context: &AppContext| {
+        let layout = &context.world().extract_nodes(&[thumb.stable_id()])[0]
+            .source_style
+            .layout;
+        (
+            layout.width,
+            layout.height,
+            layout.min_width,
+            layout.min_height,
+            layout.border_radius,
+        )
+    };
+    let install = |context: &mut AppContext, compact: f32, radius: f32| {
+        let mut metrics = nana_ui_core::UI_METRICS;
+        metrics.compact_control_height = compact;
+        metrics.radius_xs = radius;
+        context
+            .set_style_tokens(
+                nana_ui_core::ThemeAppearance::Dark,
+                metrics,
+                nana_ui_core::SemanticPalette::dark(),
+                nana_ui_core::SemanticPalette::dark().surface,
+            )
+            .unwrap()
+    };
+    let px = nana_ui_core::LengthSpec::Px;
+    let default = nana_ui_core::UI_METRICS.compact_control_height;
+    let radius = nana_ui_core::UI_METRICS.radius_xs;
+    assert_eq!(
+        extent_of(&context),
+        (
+            Some(px(default)),
+            Some(px(default)),
+            Some(px(default)),
+            Some(px(default)),
+            Some(radius)
+        )
+    );
+    assert!(install(&mut context, 36.0, 8.0));
+    assert_eq!(
+        extent_of(&context),
+        (
+            Some(px(36.0)),
+            Some(px(36.0)),
+            Some(px(36.0)),
+            Some(px(36.0)),
+            Some(8.0)
+        )
+    );
+    // A spent `width: 28` would survive this shrink and the 1:1 box would not.
+    assert!(install(&mut context, 20.0, 8.0));
+    assert_eq!(
+        extent_of(&context),
+        (
+            Some(px(20.0)),
+            Some(px(20.0)),
+            Some(px(20.0)),
+            Some(px(20.0)),
+            Some(8.0)
+        )
+    );
+    context
+        .layout_document(document, crate::LayoutViewport::new(240.0, 80.0))
+        .unwrap();
+    let bounds = context.world().layout_box(thumb.stable_id()).unwrap();
+    assert_eq!((bounds.width, bounds.height), (20.0, 20.0));
+}

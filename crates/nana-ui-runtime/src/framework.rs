@@ -4,7 +4,7 @@ mod choice;
 mod events;
 pub(crate) use events::ErasedOn;
 mod frame;
-mod input;
+pub(crate) mod input;
 pub(crate) use input::LINE_SCROLL_EXTENT;
 pub use input::{
     ActiveDragSession, DragSource, HeadlessInput, InputBindError, InputCounters, InputProbe,

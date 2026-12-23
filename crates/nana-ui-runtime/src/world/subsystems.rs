@@ -60,7 +60,7 @@ pub(in crate::world) struct WorldInvalidation {
     pub(in crate::world) layout_generation: u64,
     pub(in crate::world) layout_source_epoch: u64,
     pub(in crate::world) framework_strings: Arc<nana_ui_core::FrameworkStrings>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::world) layout_publish_seq: u64,
     pub(in crate::world) layout_moved_roots: Vec<(StableNodeId, bool)>,
     pub(in crate::world) layout_written: NodeSet,
@@ -159,7 +159,7 @@ impl Default for WorldInvalidation {
             layout_generation: 0,
             layout_source_epoch: 1,
             framework_strings: Arc::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             layout_publish_seq: 0,
             layout_moved_roots: Vec::new(),
             layout_written: NodeSet::default(),

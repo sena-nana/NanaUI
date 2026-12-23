@@ -82,7 +82,7 @@ pub(super) fn retained_matches_full_layout(
     // The full layout runs on its own pass cache: it counts nothing on the
     // retained document's execution stats, nor on a test's measure trace.
     world.check_block_extent_reads();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _paused = super::measure_trace::pause();
     REFERENCE.with(|reference| reference.set(true));
     let full = engine.layout_document_local(world, document, viewport);

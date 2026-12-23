@@ -828,7 +828,7 @@ impl ComponentView for PaneChromeHeader {
 }
 
 #[derive(Default)]
-struct PaneTreeSlots(std::collections::HashMap<Arc<str>, StableNodeId>);
+pub(crate) struct PaneTreeSlots(std::collections::HashMap<Arc<str>, StableNodeId>);
 
 impl PaneTree {
     fn sync(cx: &mut AppContext, entity: Entity<PaneTree>) -> Result<(), FrameworkError> {

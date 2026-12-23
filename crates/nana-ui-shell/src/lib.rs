@@ -87,3 +87,6 @@ pub mod view;
 pub use component_descriptors::{
     ComponentDescriptor, SHELL_COMPONENTS, builtin_component, register_builtins,
 };
+
+#[cfg(test)]
+mod tests;

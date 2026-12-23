@@ -342,7 +342,7 @@ impl AppContext {
     }
 
     /// Work the most recent layout pass for `document` ran.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn layout_execution_stats(
         &self,
         document: DocumentId,

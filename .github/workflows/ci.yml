@@ -558,7 +558,7 @@ jobs:
             world::tests::incremental_work \
             world::tests::localization \
             world::tests::replaced_media
-          cargo test -p nana-ui-widgets --lib --locked -- \
+          cargo test -p nana-ui-widgets --lib --features layout-verify --locked -- \
             virtual_list::tests \
             virtual_table::tests \
             virtual_tree::tests \

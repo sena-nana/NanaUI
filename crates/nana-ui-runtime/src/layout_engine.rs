@@ -1460,8 +1460,8 @@ pub(crate) mod verify;
 /// box measured" reads this instead of the frontier, which does not see a
 /// box measured again because its memo key moved. Off until a test begins
 /// a trace on its thread.
-#[cfg(test)]
-pub(crate) mod measure_trace {
+#[cfg(any(test, feature = "test-support"))]
+pub mod measure_trace {
     use std::cell::{Cell, RefCell};
     use std::collections::HashSet;
 
@@ -1485,12 +1485,15 @@ pub(crate) mod measure_trace {
 
     /// Stops recording until the returned value drops: the layout-verify
     /// guard's own full layout is the test's check, not the frame's work.
+    #[cfg(any(test, feature = "layout-verify"))]
     pub(crate) fn pause() -> Paused {
         Paused(PAUSED.with(|paused| paused.replace(true)))
     }
 
+    #[cfg(any(test, feature = "layout-verify"))]
     pub(crate) struct Paused(bool);
 
+    #[cfg(any(test, feature = "layout-verify"))]
     impl Drop for Paused {
         fn drop(&mut self) {
             PAUSED.with(|paused| paused.set(self.0));
@@ -1498,12 +1501,12 @@ pub(crate) mod measure_trace {
     }
 
     /// Start, or restart, tracing on this thread.
-    pub(crate) fn begin() {
+    pub fn begin() {
         MEASURED.with(|measured| *measured.borrow_mut() = Some(HashSet::new()));
     }
 
     /// What was measured since the trace began or was last taken.
-    pub(crate) fn take() -> HashSet<StableNodeId> {
+    pub fn take() -> HashSet<StableNodeId> {
         MEASURED.with(|measured| {
             measured
                 .borrow_mut()

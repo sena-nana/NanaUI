@@ -244,8 +244,8 @@
     },
     {
       "id": "virtualization",
-      "source": "crates/nana-ui-widgets/src/virtualize_retained/tests.rs",
-      "filter": "measured_virtual_list_reads_row_heights_back_and_keeps_the_top_row_in_place",
+      "source": "crates/nana-ui-widgets/src/virtualize_retained/tests/virtual_scroll.rs",
+      "filter": "issue262",
       "counters": [
         "entities_spawned",
         "entities_despawned",
