@@ -113,6 +113,10 @@ fn switch_style() -> NodeStyle {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkbox {
     pub label: String,
+    /// Spoken name in place of the visible one (`aria-label`): for a box
+    /// drawn without text beside the content it marks. `None` keeps the
+    /// visible label.
+    pub accessible_name: Option<Arc<str>>,
     pub checked: bool,
     /// Mixed state, for a parent checkbox over partially checked children.
     /// Wins over `checked` when painting and in accessibility.
@@ -127,6 +131,7 @@ impl Checkbox {
     pub fn new(label: impl Into<String>, checked: bool) -> Self {
         Self {
             label: label.into(),
+            accessible_name: None,
             checked,
             indeterminate: false,
             size: nana_ui_core::ControlSize::Medium,
@@ -134,6 +139,14 @@ impl Checkbox {
             invalid: false,
             style: checkbox_style(),
         }
+    }
+
+    /// See [`Self::accessible_name`](field@Self::accessible_name); an empty
+    /// name is none.
+    pub fn accessible_name(mut self, name: impl Into<Arc<str>>) -> Self {
+        let name = name.into();
+        self.accessible_name = (!name.is_empty()).then_some(name);
+        self
     }
 
     pub fn indeterminate(mut self, indeterminate: bool) -> Self {
@@ -228,7 +241,11 @@ impl ComponentView for Checkbox {
             },
             AccessibilityState {
                 role: AccessibilityRole::Checkbox,
-                label: Some(Arc::from(self.label.as_str())),
+                label: Some(
+                    self.accessible_name
+                        .clone()
+                        .unwrap_or_else(|| Arc::from(self.label.as_str())),
+                ),
                 disabled: self.disabled,
                 checked: Some(self.checked),
                 mixed: self.indeterminate,

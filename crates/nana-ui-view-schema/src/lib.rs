@@ -91,6 +91,7 @@ macro_rules! for_each_runtime_core_control {
             on { on_activate: Activate };
             Checkbox => checkbox(label: text) for Checkbox {
                 label: String = set,
+                accessible_name: Option<Arc<str>> = set,
                 checked: bool = set,
                 indeterminate: bool = set,
                 disabled: bool = set,
