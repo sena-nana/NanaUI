@@ -337,7 +337,7 @@ Dock 那种从入口上方升起的一列胶囊就是两者合用：入口 `has_
 
 `TerminalView` 是保留式网格。应用通过 `sync_terminal_screen` 喂入 `TerminalScreen` 单元格与样式。框架发 `TerminalEvent::Input` / `Resize` / `SelectionChanged`。PTY、submit、interrupt 归应用（通常把 Enter / Ctrl+C 解释成对 PTY 的写入）。它在 Cargo feature `terminal` 后面；关闭时输入路由里终端的键盘、指针、粘贴与 IME 分支也一起不编入。
 
-`DiffView` 展示应用喂入的 hunk。`DiffEvent` 的接受/拒绝只是请求。不改 buffer。`DiffView::assemble` 用现有 `ScrollView` + `Button` + `Text` 装配。`review_actions` 接受 `DiffReviewActions`（`None`、`HunkOnly`、`HunkAndLine`）或兼容的 `bool`（`false` 即只读审阅，不装配接受/拒绝按钮），配合 `accept_label` / `reject_label` 与 `allow_accept` / `allow_reject` 控制按钮文案与单边动作；hunk 动作横排右对齐在 hunk 标题行，`DiffLayout::Split` 按 50/50 均分且裁剪溢出。增删行以低透明度的成功/危险色铺底。它在 Cargo feature `diff-view` 后面。
+`DiffView` 展示应用喂入的 hunk。`DiffEvent` 的接受/拒绝只是请求。不改 buffer。`DiffView::assemble` 用现有 `ScrollView` + `Button` + `Text` 装配。`review_actions` 接受 `DiffReviewActions`（`None`、`HunkOnly`、`HunkAndLine`）或兼容的 `bool`（`false` 即只读审阅，不装配接受/拒绝按钮），配合 `accept_label` / `reject_label` 与 `allow_accept` / `allow_reject` 控制按钮文案与单边动作；`line_actions_on_hover(true)`（默认关闭）让每行的按钮只在指针位于该行或焦点落在该行按钮上时显示，隐藏时仍占位、可用 Tab 到达并保留在无障碍树中，显隐不引起重排；hunk 动作横排右对齐在 hunk 标题行，`DiffLayout::Split` 按 50/50 均分且裁剪溢出。增删行以低透明度的成功/危险色铺底。它在 Cargo feature `diff-view` 后面。
 
 需要开窗、换 GPU、写盘时，在闭包里 `cx.dispatch_program(msg)`。下一帧进入 `RuntimeProgram::update`。不要在指针处理里做重活。
 
