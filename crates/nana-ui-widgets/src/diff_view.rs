@@ -111,6 +111,10 @@ impl DiffHunk {
         let mut current_lines: Vec<&str> = Vec::new();
         let mut in_hunk = false;
         let mut saw_diff_marker = false;
+        // Lines the current hunk header still promises, old and new side. Until
+        // both run out, a body line is never a file header: removing `-- note`
+        // reads `--- note`.
+        let mut expected = (0u32, 0u32);
 
         let flush = |hunks: &mut Vec<Self>, header: &mut Option<String>, lines: &mut Vec<&str>| {
             if !lines.is_empty() {
@@ -123,12 +127,27 @@ impl DiffHunk {
 
         for raw_line in raw.lines() {
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if expected != (0, 0) {
+                let (old, new) = match line.as_bytes().first() {
+                    Some(b'-') => (1, 0),
+                    Some(b'+') => (0, 1),
+                    Some(b' ') | None => (1, 1),
+                    Some(_) => (0, 0),
+                };
+                if (old, new) != (0, 0) {
+                    expected.0 = expected.0.saturating_sub(old);
+                    expected.1 = expected.1.saturating_sub(new);
+                    current_lines.push(line);
+                    continue;
+                }
+            }
             if let Some(rest) = line.strip_prefix("@@")
                 && (rest.is_empty() || rest.starts_with(' ') || rest.starts_with('-'))
             {
                 flush(&mut hunks, &mut current_header, &mut current_lines);
                 saw_diff_marker = true;
                 in_hunk = true;
+                expected = parse_unified_hunk_lengths(line).unwrap_or_default();
                 current_header = Some(line.to_owned());
                 continue;
             }
@@ -175,6 +194,20 @@ impl DiffHunk {
         flush(&mut hunks, &mut current_header, &mut current_lines);
         if saw_diff_marker { hunks } else { Vec::new() }
     }
+}
+
+/// How many old and new lines `@@ -a,b +c,d @@` covers. An omitted count is one.
+fn parse_unified_hunk_lengths(header: &str) -> Option<(u32, u32)> {
+    let mut ranges = header.strip_prefix("@@ -")?.split_whitespace();
+    let length = |range: &str| {
+        range
+            .split_once(',')
+            .map_or(Some(1), |(_, count)| count.parse().ok())
+    };
+    Some((
+        length(ranges.next()?)?,
+        length(ranges.next()?.strip_prefix('+')?)?,
+    ))
 }
 
 fn parse_unified_hunk_starts(header: &str) -> Option<(u32, u32)> {
@@ -1614,6 +1647,24 @@ mod tests {
         assert!((0..4).any(|_| tab(&mut context, &mut input) == Some(next)));
         assert_eq!(drawn_opacity(&context, accept), 0.0);
         assert_eq!(drawn_opacity(&context, next), 1.0);
+    }
+
+    #[test]
+    fn removed_and_added_lines_that_look_like_file_headers_stay_in_their_hunk() {
+        let hunks = DiffHunk::parse_unified(
+            "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,3 @@\n select 1;\n--- old note\n+++ counter\n select 2;\n@@ -9 +9 @@\n-a\n+b\n",
+        );
+        let texts: Vec<Vec<&str>> = hunks
+            .iter()
+            .map(|hunk| hunk.lines.iter().map(|line| line.text.as_ref()).collect())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                vec!["select 1;", "-- old note", "++ counter", "select 2;"],
+                vec!["a", "b"]
+            ]
+        );
     }
 
     #[test]
