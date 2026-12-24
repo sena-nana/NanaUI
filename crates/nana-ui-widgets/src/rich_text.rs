@@ -42,12 +42,16 @@ use nana_ui_runtime::{
     TextHorizontalAlignment, TextVerticalAlignment, UiWorld,
 };
 
+use crate::markdown_drawing::MarkdownSizes;
+
 mod span_color;
 
 /// Unit advance used for backend-neutral hit testing. Scene paint owns real
 /// glyph metrics.
 pub const GRAPHEME_ADVANCE: f32 = nana_ui_core::space::MD;
 pub const LINE_HEIGHT: f32 = nana_ui_core::TypographyTokens::DEFAULT.line;
+/// Size of Markdown body text unless [`NativeMarkdown::text_size`] sets one.
+pub const BODY_SIZE: f32 = nana_ui_core::TypographyTokens::DEFAULT.body;
 pub const BLOCK_GAP: f32 = 9.0;
 pub const INLINE_CODE_FONT_FAMILY: &str = "monospace";
 pub const INLINE_CODE_PADDING_X: f32 = 5.0;
@@ -194,6 +198,7 @@ pub struct NativeMarkdownLayout {
 pub struct NativeMarkdownVisual {
     pub text: Arc<str>,
     pub blocks: Arc<[MarkdownBlock]>,
+    pub(crate) sizes: MarkdownSizes,
     pub selection: Option<(usize, usize)>,
     /// Registered [`nana_ui_runtime::TextPresenter`] that colors fenced code.
     pub code_presenter: Arc<str>,
@@ -322,7 +327,7 @@ impl WidgetVisual for NativeMarkdownVisual {
         nana_ui_runtime::scene_contract::VisualReplace {
             remeasure: next
                 .and_then(|next| next.downcast_ref::<Self>())
-                .is_none_or(|next| self.blocks != next.blocks),
+                .is_none_or(|next| self.blocks != next.blocks || self.sizes != next.sizes),
             ..nana_ui_runtime::scene_contract::VisualReplace::NONE
         }
     }
@@ -823,14 +828,15 @@ impl NativeMarkdown {
         blocks: &[MarkdownBlock],
         bounds: LayoutBox,
     ) -> MarkdownGeometry {
-        let code_actions =
+        let (sizes, code_actions) =
             nana_ui_runtime::__framework::world_widget_visual_as::<NativeMarkdownVisual>(world, id)
-                .is_some_and(|v| v.code_actions);
+                .map(|v| (v.sizes, v.code_actions))
+                .unwrap_or_default();
         let (Some(style), Some(engine)) = (
             nana_ui_runtime::__framework::world_computed_style(world, id),
             nana_ui_runtime::__framework::world_paint_text_engine(world),
         ) else {
-            return layout_markdown_with_options(blocks, bounds, None, 0, code_actions);
+            return layout_markdown_with_options(blocks, bounds, None, 0, sizes, code_actions);
         };
         // What the advances depend on besides the text: the engine, its face
         // set and the node's family and spacing. Diagrams cache under it.
@@ -867,6 +873,7 @@ impl NativeMarkdown {
                 )
             }),
             key,
+            sizes,
             code_actions,
         )
     }
@@ -898,10 +905,8 @@ impl NativeMarkdown {
             .collect();
         let baseline = |(block, start): (&MarkdownBlockGeometry, &GraphemeGeometry)| {
             let (size, weight) = match blocks.get(block.index) {
-                Some(MarkdownBlock::Text { kind, .. }) => {
-                    crate::markdown_drawing::text_style(*kind)
-                }
-                _ => (13.0, 400),
+                Some(MarkdownBlock::Text { kind, .. }) => geometry.sizes.text(*kind),
+                _ => (geometry.sizes.body(), 400),
             };
             let line: String = block
                 .graphemes
@@ -920,7 +925,11 @@ impl NativeMarkdown {
                         engine, &line, &measured,
                     )
                 });
-            start.bounds.y + shaped.unwrap_or(size * nana_ui_core::TEXT_APPROX_ASCENT_EM)
+            let lead = geometry.sizes.half_leading(match blocks.get(block.index) {
+                Some(MarkdownBlock::Text { kind, .. }) => *kind,
+                _ => MarkdownBlockKind::Paragraph,
+            });
+            start.bounds.y + lead + shaped.unwrap_or(size * nana_ui_core::TEXT_APPROX_ASCENT_EM)
         };
         let first = baseline(*lines.first()?);
         let last = baseline(*lines.last()?);
@@ -1111,6 +1120,7 @@ pub struct NativeMarkdown {
     pub code_actions: bool,
     pub copy_label: Arc<str>,
     pub preview_label: Arc<str>,
+    sizes: MarkdownSizes,
     pub style: NodeStyle,
 }
 
@@ -1127,6 +1137,7 @@ impl PartialEq for NativeMarkdown {
             && self.code_actions == other.code_actions
             && self.copy_label == other.copy_label
             && self.preview_label == other.preview_label
+            && self.sizes == other.sizes
             && self.style == other.style
     }
 }
@@ -1153,6 +1164,7 @@ impl NativeMarkdown {
             code_actions: false,
             copy_label: Arc::from("Copy"),
             preview_label: Arc::from("Preview"),
+            sizes: MarkdownSizes::default(),
             style: NodeStyle::default(),
         }
     }
@@ -1167,6 +1179,7 @@ impl NativeMarkdown {
             code_actions: false,
             copy_label: Arc::from("Copy"),
             preview_label: Arc::from("Preview"),
+            sizes: MarkdownSizes::default(),
             style: NodeStyle::default(),
         }
     }
@@ -1213,6 +1226,24 @@ impl NativeMarkdown {
 
     pub fn style(mut self, style: NodeStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// Sets body text at `px` (default [`BODY_SIZE`]). Headings, code,
+    /// tables, formulas, diagram labels and every line height keep their
+    /// proportion to it; the gaps between blocks, panel insets and the code
+    /// header do not change. A size that is not positive is ignored.
+    pub fn text_size(mut self, px: f32) -> Self {
+        self.sizes = self.sizes.with_body(px);
+        self
+    }
+
+    /// Sets body lines `ratio` times the body size apart (default
+    /// [`LINE_HEIGHT`] over [`BODY_SIZE`]), and the lines of headings, code
+    /// and tables in the same proportion. The room it adds is split above
+    /// and below the text. A ratio that is not positive is ignored.
+    pub fn line_height(mut self, ratio: f32) -> Self {
+        self.sizes = self.sizes.with_line_height(ratio);
         self
     }
 
@@ -1348,11 +1379,16 @@ impl NativeMarkdown {
     }
 
     pub fn layout(&self, bounds: LayoutBox) -> MarkdownGeometry {
-        layout_markdown_with_options(&self.blocks, bounds, None, 0, self.code_actions)
+        layout_markdown_with_options(&self.blocks, bounds, None, 0, self.sizes, self.code_actions)
     }
 
     pub fn drawing(&self, bounds: LayoutBox) -> crate::markdown_drawing::MarkdownDrawing {
-        crate::markdown_drawing::document_with_options(&self.blocks, bounds, self.code_actions)
+        crate::markdown_drawing::document_with_options(
+            &self.blocks,
+            bounds,
+            self.sizes,
+            self.code_actions,
+        )
     }
 
     pub fn pointer_down(&self, x: f32, y: f32, bounds: LayoutBox) -> bool {
@@ -1941,6 +1977,7 @@ impl ComponentView for NativeMarkdown {
         let visual = NativeMarkdownVisual {
             blocks: self.blocks.clone().into(),
             text: Arc::from(plain),
+            sizes: self.sizes,
             selection: projected_selection(&self.selection),
             code_presenter: Arc::clone(&self.code_presenter),
             code_actions: self.code_actions,
@@ -1954,7 +1991,7 @@ impl ComponentView for NativeMarkdown {
         let layout = Arc::make_mut(&mut style.layout);
         layout.width.get_or_insert(LengthSpec::Fill);
         layout.height = None;
-        layout.min_height = Some(LengthSpec::Px(LINE_HEIGHT));
+        layout.min_height = Some(LengthSpec::Px(self.sizes.line()));
         project_common(
             id,
             world,
@@ -3137,6 +3174,8 @@ pub struct MarkdownDiagram {
 pub struct MarkdownGeometry {
     pub bounds: LayoutBox,
     pub blocks: Vec<MarkdownBlockGeometry>,
+    /// The sizes the blocks were laid out in, which drawing reads back.
+    pub(crate) sizes: MarkdownSizes,
     run: DocumentRun,
 }
 
@@ -3519,7 +3558,14 @@ pub(crate) fn layout_markdown_measured(
     measure: Option<&MarkdownMeasure<'_>>,
     measure_key: u64,
 ) -> MarkdownGeometry {
-    layout_markdown_with_options(blocks, bounds, measure, measure_key, false)
+    layout_markdown_with_options(
+        blocks,
+        bounds,
+        measure,
+        measure_key,
+        MarkdownSizes::default(),
+        false,
+    )
 }
 
 pub(crate) fn layout_markdown_with_options(
@@ -3527,6 +3573,7 @@ pub(crate) fn layout_markdown_with_options(
     bounds: LayoutBox,
     measure: Option<&MarkdownMeasure<'_>>,
     measure_key: u64,
+    sizes: MarkdownSizes,
     code_actions: bool,
 ) -> MarkdownGeometry {
     let mut run = DocumentRun::empty(bounds);
@@ -3545,16 +3592,18 @@ pub(crate) fn layout_markdown_with_options(
             &mut run,
             measure,
             measure_key,
+            sizes,
             code_actions,
         );
         y = geometry.bounds.y + geometry.bounds.height;
         block_geometry.push(geometry);
     }
-    let height = (y - bounds.y).max(if blocks.is_empty() { LINE_HEIGHT } else { 0.0 });
+    let height = (y - bounds.y).max(if blocks.is_empty() { sizes.line() } else { 0.0 });
     run.bounds = LayoutBox { height, ..bounds };
     MarkdownGeometry {
         bounds: run.bounds,
         blocks: block_geometry,
+        sizes,
         run,
     }
 }
@@ -3573,6 +3622,7 @@ pub(crate) fn markdown_content_width_with_strings(
     geometry: &MarkdownGeometry,
     strings: &nana_ui_core::FrameworkStrings,
 ) -> f32 {
+    let sizes = geometry.sizes;
     blocks
         .iter()
         .zip(&geometry.blocks)
@@ -3586,8 +3636,7 @@ pub(crate) fn markdown_content_width_with_strings(
                     ..
                 } => {
                     let title = kind.title(strings);
-                    let (size, _) =
-                        crate::markdown_drawing::text_style(MarkdownBlockKind::Paragraph);
+                    let (size, _) = sizes.text(MarkdownBlockKind::Paragraph);
                     let advance = title
                         .graphemes(true)
                         .map(|g| crate::markdown_drawing::text_advance(g, size) * 1.15)
@@ -3638,28 +3687,26 @@ fn layout_block(
     run: &mut DocumentRun,
     measure: Option<&MarkdownMeasure<'_>>,
     measure_key: u64,
+    sizes: MarkdownSizes,
     code_actions: bool,
 ) -> MarkdownBlockGeometry {
     match block {
         MarkdownBlock::Text { kind, spans } => {
             let indent = text_indent(*kind);
-            let line_height = text_line_height(*kind);
+            let line_height = sizes.text_line(*kind);
             // An alert's first paragraph sits under its title line.
             let title = match kind {
-                MarkdownBlockKind::Alert { opens: true, .. } => ALERT_TITLE_HEIGHT,
+                MarkdownBlockKind::Alert { opens: true, .. } => sizes.line(),
                 _ => 0.0,
             };
+            let (size, weight) = sizes.text(*kind);
             let mut cursor = LayoutCursor::new(
                 x + indent,
                 y + title,
                 usable_width((width - indent).max(0.0)),
                 line_height,
             )
-            .markdown(
-                measure,
-                crate::markdown_drawing::text_style(*kind).0,
-                crate::markdown_drawing::text_style(*kind).1,
-            );
+            .markdown(measure, size, weight);
             let start = run.graphemes.len();
             push_spans(
                 run,
@@ -3694,9 +3741,13 @@ fn layout_block(
             };
             let text_top = y + header_height + CODE_PANEL_PADDING_Y;
             let inner_width = (usable_width(width) - CODE_PANEL_PADDING_X * 2.0).max(1.0);
-            let mut cursor =
-                LayoutCursor::new(x + CODE_PANEL_PADDING_X, text_top, inner_width, LINE_HEIGHT)
-                    .markdown(measure, 13.0, 400);
+            let mut cursor = LayoutCursor::new(
+                x + CODE_PANEL_PADDING_X,
+                text_top,
+                inner_width,
+                sizes.line(),
+            )
+            .markdown(measure, sizes.body(), 400);
             let start = run.graphemes.len();
             push_source(
                 run,
@@ -3752,6 +3803,7 @@ fn layout_block(
                     let measurer = crate::markdown_diagram::Measurer {
                         advances: measure,
                         key: measure_key,
+                        font_size: sizes.body(),
                     };
                     match crate::markdown_diagram::layout(source, &measurer) {
                         crate::markdown_diagram::Outcome::Native(scene) => {
@@ -3760,7 +3812,7 @@ fn layout_block(
                         crate::markdown_diagram::Outcome::Fallback => BlockArt::Code,
                     }
                 }
-                _ => crate::markdown_drawing::block_drawing(block)
+                _ => crate::markdown_drawing::block_drawing(block, sizes)
                     .map_or(BlockArt::None, |d| BlockArt::Drawing(Arc::new(d))),
             };
             if art == BlockArt::Code {
@@ -3778,13 +3830,17 @@ fn layout_block(
                     run,
                     measure,
                     measure_key,
+                    sizes,
                     code_actions,
                 );
                 geometry.art = BlockArt::Code;
                 return geometry;
             }
-            let mut cursor = LayoutCursor::new(x, y, usable_width(width), LINE_HEIGHT)
-                .markdown(measure, 13.0, 400);
+            let mut cursor = LayoutCursor::new(x, y, usable_width(width), sizes.line()).markdown(
+                measure,
+                sizes.body(),
+                400,
+            );
             let start = run.graphemes.len();
             push_source(
                 run,
@@ -3820,7 +3876,7 @@ fn layout_block(
             geometry.art = art;
             geometry
         }
-        MarkdownBlock::Table(table) => layout_table(index, table, x, y, width, run, measure),
+        MarkdownBlock::Table(table) => layout_table(index, table, x, y, width, run, measure, sizes),
         MarkdownBlock::Rule => labeled_block(
             index,
             x,
@@ -3834,6 +3890,7 @@ fn layout_block(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn layout_table(
     index: usize,
     table: &MarkdownTable,
@@ -3842,10 +3899,14 @@ fn layout_table(
     width: f32,
     run: &mut DocumentRun,
     measure: Option<&MarkdownMeasure<'_>>,
+    sizes: MarkdownSizes,
 ) -> MarkdownBlockGeometry {
     let start = run.graphemes.len();
-    let mut cursor =
-        LayoutCursor::new(x, y, usable_width(width), LINE_HEIGHT).markdown(measure, 13.0, 400);
+    let mut cursor = LayoutCursor::new(x, y, usable_width(width), sizes.line()).markdown(
+        measure,
+        sizes.body(),
+        400,
+    );
     let mut first_cell = true;
     let mut span_offset = 0;
     for (row_index, row) in std::iter::once(table.header.as_slice())
@@ -3968,7 +4029,8 @@ fn push_spans(
             continue;
         }
         if span.inline_math {
-            let drawing = crate::markdown_drawing::math(&span.text, 13.0);
+            let drawing =
+                crate::markdown_drawing::math(&span.text, base_size.unwrap_or(BODY_SIZE), false);
             let scale = (cursor.max_width / drawing.width.max(1.0)).min(1.0);
             let width = drawing.width * scale;
             if cursor.x > cursor.line_start_x && cursor.x + width > cursor.max_width {
@@ -4201,15 +4263,6 @@ pub(crate) fn text_indent(kind: MarkdownBlockKind) -> f32 {
         MarkdownBlockKind::Quote | MarkdownBlockKind::Alert { .. } => QUOTE_INDENT,
         MarkdownBlockKind::ListItem { depth } => depth.saturating_sub(1) as f32 * LIST_INDENT,
         _ => 0.0,
-    }
-}
-
-fn text_line_height(kind: MarkdownBlockKind) -> f32 {
-    match kind {
-        MarkdownBlockKind::Heading(level) => {
-            (24.0 - f32::from(level.saturating_sub(1)) * 1.5).max(LINE_HEIGHT)
-        }
-        _ => LINE_HEIGHT,
     }
 }
 
@@ -4580,6 +4633,7 @@ mod tests {
         assert_eq!(
             context.world().widget_visual_as::<NativeMarkdownVisual>(id),
             Some(&NativeMarkdownVisual {
+                sizes: MarkdownSizes::default(),
                 blocks: NativeMarkdown::from_source("## Title\n\nBody")
                     .blocks
                     .into(),
@@ -4644,6 +4698,7 @@ mod tests {
         assert_eq!(
             context.world().widget_visual_as::<NativeMarkdownVisual>(id),
             Some(&NativeMarkdownVisual {
+                sizes: MarkdownSizes::default(),
                 blocks: NativeMarkdown::from_source("Hello\n\nWorld").blocks.into(),
                 text: Arc::from("Hello\n\nWorld"),
                 selection: Some((0, 10)),

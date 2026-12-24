@@ -68,6 +68,10 @@ Mermaid source it cannot read is shown as a code block. Tables, strikethrough an
 
 A diagram wider than the column shrinks to fit and never grows. A click on a diagram (press and release on the same diagram within the click threshold, without dragging out a selection) emits `RichTextEvent::DiagramActivated`, whose `MarkdownDiagram` payload carries the block index and the diagram source; hovering a shrunk diagram shows `ZoomIn`, while a full-scale diagram or link shows `Pointer`. Whether and how to show it larger is the application's call, for example a dialog holding a `NativeMarkdown::from_blocks([MarkdownBlock::Mermaid(source)])` wide enough for the diagram to draw at its natural size. `UiWorld::markdown_diagram_placement(id, block_index)` answers the box the diagram is drawn in, its natural size and its scale; `scale < 1` means it was shrunk.
 
+## Text size and line height
+
+`.text_size(px)` sets the body size, 13 px by default. Headings, code, tables, formulas, diagram labels and all line heights scale in proportion; block gaps, panel insets and the code header strip do not. `.line_height(ratio)` sets the distance between body lines as a multiple of the body size (16 / 13 by default), with headings, code and tables following in the same proportion; the added room is split above and below the text. For long-form reading, `.text_size(15.0).line_height(1.75)` is a sensible start. Values that are not positive are ignored.
+
 ## Code coloring
 
 A code fence with a language is colored by a registered `TextPresenter`, by default the one named `HIGHLIGHT_PRESENTER` (`"highlight"`). `code_presenter(name)` names another. The presenter gets the fence body and a `HighlightRequest` carrying the language, and returns byte-range `TextSpan`s; each span paints in its theme role and follows theme changes. Out-of-range, overlapping or non-boundary spans are trimmed away. With no such presenter registered the fence stays one color; registering it later colors the fence on the next paint. To replace an already registered presenter (such as taking over `"highlight"` globally), call `AppContext::replace_presenter` (or `UiWorld::replace_presenter`).
@@ -101,6 +105,8 @@ Selection hangs off an internal `TextSelectionGroup` and is compared by identity
 | `source` | — | `from_source(source)` and `parse(source)` go through the same parse. The source is kept in the control. `new()` is an empty document |
 | `blocks` | `MarkdownBlock` | `from_blocks` takes blocks that are already split. `blocks()` reads the parse result |
 | `code_presenter` | `Arc<str>` | Name of the presenter that colors code fences, default `"highlight"` |
+| `.text_size` | `f32` | Body text size in px, 13 by default; the other text scales with it |
+| `.line_height` | `f32` | Body line height as a multiple of the body size, 16 / 13 by default |
 | `.code_actions` | `bool` | Shows the Copy / Preview header strip on code fences; `false` by default |
 | `.copy_label` | `Arc<str>` | Copy button label, `"Copy"` by default |
 | `.preview_label` | `Arc<str>` | Preview button label, `"Preview"` by default |

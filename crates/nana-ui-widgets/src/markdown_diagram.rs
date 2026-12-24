@@ -30,13 +30,8 @@ pub(crate) enum Outcome {
 pub(crate) struct Measurer<'a> {
     pub advances: Option<&'a crate::rich_text::MarkdownMeasure<'a>>,
     pub key: u64,
-}
-
-/// Body text size diagrams set their labels in, matching Markdown body text.
-const FONT_SIZE: f32 = nana_ui_core::TypographyTokens::DEFAULT.body;
-
-pub(crate) fn metrics() -> DiagramMetrics {
-    DiagramMetrics::from_font_size(FONT_SIZE)
+    /// Body size of the document the diagram's labels match.
+    pub font_size: f32,
 }
 
 /// What a fence says about itself for assistive technology: its title,
@@ -91,7 +86,7 @@ pub(crate) fn layout(source: &str, measurer: &Measurer<'_>) -> Outcome {
         Ok(parsed) => parsed,
         Err(_) => return Outcome::Fallback,
     };
-    let metrics = metrics();
+    let metrics = DiagramMetrics::from_font_size(measurer.font_size);
     let key = measurer.key ^ metrics.key().rotate_left(17);
     {
         let mut cache = layout_cache()
@@ -198,6 +193,7 @@ mod tests {
         Measurer {
             advances: None,
             key: 0,
+            font_size: crate::rich_text::BODY_SIZE,
         }
     }
 
