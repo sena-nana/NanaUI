@@ -186,7 +186,8 @@ LTR 在左边，RTL 在右边，`LeadingParts::end`，#388）的带子，长 `ex
 里面：测量把 `extent` 加在子节点前面、把 `breadth` 当作 content box 交叉方向的下限，并在交给
 子节点的可用空间里扣掉 `extent`；placement 让子节点从带子之后开始；组件在 content box 起点
 解出自己的部件。padding 只是盒子声明的那份（作者写的，或组件的默认值），发布的 used padding
-不含部件，作者的 padding 与部件空间既不叠加也不互相顶替。前置部件随 `VisualContent` 进测量
+不含部件，作者的 padding 与部件空间既不叠加也不互相顶替。没有子节点、也没有自身文字的盒子至少有一行高，
+纵向带子的 `extent` 算在这一行里，不在标题下面再留一行。前置部件随 `VisualContent` 进测量
 计划的输入比较；grid 增量不重解带前置部件的盒子。已用：EmptyState 的图标、标题、说明（操作
 按钮之前）、带标题 Card 的标题带（正文之前）、装配后 Toast 的记号与间隔（文案之前）。门禁是
 `world/tests/component_parts.rs`：三者在作者 padding、主题切换、部件显隐下逐步与冷布局对照，并核对

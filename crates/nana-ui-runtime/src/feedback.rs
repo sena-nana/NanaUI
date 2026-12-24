@@ -1204,7 +1204,13 @@ impl EmptyStateVisual {
         });
         EmptyStateGeometry {
             root_clip: bounds,
-            content_clip: band,
+            // A line's ink may hang past its line box, and the content box
+            // ends with the last line: the padding under it is room for that.
+            content_clip: LayoutBox {
+                y: bounds.y,
+                height: bounds.height,
+                ..band
+            },
             icon,
             title,
             message,

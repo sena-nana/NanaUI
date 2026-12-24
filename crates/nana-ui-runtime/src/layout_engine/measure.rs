@@ -2547,9 +2547,12 @@ fn finish_measure_container(
         && flow_children.is_empty()
         && let Some(fs) = style.font_size.filter(|value| *value > 0.0)
     {
+        // The strut is the whole content box's least height, and the leading
+        // parts added below are inside that box: a childless component's own
+        // title already is the line.
         content.height = content
             .height
-            .max(text_line_box_height_px(fs, style.line_height));
+            .max(text_line_box_height_px(fs, style.line_height) - lead_inset.height);
     }
     if !header_chrome {
         content.width += visual.width;

@@ -191,7 +191,8 @@ left in LTR, right in RTL, `LeadingParts::end`, #388), `extent` long and at leas
 the padding: measure adds `extent` in front of the children, treats `breadth` as the lower bound of the content box's cross direction, and subtracts `extent` from the available space handed to the
 children; placement starts the children after the band; the component solves its own parts at the start of the content
 box. The padding is only what the box declares (written by the author, or the component's default); the published used padding
-does not include the parts, and the author's padding and the parts' space neither add up nor replace each other. Leading parts go into the measure
+does not include the parts, and the author's padding and the parts' space neither add up nor replace each other. A box with no children and no text of its own is at least one line
+high, and a column band's `extent` counts toward that line: no second line is kept under the title. Leading parts go into the measure
 plan's input comparison along with `VisualContent`; grid increments do not re-solve boxes with leading parts. In use: EmptyState's icon, title, and description (before the action
 buttons), the title band of a Card with a title (before the body), and an assembled Toast's mark and gap (before the copy). The gate is
 `world/tests/component_parts.rs`: all three are compared step by step with a cold layout under author padding, theme switches, and part visibility changes, and it checks that the

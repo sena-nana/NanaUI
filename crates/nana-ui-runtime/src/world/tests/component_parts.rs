@@ -3447,7 +3447,16 @@ mod part_publication {
                             message: painted_message,
                             ..
                         } = geometry;
-                        assert_eq!(content_clip, band);
+                        // Descenders hang past the last line, so the clip is
+                        // the whole box down and the band across.
+                        assert_eq!(
+                            content_clip,
+                            crate::LayoutBox {
+                                y: bounds.y,
+                                height: bounds.height,
+                                ..band
+                            }
+                        );
                         if icon {
                             let part = part_of(&cx, id, LayoutPartKind::LeadingContent);
                             let extent = spacing.page_tight + spacing.xxs;
@@ -3487,6 +3496,16 @@ mod part_publication {
                         if let Some(action) = action_id {
                             assert!((world.layout_box(action).unwrap().y - expected).abs() < 1e-3);
                         }
+                        // The box ends at its inset under the last of them: a
+                        // childless one keeps no line under its own title.
+                        let end = action_id.map_or(y, |action| {
+                            let action = world.layout_box(action).unwrap();
+                            action.y + action.height
+                        });
+                        assert!(
+                            (band.y + band.height - end).abs() < 1e-3,
+                            "{band:?} ends at {end}"
+                        );
                         // One entity and its action; the parts are its icon,
                         // title, message and content box.
                         assert_eq!(world.len(), 3 + usize::from(action));
