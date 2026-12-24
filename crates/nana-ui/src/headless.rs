@@ -157,10 +157,10 @@ pub struct HeadlessRuntime<P: RuntimeProgram> {
     service: WindowService,
     requests: Receiver<Request>,
     pending_requests: VecDeque<Request>,
-    dispatch: Arc<dyn Fn(P::Message) + Send + Sync>,
-    messages: Receiver<P::Message>,
-    pending_messages: VecDeque<P::Message>,
-    tasks: SyncSender<Task<P::Message>>,
+    dispatch: Arc<dyn Fn(WindowId, P::Message) + Send + Sync>,
+    messages: Receiver<(WindowId, P::Message)>,
+    pending_messages: VecDeque<(WindowId, P::Message)>,
+    tasks: SyncSender<(WindowId, Task<P::Message>)>,
     startup: StartupHandle,
     store: SharedStore,
     clock: RuntimeAnimationClock,
@@ -187,11 +187,12 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         options: HeadlessOptions,
     ) -> Result<Self, String> {
         let (service, requests) = WindowService::channel(Arc::new(|| {}));
-        let (message_tx, messages) = channel::<P::Message>();
+        let (message_tx, messages) = channel::<(WindowId, P::Message)>();
         let sender = message_tx.clone();
-        let dispatch: Arc<dyn Fn(P::Message) + Send + Sync> = Arc::new(move |message| {
-            let _ = sender.send(message);
-        });
+        let dispatch: Arc<dyn Fn(WindowId, P::Message) + Send + Sync> =
+            Arc::new(move |window, message| {
+                let _ = sender.send((window, message));
+            });
         let tasks = crate::scene_host::spawn_detached_task_workers(message_tx);
         service.register(WindowId::PRIMARY);
         let mut windows = BTreeMap::new();
@@ -274,7 +275,7 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
             geometry,
         });
         for message in startup_messages {
-            host.process_message(message);
+            host.process_message(WindowId::PRIMARY, message);
         }
         Ok(host)
     }
@@ -458,12 +459,13 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         report
     }
 
-    /// The context the program sees for `id`, for calling a hook directly.
+    /// The context the program sees for `id`, for calling a hook directly or
+    /// dispatching a message from that window. A window that is not open has a
+    /// default geometry and no tag, as natively.
     pub fn context_for(&self, id: WindowId) -> RuntimeProgramContext<P::Message> {
         let window = self
             .windows
             .get(&id)
-            .or_else(|| self.windows.get(&WindowId::PRIMARY))
             .map(|state| state.window.clone())
             .unwrap_or(HeadlessWindow {
                 geometry: WindowGeometry::default(),
@@ -576,15 +578,18 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         std::mem::take(&mut self.report)
     }
 
-    /// Deliver `message` as if a task or another thread had dispatched it.
-    /// It is applied on the next [`Self::turn`].
+    /// Deliver `message` as if a task or another thread had dispatched it
+    /// from the primary window's context. It is applied on the next
+    /// [`Self::turn`]. For another window, dispatch from
+    /// [`Self::context_for`] it.
     pub fn dispatch(&self, message: P::Message) {
-        (self.dispatch)(message);
+        (self.dispatch)(WindowId::PRIMARY, message);
     }
 
-    /// Apply `message` now, as the host applies a dispatched one.
+    /// Apply `message` now, as the host applies one dispatched from the
+    /// primary window's context.
     pub fn update(&mut self, message: P::Message) {
-        self.process_message(message);
+        self.process_message(WindowId::PRIMARY, message);
     }
 
     fn update_did_work(update: &RuntimeProgramUpdate) -> bool {
@@ -915,9 +920,13 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         self.counted(update)
     }
 
-    fn process_message(&mut self, message: P::Message) {
-        self.bind_after_present.insert(WindowId::PRIMARY);
-        let update = self.apply_message(WindowId::PRIMARY, message);
+    /// Apply `message` in the context of `id`, the window whose context sent
+    /// it, open or closed since, as the Scene host does.
+    fn process_message(&mut self, id: WindowId, message: P::Message) {
+        if self.windows.contains_key(&id) {
+            self.bind_after_present.insert(id);
+        }
+        let update = self.apply_message(id, message);
         self.apply_update(update);
     }
 
@@ -925,8 +934,8 @@ impl<P: RuntimeProgram> HeadlessRuntime<P> {
         self.pending_messages.extend(self.messages.try_iter());
         let messages: Vec<_> = self.pending_messages.drain(..).collect();
         let drained = !messages.is_empty();
-        for message in messages {
-            self.process_message(message);
+        for (window, message) in messages {
+            self.process_message(window, message);
         }
         drained
     }
@@ -1462,8 +1471,8 @@ fn context<M: Send + 'static>(
     id: WindowId,
     window: &HeadlessWindow,
     gpu: &GpuContext,
-    dispatch: &Arc<dyn Fn(M) + Send + Sync>,
-    tasks: &SyncSender<Task<M>>,
+    dispatch: &Arc<dyn Fn(WindowId, M) + Send + Sync>,
+    tasks: &SyncSender<(WindowId, Task<M>)>,
     startup: &StartupHandle,
     store: &SharedStore,
     service: &WindowService,
@@ -1688,7 +1697,7 @@ mod tests {
         )
         .expect("init headless multi-window host");
 
-        (host.dispatch)(Msg::SetWindowTheme(WindowId::PRIMARY, Some(owner_theme)));
+        host.dispatch(Msg::SetWindowTheme(WindowId::PRIMARY, Some(owner_theme)));
         let _ = host.turn();
 
         let primary_accent = host
@@ -1738,7 +1747,7 @@ mod tests {
             "WindowRole::Underlay stays separate from auxiliary per-window inheritance"
         );
 
-        (host.dispatch)(Msg::SetWindowTheme(WindowId::PRIMARY, Some(owner_theme_v2)));
+        host.dispatch(Msg::SetWindowTheme(WindowId::PRIMARY, Some(owner_theme_v2)));
         let _ = host.turn();
         assert_eq!(accent_of(&host, WindowId::PRIMARY), owner_accent_updated);
         assert_eq!(
@@ -1749,7 +1758,7 @@ mod tests {
         assert_eq!(accent_of(&host, indep_id), base_dark.palette().accent);
         assert_eq!(accent_of(&host, underlay_id), base_dark.palette().accent);
 
-        (host.dispatch)(Msg::SetRootTheme(independent_theme));
+        host.dispatch(Msg::SetRootTheme(independent_theme));
         let _ = host.turn();
         assert_eq!(accent_of(&host, indep_id), independent_accent);
         assert_eq!(accent_of(&host, underlay_id), independent_accent);
@@ -1796,8 +1805,8 @@ mod tests {
         let light_id = light_req.try_take().unwrap().unwrap().id();
         let compact_id = compact_req.try_take().unwrap().unwrap().id();
 
-        (host.dispatch)(Msg::SetWindowTheme(light_id, Some(Arc::clone(&base_light))));
-        (host.dispatch)(Msg::SetWindowTheme(
+        host.dispatch(Msg::SetWindowTheme(light_id, Some(Arc::clone(&base_light))));
+        host.dispatch(Msg::SetWindowTheme(
             compact_id,
             Some(Arc::clone(&compact_dark)),
         ));
@@ -1829,7 +1838,7 @@ mod tests {
         assert_ne!(compact_before.2, dark_before.2);
 
         // Switching only `light_id` must not cross-invalidate `PRIMARY` or `compact_id`.
-        (host.dispatch)(Msg::SetWindowTheme(light_id, Some(light_v2)));
+        host.dispatch(Msg::SetWindowTheme(light_id, Some(light_v2)));
         let _ = host.turn();
 
         let dark_after = snapshot(&host, WindowId::PRIMARY);

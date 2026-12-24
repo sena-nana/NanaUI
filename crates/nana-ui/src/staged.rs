@@ -774,7 +774,7 @@ mod tests {
             crate::test_gpu::context(),
             crate::ResolvedWindowPresentation::closed(),
             crate::CompositionWork::default(),
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             std::sync::mpsc::sync_channel(1).0,
             None,
             crate::startup::StartupHandle::detached(),

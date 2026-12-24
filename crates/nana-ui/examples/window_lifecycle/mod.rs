@@ -16,6 +16,9 @@ use std::{
 static RESULT: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 pub enum Message {
     Pump,
+    /// Answered with the window it was applied for, and whether that window
+    /// had a document.
+    WhichWindow(mpsc::Sender<(WindowId, bool)>),
     Completed(Result<(), String>),
 }
 
@@ -32,6 +35,7 @@ pub struct App {
     resized: mpsc::Sender<(WindowId, (f32, f32))>,
     modes: mpsc::Sender<(WindowId, WindowModeState)>,
     tags: mpsc::Sender<(WindowId, Option<String>)>,
+    contexts: mpsc::Sender<RuntimeProgramContext<Message>>,
 }
 /// Application window kinds, told apart by `WindowDescriptor::tag` rather
 /// than by the order of creation requests.
@@ -60,6 +64,22 @@ fn tagged(
         .collect();
     if seen != [Some(expected.to_owned()), Some(expected.to_owned())] {
         return Err(format!("window {expected} read back tags {seen:?}"));
+    }
+    Ok(())
+}
+/// A message sent from `context` on this thread is applied for its window,
+/// open or closed since.
+fn applied_for(context: &RuntimeProgramContext<Message>, open: bool) -> Result<(), String> {
+    let (answer, answered) = mpsc::channel();
+    context.dispatch(Message::WhichWindow(answer));
+    let applied = answered
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|error| error.to_string())?;
+    if applied != (context.window_id(), open) {
+        return Err(format!(
+            "a message of window {:?} was applied for {applied:?}",
+            context.window_id()
+        ));
     }
     Ok(())
 }
@@ -93,6 +113,7 @@ impl ApplicationState for App {
         let (focused_tx, focused_rx) = mpsc::channel();
         let (modes_tx, modes_rx) = mpsc::channel();
         let (tags_tx, tags_rx) = mpsc::channel();
+        let (contexts_tx, contexts_rx) = mpsc::channel();
         let (looping_tx, looping_rx) = mpsc::channel();
         if std::env::args().any(|arg| arg == "--probe-host-stop") {
             let service = context.windows().clone();
@@ -128,6 +149,7 @@ impl ApplicationState for App {
                 resized: resized_tx,
                 modes: modes_tx,
                 tags: tags_tx,
+                contexts: contexts_tx,
             });
         }
         context.dispatch(Message::Pump);
@@ -163,6 +185,13 @@ impl ApplicationState for App {
                     .map_err(|e| e.to_string())?;
                 tagged(&tags_rx, &second, CHARACTER)?;
                 presented(&rx, &second, &mut generation)?;
+                let of_second = contexts_rx
+                    .try_iter()
+                    .find(|context: &RuntimeProgramContext<Message>| {
+                        context.window_id() == second.id()
+                    })
+                    .ok_or("the second window was not built with a context")?;
+                applied_for(&of_second, true)?;
                 let third = service
                     .create_window(descriptor("Tracking").tag(TRACKING))
                     .wait()
@@ -357,6 +386,7 @@ impl ApplicationState for App {
                 if second.request_redraw().wait() != Err(WindowError::WindowClosed) {
                     return Err("closed handle still accepted commands".into());
                 }
+                applied_for(&of_second, false)?;
                 if nested.request_redraw().wait() != Err(WindowError::WindowClosed) {
                     return Err("closing the parent did not release the nested modal child".into());
                 }
@@ -387,6 +417,7 @@ impl ApplicationState for App {
             resized: resized_tx,
             modes: modes_tx,
             tags: tags_tx,
+            contexts: contexts_tx,
         })
     }
     fn build(
@@ -394,6 +425,7 @@ impl ApplicationState for App {
         window: &mut ApplicationWindow,
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(), Self::Error> {
+        let _ = self.contexts.send(context.clone());
         let tag = context.window_tag();
         let _ = self
             .tags
@@ -475,7 +507,7 @@ impl ApplicationState for App {
     fn update(
         &mut self,
         result: Self::Message,
-        _windows: &mut HashMap<WindowId, ApplicationWindow>,
+        windows: &mut HashMap<WindowId, ApplicationWindow>,
         context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
         let result = match result {
@@ -484,6 +516,11 @@ impl ApplicationState for App {
                     let _ = looping.send(());
                 }
                 context.dispatch(Message::Pump);
+                return RuntimeProgramUpdate::default();
+            }
+            Message::WhichWindow(answer) => {
+                let window = context.window_id();
+                let _ = answer.send((window, windows.contains_key(&window)));
                 return RuntimeProgramUpdate::default();
             }
             Message::Completed(result) => result,
@@ -501,7 +538,7 @@ pub fn verify() {
         .expect("lifecycle did not complete")
         .expect("lifecycle failed");
     println!(
-        "Window lifecycle passed: three windows, tagged character and tracking documents, shared GPU, worker controls, display-targeted fullscreen and level reported by ModeChanged, primary close, stale handle, recreate and present."
+        "Window lifecycle passed: three windows, tagged character and tracking documents, shared GPU, worker controls, display-targeted fullscreen and level reported by ModeChanged, primary close, stale handle, messages applied for their sender's window, recreate and present."
     );
 }
 

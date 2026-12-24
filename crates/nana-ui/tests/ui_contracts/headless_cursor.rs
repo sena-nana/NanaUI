@@ -62,7 +62,7 @@ impl RuntimeProgram for CursorProgram {
     }
 }
 
-fn gpu_context() -> GpuContext {
+pub(crate) fn gpu_context() -> GpuContext {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))

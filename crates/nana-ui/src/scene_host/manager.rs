@@ -119,6 +119,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// The context of a hook that belongs to no window (`wake`, a notification
+    /// event): the lowest open window's.
     pub(super) fn context(&self) -> RuntimeProgramContext<Program::Message> {
         self.context_for(
             self.window_contexts
@@ -441,12 +443,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     reason = "Host-owned resources form one callback context"
 )]
 pub(super) fn program_context<Message: Send + 'static>(
-    message_tx: Sender<Message>,
+    message_tx: Sender<(WindowId, Message)>,
     wake: Arc<schedule::HostWorkWake>,
     graphics: &crate::HostedGpuShared,
     id: WindowId,
     geometry: WindowGeometry,
-    tasks: SyncSender<Task<Message>>,
+    tasks: SyncSender<(WindowId, Task<Message>)>,
     presentation: ResolvedWindowPresentation,
     composition_work: CompositionWork,
     appearance: Option<nana_ui_platform::SystemAppearance>,
@@ -458,8 +460,8 @@ pub(super) fn program_context<Message: Send + 'static>(
         graphics.gpu().clone(),
         presentation,
         composition_work,
-        Arc::new(move |message| {
-            if message_tx.send(message).is_ok() {
+        Arc::new(move |window, message| {
+            if message_tx.send((window, message)).is_ok() {
                 wake.wake();
             }
         }),
