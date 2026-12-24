@@ -263,6 +263,9 @@ pub struct DiffView {
     /// Whether a line's actions show only while the pointer is over that line
     /// or focus is on one of them. See [`Self::line_actions_on_hover`].
     pub line_actions_on_hover: bool,
+    /// Whether the unified / split buttons show above the hunks. See
+    /// [`Self::layout_toolbar`].
+    pub layout_toolbar: bool,
     pub style: NodeStyle,
     wired: Vec<StableNodeId>,
 }
@@ -292,6 +295,7 @@ impl DiffView {
             allow_accept: true,
             allow_reject: true,
             line_actions_on_hover: false,
+            layout_toolbar: true,
             style,
             wired: Vec::new(),
         }
@@ -340,6 +344,14 @@ impl DiffView {
     /// not affected.
     pub fn line_actions_on_hover(mut self, on_hover: bool) -> Self {
         self.line_actions_on_hover = on_hover;
+        self
+    }
+
+    /// Show the unified / split buttons above the hunks (default `true`).
+    /// Without them the application sets [`Self::layout`] itself, for example
+    /// once for a page that stacks several diffs.
+    pub fn layout_toolbar(mut self, shown: bool) -> Self {
+        self.layout_toolbar = shown;
         self
     }
 
@@ -507,47 +519,49 @@ impl DiffView {
             line_actions_on_hover: snapshot.line_actions_on_hover,
         };
         cx.mount(diff, |ui| {
-            let unified = snapshot.layout == DiffLayout::Unified;
-            let mut toolbar = NodeStyle::default();
-            {
-                let layout = Arc::make_mut(&mut toolbar.layout);
-                layout.direction = Some(FlexDirection::Row);
-                layout.align_items = AlignSpec::Center;
-                layout.gap = Some(LengthSpec::Px(8.0));
+            if snapshot.layout_toolbar {
+                let unified = snapshot.layout == DiffLayout::Unified;
+                let mut toolbar = NodeStyle::default();
+                {
+                    let layout = Arc::make_mut(&mut toolbar.layout);
+                    layout.direction = Some(FlexDirection::Row);
+                    layout.align_items = AlignSpec::Center;
+                    layout.gap = Some(LengthSpec::Px(8.0));
+                }
+                ui.with_child(
+                    "toolbar",
+                    Stack::from_layout(toolbar.layout.as_ref().clone()),
+                    |ui| {
+                        let unified_btn = ui.child(
+                            "layout-unified",
+                            Button::new(strings.diff_unified.as_ref())
+                                .kind(if unified {
+                                    ButtonKind::Selected
+                                } else {
+                                    ButtonKind::Subtle
+                                })
+                                .size(ControlSize::Small)
+                                .disabled(snapshot.disabled),
+                        )?;
+                        targets
+                            .actions
+                            .push((unified_btn, DiffActionTarget::Unified));
+                        let split_btn = ui.child(
+                            "layout-split",
+                            Button::new(strings.diff_split.as_ref())
+                                .kind(if unified {
+                                    ButtonKind::Subtle
+                                } else {
+                                    ButtonKind::Selected
+                                })
+                                .size(ControlSize::Small)
+                                .disabled(snapshot.disabled),
+                        )?;
+                        targets.actions.push((split_btn, DiffActionTarget::Split));
+                        Ok(())
+                    },
+                )?;
             }
-            ui.with_child(
-                "toolbar",
-                Stack::from_layout(toolbar.layout.as_ref().clone()),
-                |ui| {
-                    let unified_btn = ui.child(
-                        "layout-unified",
-                        Button::new(strings.diff_unified.as_ref())
-                            .kind(if unified {
-                                ButtonKind::Selected
-                            } else {
-                                ButtonKind::Subtle
-                            })
-                            .size(ControlSize::Small)
-                            .disabled(snapshot.disabled),
-                    )?;
-                    targets
-                        .actions
-                        .push((unified_btn, DiffActionTarget::Unified));
-                    let split_btn = ui.child(
-                        "layout-split",
-                        Button::new(strings.diff_split.as_ref())
-                            .kind(if unified {
-                                ButtonKind::Subtle
-                            } else {
-                                ButtonKind::Selected
-                            })
-                            .size(ControlSize::Small)
-                            .disabled(snapshot.disabled),
-                    )?;
-                    targets.actions.push((split_btn, DiffActionTarget::Split));
-                    Ok(())
-                },
-            )?;
 
             let mut scroll_style = NodeStyle::default();
             {
@@ -745,77 +759,78 @@ fn mount_hunk(
             style.overflow_x = OverflowSpec::Hidden;
         });
     ui.with_child(format!("hunk-{hunk_index}"), hunk_stack, |ui| {
-        let header_row = Stack::bar(0.0)
-            .gap_step(SpacingStep::Sm)
-            .align(AlignSpec::Center)
-            .min_width(LengthSpec::Px(0.0))
-            .with_layout(|style| {
-                style.allow_shrink = true;
-                style.overflow_x = OverflowSpec::Hidden;
-            });
-        ui.with_child("header-row", header_row, |ui| {
-            let mut header_style = muted_text();
-            {
-                let layout = Arc::make_mut(&mut header_style.layout);
-                layout.flex_grow = Some(1.0);
-                layout.flex_shrink = Some(1.0);
-                layout.min_width = Some(LengthSpec::Px(0.0));
-                layout.allow_shrink = true;
-                layout.overflow_x = OverflowSpec::Hidden;
-            }
-            ui.child(
-                "header",
-                Text::new(hunk.header.as_ref())
-                    .truncating()
-                    .style(header_style),
-            )?;
-            if cfg.shows_hunk() {
-                let actions_row = Stack::row(0.0)
-                    .gap_step(SpacingStep::Xs)
-                    .align(AlignSpec::Center)
-                    .shrink(0.0);
-                ui.with_child("hunk-actions", actions_row, |ui| {
-                    if cfg.allow_accept {
-                        let label = cfg
-                            .accept_label
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| hunk_label(&strings.diff_accept_hunk, hunk_index));
-                        let btn = ui.child(
-                            "accept",
-                            action_button(
-                                Button::new(label)
-                                    .kind(ButtonKind::Subtle)
-                                    .size(ControlSize::Small)
-                                    .disabled(disabled),
-                            ),
-                        )?;
-                        targets
-                            .actions
-                            .push((btn, DiffActionTarget::HunkAccept(hunk_index)));
-                    }
-                    if cfg.allow_reject {
-                        let label = cfg
-                            .reject_label
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| hunk_label(&strings.diff_reject_hunk, hunk_index));
-                        let btn = ui.child(
-                            "reject",
-                            action_button(
-                                Button::new(label)
-                                    .kind(ButtonKind::Subtle)
-                                    .size(ControlSize::Small)
-                                    .disabled(disabled),
-                            ),
-                        )?;
-                        targets
-                            .actions
-                            .push((btn, DiffActionTarget::HunkReject(hunk_index)));
-                    }
-                    Ok(())
-                })?;
-            }
-            Ok(())
-        })?;
+        // Nothing to say and nothing to press: no empty row.
+        if !hunk.header.is_empty() || cfg.shows_hunk() {
+            let header_row = Stack::bar(0.0)
+                .gap_step(SpacingStep::Sm)
+                .align(AlignSpec::Center)
+                .min_width(LengthSpec::Px(0.0))
+                .with_layout(|style| {
+                    style.allow_shrink = true;
+                    style.overflow_x = OverflowSpec::Hidden;
+                });
+            ui.with_child("header-row", header_row, |ui| {
+                let mut header_style = muted_text();
+                {
+                    let layout = Arc::make_mut(&mut header_style.layout);
+                    layout.flex_grow = Some(1.0);
+                    layout.flex_shrink = Some(1.0);
+                    layout.min_width = Some(LengthSpec::Px(0.0));
+                    layout.allow_shrink = true;
+                    layout.overflow_x = OverflowSpec::Hidden;
+                }
+                ui.child(
+                    "header",
+                    Text::new(hunk.header.as_ref())
+                        .truncating()
+                        .style(header_style),
+                )?;
+                if cfg.shows_hunk() {
+                    let actions_row = Stack::row(0.0)
+                        .gap_step(SpacingStep::Xs)
+                        .align(AlignSpec::Center)
+                        .shrink(0.0);
+                    ui.with_child("hunk-actions", actions_row, |ui| {
+                        if cfg.allow_accept {
+                            let label = cfg.accept_label.map(str::to_owned).unwrap_or_else(|| {
+                                hunk_label(&strings.diff_accept_hunk, hunk_index)
+                            });
+                            let btn = ui.child(
+                                "accept",
+                                action_button(
+                                    Button::new(label)
+                                        .kind(ButtonKind::Subtle)
+                                        .size(ControlSize::Small)
+                                        .disabled(disabled),
+                                ),
+                            )?;
+                            targets
+                                .actions
+                                .push((btn, DiffActionTarget::HunkAccept(hunk_index)));
+                        }
+                        if cfg.allow_reject {
+                            let label = cfg.reject_label.map(str::to_owned).unwrap_or_else(|| {
+                                hunk_label(&strings.diff_reject_hunk, hunk_index)
+                            });
+                            let btn = ui.child(
+                                "reject",
+                                action_button(
+                                    Button::new(label)
+                                        .kind(ButtonKind::Subtle)
+                                        .size(ControlSize::Small)
+                                        .disabled(disabled),
+                                ),
+                            )?;
+                            targets
+                                .actions
+                                .push((btn, DiffActionTarget::HunkReject(hunk_index)));
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })?;
+        }
         match layout {
             DiffLayout::Unified => {
                 for (line_index, line) in hunk.lines.iter().enumerate() {
@@ -1109,6 +1124,29 @@ mod tests {
     use nana_ui_runtime::__framework::test_input::{Gesture, KeyFixture, TestInput};
     use nana_ui_runtime::{DocumentId, InputModifiers, LayoutViewport};
     use std::sync::{Arc, Mutex};
+
+    /// A diff the application lays out itself starts right at its first line.
+    #[test]
+    fn a_bare_diff_starts_at_its_first_line() {
+        let mut cx = AppContext::new();
+        let hunk = DiffHunk::new("", [DiffLine::added(1, "a")]);
+        let bare = cx
+            .create_component(
+                document(),
+                DiffView::new([hunk])
+                    .review_actions(false)
+                    .layout_toolbar(false),
+            )
+            .unwrap();
+        DiffView::assemble(&mut cx, bare).unwrap();
+        cx.layout_document(document(), LayoutViewport::new(400.0, 300.0))
+            .unwrap();
+        let toolbar = cx.world().framework_strings().diff_unified.clone();
+        assert!(find_labeled_button(&cx, bare.stable_id(), &toolbar).is_none());
+        let text = find_labeled_button(&cx, bare.stable_id(), "a").unwrap();
+        let top = cx.world().layout_box(text).unwrap().y;
+        assert!(top < 20.0, "first line at {top}");
+    }
 
     fn document() -> DocumentId {
         DocumentId::new(1).unwrap()
