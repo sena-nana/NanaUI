@@ -210,6 +210,8 @@ pub enum DiffReviewActions {
     None,
     /// Show accept/reject actions only on each hunk header row.
     HunkOnly,
+    /// Show accept/reject actions only on changed lines.
+    LineOnly,
     /// Show accept/reject actions on both hunk header rows and changed lines.
     #[default]
     HunkAndLine,
@@ -221,7 +223,7 @@ impl DiffReviewActions {
     }
 
     pub const fn shows_line(self) -> bool {
-        matches!(self, Self::HunkAndLine)
+        matches!(self, Self::LineOnly | Self::HunkAndLine)
     }
 }
 
@@ -1134,7 +1136,8 @@ mod tests {
             .create_component(
                 document(),
                 DiffView::new([hunk])
-                    .review_actions(false)
+                    .review_actions(DiffReviewActions::LineOnly)
+                    .accept_label("Comment")
                     .layout_toolbar(false),
             )
             .unwrap();
@@ -1143,9 +1146,10 @@ mod tests {
             .unwrap();
         let toolbar = cx.world().framework_strings().diff_unified.clone();
         assert!(find_labeled_button(&cx, bare.stable_id(), &toolbar).is_none());
+        assert!(find_labeled_button(&cx, bare.stable_id(), "Comment").is_some());
         let text = find_labeled_button(&cx, bare.stable_id(), "a").unwrap();
         let top = cx.world().layout_box(text).unwrap().y;
-        assert!(top < 20.0, "first line at {top}");
+        assert!(top < 30.0, "first line at {top}");
     }
 
     fn document() -> DocumentId {
