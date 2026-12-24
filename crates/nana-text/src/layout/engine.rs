@@ -612,10 +612,9 @@ fn label_box(request: &LayoutRequest<'_>, offset: usize) -> Option<LabelBox> {
         .iter()
         .map(|run| run.metrics.descent_px)
         .fold(0.0f32, f32::max);
-    let pad_x = (size * 0.45).round();
-    let pad_y = (size * 0.18).round();
+    let [pad_x, pad_y] = label.padding().map(|em| (size * em).round());
     // A small gap either side keeps neighbouring text off the tag.
-    let gap = (size * 0.2).round();
+    let gap = (size * label.gap()).round();
     // The icon fills the tag's height less a thin margin, and the text
     // starts a little after it.
     let icon = label.icon.then(|| {
@@ -1089,6 +1088,13 @@ fn line_input<'r>(
                 .collect()
         },
         blocks: block_offsets(request.source),
+        text_labels: request
+            .source
+            .labels()
+            .iter()
+            .filter(|label| label.padding()[1] == 0.0)
+            .map(|label| label.offset)
+            .collect(),
     }
 }
 

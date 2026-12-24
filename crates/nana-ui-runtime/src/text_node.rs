@@ -471,6 +471,8 @@ impl TextNodeState {
                                     label.weight = style.weight;
                                     label.color = Some(style.text);
                                     label.icon = style.icon.is_some();
+                                    label.padding_em = style.padding_em;
+                                    label.gap_em = style.gap_em;
                                 }
                                 Some(label)
                             })

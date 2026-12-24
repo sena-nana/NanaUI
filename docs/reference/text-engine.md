@@ -1693,7 +1693,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
 | `Tag { label, kind }` | 药丸底色（按 `kind` 取固定色板）画在字形下，标签字形用浅色墨水 | 标签文字的宽度加内边距 |
 | `Label { label, style }` | 同 `Tag`，底色、墨水、圆角由 `RichLabelStyle` 给；`style.icon` 有图时，文字前留一个正方形，按 cover 画进去（`icon_round` 裁成圆） | 标签文字加内边距，再加图标方块 |
 
-`Tag` 和 `Label` 的尺寸来自对象标签（`ObjectLabel { offset, text, scale, weight, color, icon }`）：标签按周围文字 `scale` 倍字号（`Tag` 为 `LABEL_SCALE` 0.62）单独塑形，`label_box` 把宽度、内边距和图标方块算成对象的盒子；`PlacedLabel` 记下药丸的 `rect`、摆好的 `runs`、图标方块 `icon` 和墨水 `color`。图标与墨水进 layout key（`ObjectLabel::layout_bits`），只换颜色也是另一份布局。对象的标签文字或样式变了，`classify_rich_change` 记为 `CONSTRAINT`，源会重建。药丸和图标与标签字形一样跟着对象那个字素的揭示与特效走。
+`Tag` 和 `Label` 的尺寸来自对象标签（`ObjectLabel { offset, text, scale, weight, color, icon, padding_em, gap_em }`）：标签按周围文字 `scale` 倍字号（`Tag` 为 `LABEL_SCALE` 0.62）单独塑形，`label_box` 把宽度、内边距和图标方块算成对象的盒子；`PlacedLabel` 记下药丸的 `rect`、摆好的 `runs`、图标方块 `icon` 和墨水 `color`。图标与墨水进 layout key（`ObjectLabel::layout_bits`），只换颜色也是另一份布局；`padding_em`（默认 `LABEL_PADDING_EM`）和 `gap_em`（默认 `LABEL_GAP_EM`）也进 key，单位是标签字号的 em。标签的 `underline` 只影响绘制：Scene 按标签自身 run metrics 的位置与粗细，把它画在药丸所在的层。对象的标签文字或样式变了，`classify_rich_change` 记为 `CONSTRAINT`，源会重建。药丸和图标与标签字形一样跟着对象那个字素的揭示与特效走。
 
 `RichTextBuilder::object` / `styled_object`、`RichText::insert_object` / `set_object` 维护它们；`replace_range` 删掉对象的字符就删掉对象。`TextNodeState::source_for` 把 `RichObject::line_box()` 交给 `TextSource::set_objects`。`classify_rich_change` 里，同位置的对象换了盒子、流向或 `fit_width` 是 `CONSTRAINT`（只重排），换了内容是 `PAINT`（只重绘）；插入、删除对象改了文本，是 `CONTENT`。场景按文本顺序给每个对象发一个图元，槽位在 `TEXT_INLINE_OBJECTS` 命名空间里，跟着节点的变换、裁剪、透明度和文档顺序走。
 

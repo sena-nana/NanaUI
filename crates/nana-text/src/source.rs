@@ -252,6 +252,14 @@ pub struct ObjectLabel {
     /// ([`crate::PlacedLabel::icon`]).
     #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub icon: bool,
+    /// Room between the tag's edge and its text, sideways and above/below,
+    /// in em of the label's own size; `None` is [`LABEL_PADDING_EM`].
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
+    pub padding_em: Option<[f32; 2]>,
+    /// Room kept clear either side of the tag, in em of the label's own
+    /// size; `None` is [`LABEL_GAP_EM`].
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
+    pub gap_em: Option<f32>,
 }
 
 #[cfg(any(test, feature = "parity"))]
@@ -269,25 +277,53 @@ impl ObjectLabel {
             weight: None,
             color: None,
             icon: false,
+            padding_em: None,
+            gap_em: None,
         }
     }
 
-    /// What the layout reads besides the shaped text: the icon square and
-    /// the ink, as bits for a cache key.
-    pub fn layout_bits(&self) -> [u32; 5] {
+    /// The padding the layout uses, in em.
+    pub(crate) fn padding(&self) -> [f32; 2] {
+        self.padding_em
+            .map_or(LABEL_PADDING_EM, |padding| padding.map(label_room))
+    }
+
+    /// The clear room the layout uses, in em.
+    pub(crate) fn gap(&self) -> f32 {
+        self.gap_em.map_or(LABEL_GAP_EM, label_room)
+    }
+
+    /// What the layout reads besides the shaped text: the icon square, the
+    /// ink and the room around the text, as bits for a cache key.
+    pub fn layout_bits(&self) -> [u32; 8] {
         let [r, g, b, a] = self.color.unwrap_or([-1.0; 4]);
+        let [pad_x, pad_y] = self.padding();
         [
             u32::from(self.icon),
             r.to_bits(),
             g.to_bits(),
             b.to_bits(),
             a.to_bits(),
+            pad_x.to_bits(),
+            pad_y.to_bits(),
+            self.gap().to_bits(),
         ]
     }
 }
 
+/// A label's room that is not a finite, non-negative length takes none.
+fn label_room(em: f32) -> f32 {
+    if em.is_finite() { em.max(0.0) } else { 0.0 }
+}
+
 /// A label's size relative to the text around its object.
 pub const LABEL_SCALE: f32 = 0.62;
+
+/// A label's own padding, sideways and above/below, in em of its size.
+pub const LABEL_PADDING_EM: [f32; 2] = [0.45, 0.18];
+
+/// The room a label keeps clear either side of its tag, in em of its size.
+pub const LABEL_GAP_EM: f32 = 0.2;
 
 /// One styled byte range of a [`TextSource`].
 #[derive(Debug, Clone, PartialEq)]

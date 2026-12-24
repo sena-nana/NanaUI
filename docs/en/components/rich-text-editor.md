@@ -105,7 +105,7 @@ Toolbar pressed states read `SelectionChanged { selection, attrs }`. `attrs` is 
 
 ## Inline objects
 
-Stickers and images wrap together with the text. A marker chip (`RichObject::chip`) has zero width and is drawn as a thin marker only in the editor; the view does not draw it, so both break lines the same way. `RichObject::label(id, "@name", RichLabelStyle { fill, text, scale, icon, .. })` is a label colored by the application (for example a person's name with an avatar). The editor and the view draw it identically at the same width, and selection and deletion treat it as one character. Clicking an object emits `ObjectActivated { id, offset }`; an edit that deletes an object emits `ObjectRemoved { id, offset }`.
+Stickers and images wrap together with the text. A marker chip (`RichObject::chip`) has zero width and is drawn as a thin marker only in the editor; the view does not draw it, so both break lines the same way. `RichObject::label(id, "@name", RichLabelStyle { fill, text, scale, icon, .. })` is a label colored by the application (for example a person's name with an avatar). `padding_em` and `gap_em` set the room inside and beside its pill (with none above and below, the label counts towards its line as text does and does not make it taller), and `underline` draws a line under its text; `RichLabelStyle::inline(color)` starts from a label that reads as the text around it (same size, regular weight, no pill, no extra room), for references in a sentence. The editor and the view draw it identically at the same width, and selection and deletion treat it as one character. Clicking an object emits `ObjectActivated { id, offset }`; an edit that deletes an object emits `ObjectRemoved { id, offset }`.
 
 ## Properties
 

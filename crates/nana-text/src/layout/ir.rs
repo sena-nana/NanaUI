@@ -93,6 +93,35 @@ pub struct PlacedLabel {
     pub runs: Vec<crate::shape::ShapedRun>,
 }
 
+impl PlacedLabel {
+    /// Where a line under the label's text goes, in line space: from its
+    /// first run to the end of its last, at the offset and thickness the
+    /// faces ask for. `None` for a label without text.
+    pub fn underline(&self) -> Option<TextRect> {
+        let (first, last) = (self.runs.first()?, self.runs.last()?);
+        let (offset, thickness) = self
+            .runs
+            .iter()
+            .map(|run| {
+                let metrics = &run.metrics;
+                if metrics.has_decorations() {
+                    (metrics.underline_offset_px, metrics.underline_thickness_px)
+                } else {
+                    (run.font_size_px * 0.1, run.font_size_px / 14.0)
+                }
+            })
+            .fold((0.0f32, 1.0f32), |(offset, thickness), (o, t)| {
+                (offset.max(o), thickness.max(t))
+            });
+        Some(TextRect::new(
+            first.origin_x_px,
+            self.baseline_y_px + offset,
+            last.origin_x_px + last.advance_px - first.origin_x_px,
+            thickness,
+        ))
+    }
+}
+
 /// A ruby annotation as laid out: its runs, placed centred above its base.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
