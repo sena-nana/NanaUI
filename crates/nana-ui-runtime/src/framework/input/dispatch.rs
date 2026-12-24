@@ -955,9 +955,10 @@ impl AppContext {
                 }
             }
         }
+        let focus_covered = self.focus_covered_by_overlay(document);
         // The application's key policy sees keys, not text.
         if !stroke.is_text()
-            && !keyboard_barrier
+            && !focus_covered
             && self.dispatch_focused_key(
                 document,
                 canonical.expect("a key transition keeps its canonical key"),
@@ -967,7 +968,7 @@ impl AppContext {
         }
         // Focused interactive custom surfaces receive key presses, key releases,
         // and committed text through NanaUI's canonical key chain.
-        if !keyboard_barrier {
+        if !focus_covered {
             let mut i = 0;
             while let Some(surface) =
                 self.capabilities
@@ -996,7 +997,7 @@ impl AppContext {
                 claimed: false,
             });
         }
-        if !keyboard_barrier {
+        if !focus_covered {
             let mut i = 0;
             while let Some(surface) =
                 self.capabilities
@@ -1470,8 +1471,7 @@ impl AppContext {
         document: DocumentId,
         composition: &CompositionInput,
     ) -> Result<InputDisposition, FrameworkError> {
-        let overlay_blocks = self.has_blocking_runtime_overlay(document);
-        if !overlay_blocks {
+        if !self.focus_covered_by_overlay(document) {
             let mut i = 0;
             while let Some(surface) =
                 self.capabilities
@@ -1485,6 +1485,7 @@ impl AppContext {
                 }
             }
         }
+        let overlay_blocks = self.has_blocking_runtime_overlay(document);
         let owns_ime = self.editable_focused_text_input(document).is_some();
         let handled = match composition {
             CompositionInput::Enabled => false,
