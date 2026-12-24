@@ -768,7 +768,7 @@ impl UiWorld {
             }
         };
         let resolved = self.resolve_node_layout(id, &style);
-        let depends_on_viewport = resolved.depends_on_viewport();
+        let depends_on_viewport = super::presence::style_depends_on_viewport(&resolved);
         if style_declares_intent(&style) {
             self.invalidation.intent_nodes.insert(id);
         } else {
@@ -778,7 +778,7 @@ impl UiWorld {
         let record = self.record_mut(id);
         record.style = style;
         let previous = std::mem::replace(&mut record.resolved_layout, resolved);
-        record.layout_depends_on_viewport = depends_on_viewport;
+        record.style_depends_on_viewport = depends_on_viewport;
         let next = Arc::clone(&self.record(id).resolved_layout);
         self.note_layout_anchor_change(id, &previous, &next);
         self.refresh_block_extent_reads(id);

@@ -4377,7 +4377,7 @@ fn lazy_layout_input_avoids_a_single_item_projection_batch() {
     queue.create(id(1), DocumentId::new(1).unwrap(), NodeKind::Text);
     world.commit(queue).unwrap();
     let expected = world.layout_inputs(&[id(1)]).unwrap().pop().unwrap();
-    let mut inputs = LayoutInputMap::new(&world);
+    let mut inputs = LayoutInputMap::new(&world, LayoutViewport::new(0.0, 0.0));
     let matches = |view: &PassInput<'_>| {
         **view.children == *expected.children
             && *view.style == *expected.style

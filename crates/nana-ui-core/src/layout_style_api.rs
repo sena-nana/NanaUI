@@ -155,6 +155,7 @@ impl LayoutStyle {
 
     set_opt!(@in transforms {
         transform => transform: PaintTransform,
+        relative_translation => relative_translation: crate::RelativeTranslation,
         transform_3d => transform_3d: PaintMat4,
         transform_origin => origin: TransformOrigin,
         css_perspective => css_perspective: f32,

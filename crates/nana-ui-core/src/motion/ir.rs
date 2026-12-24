@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::PaintTransform;
+use crate::{PaintTransform, RelativeTranslation, SizedTransform};
 
 use super::{
     easing::Easing,
@@ -47,6 +47,13 @@ pub enum MotionValue {
     Scalar(f32),
     Color([f32; 4]),
     Transform(PaintTransform),
+    /// A transform whose translation has lengths of the box or the viewport
+    /// (percentages, `vw`, `vh`). Only the
+    /// ends of a run are given this way: whoever knows both turns them
+    /// into [`Self::Transform`] ([`Self::map_sized`]) before the run is
+    /// sampled for presentation or packed for the GPU, and takes it again
+    /// when either changes size.
+    SizedTransform(SizedTransform),
     /// A node's whole [`crate::ColorFilter`] (`filter`), one value per node.
     Filter(FilterValue),
     /// Topology / `display`. Snaps at the end of the timed run.
@@ -202,7 +209,7 @@ impl MotionValue {
         match self {
             Self::Scalar(_) => Self::Scalar(0.0),
             Self::Color(_) => Self::Color([0.0; 4]),
-            Self::Transform(_) => Self::Transform(PaintTransform {
+            Self::Transform(_) | Self::SizedTransform(_) => Self::Transform(PaintTransform {
                 a: 0.0,
                 b: 0.0,
                 c: 0.0,
@@ -243,6 +250,17 @@ impl MotionValue {
                 e: a.e + (b.e - a.e) * t,
                 f: a.f + (b.f - a.f) * t,
             }),
+            // Every part is linear, so the pixels it gives for a box are the
+            // interpolation of the ends' pixels for that box.
+            (Self::SizedTransform(a), Self::SizedTransform(b)) => {
+                Self::SizedTransform(lerp_sized(a, b, t))
+            }
+            (Self::SizedTransform(a), Self::Transform(b)) => {
+                Self::SizedTransform(lerp_sized(a, b.into(), t))
+            }
+            (Self::Transform(a), Self::SizedTransform(b)) => {
+                Self::SizedTransform(lerp_sized(a.into(), b, t))
+            }
             (Self::Filter(a), Self::Filter(b)) => Self::Filter(a.zip(b, |a, b| a + (b - a) * t)),
             (Self::Clip(a), Self::Clip(b)) => Self::Clip(ClipRectValue {
                 x: a.x + (b.x - a.x) * t,
@@ -273,6 +291,7 @@ impl MotionValue {
                 e: p.e * k,
                 f: p.f * k,
             }),
+            Self::SizedTransform(v) => Self::SizedTransform(scale_sized(v, k)),
             Self::Filter(v) => Self::Filter(FilterValue(v.0.map(|c| c * k))),
             Self::Clip(c) => Self::Clip(ClipRectValue {
                 x: c.x * k,
@@ -282,6 +301,109 @@ impl MotionValue {
                 radii: c.radii.map(|r| r * k),
             }),
             discrete @ Self::Discrete(_) => discrete,
+        }
+    }
+}
+
+/// Every part but [`crate::ComparedTranslation`], which has no such form: the
+/// left value's stays. That is exact between ends that share it, which is all
+/// [`MotionValue::shares_compared`] lets through.
+fn zip_sized(a: SizedTransform, b: SizedTransform, f: impl Fn(f32, f32) -> f32) -> SizedTransform {
+    let (l, r) = (sized_channels(a), sized_channels(b));
+    sized_from_channels(std::array::from_fn(|i| f(l[i], r[i])), a.relative.compared)
+}
+
+/// The linear parts of a [`SizedTransform`].
+pub(super) const SIZED_CHANNELS: usize = 14;
+
+pub(super) fn sized_channels(v: SizedTransform) -> [f32; SIZED_CHANNELS] {
+    let (p, r) = (v.px, v.relative);
+    [
+        p.a, p.b, p.c, p.d, p.e, p.f, r.ew, r.eh, r.fw, r.fh, r.vw[0], r.vw[1], r.vh[0], r.vh[1],
+    ]
+}
+
+pub(super) fn sized_from_channels(
+    [a, b, c, d, e, f, ew, eh, fw, fh, vwe, vwf, vhe, vhf]: [f32; SIZED_CHANNELS],
+    compared: crate::ComparedTranslation,
+) -> SizedTransform {
+    SizedTransform {
+        px: PaintTransform { a, b, c, d, e, f },
+        relative: RelativeTranslation {
+            ew,
+            eh,
+            fw,
+            fh,
+            vw: [vwe, vwf],
+            vh: [vhe, vhf],
+            compared,
+        },
+    }
+}
+
+fn lerp_sized(a: SizedTransform, b: SizedTransform, t: f32) -> SizedTransform {
+    zip_sized(a, b, |a, b| a + (b - a) * t)
+}
+
+fn add_sized(a: SizedTransform, b: SizedTransform) -> SizedTransform {
+    zip_sized(a, b, |a, b| a + b)
+}
+
+fn scale_sized(v: SizedTransform, k: f32) -> SizedTransform {
+    zip_sized(v, v, |v, _| v * k)
+}
+
+impl From<SizedTransform> for MotionValue {
+    /// [`Self::Transform`] when nothing in it depends on the box.
+    fn from(value: SizedTransform) -> Self {
+        if value.relative.is_zero() {
+            Self::Transform(value.px)
+        } else {
+            Self::SizedTransform(value)
+        }
+    }
+}
+
+impl MotionValue {
+    /// A `transform` with its relative lengths, none for one in pixels.
+    pub(super) fn as_sized(self) -> Option<SizedTransform> {
+        match self {
+            Self::SizedTransform(value) => Some(value),
+            Self::Transform(value) => Some(value.into()),
+            _ => None,
+        }
+    }
+
+    /// Whether every value between this and `other` can keep its relative
+    /// lengths: `min()` and the like do not mix with another value.
+    pub fn shares_compared(self, other: Self) -> bool {
+        let compared = |value: Self| value.as_sized().map(|v| v.relative.compared);
+        compared(self) == compared(other)
+    }
+
+    /// The rate of change of a value whose ends share their compared lengths:
+    /// those stand still.
+    pub fn without_compared(self) -> Self {
+        match self {
+            Self::SizedTransform(mut value) => {
+                value.relative.compared = crate::ComparedTranslation::NONE;
+                value.into()
+            }
+            other => other,
+        }
+    }
+
+    /// Whether it needs the box's or the viewport's size before it can be
+    /// presented.
+    pub fn is_sized(self) -> bool {
+        matches!(self, Self::SizedTransform(_))
+    }
+
+    /// This value with [`Self::SizedTransform`] made pixels by `resolve`.
+    pub fn map_sized(self, resolve: impl FnOnce(SizedTransform) -> PaintTransform) -> Self {
+        match self {
+            Self::SizedTransform(value) => Self::Transform(resolve(value)),
+            other => other,
         }
     }
 }
@@ -301,6 +423,15 @@ impl std::ops::Add for MotionValue {
                 e: a.e + b.e,
                 f: a.f + b.f,
             }),
+            (Self::SizedTransform(a), Self::SizedTransform(b)) => {
+                Self::SizedTransform(add_sized(a, b))
+            }
+            (Self::SizedTransform(a), Self::Transform(b)) => {
+                Self::SizedTransform(add_sized(a, b.into()))
+            }
+            (Self::Transform(a), Self::SizedTransform(b)) => {
+                Self::SizedTransform(add_sized(a.into(), b))
+            }
             (Self::Filter(a), Self::Filter(b)) => Self::Filter(a.zip(b, |a, b| a + b)),
             (Self::Clip(a), Self::Clip(b)) => Self::Clip(ClipRectValue {
                 x: a.x + b.x,
@@ -327,6 +458,32 @@ impl std::ops::Sub for MotionValue {
 pub enum MotionTo {
     Value(MotionValue),
     Keyframes(Vec<Keyframe>),
+}
+
+impl MotionTo {
+    /// Whether any value in it needs the box's size ([`MotionValue::is_sized`]).
+    pub fn is_sized(&self) -> bool {
+        match self {
+            Self::Value(value) => value.is_sized(),
+            Self::Keyframes(stops) => stops.iter().any(|stop| stop.value.is_sized()),
+        }
+    }
+
+    /// [`MotionValue::map_sized`] on every value.
+    pub fn map_sized(&self, resolve: impl Fn(SizedTransform) -> PaintTransform) -> Self {
+        match self {
+            Self::Value(value) => Self::Value(value.map_sized(&resolve)),
+            Self::Keyframes(stops) => Self::Keyframes(
+                stops
+                    .iter()
+                    .map(|stop| Keyframe {
+                        value: stop.value.map_sized(&resolve),
+                        ..*stop
+                    })
+                    .collect(),
+            ),
+        }
+    }
 }
 
 impl From<MotionValue> for MotionTo {
@@ -624,6 +781,7 @@ fn finite(value: MotionValue) -> bool {
         MotionValue::Scalar(v) => v.is_finite(),
         MotionValue::Color(channels) => channels.iter().all(|c| c.is_finite()),
         MotionValue::Transform(t) => [t.a, t.b, t.c, t.d, t.e, t.f].iter().all(|v| v.is_finite()),
+        MotionValue::SizedTransform(t) => sized_channels(t).iter().all(|v| v.is_finite()),
         MotionValue::Filter(v) => v.0.iter().all(|c| c.is_finite()),
         MotionValue::Clip(c) => [c.x, c.y, c.width, c.height]
             .into_iter()
@@ -752,7 +910,9 @@ impl Spring {
     /// Property implied by the rest value, if unique. Scalars are ambiguous.
     pub fn implied_property(self) -> Option<AnimatableProperty> {
         match self.to {
-            MotionValue::Transform(_) => Some(AnimatableProperty::Transform),
+            MotionValue::Transform(_) | MotionValue::SizedTransform(_) => {
+                Some(AnimatableProperty::Transform)
+            }
             MotionValue::Color(_) => Some(AnimatableProperty::Color),
             MotionValue::Filter(_) => Some(AnimatableProperty::Filter),
             MotionValue::Clip(_) => Some(AnimatableProperty::Clip),

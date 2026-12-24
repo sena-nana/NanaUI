@@ -449,9 +449,12 @@ impl SceneNodeMeta {
         };
 
         let sticky_meta = if layout_style.position == PositionSpec::Sticky {
+            let viewport = node
+                .extracted_layout
+                .and_then(|layout| layout.sticky_viewport);
             Some(StickyMeta {
-                edges: StickyEdgesSpec::from_layout_style(layout_style),
-                sticky_edges_hash: hash_sticky_edges(layout_style),
+                edges: StickyEdgesSpec::from_layout_style(layout_style, viewport),
+                sticky_edges_hash: hash_sticky_edges(layout_style, viewport),
             })
         } else {
             None

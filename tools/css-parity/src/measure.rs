@@ -104,11 +104,16 @@ fn with_bundled_root_font(mut root: StyleLayoutNode) -> StyleLayoutNode {
 /// Moves each sticky box, with its subtree, by the Runtime's sticky
 /// projection at scroll 0: what hit testing and paint show, and what the
 /// page's `getBoundingClientRect` reports. Layout boxes stay in flow.
-fn apply_sticky_projection(root: &LayoutNode, boxes: &mut [(String, MeasuredBox)]) {
+fn apply_sticky_projection(
+    root: &LayoutNode,
+    viewport: (f32, f32),
+    boxes: &mut [(String, MeasuredBox)],
+) {
     fn walk<'a>(
         node: &'a LayoutNode,
         ancestors: &mut Vec<&'a LayoutNode>,
         index: &std::collections::HashMap<String, usize>,
+        viewport: (f32, f32),
         boxes: &mut [(String, MeasuredBox)],
     ) {
         if node.style.position == nana_ui_core::PositionSpec::Sticky
@@ -137,6 +142,7 @@ fn apply_sticky_projection(root: &LayoutNode, boxes: &mut [(String, MeasuredBox)
                 layout_box(boxes[at].1),
                 font(&node.style),
                 nana_ui_core::WritingContext::default(),
+                Some(viewport),
                 chain,
             );
             if dx != 0.0 || dy != 0.0 {
@@ -152,7 +158,7 @@ fn apply_sticky_projection(root: &LayoutNode, boxes: &mut [(String, MeasuredBox)
         }
         ancestors.push(node);
         for child in &node.children {
-            walk(child, ancestors, index, boxes);
+            walk(child, ancestors, index, viewport, boxes);
         }
         ancestors.pop();
     }
@@ -167,7 +173,7 @@ fn apply_sticky_projection(root: &LayoutNode, boxes: &mut [(String, MeasuredBox)
         .enumerate()
         .map(|(i, (id, _))| (id.clone(), i))
         .collect();
-    walk(root, &mut Vec::new(), &index, boxes);
+    walk(root, &mut Vec::new(), &index, viewport, boxes);
 }
 
 fn to_style_tree(node: &LayoutNode) -> StyleLayoutNode {
@@ -202,7 +208,7 @@ pub fn measure_layout(
             )
         })
         .collect();
-    apply_sticky_projection(root, &mut boxes);
+    apply_sticky_projection(root, (vw, vh), &mut boxes);
     boxes
 }
 

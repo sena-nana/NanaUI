@@ -7964,6 +7964,7 @@ fn leaf_sticky_node_inset_update_reprojects_while_scrolled() {
         clip_parent: None,
         scroll_metrics: None,
         atomic_inline: false,
+        sticky_viewport: None,
         sticky_boxes: nana_ui_scene_ir::StickyBoxes {
             padding_box: LayoutBox {
                 x: 0.0,
@@ -8242,6 +8243,7 @@ fn a_move_that_changes_the_clip_parent_classifies_the_kept_record_again() {
             clip_parent: Some(id(clip_parent)),
             scroll_metrics: None,
             atomic_inline: false,
+            sticky_viewport: None,
             sticky_boxes: nana_ui_scene_ir::StickyBoxes {
                 padding_box: whole,
                 content_box: whole,

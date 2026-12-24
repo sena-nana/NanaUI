@@ -292,6 +292,23 @@ impl UiWorld {
             layout.padding_bottom = Some(nana_ui_core::LengthSpec::Px(padding.bottom));
             layout.padding_left = Some(nana_ui_core::LengthSpec::Px(padding.left));
         }
+        // The Scene gets the transform in pixels too, its lengths of the box
+        // and the viewport taken here.
+        if source_style
+            .layout
+            .transforms
+            .relative_translation
+            .is_some()
+        {
+            let transform = source_style.layout.resolved_transform(
+                layout.width,
+                layout.height,
+                self.transform_viewport_for(id, &source_style.layout),
+            );
+            let transforms = &mut Arc::make_mut(&mut source_style.layout).transforms;
+            transforms.transform = transform;
+            transforms.relative_translation = None;
+        }
         let editable = self.nodes.has_text_inputs() && self.nodes.text_input(id).is_some();
         let document_selection = self
             .text

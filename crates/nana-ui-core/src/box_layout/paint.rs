@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::scrollbar::ScrollbarSkin;
 use crate::style_model::{PaintColor, StyleModelRef};
 
-use super::units::LengthSpec;
+use super::calc::{CalcBinOp, CalcExpr, CalcExprRef, intern_calc};
+use super::units::{LengthSpec, ViewportAxes};
 
 /// CSS `visibility` (layout placeholder vs paint/hit-test).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2049,6 +2050,213 @@ pub struct PaintTransform {
     pub d: f32,
     pub e: f32,
     pub f: f32,
+}
+
+/// The part of a 2D transform's translation that is not in pixels: what
+/// percentages, `vw` and `vh` in `translate()` add once the box and the
+/// viewport have a size. All of it is linear in those sizes, but for
+/// [`Self::compared`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RelativeTranslation {
+    /// Across, by the reference box's width and height, as fractions.
+    pub ew: f32,
+    pub eh: f32,
+    /// Down, by the reference box's width and height.
+    pub fw: f32,
+    pub fh: f32,
+    /// Across and down, by the viewport's width.
+    pub vw: [f32; 2],
+    /// Across and down, by the viewport's height.
+    pub vh: [f32; 2],
+    pub compared: ComparedTranslation,
+}
+
+/// Lengths in a translation that compare sizes (`min()`, `max()`, `clamp()`,
+/// `vmin`, `vmax`). Each is added across (`e*`) or down (`f*`), its
+/// percentages of the reference box's width (`*w`) or height (`*h`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ComparedTranslation {
+    pub ew: Option<CalcExprRef>,
+    pub eh: Option<CalcExprRef>,
+    pub fw: Option<CalcExprRef>,
+    pub fh: Option<CalcExprRef>,
+}
+
+impl ComparedTranslation {
+    pub const NONE: Self = Self {
+        ew: None,
+        eh: None,
+        fw: None,
+        fh: None,
+    };
+
+    pub fn is_none(self) -> bool {
+        self == Self::NONE
+    }
+
+    fn parts(self) -> [Option<CalcExprRef>; 4] {
+        [self.ew, self.eh, self.fw, self.fh]
+    }
+}
+
+/// `a * x + c * y + l` over optional lengths.
+fn sum_lengths(
+    a: f32,
+    x: Option<CalcExprRef>,
+    c: f32,
+    y: Option<CalcExprRef>,
+    l: Option<CalcExprRef>,
+) -> Option<CalcExprRef> {
+    let scaled = |k: f32, length: Option<CalcExprRef>| {
+        let length = length.filter(|_| k != 0.0)?.inner().clone();
+        Some(if k == 1.0 {
+            length
+        } else {
+            CalcExpr::Binary {
+                op: CalcBinOp::Mul,
+                left: Box::new(length),
+                right: Box::new(CalcExpr::Number(k)),
+            }
+        })
+    };
+    [scaled(a, x), scaled(c, y), scaled(1.0, l)]
+        .into_iter()
+        .flatten()
+        .reduce(|left, right| CalcExpr::Binary {
+            op: CalcBinOp::Add,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+        .map(|sum| intern_calc(Box::new(sum)))
+}
+
+impl RelativeTranslation {
+    pub const ZERO: Self = Self {
+        ew: 0.0,
+        eh: 0.0,
+        fw: 0.0,
+        fh: 0.0,
+        vw: [0.0; 2],
+        vh: [0.0; 2],
+        compared: ComparedTranslation::NONE,
+    };
+
+    pub fn is_zero(self) -> bool {
+        self == Self::ZERO
+    }
+
+    /// The sides of the viewport it reads.
+    pub fn viewport_axes(self) -> ViewportAxes {
+        let linear = ViewportAxes {
+            width: self.vw != [0.0; 2],
+            height: self.vh != [0.0; 2],
+        };
+        self.compared
+            .parts()
+            .into_iter()
+            .flatten()
+            .fold(linear, |axes, length| {
+                axes.union(length.inner().viewport_axes())
+            })
+    }
+
+    /// How far it moves a `width` by `height` box in `viewport`, in pixels.
+    /// Lengths of the viewport are nothing while it has no size.
+    pub fn resolve(self, width: f32, height: f32, viewport: Option<(f32, f32)>) -> [f32; 2] {
+        let (vw, vh) = viewport.unwrap_or_default();
+        let mut moved = [
+            self.ew * width + self.eh * height + self.vw[0] * vw + self.vh[0] * vh,
+            self.fw * width + self.fh * height + self.vw[1] * vw + self.vh[1] * vh,
+        ];
+        if !self.compared.is_none() {
+            let of = |length: Option<CalcExprRef>, base| {
+                length
+                    .and_then(|length| {
+                        LengthSpec::Calc(length).resolve_with(Some(base), Some((vw, vh)))
+                    })
+                    .unwrap_or(0.0)
+            };
+            moved[0] += of(self.compared.ew, width) + of(self.compared.eh, height);
+            moved[1] += of(self.compared.fw, width) + of(self.compared.fh, height);
+        }
+        moved
+    }
+}
+
+/// A 2D transform as authored: pixels, and what its translation adds once the
+/// box and the viewport have a size.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SizedTransform {
+    pub px: PaintTransform,
+    pub relative: RelativeTranslation,
+}
+
+impl SizedTransform {
+    /// Moves by a share of the box's own size: `-50.0` is half of it back.
+    pub const fn translate_percent(x: f32, y: f32) -> Self {
+        Self {
+            px: PaintTransform::IDENTITY,
+            relative: RelativeTranslation {
+                ew: x / 100.0,
+                fh: y / 100.0,
+                ..RelativeTranslation::ZERO
+            },
+        }
+    }
+
+    /// Concatenates a transform function on the right, preserving CSS list order.
+    pub fn then(self, rhs: Self) -> Self {
+        let PaintTransform { a, b, c, d, .. } = self.px;
+        let (l, r) = (self.relative, rhs.relative);
+        let turned = |[x, y]: [f32; 2], l: [f32; 2]| [a * x + c * y + l[0], b * x + d * y + l[1]];
+        let [ew, fw] = turned([r.ew, r.fw], [l.ew, l.fw]);
+        let [eh, fh] = turned([r.eh, r.fh], [l.eh, l.fh]);
+        let (lc, rc) = (l.compared, r.compared);
+        Self {
+            px: self.px.then(rhs.px),
+            relative: RelativeTranslation {
+                ew,
+                eh,
+                fw,
+                fh,
+                vw: turned(r.vw, l.vw),
+                vh: turned(r.vh, l.vh),
+                compared: if rc.is_none() {
+                    lc
+                } else {
+                    ComparedTranslation {
+                        ew: sum_lengths(a, rc.ew, c, rc.fw, lc.ew),
+                        eh: sum_lengths(a, rc.eh, c, rc.fh, lc.eh),
+                        fw: sum_lengths(b, rc.ew, d, rc.fw, lc.fw),
+                        fh: sum_lengths(b, rc.eh, d, rc.fh, lc.fh),
+                    }
+                },
+            },
+        }
+    }
+
+    /// The transform in pixels for a `width` by `height` reference box in
+    /// `viewport`.
+    pub fn resolve(self, width: f32, height: f32, viewport: Option<(f32, f32)>) -> PaintTransform {
+        if self.relative.is_zero() {
+            return self.px;
+        }
+        let [x, y] = self.relative.resolve(width, height, viewport);
+        PaintTransform {
+            e: self.px.e + x,
+            f: self.px.f + y,
+            ..self.px
+        }
+    }
+}
+
+impl From<PaintTransform> for SizedTransform {
+    fn from(px: PaintTransform) -> Self {
+        Self {
+            px,
+            relative: RelativeTranslation::ZERO,
+        }
+    }
 }
 
 pub(super) const PAINT_MAT4_EPS: f32 = 1e-5;

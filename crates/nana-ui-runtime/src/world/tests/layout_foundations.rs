@@ -2353,6 +2353,179 @@ mod containing_block {
     }
 }
 
+mod out_of_flow_sizing {
+    //! An out-of-flow box keeps its margins off its insets or its static
+    //! position, takes an auto margin's share of the room, is as wide as its
+    //! content unless two insets stretch it, and reads `vw` / `vh` in every
+    //! box edge. Its content, its margin, its containing block and the window
+    //! each move it as a cold layout of the same inputs would.
+
+    use nana_ui_core::{LayoutStyle, LengthSpec, PositionSpec, ViewportAxis};
+
+    use crate::world::reflow_oracle::{
+        Builder, assert_matches_cold, bundled_face_shaper, fixed, product_frame, resize_frame,
+        styled,
+    };
+    use crate::world::{DocumentId, StableNodeId};
+    use crate::{AppContext, LayoutViewport, MutationQueue};
+
+    const PX: fn(f32) -> Option<LengthSpec> = |v| Some(LengthSpec::Px(v));
+
+    fn vw(value: f32) -> Option<LengthSpec> {
+        Some(LengthSpec::Viewport {
+            axis: ViewportAxis::Width,
+            value,
+        })
+    }
+
+    fn absolute(configure: impl FnOnce(&mut LayoutStyle)) -> LayoutStyle {
+        let mut layout = LayoutStyle {
+            position: PositionSpec::Absolute,
+            ..LayoutStyle::default()
+        };
+        configure(&mut layout);
+        layout
+    }
+
+    fn end_corner(margin: Option<LengthSpec>) -> LayoutStyle {
+        absolute(|layout| {
+            layout.offset_right = PX(0.0);
+            layout.offset_bottom = PX(0.0);
+            layout.margin = margin;
+        })
+    }
+
+    /// What the steps below edit.
+    #[derive(Clone, Copy)]
+    struct Inputs {
+        block: f32,
+        held: [f32; 2],
+        margin: Option<LengthSpec>,
+    }
+
+    struct Boxes {
+        block: StableNodeId,
+        corner: StableNodeId,
+        held: StableNodeId,
+        placed: [StableNodeId; 4],
+    }
+
+    fn holder(width: f32) -> LayoutStyle {
+        LayoutStyle {
+            position: PositionSpec::Relative,
+            ..fixed(width, 100.0)
+        }
+    }
+
+    fn build(inputs: Inputs, viewport: LayoutViewport) -> (AppContext, Boxes) {
+        let document = DocumentId::new(1).unwrap();
+        let (mut b, page) = Builder::page(document, 1, 600.0);
+        let block = b.element(page, holder(inputs.block));
+        let corner = b.element(block, end_corner(inputs.margin));
+        let held = b.element(corner, fixed(inputs.held[0], inputs.held[1]));
+        let across = |configure: fn(&mut LayoutStyle)| {
+            absolute(|layout| {
+                layout.offset_left = PX(0.0);
+                layout.offset_right = PX(0.0);
+                layout.offset_top = PX(0.0);
+                layout.height = PX(10.0);
+                configure(layout);
+            })
+        };
+        let centred = b.element(
+            block,
+            across(|layout| {
+                layout.width = PX(40.0);
+                layout.margin_left = Some(LengthSpec::Auto);
+                layout.margin_right = Some(LengthSpec::Auto);
+            }),
+        );
+        let stretched = b.element(
+            block,
+            across(|layout| layout.margin_left = Some(LengthSpec::Percent(10.0))),
+        );
+        let window = b.element(
+            block,
+            across(|layout| {
+                layout.offset_left = vw(10.0);
+                layout.offset_right = None;
+                layout.padding_left = vw(1.0);
+            }),
+        );
+        b.element(window, fixed(30.0, 10.0));
+        let mut context = AppContext::new();
+        context.commit_mutations(b.queue).unwrap();
+        product_frame(&mut context, document, viewport, &mut bundled_face_shaper());
+        let boxes = Boxes {
+            block,
+            corner,
+            held,
+            placed: [corner, centred, stretched, window],
+        };
+        (context, boxes)
+    }
+
+    #[test]
+    fn edits_and_resizes_match_a_cold_layout() {
+        let document = DocumentId::new(1).unwrap();
+        let mut shaper = bundled_face_shaper();
+        let mut viewport = LayoutViewport::new(800.0, 600.0);
+        let mut inputs = Inputs {
+            block: 200.0,
+            held: [50.0, 20.0],
+            margin: PX(10.0),
+        };
+        let (mut context, boxes) = build(inputs, viewport);
+        let check = |context: &mut AppContext, inputs, viewport, expected: [[f32; 4]; 4]| {
+            let world = context.world();
+            let base = world.layout_box(boxes.block).unwrap();
+            let placed = boxes.placed.map(|id| {
+                let own = world.layout_box(id).unwrap();
+                [own.x - base.x, own.y - base.y, own.width, own.height]
+            });
+            assert_eq!(placed, expected);
+            assert_matches_cold(context, &mut build(inputs, viewport).0, document);
+        };
+        let mut edit = |context: &mut AppContext, id, layout| {
+            let mut queue = MutationQueue::new();
+            queue.set_style(id, styled(layout));
+            context.commit_mutations(queue).unwrap();
+            product_frame(context, document, viewport, &mut shaper);
+        };
+        let top = |x, width| [x, 0.0, width, 10.0];
+        let rest = [top(80.0, 40.0), top(20.0, 180.0), top(80.0, 38.0)];
+        let with = |corner, rest: [[f32; 4]; 3]| [corner, rest[0], rest[1], rest[2]];
+        let corner = [140.0, 70.0, 50.0, 20.0];
+        check(&mut context, inputs, viewport, with(corner, rest));
+
+        // The content grows: the box with it, from its end corner.
+        inputs.held = [70.0, 30.0];
+        edit(&mut context, boxes.held, fixed(70.0, 30.0));
+        let corner = [120.0, 60.0, 70.0, 30.0];
+        check(&mut context, inputs, viewport, with(corner, rest));
+
+        // Its margin alone.
+        inputs.margin = vw(2.5);
+        edit(&mut context, boxes.corner, end_corner(inputs.margin));
+        let corner = [110.0, 50.0, 70.0, 30.0];
+        check(&mut context, inputs, viewport, with(corner, rest));
+
+        // A wider containing block.
+        inputs.block = 300.0;
+        edit(&mut context, boxes.block, holder(300.0));
+        let corner = [210.0, 50.0, 70.0, 30.0];
+        let rest = [top(130.0, 40.0), top(30.0, 270.0), top(80.0, 38.0)];
+        check(&mut context, inputs, viewport, with(corner, rest));
+
+        // A narrower window moves only what is measured in it.
+        viewport = LayoutViewport::new(400.0, 600.0);
+        resize_frame(&mut context, document, viewport, &mut bundled_face_shaper());
+        let corner = [220.0, 60.0, 70.0, 30.0];
+        let rest = [top(130.0, 40.0), top(30.0, 270.0), top(40.0, 34.0)];
+        check(&mut context, inputs, viewport, with(corner, rest));
+    }
+}
+
 mod scroll_clip_chain {
     //! Scroll is a behavior of the same retained formatting context.
 

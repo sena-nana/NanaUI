@@ -78,7 +78,7 @@ flowchart LR
 | 领域 | 内容 |
 | --- | --- |
 | 控件 | 91 个文档化内置控件：表单、列表、表格、树、对话框、抽屉、Toast、日期与颜色选择器（支持原生屏幕吸色）、节点图（`GraphCanvas`）、时间线（`TimelineEditor`）、`PropertyGrid`、富文本编辑器 |
-| 布局与样式 | 纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay`；经 158 组 Chrome 152 夹具校准的构建期 CSS 子集；CSS Color 4（`oklch`、`color-mix`）、广色域与按需自动 `Rgba16Float` HDR 呈现、明暗与自定义材质着色器 |
+| 布局与样式 | 纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay`；经 162 组 Chrome 夹具校准的构建期 CSS 子集；CSS Color 4（`oklch`、`color-mix`）、广色域与按需自动 `Rgba16Float` HDR 呈现、明暗与自定义材质着色器 |
 | 桌面壳层与窗口 | `AppShell`、`DesktopShell`、`Workspace`、`Dock`、`AreaLayout`、`CommandPalette`、伴生子窗口与 `Underlay`；Mica / Acrylic / Vibrancy 系统材质及显式回退 |
 | 文字与富内容 | 自研 `nana-text`（`mmap` 系统字体、塑形、排版、竖排、双向文本、IME 组合输入、CLDR 格式化）；原生 Markdown、KaTeX 公式、支持全部 34 种 Mermaid 图表的原生 `nana-ui-diagram` 与 ECharts 风格 GPU 图表，全程不经浏览器 |
 | 写法 | Rust 视图函数（`nana_ui::runtime`）、`view!` / `css!` / `stylesheet!` 宏、脚本用 Rust 写的 `.vue` 单文件组件 |

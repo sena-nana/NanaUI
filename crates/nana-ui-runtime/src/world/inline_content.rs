@@ -193,6 +193,7 @@ impl UiWorld {
             .map_or_else(Default::default, |style| {
                 style.resolved_margin_against_fonts(
                     Some(inline_size),
+                    self.edge_viewport_for(child, &style),
                     nana_ui_core::FontSizeContext::new(
                         nana_ui_core::FontSizeContext::DEFAULT_ROOT_PX,
                         self.computed_style(child)

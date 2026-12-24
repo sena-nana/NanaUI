@@ -21,8 +21,8 @@ use nana_ui_core::{
     BackgroundImageFit, BackgroundPosition, BackgroundRepeat, BorderImageSlice, BorderImageSpec,
     BorderStyle, BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
     ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
-    ContainerType, ControlPadding, ControlSize, CssGradient, CursorSpec, CustomCursorSpec,
-    CustomCursorVariant, CustomCursorVector, DecayParams, DirSpec, DisplaySpec,
+    ComparedTranslation, ContainerType, ControlPadding, ControlSize, CssGradient, CursorSpec,
+    CustomCursorSpec, CustomCursorVariant, CustomCursorVector, DecayParams, DirSpec, DisplaySpec,
     DominantBaselineSpec, Easing, ElevationRole, FilterDropShadow, FlexDirection, FlexWrap,
     FontFaceRule, FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec,
     FontVariationSetting, GradientStop, GridAutoFlow, GridLine, GridRepeatAuto, GridTemplateAreas,
@@ -33,13 +33,14 @@ use nana_ui_core::{
     MediaQuery, MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode, MotionCurve,
     OutlineStyle, OverflowSpec, OverflowWrapSpec, PaintColor, PaintMat4, PaintTransform,
     PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient,
-    RadiusTier, ScrollEdgeFade, ScrollbarSkin, SemanticColorMix, SemanticColorRole, SpacingStep,
-    SpringParams, StepJump, StyleOp, SystemCursor, TextAlignSpec, TextAutospaceSpec,
-    TextDecorationLine, TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape,
-    TextEmphasisStyle, TextJustifySpec, TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec,
-    TextStrokeSpec, TextWeight, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeToken,
-    TransformBox, TransformOrigin, TypeRole, UserSelectSpec, VerticalAlignSpec, ViewportAxis,
-    VisibilitySpec, WhiteSpaceSpec, WindowResizeEdge, WordBreakSpec, WritingModeSpec,
+    RadiusTier, RelativeTranslation, ScrollEdgeFade, ScrollbarSkin, SemanticColorMix,
+    SemanticColorRole, SizedTransform, SpacingStep, SpringParams, StepJump, StyleOp, SystemCursor,
+    TextAlignSpec, TextAutospaceSpec, TextDecorationLine, TextEmphasisColor, TextEmphasisPosition,
+    TextEmphasisShape, TextEmphasisStyle, TextJustifySpec, TextOrientationSpec, TextShadowSpec,
+    TextSpacingTrimSpec, TextStrokeSpec, TextWeight, TextWrapStyleSpec, ThemeColorPairRef,
+    ThemeExpr, ThemeToken, TransformBox, TransformOrigin, TypeRole, UserSelectSpec,
+    VerticalAlignSpec, ViewportAxis, VisibilitySpec, WhiteSpaceSpec, WindowResizeEdge,
+    WordBreakSpec, WritingModeSpec,
 };
 
 /// Emit a single [`StyleOp`] as a Rust statement invoking
@@ -120,6 +121,13 @@ pub fn emit_font_face_rule_rust(rule: &FontFaceRule, core_root: &str) -> String 
 
 /// Emit a Rust expression for a [`PaintTransform`] referencing types under `patch_root`.
 pub fn emit_paint_transform_rust(transform: &PaintTransform, patch_root: &str) -> String {
+    let mut out = String::new();
+    transform.emit_rust(patch_root, &mut out);
+    out
+}
+
+/// Emit a Rust expression for a [`SizedTransform`] referencing types under `patch_root`.
+pub fn emit_sized_transform_rust(transform: &SizedTransform, patch_root: &str) -> String {
     let mut out = String::new();
     transform.emit_rust(patch_root, &mut out);
     out
@@ -1143,6 +1151,54 @@ impl EmitRust for PaintTransform {
         self.e.emit_rust(root, out);
         out.push_str(",f: ");
         self.f.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for RelativeTranslation {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "RelativeTranslation{ew: ", out);
+        self.ew.emit_rust(root, out);
+        out.push_str(",eh: ");
+        self.eh.emit_rust(root, out);
+        out.push_str(",fw: ");
+        self.fw.emit_rust(root, out);
+        out.push_str(",fh: ");
+        self.fh.emit_rust(root, out);
+        out.push_str(",vw: ");
+        self.vw.emit_rust(root, out);
+        out.push_str(",vh: ");
+        self.vh.emit_rust(root, out);
+        out.push_str(",compared: ");
+        self.compared.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for ComparedTranslation {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        if self.is_none() {
+            emit_path(root, "ComparedTranslation::NONE", out);
+            return;
+        }
+        emit_path(root, "ComparedTranslation{ew: ", out);
+        self.ew.emit_rust(root, out);
+        out.push_str(",eh: ");
+        self.eh.emit_rust(root, out);
+        out.push_str(",fw: ");
+        self.fw.emit_rust(root, out);
+        out.push_str(",fh: ");
+        self.fh.emit_rust(root, out);
+        out.push('}');
+    }
+}
+
+impl EmitRust for SizedTransform {
+    fn emit_rust(&self, root: &str, out: &mut String) {
+        emit_path(root, "SizedTransform{px: ", out);
+        self.px.emit_rust(root, out);
+        out.push_str(",relative: ");
+        self.relative.emit_rust(root, out);
         out.push('}');
     }
 }

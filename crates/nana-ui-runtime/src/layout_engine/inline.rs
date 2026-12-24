@@ -192,6 +192,7 @@ pub(super) fn pack_wrap_lines(
         }
         let margin = style.resolved_margin_against_fonts(
             Some(edge_base),
+            viewport.lengths(),
             fonts_of(style.as_ref(), parent_font_px),
         );
         let main = packing_main_size(
@@ -245,8 +246,11 @@ pub(super) fn ifc_item_outer(
 ) -> (f32, f32) {
     let direction = writing.inline_flex_direction();
     let inline_size = writing.inline_size(content.width, content.height);
-    let margin =
-        style.resolved_margin_against_fonts(Some(inline_size), fonts_of(style, parent_font_px));
+    let margin = style.resolved_margin_against_fonts(
+        Some(inline_size),
+        viewport.lengths(),
+        fonts_of(style, parent_font_px),
+    );
     let main = packing_main_size(
         style,
         size,
@@ -282,8 +286,11 @@ pub(super) fn ifc_atom_metrics(
     if !style.is_inline_level() {
         return None;
     }
-    let margin =
-        style.resolved_margin_against_fonts(Some(inline_base), fonts_of(style, parent_font_px));
+    let margin = style.resolved_margin_against_fonts(
+        Some(inline_base),
+        viewport.lengths(),
+        fonts_of(style, parent_font_px),
+    );
     let (_, placement) = nodes.atom_line_metrics(
         child,
         writing,
@@ -433,7 +440,8 @@ fn derive_baselines(
     let flex = style.display.is_some_and(DisplaySpec::is_flex_container);
     let fonts = fonts_of(&style, parent_font_px);
     let child_font_px = fonts.element_px;
-    let padding = style.resolved_padding_against_fonts(Some(inline_base), fonts);
+    let padding =
+        style.resolved_padding_against_fonts(Some(inline_base), viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     let top = grid::margin_at(border, writing.block_start())
         + grid::margin_at(padding, writing.block_start());
@@ -497,8 +505,8 @@ fn derive_baselines(
     let direction = used_flow_direction(&style, writing, ifc);
     let child_edge_base = writing.inline_size(content.width, content.height);
     let parent_box = gap_containing_block(&style, content);
-    let gap = style.main_gap_against_fonts(direction, parent_box, fonts);
-    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, fonts);
+    let gap = style.main_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
+    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
     let mut sizes = Vec::with_capacity(flow.len());
     for &child in &flow {
         sizes.push(intrinsic_size_scoped(
@@ -877,7 +885,11 @@ pub(super) fn flex_baseline_line_metrics(
             continue;
         };
         let fonts = fonts_of(child_style.as_ref(), child_font_px);
-        let margin = child_style.resolved_margin_against_fonts(Some(edge_base), fonts);
+        let margin = child_style.resolved_margin_against_fonts(
+            Some(edge_base),
+            nodes.viewport.lengths(),
+            fonts,
+        );
         let lead = if cross_reversed {
             cross_end_margin(margin, direction)
         } else {
@@ -1148,6 +1160,7 @@ pub(super) fn wrap_intrinsic_size(
             };
             let margin = style.resolved_margin_against_fonts(
                 Some(edge_base),
+                viewport.lengths(),
                 fonts_of(style.as_ref(), parent_font_px),
             );
             let main = packing_main_size(
@@ -1419,8 +1432,8 @@ pub(super) fn ifc_line_measure_delta_finish(
     let fonts = fonts_of(style, plan.parent_font_px);
     let parent_box = gap_containing_block(style, plan.child_available);
     let direction = plan.child_direction;
-    let gap = style.main_gap_against_fonts(direction, parent_box, fonts);
-    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, fonts);
+    let gap = style.main_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
+    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
     let edge_base = plan
         .writing
         .logical_size(plan.child_available.width, plan.child_available.height)
@@ -1541,6 +1554,7 @@ pub(super) fn fixed_inline_block_island(
     border: LayoutBox,
     parent_box: LayoutBox,
     parent_padding: Option<nana_ui_core::PaddingSpec>,
+    viewport: LayoutViewport,
 ) -> Option<(Point, Size, f32)> {
     let style = world.layout_style(id)?;
     let parent = world.parent_id(id)?;
@@ -1548,8 +1562,13 @@ pub(super) fn fixed_inline_block_island(
     if !fixed_inline_block(world, id, style.as_ref(), parent_style.as_ref()) {
         return None;
     }
-    let pad = parent_padding
-        .unwrap_or_else(|| parent_style.resolved_padding_against(Some(parent_box.width)));
+    let pad = parent_padding.unwrap_or_else(|| {
+        parent_style.resolved_padding_against_fonts(
+            Some(parent_box.width),
+            viewport.lengths(),
+            parent_style.font_size_context(super::ROOT_FONT_PX),
+        )
+    });
     let edge = parent_style.resolved_border_edges();
     // The parent's leading parts take their band out of its content box (#385).
     let lead = world
@@ -1565,6 +1584,7 @@ pub(super) fn fixed_inline_block_island(
     let (relative_x, relative_y) = style.relative_offset_against_fonts(
         Some(containing.width),
         Some(containing.height),
+        viewport.lengths(),
         nana_ui_core::FontSizeContext::new(super::ROOT_FONT_PX, style.font_size.unwrap_or(font)),
     );
     Some((

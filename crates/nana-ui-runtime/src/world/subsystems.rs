@@ -219,6 +219,9 @@ pub(in crate::world) struct WorldMotion {
     pub(in crate::world) animation_now: Duration,
     pub(in crate::world) presentation_clock: crate::presentation_clock::PresentationClock,
     pub(in crate::world) presentation: nana_ui_core::motion::PresentationStore,
+    /// Ends with percentages of runs on `transform`, whose installed tracks
+    /// carry them in pixels.
+    pub(in crate::world) sized_runs: HashMap<AnimationId, animation::SizedRun>,
     pub(in crate::world) presentation_query_samples: Cell<usize>,
     pub(in crate::world) presentation_samples_at_advance: Cell<usize>,
     pub(in crate::world) last_motion_frame: MotionWorkCounters,
@@ -265,6 +268,7 @@ impl Default for WorldMotion {
             animation_now: Duration::ZERO,
             presentation_clock: Default::default(),
             presentation: nana_ui_core::motion::PresentationStore::new(),
+            sized_runs: HashMap::new(),
             presentation_query_samples: Cell::new(0),
             presentation_samples_at_advance: Cell::new(0),
             last_motion_frame: MotionWorkCounters::default(),

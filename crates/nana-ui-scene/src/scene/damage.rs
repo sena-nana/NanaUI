@@ -653,6 +653,7 @@ mod tests {
                 clip_parent: None,
                 scroll_metrics: None,
                 atomic_inline: false,
+                sticky_viewport: None,
                 sticky_boxes: StickyBoxes {
                     padding_box: LayoutBox {
                         x: 0.0,

@@ -215,6 +215,9 @@ pub struct ExtractedLayout {
     pub scroll_metrics: Option<ScrollMetrics>,
     pub atomic_inline: bool,
     pub sticky_boxes: StickyBoxes,
+    /// The window's size, for a sticky box whose insets or margins are
+    /// written in `vw` / `vh`; `None` for every other box.
+    pub sticky_viewport: Option<(f32, f32)>,
 }
 
 /// Dependency index for sticky branches. A scroll visits its own dependents,
@@ -290,10 +293,12 @@ pub struct StickyEdgesSpec {
     pub margin_bottom: Option<LengthSpec>,
     pub margin_left: Option<LengthSpec>,
     pub logical_edges: Shared<LogicalBoxEdges>,
+    /// What the `vw` / `vh` lengths above resolve against.
+    pub viewport: Option<(f32, f32)>,
 }
 
 impl StickyEdgesSpec {
-    pub fn from_layout_style(style: &LayoutStyle) -> Self {
+    pub fn from_layout_style(style: &LayoutStyle, viewport: Option<(f32, f32)>) -> Self {
         Self {
             offset_top: style.offset_top,
             offset_right: style.offset_right,
@@ -305,6 +310,7 @@ impl StickyEdgesSpec {
             margin_bottom: style.margin_bottom,
             margin_left: style.margin_left,
             logical_edges: style.logical_edges.clone(),
+            viewport,
         }
     }
 
@@ -336,7 +342,7 @@ impl StickyEdgesSpec {
             }
         }
         let resolve = |spec: Option<LengthSpec>| {
-            spec.and_then(|s| s.resolve_with_fonts(margin_percent_base, None, fonts))
+            spec.and_then(|s| s.resolve_with_fonts(margin_percent_base, self.viewport, fonts))
                 .filter(|v| v.is_finite())
         };
         let u = resolve(self.margin).unwrap_or(0.0);
@@ -385,19 +391,20 @@ pub fn sticky_translation<'a>(
     bounds: LayoutBox,
     font_size: f32,
     node_writing: nana_ui_core::WritingContext,
+    window: Option<(f32, f32)>,
     ancestors: impl Iterator<Item = StickyAncestor<'a>>,
 ) -> [f32; 2] {
     if style.position != PositionSpec::Sticky {
         return [0.0; 2];
     }
-    let edges = StickyEdgesSpec::from_layout_style(style);
+    let edges = StickyEdgesSpec::from_layout_style(style, window);
     let mut chain = Vec::new();
     for ancestor in ancestors {
         let boundary = ancestor.style.overflow_x.clips()
             || ancestor.style.overflow_y.clips()
             || ancestor.style.position == PositionSpec::Fixed;
         let sticky_edges = (ancestor.style.position == PositionSpec::Sticky)
-            .then(|| StickyEdgesSpec::from_layout_style(ancestor.style));
+            .then(|| StickyEdgesSpec::from_layout_style(ancestor.style, window));
         chain.push((ancestor, sticky_edges));
         if boundary {
             break;
@@ -434,6 +441,7 @@ pub fn sticky_translation<'a>(
                 ancestor.font_size,
                 containing,
                 viewport,
+                ancestor_edges.viewport,
                 [scroll[0] - inherited[0], scroll[1] - inherited[1]],
                 writing,
             );
@@ -466,6 +474,7 @@ pub fn sticky_translation<'a>(
         font_size,
         containing,
         viewport,
+        edges.viewport,
         [scroll[0] - inherited[0], scroll[1] - inherited[1]],
         writing,
     )
@@ -519,6 +528,7 @@ pub fn sticky_translation_spec<'a>(
                 ancestor.font_size,
                 containing,
                 viewport,
+                ancestor_edges.viewport,
                 [scroll[0] - inherited[0], scroll[1] - inherited[1]],
                 writing,
             );
@@ -545,6 +555,7 @@ pub fn sticky_translation_spec<'a>(
         font_size,
         containing,
         viewport,
+        edges.viewport,
         [scroll[0] - inherited[0], scroll[1] - inherited[1]],
         writing,
     )
@@ -579,11 +590,12 @@ fn project_sticky_resolved(
     font_size: f32,
     containing: LayoutBox,
     viewport: LayoutBox,
+    window: Option<(f32, f32)>,
     scroll: [f32; 2],
     writing: nana_ui_core::WritingContext,
 ) -> [f32; 2] {
     let fonts = FontSizeContext::new(nana_ui_core::FontSizeContext::DEFAULT_ROOT_PX, font_size);
-    let inset = |spec, base| LayoutStyle::resolve_inset_fonts(spec, base, fonts);
+    let inset = |spec, base| LayoutStyle::resolve_inset_fonts(spec, base, window, fonts);
     let x = sticky_axis(
         bounds.x,
         bounds.width,

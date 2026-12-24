@@ -35,7 +35,7 @@
 
 use std::time::Duration;
 
-use nana_ui_core::{PaintTransform, VisibilitySpec};
+use nana_ui_core::VisibilitySpec;
 
 use crate::view::{StyledComponent, Transition};
 use crate::{
@@ -345,13 +345,11 @@ impl PresenceLifecycle {
             Some(MotionValue::Scalar(opacity)) => opacity,
             _ => 1.0,
         };
-        let own_transform = match cx
+        let own_transform = cx
             .world()
-            .logical_motion_value(self.node, AnimatableProperty::Transform)
-        {
-            Some(MotionValue::Transform(transform)) => transform,
-            _ => PaintTransform::default(),
-        };
+            .node_style(self.node)
+            .and_then(|style| style.layout.sized_transform())
+            .unwrap_or_default();
         // Shown is the node's own values; hidden is where the leave ends.
         let (opacity, transform) = if shown {
             (own_opacity, Some(own_transform))
@@ -427,6 +425,7 @@ impl PresenceLifecycle {
                     let builder = queue.node(self.node, now).transition();
                     let builder = match to {
                         MotionValue::Transform(transform) => builder.transform(transform),
+                        MotionValue::SizedTransform(transform) => builder.transform(transform),
                         MotionValue::Scalar(opacity) => builder.opacity(opacity),
                         _ => builder,
                     };
@@ -447,8 +446,8 @@ impl PresenceLifecycle {
                 enter_from
                     .and_then(|enter| enter.transform)
                     .filter(|_| !reduced)
-                    .map(MotionValue::Transform),
-                MotionValue::Transform(transform),
+                    .map(MotionValue::from),
+                transform.into(),
             );
         }
         cx.commit_mutations(queue)?;
@@ -819,7 +818,9 @@ mod tests {
                 AnimatableProperty::Transform,
                 ms(100)
             ),
-            Some(MotionValue::Transform(PaintTransform::default())),
+            Some(MotionValue::Transform(
+                nana_ui_core::PaintTransform::default()
+            )),
             "no travel"
         );
         assert_eq!(

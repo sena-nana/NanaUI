@@ -69,6 +69,7 @@ fn hung_from(mut node: ExtractedNode, clip_parent: u64) -> ExtractedNode {
         clip_parent: Some(id(clip_parent)),
         scroll_metrics: None,
         atomic_inline: false,
+        sticky_viewport: None,
         sticky_boxes: nana_ui_scene_ir::StickyBoxes {
             padding_box: node.layout,
             content_box: node.layout,

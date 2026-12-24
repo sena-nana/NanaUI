@@ -31,7 +31,13 @@ impl UiWorld {
     pub(crate) fn extracted_layout(&self, id: StableNodeId) -> Option<crate::ExtractedLayout> {
         let scroll_metrics = self.nodes.scroll_metrics(id).copied();
         self.published_layout_meta(id)
-            .map(|meta| meta.extracted_layout(scroll_metrics))
+            .map(|meta| crate::ExtractedLayout {
+                sticky_viewport: self
+                    .sticky_reads_viewport(id)
+                    .then(|| self.document_viewport_of(id)?.lengths())
+                    .flatten(),
+                ..meta.extracted_layout(scroll_metrics)
+            })
     }
 
     /// Canonical geometry for `id`, if the node has been laid out, on the

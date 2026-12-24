@@ -65,6 +65,25 @@ impl UiWorld {
             .invalidation
             .document_viewports
             .insert(document, viewport);
+        if previous != Some(viewport) && self.uses_viewport_basis() {
+            // Where a sticky box stands follows its insets and margins, and
+            // no layout of its own says that they moved.
+            let sticky: Vec<_> = self
+                .viewport_basis_ids_for(document)
+                .filter(|&id| self.sticky_reads_viewport(id))
+                .collect();
+            for id in sticky {
+                self.mark(
+                    id,
+                    DirtyMask::RENDER | DirtyMask::INPUT | DirtyMask::ACCESSIBILITY,
+                );
+            }
+        }
+        if previous != Some(viewport)
+            && (self.uses_viewport_basis() || !self.motion.sized_runs.is_empty())
+        {
+            self.follow_viewport_transforms(document);
+        }
         if previous != Some(viewport) && self.nodes.has_text_inputs() {
             let overlays: Vec<_> = self
                 .nodes
@@ -255,6 +274,33 @@ impl UiWorld {
         }
         let document = self.node(id)?.document;
         self.invalidation.document_viewports.get(&document).copied()
+    }
+
+    /// The viewport's sides as the `vw` / `vh` paddings, margins and insets
+    /// of `style`, `id`'s own, resolve against them; `None` for a style that
+    /// has none, whose edges then do not depend on the viewport.
+    pub fn edge_viewport_for(
+        &self,
+        id: StableNodeId,
+        style: &nana_ui_core::LayoutStyle,
+    ) -> Option<(f32, f32)> {
+        if !style.edge_viewport_axes().any() {
+            return None;
+        }
+        self.document_viewport_of(id)?.lengths()
+    }
+
+    /// The viewport's sides as `vw` / `vh` in the `transform` of `style`,
+    /// `id`'s own, resolve against them; `None` for one that has none.
+    pub(crate) fn transform_viewport_for(
+        &self,
+        id: StableNodeId,
+        style: &nana_ui_core::LayoutStyle,
+    ) -> Option<(f32, f32)> {
+        if !style.transform_viewport_axes().any() {
+            return None;
+        }
+        self.document_viewport_of(id)?.lengths()
     }
 
     pub fn viewport_basis_ids_for(

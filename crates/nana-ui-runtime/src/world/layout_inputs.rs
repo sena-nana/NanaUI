@@ -415,9 +415,11 @@ impl UiWorld {
             // `resolved_layout`. Falling back to the authored box would
             // report 0 for every control that named its inset instead of
             // spending the token.
-            record
-                .resolved_layout
-                .resolved_padding_against(Some(self.nodes.local_layout(id).width))
+            record.resolved_layout.resolved_padding_against_fonts(
+                Some(self.nodes.local_layout(id).width),
+                self.edge_viewport_for(id, &record.resolved_layout),
+                record.resolved_layout.font_size_context(16.0),
+            )
         })
     }
 
@@ -692,7 +694,13 @@ impl UiWorld {
             let padding = self
                 .node_style(parent)
                 .and_then(|style| style.layout.padding.or(style.layout.padding_top))
-                .and_then(|spec| spec.resolve_with(None, None))
+                .and_then(|spec| {
+                    spec.resolve_with(
+                        None,
+                        self.document_viewport_of(parent)
+                            .and_then(crate::LayoutViewport::lengths),
+                    )
+                })
                 .unwrap_or_else(|| {
                     menu_theme
                         .spacing()

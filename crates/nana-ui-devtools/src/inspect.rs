@@ -542,9 +542,11 @@ fn resolved_margin(context: &AppContext, node: StableNodeId) -> PaddingSpec {
             ..FontSizeContext::default()
         })
         .unwrap_or_default();
-    style
-        .layout
-        .resolved_margin_against_fonts(percent_base, fonts)
+    style.layout.resolved_margin_against_fonts(
+        percent_base,
+        world.edge_viewport_for(node, &style.layout),
+        fonts,
+    )
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ title: "CSS Engine: nana-ui-css"
 
 # CSS engine: `nana-ui-css`
 
-This chapter goes deep into `nana-ui-css`: the framework's only CSS engine, responsible for W3C CSS Syntax Level 3 lexing and parsing, CSS Cascade Level 5 ordering, lowering matched declarations directly into typed `nana_ui_core::StyleOp` operations, and emitting zero-overhead pure-Rust `StylePatch` code. By the end you can answer: how CSS compiles with zero external dependencies into `StylePatch` function pointers; how `@layer`, `@media`, `@container`, `@supports`, `@keyframes`, `@font-face`, pseudo-elements, and ancestor interactive selectors are wired end to end into the runtime; how the runtime's strict 4-layer style composition works; and how `tools/css-parity` uses 158 test fixtures to hold the engine to the browser box model.
+This chapter goes deep into `nana-ui-css`: the framework's only CSS engine, responsible for W3C CSS Syntax Level 3 lexing and parsing, CSS Cascade Level 5 ordering, lowering matched declarations directly into typed `nana_ui_core::StyleOp` operations, and emitting zero-overhead pure-Rust `StylePatch` code. By the end you can answer: how CSS compiles with zero external dependencies into `StylePatch` function pointers; how `@layer`, `@media`, `@container`, `@supports`, `@keyframes`, `@font-face`, pseudo-elements, and ancestor interactive selectors are wired end to end into the runtime; how the runtime's strict 4-layer style composition works; and how `tools/css-parity` uses 162 test fixtures to hold the engine to the browser box model.
 
 ## At a glance
 
@@ -37,7 +37,7 @@ The sole normal dependency of `crates/nana-ui-css/Cargo.toml` is **`nana-ui-core
 | --- | --- | --- |
 | `nana-ui-view-codegen` | **Application build time** | Parses and cascades stylesheets for `view!`, `stylesheet!`, `css!`, and `.vue`, using `nana-ui-css`'s exhaustive codegen to emit static `StylePatch`, `SheetMediaQuery`, `FontFaceRule`, and motion data; in dev hot-reload mode emits `HotStylePatch::from_ops(ops)` |
 | `nana-ui-template` | **Application run time** | Parses the styles of templates a plugin or a user supplies: screens selectors, properties and values against its own list, turns the rest into `StyleOp`s with `compile_declarations`, and writes them into `LayoutStyle`s the template owns; no `Sheet` is involved and nothing stays once the template is released |
-| `tools/css-parity` | **Parity verification** | Maps CSS text across 158 fixtures onto `LayoutStyle` via `apply_css_text` / `compile_inline_css`, feeds it to `RuntimeLayoutEngine::layout_style_tree`, and compares geometry boxes |
+| `tools/css-parity` | **Parity verification** | Maps CSS text across 162 fixtures onto `LayoutStyle` via `apply_css_text` / `compile_inline_css`, feeds it to `RuntimeLayoutEngine::layout_style_tree`, and compares geometry boxes |
 
 ## Key types and data
 
@@ -150,7 +150,7 @@ Layer 2 inline `style="..."` or `.padding(20.0)` therefore always wins over Laye
 
 ## Parity verification with `tools/css-parity`
 
-The workspace's `tools/css-parity` (package name `nana-css-parity`) uses **158 standard JSON test fixtures** (covering box model `T-B`, Flexbox `T-F` / `T-FX`, Grid `T-G` / `T-GB`, inline `T-I`, layout `T-L`, positioning `T-P`, sizing and `calc` `T-S`, viewport `T-V`, and writing modes / wrapping `T-W` / `T-WM`) to lock "CSS declaration → `StyleOp` → `LayoutStyle` → `RuntimeLayoutEngine` → geometry box" end to end:
+The workspace's `tools/css-parity` (package name `nana-css-parity`) uses **162 standard JSON test fixtures** (covering box model `T-B`, Flexbox `T-F` / `T-FX`, Grid `T-G` / `T-GB`, inline `T-I`, layout `T-L`, positioning `T-P`, sizing and `calc` `T-S`, viewport `T-V`, and writing modes / wrapping `T-W` / `T-WM`) to lock "CSS declaration → `StyleOp` → `LayoutStyle` → `RuntimeLayoutEngine` → geometry box" end to end:
 
 ```bash
 cargo run -p nana-css-parity -- compare
@@ -172,7 +172,7 @@ Each fixture gives a styled node tree, a viewport size, and expected box coordin
 | `crates/nana-ui-css/src/codegen.rs` | Exhaustive Rust emitters (`emit_style_ops_rust`, `emit_media_query_list_rust`, `emit_font_face_rule_rust`) |
 | `crates/nana-ui-view-codegen/src/style.rs` | Build-time consumer: matches template trees, maintains hierarchical `VarScope`, emits `Sheet` / `StylePatch` / ancestor interactive tracking, and surfaces tiered diagnostics |
 | `crates/nana-ui-runtime/src/view/style.rs` | Runtime 4-layer composition, `StyleSite` caching, `SheetMediaQuery`, `InteractiveStateHandle`, and `__patch` re-exports |
-| `tools/css-parity/` | 158 CSS box-model parity fixtures and comparison CLI |
+| `tools/css-parity/` | 162 CSS box-model parity fixtures and comparison CLI |
 
 ## Further reading
 

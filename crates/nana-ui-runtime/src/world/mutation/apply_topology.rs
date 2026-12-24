@@ -391,14 +391,14 @@ impl UiWorld {
                 let Some(current) = self.node_style(*id).cloned() else {
                     return;
                 };
-                if current.layout.transforms.transform == *transform {
+                if patches_nothing(&current.layout, *transform) {
                     return;
                 }
                 let previous_resolved = Arc::clone(&self.record(*id).resolved_layout);
                 let mut style = current;
-                std::sync::Arc::make_mut(&mut style.layout)
-                    .transforms
-                    .transform = *transform;
+                let transforms = &mut std::sync::Arc::make_mut(&mut style.layout).transforms;
+                transforms.transform = *transform;
+                transforms.relative_translation = None;
                 self.write_node_style(*id, style);
                 let resolved = Arc::clone(&self.record(*id).resolved_layout);
                 let facts = self
@@ -1420,6 +1420,7 @@ impl UiWorld {
             self.nodes
                 .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
             self.note_responsive_resize(id);
+            self.resize_sized_runs(id);
         }
         // Padding and fragment changes that keep this border box are
         // scheduled when their result publishes. Accessible bounds are the
@@ -1738,4 +1739,13 @@ fn placement_invalidation(height_changed: bool) -> nana_ui_core::LayoutInvalidat
         fields,
         footprint,
     )
+}
+
+/// Whether [`UiMutation::PatchTransform`] would leave `layout` as it is. The
+/// patch is the whole transform, so percentages in it go.
+pub(super) fn patches_nothing(
+    layout: &nana_ui_core::LayoutStyle,
+    transform: Option<nana_ui_core::PaintTransform>,
+) -> bool {
+    layout.transforms.transform == transform && layout.transforms.relative_translation.is_none()
 }

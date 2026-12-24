@@ -239,6 +239,37 @@ impl UiWorld {
         self.motion.motion_descriptors.handle_for(id.track_id())
     }
 
+    /// [`Self::logical_motion_value`] with the relative lengths of a
+    /// `transform` kept, for a run to start from or end at.
+    pub(crate) fn authored_motion_value(
+        &self,
+        id: StableNodeId,
+        property: AnimatableProperty,
+    ) -> Option<MotionValue> {
+        if property == AnimatableProperty::Transform {
+            let layout = &self.nodes.get(id)?.resolved_layout;
+            return Some(layout.sized_transform().unwrap_or_default().into());
+        }
+        self.logical_motion_value(id, property)
+    }
+
+    /// The value a run on `property` presents at `now`, its relative
+    /// lengths kept; `None` where nothing is presented over the logical value.
+    pub(crate) fn presented_authored_value(
+        &self,
+        id: StableNodeId,
+        property: AnimatableProperty,
+        now: Duration,
+    ) -> Option<MotionValue> {
+        let target = MotionTargetId::new(id.get())?;
+        let sample = self.motion.presentation.sample(target, property, now)?;
+        let value = sample.applied_value()?;
+        Some(
+            self.sized_run_value(sample.id, now)
+                .map_or(value, |(value, _)| value),
+        )
+    }
+
     /// Logical / base value from retained style. Not the in-flight overlay.
     pub fn logical_motion_value(
         &self,
@@ -250,9 +281,18 @@ impl UiWorld {
         let layout = record.resolved_layout.as_ref();
         match property {
             AnimatableProperty::Opacity => Some(MotionValue::Scalar(layout.opacity.unwrap_or(1.0))),
-            AnimatableProperty::Transform => Some(MotionValue::Transform(
-                layout.transforms.transform.unwrap_or_default(),
-            )),
+            AnimatableProperty::Transform => {
+                let bounds = self.nodes.local_layout(id);
+                Some(MotionValue::Transform(
+                    layout
+                        .resolved_transform(
+                            bounds.width,
+                            bounds.height,
+                            self.transform_viewport_for(id, layout),
+                        )
+                        .unwrap_or_default(),
+                ))
+            }
             AnimatableProperty::Background => {
                 let model = self.node_style_model(id);
                 layout
@@ -666,6 +706,7 @@ impl UiWorld {
                 bounds.width,
                 bounds.height,
                 parent_perspective,
+                self.transform_viewport_for(id, style),
             )
             .unwrap_or((IDENTITY_AFFINE, [0.0, 0.0]))
     }

@@ -1494,9 +1494,11 @@ impl UiWorld {
                     super::apply_topology::placement_already(style.layout.as_ref(), *top, *height)
                 })
             }
-            UiMutation::PatchTransform { id, transform } => self
-                .node_style(*id)
-                .is_some_and(|style| style.layout.transforms.transform == *transform),
+            UiMutation::PatchTransform { id, transform } => {
+                self.node_style(*id).is_some_and(|style| {
+                    super::apply_topology::patches_nothing(&style.layout, *transform)
+                })
+            }
             UiMutation::SetSelected { id, selected } => {
                 self.nodes.contains(*id) && self.selected_override(*id) == *selected
             }

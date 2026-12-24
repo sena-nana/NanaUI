@@ -4,7 +4,7 @@ The primary Rust path uses each control's own layout. You do not write CSS. For 
 
 This page describes only the part of web CSS that `nana-ui-css` can map. The `.vue` dialect's `<style>`, `view!`, `stylesheet!`, and `css!` use it at build time. You use it to lay out the skeleton of an interface.
 
-Build-time compilation covers class and compound class selectors (`.card`, `.card.active`), static child (`>`) and descendant (` `) combinators, subject and ancestor interactive pseudo-classes (`:hover`, `:focus`, `:focus-visible`, `:active`, `:selected`, `.card:hover .icon`), paint-only pseudo-elements (`::placeholder`, `::selection`, `::-webkit-scrollbar*`), element-scoped static `--*` custom properties, inline `style="..."` and `css!`, plus `@layer`, `@media`, `@container`, `@supports`, `@keyframes`/`animation`/`transition`, and `@font-face`. Diagnostics are tiered: syntax errors, invalid values, unknown properties, and unsupported selectors or at-rules are compile errors; known safely-ignorable vendor-prefixed properties (such as `-moz-*`, `-ms-*`) are compile warnings; invalid declarations never clobber prior cascaded values. `tools/css-parity` checks the box model against a browser across 158 fixtures.
+Build-time compilation covers class and compound class selectors (`.card`, `.card.active`), static child (`>`) and descendant (` `) combinators, subject and ancestor interactive pseudo-classes (`:hover`, `:focus`, `:focus-visible`, `:active`, `:selected`, `.card:hover .icon`), paint-only pseudo-elements (`::placeholder`, `::selection`, `::-webkit-scrollbar*`), element-scoped static `--*` custom properties, inline `style="..."` and `css!`, plus `@layer`, `@media`, `@container`, `@supports`, `@keyframes`/`animation`/`transition`, and `@font-face`. Diagnostics are tiered: syntax errors, invalid values, unknown properties, and unsupported selectors or at-rules are compile errors; known safely-ignorable vendor-prefixed properties (such as `-moz-*`, `-ms-*`) are compile warnings; invalid declarations never clobber prior cascaded values. `tools/css-parity` checks the box model against a browser across 162 fixtures.
 
 It is not a browser CSS engine. There is no full selector world. When it does not match, change the layout. Do not fake agreement with tolerances.
 
@@ -989,6 +989,14 @@ When the window resizes, layout replays these surfaces directly without reprojec
 
 The menus of Select, Dropdown, and SearchDropdown are not layout boxes; they are the field's component geometry: they are placed with the same resolver from the field's box and "the space the menu can be seen in" (`SelectMenuRoom`: the window, minus the clips on the field's clip chain, at the current scroll position). What Scene paints, what `select_option_at` selects, and the menu surface carried by the field's entry in the hit index all come from this one geometry. The space is recorded when the field projects; after each layout pass (after scroll retention), the engine computes the space again for the menus open in the document against the layout just published, and writes it back only when it changed, so when the window resizes or the field or an outer container is moved, the menu flips and truncates again without waiting for the field to reproject, and the hit index rebuilds the field's entry with it. Only scrolling runs no layout: while the page scrolls the menu follows the field and is placed again at the next change, and painting and hits still use the same one. Gate `issue200_a_select_menu_follows_the_viewport_and_hits_where_it_paints`: the window gets shorter and then taller, the menu flips up and down, and at every step the row painted at a point is the row the pointer selects, the hit on the field is that point, the old position no longer hits, and it matches the menu a cold layout produces. The field's (`ComboBox`) range is its layout box; while the menu is open there is a list box under the field, one option node for each row that shows, and its range likewise comes from this geometry (the row intersected with the menu viewport, with "the space that can be seen" at this moment, then through the field's transform), so what a screen reader reads, what is painted, and what the pointer selects are the same row; see [Select's screen reader](/components/select#读屏). The gates are in the same file: `issue200_a_select_listbox_*`, `issue200_an_open_select_menu_reads_as_a_listbox_of_its_rows`, and others.
 
+Along each axis, an out-of-flow box (`absolute` or `fixed`) is sized and placed as CSS 2.1 §10.3.7 and §10.6.4 say:
+
+- **Its width shrinks to its content.** With no width written and not both `left` and `right`, it takes its content's width, up to the room left in the containing block. With both `left` and `right` it stretches between the two insets. `LengthSpec::Shrink`, the default of controls, behaves the same: between two insets it still stretches. To cover the containing block, write `inset: 0`, `width: 100%`, or both `left` and `right`.
+- **Margins count.** A box with `right: 0; margin-right: 10px` sits 10px off the right edge; a box with no inset keeps its margin off its static position; a box stretched between two insets gives up its margins. When both insets and the size are written, `auto` margins share the room that is left, so `left: 0; right: 0; width: 40px; margin: 0 auto` centers. Negative margins work, and percentages are of the containing block's inline size.
+- **`vw` / `vh` count.** `vw`, `vh`, `vmin`, and `vmax` in insets, margin, padding, and `gap` are of the document's viewport, and so are `relative` offsets and `sticky` insets. A new window size replays only the boxes that read the side that changed.
+
+The gate is the `out_of_flow_sizing` module of `world/tests/layout_foundations.rs`: the content grows, the margin alone changes, the containing block widens, the window narrows, and every step matches a cold layout. css-parity `T-P22`–`T-P25` hold values measured in a browser. The `sticky` one is in `scene_contracts/sticky_scroll.rs`: paint, hit bounds, and accessibility move with the window together.
+
 When an out-of-flow box has no height written and does not write both `top` and `bottom`, its height comes from content. A child inside it that fills by height (`Fill`, percentage height) has no definite height to resolve against and is treated as content. It no longer takes the containing block's height. When the containing block's height is grown by these boxes (a virtual list row measured by content), that would grow a bit on every layout pass and the frame would never settle.
 
 This applies only to the children inside it. The box's own percentage `min-height` / `max-height` still resolves against the containing block's height: for `fixed` that is the viewport, for `absolute` its containing block. An out-of-flow box's containing block always has a definite height (CSS 2.1 §10.7). So a card with `position: fixed; max-height: 80%` grows with its content up to 80% of the viewport. It does not have to be rewritten as `80vh`.
@@ -1056,6 +1064,22 @@ The internal `layout.hidden` (sidebar, menus, and so on) skips layout like `disp
 **`transform`.** It affects painting only and does not enter layout. This is CSS's correct behavior, not a gap.
 
 The 2D subset is affine: `matrix()`, `rotate()`, `rotateZ()`, `translate()`, `scale()`, `skew()`.
+
+`translate()`, `translateX()`, `translateY()`, and the x and y of `translate3d()` take relative lengths:
+
+- Percentages are of the box's own width and height (the box `transform-box` names). So `left: 50%; top: 50%; transform: translate(-50%, -50%)` centers a box of unknown size.
+- `vw`, `vh`, `vmin`, and `vmax` are of the document's viewport.
+- `calc()`, `min()`, `max()`, and `clamp()` mix these with pixels, as in `calc(-50% + 10px)` or `min(50%, 10vw)`.
+
+The style keeps these lengths (`TransformStyle::relative_translation`); extraction, hit testing, and accessibility resolve them to pixels against the current box and viewport, and Scene and the GPU only ever see pixels. They are resolved again only when the box or the window changes; a new window size updates only the nodes that use viewport units, and runs no layout for them. A `transition`, a spring, and `@keyframes` follow too: when the box or the window is resized midway, or the run is interrupted, it goes on in relative lengths. In Rust, write `SizedTransform::translate_percent(-50.0, -50.0)`.
+
+Exceptions and limits:
+
+- Between ends with different `min()`, `max()`, `clamp()`, `vmin`, or `vmax`, an animation plays and follows sizes as usual, but if it is interrupted midway the new start is the pixel position it was showing, which no longer follows the box or the window.
+- Relative lengths together with a 3D function that turns the box out of its plane (such as `rotateY`) are still reported as unsupported.
+- A percentage in `translateZ` is invalid, as in CSS.
+
+End-to-end gate: `scene_contracts/percent_transform.rs`.
 
 The z of `translate3d` and `translateZ` does not change the projection at z=0 without perspective.
 

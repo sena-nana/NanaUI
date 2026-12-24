@@ -2458,6 +2458,91 @@ mod styles {
         assert!((dimming.brightness - 1.0).abs() < 1e-3, "{dimming:?}");
     }
 
+    /// Lengths in `transform` are of the box or the window, in a class, through its
+    /// transition and in `@keyframes`, and follow it when it is resized.
+    #[test]
+    fn transform_percentages_follow_the_box_through_transitions_and_keyframes() {
+        use nana_ui_core::{AnimatableProperty, MotionValue};
+        use std::time::Duration;
+
+        let t0 = Duration::from_secs(1);
+        let mut cx = AppContext::new();
+        cx.advance_animations(t0);
+        let document = DocumentId::new(1).unwrap();
+        let flags = std::cell::Cell::new(None);
+        let mounted = cx
+            .mount_view_root(document, || {
+                let (open, wide) = (signal(false), signal(false));
+                flags.set(Some((open, wide)));
+                view! {
+                    <style>
+                        .box { width: 100px; height: 40px; }
+                        .box.wide { width: 200px; }
+                        .drawer { transform: translateX(-100%); transition: transform 200ms linear; }
+                        .drawer.open { transform: translateX(calc(-50% + 10px)); }
+                        @keyframes slide {
+                            from { transform: translate(0, 0); }
+                            to { transform: translate(-50%, min(100%, 10vh)); }
+                        }
+                        .anim { animation: slide 200ms linear infinite; }
+                    </style>
+                    <Column>
+                        <Column class="box drawer" class:open={open} class:wide={wide} />
+                        <Column class="box anim" class:wide={wide} />
+                    </Column>
+                }
+            })
+            .unwrap();
+        let root = mounted.roots()[0];
+        let drawer = cx.world().node(root).unwrap().children[0];
+        let anim = cx.world().node(root).unwrap().children[1];
+        let frame = |cx: &mut AppContext| {
+            let work = cx.take_system_work();
+            cx.resolve_styles(&work.style).unwrap();
+            cx.layout_document(document, nana_ui_runtime::LayoutViewport::new(800.0, 600.0))
+                .unwrap();
+        };
+        let moved = |cx: &AppContext, node, at| match cx
+            .world()
+            .presentation_motion_value(node, AnimatableProperty::Transform, at)
+            .unwrap()
+        {
+            MotionValue::Transform(t) => [t.e, t.f],
+            other => panic!("expected a transform, got {other:?}"),
+        };
+        let near = |[x, y]: [f32; 2], [ex, ey]: [f32; 2]| {
+            assert!(
+                (x - ex).abs() < 0.05 && (y - ey).abs() < 0.05,
+                "{x},{y} is not {ex},{ey}"
+            );
+        };
+        frame(&mut cx);
+        near(moved(&cx, drawer, t0), [-100.0, 0.0]);
+
+        // The keyframes started before the box had a size.
+        let mid = t0 + Duration::from_millis(100);
+        cx.advance_animations(mid);
+        near(moved(&cx, anim, mid), [-25.0, 20.0]);
+
+        let (open, wide) = flags.get().unwrap();
+        open.set(true);
+        cx.flush_reactive().unwrap();
+        frame(&mut cx);
+        near(moved(&cx, drawer, mid), [-100.0, 0.0]);
+        let half = mid + Duration::from_millis(100);
+        near(moved(&cx, drawer, half), [-70.0, 0.0]);
+
+        // Both ends of the transition, and the keyframes, take the new width.
+        wide.set(true);
+        cx.flush_reactive().unwrap();
+        frame(&mut cx);
+        near(moved(&cx, drawer, half), [-145.0, 0.0]);
+        near(moved(&cx, anim, mid), [-50.0, 20.0]);
+        let end = mid + Duration::from_millis(250);
+        cx.advance_animations(end);
+        near(moved(&cx, drawer, end), [-90.0, 0.0]);
+    }
+
     #[test]
     fn static_child_and_descendant_combinators_support_conditional_ancestors_and_subject_pseudos() {
         use std::time::Duration;

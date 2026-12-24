@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use nana_ui_core::{ClipRectValue, PaintTransform, Spring};
+use nana_ui_core::{ClipRectValue, Spring};
 
 use crate::{
     AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationId, AnimationIteration,
@@ -146,7 +146,7 @@ pub struct TransitionBuilder<'a> {
     target: StableNodeId,
     now: Duration,
     opacity: Option<f32>,
-    transform: Option<PaintTransform>,
+    transform: Option<nana_ui_core::SizedTransform>,
     clip: Option<ClipRectValue>,
     color: Option<[f32; 4]>,
     background: Option<[f32; 4]>,
@@ -165,8 +165,10 @@ impl TransitionBuilder<'_> {
         self
     }
 
-    pub fn transform(mut self, value: PaintTransform) -> Self {
-        self.transform = Some(value);
+    /// A [`nana_ui_core::PaintTransform`], or a [`nana_ui_core::SizedTransform`] whose
+    /// percentages follow the node's own size, also while the run plays.
+    pub fn transform(mut self, value: impl Into<nana_ui_core::SizedTransform>) -> Self {
+        self.transform = Some(value.into());
         self
     }
 
@@ -262,7 +264,7 @@ impl TransitionBuilder<'_> {
             self.queue.start_animation(user_spec(
                 self.target,
                 AnimatableProperty::Transform,
-                MotionValue::Transform(transform),
+                transform.into(),
                 timing,
                 curve,
                 playback,

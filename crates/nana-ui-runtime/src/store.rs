@@ -224,7 +224,7 @@ pub struct NodeRecord {
     /// Whether [`Self::style`]'s layout reads the viewport, kept with it so
     /// presence bookkeeping after a visual or text write does not rescan
     /// the layout's lengths.
-    pub layout_depends_on_viewport: bool,
+    pub style_depends_on_viewport: bool,
     /// Whether this node's subtree reads the block extent it is offered,
     /// kept up to date as styles and child lists change. See
     /// `world/block_reads.rs`.
@@ -449,6 +449,7 @@ impl PublishedLayoutMeta {
             scroll_metrics,
             atomic_inline: self.participation == Some(crate::ParticipationKind::AtomicInline),
             sticky_boxes: self.sticky_boxes(),
+            sticky_viewport: None,
         }
     }
 
@@ -653,7 +654,7 @@ impl NodeRecord {
             resolved_layout: Arc::clone(&style.layout),
             style,
             resolved: ResolvedStyle::interned_default(),
-            layout_depends_on_viewport: false,
+            style_depends_on_viewport: false,
             block_reads: crate::world::BlockExtentReads::default(),
             inherited_writing: nana_ui_core::WritingContext::default(),
             inherited_orientation: nana_ui_core::TextOrientationSpec::Mixed,

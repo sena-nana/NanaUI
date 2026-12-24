@@ -69,8 +69,8 @@ impl UiWorld {
         let widget_visual = self.widget_visual_ref(id);
         let record = self.nodes.get(id);
         debug_assert!(
-            record.is_none_or(|record| record.layout_depends_on_viewport
-                == record.resolved_layout.depends_on_viewport()),
+            record.is_none_or(|record| record.style_depends_on_viewport
+                == style_depends_on_viewport(&record.resolved_layout)),
             "{id:?}'s cached viewport dependency went stale"
         );
         let triggered = widget_visual.is_some_and(|w| w.triggered_menu_overlay(true).is_some());
@@ -88,7 +88,7 @@ impl UiWorld {
             inert: record.is_some_and(|record| record.style.layout.inert),
             triggered,
             select_menu: widget_visual.is_some_and(|w| w.is(crate::VisualRole::MENU_ROOM)),
-            viewport: record.is_some_and(|record| record.layout_depends_on_viewport),
+            viewport: record.is_some_and(|record| record.style_depends_on_viewport),
         }
     }
 
@@ -563,4 +563,9 @@ impl UiWorld {
         }
         true
     }
+}
+
+/// Whether a new viewport moves the box or what it paints.
+pub(super) fn style_depends_on_viewport(style: &nana_ui_core::LayoutStyle) -> bool {
+    style.depends_on_viewport() || style.transform_viewport_axes().any()
 }

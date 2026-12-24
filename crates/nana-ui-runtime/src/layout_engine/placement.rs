@@ -491,14 +491,22 @@ fn replay_sequential_children(
             }
             let fonts = fonts_of(child_style, plan.child_font_px);
             let containing_inline = writing.inline_size(plan.content.width, plan.content.height);
-            let margin = child_style.resolved_margin_against_fonts(Some(containing_inline), fonts);
+            let margin = child_style.resolved_margin_against_fonts(
+                Some(containing_inline),
+                viewport.lengths(),
+                fonts,
+            );
             let (relative_x, relative_y) = child_style.relative_offset_against_fonts(
                 Some(plan.content.width),
                 Some(plan.content.height),
+                viewport.lengths(),
                 fonts,
             );
-            let padding =
-                child_style.resolved_padding_against_fonts(Some(containing_inline), fonts);
+            let padding = child_style.resolved_padding_against_fonts(
+                Some(containing_inline),
+                viewport.lengths(),
+                fonts,
+            );
             style_cache = Some(ReplayStyle {
                 style: Arc::clone(&style_arc),
                 align,
@@ -845,6 +853,7 @@ fn replay_child_list_edit(
                         plan.writing
                             .inline_size(plan.content.width, plan.content.height),
                     ),
+                    viewport.lengths(),
                     fonts_of(&last.style, plan.child_font_px),
                 );
                 let (lead, trail) = main_margins(margin, direction, plan.main_reversed);
@@ -1066,6 +1075,7 @@ fn replay_wrapped_flex_line(
                 .map(|child_style| {
                     child_style.resolved_margin_against_fonts(
                         Some(edge_base),
+                        viewport.lengths(),
                         fonts_of(child_style.as_ref(), plan.child_font_px),
                     )
                 })
@@ -1577,6 +1587,7 @@ fn keeps_moved_subtree(
                 .containing_writing
                 .inline_size(containing.width, containing.height),
         ),
+        nodes.viewport.lengths(),
         fonts,
     );
     if scope.retained.used_padding_of(id) != Some(padding) {
@@ -1906,8 +1917,12 @@ fn place_node_head<'a>(
         return Ok(None);
     }
     let fonts = fonts_of(style, parent_font_px);
-    let (relative_x, relative_y) =
-        style.relative_offset_against_fonts(Some(containing.width), Some(containing.height), fonts);
+    let (relative_x, relative_y) = style.relative_offset_against_fonts(
+        Some(containing.width),
+        Some(containing.height),
+        nodes.viewport.lengths(),
+        fonts,
+    );
     let origin = Point {
         x: origin.x + relative_x,
         y: origin.y + relative_y,
@@ -1995,7 +2010,8 @@ fn place_node_body<'a>(
     let origin = Point::ZERO;
 
     let containing_inline = containing_writing.inline_size(containing.width, containing.height);
-    let padding = style.resolved_padding_against_fonts(Some(containing_inline), fonts);
+    let padding =
+        style.resolved_padding_against_fonts(Some(containing_inline), viewport.lengths(), fonts);
     // A box its line shrank closes its own padding up first (Issue #212).
     let padding = intrinsic.dynamic.resolve_padding(
         id,
@@ -2774,8 +2790,8 @@ fn lay_out_children(
         positioned.reverse();
     }
     let parent_box = gap_containing_block(style, content);
-    let mut gap = style.main_gap_against_fonts(direction, parent_box, fonts);
-    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, fonts);
+    let mut gap = style.main_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
+    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
     // A new child list that moved only the main extent of the content box:
     // a child the container kept keeps the size its last plan recorded, as
     // when the container's main size moves. A line aligned by baselines
@@ -3374,6 +3390,7 @@ pub(super) fn arrange_flow<'a>(
                     .map(|style| {
                         style.resolved_margin_against_fonts(
                             Some(writing.inline_size(content.width, content.height)),
+                            viewport.lengths(),
                             fonts_of(style.as_ref(), child_font_px),
                         )
                     })
@@ -3606,6 +3623,7 @@ pub(super) fn arrange_flow<'a>(
             let child_fonts = fonts_of(child_style, child_font_px);
             let mut margin = child_style.resolved_margin_against_fonts(
                 Some(writing.inline_size(content.width, content.height)),
+                viewport.lengths(),
                 child_fonts,
             );
             let line_box_cross = if line_count > 1 {
@@ -3942,56 +3960,94 @@ pub(super) fn place_positioned_child(
         },
     };
     let child_fonts = fonts_of(child_style, child_font_px);
+    let inset = |spec, extent| {
+        LayoutStyle::resolve_inset_fonts(spec, extent, viewport.lengths(), child_fonts)
+    };
+    let left = inset(child_style.offset_left, base.width);
+    let right = inset(child_style.offset_right, base.width);
+    let top = inset(child_style.offset_top, base.height);
+    let bottom = inset(child_style.offset_bottom, base.height);
+    // Percentages read the block's inline size on every side; an `auto`
+    // side is 0 until the free space is known.
+    let margin = child_style.resolved_margin_against_fonts(
+        Some(writing.inline_size(base.width, base.height)),
+        viewport.lengths(),
+        child_fonts,
+    );
+    let static_position =
+        !fixed && ((left.is_none() && right.is_none()) || (top.is_none() && bottom.is_none()));
+    // Where the container's content box stands in the child's frame: the
+    // box's static position. Only read when an axis keeps it.
+    let static_origin = match (frame, container) {
+        (_, _) if fixed || !static_position => content_origin,
+        (crate::LayoutFrame::Parent, _) | (_, None) => content_origin,
+        (crate::LayoutFrame::Block(block), Some(container)) => {
+            content_origin_in(Some(block), container, content_origin, nodes, output, scope)
+        }
+        (crate::LayoutFrame::Page, Some(container)) => {
+            content_origin_in(None, container, content_origin, nodes, output, scope)
+        }
+    };
+    let (static_x, static_y) = if fixed {
+        (0.0, 0.0)
+    } else {
+        (
+            static_origin.x - base_origin.x,
+            static_origin.y - base_origin.y,
+        )
+    };
+    // Between two insets an axis without a size of its own takes what they
+    // and the margins leave; a CSS content keyword keeps the content's.
+    // `Shrink`, what a component without a width of its own is given, is auto.
+    let stretches = |spec: Option<LengthSpec>, start: Option<f32>, end: Option<f32>| {
+        start.is_some()
+            && end.is_some()
+            && !spec.is_some_and(|spec| {
+                spec.is_definite_declared()
+                    || (spec.is_content_sized() && spec != LengthSpec::Shrink)
+            })
+    };
+    let stretch_width = stretches(child_style.width, left, right);
+    let stretch_height = stretches(child_style.height, top, bottom);
+    // The width the block leaves the box: from its start inset, or its
+    // static position, to its end inset (CSS 2.1 §10.3.7).
+    let room = {
+        let start = left.unwrap_or(if right.is_some() { 0.0 } else { static_x });
+        let end = right.unwrap_or(0.0);
+        (base.width - start - end - margin.left - margin.right).max(0.0)
+    };
+    let measured_width = if stretch_width || child_style.shrinks_to_fit_inline() {
+        room
+    } else {
+        base.width
+    };
     // An auto height is the content's (CSS shrink-to-fit): what inside it
     // fills or takes a percentage of its height has nothing definite to
     // resolve against, rather than the containing block's height --
     // which a box that sizes the containing block (a measured virtual
     // row) would feed back into itself.
-    let auto_height = child_style
-        .height
-        .is_none_or(|height| height == LengthSpec::Auto || height.is_content_sized())
-        && !(child_style.offset_top.is_some() && child_style.offset_bottom.is_some());
-    let mut child_size = if auto_height {
-        // Its own percentage min/max height read `base`; they apply below.
-        intrinsic_size_out_of_flow(
-            child,
-            Size::new(base.width, 0.0),
-            viewport,
-            child_font_px,
-            nodes,
-            intrinsic,
-            scope,
-        )?
-    } else {
-        intrinsic_size_scoped(
-            child,
-            base,
-            None,
-            viewport,
-            child_font_px,
-            nodes,
-            intrinsic,
-            scope,
-        )?
-    };
-    let left = LayoutStyle::resolve_inset_fonts(child_style.offset_left, base.width, child_fonts);
-    let right = LayoutStyle::resolve_inset_fonts(child_style.offset_right, base.width, child_fonts);
-    let top = LayoutStyle::resolve_inset_fonts(child_style.offset_top, base.height, child_fonts);
-    let bottom =
-        LayoutStyle::resolve_inset_fonts(child_style.offset_bottom, base.height, child_fonts);
-    if let (Some(left), Some(right)) = (left, right)
-        && !child_style
-            .width
-            .is_some_and(LengthSpec::is_definite_declared)
-    {
-        child_size.width = (base.width - left - right).max(0.0);
-    }
-    if let (Some(top), Some(bottom)) = (top, bottom)
-        && !child_style
+    let auto_height = !stretch_height
+        && child_style
             .height
-            .is_some_and(LengthSpec::is_definite_declared)
-    {
-        child_size.height = (base.height - top - bottom).max(0.0);
+            .is_none_or(|height| height == LengthSpec::Auto || height.is_content_sized());
+    // Its own percentage min/max height read `base`; they apply below.
+    let mut child_size = intrinsic_size_out_of_flow(
+        child,
+        Size::new(measured_width, if auto_height { 0.0 } else { base.height }),
+        base.width,
+        viewport,
+        child_font_px,
+        nodes,
+        intrinsic,
+        scope,
+    )?;
+    if stretch_width {
+        child_size.width = room;
+    }
+    if stretch_height {
+        child_size.height =
+            (base.height - top.unwrap_or(0.0) - bottom.unwrap_or(0.0) - margin.top - margin.bottom)
+                .max(0.0);
     }
     let vp = Some((viewport.width, viewport.height));
     child_size.width = child_size.width.max(child_style.resolved_min_width_fonts(
@@ -4022,28 +4078,6 @@ pub(super) fn place_positioned_child(
     if let Some(max) = child_style.resolved_max_height_fonts(Some(base.height), vp, child_fonts) {
         child_size.height = child_size.height.min(max);
     }
-    let static_position =
-        !fixed && ((left.is_none() && right.is_none()) || (top.is_none() && bottom.is_none()));
-    // Where the container's content box stands in the child's frame: the
-    // box's static position. Only read when an axis keeps it.
-    let static_origin = match (frame, container) {
-        (_, _) if fixed || !static_position => content_origin,
-        (crate::LayoutFrame::Parent, _) | (_, None) => content_origin,
-        (crate::LayoutFrame::Block(block), Some(container)) => {
-            content_origin_in(Some(block), container, content_origin, nodes, output, scope)
-        }
-        (crate::LayoutFrame::Page, Some(container)) => {
-            content_origin_in(None, container, content_origin, nodes, output, scope)
-        }
-    };
-    let (static_x, static_y) = if fixed {
-        (0.0, 0.0)
-    } else {
-        (
-            static_origin.x - base_origin.x,
-            static_origin.y - base_origin.y,
-        )
-    };
     let inset = match child_style.anchor.as_deref().copied().filter(|_| fixed) {
         // Anchor positioning: hung from its anchor, at the size it measured,
         // by the one resolver every anchored surface shares.
@@ -4054,6 +4088,7 @@ pub(super) fn place_positioned_child(
                     child_size = intrinsic_size_out_of_flow(
                         child,
                         Size::new(surface.width, 0.0),
+                        surface.width,
                         viewport,
                         child_font_px,
                         nodes,
@@ -4074,12 +4109,30 @@ pub(super) fn place_positioned_child(
         // the box would start in flow: the parent's content origin (CSS 2.1
         // §10.3.7). A fixed box keeps the viewport's origin there.
         None => Point {
-            x: left.unwrap_or_else(|| {
-                right.map_or(static_x, |value| base.width - value - child_size.width)
-            }),
-            y: top.unwrap_or_else(|| {
-                bottom.map_or(static_y, |value| base.height - value - child_size.height)
-            }),
+            x: positioned_axis(
+                (left, right),
+                (margin.left, margin.right),
+                (
+                    child_style.margin_auto_left(),
+                    child_style.margin_auto_right(),
+                ),
+                base.width,
+                child_size.width,
+                static_x,
+                writing.physical_axis_reversed(FlexDirection::Row),
+            ),
+            y: positioned_axis(
+                (top, bottom),
+                (margin.top, margin.bottom),
+                (
+                    child_style.margin_auto_top(),
+                    child_style.margin_auto_bottom(),
+                ),
+                base.height,
+                child_size.height,
+                static_y,
+                writing.physical_axis_reversed(FlexDirection::Column),
+            ),
         },
     };
     let child_origin = Point {
@@ -4136,6 +4189,40 @@ pub(super) fn place_positioned_child(
     }))
 }
 
+/// Where a positioned box's border box starts on one axis, from its
+/// containing block's edge (CSS 2.1 §10.3.7 and §10.6.4).
+///
+/// Between two insets the space the box leaves goes to its `auto` margins:
+/// halved between two, except that a box too large for it overflows at its
+/// end. Without one the box is over-constrained and its end inset gives way:
+/// the right or bottom one, or in a `reversed` axis the left or top one.
+fn positioned_axis(
+    (start, end): (Option<f32>, Option<f32>),
+    (margin_start, margin_end): (f32, f32),
+    auto: (bool, bool),
+    extent: f32,
+    size: f32,
+    static_start: f32,
+    reversed: bool,
+) -> f32 {
+    match (start, end) {
+        (Some(start), Some(end)) => {
+            let free = extent - start - end - margin_start - margin_end - size;
+            let before = match auto {
+                (true, true) if free >= 0.0 => free / 2.0,
+                (true, true) if reversed => free,
+                (true, false) => free,
+                (false, false) if reversed => free,
+                _ => 0.0,
+            };
+            start + margin_start + before
+        }
+        (Some(start), None) => start + margin_start,
+        (None, Some(end)) => extent - end - margin_end - size,
+        (None, None) => static_start + margin_start,
+    }
+}
+
 /// `child`'s parent when it is a `display: free` container placing `child`
 /// by its explicit rect.
 fn free_item_of(
@@ -4189,6 +4276,7 @@ fn place_free_item(
             intrinsic_size_out_of_flow(
                 child,
                 Size::new(base.width, 0.0),
+                base.width,
                 viewport,
                 child_font_px,
                 nodes,
@@ -4451,12 +4539,17 @@ fn positioned_tracks_containing_block(style: &LayoutStyle) -> bool {
         || tracks(style.offset_right)
         || tracks(style.offset_top)
         || tracks(style.offset_bottom)
+        || box_edge_specs(style).into_iter().any(tracks)
         || (style.offset_left.is_some()
             && style.offset_right.is_some()
             && !style.width.is_some_and(LengthSpec::is_definite_declared))
         || (style.offset_top.is_some()
             && style.offset_bottom.is_some()
             && !style.height.is_some_and(LengthSpec::is_definite_declared))
+        // Between two insets an `auto` margin takes a share of the space
+        // left over, and a reversed axis starts from its far inset.
+        || (style.offset_left.is_some() && style.offset_right.is_some())
+        || (style.offset_top.is_some() && style.offset_bottom.is_some())
         // Anchored to the far edge: the position is the block's size less
         // the offset and the box.
         || (style.offset_right.is_some() && style.offset_left.is_none())

@@ -72,32 +72,33 @@ pub mod __patch {
         BackgroundRepeat, BorderImageSlice, BorderImageSpec, BorderImageTile, BorderSides,
         BorderStyle, BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
         ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
-        ContainerStyle, ContainerType, ControlHeight, ControlPadding, ControlSize, CornerShape,
-        CssGradient, CursorSpec, CustomCursorError, CustomCursorSpec, CustomCursorVariant,
-        CustomCursorVector, DirSpec, DisplaySpec, DominantBaselineSpec, Easing, EasingRole,
-        ElevationRole, FilterDropShadow, FilterValue, FlexDirection, FlexWrap, FontFaceRule,
-        FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec, FontVariationSetting,
-        GradientStop, GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto, GridStyle,
-        GridTemplateAreas, GridTrack, GridTrackListUnsupported, HitTestBehavior, HyphensSpec, Icon,
-        IconData, IconGeometry, IconPathCommand, IconShape, ImageSampling, JustifySpec, LengthAtom,
-        LengthSpec, LineBreakSpec, LineHeightSpec, LineRole, LinearGradient, LogicalBoxEdges,
-        LogicalEdge, LogicalEdges, MaskImage, MaskKind, MaterialProgram, MaterialRef,
-        MaterialTexture, MediaColorScheme, MediaComparison, MediaCondition, MediaContrast,
-        MediaEnv, MediaFeature, MediaHover, MediaOrientation, MediaPointer, MediaQuery,
-        MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode, MotionCurve, MotionRole,
-        OutlineSpec, OutlineStyle, OverflowSpec, OverflowWrapSpec, PaddingSpec, PaintColor,
-        PaintColorSlots, PaintMat4, PaintStyle, PaintTransform, PointerEventsSpec,
-        PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient, RadiusTier,
-        ScrollEdgeFade, ScrollbarSkin, SemanticColor, SemanticColorMix, SemanticColorRole,
-        ShapeRole, SpacingRole, SpacingStep, SquareSize, StepJump, StyleOp, SurfacePadding,
-        SurfaceRole, SystemCursor, TextAlignSpec, TextAutospaceSpec, TextDecorationLine,
-        TextDecorationStyle, TextEmphasis, TextEmphasisColor, TextEmphasisPosition,
-        TextEmphasisShape, TextEmphasisStyle, TextJustifySpec, TextOrientationSpec, TextShadowSpec,
-        TextSpacingTrimSpec, TextStrokeJoin, TextStrokePlacement, TextStrokeSpec, TextStyleExt,
-        TextTypography, TextWeight, TextWrapBreak, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr,
-        ThemeProperty, ThemeToken, TransformBox, TransformOrigin, TransformStyle, TypeRole,
-        UserSelectSpec, VerticalAlignSpec, ViewportAxis, VisibilitySpec, WhiteSpaceSpec,
-        WindowResizeEdge, WordBreakSpec, WritingModeSpec, intern_theme_color_pair,
+        ComparedTranslation, ContainerStyle, ContainerType, ControlHeight, ControlPadding,
+        ControlSize, CornerShape, CssGradient, CursorSpec, CustomCursorError, CustomCursorSpec,
+        CustomCursorVariant, CustomCursorVector, DirSpec, DisplaySpec, DominantBaselineSpec,
+        Easing, EasingRole, ElevationRole, FilterDropShadow, FilterValue, FlexDirection, FlexWrap,
+        FontFaceRule, FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec,
+        FontVariationSetting, GradientStop, GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto,
+        GridStyle, GridTemplateAreas, GridTrack, GridTrackListUnsupported, HitTestBehavior,
+        HyphensSpec, Icon, IconData, IconGeometry, IconPathCommand, IconShape, ImageSampling,
+        JustifySpec, LengthAtom, LengthSpec, LineBreakSpec, LineHeightSpec, LineRole,
+        LinearGradient, LogicalBoxEdges, LogicalEdge, LogicalEdges, MaskImage, MaskKind,
+        MaterialProgram, MaterialRef, MaterialTexture, MediaColorScheme, MediaComparison,
+        MediaCondition, MediaContrast, MediaEnv, MediaFeature, MediaHover, MediaOrientation,
+        MediaPointer, MediaQuery, MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode,
+        MotionCurve, MotionRole, OutlineSpec, OutlineStyle, OverflowSpec, OverflowWrapSpec,
+        PaddingSpec, PaintColor, PaintColorSlots, PaintMat4, PaintStyle, PaintTransform,
+        PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient,
+        RadiusTier, RelativeTranslation, ScrollEdgeFade, ScrollbarSkin, SemanticColor,
+        SemanticColorMix, SemanticColorRole, ShapeRole, SizedTransform, SpacingRole, SpacingStep,
+        SquareSize, StepJump, StyleOp, SurfacePadding, SurfaceRole, SystemCursor, TextAlignSpec,
+        TextAutospaceSpec, TextDecorationLine, TextDecorationStyle, TextEmphasis,
+        TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+        TextJustifySpec, TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec, TextStrokeJoin,
+        TextStrokePlacement, TextStrokeSpec, TextStyleExt, TextTypography, TextWeight,
+        TextWrapBreak, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeProperty, ThemeToken,
+        TransformBox, TransformOrigin, TransformStyle, TypeRole, UserSelectSpec, VerticalAlignSpec,
+        ViewportAxis, VisibilitySpec, WhiteSpaceSpec, WindowResizeEdge, WordBreakSpec,
+        WritingModeSpec, intern_theme_color_pair,
     };
 }
 
@@ -1430,7 +1431,7 @@ macro_rules! with_inline_layout_props {
                 Opacity => Opacity: opacity: f32, f32_bits;
             }
             shared_opt {
-                Transform => Transform: transforms.transform: Option<nana_ui_core::PaintTransform>;
+                Transform => Transform: transforms.transform: Option<nana_ui_core::PaintTransform>, clears relative_translation;
                 Fill => Fill: paint_colors.background: Option<nana_ui_core::PaintColor>;
                 Ink => Ink: paint_colors.color: Option<nana_ui_core::PaintColor>;
                 Edge => Edge: paint_colors.border: Option<nana_ui_core::PaintColor>;
@@ -1459,7 +1460,7 @@ macro_rules! define_inline_override {
     (
         direct { $($d_var:ident => $d_writer:ident : $d_field:ident : $d_ty:ty, $d_eq:ident;)* }
         wrapped_some { $($w_var:ident => $w_writer:ident : $w_field:ident : $w_ty:ty, $w_eq:ident;)* }
-        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty;)* }
+        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty $(, clears $s_dep:ident)?;)* }
     ) => {
         /// One Layer 2 author inline override (`.css(css!{...})` or static Rust
         /// layout/paint builder override). Applied after Layer 1 stylesheet rules and
@@ -1524,6 +1525,9 @@ macro_rules! define_inline_override {
                         if layout.$s_group.$s_field != *v {
                             layout.$s_group.$s_field = *v;
                         }
+                        $(if layout.$s_group.$s_dep.is_some() {
+                            layout.$s_group.$s_dep = None;
+                        })?
                     })*
                 }
             }

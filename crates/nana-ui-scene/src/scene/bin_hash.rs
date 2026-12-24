@@ -1484,6 +1484,8 @@ impl BinHash for TransformOrigin {
 impl BinHash for TransformStyle {
     #[inline]
     fn bin_hash(&self, h: &mut HashAcc) {
+        // An extracted node's percentages are pixels already.
+        debug_assert!(self.relative_translation.is_none());
         self.transform.bin_hash(h);
         self.transform_3d.bin_hash(h);
         self.origin.bin_hash(h);
@@ -3189,7 +3191,7 @@ pub(super) fn hash_group_style(style: &LayoutStyle) -> u128 {
     h.finish()
 }
 
-pub(super) fn hash_sticky_edges(style: &LayoutStyle) -> u128 {
+pub(super) fn hash_sticky_edges(style: &LayoutStyle, viewport: Option<(f32, f32)>) -> u128 {
     let mut h = HashAcc::new();
     style.offset_top.bin_hash(&mut h);
     style.offset_right.bin_hash(&mut h);
@@ -3201,6 +3203,8 @@ pub(super) fn hash_sticky_edges(style: &LayoutStyle) -> u128 {
     style.margin_bottom.bin_hash(&mut h);
     style.margin_left.bin_hash(&mut h);
     style.logical_edges.bin_hash(&mut h);
+    viewport.map(|(width, _)| width).bin_hash(&mut h);
+    viewport.map(|(_, height)| height).bin_hash(&mut h);
     h.finish()
 }
 

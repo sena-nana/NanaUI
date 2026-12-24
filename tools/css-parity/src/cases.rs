@@ -15,9 +15,10 @@ pub const PRIORITY_CASE_IDS: &[&str] = &[
     "T-G23", "T-G24", "T-G25", "T-G26", "T-G27", "T-G28", "T-G29", "T-G30", "T-G31", "T-G32",
     "T-G33", "T-G34", "T-G35", "T-G36", "T-G37", "T-P01", "T-P02", "T-P03", "T-P04", "T-P05",
     "T-P06", "T-P07", "T-P08", "T-P09", "T-P10", "T-P11", "T-P12", "T-P13", "T-P14", "T-P15",
-    "T-P16", "T-P17", "T-P18", "T-P19", "T-P20", "T-P21", "T-I01", "T-I02", "T-I03", "T-I04",
-    "T-I05", "T-I06", "T-I07", "T-I08", "T-I09", "T-I10", "T-I11", "T-I12", "T-FX01", "T-FX02",
-    "T-FX03", "T-FX04", "T-GB01", "T-GB02", "T-GB03", "T-WM01", "T-WM02", "T-WM03",
+    "T-P16", "T-P17", "T-P18", "T-P19", "T-P20", "T-P21", "T-P22", "T-P23", "T-P24", "T-P25",
+    "T-I01", "T-I02", "T-I03", "T-I04", "T-I05", "T-I06", "T-I07", "T-I08", "T-I09", "T-I10",
+    "T-I11", "T-I12", "T-FX01", "T-FX02", "T-FX03", "T-FX04", "T-GB01", "T-GB02", "T-GB03",
+    "T-WM01", "T-WM02", "T-WM03",
 ];
 
 /// `(id, status_pass, gap)` — `gap` 仅仍 ignore 的用例有值。
@@ -159,6 +160,10 @@ pub fn catalog() -> &'static [(&'static str, bool, Option<&'static str>)] {
         ("T-P19", true, None),  // sticky inside overflow:auto still unstuck at rest
         ("T-P20", true, None),  // fixed auto height + max-height% 相对视口，不压成 0
         ("T-P21", true, None),  // absolute aspect-ratio 跟随夹取后 / inset 给出的宽度
+        ("T-P22", true, None),  // absolute margin（Chromium 156 实测）
+        ("T-P23", true, None),  // absolute auto margin 与过约束（Chromium 156 实测）
+        ("T-P24", true, None),  // absolute 自动宽度按内容收缩（Chromium 156 实测）
+        ("T-P25", true, None),  // inset / margin / padding / gap 的 vw / vh（Chromium 156 实测）
         ("T-I01", true, None),  // inline-flex side by side (Chrome 152 实测)
         ("T-I02", true, None),  // text-align:center on IFC (Chrome 152 实测)
         ("T-I03", true, None),  // white-space:pre preserves newlines (Chrome 152 实测)

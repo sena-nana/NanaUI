@@ -359,6 +359,8 @@ pub(super) struct LayoutInputMap<'a> {
     /// back in flow that had another one: what its box is measured from.
     pub(super) frames: crate::NodeMap<crate::LayoutFrame>,
     pub(super) world: &'a UiWorld,
+    /// The viewport this pass lays its document out in.
+    pub(super) viewport: LayoutViewport,
     pub(super) nodes: crate::store::DenseNodeMap<PassInput<'a>>,
     /// Effective styles for nodes this pass never materialized into `nodes`.
     ///
@@ -507,11 +509,12 @@ impl<'a> LayoutInputMap<'a> {
                 .unwrap_or(crate::LayoutContentKind::Empty),
         )
     }
-    pub(super) fn new(world: &'a UiWorld) -> Self {
+    pub(super) fn new(world: &'a UiWorld, viewport: LayoutViewport) -> Self {
         Self {
             inline_objects: HashMap::new(),
             frames: crate::NodeMap::default(),
             world,
+            viewport,
             nodes: crate::store::DenseNodeMap::default(),
             styles: RefCell::default(),
             materialized: 0,
@@ -817,7 +820,8 @@ impl<'a> LayoutInputMap<'a> {
         let kind = self.world.node_baseline_kind(id);
         let fonts = fonts_of(&style, fallback_font_px);
         let font = fonts.element_px;
-        let padding = style.resolved_padding_against_fonts(inline_base, fonts);
+        let padding =
+            style.resolved_padding_against_fonts(inline_base, self.viewport.lengths(), fonts);
         let border = style.resolved_border_edges();
         let chrome_block_start = grid::margin_at(padding, writing.block_start())
             + grid::margin_at(border, writing.block_start());
@@ -1113,6 +1117,8 @@ pub(super) fn collapse_omitted_boxes(
 }
 
 pub(super) struct ScopeContext<'a> {
+    /// The viewport of the pass.
+    pub(super) viewport: LayoutViewport,
     /// What reached each affected node: a seed of its own, or which kind of
     /// dependency edge.
     pub(super) frontier: &'a LayoutFrontier,
@@ -1272,6 +1278,7 @@ pub(super) fn subtree_unchanged(
     let (relative_x, relative_y) = child_style.relative_offset_against_fonts(
         Some(containing.width),
         Some(containing.height),
+        scope.viewport.lengths(),
         child_fonts,
     );
     subtree_change_with_style(
@@ -1281,6 +1288,7 @@ pub(super) fn subtree_unchanged(
         [relative_x, relative_y],
         child_style.resolved_padding_against_fonts(
             Some(writing.inline_size(containing.width, containing.height)),
+            scope.viewport.lengths(),
             child_fonts,
         ),
         scope,

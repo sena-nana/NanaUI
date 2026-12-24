@@ -210,6 +210,11 @@ pub struct TransformStyle {
     /// `perspective` is [`Self::css_perspective`] + [`Self::perspective_origin`],
     /// and `preserve-3d` is [`Self::preserve_3d`] (which fail-closes child 3D).
     pub transform: Option<PaintTransform>,
+    /// What percentages, `vw` and `vh` in `translate()` add to
+    /// [`Self::transform`], which is present whenever this is; without it
+    /// this does nothing. Read both through
+    /// [`LayoutStyle::resolved_transform`].
+    pub relative_translation: Option<RelativeTranslation>,
     /// Planar 4×4 (`perspective()` + `rotateY`, true `matrix3d`). Additive to
     /// the 2×3: 2D lists stay on [`Self::transform`].
     pub transform_3d: Option<PaintMat4>,
@@ -627,6 +632,68 @@ impl LayoutStyle {
         [inset_x + ox, inset_y + oy]
     }
 
+    /// The size `transform-box` measures percentages in, for a `width` by
+    /// `height` border box.
+    fn transform_reference_size(&self, width: f32, height: f32) -> [f32; 2] {
+        if !self.transforms.transform_box.uses_content_box() {
+            return [width, height];
+        }
+        let border = self.resolved_border_edges();
+        let pad = self.resolved_padding();
+        [
+            (width - border.left - pad.left - border.right - pad.right).max(0.0),
+            (height - border.top - pad.top - border.bottom - pad.bottom).max(0.0),
+        ]
+    }
+
+    /// The 2D transform as authored, relative lengths kept. `None` without one.
+    pub fn sized_transform(&self) -> Option<SizedTransform> {
+        if self.transforms.is_shared_default() {
+            return None;
+        }
+        self.transforms.transform.map(|px| SizedTransform {
+            px,
+            relative: self.transforms.relative_translation.unwrap_or_default(),
+        })
+    }
+
+    /// `transform` in pixels for a `width` by `height` border box:
+    /// percentages in it are of the `transform-box`.
+    pub fn resolve_sized_transform(
+        &self,
+        transform: SizedTransform,
+        width: f32,
+        height: f32,
+        viewport: Option<(f32, f32)>,
+    ) -> PaintTransform {
+        if transform.relative.is_zero() {
+            return transform.px;
+        }
+        let [width, height] = self.transform_reference_size(width, height);
+        transform.resolve(width, height, viewport)
+    }
+
+    /// The sides of the viewport `transform` reads. It moves paint alone, so
+    /// they are no part of [`Self::viewport_axes`].
+    pub fn transform_viewport_axes(&self) -> ViewportAxes {
+        self.sized_transform()
+            .map_or(ViewportAxes::NONE, |transform| {
+                transform.relative.viewport_axes()
+            })
+    }
+
+    /// The 2D transform in pixels for a `width` by `height` border box in
+    /// `viewport`. `None` without one.
+    pub fn resolved_transform(
+        &self,
+        width: f32,
+        height: f32,
+        viewport: Option<(f32, f32)>,
+    ) -> Option<PaintTransform> {
+        self.sized_transform()
+            .map(|transform| self.resolve_sized_transform(transform, width, height, viewport))
+    }
+
     /// World-space 2×3 for this node's paint transform, pivoted at origin.
     /// Planar 3D uses [`Self::world_scene_transform`] instead.
     pub fn world_paint_transform(
@@ -650,12 +717,13 @@ impl LayoutStyle {
         width: f32,
         height: f32,
     ) -> Option<([f32; 6], [f32; 2])> {
-        self.world_scene_transform_with_perspective(x, y, width, height, None)
+        self.world_scene_transform_with_perspective(x, y, width, height, None, None)
     }
 
     /// World-space homography of the z=0 plane with an optional direct-parent
     /// CSS `perspective` + `perspective-origin` applied in 4×4 space before
-    /// extracting the planar homography.
+    /// extracting the planar homography. `viewport` is what `vw` and `vh` in
+    /// `transform` are of; one already in pixels needs none.
     pub fn world_scene_transform_with_perspective(
         &self,
         x: f32,
@@ -663,6 +731,7 @@ impl LayoutStyle {
         width: f32,
         height: f32,
         parent_perspective: Option<ParentPerspective>,
+        viewport: Option<(f32, f32)>,
     ) -> Option<([f32; 6], [f32; 2])> {
         if self.transforms.is_shared_default() {
             return None;
@@ -687,7 +756,7 @@ impl LayoutStyle {
             };
             return composed.planar_homography();
         }
-        let transform = t.transform?;
+        let transform = self.resolved_transform(width, height, viewport)?;
         Some((transform.around_origin(x, y, ox, oy), [0.0, 0.0]))
     }
 
@@ -836,18 +905,19 @@ impl LayoutStyle {
 
     /// `row-gap` / uniform `gap`，`%` 相对 `percent_base`（通常为 CB 高度，缺省回退宽度）。
     pub fn resolved_row_gap_against(&self, percent_base: Option<f32>) -> f32 {
-        self.resolved_row_gap_against_fonts(percent_base, FontSizeContext::default())
+        self.resolved_row_gap_against_fonts(percent_base, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::resolved_row_gap_against`]，携带显式 `em`/`rem` 字号上下文。
     pub fn resolved_row_gap_against_fonts(
         &self,
         percent_base: Option<f32>,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> f32 {
         self.row_gap
             .or(self.gap)
-            .and_then(|s| s.resolve_with_fonts(percent_base, None, fonts))
+            .and_then(|s| s.resolve_with_fonts(percent_base, viewport, fonts))
             .unwrap_or(0.0)
             .max(0.0)
     }
@@ -859,18 +929,19 @@ impl LayoutStyle {
 
     /// `column-gap` / uniform `gap`，`%` 相对包含块宽度。
     pub fn resolved_column_gap_against(&self, percent_base: Option<f32>) -> f32 {
-        self.resolved_column_gap_against_fonts(percent_base, FontSizeContext::default())
+        self.resolved_column_gap_against_fonts(percent_base, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::resolved_column_gap_against`]，携带显式 `em`/`rem` 字号上下文。
     pub fn resolved_column_gap_against_fonts(
         &self,
         percent_base: Option<f32>,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> f32 {
         self.column_gap
             .or(self.gap)
-            .and_then(|s| s.resolve_with_fonts(percent_base, None, fonts))
+            .and_then(|s| s.resolve_with_fonts(percent_base, viewport, fonts))
             .unwrap_or(0.0)
             .max(0.0)
     }
@@ -882,7 +953,7 @@ impl LayoutStyle {
 
     /// 主轴 gap，携带 CB 供 `%` 解析（column-gap→宽；row-gap→高，缺省回退宽）。
     pub fn main_gap_against(&self, direction: FlexDirection, cb: ParentBox) -> f32 {
-        self.main_gap_against_fonts(direction, cb, FontSizeContext::default())
+        self.main_gap_against_fonts(direction, cb, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::main_gap_against`]，携带显式 `em`/`rem` 字号上下文。
@@ -890,12 +961,13 @@ impl LayoutStyle {
         &self,
         direction: FlexDirection,
         cb: ParentBox,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> f32 {
         match direction {
-            FlexDirection::Row => self.resolved_column_gap_against_fonts(cb.width, fonts),
+            FlexDirection::Row => self.resolved_column_gap_against_fonts(cb.width, viewport, fonts),
             FlexDirection::Column => {
-                self.resolved_row_gap_against_fonts(definite_length(cb.height), fonts)
+                self.resolved_row_gap_against_fonts(definite_length(cb.height), viewport, fonts)
             }
         }
     }
@@ -908,7 +980,7 @@ impl LayoutStyle {
     /// 交叉轴 gap，携带 CB 供 `%` 解析。
     /// Row 的 row-gap `%` 按定高解析；高度不定时为 0（CSS Box Alignment §8.3，与 Chrome 一致）。
     pub fn cross_gap_against(&self, direction: FlexDirection, cb: ParentBox) -> f32 {
-        self.cross_gap_against_fonts(direction, cb, FontSizeContext::default())
+        self.cross_gap_against_fonts(direction, cb, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::cross_gap_against`]，携带显式 `em`/`rem` 字号上下文。
@@ -916,13 +988,16 @@ impl LayoutStyle {
         &self,
         direction: FlexDirection,
         cb: ParentBox,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> f32 {
         match direction {
             FlexDirection::Row => {
-                self.resolved_row_gap_against_fonts(definite_length(cb.height), fonts)
+                self.resolved_row_gap_against_fonts(definite_length(cb.height), viewport, fonts)
             }
-            FlexDirection::Column => self.resolved_column_gap_against_fonts(cb.width, fonts),
+            FlexDirection::Column => {
+                self.resolved_column_gap_against_fonts(cb.width, viewport, fonts)
+            }
         }
     }
 
@@ -1131,13 +1206,14 @@ impl LayoutStyle {
     /// Resolve padding; `%` / calc 相对包含块宽度 `percent_base`。
     /// `em`/`rem` 用本节点 [`Self::font_size_context`]（缺省 16px）。
     pub fn resolved_padding_against(&self, percent_base: Option<f32>) -> PaddingSpec {
-        self.resolved_padding_against_fonts(percent_base, self.font_size_context(16.0))
+        self.resolved_padding_against_fonts(percent_base, None, self.font_size_context(16.0))
     }
 
     /// 同 [`Self::resolved_padding_against`]，携带显式 `em`/`rem` 字号上下文。
     pub fn resolved_padding_against_fonts(
         &self,
         percent_base: Option<f32>,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> PaddingSpec {
         resolve_box_edge_specs(
@@ -1147,6 +1223,7 @@ impl LayoutStyle {
             self.padding_bottom,
             self.padding_left,
             percent_base,
+            viewport,
             fonts,
         )
     }
@@ -1159,13 +1236,14 @@ impl LayoutStyle {
     /// Resolve margin; `%` / calc 相对包含块宽度 `percent_base`（含上下边）。
     /// CSS 允许负 margin；不钳制到 0。
     pub fn resolved_margin_against(&self, percent_base: Option<f32>) -> PaddingSpec {
-        self.resolved_margin_against_fonts(percent_base, FontSizeContext::default())
+        self.resolved_margin_against_fonts(percent_base, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::resolved_margin_against`]，携带显式 `em`/`rem` 字号上下文。
     pub fn resolved_margin_against_fonts(
         &self,
         percent_base: Option<f32>,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> PaddingSpec {
         resolve_box_edge_specs_signed(
@@ -1175,6 +1253,7 @@ impl LayoutStyle {
             self.margin_bottom,
             self.margin_left,
             percent_base,
+            viewport,
             fonts,
         )
     }
@@ -1185,6 +1264,7 @@ impl LayoutStyle {
         &self,
         node_writing: crate::WritingContext,
         margin_percent_base: Option<f32>,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> (PaddingSpec, [Option<LengthSpec>; 4]) {
         let mut m_sides = [
@@ -1215,6 +1295,7 @@ impl LayoutStyle {
             m_sides[2],
             m_sides[3],
             margin_percent_base,
+            viewport,
             fonts,
         );
         (margin, i_sides)
@@ -1310,7 +1391,7 @@ impl LayoutStyle {
 
     /// `relative` inset；`%` 相对 containing block 宽/高。优先 `left`/`top`。
     pub fn relative_offset_against(&self, base_w: Option<f32>, base_h: Option<f32>) -> (f32, f32) {
-        self.relative_offset_against_fonts(base_w, base_h, FontSizeContext::default())
+        self.relative_offset_against_fonts(base_w, base_h, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::relative_offset_against`]，携带显式 `em`/`rem` 字号上下文。
@@ -1318,6 +1399,7 @@ impl LayoutStyle {
         &self,
         base_w: Option<f32>,
         base_h: Option<f32>,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> (f32, f32) {
         if !self.position.applies_relative_offset() {
@@ -1325,19 +1407,19 @@ impl LayoutStyle {
         }
         let dx = self
             .offset_left
-            .and_then(|l| l.resolve_with_fonts(base_w, None, fonts))
+            .and_then(|l| l.resolve_with_fonts(base_w, viewport, fonts))
             .or_else(|| {
                 self.offset_right
-                    .and_then(|r| r.resolve_with_fonts(base_w, None, fonts))
+                    .and_then(|r| r.resolve_with_fonts(base_w, viewport, fonts))
                     .map(|v| -v)
             })
             .unwrap_or(0.0);
         let dy = self
             .offset_top
-            .and_then(|t| t.resolve_with_fonts(base_h, None, fonts))
+            .and_then(|t| t.resolve_with_fonts(base_h, viewport, fonts))
             .or_else(|| {
                 self.offset_bottom
-                    .and_then(|b| b.resolve_with_fonts(base_h, None, fonts))
+                    .and_then(|b| b.resolve_with_fonts(base_h, viewport, fonts))
                     .map(|v| -v)
             })
             .unwrap_or(0.0);
@@ -1347,16 +1429,17 @@ impl LayoutStyle {
     /// Resolve a single inset against a containing-block edge length.
     /// `em`/`rem` 使用 [`FontSizeContext::default`]（16px）。
     pub fn resolve_inset(spec: Option<LengthSpec>, base: f32) -> Option<f32> {
-        Self::resolve_inset_fonts(spec, base, FontSizeContext::default())
+        Self::resolve_inset_fonts(spec, base, None, FontSizeContext::default())
     }
 
     /// 同 [`Self::resolve_inset`]，携带显式 `em`/`rem` 字号上下文。
     pub fn resolve_inset_fonts(
         spec: Option<LengthSpec>,
         base: f32,
+        viewport: Option<(f32, f32)>,
         fonts: FontSizeContext,
     ) -> Option<f32> {
-        spec.and_then(|s| s.resolve_with_fonts(Some(base), None, fonts))
+        spec.and_then(|s| s.resolve_with_fonts(Some(base), viewport, fonts))
     }
 
     pub fn is_absolute(&self) -> bool {
@@ -1409,6 +1492,16 @@ impl LayoutStyle {
     /// Out-of-flow and inline-level boxes shrink.
     pub fn stretch_fit_inline(&self) -> bool {
         !self.is_inline_level() && !self.is_out_of_flow()
+    }
+
+    /// Whether the used width is the content's, held to the width there is:
+    /// `fit-content`, or an auto width out of flow (CSS 2.1 §10.3.7).
+    pub fn shrinks_to_fit_inline(&self) -> bool {
+        match self.width {
+            Some(LengthSpec::FitContent) => true,
+            None | Some(LengthSpec::Auto) => self.is_out_of_flow(),
+            _ => false,
+        }
     }
 
     /// Apply `aspect-ratio` to used **border-box** extents.
@@ -1671,6 +1764,31 @@ impl LayoutStyle {
         if self.position == PositionSpec::Fixed {
             return ViewportAxes::BOTH;
         }
+        let axes = [
+            &self.gap,
+            &self.row_gap,
+            &self.column_gap,
+            &self.width,
+            &self.height,
+            &self.min_width,
+            &self.max_width,
+            &self.min_height,
+            &self.max_height,
+            &self.flex_basis,
+        ]
+        .into_iter()
+        .map(|length| length.map_or(ViewportAxes::NONE, LengthSpec::viewport_axes))
+        .fold(self.edge_viewport_axes(), ViewportAxes::union);
+        if let VerticalAlignSpec::Offset(len) = self.resolved_vertical_align() {
+            axes.union(len.viewport_axes())
+        } else {
+            axes
+        }
+    }
+
+    /// The sides of the viewport this box's paddings, margins and insets
+    /// name, physical and logical.
+    pub fn edge_viewport_axes(&self) -> ViewportAxes {
         let viewport = |length: &Option<LengthSpec>| {
             length.map_or(ViewportAxes::NONE, LengthSpec::viewport_axes)
         };
@@ -1686,9 +1804,6 @@ impl LayoutStyle {
             .fold(ViewportAxes::NONE, ViewportAxes::union)
         };
         let axes = [
-            &self.gap,
-            &self.row_gap,
-            &self.column_gap,
             &self.padding,
             &self.padding_top,
             &self.padding_right,
@@ -1703,22 +1818,10 @@ impl LayoutStyle {
             &self.offset_right,
             &self.offset_bottom,
             &self.offset_left,
-            &self.width,
-            &self.height,
-            &self.min_width,
-            &self.max_width,
-            &self.min_height,
-            &self.max_height,
-            &self.flex_basis,
         ]
         .into_iter()
         .map(viewport)
         .fold(ViewportAxes::NONE, ViewportAxes::union);
-        let axes = if let VerticalAlignSpec::Offset(len) = self.resolved_vertical_align() {
-            axes.union(len.viewport_axes())
-        } else {
-            axes
-        };
         // The logical group is nearly always the shared default: skip it
         // without reading its 24 lengths.
         if self.logical_edges.is_shared_default() {
@@ -2125,7 +2228,11 @@ impl LayoutStyle {
         parent: ParentBox,
         viewport: Option<(f32, f32)>,
     ) -> ParentBox {
-        let pad = self.resolved_padding_against(parent.width);
+        let pad = self.resolved_padding_against_fonts(
+            parent.width,
+            viewport,
+            self.font_size_context(16.0),
+        );
         let border = self.resolved_border_edges();
         let content_box = matches!(self.box_sizing, BoxSizing::ContentBox);
         let chrome_w = pad.left + pad.right + border.left + border.right;
@@ -2224,6 +2331,7 @@ fn edge_is_auto(longhand: Option<LengthSpec>, uniform: Option<LengthSpec>) -> bo
 fn resolve_edge_length(
     spec: Option<LengthSpec>,
     percent_base: Option<f32>,
+    viewport: Option<(f32, f32)>,
     fonts: FontSizeContext,
 ) -> Option<f32> {
     spec.and_then(|s| match s {
@@ -2233,7 +2341,7 @@ fn resolve_edge_length(
         | LengthSpec::MinContent
         | LengthSpec::MaxContent
         | LengthSpec::FitContent => None,
-        other => other.resolve_non_negative_fonts(percent_base, None, fonts),
+        other => other.resolve_non_negative_fonts(percent_base, viewport, fonts),
     })
 }
 
@@ -2241,6 +2349,7 @@ fn resolve_edge_length(
 fn resolve_edge_length_signed(
     spec: Option<LengthSpec>,
     percent_base: Option<f32>,
+    viewport: Option<(f32, f32)>,
     fonts: FontSizeContext,
 ) -> Option<f32> {
     spec.and_then(|s| match s {
@@ -2250,7 +2359,7 @@ fn resolve_edge_length_signed(
         | LengthSpec::MinContent
         | LengthSpec::MaxContent
         | LengthSpec::FitContent => None,
-        other => other.resolve_with_fonts(percent_base, None, fonts),
+        other => other.resolve_with_fonts(percent_base, viewport, fonts),
     })
 }
 
@@ -2300,20 +2409,21 @@ fn resolve_box_edge_specs(
     bottom: Option<LengthSpec>,
     left: Option<LengthSpec>,
     percent_base: Option<f32>,
+    viewport: Option<(f32, f32)>,
     fonts: FontSizeContext,
 ) -> PaddingSpec {
-    let u = resolve_edge_length(uniform, percent_base, fonts).unwrap_or(0.0);
+    let u = resolve_edge_length(uniform, percent_base, viewport, fonts).unwrap_or(0.0);
     PaddingSpec {
-        top: resolve_edge_length(top, percent_base, fonts)
+        top: resolve_edge_length(top, percent_base, viewport, fonts)
             .unwrap_or(u)
             .max(0.0),
-        right: resolve_edge_length(right, percent_base, fonts)
+        right: resolve_edge_length(right, percent_base, viewport, fonts)
             .unwrap_or(u)
             .max(0.0),
-        bottom: resolve_edge_length(bottom, percent_base, fonts)
+        bottom: resolve_edge_length(bottom, percent_base, viewport, fonts)
             .unwrap_or(u)
             .max(0.0),
-        left: resolve_edge_length(left, percent_base, fonts)
+        left: resolve_edge_length(left, percent_base, viewport, fonts)
             .unwrap_or(u)
             .max(0.0),
     }
@@ -2326,13 +2436,14 @@ fn resolve_box_edge_specs_signed(
     bottom: Option<LengthSpec>,
     left: Option<LengthSpec>,
     percent_base: Option<f32>,
+    viewport: Option<(f32, f32)>,
     fonts: FontSizeContext,
 ) -> PaddingSpec {
-    let u = resolve_edge_length_signed(uniform, percent_base, fonts).unwrap_or(0.0);
+    let u = resolve_edge_length_signed(uniform, percent_base, viewport, fonts).unwrap_or(0.0);
     PaddingSpec {
-        top: resolve_edge_length_signed(top, percent_base, fonts).unwrap_or(u),
-        right: resolve_edge_length_signed(right, percent_base, fonts).unwrap_or(u),
-        bottom: resolve_edge_length_signed(bottom, percent_base, fonts).unwrap_or(u),
-        left: resolve_edge_length_signed(left, percent_base, fonts).unwrap_or(u),
+        top: resolve_edge_length_signed(top, percent_base, viewport, fonts).unwrap_or(u),
+        right: resolve_edge_length_signed(right, percent_base, viewport, fonts).unwrap_or(u),
+        bottom: resolve_edge_length_signed(bottom, percent_base, viewport, fonts).unwrap_or(u),
+        left: resolve_edge_length_signed(left, percent_base, viewport, fonts).unwrap_or(u),
     }
 }

@@ -113,7 +113,7 @@ macro_rules! define_inline_field_writers {
     (
         direct { $($d_var:ident => $d_writer:ident : $d_field:ident : $d_ty:ty, $d_eq:ident;)* }
         wrapped_some { $($w_var:ident => $w_writer:ident : $w_field:ident : $w_ty:ty, $w_eq:ident;)* }
-        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty;)* }
+        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty $(, clears $s_dep:ident)?;)* }
     ) => {
         $(
             pub struct $d_writer;
@@ -165,10 +165,14 @@ macro_rules! define_inline_field_writers {
                     if style.layout.$s_group.$s_field != value {
                         Arc::make_mut(&mut style.layout).$s_group.$s_field = value;
                     }
+                    $(if style.layout.$s_group.$s_dep.is_some() {
+                        Arc::make_mut(&mut style.layout).$s_group.$s_dep = None;
+                    })?
                 }
 
                 fn differs(target: &C, value: &$s_ty) -> bool {
-                    target.node_style().layout.$s_group.$s_field != *value
+                    let group = &target.node_style().layout.$s_group;
+                    group.$s_field != *value $(|| group.$s_dep.is_some())?
                 }
             }
         )*

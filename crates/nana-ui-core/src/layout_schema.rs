@@ -158,6 +158,7 @@ macro_rules! with_layout_schema {
                 group transforms: TransformStyle, expand(FIELDS) {
                     fields {
                         [Transform => transform: Option<$crate::PaintTransform>, (transforms_transform: TRANSFORM), Some($crate::PaintTransform::scaling(1.05, 1.05))],
+                        [RelativeTranslation => relative_translation: Option<$crate::RelativeTranslation>, (transforms_relative_translation: TRANSFORM), Some($crate::RelativeTranslation { ew: -0.5, ..$crate::RelativeTranslation::ZERO })],
                         [Transform3d => transform_3d: Option<$crate::PaintMat4>, (transforms_transform_3d: TRANSFORM), Some($crate::PaintMat4::translation(4.0, 0.0, 0.0))],
                         [TransformOrigin => origin: Option<$crate::TransformOrigin>, (transforms_origin: TRANSFORM), Some($crate::TransformOrigin {
                             x: $crate::LengthSpec::Px(10.0),

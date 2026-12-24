@@ -789,6 +789,7 @@ fn a_fade_taken_off_as_the_content_grows_is_out_of_the_tables() {
                 origin_y: 0.0,
             }),
             atomic_inline: false,
+            sticky_viewport: None,
             sticky_boxes: StickyBoxes {
                 padding_box: whole,
                 content_box: whole,
@@ -904,6 +905,7 @@ fn result(clip_parent: Option<u64>, generation: u64, whole: LayoutBox) -> Extrac
         clip_parent: clip_parent.map(id),
         scroll_metrics: None,
         atomic_inline: false,
+        sticky_viewport: None,
         sticky_boxes: StickyBoxes {
             padding_box: whole,
             content_box: whole,

@@ -33,7 +33,7 @@ use nana_ui_core::{
     HotStylePatch, HotStyleRule, HotStyleSheet, LengthSpec, MAX_CONDITIONAL_CLASSES,
     MediaCondition, MediaQuery, MediaQueryList, MediaType, MotionCurve, MotionValueKind,
     PSEUDO_ACTIVE, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE, PSEUDO_HOVER, PSEUDO_SELECTED, PaintColor,
-    PaintTransform, ScrollbarSkin, StepJump, StyleOp, motion::is_font_variation_settings,
+    ScrollbarSkin, SizedTransform, StepJump, StyleOp, motion::is_font_variation_settings,
 };
 use nana_ui_css::{
     CascadeKey, Combinator, CompileContext, CompiledAnimation, CompiledTransition, ComplexSelector,
@@ -45,8 +45,8 @@ use nana_ui_css::{
     emit_animation_iteration_rust, emit_animation_play_state_rust, emit_color_filter_rust,
     emit_easing_rust, emit_font_face_rule_rust, emit_length_spec_rust, emit_media_query_list_rust,
     emit_motion_curve_rust, emit_paint_color_rust, emit_paint_transform_rust,
-    emit_scrollbar_merge_rust, emit_style_op_rust, merge_scrollbar_skin, parse_stylesheet,
-    parse_timing_function, plan_container_queries,
+    emit_scrollbar_merge_rust, emit_sized_transform_rust, emit_style_op_rust, merge_scrollbar_skin,
+    parse_stylesheet, parse_timing_function, plan_container_queries,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
@@ -181,7 +181,7 @@ struct TransitionRule {
 enum CompiledKfValue {
     Scalar(f32),
     Color(PaintColor),
-    Transform(PaintTransform),
+    Transform(SizedTransform),
     Filter(ColorFilter),
 }
 
@@ -735,8 +735,14 @@ fn extract_keyframe_props(ops: &[StyleOp]) -> Vec<(AnimatableProperty, CompiledK
             StyleOp::Transform(t) if !has_3d_or_unsupported => {
                 values.insert(
                     P::Transform,
-                    CompiledKfValue::Transform(t.unwrap_or_default()),
+                    CompiledKfValue::Transform(t.unwrap_or_default().into()),
                 );
+            }
+            // Always after the `Transform` of the same declaration.
+            StyleOp::RelativeTranslation(Some(relative)) => {
+                if let Some(CompiledKfValue::Transform(t)) = values.get_mut(&P::Transform) {
+                    t.relative = *relative;
+                }
             }
             StyleOp::Background(bg) => {
                 values.insert(
@@ -1802,9 +1808,22 @@ fn keyframe_stop_tokens(stop: &CompiledKfStop, runtime: &TokenStream) -> TokenSt
                 })
             }
         }
+        CompiledKfValue::Transform(t) if !t.relative.is_zero() => {
+            let expr = parse_emitted_with_root(
+                emit_sized_transform_rust(t, "__nana_root"),
+                &quote!(__nana_patch),
+            );
+            quote! {
+                #runtime::view::CompiledMotionValue::SizedTransform(|| {
+                    #[allow(unused_imports)]
+                    use #runtime::view::__patch as __nana_patch;
+                    #expr
+                })
+            }
+        }
         CompiledKfValue::Transform(t) => {
             let expr = parse_emitted_with_root(
-                emit_paint_transform_rust(t, "__nana_root"),
+                emit_paint_transform_rust(&t.px, "__nana_root"),
                 &quote!(#runtime::view::__patch),
             );
             quote! {

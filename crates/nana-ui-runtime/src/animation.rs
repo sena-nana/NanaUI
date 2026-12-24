@@ -501,7 +501,23 @@ impl AnimationSpec {
         self.timing.end(self.playback)
     }
 
+    /// Whether it has lengths of the target's box or the viewport.
+    pub(crate) fn is_sized(&self) -> bool {
+        self.from.is_sized() || self.to.is_sized() || self.velocity.is_sized()
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
+        if self.is_sized() {
+            // Any size will do: they only add to the translation.
+            let resolve = |transform: nana_ui_core::SizedTransform| {
+                transform.resolve(1.0, 1.0, Some((1.0, 1.0)))
+            };
+            let mut spec = self.clone();
+            spec.from = self.from.map_sized(resolve);
+            spec.to = self.to.map_sized(resolve);
+            spec.velocity = self.velocity.map_sized(resolve);
+            return spec.is_valid();
+        }
         self.to_motion_track().is_some_and(|track| track.is_valid())
     }
 

@@ -1513,7 +1513,7 @@ impl AppContext {
             for implicit in transitions {
                 let Some(logical) = self
                     .world
-                    .logical_motion_value(*node, implicit.property)
+                    .authored_motion_value(*node, implicit.property)
                     .or_else(|| {
                         (implicit.property == AnimatableProperty::Background)
                             .then_some(MotionValue::Color([0.0, 0.0, 0.0, 0.0]))
@@ -1523,7 +1523,7 @@ impl AppContext {
                 };
                 let shown = self
                     .world
-                    .presentation_motion_value(*node, implicit.property, now)
+                    .presented_authored_value(*node, implicit.property, now)
                     .unwrap_or(logical);
                 before.push((*node, implicit, logical, shown));
             }
@@ -1806,7 +1806,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         for &root in roots {
             for (property, from) in presence_values(enter) {
-                let Some(to) = self.world.logical_motion_value(root, property) else {
+                let Some(to) = self.world.authored_motion_value(root, property) else {
                     continue;
                 };
                 mutations.start_animation(crate::motion_api::presence_spec(
@@ -1849,7 +1849,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         let mut last = None;
         for (property, to) in presence_values(leave) {
-            let Some(from) = self.world.logical_motion_value(root, property) else {
+            let Some(from) = self.world.authored_motion_value(root, property) else {
                 continue;
             };
             let spec = crate::motion_api::presence_spec(
@@ -1943,7 +1943,7 @@ impl AppContext {
         for (node, implicit, logical, shown) in before {
             let Some(next) = self
                 .world
-                .logical_motion_value(node, implicit.property)
+                .authored_motion_value(node, implicit.property)
                 .or_else(|| {
                     (implicit.property == AnimatableProperty::Background)
                         .then_some(MotionValue::Color([0.0, 0.0, 0.0, 0.0]))
@@ -2228,6 +2228,7 @@ impl AppContext {
                                 MotionValue::Color(color_fn().resolve_srgb(model))
                             }
                             CompiledMotionValue::Transform(t) => MotionValue::Transform(t),
+                            CompiledMotionValue::SizedTransform(t) => t().into(),
                             CompiledMotionValue::Filter(filter_fn) => {
                                 let mut filter = filter_fn();
                                 if let Some(shadow) = filter.drop_shadow.as_mut() {
@@ -2247,7 +2248,7 @@ impl AppContext {
                 }
                 let fallback_logical = || {
                     self.world
-                        .logical_motion_value(node, anim.property)
+                        .authored_motion_value(node, anim.property)
                         .or_else(|| {
                             (anim.property == AnimatableProperty::Background)
                                 .then_some(MotionValue::Color([0.0, 0.0, 0.0, 0.0]))
@@ -2657,12 +2658,11 @@ fn presence_values(
         .opacity
         .map(|opacity| (AnimatableProperty::Opacity, MotionValue::Scalar(opacity)))
         .into_iter()
-        .chain(presence.transform.map(|transform| {
-            (
-                AnimatableProperty::Transform,
-                MotionValue::Transform(transform),
-            )
-        }))
+        .chain(
+            presence
+                .transform
+                .map(|transform| (AnimatableProperty::Transform, MotionValue::from(transform))),
+        )
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ Rust 的第一路径用控件自己的布局。你不写 CSS。排行、列和�
 
 这篇只描述 `nana-ui-css` 能映射的那一部分网页 CSS。`.vue` 方言的 `<style>`、`view!`、`stylesheet!` 与 `css!` 在构建期用它。你用它排界面骨架。
 
-构建期编译覆盖类与复合类选择器（`.card`、`.card.active`）、静态子代（`>`）与后代（` `）组合器、主体及祖先交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`、`.card:hover .icon`）、绘制级伪元素（`::placeholder`、`::selection`、`::-webkit-scrollbar*`）、元素级静态 `--*` 自定义属性、内联 `style="..."` 与 `css!`，以及 `@layer`、`@media`、`@container`、`@supports`、`@keyframes`/`animation`/`transition` 与 `@font-face`。诊断按严重级别分层：语法错误、非法属性值、未知属性与不支持的选择器或 `@` 规则直接报编译错误；已知可安全忽略的厂商前缀属性（如 `-moz-*`、`-ms-*`）报编译警告；非法声明绝不覆盖先前级联出的值。`tools/css-parity` 用 158 组夹具对照浏览器校验盒模型。
+构建期编译覆盖类与复合类选择器（`.card`、`.card.active`）、静态子代（`>`）与后代（` `）组合器、主体及祖先交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`、`.card:hover .icon`）、绘制级伪元素（`::placeholder`、`::selection`、`::-webkit-scrollbar*`）、元素级静态 `--*` 自定义属性、内联 `style="..."` 与 `css!`，以及 `@layer`、`@media`、`@container`、`@supports`、`@keyframes`/`animation`/`transition` 与 `@font-face`。诊断按严重级别分层：语法错误、非法属性值、未知属性与不支持的选择器或 `@` 规则直接报编译错误；已知可安全忽略的厂商前缀属性（如 `-moz-*`、`-ms-*`）报编译警告；非法声明绝不覆盖先前级联出的值。`tools/css-parity` 用 162 组夹具对照浏览器校验盒模型。
 
 它不是浏览器里的 CSS 引擎。没有完整的选择器世界。对不上，就改布局。不靠容差假装一致。
 
@@ -1031,6 +1031,14 @@ Scene 抽取、命中索引、无障碍和 Select 菜单的可用空间都按 `c
 
 Select、Dropdown、SearchDropdown 的菜单不是布局盒子，是字段的组件几何：按字段的盒子和「菜单看得见的空间」（`SelectMenuRoom`：窗口，再扣掉字段 clip 链上的裁剪，按此刻的滚动位置）用同一个解析器摆放。Scene 画的、`select_option_at` 选的、命中索引里字段那一项带的菜单表面，都从这一份几何来。空间由字段投影时记下；每一趟布局结束后（滚动保留之后），引擎再为文档里开着的菜单按刚发布的布局算一次空间，变了才写回，所以窗口改变大小、字段或外层容器被挪动时，菜单不用等字段重新投影就重新翻面、截高，命中索引随之重建字段那一项。只有滚动不跑布局：页面滚动时菜单跟着字段走，到下一次变化再重新摆放，画和命中仍是同一份。门禁 `issue200_a_select_menu_follows_the_viewport_and_hits_where_it_paints`：窗口变矮再变高，菜单翻上翻下，每一步画在某点的那一行就是指针选中的一行、命中给字段的一点，旧位置不再命中，与冷布局得到的菜单相同。字段（`ComboBox`）的范围是它的布局盒子；菜单打开时，字段下有一个列表框，每个露出来的行一个选项节点，范围同样取自这份几何（行与菜单视口、此刻的「看得见的空间」相交，再经字段的变换），所以读屏读到的、画出来的和指针选中的是同一行，见 [Select 的读屏](/components/select#读屏)。门禁在同一个文件：`issue200_a_select_listbox_*`、`issue200_an_open_select_menu_reads_as_a_listbox_of_its_rows` 等。
 
+脱流盒子（`absolute` 和 `fixed`）沿每条轴的尺寸和位置按 CSS 2.1 §10.3.7、§10.6.4 算：
+
+- **宽度按内容收缩。** 宽度没写，也没同时写 `left` 和 `right` 时，取内容的宽度，最多到包含块里剩下的那一段。同时写了 `left` 和 `right` 就在两个 inset 之间拉开。控件默认的 `LengthSpec::Shrink` 也一样：两个 inset 之间照样拉开。要铺满包含块，写 `inset: 0`、`width: 100%`，或者同时写 `left` 和 `right`。
+- **margin 照算。** `right: 0; margin-right: 10px` 的盒子离右边 10px；没写 inset 的盒子从它的静态位置再让出 margin；在两个 inset 之间拉开的盒子要减去 margin。两个 inset 和尺寸都写了时，`auto` margin 分掉剩下的空间，所以 `left: 0; right: 0; width: 40px; margin: 0 auto` 居中。负 margin 可用，百分比按包含块的行内尺寸算。
+- **`vw` / `vh` 照算。** inset、margin、padding 和 `gap` 里的 `vw`、`vh`、`vmin`、`vmax` 都按文档的视口算，`relative` 的偏移和 `sticky` 的贴边距离也一样。窗口变了只重放读到那一侧的盒子。
+
+门禁在 `world/tests/layout_foundations.rs` 的 `out_of_flow_sizing` 模块：内容变大、只改 margin、包含块变宽、窗口变窄，每一步都和冷布局逐项相同。css-parity `T-P22`–`T-P25` 按浏览器实测值对照。`sticky` 的一条在 `scene_contracts/sticky_scroll.rs`，绘制、命中范围和无障碍一起随窗口移动。
+
 脱流盒子的高度没写，也没同时写 `top` 和 `bottom` 时，按内容算。它里面按高度填满的子项（`Fill`、百分比高度）没有确定的高度可依，按内容处理。不再取包含块的高度。包含块的高度由这些盒子撑出来时（按内容量高的虚拟列表行），那样会每一趟布局都长高一截，帧永远稳定不下来。
 
 这条只管它里面的子项。盒子自己的百分比 `min-height` / `max-height` 仍按包含块的高度兑现：`fixed` 是视口，`absolute` 是它的包含块。脱流盒子的包含块总有确定的高度（CSS 2.1 §10.7）。所以 `position: fixed; max-height: 80%` 的卡片按内容长高，最高到视口的 80%。不用改写成 `80vh`。
@@ -1098,6 +1106,22 @@ Select、Dropdown、SearchDropdown 打开的菜单也排在根层叠上下文。
 **`transform`。** 它只影响绘制，不算进布局。这是 CSS 的正确行为，不是缺口。
 
 2D 子集是仿射：`matrix()`、`rotate()`、`rotateZ()`、`translate()`、`scale()`、`skew()`。
+
+`translate()`、`translateX()`、`translateY()` 和 `translate3d()` 的 x、y 可以写相对长度：
+
+- 百分比相对盒子自己（`transform-box` 选的那个盒）的宽和高。`left: 50%; top: 50%; transform: translate(-50%, -50%)` 因此能把不知道尺寸的盒子居中。
+- `vw`、`vh`、`vmin`、`vmax` 按文档的视口算。
+- `calc()`、`min()`、`max()`、`clamp()` 可以混用上面几种和像素，例如 `calc(-50% + 10px)`、`min(50%, 10vw)`。
+
+样式里留着这些长度（`TransformStyle::relative_translation`），抽取、命中和无障碍按当前的盒子和视口折成像素，Scene 和 GPU 拿到的始终是像素。盒子或窗口变了才重新折算；窗口变化时只更新用到视口单位的节点，不为它们跑布局。`transition`、弹簧和 `@keyframes` 同样跟随：播到一半盒子或窗口变了尺寸，或者中途被打断，都继续按相对长度算。Rust 里写 `SizedTransform::translate_percent(-50.0, -50.0)`。
+
+例外和限制：
+
+- 两端含不同的 `min()`、`max()`、`clamp()`、`vmin` 或 `vmax` 时，动画照常播，也跟随尺寸；但播到一半被打断，新的起点是当时呈现的像素位置，不再随盒子和窗口变。
+- 相对长度和把盒子转出平面的 3D 函数（如 `rotateY`）写在一起，仍报「不支持」。
+- `translateZ` 的百分比不合法，和 CSS 一致。
+
+端到端门禁 `scene_contracts/percent_transform.rs`。
 
 `translate3d` 和 `translateZ` 的 z，在没有透视时，不改变 z=0 的投影。
 

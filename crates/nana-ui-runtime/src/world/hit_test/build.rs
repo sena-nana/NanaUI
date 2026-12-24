@@ -506,6 +506,7 @@ impl UiWorld {
                         layout.width,
                         layout.height,
                         shifted_persp,
+                        self.transform_viewport_for(id, node_style),
                     )
                     .unwrap_or((IDENTITY_AFFINE, [0.0, 0.0]))
             };

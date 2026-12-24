@@ -591,3 +591,72 @@ fn scrolled_frozen_virtual_table_aligns_scene_bounds_and_paint_order() {
     let corner_pos = op_index(corner).unwrap();
     assert!(body_pos < col_pos && col_pos < header_pos && header_pos < corner_pos);
 }
+
+/// A sticky inset in `vh` is of the window, and a new window moves the stuck
+/// box in paint, hit testing and accessibility alike.
+#[test]
+fn a_viewport_sticky_inset_follows_the_window() {
+    use nana_ui_runtime::{
+        AppContext, LayoutViewport, ScrollAxes, ScrollView, Stack, ViewportAxis,
+    };
+
+    let mut cx = AppContext::new();
+    let doc = document();
+    let page = cx
+        .create_component(
+            doc,
+            ScrollView::new(ScrollAxes::Vertical).with_layout(|layout| {
+                layout.height = Some(LengthSpec::Px(200.0));
+                layout.width = Some(LengthSpec::Px(100.0));
+            }),
+        )
+        .unwrap();
+    let block = |height: f32| {
+        Stack::column(0.0)
+            .surface(nana_ui_core::SemanticColorRole::Surface)
+            .with_layout(|layout| {
+                layout.height = Some(LengthSpec::Px(height));
+                layout.flex_shrink = Some(0.0);
+            })
+    };
+    let content = cx.create_component(doc, block(1000.0)).unwrap();
+    let bar = cx
+        .create_component(
+            doc,
+            block(20.0).with_layout(|layout| {
+                layout.position = PositionSpec::Sticky;
+                layout.offset_top = Some(LengthSpec::Viewport {
+                    axis: ViewportAxis::Height,
+                    value: 10.0,
+                });
+            }),
+        )
+        .unwrap();
+    cx.append_child(page, content).unwrap();
+    cx.append_child(content, bar).unwrap();
+    let mut scene = UiScene::default();
+    let mut frame = |cx: &mut AppContext, height: f32| {
+        let work = cx.take_system_work();
+        cx.resolve_styles(&work.style).unwrap();
+        cx.layout_document(doc, LayoutViewport::new(400.0, height))
+            .unwrap();
+        cx.rebuild_hit_test(doc);
+        let work = cx.take_system_work();
+        scene.apply_delta(cx.world().extract_nodes(&work.render_extraction), []);
+        let id = bar.stable_id();
+        let y = cx.world().presentation_input_bounds(id).unwrap().y;
+        assert_eq!(scene.draw_node_bounds(id).unwrap().y, y);
+        assert_eq!(
+            cx.world().project_accessibility_nodes_in_viewport(&[id])[0]
+                .bounds
+                .y,
+            y
+        );
+        y
+    };
+    frame(&mut cx, 300.0);
+    cx.scroll_to(page, ScrollOffset { x: 0.0, y: 100.0 })
+        .unwrap();
+    assert_eq!(frame(&mut cx, 300.0), 30.0);
+    assert_eq!(frame(&mut cx, 500.0), 50.0);
+}

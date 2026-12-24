@@ -62,6 +62,7 @@ pub(super) fn node_scene_transform_style(
             layout.width,
             layout.height,
             parent_perspective,
+            None,
         )
         .map(|(matrix, persp)| AffineTransform(matrix, persp))
         .unwrap_or_default()

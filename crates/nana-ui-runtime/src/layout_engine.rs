@@ -80,6 +80,11 @@ impl LayoutViewport {
             height: finite_extent(height),
         }
     }
+
+    /// Both sides, as `vw` / `vh` lengths resolve against them.
+    pub(crate) fn lengths(self) -> Option<(f32, f32)> {
+        Some((self.width, self.height))
+    }
 }
 
 /// The viewport as far as one box's own layout reads it: each side the box
@@ -146,7 +151,7 @@ impl RuntimeLayoutEngine {
         viewport: LayoutViewport,
     ) -> Result<Vec<(StableNodeId, LayoutBox, crate::LayoutFrame)>, UiWorldError> {
         let order = world.document_order(document);
-        let mut nodes = LayoutInputMap::new(world);
+        let mut nodes = LayoutInputMap::new(world, viewport);
         nodes.prefetch(&order)?;
         let roots = world.document_roots(document);
         let mut output = PassOutput::with_highest_of(&order);
@@ -343,7 +348,7 @@ impl RuntimeLayoutEngine {
         if force_full {
             retained.clear();
         }
-        let mut nodes = LayoutInputMap::new(world);
+        let mut nodes = LayoutInputMap::new(world, viewport);
         #[cfg(feature = "benchmark")]
         let mut phase = plan_stats::PhaseClock::start();
         let full_order = if force_full {
@@ -510,6 +515,7 @@ impl RuntimeLayoutEngine {
                     border,
                     parent_box,
                     retained.used_padding_of(parent),
+                    viewport,
                 ) {
                     islands.push((id, origin, containing, font));
                 }
@@ -532,6 +538,7 @@ impl RuntimeLayoutEngine {
             AffectedChildren::new(world, &affected)
         };
         let scope = ScopeContext {
+            viewport,
             frontier: &frontier,
             affected: &affected,
             affected_children: &affected_children,
@@ -1203,6 +1210,7 @@ fn packing_main_size(
             direction,
             Some(edge_percent_base),
             clamp(value),
+            viewport,
             fonts,
         ),
         None if matches!(spec, Some(LengthSpec::Fill)) => content_main,
@@ -1247,12 +1255,13 @@ fn content_box_main_border_size(
     direction: FlexDirection,
     margin_percent_base: Option<f32>,
     content_main: f32,
+    viewport: LayoutViewport,
     fonts: FontSizeContext,
 ) -> f32 {
     if !matches!(style.box_sizing, BoxSizing::ContentBox) {
         return content_main;
     }
-    let pad = style.resolved_padding_against_fonts(margin_percent_base, fonts);
+    let pad = style.resolved_padding_against_fonts(margin_percent_base, viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     content_main
         + match direction {
@@ -1343,7 +1352,7 @@ fn fill_auto_height_from_aspect_ratio(
     if !aspect_ratio_is_usable(style) || style.height.is_some() {
         return;
     }
-    let padding = style.resolved_padding_against_fonts(percent_base, fonts);
+    let padding = style.resolved_padding_against_fonts(percent_base, viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     let chrome_w = padding.left + padding.right + border.left + border.right;
     let chrome_h = padding.top + padding.bottom + border.top + border.bottom;

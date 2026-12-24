@@ -8,7 +8,10 @@ use std::time::Duration;
 use super::{
     DecayParams, SpringParams,
     easing::Easing,
-    ir::{FilterValue, Keyframe, MotionCurve, MotionSample, MotionTo, MotionTrack, MotionValue},
+    ir::{
+        FilterValue, Keyframe, MotionCurve, MotionSample, MotionTo, MotionTrack, MotionValue,
+        SIZED_CHANNELS, sized_channels, sized_from_channels,
+    },
     playback::{AnimationPlayState, AnimationPlayback, MotionTiming, TimedProgress},
     property::AnimationClass,
 };
@@ -333,6 +336,7 @@ fn max_abs(value: MotionValue) -> f32 {
         MotionValue::Transform(p) => [p.a, p.b, p.c, p.d, p.e, p.f]
             .into_iter()
             .fold(0.0_f32, |m, x| m.max(x.abs())),
+        MotionValue::SizedTransform(v) => max_abs(MotionValue::Transform(v.px)),
         MotionValue::Filter(v) => v.0.iter().fold(0.0_f32, |m, x| m.max(x.abs())),
         MotionValue::Clip(c) => [c.x, c.y, c.width, c.height]
             .into_iter()
@@ -349,6 +353,24 @@ fn spring_state(
     params: SpringParams,
     t: f32,
 ) -> (MotionValue, MotionValue) {
+    if (from.is_sized() || rest.is_sized() || velocity.is_sized())
+        && let (Some(a), Some(b), Some(v)) = (from.as_sized(), rest.as_sized(), velocity.as_sized())
+    {
+        // Linear in its ends and its velocity, so what it gives for a box is
+        // the spring between their pixels for that box.
+        let (from, to, speed) = (sized_channels(a), sized_channels(b), sized_channels(v));
+        let mut pos = [0.0_f32; SIZED_CHANNELS];
+        let mut vel = [0.0_f32; SIZED_CHANNELS];
+        for i in 0..SIZED_CHANNELS {
+            let (x, dv) = damped_harmonic(from[i] - to[i], speed[i], params, t);
+            pos[i] = to[i] + x;
+            vel[i] = dv;
+        }
+        return (
+            sized_from_channels(pos, b.relative.compared).into(),
+            sized_from_channels(vel, crate::ComparedTranslation::NONE).into(),
+        );
+    }
     match (from, rest, velocity) {
         (MotionValue::Scalar(x0), MotionValue::Scalar(target), MotionValue::Scalar(v0)) => {
             let (x, v) = damped_harmonic(x0 - target, v0, params, t);
@@ -472,6 +494,20 @@ fn decay_state(
         (x0 + v0 * tau * (1.0 - decay), v0 * decay)
     }
     let tau = params.time_constant;
+    if (from.is_sized() || velocity.is_sized())
+        && let (Some(a), Some(v)) = (from.as_sized(), velocity.as_sized())
+    {
+        let (from, speed) = (sized_channels(a), sized_channels(v));
+        let mut pos = [0.0_f32; SIZED_CHANNELS];
+        let mut vel = [0.0_f32; SIZED_CHANNELS];
+        for i in 0..SIZED_CHANNELS {
+            (pos[i], vel[i]) = scalar(from[i], speed[i], tau, t);
+        }
+        return (
+            sized_from_channels(pos, a.relative.compared).into(),
+            sized_from_channels(vel, crate::ComparedTranslation::NONE).into(),
+        );
+    }
     match (from, velocity) {
         (MotionValue::Scalar(x0), MotionValue::Scalar(v0)) => {
             let (x, v) = scalar(x0, v0, tau, t);

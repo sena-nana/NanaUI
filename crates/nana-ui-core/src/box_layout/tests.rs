@@ -366,7 +366,7 @@ fn padding_em_default_api_stays_16px_fonts_uses_element_px() {
         ..LayoutStyle::default()
     };
     assert_eq!(with_font.resolved_padding_against(None).left, 32.0);
-    let pad32 = layout.resolved_padding_against_fonts(None, FontSizeContext::new(16.0, 32.0));
+    let pad32 = layout.resolved_padding_against_fonts(None, None, FontSizeContext::new(16.0, 32.0));
     assert_eq!(pad32.left, 32.0);
     assert_eq!(pad32.top, 32.0);
 }
@@ -376,7 +376,7 @@ fn resolve_inset_em_default_api_stays_16px_fonts_uses_element_px() {
     let spec = Some(LengthSpec::Em(1.0));
     assert_eq!(LayoutStyle::resolve_inset(spec, 200.0), Some(16.0));
     assert_eq!(
-        LayoutStyle::resolve_inset_fonts(spec, 200.0, FontSizeContext::new(16.0, 32.0)),
+        LayoutStyle::resolve_inset_fonts(spec, 200.0, None, FontSizeContext::new(16.0, 32.0)),
         Some(32.0)
     );
 }
