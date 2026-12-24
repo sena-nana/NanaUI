@@ -349,7 +349,7 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 | --- | --- | --- |
 | macOS | `UserNotifications` | `UNUserNotificationCenter`。先检查 `NSBundle.mainBundle.bundleIdentifier`；无 bundle（如 CLI 测试或裸二进制）显式返回 `Unavailable`，绝不触碰会抛出 `NSInternalInconsistencyException` 崩溃的系统单例 |
 | Windows | `WindowsToast` | `Windows.UI.Notifications.ToastNotificationManager`（XML Toast、Action 按钮、`SetTag` 原位替换与 `History` 撤回）。首次发送时把应用标识、名称和已注册的应用图标写入 `HKCU\Software\Classes\AppUserModelId\<id>`，未打包的应用才能以自己的名义通知；进程自己设过 AppUserModelID 时沿用它，由应用登记 |
-| Linux | `FreedesktopNotifications` | `org.freedesktop.Notifications`（发送者名称默认取应用标识里的名称，`Notify`、`replaces_id`、动作按钮、RGBA `image-data` 与信号监听，D-Bus 操作受 500 ms 超时保护）；没有守护进程、也无法由 D-Bus 激活时返回 `Unavailable`。守护进程退出时，它显示的通知以 `Dismissed`（`Unknown`）交付 |
+| Linux | `FreedesktopNotifications` | `org.freedesktop.Notifications`（发送者名称默认取应用标识里的名称，`Notify`、`replaces_id`、动作按钮、RGBA `image-data` 与信号监听；正文按纯文本显示，服务端支持标记时自动转义，D-Bus 操作受 500 ms 超时保护）；没有守护进程、也无法由 D-Bus 激活时返回 `Unavailable`。守护进程退出时，它显示的通知以 `Dismissed`（`Unknown`）交付 |
 | 其它 | `Unavailable` | 返回显式不可用原因，不上抛 panic |
 
 Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调用共用进程内的一条会话总线连接：通知守护进程按发送方连接投递信号，连接断开后还可能撤下它的通知，所以各服务不自己建连接

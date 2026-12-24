@@ -249,6 +249,19 @@ impl LinuxNotificationBackend {
                 }
             }
 
+            // The body is plain text; a server that reads markup would drop or
+            // misread a `<`.
+            let capabilities: Vec<String> = proxy
+                .call_method("GetCapabilities", &())
+                .await?
+                .body()
+                .deserialize()?;
+            let body = if capabilities.iter().any(|c| c == "body-markup") {
+                super::escape_xml(&request.body)
+            } else {
+                request.body
+            };
+
             let expire_timeout = timeout_to_freedesktop_ms(request.timeout);
             let reply = proxy
                 .call_method(
@@ -258,7 +271,7 @@ impl LinuxNotificationBackend {
                         replaces_id,
                         app_icon,
                         request.title,
-                        request.body,
+                        body,
                         actions,
                         hints,
                         expire_timeout,

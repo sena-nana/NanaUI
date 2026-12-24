@@ -198,12 +198,16 @@ mod live_bus {
     struct Server {
         senders: Arc<Mutex<Vec<String>>>,
         next: Arc<AtomicU32>,
+        /// Reads markup in the body.
+        markup: bool,
+        bodies: Arc<Mutex<Vec<String>>>,
     }
 
     #[zbus::interface(name = "org.freedesktop.Notifications")]
     impl Server {
         fn get_capabilities(&self) -> Vec<String> {
-            vec!["actions".into()]
+            let markup = self.markup.then(|| "body-markup".into());
+            ["actions".into()].into_iter().chain(markup).collect()
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -214,13 +218,14 @@ mod live_bus {
             replaces: u32,
             _icon: String,
             _title: String,
-            _body: String,
+            body: String,
             _actions: Vec<String>,
             _hints: HashMap<String, OwnedValue>,
             _expire: i32,
         ) -> u32 {
             let sender = header.sender().expect("sender").to_string();
             self.senders.lock().unwrap().push(sender);
+            self.bodies.lock().unwrap().push(body);
             if replaces != 0 {
                 return replaces;
             }
@@ -291,9 +296,18 @@ mod live_bus {
                 reason: NotificationDismissReason::Unknown,
             }]
         );
-        let service = serve(NOTIFICATIONS, NOTIFICATIONS_PATH, Server::default());
-        assert!(!host.present(request()).expect("shown again").replaced);
-        stop(service);
+
+        for (markup, shown) in [(false, "Vec<T> & more"), (true, "Vec&lt;T&gt; &amp; more")] {
+            let server = Server {
+                markup,
+                ..Server::default()
+            };
+            let service = serve(NOTIFICATIONS, NOTIFICATIONS_PATH, server.clone());
+            let request = NotificationRequest::new("Title", "Vec<T> & more").tag("one");
+            assert!(!host.present(request).expect("shown again").replaced);
+            assert_eq!(*server.bodies.lock().unwrap(), [shown]);
+            stop(service);
+        }
     }
 
     struct Portal {
