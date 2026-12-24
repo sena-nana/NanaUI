@@ -1484,6 +1484,9 @@ pub struct LabeledValue {
     pub hint: Option<Arc<str>>,
     /// Treat the value as a read-only path, with middle elision and full tooltip.
     pub value_is_path: bool,
+    /// Draw a value that reads as a number, or a number and its unit, in
+    /// steps; see [`Self::measured`].
+    pub measured: bool,
     pub emphasis: ValueEmphasis,
     pub compact: bool,
     /// An existing child view. No icon or action behavior is synthesized.
@@ -1498,6 +1501,7 @@ impl LabeledValue {
             value: value.into(),
             hint: None,
             value_is_path: false,
+            measured: false,
             emphasis: ValueEmphasis::Strong,
             compact: true,
             action: None,
@@ -1516,6 +1520,18 @@ impl LabeledValue {
     pub fn path_value(mut self, path: impl Into<Arc<str>>) -> Self {
         self.value = path.into();
         self.value_is_path = true;
+        self
+    }
+
+    /// Treat the value as a reading: `59.9 fps` keeps the whole part at the
+    /// value's emphasis, steps the decimals back, and writes the unit small
+    /// and muted in a column of its own, so the digits of stacked readings
+    /// line up. A limit after a slash (`60.1 / 60 fps`) steps back with the
+    /// decimals. Digits are tabular. Any other value (`1920×1080`, a word)
+    /// is drawn whole, and so is one its row has no room for. The value stays one
+    /// string for assistive technology.
+    pub fn measured(mut self, measured: bool) -> Self {
+        self.measured = measured;
         self
     }
 
@@ -1632,6 +1648,7 @@ impl ComponentView for LabeledValue {
                 value: Arc::clone(&self.value),
                 hint: self.hint.clone(),
                 value_is_path: self.value_is_path,
+                measured: self.measured && !self.value_is_path,
                 value_role,
                 value_weight,
                 compact: self.compact,
@@ -1649,6 +1666,92 @@ impl ComponentView for LabeledValue {
     }
 }
 
+/// The longest unit a reading takes, in characters: anything longer is a
+/// sentence that happens to start with a number.
+const READING_UNIT_CHARS: usize = 6;
+/// The least width of the unit column, in ems of the unit's own size: wide
+/// enough for `fps`, `GiB` and `ms` to share one edge.
+const READING_UNIT_EMS: f32 = 2.0;
+
+/// A number and its unit, as [`LabeledValue::measured`] draws them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Reading<'a> {
+    /// Sign and whole part, group separators included.
+    whole: &'a str,
+    /// The decimals and the limit the number is read against, as written
+    /// (`.1 / 60`); may be empty.
+    tail: &'a str,
+    /// May be empty.
+    unit: &'a str,
+    /// The text sets the unit off with a space (`60 fps`, not `85%`).
+    spaced: bool,
+}
+
+impl<'a> Reading<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        let text = text.trim();
+        let (whole, decimals) = number_lengths(text)?;
+        let mut number = whole + decimals;
+        if let Some(limit) = text[number..].trim_start().strip_prefix('/') {
+            let limit = limit.trim_start();
+            if let Some((limit_whole, limit_decimals)) = number_lengths(limit) {
+                number = text.len() - limit.len() + limit_whole + limit_decimals;
+            }
+        }
+        let unit = &text[number..];
+        let spaced = unit.starts_with(char::is_whitespace);
+        let unit = unit.trim_start();
+        let is_unit = unit.chars().count() <= READING_UNIT_CHARS
+            && unit
+                .chars()
+                .all(|c| (c.is_alphabetic() && !c.is_numeric()) || "/%°²³".contains(c))
+            && !unit.starts_with('/');
+        is_unit.then_some(Self {
+            whole: &text[..whole],
+            tail: &text[whole..number],
+            unit,
+            spaced,
+        })
+    }
+}
+
+/// Lengths of the whole part (its sign included) and of the decimals (their
+/// point included) of the number `text` starts with.
+fn number_lengths(text: &str) -> Option<(usize, usize)> {
+    let digits = text.strip_prefix(['+', '-', '\u{2212}']).unwrap_or(text);
+    let run = |text: &str, group: bool| {
+        text.find(|c: char| !(c.is_ascii_digit() || group && c == ','))
+            .unwrap_or(text.len())
+    };
+    let whole = run(digits, true);
+    if !digits.starts_with(|c: char| c.is_ascii_digit()) || digits[..whole].ends_with(',') {
+        return None;
+    }
+    let decimals = match digits[whole..]
+        .strip_prefix('.')
+        .map(|rest| run(rest, false))
+    {
+        None | Some(0) => 0,
+        Some(len) => len + 1,
+    };
+    Some((text.len() - digits.len() + whole, decimals))
+}
+
+/// Widths of a [`Reading`]'s pieces, left to right.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ReadingWidths {
+    whole: f32,
+    tail: f32,
+    gap: f32,
+    unit: f32,
+}
+
+impl ReadingWidths {
+    fn total(self) -> f32 {
+        self.whole + self.tail + self.gap + self.unit
+    }
+}
+
 /// Visual state for [`LabeledValue`] nodes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LabeledValueVisual {
@@ -1656,10 +1759,56 @@ pub struct LabeledValueVisual {
     pub value: Arc<str>,
     pub hint: Option<Arc<str>>,
     pub value_is_path: bool,
+    /// The value is drawn as a reading; see [`LabeledValue::measured`].
+    pub measured: bool,
     pub value_role: SemanticColorRole,
     pub value_weight: u16,
     pub compact: bool,
     pub action: Option<StableNodeId>,
+}
+
+impl LabeledValueVisual {
+    /// One weight step below the value's own, for a reading's tail.
+    fn tail_weight(&self, typography: nana_ui_core::TypographyTokens) -> u16 {
+        self.value_weight
+            .saturating_sub(100)
+            .max(typography.regular)
+    }
+
+    fn reading(
+        &self,
+        measure: &crate::text_width::ChromeTextMeasure<'_>,
+        theme: &nana_ui_core::CompiledTheme,
+    ) -> Option<(Reading<'_>, ReadingWidths)> {
+        let reading = Reading::parse(self.measured.then_some(&*self.value)?)?;
+        let typography = theme.typography();
+        let number = |text, weight| match text {
+            "" => 0.0,
+            text => measure.tabular_width(text, typography.meta, Some(weight)),
+        };
+        let (gap, unit) = if reading.unit.is_empty() {
+            (0.0, 0.0)
+        } else {
+            let space = theme.spacing().xs;
+            let column = measure
+                .width(reading.unit, typography.hint, Some(typography.regular))
+                .max(typography.hint * READING_UNIT_EMS);
+            // A unit written against its number stays there; the column is
+            // as wide either way, so the digits still line up.
+            if reading.spaced {
+                (space, column)
+            } else {
+                (0.0, space + column)
+            }
+        };
+        let widths = ReadingWidths {
+            whole: number(reading.whole, self.value_weight),
+            tail: number(reading.tail, self.tail_weight(typography)),
+            gap,
+            unit,
+        };
+        Some((reading, widths))
+    }
 }
 
 #[cfg(test)]
@@ -1699,6 +1848,7 @@ impl WidgetVisual for LabeledValueVisual {
                     &self.value,
                     &self.hint,
                     self.value_weight,
+                    self.measured,
                     self.compact,
                     self.action,
                 ) != (
@@ -1706,6 +1856,7 @@ impl WidgetVisual for LabeledValueVisual {
                     &old.value,
                     &old.hint,
                     old.value_weight,
+                    old.measured,
                     old.compact,
                     old.action,
                 )
@@ -1779,7 +1930,10 @@ impl WidgetVisual for LabeledValueVisual {
                 label_size * 1.2,
             ),
             crate::layout_engine::Size::new(
-                measure.width(&self.value, value_size, Some(self.value_weight)),
+                self.reading(&measure, node_theme).map_or_else(
+                    || measure.width(&self.value, value_size, Some(self.value_weight)),
+                    |(_, widths)| widths.total(),
+                ),
                 value_size * 1.2,
             ),
             gap,
@@ -1849,25 +2003,85 @@ impl WidgetVisual for LabeledValueVisual {
                 true,
             )),
         );
-        out.push(
-            3,
-            WidgetPaintOp::Text(widget_text_region(
+        let measure = ctx.world.chrome_text_measure(ctx.id);
+        let color = |role| Some(ctx.style_model.color(role).as_rgba_array().into());
+        if let Some((reading, widths)) = self
+            .reading(&measure, ctx.theme)
+            .filter(|(_, widths)| widths.total() <= value_bounds.width + 0.5)
+        {
+            let typography = ctx.theme.typography();
+            let mut x = value_bounds.x + value_bounds.width - widths.total();
+            for (slot, text, width, gap, role, size, weight) in [
+                (
+                    3,
+                    reading.whole,
+                    widths.whole,
+                    0.0,
+                    self.value_role,
+                    value_size,
+                    self.value_weight,
+                ),
+                (
+                    5,
+                    reading.tail,
+                    widths.tail,
+                    widths.gap,
+                    SemanticColorRole::Muted,
+                    value_size,
+                    self.tail_weight(typography),
+                ),
+                (
+                    6,
+                    reading.unit,
+                    widths.unit,
+                    0.0,
+                    SemanticColorRole::Muted,
+                    typography.hint,
+                    typography.regular,
+                ),
+            ] {
+                if !text.is_empty() {
+                    let mut region = widget_text_region(
+                        &ComponentTextRegion {
+                            bounds: LayoutBox {
+                                x,
+                                width,
+                                ..value_bounds
+                            },
+                            content: TextValue::from(text),
+                            color: color(role),
+                            font_size: size,
+                            font_weight: Some(weight),
+                        },
+                        // Widths round up to a pixel: the whole part leans on
+                        // its decimals so no sliver opens between them.
+                        if slot == 3 {
+                            TextHorizontalAlignment::End
+                        } else {
+                            TextHorizontalAlignment::Start
+                        },
+                        false,
+                    );
+                    region.tabular_nums = true;
+                    out.push(slot, WidgetPaintOp::Text(region));
+                }
+                x += width + gap;
+            }
+        } else {
+            let mut region = widget_text_region(
                 &ComponentTextRegion {
                     bounds: value_bounds,
                     content: value_text,
-                    color: Some(
-                        ctx.style_model
-                            .color(self.value_role)
-                            .as_rgba_array()
-                            .into(),
-                    ),
+                    color: color(self.value_role),
                     font_size: value_size,
                     font_weight: Some(self.value_weight),
                 },
                 TextHorizontalAlignment::End,
                 true,
-            )),
-        );
+            );
+            region.tabular_nums = self.measured;
+            out.push(3, WidgetPaintOp::Text(region));
+        }
         if let Some(hint) = self.hint.as_ref()
             && let Some(hint_bounds) =
                 crate::layout_engine::parts::part_bounds(&parts, LayoutPartKind::Hint)
@@ -3704,6 +3918,7 @@ mod tests {
                 value: Arc::from("42"),
                 hint: None,
                 value_is_path: false,
+                measured: false,
                 value_role: SemanticColorRole::Text,
                 value_weight: 500,
                 compact: true,
@@ -4628,6 +4843,88 @@ mod tests {
             }),
         );
         assert!(context.commit_mutations(broken).is_err());
+    }
+
+    #[test]
+    fn a_reading_is_a_number_its_limit_and_a_short_unit() {
+        let parse = |text| {
+            super::Reading::parse(text).map(|reading| (reading.whole, reading.tail, reading.unit))
+        };
+        assert_eq!(parse("59.9 fps"), Some(("59", ".9", "fps")));
+        assert_eq!(parse("60 帧/秒"), Some(("60", "", "帧/秒")));
+        assert_eq!(parse("-1,204.50 MiB"), Some(("-1,204", ".50", "MiB")));
+        assert_eq!(parse("85%"), Some(("85", "", "%")));
+        assert_eq!(parse("8001"), Some(("8001", "", "")));
+        assert_eq!(parse("60.1 / 60 fps"), Some(("60", ".1 / 60", "fps")));
+        assert_eq!(parse("3 / 5"), Some(("3", " / 5", "")));
+        for text in [
+            "",
+            "--",
+            "已连接",
+            "1 / 2 / 3",
+            "3 / --",
+            "1920×1080",
+            "12:30",
+            "10.0.1.2",
+            "5.",
+            "60 fps · 48 fps",
+            "3 个模型正在使用这张贴图",
+        ] {
+            assert_eq!(parse(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn measured_values_step_back_from_the_digits_and_share_a_unit_column() {
+        let document = crate::DocumentId::new(1).unwrap();
+        let mut cx = crate::AppContext::new();
+        let mut texts = |value: &str, width: f32| {
+            let entity = cx
+                .create_component(document, LabeledValue::new("Rate", value).measured(true))
+                .unwrap();
+            cx.layout_document(document, crate::LayoutViewport::new(width, 120.0))
+                .unwrap();
+            let id = entity.stable_id();
+            assert_eq!(
+                cx.world().accessibility(id).unwrap().value.as_deref(),
+                Some(value),
+                "read out whole"
+            );
+            let paint = cx.world().widget_paint(id).unwrap();
+            let texts: Vec<_> = paint
+                .ops
+                .iter()
+                .filter(|op| op.slot != 2)
+                .filter_map(|op| match &op.op {
+                    WidgetPaintOp::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+            cx.remove_view(entity).unwrap();
+            texts
+        };
+        let fps = texts("59.9 fps", 300.0);
+        let words: Vec<_> = fps.iter().map(|text| text.content.as_str()).collect();
+        assert_eq!(words, ["59", ".9", "fps"]);
+        let weights: Vec<_> = fps.iter().map(|text| text.font_weight.unwrap()).collect();
+        assert_eq!(weights, [600, 500, 400]);
+        assert!(fps[2].font_size < fps[0].font_size);
+        assert!(fps.iter().all(|text| text.tabular_nums));
+
+        let ms = texts("16.7 ms", 300.0);
+        assert!(
+            (ms[2].bounds.x - fps[2].bounds.x).abs() < 0.01,
+            "units of different widths start in one column"
+        );
+        let percent = texts("85%", 300.0);
+        let end = |text: &crate::WidgetText| text.bounds.x + text.bounds.width;
+        assert_eq!(end(&percent[0]), percent[1].bounds.x, "no space written");
+        assert!(
+            (end(&percent[0]) - end(&texts("60 fps", 300.0)[0])).abs() < 0.01,
+            "digits end in one column"
+        );
+        assert_eq!(texts("1920×1080", 300.0).len(), 1, "not a reading");
+        assert_eq!(texts("59.9 fps", 30.0).len(), 1, "no room for the steps");
     }
 
     #[test]

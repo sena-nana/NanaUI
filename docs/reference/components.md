@@ -459,3 +459,5 @@ Rust 行内标题工具使用 `IconButton::compact(true)`：固定 24×24 logica
 `auto_grow` 的行数不含底部操作栏。展开时计数加操作的一行文本为 64px（32px 单行输入 + 28px 小号操作 + 4px 间距），六行文本上限为 144px；只有计数时底栏为 16px 加 4px 间距。`min_rows > 1` 保持多行底栏布局。紧凑或展开状态都允许有高度约束的 Flex 父容器收缩到相应最小高度，余下内容内部滚动；保留消费方显式指定的 `flex_shrink` 策略。
 
 `PathText::new(full_display_path)` 是只读路径摘要；传入 `display_path(path, false)`，业务另存真实路径。`LabeledValue::path_value` 与 `SettingsRow::path_hint` 提供同一行为。Rust view 可绑定 `value_is_path` / `hint_is_path`；完整路径提示由 `AppContext::component_tooltip` 查询，沿用共享 overlay 生命周期。
+
+`LabeledValue::measured(true)` 把值当读数画：`59.9 fps` 的整数部分保持该行的字重，小数退一档（字重低 100、Muted），单位用 hint 字号、Regular、Muted 写在自己的一列里（至少 2em 宽），上下几行的数字因此对齐；数字等宽。斜杠后的上限（`60.1 / 60 fps`）和小数一起退一档。值不是「一个数字，后面可带上限和不超过 6 个字的单位」时（`1920×1080`、文字），或行里放不下时，整串照常画。读屏仍读整串。

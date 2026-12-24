@@ -119,7 +119,7 @@ When it is placed in a view, the view assembles the reset-to-default button and 
 
 ## Fine dragging
 
-All sliders multiply the value change converted from pointer displacement by 0.1 while Alt (Option on macOS) is held during a drag. Pressing or releasing Alt mid-drag does not jump the value: at the switch it re-anchors on the pointer position and value at that moment, and dragging afterwards is relative to the displacement, never jumping back to the position under the pointer. Ordinary dragging without Alt still takes the value from the pointer position (including tick snapping). In code it is `update_range_drag_fine(document, pointer, x, fine)`; `update_range_drag` equals `fine = false`.
+All sliders multiply the value change converted from pointer displacement by 0.1 while Alt (Option on macOS) is held during a drag. Pressing or releasing Alt mid-drag does not jump the value: at the switch it re-anchors on the pointer position and value at that moment, and dragging afterwards is relative to the displacement, never jumping back to the position under the pointer. Ordinary dragging without Alt still takes the value from the pointer position (including tick snapping). In code it is `update_range_drag_fine(document, pointer, x, fine)`; `update_range_drag` equals `fine = false`. An application with a snap of its own checks `RangeDragState::is_fine()` and leaves a fine drag alone.
 
 ## Screen readers
 
@@ -151,7 +151,7 @@ Fields are `value: f64`, `label: Option<Arc<str>>`, `unit: Option<Arc<str>>`, `d
 | `default_value` | `Option<f64>` | `Some(value)` puts a reset-to-default button at the row end, disabled when the value equals it; a non-finite value counts as `None`. In `<Slider>`'s field table, bindable |
 | `reset_side` | `RangeResetSide` | Which end of the row the reset-to-default button sits at: `End` (the default) after the track, the maximum and the readout; `Start` before the label, the minimum and the track. Builder only, not in `<Slider>`'s field table |
 | `indicator` | `Option<f64>` | Read-only live cursor position along the track (paint-only update, never invalidates layout or emits input/change). In `<Slider>`'s field table and on `slider` |
-| `ticks` | `Arc<[RangeTick]>` | Visual-only ticks/markers (`RangeTickShape::Tick` / `Diamond` / `Dot`) painted along the true track geometry with `filled`, `tone` (`SemanticColorRole`), or explicit `color` (`[f32; 4]`); updates remain paint-only. In `<Slider>`'s field table and on `slider` |
+| `ticks` | `Arc<[RangeTick]>` | Visual-only ticks/markers (`RangeTickShape::Tick` / `Diamond` / `Dot` / `Notch`; a `Notch` is a pair of short marks at the control's top and bottom edges that a value thumb standing on it leaves showing, for a place such as the default value) painted along the true track geometry with `filled`, `tone` (`SemanticColorRole`), or explicit `color` (`[f32; 4]`); updates remain paint-only. In `<Slider>`'s field table and on `slider` |
 | `track_inset()` / `range_track_inset(size)` | `f32` | Exposes the track end inset (`range_track_inset(size)` for regular mode, `0.0` for `rail`, half the gradient ring for `track_gradient`, half the capsule width once measured for `value_thumb`) for aligning external overlays |
 | `editing` | `bool` | The value-thumb slider is typing. Read-only state, maintained by the start and end of typing |
 

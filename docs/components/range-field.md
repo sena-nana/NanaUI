@@ -119,7 +119,7 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 
 ## 精细拖动
 
-所有滑条在拖动中按住 Alt（macOS 上是 Option）时，指针位移换算的数值变化乘 0.1。拖动途中按下或松开 Alt 不跳值：在切换处按当时的指针位置和值重新锚定，之后按位移相对拖动，不再回到指针所指的位置。不按 Alt 的普通拖动照旧由指针位置取值（含刻度吸附）。代码里是 `update_range_drag_fine(文档, 指针, x, fine)`，`update_range_drag` 等于 `fine = false`。
+所有滑条在拖动中按住 Alt（macOS 上是 Option）时，指针位移换算的数值变化乘 0.1。拖动途中按下或松开 Alt 不跳值：在切换处按当时的指针位置和值重新锚定，之后按位移相对拖动，不再回到指针所指的位置。不按 Alt 的普通拖动照旧由指针位置取值（含刻度吸附）。代码里是 `update_range_drag_fine(文档, 指针, x, fine)`，`update_range_drag` 等于 `fine = false`。 应用自己做吸附时，用 `RangeDragState::is_fine()` 判断并放过精细拖动。
 
 ## 读屏
 
@@ -151,7 +151,7 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 | `default_value` | `Option<f64>` | `Some(值)` 在行末放恢复默认按钮，值等于它时禁用；非有限值当作 `None`。`<Slider>` 字段表里有，可绑定 |
 | `reset_side` | `RangeResetSide` | 恢复默认按钮在行的哪一端：`End`（默认）在轨道、最大值与读数之后，`Start` 在标签、最小值与轨道之前。只在构造器上，`<Slider>` 字段表里没有 |
 | `indicator` | `Option<f64>` | 轨道上的只读实时游标位置（纯绘制更新，不触发布局，不改动可提交值）。`<Slider>` 字段表里有，`slider` 上同名 |
-| `ticks` | `Arc<[RangeTick]>` | 沿真实轨道几何绘制的纯视觉刻度/标记（`RangeTickShape::Tick` / `Diamond` / `Dot`），支持 `filled`、`tone`（`SemanticColorRole`）和显式 `color`（`[f32; 4]`），变更仅触发重绘。`<Slider>` 字段表里有，`slider` 上同名 |
+| `ticks` | `Arc<[RangeTick]>` | 沿真实轨道几何绘制的纯视觉刻度/标记（`RangeTickShape::Tick` / `Diamond` / `Dot` / `Notch`；`Notch` 是控件上下边缘的一对短刻度，读数滑块停在上面时仍看得见，用来标默认值一类的位置），支持 `filled`、`tone`（`SemanticColorRole`）和显式 `color`（`[f32; 4]`），变更仅触发重绘。`<Slider>` 字段表里有，`slider` 上同名 |
 | `track_inset()` / `range_track_inset(size)` | `f32` | 公开轨道左右内缩（常规轨道同 `range_track_inset(size)`，`rail` 为 `0.0`，`track_gradient` 为半环宽度，`value_thumb` 含实测胶囊宽时为半个胶囊宽），供外部与滑条轨道对齐 |
 | `editing` | `bool` | 读数滑块正在键入。只读状态，由键入的开始与结束维护 |
 

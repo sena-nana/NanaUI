@@ -59,6 +59,10 @@ pub enum RangeTickShape {
     Diamond,
     /// A circular dot centered on the track.
     Dot,
+    /// A pair of short marks at the control's top and bottom edges, in line
+    /// with the value. A value thumb leaves them showing when it stands on
+    /// them, so they can mark a value the thumb should be seen to reach.
+    Notch,
 }
 
 /// A passive tick or marker painted along a [`RangeField`] track.
@@ -100,6 +104,13 @@ impl RangeTick {
     pub const fn dot(value: f64) -> Self {
         Self {
             shape: RangeTickShape::Dot,
+            ..Self::new(value)
+        }
+    }
+
+    pub const fn notch(value: f64) -> Self {
+        Self {
+            shape: RangeTickShape::Notch,
             ..Self::new(value)
         }
     }
@@ -262,6 +273,13 @@ impl RangeDragState {
             on_thumb: false,
             moved: false,
         }
+    }
+
+    /// Whether Alt (Option) held at the last move slows the drag to a tenth
+    /// of its pace. An application with a snap of its own leaves a fine drag
+    /// alone, as the markers do.
+    pub const fn is_fine(&self) -> bool {
+        self.fine
     }
 }
 
@@ -1009,6 +1027,9 @@ pub struct RangeGeometry {
     pub paint: RangePaint,
     /// Theme-resolved passive ticks along the track.
     pub ticks: Arc<[RangeGeometryTick]>,
+    /// The control's top and bottom edges, where [`RangeTickShape::Notch`]
+    /// marks stand.
+    pub edges: [f32; 2],
 }
 
 /// Widget visual projected by [`RangeField`].
@@ -1383,6 +1404,7 @@ impl RangeVisual {
                 indicator_color,
                 paint,
                 ticks,
+                edges: [content.y, content.y + content.height],
             };
         }
 
@@ -1546,6 +1568,7 @@ impl RangeVisual {
             indicator_color,
             paint,
             ticks,
+            edges: [content.y, content.y + content.height],
         }
     }
 
@@ -1868,6 +1891,30 @@ impl RangeVisual {
                         ),
                     );
                     tick_slot += 1;
+                }
+                RangeTickShape::Notch => {
+                    let [top, bottom] = geometry.edges;
+                    let w = (girth * 0.5).max(1.5);
+                    let h = (girth * 1.25).min((bottom - top) / 2.0).max(0.0);
+                    for y in [top, bottom - h] {
+                        out.push(
+                            tick_slot,
+                            nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(
+                                nana_ui_runtime::scene_contract::WidgetQuad {
+                                    rect: nana_ui_runtime::LayoutBox {
+                                        x: cx - w / 2.0,
+                                        y,
+                                        width: w,
+                                        height: h,
+                                    },
+                                    fill: Some(tick.color.into()),
+                                    corner_radius: [w / 2.0; 4],
+                                    ..nana_ui_runtime::scene_contract::WidgetQuad::default()
+                                },
+                            ),
+                        );
+                        tick_slot += 1;
+                    }
                 }
                 RangeTickShape::Dot => {
                     let d = (girth * 1.5).max(5.0).min(track_band.height.max(5.0));
@@ -2769,6 +2816,52 @@ mod tests {
         .unwrap();
         let idle_work = cx.take_system_work();
         assert!(idle_work.is_empty());
+    }
+
+    #[test]
+    fn a_notch_stands_at_both_edges_and_shows_past_a_value_thumb_on_it() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let field = cx
+            .create_component(
+                document,
+                RangeField::new(50.0, 0.0, 100.0, 1.0)
+                    .value_thumb(true)
+                    .size(nana_ui_core::ControlSize::Small)
+                    .ticks([RangeTick::notch(50.0)]),
+            )
+            .unwrap();
+        cx.layout_document(document, LayoutViewport::new(260.0, 48.0))
+            .unwrap();
+        let geometry = RangeField::geometry(cx.world(), field.stable_id()).unwrap();
+        let capsule = geometry.value_thumb.as_ref().unwrap().capsule;
+        let center = geometry.track.x + geometry.track.width * 0.5;
+        let marks: Vec<_> = cx
+            .world()
+            .widget_paint(field.stable_id())
+            .unwrap()
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                nana_ui_runtime::scene_contract::WidgetPaintOp::Quad(quad)
+                    if quad.rect.width < 4.0
+                        && (quad.rect.x + quad.rect.width / 2.0 - center).abs() < 0.01 =>
+                {
+                    Some(quad.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        let [top, bottom] = marks[..] else {
+            panic!("a notch is two marks, got {marks:?}");
+        };
+        assert_eq!(top.y, geometry.edges[0]);
+        assert_eq!(bottom.y + bottom.height, geometry.edges[1]);
+        assert!(top.y < capsule.y, "clear above the thumb");
+        assert!(
+            bottom.y + bottom.height > capsule.y + capsule.height,
+            "and below it"
+        );
     }
 
     #[test]

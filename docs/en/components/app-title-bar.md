@@ -60,7 +60,7 @@ When the platform defaults to system buttons, `native_controls` is true and the 
 
 `.maximized` is passed to the window buttons' appearance.
 
-`.controls_capsule(true)` puts the window buttons in a capsule: a `Surface` background, a thin `BorderSoft` line, fully rounded ends, and rounded buttons. The capsule sits away from the window edge by the bar's edge inset instead of hugging the edge. Use it on a transparent bar laid over content: bare buttons would land on whatever is behind them, while the application's own controls next to them are capsules too. The native red, yellow and green buttons get the same capsule underneath, as wide as their placeholder. Off by default.
+`.controls_capsule(true)` puts the window buttons in a capsule: a `Surface` background, a thin `BorderSoft` line, fully rounded ends, and rounded buttons. The capsule sits away from the window edge by the bar's edge inset instead of hugging the edge. Use it on a transparent bar laid over content: bare buttons would land on whatever is behind them, while the application's own controls next to them are capsules too. The native red, yellow and green buttons get the same capsule underneath, as wide as their placeholder. Off by default. The capsule casts no shadow; when the capsules beside it do, give it the same ones with `.controls_shadow(shadows)`.
 
 If the host has already bound window buttons, turn off the shell's `title_window_controls` or this bar's `show_window_controls` according to your button scheme, to avoid two sets of buttons.
 

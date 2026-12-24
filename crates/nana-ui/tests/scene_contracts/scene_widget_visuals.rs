@@ -4669,6 +4669,7 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
 
 fn default_range_geometry(bounds: LayoutBox, track_girth: f32) -> nana_ui_widgets::RangeGeometry {
     nana_ui_widgets::RangeGeometry {
+        edges: [0.0, 0.0],
         paint: nana_ui_widgets::RangePaint::default(),
         caution: None,
         label: None,
@@ -5628,6 +5629,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         reset: None,
     };
     let range_geometry = nana_ui_widgets::RangeGeometry {
+        edges: [0.0, 0.0],
         paint: nana_ui_widgets::RangePaint::default(),
         caution: None,
         label: Some(ComponentTextRegion {

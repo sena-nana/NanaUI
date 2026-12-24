@@ -104,6 +104,8 @@ pub struct AppTitleBar {
     pub(crate) edge_inset: nana_ui_core::SpacingStep,
     /// The window buttons sit in a capsule: see [`Self::controls_capsule`].
     pub(crate) controls_capsule: bool,
+    /// See [`Self::controls_shadow`].
+    pub(crate) controls_shadow: Vec<nana_ui_core::BoxShadowSpec>,
 }
 
 impl AppTitleBar {
@@ -123,6 +125,7 @@ impl AppTitleBar {
             style: NodeStyle::default(),
             edge_inset: nana_ui_core::SpacingStep::Sm,
             controls_capsule: false,
+            controls_shadow: Vec::new(),
         }
     }
 
@@ -135,6 +138,14 @@ impl AppTitleBar {
     /// width. Off by default.
     pub fn controls_capsule(mut self, capsule: bool) -> Self {
         self.controls_capsule = capsule;
+        self
+    }
+
+    /// Shadows under [`Self::controls_capsule`]'s plate, so it lifts off the
+    /// scene like the application's own capsules beside it. None by default;
+    /// a bar without the capsule ignores them.
+    pub fn controls_shadow(mut self, shadow: Vec<nana_ui_core::BoxShadowSpec>) -> Self {
+        self.controls_shadow = shadow;
         self
     }
 
@@ -468,6 +479,7 @@ impl AppTitleBar {
             .native(self.native_controls)
             .over_media(self.is_over_media())
             .capsule(self.controls_capsule)
+            .shadow(self.controls_shadow.clone())
             .project(controls, world, mutations);
     }
 }
@@ -637,6 +649,8 @@ pub struct AppTitleBarControls {
     pub over_media: bool,
     /// The buttons sit on a capsule: see [`AppTitleBar::controls_capsule`].
     pub capsule: bool,
+    /// Shadows under the capsule: see [`AppTitleBar::controls_shadow`].
+    pub shadow: Vec<nana_ui_core::BoxShadowSpec>,
     pub minimize: Option<StableNodeId>,
     pub maximize: Option<StableNodeId>,
     pub close: Option<StableNodeId>,
@@ -650,6 +664,7 @@ impl AppTitleBarControls {
             native: !WindowChrome::platform_default().uses_custom_controls(),
             over_media: false,
             capsule: false,
+            shadow: Vec::new(),
             minimize: None,
             maximize: None,
             close: None,
@@ -669,6 +684,11 @@ impl AppTitleBarControls {
 
     pub fn capsule(mut self, capsule: bool) -> Self {
         self.capsule = capsule;
+        self
+    }
+
+    pub fn shadow(mut self, shadow: Vec<nana_ui_core::BoxShadowSpec>) -> Self {
+        self.shadow = shadow;
         self
     }
 
@@ -702,6 +722,7 @@ impl AppTitleBarControls {
         let layout = Arc::make_mut(&mut style.layout);
         layout.hit_test = Some(nana_ui_core::HitTestBehavior::Client);
         if self.capsule {
+            layout.paint.box_shadows.clone_from(&self.shadow);
             layout.border_width = Some(nana_ui_core::HAIRLINE);
             layout.theme.border_width =
                 Some(nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
@@ -2157,6 +2178,9 @@ mod tests {
     #[test]
     fn capsule_window_controls_stand_in_on_a_plate() {
         let window_width = 800.0;
+        let shadow = nana_ui_core::BoxShadowSpec::from_shadow(
+            nana_ui_core::theme::EffectTokens::DARK.surface,
+        );
         let mut context = new_context();
         let bar = context
             .create_component(
@@ -2165,7 +2189,8 @@ mod tests {
                     .native_controls(false)
                     .show_window_controls(true)
                     .over_media(true)
-                    .controls_capsule(true),
+                    .controls_capsule(true)
+                    .controls_shadow(vec![shadow]),
             )
             .unwrap();
         AppTitleBar::assemble(&mut context, bar).unwrap();
@@ -2186,6 +2211,7 @@ mod tests {
         assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
         assert_eq!(style.border_role(), Some(SemanticColorRole::BorderSoft));
         assert_eq!(style.radius_tier(), Some(nana_ui_core::RadiusTier::Full));
+        assert_eq!(style.layout.paint.box_shadows[..], [shadow]);
         let buttons = world.node(controls).unwrap().children.clone();
         assert_eq!(buttons.len(), 3);
         for (index, button) in buttons.iter().enumerate() {
