@@ -39,7 +39,7 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 
 ### 文档呈现时钟（Issue #300）
 
-一个文档（一个 `UiWorld`，即一个 `RuntimeDocument`）只有一份呈现时间 `animation_now`。轨道、合成器 overlay、揭示与图表过渡都在它上面采样。宿主的单调时钟只是播放驱动：`advance_animations(now)`、`sync_presentation_clock(now)` 与输入时间戳传入的都是宿主时间，由文档的呈现时钟映射到 `animation_now`。
+一个文档（一个 `UiWorld`，即一个 `RuntimeDocument`）只有一份呈现时间 `animation_now`。轨道、合成器 overlay、揭示与图表过渡都在它上面采样。宿主的单调时钟只是播放驱动：`advance_animations(now)`、`sync_presentation_clock(now)` 与输入时间戳传入的都是宿主时间，由文档的呈现时钟映射到 `animation_now`。三者同时更新视图经 `ViewContext::now()` 读到的时间，所以视图在某一帧 flush 中启动的动画从这一帧起算，与此前空闲多久无关。
 
 - **播放与停住**：`AppContext::set_presentation_playback(PresentationPlayback::Playing { rate } | Paused)`。默认 `Playing { rate: 1.0 }` 且锚点为 0，映射是恒等，与此前直接写入宿主时间相同。停住后宿主帧、合成器 present 与输入都不再改它；重新播放时，下一次观测到的宿主时间与停住的时间配对，停住期间不计入。速率非有限或不为正时按停住处理。停住只影响这一份文档。
 - **设定时间**：`AppContext::seek_presentation(t)` 一步完成两条求值路径：`animation_now` 设为 `t`（合成器与 `sync_presentation_clock` 读它），所有运行中的轨道无论下一 deadline 在何处都在 `t` 采样，Layout 类属性写成 `t` 时刻的绝对值，因此可以倒回。合成器轨道只读时间，不写 `UiWorld`。seek 越过终点的轨道照常结束，`Finished` 留给下一次 advance 送达，仍是恰好一次；已结束的轨道不会因倒回而复活。往返 seek 的结果与两次之间是否 present 无关。在程序回调里 seek 后照常返回该窗口的 `redraw`。

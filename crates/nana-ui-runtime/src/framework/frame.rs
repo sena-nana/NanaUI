@@ -1156,8 +1156,12 @@ impl AppContext {
         self.world.set_presentation_display_interval(interval);
     }
 
-    /// Synchronize the world presentation clock to `now`.
+    /// Synchronize the world presentation clock to `now`, host time. Views
+    /// read the same time: what a handler starts from
+    /// [`crate::ViewContext::now`] in the flush that follows begins at this
+    /// frame, not at the last input or animation wake before an idle period.
     pub fn sync_presentation_clock(&mut self, now: Duration) {
+        self.component_lifecycle.now = self.component_lifecycle.now.max(now);
         self.world.sync_presentation_clock(now);
     }
 

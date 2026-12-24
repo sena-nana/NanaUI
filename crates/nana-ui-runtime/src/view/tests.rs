@@ -3596,6 +3596,52 @@ fn a_listening_container_hears_the_size_layout_gave_it() {
     assert!(!two_columns.get_untracked());
 }
 
+/// A resize laid out after an idle period, with no input and no animation
+/// wake in between, starts its motion at the frame the host synced to.
+#[test]
+fn a_motion_started_by_layout_after_an_idle_period_begins_at_the_synced_frame() {
+    use crate::{AnimatableProperty, ClipRectValue, MotionValue};
+    use std::time::Duration;
+    let (mut cx, document, parent) = setup();
+    let node_id = std::cell::Cell::new(None);
+    let bound = &node_id;
+    cx.mount_view(parent, move || {
+        let clipped = node_ref();
+        bound.set(Some(clipped));
+        column()
+            .node_ref(clipped)
+            .on_cx(|_: &mut Stack, event: &crate::SizeChanged, cx| {
+                let clip = |width| ClipRectValue::uniform(0.0, 0.0, width, 40.0, 0.0);
+                cx.node()
+                    .clip_morph(clip(0.0), clip(event.width))
+                    .duration(Duration::from_millis(200))
+                    .start();
+            })
+            .children(widget(Stack::column(0.0).with_layout(|layout| {
+                layout.height = Some(LengthSpec::Px(40.0));
+            })))
+    })
+    .unwrap();
+    let clipped = node_id.get().unwrap().get_untracked().unwrap();
+    let shown = |cx: &AppContext, now| match cx.world().presentation_applied_value(
+        clipped,
+        AnimatableProperty::Clip,
+        now,
+    ) {
+        Some(MotionValue::Clip(clip)) => Some(clip.width),
+        _ => None,
+    };
+    let _ = cx.advance_animations(Duration::from_secs(1));
+    // Five idle seconds later the host opens a frame.
+    let frame = Duration::from_secs(6);
+    cx.sync_presentation_clock(frame);
+    cx.layout_document(document, LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    assert_eq!(shown(&cx, frame), Some(0.0), "it begins at this frame");
+    let midway = shown(&cx, frame + Duration::from_millis(100)).unwrap();
+    assert!(midway > 0.0 && midway < 400.0, "midway it shows {midway}");
+}
+
 /// A branch playing its leave hears no more of its size: its scope is gone,
 /// so a handler reading the branch's own signals would read disposed ones.
 #[test]
