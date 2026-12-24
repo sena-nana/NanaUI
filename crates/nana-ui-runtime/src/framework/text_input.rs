@@ -152,7 +152,7 @@ impl AppContext {
 
     /// Whether an editor has a composition in progress. An empty preedit
     /// between keystrokes is not one.
-    pub(super) fn node_composing(&self, node: StableNodeId) -> bool {
+    pub(crate) fn node_composing(&self, node: StableNodeId) -> bool {
         self.world
             .ime(node)
             .is_some_and(|composition| !composition.text.is_empty())
@@ -386,7 +386,12 @@ impl AppContext {
             return Ok(false);
         }
         let composing = self.node_composing(entity.stable_id());
-        let snippet = self.world.text_snippet_session(entity.stable_id());
+        let code_ops = self
+            .capabilities
+            .get::<super::hooks::CodeEditorOps>()
+            .copied();
+        let mut snippet =
+            code_ops.and_then(|ops| (ops.prepare_snippet_edit)(&self.world, entity.stable_id()));
         // Only a snippet session diffs the pre-edit value (to follow its
         // linked placeholders). Cloning the whole value for every keystroke of
         // every editor would be O(document) for nothing.
@@ -399,20 +404,31 @@ impl AppContext {
             if !editable.delete_surrounding(before_bytes, after_bytes, composing) {
                 return false;
             }
-            if let Some(session) = &snippet
+            if let Some(ops) = code_ops
+                && let Some(session) = snippet.take()
                 && let Some(old) = old.as_deref()
-                && let Some((value, selection, session)) =
-                    session.linked_edit(old, &editable.state().value, editable.state().selection)
+                && let Some((value, selection, cmd)) = (ops.apply_snippet_edit)(
+                    session,
+                    old,
+                    &editable.state().value,
+                    editable.state().selection,
+                )
             {
                 editable.state_mut().value = value.into();
                 editable.state_mut().selection = selection;
-                linked = Some(session);
+                linked = Some(cmd);
             }
             true
         })?;
-        if changed && let Some(session) = linked {
+        if changed && let Some(cmd) = linked {
             let mut mutations = MutationQueue::new();
-            mutations.set_text_input_snippet(entity.stable_id(), Some(session));
+            mutations.record(
+                crate::mutation::BatchCapabilities::EDITOR,
+                crate::UiMutation::UpdateTextEditorOverlay {
+                    id: entity.stable_id(),
+                    cmd: crate::mutation::ErasedEditorOverlayCmd(cmd),
+                },
+            );
             self.world.commit(mutations)?;
         }
         Ok(changed)
@@ -488,23 +504,13 @@ impl AppContext {
         if let Some((node, hooks)) = self.focused_editable(document) {
             return (hooks.selected_text)(self, node);
         }
-        #[cfg(feature = "rich-text")]
-        let focused = self.world.focused(document)?;
-        #[cfg(feature = "rich-text")]
-        if let Some(entity) = self.view_entity::<crate::SelectableRichText>(focused) {
-            return self
-                .read(entity, |text| text.copy_snapshot())
-                .ok()
-                .flatten()
-                .map(|snapshot| snapshot.text);
-        }
-        #[cfg(feature = "rich-text")]
-        if let Some(entity) = self.view_entity::<crate::NativeMarkdown>(focused) {
-            return self
-                .read(entity, |markdown| markdown.copy_snapshot())
-                .ok()
-                .flatten()
-                .map(|snapshot| snapshot.text);
+        if let Some(ops) = self
+            .capabilities
+            .get::<super::hooks::RichTextMeasureOps>()
+            .copied()
+        {
+            let focused = self.world.focused(document)?;
+            return (ops.focused_selected_text)(self, focused);
         }
         None
     }
@@ -578,7 +584,7 @@ impl AppContext {
         .flatten()
     }
 
-    pub(super) fn select_all_editable<C: EditableText>(
+    pub(crate) fn select_all_editable<C: EditableText>(
         &mut self,
         entity: Entity<C>,
     ) -> Result<bool, FrameworkError> {
@@ -617,7 +623,12 @@ impl AppContext {
         if !self.read(entity, EditableText::accepts_input)? {
             return Ok(false);
         }
-        let snippet = self.world.text_snippet_session(entity.stable_id());
+        let code_ops = self
+            .capabilities
+            .get::<super::hooks::CodeEditorOps>()
+            .copied();
+        let mut snippet =
+            code_ops.and_then(|ops| (ops.prepare_snippet_edit)(&self.world, entity.stable_id()));
         let old = self.read(entity, |editable| editable.state().value.clone())?;
         let mut linked = None;
         let changed = self.commit_editor_edit(entity, TextEditOrigin::Delete, |editable, _| {
@@ -638,19 +649,30 @@ impl AppContext {
             if !editable.replace_selection("") {
                 return false;
             }
-            if let Some(session) = &snippet
-                && let Some((value, selection, session)) =
-                    session.linked_edit(&old, &editable.state().value, editable.state().selection)
+            if let Some(ops) = code_ops
+                && let Some(session) = snippet.take()
+                && let Some((value, selection, cmd)) = (ops.apply_snippet_edit)(
+                    session,
+                    &old,
+                    &editable.state().value,
+                    editable.state().selection,
+                )
             {
                 editable.state_mut().value = value.into();
                 editable.state_mut().selection = selection;
-                linked = Some(session);
+                linked = Some(cmd);
             }
             true
         })?;
-        if changed && let Some(session) = linked {
+        if changed && let Some(cmd) = linked {
             let mut mutations = MutationQueue::new();
-            mutations.set_text_input_snippet(entity.stable_id(), Some(session));
+            mutations.record(
+                crate::mutation::BatchCapabilities::EDITOR,
+                crate::UiMutation::UpdateTextEditorOverlay {
+                    id: entity.stable_id(),
+                    cmd: crate::mutation::ErasedEditorOverlayCmd(cmd),
+                },
+            );
             self.world.commit(mutations)?;
         }
         Ok(changed)
@@ -664,7 +686,12 @@ impl AppContext {
         if !self.read(entity, EditableText::accepts_input)? {
             return Ok(false);
         }
-        let snippet = self.world.text_snippet_session(entity.stable_id());
+        let code_ops = self
+            .capabilities
+            .get::<super::hooks::CodeEditorOps>()
+            .copied();
+        let mut snippet =
+            code_ops.and_then(|ops| (ops.prepare_snippet_edit)(&self.world, entity.stable_id()));
         let old = self.read(entity, |editable| editable.state().value.clone())?;
         let mut linked = None;
         let changed = self.commit_editor_edit(entity, TextEditOrigin::Ime, |editable, cx| {
@@ -672,19 +699,30 @@ impl AppContext {
             if !editable.commit_ime_text(text) {
                 return false;
             }
-            if let Some(session) = &snippet
-                && let Some((value, selection, session)) =
-                    session.linked_edit(&old, &editable.state().value, editable.state().selection)
+            if let Some(ops) = code_ops
+                && let Some(session) = snippet.take()
+                && let Some((value, selection, cmd)) = (ops.apply_snippet_edit)(
+                    session,
+                    &old,
+                    &editable.state().value,
+                    editable.state().selection,
+                )
             {
                 editable.state_mut().value = value.into();
                 editable.state_mut().selection = selection;
-                linked = Some(session);
+                linked = Some(cmd);
             }
             true
         })?;
-        if changed && let Some(session) = linked {
+        if changed && let Some(cmd) = linked {
             let mut mutations = MutationQueue::new();
-            mutations.set_text_input_snippet(entity.stable_id(), Some(session));
+            mutations.record(
+                crate::mutation::BatchCapabilities::EDITOR,
+                crate::UiMutation::UpdateTextEditorOverlay {
+                    id: entity.stable_id(),
+                    cmd: crate::mutation::ErasedEditorOverlayCmd(cmd),
+                },
+            );
             self.world.commit(mutations)?;
         }
         Ok(changed)
@@ -760,7 +798,12 @@ impl AppContext {
         if !self.read(entity, EditableText::accepts_input)? {
             return Ok(false);
         }
-        let snippet = self.world.text_snippet_session(entity.stable_id());
+        let code_ops = self
+            .capabilities
+            .get::<super::hooks::CodeEditorOps>()
+            .copied();
+        let mut snippet =
+            code_ops.and_then(|ops| (ops.prepare_snippet_edit)(&self.world, entity.stable_id()));
         let old = self.read(entity, |editable| editable.state().value.clone())?;
         let mut linked = None;
         let changed = self.commit_editor_edit(entity, origin, |editable, _| {
@@ -770,19 +813,30 @@ impl AppContext {
             if !editable.replace_selection(text) {
                 return false;
             }
-            if let Some(session) = &snippet
-                && let Some((value, selection, session)) =
-                    session.linked_edit(&old, &editable.state().value, editable.state().selection)
+            if let Some(ops) = code_ops
+                && let Some(session) = snippet.take()
+                && let Some((value, selection, cmd)) = (ops.apply_snippet_edit)(
+                    session,
+                    &old,
+                    &editable.state().value,
+                    editable.state().selection,
+                )
             {
                 editable.state_mut().value = value.into();
                 editable.state_mut().selection = selection;
-                linked = Some(session);
+                linked = Some(cmd);
             }
             true
         })?;
-        if changed && let Some(session) = linked {
+        if changed && let Some(cmd) = linked {
             let mut mutations = MutationQueue::new();
-            mutations.set_text_input_snippet(entity.stable_id(), Some(session));
+            mutations.record(
+                crate::mutation::BatchCapabilities::EDITOR,
+                crate::UiMutation::UpdateTextEditorOverlay {
+                    id: entity.stable_id(),
+                    cmd: crate::mutation::ErasedEditorOverlayCmd(cmd),
+                },
+            );
             self.world.commit(mutations)?;
         }
         Ok(changed)

@@ -2,6 +2,19 @@
 
 The template tag is `<Slider>`, the function is `slider(min, max, step)`, and the type is `RangeField`. All three arguments are `f64`. The start is `min`: the function uses `RangeField::new(minimum, minimum, maximum, step)` internally.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["RangeField"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 :::api
@@ -102,11 +115,11 @@ When it is placed in a view, the view assembles the reset-to-default button and 
 
 ## Reset to default
 
-`default_value(Some(value))` puts a compact 24×24 icon button at the end of the row (`IconButton::tool`, icon `Icon::Reset`), whose screen-reader name is the framework string `range_field.reset` (default "Reset to default"). The button is an independent screen-reader `Button` node and can be clicked by name. When the value equals the default (after snapping to `step`), the button is disabled: dimmed, not clickable, not focusable. A click is the same as `set_range_value(default)`: it emits `RangeInput` and `RangeChanged`. The button sits at the row end's `LayoutPartKind::TrailingContent` part. `default_value(None)` removes the button.
+`default_value(Some(value))` puts a compact 24×24 icon button at the end of the row (`IconButton::tool`, icon `Icon::Reset`), whose screen-reader name is the framework string `range_field.reset` (default "Reset to default"). The button is an independent screen-reader `Button` node and can be clicked by name. When the value equals the default (after snapping to `step`), the button is disabled: dimmed, not clickable, not focusable. A click is the same as `set_range_value(default)`: it emits `RangeInput` and `RangeChanged`. By default the button sits at the row end, in the `LayoutPartKind::TrailingContent` part; `reset_side(RangeResetSide::Start)` moves it to the row start (before the label, the minimum and the track), in the `LayoutPartKind::LeadingContent` part, and the track gives up that square. `default_value(None)` removes the button.
 
 ## Fine dragging
 
-All sliders multiply the value change converted from pointer displacement by 0.1 while Alt (Option on macOS) is held during a drag. Pressing or releasing Alt mid-drag does not jump the value: at the switch it re-anchors on the pointer position and value at that moment, and dragging afterwards is relative to the displacement, never jumping back to the position under the pointer. Ordinary dragging without Alt still takes the value from the pointer position (including tick snapping). In code it is `update_range_drag_fine(document, pointer, x, fine)`; `update_range_drag` equals `fine = false`.
+All sliders multiply the value change converted from pointer displacement by 0.1 while Alt (Option on macOS) is held during a drag. Pressing or releasing Alt mid-drag does not jump the value: at the switch it re-anchors on the pointer position and value at that moment, and dragging afterwards is relative to the displacement, never jumping back to the position under the pointer. Ordinary dragging without Alt still takes the value from the pointer position (including tick snapping). In code it is `update_range_drag_fine(document, pointer, x, fine)`; `update_range_drag` equals `fine = false`. An application with a snap of its own checks `RangeDragState::is_fine()` and leaves a fine drag alone.
 
 ## Screen readers
 
@@ -136,8 +149,9 @@ Fields are `value: f64`, `label: Option<Arc<str>>`, `unit: Option<Arc<str>>`, `d
 | `value_thumb` | `bool` | `value_thumb(true)` writes the readout into a wide capsule thumb and draws no right-hand readout; dragging on the capsule does not jump the value, and a click or Enter types. `rail` and `track_gradient` win. In `<Slider>`'s field table, same name on `slider` |
 | `show_bounds` | `bool` | `show_bounds(true)` writes the minimum and the unit-bearing maximum at the track's ends. In `<Slider>`'s field table |
 | `default_value` | `Option<f64>` | `Some(value)` puts a reset-to-default button at the row end, disabled when the value equals it; a non-finite value counts as `None`. In `<Slider>`'s field table, bindable |
+| `reset_side` | `RangeResetSide` | Which end of the row the reset-to-default button sits at: `End` (the default) after the track, the maximum and the readout; `Start` before the label, the minimum and the track. Builder only, not in `<Slider>`'s field table |
 | `indicator` | `Option<f64>` | Read-only live cursor position along the track (paint-only update, never invalidates layout or emits input/change). In `<Slider>`'s field table and on `slider` |
-| `ticks` | `Arc<[RangeTick]>` | Visual-only ticks/markers (`RangeTickShape::Tick` / `Diamond` / `Dot`) painted along the true track geometry with `filled`, `tone` (`SemanticColorRole`), or explicit `color` (`[f32; 4]`); updates remain paint-only. In `<Slider>`'s field table and on `slider` |
+| `ticks` | `Arc<[RangeTick]>` | Visual-only ticks/markers (`RangeTickShape::Tick` / `Diamond` / `Dot` / `Notch`; a `Notch` is a pair of short marks at the control's top and bottom edges that a value thumb standing on it leaves showing, for a place such as the default value) painted along the true track geometry with `filled`, `tone` (`SemanticColorRole`), or explicit `color` (`[f32; 4]`); updates remain paint-only. In `<Slider>`'s field table and on `slider` |
 | `track_inset()` / `range_track_inset(size)` | `f32` | Exposes the track end inset (`range_track_inset(size)` for regular mode, `0.0` for `rail`, half the gradient ring for `track_gradient`, half the capsule width once measured for `value_thumb`) for aligning external overlays |
 | `editing` | `bool` | The value-thumb slider is typing. Read-only state, maintained by the start and end of typing |
 
@@ -159,4 +173,4 @@ There are two events, and both handlers take an event reference: `on_input` is `
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

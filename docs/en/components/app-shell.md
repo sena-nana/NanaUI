@@ -4,6 +4,20 @@
 
 There is no `<AppShell>` in the control table.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["AppShell"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 `AppShell::new()` starts with all three slots empty.
@@ -52,7 +66,7 @@ The overlay slot is absolutely positioned to fill the shell. If it is not an `Ov
 
 When the content changes, whether it takes the pointer is re-evaluated: when children are added or removed (`when`, `dynamic` or `each` used directly as slot content switches branch or rows; a branch collapsed by `keep_alive` also counts as removed), or when a child is shown or hidden, AppShell reprojects this layer without reassembly. Only direct children count: when `when` is wrapped in a `column()`, the outer `column` is always content, so hand the `when` directly to `.overlay(..)`.
 
-Dialogs in the overlay go through `activate_overlay`, or declare `.open(..)` / `.model(signal)` on the dialog (see [Dialog](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dialog.md#声明式开合)).
+Dialogs in the overlay go through `activate_overlay`, or declare `.open(..)` / `.model(signal)` on the dialog (see [Dialog](/components/dialog#声明式开合)).
 
 The shell only stacks this layer over the body.
 
@@ -86,4 +100,4 @@ The body slot fills the remaining height.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

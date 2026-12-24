@@ -1,0 +1,22 @@
+[package]
+name = "nana-ui-accesskit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Backend-neutral AccessKit tree projection for NanaUI"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "ui", "accessibility", "accesskit", "nanaui"]
+categories = ["accessibility", "gui"]
+
+[features]
+default = []
+
+[dependencies]
+accesskit.workspace = true
+nana-ui-core.workspace = true
+nana-ui-runtime.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["test-support"] }

@@ -14,7 +14,7 @@ NanaUI 对测试目标数量、调试符号体积、并发隔离与反卡死规�
   - 纯示例、夹具与校验工具 crate（如 `examples/component-gallery`、`examples/reactive-sfc`、`examples/runtime-host-fixture`、`examples/realtime-fixture`、`tools/css-parity`、`third_party/wgpu-fork-tests`）在 `[lib]` 上设置 `doctest = false`。
 - **集成测试数量上限与域分组**：
   - 每个包最多允许 **4** 个集成 `[[test]]` harness（`MAX_TESTS_PER_PACKAGE = 4`），整个 workspace 最多允许 **30** 个集成 `[[test]]` harness（`MAX_TESTS_WORKSPACE = 30`）。
-  - 新增测试用例应并入既有域 harness（如 `nana-ui-runtime` 的 `contracts` / `perf_contracts`、`nana-packager` 的 `packager`），不要按单个 issue 新建集成测试二进制。
+  - 新增测试用例应并入既有域 harness（如 `nana-ui-runtime`、`nana-ui-widgets`、`nana-ui-shell` 的 `contracts`，`nana-ui` 的 `ui_contracts` / `scene_contracts` / `scene_perf` / `ui_gpu`，`nana-packager` 的 `packager`），不要按单个 issue 新建集成测试二进制。纯单元测试放在各 crate 的 `src/` `#[cfg(test)]` 内。
 - **禁止按 issue 编号命名测试文件**：
   - 任何 `tests/` 目录以及 `crates/nana-ui-runtime/src/world/` 下禁止出现 `issue<数字>*.rs` 文件；运行时布局回归按主题组织在 `crates/nana-ui-runtime/src/world/tests/` 下。
 
@@ -40,6 +40,7 @@ NanaUI 对测试目标数量、调试符号体积、并发隔离与反卡死规�
 
 - **禁止跨 `libtest` 线程并发创建或销毁 `wgpu::Instance` / `wgpu::Device`**：Ubuntu 26.04 上的 Mesa 26.0 Lavapipe/LLVMpipe 在多线程并发构造或析构设备时容易触发 `SIGSEGV`，Windows NVIDIA Vulkan ICD 亦会与 `libtest` 线程退出发生加载器死锁。GPU 测试夹具须将 `wgpu::Instance`（及共享设备）缓存在 `OnceLock` 中跨测试进程常驻，使用可重入互斥守卫串行化 GPU 执行，并保证守卫声明在测试持有的 `GpuContext` / `Device` 之前，确保在设备析构及后台回收线程排空后再释放锁。
 - **CI 串行边界**：`.github/workflows/ci.yml` 的 `Run default-feature tests` 按 `.config/nextest.toml` 对上述 10 个 `gpu-serial` / `os-global` 包显式以 `-- --test-threads=1` 串行运行（`Run Gallery snapshot-gate tests` 同理）。
+- **Linux 桌面会话**：`linux-desktop-session` 作业在私有会话总线和 Xvfb 下运行 `nana-window` 中 `#[ignore]` 的 `live_bus` / `live_x11` 用例，并用 `scripts/check-x11-input-shape.py` 读回真实窗口的输入形状。Wayland 不在其中。
 - **Linux Core Dump 与 GDB 回溯保留**：Linux CI 会安装 `gdb`、放开 `ulimit -c unlimited` 并调用 [ci-linux-crash-capture.py](https://github.com/sena-nana/NanaUI/blob/main/scripts/ci-linux-crash-capture.py)；若发生原生崩溃，失败阶段会提取完整线程回溯至日志并上传 `linux-crash-diagnostics` 工件。
 
 ## 本地安全执行方式
@@ -52,11 +53,14 @@ NanaUI 对测试目标数量、调试符号体积、并发隔离与反卡死规�
 # 1. 静态门禁：目标数量、命名与反卡死检查
 python3 scripts/check-test-hygiene.py
 
-# 2. 运行普通 CPU crate 测试
+# 2. 运行普通 CPU crate 测试（如 runtime / widgets / shell / headless / accesskit / code-editor）
 cargo test -j 6 -p nana-ui-runtime --lib --locked -- --test-threads=4
+cargo test -j 6 -p nana-ui-widgets -p nana-ui-shell --locked -- --test-threads=4
 
 # 3. 串行运行 GPU / 原生窗口 crate 测试
 cargo test -j 6 -p nana-gpu --locked -- --test-threads=1
+cargo test -j 6 -p nana-ui-renderer --locked -- --test-threads=1
+cargo test -j 6 -p nana-ui-host-desktop --locked -- --test-threads=1
 cargo test -j 6 -p nana-ui --locked -- --test-threads=1
 cargo test -j 6 -p nana-window --locked -- --test-threads=1
 

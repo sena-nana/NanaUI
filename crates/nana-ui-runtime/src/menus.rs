@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::Icons;
 use nana_ui_core::{
     AnchoredMenuPlacement, ControlSize, Icon, LengthSpec, LineHeightSpec, PositionSpec,
     SemanticColorRole, SemanticPalette, ThemeMetrics, icon_y_on_text_glyph_center,
@@ -9,10 +10,10 @@ use crate::popover::{menu_surface_style, project_anchored_menu};
 use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentElevation, ComponentImage,
-    ComponentTextRegion, ComputedStyle, Entity, FrameworkError, InteractionState, InteractionStyle,
-    LayoutBox, MenuSurfaceGeometry, MenuSurfaceKind, MenuSurfaceVisual, MutationQueue, NodeKind,
-    NodePointer, NodePointerHooks, NodeStyle, SelectOptionData, SemanticPaint, StableNodeId,
-    TextContent, TextInputState, TextVerticalAlignment, TextureSlotName, UiWorld,
+    ComponentTextRegion, ComputedStyle, Entity, InteractionState, InteractionStyle, LayoutBox,
+    MenuSurfaceGeometry, MenuSurfaceKind, MenuSurfaceVisual, MutationQueue, NodeKind, NodeStyle,
+    SelectMenuScroll, SelectOptionData, SemanticPaint, StableNodeId, TextContent, TextInputState,
+    TextVerticalAlignment, TextureSlotName, UiWorld,
 };
 
 const MENU_WIDTH: f32 = crate::popover::ACTION_MENU_WIDTH;
@@ -32,6 +33,8 @@ pub struct ActionMenuItem {
     /// Spoken name when [`Self::label`] is ambiguous. Empty keeps the label.
     pub accessible_name: Arc<str>,
     pub hint: Option<Arc<str>>,
+    /// Draw [`Self::hint`] as a tag. See [`Self::hint_fill`](fn@Self::hint_fill).
+    pub hint_fill: Option<SemanticColorRole>,
     pub leading: Option<Icon>,
     /// A round host-texture picture in front of the label, in
     /// [`Self::leading`]'s place (it wins when both are set). See
@@ -77,6 +80,7 @@ impl ActionMenuItem {
             content: None,
             accessible_name: Arc::from(""),
             hint: None,
+            hint_fill: None,
             leading: None,
             leading_image: None,
             size,
@@ -110,6 +114,14 @@ impl ActionMenuItem {
     pub fn hint(mut self, hint: impl Into<Arc<str>>) -> Self {
         let hint = hint.into();
         self.hint = (!hint.is_empty()).then_some(hint);
+        self
+    }
+
+    /// Draw the hint as a tag: a pill of `role` behind it, at the row's end.
+    /// For a hint that says what kind of thing the row names, such as
+    /// "virtual" or "beta".
+    pub fn hint_fill(mut self, role: SemanticColorRole) -> Self {
+        self.hint_fill = Some(role);
         self
     }
 
@@ -159,20 +171,20 @@ impl ActionMenuItem {
 
     fn effective_style(&self, menu: &nana_ui_core::MenuRecipe) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(if self.disabled {
+        style.set_foreground(Some(if self.disabled {
             menu.item_disabled_foreground
         } else if self.danger {
             menu.item_danger_foreground
         } else {
             menu.item_foreground
-        });
-        style.background = if self.active && self.danger {
+        }));
+        style.set_background(if self.active && self.danger {
             Some(menu.item_danger_hover_background)
         } else if self.active {
             Some(menu.item_hover_background)
         } else {
             None
-        };
+        });
         style.interaction.hovered.background = Some(if self.danger {
             menu.item_danger_hover_background
         } else {
@@ -183,7 +195,7 @@ impl ActionMenuItem {
         } else {
             menu.item_pressed_background
         });
-        style.interaction.selected.background = style.background;
+        style.interaction.selected.background = style.background_role();
         Arc::make_mut(&mut style.layout).theme.font_weight =
             Some(nana_ui_core::ThemeToken::Weight(menu.item_label_weight).into());
         style
@@ -228,6 +240,7 @@ impl crate::ComponentView for ActionMenuItem {
         let visual = ActionMenuItemVisual {
             label: Arc::clone(label),
             hint: self.hint.clone(),
+            hint_fill: self.hint_fill,
             icon: self.leading,
             image: self.leading_image.clone(),
             mark: self.mark,
@@ -395,6 +408,7 @@ impl AnchoredActionMenu {
         layout.offset_top = None;
         layout.anchor = Some(Arc::new(nana_ui_core::AnchorSpec {
             room,
+            cap: true,
             ..nana_ui_core::AnchorSpec::point(self.x, self.y, self.placement)
         }));
         layout.height = (self.height > 0.0).then_some(LengthSpec::Px(self.height));
@@ -414,6 +428,8 @@ impl crate::ComponentView for AnchoredActionMenu {
                 cx.navigate_open_anchored_menu(doc, key)
             });
         }),
+        assembler: Some(|cx, id| cx.assemble_anchored_menu_scroll(id)),
+        slot_assembler: Some(|cx, id| cx.assemble_anchored_menu_scroll(id)),
         overlay: Some(&ANCHORED_MENU_OVERLAY),
         ..crate::TypeBehavior::NONE
     };
@@ -432,6 +448,12 @@ impl crate::ComponentView for AnchoredActionMenu {
     }
 
     fn wants_recipe_reproject() -> bool {
+        true
+    }
+
+    /// Items attach and detach under the open menu (`each`/`when` or slot
+    /// updates), so the scroll container slot reprojects when they change.
+    fn wants_child_reproject() -> bool {
         true
     }
 
@@ -580,6 +602,8 @@ pub struct ContextMenu {
     /// Visual mounting scope for the floating context menu (defaults to
     /// [`nana_ui_core::OverlayMount::NearestModal`]).
     pub overlay_mount: nana_ui_core::OverlayMount,
+    /// Scroll offset, lane hover, and thumb drag state for overflowing items.
+    pub scroll: SelectMenuScroll,
 }
 
 impl ContextMenu {
@@ -605,6 +629,7 @@ impl ContextMenu {
             state: TextInputState::new(""),
             viewport: None,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
+            scroll: SelectMenuScroll::default(),
         };
         menu.apply_anchor();
         menu
@@ -617,6 +642,9 @@ impl ContextMenu {
     }
 
     pub fn open(mut self, open: bool) -> Self {
+        if !open || open != self.open {
+            self.scroll = SelectMenuScroll::default();
+        }
         self.open = open;
         self
     }
@@ -643,6 +671,7 @@ impl ContextMenu {
     pub fn query(mut self, query: impl Into<Arc<str>>) -> Self {
         let query = query.into();
         self.state = TextInputState::new(query.as_ref());
+        self.scroll = SelectMenuScroll::default();
         self.apply_anchor();
         self
     }
@@ -654,6 +683,7 @@ impl ContextMenu {
 
     pub fn searchable(mut self, searchable: bool) -> Self {
         self.searchable = searchable;
+        self.scroll = SelectMenuScroll::default();
         self.apply_anchor();
         self
     }
@@ -661,6 +691,7 @@ impl ContextMenu {
     pub fn set_query(&mut self, query: impl Into<Arc<str>>) {
         let query = query.into();
         self.state = TextInputState::new(query.as_ref());
+        self.scroll = SelectMenuScroll::default();
         self.apply_anchor();
     }
 
@@ -694,12 +725,14 @@ impl ContextMenu {
                 .map(Arc::from)
                 .collect();
             self.highlighted = None;
+            self.scroll = SelectMenuScroll::default();
             self.apply_anchor();
             return None;
         }
         self.open = false;
         self.highlighted = None;
         self.active_path.clear();
+        self.scroll = SelectMenuScroll::default();
         Some(ContextMenuEvent::Select(item.value))
     }
 
@@ -709,6 +742,7 @@ impl ContextMenu {
             return false;
         }
         self.highlighted = None;
+        self.scroll = SelectMenuScroll::default();
         self.apply_anchor();
         true
     }
@@ -717,6 +751,7 @@ impl ContextMenu {
         self.open = false;
         self.highlighted = None;
         self.active_path.clear();
+        self.scroll = SelectMenuScroll::default();
     }
 
     /// Hang the menu from its point. Its height is not written here: the
@@ -737,6 +772,7 @@ impl ContextMenu {
     fn anchor_spec(&self) -> nana_ui_core::AnchorSpec {
         nana_ui_core::AnchorSpec {
             room: self.viewport.map(layout_box_array),
+            cap: true,
             ..nana_ui_core::AnchorSpec::point(
                 self.anchor_x,
                 self.anchor_y,
@@ -795,39 +831,6 @@ impl ContextMenu {
     }
 }
 
-/// The pointer over an open context menu: the row under it takes the
-/// highlight the arrow keys move, which is also the row a screen reader is
-/// on, and leaving the menu clears it, as a menu bar's open menu does.
-/// Presses stay the menu's activation; the wheel goes on to what is under it.
-const CONTEXT_MENU_POINTER: NodePointerHooks<ContextMenu> = NodePointerHooks {
-    moved: context_menu_moved,
-    left: |cx, menu| cx.update_component(menu, |menu, _| menu.highlighted = None),
-    pressed: |_, _, _| Ok(false),
-    released: |_, _, _| Ok(false),
-    wheel: |_, _, _| Ok(false),
-};
-
-fn context_menu_moved(
-    cx: &mut AppContext,
-    menu: Entity<ContextMenu>,
-    pointer: NodePointer,
-) -> Result<bool, FrameworkError> {
-    let world = cx.world();
-    let (Some(geometry), Some(origin)) = (
-        world.menu_surface_geometry(menu.stable_id()),
-        world.component_layout_box(menu.stable_id()),
-    ) else {
-        return Ok(false);
-    };
-    // The hook's pointer is in the node's own px, the rows in the document's.
-    match context_menu_option_at(&geometry, origin.x + pointer.x, origin.y + pointer.y) {
-        Some(row) if cx.read(menu, |menu| menu.highlighted)? != Some(row) => {
-            cx.focus_context_menu_index(menu, row)
-        }
-        _ => Ok(false),
-    }
-}
-
 static CONTEXT_MENU_A11Y: crate::framework::A11yBehavior = crate::framework::A11yBehavior {
     activate_context_menu_index: Some(|cx, id, index| {
         cx.activate_context_menu_index(Entity::from_stable_id(id), index)
@@ -855,7 +858,7 @@ impl crate::ComponentView for ContextMenu {
         activation: Some(crate::AppContext::dismiss_context_menu),
         activate_at: Some(crate::AppContext::activate_context_menu_at),
         editable: Some(&crate::framework::Editable::<Self>::HOOKS),
-        pointer: Some(&CONTEXT_MENU_POINTER),
+        pointer: Some(&crate::framework::CONTEXT_MENU_POINTER),
         a11y: Some(&CONTEXT_MENU_A11Y),
         overlay: Some(&CONTEXT_MENU_OVERLAY),
         ..crate::TypeBehavior::NONE
@@ -896,6 +899,7 @@ impl crate::ComponentView for ContextMenu {
                 label: item.label,
                 content: item.content,
                 hint: item.hint,
+                hint_fill: None,
                 disabled: item.disabled,
                 checked: item.mark.shows_mark(),
                 icon: item.icon,
@@ -920,6 +924,7 @@ impl crate::ComponentView for ContextMenu {
                 query: self.searchable.then(|| Arc::from(self.query_text())),
                 rows,
                 highlighted: self.highlighted,
+                scroll: self.scroll,
             };
             if world.widget_visual_as::<MenuSurfaceVisual>(id) != Some(&visual) {
                 mutations.set_widget_visual(id, Some(visual));
@@ -1019,13 +1024,16 @@ pub(crate) fn context_menu_geometry(
     metrics: ThemeMetrics,
     search_placeholder: &Arc<str>,
 ) -> MenuSurfaceGeometry {
+    let mut style_model = nana_ui_core::StyleModelRef::new(nana_ui_core::ThemeAppearance::Dark);
+    style_model.palette = *palette;
+    style_model.metrics = metrics;
     context_menu_geometry_in(
         bounds,
         query,
         rows,
         highlighted,
-        palette,
-        metrics,
+        SelectMenuScroll::default(),
+        style_model,
         search_placeholder,
         crate::text_width::ChromeTextMeasure::ESTIMATE,
         nana_ui_core::builtin_theme(nana_ui_core::ThemeAppearance::Dark),
@@ -1037,6 +1045,7 @@ pub(crate) fn context_menu_geometry(
 pub struct ActionMenuItemVisual {
     pub label: Arc<str>,
     pub hint: Option<Arc<str>>,
+    pub hint_fill: Option<SemanticColorRole>,
     pub icon: Option<Icon>,
     /// A round picture in the icon's place; see [`ActionMenuItem::leading_image`].
     pub image: Option<TextureSlotName>,
@@ -1050,11 +1059,11 @@ pub struct ActionMenuItemVisual {
 
 impl crate::ActionMenu {
     /// Configure a labelled dropdown trigger with a built-in chevron
-    /// (`Icon::ChevronDown`).
+    /// (`Icons::ChevronDown`).
     pub fn dropdown_trigger(mut self, label: impl Into<Arc<str>>) -> Self {
         self.popover =
             self.popover
-                .trigger_tool(Icon::ChevronDown, label, nana_ui_core::ButtonKind::Menu);
+                .trigger_tool(Icons::ChevronDown, label, nana_ui_core::ButtonKind::Menu);
         self.popover.compact_trigger = false;
         self
     }
@@ -1067,6 +1076,8 @@ pub struct ActionMenuItemGeometry {
     pub image: Option<ComponentImage>,
     pub label: ComponentTextRegion,
     pub hint: Option<ComponentTextRegion>,
+    /// The pill behind a hint drawn as a tag, and its colour.
+    pub hint_fill: Option<(LayoutBox, [f32; 4])>,
     pub background: Option<[f32; 4]>,
 }
 
@@ -1191,15 +1202,17 @@ impl ActionMenuItemVisual {
             self.icon
                 .map(|_| self.size.text_size_in(node_theme.typography()))
         };
-        crate::layout_engine::parts::menu_content_parts(
+        menu_content_parts(
             inner,
             self.size.padding_x_in(node_theme.metrics()),
             node_theme.spacing().md,
             leading,
             self.hint.as_ref().map(|hint| {
-                world
-                    .chrome_text_measure(id)
-                    .width(hint, node_theme.typography().hint, None)
+                let text =
+                    world
+                        .chrome_text_measure(id)
+                        .width(hint, node_theme.typography().hint, None);
+                text + 2.0 * self.hint_fill.map_or(0.0, |_| node_theme.spacing().sm)
             }),
         )
     }
@@ -1214,6 +1227,7 @@ impl ActionMenuItemVisual {
         action_menu_item_geometry_from_parts(
             &self.label,
             self.hint.as_ref(),
+            self.hint_fill,
             self.icon,
             self.image.as_ref(),
             self.danger,
@@ -1269,12 +1283,14 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
         };
         (
             self.hint.as_deref(),
+            self.hint_fill.is_some(),
             self.icon.is_some(),
             self.image.is_some(),
             self.mark.reserves_lane(),
             self.size,
         ) != (
             old.hint.as_deref(),
+            old.hint_fill.is_some(),
             old.icon.is_some(),
             old.image.is_some(),
             old.mark.reserves_lane(),
@@ -1289,7 +1305,6 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
         bounds: LayoutBox,
         _content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(self.content_parts_for(id, world, bounds))
     }
@@ -1348,9 +1363,15 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
             }
             .or_own(2, geometry.label.content, ctx.node_text()),
         );
+        // Slots paint in order: a tag's text sits above its pill.
+        let mut hint_slot = 4;
+        if let Some((pill, color)) = geometry.hint_fill {
+            out.push(8, crate::WidgetPaintOp::Quad(hint_tag_quad(pill, color)));
+            hint_slot = 9;
+        }
         if let Some(hint) = geometry.hint {
             out.push(
-                4,
+                hint_slot,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
                     bounds: hint.bounds,
                     content: hint.content,
@@ -1389,6 +1410,110 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
     }
 }
 
+/// The pill of a hint drawn as a tag and the box its text takes inside it:
+/// `part` is the hint's lane, already `pad` wider on each side than the text,
+/// and the pill is one `height` tall in the middle of it.
+pub(crate) fn hint_tag_boxes(part: LayoutBox, pad: f32, height: f32) -> (LayoutBox, LayoutBox) {
+    let height = height.min(part.height);
+    let pill = LayoutBox {
+        x: part.x,
+        y: part.y + (part.height - height) / 2.0,
+        width: part.width,
+        height,
+    };
+    let text = LayoutBox {
+        x: part.x + pad,
+        y: part.y,
+        width: (part.width - 2.0 * pad).max(0.0),
+        height: part.height,
+    };
+    (pill, text)
+}
+
+pub(crate) fn hint_tag_quad(pill: LayoutBox, color: [f32; 4]) -> crate::WidgetQuad {
+    crate::WidgetQuad {
+        rect: pill,
+        fill: Some(color.into()),
+        corner_radius: [pill.height / 2.0; 4],
+        ..Default::default()
+    }
+}
+
+pub(crate) fn menu_content_parts(
+    bounds: LayoutBox,
+    padding: f32,
+    gap: f32,
+    icon_size: Option<f32>,
+    hint_width: Option<f32>,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let bounds = crate::layout_result::inset(bounds, 0.0, padding, 0.0, padding);
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, Size::default());
+    label.grow = 1.0;
+    label.align = AlignSpec::Stretch;
+    label.gap_after = if hint_width.is_some() { gap } else { 0.0 };
+    content_parts(flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        false,
+        [
+            icon_size.map(|size| {
+                let mut part = FlexPart::new(LayoutPartKind::LeadingContent, Size::new(size, size));
+                part.gap_after = gap;
+                part
+            }),
+            Some(label),
+            hint_width.map(|width| {
+                let mut part = FlexPart::new(LayoutPartKind::Hint, Size::new(width, bounds.height));
+                part.align = AlignSpec::Stretch;
+                part
+            }),
+        ],
+    ))
+}
+
+/// Splits an option row's already-reserved text lane into label and hint
+/// boxes. The caller owns colors and text payloads; this helper owns fit and
+/// end-edge arithmetic for every menu surface.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn menu_option_text_boxes(
+    mut label: LayoutBox,
+    label_text: &str,
+    hint: Option<&str>,
+    label_size: f32,
+    hint_size: f32,
+    hint_pad: f32,
+    gap: f32,
+    minimum: f32,
+    measure: impl Fn(&str, f32) -> f32,
+) -> (LayoutBox, Option<LayoutBox>) {
+    let Some(hint) = hint.filter(|hint| !hint.is_empty()) else {
+        return (label, None);
+    };
+    let label_natural = measure(label_text, label_size);
+    let hint_natural = measure(hint, hint_size) + 2.0 * hint_pad;
+    let room = label.width - label_natural.min(label.width) - gap;
+    if room < hint_natural.min(minimum) {
+        return (label, None);
+    }
+    let width = hint_natural.min(room);
+    let right = label.x + label.width;
+    label.width = (label.width - width - gap).max(0.0);
+    (
+        label,
+        Some(LayoutBox {
+            x: right - width,
+            y: label.y,
+            width,
+            height: label.height,
+        }),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn action_menu_item_geometry_in(
@@ -1405,7 +1530,6 @@ pub(crate) fn action_menu_item_geometry_in(
     measure: crate::text_width::ChromeTextMeasure<'_>,
     theme: &nana_ui_core::CompiledTheme,
 ) -> ActionMenuItemGeometry {
-    use crate::layout_engine::parts::menu_content_parts;
     let parts = menu_content_parts(
         bounds,
         size.padding_x_in(metrics),
@@ -1414,7 +1538,7 @@ pub(crate) fn action_menu_item_geometry_in(
         hint.map(|hint| measure.width(hint, theme.typography().hint, None)),
     );
     action_menu_item_geometry_from_parts(
-        label, hint, icon, None, danger, disabled, size, style, palette, theme, &parts,
+        label, hint, None, icon, None, danger, disabled, size, style, palette, theme, &parts,
     )
 }
 
@@ -1422,6 +1546,7 @@ pub(crate) fn action_menu_item_geometry_in(
 pub(crate) fn action_menu_item_geometry_from_parts(
     label: &Arc<str>,
     hint: Option<&Arc<str>>,
+    hint_fill: Option<SemanticColorRole>,
     icon: Option<Icon>,
     image: Option<&TextureSlotName>,
     danger: bool,
@@ -1463,9 +1588,15 @@ pub(crate) fn action_menu_item_geometry_from_parts(
             .color_in_authored_space()
             .unwrap_or_else(|| color(menu.item_foreground).into())
     };
+    let hint_part = hint.map(|_| part_bounds(parts, LayoutPartKind::Hint).unwrap_or_default());
+    let tag = hint_fill.zip(hint_part).map(|(role, part)| {
+        let (pill, text) = hint_tag_boxes(part, theme.spacing().sm, theme.typography().line);
+        (pill, text, color(role))
+    });
     ActionMenuItemGeometry {
         icon,
         image,
+        hint_fill: tag.map(|(pill, _, color)| (pill, color)),
         label: ComponentTextRegion {
             bounds: part_bounds(parts, LayoutPartKind::TextContent).unwrap_or_default(),
             content: Arc::clone(label).into(),
@@ -1473,8 +1604,8 @@ pub(crate) fn action_menu_item_geometry_from_parts(
             font_size: size.text_size_in(theme.typography()),
             font_weight: Some(theme.typography().weight(menu.item_label_weight)),
         },
-        hint: hint.map(|hint| ComponentTextRegion {
-            bounds: part_bounds(parts, LayoutPartKind::Hint).unwrap_or_default(),
+        hint: hint.zip(hint_part).map(|(hint, part)| ComponentTextRegion {
+            bounds: tag.map_or(part, |(_, text, _)| text),
             content: Arc::clone(hint).into(),
             color: Some(color(menu.item_hint).into()),
             font_size: theme.typography().hint,
@@ -1550,19 +1681,22 @@ fn menu_spoken_name(label: &Arc<str>, accessible_name: Option<&Arc<str>>) -> Arc
 }
 
 /// `search_placeholder`: what an empty search field shows.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn context_menu_geometry_in(
     bounds: LayoutBox,
     query: Option<&Arc<str>>,
     rows: &[SelectOptionData],
     highlighted: Option<usize>,
-    palette: &SemanticPalette,
-    metrics: ThemeMetrics,
+    menu_scroll: SelectMenuScroll,
+    style_model: nana_ui_core::StyleModelRef,
     search_placeholder: &Arc<str>,
     measure: crate::text_width::ChromeTextMeasure<'_>,
     theme: &nana_ui_core::CompiledTheme,
 ) -> MenuSurfaceGeometry {
+    let palette = &style_model.palette;
+    let metrics = style_model.metrics;
     let menu = theme.recipes().menu();
-    let opacity = theme.style_model().opacity;
+    let opacity = style_model.opacity;
     let color = |role| palette.get_in(role, opacity).as_rgba_array();
     let pad = theme.spacing().resolve(menu.surface_padding);
     let gap = theme.spacing().resolve(menu.item_gap);
@@ -1597,7 +1731,53 @@ pub(crate) fn context_menu_geometry_in(
     } else {
         bounds.y + pad
     };
+    let list_bottom = (bounds.y + bounds.height - pad).max(list_top);
+    let viewport_height = (list_bottom - list_top).max(0.0);
+    let rows_viewport = LayoutBox {
+        x: bounds.x + pad,
+        y: list_top,
+        width: (bounds.width - pad * 2.0).max(0.0),
+        height: viewport_height,
+    };
     let item_height = ControlSize::Small.height_in(metrics);
+    let natural_list_height = if rows.is_empty() {
+        0.0
+    } else {
+        rows.len() as f32 * item_height + (rows.len() - 1) as f32 * gap
+    };
+    let overflow = natural_list_height - viewport_height;
+    let max_scroll = if overflow <= 0.01 { 0.0 } else { overflow };
+    let scroll = crate::select::menu_scroll_offset(
+        menu_scroll.offset,
+        None,
+        item_height,
+        viewport_height,
+        max_scroll,
+        0.0,
+        gap,
+    );
+    let scrollbar_bounds = LayoutBox {
+        x: bounds.x + 1.0,
+        y: list_top,
+        width: (bounds.width - 2.0).max(0.0),
+        height: viewport_height,
+    };
+    let scrollbar = (max_scroll > 0.0)
+        .then(|| {
+            crate::select::menu_scrollbar(
+                scrollbar_bounds,
+                natural_list_height,
+                viewport_height,
+                scroll,
+                menu_scroll,
+                style_model,
+                theme.recipes().scrollbar(),
+            )
+        })
+        .flatten();
+    let rows_right = scrollbar.map_or(bounds.x + bounds.width - pad, |bar| {
+        (bar.lane.x - pad).max(bounds.x + pad)
+    });
     let size = ControlSize::Small;
     let check_reserve = if rows.iter().any(|row| row.mark.reserves_lane()) {
         theme.typography().line
@@ -1608,12 +1788,12 @@ pub(crate) fn context_menu_geometry_in(
         .iter()
         .enumerate()
         .map(|(index, option)| {
-            let y = list_top + index as f32 * (item_height + gap);
+            let y = list_top + index as f32 * (item_height + gap) - scroll;
             let selected = highlighted == Some(index);
             let row = LayoutBox {
                 x: bounds.x + pad,
                 y,
-                width: (bounds.width - pad * 2.0).max(0.0),
+                width: (rows_right - (bounds.x + pad)).max(0.0),
                 height: item_height,
             };
             let content = LayoutBox {
@@ -1643,18 +1823,20 @@ pub(crate) fn context_menu_geometry_in(
                 width: (label_right - label_x).max(0.0),
                 height: row.height,
             };
-            let (label_box, hint_box) = crate::layout_engine::parts::menu_option_text_boxes(
+            let (label_box, hint_box) = menu_option_text_boxes(
                 label_box,
                 &option.label,
                 option.hint.as_deref(),
                 size.text_size_in(theme.typography()),
                 size.caption_size(),
+                0.0,
                 crate::select::HINT_GAP,
                 theme.spacing().xxxl,
                 |text, size| measure.width(text, size, None),
             );
             crate::SelectOptionGeometry {
                 bounds: row,
+                hint_fill: None,
                 label: ComponentTextRegion {
                     bounds: label_box,
                     content: Arc::clone(&option.label).into(),
@@ -1700,9 +1882,13 @@ pub(crate) fn context_menu_geometry_in(
         trigger_trailing_icon: None,
         trigger_image: None,
         surface: bounds,
+        viewport: rows_viewport,
         search,
         search_field,
         options,
+        scroll,
+        max_scroll,
+        scrollbar,
         elevation: ComponentElevation::from_shadow(theme.effects().shadow(menu.surface_elevation)),
         background: color(menu.surface_background),
         border: color(menu.surface_border),
@@ -1714,6 +1900,10 @@ pub(crate) fn context_menu_option_at(
     x: f32,
     y: f32,
 ) -> Option<usize> {
+    let in_viewport = geometry.viewport.width <= 0.0 || geometry.viewport.contains(x, y);
+    if !in_viewport || geometry.scrollbar.is_some_and(|bar| bar.contains(x, y)) {
+        return None;
+    }
     geometry
         .options
         .iter()
@@ -1837,10 +2027,6 @@ fn item_style(size: ControlSize) -> NodeStyle {
             line_height: Some(LineHeightSpec::Absolute(size.line_height())),
             ..nana_ui_core::LayoutStyle::default()
         }),
-        shape: Some(nana_ui_core::ShapeRole::MenuRow),
-        control_height: Some(nana_ui_core::ControlHeight::Exact(size)),
-        control_padding_x: Some(size.into()),
-        foreground: Some(SemanticColorRole::Text),
         interaction: InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(SemanticColorRole::Hover),
@@ -1863,6 +2049,33 @@ fn item_style(size: ControlSize) -> NodeStyle {
         .into(),
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
+    }
+    .with_shape(Some(nana_ui_core::ShapeRole::MenuRow))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Exact(size)))
+    .with_control_padding_x(Some(size.into()))
+    .with_foreground(Some(SemanticColorRole::Text))
+}
+
+impl UiWorld {
+    /// Page-space geometry of a [`ActionMenuItemVisual`] node, matching extraction.
+    pub fn action_menu_item_geometry(&self, id: StableNodeId) -> Option<ActionMenuItemGeometry> {
+        self.query_visual_geometry::<ActionMenuItemVisual, _>(
+            id,
+            true,
+            None,
+            false,
+            |visual, style| {
+                let style = style?;
+                let style_model = self.node_style_model(id);
+                let parts = self.component_content_parts(id);
+                Some(visual.geometry_from_parts(
+                    style,
+                    &style_model.palette,
+                    self.node_theme(id),
+                    &parts,
+                ))
+            },
+        )
     }
 }
 
@@ -1887,7 +2100,7 @@ mod tests {
                 ActionMenuItem::new("Delete")
                     .hint("⌫")
                     .danger(true)
-                    .leading(Icon::Close),
+                    .leading(Icons::Close),
             )
             .unwrap();
         let id = item.stable_id();
@@ -1897,7 +2110,7 @@ mod tests {
         ));
         assert_eq!(context.world().text(id), Some("Delete"));
         assert_eq!(
-            context.world().node_style(id).unwrap().foreground,
+            context.world().node_style(id).unwrap().foreground_role(),
             Some(SemanticColorRole::Danger)
         );
         let a11y = context.world().accessibility(id).unwrap();
@@ -2058,7 +2271,7 @@ mod tests {
             .create_component(
                 document(),
                 ContextMenu::new(8.0, 12.0).items([
-                    ContextMenuItem::new("add", "Add").icon(Icon::Add),
+                    ContextMenuItem::new("add", "Add").icon(Icons::Add),
                     ContextMenuItem::new("rename", "Rename"),
                 ]),
             )
@@ -2069,7 +2282,7 @@ mod tests {
         {
             Some(visual) => {
                 assert_eq!(visual.rows.len(), 2);
-                assert_eq!(visual.rows[0].icon, Some(Icon::Add));
+                assert_eq!(visual.rows[0].icon, Some(Icons::Add));
                 assert_eq!(visual.rows[1].icon, None);
             }
             other => panic!("context menu visual: {other:?}"),
@@ -2454,9 +2667,10 @@ mod tests {
                 label: Arc::from("Add"),
                 content: None,
                 hint: None,
+                hint_fill: None,
                 disabled: false,
                 checked: false,
-                icon: Some(Icon::Add),
+                icon: Some(Icons::Add),
                 image: None,
                 accessible_name: None,
                 mark: crate::MenuItemMark::Command,
@@ -2466,6 +2680,7 @@ mod tests {
                 label: Arc::from("Rename"),
                 content: None,
                 hint: None,
+                hint_fill: None,
                 disabled: false,
                 checked: false,
                 icon: None,
@@ -2493,7 +2708,7 @@ mod tests {
         let Some((kind, icon_box, _)) = options[0].icon else {
             panic!("expected Add icon geometry");
         };
-        assert_eq!(kind, Icon::Add);
+        assert_eq!(kind, Icons::Add);
         assert!(icon_box.width > 0.0 && icon_box.height > 0.0);
         assert!(options[0].label.bounds.x >= icon_box.x + icon_box.width);
         assert!(options[0].label.bounds.width > 0.0);
@@ -2752,10 +2967,10 @@ mod tests {
     fn action_menu_item_picture_takes_the_icon_lane_a_line_box_across() {
         let (context, items) = laid_out_items(vec![
             ActionMenuItem::new("Alice")
-                .leading(Icon::Add)
+                .leading(Icons::Add)
                 .leading_image("thumb.alice"),
             ActionMenuItem::new("Nobody").leading_image(""),
-            ActionMenuItem::new("Add").leading(Icon::Add),
+            ActionMenuItem::new("Add").leading(Icons::Add),
             ActionMenuItem::new("Plain"),
         ]);
         let theme = context.world().theme();
@@ -2798,7 +3013,7 @@ mod tests {
         // Rows without a picture lay out as before.
         let (icon, image, icon_label) = parts(2);
         let (icon, icon_box, _) = icon.expect("icon");
-        assert_eq!(icon, Icon::Add);
+        assert_eq!(icon, Icons::Add);
         assert_eq!(image, None);
         assert_eq!(icon_box.x, items[2].1.x + padding);
         assert_eq!(
@@ -2843,7 +3058,7 @@ mod tests {
                 document(),
                 ContextMenu::new(8.0, 12.0).items([
                     ContextMenuItem::new("alice", "Alice").image("thumb.alice"),
-                    ContextMenuItem::new("add", "Add").icon(Icon::Add),
+                    ContextMenuItem::new("add", "Add").icon(Icons::Add),
                 ]),
             )
             .unwrap();
@@ -2869,6 +3084,7 @@ mod tests {
             label: Arc::from(label),
             content: None,
             hint: None,
+            hint_fill: None,
             disabled: false,
             checked: false,
             icon,
@@ -2877,9 +3093,9 @@ mod tests {
             mark: crate::MenuItemMark::Command,
         };
         let rows = [
-            row("Alice", Some(Icon::Add), Some("thumb.alice")),
+            row("Alice", Some(Icons::Add), Some("thumb.alice")),
             row("Nobody", None, Some("")),
-            row("Add", Some(Icon::Add), None),
+            row("Add", Some(Icons::Add), None),
             row("Plain", None, None),
         ];
         let bounds = LayoutBox {
@@ -3022,7 +3238,165 @@ mod tests {
         // ActionMenu::dropdown_trigger configures a labelled chevron trigger.
         let menu = crate::ActionMenu::new().dropdown_trigger("Devices");
         assert_eq!(menu.popover.trigger.as_ref(), "Devices");
-        assert_eq!(menu.popover.trigger_icon, Some(Icon::ChevronDown));
+        assert_eq!(menu.popover.trigger_icon, Some(Icons::ChevronDown));
         assert!(menu.popover.trigger_labelled);
+    }
+
+    #[test]
+    fn context_menu_overflow_caps_scrolls_culls_a11y_paints_and_resets() {
+        let viewport = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 480.0,
+            height: 260.0,
+        };
+        let mut items: Vec<ContextMenuItem> = (0..30)
+            .map(|i| ContextMenuItem::new(format!("item-{i}"), format!("Item {i}")))
+            .collect();
+        items.push(ContextMenuItem::new("sub/one", "Sub One"));
+        items.push(ContextMenuItem::new("sub/two", "Sub Two"));
+        let mut menu_props = ContextMenu::new(100.0, 180.0).searchable(true).items(items);
+        menu_props.place_in(viewport);
+
+        let mut context = AppContext::new();
+        let doc = document();
+        let host = context
+            .create_component(doc, crate::OverlayHost::new())
+            .unwrap();
+        let menu = context.create_component(doc, menu_props).unwrap();
+        context.append_child(host, menu).unwrap();
+        context.activate_overlay(host, menu).unwrap();
+        context
+            .layout_document(
+                doc,
+                crate::LayoutViewport::new(viewport.width, viewport.height),
+            )
+            .unwrap();
+        context.advance_animations(std::time::Duration::from_millis(500));
+
+        let geometry = context
+            .world()
+            .menu_surface_geometry(menu.stable_id())
+            .expect("context menu geometry");
+        assert!(geometry.surface.height <= viewport.height);
+        assert!(geometry.max_scroll > 0.0, "{geometry:?}");
+        assert!(geometry.viewport.height > 0.0);
+        assert!(geometry.scrollbar.is_some());
+
+        // Virtual a11y nodes only expose rows intersecting the viewport.
+        let a11y_labels = |ctx: &AppContext| -> Vec<(String, LayoutBox)> {
+            ctx.world()
+                .project_accessibility(doc)
+                .into_iter()
+                .filter(|n| n.role == AccessibilityRole::MenuItem)
+                .map(|n| (n.label.unwrap_or_default().to_string(), n.bounds))
+                .collect()
+        };
+        let initial_a11y = a11y_labels(&context);
+        assert!(
+            initial_a11y.iter().all(|(_, b)| {
+                b.y >= geometry.viewport.y - 0.5
+                    && b.y + b.height <= geometry.viewport.y + geometry.viewport.height + 0.5
+            }),
+            "a11y nodes must stay inside menu viewport: {initial_a11y:?}"
+        );
+        assert!(
+            !initial_a11y.iter().any(|(l, _)| l == "Item 29"),
+            "offscreen last item must be culled at scroll 0"
+        );
+
+        use crate::framework::EditableText;
+        use crate::widget_visual::WidgetVisual;
+        // Paint emits clipped row ops and CONTEXT_MENU_SCROLLBAR ops.
+        let visual = context
+            .world()
+            .widget_visual_as::<MenuSurfaceVisual>(menu.stable_id())
+            .expect("MenuSurfaceVisual");
+        let theme = context.world().node_theme(menu.stable_id());
+        let bounds = context.world().layout_box(menu.stable_id()).unwrap();
+        let style = context.world().computed_style(menu.stable_id()).unwrap();
+        let source_style = context.world().node_style(menu.stable_id()).unwrap();
+        let paint_out = visual.paint(&crate::WidgetPaintCtx {
+            id: menu.stable_id(),
+            world: context.world(),
+            bounds,
+            content: bounds,
+            style,
+            source_style,
+            style_model: theme.style_model(),
+            theme,
+            chrome_radii: nana_ui_core::ChromeRadii::default(),
+        });
+        assert!(
+            paint_out
+                .ops
+                .iter()
+                .any(|op| op.rounded_extra_clip.is_some()),
+            "menu rows should carry rounded_extra_clip when overflowing"
+        );
+        let scrollbar_thumb_slot = crate::widget_collection_slot(crate::CONTEXT_MENU_SCROLLBAR, 1);
+        assert!(
+            paint_out
+                .ops
+                .iter()
+                .any(|op| op.slot == scrollbar_thumb_slot),
+            "overflowing ContextMenu should emit CONTEXT_MENU_SCROLLBAR thumb op"
+        );
+
+        // Focusing an offscreen row reveals it in both geometry and a11y nodes.
+        assert!(context.focus_context_menu_index(menu, 29).unwrap());
+        let revealed = context
+            .world()
+            .menu_surface_geometry(menu.stable_id())
+            .unwrap();
+        assert!(revealed.scroll > 0.0);
+        let row29 = revealed.options[29].bounds;
+        assert!(
+            row29.y >= revealed.viewport.y - 0.5
+                && row29.y + row29.height <= revealed.viewport.y + revealed.viewport.height + 0.5
+        );
+        let revealed_a11y = a11y_labels(&context);
+        assert!(revealed_a11y.iter().any(|(l, _)| l == "Item 29"));
+
+        // Query edits (via EditableText & set_query), submenu entry, back, and open reset scroll.
+        context
+            .update_component(menu, |m, _| {
+                EditableText::replace_selection(m, "Item 2");
+            })
+            .unwrap();
+        assert_eq!(context.read(menu, |m| m.scroll.offset).unwrap(), None);
+        context
+            .update_component(menu, |m, _| {
+                m.set_query("");
+                m.scroll.offset = Some(40.0);
+                let sub_idx = m
+                    .visible_items()
+                    .iter()
+                    .position(|item| item.value.as_ref() == "sub")
+                    .expect("sub group");
+                let _ = m.select_index(sub_idx);
+            })
+            .unwrap();
+        assert_eq!(context.read(menu, |m| m.scroll.offset).unwrap(), None);
+        context
+            .update_component(menu, |m, _| {
+                m.scroll.offset = Some(20.0);
+                assert!(m.back());
+            })
+            .unwrap();
+        assert_eq!(context.read(menu, |m| m.scroll.offset).unwrap(), None);
+        context
+            .update_component(menu, |m, _| {
+                m.scroll.offset = Some(30.0);
+            })
+            .unwrap();
+        let reopened = ContextMenu::new(100.0, 180.0).open(false);
+        assert_eq!(reopened.scroll.offset, None);
+        context
+            .update_component(menu, |m, _| {
+                *m = std::mem::replace(m, ContextMenu::new(0.0, 0.0)).open(false);
+            })
+            .unwrap();
+        assert_eq!(context.read(menu, |m| m.scroll.offset).unwrap(), None);
     }
 }

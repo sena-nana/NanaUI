@@ -4,6 +4,20 @@
 
 This type is behind the Cargo feature `area-layout` (included in `components`).
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["AreaLayout"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 ```rust
@@ -102,7 +116,7 @@ So state such as scroll position and text being typed is not lost.
 
 ## Choosing between this and Dock
 
-[Dock](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dock.md) is IDE-style docking: panels can be dragged to an edge or into a tab group, or floated out as separate windows, and several panels can stack in one position. `AreaLayout` is DCC-style splitting:
+[Dock](/components/dock) is IDE-style docking: panels can be dragged to an edge or into a tab group, or floated out as separate windows, and several panels can stack in one position. `AreaLayout` is DCC-style splitting:
 
 - Areas never overlap, and an area shows only one editor.
 - The layout changes by splitting or joining from corners, not by dragging panels.
@@ -140,4 +154,4 @@ Use Dock when there are many panels and you need tabs and floating windows. Use 
 
 ## See also
 
-[Dock](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dock.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/components/workspace.md) · [Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[Dock](/components/dock) · [Workspace](/components/workspace) · [Overview](/components/)

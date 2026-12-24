@@ -185,6 +185,7 @@ impl UiWorld {
                             bounds.width,
                             bounds.height,
                             parent_persp,
+                            self.transform_viewport_for(node, &style),
                         )
                         .unwrap_or((IDENTITY_AFFINE, [0.0, 0.0]))
                 }

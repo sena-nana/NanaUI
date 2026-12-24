@@ -25,8 +25,10 @@
 //! the whole reason the authoring and compiled forms are different types.
 
 use super::controls::{
-    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, SelectRecipe, SelectRecipeDraft,
-    TabsRecipe, TabsRecipeDraft, TreeViewRecipe, TreeViewRecipeDraft,
+    InputRecipe, InputRecipeDraft, MenuRecipe, MenuRecipeDraft, ProgressRecipe,
+    ProgressRecipeDraft, RangeRecipe, RangeRecipeDraft, SegmentedRecipe, SegmentedRecipeDraft,
+    SelectRecipe, SelectRecipeDraft, SwitchRecipe, SwitchRecipeDraft, TabsRecipe, TabsRecipeDraft,
+    TreeViewRecipe, TreeViewRecipeDraft,
 };
 use super::dependency::ThemeDependencyMask;
 use super::dialog::{DialogRecipe, DialogRecipeDraft};
@@ -153,24 +155,20 @@ impl ComponentRecipeId {
     }
 }
 
-/// One family's resolved foreground contract.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ComponentRecipe {
-    /// Foreground at rest.
-    pub foreground: SemanticColorRole,
-    /// Foreground while the family's primary indicator is on (a checked box, a
-    /// switch thrown on). `None` for families with no on/off indicator —
-    /// asking for one is then a programming error, not a missing token.
-    pub foreground_checked: Option<SemanticColorRole>,
-}
-
-/// Authoring form of [`ComponentRecipe`]: slots may be unset, and compile
-/// rejects a registry that leaves a required one unset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct ComponentRecipeDraft {
-    pub foreground: Option<SemanticColorRole>,
-    pub foreground_checked: Option<SemanticColorRole>,
+recipe_part! {
+    /// One family's resolved foreground contract.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ComponentRecipe, draft ComponentRecipeDraft {
+        optional {
+            /// Foreground while the family's primary indicator is on (a checked box, a
+            /// switch thrown on). `None` for families with no on/off indicator —
+            /// asking for one is then a programming error, not a missing token.
+            pub foreground_checked: SemanticColorRole,
+        }
+        /// Foreground at rest.
+        pub foreground: SemanticColorRole,
+    }
 }
 
 impl ComponentRecipeDraft {
@@ -192,31 +190,21 @@ impl ComponentRecipeDraft {
     }
 }
 
-/// One button variant's colour slots.
-///
-/// `background` and `border` are `Option` because "no fill" and "no stroke"
-/// are real design answers for a ghost button — unlike [`Self::foreground`],
-/// which every variant must state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ButtonVariantRecipe {
-    pub foreground: SemanticColorRole,
-    pub background: Option<SemanticColorRole>,
-    pub border: Option<SemanticColorRole>,
-    pub hovered_background: SemanticColorRole,
-    pub pressed_background: SemanticColorRole,
-}
-
-/// Authoring form of [`ButtonVariantRecipe`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct ButtonVariantDraft {
-    pub foreground: Option<SemanticColorRole>,
-    /// Outer `None` means "unset, reject at compile"; `Some(None)` means "this
-    /// variant deliberately has no fill".
-    pub background: Option<Option<SemanticColorRole>>,
-    pub border: Option<Option<SemanticColorRole>>,
-    pub hovered_background: Option<SemanticColorRole>,
-    pub pressed_background: Option<SemanticColorRole>,
+recipe_part! {
+    /// One button variant's colour slots.
+    ///
+    /// `background` and `border` are `Option` because "no fill" and "no stroke"
+    /// are real design answers for a ghost button — unlike [`Self::foreground`],
+    /// which every variant must state.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ButtonVariantRecipe, draft ButtonVariantDraft {
+        pub foreground: SemanticColorRole,
+        pub background: Option<SemanticColorRole>,
+        pub border: Option<SemanticColorRole>,
+        pub hovered_background: SemanticColorRole,
+        pub pressed_background: SemanticColorRole,
+    }
 }
 
 /// Which button variant a slot belongs to. Mirrors [`ButtonKind`].
@@ -287,23 +275,35 @@ impl ButtonRecipe {
 }
 
 /// Authoring form of [`ButtonRecipe`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ButtonRecipeDraft {
     pub variants: [ButtonVariantDraft; 8],
     pub invalid_border: Option<SemanticColorRole>,
 }
 
 impl ButtonRecipeDraft {
+    pub const EMPTY: Self = Self {
+        variants: [ButtonVariantDraft::EMPTY; 8],
+        invalid_border: None,
+    };
+
     pub const fn empty() -> Self {
+        Self::EMPTY
+    }
+
+    pub const fn all(recipe: ButtonRecipe) -> Self {
         Self {
-            variants: [ButtonVariantDraft {
-                foreground: None,
-                background: None,
-                border: None,
-                hovered_background: None,
-                pressed_background: None,
-            }; 8],
-            invalid_border: None,
+            variants: [
+                ButtonVariantDraft::all(recipe.variants[0]),
+                ButtonVariantDraft::all(recipe.variants[1]),
+                ButtonVariantDraft::all(recipe.variants[2]),
+                ButtonVariantDraft::all(recipe.variants[3]),
+                ButtonVariantDraft::all(recipe.variants[4]),
+                ButtonVariantDraft::all(recipe.variants[5]),
+                ButtonVariantDraft::all(recipe.variants[6]),
+                ButtonVariantDraft::all(recipe.variants[7]),
+            ],
+            invalid_border: Some(recipe.invalid_border),
         }
     }
 
@@ -314,6 +314,27 @@ impl ButtonRecipeDraft {
 
     pub const fn variant(&self, kind: ButtonKind) -> ButtonVariantDraft {
         self.variants[button_index(kind)]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.invalid_border.is_none() && self.variants.iter().all(ButtonVariantDraft::is_empty)
+    }
+
+    #[must_use]
+    pub fn over(&self, outer: &Self) -> Self {
+        Self {
+            variants: std::array::from_fn(|i| self.variants[i].over(&outer.variants[i])),
+            invalid_border: self.invalid_border.or(outer.invalid_border),
+        }
+    }
+
+    pub fn apply(&self, recipe: &mut ButtonRecipe) {
+        for i in 0..8 {
+            self.variants[i].apply(&mut recipe.variants[i]);
+        }
+        if let Some(invalid_border) = self.invalid_border {
+            recipe.invalid_border = invalid_border;
+        }
     }
 }
 
@@ -446,11 +467,8 @@ macro_rules! registry_types {
             /// rejected, not patched.
             pub const fn empty() -> Self {
                 Self {
-                    families: [ComponentRecipeDraft {
-                        foreground: None,
-                        foreground_checked: None,
-                    }; ComponentRecipeId::COUNT],
-                    button: ButtonRecipeDraft::empty(),
+                    families: [ComponentRecipeDraft::EMPTY; ComponentRecipeId::COUNT],
+                    button: ButtonRecipeDraft::EMPTY,
                     $( $slot: $draft::EMPTY, )*
                 }
             }

@@ -27,7 +27,7 @@ when(editing, || text_input().model(draft))
 
 `<KeepAlive>` wraps one `v-if` / `v-else-if` / `v-else` chain. Apart from `class`, it has no attributes. A hidden branch moves into a parked hidden `Stack` outside the host's child list: it occupies no child slot, takes no part in layout, painting, or hit testing, and focus moves away. When the host is destroyed, the kept branches and parked holder are destroyed with it.
 
-Combined with `<Transition>`, a kept-alive branch plays no leave animation when switched away and plays its enter animation when switched back. See [Transition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/built-ins/transition.md).
+Combined with `<Transition>`, a kept-alive branch plays no leave animation when switched away and plays its enter animation when switched back. See [Transition](/guide/built-ins/transition).
 
 ## Keeping several pages by key
 

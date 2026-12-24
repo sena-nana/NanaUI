@@ -2,6 +2,20 @@
 
 `SidebarRow` 是侧栏里的一行导航。它复用列表项的槽来画，身份仍是侧栏行。链接、路由和选中由你提供，NanaUI 不内置产品导航。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["SidebarRow"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 控件表里没有 `<SidebarRow>`。
@@ -46,7 +60,7 @@ widget(
 
 ## 语气和工具
 
-`.tone` 是 `SidebarRowTone`：`Default`、`Warning`、`Error`。`.tools(…)` 是行尾的工具，指针在这一行上，或键盘焦点在这一行或行内时显出，代替 trailing 槽；所以 Tab 先停在行上、再停到工具上。收起时默认退出布局，长标签用满整行；`.tools_rest(RowToolsRest::Reserve)` 改成保留宽度、只是不画，这时工具一直占着 trailing 的位置。`.keep_tools(true)` 平时也显示。规则和 [ListItem](https://github.com/sena-nana/NanaUI/blob/main/docs/components/list-item.md) 的行内工具相同。
+`.tone` 是 `SidebarRowTone`：`Default`、`Warning`、`Error`。`.tools(…)` 是行尾的工具，指针在这一行上，或键盘焦点在这一行或行内时显出，代替 trailing 槽；所以 Tab 先停在行上、再停到工具上。收起时默认退出布局，长标签用满整行；`.tools_rest(RowToolsRest::Reserve)` 改成保留宽度、只是不画，这时工具一直占着 trailing 的位置。`.keep_tools(true)` 平时也显示。规则和 [ListItem](/components/list-item) 的行内工具相同。
 
 ## 激活
 
@@ -78,4 +92,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

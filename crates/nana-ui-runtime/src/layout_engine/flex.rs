@@ -24,8 +24,11 @@ pub(super) fn pack_equal_wrap_lines(
     let mut margins = 0.0;
     for (index, child) in children.iter().enumerate() {
         let margin = nodes.style_ref(*child).map_or(0.0, |style| {
-            let margin = style
-                .resolved_margin_against_fonts(Some(edge_base), fonts_of(&style, parent_font_px));
+            let margin = style.resolved_margin_against_fonts(
+                Some(edge_base),
+                nodes.viewport.lengths(),
+                fonts_of(&style, parent_font_px),
+            );
             main_start_margin(margin, direction) + main_end_margin(margin, direction)
         });
         let main = main_extent(sizes[index], direction);
@@ -64,6 +67,7 @@ pub(super) fn equal_wrap_share(
             nodes.style_ref(*child).map_or(0.0, |style| {
                 let margin = style.resolved_margin_against_fonts(
                     Some(edge_base),
+                    nodes.viewport.lengths(),
                     fonts_of(&style, parent_font_px),
                 );
                 main_start_margin(margin, direction) + main_end_margin(margin, direction)
@@ -127,6 +131,7 @@ pub(super) fn measure_equal_wrap_begin(
             let margin = nodes.style_ref(*child).map_or_default(|style| {
                 style.resolved_margin_against_fonts(
                     Some(edge_base),
+                    nodes.viewport.lengths(),
                     fonts_of(&style, parent_font_px),
                 )
             });
@@ -282,7 +287,8 @@ pub(super) fn distribute_flex_main(
             continue;
         };
         let fonts = fonts_of(style.as_ref(), parent_font_px);
-        let margin = style.resolved_margin_against_fonts(Some(edge_base), fonts);
+        let margin =
+            style.resolved_margin_against_fonts(Some(edge_base), viewport.lengths(), fonts);
         let (margin_main, min_main, max_main) = match direction {
             FlexDirection::Row => (
                 margin.left + margin.right,
@@ -338,6 +344,7 @@ pub(super) fn distribute_flex_main(
                     direction,
                     Some(edge_base),
                     value,
+                    viewport,
                     fonts,
                 );
                 fixed_or_fill.push(Some(value));
@@ -355,6 +362,7 @@ pub(super) fn distribute_flex_main(
                         direction,
                         Some(edge_base),
                         value,
+                        viewport,
                         fonts,
                     );
                     fixed_or_fill.push(Some(value));
@@ -620,6 +628,7 @@ pub(super) fn main_occupied(
         let margin = match nodes.style_ref(*id) {
             Some(style) => style.resolved_margin_against_fonts(
                 Some(edge_base),
+                nodes.viewport.lengths(),
                 fonts_of(style.as_ref(), parent_font_px),
             ),
             None => Default::default(),

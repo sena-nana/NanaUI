@@ -69,16 +69,26 @@ macro_rules! sampling_tests {
                 .expect("spinner thread started within 5s");
             std::thread::sleep(std::time::Duration::from_millis(50));
             let before = thread.cpu_time().unwrap();
-            let mut frames = Vec::new();
-            let sampled = thread.sample(&mut frames);
+            // Unoptimized, the loop calls `load` and `spin_loop`. Without
+            // frame pointers (Linux x86_64) a sample landing inside one keeps
+            // no caller, so sample until one lands in the function itself.
+            let mut sampled = true;
+            let mut text = String::new();
+            for _ in 0..200 {
+                let mut frames = Vec::new();
+                sampled &= thread.sample(&mut frames);
+                text.clear();
+                describe(&frames, &mut text);
+                if !sampled || text.contains("stall_test_spin") {
+                    break;
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(100));
             let used = thread.cpu_time().unwrap() - before;
             stop.store(true, Ordering::Relaxed);
             spinning.join().unwrap();
 
             assert!(sampled);
-            let mut text = String::new();
-            describe(&frames, &mut text);
             assert!(text.contains("stall_test_spin"), "{text}");
             assert!(
                 used >= std::time::Duration::from_millis(50),

@@ -1,72 +1,92 @@
 ---
-title: 25 crate 覆盖矩阵
+title: 36 crate 覆盖矩阵
 ---
 
-# 25 Crate 覆盖矩阵：每个 Crate 在哪一章、查什么
+# 36 Crate 覆盖矩阵：每个 Crate 在哪一章、查什么
 
-本页是 [架构学习](/learn/) 板块的**全量检索底账**：`crates/` 下全部 **25** 个 crate（24 个工作区成员 + 独立图标包 `nana-icons-tabler`），每个 crate 均具备四要素说明——**职责边界**、**依赖方向**、**关键入口类型（带 `文件:行号` 锚点）** 与 **归属主章**，并附带可复跑的只读核对命令。
+本页是 [模块](/learn/) 板块的全量检索底账：`crates/` 下全部 **36** 个 crate（35 个工作区成员 + 独立图标包 `nana-icons-tabler`）逐一给出职责、依赖方向、归属章节和关键入口。依赖关系与 [模块与分层](/learn/modules-and-layers) 一致。
 
-```powershell
-# 清点 crates/ 下的目录数（应输出 25）
-(Get-ChildItem crates -Directory).Count
+```mermaid
+flowchart LR
+  Entry["按问题定位 Crate"] --> Spine["产品主线 12"]
+  Entry --> Engine["引擎与平台 9"]
+  Entry --> Author["作者工具链 4"]
+  Entry --> Asset["富内容与资源 8"]
+  Entry --> Dev["开发与测试 2"]
+  Spine --> Read["跳到职责表与主章"]
+  Engine --> Read
+  Author --> Read
+  Asset --> Read
+  Dev --> Read
 ```
 
-## 1. 主线 Crate（产品路径 4 个 + 文本引擎 1 个）
+## 1. 产品主线（12）
 
-| Crate | 一句话职责 | 归属主章 | 依赖方向 | 关键入口与源码锚点 | 只读核对命令 |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-core`** | 全框架共享词汇：Style Model、几何、主题、Motion IR、WorkspaceModel、`WorkCounters` | [核心合同](/learn/core-contracts) | 入：`nana-diagnostics`；出：几乎全部上层 crate | `LayoutStyle`（`box_layout.rs:3292`）、`SemanticColorRole`（`style_model.rs:257`）、`WorkCounters`（`work.rs:83`） | `cargo tree -p nana-ui-core --depth 1` |
-| **`nana-ui-runtime`** | 唯一权威保留树 `UiWorld`：分页节点存储、五上下文布局、输入路由、焦点、IME、无障碍、Shell/Dock/AreaLayout | [保留树](/learn/runtime-tree) · [布局引擎](/learn/runtime-layout) · [输入链路](/learn/runtime-input) · [工作台](/learn/workspace-shell-dock) | 入：`view-schema`、`core`、`text`、`input`、`diagnostics`，可选 `charts` / `diagram` / `view-macros`；出：`nana-ui`、`scene`、`devtools` | `UiWorld`（`world.rs:628`）、`UiMutation`（`mutation.rs:15`）、`AppContext`（`framework.rs:1072`） | `rg "pub struct UiWorld" crates/nana-ui-runtime/src/world.rs` |
-| **`nana-ui-scene`** | 后端中立绘制图 `UiScene` 与帧程序 `FramePlan`，不依赖 GPU 与图表模型 | [Scene 提取](/learn/scene-extraction) | 入：`runtime`、`core`、`diagnostics`、可选 `text`（benchmark）；**无** `gpu` / `css` / `charts` 依赖 | `UiScene`（`scene.rs:1357`）、`apply_delta`（`scene.rs:1672`）、`RuntimeDocument::flush`（`runtime_document.rs:109`） | `cargo tree -p nana-ui-scene --depth 1` |
-| **`nana-ui`** | 宿主适配器：`SceneWgpuPainter`、宿主一帧调度、窗口服务、无障碍后端、无窗口输出（`default = []`） | [GPU 与帧](/learn/gpu-frame) · [窗口与平台](/learn/window-platform) | 入：必选 `core` / `text` / `platform` / `runtime` / `scene` / `diagnostics`，可选 `gpu` / `window` / `frame-exchange` / `svg-raster` / `package` / `charts` / `icons` | `SceneWgpuPainter`（`scene_paint/mod.rs:381`）、`run_runtime_with`（`scene_host.rs:99`） | `rg "pub struct SceneWgpuPainter" crates/nana-ui/src/scene_paint/mod.rs` |
-| **`nana-text`** | 产品唯一文本引擎：字体匹配、OpenType 整形、UAX #14 折行、保留布局句柄 | [文本引擎](/learn/text-engine) | 入：`nana-ui-core`、`fontdb`、`skrifa`、`harfrust`、`unicode-*`；出：`runtime`、`nana-ui`、`scene`（benchmark） | `TextEngine`（`engine.rs:25`）、`Shaper`（`shaping/shaper.rs:27`）、`Layouter`（`layout/engine.rs:157`） | `cargo test -p nana-text` |
+| Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
+| --- | --- | --- | --- |
+| `nana-ui` | 面向应用的薄门面，按 feature 转发并重导出各层能力 | 出：host、renderer、runtime、scene、widgets、shell、editor 等 | [应用 API](/reference/application-api) · `NanaApplication`、`nana_ui::runtime`、`nana_ui::view!` |
+| `nana-ui-host-desktop` | 桌面 `winit` 事件循环、原生窗口与平台 AccessKit 宿主 | 入：renderer、runtime、shell、window、accesskit；不反向依赖门面 | [窗口与平台](/learn/window-platform) · `run_runtime`、`HostedAccessibility`、`ApplicationState` |
+| `nana-ui-renderer` | WGPU 场景绘制、设备/Surface 引导与无窗口呈现边界 | 入：scene、headless、runtime、gpu、frame-exchange；无 `winit` / `nana-window` | [GPU 与帧](/learn/gpu-frame) · `SceneWgpuPainter`、`SurfaceBootstrap`、`PresentationDriver` |
+| `nana-ui-scene` | 把场景 IR 增量变成可绘制 `UiScene` 与帧计划 | 入：core、scene-ir、diagnostics；不依赖 runtime 或 WGPU | [Scene 提取](/learn/scene-extraction) · `UiScene`、`FramePlan` |
+| `nana-ui-scene-ir` | Runtime、Scene、Renderer 共享的抽取、GPU 和控件视觉 IR | 入：core、text；无 Runtime、WGPU 或 CSS 依赖 | [Scene 提取](/learn/scene-extraction) · `ExtractedNode`、`SceneGpuNode`、`WidgetPaintOutput` |
+| `nana-ui-headless` | 无宿主 `RuntimeDocument`、程序回合驱动与文本/任务服务 | 入：runtime、scene、scene-ir、platform | [输出与帧](/reference/output) · `RuntimeDocument`、`ProgramDriver`、`HeadlessRuntime` |
+| `nana-ui-accesskit` | 从保留树投影 AccessKit `TreeUpdate` | 入：runtime、core；不依赖平台适配器或窗口 | [无障碍](/guide/scaling/accessibility) · `AccessibilityProjector`、`AccessTreeProjector` |
+| `nana-ui-shell` | 应用壳、工作台、Dock、区域布局与设置页组件 | 入：widgets、runtime、scene-ir；可依赖 widgets，不可反向 | [工作台、Shell 与 Dock](/learn/workspace-shell-dock) · `AppShell`、`DesktopShell`、`Workspace`、`Dock` |
+| `nana-ui-widgets` | 复合控件、虚拟化容器和 feature 门控控件族 | 入：runtime、scene-ir、schema、platform；可选 charts/diagram | [组件参考](/reference/components) · `Chart`、`DiagramView`、`ReorderList`、`ToastStack` |
+| `nana-ui-code-editor` | 代码编辑器、富文本编辑器、查找替换与语法高亮 | 入：runtime、text、input、scene-ir | [组件参考](/reference/components) · `CodeEditor`、`RichTextEditor`、`FindReplaceBar` |
+| `nana-ui-runtime` | 唯一保留树 `UiWorld`、核心原语、布局、输入、焦点、IME | 入：core、scene-ir、text、input、schema；不反向依赖上层组件 | [保留树](/learn/runtime-tree) · [布局](/learn/runtime-layout) · [输入](/learn/runtime-input) |
+| `nana-ui-core` | 全框架共享的样式、主题、几何、动效与基础语义 | 入：diagnostics；出：几乎所有上层 crate | [核心合同](/learn/core-contracts) · `LayoutStyle`、`ThemeDefinition`、`MotionTrack` |
 
-## 2. 引擎与合同 Crate（CSS / 输入 / GPU / 帧交换，4 个）
+## 2. 引擎与平台合同（9）
 
-| Crate | 一句话职责 | 归属主章 | 依赖方向 | 关键入口与源码锚点 | 只读核对命令 |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-css`** | 唯一 CSS 词法/解析/级联与 `StyleOp` 代码生成引擎（零外部依赖） | [CSS 引擎](/learn/css-engine) | 入：仅 `core`；出：`view-codegen`（构建期） | `parse_stylesheet`（`cascade.rs`）、`compile_declarations`（`properties/mod.rs`）、`emit_style_ops_rust`（`codegen.rs`） | `cargo tree -p nana-ui-css --depth 1` |
-| **`nana-ui-input`** | 规范输入事件、有界端点、序列器与 `HostServices` 合同 | [输入链路](/learn/runtime-input) | 入：`core`、`diagnostics`；出：`runtime`（唯一路由消费方）、`platform`（再导出） | `CanonicalInputEvent`（`canonical.rs:44`）、`InputEndpoint`（`:410`）、`HostServices`（`host_services.rs:97`） | `cargo tree --workspace -i nana-ui-input --edges normal` |
-| **`nana-gpu`** | GPU 后端合同：`GpuContext` / `FrameContext` / `GpuTexture`、代际与提交顺序 | [GPU 与帧](/learn/gpu-frame) | 入：`diagnostics`；出：`nana-ui`、`devtools`、`frame-exchange`（经 `__framework`） | `GpuContext`（`context.rs:358`）、`FrameContext`（`frame.rs:38`） | `rg "pub struct GpuContext" crates/nana-gpu/src/context.rs` |
-| **`nana-frame-exchange`** | 跨线程有界最新帧交换，不拥有 UI 设备或提交权 | [GPU 与帧](/learn/gpu-frame) | 入：`gpu`（经 `__framework`）；出：`nana-ui`（`FrameBinding`） | `FrameExchange`（`lib.rs:493`）、`FrameLease`（`:370`） | `rg "copy_texture_to_texture" crates/nana-frame-exchange/src/lib.rs` |
+| Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
+| --- | --- | --- | --- |
+| `nana-text` | 唯一文本测量、OpenType 整形、折行、字形定位与栅格化 | 入：core；可选 svg-raster | [文本引擎](/learn/text-engine) · `TextEngine`、`TextLayout`、`nana_text::raster` |
+| `nana-ui-css` | 唯一 CSS 解析、选择器、级联与 Style Op 生成器 | 入：core；出：构建期 view-codegen、template | [CSS 引擎](/learn/css-engine) · `parse_stylesheet`、`compile_declarations` |
+| `nana-ui-input` | 规范输入事件、序列化、有界端点与宿主服务合同 | 入：core、diagnostics | [输入链路](/learn/runtime-input) · `CanonicalInputEvent`、`HostServices` |
+| `nana-gpu` | 与后端无关的 `GpuContext`、`FrameContext`、纹理和提交合同 | 入：diagnostics；出：renderer、host、frame-exchange | [GPU 与帧](/learn/gpu-frame) · `GpuContext`、`FrameContext`、`GpuTexture` |
+| `nana-frame-exchange` | 跨线程有界最新帧交换与租约，不拥有设备或提交权 | 入：gpu | [GPU 与帧](/learn/gpu-frame) · `FrameExchange`、`FrameLease` |
+| `nana-window` | 原生窗口句柄、系统材质、标题栏 chrome、缩放、全屏与 WebSurface | 入：core、platform、diagnostics | [窗口与平台](/learn/window-platform) · 原生材质、`WebSurface`、父子窗口排序 |
+| `nana-ui-platform` | 与原生句柄无关的窗口、剪贴板、拉取、持久化、材质与启动合同 | 入：core、input、path、diagnostics | [窗口与平台](/learn/window-platform) · `WindowDescriptor`、`ApplicationPaths` |
+| `nana-path` | 纯 `std` 路径规范化、词法清理与只读展示文本合同 | 入：零工作区依赖 | [窗口与平台](/learn/window-platform) · 路径清理、`PathText` 展示合同 |
+| `nana-diagnostics` | 低开销结构化事件、指标、故障、飞行记录与 `.nlog` | 入：零工作区依赖；被各层消费 | [诊断](/reference/diagnostics) · `event!`、`metric!`、`fault!`、`span!` |
 
-## 3. 窗口与平台 Crate（2 个）
+## 3. 作者工具链（5）
 
-| Crate | 一句话职责 | 归属主章 | 依赖方向 | 关键入口与源码锚点 | 只读核对命令 |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-platform`** | 平台中立合同：窗口描述符/事件/命令、输入再导出、`fetch`/WebSocket/剪贴板/路径 | [窗口与平台](/learn/window-platform) | 入：`core`、`input`、`diagnostics`、`ureq`、`url`、`arboard`；出：各宿主层 | `WindowDescriptor`（`window.rs:429`）、`WindowEvent`（`:114`）、`WindowCommand`（`:684`） | `cargo tree -p nana-ui-platform --depth 1` |
-| **`nana-window`** | 原生窗口执行：句柄、系统材质、无框 chrome、缩放、全屏、Underlay、无头 `WebSurface`、`WindowDescriptor::parent` | [窗口与平台](/learn/window-platform) | 入：`nana-ui-core`、`nana-ui-platform`、`window-vibrancy`、`url`；出：`nana-ui` | `apply_system_material`（`material.rs:176`）、`prepare_client_chrome`（`chrome.rs:32`） | `rg "pub fn apply_system_material" crates/nana-window/src/material.rs` |
+| Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
+| --- | --- | --- | --- |
+| `nana-ui-view-schema` | 内置控件、属性和标签的唯一 schema 表 | 入：零工作区依赖；出：codegen、runtime、widgets | [作者工具链](/learn/toolchain) · `for_each_control!` |
+| `nana-ui-view-codegen` | 把模板元素树展开为视图调用，并在构建期编译样式 | 入：core、css、view-schema | [作者工具链](/learn/toolchain) · `expand`、`compile_styles` |
+| `nana-ui-view-macros` | `view!`、`css!`、`stylesheet!`、`#[component]` 与 `#[derive(Store)]` | 入：view-codegen | [响应式视图](/reference/reactive-view) · 过程宏入口 |
+| `nana-ui-sfc` | 把 Rust 脚本 `.vue` 单文件组件编译成视图函数 | 入：view-codegen | [作者工具链](/learn/toolchain) · `Compiler`、`component()` |
+| `nana-ui-template` | 运行时装载不含代码的 `.vue` 模板，按宿主的允许清单显示成控件 | 入：core、css、runtime、widgets；只由需要它的宿主链接 | [声明式视图](/reference/reactive-view#运行时装载的模板) · `Template`、`AllowList`、`Instance` |
 
-## 4. 作者工具链 Crate（4 个）
+## 4. 富内容与资源（8）
 
-| Crate | 一句话职责 | 归属主章 | 依赖方向 | 关键入口与源码锚点 | 只读核对命令 |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-view-schema`** | 内置控件唯一描述表 `for_each_control!` | [作者工具链](/learn/toolchain) | 入：零依赖；出：`runtime` 与 `view-codegen` 同时消费 | `for_each_control!`（`lib.rs:49`） | 阅读 `crates/nana-ui-view-schema/src/lib.rs` |
-| **`nana-ui-view-macros`** | `view!` / `css!` / `stylesheet!` 过程宏入口 | [作者工具链](/learn/toolchain) | 入：`view-codegen`；出：`runtime`（`view-macro` feature） | `view!`（`lib.rs:16`）、`css!`（`:41`）、`stylesheet!`（`:76`） | `rg "^pub fn" crates/nana-ui-view-macros/src/lib.rs` |
-| **`nana-ui-view-codegen`** | 模板展开为声明式视图函数，并在构建时调用 CSS 引擎编译样式 | [作者工具链](/learn/toolchain) | 入：`core`、`css`、`view-schema` | `expand`（`lib.rs:287`）、`compile_styles`（`style.rs:986`） | `rg "use nana_ui_css" crates/nana-ui-view-codegen/src/style.rs` |
-| **`nana-ui-sfc`** | `.vue` 单文件组件（Rust 脚本）构建期编译器 | [作者工具链](/learn/toolchain) | 入：`view-codegen`（生成代码通过路径指向 `runtime`） | `Compiler`（`lib.rs:115`）、`component()`（`lib.rs:413`） | `rg "pub struct Compiler" crates/nana-ui-sfc/src/lib.rs` |
+| Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
+| --- | --- | --- | --- |
+| `nana-ui-charts` | ECharts 形状的图表模型、刻度、布局、命中与 GPU 标记数组 | 入：core；出：widgets、renderer | [图表](/components/chart) · `ChartOption`、`ChartMarks` |
+| `nana-ui-diagram` | 原生 Mermaid 解析、布局与主题无关矢量显示列表，覆盖 34 族 | 入：core；出：widgets 可选族 | [图表引擎](/reference/diagram-engine) · `DiagramKind`、`DiagramScene` |
+| `nana-ui-viewport3d` | 可选轻量 3D 预览：轨道相机、射线拾取与离屏纹理输出 | 入：renderer、runtime、gpu、core；不由门面重导出 | [组件：Texture](/components/texture) · `Scene3d`、`OrbitCamera` |
+| `nana-svg-raster` | CPU SVG 栅格化为 RGBA8 位图 | 入：零工作区依赖；供 text/renderer 可选消费 | [资源与图片](/reference/application-api) · `rasterize_document` |
+| `nana-icons-tabler` | 自动生成的 Tabler 矢量图标常量目录 | 入：core；独立工作区，未引用常量由链接器剔除 | [图标目录](/components/icon-glyph) · `IconData` 常量族 |
+| `nana-app-icon` | 默认应用图标、PNG/ICO/ICNS 编码与平台资源嵌入 | 入：platform 可选；出：host、packager | [打包](/reference/packaging) · 图标编码与嵌入 |
+| `nana-package` | 运行时只读资源包：清单、`.nrpack`、内容键与发布者签名 | 入：零工作区依赖 | [打包](/reference/packaging) · `PackReader`、资源类别 |
+| `nana-packager` | 构建期打包、校验、签名、增量与平台产物 CLI | 入：package、app-icon；不随应用发布 | [打包](/reference/packaging) · `package` / `validate` / `keygen` 等命令 |
 
-## 5. 外围支撑 Crate（10 个）
+## 5. 开发与测试（2）
 
-| Crate | 一句话职责 | 归属主章 | 依赖方向 | 关键入口与源码锚点 | 只读核对命令 |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-charts`** | 图表模型：`ChartOption`、刻度、布局、命中与 GPU 标记数组 | [外围支撑](/learn/supporting-crates) | 入：仅 `core` + `bytemuck`；出：`runtime`、`diagram`、`nana-ui` | `ChartOption`（`option.rs:105`）、`ChartMarks`（`marks.rs:203`） | 查看 `crates/nana-ui-charts/Cargo.toml` |
-| **`nana-ui-diagram`** | 原生 Mermaid 图表引擎：34 种图表家族（`DiagramKind::ALL`）解析、布局与主题无关矢量显示列表 | [外围支撑](/learn/supporting-crates) | 入：`core`、`charts`；出：`runtime`（`rich-text` feature） | `DiagramKind`（`lib.rs:32`）、`DiagramScene`（`ir/mod.rs`）、`families/` | 查看 `crates/nana-ui-diagram/src/lib.rs` |
-| **`nana-diagnostics`** | `event!` / `metric!` / `fault!` / `span!` 宏与静态描述符 | [外围支撑](/learn/supporting-crates) | 入：零普通依赖；出：`core` 起整条产品线 | `event!`（`lib.rs:83`）、`framework.rs` 描述符表 | `rg "never renumber" crates/nana-diagnostics/src/framework.rs` |
-| **`nana-svg-raster`** | CPU 侧 SVG 栅格化（`resvg → pixmap`） | [外围支撑](/learn/supporting-crates) | 入：`resvg 0.48.1`；出：`nana-ui` | `rasterize_document`（`lib.rs:58`） | `rg "pub fn rasterize" crates/nana-svg-raster/src/lib.rs` |
-| **`nana-app-icon`** | 默认应用图标、PNG/ICO/ICNS 编码与 Windows PE 资源嵌入 | [外围支撑](/learn/supporting-crates) | 入：`platform`（optional）、`image`、`flate2`、`embed-resource` | `rasterize`（`mark.rs:8`） | `rg "feature" crates/nana-app-icon/Cargo.toml` |
-| **`nana-icons-tabler`** | 自动生成的 Tabler 矢量图标常量表（约 32.3 万行） | [外围支撑](/learn/supporting-crates) | 入：`core` 的图标类型；非 workspace member，由链接器按引用裁剪 | `*_ICON: IconData` 常量族 | 查看 `crates/nana-icons-tabler/src/lib.rs` 头部注释 |
-| **`nana-package`** | 打包契约运行时只读侧（解析 `package.json` 与 `.nrpack`） | [外围支撑](/learn/supporting-crates) | 入：纯 Rust（`blake3`、`ruzstd` 等）；出：`nana-ui` | `PackReader`（`pack/reader.rs:47`）、`ResourceClass`（`pack/mod.rs:30`） | 查看 `crates/nana-package/src/lib.rs` |
-| **`nana-packager`** | 打包构建侧 CLI（6 个子命令） | [外围支撑](/learn/supporting-crates) | 入：`nana-package`、`nana-app-icon`、C `zstd` 编码器；不随应用分发 | `Command` 枚举（`main.rs:32-38`） | `rg "enum Command" crates/nana-packager/src/main.rs` |
-| **`nana-ui-dev`** | 开发期热重载公共底座（release/dist 构建直接 `compile_error!`） | [外围支撑](/learn/supporting-crates) | 入：`ui`、`core`、可选 `devtools` / `sfc` | `ReloadRequest`（`lib.rs:46`）、编译期门禁（`lib.rs:22`） | `rg "compile_error" crates/nana-ui-dev/src/lib.rs` |
-| **`nana-ui-devtools`** | 开发期无头 Agent 自动化会话与离屏快照 | [外围支撑](/learn/supporting-crates) | 入：`core`、`platform`、`ui`、`scene`、`gpu` | `AgentSession`（`agent/session.rs:37`）、`RuntimeAgentSession`（`agent/runtime.rs:26`） | `rg "product-facing UI" crates/nana-ui-devtools/src/lib.rs` |
+| Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
+| --- | --- | --- | --- |
+| `nana-ui-dev` | 仅限 debug 的热重载监视与增量重编底座 | 入：ui、core；可选 sfc | [热重载](/reference/hot-reload) · `ReloadRequest`、模板热替换 |
+| `nana-ui-devtools` | 无头 Agent 会话、离屏截图、协议捕获与检查叠层 | 入：runtime；可选 renderer/headless/widgets/shell | [测试](/reference/testing) · `RuntimeAgentSession`、`HeadlessHost`、`InspectOverlay` |
 
 ## 覆盖统计
 
-上表五个分组合计 `5 + 4 + 2 + 4 + 10 = 25`，100% 覆盖 `crates/` 下的全部 25 个 crate（24 个工作区成员 + 独立 `nana-icons-tabler`）。
+五组分别为 `12 + 9 + 5 + 8 + 2 = 36`，100% 覆盖 `crates/` 下的全部 36 个 crate，即 35 个工作区成员与独立 `nana-icons-tabler`。
 
 ## 延伸阅读
 
-- [模块与分层](/learn/modules-and-layers)：25 个 crate 的依赖深度层级总表与 58 条工作区成员普通依赖边清单
-- [证据清单](/learn/evidence-checklist)：关键架构断言的只读核对命令与实跑读数
-- [架构学习总览](/learn/)：按学习路径组织的全部章节地图
+- [模块与分层](/learn/modules-and-layers)：完整普通依赖边与 Mermaid 主线图。
+- [合同与不变量](/learn/contracts-and-invariants)：这些模块共同守护的边界。
+- [证据清单](/learn/evidence-checklist)：用于复核当前源码树的只读命令。

@@ -287,18 +287,7 @@ impl UiWorld {
             .generation(effective_scope)
             .0;
         self.nodes.set_node_scope(id, effective_scope);
-        // The colour scope: this node's own overrides written over its
-        // parent's. Nested scopes are flattened here, once per resolve, so
-        // nothing downstream walks the chain.
-        let color_scope = {
-            let outer = parent.and(inherited.color_scope.as_ref());
-            match (self.record(id).style.color_overrides.as_ref(), outer) {
-                (None, outer) => outer.cloned(),
-                (Some(own), None) => Some(Arc::clone(own)),
-                (Some(own), Some(outer)) => Some(Arc::new(own.over(outer))),
-            }
-        };
-        let model = self.style_model_for_scope(doc, effective_scope, color_scope.as_deref());
+        let model = self.style_model_for_scope(doc, effective_scope);
         let (foreground, color, background, border_color) =
             self.palette_paint_colors(id, inherited_color, model);
         let local_paint = self.semantic_paint(id, &self.record(id).style);
@@ -369,20 +358,33 @@ impl UiWorld {
         } else {
             let mut slots = nana_ui_core::PaintColorSlots {
                 color: overlay_fg.map(nana_ui_core::PaintColor::srgb).or_else(|| {
-                    layout.paint_colors.color.or_else(|| {
-                        (!color_override)
+                    match layout.paint_colors.color {
+                        Some(nana_ui_core::PaintColor::ThemeRole { .. }) => {
+                            color.map(nana_ui_core::PaintColor::srgb)
+                        }
+                        Some(explicit) => Some(explicit),
+                        None => (!color_override)
                             .then_some(inherited.paint_colors.color)
-                            .flatten()
-                    })
+                            .flatten(),
+                    }
                 }),
                 // Backgrounds, borders, and outlines are non-inherited CSS
-                // properties. Keep their authoring-space values local to the
-                // node while the foreground and selection colors follow the
-                // existing inherited compatibility fields below.
+                // properties. Keep authored wide-gamut values intact, and
+                // keep `ThemeRole` slots synced with interaction overrides.
                 background: overlay_bg
                     .map(nana_ui_core::PaintColor::srgb)
-                    .or(layout.paint_colors.background),
-                border: layout.paint_colors.border,
+                    .or_else(|| match layout.paint_colors.background {
+                        Some(nana_ui_core::PaintColor::ThemeRole { .. }) => {
+                            background.map(nana_ui_core::PaintColor::srgb)
+                        }
+                        other => other,
+                    }),
+                border: match layout.paint_colors.border {
+                    Some(nana_ui_core::PaintColor::ThemeRole { .. }) => {
+                        border_color.map(nana_ui_core::PaintColor::srgb)
+                    }
+                    other => other,
+                },
                 border_top: layout.paint_colors.border_top,
                 border_right: layout.paint_colors.border_right,
                 border_bottom: layout.paint_colors.border_bottom,
@@ -396,6 +398,7 @@ impl UiWorld {
                     .paint_colors
                     .selection_color
                     .or(inherited.paint_colors.selection_color),
+                placeholder_color: layout.paint_colors.placeholder_color,
             };
             if slots.has_dynamic_theme() {
                 slots.resolve_theme(model);
@@ -444,7 +447,6 @@ impl UiWorld {
             inherited.ext.text_emphasis.clone()
         };
         let ext_same_base = inherited.ext.language == language
-            && inherited.ext.color_scope == color_scope
             && inherited.ext.theme_scope == effective_scope
             && inherited.ext.selection_background == selection_background
             && inherited.ext.selection_color == selection_color
@@ -486,7 +488,6 @@ impl UiWorld {
                 text_typography,
                 text_emphasis,
                 language,
-                color_scope,
                 theme_scope: effective_scope,
             }
             .into()
@@ -688,205 +689,37 @@ impl UiWorld {
 }
 
 impl UiWorld {
-    /// Resolve a node's design intent into the layout box the pipeline reads.
-    ///
-    /// Returns the resolved layout and whether producing it had to copy the
-    /// authored one. A node whose intent already matches what it authored —
-    /// and every node with no intent at all — keeps sharing the same `Arc`.
-    pub(crate) fn resolve_layout_intent(
+    /// The layout the pipeline reads for `id` with effective style `style`,
+    /// and whether it is a copy: its theme expressions resolved against the
+    /// installed theme, then a locale's direction. A node with neither keeps
+    /// sharing its effective `Arc`.
+    fn node_layout(
+        &self,
+        id: StableNodeId,
         style: &NodeStyle,
-        tokens: IntentTokens,
     ) -> (Arc<nana_ui_core::LayoutStyle>, bool) {
-        let IntentTokens {
-            metrics,
-            typography,
-            spacing,
-            shape,
-        } = tokens;
-        let font_size = style.type_role.map(|role| typography.size(role));
-        let font_weight = style.type_weight.map(|weight| typography.weight(weight));
-        let gap = style
-            .gap_step
-            .map(|step| nana_ui_core::LengthSpec::Px(spacing.resolve(step)));
-        let padding = style.padding_step.map(|[x, y]| {
-            (
-                nana_ui_core::LengthSpec::Px(spacing.resolve(x)),
-                nana_ui_core::LengthSpec::Px(spacing.resolve(y)),
-            )
-        });
-        // A step the node names wins over the one its component's shape
-        // role takes from the installed recipe.
-        let radius = style
-            .radius
-            .or_else(|| style.shape.map(|role| shape.tier(role)))
-            .map(|tier| tier.resolve(metrics));
-        let corners = style.corner_radii.map(|tiers| {
-            tiers.map(|tier| {
-                nana_ui_core::LengthSpec::Px(tier.map_or(0.0, |tier| tier.resolve(metrics)))
-            })
-        });
-        let control = style.control_height.map(|height| {
-            (
-                matches!(height, nana_ui_core::ControlHeight::Exact(_)),
-                nana_ui_core::LengthSpec::Px(height.resolve(metrics)),
-            )
-        });
-        let padding_x = style
-            .control_padding_x
-            .map(|padding| nana_ui_core::LengthSpec::Px(padding.resolve(metrics)));
-        let padding_y = style
-            .control_padding_y
-            .map(|padding| nana_ui_core::LengthSpec::Px(padding.resolve(metrics)));
-        let surface = style.surface_padding.map(|padding| {
-            (
-                nana_ui_core::LengthSpec::Px(padding.resolve_x(metrics)),
-                padding.resolve_y(metrics).map(nana_ui_core::LengthSpec::Px),
-            )
-        });
-        // A square is the box a control has when nothing else says. An axis
-        // whose length the author wrote is the author's: holding it open at
-        // the square's minimum turned a 22px icon button back into a 28px
-        // one (a CSS box keeps its size over `Select`'s and `Switch`'s size
-        // steps the same way).
-        let square = style
-            .square
-            .map(|size| nana_ui_core::LengthSpec::Px(size.resolve(metrics)));
-        let authored = |extent: Option<nana_ui_core::LengthSpec>| {
-            extent.is_some_and(nana_ui_core::LengthSpec::is_definite_declared)
-        };
-        let square_width = square.filter(|_| !authored(style.layout.width));
-        let square_height = square.filter(|_| !authored(style.layout.height));
-        // CSS `aspect-ratio` fills an automatic height from a definite width;
-        // it does not shrink `width:auto` from a definite height. A control
-        // that names Exact height and a ratio still has to resolve the inline
-        // size here, or a spent `width` from the last project would stick.
-        let aspect_width = style.control_height.and_then(|height| {
-            if !matches!(height, nana_ui_core::ControlHeight::Exact(_))
-                || style.layout.width.is_some()
-            {
-                return None;
-            }
-            let ratio = style.layout.aspect_ratio?;
-            if !ratio.is_finite() || ratio <= 0.0 {
-                return None;
-            }
-            Some(nana_ui_core::LengthSpec::Px(
-                height.resolve(metrics) * ratio,
-            ))
-        });
-        let radius_settled = radius.is_none_or(|value| style.layout.border_radius == Some(value));
-        let corners_settled =
-            corners.is_none_or(|value| style.layout.paint.border_radii == Some(value));
-        let padding_x_settled = padding_x.is_none_or(|length| {
-            style.layout.padding_left == Some(length) && style.layout.padding_right == Some(length)
-        });
-        let padding_y_settled = padding_y.is_none_or(|length| {
-            style.layout.padding_top == Some(length) && style.layout.padding_bottom == Some(length)
-        });
-        let surface_settled = surface.is_none_or(|(x, y)| {
-            let horizontal = style.layout.padding.is_some()
-                || (style.layout.padding_left == Some(x) && style.layout.padding_right == Some(x));
-            let vertical = y.is_none_or(|y| {
-                style.layout.padding.is_some()
-                    || (style.layout.padding_top == Some(y)
-                        && style.layout.padding_bottom == Some(y))
-            });
-            horizontal && vertical
-        });
-        let square_settled = square_width
-            .is_none_or(|length| style.layout.min_width == Some(length))
-            && square_height.is_none_or(|length| style.layout.min_height == Some(length));
-        let control_settled = control.is_none_or(|(exact, length)| {
-            if exact {
-                style.layout.height == Some(length)
+        let mut resolved = Arc::clone(&style.layout);
+        let mut copied = false;
+        if !style.layout.theme.is_empty() {
+            let before = Arc::clone(&resolved);
+            style
+                .layout
+                .theme
+                .apply(Arc::make_mut(&mut resolved), self.node_theme(id));
+            if *before == *resolved {
+                resolved = before;
             } else {
-                style.layout.min_height == Some(length)
+                copied = true;
             }
-        });
-        let aspect_width_settled =
-            aspect_width.is_none_or(|length| style.layout.width == Some(length));
-        let type_settled = font_size.is_none_or(|size| style.layout.font_size == Some(size))
-            && font_weight.is_none_or(|weight| style.layout.font_weight == Some(weight));
-        let gap_settled = gap.is_none_or(|length| style.layout.gap == Some(length));
-        let padding_settled = padding.is_none_or(|(x, y)| {
-            style.layout.padding_left == Some(x)
-                && style.layout.padding_right == Some(x)
-                && style.layout.padding_top == Some(y)
-                && style.layout.padding_bottom == Some(y)
-        });
-        if radius_settled
-            && corners_settled
-            && control_settled
-            && padding_x_settled
-            && padding_y_settled
-            && surface_settled
-            && square_settled
-            && aspect_width_settled
-            && type_settled
-            && gap_settled
-            && padding_settled
+        }
+        // A locale's direction, where the node names none (Issue #269).
+        if resolved.dir.is_none()
+            && let Some(direction) = self.locale_direction(id)
         {
-            return (Arc::clone(&style.layout), false);
+            Arc::make_mut(&mut resolved).dir = Some(direction);
+            copied = true;
         }
-        let mut layout = Arc::clone(&style.layout);
-        let target = Arc::make_mut(&mut layout);
-        if let Some(value) = radius {
-            target.border_radius = Some(value);
-        }
-        if let Some(value) = corners {
-            target.paint.border_radii = Some(value);
-        }
-        if let Some((exact, length)) = control {
-            if exact {
-                target.height = Some(length);
-            } else {
-                target.min_height = Some(length);
-            }
-        }
-        if let Some(length) = padding_x {
-            target.padding_left = Some(length);
-            target.padding_right = Some(length);
-        }
-        if let Some(length) = padding_y {
-            target.padding_top = Some(length);
-            target.padding_bottom = Some(length);
-        }
-        if let Some((x, y)) = surface
-            && target.padding.is_none()
-        {
-            target.padding_left.get_or_insert(x);
-            target.padding_right.get_or_insert(x);
-            if let Some(y) = y {
-                target.padding_top.get_or_insert(y);
-                target.padding_bottom.get_or_insert(y);
-            }
-        }
-        if let Some(length) = square_width {
-            target.min_width = Some(length);
-        }
-        if let Some(length) = square_height {
-            target.min_height = Some(length);
-        }
-        if let Some(length) = aspect_width {
-            target.width = Some(length);
-        }
-        if let Some(size) = font_size {
-            target.font_size = Some(size);
-        }
-        if let Some(weight) = font_weight {
-            target.font_weight = Some(weight);
-        }
-        if let Some(length) = gap {
-            target.gap = Some(length);
-        }
-        if let Some((x, y)) = padding {
-            target.padding = None;
-            target.padding_left = Some(x);
-            target.padding_right = Some(x);
-            target.padding_top = Some(y);
-            target.padding_bottom = Some(y);
-        }
-        (layout, true)
+        (resolved, copied)
     }
 
     /// Replace `layout` with an equal one written recently, if any.
@@ -935,7 +768,7 @@ impl UiWorld {
             }
         };
         let resolved = self.resolve_node_layout(id, &style);
-        let depends_on_viewport = resolved.depends_on_viewport();
+        let depends_on_viewport = super::presence::style_depends_on_viewport(&resolved);
         if style_declares_intent(&style) {
             self.invalidation.intent_nodes.insert(id);
         } else {
@@ -945,45 +778,12 @@ impl UiWorld {
         let record = self.record_mut(id);
         record.style = style;
         let previous = std::mem::replace(&mut record.resolved_layout, resolved);
-        record.layout_depends_on_viewport = depends_on_viewport;
+        record.style_depends_on_viewport = depends_on_viewport;
         let next = Arc::clone(&self.record(id).resolved_layout);
         self.note_layout_anchor_change(id, &previous, &next);
         self.refresh_block_extent_reads(id);
         self.recompute_node_theme_deps(id);
         self.note_layout_source_change();
-    }
-
-    /// The layout the pipeline reads for `id` with effective style `style`,
-    /// and whether it is a copy: its design intent resolved against the
-    /// installed metrics, then a locale's direction. A node with neither
-    /// keeps sharing its effective `Arc`.
-    fn node_layout(
-        &self,
-        id: StableNodeId,
-        style: &NodeStyle,
-    ) -> (Arc<nana_ui_core::LayoutStyle>, bool) {
-        let (mut resolved, mut copied) =
-            Self::resolve_layout_intent(style, self.intent_tokens_for(id));
-        if !style.layout.theme.is_empty() {
-            let before = Arc::clone(&resolved);
-            style
-                .layout
-                .theme
-                .apply(Arc::make_mut(&mut resolved), self.node_theme(id));
-            if *before == *resolved {
-                resolved = before;
-            } else {
-                copied = true;
-            }
-        }
-        // A locale's direction, where the node names none (Issue #269).
-        if resolved.dir.is_none()
-            && let Some(direction) = self.locale_direction(id)
-        {
-            Arc::make_mut(&mut resolved).dir = Some(direction);
-            copied = true;
-        }
-        (resolved, copied)
     }
 
     /// [`Self::node_layout`], shared with an equal layout written recently.
@@ -1083,18 +883,6 @@ impl UiWorld {
         mix.resolve(model).as_rgba_array()
     }
 
-    /// The installed style model under `scope`: what a node in that colour
-    /// scope reads every role from. No scope is the installed model itself.
-    pub(crate) fn scoped_style_model(
-        &self,
-        scope: Option<&nana_ui_core::ColorOverrides>,
-    ) -> StyleModelRef {
-        match scope {
-            Some(scope) => self.invalidation.style_model.with_color_overrides(scope),
-            None => self.invalidation.style_model,
-        }
-    }
-
     pub(super) fn logical_palette_paint_colors(
         &self,
         id: StableNodeId,
@@ -1115,9 +903,10 @@ impl UiWorld {
             .map(|parent| self.record(parent).resolved.0.foreground)
             .unwrap_or(SemanticColorRole::Text);
         let foreground = paint.foreground.unwrap_or(inherited_foreground);
-        let color = layout
-            .paint_colors
-            .color
+        let explicit = |slot: Option<nana_ui_core::PaintColor>| {
+            slot.filter(|c| !matches!(c, nana_ui_core::PaintColor::ThemeRole { .. }))
+        };
+        let color = explicit(layout.paint_colors.color)
             .map(|c| c.resolve_srgb(model))
             .or_else(|| paint.foreground_mix.map(|mix| self.theme_mix(model, mix)))
             .or_else(|| {
@@ -1127,17 +916,25 @@ impl UiWorld {
                     .or(inherited_color)
                     .or_else(|| Some(self.theme_color(model, foreground)))
             });
-        let background = layout
-            .paint_colors
-            .background
+        let background = explicit(layout.paint_colors.background)
             .map(|c| c.resolve_srgb(model))
             .or_else(|| paint.background_mix.map(|mix| self.theme_mix(model, mix)))
             .or_else(|| paint.background.map(|role| self.theme_color(model, role)));
-        let border_color = layout
-            .paint_colors
-            .border
+        let border_color = explicit(layout.paint_colors.border)
             .map(|c| c.resolve_srgb(model))
-            .or_else(|| layout.resolved_border_color())
+            .or_else(|| {
+                let slots = &*layout.paint_colors;
+                [
+                    slots.border_top,
+                    slots.border_right,
+                    slots.border_bottom,
+                    slots.border_left,
+                ]
+                .into_iter()
+                .flatten()
+                .map(|c| c.resolve_srgb(model))
+                .next()
+            })
             .or_else(|| paint.border_mix.map(|mix| self.theme_mix(model, mix)))
             .or_else(|| paint.border.map(|role| self.theme_color(model, role)));
         (foreground, color, background, border_color)
@@ -1188,19 +985,17 @@ impl UiWorld {
 }
 
 impl UiWorld {
-    /// `id`'s [`crate::NodeStyle::ring`] or explicit `paint_colors.outline`.
+    /// `id`'s `paint_colors.outline` (authored or `ThemeRole` ring).
     pub(super) fn palette_ring_color(
         &self,
         id: StableNodeId,
         model: StyleModelRef,
     ) -> Option<[f32; 4]> {
-        let record = self.record(id);
-        record
+        self.record(id)
             .resolved_layout
             .paint_colors
             .outline
             .map(|c| c.resolve_srgb(model))
-            .or_else(|| record.style.ring.map(|role| self.theme_color(model, role)))
     }
 
     pub(super) fn inherited_palette_color(
@@ -1254,11 +1049,10 @@ impl UiWorld {
         if let Some(secondary) = own_paint.foreground_secondary {
             return secondary;
         }
-        if own.color_overrides.is_some()
-            || own
-                .theme_patch
-                .as_ref()
-                .is_some_and(|p| p.colors.is_some() || p.accent.is_some() || p.appearance.is_some())
+        if own
+            .theme_patch
+            .as_ref()
+            .is_some_and(|p| p.colors.is_some() || p.accent.is_some() || p.appearance.is_some())
             || own.layout.paint_colors.background.is_some()
             || own_paint.background.is_some()
             || own_paint.background_mix.is_some()
@@ -1272,10 +1066,10 @@ impl UiWorld {
             if let Some(secondary) = paint.foreground_secondary {
                 return secondary;
             }
-            if local.color_overrides.is_some()
-                || local.theme_patch.as_ref().is_some_and(|p| {
-                    p.colors.is_some() || p.accent.is_some() || p.appearance.is_some()
-                })
+            if local
+                .theme_patch
+                .as_ref()
+                .is_some_and(|p| p.colors.is_some() || p.accent.is_some() || p.appearance.is_some())
                 || local.layout.paint_colors.background.is_some()
                 || paint.background.is_some()
                 || paint.background_mix.is_some()
@@ -1294,10 +1088,14 @@ impl UiWorld {
         id: StableNodeId,
         local: &NodeStyle,
     ) -> crate::SemanticPaint {
+        let role_of = |slot: Option<nana_ui_core::PaintColor>| match slot {
+            Some(nana_ui_core::PaintColor::ThemeRole { role }) => Some(role),
+            _ => None,
+        };
         let mut paint = crate::SemanticPaint {
-            foreground: local.foreground,
-            background: local.background,
-            border: local.border,
+            foreground: role_of(local.layout.paint_colors.color),
+            background: role_of(local.layout.paint_colors.background),
+            border: role_of(local.layout.paint_colors.border),
             ..crate::SemanticPaint::default()
         }
         .overlay(local.interaction.base);
@@ -1418,6 +1216,41 @@ impl UiWorld {
                 DirtyMask::RENDER
             },
         );
+    }
+
+    /// Synchronizes hit-test state after a node's active [`NodePainter`]
+    /// changed via restyle or `SetPainter`.
+    ///
+    /// Outline-hit painters (`hit_painted_outline() == true`) require
+    /// rebuilding cached paint recordings inside the hit index, so they dirty
+    /// `DirtyMask::INPUT`. Visual-only painters leave hit geometry untouched and
+    /// refresh `HitEntry::painter` in place without bumping `region_epoch` or
+    /// triggering native window input region rebuilds.
+    pub(super) fn sync_painter_change(&mut self, id: StableNodeId, previous_outline: bool) {
+        let next = self.node_painter(id).cloned();
+        if next.is_none() {
+            self.invalidation.paint_recordings.get_mut().remove(&id);
+        }
+        let next_outline = next
+            .as_ref()
+            .is_some_and(|painter| painter.painter().hit_painted_outline());
+        if previous_outline || next_outline {
+            // The hit index entry holds the outline recording (Issue #217).
+            self.mark(id, DirtyMask::INPUT);
+        } else {
+            let document = self.record(id).document;
+            let replacement = next.map(|painter| {
+                Arc::new(super::PainterHit {
+                    painter,
+                    recording: None,
+                })
+            });
+            if let Some(index) = self.hit_index.hit_test_index.get_mut(&document)
+                && let Some(hit) = index.entries.get_mut(&id)
+            {
+                hit.entry.painter = replacement;
+            }
+        }
     }
 
     pub(super) fn mark_interaction_style(&mut self, id: StableNodeId) {
@@ -1653,7 +1486,6 @@ impl UiWorld {
         );
         let dialog_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG)
             || token_layout_changed;
-        let toast_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_TOAST);
         let shape_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE);
         let menu_changed = changed.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_MENU);
         self.invalidation.style_model = next.style_model();
@@ -1680,24 +1512,14 @@ impl UiWorld {
                 .union(nana_ui_core::ThemeDependencyMask::METRICS)
                 .union(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE),
         ) {
-            let modal_painted = self
+            let widget_painted = self
                 .invalidation
-                .modal_surface_recordings
+                .widget_paint_recordings
                 .get_mut()
                 .keys()
                 .copied()
                 .collect::<Vec<_>>();
-            for id in modal_painted {
-                self.mark_repaint(id);
-            }
-            let xy_pad_painted = self
-                .invalidation
-                .xy_pad_backdrop_recordings
-                .get_mut()
-                .keys()
-                .copied()
-                .collect::<Vec<_>>();
-            for id in xy_pad_painted {
+            for id in widget_painted {
                 self.mark_repaint(id);
             }
         }
@@ -1721,46 +1543,15 @@ impl UiWorld {
         let mut work = ThemeWorkCounters::default();
         let mut modal_frames = Vec::new();
         let mut part_readers = Vec::new();
-        for &id in &ids {
-            let dep = self.nodes.theme_dependency(id);
-            if dep.intersects(changed) {
-                let hit = dep.intersection(changed);
-                work.theme_revision_candidates += 1;
-                if hit.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_ANY) {
-                    work.component_recipe_nodes_invalidated += 1;
-                }
-                self.invalidation
-                    .theme_state
-                    .pending_theme_eval
-                    .entry(id)
-                    .and_modify(|prev| *prev = prev.union(hit))
-                    .or_insert(hit);
-                self.mark(id, DirtyMask::STYLE);
-            } else {
-                work.theme_dependency_skipped += 1;
-            }
-            if dialog_changed
-                && (self
-                    .widget_visual_as::<crate::ModalFrameVisual>(id)
-                    .is_some()
-                    || self
-                        .widget_visual_as::<crate::EmptyStateVisual>(id)
-                        .is_some())
-            {
-                modal_frames.push(id);
-            }
-            if token_layout_changed || toast_changed {
-                let widget_visual = self.nodes.widget_visual(id);
-                if (token_layout_changed
-                    && widget_visual.is_some_and(|w| w.visual_parts_read_theme()))
-                    || (toast_changed
-                        && widget_visual
-                            .is_some_and(|w| w.downcast_ref::<crate::ToastVisual>().is_some()))
-                {
-                    part_readers.push(id);
-                }
-            }
-        }
+        self.collect_theme_visual_layout_invalidations(
+            &ids,
+            changed,
+            dialog_changed,
+            token_layout_changed,
+            &mut work,
+            &mut modal_frames,
+            &mut part_readers,
+        );
         if !ids.is_empty() {
             work.record_allocation(1, ids.len().saturating_mul(size_of::<StableNodeId>()));
         }
@@ -1804,6 +1595,98 @@ impl UiWorld {
         }
         work.record_layout_invalidation(modal_frames.len() + part_readers.len());
         self.record_theme_work(work);
+        self.apply_theme_visual_layout_invalidations(modal_frames, part_readers);
+        let seeds = (self.invalidation.layout_seeds_created - seeds_before) as usize;
+        let identity = self.invalidation.theme.identity();
+        self.record_theme_invalidation(
+            crate::world::theme_inspect::ThemeInvalidationTrigger::RootTheme {
+                theme_id: identity.id,
+                generation: identity.generation,
+            },
+            changed,
+            &work,
+            seeds,
+            false,
+        );
+        let counts = &mut self.invalidation.counters.pending_drain_counts;
+        if intent_relevant {
+            counts.theme_to_layout_seeds += seeds;
+            counts.theme_metric_dependents_invalidated += dependents;
+        } else {
+            counts.theme_palette_layout_invalidations += seeds;
+        }
+    }
+
+    pub(in crate::world) fn collect_visual_theme_layout_reader(
+        &self,
+        id: StableNodeId,
+        dialog_changed: bool,
+        token_layout_changed: bool,
+        part_mask: nana_ui_core::ThemeDependencyMask,
+        modal_frames: &mut Vec<StableNodeId>,
+        part_readers: &mut Vec<StableNodeId>,
+    ) {
+        let Some(widget_visual) = self.nodes.widget_visual(id) else {
+            return;
+        };
+        let visual_mask = widget_visual.layout_theme_invalidation_mask();
+        if dialog_changed
+            && visual_mask.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG)
+        {
+            modal_frames.push(id);
+        }
+        if (token_layout_changed && widget_visual.visual_parts_read_theme())
+            || visual_mask.intersects(part_mask)
+        {
+            part_readers.push(id);
+        }
+    }
+
+    fn collect_theme_visual_layout_invalidations(
+        &mut self,
+        ids: &[StableNodeId],
+        changed: nana_ui_core::ThemeDependencyMask,
+        dialog_changed: bool,
+        token_layout_changed: bool,
+        work: &mut ThemeWorkCounters,
+        modal_frames: &mut Vec<StableNodeId>,
+        part_readers: &mut Vec<StableNodeId>,
+    ) {
+        let part_mask = changed.difference(nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG);
+        for &id in ids {
+            let dep = self.nodes.theme_dependency(id);
+            if dep.intersects(changed) {
+                let hit = dep.intersection(changed);
+                work.theme_revision_candidates += 1;
+                if hit.intersects(nana_ui_core::ThemeDependencyMask::RECIPE_ANY) {
+                    work.component_recipe_nodes_invalidated += 1;
+                }
+                self.invalidation
+                    .theme_state
+                    .pending_theme_eval
+                    .entry(id)
+                    .and_modify(|prev| *prev = prev.union(hit))
+                    .or_insert(hit);
+                self.mark(id, DirtyMask::STYLE);
+            } else {
+                work.theme_dependency_skipped += 1;
+            }
+            self.collect_visual_theme_layout_reader(
+                id,
+                dialog_changed,
+                token_layout_changed,
+                part_mask,
+                modal_frames,
+                part_readers,
+            );
+        }
+    }
+
+    pub(in crate::world) fn apply_theme_visual_layout_invalidations(
+        &mut self,
+        modal_frames: Vec<StableNodeId>,
+        part_readers: Vec<StableNodeId>,
+    ) {
         for id in modal_frames {
             self.nodes
                 .invalidate_text(id, crate::text_node::TextDirty::CONSTRAINT);
@@ -1839,25 +1722,6 @@ impl UiWorld {
                 ),
             );
         }
-        let seeds = (self.invalidation.layout_seeds_created - seeds_before) as usize;
-        let identity = self.invalidation.theme.identity();
-        self.record_theme_invalidation(
-            crate::world::theme_inspect::ThemeInvalidationTrigger::RootTheme {
-                theme_id: identity.id,
-                generation: identity.generation,
-            },
-            changed,
-            &work,
-            seeds,
-            false,
-        );
-        let counts = &mut self.invalidation.counters.pending_drain_counts;
-        if intent_relevant {
-            counts.theme_to_layout_seeds += seeds;
-            counts.theme_metric_dependents_invalidated += dependents;
-        } else {
-            counts.theme_palette_layout_invalidations += seeds;
-        }
     }
 
     pub(crate) fn recompute_node_theme_deps(&mut self, id: StableNodeId) {
@@ -1867,7 +1731,7 @@ impl UiWorld {
         };
         let mut mask = ThemeDependencyMask::NONE;
         if record.hierarchy.parent.is_none() {
-            if record.style.foreground.is_none()
+            if record.style.layout.paint_colors.color.is_none()
                 && record.style.interaction.base.foreground.is_none()
                 && record.style.interaction.base.foreground_mix.is_none()
                 && record.resolved_layout.paint_colors.color.is_none()
@@ -1883,18 +1747,7 @@ impl UiWorld {
                 mask = mask.union(ThemeDependencyMask::TYPOGRAPHY_SHAPE);
             }
         }
-        for role in [
-            record.style.foreground,
-            record.style.background,
-            record.style.border,
-            record.style.ring,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            mask = mask.union(ThemeDependencyMask::for_color_role(role));
-        }
-        if record.style.ring.is_some()
+        if record.style.layout.paint_colors.outline.is_some()
             || record.style.layout.paint.elevation.is_some()
             || record.resolved_layout.paint.elevation.is_some()
             || record.interaction.focusable
@@ -1935,31 +1788,7 @@ impl UiWorld {
             });
         }
         mask = mask.union(record.style.layout.theme.dependency_mask());
-        if record.style.type_role.is_some() {
-            mask = mask.union(ThemeDependencyMask::TYPOGRAPHY_LAYOUT);
-        }
-        if record.style.type_weight.is_some() {
-            mask = mask.union(ThemeDependencyMask::TYPOGRAPHY_SHAPE);
-        }
-        if record.style.gap_step.is_some()
-            || record.style.padding_step.is_some()
-            || record.style.radius.is_some()
-            || record.style.corner_radii.is_some()
-            || record.style.control_height.is_some()
-            || record.style.control_padding_x.is_some()
-            || record.style.control_padding_y.is_some()
-            || record.style.surface_padding.is_some()
-            || record.style.square.is_some()
-        {
-            mask = mask.union(ThemeDependencyMask::METRICS);
-        }
-        if record.style.shape.is_some() {
-            mask =
-                mask.union(ThemeDependencyMask::METRICS.union(ThemeDependencyMask::RECIPE_SHAPE));
-        }
-        if record.style.radius.is_some()
-            || record.style.corner_radii.is_some()
-            || record.style.shape.is_some()
+        if record.style.layout.theme.has_radius()
             || record
                 .resolved_layout
                 .border_radius
@@ -1994,18 +1823,8 @@ impl UiWorld {
         if let Some(visual) = self.nodes.widget_visual(id) {
             mask = mask.union(visual.theme_dependency_mask());
         }
-        if self
-            .nodes
-            .custom_render(id)
-            .is_some_and(|c| c.renders(crate::CHART_RENDERER))
-        {
-            mask = mask.union(
-                ThemeDependencyMask::CHART
-                    .union(ThemeDependencyMask::PALETTE)
-                    .union(ThemeDependencyMask::ACCENT)
-                    .union(ThemeDependencyMask::TYPOGRAPHY_LAYOUT)
-                    .union(ThemeDependencyMask::TYPOGRAPHY_SHAPE),
-            );
+        if let Some(custom) = self.nodes.custom_render(id) {
+            mask = mask.union(custom.theme_dependency());
         }
         if record.style.painter.is_some()
             || (!self.invalidation.painter_overrides.is_empty()
@@ -2037,15 +1856,10 @@ impl UiWorld {
         if self.node_painter(id).is_some() {
             return true;
         }
-        if theme_change.intersects(
-            nana_ui_core::ThemeDependencyMask::CHART
-                .union(nana_ui_core::ThemeDependencyMask::PALETTE)
-                .union(nana_ui_core::ThemeDependencyMask::ACCENT)
-                .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY),
-        ) && self
+        if self
             .nodes
             .custom_render(id)
-            .is_some_and(|c| c.renders(crate::CHART_RENDERER))
+            .is_some_and(|c| theme_change.intersects(c.theme_dependency()))
         {
             return true;
         }
@@ -2069,9 +1883,7 @@ impl UiWorld {
         }
         let doc = record.document;
         if theme_change.intersects(nana_ui_core::ThemeDependencyMask::EFFECT) {
-            let rounded = record.style.radius.is_some()
-                || record.style.corner_radii.is_some()
-                || record.style.shape.is_some()
+            let rounded = record.style.layout.theme.has_radius()
                 || record
                     .resolved_layout
                     .border_radius
@@ -2198,7 +2010,7 @@ impl UiWorld {
         [color, background, border]
     }
 
-    pub(super) fn has_active_hover_track(&self, target: StableNodeId) -> bool {
+    pub(crate) fn has_active_hover_track(&self, target: StableNodeId) -> bool {
         [
             crate::component_animation_kinds::HOVER,
             crate::component_animation_kinds::HOVER_FOREGROUND,
@@ -2396,51 +2208,17 @@ impl NodeStyleInterner {
 fn same_style_on_one_layout(kept: &NodeStyle, style: &NodeStyle) -> bool {
     let NodeStyle {
         layout,
-        foreground,
-        background,
-        border,
-        ring,
-        radius,
-        corner_radii,
-        shape,
-        control_height,
-        control_padding_x,
-        control_padding_y,
-        surface_padding,
-        square,
-        type_role,
-        type_weight,
-        gap_step,
-        padding_step,
         interaction,
         text_horizontal_alignment,
         text_vertical_alignment,
         painter,
-        color_overrides,
         theme_patch,
     } = kept;
     Arc::ptr_eq(layout, &style.layout)
-        && *foreground == style.foreground
-        && *background == style.background
-        && *border == style.border
-        && *ring == style.ring
-        && *radius == style.radius
-        && *corner_radii == style.corner_radii
-        && *shape == style.shape
-        && *control_height == style.control_height
-        && *control_padding_x == style.control_padding_x
-        && *control_padding_y == style.control_padding_y
-        && *surface_padding == style.surface_padding
-        && *square == style.square
-        && *type_role == style.type_role
-        && *type_weight == style.type_weight
-        && *gap_step == style.gap_step
-        && *padding_step == style.padding_step
         && *interaction == style.interaction
         && *text_horizontal_alignment == style.text_horizontal_alignment
         && *text_vertical_alignment == style.text_vertical_alignment
         && *painter == style.painter
-        && *color_overrides == style.color_overrides
         && *theme_patch == style.theme_patch
 }
 
@@ -2796,26 +2574,6 @@ fn scaled_line_height(
 /// radius tier, a control height or padding step, a surface inset, a square.
 /// What design intent resolves against: the installed metrics, type scale,
 /// spacing scale and shape recipe.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct IntentTokens {
-    pub(crate) metrics: nana_ui_core::ThemeMetrics,
-    pub(crate) typography: nana_ui_core::TypographyTokens,
-    pub(crate) spacing: nana_ui_core::SpacingTokens,
-    pub(crate) shape: nana_ui_core::ShapeRecipe,
-}
-
-impl UiWorld {
-    pub(crate) fn intent_tokens_for(&self, id: StableNodeId) -> IntentTokens {
-        let theme = self.node_theme(id);
-        IntentTokens {
-            metrics: theme.metrics(),
-            typography: theme.typography(),
-            spacing: theme.spacing(),
-            shape: *theme.recipes().shape(),
-        }
-    }
-}
-
 fn semantic_paint_dependency_mask(
     paint: &crate::SemanticPaint,
 ) -> nana_ui_core::ThemeDependencyMask {
@@ -2866,16 +2624,4 @@ fn hit_relevant_style_changed(
 
 fn style_declares_intent(style: &NodeStyle) -> bool {
     !style.layout.theme.is_empty()
-        || style.type_role.is_some()
-        || style.type_weight.is_some()
-        || style.gap_step.is_some()
-        || style.padding_step.is_some()
-        || style.radius.is_some()
-        || style.corner_radii.is_some()
-        || style.shape.is_some()
-        || style.control_height.is_some()
-        || style.control_padding_x.is_some()
-        || style.control_padding_y.is_some()
-        || style.surface_padding.is_some()
-        || style.square.is_some()
 }

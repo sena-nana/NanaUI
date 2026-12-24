@@ -1,0 +1,42 @@
+{
+  "id": "T-P24",
+  "title": "absolute 自动宽度按内容收缩；两侧 inset 才拉伸（Chromium 156 实测）",
+  "status": "pass",
+  "viewport": [400, 300],
+  "tolerance_px": 0.5,
+  "tree": { "id": "root", "style": "position:relative;width:200px;height:100px", "children": [
+    { "id": "shrink", "style": "position:absolute;left:0;top:0", "children": [
+      { "id": "c1", "style": "width:50px;height:20px" }
+    ] },
+    { "id": "right", "style": "position:absolute;right:0;top:0", "children": [
+      { "id": "c2", "style": "width:50px;height:20px" }
+    ] },
+    { "id": "static", "style": "position:absolute;", "children": [
+      { "id": "c3", "style": "width:50px;height:20px" }
+    ] },
+    { "id": "both", "style": "position:absolute;left:10px;right:10px;top:0", "children": [
+      { "id": "c4", "style": "width:50px;height:20px" }
+    ] },
+    { "id": "capped", "style": "position:absolute;left:120px;top:0;padding:5px", "children": [
+      { "id": "c5", "style": "width:30px;height:10px" }
+    ] },
+    { "id": "min", "style": "position:absolute;left:0;top:0;min-width:50%", "children": [
+      { "id": "c6", "style": "width:50px;height:20px" }
+    ] }
+  ] },
+  "expected": [
+    { "id": "root", "x": 0, "y": 0, "w": 200, "h": 100 },
+    { "id": "shrink", "x": 0, "y": 0, "w": 50, "h": 20 },
+    { "id": "c1", "x": 0, "y": 0, "w": 50, "h": 20 },
+    { "id": "right", "x": 150, "y": 0, "w": 50, "h": 20 },
+    { "id": "c2", "x": 150, "y": 0, "w": 50, "h": 20 },
+    { "id": "static", "x": 0, "y": 0, "w": 50, "h": 20 },
+    { "id": "c3", "x": 0, "y": 0, "w": 50, "h": 20 },
+    { "id": "both", "x": 10, "y": 0, "w": 180, "h": 20 },
+    { "id": "c4", "x": 10, "y": 0, "w": 50, "h": 20 },
+    { "id": "capped", "x": 120, "y": 0, "w": 40, "h": 20 },
+    { "id": "c5", "x": 125, "y": 5, "w": 30, "h": 10 },
+    { "id": "min", "x": 0, "y": 0, "w": 100, "h": 20 },
+    { "id": "c6", "x": 0, "y": 0, "w": 50, "h": 20 }
+  ]
+}

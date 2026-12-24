@@ -3,7 +3,7 @@
 use nana_ui_core::shared::Shared;
 use nana_ui_core::{
     DisplaySpec, FlexDirection, GridAutoFlow, GridLine, GridRepeatAuto, GridTemplateAreas,
-    GridTrack, GridTrackListUnsupported, StyleOp,
+    GridTrack, StyleOp,
 };
 
 use crate::properties::{CompileContext, DeclState};
@@ -22,7 +22,7 @@ pub enum GridTrackListParse {
     Tracks(Vec<GridTrack>),
     RepeatAuto(GridRepeatAuto),
     Subgrid,
-    Unsupported(GridTrackListUnsupported),
+    Unsupported(nana_ui_core::GridTrackListUnsupported),
     Invalid,
 }
 
@@ -118,7 +118,7 @@ fn compile_grid_template(
             } else {
                 state.grid_has_rows = !tracks.is_empty();
             }
-            let mut ops = set_axis_ops(columns, Some(tracks), None, None, false, line_names);
+            let mut ops = set_axis_ops(columns, Some(tracks), None, false, line_names);
             ensure_grid_display_and_dir(state, &mut ops);
             Ok(ops)
         }
@@ -130,14 +130,7 @@ fn compile_grid_template(
             } else {
                 state.grid_has_rows = true;
             }
-            let mut ops = set_axis_ops(
-                columns,
-                None,
-                None,
-                Some(Shared::new(rep)),
-                false,
-                line_names,
-            );
+            let mut ops = set_axis_ops(columns, None, Some(Shared::new(rep)), false, line_names);
             ensure_grid_display_and_dir(state, &mut ops);
             Ok(ops)
         }
@@ -148,7 +141,7 @@ fn compile_grid_template(
             } else {
                 state.grid_has_rows = true;
             }
-            let mut ops = set_axis_ops(columns, None, None, None, true, line_names);
+            let mut ops = set_axis_ops(columns, None, None, true, line_names);
             ensure_grid_display_and_dir(state, &mut ops);
             Ok(ops)
         }
@@ -158,7 +151,16 @@ fn compile_grid_template(
             } else {
                 state.grid_has_rows = false;
             }
-            let mut ops = set_axis_ops(columns, None, Some(unsup), None, false, None);
+            state.unsupported(
+                span,
+                if columns {
+                    "grid-template-columns"
+                } else {
+                    "grid-template-rows"
+                },
+                &format!("{unsup:?}"),
+            );
+            let mut ops = set_axis_ops(columns, None, None, false, None);
             ensure_grid_display_and_dir(state, &mut ops);
             Ok(ops)
         }
@@ -195,13 +197,12 @@ fn recompute_grid_direction(state: &DeclState) -> Option<FlexDirection> {
 }
 
 fn clear_axis_ops(columns: bool) -> Vec<StyleOp> {
-    set_axis_ops(columns, None, None, None, false, None)
+    set_axis_ops(columns, None, None, false, None)
 }
 
 fn set_axis_ops(
     columns: bool,
     tracks: Option<Vec<GridTrack>>,
-    unsupported: Option<GridTrackListUnsupported>,
     repeat: Option<Shared<GridRepeatAuto>>,
     subgrid: bool,
     line_names: Option<Vec<Vec<String>>>,
@@ -209,7 +210,6 @@ fn set_axis_ops(
     if columns {
         vec![
             StyleOp::GridColumns(tracks),
-            StyleOp::GridColumnsUnsupported(unsupported),
             StyleOp::GridColumnsRepeat(repeat),
             StyleOp::GridColumnsSubgrid(subgrid),
             StyleOp::GridColumnLineNames(line_names),
@@ -217,7 +217,6 @@ fn set_axis_ops(
     } else {
         vec![
             StyleOp::GridRows(tracks),
-            StyleOp::GridRowsUnsupported(unsupported),
             StyleOp::GridRowsRepeat(repeat),
             StyleOp::GridRowsSubgrid(subgrid),
             StyleOp::GridRowLineNames(line_names),
@@ -230,8 +229,6 @@ pub(crate) fn clear_grid_container_ops() -> Vec<StyleOp> {
     vec![
         StyleOp::GridColumns(None),
         StyleOp::GridRows(None),
-        StyleOp::GridColumnsUnsupported(None),
-        StyleOp::GridRowsUnsupported(None),
         StyleOp::GridAutoColumns(None),
         StyleOp::GridAutoRows(None),
         StyleOp::GridAutoFlow(None),
@@ -657,7 +654,7 @@ pub fn parse_grid_track_list(
         return if only_line_names {
             GridTrackListParse::Subgrid
         } else {
-            GridTrackListParse::Unsupported(GridTrackListUnsupported::Subgrid)
+            GridTrackListParse::Unsupported(nana_ui_core::GridTrackListUnsupported::Subgrid)
         };
     }
 
@@ -682,7 +679,9 @@ pub fn parse_grid_track_list(
             .as_ident()
             .is_some_and(|id| id.eq_ignore_ascii_case("subgrid"))
         {
-            return GridTrackListParse::Unsupported(GridTrackListUnsupported::Subgrid);
+            return GridTrackListParse::Unsupported(
+                nana_ui_core::GridTrackListUnsupported::Subgrid,
+            );
         }
 
         if let ComponentValue::Function { name, args, .. } = cv {
@@ -695,7 +694,9 @@ pub fn parse_grid_track_list(
                 let count_slice = groups[0];
                 let pattern_slice = groups[1];
                 if contains_nested_repeat(pattern_slice) {
-                    return GridTrackListParse::Unsupported(GridTrackListUnsupported::NestedRepeat);
+                    return GridTrackListParse::Unsupported(
+                        nana_ui_core::GridTrackListUnsupported::NestedRepeat,
+                    );
                 }
 
                 if let [count_cv] = count_slice
@@ -703,9 +704,9 @@ pub fn parse_grid_track_list(
                     && (id.eq_ignore_ascii_case("auto-fit") || id.eq_ignore_ascii_case("auto-fill"))
                 {
                     let kind = if id.eq_ignore_ascii_case("auto-fit") {
-                        GridTrackListUnsupported::RepeatAutoFit
+                        nana_ui_core::GridTrackListUnsupported::RepeatAutoFit
                     } else {
-                        GridTrackListUnsupported::RepeatAutoFill
+                        nana_ui_core::GridTrackListUnsupported::RepeatAutoFill
                     };
                     let unit = match parse_grid_track_list(pattern_slice, ctx) {
                         GridTrackListParse::Tracks(t) if !t.is_empty() => t,

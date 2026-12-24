@@ -79,80 +79,38 @@ impl<V: IntoView> IntoView for ScrollContextScope<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::{IntoView, each_virtual, signal, text};
-    use crate::{AppContext, DocumentId, LayoutViewport, ScrollAxes};
+    use crate::view::{IntoView, widget};
+    use crate::{AppContext, DocumentId, ScrollAxes, Stack};
 
     #[test]
-    fn within_nearest_scroll_attaches_to_enclosing_scroll_context_and_plain_scroll_view() {
+    fn scroll_context_publishes_and_clears_ambient_node_ref() {
+        struct Probe(std::sync::Arc<std::sync::Mutex<Option<NodeRef>>>);
+        impl IntoView for Probe {
+            fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
+                *self.0.lock().unwrap() = nearest_scroll_context().map(|c| c.node_ref());
+                widget(crate::Text::new("probe")).build(vb);
+            }
+        }
+
         let document = DocumentId::new(1).unwrap();
         let mut cx = AppContext::new();
-        let items = signal((0..20usize).collect::<Vec<_>>());
-        let list_ref = crate::view::virtual_list_ref::<usize>();
-        let list_ref_for_view = list_ref.clone();
+        let observed = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let observed_inner = std::sync::Arc::clone(&observed);
+        let outer_ref = crate::view::node::node_ref();
+        let outer_expected = outer_ref;
+
         cx.mount_view_root(document, move || {
+            let observed_inner = std::sync::Arc::clone(&observed_inner);
             scroll_context(
-                ScrollView::new(ScrollAxes::Vertical).with_layout(|l| {
-                    l.width = Some(nana_ui_core::LengthSpec::Px(320.0));
-                    l.height = Some(nana_ui_core::LengthSpec::Px(120.0));
-                }),
-                each_virtual(items, |i| *i, 24.0, |i| text(format!("row {i}")))
-                    .gap(4.0)
-                    .within_nearest_scroll()
-                    .list_ref(list_ref_for_view),
+                ScrollView::new(ScrollAxes::Vertical),
+                widget(Stack::column(0.0)).children(Probe(observed_inner)),
             )
+            .node_ref(outer_ref)
             .into_any()
         })
         .unwrap();
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document, LayoutViewport::new(320.0, 120.0))
-            .unwrap();
-        cx.flush_reactive().unwrap();
 
-        assert_eq!(list_ref.len(), 20);
-        let first = list_ref.item(&0).expect("first item geometry");
-        let second = list_ref.item(&1).expect("second item geometry");
-        assert!(
-            (first.extent - 28.0).abs() < 0.5,
-            "row height + gap: {}",
-            first.extent
-        );
-        assert!(
-            (second.offset - 28.0).abs() < 0.5,
-            "second offset: {}",
-            second.offset
-        );
-    }
-
-    #[test]
-    fn within_nearest_scroll_falls_back_to_ancestor_scroll_view_without_context() {
-        let document = DocumentId::new(1).unwrap();
-        let mut cx = AppContext::new();
-        let items = signal((0..10usize).collect::<Vec<_>>());
-        let list_ref = crate::view::virtual_list_ref::<usize>();
-        let list_ref_for_view = list_ref.clone();
-        cx.mount_view_root(document, move || {
-            widget(ScrollView::new(ScrollAxes::Vertical).with_layout(|l| {
-                l.width = Some(nana_ui_core::LengthSpec::Px(300.0));
-                l.height = Some(nana_ui_core::LengthSpec::Px(100.0));
-            }))
-            .children(
-                each_virtual(items, |i| *i, 20.0, |i| text(format!("item {i}")))
-                    .gap_step(nana_ui_core::SpacingStep::Xs)
-                    .within_nearest_scroll()
-                    .list_ref(list_ref_for_view),
-            )
-            .into_any()
-        })
-        .unwrap();
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document, LayoutViewport::new(300.0, 100.0))
-            .unwrap();
-        cx.flush_reactive().unwrap();
-
-        assert_eq!(list_ref.len(), 10);
-        let expected_gap =
-            nana_ui_core::SpacingTokens::DEFAULT.resolve(nana_ui_core::SpacingStep::Xs);
-        let first = list_ref.item(&0).expect("first item geometry");
-        assert!((first.extent - (20.0 + expected_gap)).abs() < 0.5);
+        assert_eq!(*observed.lock().unwrap(), Some(outer_expected));
+        assert!(nearest_scroll_context().is_none());
     }
 }

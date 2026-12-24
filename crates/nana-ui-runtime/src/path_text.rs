@@ -54,6 +54,10 @@ impl crate::WidgetVisual for PathTextVisual {
         true
     }
 
+    fn auto_tooltip(&self) -> Option<Arc<str>> {
+        (!self.value.is_empty()).then(|| Arc::clone(&self.value))
+    }
+
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let shortened = shorten_path(&self.value, ctx.content.width, |text| {
             ctx.world.chrome_text_measure(ctx.id).width(

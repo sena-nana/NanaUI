@@ -24,8 +24,9 @@
   - `device_lost_poll` 不重置 GPU 就让设备丢失（Vulkan 用 hal 的测试专用 `simulate_device_lost`，DX12 用 `ID3D12Device5::RemoveDevice`），检查 poll 报 `PollError::DeviceLost`、丢失回调只调一次、挂起的回调都有结果；
   - `rasterizer_ordered_storage` 在所有系统上检查 naga 对 `rasterizer_ordered` 存储纹理的 WGSL/HLSL/SPIR-V/MSL 处理，并在 DX12、Vulkan（及 Apple 平台上的 Metal）上运行校验与高竞争重叠混合顺序测试；
   - `vulkan_buffer_from_raw` 测试 `wgpu_hal::vulkan::Device::buffer_from_raw` 的 `BufferMemory::Dedicated`（计算着色器写入 + 回读 + HAL 计数器核对）与 `BufferMemory::External`（`drop_callback` 调用）。
+  - `encoding_overhead` 检查下文 Metal 编码的省法不会显露出来：空命令缓冲、两次派发之间的重新绑定和复用的暂存缓冲，在机器上有的每个后端上运行。
 
-  没有适配器时 GPU 测试会跳过；设 `NANA_REQUIRE_WGPU_FORK_TESTS=1` 则改为失败，Windows CI 对 DX12 就是这样跑的。这些测试里的 GPU 负载要小且有上限。
+  没有适配器时 GPU 测试会跳过；用 `NANA_REQUIRE_WGPU_FORK_TESTS` 列出后端（`dx12,vulkan`；`1` 表示全部），这些后端的测试就改为失败。Windows CI 设的是 `dx12`，运行机上只有它。这些测试里的 GPU 负载要小且有上限。
 
 ## 升级到新的上游版本
 
@@ -114,7 +115,7 @@
 NanaUI 在 Apple 平台上通过 `Device::create_shader_module_passthrough` 直接加载预生成的 Metal Shading Language，使默认 Apple 构建不再包含运行时 Naga WGSL/IR 转译逻辑。
 
 - **`wgt::PassthroughShaderEntryPoint::metal_sized_bindings`**（新增字段 `Cow<'a, [(u32, u32, u32)]>`，表示 `(group, binding, array_index)`，并实现 `Default`；对未使用 `..Default::default()` 的结构体字面量属于破坏性变更）。将无界数组存储缓冲区的长度绑定信息（`sized_bindings`）经 `ShaderInput::Msl` 与 `wgpu_hal::metal::PassthroughShader` 传入 Metal 渲染/计算管线的阶段信息中。
-- **`wgpu-hal` Metal**：`ShaderInput::Msl` 编译包裹在 `autoreleasepool` 中，若源码首行包含 `// language: metal<maj>.<min>` 则解析语言版本（上限钳位到 `private_caps.msl_version`，否则回退到 `private_caps.msl_version`）并设置 `MTLCompileOptions::setLanguageVersion` 与 `setPreserveInvariance(true)`；`load_shader` 与 `create_compute_pipeline` 统一使用 `.get(...).unwrap_or(...)` 安全读取透传表。在启用 `naga-translation` 且打开 `wgpu_hal::metal::stage_meta` `debug` 日志时，`load_shader` 输出转译后入口名、工作组大小、尺寸绑定与完整 MSL 源码供离线采集。
+- **`wgpu-hal` Metal**：`ShaderInput::Msl` 编译包裹在 `autoreleasepool` 中，若源码首行包含 `// language: metal<maj>.<min>` 则解析语言版本（上限钳位到 `private_caps.msl_version`，否则回退到 `private_caps.msl_version`）并设置 `MTLCompileOptions::setLanguageVersion` 与 `setPreserveInvariance(true)`；`load_shader` 与 `create_compute_pipeline` 统一使用 `.get(...).unwrap_or(...)` 安全读取透传表。在启用 `naga-translation` 且打开 `wgpu_hal::metal::stage_meta` `debug` 日志时，`load_shader` 输出转译后入口名、工作组大小、尺寸绑定与完整 MSL 源码供离线采集。为了让签入的预编译着色器即使在更新的 Apple OS（macOS 15/26+）上重新生成也仍锚定 NanaUI 的 Metal 3.0 最低基线（macOS 13.0+ / iOS 16.0+），`wgpu_hal::metal::Device` 在不改公开 `wgpu::` API 的前提下增加了两个内部 HAL 辅助方法：`Device::msl_version(&self) -> (u8, u8)` 供运行时在较旧 OS 上明确拒绝预编译 MSL 3.0 阶段；`Device::set_precompile_msl_lang_version(Option<(u8, u8)>)`，并在 `load_shader` 的 `naga-translation` 路径上支持可选的 `NANA_WGPU_MSL_LANG_VERSION="3.0"` 环境变量，把 `naga::back::msl::Options::lang_version` 与 `MTLCompileOptions::setLanguageVersion` 固定到这个版本。
 - **`wgpu-core`**：`Device::create_shader_module_passthrough` 在 Metal 后端免除对 `Features::PASSTHROUGH_SHADERS` 的要求，使通过 `wgpu-interop` 以默认特性创建的外部 Metal 设备也能使用预编译 MSL。
 - **`naga-translation` 特性**（在 `wgpu-hal`、`wgpu-core`、`wgpu` 中新增，由 `wgsl`、`spirv`、`glsl`、`replay` 与 `naga-ir` 自动启用）：门控运行时的 `ShaderModuleSource::Naga` 与 `Device::create_shader_module` 转译路径，使仅开启 `metal` 的无运行时编译器构建在 LTO 下彻底裁剪 Naga 校验与后端转译代码。
 
@@ -140,6 +141,15 @@ NanaUI 在 Apple 平台上通过 `Device::create_shader_module_passthrough` 直�
 
 - **`wgpu-hal` Vulkan**：增量新增 `wgpu_hal::vulkan::BufferMemory`（`Dedicated` / `External`）、`wgpu_hal::vulkan::Device::buffer_from_raw` 与 `pub use ash;`（保持现有 `Buffer::from_raw*` 构造不变）。
 - **`wgpu-hal` Vulkan（`destroy_buffer`）**：修复上游计数下溢缺陷——销毁 `BufferMemoryBacking::VulkanMemory` 原始缓冲时原本会从 `counters.buffer_memory` 减去其大小，但 `add_raw_buffer` 从未加过该值（对齐 `destroy_texture` 对 `TextureMemory::Dedicated` 的处理）。
+
+### Metal 上更省的逐帧编码
+
+每帧都绘制的应用，每帧都要付出 wgpu 的记账开销。以下改动不改公开 API，也不影响结果。
+
+- **`wgpu-hal` Metal，命令缓冲用到才创建**：`begin_encoding` 不再创建 `MTLCommandBuffer`，由第一个编码器或调试组创建。`wgpu-core` 会在每个通道、每次提交和每次呈现前后各开一个命令缓冲放屏障，而 Metal 没有屏障要录，于是它们大多是空的，却照样被创建、提交和等待完成。结束时什么都没编码的命令缓冲由 `submit` 跳过，围栏挂在最后一个有内容的命令缓冲上（一个都没有时像空提交那样另建一个）。队列配额（`MAX_COMMAND_BUFFERS`）仍在 `begin_encoding` 检查，空命令缓冲在结束时归还名额。`CommandEncoder::raw_command_buffer` 在录制中会创建命令缓冲，`as_hal_mut` 的使用者感觉不到差别。
+- **`wgpu-hal` Metal，重复绑定**：每个通道记住各槽位上的缓冲与偏移、纹理和采样器。再次绑定同一资源不再调用驱动；只有偏移变化的缓冲只更新偏移。
+- **`wgpu-core`，Metal 上复用暂存缓冲**：`Queue::write_buffer`、`write_buffer_with`、`write_texture` 与 `mapped_at_creation` 背后的暂存缓冲在 GPU 用完后回到 `Device` 上的池里，不再销毁。大小向上取到 256 字节至 1 MiB 之间的 2 的幂，更大的不保留，池最多持有 8 MiB。其他后端从大块内存里切分暂存缓冲，不使用这个池。
+- **`wgpu-core`，`write_buffer_with` 的视图一开始就是零**，所有后端都如此。池里的缓冲和从回收内存里新切出的缓冲本身都不保证是零，调用方没写到的部分曾可能把旧数据传上去。
 
 #### 暂缓的 fork 审计结论（动态剔除模式与 Metal Framebuffer Fetch）
 

@@ -4,89 +4,59 @@
 //! are; only compositor tracks move, and they all go when the drag ends.
 use super::*;
 use crate::component_animation_kinds::{REORDER_HIDE, REORDER_PREVIEW, REORDER_SHIFT};
-use crate::reorder_list::{REORDER_PREVIEW_Z_INDEX, ReorderDragVisual, ReorderListVisual};
 use nana_ui_core::PaintTransform;
 
-/// The drag of a list visual, while it previews.
-fn preview_drag(visual: Option<&ReorderListVisual>) -> Option<&ReorderDragVisual> {
-    visual.and_then(|visual| visual.drag.as_ref().filter(|drag| drag.preview))
+/// Stacking `z-index` for rows carried in a live reorder preview drag.
+pub const REORDER_PREVIEW_Z_INDEX: i32 = 100;
+
+/// Backend-neutral drag motion plan passed to [`UiWorld::sync_reorder_preview_motion`].
+pub struct ReorderMotionDrag {
+    pub carried: Option<std::ops::RangeInclusive<usize>>,
+    pub live_gap: bool,
+    pub hide_carried: bool,
+    pub preview_offset: [f32; 2],
+    pub rows: usize,
+    pub shifts: Vec<[f32; 2]>,
 }
 
-/// Whether going from `previous` to `next` changes what a list paints. In an
-/// `Auto` preview drag the list draws no drag marks; in `LiveGap` mode it only
-/// repaints when the resolved dashed slot or highlighted parent changes.
-pub(crate) fn reorder_list_paints_same(
-    world: &UiWorld,
-    id: StableNodeId,
-    previous: Option<&ReorderListVisual>,
-    next: Option<&ReorderListVisual>,
-) -> bool {
-    let (Some(previous), Some(next), Some(previous_drag), Some(drag)) =
-        (previous, next, preview_drag(previous), preview_drag(next))
-    else {
-        return false;
-    };
-    if previous.rows != next.rows
-        || previous.size != next.size
-        || previous.spacing != next.spacing
-        || previous_drag.source != drag.source
-    {
-        return false;
+#[derive(Default)]
+struct ReorderPreviewMap(HashMap<StableNodeId, StableNodeId, BuildIdHasher>);
+
+impl super::subsystems::MotionAttachment for ReorderPreviewMap {
+    fn forget_node(&mut self, id: StableNodeId) {
+        self.0.retain(|row, list| *row != id && *list != id);
     }
-    if !previous_drag.live_gap && !drag.live_gap {
-        return true;
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
-    if previous_drag.live_gap != drag.live_gap {
-        return false;
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
-    let Some(bounds) = world.component_layout_box(id) else {
-        return false;
-    };
-    let rows = world
-        .nodes
-        .get(id)
-        .map(|node| node.hierarchy.children.to_vec())
-        .unwrap_or_default();
-    let Some(boxes): Option<Vec<LayoutBox>> = rows
-        .iter()
-        .map(|row| world.component_layout_box(*row))
-        .collect()
-    else {
-        return false;
-    };
-    let prev_plan = previous_drag.gap_plan(bounds, &boxes);
-    let next_plan = drag.gap_plan(bounds, &boxes);
-    match (prev_plan, next_plan) {
-        (Some(a), Some(b)) => {
-            a.slot == b.slot && a.slot_nested == b.slot_nested && a.inside == b.inside
-        }
-        (None, None) => true,
-        _ => false,
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 }
 
 impl UiWorld {
     /// The `z-index` a carried row of a previewed drag stacks at.
     pub(super) fn reorder_preview_z_index(&self, id: StableNodeId) -> Option<i32> {
-        self.motion
-            .reorder_previews
+        self.motion_attachment::<ReorderPreviewMap>()?
+            .0
             .contains_key(&id)
             .then_some(REORDER_PREVIEW_Z_INDEX)
     }
 
-    /// Start, move or end list `id`'s drag tracks as its visual goes from
-    /// `previous` to `next`. Called before the new visual is stored.
-    pub(crate) fn sync_reorder_list_motion(
+    /// Start, move or end list `id`'s drag tracks as its preview state changes.
+    /// Called before the new visual is stored.
+    pub fn sync_reorder_preview_motion(
         &mut self,
         id: StableNodeId,
-        previous: Option<&ReorderListVisual>,
-        next: Option<&ReorderListVisual>,
+        had_preview: bool,
+        make_drag: impl FnOnce(Option<LayoutBox>, &[LayoutBox]) -> Option<ReorderMotionDrag>,
     ) {
-        let had_preview = preview_drag(previous).is_some();
-        let drag = preview_drag(next).cloned();
-        if !had_preview && drag.is_none() {
-            return;
-        }
         let rows = self
             .nodes
             .get(id)
@@ -96,18 +66,23 @@ impl UiWorld {
             .iter()
             .map(|row| self.component_layout_box(*row))
             .collect();
-        // Rows that do not match the items yet (still being attached, or
-        // not laid out) cannot be moved against their drop: no preview.
-        let drag = drag.zip(boxes).filter(|(drag, boxes)| {
-            boxes.len() == drag.rows()
+        let list_bounds = self.component_layout_box(id);
+        let drag = boxes.as_deref().and_then(|boxes| {
+            let drag = make_drag(list_bounds, boxes)?;
+            (boxes.len() == drag.rows
                 && drag
-                    .carried()
-                    .map_or(drag.live_gap, |carried| *carried.end() < boxes.len())
+                    .carried
+                    .as_ref()
+                    .map_or(drag.live_gap, |carried| *carried.end() < boxes.len()))
+            .then_some(drag)
         });
-        let carried = drag.as_ref().and_then(|(drag, _)| drag.carried());
+        if !had_preview && drag.is_none() {
+            return;
+        }
+        let carried = drag.as_ref().and_then(|drag| drag.carried.clone());
         let is_carried = |index: usize| carried.as_ref().is_some_and(|c| c.contains(&index));
         self.sync_reorder_previews(id, &rows, is_carried);
-        let Some((drag, boxes)) = drag else {
+        let Some(drag) = drag else {
             for row in rows {
                 self.cancel_component_track(row, REORDER_PREVIEW);
                 self.cancel_component_track(row, REORDER_SHIFT);
@@ -115,18 +90,8 @@ impl UiWorld {
             }
             return;
         };
-        let [dx, dy] = drag.preview_offset();
-        let shifts: Vec<[f32; 2]> = if drag.live_gap {
-            self.component_layout_box(id)
-                .and_then(|bounds| drag.gap_plan(bounds, &boxes))
-                .map(|plan| plan.shifts)
-                .unwrap_or_else(|| vec![[0.0, 0.0]; boxes.len()])
-        } else {
-            drag.shift_offsets(&boxes)
-                .into_iter()
-                .map(|shift_y| [0.0, shift_y])
-                .collect()
-        };
+        let [dx, dy] = drag.preview_offset;
+        let shifts = drag.shifts;
         let node_theme = self.node_theme(id);
         let duration = if self.motion.reduced_motion {
             Duration::ZERO
@@ -211,20 +176,23 @@ impl UiWorld {
         is_carried: impl Fn(usize) -> bool,
     ) {
         let mut changed = Vec::new();
-        self.motion.reorder_previews.retain(|row, owner| {
-            let keep = *owner != list
-                || rows
-                    .iter()
-                    .position(|candidate| candidate == row)
-                    .is_some_and(&is_carried);
-            if !keep {
-                changed.push(*row);
-            }
-            keep
-        });
-        for (index, &row) in rows.iter().enumerate() {
-            if is_carried(index) && self.motion.reorder_previews.insert(row, list).is_none() {
-                changed.push(row);
+        {
+            let previews = self.motion_attachment_mut::<ReorderPreviewMap>();
+            previews.0.retain(|row, owner| {
+                let keep = *owner != list
+                    || rows
+                        .iter()
+                        .position(|candidate| candidate == row)
+                        .is_some_and(&is_carried);
+                if !keep {
+                    changed.push(*row);
+                }
+                keep
+            });
+            for (index, &row) in rows.iter().enumerate() {
+                if is_carried(index) && previews.0.insert(row, list).is_none() {
+                    changed.push(row);
+                }
             }
         }
         for row in changed {
@@ -258,16 +226,6 @@ impl UiWorld {
     fn cancel_component_track(&mut self, target: StableNodeId, kind: u64) {
         if let Some(id) = crate::component_animation_id(kind, target) {
             self.cancel_animation(id);
-        }
-    }
-
-    /// A removed node no longer stacks as a preview, and a removed list's
-    /// rows no longer do either.
-    pub(super) fn forget_reorder_preview(&mut self, id: StableNodeId) {
-        if !self.motion.reorder_previews.is_empty() {
-            self.motion
-                .reorder_previews
-                .retain(|row, list| *row != id && *list != id);
         }
     }
 }

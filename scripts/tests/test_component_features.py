@@ -1,15 +1,19 @@
 import importlib.util
+import tomllib
 import unittest
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location("component_features", Path(__file__).resolve().parents[1] / "check-component-features.py")
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("component_features", ROOT / "scripts/check-component-features.py")
 features = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(features)
 
 
 class ComponentFeatureTableTests(unittest.TestCase):
     def test_table_matches_the_components_feature(self):
-        self.assertEqual(features.table_problems(list(features.FAMILIES)), [])
+        manifest = tomllib.loads((ROOT / "crates/nana-ui/Cargo.toml").read_text(encoding="utf-8"))
+        components = manifest["features"]["components"]
+        self.assertEqual(features.table_problems(components), [])
 
     def test_a_family_without_a_row_and_a_stale_row_are_both_reported(self):
         listed = [family for family in features.FAMILIES if family != "qr-code"] + ["new-family"]
@@ -32,6 +36,13 @@ class ComponentFeatureTableTests(unittest.TestCase):
         crates = features.tree_crates("nana-ui v0.1.0 (/x)\nswash-like v1.0.0\nqrcode v0.14.1\n")
         self.assertEqual(crates, {"nana-ui", "swash-like", "qrcode"})
         self.assertNotIn("swash", crates)
+
+    def test_deprecated_feature_aliases_are_rejected(self):
+        self.assertEqual(features.alias_problems({"reorder-list": ["nana-ui-widgets/reorder-list"]}), [])
+        problems = features.alias_problems({"controls": ["reorder-list"], "reorder-list": []})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("`controls`", problems[0])
+        self.assertIn("`reorder-list`", problems[0])
 
 
 if __name__ == "__main__":

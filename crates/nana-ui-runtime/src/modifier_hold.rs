@@ -211,6 +211,14 @@ impl ModifierHoldTracker {
                 }
                 self.spoil()
             }
+            InputPayload::Pinch(pinch) if self.config.spoil_on_pointer => {
+                if !self.config.key.is_held(pinch.modifiers)
+                    && self.state != ModifierHoldState::Idle
+                {
+                    return self.reset();
+                }
+                self.spoil()
+            }
             _ => self.tick(now),
         }
     }
@@ -438,5 +446,24 @@ mod tests {
             ModifierHoldTransition::Deactivated
         );
         assert_eq!(tracker.state(), ModifierHoldState::Spoiled);
+
+        // So does a touchpad pinch.
+        tracker.on_input(&InputPayload::Focus { focused: false }, ms(60));
+        tracker.on_input(&alt_down, ms(70));
+        let pinch = InputPayload::Pinch(nana_ui_input::PinchInput {
+            pointer_id: nana_ui_input::PointerId(1),
+            phase: PointerPhase::Down,
+            x: 10.0,
+            y: 10.0,
+            scale: 1.0,
+            modifiers: InputModifiers {
+                alt: true,
+                ..Default::default()
+            },
+        });
+        assert_eq!(
+            tracker.on_input(&pinch, ms(80)),
+            ModifierHoldTransition::Deactivated
+        );
     }
 }

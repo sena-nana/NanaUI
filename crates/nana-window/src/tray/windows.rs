@@ -1,22 +1,23 @@
 use std::cell::RefCell;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
 };
-use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
+    NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::WindowsAndMessaging::{
     CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, PostMessageW, RegisterClassW,
     RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DPICHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_DPICHANGED,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
 };
+use windows::core::PCWSTR;
 
 use super::{
     Tray, TrayAttention, decode_png_rgba, resize_rgba_square, select_tray_icon_bytes,
@@ -52,7 +53,9 @@ pub(super) fn install(tray: &Tray) -> Result<(), String> {
             let shown = notify_icon(state, NIM_MODIFY);
             // SAFETY: `old` was created by `icon_for_tray` and the shell now
             // holds the new one.
-            unsafe { DestroyIcon(old) };
+            unsafe {
+                let _ = DestroyIcon(old);
+            }
             return if shown {
                 Ok(())
             } else {
@@ -61,7 +64,9 @@ pub(super) fn install(tray: &Tray) -> Result<(), String> {
         }
         let hwnd = create_window().ok_or_else(|| "CreateWindowExW failed for tray".to_string())?;
         let Some(icon) = icon_for_tray(tray, Some(hwnd)) else {
-            unsafe { DestroyWindow(hwnd) };
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
             return Err("invalid tray PNG icon bytes".into());
         };
         let name = wide("TaskbarCreated");
@@ -70,13 +75,13 @@ pub(super) fn install(tray: &Tray) -> Result<(), String> {
             icon,
             tray: tray.clone(),
             // SAFETY: a NUL-terminated name.
-            taskbar_created: unsafe { RegisterWindowMessageW(name.as_ptr()) },
+            taskbar_created: unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) },
         };
         if !notify_icon(&state, NIM_ADD) {
             // SAFETY: both were created above on this thread.
             unsafe {
-                DestroyWindow(hwnd);
-                DestroyIcon(icon);
+                let _ = DestroyWindow(hwnd);
+                let _ = DestroyIcon(icon);
             }
             return Err("Shell_NotifyIconW(NIM_ADD) failed".into());
         }
@@ -108,14 +113,8 @@ pub(super) fn installed() -> Option<(String, Vec<String>)> {
         identifier.cbSize = std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32;
         identifier.hWnd = state.hwnd;
         identifier.uID = TRAY_ID;
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
         // SAFETY: both pointers are valid for the call.
-        let held = unsafe { Shell_NotifyIconGetRect(&identifier, &mut rect) } == 0;
+        let held = unsafe { Shell_NotifyIconGetRect(&identifier) }.is_ok();
         held.then(|| {
             (
                 state.tray.tooltip.clone(),
@@ -130,13 +129,13 @@ pub(super) fn remove() {
         notify_icon(&state, NIM_DELETE);
         // SAFETY: created by `install` on this thread.
         unsafe {
-            DestroyWindow(state.hwnd);
-            DestroyIcon(state.icon);
+            let _ = DestroyWindow(state.hwnd);
+            let _ = DestroyIcon(state.icon);
         }
     }
 }
 
-fn notify_icon(state: &State, message: u32) -> bool {
+fn notify_icon(state: &State, message: NOTIFY_ICON_MESSAGE) -> bool {
     // SAFETY: NOTIFYICONDATAW is plain data; zero is its empty value.
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -152,7 +151,7 @@ fn notify_icon(state: &State, message: u32) -> bool {
         *slot = *unit;
     }
     // SAFETY: `data` is initialised and outlives the call.
-    unsafe { Shell_NotifyIconW(message, &data) != 0 }
+    unsafe { Shell_NotifyIconW(message, &data).as_bool() }
 }
 
 fn refresh_icon(hwnd: HWND) {
@@ -169,7 +168,9 @@ fn refresh_icon(hwnd: HWND) {
         let old = std::mem::replace(&mut state.icon, icon);
         notify_icon(state, NIM_MODIFY);
         // SAFETY: `old` was replaced above.
-        unsafe { DestroyIcon(old) };
+        unsafe {
+            let _ = DestroyIcon(old);
+        }
     });
 }
 
@@ -179,23 +180,31 @@ fn taskbar_uses_light_theme() -> bool {
     let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     let value = wide("SystemUsesLightTheme");
     unsafe {
-        let mut hkey = std::ptr::null_mut();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
+        {
             return false;
         }
         let mut data: u32 = 0;
         let mut size = std::mem::size_of::<u32>() as u32;
         let status = RegGetValueW(
             hkey,
-            std::ptr::null(),
-            value.as_ptr(),
+            None,
+            PCWSTR(value.as_ptr()),
             RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&mut data as *mut u32).cast(),
-            &mut size,
+            None,
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
         );
-        RegCloseKey(hkey);
-        status == 0 && data != 0
+        let _ = RegCloseKey(hkey);
+        status.is_ok() && data != 0
     }
 }
 
@@ -235,35 +244,35 @@ fn create_window() -> Option<HWND> {
     // SAFETY: the class name and procedure live for the process; a second
     // registration fails harmlessly and the first one is used.
     unsafe {
-        let instance = GetModuleHandleW(std::ptr::null());
+        let instance: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
         let mut definition: WNDCLASSW = std::mem::zeroed();
         definition.lpfnWndProc = Some(window_proc);
         definition.hInstance = instance;
-        definition.lpszClassName = class.as_ptr();
+        definition.lpszClassName = PCWSTR(class.as_ptr());
         RegisterClassW(&definition);
-        let hwnd = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            class.as_ptr(),
-            0,
-            0,
-            0,
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class.as_ptr()),
+            PCWSTR(class.as_ptr()),
+            WINDOW_STYLE(0),
             0,
             0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            instance,
-            std::ptr::null(),
-        );
-        (!hwnd.is_null()).then_some(hwnd)
+            0,
+            0,
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+        .ok()
     }
 }
 
 fn lparam_matches_immersive_color_set(lparam: LPARAM) -> bool {
-    if lparam == 0 {
+    if lparam.0 == 0 {
         return false;
     }
-    let ptr = lparam as *const u16;
+    let ptr = lparam.0 as *const u16;
     let target = wide("ImmersiveColorSet");
     // Compare up to `target.len()` UTF-16 code units (including NUL).
     unsafe {
@@ -283,19 +292,19 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if message == TRAY_MESSAGE {
-        match lparam as u32 {
+        match lparam.0 as u32 {
             WM_LBUTTONUP => clicked(hwnd, true),
             WM_LBUTTONDBLCLK => double_clicked(),
             WM_RBUTTONUP => clicked(hwnd, false),
             _ => {}
         }
-        return 0;
+        return LRESULT(0);
     }
     if message == WM_DPICHANGED
         || (message == WM_SETTINGCHANGE && lparam_matches_immersive_color_set(lparam))
     {
         refresh_icon(hwnd);
-        return 0;
+        return LRESULT(0);
     }
     let readded = STATE.with(|slot| {
         // A re-entrant install holds the state; it adds the icon itself.
@@ -311,7 +320,7 @@ unsafe extern "system" fn window_proc(
         }
     });
     if readded {
-        return 0;
+        return LRESULT(0);
     }
     // SAFETY: forwarding the procedure's own arguments.
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
@@ -346,28 +355,27 @@ fn clicked(hwnd: HWND, primary_button: bool) {
         return;
     }
     let chosen = unsafe {
-        let popup = CreatePopupMenu();
-        if popup.is_null() {
+        let Ok(popup) = CreatePopupMenu() else {
             return;
-        }
+        };
         crate::platform::append_menu_entries(popup, &menu);
         let mut point = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut point);
+        let _ = GetCursorPos(&mut point);
         // Without foreground the menu would not close on a click outside.
-        SetForegroundWindow(hwnd);
+        let _ = SetForegroundWindow(hwnd);
         let chosen = TrackPopupMenu(
             popup,
             TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
             point.x,
             point.y,
-            0,
+            Some(0),
             hwnd,
-            std::ptr::null(),
+            None,
         );
-        DestroyMenu(popup);
+        let _ = DestroyMenu(popup);
         // The documented nudge that lets the menu dismiss cleanly.
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-        chosen
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        chosen.0
     };
     if let Ok(id) = u32::try_from(chosen)
         && id != 0
@@ -386,9 +394,10 @@ fn icon_from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<HICON> {
     let mask = vec![0u8; width.div_ceil(16) * 2 * height];
     // SAFETY: both buffers hold the sizes the arguments describe and are
     // copied by the call.
-    let icon = unsafe {
+    unsafe {
+        let instance: Option<HINSTANCE> = GetModuleHandleW(None).ok().map(Into::into);
         CreateIcon(
-            GetModuleHandleW(std::ptr::null()),
+            instance,
             width as i32,
             height as i32,
             1,
@@ -396,6 +405,6 @@ fn icon_from_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<HICON> {
             mask.as_ptr(),
             bgra.as_ptr(),
         )
-    };
-    (!icon.is_null()).then_some(icon)
+        .ok()
+    }
 }

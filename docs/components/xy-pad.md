@@ -2,6 +2,19 @@
 
 `XYPad` 是一块两轴垫。指针按下和移动发 `XYPadEvent::Input`，抬起以及焦点上的方向键发 `XYPadEvent::Change`。值是 `XYPadValue { x, y }`，用 `XYPadValue::new(x, y)` 构造。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["XYPad"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 `XYPad::new(value)` 默认两轴都是 `0.0..=1.0`，步进 `0` 表示不量化。`.x_range` 和 `.y_range` 改范围，非法范围会被收成有效区间，当前值跟着夹进新范围。`.step` 只接受有限且大于 0 的数，否则当作不量化。`.size` 改高度：小 40、中 48、大 64，比单行控件更高。`.label` 是可访问名。`.disabled`、`.loading`、`.invalid` 跟别的字段一样。
@@ -102,4 +115,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -96,6 +96,8 @@ pub enum PointerDragPhase {
 /// drag holds the pointer; `dx` / `dy` are the travel from the press point
 /// in logical px as the window measures it, so a node that moves while it is
 /// dragged (a handle following its value) does not change them.
+/// `window_x` / `window_y` are the pointer in the window's logical px, for
+/// asking where on the window it is rather than how far it went.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerDragged {
     pub phase: PointerDragPhase,
@@ -103,6 +105,35 @@ pub struct PointerDragged {
     pub y: f32,
     pub dx: f32,
     pub dy: f32,
+    pub window_x: f32,
+    pub window_y: f32,
+    pub modifiers: nana_ui_input::InputModifiers,
+}
+
+/// Two fingers moving over this node's subtree, or a touchpad pinch over it:
+/// a pan and a zoom in one.
+///
+/// Only the innermost node with a handler for it that holds both fingers
+/// hears it: `Started` when the second finger lands, a `Moved` per sample,
+/// then `Ended` when either finger lifts, or `Cancelled`. From `Started` the
+/// first finger's press is over and activates nothing, and what is left of
+/// the touch after `Ended` presses, drags and scrolls nothing. A finger that
+/// already scrolls, or that another control took (a slider, a scrollbar),
+/// keeps doing that, and the second one makes no gesture.
+///
+/// `x` / `y` are the point between the fingers in the node's own layout px;
+/// a touchpad's is the pointer. `dx` / `dy` are that point's travel since
+/// `Started` in logical px as the window measures it, always 0 on a
+/// touchpad, whose pan arrives as wheel deltas. `scale` is relative to
+/// `Started`: 2 when the fingers are twice as far apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerPinched {
+    pub phase: PointerDragPhase,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub scale: f32,
     pub modifiers: nana_ui_input::InputModifiers,
 }
 
@@ -389,4 +420,13 @@ pub struct UserScroll {
     pub offset: ScrollOffset,
     /// Within two logical pixels of the vertical end in the current layout.
     pub at_end: bool,
+}
+
+/// A press on a list item or a selection key while focus is inside a
+/// selection-active [`crate::List`] asked for the selection to change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListSelectionRequested {
+    pub item: StableNodeId,
+    pub gesture: nana_ui_core::SelectionGesture,
+    pub step: Option<nana_ui_core::SelectionStep>,
 }

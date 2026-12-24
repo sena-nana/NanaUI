@@ -20,10 +20,10 @@ use nana_ui_input::{
 use crate::view::{El, FieldWrite, IntoProp, StyledComponent, widget};
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, CustomRenderNode, DocumentId,
-    Entity, FrameworkError, GPU_TEXTURE_VIEW_RENDERER, GpuTextureView, InteractionState, LayoutBox,
-    MutationQueue, NodeKind, NodePointer, NodePointerHooks, NodeStyle, NodeWheel, StableNodeId,
-    TextureSlotName, UiWorld, ViewContext,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentView, DocumentId, Entity,
+    FrameworkError, GpuTextureView, InteractionState, LayoutBox, MutationQueue, NodeKind,
+    NodePointer, NodePointerHooks, NodeStyle, NodeWheel, StableNodeId, TextureSlotName, UiWorld,
+    ViewContext,
 };
 
 /// Pointer button carried by [`HostSurfaceEvent`], matching DOM
@@ -325,18 +325,18 @@ impl HostSurface {
         self.texture.texture_uv_at(local_bounds, size, local)
     }
 
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<crate::SceneGpuNode> {
         self.texture.custom_render()
     }
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = crate::gpu_slots::fill_layout(&self.texture.style);
+        let has_radius_tier = style.radius_tier().is_some();
         let layout = Arc::make_mut(&mut style.layout);
         if layout.opacity.is_none() || self.texture.opacity != 1.0 {
             layout.opacity = Some(crate::gpu_slots::finite_opacity(self.texture.opacity));
         }
-        if (layout.border_radius.is_none() && style.radius.is_none())
-            || self.texture.corner_radius > 0.0
+        if (layout.border_radius.is_none() && !has_radius_tier) || self.texture.corner_radius > 0.0
         {
             layout.border_radius =
                 Some(crate::gpu_slots::finite_radius(self.texture.corner_radius));
@@ -483,15 +483,60 @@ const HOST_SURFACE_POINTER: NodePointerHooks<HostSurface> = NodePointerHooks {
     wheel: surface_wheel,
 };
 
-static HOST_SURFACE_CAPABILITIES: crate::framework::HostSurfaceCapabilities =
-    crate::framework::HostSurfaceCapabilities {
-        focused_node: AppContext::focused_host_surface_node,
-        accepts_text_input: AppContext::host_surface_accepts_text_input,
-        bounds: AppContext::host_surface_focused_bounds,
-        pointer_move: AppContext::host_surface_pointer_move,
-        key: AppContext::host_surface_key,
-        text: AppContext::host_surface_text,
-        composition: AppContext::host_surface_composition,
+static HOST_SURFACE_OPS: crate::framework::CustomInputSurfaceOps =
+    crate::framework::CustomInputSurfaceOps {
+        rank: 0,
+        text_input_key: Some(|cx, document| {
+            if !cx.host_surface_accepts_text_input(document) {
+                return None;
+            }
+            let node = cx.focused_host_surface_node(document)?;
+            let bounds = cx.host_surface_focused_bounds(document).map(|bounds| {
+                cx.world()
+                    .project_input_bounds(node, bounds)
+                    .unwrap_or(bounds)
+            });
+            Some(crate::framework::CustomTextInputKey {
+                kind_tag: 0,
+                blinks_caret: false,
+                node: Some(node),
+                bounds,
+                revision: 0,
+            })
+        }),
+        text_input_context: Some(|cx, document| {
+            if !cx.host_surface_accepts_text_input(document) {
+                return None;
+            }
+            let node = cx.focused_host_surface_node(document)?;
+            let cursor_area = cx.host_surface_focused_bounds(document).map(|bounds| {
+                crate::framework::logical_rect(
+                    cx.world()
+                        .project_input_bounds(node, bounds)
+                        .unwrap_or(bounds),
+                )
+            });
+            Some(nana_ui_input::TextInputContext {
+                owner: node.get(),
+                purpose: nana_ui_input::TextInputPurpose::Normal,
+                cursor_area,
+                surrounding: None,
+            })
+        }),
+        pointer_move: Some(AppContext::host_surface_pointer_move),
+        pre_press_text: Some(AppContext::host_surface_text),
+        pre_press_canonical_key: Some(AppContext::host_surface_key),
+        press_keystroke: None,
+        edit_action: None,
+        composition: Some(|cx, document, composition| {
+            Ok(cx
+                .host_surface_composition(document, composition)?
+                .map(|handled| nana_ui_input::InputDisposition {
+                    handled,
+                    prevent_default: true,
+                    claimed: false,
+                }))
+        }),
     };
 
 impl AppContext {
@@ -679,7 +724,7 @@ impl ComponentView for HostSurface {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(|caps| {
-            caps.host_surface = Some(&HOST_SURFACE_CAPABILITIES);
+            caps.add_input_surface(&HOST_SURFACE_OPS);
         }),
         pointer: Some(&HOST_SURFACE_POINTER),
         ..crate::TypeBehavior::NONE
@@ -694,7 +739,7 @@ impl ComponentView for HostSurface {
 
     fn node_kind(&self) -> NodeKind {
         NodeKind::Element {
-            tag: GPU_TEXTURE_VIEW_RENDERER.into(),
+            tag: "nana.host-texture".into(),
         }
     }
 
@@ -1100,9 +1145,7 @@ mod tests {
         atomic::{AtomicU32, Ordering},
     };
 
-    use nana_ui_core::{
-        LengthSpec, RegionId, RegionRole, RegionState, WorkspaceLayout, WorkspaceModel,
-    };
+    use nana_ui_core::LengthSpec;
     use nana_ui_input::{
         CompositionInput, InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PointerId,
         PointerInput, PointerPhase, WheelInput, WheelUnit,
@@ -1110,9 +1153,7 @@ mod tests {
 
     use super::*;
     use crate::view::{column, entity_ref, signal, with_refs};
-    use crate::{
-        DesktopShell, HeadlessInput, LayoutViewport, ScrollAxes, ScrollOffset, ScrollView, Stack,
-    };
+    use crate::{HeadlessInput, LayoutViewport, ScrollAxes, ScrollOffset, ScrollView, Stack};
 
     fn document() -> DocumentId {
         DocumentId::new(1).unwrap()
@@ -1602,107 +1643,6 @@ mod tests {
             } if (u - 0.5).abs() < 1e-5 && (v - 0.25).abs() < 1e-5 && (delta_y + 40.0).abs() < 1e-4
         ));
         assert!(matches!(recorded[3], HostSurfaceEvent::Wheel { .. }));
-    }
-
-    #[test]
-    fn host_surface_in_desktop_shell_inspector_focuses_scrolls_and_types() {
-        let mut cx = AppContext::new();
-        let events: Arc<Mutex<Vec<HostSurfaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let log = Arc::clone(&events);
-
-        let layout = WorkspaceLayout::new([
-            RegionState::new(RegionId::Primary, RegionRole::Primary).fill_priority(1),
-            RegionState::new(RegionId::Inspector, RegionRole::Inspector).size(320.0),
-        ])
-        .expect("inspector workspace layout");
-        let model = WorkspaceModel::with_layout(layout);
-        let (_, surface) = cx
-            .mount_view_root(document(), move || {
-                let surface_ref = entity_ref::<HostSurface>();
-                let shell = widget(DesktopShell::from_model(model.clone()).title("Workspace"))
-                    .primary(widget(Stack::column(0.0)))
-                    .inspector(
-                        column()
-                            .width(LengthSpec::Fill)
-                            .height(LengthSpec::Fill)
-                            .children(
-                                host_surface("inspector-preview")
-                                    .width(LengthSpec::Fill)
-                                    .height(LengthSpec::Fill)
-                                    .on_event(move |event| log.lock().unwrap().push(event.clone()))
-                                    .entity_ref(surface_ref),
-                            ),
-                    );
-                with_refs(shell, surface_ref)
-            })
-            .unwrap();
-        cx.flush_reactive().unwrap();
-        cx.layout_document(document(), LayoutViewport::new(1200.0, 800.0))
-            .unwrap();
-        cx.world_mut().rebuild_hit_test(document());
-
-        let bounds = cx
-            .world()
-            .component_layout_box(surface.stable_id())
-            .expect("inspector HostSurface laid out");
-        assert!(bounds.width > 0.0 && bounds.height > 0.0);
-
-        let cx_x = bounds.x + bounds.width * 0.5;
-        let cx_y = bounds.y + bounds.height * 0.5;
-        assert_eq!(
-            cx.world().hit_test(document(), cx_x, cx_y),
-            Some(surface.stable_id()),
-            "bounds={bounds:?}, candidates={:?}, interaction={:?}, mounted={}",
-            cx.world().hit_test_candidates(document(), cx_x, cx_y),
-            cx.world().interaction(surface.stable_id()),
-            cx.world().is_mounted(surface.stable_id()),
-        );
-        let mut input = HeadlessInput::bind(&mut cx, document());
-        input
-            .pointer(&mut cx, PointerPhase::Down, cx_x, cx_y)
-            .unwrap();
-        assert_eq!(cx.world().focused(document()), Some(surface.stable_id()));
-        input
-            .pointer(&mut cx, PointerPhase::Up, cx_x, cx_y)
-            .unwrap();
-        input
-            .route(
-                &mut cx,
-                InputPayload::Wheel(WheelInput {
-                    pointer_id: PointerId(1),
-                    x: cx_x,
-                    y: cx_y,
-                    delta_x: 0.0,
-                    delta_y: -24.0,
-                    unit: WheelUnit::Pixels,
-                    modifiers: InputModifiers::empty(),
-                }),
-            )
-            .unwrap();
-        input
-            .press(
-                &mut cx,
-                key("KeyX", "x", KeyState::Pressed),
-                Some("x"),
-                None,
-            )
-            .unwrap();
-
-        let recorded = events.lock().unwrap().clone();
-        assert!(matches!(
-            recorded.as_slice(),
-            [
-                HostSurfaceEvent::PointerDown { uv: Some([u, v]), .. },
-                HostSurfaceEvent::PointerUp { uv: Some(_), .. },
-                HostSurfaceEvent::Wheel { delta_y, .. },
-                HostSurfaceEvent::KeyDown { key: LogicalKey(k), .. },
-                HostSurfaceEvent::TextInput { text },
-            ] if (*u - 0.5).abs() < 1e-4
-                && (*v - 0.5).abs() < 1e-4
-                && (*delta_y + 24.0).abs() < 1e-4
-                && k == "x"
-                && text == "x"
-        ));
     }
 
     #[test]

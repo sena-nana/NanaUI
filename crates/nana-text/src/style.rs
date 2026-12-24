@@ -2,6 +2,7 @@
 //! Not a widget, and not a CSS cascade — `nana-text` sits downstream of both.
 
 use nana_ui_core::{FontFeatureSetting, FontKerningSpec, FontVariationSetting, LineHeightSpec};
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -11,8 +12,9 @@ use std::sync::Arc;
 /// `Paragraph` wraps and is hit-testable. `Editable` adds caret affinity and
 /// IME composition. Keeping them apart is what stops a button label from
 /// dragging an editor state machine behind it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum TextKind {
     #[default]
     Label,
@@ -24,11 +26,12 @@ pub enum TextKind {
 ///
 /// Every field is already resolved: there is no `inherit`, no family list and
 /// no `normal` keyword. The cascade ran upstream.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextStyle {
     /// `None` selects the host's default UI family. This is one family, not a
     /// CSS `font-family` list — fallback is the engine's job, not the caller's.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub font_family: Option<Arc<str>>,
     pub font_size_px: f32,
     /// Already resolved to a number. `nana-text` never sees `font-weight: bold`.
@@ -36,25 +39,25 @@ pub struct TextStyle {
     /// CSS `font-stretch` as a percentage of normal width. Face selection
     /// narrows on it before style and weight, and a face with a `wdth` axis
     /// is set to it; an explicit `"wdth"` in [`Self::variations`] wins.
-    #[serde(default = "normal_stretch")]
+    #[cfg_attr(any(test, feature = "parity"), serde(default = "normal_stretch"))]
     pub font_stretch: f32,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub italic: bool,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub line_height: Option<LineHeightSpec>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub letter_spacing_px: f32,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub features: Vec<FontFeatureSetting>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub variations: Vec<FontVariationSetting>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub kerning: FontKerningSpec,
     /// The text's language, resolved upstream: the node's own, else the one
     /// its subtree inherits, else the application's. `None` leaves the
     /// engine's fallback hint ([`crate::NativeTextEngine::set_language`]) to
     /// choose `locl` forms and fallback faces.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub language: Option<crate::font::LanguageTag>,
 }
 

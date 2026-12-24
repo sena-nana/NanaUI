@@ -158,7 +158,7 @@ impl OrbitCamera {
     }
 
     /// Constructs a world-space ray from normalized texture UVs `[u, v]` in `[0, 1]^2`
-    /// (matching [`nana_ui::runtime::GpuTextureView::texture_uv_at`], top-left origin).
+    /// (matching [`nana_ui_runtime::GpuTextureView::texture_uv_at`], top-left origin).
     pub fn ray_from_uv(&self, uv: [f32; 2], aspect: f32) -> Ray {
         let ndc_x = uv[0] * 2.0 - 1.0;
         let ndc_y = 1.0 - uv[1] * 2.0;

@@ -2,6 +2,20 @@
 
 `Toolbar` is a horizontal bar above content. You place the buttons inside. Compared with `Stack::bar`, it adds a shell surface and the accessibility role `Toolbar`: the screen reader announces the controls inside as one group.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["Toolbar"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 `Toolbar::new()` paints a surface by default, with a hairline border along the bottom edge. `.label` is the accessible name; it tells toolbars apart when a window has several. `.chrome(false)` turns off the surface and border, for when the parent already has a surface.

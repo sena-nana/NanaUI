@@ -23,8 +23,8 @@ impl AppContext {
         // Opening and closing update the host and the surface: one that is
         // out being updated right now (the insert came from its own update)
         // is asked again once it is back.
-        if (!self.store.views.contains_key(&root) && !self.world.is_elided_stack(root))
-            || (!self.store.views.contains_key(&host) && !self.world.is_elided_stack(host))
+        if (!self.store.views.contains_key(&root) && !self.world.is_elided_view(root))
+            || (!self.store.views.contains_key(&host) && !self.world.is_elided_view(host))
         {
             if !self.lifecycle.pending_modal_syncs.contains(&root) {
                 self.lifecycle.pending_modal_syncs.push(root);
@@ -142,9 +142,9 @@ impl AppContext {
     /// The destination's previous child becomes inactive but remains retained.
     /// Both hosts must belong to the same document. Emits OverlayChanged on
     /// each host; no OverlayClosing is emitted because the panel stays open.
-    pub fn transfer_panel(
+    pub(crate) fn transfer_overlay_panel<P: View>(
         &mut self,
-        panel: Entity<crate::Panel>,
+        panel: Entity<P>,
         source: Entity<OverlayHost>,
         destination: Entity<OverlayHost>,
     ) -> Result<bool, FrameworkError> {
@@ -349,8 +349,8 @@ impl AppContext {
         }
         self.component_lifecycle.next_overlay_activation_token = activation_token;
         self.component_lifecycle
-            .overlay_activation_tokens
-            .insert(host.id, activation_token);
+            .table_mut::<super::NodeSideMap<super::OverlayActivationToken>>()
+            .insert(host.id, super::OverlayActivationToken(activation_token));
         let mut motion = MutationQueue::new();
         motion.set_surface_open(final_active, true, final_kind == RuntimeOverlayKind::Menu);
         self.commit_mutations(motion)?;
@@ -568,11 +568,10 @@ impl AppContext {
         let preserve_focus = next.active.is_some_and(|root| {
             passive(root)
                 || self
-                    .store
-                    .views
-                    .get(&root)
-                    .and_then(|view| view.downcast_ref::<crate::Panel>())
-                    .is_some_and(|panel| !panel.focus_on_open)
+                    .behavior(root)
+                    .and_then(|b| b.overlay)
+                    .and_then(|o| o.focus_on_open)
+                    .is_some_and(|focus_on_open| !focus_on_open(self, root))
         }) || (next.active.is_none()
             && leaving.is_some_and(|root| {
                 passive(root) && !focused.is_some_and(|id| self.overlay_descendant(root, id))

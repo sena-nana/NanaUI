@@ -64,6 +64,10 @@ fn payload_json(payload: &InputPayload) -> Value {
             json!({"kind": "pointer_leave", "pointer_id": pointer_id.0})
         }
         InputPayload::Wheel(w) => json!({"kind": "wheel", "pointer_id": w.pointer_id.0}),
+        InputPayload::Pinch(p) => json!({
+            "kind": "pinch", "pointer_id": p.pointer_id.0,
+            "phase": format!("{:?}", p.phase), "scale": p.scale,
+        }),
         InputPayload::Key(k) => json!({
             "kind": "key",
             "physical": k.physical.0, "logical": k.logical.0,

@@ -43,6 +43,19 @@ fn greeting() -> impl IntoView {
 
 :::
 
+## Provide to a whole document
+
+When a program mounts its views in several calls, each mount is a scope tree of its own, and a value provided in one does not reach another. Provide values needed everywhere, such as a theme preference or the current user, once with `AppContext::provide`. Every view mounted on that context afterwards can read them, whoever mounts it and whenever:
+
+```rust
+let mut document = RuntimeDocument::new(id);
+document.context_mut().provide(user);
+```
+
+Call it before the first mount: views mounted earlier cannot read the value. When a view provides the same type itself, its own value wins below it. Each `RuntimeDocument` has its own context, so provide once per window.
+
+## When it can be read
+
 It can only be read while building views. Event handlers do not run inside any scope, so `use_context` returns `None` there.
 
 ::: warning

@@ -285,9 +285,7 @@ fn a_fade_reverses_from_where_it_is() {
     let mut context = AppContext::new();
     let scroll = scroll_view(&mut context, None, |_| {});
     let presence = |context: &AppContext| {
-        context
-            .world()
-            .widget_visual_as::<crate::ScrollbarVisual>(scroll.stable_id())
+        crate::ScrollbarVisual::in_world(context.world(), scroll.stable_id())
             .expect("a scrollbar")
             .presence
     };

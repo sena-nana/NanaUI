@@ -318,6 +318,7 @@ pub struct DropZoneDecision<T> {
 pub struct DropZoneRegistry<T> {
     config: DropZoneConfig,
     zones: Vec<DropZone<T>>,
+    node_bindings: Vec<(usize, StableNodeId)>,
     active: Option<T>,
     candidate_enter: Option<(T, Duration)>,
     exit_started_at: Option<Duration>,
@@ -336,6 +337,7 @@ impl<T> DropZoneRegistry<T> {
         Self {
             config,
             zones: Vec::new(),
+            node_bindings: Vec::new(),
             active: None,
             candidate_enter: None,
             exit_started_at: None,
@@ -354,6 +356,7 @@ impl<T> DropZoneRegistry<T> {
 
     pub fn clear_zones(&mut self) {
         self.zones.clear();
+        self.node_bindings.clear();
     }
 
     pub fn register(&mut self, id: T, bounds: LayoutBox, priority: i32) {
@@ -362,6 +365,99 @@ impl<T> DropZoneRegistry<T> {
             bounds,
             priority,
         });
+    }
+
+    /// Registers a zone bound to a live scene node [`StableNodeId`]. Call
+    /// [`Self::sync_node_bounds`] before pointer hit-testing to refresh live
+    /// layout coordinates and prune unmounted nodes automatically.
+    pub fn register_node(&mut self, id: T, node: StableNodeId, priority: i32) {
+        let index = self.zones.len();
+        self.zones.push(DropZone {
+            id,
+            bounds: LayoutBox {
+                x: f32::default(),
+                y: f32::default(),
+                width: f32::default(),
+                height: f32::default(),
+            },
+            priority,
+        });
+        self.node_bindings.push((index, node));
+    }
+
+    /// Refreshes bounds for node-bound drop zones from `world` and removes
+    /// any zone whose bound node has been unmounted.
+    pub fn sync_node_bounds(&mut self, world: &crate::UiWorld)
+    where
+        T: PartialEq,
+    {
+        let mut dead_indices = Vec::new();
+        for &(index, node) in &self.node_bindings {
+            if let Some(bounds) = world.layout_box(node) {
+                if let Some(zone) = self.zones.get_mut(index) {
+                    zone.bounds = bounds;
+                }
+            } else {
+                dead_indices.push(index);
+            }
+        }
+        if dead_indices.is_empty() {
+            return;
+        }
+        dead_indices.sort_unstable();
+        dead_indices.dedup();
+        for index in dead_indices.into_iter().rev() {
+            let removed_id = self.zones.remove(index).id;
+            self.node_bindings.retain(|(idx, _)| *idx != index);
+            for (idx, _) in &mut self.node_bindings {
+                if *idx > index {
+                    *idx -= 1;
+                }
+            }
+            if self.active.as_ref() == Some(&removed_id) {
+                self.active = None;
+                self.exit_started_at = None;
+            }
+            if self
+                .candidate_enter
+                .as_ref()
+                .is_some_and(|(id, _)| id == &removed_id)
+            {
+                self.candidate_enter = None;
+            }
+        }
+    }
+
+    /// Removes all zones matching `id`.
+    pub fn unregister(&mut self, id: &T)
+    where
+        T: PartialEq,
+    {
+        let mut i = 0;
+        while i < self.zones.len() {
+            if &self.zones[i].id == id {
+                self.zones.remove(i);
+                self.node_bindings.retain(|(idx, _)| *idx != i);
+                for (idx, _) in &mut self.node_bindings {
+                    if *idx > i {
+                        *idx -= 1;
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+        if self.active.as_ref() == Some(id) {
+            self.active = None;
+            self.exit_started_at = None;
+        }
+        if self
+            .candidate_enter
+            .as_ref()
+            .is_some_and(|(cand, _)| cand == id)
+        {
+            self.candidate_enter = None;
+        }
     }
 
     pub fn active(&self) -> Option<&T> {

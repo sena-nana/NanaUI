@@ -1,6 +1,20 @@
 # ToastStack
 
-窗口一角的一列通知：最新的一条贴在锚定的底边，旧的往上排。`ToastStack::new()` 创建它，提示用 `AppContext::push_toast` 放进去、`remove_toast` 拿出来。控件表里没有 `<ToastStack>` 标签，两种写法都调用 `widget(ToastStack::new())`。
+窗口一角的一列通知：最新的一条贴在锚定的底边，旧的往上排。`ToastStack::new()` 创建它，提示用 `ToastStack::push` 放进去、`ToastStack::remove` 拿出来（或通过 `ToastStack::bind(&mut cx, stack)` 链式调用）。控件表里没有 `<ToastStack>` 标签，两种写法都调用 `widget(ToastStack::new())`。
+
+## 工作逻辑
+
+浮层的定位、层叠、关闭和焦点归还统一走 OverlayHost；应用只持有打开状态与业务内容。
+
+```mermaid
+flowchart LR
+  App["应用 open 状态"] --> Widget["ToastStack"]
+  Widget --> Host["OverlayHost"]
+  Trigger["触发器 / 关闭请求"] --> Widget
+  Host --> Focus["模态栈与焦点归还"]
+  Host --> Scene["UiScene 文档顺序"]
+  Widget -->|"选择 / 关闭 / 动作"| App
+```
 
 ## 基本用法
 
@@ -33,22 +47,23 @@ let mut corner = ToastStack::new();
 corner.place_in(window, PopoverAlignment::End, 360.0, insets, 420.0);
 let stack = cx.create_component(document, corner)?;
 
-let toast = cx.push_toast(
+let toast = ToastStack::push(
+    &mut cx,
     stack,
     Toast::new("正在优化模型", ToastTone::Info)
         .progress(ToastProgress::Indeterminate)
         .dismissible(true),
 )?;
-cx.on(toast, |_, _: &ToastDismissed, _| { /* 让应用调用 remove_toast */ })?;
+cx.on(toast, |_, _: &ToastDismissed, _| { /* 让应用调用 ToastStack::remove */ })?;
 
 // 任务有了进度：原地改这一条
 cx.update_component(toast, |toast, _| {
     toast.progress = Some(ToastProgress::Determinate(0.6));
 })?;
-cx.remove_toast(stack, toast)?;
+ToastStack::remove(&mut cx, stack, toast)?;
 ```
 
-`push_toast` 先装配提示（[`assemble_toast`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/toast.md#复合形式)），再把它作为最新的一条放进栈，返回提示自己的实体：事件听它，更新也写它。它从不挪焦点。
+`ToastStack::push` 先装配提示（[`Toast::assemble`](/components/toast#复合形式)），再把它作为最新的一条放进栈，返回提示自己的实体：事件听它，更新也写它。它从不挪焦点。
 
 ## 放置
 
@@ -82,7 +97,7 @@ cx.remove_toast(stack, toast)?;
 
 ## 无障碍
 
-栈是一个 Region，名字是 `label`，不给时是框架文案 `toast.region`（「通知」）。在屏上的每一条提示是一个 live 的 Status（见 [Toast](https://github.com/sena-nana/NanaUI/blob/main/docs/components/toast.md#无障碍)），排队的、还在量的和正在离开的都听不到。
+栈是一个 Region，名字是 `label`，不给时是框架文案 `toast.region`（「通知」）。在屏上的每一条提示是一个 live 的 Status（见 [Toast](/components/toast#无障碍)），排队的、还在量的和正在离开的都听不到。
 
 ## 属性
 
@@ -96,16 +111,16 @@ cx.remove_toast(stack, toast)?;
 
 | 方法 | 说明 |
 | --- | --- |
-| `AppContext::push_toast(stack, toast)` | 装配并放进最新的一条，返回提示的实体。先量后显，不挪焦点 |
-| `AppContext::remove_toast(stack, toast)` | 在屏上的播完退场再拿掉，其余滑过去收拢；排队的和还在量的直接拿掉。栈里没有这条时返回 `false` |
-| `AppContext::clear_toasts(stack)` | 全部拿掉 |
-| `AppContext::shown_toasts(stack)` | 在屏上的提示，最新优先 |
-| `AppContext::pulse_toast(stack, toast)` | 文字原位改了时从 `change_scale` 弹回原尺寸；没播时返回 `false` |
+| `ToastStack::push(&mut cx, stack, toast)` | 装配并放进最新的一条，返回提示的实体。先量后显，不挪焦点 |
+| `ToastStack::remove(&mut cx, stack, toast)` | 在屏上的播完退场再拿掉，其余滑过去收拢；排队的和还在量的直接拿掉。栈里没有这条时返回 `false` |
+| `ToastStack::clear(&mut cx, stack)` | 全部拿掉 |
+| `ToastStack::shown(&cx, stack)` | 在屏上的提示，最新优先 |
+| `ToastStack::pulse(&mut cx, stack, toast)` | 文字原位改了时从 `change_scale` 弹回原尺寸；没播时返回 `false` |
 | `ToastStack::place_in(..)` | 见[放置](#放置) |
 
 ## 事件
 
-栈自己不发事件。`ToastDismissed`、`ToastAction` 发在各条提示上，见 [Toast](https://github.com/sena-nana/NanaUI/blob/main/docs/components/toast.md#事件)。
+栈自己不发事件。`ToastDismissed`、`ToastAction` 发在各条提示上，见 [Toast](/components/toast#事件)。
 
 ## 插槽
 
@@ -115,4 +130,4 @@ cx.remove_toast(stack, toast)?;
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Toast](https://github.com/sena-nana/NanaUI/blob/main/docs/components/toast.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)（含多窗口通知中心 `nana_ui::notices`）
+[总览](/components/) · [Toast](/components/toast) · [控件](/reference/components)（含多窗口通知中心 `nana_ui::notices`）

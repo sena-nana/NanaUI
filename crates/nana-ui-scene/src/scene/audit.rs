@@ -24,19 +24,23 @@ impl UiScene {
     /// is why the index carries the flag. Order and plan are still checked.
     #[cfg(debug_assertions)]
     pub(super) fn audit_retained_projection(&self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         let _quiet = super::derived_counts::quiet();
         if self.nodes.len() > RETAINED_AUDIT_LIMIT {
             return;
         }
+        #[cfg(test)]
+        super::stamps::check::audit(self);
         let mut stacks: HashMap<VisualNode, GroupPrefix> = HashMap::new();
-        let fresh: BTreeSet<SceneOrderKey> = self
+        self.primitives.audit();
+        let fresh: BTreeMap<SceneOrderKey, PrimitiveHandle> = self
             .primitives
-            .values()
-            .map(|held| {
+            .iter()
+            .map(|(handle, held)| {
                 let primitive = &held.primitive;
                 if self.splits_paint(primitive.node) {
-                    return order_key(&self.nodes, &self.node_order, primitive);
+                    let key = order_key(&self.nodes, &self.node_order, primitive);
+                    return (key, handle);
                 }
                 let vn = primitive_visual_node(&self.nodes, primitive);
                 let stack = stacks.entry(vn).or_insert_with(|| {
@@ -44,7 +48,7 @@ impl UiScene {
                         group_prefix(&self.nodes, &self.node_order, vn).into();
                     order_stack(&self.nodes, &prefix, vn, primitive)
                 });
-                SceneOrderKey::at(Arc::clone(stack), primitive)
+                (SceneOrderKey::at(Arc::clone(stack), primitive), handle)
             })
             .collect();
         assert!(
@@ -58,11 +62,11 @@ impl UiScene {
             self.custom_paint.keys().all(|id| self
                 .nodes
                 .get(id)
-                .is_some_and(|node| node.custom_paint.is_some())),
+                .is_some_and(|node| node.has_custom_paint())),
             "painted geometry held for a node that no longer paints"
         );
         assert!(
-            self.primitives.values().all(|held| !matches!(
+            self.primitives.iter().all(|(_, held)| !matches!(
                 held.primitive.kind,
                 ScenePrimitiveKind::Path { .. }
                     | ScenePrimitiveKind::LayerBegin { .. }
@@ -75,8 +79,8 @@ impl UiScene {
         );
         assert!(
             self.primitives
-                .values()
-                .all(|held| self.ordered.contains(&held.key)),
+                .iter()
+                .all(|(handle, held)| self.ordered.get(&held.key) == Some(&handle)),
             "a retained primitive is filed under a key the order does not hold"
         );
         // The index of what a move above does not carry along is written
@@ -101,12 +105,24 @@ impl UiScene {
         {
             panic!("retained projection tables disagree with a fresh build in {table}");
         }
+        // And the ones set aside, once the rows named stale since are filled
+        // again: nothing else of them may be behind.
+        if let Some((retired, stale)) = self.retired_projection()
+            && let Some(table) = self
+                .fill_projection(Some((*retired).clone()), stale)
+                .mismatch(&self.build_projection_tables(), |id| {
+                    self.primitives.get(&id).map(|held| held.build)
+                })
+        {
+            panic!("projection tables filled again disagree with a fresh build in {table}");
+        }
         let Some(plan) = self.derived_frame_plan() else {
             return;
         };
         match self.compile_frame_plan() {
             Ok(fresh) => assert!(
                 plan.operations == fresh.operations
+                    && plan.handles == fresh.handles
                     && plan.preparations == fresh.preparations
                     && plan.custom_nodes == fresh.custom_nodes
                     && plan.image_urls == fresh.image_urls
@@ -145,7 +161,7 @@ impl UiScene {
     /// Rebuilds the whole scene, so it runs on the trees unit tests build.
     #[cfg(debug_assertions)]
     pub(super) fn audit_moved_primitives(&self, roots: &[StableNodeId]) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         let _quiet = super::derived_counts::quiet();
         if self.nodes.len() > RETAINED_AUDIT_LIMIT {
             return;
@@ -162,7 +178,8 @@ impl UiScene {
         let rect_bits =
             |rect: SceneRect| [rect.x, rect.y, rect.width, rect.height].map(f32::to_bits);
         let transform_bits = |t: AffineTransform| (t.0.map(f32::to_bits), t.1.map(f32::to_bits));
-        for (&id, held) in &self.primitives {
+        for (_, held) in self.primitives.iter() {
+            let id = held.primitive.id;
             let node = held.primitive.node;
             if self.glyph_objects.contains_key(&node) || !under_move(node) {
                 continue;
@@ -211,7 +228,8 @@ impl UiScene {
                 fresh.primitive
             );
         }
-        for (&id, fresh) in &cold.primitives {
+        for (_, fresh) in cold.primitives.iter() {
+            let id = fresh.primitive.id;
             assert!(
                 self.primitives.contains_key(&id) || !under_move(fresh.primitive.node),
                 "{id:?}: under a move, a rebuild paints it and the kept scene does not"

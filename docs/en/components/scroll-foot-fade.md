@@ -2,6 +2,19 @@
 
 `scroll_foot_fade(height, surface)` is a fade laid over the bottom edge of a scroll area: it goes from transparent to `surface`, telling the user the list has not reached its end instead of cutting off the last row hard. It is a view in `view::marks`, not a registered control.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["scroll_foot_fade"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 ```rust

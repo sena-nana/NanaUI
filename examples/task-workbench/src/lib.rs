@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use nana_ui::runtime::view::{
-    Signal, Store, StoreList, StorePath, VirtualListRef, button, checkbox, column, computed,
-    entity_ref, number_input, row, signal, store, store_with_history, text, text_input,
-    virtual_list_ref, when, widget, with_refs,
+    Item, NumberInputElExt, Signal, Store, StoreList, StorePath, VirtualListRef, button, checkbox,
+    column, computed, each_virtual, entity_ref, number_input, row, signal, store,
+    store_with_history, text, text_input, virtual_list_ref, when, widget, with_refs,
 };
 use nana_ui::runtime::{
     ActionDescriptor, ActionId, ActionMenu, ActionMenuItem, ActionRegistry, Activate, AppContext,
@@ -252,6 +252,7 @@ pub fn mount_workbench(
     cx: &mut AppContext,
     document: DocumentId,
 ) -> Result<WorkbenchSession, FrameworkError> {
+    nana_ui::runtime::register_builtins(cx);
     let board_slot = std::cell::Cell::new(None);
     let draft_slot = std::cell::Cell::new(None);
     let submit_slot = std::cell::Cell::new(None);
@@ -364,10 +365,11 @@ pub fn mount_workbench(
             text(move || status.get()),
         ));
 
-        let virtual_tasks = board
-            .tasks()
-            .keyed(|task: &TaskItem| task.task_id)
-            .each_virtual(40.0, move |task| {
+        let virtual_tasks = each_virtual(
+            board.tasks().keyed(|task: &TaskItem| task.task_id),
+            Item::id,
+            40.0,
+            move |task| {
                 let id = task.task_id().get_untracked();
                 row().gap(8.0).children((
                     checkbox(task.title()).model(task.done()),
@@ -377,9 +379,10 @@ pub fn mount_workbench(
                         board.tasks().retain(|item| item.task_id != id);
                     }),
                 ))
-            })
-            .height(320.0)
-            .list_ref(list_ref_for_view);
+            },
+        )
+        .height(320.0)
+        .list_ref(list_ref_for_view);
 
         let page = widget(
             Stack::fill_column(12.0)

@@ -6,6 +6,20 @@ There is no `<Dock>` in the control table.
 
 This type is behind the Cargo feature `dock` (included in `components`); the host adapters `nana_ui::dock` and `runtime_dock_window_update` come with it.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["Dock"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 The framework computes ratios, floating windows, and hit strips.

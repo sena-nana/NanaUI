@@ -11,7 +11,7 @@ Phase 0 的章节保留成**当时**的审计记录。不回头重写。那份�
 
 **没有改任何一个已有像素。** 新增的 29 个 fixture。拍的是以前没拍过的状态。语义基线逐文件确认。是纯追加。token 收敛在默认主题下逐字节不变。语义基线是 146/146 MATCH。变的是「数值从哪里来」。
 
-你写应用。请看 [视觉](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/look.md) 和 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)。这篇是给要动 Theme 架构的人看的。
+你写应用。请看 [视觉](/reference/look) 和 [控件](/reference/components)。这篇是给要动 Theme 架构的人看的。
 
 ## 主题注册与持久化
 
@@ -122,7 +122,7 @@ nana_ui_core::motion::{HOVER_COLOR, …} ─────► 组件动画
 | `SquareSize` | 同上 | 方盒：`IconButton`、`Control(ControlSize)` 或 `Keycap`，写 `min_width`/`min_height`；节点自己写了 `width` / `height` 的轴不写 | **保留**：icon button 默认走 `icon_button_size`，`size()` 才换成 ControlSize |
 | `ChromeRadii` | 同上 | 已解析的四档圆角，搭 `ExtractedNode` 运到 renderer | **保留**：让 renderer 只消费不解析，`nana-ui-scene` 因此一处都不再读 `UI_METRICS` |
 | `CornerShape` | [theme/mod.rs](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/theme/mod.rs) | 圆角形状：`Round`（圆弧，默认）或 CSS `superellipse(k)`，由 `ThemeMetrics.corner_shape` 持有 | **场景级的值**，不像 `ChromeRadii` 搭 `ExtractedNode`：painter 按一次绘制写 uniform，而不是按图元——quad 的顶点属性和裁剪数据都已占满，逐图元携带要扩每条管线的实例结构。`RuntimeDocument` 每帧把它同步成 `UiScene::corner_shape`，变了就换 scene instance；只改形状不标 LAYOUT，主题安装照旧把全部节点标 RENDER，形状随同一帧的增量落地 |
-| `AppearanceSettings` | [settings.rs](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/settings.rs) | 用户/系统 policy：radius ×4、window material、backdrop target/opacity、titlebar 跟随、workspace corners | **演进**为 #100 §11 的 policy overlay，不是第二套 theme |
+| `AppearanceSettings` | [settings_model.rs](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-shell/src/settings_model.rs) | 用户/系统 policy：radius ×4、window material、backdrop target/opacity、titlebar 跟随、workspace corners | **演进**为 #100 §11 的 policy overlay，不是第二套 theme |
 | `NodeStyle` / `InteractionStyle` / `SemanticPaint` | [nana-ui-runtime](https://github.com/sena-nana/NanaUI/tree/main/crates/nana-ui-runtime/src) | 节点本地样式意图（语义色角色 + 圆角档位）+ 7 个交互状态的 paint overlay | **保留**，是 explicit local style intent 与 state 输入；意图字段是尺寸/颜色收敛的落点 |
 | `ComputedStyle` + `ResolvedStyle(Arc<ComputedStyle>, palette_epoch)` | [nana-ui-runtime](https://github.com/sena-nana/NanaUI/tree/main/crates/nana-ui-runtime/src) | 继承解析结果 + 主题代 | **演进**为 #100 §6 的 `ResolvedStyle`（现在已经叫这个名字，但只覆盖继承与颜色，不覆盖 metrics/recipe） |
 | `WidgetVisual` / `WidgetPaintOutput` | [widget_visual.rs](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-runtime/src/widget_visual.rs) | 开放式组件视觉与节点本地绘制输出 | 替代原封闭枚举 `StandardVisual` / `ComponentGeometry`，各控件模块直接消费 recipe 并投影出核心图元 |
@@ -171,7 +171,7 @@ nana_ui_core::motion::{HOVER_COLOR, …} ─────► 组件动画
 runtime crate 里 `const NAME: f32/u16/u64 = <数字>` 共 217 个（`ROW_HEIGHT`、`SWATCH_SIZE`、`SHORTCUT_TEXT_SIZE`、`DOCK_TITLE_BAR_HEIGHT`…）。把数字从行内搬进私有 `const` 不等于搬进 Theme。
 
 **F8 — Renderer 已经基本不懂 Theme。**（本轮补完最后一个缺口。见 §1.5）
-`nana-ui-scene` 整个 crate 只有 3 处 `SemanticColorRole`。全在 tests / benchmark bin。`nana-ui` 的 scene_paint 只有 1 处。也在 tests。颜色是以解析好的 `[f32; 4]` 随 `ExtractedNode` 到达的。
+`nana-ui-scene` 整个 crate 只有 3 处 `SemanticColorRole`。全在 tests / benchmark bin。`nana-ui-renderer` 的 scene_paint 只有 1 处。也在 tests。颜色是以解析好的 `[f32; 4]` 随 `ExtractedNode` 到达的。
 → #100「Renderer != Theme resolver」这条边界**已经成立**。唯一的缺口是 scene 读 `UI_METRICS`（F1）。本轮已经补上。scene 现在一处都不读。
 
 **F9 — `Colors` 是 `SemanticPalette` 的同构副本。**（本轮已解决。见 §1.5）
@@ -240,7 +240,7 @@ runtime crate 里 `const NAME: f32/u16/u64 = <数字>` 共 217 个（`ROW_HEIGHT
 - 内边距放宽，树每层缩进加大，键帽高 32。
 - 颜色、字号和圆角不变。
 
-移动宿主（`platform/mobile-core`）默认安装这套密度，见 [mobile-host.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)。钉住它的测试：`touch_metrics_keep_every_target_at_the_touch_minimum`。
+移动宿主（`platform/mobile-core`）默认安装这套密度，见 [mobile-host.md](/reference/mobile-host)。钉住它的测试：`touch_metrics_keep_every_target_at_the_touch_minimum`。
 
 ### 键帽的几何并入主题（#345）
 
@@ -668,7 +668,7 @@ CSSOM          != Nana core                            ← 成立：CSS 解析�
 # 类型与数据流（这篇文档的 F1 / F8 数字）
 rg -c "\bUI_METRICS\b" -g '!*tests.rs' -g '!*/bin/*' crates/nana-ui-runtime/src crates/nana-ui-scene/src crates/nana-ui/src
 rg -c "style_model\.metrics|theme_metrics\(\)" -g '!*tests.rs' -g '!*/bin/*' crates/nana-ui-runtime/src crates/nana-ui-scene/src crates/nana-ui/src
-rg -c "SemanticColorRole::" crates/nana-ui-scene/src crates/nana-ui/src/scene_paint*
+rg -c "SemanticColorRole::" crates/nana-ui-scene/src crates/nana-ui-renderer/src/scene_paint*
 
 # 硬编码清单
 python3 scripts/audit-theme-hardcoding.py --format markdown
@@ -892,7 +892,7 @@ cargo run --release --locked -p nana-ui-runtime --features benchmark \
 | **`DialogMotion`：对话框怎么来、怎么走** | 对话框和别的浮层一样，整个节点（遮罩连卡片）用 `OVERLAY_FADE` 常量淡入淡出，卡片不动，主题够不到；也不看减弱动态效果。照 Vue 的 `.modal-fade` 写的设计（遮罩 .16s、卡片 `translateY(-8px) scale(.98)` 用 .18s 移回）做不出来。现在是 `DialogRecipe::motion`：遮罩、卡片淡入、卡片位移各一个 `RecipeTransition { millis, easing }`，加上起点的 `enter_offset_y` / `enter_scale`；内置值就是原来的 140ms ease-out 淡入。卡片的层绕卡片中心转，遮罩按自己的 `scrim_opacity` 淡入（模糊一起淡）。`AppContext` 的减弱动态效果偏好同步给 `UiWorld`，对话框、抽屉、菜单都立即开合。 |
 | **`DialogRecipe` 的标题与分隔线** | 对话框标题是 `world/geometry.rs` 和 `world/text.rs` 各写一份的 14 / 600，主题够不到；危险对话框的标题无条件变成危险色；标题块一直走到关闭位；分隔线从卡片边到边。卡面画成高出卡身的标签页、标题要待在标签里的设计（NanaLive 的卡片位）做不出来：标题会越过标签压到斜坡上，细线也不从标题文字的起点开始。现在 `title: RecipeText`（测量和绘制读同一份，抽屉保留自己的）、`danger_title`、`title_max_width`（`%` 按卡宽，`vw` / `vh` 按遮罩）和 `divider_inset: DialogDividerInset { Edge, Content }` 都归配方，内置值就是原来的样子，基线零变化。卡片外形本身不是配方能说完的（标签页、斜坡、底板是应用自己的轮廓），所以另开 `Dialog::surface_painter` / `ConfirmDialog::surface_painter`：应用的 `Painter` 在卡面坐标里录一次，`PaintContext::modal_sections()` 给出各段位置，场景把它画在卡片原来那一层（遮罩之上、标题之下，随卡片一起淡入移动），主题的卡片不再画，除非 painter 调了 `draw_default()`。录制按 painter 键、卡片尺寸、分段和主题缓存，独立于节点自己的 painter。 |
 | **`SettingsRow::divided` 是分隔线,不是框** | `divided` 设的是统一的 `border_width`,四条边都描:行一行接一行排下来时上下边叠在一起,看着像分隔线,但一张卡里只有一行时就是圆角卡片里的一个直角方框。现在只描底边,一组的最后一行不描。修的时候还发现画笔的逐边宽度是在**不带**已解析颜色的情况下读的:颜色来自 `SemanticColorRole` 时 layout 上没有颜色,四边都读成 0,quad 就退回按统一宽度描四边——所以任何用语义色的单边边框都会被画成框。逐边宽度现在和统一宽度取自同一个颜色。像素基线 13 张、语义基线 8 条有意更新,都是设置行所在的页面;画笔修复没有改动其它任何快照。 |
-| **`ToastRecipe`：提示长什么样** | 提示的外观是 `toast.rs` 的 `effective_style` 和 `world/geometry.rs` 各抄一份的常量：卡片圆角、Surface 底、Border 细线、10 / 12 的内边距、8 的间距、6px 的色点、12 / 600 的标题和 11 的描述，主题够不到，两份常量只靠一句注释保证不漂移。现在都归 `ComponentThemeRegistry::toast`：圆角档位、底色、描边（`None` 不描，描就是主题的 hairline）、抬起（`ElevationRole`，画成根 quad 的阴影）、内边距、间距、色调标记（`ToastIndicator::None` / `Dot` / `Glyph`；核心的图标是 shell 用的，没有状态图标，所以 `Glyph` 的 `ToastGlyphs` 由主题给）、标题与描述的字型和两者的间距、关闭位的控件档位，布局和几何读同一份。和对话框一样整份是 `Option`，漏了就 `MissingRecipe { Overlay, "toast" }`，长度不是有限非负值、字号字重越界、时长为 0、入场缩放不是正数都拒装。`Toast` 选入 recipe 重投影，已在屏上的提示跟着换；描边宽度在投影时花掉，所以只改 hairline 的主题也算 recipe 变化。配方另带几项给通知：进度条（`ToastProgressRecipe`）、动作按钮的种类与档位、入场退场与堆叠移动（`ToastMotion`，减弱动态效果时都不播）、堆叠间距、标题与描述最多几行。裸 `Toast` 标题描述各排一行、自己不动，不读这几项；装配后的 `Toast`（`AppContext::assemble_toast`）读标题与描述的最多行数（0 不截断）、进度条的 `height` / `track` / `fill` / `top_gap`（进度条在 `copy_gap` 的文案列里的上外边距）、百分比的 `show_percent` / `percent` / `percent_role`、新增的 `progress.min_width`（显示进度的提示最窄这么宽，默认 240，和其它长度一样校验）、动作按钮的 `action_kind` 与 `control_size`（关闭按钮同一档位）；`ToastStack` 读 `motion` 的 `enter` / `exit` / `enter_offset_y` / `enter_scale` / `origin`（缩放原点，默认中心）/ `change` / `change_scale`（文字原位改了时的回弹，1 不播）/ `stack_move` 与 `stack_gap`。内置值就是原来的样子，toast 的语义基线逐字节不变。 |
+| **`ToastRecipe`：提示长什么样** | 提示的外观是 `toast.rs` 的 `effective_style` 和 `world/geometry.rs` 各抄一份的常量：卡片圆角、Surface 底、Border 细线、10 / 12 的内边距、8 的间距、6px 的色点、12 / 600 的标题和 11 的描述，主题够不到，两份常量只靠一句注释保证不漂移。现在都归 `ComponentThemeRegistry::toast`：圆角档位、底色、描边（`None` 不描，描就是主题的 hairline）、抬起（`ElevationRole`，画成根 quad 的阴影）、内边距、间距、色调标记（`ToastIndicator::None` / `Dot` / `Glyph`；核心的图标是 shell 用的，没有状态图标，所以 `Glyph` 的 `ToastGlyphs` 由主题给）、标题与描述的字型和两者的间距、关闭位的控件档位，布局和几何读同一份。和对话框一样整份是 `Option`，漏了就 `MissingRecipe { Overlay, "toast" }`，长度不是有限非负值、字号字重越界、时长为 0、入场缩放不是正数都拒装。`Toast` 选入 recipe 重投影，已在屏上的提示跟着换；描边宽度在投影时花掉，所以只改 hairline 的主题也算 recipe 变化。配方另带几项给通知：进度条（`ToastProgressRecipe`）、动作按钮的种类与档位、入场退场与堆叠移动（`ToastMotion`，减弱动态效果时都不播）、堆叠间距、标题与描述最多几行。裸 `Toast` 标题描述各排一行、自己不动，不读这几项；装配后的 `Toast`（`Toast::assemble`）读标题与描述的最多行数（0 不截断）、进度条的 `height` / `track` / `fill` / `top_gap`（进度条在 `copy_gap` 的文案列里的上外边距）、百分比的 `show_percent` / `percent` / `percent_role`、新增的 `progress.min_width`（显示进度的提示最窄这么宽，默认 240，和其它长度一样校验）、动作按钮的 `action_kind` 与 `control_size`（关闭按钮同一档位）；`ToastStack` 读 `motion` 的 `enter` / `exit` / `enter_offset_y` / `enter_scale` / `origin`（缩放原点，默认中心）/ `change` / `change_scale`（文字原位改了时的回弹，1 不播）/ `stack_move` 与 `stack_gap`。内置值就是原来的样子，toast 的语义基线逐字节不变。 |
 | **`ShapeRecipe`：按钮、图标按钮和标签取哪一档圆角** | 组件自己点名档位（`Button`、`IconButton` 写 `radius: Sm`，`tag_frame` 写 `.radius(Sm)`），主题只能改 `Sm` 有多圆，改不了按钮站在哪一档；要全应用按钮与标签都是胶囊的设计系统只能逐个改写，主题一换、视图重建又丢了。现在节点上多一个和 `radius` 同形的意图字段 `NodeStyle::shape: Option<ShapeRole>`（`Button` / `IconButton` / `Tag`），组件只说自己是什么，`ComponentThemeRegistry::shape`（`ShapeRecipe { button, icon_button, tag }`，每槽一个 `RadiusTier`）决定档位、`ThemeMetrics` 决定像素，都在样式解析时做，所以和 `radius` 一样走意图解析（`IntentTokens` 带上配方），装主题时配方变了就重解析带意图的节点——`Stack` 这类不重投影的节点也跟上。调用方点名的档位（`radius`、`corner_radii`）赢过它；调用方样式在组件样式上写的圆角数字（`overlaid`）把它去掉；`Button::layout` 交出整个盒子时也清掉它。清掉 `radius` 不会清掉 `shape`，要直角得两个都设 `None`。和 toast 一样整份是 `Option`，漏了就 `MissingRecipe { Button, "shape" }`。内置值三槽都是 `Sm`，就是原来的档位，基线零变化。列表行、文本框、下拉与分段轨道见下一行。通知里的操作按钮仍按 `ToastRecipe::control_radius` 显式点名，不跟 `ShapeRecipe`。 |
 | **`ShapeRecipe` 扩到控件、行与下拉** | 第一版只管按钮、图标按钮和标签；文本框、列表行、下拉触发框、分段轨道、弹出触发按钮与菜单行仍各自点名 `Sm`，分段药丸更是按 `radius_sm − 内缩` 在投影时算成数字，主题移不动。现在多五个角色与槽位：`Field`（`TextInput`、`NumberInput`、`TextArea` 和颜色、尺寸、拖动数值、路径字段的外框）、`Select`（`Select` 及共用其样式的 `Dropdown`、`SearchDropdown` 的触发框；调用方点名的档位不再被投影盖回 `Sm`）、`ListItem`、`Segmented`（轨道；药丸改为取轨道**解析后**的圆角减去内缩，放进轨道前用正在放置它的控件，`SegmentedOption` 选入 recipe 重投影，所以只改这一槽也能同心地跟上）、`MenuRow`（`ActionMenuItem` 等菜单行节点）；`Popover` 触发按钮用 `Button`。场景自己画的下拉选项行（`Select` 列表、菜单面板选项行）与菜单搜索框没有节点，改由 `ChromeRadii` 新增的 `menu_row` / `field` 带过去，提取时按 `ChromeRadii::resolve(metrics, shape)` 算，`From<ThemeMetrics>` 等于内置配方。组件内部清圆角的地方（`Button::layout`、`TextInput::layout`、颜色与尺寸字段里的裸输入框）改用新的 `NodeStyle::clear_corners()`，一次清掉 `radius`、`corner_radii` 与 `shape`。`ShapeRecipe::with(role, tier)` 单改一项；`uniform` 仍是「每一项」，现在也包括新槽位。内置值全是 `Sm`，基线零变化。Tabs 与单选组的选项见下一行。 |
 | **`ShapeRecipe` 扩到标签页、单选行、树行与命令面板** | 上一批之后仍点名 `Sm` 的：`Tabs` 的标签与单选组的行在投影时直接写 `radius_sm` 的数字（调用方的档位、`clear_corners` 都被盖回去）；`TreeView` 行、`ReorderList` 行底、命令面板的输入框与结果行由场景按 `chrome.sm` 画。现在：`ShapeRole::Tab` / `RadioRow` 写在选项样式上，投影只为分段药丸花数字，其余走普通的意图解析；`ShapeRole::TreeRow` 与 `ChromeRadii::tree_row` 给树行和拖放框；`ReorderList` 的行底读 `ChromeRadii::list_item`（`ListItem` 槽）；命令面板的结果行像菜单项，归 `MenuRow`，输入框归 `Field`。标签与单选行没有轨道，不需要同心。内置值全是 `Sm`，基线零变化。 |
@@ -987,14 +987,18 @@ style.color_overrides = Some(Arc::new(modeler));
 | 配方 / 令牌 | 覆盖控件与视觉 | 关键迁移内容 |
 | --- | --- | --- |
 | `InputRecipe` | `TextInput`、`NumberInput`、`TextArea`、`HostedTextarea` | 输入背景、常态/悬停/焦点/校验边框、聚焦底混色、占位符（`Faint`）、选区底、预编辑下划线、无效聚焦描边宽度、多行默认行高与最小高度倍率 |
-| `SelectRecipe` | `Select`、`Dropdown`、`SearchDropdown` | 触发框底色/箭头、弹层选中底、面板抬升 `ElevationRole`、勾选列宽/字重、无效打开边框宽度，以及共享菜单行几何 |
-| `TabsRecipe` | `Tabs`、`SegmentedOption` | 标签/分段滑块背景、前景、字重、间距、`Tab` 与分段胶囊的圆角与图标间距 |
+| `SelectRecipe` | `Select`、`Dropdown`、`SearchDropdown` | 触发框底色/箭头、弹层选中底、面板抬升 `ElevationRole`、勾选列宽/字重、无效打开边框宽度，以及共享菜单行几何；触发框描不描边（`bordered`）、悬停底色（`hover_background`）、数值与箭头之间的分隔线（`handle_divider`，写了它箭头就在自己那一格里居中）、焦点画法（`focus`） |
+| `TabsRecipe` | `Tabs`、`SegmentedOption` | 标签的背景、前景、字重、间距与图标间距，以及分段选项的内边距。分段的颜色与字重在 `SegmentedRecipe` |
+| `SegmentedRecipe` | `SegmentedControl` 与它的 `SegmentedOption` | 选项嵌在轨道里还是铺满轨道（`fit`）、轨道底色与描边、分隔线的颜色和长度、选中项两侧画不画分隔线、各状态的前景与底色、常态与选中的字重、焦点画法 |
+| `SwitchRecipe` | `Switch` | 关（`off`）与开（`on`）各一份轨道、描边和滑块颜色（都分平时、悬停、按下），滑块宽高比 `thumb_aspect`，禁用时的强度 `disabled_opacity`；轨道尺寸仍在 `ThemeMetrics::switch` |
+| `RangeRecipe` | `RangeField` | 滑块前一段（`filled`）、后一段（`rest`）、滑块（`thumb`）的颜色，滑块悬停与按下时的颜色（`hover_thumb`、`pressed_thumb`；没写按下就沿用悬停，都没写就不变），数值滑块上的字色，禁用时整体变淡的强度；没写的颜色沿用控件自己的样式 |
+| `ProgressRecipe` | `Progress` | 已完成与剩余之间的空隙 `gap`，`0` 是已完成的一段盖在整条轨道上 |
 | `TreeViewRecipe` | `TreeView` | 行高/缩进/展开箭头、`TreeViewVisual` 行背景与选中态、拖放标记线宽与高亮色 |
 | `MenuRecipe` + `ThemeToken::{MenuSurfacePadding, MenuItemGap}` | `Popover`、`ActionMenu`、`ActionMenuItem`、`AnchoredActionMenu`、`ContextMenu`、`AppMenuBar`、`MenuSurfaceVisual` | 菜单面板原子切换至 `MenuRecipe`：面板底色/圆角/抬升 `ElevationRole::from_shadow`、标志列宽 `mark_width`、菜单内边距与条目间距走主题布局令牌 |
 
 ### 具名配方的统一形态
 
-`StatusRecipe`、`DialogRecipe`、`ScrollbarRecipe`、`ToastRecipe`、`ShapeRecipe`、`InputRecipe`、`SelectRecipe`、`TabsRecipe`、`TreeViewRecipe`、`MenuRecipe` 都由同一个声明生成两种形态：
+`StatusRecipe`、`DialogRecipe`、`ScrollbarRecipe`、`ToastRecipe`、`ShapeRecipe`、`InputRecipe`、`SelectRecipe`、`TabsRecipe`、`TreeViewRecipe`、`MenuRecipe`、`SegmentedRecipe`、`SwitchRecipe`、`RangeRecipe`、`ProgressRecipe` 都由同一个声明生成两种形态：
 
 - **配方**（如 `InputRecipe`）：每个字段都在，运行时读它。`theme.recipes().input()`，或按类型取 `theme.recipes().get::<InputRecipe>()`。
 - **草稿**（如 `InputRecipeDraft`）：同样的字段，每个可写可不写。主题定义、`ThemePatch` 和主题包 JSON 写的是草稿。
@@ -1004,6 +1008,10 @@ style.color_overrides = Some(Arc::new(modeler));
 - **定义**：`ThemeDefinition::with_recipe(配方)` 整体替换，`with_recipe_fields(草稿)` 只写几个字段；`with_dialog` / `with_toast` 等是前者的常量版。定义编译时每个字段都得写到，缺哪个就报哪个：`ThemeCompileError::MissingRecipe { slot: "input.field.focus_border", .. }`。
 - **补丁**：`ThemePatch::with_recipe(配方)` 与 `with_recipe_fields(草稿)`。两份补丁写同一配方时按字段合并，内层只盖住它写了的字段；`affected_mask` 是该配方的掩码，`describe_overrides` 列到字段（`recipes.input.field.border`）。
 - **主题包 JSON**：`"recipes": { "input": { "field": { "border": "Danger" } } }` 只改这一个字段。键在就算写了，`null` 也算（`"hover_background": null` 表示"没有悬停底色"）；键不在就沿用下层主题；未知键拒绝。
+
+**焦点画法**。`SegmentedRecipe::focus` 与 `SelectRecipe::focus` 取 `FocusMark`：`Paint`（默认）把控件自己的底色、文字或边框换成聚焦色；`Ring` 保留原来的颜色，在外面画主题的焦点环（`ThemeMetrics::focus_ring`）。底色已经表示"选中"的控件适合后者。
+
+**不描边的控件**。分段轨道、开关和选择器都能只靠底色成形。系统高对比打开时，运行时给没有描边的轨道、选中的分段、开关和触发框补上边框；无效状态的红框不受影响。
 
 **共用的字段组**。文本输入框和选择器的触发框是同一个盒子，它的底色、文字、占位符、常态/悬停/聚焦/禁用/无效边框和聚焦底混色只声明一次：`FieldChrome`，`InputRecipe::field` 与 `SelectRecipe::field` 都是它。字段组用 `recipe_part!` 声明，草稿随之嵌套（`FieldChromeDraft`），所以它在补丁和 JSON 里同样按字段写，缺字段时报完整路径（family 缺前景色则是 `families.Card.foreground`）。运行时两类控件经同一个函数把它画到样式上，各自只再补自己多出来的那几项（打开时的边框、`Select` 自己的聚焦边框）。
 

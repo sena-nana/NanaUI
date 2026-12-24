@@ -6,6 +6,19 @@ There is no `<Dropdown>` in the control table. Both authoring styles call `widge
 
 Option identity belongs to your application. Disabled options stay visible; they just cannot be selected.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["Dropdown"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 Use `Dropdown::single(value)` for single selection and `Dropdown::multiple(values)` for multiple selection. The real `new` is private and takes a `DropdownSelection`; do not invent your own `Dropdown::new`.

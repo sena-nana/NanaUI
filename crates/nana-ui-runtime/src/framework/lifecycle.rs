@@ -3,7 +3,234 @@
 use super::*;
 use crate::{NodeStyle, Stack, Text};
 
+#[derive(Clone)]
+pub(crate) struct MenuScrollSlot {
+    pub scroll_port: StableNodeId,
+    pub was_open: bool,
+    pub last_body_children: Vec<StableNodeId>,
+}
+
+fn popover_has_trigger(popover: &crate::Popover) -> bool {
+    !popover.trigger.is_empty()
+        || popover.trigger_icon.is_some()
+        || popover.trigger_trailing_icon.is_some()
+        || popover.trigger_content.is_some()
+}
+
+fn hover_card_has_trigger(card: &crate::HoverCard) -> bool {
+    !card.trigger.is_empty() || card.trigger_icon.is_some() || card.trigger_image.is_some()
+}
+
 impl AppContext {
+    pub(crate) fn assemble_triggered_menu_scroll<C: Send + 'static>(
+        &mut self,
+        entity: Entity<C>,
+    ) -> Result<bool, FrameworkError> {
+        let menu_id = entity.id;
+        let (open, has_trigger, trigger_content) =
+            if let Some(menu) = self.view_entity::<crate::ActionMenu>(menu_id) {
+                self.read(menu, |m| {
+                    (
+                        m.popover.open,
+                        popover_has_trigger(&m.popover),
+                        m.popover.trigger_content,
+                    )
+                })?
+            } else if let Some(popover) = self.view_entity::<crate::Popover>(menu_id) {
+                self.read(popover, |p| {
+                    (p.open, popover_has_trigger(p), p.trigger_content)
+                })?
+            } else if let Some(card) = self.view_entity::<crate::HoverCard>(menu_id) {
+                self.read(card, |h| (h.open, hover_card_has_trigger(h), None))?
+            } else {
+                return Ok(false);
+            };
+        self.assemble_menu_scroll_container(menu_id, open, has_trigger, false, trigger_content)
+    }
+
+    pub(crate) fn assemble_anchored_menu_scroll(
+        &mut self,
+        entity: Entity<crate::AnchoredActionMenu>,
+    ) -> Result<bool, FrameworkError> {
+        let menu_id = entity.id;
+        let open = self.read(entity, |m| m.open)?;
+        self.assemble_menu_scroll_container(menu_id, open, true, true, None)
+    }
+
+    pub(crate) fn assemble_menu_scroll_container(
+        &mut self,
+        menu_id: StableNodeId,
+        open: bool,
+        supports_scroll: bool,
+        fill_parent: bool,
+        leading_slot: Option<StableNodeId>,
+    ) -> Result<bool, FrameworkError> {
+        let Some(document) = self.world.node(menu_id).map(|node| node.document) else {
+            return Ok(false);
+        };
+        let existing = self.assembled_slot::<MenuScrollSlot>(menu_id).cloned();
+        let existing_port = existing.as_ref().and_then(|slot| {
+            (self.world.contains(slot.scroll_port)
+                && self
+                    .view_entity::<crate::ScrollView>(slot.scroll_port)
+                    .is_some())
+            .then_some(slot)
+        });
+        let menu_children = self
+            .world
+            .node(menu_id)
+            .map(|node| node.children.to_vec())
+            .unwrap_or_default();
+        if existing_port.is_none() {
+            let live_leading = leading_slot.filter(|&id| self.world.contains(id));
+            let has_body_children = menu_children
+                .iter()
+                .any(|&child| Some(child) != live_leading);
+            if !(open && supports_scroll && has_body_children) {
+                if open && supports_scroll {
+                    self.watch_child_structure(menu_id, None);
+                }
+                return Ok(false);
+            }
+        }
+        let (scroll_port, existed, prev_open, prev_children) = match existing_port {
+            Some(slot) => (
+                slot.scroll_port,
+                true,
+                slot.was_open,
+                slot.last_body_children.clone(),
+            ),
+            None => {
+                let mut scroll =
+                    crate::ScrollView::new(crate::ScrollAxes::Vertical).clear_scrollbar_lane();
+                scroll.scrollbars = Some(nana_ui_core::ScrollbarVisibility::Always);
+                let mut layout = nana_ui_core::LayoutStyle {
+                    direction: Some(nana_ui_core::FlexDirection::Column),
+                    ..nana_ui_core::LayoutStyle::default()
+                };
+                if fill_parent {
+                    layout.width = Some(nana_ui_core::LengthSpec::Fill);
+                    layout.min_width = Some(nana_ui_core::LengthSpec::Px(0.0));
+                    layout.min_height = Some(nana_ui_core::LengthSpec::Px(0.0));
+                    layout.flex_grow = Some(1.0);
+                    layout.flex_shrink = Some(1.0);
+                    layout.allow_shrink = true;
+                }
+                scroll.style = NodeStyle {
+                    layout: Arc::new(layout),
+                    ..NodeStyle::default()
+                };
+                let created = self.create_component(document, scroll)?;
+                (created.id, false, open, Vec::new())
+            }
+        };
+
+        let live_leading = leading_slot.filter(|&id| {
+            id != scroll_port
+                && self.world.contains(id)
+                && (menu_children.contains(&id)
+                    || self
+                        .world
+                        .node(scroll_port)
+                        .is_some_and(|node| node.children.contains(&id)))
+        });
+        let port_children = self
+            .world
+            .node(scroll_port)
+            .map(|node| node.children.to_vec())
+            .unwrap_or_default();
+        let has_stray = menu_children
+            .iter()
+            .any(|&child| child != scroll_port && Some(child) != live_leading);
+        let leading_in_port = live_leading.is_some_and(|lead| port_children.contains(&lead));
+        let next_port_children = if has_stray || leading_in_port {
+            let mut next = Vec::with_capacity(port_children.len() + menu_children.len());
+            for &child in &port_children {
+                if child != scroll_port && Some(child) != live_leading {
+                    next.push(child);
+                }
+            }
+            for &child in &menu_children {
+                if child != scroll_port && Some(child) != live_leading {
+                    next.push(child);
+                }
+            }
+            next
+        } else {
+            port_children.clone()
+        };
+
+        let mut changed = !existed;
+        if next_port_children != port_children {
+            self.reconcile_children(scroll_port, &next_port_children)?;
+            changed = true;
+        }
+
+        let mut desired_menu_children = Vec::with_capacity(2);
+        if let Some(lead) = live_leading {
+            desired_menu_children.push(lead);
+        }
+        desired_menu_children.push(scroll_port);
+        if desired_menu_children != menu_children {
+            self.reconcile_children(menu_id, &desired_menu_children)?;
+            changed = true;
+        }
+
+        self.retarget_fragments(menu_id, scroll_port);
+        self.watch_child_structure(menu_id, Some(scroll_port));
+
+        let keep_open_pending = self.lifecycle.pending_keep_open_menu_scroll_reset == Some(menu_id);
+        let children_changed = !prev_children.is_empty() && next_port_children != prev_children;
+        let replaced_all = !prev_children.is_empty()
+            && !next_port_children.is_empty()
+            && prev_children
+                .iter()
+                .all(|old| !next_port_children.contains(old));
+        let should_reset_scroll = !open
+            || open != prev_open
+            || (open && children_changed && (keep_open_pending || replaced_all));
+        if should_reset_scroll {
+            if keep_open_pending {
+                self.lifecycle.pending_keep_open_menu_scroll_reset = None;
+            }
+            self.reset_menu_scroll_port(scroll_port)?;
+        }
+
+        self.set_assembled_slot(
+            menu_id,
+            MenuScrollSlot {
+                scroll_port,
+                was_open: open,
+                last_body_children: next_port_children,
+            },
+        );
+        Ok(changed)
+    }
+
+    pub(crate) fn menu_scroll_port(&self, menu_id: StableNodeId) -> Option<StableNodeId> {
+        self.assembled_slot::<MenuScrollSlot>(menu_id)
+            .map(|slot| slot.scroll_port)
+            .filter(|&id| self.world.contains(id))
+    }
+
+    pub(crate) fn reset_menu_scroll_port(
+        &mut self,
+        scroll_port: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        self.component_lifecycle.wheel_scrolls.remove(&scroll_port);
+        self.stop_touch_fling(scroll_port);
+        if self
+            .world
+            .scroll_offset(scroll_port)
+            .is_some_and(|offset| offset != crate::ScrollOffset::default())
+        {
+            self.scroll_to(
+                Entity::<crate::ScrollView>::from_stable_id(scroll_port),
+                crate::ScrollOffset::default(),
+            )?;
+        }
+        Ok(())
+    }
     /// Atomically attach and order a ListItem's typed slots. Every named slot
     /// must be unique and live in the row's document; arbitrary body children
     /// added via `.children(..)` stay in order between the leading and trailing
@@ -149,12 +376,12 @@ impl AppContext {
         };
         let secondary_style = |hidden: bool, is_detail: bool| {
             let mut style = NodeStyle {
-                foreground: Some(nana_ui_core::SemanticColorRole::Muted),
-                type_role: Some(nana_ui_core::TypeRole::Meta),
-                type_weight: Some(nana_ui_core::TextWeight::Regular),
                 text_vertical_alignment: crate::TextVerticalAlignment::Center,
                 ..NodeStyle::default()
-            };
+            }
+            .with_foreground(Some(nana_ui_core::SemanticColorRole::Muted))
+            .with_type_role(Some(nana_ui_core::TypeRole::Meta))
+            .with_type_weight(Some(nana_ui_core::TextWeight::Regular));
             let layout = Arc::make_mut(&mut style.layout);
             // Match `list_text_parts`: `detail` fills whatever room `line`
             // leaves (down to `min_secondary_width` = `SpacingStep::Xxxl`) so
@@ -900,8 +1127,8 @@ impl AppContext {
         // A full-value tooltip is framework chrome, not an application action slot.
         let tooltip = self
             .component_lifecycle
-            .tooltips
-            .get(&parent)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&parent))
             .map(|tip| tip.overlay);
         let mut children = parent_node
             .children
@@ -965,107 +1192,6 @@ impl AppContext {
         Ok(owned_current)
     }
 
-    /// Build the boxes a [`crate::PaneTree`] needs, and put the host's content
-    /// inside them.
-    ///
-    /// The tree owns these nodes, which is the whole point: a number written
-    /// onto a node the host also owns is overwritten by that node's own
-    /// projection in the same pass, and that is why the split ratio never did
-    /// anything. Keyed by the tree's own split / pane ids so a reshape reuses
-    /// the boxes it still wants and despawns the rest.
-    fn sync_pane_tree(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let root = self.read(Entity::<crate::PaneTree>::from_stable_id(id), |tree| {
-            tree.root.clone()
-        })?;
-        let document = self
-            .world
-            .node(id)
-            .ok_or(FrameworkError::MissingView(id))?
-            .document;
-        let plan = root.slot_plan();
-
-        let mut owned = self
-            .component_lifecycle
-            .pane_tree_slots
-            .remove(&id)
-            .unwrap_or_default();
-        let mut slots: HashMap<Arc<str>, StableNodeId> = HashMap::new();
-        let mut mutations = MutationQueue::new();
-        let mut created: Vec<(StableNodeId, crate::PaneSlot)> = Vec::new();
-
-        for entry in &plan {
-            let slot = match owned.remove(&entry.key) {
-                Some(existing) if self.world.node(existing).is_some() => existing,
-                _ => {
-                    let slot = self.allocate_id();
-                    let view = crate::PaneSlot::new(entry.style.clone());
-                    mutations.create(slot, document, view.node_kind());
-                    created.push((slot, view));
-                    slot
-                }
-            };
-            slots.insert(Arc::clone(&entry.key), slot);
-        }
-        // Whatever the new shape no longer names. Content the host owns is
-        // re-parented below before this runs, so despawning a box never takes
-        // a host node with it.
-        let stale = owned.into_values().collect::<Vec<_>>();
-
-        // Only what differs. This runs on every reprojection of every pane
-        // tree, and an unconditional `insert` per box would dirty an idle
-        // frame — `idle_project_does_not_dirty` is what says so.
-        for entry in &plan {
-            let slot = slots[&entry.key];
-            let parent = match &entry.parent {
-                Some(parent) => slots[parent],
-                None => id,
-            };
-            if self.world.parent_id(slot) != Some(parent) {
-                mutations.insert(parent, slot, None);
-            }
-            // In the same commit as the box itself, so a tree is laid out
-            // correctly on the frame it appears rather than one frame later.
-            // The view below carries the same value, so its own projection
-            // agrees and changes nothing.
-            if self.world.node_style(slot) != Some(&entry.style) {
-                mutations.set_style(slot, entry.style.clone());
-            }
-            if let Some(content) = entry.content.filter(|c| self.world.node(*c).is_some())
-                && self.world.parent_id(content) != Some(slot)
-            {
-                mutations.insert(slot, content, None);
-            }
-        }
-        for slot in stale {
-            mutations.despawn_subtree(slot);
-        }
-        if mutations.is_empty() {
-            self.component_lifecycle.pane_tree_slots.insert(id, slots);
-            return Ok(());
-        }
-        self.world.commit(mutations)?;
-        for (slot, view) in created {
-            self.install_view(slot, view);
-        }
-        for entry in &plan {
-            let slot = slots[&entry.key];
-            let style = entry.style.clone();
-            if self.read(Entity::<crate::PaneSlot>::from_stable_id(slot), |pane| {
-                pane.style == style
-            })? {
-                continue;
-            }
-            self.update_component(
-                Entity::<crate::PaneSlot>::from_stable_id(slot),
-                |pane, _| {
-                    pane.style = style;
-                },
-            )?;
-        }
-        self.component_lifecycle.pane_tree_slots.insert(id, slots);
-        Ok(())
-    }
-
     pub(super) fn sync_component_lifecycle(
         &mut self,
         id: StableNodeId,
@@ -1077,12 +1203,17 @@ impl AppContext {
         if self
             .world
             .widget_visual_ref(id)
-            .is_some_and(|visual| crate::MenuSurfaceVisual::triggered_overlay_of(visual).is_some())
+            .is_some_and(|visual| visual.triggered_menu_overlay(true).is_some())
         {
             self.put_away_trigger_tooltips()?;
         }
         let tooltip = self.tooltip_configuration(id);
-        match (tooltip, self.component_lifecycle.tooltips.get(&id).copied()) {
+        let existing_tooltip = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&id))
+            .copied();
+        match (tooltip, existing_tooltip) {
             (Some(configured), None) => {
                 let document = self
                     .world
@@ -1161,16 +1292,8 @@ impl AppContext {
             (None, None) => {}
         }
 
-        let has_timeout = self
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<crate::Toast>())
-            .is_some_and(|toast| toast.timeout.is_some());
-        if has_timeout {
-            self.start_toast_timer(id)?;
-        } else if self.component_lifecycle.toast_timers.remove(&id).is_some() {
-            self.stop_toast_timer(id)?;
+        if let Some(ops) = self.capabilities.get::<hooks::ToastOps>().copied() {
+            (ops.sync_node_timer)(self, id)?;
         }
 
         let desired_loading = self
@@ -1237,167 +1360,37 @@ impl AppContext {
     pub(super) fn suspend_component_lifecycle(&mut self, id: StableNodeId) -> bool {
         let mut changed = false;
         // A parked toast restarts its full timeout when it is shown again.
-        if self.component_lifecycle.toast_timers.remove(&id).is_some() {
-            let _ = self.stop_toast_timer(id);
+        if self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::ToastTimer>>()
+            .remove(&id)
+            .is_some()
+            && let Some(ops) = self.capabilities.get::<hooks::ToastOps>().copied()
+        {
+            let _ = (ops.stop_timer)(self, id);
         }
-        #[cfg(feature = "rich-text")]
-        self.component_lifecycle
-            .rich_text_presses
-            .retain(|_, target| *target != id);
-        self.component_lifecycle
-            .text_area_resizes
-            .retain(|_, target| *target != id);
+        let mut single = HashSet::with_capacity(1);
+        single.insert(id);
+        if let Some(table) = self.component_lifecycle.side_tables.get_mut(&TypeId::of::<
+            super::PointerNodeTable<super::text_area_resize::TextAreaResizeTag>,
+        >()) {
+            table.forget_nodes(&single);
+        }
         // What the view itself holds of an interaction is its type's to drop.
         if let Some(park) = self.behavior(id).and_then(|behavior| behavior.park) {
             changed |= park(self, id);
         }
-        if let Some(tooltip) = self.component_lifecycle.tooltips.get_mut(&id) {
+        if let Some(tooltip) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&id)
+        {
             tooltip.show_at = None;
             tooltip.open = false;
             tooltip.pinned = false;
         }
         changed
-    }
-
-    /// Arms a mounted toast's dismiss timer, once per mount.
-    fn start_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let timeout = self
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<crate::Toast>())
-            .and_then(|toast| toast.timeout);
-        let Some(timeout) = timeout else {
-            return Ok(());
-        };
-        if !self.world.is_mounted(id) || self.component_lifecycle.toast_timers.contains_key(&id) {
-            return Ok(());
-        }
-        self.arm_toast_timer(id, timeout)
-    }
-
-    /// Wake the next frame for `target`'s attention flash, which runs from
-    /// that frame: the clock here may be from long before, when nothing has
-    /// moved for a while. See [`Self::advance_settings_row_flash`].
-    pub(crate) fn arm_attention(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(spec) = crate::animation::component_timer(
-            crate::component_animation_kinds::ATTENTION,
-            target,
-            self.component_lifecycle.now,
-            Duration::ZERO,
-        ) else {
-            return Ok(());
-        };
-        let mut mutations = MutationQueue::new();
-        mutations.start_animation(spec);
-        self.world.commit(mutations)?;
-        Ok(())
-    }
-
-    /// Wake the next frame and count `remaining` from it.
-    fn arm_toast_timer(
-        &mut self,
-        id: StableNodeId,
-        remaining: Duration,
-    ) -> Result<(), FrameworkError> {
-        if let Some(spec) =
-            crate::toast_timeout_animation(id, self.component_lifecycle.now, Duration::ZERO)
-        {
-            let mut mutations = MutationQueue::new();
-            mutations.start_animation(spec);
-            self.world.commit(mutations)?;
-            self.component_lifecycle
-                .toast_timers
-                .insert(id, super::ToastTimer::Arming { remaining });
-        }
-        Ok(())
-    }
-
-    /// A toast timeline finished at `now`: an armed timer starts counting,
-    /// a counting one has run out. Returns whether the toast expired.
-    pub(crate) fn advance_toast_timer(
-        &mut self,
-        id: StableNodeId,
-        now: Duration,
-    ) -> Result<bool, FrameworkError> {
-        match self.component_lifecycle.toast_timers.get(&id).copied() {
-            Some(super::ToastTimer::Arming { remaining }) => {
-                if let Some(spec) = crate::toast_timeout_animation(id, now, remaining) {
-                    let mut mutations = MutationQueue::new();
-                    mutations.start_animation(spec);
-                    self.world.commit(mutations)?;
-                    self.component_lifecycle.toast_timers.insert(
-                        id,
-                        super::ToastTimer::Counting {
-                            started: now,
-                            remaining,
-                        },
-                    );
-                }
-                Ok(false)
-            }
-            Some(super::ToastTimer::Counting { .. }) => {
-                self.component_lifecycle
-                    .toast_timers
-                    .insert(id, super::ToastTimer::Expired);
-                Ok(true)
-            }
-            Some(super::ToastTimer::Paused { .. } | super::ToastTimer::Expired) | None => Ok(false),
-        }
-    }
-
-    /// Hold a toast's dismiss timer, keeping the time it has left. Nothing to
-    /// hold for a toast without a running timer.
-    pub(crate) fn pause_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let remaining = match self.component_lifecycle.toast_timers.get(&id).copied() {
-            Some(super::ToastTimer::Arming { remaining }) => remaining,
-            Some(super::ToastTimer::Counting { started, remaining }) => {
-                remaining.saturating_sub(self.component_lifecycle.now.saturating_sub(started))
-            }
-            Some(super::ToastTimer::Paused { .. } | super::ToastTimer::Expired) | None => {
-                return Ok(());
-            }
-        };
-        self.stop_toast_timer(id)?;
-        self.component_lifecycle
-            .toast_timers
-            .insert(id, super::ToastTimer::Paused { remaining });
-        Ok(())
-    }
-
-    /// Let a held dismiss timer count on with the time it had left, from the
-    /// next frame. Nothing for one that is not held, or a toast off screen.
-    pub(crate) fn resume_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(super::ToastTimer::Paused { remaining }) =
-            self.component_lifecycle.toast_timers.get(&id).copied()
-        else {
-            return Ok(());
-        };
-        if !self.world.is_mounted(id) {
-            return Ok(());
-        }
-        self.arm_toast_timer(id, remaining)
-    }
-
-    /// Run or hold `id`'s dismiss timer as the toast's place says: a toast in
-    /// a stack counts while the stack shows it and nothing holds the stack
-    /// (a pointer over any of its toasts, focus inside it); an assembled
-    /// toast elsewhere holds it while a pointer is over it or focus is
-    /// inside it.
-    pub(crate) fn sync_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        if self.toast_timer_runs(id) {
-            self.resume_toast_timer(id)
-        } else {
-            self.pause_toast_timer(id)
-        }
-    }
-
-    fn toast_timer_runs(&self, id: StableNodeId) -> bool {
-        if let Some((stack, slot)) = self.toast_stack_place(id) {
-            return slot == crate::toast_stack::Slot::Shown
-                && !(self.pointer_within(stack) || self.focus_inside(stack));
-        }
-        !(self.pointer_within(id) || self.focus_inside(id))
     }
 
     /// Whether a pointer of `root`'s document is over it or a node inside it.
@@ -1420,22 +1413,13 @@ impl AppContext {
             .is_some_and(|focused| self.world.is_descendant_or_self(focused, root))
     }
 
-    fn stop_toast_timer(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        if let Some(spec) = crate::toast_timeout_animation(id, Duration::ZERO, Duration::ZERO)
-            && self.world.animation_is_active(spec.id)
-        {
-            let mut mutations = MutationQueue::new();
-            mutations.stop_animation(spec.id);
-            self.world.commit(mutations)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn resume_component_lifecycle(
         &mut self,
         id: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        self.start_toast_timer(id)?;
+        if let Some(ops) = self.capabilities.get::<hooks::ToastOps>().copied() {
+            (ops.start_timer)(self, id)?;
+        }
         if self.world.is_mounted(id)
             && self.component_lifecycle.loading.contains_key(&id)
             && let Some(spec) = crate::loading_animation(id, self.component_lifecycle.now)
@@ -1515,18 +1499,11 @@ impl AppContext {
         if let Some(tooltip) = self.behavior(id).and_then(|behavior| behavior.tooltip) {
             return tooltip(self, id);
         }
-        let value = if let Some(path) = self.world.widget_visual_as::<crate::PathTextVisual>(id) {
-            Arc::clone(&path.value)
-        } else {
-            let lv = self
-                .world
-                .widget_visual_as::<crate::LabeledValueVisual>(id)?;
-            if !lv.value_is_path {
-                return None;
-            }
-            Arc::clone(&lv.value)
-        };
-        (!value.is_empty()).then_some(crate::IconButtonTooltip {
+        let value = self
+            .world
+            .widget_visual_ref(id)
+            .and_then(crate::WidgetVisualHandle::auto_tooltip)?;
+        Some(crate::IconButtonTooltip {
             label: value,
             config: TooltipConfig {
                 delay_ms: 350,
@@ -1561,8 +1538,8 @@ impl AppContext {
         }
         let host = self
             .component_lifecycle
-            .tooltips
-            .get(&target)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
             .map_or(target, |lifecycle| lifecycle.host);
         let mut mutations = MutationQueue::new();
         mutations.set_overlay_host(
@@ -1587,7 +1564,12 @@ impl AppContext {
         if self.triggers_open_surface(target) {
             return Ok(());
         }
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        else {
             return Ok(());
         };
         lifecycle.show_at = now.checked_add(Duration::from_millis(configured.config.delay_ms));
@@ -1597,8 +1579,27 @@ impl AppContext {
         Ok(())
     }
 
+    pub(super) fn tooltip_target_for_overlay(
+        &self,
+        host: StableNodeId,
+        overlay: StableNodeId,
+    ) -> Option<StableNodeId> {
+        self.component_lifecycle
+            .tooltips()?
+            .tooltips
+            .iter()
+            .find_map(|(&target, lifecycle)| {
+                (lifecycle.host == host || lifecycle.overlay == overlay).then_some(target)
+            })
+    }
+
     pub(super) fn leave_tooltip(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        else {
             return Ok(());
         };
         lifecycle.show_at = None;
@@ -1612,10 +1613,13 @@ impl AppContext {
 
     /// The hovered nodes whose tooltip shows or waits out its delay.
     pub(super) fn hovered_tooltips(&self) -> Vec<StableNodeId> {
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Vec::new();
+        };
         self.world
             .hovered_nodes()
             .filter(|target| {
-                self.component_lifecycle
+                table
                     .tooltips
                     .get(target)
                     .is_some_and(|tooltip| tooltip.open || tooltip.show_at.is_some())
@@ -1652,7 +1656,7 @@ impl AppContext {
             if let Some(overlay) = self
                 .world
                 .widget_visual_ref(id)
-                .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)
+                .and_then(|visual| visual.triggered_menu_overlay(true))
                 && !self.world.surface_closed(id)
                 && (inside.is_none() || inside == overlay.trigger_content)
             {
@@ -1667,8 +1671,10 @@ impl AppContext {
     /// Put away the tooltips of a trigger whose surface just opened: one that
     /// shows, and one still waiting out its delay. A pinned one stays.
     fn put_away_trigger_tooltips(&mut self) -> Result<(), FrameworkError> {
-        let targets = self
-            .component_lifecycle
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Ok(());
+        };
+        let targets = table
             .tooltips
             .iter()
             .filter(|(_, tooltip)| (tooltip.open || tooltip.show_at.is_some()) && !tooltip.pinned)
@@ -1685,8 +1691,8 @@ impl AppContext {
     /// Whether `target`'s tooltip is pinned open ([`Self::pin_tooltip`]).
     pub(crate) fn tooltip_pinned(&self, target: StableNodeId) -> bool {
         self.component_lifecycle
-            .tooltips
-            .get(&target)
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
             .is_some_and(|lifecycle| lifecycle.pinned)
     }
 
@@ -1703,7 +1709,12 @@ impl AppContext {
         target: StableNodeId,
         pinned: bool,
     ) -> Result<bool, FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        else {
             return Ok(false);
         };
         if lifecycle.pinned == pinned {
@@ -1719,7 +1730,12 @@ impl AppContext {
                 self.open_tooltip(target)?;
             }
         } else if open {
-            if let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .tooltips_mut()
+                .tooltips
+                .get_mut(&target)
+            {
                 lifecycle.open = false;
             }
             self.set_tooltip_visible(target, None)?;
@@ -1735,8 +1751,10 @@ impl AppContext {
         &mut self,
         landed: Option<StableNodeId>,
     ) -> Result<(), FrameworkError> {
-        let targets = self
-            .component_lifecycle
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Ok(());
+        };
+        let targets = table
             .tooltips
             .iter()
             .filter(|&(&target, tooltip)| {
@@ -1760,8 +1778,10 @@ impl AppContext {
         &mut self,
         scroller: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        let targets = self
-            .component_lifecycle
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Ok(());
+        };
+        let targets = table
             .tooltips
             .iter()
             .filter(|&(&target, tooltip)| {
@@ -1776,10 +1796,20 @@ impl AppContext {
     }
 
     pub(super) fn open_tooltip(&mut self, target: StableNodeId) -> Result<bool, FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get(&target).copied() else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
+            .copied()
+        else {
             return Ok(false);
         };
-        if let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        {
             lifecycle.show_at = None;
         }
         if lifecycle.open || !self.world.is_overlay_reachable(target) {
@@ -1791,7 +1821,12 @@ impl AppContext {
             return Ok(false);
         }
         self.position_tooltip(target, lifecycle.overlay)?;
-        if let Some(lifecycle) = self.component_lifecycle.tooltips.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips_mut()
+            .tooltips
+            .get_mut(&target)
+        {
             lifecycle.open = true;
         }
         self.set_tooltip_visible(target, Some(lifecycle.overlay))?;
@@ -1808,8 +1843,8 @@ impl AppContext {
             return false;
         };
         self.component_lifecycle
-            .hover_cards
-            .get(&root)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&root))
             .is_some_and(|state| state.preserve_editor_focus)
             // Editor identity still holds while IME owns the edit commands.
             // Do not use focused_text_editor, which intentionally excludes IME.
@@ -1818,7 +1853,7 @@ impl AppContext {
                 .is_some_and(|editor| !self.overlay_descendant(root, editor))
     }
 
-    fn sync_hover_card_focus(&mut self, id: StableNodeId) {
+    pub(crate) fn sync_hover_card_focus(&mut self, id: StableNodeId) {
         let Some(card) = self
             .store
             .views
@@ -1834,7 +1869,11 @@ impl AppContext {
             .document_of(id)
             .and_then(|doc| self.world.focused(doc))
             .filter(|focus| !self.overlay_descendant(id, *focus));
-        let lifecycle = self.component_lifecycle.hover_cards.entry(id).or_default();
+        let lifecycle = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .entry(id)
+            .or_default();
         if open && !lifecycle.open && preserve {
             lifecycle.restore_focus = focused;
         }
@@ -1863,7 +1902,10 @@ impl AppContext {
         {
             return;
         }
-        if let Some(state) = self.component_lifecycle.hover_cards.get_mut(&root)
+        if let Some(state) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&root)
             && state.open
             && state.preserve_editor_focus
         {
@@ -1882,7 +1924,10 @@ impl AppContext {
             .iter()
             .filter_map(|(&document, &focused)| {
                 let root = self.enclosing_hover_card(focused)?;
-                let state = self.component_lifecycle.hover_cards.get(&root)?;
+                let state = self
+                    .component_lifecycle
+                    .table::<super::NodeSideMap<super::HoverCardLifecycle>>()?
+                    .get(&root)?;
                 if !state.open || !state.preserve_editor_focus {
                     return None;
                 }
@@ -1907,8 +1952,8 @@ impl AppContext {
         focused: StableNodeId,
     ) -> bool {
         self.world
-            .widget_visual_as::<crate::MenuSurfaceVisual>(root)
-            .is_some_and(|v| v.open)
+            .widget_visual_ref(root)
+            .is_some_and(|v| v.is(crate::VisualRole::OPEN_SURFACE))
             && self.world.is_overlay_reachable(focused)
             && self
                 .world
@@ -1935,6 +1980,7 @@ impl AppContext {
                 (
                     popover.hover_open_delay,
                     popover.hover_suppressed,
+                    popover.hover_flick_velocity,
                     popover.open,
                 )
             },
@@ -1942,21 +1988,32 @@ impl AppContext {
             let Some(delay) = info.0 else {
                 return Ok(());
             };
+            let flick_suppressed = info.2.is_some_and(|max_v| {
+                self.world
+                    .document_of(target)
+                    .is_some_and(|doc| self.max_pointer_speed_in_document(doc) > max_v)
+            });
             (
                 delay.as_millis().min(u128::from(u64::MAX)) as u64,
-                info.1,
-                info.2,
+                info.1 || flick_suppressed,
+                info.3,
             )
         } else {
             return Ok(());
         };
         let others = self
             .component_lifecycle
-            .hover_cards
-            .iter()
-            .filter(|(id, lifecycle)| lifecycle.open && lifecycle.hover_opened && **id != target)
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>();
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .map(|cards| {
+                cards
+                    .iter()
+                    .filter(|(id, lifecycle)| {
+                        lifecycle.open && lifecycle.hover_opened && **id != target
+                    })
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         for id in others {
             if let Some(close) = self
                 .behavior(id)
@@ -1968,7 +2025,7 @@ impl AppContext {
         }
         let lifecycle = self
             .component_lifecycle
-            .hover_cards
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
             .entry(target)
             .or_default();
         lifecycle.close_at = None;
@@ -2016,7 +2073,11 @@ impl AppContext {
         } else {
             return Ok(());
         };
-        let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        else {
             return Ok(());
         };
         lifecycle.show_at = None;
@@ -2030,8 +2091,8 @@ impl AppContext {
     pub(crate) fn open_hover_card(&mut self, target: StableNodeId) -> Result<bool, FrameworkError> {
         if self
             .component_lifecycle
-            .hover_cards
-            .get(&target)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&target))
             .is_none_or(|lifecycle| lifecycle.open)
         {
             return Ok(false);
@@ -2042,7 +2103,11 @@ impl AppContext {
                 card.open = true;
             },
         )?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        {
             lifecycle.open = true;
             lifecycle.hover_opened = true;
             lifecycle.show_at = None;
@@ -2056,8 +2121,8 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         if !self
             .component_lifecycle
-            .hover_cards
-            .get(&target)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&target))
             .is_some_and(|lifecycle| lifecycle.open)
         {
             return Ok(false);
@@ -2068,13 +2133,79 @@ impl AppContext {
                 card.open = false;
             },
         )?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        {
             lifecycle.open = false;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
             lifecycle.close_at = None;
         }
         Ok(true)
+    }
+
+    pub(crate) fn refresh_hover_card_flick_gate(
+        &mut self,
+        target: StableNodeId,
+        now: Duration,
+    ) -> Result<(), FrameworkError> {
+        let Ok((delay, suppressed, flick_max, open)) = self.read(
+            Entity::<crate::Popover>::from_stable_id(target),
+            |popover| {
+                (
+                    popover.hover_open_delay,
+                    popover.hover_suppressed,
+                    popover.hover_flick_velocity,
+                    popover.open,
+                )
+            },
+        ) else {
+            return Ok(());
+        };
+        let Some(delay) = delay else {
+            return Ok(());
+        };
+        if open || suppressed {
+            return Ok(());
+        }
+        let Some(max_v) = flick_max else {
+            return Ok(());
+        };
+        let fast = self
+            .world
+            .document_of(target)
+            .is_some_and(|doc| self.max_pointer_speed_in_document(doc) > max_v);
+        let delay_ms = delay.as_millis().min(u128::from(u64::MAX)) as u64;
+        if fast {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
+                lifecycle.show_at = None;
+            }
+        } else {
+            let needs_arm = self
+                .component_lifecycle
+                .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .and_then(|cards| cards.get(&target))
+                .is_none_or(|l| l.show_at.is_none());
+            if needs_arm {
+                if delay_ms == 0 {
+                    let _ = self.open_hover_popover(target)?;
+                } else {
+                    let lifecycle = self
+                        .component_lifecycle
+                        .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                        .entry(target)
+                        .or_default();
+                    lifecycle.show_at = Some(now + Duration::from_millis(delay_ms));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn open_hover_popover(
@@ -2092,7 +2223,11 @@ impl AppContext {
             return Ok(false);
         };
         if !enabled || suppressed || open {
-            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
                 lifecycle.show_at = None;
             }
             return Ok(false);
@@ -2103,7 +2238,7 @@ impl AppContext {
         })?;
         let lifecycle = self
             .component_lifecycle
-            .hover_cards
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
             .entry(target)
             .or_default();
         lifecycle.open = true;
@@ -2119,18 +2254,26 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         if !self
             .component_lifecycle
-            .hover_cards
-            .get(&target)
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .and_then(|cards| cards.get(&target))
             .is_some_and(|lifecycle| lifecycle.open && lifecycle.hover_opened)
         {
-            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
                 lifecycle.close_at = None;
             }
             return Ok(false);
         }
         let entity = Entity::<crate::Popover>::from_stable_id(target);
         if !self.read(entity, |popover| popover.open).unwrap_or(false) {
-            if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+            if let Some(lifecycle) = self
+                .component_lifecycle
+                .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+                .get_mut(&target)
+            {
                 lifecycle.open = false;
                 lifecycle.hover_opened = false;
                 lifecycle.close_at = None;
@@ -2142,7 +2285,11 @@ impl AppContext {
             cx.emit(crate::PopoverToggled { open: false });
             cx.emit(crate::PopoverClosed);
         })?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&target) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&target)
+        {
             lifecycle.open = false;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -2153,9 +2300,25 @@ impl AppContext {
 
     /// Drop lifecycle entries whose component is gone.
     pub(crate) fn sweep_hover_cards(&mut self) {
-        self.component_lifecycle.hover_cards.retain(|target, _| {
-            self.store.views.contains_key(target) || self.world.is_elided_stack(*target)
-        });
+        let Some(mut cards) = self
+            .component_lifecycle
+            .side_tables
+            .remove(&TypeId::of::<super::NodeSideMap<super::HoverCardLifecycle>>())
+        else {
+            return;
+        };
+        if let Some(map) = cards
+            .as_any_mut()
+            .downcast_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+        {
+            map.retain(|target, _| {
+                self.store.views.contains_key(target) || self.world.is_elided_view(*target)
+            });
+        }
+        self.component_lifecycle.side_tables.insert(
+            TypeId::of::<super::NodeSideMap<super::HoverCardLifecycle>>(),
+            cards,
+        );
     }
 
     pub(super) fn position_open_tooltips(
@@ -2164,26 +2327,29 @@ impl AppContext {
     ) -> Result<(), FrameworkError> {
         let targets = self
             .component_lifecycle
-            .tooltips
-            .iter()
-            .filter_map(|(&target, tooltip)| {
-                (tooltip.open
-                    && self
-                        .world
-                        .node(target)
-                        .is_some_and(|node| node.document == document))
-                .then_some((target, tooltip.overlay))
+            .tooltips()
+            .map(|table| {
+                table
+                    .tooltips
+                    .iter()
+                    .filter_map(|(&target, tooltip)| {
+                        (tooltip.open
+                            && self
+                                .world
+                                .node(target)
+                                .is_some_and(|node| node.document == document))
+                        .then_some((target, tooltip.overlay))
+                    })
+                    .collect::<Vec<_>>()
             })
-            .collect::<Vec<_>>();
+            .unwrap_or_default();
         for (target, overlay) in targets {
             self.position_tooltip(target, overlay)?;
         }
-        #[cfg(feature = "charts")]
-        self.position_chart_tooltips(document)?;
         Ok(())
     }
 
-    pub(super) fn pointer_location_on(&self, target: StableNodeId) -> Option<(f32, f32)> {
+    pub(crate) fn pointer_location_on(&self, target: StableNodeId) -> Option<(f32, f32)> {
         let document = self.world.document_of(target)?;
         self.component_lifecycle.pointer_positions.iter().find_map(
             |(&(owner, pointer_id), &position)| {
@@ -2197,7 +2363,12 @@ impl AppContext {
         &mut self,
         target: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        let Some(lifecycle) = self.component_lifecycle.tooltips.get(&target).copied() else {
+        let Some(lifecycle) = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&target))
+            .copied()
+        else {
             return Ok(());
         };
         if !lifecycle.open {
@@ -2349,13 +2520,13 @@ fn tooltip_anchor_style() -> crate::NodeStyle {
 
 /// The per-type upkeep [`crate::ComponentView::lifecycle`] names, as free
 /// functions so each type links only its own.
-pub(crate) mod lifecycle_hooks {
+pub mod lifecycle_hooks {
     use super::*;
 
     /// A scrollport told to follow its end goes there when told, not only
     /// when its content next grows: a "back to latest" control writes
     /// `follow_end` and the offset follows.
-    pub(crate) fn scroll_view(
+    pub fn scroll_view(
         context: &mut AppContext,
         entity: Entity<crate::ScrollView>,
     ) -> Result<(), FrameworkError> {
@@ -2375,61 +2546,6 @@ pub(crate) mod lifecycle_hooks {
         };
         if !at_end {
             context.apply_scroll_retention(entity)?;
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "terminal")]
-    pub(crate) fn terminal(
-        context: &mut AppContext,
-        entity: Entity<crate::TerminalView>,
-    ) -> Result<(), FrameworkError> {
-        context.refresh_terminal_view(entity)?;
-        if let Some(bounds) = context.world.component_layout_box(entity.stable_id()) {
-            context.resize_terminal_view(entity, bounds.width, bounds.height)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn pane_tree(
-        context: &mut AppContext,
-        entity: Entity<crate::PaneTree>,
-    ) -> Result<(), FrameworkError> {
-        context.sync_pane_tree(entity.stable_id())
-    }
-
-    /// Start or stop the workspace transition animation to match the model.
-    pub(crate) fn workspace(
-        context: &mut AppContext,
-        entity: Entity<Workspace>,
-    ) -> Result<(), FrameworkError> {
-        let id = entity.stable_id();
-        let origin = context
-            .store
-            .views
-            .get(&id)
-            .and_then(|view| view.downcast_ref::<Workspace>())
-            .and_then(|workspace| workspace.model.transition_origin());
-        if let Some(origin) = origin {
-            if context.world.is_mounted(id)
-                && let Some(spec) = crate::workspace_animation(id, origin)
-            {
-                let restart = context
-                    .world
-                    .animation_timing_start(spec.id)
-                    .is_none_or(|start| start != origin);
-                if restart {
-                    let mut mutations = MutationQueue::new();
-                    mutations.start_animation(spec);
-                    context.world.commit(mutations)?;
-                }
-            }
-        } else if let Some(spec) = crate::workspace_animation(id, Duration::ZERO)
-            && context.world.animation_is_active(spec.id)
-        {
-            let mut mutations = MutationQueue::new();
-            mutations.stop_animation(spec.id);
-            context.world.commit(mutations)?;
         }
         Ok(())
     }

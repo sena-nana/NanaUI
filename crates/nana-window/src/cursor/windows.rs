@@ -2,15 +2,16 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::Arc;
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Gdi::{
+use raw_window_handle::HasWindowHandle;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject, GetDC, ReleaseDC,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DestroyCursor, HCURSOR, ICONINFO, SetCursor,
 };
+use windows::core::BOOL;
 
 use super::{CursorBitmap, CustomCursorCapabilities, CustomCursorOutcome};
 use crate::win32_hooks::Win32WindowHooks;
@@ -24,8 +25,10 @@ unsafe impl Sync for OwnedHcursor {}
 
 impl Drop for OwnedHcursor {
     fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe { DestroyCursor(self.handle) };
+        if !self.handle.is_invalid() {
+            unsafe {
+                let _ = DestroyCursor(self.handle);
+            }
         }
     }
 }
@@ -64,7 +67,7 @@ pub(super) fn create_cursor(bitmap: &CursorBitmap) -> Result<WindowsCursorHandle
                 biHeight: -h,
                 biPlanes: 1,
                 biBitCount: 32,
-                biCompression: BI_RGB,
+                biCompression: BI_RGB.0,
                 biSizeImage: 0,
                 biXPelsPerMeter: 0,
                 biYPelsPerMeter: 0,
@@ -73,59 +76,58 @@ pub(super) fn create_cursor(bitmap: &CursorBitmap) -> Result<WindowsCursorHandle
             },
             bmiColors: [std::mem::zeroed()],
         };
-        let hdc_screen = GetDC(ptr::null_mut());
-        if hdc_screen.is_null() {
+        let hdc_screen = GetDC(None);
+        if hdc_screen.is_invalid() {
             return Err("GetDC failed while creating custom cursor".into());
         }
         let mut bits: *mut c_void = ptr::null_mut();
         let hbm_color = CreateDIBSection(
-            hdc_screen,
+            Some(hdc_screen),
             &raw const bmi,
             DIB_RGB_COLORS,
             &raw mut bits,
-            ptr::null_mut(),
+            None,
             0,
         );
-        ReleaseDC(ptr::null_mut(), hdc_screen);
-        if hbm_color.is_null() || bits.is_null() {
-            if !hbm_color.is_null() {
-                DeleteObject(hbm_color);
-            }
+        ReleaseDC(None, hdc_screen);
+        let Ok(hbm_color) = hbm_color else {
+            return Err("CreateDIBSection failed for custom cursor".into());
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(hbm_color.into());
             return Err("CreateDIBSection failed for custom cursor".into());
         }
         ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
         let mask_stride = ((w + 15) >> 4) << 1;
         let mask_bits = vec![0xffu8; (mask_stride * h) as usize];
-        let hbm_mask = CreateBitmap(w, h, 1, 1, mask_bits.as_ptr() as *const c_void);
-        if hbm_mask.is_null() {
-            DeleteObject(hbm_color);
+        let hbm_mask = CreateBitmap(w, h, 1, 1, Some(mask_bits.as_ptr().cast()));
+        if hbm_mask.is_invalid() {
+            let _ = DeleteObject(hbm_color.into());
             return Err("CreateBitmap failed for custom cursor mask".into());
         }
         let icon_info = ICONINFO {
-            fIcon: 0,
+            fIcon: BOOL(0),
             xHotspot: u32::from(bitmap.hotspot[0]),
             yHotspot: u32::from(bitmap.hotspot[1]),
             hbmMask: hbm_mask,
             hbmColor: hbm_color,
         };
         let handle = CreateIconIndirect(&icon_info);
-        DeleteObject(hbm_color);
-        DeleteObject(hbm_mask);
-        if handle.is_null() {
+        let _ = DeleteObject(hbm_color.into());
+        let _ = DeleteObject(hbm_mask.into());
+        let Ok(handle) = handle else {
             return Err("CreateIconIndirect failed for custom cursor".into());
-        }
+        };
         Ok(WindowsCursorHandle {
-            owned: Arc::new(OwnedHcursor { handle }),
+            owned: Arc::new(OwnedHcursor {
+                handle: HCURSOR(handle.0),
+            }),
         })
     }
 }
 
 fn hwnd_of<W: HasWindowHandle + ?Sized>(window: &W) -> Option<HWND> {
-    let handle = window.window_handle().ok()?;
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return None;
-    };
-    Some(handle.hwnd.get() as HWND)
+    crate::win32::hwnd(window)
 }
 
 pub(super) fn apply_custom_cursor<W: HasWindowHandle + ?Sized>(
@@ -140,7 +142,9 @@ pub(super) fn apply_custom_cursor<W: HasWindowHandle + ?Sized>(
         return CustomCursorOutcome::Fallback("failed to install Win32 cursor hook".into());
     };
     *hooks.custom_cursor.borrow_mut() = Some(Arc::clone(&handle.owned));
-    unsafe { SetCursor(handle.owned.raw()) };
+    unsafe {
+        SetCursor(Some(handle.owned.raw()));
+    }
     CustomCursorOutcome::Applied { scale_milli }
 }
 

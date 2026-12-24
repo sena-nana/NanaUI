@@ -4,6 +4,18 @@
 
 这个类型在 Cargo feature `charts` 后面。`components` 会打开它。控件表里没有 `<Chart>`：option 是类型化的数据，只走 Rust。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["Chart"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 :::api
@@ -76,7 +88,7 @@ widget(Chart::new(option).label("本周访问"))
 
 ## 缩放
 
-`DataZoom::inside()`：在绘图区里滚轮缩放（以指针为中心），拖动平移。`DataZoom::slider()`：一条带预览的滑轨，拖窗口或两端。`DataZoom::select()`：在绘图区里拖出一个框，松开就缩放到框内，双击回到初始窗口。`.range(start, end)` 是初始窗口（百分比）。窗口移动时立即重画，不做过渡。
+`DataZoom::inside()`：在绘图区里滚轮缩放（以指针为中心），拖动平移；双指或触控板捏合也缩放，双指下的内容始终跟着手指。`DataZoom::slider()`：一条带预览的滑轨，拖窗口或两端。`DataZoom::select()`：在绘图区里拖出一个框，松开就缩放到框内，双击回到初始窗口。`.range(start, end)` 是初始窗口（百分比）。窗口移动时立即重画，不做过渡。
 
 缩放默认作用于 x 轴；`.y_axis(0)` 改成 y 轴，和 ECharts 的 `yAxisIndex` 一样按屏幕方位算（横向柱状图的 x 轴是数值轴）。y 轴的滑轨在图的右侧。同一根轴上的几个缩放条目共用一个窗口，所以滚轮和滑轨总是一致。x、y 各放一个 `DataZoom::select()` 时框选同时缩放两个方向：
 
@@ -162,4 +174,4 @@ let option = ChartOption::new()
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [图表模型与渲染](../reference/charts.md)
+[总览](/components/) · [控件](/reference/components) · [图表模型与渲染](../reference/charts.md)

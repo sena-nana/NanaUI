@@ -4,7 +4,18 @@ title: Reading the Code
 
 # Reading the Code
 
-This chapter answers a practical question: **faced with a repository of 25 crates under `crates/` (24 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
+This chapter answers a practical question: **faced with a repository of 36 crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`), which file should you start with, in what order should you read, how do you run a minimal check, and at what point have you really mastered the main path**.
+
+```mermaid
+flowchart LR
+  Map["Module map"] --> Flow["End-to-end flows"]
+  Flow --> Tree["nana-ui-runtime<br/>UiWorld"]
+  Tree --> Scene["nana-ui-scene<br/>UiScene"]
+  Scene --> GPU["nana-gpu / nana-ui"]
+  Tree --> Text["nana-text"]
+  Tree --> Input["nana-ui-input"]
+  GPU --> Evidence["Read-only commands and tests"]
+```
 
 ## Step one: read these five short documents in order
 
@@ -15,7 +26,7 @@ Before diving into source files thousands of lines long, spend 20 minutes buildi
 | 1 | `AGENTS.md` (repository root) | The most condensed form of the repository's architecture contracts: the single product path, supporting boundaries, and the nine non-negotiable red lines |
 | 2 | [`docs/reference/how-it-works.md`](/reference/how-it-works) | The core runtime model: one retained tree, the host owns the GPU, the 8-step lifecycle of a frame |
 | 3 | [`docs/reference/architecture.md`](/reference/architecture) | Crate boundaries, the Motion IR routing table, and the ownership table for global objects |
-| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency-depth levels of the 25 crates and an actual reading of the 58 workspace-member normal dependency edges |
+| 4 | [Modules and Layers](/learn/modules-and-layers) | The dependency levels of the 36 crates and an actual reading of the 146 normal dependency edges |
 | 5 | [Contracts and Invariants](/learn/contracts-and-invariants) | The design rationale behind the nine non-negotiable contracts, with read-only verification commands |
 
 Keep `AGENTS.md` at hand while reading the source. Nearly every design in the repository of the "why is this done in two steps, why not just pass the handle" kind ultimately maps to one of its non-negotiable contracts.
@@ -24,14 +35,13 @@ Keep `AGENTS.md` at hand while reading the source. Nearly every design in the re
 
 ```text
 NanaUI/
-├── Cargo.toml                  Workspace root manifest: 24 workspace member crates + tools + platform + 5 examples
+├── Cargo.toml                  Workspace root manifest: 35 framework crate members + tools + platform + examples + fork tests
 ├── AGENTS.md                   Architecture contracts and development rules (the most important root document)
-├── crates/                     All 25 framework crates (24 members + nana-icons-tabler; full table at /learn/coverage-matrix)
-├── examples/                   5 workspace example packages (component-gallery, native-rhi-probe,
-│                               runtime-host-fixture, package-fixture, reactive-sfc)
-├── crates/nana-ui/examples/    26 single-file minimal topic examples (counter, GPU view, transparent window, Splash, accessibility, and more)
+├── crates/                     All 36 framework crates (35 members + nana-icons-tabler; full table at /learn/coverage-matrix)
+├── examples/                   7 workspace example packages (gallery, task workbench, SFC, and acceptance fixtures)
+├── crates/nana-ui/examples/    30 single-file minimal topic examples (counter, GPU view, transparent window, Splash, accessibility, and more)
 ├── docs/                       VitePress docs site source (including the :::api dual-authoring check script)
-├── platform/android/           Experimental Android GameActivity host
+├── platform/                   Experimental Android, mobile-core, and iOS hosts
 ├── tools/css-parity/           Test fixtures and comparison tools for CSS-subset layout parity
 ├── perf/                       Performance benchmark scenes and gate definitions
 └── scripts/                    Architecture boundary and compliance check scripts (check-engine-boundary.py and others)
@@ -42,18 +52,18 @@ NanaUI/
 ### Route 1: the rendering path of a frame (state → pixels)
 
 1. Read "Flow 1" in [End-to-End Data Flow](/learn/flows) and the "A frame" section of [How the Framework Runs](/reference/how-it-works).
-2. Read [Scene Extraction](/learn/scene-extraction). Corresponding source: `crates/nana-ui-scene/src/runtime_document.rs:109` (`RuntimeDocument::flush`) and `crates/nana-ui-scene/src/scene.rs:1672` (`UiScene::apply_delta`).
-3. Read [GPU and Frame Lifecycle](/learn/gpu-frame). Corresponding source: `crates/nana-gpu/src/context.rs` (`GpuContext`), `crates/nana-gpu/src/frame.rs` (`FrameContext`), `crates/nana-ui/src/scene_paint/mod.rs` (`SceneWgpuPainter`), and `crates/nana-ui/src/scene_host/present.rs:114` (the 35-step total order of the host `redraw`).
+2. Read [Scene Extraction](/learn/scene-extraction). Corresponding source: `crates/nana-ui-headless/src/runtime_document.rs` (`RuntimeDocument::flush`) and `crates/nana-ui-scene/src/scene.rs` (`UiScene::apply_delta`).
+3. Read [GPU and Frame Lifecycle](/learn/gpu-frame). Corresponding source: `crates/nana-gpu/src/context.rs` (`GpuContext`), `crates/nana-gpu/src/frame.rs` (`FrameContext`), `crates/nana-ui-renderer/src/scene_paint/mod.rs` (`SceneWgpuPainter`), and `crates/nana-ui-host-desktop/src/scene_host/present.rs` (the 35-step total order of the host `redraw`).
 
 ### Route 2: the retained tree and incremental layout (mutation → geometry)
 
-1. Read [Retained Tree: UiWorld](/learn/runtime-tree). Start with the `UiMutation` enum at `crates/nana-ui-runtime/src/mutation.rs:15` to see the full vocabulary of operations the retained tree allows, then go to `world/mutation.rs:2915` for `UiWorld::commit`.
-2. Read [Layout Engine](/learn/runtime-layout). Start from `crates/nana-ui-runtime/src/layout_engine.rs:89` (`RuntimeLayoutEngine`) and `layout_frontier.rs` (dependency graph and incremental seed propagation) to see how incremental layout relays out only the affected subtrees.
+1. Read [Retained Tree: UiWorld](/learn/runtime-tree). Start with the `UiMutation` enum at `crates/nana-ui-runtime/src/mutation.rs` to see the full vocabulary of operations the retained tree allows, then go to `world/mutation/mod.rs` for `UiWorld::commit`.
+2. Read [Layout Engine](/learn/runtime-layout). Start from `crates/nana-ui-runtime/src/layout_engine.rs` (`RuntimeLayoutEngine`) and `layout_frontier.rs` (dependency graph and incremental seed propagation) to see how incremental layout relays out only the affected subtrees.
 
 ### Route 3: input routing (native event → callback)
 
 1. Read [Input Path](/learn/runtime-input).
-2. Open `crates/nana-ui-input/src/canonical.rs:44` (`CanonicalInputEvent` and `InputEndpoint`), then jump straight to the repository's single routing entry point, `crates/nana-ui-runtime/src/framework/input.rs:397` (`AppContext::route_input`), and the four dispatch chains in `framework/input/dispatch.rs`.
+2. Open `crates/nana-ui-input/src/canonical.rs` (`CanonicalInputEvent` and `InputEndpoint`), then jump straight to the repository's single routing entry point, `crates/nana-ui-runtime/src/framework/input.rs` (`AppContext::route_input`), and the four dispatch chains in `framework/input/dispatch.rs`.
 
 ## Run minimal examples and watch for yourself
 
@@ -99,5 +109,5 @@ After reading this section, use these three questions as a quick self-check (the
 ## Read next
 
 - [End-to-End Data Flow](/learn/flows): four complete paths that tie all subsystems together
-- [25-Crate Coverage Matrix](/learn/coverage-matrix): four-point quick reference for all 25 crates under `crates/`
+- [36-Crate Coverage Matrix](/learn/coverage-matrix): four-point quick reference for all 36 crates under `crates/`
 - [Evidence Checklist](/learn/evidence-checklist): verify every architecture claim yourself with read-only commands

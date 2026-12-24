@@ -6,13 +6,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nana_gpu::__framework;
-use nana_ui::runtime::UiScene;
-use nana_ui::{
-    GpuContext, GpuError, GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages,
-    HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, SceneGpuRendererRegistry,
-    ScenePaintError, ScenePaintViewport, SceneWgpuPainter, TextureSlotName,
+use nana_gpu::{
+    __framework, GpuContext, GpuError, GpuTexture, GpuTextureDescriptor, GpuTextureFormat,
+    GpuTextureUsages,
 };
+use nana_ui_renderer::{
+    HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, PaintRequest,
+    SceneGpuRendererRegistry, ScenePaintError, ScenePaintViewport, SceneWgpuPainter,
+    default_scene_gpu_renderers,
+};
+use nana_ui_runtime::TextureSlotName;
+use nana_ui_scene::UiScene;
 
 /// Physical pixel size for snapshot PNG encode and GPU readback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,9 +319,17 @@ impl OffscreenSnapshots {
         })
     }
 
+    /// How long one submission may take. A software adapter translates a
+    /// shader inside the first draw that uses it, and an application's
+    /// material has no precompiled stage to shorten that.
+    fn draw_wait(&self) -> std::time::Duration {
+        let software = __framework::adapter_info(&self.gpu).device_type == wgpu::DeviceType::Cpu;
+        std::time::Duration::from_secs(if software { 90 } else { 15 })
+    }
+
     /// Egress for the `http(s)` `url(...)` images of the scenes painted next;
     /// see [`SceneWgpuPainter::set_resource_fetch_host`].
-    pub fn set_resource_fetch_host(&mut self, host: Option<nana_ui::SharedFetchHost>) {
+    pub fn set_resource_fetch_host(&mut self, host: Option<nana_ui_platform::SharedFetchHost>) {
         self.painter.set_resource_fetch_host(host);
     }
 
@@ -328,7 +340,7 @@ impl OffscreenSnapshots {
     /// screenshot, so an Agent sees a hole where the real application shows
     /// content — and cannot tell that from a genuine layout bug.
     pub fn default_gpu_renderers(&self) -> SceneGpuRendererRegistry {
-        nana_ui::default_scene_gpu_renderers()
+        default_scene_gpu_renderers()
     }
 
     /// Upload or update a CPU-decoded RGBA8 image in `registry` on the snapshot device.
@@ -498,7 +510,7 @@ impl OffscreenSnapshots {
                             submission_index: Some(
                                 __framework::submission_index(&clear_submit).clone(),
                             ),
-                            timeout: Some(std::time::Duration::from_secs(15)),
+                            timeout: Some(self.draw_wait()),
                         })
                         .map_err(|error| format!("snapshot clear poll failed: {error:?}"))?;
                 }
@@ -523,7 +535,7 @@ impl OffscreenSnapshots {
                     };
                     self.painter
                         .paint(
-                            nana_ui::PaintRequest::new(scene, &mut frame, &target, viewport)
+                            PaintRequest::new(scene, &mut frame, &target, viewport)
                                 .maybe_host_textures(host_textures)
                                 .maybe_gpu_renderers(gpu_renderers),
                         )
@@ -532,7 +544,7 @@ impl OffscreenSnapshots {
                     __framework::device(&self.gpu)
                         .poll(wgpu::PollType::Wait {
                             submission_index: Some(__framework::submission_index(&paint).clone()),
-                            timeout: Some(std::time::Duration::from_secs(15)),
+                            timeout: Some(self.draw_wait()),
                         })
                         .map_err(|error| format!("snapshot paint poll failed: {error:?}"))?;
                 }
@@ -1038,8 +1050,9 @@ fn linear_to_srgb(u: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nana_ui::runtime::{DocumentId, LayoutViewport, RuntimeDocument, Stack};
     use nana_ui_core::{BackgroundImage, BackgroundImageFit, LayoutStyle, LengthSpec};
+    use nana_ui_renderer::RuntimeDocument;
+    use nana_ui_runtime::{DocumentId, LayoutViewport, Stack};
 
     #[test]
     fn snapshot_metadata_rejects_non_sdr_png_exports() {
@@ -1245,31 +1258,31 @@ mod tests {
     /// not reachable from here.
     #[derive(Debug)]
     struct LoopbackFetchHost {
-        policy: nana_ui::FetchPolicy,
+        policy: nana_ui_platform::FetchPolicy,
     }
 
-    impl nana_ui::FetchHost for LoopbackFetchHost {
+    impl nana_ui_platform::FetchHost for LoopbackFetchHost {
         fn fetch(
             &self,
-            request: nana_ui::FetchRequest,
-        ) -> Result<nana_ui::FetchResponse, nana_ui::FetchError> {
+            request: nana_ui_platform::FetchRequest,
+        ) -> Result<nana_ui_platform::FetchResponse, nana_ui_platform::FetchError> {
             let authority = request
                 .url
                 .strip_prefix("http://")
                 .and_then(|rest| rest.split('/').next())
                 .filter(|authority| authority.split(':').next() == Some("127.0.0.1"))
                 .ok_or_else(|| {
-                    nana_ui::FetchError::new(
-                        nana_ui::FetchErrorKind::Policy,
+                    nana_ui_platform::FetchError::new(
+                        nana_ui_platform::FetchErrorKind::Policy,
                         format!("test host serves loopback only: `{}`", request.url),
                     )
                 })?;
-            let policy = nana_ui::FetchPolicy::default()
+            let policy = nana_ui_platform::FetchPolicy::default()
                 .with_allowed_origin(&format!("http://{authority}"))?;
             nana_ui_platform::NativeFetchHost::new(policy).fetch(request)
         }
 
-        fn policy(&self) -> &nana_ui::FetchPolicy {
+        fn policy(&self) -> &nana_ui_platform::FetchPolicy {
             &self.policy
         }
     }
@@ -1353,15 +1366,17 @@ mod tests {
                 Stack::from_layout(overlay_layout),
             )
             .unwrap();
-        let mut shaper = nana_ui::NanaTextShaper::default();
+        let mut shaper = nana_ui_renderer::NanaTextShaper::default();
         for document in [&mut background, &mut overlay] {
             document
                 .flush(LayoutViewport::new(64.0, 64.0), &mut shaper)
                 .unwrap();
         }
-        gpu.set_resource_fetch_host(Some(nana_ui::shared_fetch_host(LoopbackFetchHost {
-            policy: nana_ui::FetchPolicy::default(),
-        })));
+        gpu.set_resource_fetch_host(Some(nana_ui_platform::shared_fetch_host(
+            LoopbackFetchHost {
+                policy: nana_ui_platform::FetchPolicy::default(),
+            },
+        )));
         let pixels = gpu
             .paint_layers(
                 &[(background.scene(), !no_clear), (overlay.scene(), false)],

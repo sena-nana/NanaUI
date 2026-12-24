@@ -2,6 +2,19 @@
 
 `ScrubField` is the "drag left and right on the number to change it" field found in the property panels of professional tools. DCC, CAD, and audio software property panels all use this kind of field. It has no template tag; put it in a view with `scrub_field(value)` or `widget(ScrubField::new(value))`. Use `ScrubField::continuous(value)` or `.continuous(true)` when the underlying value should retain full floating-point precision beyond the displayed `precision`.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["ScrubField"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 ```rust
@@ -99,4 +112,4 @@ When you create the field by hand with `create_component`, call `assemble_scrub_
 
 ## See also
 
-[NumberInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/number-input.md) · [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md) · [Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[NumberInput](/components/number-input) · [RangeField](/components/range-field) · [Overview](/components/)

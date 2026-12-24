@@ -52,7 +52,7 @@ defineProps!(todo: Todo, on_remove: impl Fn() + Send + 'static);
 
 子组件声明 `header: impl IntoView` 这样的视图参数，模板里用 `<slot name="header"/>` 放进去。`<slot/>` 放 `children`。父组件写 `<template #header>…</template>`。`#default` 等于其余子节点。插槽内容按值传入，只能放一次，也没有后备内容。
 
-`ref="name"` 把节点 id 写进脚本里的 `let name = node_ref();`。`on_mount(move |cx| …)` 在视图进树之后执行，用来聚焦或读布局。组件上的 `key` 落在第一个根节点上。不在这一批里的标签，按 `view!` 的规则调用同名的 `#[component]` Rust 函数，按属性名传参（见 [组合视图](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view-functions.md)）。
+`ref="name"` 把节点 id 写进脚本里的 `let name = node_ref();`。`on_mount(move |cx| …)` 在视图进树之后执行，用来聚焦或读布局。组件上的 `key` 落在第一个根节点上。不在这一批里的标签，按 `view!` 的规则调用同名的 `#[component]` Rust 函数，按属性名传参（见 [组合视图](/guide/essentials/view-functions)）。
 
 `<style>` 默认仅作用于本组件（无论是否书写 `scoped` 属性），如需显式声明全局样式可使用 `<style global>` 或独立的 `stylesheet!`，均在构建时编译；元素也支持内联 `style="..."` 属性（按 Layer 2 合成）。模板仍遵守 Rust 的所有权，同一个值既要传给组件又要被事件闭包使用时，写 `todo.clone()`。
 
@@ -66,7 +66,7 @@ defineProps!(todo: Todo, on_remove: impl Fn() + Send + 'static);
 
 看得见的静态依赖包成 `__checked`。debug 构建里每次执行都核对实际读到的信号没有超出声明，不一致报 `runtime.reactive.static_deps_mismatch`。release 里原样返回闭包，正确性不押在这次扫描上。一次「值没变」的节点重跑大约 70 ns。
 
-只改 `.vue` 里的静态文字或静态 `<style>` 属性时，构建脚本写 `Compiler::new(..).hot(debug)`，运行中的窗口可以原地热替换文字或样式补丁。见 [热重载](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/hot-reload.md)。
+只改 `.vue` 里的静态文字或静态 `<style>` 属性时，构建脚本写 `Compiler::new(..).hot(debug)`，运行中的窗口可以原地热替换文字或样式补丁。见 [热重载](/guide/scaling/hot-reload)。
 
 ## 和手写差在哪里
 
@@ -74,9 +74,9 @@ defineProps!(todo: Todo, on_remove: impl Fn() + Send + 'static);
 
 条件类在切换时比手写的 `FieldWrite` 慢约 11%：重跑时要算类掩码并查 `StyleSite`。debug 里 `hot(true)` 让每个纯静态文字节点多一次读表。在 release 里单独量这份生成代码：每行多 1 个副作用、约 315–330 B 常驻，挂载慢约 3%。构建脚本编译 9 个 `.vue` 文件大约 0.25 s。
 
-只从 Rust 类型、`view!` 或 `.vue` 建树时，内置控件已改为默认按需注册，未用到的控件无需额外配置即可自动摇树裁剪。体积见 [扩展控件](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/components/registry.md)。
+只从 Rust 类型、`view!` 或 `.vue` 建树时，内置控件已改为默认按需注册，未用到的控件无需额外配置即可自动摇树裁剪。体积见 [扩展控件](/guide/components/registry)。
 
-合同和测量条件在 [声明式视图](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md)。
+合同和测量条件在 [声明式视图](/reference/reactive-view)。
 
 ## 接下来
 

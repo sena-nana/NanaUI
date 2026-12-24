@@ -2,6 +2,19 @@
 
 `checkbox(label)` creates a checkbox. `label` is both the constructor argument and the accessible name. The template tag is `<Checkbox>`.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["Checkbox"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 Child text and `label` both write this one field.
@@ -90,4 +103,4 @@ The fields are `label: String`, `checked: bool` and `disabled: bool`. The event 
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

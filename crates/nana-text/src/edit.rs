@@ -8,6 +8,7 @@
 use crate::layout::{LineBox, TextLayout, TextRect};
 use crate::shape::RunDirection;
 use nana_ui_core::sort::CompactSort as _;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -16,8 +17,9 @@ use unicode_segmentation::UnicodeSegmentation;
 ///
 /// At a soft wrap one byte offset has two positions: the end of the line
 /// before (`Upstream`) and the start of the line after (`Downstream`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum Affinity {
     Upstream,
     #[default]
@@ -25,12 +27,13 @@ pub enum Affinity {
 }
 
 /// A caret, in source bytes plus the line it resolved onto.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct CaretPosition {
     pub byte: usize,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub affinity: Affinity,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub line: u32,
 }
 
@@ -45,7 +48,8 @@ impl CaretPosition {
 }
 
 /// Where to draw a caret.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct CaretGeometry {
     pub x_px: f32,
     pub top_y_px: f32,
@@ -56,7 +60,8 @@ pub struct CaretGeometry {
 }
 
 /// The answer to a pointer hit.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct HitTestResult {
     pub caret: CaretPosition,
     /// False when the point fell outside the laid-out bounds and the caret is
@@ -674,7 +679,8 @@ fn snapped_x(x_px: f32) -> i64 {
 }
 
 /// One place a caret can be on a line: see [`TextLayout::caret_stops`].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct CaretStop {
     pub x_px: f32,
     pub caret: CaretPosition,

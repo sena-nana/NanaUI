@@ -149,17 +149,17 @@ state: curves
   path #2/18446744004990074931 516.00,44.00 1.00x156.00 opacity=1.00 triangles=10 color=#232323ff
   path #2/18446744004990074932 524.00,44.00 1.00x156.00 opacity=1.00 triangles=10 color=#232323ff
   path #2/18446744004990074933 532.00,44.00 1.00x156.00 opacity=1.00 triangles=10 color=#232323ff
-  stroke #2/18446744004990074934 138.25,70.75 403.50x102.50 opacity=1.00 points=65 width=1.50 color=#7bb9f0ff cap=Butt
+  stroke #2/18446744004990074934 138.25,70.75 403.50x102.50 opacity=1.00 points=71 width=1.50 color=#7bb9f0ff cap=Butt
   stroke #2/18446744004990074935 138.25,103.75 403.50x20.00 opacity=1.00 points=11 width=1.50 color=#7bb9f0ff cap=Butt
-  stroke #2/18446744004990074936 138.25,118.60 403.50x5.15 opacity=1.00 points=53 width=1.50 color=#7bb9f0ff cap=Butt
+  stroke #2/18446744004990074936 138.25,118.60 403.50x5.15 opacity=1.00 points=55 width=1.50 color=#7bb9f0ff cap=Butt
   stroke #2/18446744004990074937 202.50,71.00 83.00x3.00 opacity=1.00 points=2 width=1.00 color=#a3a3a3ff cap=Butt
-  path #2/18446744004990074938 201.00,69.50 6.00x6.00 opacity=1.00 triangles=61 color=#ddddddff
+  path #2/18446744004990074938 201.00,69.50 6.00x6.00 opacity=1.00 triangles=94 color=#ddddddff
   stroke #2/18446744004990074939 282.50,71.00 83.00x3.00 opacity=1.00 points=2 width=1.00 color=#a3a3a3ff cap=Butt
-  path #2/18446744004990074940 361.00,69.50 6.00x6.00 opacity=1.00 triangles=61 color=#ddddddff
+  path #2/18446744004990074940 361.00,69.50 6.00x6.00 opacity=1.00 triangles=94 color=#ddddddff
   stroke #2/18446744004990074941 298.50,120.50 83.00x3.00 opacity=1.00 points=2 width=1.00 color=#a3a3a3ff cap=Butt
-  path #2/18446744004990074942 297.00,119.00 6.00x6.00 opacity=1.00 triangles=61 color=#ddddddff
+  path #2/18446744004990074942 297.00,119.00 6.00x6.00 opacity=1.00 triangles=94 color=#ddddddff
   stroke #2/18446744004990074943 378.50,120.50 83.00x3.00 opacity=1.00 points=2 width=1.00 color=#a3a3a3ff cap=Butt
-  path #2/18446744004990074944 457.00,119.00 6.00x6.00 opacity=1.00 triangles=61 color=#ddddddff
+  path #2/18446744004990074944 457.00,119.00 6.00x6.00 opacity=1.00 triangles=94 color=#ddddddff
   path #2/18446744004990074945 159.00,117.00 10.00x10.00 opacity=1.00 triangles=10 color=#ddddddff
   stroke #2/18446744004990074946 157.50,115.50 13.00x13.00 opacity=1.00 points=5 width=1.00 color=#181818ff cap=Butt
   path #2/18446744004990074947 279.00,67.50 10.00x10.00 opacity=1.00 triangles=10 color=#7bb9f0ff
@@ -251,21 +251,21 @@ state: clips
   path #2/18446744004990074930 524.00,44.00 1.00x156.00 opacity=1.00 triangles=10 color=#232323ff
   path #2/18446744004990074931 532.00,44.00 1.00x156.00 opacity=1.00 triangles=10 color=#232323ff
   path #2/18446744004990074932 164.00,46.00 108.00x16.00 opacity=1.00 triangles=58 color=#7bb9f03d
-  path #2/18446744004990074933 164.00,46.00 108.00x16.00 opacity=1.00 triangles=111 color=#7bb9f08c
+  path #2/18446744004990074933 164.00,46.00 108.00x16.00 opacity=1.00 triangles=120 color=#7bb9f08c
   text #2/18446744004990074934 170.00,46.00 96.00x16.00 opacity=1.00 color=#ddddddff size=11.00 weight=inherit line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   path #2/18446744004990074935 272.00,46.00 144.00x16.00 opacity=1.00 triangles=58 color=#7bb9f06b
   path #2/18446744004990074936 272.00,46.00 144.00x16.00 opacity=1.00 triangles=96 color=#7bb9f0ff
   text #2/18446744004990074937 278.00,46.00 132.00x16.00 opacity=1.00 color=#ddddddff size=11.00 weight=inherit line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   path #2/18446744004990074938 476.00,46.00 64.00x16.00 opacity=1.00 triangles=34 color=#a3a3a33d
-  path #2/18446744004990074939 476.00,46.00 64.00x16.00 opacity=1.00 triangles=67 color=#a3a3a38c
+  path #2/18446744004990074939 476.00,46.00 64.00x16.00 opacity=1.00 triangles=70 color=#a3a3a38c
   text #2/18446744004990074940 482.00,46.00 56.00x16.00 opacity=1.00 color=#ddddddff size=11.00 weight=inherit line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   path #2/18446744004990074941 212.00,66.00 216.00x16.00 opacity=1.00 triangles=58 color=#3fb9503d
-  path #2/18446744004990074942 212.00,66.00 216.00x16.00 opacity=1.00 triangles=111 color=#3fb9508c
+  path #2/18446744004990074942 212.00,66.00 216.00x16.00 opacity=1.00 triangles=120 color=#3fb9508c
   text #2/18446744004990074943 218.00,66.00 204.00x16.00 opacity=1.00 color=#ddddddff size=11.00 weight=inherit line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   path #2/18446744004990074944 464.00,66.00 12.00x16.00 opacity=1.00 triangles=58 color=#3fb9503d
-  path #2/18446744004990074945 464.00,66.00 12.00x16.00 opacity=1.00 triangles=111 color=#3fb9508c
+  path #2/18446744004990074945 464.00,66.00 12.00x16.00 opacity=1.00 triangles=120 color=#3fb9508c
   path #2/18446744004990074946 308.00,86.00 232.00x16.00 opacity=1.00 triangles=34 color=#d4a85b3d
-  path #2/18446744004990074947 308.00,86.00 232.00x16.00 opacity=1.00 triangles=67 color=#d4a85b8c
+  path #2/18446744004990074947 308.00,86.00 232.00x16.00 opacity=1.00 triangles=70 color=#d4a85b8c
   text #2/18446744004990074948 314.00,86.00 224.00x16.00 opacity=1.00 color=#ddddddff size=11.00 weight=inherit line_height=normal tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
   path #2/18446744004990074949 339.00,49.00 10.00x10.00 opacity=1.00 triangles=10 color=#ddddddff
   stroke #2/18446744004990074950 337.50,47.50 13.00x13.00 opacity=1.00 points=5 width=1.00 color=#181818ff cap=Butt

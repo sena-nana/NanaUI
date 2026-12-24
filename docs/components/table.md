@@ -2,6 +2,19 @@
 
 `Table` 是一张保留在树上的表。它自己不比较数据。列头上的排序指示、列的顺序，由旁边的 `VirtualTableLayout` 记录；行的先后由你排，因为只有你知道两行该怎么比。
 
+## 工作逻辑
+
+控件读取应用提供的模型并报告用户意图，不在内部修改数据、读取路径或持久化状态。
+
+```mermaid
+flowchart LR
+  Model["应用数据模型"] --> Widget["Table"]
+  Widget --> View["可见行与布局"] --> Scene["UiScene"]
+  Input["选择 / 展开 / 排序 / 尺寸"] --> Widget
+  Widget -->|"行键或索引事件"| App["应用更新模型"]
+  App --> Model
+```
+
 ## 基本用法
 
 可见控件是三个类型。`Table::new()` 的无障碍角色是表，`.label` 给整张表一个名字。`TableRow::new()` 是一行，`.selected` 标出当前行。`TableCell::new(value)` 是一格，文本就是这个值。`.column_header(true)` 把格子投影成列表头，否则是单元格。格子默认可点、可聚焦。表和行本身不接指针。
@@ -76,7 +89,7 @@ widget(Table::new().label("文件")).children((
 
 ## SelectionState
 
-`nana_ui::runtime::SelectionState<K>` 是不依附任何控件的纯数据选择状态，`each_virtual`、`List`、网格、虚拟表格和 `TreeView`（见 [TreeView 的选择](https://github.com/sena-nana/NanaUI/blob/main/docs/components/tree-view.md#选择)）都能共用。它只存你的业务键：选中集合、当前项（键盘所在）和锚点（Shift 连选的起点），不存位置、行或节点，所以滚出视口、没有建出来的行照样保持选中。
+`nana_ui::runtime::SelectionState<K>` 是不依附任何控件的纯数据选择状态，`each_virtual`、`List`、网格、虚拟表格和 `TreeView`（见 [TreeView 的选择](/components/tree-view#选择)）都能共用。它只存你的业务键：选中集合、当前项（键盘所在）和锚点（Shift 连选的起点），不存位置、行或节点，所以滚出视口、没有建出来的行照样保持选中。
 
 需要顺序的操作（Shift 连选、方向键、全选、数据变化后的清理）从你传入的 `SelectionOrder` 读顺序：一个键的切片，或者 `keyed_order(&items, |item| item.id)`，用 `.selectable(..)` 排除禁用项。顺序不会被复制进状态。
 
@@ -122,4 +135,4 @@ widget(Table::new().label("文件")).children((
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

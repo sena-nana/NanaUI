@@ -1,0 +1,10 @@
+component: status-dot
+mode: light
+state: neutral
+  target: 20.00,20.00 6.00x6.00
+  a11y: role=Text disabled=false checked=None selected=None mixed=false
+  quad #2/0 20.00,20.00 6.00x6.00 opacity=1.00 bg=#5a616eff border=none border_width=0.00 radius=9999.00/9999.00/9999.00/9999.00 shadow=none
+state: danger
+  target: 20.00,20.00 6.00x6.00
+  a11y: role=Text disabled=false checked=None selected=None mixed=false
+  quad #2/0 20.00,20.00 6.00x6.00 opacity=1.00 bg=#c93c3cff border=none border_width=0.00 radius=9999.00/9999.00/9999.00/9999.00 shadow=none

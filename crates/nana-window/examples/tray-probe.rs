@@ -89,12 +89,14 @@ mod windows_live {
     use std::time::{Duration, Instant};
 
     use nana_window::{installed_tray, take_menu_activations};
-    use windows_sys::Win32::UI::Shell::{NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::Shell::{NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+    use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, FindWindowW, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
         RegisterWindowMessageW, SendMessageW, TranslateMessage, WM_APP, WM_DPICHANGED,
         WM_LBUTTONDBLCLK, WM_SETTINGCHANGE,
     };
+    use windows::core::PCWSTR;
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
@@ -106,10 +108,9 @@ mod windows_live {
         while Instant::now() < deadline {
             // SAFETY: a zeroed MSG is a valid out-parameter.
             let mut message: MSG = unsafe { std::mem::zeroed() };
-            while unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0
-            {
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
                 unsafe {
-                    TranslateMessage(&message);
+                    let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
             }
@@ -120,14 +121,19 @@ mod windows_live {
     pub fn exercise() -> Result<(), String> {
         let class = wide("NanaTrayWindow");
         // SAFETY: a NUL-terminated class name.
-        let hwnd = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
-        if hwnd.is_null() {
-            return Err("the tray window was not found".into());
-        }
+        let hwnd = unsafe { FindWindowW(PCWSTR(class.as_ptr()), None) }
+            .map_err(|_| "the tray window was not found".to_string())?;
         take_menu_activations();
 
         // The shell reports a double-click as the mouse message in `lparam`.
-        unsafe { PostMessageW(hwnd, WM_APP + 0x6e, 1, WM_LBUTTONDBLCLK as isize) };
+        let _ = unsafe {
+            PostMessageW(
+                Some(hwnd),
+                WM_APP + 0x6e,
+                WPARAM(1),
+                LPARAM(WM_LBUTTONDBLCLK as isize),
+            )
+        };
         pump(Duration::from_millis(200));
         let activations = take_menu_activations();
         println!("double-click activations: {activations:?}");
@@ -141,15 +147,15 @@ mod windows_live {
         data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         data.hWnd = hwnd;
         data.uID = 1;
-        unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
         let dropped = installed_tray();
         println!("after the shell dropped it: {dropped:?}");
         if dropped.is_some() {
             return Err("the shell still places the icon after NIM_DELETE".into());
         }
         let name = wide("TaskbarCreated");
-        let taskbar_created = unsafe { RegisterWindowMessageW(name.as_ptr()) };
-        unsafe { SendMessageW(hwnd, taskbar_created, 0, 0) };
+        let taskbar_created = unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) };
+        unsafe { SendMessageW(hwnd, taskbar_created, Some(WPARAM(0)), Some(LPARAM(0))) };
         let readded = installed_tray();
         println!("after TaskbarCreated: {readded:?}");
         if readded.is_none() {
@@ -158,8 +164,22 @@ mod windows_live {
 
         // Theme and DPI changes rebuild the icon in place.
         let theme = wide("ImmersiveColorSet");
-        unsafe { SendMessageW(hwnd, WM_SETTINGCHANGE, 0, theme.as_ptr() as isize) };
-        unsafe { SendMessageW(hwnd, WM_DPICHANGED, (144 << 16) | 144, 0) };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETTINGCHANGE,
+                Some(WPARAM(0)),
+                Some(LPARAM(theme.as_ptr() as isize)),
+            )
+        };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                Some(WPARAM((144 << 16) | 144)),
+                Some(LPARAM(0)),
+            )
+        };
         let refreshed = installed_tray();
         println!("after theme and DPI changes: {refreshed:?}");
         if refreshed.is_none() {

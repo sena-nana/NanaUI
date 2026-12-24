@@ -3,13 +3,19 @@
 //! `nana-ui-runtime` (`column`, `text`, `each`, `when`, …). Nothing here adds
 //! a runtime concept; the output is the call chain a person would write.
 
+pub mod analyze;
+mod component;
 mod style;
 
+pub use component::expand as expand_component;
+
 pub use nana_ui_core::{HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet};
+#[cfg(any(test, feature = "test-support"))]
+pub use style::emit_all_style_ops_verification_fn;
 pub use style::{
     CompiledHotStyles, CompiledInlineStyle, CompiledStyles, CompiledStylesheet, StyleAt,
     StyleSeverity, StyleWarning, compile_inline, compile_styles, compile_styles_hot,
-    compile_stylesheet, emit_all_style_ops_verification_fn,
+    compile_stylesheet,
 };
 
 use proc_macro2::{Span, TokenStream};
@@ -21,8 +27,12 @@ use syn::{Expr, Ident, Lit, LitStr, Pat};
 pub struct Control {
     pub tag: &'static str,
     pub function: &'static str,
-    /// Element-function arguments: `text`, `f32` or `f64`.
+    /// Element-function arguments: `text`, `f32`, `f64`, `u64`, or `expr`.
     pub arguments: &'static [(&'static str, &'static str)],
+    /// Whether child elements are accepted via `.children(...)`.
+    pub children: bool,
+    /// Whether the constructor lives under `view::fields::__el::*` instead of `view::*`.
+    pub extended: bool,
     /// Bindable fields and their types.
     pub fields: &'static [(&'static str, &'static str)],
     /// Event methods (`on_activate`), and whether their handler takes the
@@ -36,6 +46,11 @@ pub struct Control {
 }
 
 impl Control {
+    /// Whether this control takes a `text` argument (supplied as an attribute or text child).
+    pub fn has_text_argument(&self) -> bool {
+        self.arguments.iter().any(|(_, kind)| *kind == "text")
+    }
+
     fn field(&self, name: &str) -> Option<&'static str> {
         self.fields
             .iter()
@@ -59,7 +74,7 @@ impl Control {
 
 macro_rules! table {
     ($(
-        $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) for $component:ident {
+        $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
             $($field:ident: $ty:ty = $write:ident),* $(,)?
         }
         $(on { $($on:ident: $on_event:ident),* $(,)? })?
@@ -72,8 +87,20 @@ macro_rules! table {
             tag: stringify!($tag),
             function: stringify!($function),
             arguments: &[$((stringify!($argument), stringify!($kind))),*],
+            children: {
+                #[allow(unused_mut)]
+                let mut has = false;
+                $($(if table!(@is_children $flag) { has = true; })*)?
+                has
+            },
+            extended: {
+                #[allow(unused_mut)]
+                let mut ext = false;
+                $($(if table!(@is_extended $flag) { ext = true; })*)?
+                ext
+            },
             fields: &[$((stringify!($field), stringify!($ty))),*],
-            events: &[$($((stringify!($on), false)),*)? $($((stringify!($with), true)),*)?],
+            events: &[$($((stringify!($on), false),)*)? $($((stringify!($with), true),)*)?],
             model: table!(@model $($model)?),
             named_by: {
                 #[allow(unused_mut)]
@@ -85,6 +112,10 @@ macro_rules! table {
             },
         }),*];
     };
+    (@is_children children) => { true };
+    (@is_children $other:ident) => { false };
+    (@is_extended extended) => { true };
+    (@is_extended $other:ident) => { false };
     (@names name) => { true };
     (@names $other:ident) => { false };
     (@model) => { None };
@@ -92,6 +123,46 @@ macro_rules! table {
 }
 
 nana_ui_view_schema::for_each_control!(table);
+
+/// Classification of every built-in template tag, used across codegen,
+/// locale checks, source-site collection, and stylesheet walking so there is
+/// a single source of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuiltinKind {
+    /// Non-control built-in element (`T`, `Column`, `Inline`, `Span`, `Row`, `Widget`).
+    Element,
+    /// Built-in schema control (`CONTROLS` / `CONTROLS` extended).
+    Control,
+    /// Structural container (`Block`, `Virtual`, `Transition`, `TransitionGroup`, `KeepAlive`, `Teleport`).
+    Structural,
+    /// Error/async boundary (`Suspense`, `ErrorBoundary`).
+    Boundary,
+}
+
+const ELEMENT_BUILTINS: &[&str] = &["T", "Column", "Inline", "Span", "Row", "Widget"];
+const STRUCTURAL_BUILTINS: &[&str] = &[
+    "Block",
+    "Virtual",
+    "Transition",
+    "TransitionGroup",
+    "KeepAlive",
+    "Teleport",
+];
+const BOUNDARY_BUILTINS: &[&str] = &["Suspense", "ErrorBoundary"];
+
+pub(crate) fn builtin_tag(tag: &str) -> Option<BuiltinKind> {
+    if ELEMENT_BUILTINS.contains(&tag) {
+        Some(BuiltinKind::Element)
+    } else if STRUCTURAL_BUILTINS.contains(&tag) {
+        Some(BuiltinKind::Structural)
+    } else if BOUNDARY_BUILTINS.contains(&tag) {
+        Some(BuiltinKind::Boundary)
+    } else if control(tag).is_some() {
+        Some(BuiltinKind::Control)
+    } else {
+        None
+    }
+}
 
 /// The built-in control a tag names.
 pub fn control(tag: &str) -> Option<&'static Control> {
@@ -102,22 +173,7 @@ pub fn control(tag: &str) -> Option<&'static Control> {
 /// `Row`, `Widget`, `Block`, `Virtual`, `Transition`, `TransitionGroup`,
 /// `KeepAlive`, `Suspense`, `Teleport` or `ErrorBoundary`.
 pub fn is_builtin(tag: &str) -> bool {
-    matches!(
-        tag,
-        "T" | "Column"
-            | "Inline"
-            | "Span"
-            | "Row"
-            | "Widget"
-            | "Block"
-            | "Virtual"
-            | "Transition"
-            | "TransitionGroup"
-            | "KeepAlive"
-            | "Suspense"
-            | "Teleport"
-            | "ErrorBoundary"
-    ) || control(tag).is_some()
+    builtin_tag(tag).is_some()
 }
 
 /// Attributes of a built-in `tag` that are construction arguments rather
@@ -125,12 +181,12 @@ pub fn is_builtin(tag: &str) -> bool {
 /// `ref`, `labelled_by`.
 pub fn is_argument(tag: &str, attribute: &str) -> bool {
     matches!(attribute, "key" | "ref" | "labelled_by")
-        || match tag {
-            "Column" | "Row" => attribute == "gap",
-            "Widget" => attribute == "of",
-            "Span" => attribute == "style",
-            "Block" | "Virtual" | "Transition" | "TransitionGroup" | "KeepAlive" | "Suspense"
-            | "Teleport" => true,
+        || match (tag, builtin_tag(tag)) {
+            ("Column" | "Row", _) => attribute == "gap",
+            ("Widget", _) => attribute == "of",
+            ("Span", _) => attribute == "style",
+            (_, Some(BuiltinKind::Structural)) => true,
+            (_, Some(BuiltinKind::Boundary)) if tag == "Suspense" => true,
             _ => control(tag).is_some_and(|control| {
                 control
                     .arguments
@@ -142,7 +198,8 @@ pub fn is_argument(tag: &str, attribute: &str) -> bool {
 
 /// What `<T>` gives its node rather than its message: what every element
 /// takes, the class its `<style>` compiled, and `Text`'s `decorative`. The
-/// theme roles ([`STYLE_ROLES`]) are its node's too.
+/// theme roles ([`STYLE_ROLES`]) and unified style attributes ([`STYLE_ATTRS`])
+/// are its node's too.
 const T_NODE_ATTRIBUTES: &[&str] = &[
     "key",
     "ref",
@@ -158,7 +215,10 @@ const T_NODE_ATTRIBUTES: &[&str] = &[
 /// which names the message, or one of its arguments, which is every
 /// attribute its node does not take.
 pub fn is_message_part(tag: &str, attribute: &str) -> bool {
-    tag == "T" && !T_NODE_ATTRIBUTES.contains(&attribute) && !STYLE_ROLES.contains(&attribute)
+    tag == "T"
+        && !T_NODE_ATTRIBUTES.contains(&attribute)
+        && !STYLE_ROLES.contains(&attribute)
+        && !is_unified_style_attr(attribute)
 }
 
 /// What `<T id="files" count={n}>` says, as the expression
@@ -341,18 +401,147 @@ pub fn expand_checked_at(
     nodes: &[Node],
     source_file: Option<&str>,
 ) -> syn::Result<(TokenStream, Vec<Warning>)> {
+    let mut analysis_warnings = Vec::new();
+    analyze::check_template(nodes, &mut analysis_warnings)?;
     let generator = Gen {
         krate,
         source_file,
-        warnings: std::cell::RefCell::new(Vec::new()),
+        warnings: std::cell::RefCell::new(analysis_warnings),
     };
     let tokens = generator.nodes(nodes)?;
+    let tokens = quote!({
+        #[allow(unused_imports)]
+        use #krate::view::__ext::*;
+        #tokens
+    });
     Ok((tokens, generator.warnings.into_inner()))
 }
 
 /// Theme roles every element may bind (`El::foreground` and the rest):
 /// colours a stylesheet cannot give, since it is compiled for one theme.
 pub const STYLE_ROLES: &[&str] = &["foreground", "background", "border", "radius"];
+
+#[derive(Clone, Copy)]
+enum StyleAttrKind {
+    Length,
+    Gap,
+    FloatOpt,
+    Opacity,
+    Direction,
+    Raw(&'static str),
+}
+
+const UNIFIED_STYLE_ATTRS: &[(&str, StyleAttrKind)] = &[
+    ("padding", StyleAttrKind::Length),
+    ("margin", StyleAttrKind::Length),
+    ("width", StyleAttrKind::Length),
+    ("height", StyleAttrKind::Length),
+    ("min_width", StyleAttrKind::Length),
+    ("max_width", StyleAttrKind::Length),
+    ("min_height", StyleAttrKind::Length),
+    ("max_height", StyleAttrKind::Length),
+    ("gap", StyleAttrKind::Gap),
+    ("flex_grow", StyleAttrKind::FloatOpt),
+    ("flex_shrink", StyleAttrKind::FloatOpt),
+    ("direction", StyleAttrKind::Direction),
+    ("opacity", StyleAttrKind::Opacity),
+    ("paint_opacity", StyleAttrKind::Opacity),
+    ("elevation", StyleAttrKind::Raw("elevation")),
+    ("transform", StyleAttrKind::Raw("transform")),
+    ("paint_fill", StyleAttrKind::Raw("paint_fill")),
+    ("paint_ink", StyleAttrKind::Raw("paint_ink")),
+    ("paint_edge", StyleAttrKind::Raw("paint_edge")),
+    ("paint_ring", StyleAttrKind::Raw("paint_ring")),
+    ("surface_rgba", StyleAttrKind::Raw("surface_rgba")),
+    ("foreground_rgba", StyleAttrKind::Raw("foreground_rgba")),
+    ("border_rgba", StyleAttrKind::Raw("border_rgba")),
+    ("ring_rgba", StyleAttrKind::Raw("ring_rgba")),
+];
+
+fn unified_style_attr(name: &str) -> Option<StyleAttrKind> {
+    UNIFIED_STYLE_ATTRS
+        .iter()
+        .find(|(attr, _)| *attr == name)
+        .map(|(_, kind)| *kind)
+}
+
+fn is_unified_style_attr(name: &str) -> bool {
+    unified_style_attr(name).is_some()
+}
+
+fn emit_unified_style_attr(
+    name: &str,
+    kind: StyleAttrKind,
+    value: &AttrValue,
+    span: Span,
+    krate: &TokenStream,
+    out: TokenStream,
+) -> syn::Result<TokenStream> {
+    let setter = Ident::new(name, span);
+    match kind {
+        StyleAttrKind::Length => {
+            let arg = match value {
+                AttrValue::Lit(Expr::Lit(syn::ExprLit {
+                    lit: Lit::Str(text),
+                    ..
+                })) => style::parse_css_length_tokens(&text.value(), krate, text.span(), true)?,
+                _ => typed_number(value, "f32").unwrap_or_else(|| prop(value)),
+            };
+            Ok(quote_spanned!(span=> #out.#setter(#arg)))
+        }
+        StyleAttrKind::Gap => {
+            let arg = match value {
+                AttrValue::Lit(Expr::Lit(syn::ExprLit {
+                    lit: Lit::Str(text),
+                    ..
+                })) => style::parse_css_length_tokens(&text.value(), krate, text.span(), false)?,
+                _ => typed_number(value, "f32").unwrap_or_else(|| prop(value)),
+            };
+            Ok(quote_spanned!(span=> #out.layout_gap(#arg)))
+        }
+        StyleAttrKind::FloatOpt => {
+            let arg = typed_number(value, "f32").unwrap_or_else(|| prop(value));
+            Ok(quote_spanned!(span=> #out.#setter(#arg)))
+        }
+        StyleAttrKind::Opacity => {
+            let arg = typed_number(value, "f32").unwrap_or_else(|| prop(value));
+            Ok(quote_spanned!(span=> #out.paint_opacity(#arg)))
+        }
+        StyleAttrKind::Direction => {
+            let arg = match value {
+                AttrValue::Lit(Expr::Lit(syn::ExprLit {
+                    lit: Lit::Str(text),
+                    ..
+                })) => match text.value().trim() {
+                    "row" => quote_spanned!(text.span()=> #krate::FlexDirection::Row),
+                    "column" => quote_spanned!(text.span()=> #krate::FlexDirection::Column),
+                    "row-reverse" => {
+                        quote_spanned!(text.span()=> #krate::FlexDirection::RowReverse)
+                    }
+                    "column-reverse" => {
+                        quote_spanned!(text.span()=> #krate::FlexDirection::ColumnReverse)
+                    }
+                    other => {
+                        return Err(syn::Error::new(
+                            text.span(),
+                            format!(
+                                "unknown direction `{other}`; expected `row`, `column`, \
+                                 `row-reverse`, or `column-reverse`"
+                            ),
+                        ));
+                    }
+                },
+                _ => prop(value),
+            };
+            Ok(quote_spanned!(span=> #out.direction(#arg)))
+        }
+        StyleAttrKind::Raw(method) => {
+            let method = Ident::new(method, span);
+            let arg = prop(value);
+            Ok(quote_spanned!(span=> #out.#method(#arg)))
+        }
+    }
+}
 
 /// One template node.
 pub enum Node {
@@ -531,7 +720,18 @@ fn typed_number(value: &AttrValue, ty: &str) -> Option<TokenStream> {
             _ => None,
         }
     }
+    let is_int = matches!(ty, "u16" | "u32" | "u64" | "usize" | "i32" | "i64");
     let typed = |lit: &Lit, negative: bool| -> Option<TokenStream> {
+        if is_int {
+            if negative {
+                return None;
+            }
+            let Lit::Int(int) = lit else {
+                return None;
+            };
+            let literal = syn::LitInt::new(&format!("{}_{ty}", int.base10_digits()), lit.span());
+            return Some(quote!(#literal));
+        }
         let literal = syn::LitFloat::new(&format!("{}_{ty}", digits(lit)?), lit.span());
         Some(if negative {
             quote!(-#literal)
@@ -544,14 +744,22 @@ fn typed_number(value: &AttrValue, ty: &str) -> Option<TokenStream> {
         AttrValue::Lit(Expr::Lit(syn::ExprLit {
             lit: Lit::Str(text),
             ..
-        })) => text.value().trim().parse::<f64>().ok().map(|number| {
-            let literal = syn::LitFloat::new(&format!("{}_{ty}", number.abs()), text.span());
-            if number.is_sign_negative() {
-                quote!(-#literal)
-            } else {
-                quote!(#literal)
+        })) => {
+            if is_int {
+                return text.value().trim().parse::<u64>().ok().map(|number| {
+                    let literal = syn::LitInt::new(&format!("{number}_{ty}"), text.span());
+                    quote!(#literal)
+                });
             }
-        }),
+            text.value().trim().parse::<f64>().ok().map(|number| {
+                let literal = syn::LitFloat::new(&format!("{}_{ty}", number.abs()), text.span());
+                if number.is_sign_negative() {
+                    quote!(-#literal)
+                } else {
+                    quote!(#literal)
+                }
+            })
+        }
         AttrValue::Lit(Expr::Lit(expr)) | AttrValue::Expr(Expr::Lit(expr)) => {
             typed(&expr.lit, false)
         }
@@ -664,11 +872,6 @@ pub fn format_parts(parts: &[TextPart], span: Span) -> TokenStream {
     let format = LitStr::new(&format, span);
     quote_spanned!(span=> ::std::format!(#format, #(#args),*))
 }
-
-/// The directive the `.vue` compiler puts on a tag of a view in its own
-/// batch: the attributes are already that view's arguments in order. No
-/// template can write it.
-pub const POSITIONAL: &str = "\u{0}positional";
 
 /// The function a component tag calls, as an identifier: `TodoRow` →
 /// `todo_row`, a keyword such as `Dyn` → `r#dyn`.
@@ -1378,15 +1581,8 @@ impl Gen<'_> {
             ));
         }
         if matches!(
-            tag.as_str(),
-            "Block"
-                | "Virtual"
-                | "Transition"
-                | "TransitionGroup"
-                | "KeepAlive"
-                | "Suspense"
-                | "Teleport"
-                | "ErrorBoundary"
+            builtin_tag(&tag),
+            Some(BuiltinKind::Structural | BuiltinKind::Boundary)
         ) {
             reject_locale(element)?;
         }
@@ -1403,17 +1599,30 @@ impl Gen<'_> {
             }
             ("Column" | "Row", _) => {
                 let make = format_ident!("{}", tag.to_lowercase(), span = span);
+                let mut consumed_attrs = Vec::new();
                 let gap = match element.plain("gap") {
-                    Some(gap) => {
-                        let gap = number(&gap.value, "f32", span)?;
-                        quote_spanned!(span=> .gap(#gap))
-                    }
+                    Some(gap) => match &gap.value {
+                        // A CSS length string (`gap="12px"`) or non-const expr goes via
+                        // `layout_gap`, whereas numeric `gap={8}` / `gap="8"` keeps `Stack::gap`.
+                        AttrValue::Lit(Expr::Lit(syn::ExprLit {
+                            lit: Lit::Str(text),
+                            ..
+                        })) if text.value().trim().parse::<f64>().is_err() => TokenStream::new(),
+                        AttrValue::Expr(expr) if !matches!(expr, Expr::Lit(_) | Expr::Unary(_)) => {
+                            TokenStream::new()
+                        }
+                        _ => {
+                            consumed_attrs.push("gap");
+                            let gap = number(&gap.value, "f32", span)?;
+                            quote_spanned!(span=> .gap(#gap))
+                        }
+                    },
                     None => TokenStream::new(),
                 };
                 let body = self.nodes(children)?;
                 (
                     quote_spanned!(span=> #krate::view::#make() #gap .children(#body)),
-                    vec!["gap"],
+                    consumed_attrs,
                 )
             }
             ("Virtual", _) => return self.virtual_list(element),
@@ -1540,18 +1749,23 @@ impl Gen<'_> {
                         }
                     });
                 }
-                if !children.is_empty()
-                    && !control.arguments.iter().any(|(_, kind)| *kind == "text")
-                {
+                if !children.is_empty() && !control.children && !control.has_text_argument() {
                     return Err(syn::Error::new(span, format!("`<{tag}>` has no children")));
                 }
-                let mut expr = quote_spanned!(span=> #krate::view::#function(#(#args),*));
+                let mut expr = if control.extended {
+                    quote_spanned!(span=> #krate::view::fields::__el::#function(#(#args),*))
+                } else {
+                    quote_spanned!(span=> #krate::view::#function(#(#args),*))
+                };
                 if rich_inline {
                     let pieces = self.inline_piece_chain(
                         children,
                         quote_spanned!(span=> #krate::view::inline_pieces()),
                     )?;
                     expr = quote_spanned!(span=> #expr.inline_children(#pieces));
+                } else if control.children && !children.is_empty() {
+                    let body = self.nodes(children)?;
+                    expr = quote_spanned!(span=> #expr.children(#body));
                 }
                 (
                     expr,
@@ -1603,12 +1817,32 @@ impl Gen<'_> {
                         out = quote!(#out.#setter(#value));
                         continue;
                     }
-                    let value = match control.and_then(|control| control.field(&text)) {
-                        Some(ty @ ("f32" | "f64")) => {
-                            typed_number(&attr.value, ty).unwrap_or_else(|| prop(&attr.value))
+                    match control.and_then(|control| control.field(&text)) {
+                        Some(ty @ ("f32" | "f64" | "u16" | "u64")) => {
+                            let value =
+                                typed_number(&attr.value, ty).unwrap_or_else(|| prop(&attr.value));
+                            let setter = Ident::new(&text, name.span());
+                            out = quote!(#out.#setter(#value));
+                            continue;
                         }
-                        Some(_) => prop(&attr.value),
+                        Some(_) => {
+                            let value = prop(&attr.value);
+                            let setter = Ident::new(&text, name.span());
+                            out = quote!(#out.#setter(#value));
+                            continue;
+                        }
                         None => {
+                            if let Some(kind) = unified_style_attr(&text) {
+                                out = emit_unified_style_attr(
+                                    &text,
+                                    kind,
+                                    &attr.value,
+                                    name.span(),
+                                    krate,
+                                    out,
+                                )?;
+                                continue;
+                            }
                             return Err(syn::Error::new(
                                 name.span(),
                                 match control {
@@ -1620,9 +1854,7 @@ impl Gen<'_> {
                                 },
                             ));
                         }
-                    };
-                    let setter = Ident::new(&text, name.span());
-                    out = quote!(#out.#setter(#value));
+                    }
                 }
                 AttrName::Event(event) => {
                     let method = format_ident!("on_{}", event, span = event.span());
@@ -1738,7 +1970,9 @@ impl Gen<'_> {
             Ok(wrapped)
         };
         let out = slot_calls(self, element, out)?;
-        if !matches!(tag.as_str(), "Column" | "Row" | "Inline" | "Widget") && control.is_none() {
+        if !matches!(tag.as_str(), "Column" | "Row" | "Inline" | "Widget")
+            && !matches!(builtin_tag(&tag), Some(BuiltinKind::Control))
+        {
             return wrap_interactive(out);
         }
         let Some(source) = self.source_site(span) else {
@@ -1809,15 +2043,13 @@ impl Gen<'_> {
         )
     }
 
-    /// `<TodoRow todo={t} done />` → `todo_row::Props::__new().todo(t)
-    /// .done(true).__build()`: each attribute sets the property of its name
-    /// on the builder `#[component]` gave the function, the children set
-    /// `children`. A view of the same `.vue` batch, whose arguments the
-    /// compiler already put in order ([`POSITIONAL`]), is called directly.
+    /// `<TodoRow todo={t} done @activate={cb} />` →
+    /// `todo_row::Props::__new().todo(t).done(true).on_activate(cb).__build()`:
+    /// each attribute or `@event` sets the property of its name on the builder
+    /// `#[component]` gave the function, and children set `children`.
     fn component(&self, element: &Element) -> syn::Result<TokenStream> {
         let span = element.name.span();
         let function = function_ident(&element.name.to_string(), span);
-        let positional = element.directive(POSITIONAL).is_some();
         let mut args = Vec::new();
         let mut given: Vec<String> = Vec::new();
         let mut key = None;
@@ -1832,13 +2064,9 @@ impl Gen<'_> {
                     let value = match &attr.value {
                         AttrValue::View(nodes) => self.nodes(nodes)?,
                         // `<Row compact/>`: a bare attribute is `true`.
-                        AttrValue::None if !positional => quote_spanned!(name.span()=> true),
+                        AttrValue::None => quote_spanned!(name.span()=> true),
                         value => raw(value, name.span())?,
                     };
-                    if positional {
-                        args.push(value);
-                        continue;
-                    }
                     let property = name.to_string();
                     if given.contains(&property) {
                         return Err(syn::Error::new(
@@ -1849,39 +2077,44 @@ impl Gen<'_> {
                     given.push(property);
                     args.push(quote_spanned!(name.span()=> .#name(#value)));
                 }
+                AttrName::Event(event) => {
+                    let method = format_ident!("on_{}", event, span = event.span());
+                    let property = method.to_string();
+                    if given.contains(&property) {
+                        return Err(syn::Error::new(
+                            event.span(),
+                            format!("`{property}` is given twice"),
+                        ));
+                    }
+                    given.push(property);
+                    let handler = event_handler(&attr.value, false, event.span())?;
+                    args.push(quote_spanned!(event.span()=> .#method(#handler)));
+                }
                 AttrName::Directive(directive, _)
                     if matches!(directive.as_str(), "if" | "else-if" | "else" | "for")
-                        || directive == POSITIONAL
                         || directive.starts_with("slot:")
                         || directive.split('.').next() == Some("virtual") => {}
                 _ => {
                     return Err(syn::Error::new(
                         span,
-                        "a component takes values only; bind events and fields inside it",
+                        "a component takes property values and `@event` handlers only",
                     ));
                 }
             }
         }
         if !element.children.is_empty() {
             let children = self.nodes(&element.children)?;
-            if positional {
-                args.push(children);
-            } else {
-                if given.iter().any(|name| name == "children") {
-                    return Err(syn::Error::new(
-                        span,
-                        "`children` is given twice: as an attribute and as the content",
-                    ));
-                }
-                args.push(quote_spanned!(span=> .children(#children)));
+            if given.iter().any(|name| name == "children") {
+                return Err(syn::Error::new(
+                    span,
+                    "`children` is given twice: as an attribute and as the content",
+                ));
             }
+            args.push(quote_spanned!(span=> .children(#children)));
         }
         let module = &element.module;
-        let call = if positional {
-            quote_spanned!(span=> #(#module::)* #function(#(#args),*))
-        } else {
-            quote_spanned!(span=> #(#module::)* #function::Props::__new() #(#args)* .__build())
-        };
+        let call =
+            quote_spanned!(span=> #(#module::)* #function::Props::__new() #(#args)* .__build());
         let call = slot_calls(self, element, call)?;
         let krate = self.krate;
         Ok(match key {
@@ -2102,11 +2335,11 @@ mod tests {
         assert_eq!(
             named,
             [
-                ("Slider", "label"),
                 ("TextInput", "label"),
                 ("TextArea", "label"),
-                ("NumberInput", "label"),
                 ("Progress", "label"),
+                ("Slider", "label"),
+                ("NumberInput", "label"),
             ]
         );
     }
@@ -2123,5 +2356,89 @@ mod tests {
         }
         assert!(!is_message_part("Text", "count"));
         assert!(is_builtin("T"));
+        assert!(!is_message_part("T", "padding"));
+        assert!(!is_message_part("T", "width"));
+        assert!(!is_message_part("T", "opacity"));
+        assert!(!is_message_part("T", "elevation"));
+    }
+
+    #[test]
+    fn template_signal_analysis_catches_cycles_and_watch_self_writes() {
+        let cycle_block: Expr = syn::parse_quote!({
+            let a = computed(move || b.get());
+            let b = computed(move || a.get());
+            a.get()
+        });
+        let nodes = [Node::Expr(cycle_block)];
+        let err = expand_checked(&quote!(rt), &nodes)
+            .expect_err("cyclic computed in template block must error");
+        assert!(err.to_string().contains("cyclic computed"), "{err}");
+
+        let warn_block: Expr = syn::parse_quote!({
+            let x = signal(0);
+            watch_effect(move || {
+                x.set(x.get() + 1);
+            });
+            "ok"
+        });
+        let (_, warnings) = expand_checked(&quote!(rt), &[Node::Expr(warn_block)]).unwrap();
+        assert!(
+            warnings.iter().any(|w| w.message.contains("watch_effect")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn component_and_extended_controls_and_unified_styles_expand_cleanly() {
+        let el = Node::Element(Element {
+            module: Vec::new(),
+            name: Ident::new("MyWidget", Span::call_site()),
+            attrs: vec![
+                Attr {
+                    name: AttrName::Plain(Ident::new("title", Span::call_site())),
+                    value: AttrValue::Lit(syn::parse_quote!("Hello")),
+                },
+                Attr {
+                    name: AttrName::Event(Ident::new("trigger", Span::call_site())),
+                    value: AttrValue::Expr(syn::parse_quote!(|| fired.set(true))),
+                },
+            ],
+            children: Vec::new(),
+        });
+        let out = expand(&quote!(rt), &[el]).unwrap().to_string();
+        assert!(
+            out.contains("my_widget :: Props :: __new ()"),
+            "expected builder ABI, got: {out}"
+        );
+        assert!(out.contains(". on_trigger ("), "{out}");
+
+        let card = Node::Element(Element {
+            module: Vec::new(),
+            name: Ident::new("Card", Span::call_site()),
+            attrs: vec![
+                Attr {
+                    name: AttrName::Plain(Ident::new("padding", Span::call_site())),
+                    value: AttrValue::Lit(syn::parse_quote!("12px")),
+                },
+                Attr {
+                    name: AttrName::Plain(Ident::new("opacity", Span::call_site())),
+                    value: AttrValue::Expr(syn::parse_quote!(0.8)),
+                },
+                Attr {
+                    name: AttrName::Plain(Ident::new("direction", Span::call_site())),
+                    value: AttrValue::Lit(syn::parse_quote!("row")),
+                },
+            ],
+            children: vec![Node::Text(syn::parse_quote!("Inside"))],
+        });
+        let card_out = expand(&quote!(rt), &[card]).unwrap().to_string();
+        assert!(card_out.contains("fields :: __el :: card ()"), "{card_out}");
+        assert!(card_out.contains(". padding ("), "{card_out}");
+        assert!(card_out.contains(". paint_opacity ("), "{card_out}");
+        assert!(
+            card_out.contains("FlexDirection :: Row"),
+            "expected parsed FlexDirection::Row, got: {card_out}"
+        );
+        assert!(card_out.contains(". children ("), "{card_out}");
     }
 }

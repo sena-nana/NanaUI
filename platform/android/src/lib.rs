@@ -41,7 +41,7 @@ pub use host::{
 #[cfg(target_os = "android")]
 pub use nana_mobile_host::{FrameDemand, MobileRenderer, MobileRuntime};
 #[cfg(target_os = "android")]
-pub use nana_ui::runtime::FrameworkError;
+pub use nana_ui_runtime::FrameworkError;
 
 /// Run the activity around `app` until it is destroyed: the body of
 /// [`export_android_app!`]'s `android_main`. Logs to logcat under `tag`.

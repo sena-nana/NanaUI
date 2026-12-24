@@ -4,7 +4,11 @@ use std::sync::{
 };
 
 use super::*;
-use crate::{Activate, Button, Entity, HoverCard, LayoutViewport, QrCode, Stack, TextInput};
+use crate::{
+    Activate, Button, Entity, GpuTextureView, HoverCard, LayoutViewport, NodeStyle, Stack,
+    TextInput,
+};
+use nana_ui_core::{LayoutStyle, LengthSpec};
 
 struct Fixture {
     cx: AppContext,
@@ -13,7 +17,7 @@ struct Fixture {
     editor: Entity<TextInput>,
     other: Entity<TextInput>,
     card: Entity<HoverCard>,
-    qr: Entity<QrCode>,
+    qr: Entity<GpuTextureView>,
     refresh: Entity<Button>,
     activations: Arc<AtomicUsize>,
 }
@@ -38,7 +42,17 @@ impl Fixture {
             .create_component(doc, Stack::column(8.0).hittable())
             .unwrap();
         let qr = cx
-            .create_component(doc, QrCode::from_modules(vec![true; 4], 2, 100.0).unwrap())
+            .create_component(
+                doc,
+                GpuTextureView::new("qr").style(NodeStyle {
+                    layout: std::sync::Arc::new(LayoutStyle {
+                        width: Some(LengthSpec::Px(100.0)),
+                        height: Some(LengthSpec::Px(100.0)),
+                        ..LayoutStyle::default()
+                    }),
+                    ..NodeStyle::default()
+                }),
+            )
             .unwrap();
         let refresh = cx.create_component(doc, Button::new("refresh")).unwrap();
         let other = cx.create_component(doc, TextInput::new("other")).unwrap();

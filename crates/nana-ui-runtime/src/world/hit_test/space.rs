@@ -156,7 +156,7 @@ impl HitIndex {
     /// held against: what a point there takes off before `id`'s transform
     /// maps it. That space is the window's unless [`Self::entry_space`]
     /// says otherwise.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::world) fn entry_offset(&self, id: StableNodeId) -> [f32; 2] {
         self.entry_space(id).0
     }

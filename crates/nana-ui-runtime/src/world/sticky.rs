@@ -38,6 +38,15 @@ impl UiWorld {
             self.rebind_sticky(id);
         }
     }
+
+    /// Whether `id` is a sticky box with an inset or margin in `vw` / `vh`.
+    pub(super) fn sticky_reads_viewport(&self, id: StableNodeId) -> bool {
+        self.nodes.get(id).is_some_and(|node| {
+            node.resolved_layout.position == PositionSpec::Sticky
+                && node.resolved_layout.edge_viewport_axes().any()
+        })
+    }
+
     pub(super) fn sticky_translation(&self, id: StableNodeId) -> [f32; 2] {
         let Some(node) = self.nodes.get(id) else {
             return [0.0; 2];
@@ -75,6 +84,10 @@ impl UiWorld {
             child = ancestor;
             cursor = record.hierarchy.parent;
         }
+        let window = std::iter::once((id, node))
+            .chain(chain.iter().map(|&(id, record, ..)| (id, record)))
+            .filter(|(_, record)| record.resolved_layout.position == PositionSpec::Sticky)
+            .find_map(|(id, record)| self.edge_viewport_for(id, &record.resolved_layout));
         let ancestors =
             chain.iter().map(
                 |(ancestor_id, record, [x, y], boxes)| crate::StickyAncestor {
@@ -99,6 +112,7 @@ impl UiWorld {
             },
             node.resolved.0.font_size,
             node.resolved.0.writing_context(),
+            window,
             ancestors,
         )
     }

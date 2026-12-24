@@ -41,10 +41,18 @@ ICED_PACKAGES = {"iced", "iced-wgpu", "iced-winit"}
 GPUI_PACKAGES = {"gpui"}
 ICED_WINIT_MARKERS = ("iced-rs/winit",)
 BACKEND_NEUTRAL_PACKAGES = {
+    "nana-path",
+    "nana-ui-accesskit",
     "nana-ui-charts",
+    "nana-ui-code-editor",
     "nana-ui-diagram",
+    "nana-ui-headless",
     "nana-ui-runtime",
     "nana-ui-scene",
+    "nana-ui-scene-ir",
+    "nana-ui-shell",
+    "nana-ui-template",
+    "nana-ui-widgets",
 }
 # Issue #89. `nana-text` owns the text IR, and its *sources* must not name the
 # engine it replaced even in a type position.
@@ -161,9 +169,32 @@ GPU_BACKEND_PACKAGES = {
 
 
 # The CSS engine runs in the view compilers; the product path below them
-# carries Style Model data, never CSS parsing.
-CSS_FREE_PACKAGES = {"nana-ui-core", "nana-ui-runtime", "nana-ui-scene", "nana-ui"}
+# carries Style Model data, never CSS parsing. `nana-ui-template` is the one
+# crate that runs the engine in a shipped application, over files a user
+# supplies; a host links it by choice, so nothing listed here may depend on it.
+CSS_FREE_PACKAGES = {
+    "nana-path",
+    "nana-ui-accesskit",
+    "nana-ui-code-editor",
+    "nana-ui-core",
+    "nana-ui-headless",
+    "nana-ui-host-desktop",
+    "nana-ui-renderer",
+    "nana-ui-runtime",
+    "nana-ui-scene",
+    "nana-ui-scene-ir",
+    "nana-ui-shell",
+    "nana-ui-widgets",
+    "nana-ui",
+}
 CSS_ENGINE_PACKAGES = {"nana-ui-css"}
+HEADLESS_ISOLATION_PACKAGES = {"nana-ui-headless", "nana-ui-accesskit"}
+HEADLESS_FORBIDDEN_PACKAGES = {"wgpu", "nana-wgpu", "nana-gpu", "winit", "nana-window"}
+LAYER_FORBIDDEN_EDGES = {
+    "nana-ui-scene": {"nana-ui-runtime"},
+    "nana-ui-runtime": {"nana-ui-code-editor", "nana-ui-widgets", "nana-ui-shell"},
+    "nana-ui-widgets": {"nana-ui-shell"},
+}
 
 
 def metadata(manifest: Path) -> dict[str, object]:
@@ -217,12 +248,15 @@ def check_dependency_graph(data: dict) -> list[str]:
         name = packages[root]["name"]
         pending = [(d, [name], False) for d in graph.get(root, [])]
         seen = set()
-        forbidden = ICED_PACKAGES | GPUI_PACKAGES
+        forbidden = ICED_PACKAGES | GPUI_PACKAGES | LAYER_FORBIDDEN_EDGES.get(name, set())
         if name in BACKEND_NEUTRAL_PACKAGES:
             forbidden |= GPU_BACKEND_PACKAGES
         if name in CSS_FREE_PACKAGES:
             forbidden |= CSS_ENGINE_PACKAGES
+        if name in HEADLESS_ISOLATION_PACKAGES:
+            forbidden |= HEADLESS_FORBIDDEN_PACKAGES
         forbid_legacy_text = name not in REFERENCE_ONLY_PACKAGES
+        forbid_accesskit_platform = name in HEADLESS_ISOLATION_PACKAGES
         while pending:
             dependency, path, build_time = pending.pop()
             if (dependency, build_time) in seen:
@@ -236,7 +270,13 @@ def check_dependency_graph(data: dict) -> list[str]:
                 "proc-macro" in target["kind"] for target in package["targets"]
             )
             crate = package["name"].replace("_", "-")
-            if crate in forbidden and not (build_time and crate in CSS_ENGINE_PACKAGES):
+            if (
+                crate in forbidden
+                and not (build_time and crate in CSS_ENGINE_PACKAGES)
+            ) or (
+                forbid_accesskit_platform
+                and (crate.startswith("accesskit-") or crate.startswith("nana-accesskit-"))
+            ):
                 failures.append("forbidden product dependency: " + " -> ".join(path))
             elif forbid_legacy_text and is_legacy_text_package(package["name"]):
                 failures.append("replaced text engine in the product graph: " + " -> ".join(path))
@@ -316,6 +356,8 @@ def check_text_engine_sources(crate_root: Path) -> list[str]:
 GPU_CONTRACT_PACKAGES = {
     "nana-gpu",
     "nana-frame-exchange",
+    "nana-ui-renderer",
+    "nana-ui-host-desktop",
     "nana-ui",
     "nana-ui-devtools",
 }
@@ -325,8 +367,22 @@ GPU_CONTRACT_EXEMPT_FILES = {"wgpu_interop.rs", "__framework.rs", "test_gpu.rs",
 # framework reaches WGPU without turning `wgpu-interop` on for every consumer
 # (devtools snapshot readback included). Their
 # examples and tests are consumers like any other. nana-gpu owns it.
-GPU_FRAMEWORK_PACKAGES = {"nana-frame-exchange", "nana-ui", "nana-ui-devtools"}
+GPU_FRAMEWORK_PACKAGES = {
+    "nana-frame-exchange",
+    "nana-ui-renderer",
+    "nana-ui-host-desktop",
+    "nana-ui",
+    "nana-ui-devtools",
+}
 GPU_FRAMEWORK_OWNER = "nana-gpu"
+# Sibling crates extracted from `nana-ui-runtime` may use `nana_ui_runtime::__framework`.
+RUNTIME_FRAMEWORK_PACKAGES = {
+    "nana-ui-code-editor",
+    "nana-ui-headless",
+    "nana-ui-shell",
+    "nana-ui-widgets",
+}
+RUNTIME_FRAMEWORK_OWNER = "nana-ui-runtime"
 
 
 _ITEM_KEYWORD = re.compile(
@@ -490,6 +546,21 @@ def check_gpu_contract_sources(crate_root: Path) -> list[str]:
     return failures
 
 
+def _uses_gpu_framework(text: str, package_name: str, parts: tuple[str, ...]) -> bool:
+    if (
+        re.search(r"\bnana_gpu\b[^;]*\b__framework\b", text)
+        or re.search(r"\buse\s+nana_gpu\s*(?:as\b|::\*)", text)
+        or re.search(r"\bextern\s+crate\s+nana_gpu\s+as\b", text)
+    ):
+        return True
+    sanitized = text
+    if package_name in RUNTIME_FRAMEWORK_PACKAGES and parts[0] == "src":
+        sanitized = re.sub(r"\bnana_ui_runtime\s*::\s*__framework\b", "", sanitized)
+    elif package_name == RUNTIME_FRAMEWORK_OWNER and parts == ("src", "lib.rs"):
+        sanitized = re.sub(r"\bpub\s+mod\s+__framework\s*;", "", sanitized)
+    return re.search(r"\b__framework\b", sanitized) is not None
+
+
 def check_gpu_framework_users(package: dict) -> list[str]:
     """Only the framework crates' own sources reach WGPU through
     `nana_gpu::__framework`."""
@@ -503,7 +574,7 @@ def check_gpu_framework_users(package: dict) -> list[str]:
         if "target" in parts or (framework and parts[0] == "src"):
             continue
         text = strip_rust_comments(source.read_text(encoding="utf-8"))
-        if re.search(r"\b__framework\b", text):
+        if _uses_gpu_framework(text, package["name"], parts):
             where = source.relative_to(ROOT) if source.is_relative_to(ROOT) else source
             failures.append(
                 f"{where} uses nana_gpu::__framework; outside the framework use wgpu-interop"
@@ -527,6 +598,39 @@ def check_reference_only_packages(data: dict) -> list[str]:
             if child in REFERENCE_ONLY_PACKAGES:
                 failures.append(f"reference-only crate {child} is reachable from {name}")
     return failures
+
+
+def check_headless_host_tree_output(output: str) -> list[str]:
+    failures = []
+    crates = {line.split()[0].replace("_", "-") for line in output.splitlines() if line.strip()}
+    for forbidden in ("winit", "nana-window"):
+        if forbidden in crates:
+            failures.append(
+                f"nana-ui-devtools --features headless-host unexpectedly depends on {forbidden}"
+            )
+    return failures
+
+
+def check_devtools_headless_host_tree() -> list[str]:
+    result = subprocess.run(
+        [
+            "cargo",
+            "tree",
+            "-p",
+            "nana-ui-devtools",
+            "--features",
+            "headless-host",
+            "--locked",
+            "--prefix",
+            "none",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return check_headless_host_tree_output(result.stdout)
 
 
 def check_cargo_commands(source: str, packages: dict, origin: str) -> list[str]:
@@ -585,6 +689,7 @@ def main() -> int:
     root_metadata = metadata(ROOT / "Cargo.toml")
     failures.extend(check_dependency_graph(root_metadata))
     failures.extend(check_reference_only_packages(root_metadata))
+    failures.extend(check_devtools_headless_host_tree())
     packages = {p["name"]: p for p in root_metadata["packages"] if p["id"] in root_metadata["workspace_members"]}
     for package in packages.values():
         crate_root = Path(package["manifest_path"]).parent

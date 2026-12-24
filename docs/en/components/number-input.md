@@ -4,6 +4,19 @@
 
 The template tag is `<NumberInput>`.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["NumberInput"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 :::api
@@ -32,6 +45,10 @@ The committed number lives in `value`. Typing changes only the draft, not `value
 
 Clicking into an unfocused field outside its stepper buttons, or entering it with Tab, selects all text by default so typing immediately replaces the number; a second click while already focused places the caret at the pointer, and pressing a stepper steps directly without selecting all.
 
+## Horizontal scrubbing
+
+Drag-to-change is on by default. An unfocused field waits on a press anywhere except its steppers: moving more than 2 px scrubs horizontally by the value step, while releasing without movement only focuses and selects the text. A focused field scrubs from its unit, so dragging across its text still selects text. The default is one step per pixel, slowed so a short bounded range of fewer than about 150 steps still takes that distance to traverse; `drag_rate(per_pixel)` overrides the rate, Ctrl/Cmd is ten times finer, and Shift is ten times coarser. A drag previews with `NumberScrubbing` and emits one `NumberChanged` only on release; Escape or lost pointer restores the start value without committing, and an application `assign` cannot pull the field away under the pointer. `.scrub(false)` disables horizontal scrubbing. `.steppers(false)` hides the pointer steppers without changing keyboard or arrow stepping.
+
 ## Writes
 
 `assign` clamps the number the application gives into range. Discrete mode then aligns it to the precision and step. When the result written in equals the current one, the text is not replaced.
@@ -50,7 +67,7 @@ When the unit follows the language, bind `unit` in the view. The label no longer
 
 ## Alignment
 
-The number sits at the start edge by default. The style's `text-align` (`layout.text_align`) decides where a number shorter than the box goes: `End` at the end edge (the right in left-to-right writing), `Center` centered, `Left` / `Right` by physical direction. Caret, selection and clicks are all in the same place, with no conversion elsewhere. A number longer than the box is unaffected: it still shows from the start edge and scrolls with the caret when focused, as in CSS. [TextInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-input.md) behaves the same when single-line.
+The number sits at the start edge by default. The style's `text-align` (`layout.text_align`) decides where a number shorter than the box goes: `End` at the end edge (the right in left-to-right writing), `Center` centered, `Left` / `Right` by physical direction. Caret, selection and clicks are all in the same place, with no conversion elsewhere. A number longer than the box is unaffected: it still shows from the start edge and scrolls with the caret when focused, as in CSS. [TextInput](/components/text-input) behaves the same when single-line.
 
 ## Read-only
 
@@ -94,4 +111,4 @@ The change event is `on_change`, of type `NumberChanged`. Enter confirmation emi
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -2,7 +2,19 @@
 
 `DynamicForm` 用稳定的字段描述（`DynamicFormField`）组装设置页、扩展配置和请求表单。每个字段的 `id` 是应用拥有的稳定键（非空且不含 `/`）：同一个键更新时保留底层控件、输入焦点和编辑撤销历史；增删邻近字段不会重建未变字段。
 
-控件表里没有 `<DynamicForm>` 模板标签，两种写法都用 `widget(DynamicForm::new(...))` 挂载。表单有两种呈现方式：默认的设置页式，和专业工具属性面板那种密集的[检查器式](#呈现方式)。字段、`id` 和事件在两种方式下相同。如果每一行的控件要由应用自己提供，或者需要可拖拽的公共标签列宽和混合值，请用 [PropertyGrid](https://github.com/sena-nana/NanaUI/blob/main/docs/components/property-grid.md)。
+控件表里没有 `<DynamicForm>` 模板标签，两种写法都用 `widget(DynamicForm::new(...))` 挂载。表单有两种呈现方式：默认的设置页式，和专业工具属性面板那种密集的[检查器式](#呈现方式)。字段、`id` 和事件在两种方式下相同。如果每一行的控件要由应用自己提供，或者需要可拖拽的公共标签列宽和混合值，请用 [PropertyGrid](/components/property-grid)。
+
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["DynamicForm"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
 
 ## 基本用法
 
@@ -155,7 +167,7 @@ widget(
 )
 ```
 
-检查器式的行和 [PropertyGrid](https://github.com/sena-nana/NanaUI/blob/main/docs/components/property-grid.md) 的行最小高度相同（一个小号控件），标签列默认一样宽。两者的分工：`DynamicForm` 按字段描述自己创建控件并转发事件；`PropertyGrid` 只管行和标签，控件由应用作为子节点提供，另外支持拖拽标签列宽和混合值。
+检查器式的行和 [PropertyGrid](/components/property-grid) 的行最小高度相同（一个小号控件），标签列默认一样宽。两者的分工：`DynamicForm` 按字段描述自己创建控件并转发事件；`PropertyGrid` 只管行和标签，控件由应用作为子节点提供，另外支持拖拽标签列宽和混合值。
 
 ## 可折叠分组
 
@@ -225,4 +237,4 @@ DynamicFormField::section("export", "导出")
 
 ## 参见
 
-[PropertyGrid](https://github.com/sena-nana/NanaUI/blob/main/docs/components/property-grid.md) · [ScrubField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scrub-field.md) · [ColorField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/color-field.md) · [FormField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/form-field.md) · [SettingsRow](https://github.com/sena-nana/NanaUI/blob/main/docs/components/settings-row.md) · [InteractionRequestCard](https://github.com/sena-nana/NanaUI/blob/main/docs/components/interaction-request-card.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[PropertyGrid](/components/property-grid) · [ScrubField](/components/scrub-field) · [ColorField](/components/color-field) · [FormField](/components/form-field) · [SettingsRow](/components/settings-row) · [InteractionRequestCard](/components/interaction-request-card) · [总览](/components/)

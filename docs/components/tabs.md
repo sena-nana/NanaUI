@@ -2,6 +2,19 @@
 
 `Tabs` 是独立的页签条。选择、重排、关闭请求和跨条拖动都从这里报出来。页签的值和顺序仍由你保存；重排成功时，控件会把自己留着的选项顺序改到和新顺序一致。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["Tabs"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 `Tabs::new(selected)` 接收当前选中的值。选项是 `TabOption::new(value, label)`，还可以 `.icon`、`.disabled`、`.draggable` 和 `.closable`。条自己还有 `.label`、`.size`、`.fill`、`.strip_id` 和 `.accepts_external_drop`。
@@ -96,4 +109,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

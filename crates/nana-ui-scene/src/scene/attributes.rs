@@ -88,7 +88,12 @@ impl UiScene {
     }
 
     pub fn draw_primitive(&self, id: PrimitiveId) -> Option<SceneDraw<'_>> {
-        let (primitive, revision, inherited_clips) = self.primitive_placed_at(id)?;
+        self.draw_primitive_at(self.primitives.handle_of(&id)?)
+    }
+
+    /// [`Self::draw_primitive`] of the primitive held at `handle`.
+    pub fn draw_primitive_at(&self, handle: PrimitiveHandle) -> Option<SceneDraw<'_>> {
+        let (primitive, revision, inherited_clips) = self.primitive_placed_at(handle)?;
         let paint_opacity = self.compositor_primitive_opacity(primitive);
         let tables = self.derived_projection();
         let (origin, world, parent_clips) = if super::is_triggered_overlay_surface(primitive.id) {
@@ -149,9 +154,7 @@ impl UiScene {
         if own.is_empty() {
             return Arc::clone(parent_clips);
         }
-        if let Some((stored_build, clips)) = tables.placed_clips.get(&primitive.id)
-            && *stored_build == revision
-        {
+        if let Some(clips) = tables.placed_chain(primitive.id, revision) {
             return Arc::clone(clips);
         }
         if origin == [0.0, 0.0]
@@ -192,8 +195,12 @@ impl UiScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nana_ui_runtime::scene_contract::{ComponentElevation, ComponentTextRegion};
-    use nana_ui_runtime::{ComputedStyle, NodeKind, NodeStyle};
+    use nana_ui_scene_ir::{
+        ComponentElevation, ComponentTextRegion, ComputedStyle, ExtractedStyle, LayoutFrame,
+        MODAL_SCRIM_SLOT, NodeKind, RootSurfacePaint, TextHorizontalAlignment,
+        TextVerticalAlignment, WidgetModalFrame, WidgetPaintOp, WidgetPaintOutput, WidgetQuad,
+        WidgetText,
+    };
 
     fn id(value: u64) -> StableNodeId {
         StableNodeId::new(value).unwrap()
@@ -217,9 +224,9 @@ mod tests {
                 height: 80.0,
             },
             local_layout: Default::default(),
-            layout_frame: nana_ui_runtime::LayoutFrame::Page,
+            layout_frame: LayoutFrame::Page,
             scroll_offset: Default::default(),
-            source_style: NodeStyle::default(),
+            source_style: ExtractedStyle::default(),
             style: Arc::new(ComputedStyle {
                 background: Some([0.0, 1.0, 0.0, 1.0]),
                 ..Default::default()
@@ -269,73 +276,64 @@ mod tests {
             ..parent.layout
         };
         if modal {
-            let modal_visual = nana_ui_runtime::ModalFrameVisual {
-                title: "".into(),
-                description: None,
-                body_text: None,
-                kind: nana_ui_runtime::ModalSurfaceKind::Dialog(Default::default()),
-                busy: false,
-                danger: false,
-                slots: nana_ui_runtime::ModalSlots {
-                    body: body_root,
+            let mut paint = WidgetPaintOutput {
+                root_paint: RootSurfacePaint::None,
+                modal_frame: Some(WidgetModalFrame {
+                    surface,
+                    body,
+                    body_root,
+                }),
+                ..WidgetPaintOutput::new()
+            };
+            paint.push(
+                MODAL_SCRIM_SLOT,
+                WidgetPaintOp::Quad(WidgetQuad {
+                    rect: parent.layout,
+                    fill: Some(nana_ui_core::PaintColor::srgb([0.0, 0.0, 0.0, 0.45])),
                     ..Default::default()
-                },
-                surface_painter: None,
-            };
-            let modal_geom = nana_ui_runtime::ModalFrameGeometry {
-                scrim: parent.layout,
-                surface,
-                body,
-                title: title(parent.layout),
-                description: None,
-                body_text: None,
-                background: [0.0; 4],
-                border: [0.0; 4],
-                elevation: ComponentElevation::surface_shadow(nana_ui_core::ThemeAppearance::Light),
-                corner_radius: 10.0,
-                header_divider: None,
-                footer_divider: None,
-                scrim_color: [0.0, 0.0, 0.0, 0.45],
-                scrim_blur: 0.0,
-                scrim_opacity: 1.0,
-                surface_paint: None,
-            };
-            parent.widget_paint = Some(Arc::new(modal_visual.paint_with_geometry(
-                &modal_geom,
-                parent.layout,
-                None,
-            )));
+                }),
+            );
+            paint.push(
+                0,
+                WidgetPaintOp::Quad(WidgetQuad {
+                    rect: surface,
+                    corner_radius: [10.0; 4],
+                    elevation: Some(ComponentElevation::surface_shadow(
+                        nana_ui_core::ThemeAppearance::Light,
+                    )),
+                    ..Default::default()
+                }),
+            );
+            parent.widget_paint = Some(Arc::new(paint));
         } else {
             parent.layout = surface;
-            let mut paint = nana_ui_runtime::scene_contract::WidgetPaintOutput {
-                root_paint: nana_ui_runtime::scene_contract::RootSurfacePaint::CssOnly,
+            let mut paint = WidgetPaintOutput {
+                root_paint: RootSurfacePaint::CssOnly,
                 role: VisualRole::CLIPS_DESCENDANTS,
-                ..nana_ui_runtime::scene_contract::WidgetPaintOutput::new()
+                ..WidgetPaintOutput::new()
             };
             let title_region = title(parent.layout);
             paint.push(
                 2,
-                nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
-                    nana_ui_runtime::scene_contract::WidgetText {
-                        bounds: title_region.bounds,
-                        content: title_region.content,
-                        color: title_region.color,
-                        font_size: title_region.font_size,
-                        font_weight: title_region.font_weight,
-                        horizontal_alignment: nana_ui_runtime::TextHorizontalAlignment::Start,
-                        vertical_alignment: nana_ui_runtime::TextVerticalAlignment::Top,
-                        ellipsis: false,
-                        wrap: true,
-                        max_lines: None,
-                        italic: None,
-                        underline: None,
-                        line_through: None,
-                        preserve_lines: None,
-                        line_height: Some(None),
-                        tabular_nums: false,
-                        ..Default::default()
-                    },
-                ),
+                WidgetPaintOp::Text(WidgetText {
+                    bounds: title_region.bounds,
+                    content: title_region.content,
+                    color: title_region.color,
+                    font_size: title_region.font_size,
+                    font_weight: title_region.font_weight,
+                    horizontal_alignment: TextHorizontalAlignment::Start,
+                    vertical_alignment: TextVerticalAlignment::Top,
+                    ellipsis: false,
+                    wrap: true,
+                    max_lines: None,
+                    italic: None,
+                    underline: None,
+                    line_through: None,
+                    preserve_lines: None,
+                    line_height: Some(None),
+                    tabular_nums: false,
+                    ..Default::default()
+                }),
             );
             parent.widget_paint = Some(Arc::new(paint));
         }

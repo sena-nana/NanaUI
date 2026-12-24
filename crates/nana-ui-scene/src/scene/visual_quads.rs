@@ -120,7 +120,7 @@ pub(super) fn visual_quad(
     }
 }
 
-/// `ring_color` is the node's resolved [`nana_ui_runtime::NodeStyle::ring`]:
+/// `ring_color` is the node's resolved [`nana_ui_scene_ir::ComputedStyle::ring_color`]:
 /// an outline with no colour of its own takes it before the current colour.
 pub(super) fn quad_surface_from_style(
     style: &nana_ui_core::LayoutStyle,
@@ -172,7 +172,9 @@ pub(super) fn quad_surface_from_style(
         outline_color: style
             .paint_colors
             .outline
+            .filter(|c| !matches!(c, nana_ui_core::PaintColor::ThemeRole { .. }))
             .or(ring_color.map(nana_ui_core::PaintColor::srgb))
+            .or(style.paint_colors.outline)
             .or(style.paint_colors.color),
         mix_blend: style.paint.mix_blend,
         border_widths: [0.0; 4],
@@ -183,15 +185,12 @@ pub(super) fn quad_surface_from_style(
             style.paint_colors.border_left.or(border_fallback),
         ],
         border_styles: [0; 4],
-        border_image: if style.paint.unsupported_border_image {
-            None
-        } else {
-            style.paint.border_image.clone()
-        },
+        border_image: style.paint.border_image.clone(),
         content_src_rect: None,
         content_nine_slice: None,
         content_nine_slice_fill: false,
         shadow_solid: false,
+        subpixel_position: false,
     }
 }
 

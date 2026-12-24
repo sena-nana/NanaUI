@@ -9,9 +9,10 @@ pub use plans::plan_stats;
 use plans::*;
 mod input_map;
 use crate::world::LayoutStyleRef as StyleRef;
+pub use input_map::Size;
 use input_map::*;
 pub(crate) use input_map::{
-    AffectedIndex, LayoutExecutionStats, Size, StyleFacts, may_move_line_boxes,
+    AffectedIndex, LayoutExecutionStats, OriginRun, StyleFacts, may_move_line_boxes,
     moves_line_boxes_below,
 };
 
@@ -46,7 +47,7 @@ use inline::*;
 mod flex;
 #[cfg(test)]
 mod inline_scope;
-pub(crate) mod parts;
+pub mod parts;
 use flex::*;
 // These caches use internal numeric identities/constraint bits, not external text keys.
 use hashbrown::HashMap;
@@ -78,6 +79,11 @@ impl LayoutViewport {
             width: finite_extent(width),
             height: finite_extent(height),
         }
+    }
+
+    /// Both sides, as `vw` / `vh` lengths resolve against them.
+    pub(crate) fn lengths(self) -> Option<(f32, f32)> {
+        Some((self.width, self.height))
     }
 }
 
@@ -145,7 +151,7 @@ impl RuntimeLayoutEngine {
         viewport: LayoutViewport,
     ) -> Result<Vec<(StableNodeId, LayoutBox, crate::LayoutFrame)>, UiWorldError> {
         let order = world.document_order(document);
-        let mut nodes = LayoutInputMap::new(world);
+        let mut nodes = LayoutInputMap::new(world, viewport);
         nodes.prefetch(&order)?;
         let roots = world.document_roots(document);
         let mut output = PassOutput::with_highest_of(&order);
@@ -268,6 +274,7 @@ impl RuntimeLayoutEngine {
             return Ok(Vec::new());
         }
         let retained = retained.documents.entry(document).or_default();
+        retained.retired_origin_runs.clear();
         // A document with nothing retained -- its first layout, or one whose
         // cache was let go -- has nothing a scoped pass could reuse: every box
         // is computed either way. The full pass computes them without
@@ -333,6 +340,7 @@ impl RuntimeLayoutEngine {
                 retained.measure_plans.clear();
                 retained.line_boxes.clear();
                 retained.deferred.clear();
+                retained.retire_origin_runs();
                 retained.materialized_inputs = emitted.len();
                 return Ok(emitted);
             }
@@ -340,7 +348,7 @@ impl RuntimeLayoutEngine {
         if force_full {
             retained.clear();
         }
-        let mut nodes = LayoutInputMap::new(world);
+        let mut nodes = LayoutInputMap::new(world, viewport);
         #[cfg(feature = "benchmark")]
         let mut phase = plan_stats::PhaseClock::start();
         let full_order = if force_full {
@@ -507,6 +515,7 @@ impl RuntimeLayoutEngine {
                     border,
                     parent_box,
                     retained.used_padding_of(parent),
+                    viewport,
                 ) {
                     islands.push((id, origin, containing, font));
                 }
@@ -529,6 +538,7 @@ impl RuntimeLayoutEngine {
             AffectedChildren::new(world, &affected)
         };
         let scope = ScopeContext {
+            viewport,
             frontier: &frontier,
             affected: &affected,
             affected_children: &affected_children,
@@ -636,6 +646,10 @@ impl RuntimeLayoutEngine {
         }
         // Publish recomputed boxes from the placed set; no document_order walk.
         let emitted = output.sorted();
+        retained.origin_only = std::mem::take(&mut intrinsic.origin_only_nodes);
+        retained.replace_origin_runs(std::mem::take(&mut intrinsic.origin_runs), |id| {
+            output.contains_key(&id) || !world.contains(id)
+        });
         // A first layout's table of boxes is the pass's, whole.
         output.move_into(&mut retained.boxes);
         // A first layout's retained tables are empty: they take the pass's
@@ -1196,6 +1210,7 @@ fn packing_main_size(
             direction,
             Some(edge_percent_base),
             clamp(value),
+            viewport,
             fonts,
         ),
         None if matches!(spec, Some(LengthSpec::Fill)) => content_main,
@@ -1240,12 +1255,13 @@ fn content_box_main_border_size(
     direction: FlexDirection,
     margin_percent_base: Option<f32>,
     content_main: f32,
+    viewport: LayoutViewport,
     fonts: FontSizeContext,
 ) -> f32 {
     if !matches!(style.box_sizing, BoxSizing::ContentBox) {
         return content_main;
     }
-    let pad = style.resolved_padding_against_fonts(margin_percent_base, fonts);
+    let pad = style.resolved_padding_against_fonts(margin_percent_base, viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     content_main
         + match direction {
@@ -1336,7 +1352,7 @@ fn fill_auto_height_from_aspect_ratio(
     if !aspect_ratio_is_usable(style) || style.height.is_some() {
         return;
     }
-    let padding = style.resolved_padding_against_fonts(percent_base, fonts);
+    let padding = style.resolved_padding_against_fonts(percent_base, viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     let chrome_w = padding.left + padding.right + border.left + border.right;
     let chrome_h = padding.top + padding.bottom + border.top + border.bottom;
@@ -1453,8 +1469,8 @@ pub(crate) mod verify;
 /// box measured" reads this instead of the frontier, which does not see a
 /// box measured again because its memo key moved. Off until a test begins
 /// a trace on its thread.
-#[cfg(test)]
-pub(crate) mod measure_trace {
+#[cfg(any(test, feature = "test-support"))]
+pub mod measure_trace {
     use std::cell::{Cell, RefCell};
     use std::collections::HashSet;
 
@@ -1478,12 +1494,15 @@ pub(crate) mod measure_trace {
 
     /// Stops recording until the returned value drops: the layout-verify
     /// guard's own full layout is the test's check, not the frame's work.
+    #[cfg(any(test, feature = "layout-verify"))]
     pub(crate) fn pause() -> Paused {
         Paused(PAUSED.with(|paused| paused.replace(true)))
     }
 
+    #[cfg(any(test, feature = "layout-verify"))]
     pub(crate) struct Paused(bool);
 
+    #[cfg(any(test, feature = "layout-verify"))]
     impl Drop for Paused {
         fn drop(&mut self) {
             PAUSED.with(|paused| paused.set(self.0));
@@ -1491,12 +1510,12 @@ pub(crate) mod measure_trace {
     }
 
     /// Start, or restart, tracing on this thread.
-    pub(crate) fn begin() {
+    pub fn begin() {
         MEASURED.with(|measured| *measured.borrow_mut() = Some(HashSet::new()));
     }
 
     /// What was measured since the trace began or was last taken.
-    pub(crate) fn take() -> HashSet<StableNodeId> {
+    pub fn take() -> HashSet<StableNodeId> {
         MEASURED.with(|measured| {
             measured
                 .borrow_mut()

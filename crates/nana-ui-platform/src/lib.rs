@@ -1,18 +1,40 @@
 //! Platform input / IME / clipboard abstraction plus Android MVP flags.
 
 pub mod android_assets;
+mod background_input;
+mod background_worker;
+pub use background_input::{
+    BackgroundInputCode, BackgroundInputEvent, BackgroundInputEventSink, BackgroundInputMonitor,
+    BackgroundInputMonitorSupport, BackgroundMouseButton, BackgroundWheelDirection,
+    HeldInputTracker, UnsupportedBackgroundInputMonitor, WindowFocusTracker,
+};
+pub use background_worker::{
+    BoundedBackgroundWorker, SingleflightGate, TtlBackgroundCache, shared_background_worker,
+};
 mod clipboard;
 mod fetch;
+mod launch;
 mod locale;
+mod material;
 mod notification;
-pub mod path;
+pub use nana_path as path;
 mod paths;
 mod persist;
 mod persistence_worker;
 mod popup;
+pub use material::{
+    FallbackColor, MaterialEffect, MaterialFallback, MaterialOutcome, MaterialStatus,
+};
 pub use persistence_worker::{PersistenceCoordinator, PersistenceWork};
 pub use popup::{
     PopupAnchor, PopupAnchorRect, PopupDismissReason, PopupLightDismiss, PopupPlacement,
+};
+mod splash;
+pub use splash::{
+    LogoInfo, MAX_LOGO_DECODED_BYTES, MAX_LOGO_EDGE, MAX_LOGO_ENCODED_BYTES, SplashAnimation,
+    SplashAnimationOutcome, SplashBackground, SplashFailure, SplashLogo, SplashLogoError,
+    SplashLogoSource, SplashOutcome, SplashPackageError, SplashSkip, SplashSpec,
+    SplashStaticReason, SplashWork,
 };
 mod window;
 mod window_shadow;
@@ -20,22 +42,14 @@ pub use window_shadow::{
     WindowShadow, WindowShadowBackend, WindowShadowFallback, WindowShadowOutcome,
     WindowShadowSource, WindowShadowStyle, WindowShadowWork, WindowVisualShape,
 };
-#[cfg(feature = "ws")]
-mod ws;
 
-#[cfg(all(feature = "clipboard", target_os = "android"))]
+#[cfg(target_os = "android")]
 pub use clipboard::AndroidClipboard;
-#[cfg(all(
-    feature = "clipboard",
-    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
-))]
-pub use clipboard::OsClipboard;
-#[cfg(feature = "clipboard")]
-pub use clipboard::default_shared_clipboard;
 pub use clipboard::{
     ClipboardHost, MemoryClipboard, SharedClipboardHost, UnsupportedClipboard,
-    read_shared_clipboard, read_shared_clipboard_transfer, shared_clipboard,
-    shared_clipboard_change_count, write_shared_clipboard, write_shared_clipboard_transfer,
+    default_shared_clipboard, read_shared_clipboard, read_shared_clipboard_transfer,
+    shared_clipboard, shared_clipboard_change_count, write_shared_clipboard,
+    write_shared_clipboard_transfer,
 };
 #[cfg(feature = "fetch")]
 pub use fetch::NativeFetchHost;
@@ -43,6 +57,7 @@ pub use fetch::{
     DEFAULT_FETCH_TIMEOUT, FetchCancellation, FetchError, FetchErrorKind, FetchHead, FetchHost,
     FetchPolicy, FetchRequest, FetchResponse, FetchSink, SharedFetchHost, shared_fetch_host,
 };
+pub use launch::LaunchRequest;
 pub use locale::{negotiate_language, preferred_languages};
 pub use notification::{
     NotificationAction, NotificationBackendKind, NotificationCapability, NotificationDismissReason,
@@ -53,28 +68,28 @@ pub use notification::{
 pub use paths::__identity_marker_bytes;
 pub use paths::{
     ApplicationIdentity, ApplicationLocation, ApplicationPaths, PathEnvironment, PathPlatform,
-    PathsError, RuntimeLayout,
+    PathsError, RuntimeLayout, packaged_resources_base, publish_application_paths,
+    published_application_paths,
 };
 pub use persist::{
-    FileStore, PersistedWindowGeometry, app_data_dir, persist_live_window_geometry,
-    restore_window_geometry,
+    APP_STORAGE_PREFIX, AppSettings, FileStore, FlushStats, KvBackend, LocalStorageAdapter,
+    MemoryStore, PersistedWindowGeometry, ProgramStore, RestorationKey, RestorationPath,
+    RestorationScopeId, SETTINGS_PREFIX, SharedStore, StoreError, VIEW_STATE_PREFIX,
+    ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore, app_data_dir, memory_store,
+    persist_live_window_geometry, restore_window_geometry, shared_store,
 };
 pub use window::{
-    CONTENT_ZOOM_RANGE, DisplayBounds, DisplayId, DisplayInfo, FullscreenMode, FullscreenRequest,
-    HitTestBehavior, InputRegionOutcome, InputRegionRect, InputRegionSnapshot,
-    MousePassthroughMode, NativeHitTestClass, SurfacePresentationPolicy, SystemAppearance,
-    WindowChromeControlsInset, WindowDescriptor, WindowEvent, WindowGeometry, WindowIcon,
-    WindowIconError, WindowId, WindowInteractionCapabilities, WindowLevel, WindowModeState,
-    WindowResizeEdge, WindowRole, WindowSurfacePreference, aspect_minimum_size, aspect_window_size,
-    clamp_position_to_displays, clear_registered_application_icon, display_index_at,
-    effective_minimum_size, fit_window_to_displays, prefers_native_opaque_surface,
-    register_application_icon, resolve_window_icon, size_within_limits, valid_aspect_ratio,
-    valid_content_zoom, window_resize_edge,
-};
-#[cfg(feature = "ws")]
-pub use ws::{
-    NativeWebSocketHost, SharedWebSocketHost, SocketPolicy, WebSocketHost, WsError, WsErrorKind,
-    WsEvent, WsMessage, WsOpenRequest, WsSink, shared_websocket_host,
+    CONTENT_ZOOM_RANGE, DisplayBounds, DisplayId, DisplayInfo, DisplayPlace, FullscreenMode,
+    FullscreenRequest, HitTestBehavior, HorizontalEdge, InputRegionOutcome, InputRegionRect,
+    InputRegionSnapshot, MousePassthroughMode, NativeHitTestClass, SidewaysResize, SpanResize,
+    SurfacePresentationPolicy, SystemAppearance, WindowChromeControlsInset, WindowDescriptor,
+    WindowEvent, WindowGeometry, WindowIcon, WindowIconError, WindowId,
+    WindowInteractionCapabilities, WindowLevel, WindowModeState, WindowResizeEdge, WindowRole,
+    WindowSurfacePreference, aspect_minimum_size, aspect_window_size, clamp_position_to_displays,
+    clear_registered_application_icon, desktop_scale, display_index_at, effective_minimum_size,
+    fit_window_to_displays, prefers_native_opaque_surface, reference_scale,
+    register_application_icon, resize_span, resolve_window_icon, size_within_limits,
+    valid_aspect_ratio, valid_content_zoom, window_resize_edge,
 };
 
 /// Experimental Android host capability flags. They are intentionally absent
@@ -178,7 +193,7 @@ pub use nana_ui_input::{
     InputDisposition, InputEndpoint, InputMetadata, InputModifiers, InputPayload, InputSequence,
     InputSequencer, InputSourceId, InputTimestamp, InternalPayloadToken, KeyInput, KeyState,
     LazyFnProvider, LogicalKey, MAX_MIME_LEN, NavigationInput, NavigationIntent, NavigationSource,
-    PhysicalKey, PointerId, PointerInput, PointerPhase, PointerType, SurroundingText,
+    PhysicalKey, PinchInput, PointerId, PointerInput, PointerPhase, PointerType, SurroundingText,
     TextInputContext, TextInputPurpose, TransferAction, TransferCachePolicy, TransferEntry,
     TransferEntryMeta, TransferError, TransferImage, TransferLifetime, TransferOrigin,
     TransferProvider, UnsupportedHostServices, WheelInput, WheelUnit, file_uri_to_path,

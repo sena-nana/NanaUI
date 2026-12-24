@@ -10,15 +10,12 @@
 //! Diagnostics are opt-in: without `.diagnostics(..)` nothing is recorded and
 //! every framework call site costs one relaxed atomic load.
 
-use std::sync::OnceLock;
-
 use nana_diagnostics::{
     Diagnostics, DiagnosticsConfig, DiagnosticsGuard, DiagnosticsPaths, SessionMetadata,
 };
-use nana_ui_platform::{ApplicationIdentity, ApplicationPaths};
-
-/// The paths the first started builder resolved; first one wins.
-static PATHS: OnceLock<ApplicationPaths> = OnceLock::new();
+use nana_ui_platform::{
+    ApplicationIdentity, ApplicationPaths, publish_application_paths, published_application_paths,
+};
 
 /// Entry point for process-level setup.
 pub struct NanaApplication;
@@ -29,6 +26,8 @@ impl NanaApplication {
             identity,
             paths: None,
             diagnostics: DiagnosticsConfig::disabled(),
+            #[cfg(feature = "hosted")]
+            single_instance: None,
             #[cfg(feature = "packaged-resources")]
             resource_packs: None,
             #[cfg(feature = "hosted")]
@@ -40,7 +39,7 @@ impl NanaApplication {
 
     /// The paths published by the first builder started in this process.
     pub fn paths() -> Option<&'static ApplicationPaths> {
-        PATHS.get()
+        published_application_paths()
     }
 
     /// The process's diagnostics runtime, if one is installed.
@@ -52,20 +51,8 @@ impl NanaApplication {
     /// builds that enabled [`NanaApplicationBuilder::resource_packs`]).
     #[cfg(feature = "packaged-resources")]
     pub fn package_manifest() -> Option<&'static nana_package::manifest::PackageManifest> {
-        crate::packaged_resources::package_manifest()
+        nana_ui_renderer::packaged_resources::package_manifest()
     }
-}
-
-/// Base for relative resource URLs when no host set one: the runtime
-/// resources location of an installed or portable package. `None` in
-/// development and for embedded hosts without application paths, which
-/// keep resolving against the working directory.
-#[allow(dead_code)] // Read by the GPU image loader only.
-pub(crate) fn packaged_resources_base() -> Option<std::path::PathBuf> {
-    PATHS
-        .get()
-        .filter(|paths| paths.layout() != nana_ui_platform::RuntimeLayout::Development)
-        .map(|paths| paths.runtime_resources().to_path_buf())
 }
 
 #[must_use]
@@ -73,12 +60,14 @@ pub struct NanaApplicationBuilder {
     identity: ApplicationIdentity,
     paths: Option<ApplicationPaths>,
     diagnostics: DiagnosticsConfig,
+    #[cfg(feature = "hosted")]
+    single_instance: Option<InstanceDirectory>,
     #[cfg(feature = "packaged-resources")]
-    resource_packs: Option<crate::packaged_resources::ResourcePackOptions>,
+    resource_packs: Option<nana_ui_renderer::ResourcePackOptions>,
     #[cfg(feature = "hosted")]
-    splash: Option<crate::SplashSpec>,
+    splash: Option<nana_ui_host_desktop::SplashSpec>,
     #[cfg(feature = "hosted")]
-    pipeline_cache: Option<std::sync::Arc<dyn crate::PipelineCacheStore>>,
+    pipeline_cache: Option<std::sync::Arc<dyn nana_ui_renderer::PipelineCacheStore>>,
 }
 
 /// Keeps process-level services alive. Dropping it shuts diagnostics down
@@ -117,10 +106,33 @@ impl NanaApplicationBuilder {
         self
     }
 
+    /// Run once per data directory: when [`Self::run`] finds another
+    /// instance on the same [`ApplicationPaths::data`], it hands this
+    /// process's command line to it
+    /// ([`nana_ui_host_desktop::RuntimeProgram::launch_requested`]) and
+    /// returns `Ok` without creating a window or the program.
+    ///
+    /// Read and write files under the data directory from the program, not
+    /// before `run`: until then this may still be the second instance.
+    #[cfg(feature = "hosted")]
+    pub fn single_instance(mut self) -> Self {
+        self.single_instance = Some(InstanceDirectory::Data);
+        self
+    }
+
+    /// [`Self::single_instance`] for an application that keeps its files
+    /// somewhere other than [`ApplicationPaths::data`]: one instance per
+    /// `directory`.
+    #[cfg(feature = "hosted")]
+    pub fn single_instance_in(mut self, directory: impl Into<std::path::PathBuf>) -> Self {
+        self.single_instance = Some(InstanceDirectory::At(directory.into()));
+        self
+    }
+
     /// Show `splash` on the primary window before the GPU device and the
     /// program exist; see [`crate::startup`].
     #[cfg(feature = "hosted")]
-    pub fn early_splash(mut self, splash: crate::SplashSpec) -> Self {
+    pub fn early_splash(mut self, splash: nana_ui_host_desktop::SplashSpec) -> Self {
         self.splash = Some(splash);
         self
     }
@@ -130,7 +142,10 @@ impl NanaApplicationBuilder {
     /// live is the application's choice (typically its cache directory, one
     /// file per [`crate::PipelineCacheKey::file_stem`]).
     #[cfg(feature = "hosted")]
-    pub fn pipeline_cache(mut self, store: std::sync::Arc<dyn crate::PipelineCacheStore>) -> Self {
+    pub fn pipeline_cache(
+        mut self,
+        store: std::sync::Arc<dyn nana_ui_renderer::PipelineCacheStore>,
+    ) -> Self {
         self.pipeline_cache = Some(store);
         self
     }
@@ -141,10 +156,7 @@ impl NanaApplicationBuilder {
     /// lookup. Starting with `NANA_PACKAGE_VALIDATE=1` turns startup into
     /// the packager's self-check (`docs/reference/packaging.md`).
     #[cfg(feature = "packaged-resources")]
-    pub fn resource_packs(
-        mut self,
-        options: crate::packaged_resources::ResourcePackOptions,
-    ) -> Self {
+    pub fn resource_packs(mut self, options: nana_ui_renderer::ResourcePackOptions) -> Self {
         self.resource_packs = Some(options);
         self
     }
@@ -163,7 +175,7 @@ impl NanaApplicationBuilder {
             None => ApplicationPaths::resolve(&self.identity),
         };
         let paths = match resolved {
-            Ok(paths) => Some(PATHS.get_or_init(|| paths)),
+            Ok(paths) => Some(publish_application_paths(paths)),
             Err(error) => {
                 eprintln!(
                     "NanaUI: cannot resolve application paths: {error}; running without them"
@@ -177,16 +189,28 @@ impl NanaApplicationBuilder {
             None
         };
         #[cfg(feature = "packaged-resources")]
-        if let Some(code) = crate::packaged_resources::start(
-            &self.identity,
-            paths,
-            self.resource_packs.as_ref(),
-            splash_logo,
-        ) {
-            // Self-check: flush diagnostics (faults recorded while mounting)
-            // and exit before any window, device or program exists.
-            drop(diagnostics);
-            std::process::exit(code);
+        {
+            #[cfg(feature = "hosted")]
+            let exit_code = nana_ui_renderer::packaged_resources::start_with_splash_validator(
+                &self.identity,
+                paths,
+                self.resource_packs.as_ref(),
+                splash_logo,
+                Some(&nana_ui_host_desktop::validate_logo),
+            );
+            #[cfg(not(feature = "hosted"))]
+            let exit_code = nana_ui_renderer::packaged_resources::start(
+                &self.identity,
+                paths,
+                self.resource_packs.as_ref(),
+                splash_logo,
+            );
+            if let Some(code) = exit_code {
+                // Self-check: flush diagnostics (faults recorded while mounting)
+                // and exit before any window, device or program exists.
+                drop(diagnostics);
+                std::process::exit(code);
+            }
         }
         ApplicationSession { paths, diagnostics }
     }
@@ -196,7 +220,7 @@ impl NanaApplicationBuilder {
     #[cfg(feature = "packaged-resources")]
     fn packaged_splash_logo(&self) -> Option<&'static str> {
         #[cfg(feature = "hosted")]
-        if let Some(crate::SplashLogoSource::Packaged(url)) =
+        if let Some(nana_ui_host_desktop::SplashLogoSource::Packaged(url)) =
             self.splash.map(|splash| splash.logo.source())
         {
             return Some(url);
@@ -206,40 +230,108 @@ impl NanaApplicationBuilder {
 
     /// Start process services, run the Scene host, then shut down cleanly.
     #[cfg(feature = "hosted")]
-    pub fn run<Program: crate::RuntimeProgram>(
+    pub fn run<Program: nana_ui_host_desktop::RuntimeProgram>(
         self,
-        settings: crate::WindowDescriptor,
-    ) -> Result<(), crate::HostedRunError> {
-        let startup = crate::StartupOptions {
-            splash: self.splash,
-            pipeline_cache: self.pipeline_cache.clone(),
-            ..Default::default()
-        };
-        let session = self.start();
-        let result = crate::run_runtime_with::<Program>(settings, startup);
-        record_run_result(&result);
-        drop(session);
-        result
+        settings: nana_ui_host_desktop::WindowDescriptor,
+    ) -> Result<(), nana_ui_host_desktop::HostedRunError> {
+        self.run_hosted::<Program>(settings, None)
     }
 
     /// [`Self::run`] with a host-injected persistent store.
     #[cfg(feature = "hosted")]
-    pub fn run_with_store<Program: crate::RuntimeProgram>(
+    pub fn run_with_store<Program: nana_ui_host_desktop::RuntimeProgram>(
         self,
-        settings: crate::WindowDescriptor,
-        store: crate::SharedStore,
-    ) -> Result<(), crate::HostedRunError> {
-        let startup = crate::StartupOptions {
+        settings: nana_ui_host_desktop::WindowDescriptor,
+        store: nana_ui_platform::SharedStore,
+    ) -> Result<(), nana_ui_host_desktop::HostedRunError> {
+        self.run_hosted::<Program>(settings, Some(store))
+    }
+
+    #[cfg(feature = "hosted")]
+    fn run_hosted<Program: nana_ui_host_desktop::RuntimeProgram>(
+        mut self,
+        settings: nana_ui_host_desktop::WindowDescriptor,
+        store: Option<nana_ui_platform::SharedStore>,
+    ) -> Result<(), nana_ui_host_desktop::HostedRunError> {
+        // Before diagnostics: their files are the running instance's too.
+        let (instance, refused) = match self.claim_instance()? {
+            Claim::Run(instance) => (instance, None),
+            Claim::Refused(reason) => (None, Some(reason)),
+            Claim::Forwarded => return Ok(()),
+        };
+        let startup = nana_ui_host_desktop::StartupOptions {
             splash: self.splash,
             pipeline_cache: self.pipeline_cache.clone(),
+            store,
+            launches: instance.as_ref().map(nana_window::SingleInstance::inbox),
             ..Default::default()
         };
         let session = self.start();
-        let result = crate::run_runtime_with::<Program>(settings, startup.with_store(store));
+        if let Some(reason) = refused {
+            nana_diagnostics::fault!(
+                nana_diagnostics::framework::host::SINGLE_INSTANCE_UNAVAILABLE;
+                "{reason}"
+            );
+        }
+        let result = nana_ui_host_desktop::run_runtime_with::<Program>(settings, startup);
         record_run_result(&result);
         drop(session);
+        // Last: the next instance may start once this one wrote everything.
+        drop(instance);
         result
     }
+
+    /// Never keeps the application from running because the system has no
+    /// means for it; only an instance that is there and does not answer does.
+    #[cfg(feature = "hosted")]
+    fn claim_instance(&mut self) -> Result<Claim, nana_ui_host_desktop::HostedRunError> {
+        use nana_window::{InstanceClaim, LaunchRequest, SingleInstance, SingleInstanceError};
+
+        // The packager's self-check opens no window and must report on this
+        // binary, whatever else runs.
+        #[cfg(feature = "packaged-resources")]
+        if std::env::var_os(nana_package::SELF_CHECK_ENV).is_some() {
+            return Ok(Claim::Run(None));
+        }
+        let directory = match self.single_instance.take() {
+            None => return Ok(Claim::Run(None)),
+            Some(InstanceDirectory::At(directory)) => directory,
+            Some(InstanceDirectory::Data) => {
+                // `start` reports the error if the paths do not resolve.
+                if self.paths.is_none() {
+                    self.paths = ApplicationPaths::resolve(&self.identity).ok();
+                }
+                match published_application_paths().or(self.paths.as_ref()) {
+                    Some(paths) => paths.data().to_path_buf(),
+                    None => return Ok(Claim::Run(None)),
+                }
+            }
+        };
+        match SingleInstance::claim(&directory, &LaunchRequest::current()) {
+            Ok(InstanceClaim::Primary(instance)) => Ok(Claim::Run(Some(instance))),
+            Ok(InstanceClaim::Forwarded) => Ok(Claim::Forwarded),
+            Err(error @ SingleInstanceError::Unresponsive) => Err(
+                nana_ui_host_desktop::HostedRunError::Startup(error.to_string()),
+            ),
+            Err(SingleInstanceError::Unsupported) => Ok(Claim::Run(None)),
+            Err(SingleInstanceError::System(reason)) => Ok(Claim::Refused(reason)),
+        }
+    }
+}
+
+/// The directory a single instance has to itself.
+#[cfg(feature = "hosted")]
+enum InstanceDirectory {
+    Data,
+    At(std::path::PathBuf),
+}
+
+#[cfg(feature = "hosted")]
+enum Claim {
+    Run(Option<nana_window::SingleInstance>),
+    /// Run, although the system could not say whether another instance does.
+    Refused(String),
+    Forwarded,
 }
 
 fn install_diagnostics(
@@ -269,7 +361,7 @@ fn install_diagnostics(
 }
 
 #[cfg(feature = "hosted")]
-fn record_run_result(result: &Result<(), crate::HostedRunError>) {
+fn record_run_result(result: &Result<(), nana_ui_host_desktop::HostedRunError>) {
     if let Err(error) = result {
         nana_diagnostics::fault!(
             nana_diagnostics::framework::host::RUN_FAILED;

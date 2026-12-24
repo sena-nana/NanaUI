@@ -4,6 +4,18 @@ Desktop productivity software is usually built from a sidebar, a main workspace,
 
 If the application only needs a simple single-page or two-column structure, use `List` or `AppShell` directly. You do not need `Workspace`.
 
+```mermaid
+flowchart LR
+  Model["WorkspaceModel / DockNode / AreaLayoutModel"] --> Runtime["Runtime component projection"]
+  Pointer["Pointer, wheel, clock"] --> Controller["Controller"]
+  Controller --> Mutation["Pure-data mutation"]
+  Mutation --> Model
+  App["Application region content"] --> Runtime
+  Runtime --> Layout["Layout and hit testing"]
+  Layout --> Scene["UiScene"]
+  Runtime --> Host["Window commands / persistence"]
+```
+
 ## Workspace: semantic workspace regions
 
 `WorkspaceLayout` keeps a set of `RegionState` values in registration order. Each region is defined by the following fields:

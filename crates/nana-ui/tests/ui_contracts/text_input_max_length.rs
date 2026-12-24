@@ -119,12 +119,20 @@ fn maxlength_advanced_replace_rejects_growth_without_changing_selection_and_acce
     .unwrap();
     let before = cx.read(input, |view| view.state.clone()).unwrap();
     assert!(
-        !cx.replace_focused_text_match(doc, "ab", TextSearchOptions::default(), "😀ab", false)
-            .unwrap()
+        !CodeEditor::replace_match(
+            &mut cx,
+            doc,
+            "ab",
+            TextSearchOptions::default(),
+            "😀ab",
+            false
+        )
+        .unwrap()
     );
     assert_eq!(cx.read(input, |view| view.state.clone()).unwrap(), before);
     assert_eq!(
-        cx.replace_all_focused_text_matches(
+        CodeEditor::replace_all_matches(
+            &mut cx,
             doc,
             "ab",
             TextSearchOptions::default(),
@@ -137,7 +145,8 @@ fn maxlength_advanced_replace_rejects_growth_without_changing_selection_and_acce
     );
     assert_eq!(cx.read(input, |view| view.state.clone()).unwrap(), before);
     assert_eq!(
-        cx.replace_all_focused_text_matches(
+        CodeEditor::replace_all_matches(
+            &mut cx,
             doc,
             "ab",
             TextSearchOptions::default(),

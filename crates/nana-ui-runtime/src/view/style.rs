@@ -33,8 +33,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use nana_ui_core::{
-    FontFaceRule, HotSheetAxis, HotSheetQuery, HotStyleRule, HotStyleSheet, LayoutStyle, MediaEnv,
-    MediaQueryList,
+    AnimDirective, FontFaceRule, HotSheetAxis, HotSheetQuery, HotStyleRule, HotStyleSheet,
+    LayoutStyle, MediaEnv, MediaQueryList,
 };
 
 use super::controls::StyledComponent;
@@ -48,21 +48,11 @@ use crate::{
 };
 
 pub use nana_ui_core::StylePatch;
-
 #[doc(hidden)]
-pub const PSEUDO_BIT_SHIFT: u32 = 59;
-#[doc(hidden)]
-pub const MAX_CONDITIONAL_CLASSES: usize = 59;
-#[doc(hidden)]
-pub const PSEUDO_HOVER: u8 = 1 << 0;
-#[doc(hidden)]
-pub const PSEUDO_FOCUS: u8 = 1 << 1;
-#[doc(hidden)]
-pub const PSEUDO_FOCUS_VISIBLE: u8 = 1 << 2;
-#[doc(hidden)]
-pub const PSEUDO_ACTIVE: u8 = 1 << 3;
-#[doc(hidden)]
-pub const PSEUDO_SELECTED: u8 = 1 << 4;
+pub use nana_ui_core::style_patch::{
+    MAX_CONDITIONAL_CLASSES, PSEUDO_ACTIVE, PSEUDO_BIT_SHIFT, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
+    PSEUDO_HOVER, PSEUDO_SELECTED,
+};
 
 /// Codegen helpers emitted by compiled stylesheet patches; not part of the
 /// supported public API.
@@ -76,38 +66,39 @@ pub mod __patch {
     pub use nana_ui_core::shared::Shared;
     pub use nana_ui_core::style_patch::set;
     pub use nana_ui_core::{
-        AlignSpec, AnchorSpec, AnimatableProperty, AnimationDirection, AnimationFillMode,
-        AnimationIteration, AnimationPlayState, BackdropFilter, BackfaceVisibility,
-        BackgroundImage, BackgroundImageFit, BackgroundPosition, BackgroundRepeat,
-        BorderImageSlice, BorderImageSpec, BorderImageTile, BorderSides, BorderStyle, BorderWidth,
-        BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef, ClipCircle, ClipEllipse,
-        ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter, ContainerStyle,
-        ContainerType, ControlHeight, ControlPadding, ControlSize, CornerShape, CssGradient,
-        CursorSpec, CustomCursorError, CustomCursorSpec, CustomCursorVariant, CustomCursorVector,
-        DirSpec, DisplaySpec, DominantBaselineSpec, Easing, EasingRole, ElevationRole,
-        FilterDropShadow, FilterValue, FlexDirection, FlexWrap, FontFaceRule, FontFaceSource,
-        FontFeatureSetting, FontKerningSpec, FontStyleSpec, FontVariationSetting, GradientStop,
-        GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto, GridStyle, GridTemplateAreas,
-        GridTrack, GridTrackListUnsupported, HitTestBehavior, HyphensSpec, Icon, IconData,
-        IconGeometry, IconPathCommand, IconShape, ImageSampling, JustifySpec, LengthAtom,
-        LengthSpec, LineBreakSpec, LineHeightSpec, LineRole, LinearGradient, LogicalBoxEdges,
-        LogicalEdge, LogicalEdges, MaskImage, MaskKind, MaterialProgram, MaterialRef,
-        MaterialTexture, MediaColorScheme, MediaComparison, MediaCondition, MediaContrast,
-        MediaEnv, MediaFeature, MediaHover, MediaOrientation, MediaPointer, MediaQuery,
-        MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode, MotionCurve, MotionRole,
-        OutlineSpec, OutlineStyle, OverflowSpec, OverflowWrapSpec, PaddingSpec, PaintColor,
-        PaintColorSlots, PaintMat4, PaintStyle, PaintTransform, PointerEventsSpec,
-        PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient, RadiusTier,
-        ScrollEdgeFade, ScrollbarSkin, SemanticColor, SemanticColorMix, SemanticColorRole,
-        ShapeRole, SpacingRole, SpacingStep, SquareSize, StepJump, StyleOp, SurfacePadding,
-        SurfaceRole, SystemCursor, TextAlignSpec, TextAutospaceSpec, TextDecorationLine,
-        TextDecorationStyle, TextEmphasis, TextEmphasisColor, TextEmphasisPosition,
-        TextEmphasisShape, TextEmphasisStyle, TextJustifySpec, TextOrientationSpec, TextShadowSpec,
-        TextSpacingTrimSpec, TextStrokeJoin, TextStrokePlacement, TextStrokeSpec, TextStyleExt,
-        TextTypography, TextWeight, TextWrapBreak, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr,
-        ThemeProperty, ThemeToken, TransformBox, TransformOrigin, TransformStyle, TypeRole,
-        UserSelectSpec, VerticalAlignSpec, ViewportAxis, VisibilitySpec, WhiteSpaceSpec,
-        WindowResizeEdge, WordBreakSpec, WritingModeSpec, intern_theme_color_pair,
+        AlignSpec, AnchorSpec, AnimDirective, AnimatableProperty, AnimationDirection,
+        AnimationFillMode, AnimationIteration, AnimationPlayState, BackdropFilter,
+        BackfaceVisibility, BackgroundImage, BackgroundImageFit, BackgroundPosition,
+        BackgroundRepeat, BorderImageSlice, BorderImageSpec, BorderImageTile, BorderSides,
+        BorderStyle, BorderWidth, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
+        ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
+        ComparedTranslation, ContainerStyle, ContainerType, ControlHeight, ControlPadding,
+        ControlSize, CornerShape, CssGradient, CursorSpec, CustomCursorError, CustomCursorSpec,
+        CustomCursorVariant, CustomCursorVector, DirSpec, DisplaySpec, DominantBaselineSpec,
+        Easing, EasingRole, ElevationRole, FilterDropShadow, FilterValue, FlexDirection, FlexWrap,
+        FontFaceRule, FontFaceSource, FontFeatureSetting, FontKerningSpec, FontStyleSpec,
+        FontVariationSetting, GradientStop, GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto,
+        GridStyle, GridTemplateAreas, GridTrack, GridTrackListUnsupported, HitTestBehavior,
+        HyphensSpec, Icon, IconData, IconGeometry, IconPathCommand, IconShape, ImageSampling,
+        JustifySpec, LengthAtom, LengthSpec, LineBreakSpec, LineHeightSpec, LineRole,
+        LinearGradient, LogicalBoxEdges, LogicalEdge, LogicalEdges, MaskImage, MaskKind,
+        MaterialProgram, MaterialRef, MaterialTexture, MediaColorScheme, MediaComparison,
+        MediaCondition, MediaContrast, MediaEnv, MediaFeature, MediaHover, MediaOrientation,
+        MediaPointer, MediaQuery, MediaQueryList, MediaReducedMotion, MediaType, MixBlendMode,
+        MotionCurve, MotionRole, OutlineSpec, OutlineStyle, OverflowSpec, OverflowWrapSpec,
+        PaddingSpec, PaintColor, PaintColorSlots, PaintMat4, PaintStyle, PaintTransform,
+        PointerEventsSpec, PopoverAlignment, PopoverPlacement, PositionSpec, RadialGradient,
+        RadiusTier, RelativeTranslation, ScrollEdgeFade, ScrollbarSkin, SemanticColor,
+        SemanticColorMix, SemanticColorRole, ShapeRole, SizedTransform, SpacingRole, SpacingStep,
+        SquareSize, StepJump, StyleOp, SurfacePadding, SurfaceRole, SystemCursor, TextAlignSpec,
+        TextAutospaceSpec, TextDecorationLine, TextDecorationStyle, TextEmphasis,
+        TextEmphasisColor, TextEmphasisPosition, TextEmphasisShape, TextEmphasisStyle,
+        TextJustifySpec, TextOrientationSpec, TextShadowSpec, TextSpacingTrimSpec, TextStrokeJoin,
+        TextStrokePlacement, TextStrokeSpec, TextStyleExt, TextTypography, TextWeight,
+        TextWrapBreak, TextWrapStyleSpec, ThemeColorPairRef, ThemeExpr, ThemeProperty, ThemeToken,
+        TransformBox, TransformOrigin, TransformStyle, TypeRole, UserSelectSpec, VerticalAlignSpec,
+        ViewportAxis, VisibilitySpec, WhiteSpaceSpec, WindowResizeEdge, WordBreakSpec,
+        WritingModeSpec, intern_theme_color_pair,
     };
 }
 
@@ -277,7 +268,7 @@ impl SheetQuery {
 /// `@container` query that guards it.
 type SiteRule = (u64, &'static StylePatch, Option<&'static SheetQuery>);
 type SiteTransition = (u64, &'static [Implicit]);
-type SiteAnimation = (u64, &'static [KeyframeAnimation]);
+type SiteAnimation = (u64, &'static [AnimDirective<KeyframeAnimation>]);
 
 /// Dev-only metadata connecting a compiled `Sheet` to its view's hot `<style>`
 /// patch table.
@@ -454,34 +445,85 @@ impl Composed {
     }
 }
 
+trait ContainerQuerySpec {
+    fn container_name(&self) -> Option<&str>;
+    fn axis(&self) -> ResponsiveAxis;
+    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_;
+    fn holds_at_extent(&self, extent: f32) -> bool;
+}
+
+impl ContainerQuerySpec for SheetQuery {
+    fn container_name(&self) -> Option<&str> {
+        self.name
+    }
+
+    fn axis(&self) -> ResponsiveAxis {
+        self.axis
+    }
+
+    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.intervals.iter().copied()
+    }
+
+    fn holds_at_extent(&self, extent: f32) -> bool {
+        self.holds_at(extent)
+    }
+}
+
+impl ContainerQuerySpec for HotSheetQuery {
+    fn container_name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    fn axis(&self) -> ResponsiveAxis {
+        match self.axis {
+            HotSheetAxis::Inline => ResponsiveAxis::Inline,
+            HotSheetAxis::Block => ResponsiveAxis::Block,
+            HotSheetAxis::Width => ResponsiveAxis::Width,
+            HotSheetAxis::Height => ResponsiveAxis::Height,
+        }
+    }
+
+    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.intervals.iter().copied()
+    }
+
+    fn holds_at_extent(&self, extent: f32) -> bool {
+        self.holds_at(extent)
+    }
+}
+
 /// The container `queries` read and the finite bounds they use, ascending
 /// and unique: every bound is a breakpoint, so each query holds across a
 /// whole bucket or nowhere in it. `None` without a query; also `None`, and a
 /// diagnostic naming where the element's classes were given (`at`), when
 /// they ask more than one container or axis or use more than
 /// [`MAX_RESPONSIVE_BREAKPOINTS`] bounds.
-fn plan(
-    queries: &[&SheetQuery],
+fn plan_queries<Q: ContainerQuerySpec>(
+    queries: &[&Q],
     at: &'static Location<'static>,
-) -> Option<(Option<&'static str>, ResponsiveAxis, Vec<f32>)> {
-    let first = queries.first()?;
+) -> Option<(Option<String>, ResponsiveAxis, Vec<f32>)> {
+    let first = *queries.first()?;
     let mut breakpoints: Vec<f32> = queries
         .iter()
-        .flat_map(|query| query.intervals.iter())
-        .flat_map(|&(lo, hi)| [lo, hi])
+        .flat_map(|query| query.interval_bounds())
+        .flat_map(|(lo, hi)| [lo, hi])
         .filter(|bound| bound.is_finite())
         .collect();
     breakpoints.compact_sort_by(f32::total_cmp);
     breakpoints.dedup();
-    let why = if queries
-        .iter()
-        .any(|query| query.name != first.name || query.axis != first.axis)
-    {
+    let why = if queries.iter().any(|query| {
+        query.container_name() != first.container_name() || query.axis() != first.axis()
+    }) {
         "ask more than one container or axis"
     } else if breakpoints.len() > MAX_RESPONSIVE_BREAKPOINTS {
         "use more breakpoints than one responsive rule holds"
     } else {
-        return Some((first.name, first.axis, breakpoints));
+        return Some((
+            first.container_name().map(str::to_owned),
+            first.axis(),
+            breakpoints,
+        ));
     };
     nana_diagnostics::fault!(
         nana_diagnostics::framework::runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
@@ -490,6 +532,51 @@ fn plan(
          them apply"
     );
     None
+}
+
+/// Shared `@container` bucket planner used across compiled, layered, and hot
+/// stylesheets.
+fn build_responsive_rule<R, Q>(
+    base: &Arc<LayoutStyle>,
+    authored: &Arc<LayoutStyle>,
+    inline: Option<&InlineLayer>,
+    applying: &[R],
+    query_of: impl Fn(&R) -> Option<&Q>,
+    apply_rule: impl Fn(&R, &mut LayoutStyle),
+    at: &'static Location<'static>,
+) -> Option<ResponsiveRule>
+where
+    Q: ContainerQuerySpec,
+{
+    let queries: Vec<&Q> = applying.iter().filter_map(&query_of).collect();
+    let (name, axis, breakpoints) = plan_queries(&queries, at)?;
+    let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
+        .map(|bucket| {
+            // The bucket's lower bound decides: no query changes inside a bucket.
+            let lower = bucket
+                .checked_sub(1)
+                .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
+            let mut styled = (**base).clone();
+            for rule in applying {
+                if query_of(rule).is_none_or(|q| q.holds_at_extent(lower)) {
+                    apply_rule(rule, &mut styled);
+                }
+            }
+            if let Some(inline) = inline {
+                inline.apply(&mut styled);
+            }
+            StyleVariant::between(authored, &styled)
+        })
+        .collect();
+    if variants.iter().all(Option::is_none) {
+        return None;
+    }
+    ResponsiveRule::from_buckets(
+        ResponsiveContainer::Nearest { name },
+        axis,
+        breakpoints,
+        variants,
+    )
 }
 
 impl StyleSite {
@@ -614,29 +701,39 @@ impl StyleSite {
         let mut out: Vec<KeyframeAnimation> = Vec::new();
         for &(needs, items) in self.animations {
             if needs & !active == 0 {
-                for &item in items {
-                    if item.name.is_empty() {
-                        for cur in &mut out {
-                            cur.play_state = item.play_state;
+                for item in items {
+                    match item {
+                        AnimDirective::PlayState(play_state) => {
+                            for cur in &mut out {
+                                cur.play_state = *play_state;
+                            }
                         }
-                        continue;
-                    }
-                    if item.name.eq_ignore_ascii_case("none") {
-                        out.clear();
-                        continue;
-                    }
-                    if let Some(existing) = out
-                        .iter_mut()
-                        .find(|cur| cur.name == item.name && cur.property == item.property)
-                    {
-                        *existing = item;
-                    } else {
-                        out.push(item);
+                        AnimDirective::Clear => out.clear(),
+                        AnimDirective::Track(track) => {
+                            if let Some(existing) = out.iter_mut().find(|cur| {
+                                cur.name == track.name && cur.property == track.property
+                            }) {
+                                *existing = *track;
+                            } else {
+                                out.push(*track);
+                            }
+                        }
                     }
                 }
             }
         }
         out
+    }
+
+    fn matching_compiled_rules(&self, active: u64, env: Option<&MediaEnv>) -> Vec<&SiteRule> {
+        self.rules
+            .iter()
+            .enumerate()
+            .filter(|(idx, (needs, _, _))| {
+                needs & !active == 0 && self.rule_media_matches(*idx, env)
+            })
+            .map(|(_, rule)| rule)
+            .collect()
     }
 
     /// Whether any rule of the site is guarded by an `@container` query.
@@ -810,45 +907,16 @@ impl StyleSite {
         env: Option<&MediaEnv>,
         at: &'static Location<'static>,
     ) -> Option<ResponsiveRule> {
-        let applying: Vec<&SiteRule> = self
-            .rules
-            .iter()
-            .enumerate()
-            .filter(|(idx, (needs, _, _))| {
-                needs & !active == 0 && self.rule_media_matches(*idx, env)
-            })
-            .map(|(_, rule)| rule)
-            .collect();
-        let queries: Vec<&SheetQuery> = applying.iter().filter_map(|rule| rule.2).collect();
-        let (name, axis, breakpoints) = plan(&queries, at)?;
+        let applying = self.matching_compiled_rules(active, env);
         let authored = self.compose_in(composed, base, active, env);
-        let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
-            .map(|bucket| {
-                // The bucket's lower bound decides: no query changes inside
-                // a bucket.
-                let lower = bucket
-                    .checked_sub(1)
-                    .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
-                let styled = apply(
-                    base,
-                    applying
-                        .iter()
-                        .filter(|(_, _, query)| query.is_none_or(|query| query.holds_at(lower)))
-                        .map(|(_, patch, _)| *patch),
-                );
-                StyleVariant::between(&authored, &styled)
-            })
-            .collect();
-        if variants.iter().all(Option::is_none) {
-            return None;
-        }
-        ResponsiveRule::from_buckets(
-            ResponsiveContainer::Nearest {
-                name: name.map(str::to_owned),
-            },
-            axis,
-            breakpoints,
-            variants,
+        build_responsive_rule(
+            base,
+            &authored,
+            None,
+            &applying,
+            |(_, _, query)| *query,
+            |(_, patch, _), layout| patch.apply(layout),
+            at,
         )
     }
 
@@ -957,7 +1025,6 @@ impl StyleSite {
             let layer01 = self.compose_in(composed, base, active, env);
             let mut layout = (*layer01).clone();
             inline.apply(&mut layout);
-            layout.drop_inert_physical_edges();
             let layout = Arc::new(layout);
             composed.by_inline.insert(
                 key,
@@ -972,7 +1039,6 @@ impl StyleSite {
         let layer01 = self.compose_in(composed, base, active, env);
         let mut layout = (*layer01).clone();
         inline.apply(&mut layout);
-        layout.drop_inert_physical_edges();
         Arc::new(layout)
     }
 
@@ -993,45 +1059,16 @@ impl StyleSite {
         if !self.has_queries() {
             return None;
         }
-        let applying: Vec<&SiteRule> = self
-            .rules
-            .iter()
-            .enumerate()
-            .filter(|(idx, (needs, _, _))| {
-                needs & !active == 0 && self.rule_media_matches(*idx, env)
-            })
-            .map(|(_, rule)| rule)
-            .collect();
-        let queries: Vec<&SheetQuery> = applying.iter().filter_map(|rule| rule.2).collect();
-        let (name, axis, breakpoints) = plan(&queries, at)?;
+        let applying = self.matching_compiled_rules(active, env);
         let authored = self.compose_layered(base, active, Some(inline), env);
-        let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
-            .map(|bucket| {
-                let lower = bucket
-                    .checked_sub(1)
-                    .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
-                let mut styled = apply(
-                    base,
-                    applying
-                        .iter()
-                        .filter(|(_, _, query)| query.is_none_or(|query| query.holds_at(lower)))
-                        .map(|(_, patch, _)| *patch),
-                );
-                inline.apply(&mut styled);
-                styled.drop_inert_physical_edges();
-                StyleVariant::between(&authored, &styled)
-            })
-            .collect();
-        if variants.iter().all(Option::is_none) {
-            return None;
-        }
-        ResponsiveRule::from_buckets(
-            ResponsiveContainer::Nearest {
-                name: name.map(str::to_owned),
-            },
-            axis,
-            breakpoints,
-            variants,
+        build_responsive_rule(
+            base,
+            &authored,
+            Some(inline),
+            &applying,
+            |(_, _, query)| *query,
+            |(_, patch, _), layout| patch.apply(layout),
+            at,
         )
         .map(Arc::new)
     }
@@ -1048,15 +1085,17 @@ impl StyleSite {
             return self.compose_layered(base, active, inline, env);
         };
         let mut layout = (**base).clone();
-        for rule in &sheet.rules {
-            if rule.query.is_none() && Self::hot_rule_matches(meta, active, rule) {
+        for (idx, rule) in sheet.rules.iter().enumerate() {
+            if rule.query.is_none()
+                && Self::hot_rule_matches(meta, active, rule)
+                && self.rule_media_matches(idx, env)
+            {
                 rule.patch.apply(&mut layout);
             }
         }
         if let Some(inline) = inline {
             inline.apply(&mut layout);
         }
-        layout.drop_inert_physical_edges();
         Arc::new(layout)
     }
 
@@ -1066,81 +1105,30 @@ impl StyleSite {
         active: u64,
         sheet: &HotStyleSheet,
         inline: Option<&InlineLayer>,
+        env: Option<&MediaEnv>,
         at: &'static Location<'static>,
     ) -> Option<Arc<ResponsiveRule>> {
-        let meta = self.hot?;
+        let Some(meta) = self.hot else {
+            return self.responsive_layered(base, active, inline, env, at);
+        };
         let applying: Vec<&HotStyleRule> = sheet
             .rules
             .iter()
-            .filter(|rule| Self::hot_rule_matches(meta, active, rule))
-            .collect();
-        let queries: Vec<&HotSheetQuery> = applying
-            .iter()
-            .filter_map(|rule| rule.query.as_ref())
-            .collect();
-        let first = queries.first()?;
-        let mut breakpoints: Vec<f32> = queries
-            .iter()
-            .flat_map(|q| q.intervals.iter())
-            .flat_map(|&(lo, hi)| [lo, hi])
-            .filter(|bound| bound.is_finite())
-            .collect();
-        breakpoints.compact_sort_by(f32::total_cmp);
-        breakpoints.dedup();
-        let why = if queries
-            .iter()
-            .any(|q| q.name != first.name || q.axis != first.axis)
-        {
-            Some("ask more than one container or axis")
-        } else if breakpoints.len() > MAX_RESPONSIVE_BREAKPOINTS {
-            Some("use more breakpoints than one responsive rule holds")
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            nana_diagnostics::fault!(
-                nana_diagnostics::framework::runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
-                breakpoints = breakpoints.len() as u64;
-                "the @container rules of the element whose classes are given at {at} {why}: none of \
-                 them apply"
-            );
-            return None;
-        }
-        let authored = self.compose_hot(base, active, sheet, inline, None);
-        let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
-            .map(|bucket| {
-                let lower = bucket
-                    .checked_sub(1)
-                    .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
-                let mut styled = (**base).clone();
-                for rule in &applying {
-                    if rule.query.as_ref().is_none_or(|q| q.holds_at(lower)) {
-                        rule.patch.apply(&mut styled);
-                    }
-                }
-                if let Some(inline) = inline {
-                    inline.apply(&mut styled);
-                }
-                styled.drop_inert_physical_edges();
-                StyleVariant::between(&authored, &styled)
+            .enumerate()
+            .filter(|(idx, rule)| {
+                Self::hot_rule_matches(meta, active, rule) && self.rule_media_matches(*idx, env)
             })
+            .map(|(_, rule)| rule)
             .collect();
-        if variants.iter().all(Option::is_none) {
-            return None;
-        }
-        let axis = match first.axis {
-            HotSheetAxis::Inline => ResponsiveAxis::Inline,
-            HotSheetAxis::Block => ResponsiveAxis::Block,
-            HotSheetAxis::Width => ResponsiveAxis::Width,
-            HotSheetAxis::Height => ResponsiveAxis::Height,
-        };
-        ResponsiveRule::from_buckets(
-            ResponsiveContainer::Nearest {
-                name: first.name.clone(),
-            },
-            axis,
-            breakpoints,
-            variants,
+        let authored = self.compose_hot(base, active, sheet, inline, env);
+        build_responsive_rule(
+            base,
+            &authored,
+            inline,
+            &applying,
+            |rule| rule.query.as_ref(),
+            |rule, layout| rule.patch.apply(layout),
+            at,
         )
         .map(Arc::new)
     }
@@ -1188,7 +1176,7 @@ pub struct SheetTransition {
 pub struct SheetAnimation {
     pub classes: &'static [u16],
     pub pseudo: u8,
-    pub animations: &'static [KeyframeAnimation],
+    pub animations: &'static [AnimDirective<KeyframeAnimation>],
 }
 
 impl Sheet {
@@ -1423,151 +1411,148 @@ impl Class {
     }
 }
 
-/// One Layer 2 author inline override (`.css(css!{...})` or static Rust
-/// layout/paint builder override). Applied after Layer 1 stylesheet rules and
-/// before Layer 3 reactive Rust prop bindings.
-#[derive(Clone)]
-pub(crate) enum InlineOverride {
-    Site(&'static StyleSite),
-    Patch(&'static StylePatch),
-    Gap(nana_ui_core::LengthSpec),
-    Padding(Option<nana_ui_core::LengthSpec>),
-    Margin(Option<nana_ui_core::LengthSpec>),
-    Width(Option<nana_ui_core::LengthSpec>),
-    Height(Option<nana_ui_core::LengthSpec>),
-    MinWidth(Option<nana_ui_core::LengthSpec>),
-    MaxWidth(Option<nana_ui_core::LengthSpec>),
-    MinHeight(Option<nana_ui_core::LengthSpec>),
-    MaxHeight(Option<nana_ui_core::LengthSpec>),
-    FlexGrow(Option<f32>),
-    FlexShrink(Option<f32>),
-    Direction(Option<nana_ui_core::FlexDirection>),
-    Opacity(f32),
-    Transform(Option<nana_ui_core::PaintTransform>),
-    Fill(Option<nana_ui_core::PaintColor>),
-    Ink(Option<nana_ui_core::PaintColor>),
-    Edge(Option<nana_ui_core::PaintColor>),
-    Ring(Option<nana_ui_core::PaintColor>),
-    Elevation(Option<nana_ui_core::ElevationRole>),
-    Hidden(bool),
+/// Single table for bindable inline/reactive layout properties shared between
+/// [`InlineOverride`] here and [`crate::view::controls`] `FieldWrite` writers.
+macro_rules! with_inline_layout_props {
+    ($cb:ident) => {
+        $cb! {
+            direct {
+                Width => LayoutWidth: width: Option<nana_ui_core::LengthSpec>, plain;
+                Height => LayoutHeight: height: Option<nana_ui_core::LengthSpec>, plain;
+                MinWidth => LayoutMinWidth: min_width: Option<nana_ui_core::LengthSpec>, plain;
+                MaxWidth => LayoutMaxWidth: max_width: Option<nana_ui_core::LengthSpec>, plain;
+                MinHeight => LayoutMinHeight: min_height: Option<nana_ui_core::LengthSpec>, plain;
+                MaxHeight => LayoutMaxHeight: max_height: Option<nana_ui_core::LengthSpec>, plain;
+                FlexGrow => LayoutFlexGrow: flex_grow: Option<f32>, opt_f32_bits;
+                FlexShrink => LayoutFlexShrink: flex_shrink: Option<f32>, opt_f32_bits;
+                Direction => LayoutDirection: direction: Option<nana_ui_core::FlexDirection>, plain;
+            }
+            wrapped_some {
+                Opacity => Opacity: opacity: f32, f32_bits;
+            }
+            shared_opt {
+                Transform => Transform: transforms.transform: Option<nana_ui_core::PaintTransform>, clears relative_translation;
+                Fill => Fill: paint_colors.background: Option<nana_ui_core::PaintColor>;
+                Ink => Ink: paint_colors.color: Option<nana_ui_core::PaintColor>;
+                Edge => Edge: paint_colors.border: Option<nana_ui_core::PaintColor>;
+                Ring => Ring: paint_colors.outline: Option<nana_ui_core::PaintColor>;
+                Elevation => Elevation: paint.elevation: Option<nana_ui_core::ElevationRole>;
+            }
+        }
+    };
 }
 
-impl InlineOverride {
-    fn apply(&self, layout: &mut LayoutStyle) {
-        match self {
-            Self::Site(site) => {
-                for &(needs, patch, query) in site.rules {
-                    if needs == 0 && query.is_none() {
-                        patch.apply(layout);
-                    }
-                }
-            }
-            Self::Patch(patch) => patch.apply(layout),
-            Self::Gap(gap) => {
-                layout.gap = Some(*gap);
-                layout.row_gap = None;
-                layout.column_gap = None;
-            }
-            Self::Padding(padding) => {
-                layout.padding = *padding;
-                if padding.is_some() {
-                    layout.padding_top = None;
-                    layout.padding_right = None;
-                    layout.padding_bottom = None;
-                    layout.padding_left = None;
-                    if !layout.logical_edges.is_shared_default() {
-                        layout.logical_edges.padding = Default::default();
-                    }
-                }
-            }
-            Self::Margin(margin) => {
-                layout.margin = *margin;
-                if margin.is_some() {
-                    layout.margin_top = None;
-                    layout.margin_right = None;
-                    layout.margin_bottom = None;
-                    layout.margin_left = None;
-                    if !layout.logical_edges.is_shared_default() {
-                        layout.logical_edges.margin = Default::default();
-                    }
-                }
-            }
-            Self::Width(v) => layout.width = *v,
-            Self::Height(v) => layout.height = *v,
-            Self::MinWidth(v) => layout.min_width = *v,
-            Self::MaxWidth(v) => layout.max_width = *v,
-            Self::MinHeight(v) => layout.min_height = *v,
-            Self::MaxHeight(v) => layout.max_height = *v,
-            Self::FlexGrow(v) => layout.flex_grow = *v,
-            Self::FlexShrink(v) => layout.flex_shrink = *v,
-            Self::Direction(v) => layout.direction = *v,
-            Self::Opacity(v) => layout.opacity = Some(*v),
-            Self::Transform(v) => {
-                if layout.transforms.transform != *v {
-                    layout.transforms.transform = *v;
-                }
-            }
-            Self::Fill(v) => {
-                if layout.paint_colors.background != *v {
-                    layout.paint_colors.background = *v;
-                }
-            }
-            Self::Ink(v) => {
-                if layout.paint_colors.color != *v {
-                    layout.paint_colors.color = *v;
-                }
-            }
-            Self::Edge(v) => {
-                if layout.paint_colors.border != *v {
-                    layout.paint_colors.border = *v;
-                }
-            }
-            Self::Ring(v) => {
-                if layout.paint_colors.outline != *v {
-                    layout.paint_colors.outline = *v;
-                }
-            }
-            Self::Elevation(v) => {
-                if layout.paint.elevation != *v {
-                    layout.paint.elevation = *v;
-                }
-            }
-            Self::Hidden(v) => layout.hidden = *v,
-        }
-    }
+pub(crate) use with_inline_layout_props;
+
+macro_rules! inline_prop_eq {
+    (plain, $a:expr, $b:expr) => {
+        $a == $b
+    };
+    (opt_f32_bits, $a:expr, $b:expr) => {
+        $a.map(f32::to_bits) == $b.map(f32::to_bits)
+    };
+    (f32_bits, $a:expr, $b:expr) => {
+        $a.to_bits() == $b.to_bits()
+    };
 }
 
-impl PartialEq for InlineOverride {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Site(a), Self::Site(b)) => std::ptr::eq(*a, *b),
-            (Self::Patch(a), Self::Patch(b)) => std::ptr::eq(*a, *b),
-            (Self::Gap(a), Self::Gap(b)) => a == b,
-            (Self::Padding(a), Self::Padding(b)) => a == b,
-            (Self::Margin(a), Self::Margin(b)) => a == b,
-            (Self::Width(a), Self::Width(b)) => a == b,
-            (Self::Height(a), Self::Height(b)) => a == b,
-            (Self::MinWidth(a), Self::MinWidth(b)) => a == b,
-            (Self::MaxWidth(a), Self::MaxWidth(b)) => a == b,
-            (Self::MinHeight(a), Self::MinHeight(b)) => a == b,
-            (Self::MaxHeight(a), Self::MaxHeight(b)) => a == b,
-            (Self::FlexGrow(a), Self::FlexGrow(b)) => a.map(f32::to_bits) == b.map(f32::to_bits),
-            (Self::FlexShrink(a), Self::FlexShrink(b)) => {
-                a.map(f32::to_bits) == b.map(f32::to_bits)
-            }
-            (Self::Direction(a), Self::Direction(b)) => a == b,
-            (Self::Opacity(a), Self::Opacity(b)) => a.to_bits() == b.to_bits(),
-            (Self::Transform(a), Self::Transform(b)) => a == b,
-            (Self::Fill(a), Self::Fill(b)) => a == b,
-            (Self::Ink(a), Self::Ink(b)) => a == b,
-            (Self::Edge(a), Self::Edge(b)) => a == b,
-            (Self::Ring(a), Self::Ring(b)) => a == b,
-            (Self::Elevation(a), Self::Elevation(b)) => a == b,
-            (Self::Hidden(a), Self::Hidden(b)) => a == b,
-            _ => false,
+macro_rules! define_inline_override {
+    (
+        direct { $($d_var:ident => $d_writer:ident : $d_field:ident : $d_ty:ty, $d_eq:ident;)* }
+        wrapped_some { $($w_var:ident => $w_writer:ident : $w_field:ident : $w_ty:ty, $w_eq:ident;)* }
+        shared_opt { $($s_var:ident => $s_writer:ident : $s_group:ident . $s_field:ident : $s_ty:ty $(, clears $s_dep:ident)?;)* }
+    ) => {
+        /// One Layer 2 author inline override (`.css(css!{...})` or static Rust
+        /// layout/paint builder override). Applied after Layer 1 stylesheet rules and
+        /// before Layer 3 reactive Rust prop bindings.
+        #[derive(Clone)]
+        pub(crate) enum InlineOverride {
+            Site(&'static StyleSite),
+            Patch(&'static StylePatch),
+            Gap(nana_ui_core::LengthSpec),
+            Padding(Option<nana_ui_core::LengthSpec>),
+            Margin(Option<nana_ui_core::LengthSpec>),
+            Hidden(bool),
+            $($d_var($d_ty),)*
+            $($w_var($w_ty),)*
+            $($s_var($s_ty),)*
         }
-    }
+
+        impl InlineOverride {
+            fn apply(&self, layout: &mut LayoutStyle) {
+                match self {
+                    Self::Site(site) => {
+                        for &(needs, patch, query) in site.rules {
+                            if needs == 0 && query.is_none() {
+                                patch.apply(layout);
+                            }
+                        }
+                    }
+                    Self::Patch(patch) => patch.apply(layout),
+                    Self::Gap(gap) => {
+                        layout.gap = Some(*gap);
+                        layout.row_gap = None;
+                        layout.column_gap = None;
+                    }
+                    Self::Padding(padding) => {
+                        layout.padding = *padding;
+                        if padding.is_some() {
+                            layout.padding_top = None;
+                            layout.padding_right = None;
+                            layout.padding_bottom = None;
+                            layout.padding_left = None;
+                            if !layout.logical_edges.is_shared_default() {
+                                layout.logical_edges.padding = Default::default();
+                            }
+                        }
+                    }
+                    Self::Margin(margin) => {
+                        layout.margin = *margin;
+                        if margin.is_some() {
+                            layout.margin_top = None;
+                            layout.margin_right = None;
+                            layout.margin_bottom = None;
+                            layout.margin_left = None;
+                            if !layout.logical_edges.is_shared_default() {
+                                layout.logical_edges.margin = Default::default();
+                            }
+                        }
+                    }
+                    Self::Hidden(v) => layout.hidden = *v,
+                    $(Self::$d_var(v) => layout.$d_field = *v,)*
+                    $(Self::$w_var(v) => layout.$w_field = Some(*v),)*
+                    $(Self::$s_var(v) => {
+                        if layout.$s_group.$s_field != *v {
+                            layout.$s_group.$s_field = *v;
+                        }
+                        $(if layout.$s_group.$s_dep.is_some() {
+                            layout.$s_group.$s_dep = None;
+                        })?
+                    })*
+                }
+            }
+        }
+
+        impl PartialEq for InlineOverride {
+            fn eq(&self, other: &Self) -> bool {
+                match (self, other) {
+                    (Self::Site(a), Self::Site(b)) => std::ptr::eq(*a, *b),
+                    (Self::Patch(a), Self::Patch(b)) => std::ptr::eq(*a, *b),
+                    (Self::Gap(a), Self::Gap(b)) => a == b,
+                    (Self::Padding(a), Self::Padding(b)) => a == b,
+                    (Self::Margin(a), Self::Margin(b)) => a == b,
+                    (Self::Hidden(a), Self::Hidden(b)) => a == b,
+                    $((Self::$d_var(a), Self::$d_var(b)) => inline_prop_eq!($d_eq, a, b),)*
+                    $((Self::$w_var(a), Self::$w_var(b)) => inline_prop_eq!($w_eq, a, b),)*
+                    $((Self::$s_var(a), Self::$s_var(b)) => a == b,)*
+                    _ => false,
+                }
+            }
+        }
+    };
 }
+
+with_inline_layout_props!(define_inline_override);
 
 /// Ordered Layer 2 overrides attached to an element.
 #[derive(Default, Clone, PartialEq)]
@@ -1592,7 +1577,6 @@ impl InlineLayer {
         }
         let mut layout = (**base).clone();
         self.apply(&mut layout);
-        layout.drop_inert_physical_edges();
         Arc::new(layout)
     }
 }
@@ -1881,7 +1865,14 @@ fn apply_site<C: StyledComponent + ComponentView>(
         let env = media_signal.map(|sig| sig.get());
         let layout = if let Some(hot_sheet) = hot_styles.and_then(|sig| sig.get()) {
             if let Some(pending) = &pending {
-                let rule = site.responsive_hot(&base, active, &hot_sheet, inline.as_deref(), at);
+                let rule = site.responsive_hot(
+                    &base,
+                    active,
+                    &hot_sheet,
+                    inline.as_deref(),
+                    env.as_ref(),
+                    at,
+                );
                 *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
             }
             site.compose_hot(&base, active, &hot_sheet, inline.as_deref(), env.as_ref())
@@ -1971,10 +1962,6 @@ fn apply(base: &LayoutStyle, patches: impl Iterator<Item = &'static StylePatch>)
     for patch in patches {
         patch.apply(&mut layout);
     }
-    // Every patch is in, so the cascade is settled: a physical edge record
-    // with no logical edge to order against decides nothing, and dropping it
-    // gives the box the intent Rust states for the same edges.
-    layout.drop_inert_physical_edges();
     layout
 }
 
@@ -2139,7 +2126,7 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
 /// container of a structural view (`each`, `when`, `dynamic`,
 /// `each_virtual`), kept until the view builds its container.
 #[derive(Default)]
-pub(crate) struct ContainerStyle(Vec<ContainerStyleOp>);
+pub struct ContainerStyle(Vec<ContainerStyleOp>);
 
 enum ContainerStyleOp {
     Class(Class, &'static Location<'static>),
@@ -2150,12 +2137,12 @@ enum ContainerStyleOp {
 
 impl ContainerStyle {
     /// Whether no style operations were attached to the control-flow node.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
     /// `element` with these styles, in the order they were given.
-    pub(crate) fn apply<C: StyledComponent + ComponentView>(self, element: El<C>) -> El<C> {
+    pub fn apply<C: StyledComponent + ComponentView>(self, element: El<C>) -> El<C> {
         self.0.into_iter().fold(element, |element, op| match op {
             ContainerStyleOp::Class(class, at) => element.class_at(class, at),
             ContainerStyleOp::ClassWhen(class, condition, at) => {
@@ -2170,7 +2157,9 @@ impl ContainerStyle {
 /// `.class`, `.class_when`, `.css` and `.visible` on a structural view: they
 /// style the container its rows or branches are built in, as they style an
 /// element.
-macro_rules! container_styles {
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __nana_container_styles {
     ($([$($generics:tt)*] $view:ty),* $(,)?) => {$(
         impl<$($generics)*> $view {
             /// Give the container the rows or branches are built in `class`
@@ -2230,7 +2219,7 @@ macro_rules! container_styles {
         }
     )*};
 }
-pub(crate) use container_styles;
+pub(crate) use __nana_container_styles as container_styles;
 
 impl ContainerStyle {
     /// Take out the `.visible` conditions, for a view whose container has a
@@ -2247,11 +2236,13 @@ impl ContainerStyle {
         visible
     }
 
-    pub(crate) fn push_class(&mut self, class: Class, at: &'static Location<'static>) {
+    #[doc(hidden)]
+    pub fn push_class(&mut self, class: Class, at: &'static Location<'static>) {
         self.0.push(ContainerStyleOp::Class(class, at));
     }
 
-    pub(crate) fn push_class_when(
+    #[doc(hidden)]
+    pub fn push_class_when(
         &mut self,
         class: Class,
         condition: PropSource<bool>,
@@ -2261,15 +2252,13 @@ impl ContainerStyle {
             .push(ContainerStyleOp::ClassWhen(class, condition, at));
     }
 
-    pub(crate) fn push_css(&mut self, style: InlineStyle, at: &'static Location<'static>) {
+    #[doc(hidden)]
+    pub fn push_css(&mut self, style: InlineStyle, at: &'static Location<'static>) {
         self.0.push(ContainerStyleOp::Css(style, at));
     }
 
-    pub(crate) fn push_visible(
-        &mut self,
-        visible: PropSource<bool>,
-        at: &'static Location<'static>,
-    ) {
+    #[doc(hidden)]
+    pub fn push_visible(&mut self, visible: PropSource<bool>, at: &'static Location<'static>) {
         self.0.push(ContainerStyleOp::Visible(visible, at));
     }
 }
@@ -3315,7 +3304,7 @@ mod site_tests {
         use nana_ui_core::PaintColor;
 
         static INPUT_PSEUDO_PATCH: StylePatch = StylePatch::new(|layout| {
-            layout.text_ext.placeholder_color = Some([0.8, 0.2, 0.1, 1.0]);
+            layout.paint_colors.placeholder_color = Some(PaintColor::srgb([0.8, 0.2, 0.1, 1.0]));
             layout.text_ext.placeholder_opacity = Some(0.5);
             layout.paint_colors.selection_background = Some(PaintColor::srgb([0.1, 0.6, 0.2, 0.4]));
             layout.paint_colors.selection_color = Some(PaintColor::srgb([1.0, 1.0, 0.0, 1.0]));
@@ -3480,5 +3469,128 @@ mod site_tests {
             ..FontFaceRule::default()
         };
         let _op = StyleOp::Hidden(true);
+    }
+
+    #[test]
+    fn anim_directives_control_tracks_without_sentinel_names() {
+        use nana_ui_core::{
+            AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationIteration,
+            AnimationPlayState, Easing, MotionCurve,
+        };
+
+        static STOPS: [super::super::transition::CompiledKeyframe; 2] = [
+            super::super::transition::CompiledKeyframe {
+                offset: 0.0,
+                value: super::super::transition::CompiledMotionValue::Scalar(0.0),
+                easing: None,
+            },
+            super::super::transition::CompiledKeyframe {
+                offset: 1.0,
+                value: super::super::transition::CompiledMotionValue::Scalar(1.0),
+                easing: None,
+            },
+        ];
+        static ITEMS_PLAY: [AnimDirective<KeyframeAnimation>; 1] =
+            [AnimDirective::Track(KeyframeAnimation {
+                name: "fade",
+                property: AnimatableProperty::Opacity,
+                keyframes: &STOPS,
+                duration_ms: 200.0,
+                delay_ms: 0.0,
+                curve: MotionCurve::Easing(Easing::Linear),
+                iterations: AnimationIteration::ONCE,
+                direction: AnimationDirection::Normal,
+                fill_mode: AnimationFillMode::None,
+                play_state: AnimationPlayState::Running,
+            })];
+        static ITEMS_PAUSE: [AnimDirective<KeyframeAnimation>; 1] =
+            [AnimDirective::PlayState(AnimationPlayState::Paused)];
+        static ITEMS_CLEAR: [AnimDirective<KeyframeAnimation>; 1] = [AnimDirective::Clear];
+        static SITE: StyleSite = StyleSite::with_hot(
+            &[],
+            &[],
+            &[],
+            &[(0, &ITEMS_PLAY), (1, &ITEMS_PAUSE), (2, &ITEMS_CLEAR)],
+            0,
+            None,
+        );
+
+        let playing = SITE.animations_for(0);
+        assert_eq!(playing.len(), 1);
+        assert_eq!(playing[0].play_state, AnimationPlayState::Running);
+
+        let paused = SITE.animations_for(1);
+        assert_eq!(paused.len(), 1);
+        assert_eq!(paused[0].play_state, AnimationPlayState::Paused);
+
+        let cleared = SITE.animations_for(2);
+        assert!(cleared.is_empty());
+    }
+
+    #[test]
+    fn hot_responsive_planner_honors_media_masks() {
+        use super::super::hot::{__hot_register, apply_hot_styles};
+        use nana_ui_core::HotStylePatch;
+
+        static DARK_MQ: SheetMediaQuery = SheetMediaQuery::new(|| nana_ui_core::MediaQueryList {
+            queries: vec![nana_ui_core::MediaQuery::from_condition(
+                nana_ui_core::MediaCondition::feature(
+                    nana_ui_core::MediaFeature::PrefersColorScheme(
+                        nana_ui_core::MediaColorScheme::Dark,
+                    ),
+                ),
+            )],
+        });
+        static CONTAINER_Q: SheetQuery =
+            SheetQuery::new(None, ResponsiveAxis::Width, &[(f32::NEG_INFINITY, 300.0)]);
+        static EMPTY_PATCH: StylePatch = StylePatch::new(|_| {});
+        static RULES: [SheetRule; 1] = [SheetRule {
+            classes: &[0],
+            pseudo: 0,
+            patch: &EMPTY_PATCH,
+            query: Some(&CONTAINER_Q),
+        }];
+        static RULE_MEDIA: [(usize, &SheetMediaQuery); 1] = [(0, &DARK_MQ)];
+        static SHEET: Sheet = Sheet::with_hot(&RULES, &[], &[], "HotResponsiveMediaUnit", &["box"])
+            .with_media(&RULE_MEDIA);
+
+        __hot_register("HotResponsiveMediaUnit", 0x55aa);
+        let site = SHEET.resolve(&[0], &[]).0;
+
+        let hot_sheet = HotStyleSheet {
+            rules: vec![HotStyleRule {
+                classes: vec!["box".into()],
+                pseudo: 0,
+                patch: HotStylePatch::from_ops(vec![nana_ui_core::StyleOp::Height(Some(
+                    LengthSpec::Px(64.0),
+                ))]),
+                query: Some(HotSheetQuery {
+                    name: None,
+                    axis: HotSheetAxis::Width,
+                    intervals: vec![(f32::NEG_INFINITY, 300.0)],
+                }),
+            }],
+        };
+
+        let _ = apply_hot_styles("HotResponsiveMediaUnit", 0x55aa, hot_sheet.clone());
+        let base = Arc::new(LayoutStyle::default());
+        let light_env = MediaEnv {
+            color_scheme: nana_ui_core::MediaColorScheme::Light,
+            ..MediaEnv::default()
+        };
+        let dark_env = MediaEnv {
+            color_scheme: nana_ui_core::MediaColorScheme::Dark,
+            ..MediaEnv::default()
+        };
+        assert!(
+            site.responsive_hot(&base, 0, &hot_sheet, None, Some(&light_env), here())
+                .is_none(),
+            "@media dark rule should not produce a responsive bucket in light mode"
+        );
+        let rule = site
+            .responsive_hot(&base, 0, &hot_sheet, None, Some(&dark_env), here())
+            .expect("@media dark rule should produce a responsive bucket in dark mode");
+        assert_eq!(rule.bucket_for(200.0), 0);
+        assert!(rule.variant(0).is_some());
     }
 }

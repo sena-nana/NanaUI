@@ -2,6 +2,19 @@
 
 `settings_group(title, rows)` is a group of settings: the title on top, a raised card below, and inset hairlines between rows. It is a view in `view::marks`; inside the card, Runtime's `SettingsGroup` manages the rows and dividers.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["settings_group"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 ```rust
@@ -43,7 +56,7 @@ When you build the title yourself, or the block holds something other than `grou
 
 ## Hint placement
 
-`.hint_placement(HintPlacement::Help)` puts the hint of every row in the group behind a help button after its name, so each row stays one line tall; use it where rows are adjusted at a glance, such as an inspector card or a form, and keep the default (the hint under the name) on a settings page. It is written on the group's `SettingsGroup` and reaches every settings row inside; see [SettingsRow's hint placement](https://github.com/sena-nana/NanaUI/blob/main/docs/components/settings-row.md#hint-placement). For a card holding several groups, write it once on the card (`SettingsCard`) or on a group around them, and the groups inside need none; a row's own placement wins.
+`.hint_placement(HintPlacement::Help)` puts the hint of every row in the group behind a help button after its name, so each row stays one line tall; use it where rows are adjusted at a glance, such as an inspector card or a form, and keep the default (the hint under the name) on a settings page. It is written on the group's `SettingsGroup` and reaches every settings row inside; see [SettingsRow's hint placement](/components/settings-row#hint-placement). For a card holding several groups, write it once on the card (`SettingsCard`) or on a group around them, and the groups inside need none; a row's own placement wins.
 
 ```rust
 use nana_ui::runtime::HintPlacement;
@@ -82,6 +95,7 @@ The distance between groups comes from the `gap` of the column holding them; gro
 | `GroupRow::visible(cond)` | Shown conditionally; when hidden, takes its divider with it |
 | `content_line(view)` | Puts any view on the content line (adds only horizontal padding) |
 | `.inset()` | A tinted block instead of a raised card; title and row text on the same line; rows use `group_row` |
+| `.divided(bool)` | Whether to insert hairlines automatically between adjacent rows, `true` by default; `false` generates none (explicit `Divider` members remain) and tightens the card's vertical inset |
 | `.footer(view)` | The group's own actions, directly below the card or block |
 | `.hint_placement(placement)` | Where the hints of the group's settings rows go (on `SettingsGroupView`, `GroupBlock`, `SettingsGroup` and `SettingsCard`); see above |
 | `group_block(children)` | A tinted block without a title; `.quiet()`, `.gap(step)` |
@@ -89,4 +103,4 @@ The distance between groups comes from the `gap` of the column holding them; gro
 
 ## See also
 
-[Layout and composition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md) · [SettingsRow](https://github.com/sena-nana/NanaUI/blob/main/docs/components/settings-row.md) · [Card](https://github.com/sena-nana/NanaUI/blob/main/docs/components/card.md) · [Divider](https://github.com/sena-nana/NanaUI/blob/main/docs/components/divider.md)
+[Layout and composition](/guide/composition) · [SettingsRow](/components/settings-row) · [Card](/components/card) · [Divider](/components/divider)

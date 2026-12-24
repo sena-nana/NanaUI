@@ -231,7 +231,7 @@ impl UiScene {
                 fade
             },
             filter: filter.with_blur_cap(ColorFilter::blur_cap(
-                menu.source_style.layout.paint.wide_filter_blur,
+                menu.flags.contains(NodeMetaFlags::WIDE_FILTER_BLUR),
             )),
             mix_blend: MixBlendMode::Normal,
             inset_shadow: None,
@@ -256,74 +256,46 @@ pub(super) fn filtering_groups(groups: &[OpacityGroup]) -> usize {
         .count()
 }
 
-pub(super) fn local_opacity(node: &ExtractedNode) -> f32 {
-    node.source_style
-        .layout
-        .opacity
-        .unwrap_or(1.0)
-        .clamp(0.0, 1.0)
+pub(super) fn local_opacity(node: &SceneNodeMeta) -> f32 {
+    node.local_opacity
 }
 
-pub(super) fn has_extracted_child(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
+pub(super) fn has_extracted_child(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
     node.children.iter().any(|child| nodes.contains_key(child))
 }
 
-pub(super) fn dest_filter_applies(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
-    let Some(filter) = node
-        .source_style
-        .layout
-        .paint
-        .filter
-        .filter(|filter| !filter.is_identity())
-    else {
+pub(super) fn dest_filter_applies(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
+    if !node.flags.contains(NodeMetaFlags::HAS_FILTER_NON_IDENTITY) {
         return false;
-    };
-    filter.blur_radius > 0.0
-        || filter.drop_shadow.is_some()
+    }
+    node.flags.contains(NodeMetaFlags::FILTER_APPLIES_TO_LEAF)
         || has_extracted_child(nodes, node)
-        || node
-            .text
-            .as_ref()
-            .is_some_and(|text| !text.value.is_empty())
-        || node.custom_render.is_some()
-        || node.widget_paint.is_some()
+        || node.flags.contains(NodeMetaFlags::HAS_TEXT)
+        || node.flags.contains(NodeMetaFlags::HAS_CUSTOM_RENDER)
+        || node.flags.contains(NodeMetaFlags::HAS_WIDGET_PAINT)
 }
 
 /// The only thing [`is_opacity_group`] — and so every descendant's paint-order
 /// key — asks of a node's opacity. Keep the readings together: a group test
 /// that started caring about the value itself would need `stacking_changed` and
 /// [`may_be_dest_group`] to care again too.
-pub(super) fn is_translucent(node: &ExtractedNode) -> bool {
+pub(super) fn is_translucent(node: &SceneNodeMeta) -> bool {
     let opacity = local_opacity(node);
     opacity > 0.0 && opacity < 1.0
 }
 
 /// Node-local necessary condition for [`is_opacity_group`].
-///
-/// Every disjunct there needs one of these to hold, and none of them can be
-/// turned on by a *different* node, so a scene where no node passes this has no
-/// opacity group whatever its shape. [`UiScene::dest_group_candidates`] counts
-/// these as nodes are inserted and removed, which is why this must stay a
-/// superset: a term added to [`is_opacity_group`] needs its own term here.
-pub(super) fn may_be_dest_group(node: &ExtractedNode) -> bool {
-    is_translucent(node)
-        || node
-            .source_style
-            .layout
-            .paint
-            .filter
-            .is_some_and(|filter| !filter.is_identity())
-        || !node.source_style.layout.paint.mix_blend.is_normal()
-        || has_scroll_edge_fade(node)
+pub(super) fn may_be_dest_group(node: &SceneNodeMeta) -> bool {
+    node.flags.contains(NodeMetaFlags::MAY_BE_DEST_GROUP)
 }
 
-pub(super) fn is_opacity_group(nodes: &SceneNodes, node: &KeptNode) -> bool {
+pub(super) fn is_opacity_group(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
     let translucent = is_translucent(node) && has_extracted_child(nodes, node);
     ((nodes.opacity_motion.contains(&node.id) || nodes.filter_motion.contains(&node.id))
         && !SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN))
         || translucent
         || dest_filter_applies(nodes, node)
-        || !node.source_style.layout.paint.mix_blend.is_normal()
+        || !node.mix_blend.is_normal()
         || (has_scroll_edge_fade(node) && has_extracted_child(nodes, node))
 }
 
@@ -344,24 +316,24 @@ pub(super) fn visual_is_opacity_group(nodes: &SceneNodes, vn: VisualNode) -> boo
 /// A vertically clipping box styled with an edge fade. It is a group however
 /// far it is scrolled, so scrolling to either end never re-sorts the scene:
 /// the painter skips compositing it while neither band shows.
-pub(super) fn has_scroll_edge_fade(node: &ExtractedNode) -> bool {
-    let style = &node.source_style.layout;
-    style.overflow_y.clips()
-        && style
-            .paint
-            .scroll_edge_fade
-            .is_some_and(nana_ui_core::ScrollEdgeFade::is_active)
+pub(super) fn has_scroll_edge_fade(node: &SceneNodeMeta) -> bool {
+    node.flags.contains(NodeMetaFlags::HAS_SCROLL_EDGE_FADE)
 }
 
 /// The edge fade `node`'s group composites with at its current offset.
-fn edge_fade_mask(node: &ExtractedNode, placed: LayoutBox) -> Option<EdgeFadeMask> {
+fn edge_fade_mask(node: &SceneNodeMeta, placed: LayoutBox) -> Option<EdgeFadeMask> {
     if !has_scroll_edge_fade(node) {
         return None;
     }
-    let style = &node.source_style.layout;
-    let fade = style.paint.scroll_edge_fade?;
-    let (x, y, width, height) =
-        style.overflow_clip_box(placed.x, placed.y, placed.width, placed.height)?;
+    let fade = node.group_meta().and_then(|g| g.scroll_edge_fade)?;
+    let (x, y, width, height) = nana_ui_core::box_layout::overflow_clip_rect(
+        placed.x,
+        placed.y,
+        placed.width,
+        placed.height,
+        node.overflow.0.clips(),
+        node.overflow.1.clips(),
+    )?;
     // Physical offsets run from the topmost reachable one to the lowest,
     // whichever edge the axis starts at: the content above the scrollport
     // is the distance from the first, and below it the distance to the last.
@@ -438,18 +410,14 @@ fn without_edge_fades(
     Arc::from(kept)
 }
 
-pub(super) fn is_filter_group(nodes: &SceneNodes, node: &ExtractedNode) -> bool {
+pub(super) fn is_filter_group(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
     dest_filter_applies(nodes, node)
 }
 
 /// Whether `node`'s group composites a presented filter (Issue #312), which
 /// stands for its whole filter, or an open shutter's streak (Issue #323):
 /// its own quad then draws unfiltered.
-///
-/// A triggered menu's filter motion is its hanging surface's. Its own quad
-/// would draw unfiltered either way: a menu draws through widget paint, and
-/// a widget node with a filter is a filter group already.
-pub(super) fn presents_filter(nodes: &SceneNodes, node: &KeptNode) -> bool {
+pub(super) fn presents_filter(nodes: &SceneNodes, node: &SceneNodeMeta) -> bool {
     nodes.filter_motion.contains(&node.id) && !SceneTraits::has(node, SceneTraits::SPLITS_CHILDREN)
 }
 
@@ -495,23 +463,12 @@ pub(super) fn empty_opacity_groups() -> Arc<[OpacityGroup]> {
     Arc::clone(EMPTY.get_or_init(|| Arc::from(Vec::new())))
 }
 
-fn inset_shadow_overlay(node: &ExtractedNode, placed: LayoutBox) -> Option<InsetShadowOverlay> {
-    let shadow = node
-        .source_style
-        .layout
-        .paint
-        .box_shadows
-        .iter()
-        .copied()
-        .find(|shadow| shadow.inset)?;
+fn inset_shadow_overlay(node: &SceneNodeMeta, placed: LayoutBox) -> Option<InsetShadowOverlay> {
+    let spec = node.group_meta().and_then(|g| g.inset_shadow.as_ref())?;
     Some(InsetShadowOverlay {
-        elevation: ComponentElevation::from_box_shadow(shadow),
+        elevation: spec.elevation,
         bounds: scene_rect(placed),
-        corner_radius: surface_corner_radii(
-            node.source_style.layout.as_ref(),
-            node.layout.width,
-            node.layout.height,
-        ),
+        corner_radius: spec.corner_radius,
     })
 }
 
@@ -519,7 +476,7 @@ fn inset_shadow_overlay(node: &ExtractedNode, placed: LayoutBox) -> Option<Inset
 pub(super) fn dest_group(
     nodes: &SceneNodes,
     id: StableNodeId,
-    candidate: &ExtractedNode,
+    candidate: &SceneNodeMeta,
     placed: LayoutBox,
 ) -> OpacityGroup {
     OpacityGroup {
@@ -527,15 +484,13 @@ pub(super) fn dest_group(
         opacity: local_opacity(candidate),
         filter: if dest_filter_applies(nodes, candidate) {
             candidate
-                .source_style
-                .layout
-                .paint
-                .filter
+                .group_meta()
+                .and_then(|g| g.filter)
                 .unwrap_or_default()
         } else {
             ColorFilter::default()
         },
-        mix_blend: candidate.source_style.layout.paint.mix_blend,
+        mix_blend: candidate.mix_blend,
         inset_shadow: inset_shadow_overlay(candidate, placed),
         edge_fade: edge_fade_mask(candidate, placed),
         motion_streak: [0.0, 0.0],
@@ -551,10 +506,8 @@ fn filter_groups_from(nodes: &SceneNodes, node: StableNodeId) -> Vec<FilterGroup
             groups.push(FilterGroup {
                 node: vn.node_id(),
                 filter: candidate
-                    .source_style
-                    .layout
-                    .paint
-                    .filter
+                    .group_meta()
+                    .and_then(|g| g.filter)
                     .unwrap_or_default(),
             });
         }

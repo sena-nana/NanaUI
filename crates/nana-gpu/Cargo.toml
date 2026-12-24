@@ -33,7 +33,7 @@ nana-diagnostics.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", optional = true, features = [
+windows = { workspace = true, optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",
@@ -47,7 +47,7 @@ pollster.workspace = true
 
 # The native-export tests open the exported handles on a D3D11 device.
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

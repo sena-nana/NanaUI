@@ -1,19 +1,30 @@
 # 应用 API
 
-这篇给你查入口。你第一次写应用，先看 [快速开始](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/quick-start.md) 和 [框架如何运行](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/how-it-works.md)。签名以 rustdoc 为准。这篇不复制每一份类型。
+这篇给你查入口。你第一次写应用，先看 [快速开始](/guide/quick-start) 和 [框架如何运行](/reference/how-it-works)。签名以 rustdoc 为准。这篇不复制每一份类型。
 
 ## 你该依赖什么
 
 | 消费方 | crate / 包 | 入口 |
 | --- | --- | --- |
 | 新的桌面界面 | `nana-ui`（feature `hosted`） | `nana_ui::runtime`、`ApplicationState`、`RuntimeApplication`、`NanaApplication::builder` / `run_runtime` |
-| 窗口设置 / 输入类型 | 通常经 `nana-ui` 再导出；需要时直接 `nana-ui-platform`（输入合同本身在 `nana-ui-input`） | `WindowDescriptor`、`WindowHandle`、`CanonicalInputEvent`、`InputPayload`、`InputEndpoint`、`HostServices` |
+| 窗口设置 / 输入 / 路径类型 | 独立几何与路径原语在 `nana-path`；窗口/平台原语在 `nana-ui-platform`（经 `nana_ui::path` / `nana_ui::platform` 再导出）；输入合同在 `nana-ui-input` | `nana_path`、`WindowDescriptor`、`WindowHandle`、`CanonicalInputEvent`、`InputPayload`、`InputEndpoint`、`HostServices`、`BoundedBackgroundWorker`、`SingleflightGate`、`TtlBackgroundCache`、`DeadlineCoalescer` |
 
 不要直接依赖 `nana-ui-devtools`、`nana-css-parity` 来画产品界面。前者是无头调试。后者是 CSS 对照测试。
 
+```mermaid
+flowchart LR
+  App["ApplicationState / RuntimeProgram"] --> Host["run_runtime / EmbeddedRuntime"]
+  Host --> Docs["RuntimeDocument"]
+  Host --> GPU["GpuContext + FrameContext"]
+  Docs --> Runtime["UiWorld → UiScene"]
+  Runtime --> Painter["SceneWgpuPainter"]
+  GPU --> Painter
+  Painter --> Surface["窗口或 ExternalSurface"]
+```
+
 ### 输入：一条路由
 
-长期 conformance 矩阵与可重复命令见 [Issue 243 输入 conformance](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/input-conformance.md)。
+长期 conformance 矩阵与可重复命令见 [Issue 243 输入 conformance](/reference/input-conformance)。
 
 所有输入只有一种形态：`CanonicalInputEvent`（`nana-ui-input`。经 `nana-ui-platform` 和
 `nana-ui` 再导出）。原生窗口、devtools、Android 和测试都在自己的边界把原生事件降级成
@@ -27,7 +38,7 @@
         → RoutedEvent → 宿主 → RuntimeProgram::input_event(RoutedInput)
 ```
 
-- **负载**：`Pointer`、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
+- **负载**：`Pointer`（含宿主多击计数 `click_count: u8`，可通过 `PointerState::pointer_event_at` 等统一时间源更新）、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
   `code`。如 `KeyA`。逻辑键为布局解析后的名称）、`Text(CommittedText)`、`Composition`、
   `Focus` 以及设备与 source 的连接/断开。一次按键和它输入的文本是两个事件。文本带着按键的
   sequence：按键被控件处理（快捷键、焦点切换、提交表单、终端已发出字节）时。路由丢弃这段
@@ -137,7 +148,7 @@ Android、XR 与 accessibility provider 的设备验收。
 | --- | --- | --- | --- |
 | 组件更新 | `update_component` / `set_component` / `create_component` | `create_view`（`doc(hidden)` host primitive，不跑 component project） | 宿主适配器不再需要未投影的占位节点 |
 | CSS 颜色 | `nana-ui-css` 解析字符串。PaintScript 只接受 semantic role 与 typed RGBA | 调用方传入的 color parser | 不在 Runtime 再写一套 CSS parser |
-| 虚拟列表 / 表 / 树 | `materialize_virtual_*_retained_in` | 无（legacy `materialize_virtual_*` 已删除） | 已删除；`scripts/check-api-convergence.py` 拒绝重新引入 |
+| 虚拟列表 / 表 / 树 | `VirtualList::materialize_retained_in` / `VirtualTable::materialize_retained_in` / `VirtualTree::materialize_retained_in` | 无（legacy `materialize_virtual_*` 已删除） | 已删除；`scripts/check-api-convergence.py` 拒绝重新引入 |
 | 查询编辑 | `TextInputState`，经 `query_text()` / `set_query()` | 无第二份 query 字段 | 查询权威保持这一份 |
 | 虚拟行身份 | `each_virtual::Unit::Row { columns, keys }` | 无哈希身份 | 行身份保持结构化 key |
 | 事件订阅 | 宿主自己的 stream | 无（`Subscription<T>` 已删除） | 已删除；`scripts/check-api-convergence.py` 拒绝 `Subscription::new` |
@@ -178,7 +189,7 @@ Android、XR 与 accessibility provider 的设备验收。
 | `image-codecs-extra` | 打开 `image` 的 JPEG / GIF / WebP 解码；关闭时仅保留 PNG，遇到对应格式并发出 `resource.image_codec_unavailable` |
 | `svg` | SVG 图片：`url()` 纹理和 `Image` 里的 SVG 文档，以及宿主包的只有 SVG、没有 shapes 的图标。图标按自己的几何绘制，不需要它。关闭后 SVG 图片按无法读取的文件处理并发出 `resource.image_codec_unavailable`，`usvg`、`resvg`、`tiny-skia`（约 0.8 MiB）不链接。只在 `gpu` 开启时生效 |
 | `snippet-transforms` | snippet 里的正则变换（`${1/(.*)/${1:/upcase}/}`）。关闭后 snippet 照常解析、展开、联动占位符，变换原样返回并在首次触发时发出 `runtime.snippet.transform_unavailable`；正则引擎（约 0.7 MiB）不链接 |
-| `area-layout` / `calendar` / `charts` / `controls` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `rich-text` / `terminal` / `timeline` | 按需打开对应可选组件族并再导出该族（`calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text` 同时转发到 `nana-ui-scene`；`dock` 同时带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）。未启用则该族不参与编译。历史 no-op 别名（`overlays`、`selects` 等）已删除，改用 `components` / `full` |
+| `area-layout` / `calendar` / `charts` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `reorder-list` / `rich-text` / `terminal` / `timeline` | 按需打开对应可选组件族并再导出该族（门面转发至 `nana-ui-widgets` / `nana-ui-shell`，其中 `charts`、`rich-text` 同时转发至 `nana-ui-renderer`；`reorder-list` 取代了原 `controls` 名称；`dock` 同时转发至 `nana-ui-host-desktop/dock` 并带上宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）。未启用则该族不参与编译。历史 no-op 别名（`overlays`、`selects`、`controls` 等）已删除，改用 `components` / `full` |
 | `syntax-highlighting` | `TextArea` 的 `"highlight"` presenter |
 | `no-default-app-icon` | 应用总是注册自己的图标：不链接默认图标标记，没有图标的窗口沿用平台默认。只由应用打开 |
 | `accesskit-tree` | `AccessTreeProjector` 的 TreeUpdate 投影导出，给自接平台适配器的宿主（如 Android `accesskit_android`）；`hosted` 已隐含 |
@@ -187,9 +198,9 @@ Cargo 不会因你写了 `CalendarHeatmap` 就自动打开 `calendar`。
 
 ## 应用身份、路径与诊断
 
-进程级设置走 `NanaApplication::builder(ApplicationIdentity)`：解析并发布 `ApplicationPaths`（`NanaApplication::paths()` 随处可取）。可选 `.diagnostics(DiagnosticsConfig::default())` 打开结构化诊断。然后 `.run::<P>(WindowDescriptor)`。`run_runtime` 仍可直接用。只是不设路径、不开诊断。业务不要自己拼 `./runtime/...` 或平台目录。从 `ApplicationPaths` 取逻辑位置（`runtime_resources`、`data`、`config`、`cache`、`logs`、`crash` 等）。`app_data_dir` 保留。在桌面平台的安装布局下与 `ApplicationPaths::data` 相同（便携版的 data 在 `<root>/data`）。详见 [诊断与应用路径](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagnostics.md)。
+进程级设置走 `NanaApplication::builder(ApplicationIdentity)`：解析并发布 `ApplicationPaths`（`NanaApplication::paths()` 随处可取）。可选 `.diagnostics(DiagnosticsConfig::default())` 打开结构化诊断。然后 `.run::<P>(WindowDescriptor)`。`run_runtime` 仍可直接用。只是不设路径、不开诊断。业务不要自己拼 `./runtime/...` 或平台目录。从 `ApplicationPaths` 取逻辑位置（`runtime_resources`、`data`、`config`、`cache`、`logs`、`crash` 等）。`app_data_dir` 保留。在桌面平台的安装布局下与 `ApplicationPaths::data` 相同（便携版的 data 在 `<root>/data`）。详见 [诊断与应用路径](/reference/diagnostics)。
 
-打包后的应用用 `nana_ui_platform::application_identity!` 声明身份：它会在二进制里留下身份标记。packager 与 validator 都拿它比对。开启 `packaged-resources` feature 后。调用 `.resource_packs(ResourcePackOptions)` 会读取 package manifest。并把 `.nrpack` 资源包挂载到 `nana://res/<逻辑路径>`。样式、`@font-face`、`url()` 都能直接引用。安装版和便携版里。没有显式 base 的相对 `url()` 以 `runtime_resources` 为基准。不再以 CWD 为基准。详见 [打包与分发](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/packaging.md)。
+打包后的应用用 `nana_ui_platform::application_identity!` 声明身份：它会在二进制里留下身份标记。packager 与 validator 都拿它比对。开启 `packaged-resources` feature 后。调用 `.resource_packs(ResourcePackOptions)` 会读取 package manifest。并把 `.nrpack` 资源包挂载到 `nana://res/<逻辑路径>`。样式、`@font-face`、`url()` 都能直接引用。安装版和便携版里。没有显式 base 的相对 `url()` 以 `runtime_resources` 为基准。不再以 CWD 为基准。详见 [打包与分发](/reference/packaging)。
 
 ## RuntimeProgram
 
@@ -218,7 +229,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 
 | 方法 | 职责 |
 | --- | --- |
-| `initialize` | 建程序实例；可返回要在第一帧 `update` 的消息。被调用的时刻就是启动的 `UiReady`，只建第一屏，重活交给任务，见 [两阶段启动](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/startup.md) |
+| `initialize` | 建程序实例；可返回要在第一帧 `update` 的消息。被调用的时刻就是启动的 `UiReady`，只建第一屏，重活交给任务，见 [两阶段启动](/reference/startup) |
 | `startup_takeover` | 可选；`initialize` 建的文档是否立即接管 Early Splash（默认 `Immediate`），`Deferred` 则等 `context.startup().take_over(ticket)` |
 | `startup_changed` | 可选；启动阶段变化（请求、撤回、交接完成） |
 | `with_document` / `with_document_mut` | 按 `WindowId` 在访问闭包中交出 `RuntimeDocument` |
@@ -233,7 +244,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `bind_window` | present 之后填内容 |
 | `rebuild_gpu` | 设备丢失后重绑资源 |
 | `window_event` | 窗口生命周期。系统关闭与标题栏关闭按钮都只发 `CloseRequested`，宿主不自行关窗；返回 `WindowCommand::Close(id)` 或 `exit()` 才关闭。默认实现立即关闭，需要先保存的程序可稍后再返回 |
-| 通过 `WindowHandle::set_menu_bar` 设置菜单 | 原生菜单栏；选中项用 `take_menu_activations()` 每帧 drain，见 [窗口](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#菜单栏) |
+| 通过 `WindowHandle::set_menu_bar` 设置菜单 | 原生菜单栏；选中项用 `take_menu_activations()` 每帧 drain，见 [窗口](/reference/window#菜单栏) |
 | `claim_input` | 捕获阶段，Runtime 派发之前。按键、任意按钮的指针按下和滚轮先交给它，参数 `InputProbe` 带 `event`、`pointer_hit` 与 `focused`；返回 `InputClaim::Claim` 则没有控件收到该事件（被认领按下的抬起与取消随之认领），默认 `Pass`。语义见上文「捕获阶段」 |
 | `input_event` | Runtime 派发之后的原始输入，含捕获阶段的结果。参数 `RoutedInput` 同时带 `event`、`pointer_hit`（仅指针与滚轮）和 `disposition`；已消费事件仍派发，应用快捷键应检查 `disposition.prevent_default`，`disposition.claimed` 标出被程序认领的事件 |
 | `next_wakeup` / `wake` | 与重绘无关的定时工作 |
@@ -247,6 +258,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 
 - 构建期间，`Staged` 用 `Launch::document` 回答主窗口的文档（其他窗口这时不会打开），用 `Launch::theme_mode` / `window_material_mode` / `window_background` 回答外观，消息交给 `Launch::update`。
 - `Launch::update` 返回 `LaunchUpdate::Ready(program, update)` 后，`Staged` 把动画时钟交给程序，此后**所有**钩子原样转给它；`RuntimeProgram` 以后新增的钩子也一样，应用不必逐个转发。
+- 构建期间宿主发来的窗口状态事件（指针在场、焦点、可见性、几何、窗口模式、显示器、系统外观与偏好）只在变化时发送，之后不会重发。`Staged` 保留每种的最后一条，在程序建好时按到达顺序各交给它的 `window_event` 一次。`Ready`、`CloseRequested` 与各种请求的答复不补发。
 - 启动画面：`Staged` 对宿主回答 `Deferred`；程序建好、且它自己的 `startup_takeover()` 是 `Immediate` 时，由 `Staged` 代它申请接管，宿主还没发票据就每 50 ms 再问一次，超过 `Launch::TAKEOVER_TIMEOUT`（默认 30 s）调用 `Launch::takeover_failed`（默认退出）。程序回答 `Deferred` 时自己去接管。
 - 关联函数 `gpu_backend_policy` / `startup_window_material_mode` 取最终程序的。
 
@@ -257,6 +269,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 - `turn()` 是宿主的一轮（返回 `HeadlessTurn { work: WorkCounters, did_work: bool }`）：窗口请求、排队的消息（`update`）、到期的 `wake` 与动画帧，然后每个可见窗口一帧：`prepare_window_frame`、布局、`window_frame_presented`，有消息后再 `bind_window`（单窗重绘 `present(id)` 返回 `Option<WorkCounters>`）。主窗口在第一帧后 bind 一次，相当于原生宿主里装上程序的那条消息。
 - `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒，消息归主窗口；别的窗口的消息用 `context_for(id).dispatch(..)` 发。
 - 窗口：`WindowService::create_window` 与 `WindowCommand::Open` 建虚拟窗口并调 `initialize_window`，`set_visible`、`set_size` 改它并发对应事件，`Close` 关掉它和子窗口；其余命令只进 `take_window_commands()`。文件对话框立即按 `set_file_dialog` 设的答案回 `FileDialogCompleted`，用一次后恢复为取消。
+- `cursor(id)` 返回该窗口最后向宿主服务请求的 `CursorIcon`（节点的 CSS/自定义光标、缩放手柄或文字光标）；输入还没到达该窗口时为 `None`，无头验收可直接核对用户会看到的光标。
 - `take_report()` 给出合并的重绘目标、是否要求退出，以及消息、wake、输入和窗口事件里要求重绘的次数（帧回调不计；`set_quiet_messages` 可排除逐帧到达的消息）。
 - 不画像素。`nana_ui_devtools::headless::HeadlessHost`（feature `headless-host`）在它之上加 painter 与回读：`screenshot(id, clear)` 先出一帧再画，等图片解码完，把学到的图片尺寸交回文档；另有 `accessibility`、`click`、`mouse`、`key`、`type_text`、`click_node`。
 
@@ -267,7 +280,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 - 顺序：所有窗口共用一条队列，按宿主收到的先后应用，不按窗口分组。
 - 窗口已关闭：消息照样交给 `update`，`window_id()` 仍是原窗口，但它不再有文档（`ApplicationState` 的 `windows` 里没有它）、`window_tag()` 为 `None`、`window()` 的操作返回 `WindowClosed`。宿主不丢弃它，因为「运行已结束」一类消息改的常是共享状态；也不改由别的窗口代收。只关心本窗口界面的消息，应用查不到窗口时忽略即可。
 - 消息之后的 `bind_window` 也只在发出它的窗口下一次 present 后运行；窗口已关闭则不运行。
-- 不属于某个窗口的钩子（`wake`、`notification_event`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
+- 不属于某个窗口的钩子（`wake`、`notification_event`、`launch_requested`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
 - 窗口身份就是 `WindowId`。服务分配的 id 不重复；自选 id 并重开同一 id 的程序，会在新窗口收到旧窗口晚到的消息。
 
 `ApplicationState` 透传下列钩子。`RuntimeApplication<State>` 原样转给 `RuntimeProgram`，所以透明叠加窗口、需要合成器路径的应用不必再手写一层 `RuntimeProgram`：
@@ -284,13 +297,13 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `window_event` 的 `CloseRequested`。默认回 `WindowCommand::Close(id)`；回答里不带它，窗口就留着（先确认、收到托盘），决定后再从 `update` 关 |
 
-富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](https://github.com/sena-nana/NanaUI/blob/main/docs/components/rich-text-view.md) 与 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md#富文本-span)。编辑用 [RichTextEditor](https://github.com/sena-nana/NanaUI/blob/main/docs/components/rich-text-editor.md)：工具栏调 `AppContext::rich_edit(entity, RichEditCommand)`，文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `AppContext::set_rich_presentation(node, effects, reveal)`，只是呈现，不做文本工作，只在播放期间请求帧。
+富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](/components/rich-text-view) 与 [文本引擎](/reference/text-engine#富文本-span)。编辑用 [RichTextEditor](/components/rich-text-editor)：工具栏调 `RichTextEditor::edit(&mut cx, entity, RichEditCommand)`（或 `RichTextEditor::bind(&mut cx, entity)`），文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `MutationQueue::set_glyph_presentation(node, effects, reveal)`（或 `RichTextView::presentation(...)`），只是呈现，不做文本工作，只在播放期间请求帧。
 
 `AppContext::animation_now()` 是文档的动画时钟：合成器上一次采样动画用的时间。应用自己排的呈现（打字机揭示、逐字特效的起点）读它，和合成器用同一个时钟，不用会漂移的墙钟。
 
-文档的呈现时间可以设定、播放和停住（Issue #300）：`set_presentation_playback(PresentationPlayback::Paused)` 让这一份文档停在当前帧，`seek_presentation(t)` 把布局类采样与合成器时钟一起放到 `t`，`step_presentation(interval)` 按步长推进，`Playing { rate }` 按速率播放。速率为 1 且不停住时与墙钟推进相同；输入与各种延迟仍用墙钟。引导停在某一步、无头截图对准过渡中间帧都用它。细节见 [Runtime 与 Scene 合同](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md#文档呈现时钟issue-300)。
+文档的呈现时间可以设定、播放和停住（Issue #300）：`set_presentation_playback(PresentationPlayback::Paused)` 让这一份文档停在当前帧，`seek_presentation(t)` 把布局类采样与合成器时钟一起放到 `t`，`step_presentation(interval)` 按步长推进，`Playing { rate }` 按速率播放。速率为 1 且不停住时与墙钟推进相同；输入与各种延迟仍用墙钟。引导停在某一步、无头截图对准过渡中间帧都用它。细节见 [Runtime 与 Scene 合同](/reference/runtime-scene#文档呈现时钟issue-300)。
 
-视频、图像序列和精灵帧按文档时间取帧（Issue #303）：给 `Video` 或 `GpuTextureView` 设 `media_time(Some(MediaTimeMapping::new(origin, in_point)))`，倒放与变速只改这份映射；宿主在 `prepare_window_frame` 里读 `RuntimeDocument::media_sample_requests()`，按其中的 `media_time` 发布帧，窗口侧用 `FrameBinding::prepare_media` 按半帧容差绑定。`MediaTransportBar::source(Some(node))` 让进度条显示该节点的资源时间，松手后的 `Seek` 由应用写回映射。细节见 [Runtime 与 Scene 合同](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md#按呈现时间取样的资源issue-303)。
+视频、图像序列和精灵帧按文档时间取帧（Issue #303）：给 `Video` 或 `GpuTextureView` 设 `media_time(Some(MediaTimeMapping::new(origin, in_point)))`，倒放与变速只改这份映射；宿主在 `prepare_window_frame` 里读 `RuntimeDocument::media_sample_requests()`，按其中的 `media_time` 发布帧，窗口侧用 `FrameBinding::prepare_media` 按半帧容差绑定。`MediaTransportBar::source(Some(node))` 让进度条显示该节点的资源时间，松手后的 `Seek` 由应用写回映射。细节见 [Runtime 与 Scene 合同](/reference/runtime-scene#按呈现时间取样的资源issue-303)。
 
 `RuntimeProgramUpdate.redraw` 支持 `None`、`Window(id)`、`Windows(ids)`、`All`。
 合并局部更新会保留实际窗口集合。`RuntimeRedraw::for_windows` 会排序去重。
@@ -360,7 +373,7 @@ update_component(entity, |view, _| { … }) // 改单个字段
 set_component(entity, Button::new(…))     // 整体换 props，保留交互态
 ```
 
-挂载视图是初次整页（一次 commit）。之后靠绑定定点更新。`mount` 是 keyed 子树协调。不是第二套渲染器。点击 handler 不要重新挂载一遍。细则见 [L3：用 Rust 建界面](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/l3-authoring.md)。
+挂载视图是初次整页（一次 commit）。之后靠绑定定点更新。`mount` 是 keyed 子树协调。不是第二套渲染器。点击 handler 不要重新挂载一遍。细则见 [L3：用 Rust 建界面](/reference/l3-authoring)。
 
 从应用状态整体重建一个组件时用 `set_component`。不要在 `update_component` 里写
 `*view = 新的()`：后者连运行时拥有的交互态一起覆盖。表现为刷新一下菜单就收起、
@@ -383,6 +396,14 @@ slots / overlay 组装接口。`mount` 仍用于按 key 构造并销毁缺席组
 `create_component` / `append_child` / `on` 仍是底层 primitive。
 
 对外身份是 `StableNodeId` / `Entity<V>`。不要依赖内部实体编码。
+
+### 浮动面板
+
+`FloatingPane`（视图函数 `floating_pane(rect, content)`）是可拖动、可缩放并受视口或安全区约束的独立面板。`default_rect` 接受常量或响应式 `IntoProp`，信号更新后，标题栏双击和把手 `Home` 会恢复到新的默认几何。`height_from_content(follow, min, max)` 在 `follow` 为真时让面板高度由标题栏和内容布局决定，并夹在 `min`、`max` 与当前边界留给它的空间之间；布局后的高度写回 `rect`，但不触发 `on_change`。到上限后内容区收缩，填满它的 `ScrollView` 会滚动；内容本身应使用 `flex_grow` 与 `min_height: 0`，不要写成 `height: Fill`。用户用指针或键盘拖动上下边会把该缩放把手的 `follow` 写成 `false`，取消拖动会恢复，恢复到 `default_rect` 会再次写成 `true`。`min_size` / `max_size` 仍只约束手动缩放。
+
+`header_parts(drag_handle, trailing)` 把标题栏拆成收缩到内容的拖动柄与右侧控件；两者之间的空隙默认透传指针，`header_fill_drag(true)` 会让拖动面伸到右侧控件之前，同时仍把 `trailing` 保持为独立可交互区域。磁吸默认关闭，设置 `snap_targets(IntoProp<Vec<FloatingPaneRect>>)`、`snap_threshold`（默认 10 px）、`snap_gap`（默认 12 px）、`envelope_insets` / `envelope_for_rect` 或 `on_snap_guides` 时启用，也可由 `snap_enabled` 显式开关。拖动和缩放会让外包络吸附到安全区边缘、兄弟矩形的齐边与间隔；`on_snap_guides` 在操作中给出活动的 1 px `SnapGuide`，松开或取消时传入空列表，`snap_guides_overlay(guides)` 提供对应的整舞台指针透传引导线层。
+
+`on_drag_out(area, handler)` 允许标题栏拖动把面板拖出 `area`（例如窗口范围，与 `rect` 同一坐标空间；`None` 时照常夹取）。指针第一次离开它就结束这次拖动：面板停在起点，`on_change` 收不到任何值，`handler` 收到一次 `FloatingDragOut { pointer, grab }`。配合 `WindowHandle::take_held_drag` 即可把面板拖成跟手的独立窗口。`PointerDragged` 的 `window_x` / `window_y` 给出指针在窗口里的逻辑坐标。
 
 ## 扩展控件
 
@@ -590,7 +611,7 @@ window.fetch_host = Some(shared_fetch_host(NativeFetchHost::new(policy)));
 
 ## 性能上你不用手写的
 
-挂载视图（`mount_view*`）把整棵子树收成一次 commit。mutation 提交后 Runtime 自己调度脏工作。无变更不刷帧。大列表走 `materialize_virtual_*`。GPU 换纹理升 generation。不重建布局。
+挂载视图（`mount_view*`）把整棵子树收成一次 commit。mutation 提交后 Runtime 自己调度脏工作。无变更不刷帧。大列表走 `VirtualList::materialize_retained_in`。GPU 换纹理升 generation。不重建布局。
 
 ### 图片采样
 
@@ -622,10 +643,10 @@ cx.set_image_sampling(ImageSampling::Mipmap); // Painter 里之后的 cx.image
 没写宽高的 `<img>`（`content_image`）按图片解码出的尺寸布局。只写了一边的，另一边按宽高比换算。
 尺寸到达前盒子没有面积，图片照样加载。内建宿主每帧 present 之后把新尺寸交给这个窗口的文档，
 下一帧重新布局。自接事件循环的宿主用 `SceneWgpuPainter::take_image_natural_sizes` 和
-`commit_image_natural_sizes` 做同一件事（见 [布局 · 替换内容](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md)）。
+`commit_image_natural_sizes` 做同一件事（见 [布局 · 替换内容](/reference/layout)）。
 
 HostTexture 的像素归宿主：默认仍只采样第 0 层。宿主按 `painted_extent` 准备尺寸（见
-[实时画面](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#按实际绘制像素准备内容)）。宿主自己上传了 mip 链时。在 `GpuTextureView` /
+[实时画面](/reference/gpu#按实际绘制像素准备内容)）。宿主自己上传了 mip 链时。在 `GpuTextureView` /
 `Thumbnail` / `Avatar` 上用 `.sampling(ImageSampling::Mipmap)`（`CustomRenderNode::with_sampling`）切到三线性采样。
 
 消息有两个入口。按类型选：`dispatch_program` **按 Rust 类型只保留最后一条**。适合「后一条取代前一条」的状态消息（resize、主题变了、请求重绘）。`dispatch_program_all` 按派发顺序全部送达。业务消息通常是一个 `enum`。那就是**同一个类型**。用 `dispatch_program` 会让同一帧内的两次点击塌成一次、悄悄丢掉第一次。这种情况用 `dispatch_program_all`。两者都在下一帧进入 `update`。
@@ -641,13 +662,13 @@ HostTexture 的像素归宿主：默认仍只采样第 0 层。宿主按 `painte
 ## Rust 虚拟列表和树
 
 需要真实滚动占位与屏外编辑保留时。将 List 放在 ScrollView 内。使用
-`materialize_virtual_list_retained_in`（表格用 `materialize_virtual_table_retained_in`，树用
-`materialize_virtual_tree_retained_in` 和只含展开行的 `VirtualTreeLayout`）。旧的非定位兼容入口
+`VirtualList::materialize_retained_in`（表格用 `VirtualTable::materialize_retained_in`，树用
+`VirtualTree::materialize_retained_in` 和只含展开行的 `VirtualTreeLayout`）。旧的非定位兼容入口
 `materialize_virtual_{list,table,tree}[_in]` 已删除。列表示例（`list` 已挂载，`items` 跨帧保存）：
 
 ```rust
-cx.materialize_virtual_list_retained_in(
-    list, &mut items, &layout,
+VirtualList::materialize_retained_in(
+    &mut cx, list, &mut items, &layout,
     VirtualViewport::vertical(offset, height, overscan),
     &[], // 额外业务编辑会话；焦点与 Runtime IME 自动保留
     |index| model.key_at(index),
@@ -656,8 +677,8 @@ cx.materialize_virtual_list_retained_in(
 )?;
 ```
 
-滚动驱动的窗口用 `sync_virtual_list_retained_in(scroll, list, items, layout, overscan, fingerprint, …)`
-（树/表是 `sync_virtual_tree_retained_in` / `sync_virtual_table_retained_in`）。它从
+滚动驱动的窗口用 `VirtualList::sync_retained_in(&mut cx, scroll, list, items, layout, overscan, fingerprint, …)`
+（树/表是 `VirtualTree::sync_retained_in` / `VirtualTable::sync_retained_in`）。它从
 ScrollView 读当前 `ScrollOffset` 和视口。用 `window_for`（含 overscan）判断 range。
 range、数据 fingerprint 与活动焦点/IME 状态都没变就不提交 Runtime mutation。仍走平移。
 fingerprint 由应用按 key 序列、数据版本和 retained keys 计算。同长度同 extent 的 key 重排必须改变它。
@@ -666,12 +687,12 @@ range 跨过一行才挂新行、卸旧行。焦点或 IME 失效时会立即释
 数据 key 序列、版本或 `retained_keys` 变化时更新 fingerprint 后继续调用 sync。行高或布局变化
 先更新 `layout` 再物化。封面、事件、翻页继续放在 `on_mount` / 行差集里。框架不拉图。
 
-每行要绑事件时用 `materialize_virtual_list_retained_with`（或 `sync_virtual_list_retained_with`）。
+每行要绑事件时用 `VirtualList::materialize_retained_with`（或 `VirtualList::sync_retained_with`）。
 它多收一个 `on_mount` 回调：**只**为本次新建的行调用一次（滚回已挂载的行不会重复调用）。
 在提交之后执行。可以直接 `cx.on(entity, ...)`。滚走释放的行连同 handler 一起释放。
 
 行高由内容决定（换行、`line_clamp`、展开）时不要在应用里估算字宽：用
-`VirtualListItems::measured()` 建 items。改调 `sync_virtual_list_measured_with(scroll, list, items,
+`VirtualListItems::measured()` 建 items。改调 `VirtualList::sync_measured_with(&mut cx, scroll, list, items,
 &mut layout, …)`。行容器不再被钉成 `layout` 里的高度。而是按内容排版。每次同步先从上一次布局读回
 已挂载行的真实高度写进 `layout`（`measure_anchored`）。视口顶上那一行保持不动。它上面的行量出来
 更高时。滚动偏移跟着加上差值。而不是把内容往下推。`layout` 里的值只是还没量过的行的估算。
@@ -689,13 +710,13 @@ range 跨过一行才挂新行、卸旧行。焦点或 IME 失效时会立即释
 
 ## Rust 冻结表格
 
-`materialize_virtual_table_retained_in(table, items, layout, viewport, frozen, retained_cells,
+`VirtualTable::materialize_retained_in(&mut cx, table, items, layout, viewport, frozen, retained_cells,
 row_key_at, row_index_of, column_key_at, column_index_of, build_row, build_cell)` 使用同一
 `VirtualTableLayout` 和 key 数据模型。`frozen` 按 `[列数, 行数]` 排列。`retained_cells`
 是额外保留的 `(行 key, 列 key)`。焦点及 Runtime IME 所在单元格自动保留。
 框架管理表格内容尺寸、行列绝对位置、冻结变换和冻结区域顺序。未指定单元格背景时使用
-Surface。应用维护最新两轴逆索引。数据变化调用 `materialize_virtual_table_retained_in`。
-滚动用 `sync_virtual_table_retained_in(..., overscan, fingerprint, frozen, ...)`。正文与冻结 range、
+Surface。应用维护最新两轴逆索引。数据变化调用 `VirtualTable::materialize_retained_in`。
+滚动用 `VirtualTable::sync_retained_in(&mut cx, ..., overscan, fingerprint, frozen, ...)`。正文与冻结 range、
 fingerprint 和活动焦点/IME 状态都不变时不挂/卸单元格。冻结前缀
 仍按当前偏移更新变换。不要再覆盖受管理的变换。
 离屏导航先 `reveal_cell_with_frozen`。物化、发布布局、滚动。再聚焦目标内的控件。
@@ -714,7 +735,7 @@ macOS `WKWebView`。Windows/Linux 明确不可用。`nana-ui` 没有独立的
 
 需要把网页当画面素材（直播挂件、叠加层）时用无头 `WebSurface`：
 `RuntimeProgram::web_surface_requests` 声明页面，帧交给应用自己的 sink。它不在
-UI 树里，也不是 WebView 产品壳。合同见 [GPU 参考](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#无头网页画面websurface)。
+UI 树里，也不是 WebView 产品壳。合同见 [GPU 参考](/reference/gpu#无头网页画面websurface)。
 
 
 ### 多文档布局缓存
@@ -751,7 +772,7 @@ padding。同一 `UiWorld` 交替布局多个文档时。一个文档的全量�
 如果直接将已有控件作为区域表面。使用 `WorkspaceRegionSlot::borrowed`：Workspace 仅投影区域布局和表面样式。
 控件继续持有当前输入及无障碍语义。重新装配不会恢复旧的 label、disabled 或 focusable 快照。
 `DesktopShell` 对直接借入的 ScrollView 自动选择此合同。普通结构区域保留原行为。
-创建 Workspace 后须调用 `AppContext::assemble_workspace` 建立区域轨道。再进行布局和命中索引构建。
+创建 Workspace 后须调用 `Workspace::assemble(&mut cx, workspace)` 建立区域轨道。再进行布局和命中索引构建。
 
 ### 无障碍节点的坐标
 
@@ -813,7 +834,7 @@ hosted 宿主在布局收敛后暂存无障碍变化。在成功呈现后、应�
 
 ## 窗口服务
 
-`RuntimeProgramContext::windows()` 提供线程安全的 `WindowService`。`window()` 提供当前窗口的 `WindowHandle`。窗口描述统一为 `WindowDescriptor`。只放一幅画面的窗口用 `content_aspect_ratio` 锁定客户区宽高比，框架负责拖边、最小尺寸与换比例，见 [内容宽高比](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#内容宽高比)。`ApplicationState::build` 在每扇窗口发布前执行。构建失败不显示窗口。窗口事件可在 `ApplicationState::window_event` 中观察。详见 [窗口](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#多窗口) 的完成语义、embedded 接口和迁移说明。
+`RuntimeProgramContext::windows()` 提供线程安全的 `WindowService`。`window()` 提供当前窗口的 `WindowHandle`。窗口描述统一为 `WindowDescriptor`。只放一幅画面的窗口用 `content_aspect_ratio` 锁定客户区宽高比，框架负责拖边、最小尺寸与换比例，见 [内容宽高比](/reference/window#内容宽高比)。`ApplicationState::build` 在每扇窗口发布前执行。构建失败不显示窗口。窗口事件可在 `ApplicationState::window_event` 中观察。详见 [窗口](/reference/window#多窗口) 的完成语义、embedded 接口和迁移说明。
 
 ### 按种类认领窗口（`WindowRegistry`）
 

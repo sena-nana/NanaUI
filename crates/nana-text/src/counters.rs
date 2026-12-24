@@ -10,68 +10,106 @@
 //! nothing still spent: how many candidates were skipped on revision alone,
 //! and whether anything was cloned, hashed or looked up anyway.
 
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextWorkCounters {
     /// Text nodes the pass looked at, including ones it skipped as unchanged.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub text_nodes_considered: usize,
     /// Of those, the ones that actually reached the shaper.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub text_nodes_shaped: usize,
     /// `None` until a shape cache is consulted.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub shape_cache_hits: Option<usize>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub shape_cache_misses: Option<usize>,
     /// `None` until a layout cache is consulted.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub layout_cache_hits: Option<usize>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub layout_cache_misses: Option<usize>,
     /// Glyphs an engine resolved to a glyph id this pass. `None` until an
     /// engine that resolves glyphs records it.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub glyphs_resolved: Option<usize>,
     /// Considered nodes whose content, style, constraint and font revisions
     /// all matched the layout they already hold, decided before any text was
     /// read. Their per-node cost is independent of the text's length.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub text_nodes_revision_skipped: usize,
     /// Text strings copied to build a source. Zero on a pass that only skips.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub text_source_clones: usize,
     /// Text bytes fed to a content hash. A source hashes once per revision.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub text_bytes_hashed: usize,
     /// Shape cache lookups (hits plus misses).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub shape_cache_lookups: usize,
     /// Layout cache lookups (hits plus misses).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub layout_cache_lookups: usize,
     /// Layouts built rather than answered by the layout cache.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub layouts_created: usize,
     /// Of [`Self::layouts_created`], the ones laid out from shaped runs that
     /// were already cached: a constraint change, not new text.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub constraint_only_relayouts: usize,
     /// Break or adjustment opportunities the CJK line decision looked at
     /// (Issue #211), and the keep-versus-break comparisons it made.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub line_opportunities_considered: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub line_break_comparisons: usize,
     /// The widest beam a pretty paragraph held.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub line_beam_states: usize,
     /// Pretty paragraphs whose beam ran out of budget.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub line_budget_fallbacks: usize,
     /// Nodes that ended the pass holding the same layout they started with.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub text_layouts_reused: usize,
     /// #59: layouts that asked for a vertical writing mode and were laid out
     /// horizontally, because this engine has no glyph orientation.
@@ -80,42 +118,78 @@ pub struct TextWorkCounters {
     /// as if they were vertical ones would be the worse answer — but it is
     /// silent on screen, so it has to be loud in the counters. `> 0` means a
     /// document asked for something the engine does not implement yet.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub vertical_writing_fallbacks: usize,
     /// #96: edits that changed committed editable text.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub editable_mutations: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub editable_bytes_inserted: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub editable_bytes_deleted: usize,
     /// Selection changes that left a collapsed caret, with no text change.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub caret_only_updates: usize,
     /// Selection changes that left a non-empty selection, with no text change.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub selection_only_updates: usize,
     /// Preedit starts, changes and ends.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub composition_updates: usize,
     /// Editor paragraphs laid out again after an edit or composition change
     /// whose shaping missed the cache.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub paragraphs_reshaped_from_edit: usize,
     /// Editor paragraphs laid out again after an edit or composition change.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub paragraphs_relayout_from_edit: usize,
     /// Points resolved to a text position against retained editor geometry.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub hit_test_queries: usize,
     /// Carets placed against retained editor geometry.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub caret_geometry_queries: usize,
     /// Bytes of editor text compared to learn whether retained editor
     /// geometry still lays it out (Issue #182). A host that names its text by
     /// stamp answers that without looking at a byte, so a caret move, a click
     /// or a probe of unchanged text keeps this at zero.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "is_zero")
+    )]
     pub editor_text_bytes_compared: usize,
 }
 
@@ -186,6 +260,7 @@ impl TextWorkCounters {
 
 /// The #95 fields are left out of a serialized record while zero, so a
 /// recorded golden from a pass that never produced them keeps its shape.
+#[cfg(any(test, feature = "parity"))]
 fn is_zero(value: &usize) -> bool {
     *value == 0
 }

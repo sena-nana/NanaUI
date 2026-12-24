@@ -12,21 +12,26 @@
 
 ## 职责与所有权边界
 
-```text
-应用（Application）
-  ├─ 业务状态、配置存储、鉴权与导航路由
-  ├─ 每个 Region / Dock 窗格 / AreaLayout 区域内展示的具体内容
-  ├─ 当前帧着色器或视口渲染到哪张纹理
-  └─ 窗口与 Dock 布局恢复：可由应用自管，或通过 persist_key 交给框架的 ViewStateStore（物理后端由宿主注入）
-
-NanaUI（Runtime + Scene + Painter）
-  ├─ 控件语义、组装与交互状态
-  ├─ 布局求解、滚动、命中测试、焦点链、IME 与无障碍增量投影
-  └─ 将脏节点抽取为 UiScene，并由 SceneWgpuPainter 画进宿主的 Surface
-
-nana-window（平台原生边界）
-  ├─ 系统材质（Vibrancy / Mica / Acrylic）、标题栏拖拽与客户区 chrome
-  └─ 隔离原始窗口句柄（HWND / NSWindow），普通控件永远拿不到原生句柄
+```mermaid
+flowchart LR
+  subgraph App["应用：业务与内容"]
+    State["业务状态、配置、导航路由"]
+    Content["Region / Dock / AreaLayout 内的内容"]
+    Producer["实时画面的纹理生产者"]
+  end
+  subgraph Framework["NanaUI：语义、布局与绘制"]
+    Runtime["UiWorld<br/>控件语义、布局、命中、焦点、IME、无障碍"]
+    Scene["UiScene<br/>纯数据绘制图与 FramePlan"]
+    Painter["SceneWgpuPainter<br/>录制宿主帧"]
+  end
+  subgraph Native["平台原生边界"]
+    Window["nana-window<br/>材质、标题栏、缩放、IME"]
+  end
+  State --> Runtime
+  Content --> Runtime
+  Producer --> Painter
+  Runtime --> Scene --> Painter
+  Window --> Painter
 ```
 
 `Workspace`、`Dock`、`AreaLayout` 与 `Settings` 提供桌面壳层的可复用骨架（区域、分隔条、折叠、页签），而每个区域里放什么文档、资源列表或预览视口，始终由你的应用决定。
@@ -53,25 +58,34 @@ scene_gpu_renderers / scene_resource_producers
 
 ## 一帧的执行顺序
 
-![NanaUI 的一帧 8 步时序](../assets/diagrams/frame-lifecycle.zh-CN.svg)
-
 在 `run_runtime`（即默认选项的 `run_runtime_with`）中，每一扇需要重绘的窗口按以下 8 步顺序推进：
 
-```text
-1. 消化 dispatch_program 消息  → RuntimeProgram::update
-2. prepare_window_frame        → 应用准备好本帧要采样的最新纹理
-3. RuntimeDocument::flush      → 样式、文本整形、布局、命中索引、无障碍与 Scene 增量抽取
-4. 获取 Surface + 外部资源生产  → 编译 FramePlan，共用同一宿主 encoder（失败则整帧丢弃并回滚）
-5. SceneWgpuPainter::paint_target → 按文档顺序将可见图元录制进目标
-6. queue.submit + present      → 每个目标一次提交并上屏
-7. window_frame_presented      → 此时才可安全释放上一帧退役的纹理
-8. bind_window                 → 按需为新就绪窗口绑定后续内容
+```mermaid
+sequenceDiagram
+  participant App as 应用
+  participant Host as 宿主调度
+  participant Doc as RuntimeDocument
+  participant GPU as FrameContext / Surface
+  Host->>App: update 与 prepare_window_frame
+  Host->>Doc: flush
+  Doc-->>Host: UiScene 增量与 FramePlan 输入
+  Host->>GPU: 录制外部资源与界面，单次 submit
+  GPU-->>Host: present 完成
+  Host->>App: window_frame_presented / bind_window
 ```
 
 - **无变更不空刷**：当树没有变化时，`flush` 是微秒级空转，宿主不会空刷帧。静态窗口保持 `FrameDemand::OnDemand`。
 - **唤醒通道分离**：动画、实时 GPU 画面与普通 UI 变更的唤醒彼此独立。一块实时纹理更新（通过 `HostTextureRegistry::slot` 返回的 `TextureSlot` 通知引用它的窗口）或一条合成器动画推进，不会迫使整棵 `UiWorld` 重新跑样式与布局。窗口在自己这一帧的 `prepare_window_frame` 里把生产者的新帧绑进槽位时，这次槽位通知由正在画的这一帧消化，一帧生产者画面只呈现一次；开始编码之后才换的槽位照常再唤醒一次。
 - **遮挡与零尺寸窗口**：当窗口被最小化、遮挡或尺寸为 0 时，宿主仍按程序声明的 `FrameDemand` 调用 `prepare_window_frame`（当尺寸可画时仍编码离屏 producer），但跳过 UI `flush`、不获取 Surface、不 `present`，也不调用 `window_frame_presented`。
 - **应用不手写布局**：`flush` 内部统一调用宿主的 `NanaTextShaper` 与 `RuntimeLayoutEngine`，应用切勿自行跑第二套布局或往树里硬塞像素坐标。对外公开身份只有 `DocumentId`、`StableNodeId` 和类型化的 `Entity<V>`。
+
+### 局部重绘的坐标成本
+
+一次布局移动可以只更新子树根的局部位置。后代保留原有图元，之后重绘时须按当前布局坐标系求出页面位置。即使根移回原处，Scene 也不能假设所有旧记录都已重新提取。增量更新暂时取走旧投影表，在写完所有记录之后，图元重建用本轮共享的临时表按需解析位置。更新结束时，Scene 按实际变更保留或作废旧投影。
+
+对深度限制内的无环布局链，页面坐标系取节点局部坐标，文档原点为零。以父级或指定块为坐标系的节点，逐轴把局部偏移加到该坐标系的页面原点上。若引用缺失，则使用提取时的页面坐标。按链长归纳，回溯时每一步的输入和浮点加法顺序都与逐项查询相同。本轮缓存只记录经完整合法链验证的绝对坐标，并记录它到稳定锚点的深度。越过深度上限、遇到环或复用一个会让本次总深度越界的缓存时，查询丢弃本轮临时项并执行原有逐项回退，因此结果不依赖查询顺序。完整投影保留自己的截断和环处理约定。
+
+设本轮临时表收到 Q 次位置查询，共访问 U 个不同的布局记录。每个新记录最多入栈、出栈各一次，完成后再查只需读表。散列表操作均摊期望常数时间时，求这些坐标的期望时间为 O(Q + U)，临时空间为 O(U)。过去在旧投影暂时移出时请求全表，至少要枚举全部 N 个节点和 P 个图元，耗时下界为 Ω(N + P)。上述改进只约束坐标解析。重新布局、裁剪、首次可见性查询和 GPU 绘制各有独立成本。
 
 ## 动画与呈现分离（Motion IR）
 
@@ -99,7 +113,7 @@ scene_gpu_renderers / scene_resource_producers
 
 ## 实时画面如何挂入树中
 
-默认产品路径是将实时画面渲染到可采样纹理，在树上挂载 `GpuTextureView`，并使用**同一个字符串槽位名**在 `host_textures()` 中登记。多层画面只需挂载相邻的多张 `GpuTextureView`；`Video` 同样走 `video:{id}` 宿主纹理槽（有槽位时不叠加 poster）。更换纹理尺寸或对象时递增 `generation` 即可，切勿销毁重建 Runtime 节点。
+默认产品路径是将实时画面渲染到可采样纹理，在树上挂载 `GpuTextureView`，并使用**同一个字符串槽位名**在 `host_textures()` 中登记。多层画面只需挂载相邻的多张 `GpuTextureView`；`Video` 同样走 `video:{id}` 宿主纹理槽（有槽位时不叠加 poster）。纹理内容或对象变化时替换或失效该槽位即可，切勿销毁重建 Runtime 节点。
 
 只有在完全没有中间纹理、必须直接画进当前 UI 渲染通道时，才使用 `GpuView`（以 `u64` 槽位号匹配已注册的 `SceneGpuRenderer`，不同于 `HostTextureRegistry` 的字符串键）。详细接入规范见 [实时画面](gpu.md)。
 
@@ -110,7 +124,7 @@ Rust 声明式视图 / create_component ──┐
 .vue 方言（构建期编译成 Rust）      ─┴─► Style Model ─► UiWorld ─► UiScene ─► SceneWgpuPainter
 ```
 
-Rust 控件、`view!` 与 `.vue` 方言写出的界面，全部写入同一套 Style Model（Tokens + Semantics + Layout）并汇入同一棵 `UiWorld`。全框架只有一个 CSS 引擎 `nana-ui-css`：`.vue` 编译器、Rust `view!` 的 `<style>`、`stylesheet!` 与 `css!` 在构建时调用它并编译为 Style Model 补丁数据。
+Rust 控件、`view!` 与 `.vue` 方言写出的界面，全部写入同一套 Style Model（Tokens + Semantics + Layout）并汇入同一棵 `UiWorld`。全框架只有一个 CSS 引擎 `nana-ui-css`：`.vue` 编译器、Rust `view!` 的 `<style>`、`stylesheet!` 与 `css!` 在构建时调用它并编译为 Style Model 补丁数据；只有宿主自行链接的 `nana-ui-template` 会在运行时调用它，用来装载插件或用户提供的模板。
 
 NanaUI **没有整窗 WebView 壳**。若业务确实需要在窗口局部嵌入真实网页，只能使用显式的宿主原生例外 `runtime::BrowserView`（Runtime 节点负责布局、无障碍与生命周期，宿主管理原生 `WKWebView` 子视图，当前仅支持 macOS，且不进入离屏截图）。
 

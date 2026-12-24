@@ -5,6 +5,220 @@ use super::*;
 use crate::world::page_origins::DIRECT_DEPTH;
 
 impl UiWorld {
+    /// Apply exact origin-only runs to already-proven plain hit entries.
+    /// Returns the members handled here so the caller can omit them from the
+    /// generic dirty rebuild. `origin_only` is ascending and duplicate-free:
+    /// the frame's move-only evidence, which the member checks binary-search.
+    #[doc(hidden)]
+    pub fn apply_hit_origin_runs(
+        &mut self,
+        document: DocumentId,
+        runs: &[nana_ui_scene_ir::ExtractedMoveRun],
+        origin_only: &[StableNodeId],
+    ) -> Vec<StableNodeId> {
+        struct Batch<'a> {
+            run: &'a nana_ui_scene_ir::ExtractedMoveRun,
+            deltas: Vec<[f32; 2]>,
+        }
+        let mut conflicting = std::collections::HashSet::<u64>::new();
+        if runs.len() > 1 {
+            let mut members_by_id =
+                std::collections::HashMap::<u64, std::sync::Arc<[StableNodeId]>>::new();
+            let mut owner = std::collections::HashMap::<StableNodeId, u64>::new();
+            for run in runs {
+                if let Some(previous) = members_by_id.get(&run.id) {
+                    if *previous != run.members {
+                        conflicting.insert(run.id);
+                    }
+                } else {
+                    members_by_id.insert(run.id, std::sync::Arc::clone(&run.members));
+                }
+                for &member in run.members.iter() {
+                    if let Some(&previous) = owner.get(&member)
+                        && previous != run.id
+                    {
+                        conflicting.insert(previous);
+                        conflicting.insert(run.id);
+                    } else {
+                        owner.insert(member, run.id);
+                    }
+                }
+            }
+        }
+        let mut batches: Vec<Batch<'_>> = Vec::new();
+        for run in runs {
+            if conflicting.contains(&run.id) {
+                continue;
+            }
+            if let Some(batch) = batches
+                .iter_mut()
+                .find(|batch| batch.run.id == run.id && batch.run.members == run.members)
+            {
+                batch.deltas.push(run.delta);
+            } else {
+                batches.push(Batch {
+                    run,
+                    deltas: vec![run.delta],
+                });
+            }
+        }
+        let apply_deltas = |mut origin: [f32; 2], deltas: &[[f32; 2]]| {
+            for &delta in deltas {
+                origin[0] += delta[0];
+                origin[1] += delta[1];
+            }
+            origin
+        };
+        let mut handled = Vec::new();
+        for batch in batches {
+            let run = batch.run;
+            if run.members.len() < 4 || !members_all_in_origin_only(&run.members, origin_only) {
+                continue;
+            }
+            let known = self
+                .hit_index
+                .hit_test_index
+                .get(&document)
+                .and_then(|index| index.origin_runs.get(&run.id))
+                .is_some_and(|held| held.members == run.members);
+            if !known {
+                let mut parent = None;
+                let mut valid = true;
+                let Some(index) = self.hit_index.hit_test_index.get(&document) else {
+                    continue;
+                };
+                let mut seen = crate::NodeSet::default();
+                for &member in run.members.iter() {
+                    if !seen.insert(member) {
+                        valid = false;
+                        break;
+                    }
+                    let Some(hit) = index.entries.get(&member) else {
+                        valid = false;
+                        break;
+                    };
+                    let Some(current) = self.plain_hit_origin_of(member, hit) else {
+                        valid = false;
+                        break;
+                    };
+                    let expected = apply_deltas(hit.entry.origin, &batch.deltas);
+                    let Some(hit_parent) = hit.parent else {
+                        valid = false;
+                        break;
+                    };
+                    if expected.map(f32::to_bits) != current.map(f32::to_bits)
+                        || parent.is_some_and(|parent| parent != hit_parent)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    parent = Some(hit_parent);
+                }
+                let Some(_parent) = parent.filter(|_| valid) else {
+                    if let Some(index) = self.hit_index.hit_test_index.get_mut(&document) {
+                        index.remove_origin_run(run.id);
+                    }
+                    continue;
+                };
+                let Some(index) = self.hit_index.hit_test_index.get_mut(&document) else {
+                    continue;
+                };
+                index.origin_runs.insert(
+                    run.id,
+                    HitOriginRun {
+                        members: std::sync::Arc::clone(&run.members),
+                    },
+                );
+            }
+            let Some(index) = self.hit_index.hit_test_index.get_mut(&document) else {
+                continue;
+            };
+            if run
+                .members
+                .iter()
+                .any(|member| !index.entries.contains_key(member))
+            {
+                index.remove_origin_run(run.id);
+                continue;
+            }
+            for &member in run.members.iter() {
+                let hit = index.entries.get_mut(&member).expect("checked members");
+                hit.entry.origin = apply_deltas(hit.entry.origin, &batch.deltas);
+                hit.origin_run = Some(run.id);
+            }
+            index.refresh_shifted_bounds(&run.members);
+            handled.extend(run.members.iter().copied());
+        }
+        if !handled.is_empty() {
+            if !handled.is_sorted() {
+                handled.sort_unstable();
+            }
+            handled.dedup();
+            self.bump_last_counters(|counters| {
+                counters.hit_test_entries_moved = counters
+                    .hit_test_entries_moved
+                    .saturating_add(handled.len());
+            });
+        }
+        handled
+    }
+
+    /// Forget cached run eligibility when ordinary hit work touched one of
+    /// its members. Structural changes clear runs at the patch site.
+    #[doc(hidden)]
+    pub fn prune_hit_origin_runs(&mut self, document: DocumentId, dirty: &[StableNodeId]) {
+        if dirty.is_empty() {
+            return;
+        }
+        let Some(index) = self.hit_index.hit_test_index.get_mut(&document) else {
+            return;
+        };
+        let mut stale = Vec::new();
+        for &id in dirty {
+            if let Some(run) = index.entries.get(&id).and_then(|hit| hit.origin_run)
+                && index.origin_runs.contains_key(&run)
+            {
+                stale.push(run);
+            }
+        }
+        if !stale.is_empty() {
+            stale.sort_unstable();
+            stale.dedup();
+            for id in stale {
+                index.remove_origin_run(id);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hit_origin_run_count(&self, document: DocumentId) -> usize {
+        self.hit_index
+            .hit_test_index
+            .get(&document)
+            .map_or(0, |index| index.origin_runs.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hit_origin_run_parent(
+        &self,
+        document: DocumentId,
+        id: u64,
+    ) -> Option<StableNodeId> {
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        let run = index.origin_runs.get(&id)?;
+        let first = *run.members.first()?;
+        index.entries.get(&first).and_then(|hit| hit.parent)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_moved_hit_entries_for_test(
+        &self,
+        document: DocumentId,
+        moved: &[StableNodeId],
+    ) {
+        self.check_moved_hit_entries(document, moved);
+    }
+
     /// `id`'s entry built again on its own, when it hands its children what
     /// the one held does: the same transform and scroll, no perspective or
     /// 3D context, over the same children, from its tree parent. Such an
@@ -28,6 +242,59 @@ impl UiWorld {
     /// rounding: the held one stays, with the clips taken with it, so that
     /// what the entry holds keeps the space it was built in.
     pub(super) fn rebuilt_hit_entry_in_place(
+        &self,
+        document: DocumentId,
+        id: StableNodeId,
+        scrolled: bool,
+        skips: &mut ShiftSkips,
+    ) -> Option<HitEntry> {
+        let fresh = self.rebuilt_hit_entry(document, id, scrolled, skips)?;
+        let held = &self.hit_index.hit_test_index[&document].entries[&id].entry;
+        Arc::ptr_eq(&fresh.source_children, &held.source_children).then_some(fresh)
+    }
+
+    /// The children to build under `id`, whose child list changed and whose
+    /// entry [`Self::rebuilt_hit_entry`] built again: those without an entry.
+    /// `None` when the ones it holds are not all still its own, or when
+    /// taking the new ones in one at a time costs more than the whole branch.
+    fn hit_children_to_add(
+        &self,
+        document: DocumentId,
+        id: StableNodeId,
+        fresh: &HitEntry,
+    ) -> Option<Vec<StableNodeId>> {
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        let held = &index.entries.get(&id)?.children;
+        if held
+            .iter()
+            .flatten()
+            .any(|&child| self.parent_id(child) != Some(id))
+        {
+            return None;
+        }
+        let mut added = Vec::new();
+        for &child in fresh.source_children.iter() {
+            match index.entries.get(&child) {
+                Some(hit) if hit.parent == Some(id) => {}
+                // Hangs from the viewport, from a clip parent or still from
+                // the parent it left.
+                Some(_) => return None,
+                None if self.node_has_hit_box(child) => {
+                    if added.len() == MAX_ADDED_HIT_CHILDREN {
+                        return None;
+                    }
+                    added.push(child);
+                }
+                None => {}
+            }
+        }
+        Some(added)
+    }
+
+    /// [`Self::rebuilt_hit_entry_in_place`], whatever became of the child
+    /// list: an entry whose children differ hands the ones it keeps what it
+    /// handed them.
+    fn rebuilt_hit_entry(
         &self,
         document: DocumentId,
         id: StableNodeId,
@@ -119,7 +386,6 @@ impl UiWorld {
             || fresh.local_children != held.local_children
             || (!held.local_children && fresh.transform != held.transform)
             || fresh.scroll != held.scroll
-            || !Arc::ptr_eq(&fresh.source_children, &held.source_children)
             || fresh.z_index != held.z_index
             || fresh.stacking != held.stacking
             || self
@@ -148,6 +414,7 @@ impl UiWorld {
             return Vec::new();
         };
         let mut touched: Vec<StableNodeId> = Vec::with_capacity(rebuilt.len());
+        let mut invalidated_runs = Vec::new();
         let mut moved = 0usize;
         let built = rebuilt.len();
         for (id, mut entry) in rebuilt {
@@ -158,12 +425,18 @@ impl UiWorld {
                 if entry.pinned {
                     index.pinned.insert(id);
                 }
+                if let Some(run) = hit.origin_run.take() {
+                    invalidated_runs.push(run);
+                }
                 entry.children = std::mem::take(&mut hit.entry.children);
                 hit.entry = entry;
                 touched.push(id);
             }
         }
-        index.refresh_bounds_of(&touched);
+        for run in invalidated_runs {
+            index.remove_origin_run(run);
+        }
+        index.refresh_shifted_bounds(&touched);
         self.bump_last_counters(|counters| counters.hit_test_entries_moved += moved);
         self.record_hit_test_nodes_built(built);
         touched
@@ -214,13 +487,24 @@ impl UiWorld {
         document: DocumentId,
         dirty: &[StableNodeId],
     ) -> bool {
+        self.rebuild_hit_test_scoped_origin_only(document, dirty, None)
+    }
+
+    /// `origin_only`, when given, is ascending and duplicate-free.
+    #[doc(hidden)]
+    pub fn rebuild_hit_test_scoped_origin_only(
+        &mut self,
+        document: DocumentId,
+        dirty: &[StableNodeId],
+        origin_only: Option<&[StableNodeId]>,
+    ) -> bool {
         // Styles stay as they are while the index is patched: the pointer
         // events each deep node uses are remembered for the whole rebuild.
         let previous = self
             .hit_index
             .pointer_events_memo
             .replace(Some(NodeMap::default()));
-        let rebuilt = self.rebuild_hit_test_scoped_remembering(document, dirty);
+        let rebuilt = self.rebuild_hit_test_scoped_remembering(document, dirty, origin_only);
         self.hit_index.pointer_events_memo.replace(previous);
         rebuilt
     }
@@ -229,6 +513,7 @@ impl UiWorld {
         &mut self,
         document: DocumentId,
         dirty: &[StableNodeId],
+        origin_only: Option<&[StableNodeId]>,
     ) -> bool {
         if dirty.is_empty() {
             return true;
@@ -237,19 +522,93 @@ impl UiWorld {
             return false;
         }
         // An entry that hands its children what it handed them is built
-        // again on its own, in place; the rest patch the subtrees over them. Entries below a dirty one keep theirs,
-        // being in their own boxes' coordinates, but for the pinned.
+        // again on its own, in place; the rest patch the subtrees over them.
+        // Entries below a dirty one keep theirs, being in their own boxes'
+        // coordinates, but for the pinned. One whose child list changed
+        // keeps the children it had and has the new ones built.
         let mut rest = self.pinned_hit_entries_under(document, dirty);
         let mut rebuilt = Vec::new();
+        let mut shifted = Vec::new();
+        // Entries whose child list changed around children they keep.
+        let mut relisted = Vec::new();
+        let dirty_ancestors: crate::NodeSet = dirty.iter().copied().collect();
+        let plain_origins: crate::NodeMap<[f32; 2]> = dirty
+            .iter()
+            .filter(|id| {
+                origin_only.is_some_and(|origin_only| origin_only.binary_search(id).is_ok())
+            })
+            .filter_map(|&id| {
+                self.plain_hit_origin_for_move(document, id)
+                    .map(|origin| (id, origin))
+            })
+            .collect();
+        let mut in_place = crate::NodeSet::default();
         let mut skips = ShiftSkips::default();
+        // Rebuilding a node in place preserves its children's handed space.
         for &id in dirty {
-            if let Some(entry) = self.rebuilt_hit_entry_in_place(document, id, false, &mut skips) {
+            if plain_origins.contains_key(&id) {
+                continue;
+            }
+            let Some(entry) = self.rebuilt_hit_entry(document, id, false, &mut skips) else {
+                rest.push(id);
+                continue;
+            };
+            let same_children = Arc::ptr_eq(
+                &entry.source_children,
+                &self.hit_index.hit_test_index[&document].entries[&id]
+                    .entry
+                    .source_children,
+            );
+            if !same_children {
+                let Some(added) = self.hit_children_to_add(document, id, &entry) else {
+                    rest.push(id);
+                    continue;
+                };
+                rest.extend(added);
+                relisted.push(id);
+            }
+            in_place.insert(id);
+            rebuilt.push((id, entry));
+        }
+        // What a patched subtree builds: every entry under its root. A child
+        // added to or taken from a long list patches the list, and moves each
+        // child after it; those are not built here to be built again there.
+        let patched: crate::NodeSet = rest.iter().copied().collect();
+        for &id in dirty {
+            let Some(&origin) = plain_origins.get(&id) else {
+                continue;
+            };
+            let mut ancestors_safe = true;
+            let mut covered = false;
+            for ancestor in std::iter::successors(self.parent_id(id), |&at| self.parent_id(at)) {
+                if patched.contains(&ancestor) {
+                    covered = true;
+                    break;
+                }
+                ancestors_safe &= !dirty_ancestors.contains(&ancestor)
+                    || in_place.contains(&ancestor)
+                    || plain_origins.contains_key(&ancestor);
+            }
+            if covered {
+                continue;
+            }
+            if ancestors_safe {
+                shifted.push((id, origin));
+            } else if let Some(entry) =
+                self.rebuilt_hit_entry_in_place(document, id, false, &mut skips)
+            {
                 rebuilt.push((id, entry));
             } else {
                 rest.push(id);
             }
         }
+        self.replace_shifted_hit_origins(document, &shifted);
         let _replaced = self.replace_hit_entries_in_place(document, rebuilt);
+        if let Some(index) = self.hit_index.hit_test_index.get_mut(&document) {
+            for &id in &relisted {
+                index.relist_children(id);
+            }
+        }
         let Some(roots) = self.minimal_hit_patch_roots(document, &rest) else {
             return false;
         };
@@ -257,6 +616,15 @@ impl UiWorld {
             if !self.patch_hit_subtree(document, root) {
                 return false;
             }
+        }
+        if !relisted.is_empty() {
+            // A child gone may have been a region of the window.
+            self.hit_index.region_epoch = self.hit_index.region_epoch.wrapping_add(1);
+        }
+        if !(rest.is_empty() && relisted.is_empty())
+            && let Some(index) = self.hit_index.hit_test_index.get_mut(&document)
+        {
+            index.origin_runs.clear();
         }
         // Each entry of `dirty` and the pinned ones was built again, in
         // place or under a patched root.
@@ -279,4 +647,105 @@ impl UiWorld {
         self.audit_hit_eligibility("scoped rebuild");
         true
     }
+
+    /// The new parent-relative origin of an untouched plain entry. Its
+    /// style, clips, pointer policy, transform and stacking are all part of
+    /// the held entry and the system work proved no other dirty reason.
+    fn plain_hit_origin_for_move(
+        &self,
+        document: DocumentId,
+        id: StableNodeId,
+    ) -> Option<[f32; 2]> {
+        let hit = self
+            .hit_index
+            .hit_test_index
+            .get(&document)?
+            .entries
+            .get(&id)?;
+        self.plain_hit_origin_of(id, hit)
+    }
+
+    fn plain_hit_origin_of(&self, id: StableNodeId, hit: &IndexedHit) -> Option<[f32; 2]> {
+        let entry = &hit.entry;
+        if entry.escaped
+            || entry.pinned
+            || entry.persp != [0.0, 0.0]
+            || entry.transform != IDENTITY_AFFINE
+            || entry.local_children
+            || entry.scroll != [0.0, 0.0]
+            || !entry.self_clips.is_empty()
+            || !entry.child_clips.is_empty()
+            || !entry.path_clips.is_empty()
+            || entry.menu.is_some()
+            || entry.painter.is_some()
+            || entry.z_index != 0
+            || hit.parent != self.parent_id(id)
+        {
+            return None;
+        }
+        if self.nodes.layout_frame(id) != crate::LayoutFrame::Parent || hit.parent.is_none() {
+            return None;
+        }
+        let layout = self.nodes.local_layout(id);
+        Some([layout.x, layout.y])
+    }
+
+    fn replace_shifted_hit_origins(
+        &mut self,
+        document: DocumentId,
+        shifted: &[(StableNodeId, [f32; 2])],
+    ) {
+        if shifted.is_empty() {
+            return;
+        }
+        let Some(index) = self.hit_index.hit_test_index.get_mut(&document) else {
+            return;
+        };
+        let mut touched = Vec::with_capacity(shifted.len());
+        for &(id, origin) in shifted {
+            if let Some(hit) = index.entries.get_mut(&id) {
+                hit.entry.origin = origin;
+                touched.push(id);
+            }
+        }
+        index.refresh_shifted_bounds(&touched);
+        self.bump_last_counters(|counters| {
+            counters.hit_test_entries_moved = counters
+                .hit_test_entries_moved
+                .saturating_add(touched.len());
+        });
+    }
+}
+
+/// Most children one entry takes in one at a time. Each sorts and indexes the
+/// whole list again, at about a tenth of what building the list takes.
+const MAX_ADDED_HIT_CHILDREN: usize = 8;
+
+/// Whether every member is in the ascending, duplicate-free `origin_only`
+/// list. Consecutive sibling runs are usually ascending too, so walk both
+/// lists together; unsorted run members keep the binary-search fallback.
+fn members_all_in_origin_only(members: &[StableNodeId], origin_only: &[StableNodeId]) -> bool {
+    if members.len() > origin_only.len() {
+        return false;
+    }
+    if !members.is_sorted() {
+        return members
+            .iter()
+            .all(|member| origin_only.binary_search(member).is_ok());
+    }
+    let Some(first) = members.first() else {
+        return true;
+    };
+    let Ok(mut origin) = origin_only.binary_search(first) else {
+        return false;
+    };
+    for &member in members {
+        while origin < origin_only.len() && origin_only[origin] < member {
+            origin += 1;
+        }
+        if origin_only.get(origin) != Some(&member) {
+            return false;
+        }
+    }
+    true
 }

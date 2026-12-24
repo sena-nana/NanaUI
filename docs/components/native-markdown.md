@@ -4,6 +4,18 @@
 
 控件表里没有 `<NativeMarkdown>`。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["NativeMarkdown"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 `NativeMarkdown::new()` 是空文档。
@@ -48,7 +60,7 @@ widget(NativeMarkdown::from_source("# 说明\n\n一段正文。"))
 
 ## 图和公式
 
-mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生图表引擎（见 [原生图表引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagram-engine.md)），颜色跟随主题。
+mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生图表引擎（见 [原生图表引擎](/reference/diagram-engine)），颜色跟随主题。
 
 两种围栏还各给出一个 presenter 槽，带着源码。`MERMAID_PRESENTER` 是 `"mermaid"`，`MATH_PRESENTER` 是 `"math"`。宿主要换成自己的呈现，可以按这个身份接管；图表的槽还带无障碍名称与描述。
 
@@ -60,7 +72,9 @@ mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生
 
 带语言的代码围栏交给一个已登记的 `TextPresenter` 着色，默认找 `HIGHLIGHT_PRESENTER`（`"highlight"`）。`code_presenter(name)` 换成别的名字。presenter 拿到围栏正文和带语言的 `HighlightRequest`，返回字节区间的 `TextSpan`，每段按主题角色上色，换主题跟着变。越界、重叠或不在字符边界上的区间会被裁掉。没有登记对应 presenter 时，围栏保持单色；之后再登记，下一次绘制就上色。需要替换已登记的名字（例如全局接管 `"highlight"`）时，用 `AppContext::replace_presenter`（或 `UiWorld::replace_presenter`）。
 
-核心运行时不绑定语法库。应用可以用 `TextPresenterFn::new(name, |text, request| spans)` 把自己的高亮函数包成 presenter，用 `AppContext::register_presenter` 登记。打开 `syntax-highlighting` 特性时，`AppContext::new` 已经装好基于 syntect 的 `HighlightPresentation`，围栏直接上色。
+核心运行时不绑定语法库。应用可以用 `TextPresenterFn::new(name, |text, request| spans)` 把自己的高亮函数包成 presenter，用 `AppContext::register_presenter` 登记。打开 `syntax-highlighting` 特性时，桌面宿主会装好基于 syntect 的 `HighlightPresentation`，围栏直接上色；自己创建的上下文调用 `nana_ui::runtime::register_builtins` 效果相同。已经登记过名为 `"highlight"` 的 presenter 时不会覆盖它。
+
+`.code_actions(true)` 会给每个代码围栏加一条 28 px 高的标题条：右侧有 Copy 按钮，`mermaid`、`mmd`、`svg`、`html` 这类可预览语言另有 Preview 按钮；文案由 `.copy_label(..)` / `.preview_label(..)` 改，默认 `"Copy"` / `"Preview"`。按钮点击只发 `RichTextEvent::CodeCopyRequested` / `CodePreviewRequested`，携带块序号、语言和源文本，复制和预览仍由应用决定。默认关闭。
 
 ## 提示块
 
@@ -87,6 +101,9 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 | `source` | — | `from_source(source)` 和 `parse(source)` 是同一条解析。源码保存在控件里。`new()` 是空文档 |
 | `blocks` | `MarkdownBlock` | `from_blocks` 直接接收已经分好的块。`blocks()` 读解析结果 |
 | `code_presenter` | `Arc<str>` | 给代码围栏着色的 presenter 名，默认 `"highlight"` |
+| `.code_actions` | `bool` | 给代码围栏显示 Copy / Preview 标题条，默认 `false` |
+| `.copy_label` | `Arc<str>` | Copy 按钮文案，默认 `"Copy"` |
+| `.preview_label` | `Arc<str>` | Preview 按钮文案，默认 `"Preview"` |
 
 ## 事件
 
@@ -96,6 +113,8 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 | `RichTextEvent::LinkActivated` | `Arc<str>` | 点了链接 |
 | `RichTextEvent::ImageActivated` | `MarkdownImage` | 点了图片 |
 | `RichTextEvent::DiagramActivated` | `MarkdownDiagram` | 点了 mermaid 图，供应用打开放大预览 |
+| `RichTextEvent::CodeCopyRequested` | `block_index`、`language`、`source` | 点了代码围栏的 Copy 按钮 |
+| `RichTextEvent::CodePreviewRequested` | `block_index`、`language`、`source` | 点了可预览代码围栏的 Preview 按钮 |
 
 ## 插槽
 
@@ -106,4 +125,4 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

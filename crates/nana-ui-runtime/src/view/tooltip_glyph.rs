@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use crate::Icons;
 use nana_ui_core::{
     Icon, LengthSpec, SemanticColorRole, SpacingStep, ThemeExpr, ThemeToken, TypeRole,
 };
@@ -25,10 +26,10 @@ pub struct TooltipGlyph {
 }
 
 /// Create an optically-aligned inline [`TooltipGlyph`] (defaults to
-/// [`Icon::HelpCircle`]).
+/// [`Icons::HelpCircle`]).
 pub fn tooltip_glyph(tooltip: impl IntoProp<Arc<str>>) -> TooltipGlyph {
     TooltipGlyph {
-        icon: Icon::HelpCircle,
+        icon: Icons::HelpCircle,
         tooltip: tooltip.into_source(),
         label: None,
         role: None,
@@ -136,7 +137,7 @@ impl IntoView for TooltipGlyph {
             .compact(true)
             .with_tooltip(initial_tooltip);
         if let Some(role) = role {
-            base.style.foreground = Some(role);
+            base.style.set_foreground(Some(role));
         }
         {
             let layout = std::sync::Arc::make_mut(&mut base.style.layout);

@@ -4,6 +4,20 @@
 
 The control table has no `<ContextMenu>`.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["ContextMenu"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 The anchor of `ContextMenu::new(anchor_x, anchor_y)` is a logical coordinate, and `open` is true at construction.
@@ -50,7 +64,7 @@ widget(
 
 `.hint`, `.icon`, `.image`, `.disabled` and `.danger` are written on the item.
 
-`.image(slot)` puts a round image in the icon's place, painting the host texture slot `slot`, with the same rules as `.leading_image` of [ActionMenu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/action-menu.md#条目): the image wins over the icon, its edge is the row height, an empty slot paints a placeholder circle, and the image is decoration only.
+`.image(slot)` puts a round image in the icon's place, painting the host texture slot `slot`, with the same rules as `.leading_image` of [ActionMenu](/components/action-menu#条目): the image wins over the icon, its edge is the row height, an empty slot paints a placeholder circle, and the image is decoration only.
 
 A value split by slashes (`parent/child`) is one level of tree.
 
@@ -67,7 +81,8 @@ An empty query shows the current level; a query shows the matching leaves.
 Layout places the surface against the real viewport, using the size the menu measured:
 
 - when it does not fit below the anchor but fits above, it opens above;
-- when it does not fit on the right, it draws in to the left, always staying inside the window.
+- when it does not fit on the right, it draws in to the left, always staying inside the window;
+- when the list exceeds available height, layout chooses the taller side, caps the height within the boundary, and scrolls the rows internally with a scrollbar (smooth wheel gliding isolated from background scroll, draggable scrollbar lane, arrow/Home/End and accessibility focus revealing offscreen rows; filtering, submenu entry/exit and reopening reset scroll to the top).
 
 When the window is resized, layout replays directly and the component is not projected again.
 
@@ -131,4 +146,4 @@ Before the exit animation ends, the node is still in the tree.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

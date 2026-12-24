@@ -4,6 +4,18 @@
 
 There is no `<ImageViewer>` in the control table.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["ImageViewer"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 The content of `ImageViewer::new(content)` is an `ImageViewerContent`: `None`, `Child(id)`, `HostTexture(slot name)`, or `CustomRender`.
@@ -125,4 +137,4 @@ The event type is `ImageViewerEvent`: `Close`, `Outside`, `Interaction`, `Previo
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

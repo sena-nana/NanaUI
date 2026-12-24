@@ -840,3 +840,129 @@ fn viewport_fixed_overlap_preserves_select_menu_layer_and_inactive_fast_path() {
         "removing the last fixed boundary clears its index membership"
     );
 }
+
+/// A list that takes or loses a child keeps the entries of the rest: only
+/// its own and the new branches are built, whatever the list holds, and the
+/// index is what a rebuild makes of it.
+#[test]
+fn a_changed_child_list_builds_the_list_and_the_new_children_alone() {
+    let mut world = UiWorld::new();
+    let document = DocumentId::new(1).unwrap();
+    let node = |value| StableNodeId::new(value).unwrap();
+    let list = node(1);
+    let element = |queue: &mut MutationQueue, value: u64, z: i32| {
+        queue.create(
+            node(value),
+            document,
+            NodeKind::Element { tag: "div".into() },
+        );
+        queue.write_layout(
+            node(value),
+            LayoutBox {
+                x: 0.0,
+                y: (value % 50) as f32 * 3.0,
+                width: 40.0,
+                height: 10.0,
+            },
+        );
+        queue.set_style(
+            node(value),
+            NodeStyle {
+                layout: Arc::new(LayoutStyle {
+                    z_index: (z != 0).then_some(z),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+    };
+    let mut queue = MutationQueue::new();
+    element(&mut queue, 1, 0);
+    element(&mut queue, 2, 0);
+    queue.insert(list, node(2), None);
+    for row in 0..200u64 {
+        element(&mut queue, 10 + row * 2, i32::from(row % 40 == 7));
+        element(&mut queue, 11 + row * 2, 0);
+        queue.insert(node(10 + row * 2), node(11 + row * 2), None);
+        queue.insert(list, node(10 + row * 2), None);
+    }
+    world.commit(queue).unwrap();
+    world
+        .resolve_styles(&world.document_order(document))
+        .unwrap();
+    world.rebuild_hit_test(document);
+    world.take_system_work();
+
+    let row = |index: u64| node(10 + index * 2);
+    let mut patch = |change: &dyn Fn(&mut MutationQueue), touched: &[StableNodeId]| {
+        let mut queue = MutationQueue::new();
+        change(&mut queue);
+        world.commit(queue).unwrap();
+        world
+            .resolve_styles(&world.document_order(document))
+            .unwrap();
+        world.take_system_work();
+        let before = world
+            .last_work_counters()
+            .hit_test_nodes_rebuilt
+            .unwrap_or(0);
+        let regions = world.input_region_epoch();
+        assert!(world.rebuild_hit_test_scoped(document, touched));
+        assert_ne!(world.input_region_epoch(), regions);
+        let built = world
+            .last_work_counters()
+            .hit_test_nodes_rebuilt
+            .unwrap_or(0)
+            - before;
+        let index = world.hit_index.hit_test_index.remove(&document).unwrap();
+        world.rebuild_hit_test(document);
+        let fresh = &world.hit_index.hit_test_index[&document];
+        assert_eq!(index.entries.len(), fresh.entries.len());
+        for (id, theirs) in &fresh.entries {
+            let ours = &index.entries[id];
+            assert_eq!(ours.parent, theirs.parent, "{id:?}");
+            assert_eq!(ours.bounds, theirs.bounds, "{id:?}");
+            assert!(
+                ours.children
+                    .iter()
+                    .flatten()
+                    .eq(theirs.children.iter().flatten()),
+                "{id:?}"
+            );
+        }
+        world.hit_index.hit_test_index.insert(document, index);
+        built
+    };
+
+    // One row of two boxes in the middle, and the list itself.
+    let insert = |queue: &mut MutationQueue| {
+        element(queue, 1001, 0);
+        element(queue, 1002, 0);
+        queue.insert(node(1001), node(1002), None);
+        queue.insert(list, node(1001), Some(row(100)));
+    };
+    assert_eq!(patch(&insert, &[list, node(1001)]), 3);
+    let raised = |queue: &mut MutationQueue| {
+        element(queue, 1003, 1);
+        queue.insert(list, node(1003), Some(row(3)));
+    };
+    assert_eq!(patch(&raised, &[list, node(1003)]), 2);
+    let remove = |queue: &mut MutationQueue| queue.despawn_subtree(row(50));
+    assert_eq!(patch(&remove, &[list]), 1);
+    let swap = |queue: &mut MutationQueue| queue.insert(list, row(150), Some(row(20)));
+    assert!(patch(&swap, &[list, row(150)]) <= 3);
+    // A child taken from the list into one of its rows.
+    let nest = |queue: &mut MutationQueue| queue.insert(row(60), row(61), None);
+    patch(&nest, &[list, row(60), row(61)]);
+    // More than one at a time is worth: the branch as a whole.
+    let many = |queue: &mut MutationQueue| {
+        for value in 1100..1120 {
+            element(queue, value, 0);
+            queue.insert(list, node(value), Some(row(120)));
+        }
+    };
+    let added: Vec<_> = std::iter::once(list)
+        .chain((1100..1120).map(node))
+        .collect();
+    assert!(patch(&many, &added) > 300);
+}

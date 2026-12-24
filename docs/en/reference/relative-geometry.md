@@ -2,7 +2,7 @@
 
 A subtree changes position and only one offset at its root changes: layout, the hit index, extraction and Scene, the painter, and accessibility all store what is inside a box in that box's own coordinates, and absolute positions are summed along the reference frame chain when read. The cost of one edit is therefore proportional to what actually changed, not to the number of nodes that moved.
 
-This page describes the current rules: who each subsystem handles on translation, resize, and transform change, which cases are still handled per node or per whole subtree and why, where the code is, and the cold comparison to keep when changing it. Per-stage benchmark numbers are in [Resource budgets · CPU time](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-time); the evolution is at the end.
+This page describes the current rules: who each subsystem handles on translation, resize, and transform change, which cases are still handled per node or per whole subtree and why, where the code is, and the cold comparison to keep when changing it. Per-stage benchmark numbers are in [Resource budgets · CPU time](/reference/resource-budgets#cpu-time); the evolution is at the end.
 
 ## 1. Principles
 
@@ -184,7 +184,7 @@ Clipping, the menu, and the painter belong to the entry alone and may change fre
 
 ### 4.4 Still patched whole
 
-Branches under perspective and 3D contexts, a transform switching between "hands out local coordinates" and "does not", `HitEntry::scroll` disagreeing with the current scroll, and a changed child list or stacking all go through `patch_hit_subtree`. Reason: their descendants' transforms contain theirs (perspective does not enter the affine; a 3D context must pass the transform down), so a change in one changes all.
+Branches under perspective and 3D contexts, a transform switching between "hands out local coordinates" and "does not", `HitEntry::scroll` disagreeing with the current scroll, and changed stacking all go through `patch_hit_subtree`. Reason: their descendants' transforms contain theirs (perspective does not enter the affine; a 3D context must pass the transform down), so a change in one changes all. When the child list changes but what the entry hands its children does not, the children it keeps stay as they are and are numbered by the new list, and only the added ones (at most 8 at a time) get a branch built. A child entry that changed parents or hangs from the viewport or a clip parent, or more additions than that, still rebuilds the whole branch.
 
 ## 5. Extraction and Scene
 
@@ -198,7 +198,7 @@ Branches under perspective and 3D contexts, a transform switching between "hands
 ### 5.2 Primitives and painting
 
 - A primitive is built with `UiScene::record_box` as its `bounds` (the local record is `(0, 0, width, height)`, the page record is the page box at extraction), and `bounds`, batch rects, stroke points, `Path` / `Chart` `origin`, layer clipping, and the node's own clipping are all in the node's own coordinates; `transform` is the transform on the page (ancestors' transforms, scroll, the node's own transform about its current position), excluding the origin.
-- The node's current page origin is summed along the reference frame chain (`placed_origin`, `placement.rs`, kept in the projection table `placed_origins`, which the bit table's `reads::PLACED` row voids; before the first translation it is taken directly from `layout`, `placement_live`). `paint_origin` is where the primitive lands: `placed_origin` for a local record, 0 for a page record.
+- The node's current page origin is summed along the reference frame chain (`placed_origin`, `placement.rs`, kept in the projection table `placed_origins`, whose stale rows the bit table's `reads::PROJECTION_TABLES` names; before the first translation it is taken directly from `layout`, `placement_live`). `paint_origin` is where the primitive lands: `placed_origin` for a local record, 0 for a page record.
 - `draw_primitive` (`attributes.rs`) gives `SceneDraw { origin, transform, clips }`: geometry is first offset by `origin`, then transformed; `clips` are all on the page, inherited ones computed fresh by `fold_ancestor` from the ancestors' current page boxes (`placed_layout`), the node's own plus `origin` (cached in `placed_clips`). A cold scene uses the same formula. A retained projection uses the origin recorded when the primitive was built (`RetainedPrimitive::origin`; a debug build asserts it equals the fresh computation); the rebased origin and inherited clips are recorded in `DrawAttributes`.
 
 ### 5.3 Translating a subtree
@@ -220,7 +220,7 @@ Branches under perspective and 3D contexts, a transform switching between "hands
 
 ## 6. The painter
 
-`crates/nana-ui/src/scene_paint/`. For each primitive the painter:
+`crates/nana-ui-renderer/src/scene_paint/`. For each primitive the painter:
 
 1. **Places it at the origin first**: geometry plus `SceneDraw::origin` (`placed_bounds`, `place`, stroke points into a reused scratch area, `origin` of `Path` / `Chart` / layer mask);
 2. **Then transforms**: after that it is exactly the same as for a page-coordinate primitive;
@@ -277,8 +277,10 @@ A box in `SystemWork::transform_kept` must additionally: not have been translate
 | `node_space.rs` | `NodeSpace` bits and derived answers |
 | `store.rs` | `NodeRecord::space`, `note_node_space`, the `space_pins` / `page_bound` indexes, `check_node_spaces` |
 | `layout_result.rs` | `LayoutFrame`, the local `LayoutResult` |
-| `world.rs` | `layout_box`, `layout_origin`, `record_layout_origin`, `layout_box_from`, `local_widget_paint`, `publish_layout_results`, `layout_result_projects_new_geometry`, `layout_result_reshapes` |
-| `world/mutation.rs` | `write_local_layout`, `reframe_layouts`, `settle_layout_moves`, `mark_transform_kept` |
+| `world.rs` | `layout_result_projects_new_geometry`, `layout_result_reshapes` |
+| `world/layout_boxes.rs` | `layout_box`, `layout_origin`, `record_layout_origin`, `local_widget_paint` |
+| `world/layout_results.rs` | `layout_box_from`, `publish_layout_results` |
+| `world/mutation/mod.rs` | `write_local_layout`, `reframe_layouts`, `settle_layout_moves`, `mark_transform_kept` |
 | `world/extraction.rs` | `extract_nodes_reusing`, `keeps_select_menu`, `check_records_kept_under_moves` |
 | `world/geometry.rs` | `local_select_menu_room`, `local_select_menu_surface` |
 | `world/scroll_bounds.rs` | `ContentBoundsIndex`, `MaxTree` |
@@ -337,8 +339,8 @@ A box in `SystemWork::transform_kept` must additionally: not have been translate
 | `text_effects.rs`, `text_primitives.rs` | Text effects and glyph presentation; span backgrounds, editor marks, inline objects |
 | `visual_quads.rs` | Quads, images, contrast rings, focus rings, strokes, and batch primitives |
 | `presentation.rs` | Whether inline object animation and chart / glyph presentation are playing |
-| `custom_paint.rs` | `Painter` recordings turned into primitives |
-| `composition.rs`, `compositor.rs`, `sticky.rs` | Compositing projection, compositor layers, sticky |
+| `custom_paint/mod.rs` | `Painter` recordings turned into primitives |
+| `composition.rs`, `compositor/mod.rs`, `sticky.rs` | Compositing projection, compositor layers, sticky |
 
 ## 9. Verification and tests
 
@@ -357,7 +359,7 @@ A box in `SystemWork::transform_kept` must additionally: not have been translate
 | `check_records_kept_under_moves` | Tests, `layout-verify` (up to 1 024 nodes) | Nodes whose box in this batch changed relative to the record the renderer holds: records below them that were not re-extracted are compared one by one with a cold extraction |
 | `geometry_read_page` assertion | Debug | Locally derived component geometry did not read the page |
 | `audit_moved_primitives` | Debug (up to 512 nodes) | After every delta carrying a translation, clone and rebuild everything, then compare the translation root's and its descendants' primitives, placed origins, pure-translation transforms, and clip rects |
-| `audit_retained_projection` | Debug | The retained projection matches a fresh computation; when the cull index was translated it compares `placed_mismatch` (leaves plus the owed translation, counted in ulps of the box's magnitude, `bounds_match`), and checks that inner nodes cover their children |
+| `audit_retained_projection` | Debug | The retained projection matches a fresh computation, and so do stale tables once filled in place; when the cull index was translated it compares `placed_mismatch` (leaves plus the owed translation, counted in ulps of the box's magnitude, `bounds_match`), and checks that inner nodes cover their children |
 | `check_kept_accessibility` | Tests, `layout-verify` (up to 4 096 nodes) | Each node that was not projected is compared with a cold projection (`ShippedAccessibility` records what was handed out) |
 | `check_moved_pins` | Tests, `layout-verify` | Nodes and subtrees found from pins equal the result of walking the whole tree by the old rule; every pinned box is in the index |
 | `check_offset_bounds` | Tests, `layout-verify` | The four corners of an offset-placed box through the parent space's mapping land on the positions of the layout box's four corners through the whole transform chain |
@@ -368,15 +370,15 @@ A box in `SystemWork::transform_kept` must additionally: not have been translate
 
 Twin-page tests compare the incremental world with a twin page that only does full rebuilds, bitwise, every frame:
 
-- `crates/nana-ui-scene/tests/moved_extraction.rs`: translation, changing colour / text / theme in the same frame; records against a cold extraction, primitives against a cold scene, bitwise; `moved_controls_that_read_little_of_the_page_keep_what_they_built`, `an_open_select_moved_keeps_its_menu_until_it_flips`, `a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene`.
-- `crates/nana-ui-scene/tests/turned_container.rs`: a container changing its turn, scale, and origin continuously, with translation, scrolling, and insertion in between; the hit grid, the accessibility tree, and the scene are compared with the twin page; `rows_moved_under_a_turn_with_a_popover_open_keep_a_cold_projection`, `rows_grown_under_a_3d_turn_keep_a_cold_projection`.
-- `crates/nana-ui-scene/tests/viewport_frames.rs`: the page root, `fixed`, `sticky`, and escaped absolute positioning turning and scaling continuously; `AccessibilityPlacements` checks the bounding boxes.
-- `crates/nana-ui-scene/tests/child_placement_records.rs`: after children move inside their parents, every record in the Scene is compared with a fresh extraction.
-- `crates/nana-ui-scene/tests/select_popup_hit.rs`: primitives are placed onto the page (`place_rect`) and then compared with the page geometry.
+- `crates/nana-ui/tests/scene_contracts/moved_extraction.rs`: translation, changing colour / text / theme in the same frame; records against a cold extraction, primitives against a cold scene, bitwise; `moved_controls_that_read_little_of_the_page_keep_what_they_built`, `an_open_select_moved_keeps_its_menu_until_it_flips`, `a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene`.
+- `crates/nana-ui/tests/scene_contracts/turned_container.rs`: a container changing its turn, scale, and origin continuously, with translation, scrolling, and insertion in between; the hit grid, the accessibility tree, and the scene are compared with the twin page; `rows_moved_under_a_turn_with_a_popover_open_keep_a_cold_projection`, `rows_grown_under_a_3d_turn_keep_a_cold_projection`.
+- `crates/nana-ui/tests/scene_contracts/viewport_frames.rs`: the page root, `fixed`, `sticky`, and escaped absolute positioning turning and scaling continuously; `AccessibilityPlacements` checks the bounding boxes.
+- `crates/nana-ui/tests/scene_contracts/child_placement_records.rs`: after children move inside their parents, every record in the Scene is compared with a fresh extraction.
+- `crates/nana-ui/tests/scene_contracts/select_popup_hit.rs`: primitives are placed onto the page (`place_rect`) and then compared with the page geometry.
 - `crates/nana-ui-runtime/src/world/hit_test/moved_turned_tests.rs`: translation under nine turned ancestors; a 60 × 36 pointer grid is compared with the twin page and with a compositor-layer walk (`visit_presentation_roots`); `boxes_moved_under_a_planar_3d_turn_answer_as_a_fresh_index`. `moved_scroll_tests.rs`: translation inside a scrolling list; `stuck_sticky_boxes_are_built_again_alone`: a sticky header holding a row of cells and a modal frame whose body is sticky, scrolled by uneven steps — each step rebuilds only the two sticky entries, the pointer grid matches a cold build, and the stuck body takes the pointer only inside the body box the frame laid out.
 - `crates/nana-ui-runtime/src/world/accessibility/relative_tests.rs`: unaligned steps, scrolling, scaling, turning, pins, Select, resize in place; `a_scroll_projects_the_scroller_and_its_pins_alone` scrolls a list holding a sticky header, a `fixed` box, an absolute box and a nested scroll container by uneven steps, scrolls both containers in one frame, scrolls while rows move and finally scrolls back to the origin: every frame's delta equals a full projection to the bit, and only the container and its pins project; `placed_corners_are_the_turned_corners_of_a_cold_projection` is the equivalence test.
 - `crates/nana-ui-runtime/src/world/line_box_memo.rs`: the line box memo is cleared by seed category.
-- `crates/nana-ui/src/scene_paint/tests.rs`, `rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does`: a row moving 0.37 px in one frame at 1, 1.1, 1.2, and 1.75×; compared with a cold scene pixel by pixel.
+- `crates/nana-ui-renderer/src/scene_paint/tests.rs`, `rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does`: a row moving 0.37 px in one frame at 1, 1.1, 1.2, and 1.75×; compared with a cold scene pixel by pixel.
 
 ### 9.3 What must run on a change
 
@@ -390,9 +392,9 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 ```
 
 - The runtime's unit tests are already `cfg(test)`, so the cold comparisons all run; the Scene integration tests run the runtime's cold comparisons inside only with `nana-ui-runtime/layout-verify`; `rich-text` turns on the Markdown pages.
-- `nana-ui`'s `scene_paint` sits behind `gpu`; without the feature, matching 0 tests still shows as passing.
+- `nana-ui-renderer`'s `scene_paint` sits behind the renderer GPU feature; without the feature, matching 0 tests still shows as passing.
 - The snapshot expects zero pixel change (`gallery-sidebar-collapsed-dark` is a known flake).
-- Cost: under `perf/micro/stack-depth`, `PRINT_STAGES=1 cargo run --release -- edits 2000 height`, plus the `width`, `transform`, and `scale` pages with `CONTROLS=1`, `MIXED=1`, `SCROLLED=1`, `ROTATED=1`, `VISIBLE=1`, and `OPEN_SELECT=1`; alternate with the baseline commit for 8 rounds, swapping the order each round and reading the minimum, and take instruction counts as the difference between two `/usr/bin/time -l` runs, `RUNS=240` and `RUNS=40`, divided by 200. `PRINT_COUNTERS=1` prints the work counters of the last edit. Results go into [Resource budgets](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-time).
+- Cost: under `perf/micro/stack-depth`, `PRINT_STAGES=1 cargo run --release -- edits 2000 height`, plus the `width`, `transform`, and `scale` pages with `CONTROLS=1`, `MIXED=1`, `SCROLLED=1`, `ROTATED=1`, `VISIBLE=1`, and `OPEN_SELECT=1`; alternate with the baseline commit for 8 rounds, swapping the order each round and reading the minimum, and take instruction counts as the difference between two `/usr/bin/time -l` runs, `RUNS=240` and `RUNS=40`, divided by 200. `PRINT_COUNTERS=1` prints the work counters of the last edit. Results go into [Resource budgets](/reference/resource-budgets#cpu-time).
 
 ### 9.4 Mutation experiments
 
@@ -405,7 +407,7 @@ The following are deliberately still handled per node or per whole tree, and eac
 - **3D and perspective** (`transform_3d`, `perspective`, `preserve-3d`): hit testing does not hand out local coordinates and does not rebuild in place (`rebuilt_hit_entry_in_place` refuses perspective and `space.depth()`), and translation and transform changes patch whole; accessibility falls back to the bounding box and decides node by node below a translation root; the cull index recomputes whole when an inherited transform carries perspective. Reason: perspective does not enter the affine, a 3D context must pass the transform down, and the platform's accessibility `transform` is only 2D affine.
 - **Modals, transform animation overlays, clipping visuals**: accessibility translation roots and turned boxes resized in place both fall back to node-by-node decisions (`moved_root_hands_offsets` does not hold). Reason: a transform overlay (`Transform`) can transform any box, a clipping visual clips every box below it, and a modal's accessibility box is the surface; layout-length animations (`Width`, `Height`, `Padding`, `Margin`) do not alter transforms and therefore keep the pin/offset fast path.
 - **An open MenuSurface**: still derived from the page (`READS_PAGE`), and when it or a box above translates the whole node is re-extracted. Reason: the surface is the menu items' bounding box, menu items' reference frame is the page and layout repositions them on every translation (flipping against the viewport), and the local surface is "menu item page box − trigger origin"; after both sides move by the same amount the subtraction differs in the last bit. Only one menu is open at a time.
-- **A Painter with a non-identity local transform** (`origin_bound`, `custom_paint.rs`): the local transform is about the corner point recorded on the page (`about_origin`), and the translation amount is a function of page coordinates. To make it local, the painter would have to apply the local transform before adding the origin, and the composed matrix would round in a different order, so turned painter content would differ in the last bit and even in antialiasing. Only painter nodes with a non-identity local transform enter the set.
+- **A Painter with a non-identity local transform** (`origin_bound`, `custom_paint/mod.rs`): the local transform is about the corner point recorded on the page (`about_origin`), and the translation amount is a function of page coordinates. To make it local, the painter would have to apply the local transform before adding the origin, and the composed matrix would round in a different order, so turned painter content would differ in the last bit and even in antialiasing. Only painter nodes with a non-identity local transform enter the set.
 - **An icon whose reference frame is not its parent** (`PlacementRead::Page`): the difference is taken between the two page origins. To be independent of translation it would have to walk both reference frame chains to a common ancestor and subtract there, which would change the icon's `y` in the last bit. Only appears for an absolutely positioned icon under a text host, or when the host is an open MenuSurface.
 - **Chart hover lines**: snapping to the page's half pixel is the desired behaviour (a line that does not snap is blurry), and it exists only while the pointer hovers.
 - **Inline objects with per-glyph presentation**: `present_inline_objects` writes a scale about the page centre into the primitive's transform, the same structure as the painter (the transform comes after the origin), and it exists only while a presentation animation runs.
@@ -451,4 +453,4 @@ When adding a layout feature (a new positioning mode, reference frame, or clippi
 | 2572617f5 | Restore the `non_scroll_hit_dirty` decision and clearing lost in merge 3fab98a65: a scroll container changing its box in the same frame no longer takes the scroll fast path |
 | 36c731159, 62a76afe6 | A previously stuck sticky node projects again when the scroll returns to the origin; the sticky offset goes into the hit entry's `origin`: a stuck sticky box rebuilds only its own entry, and a scroll's hit cost no longer grows with the boxes in sticky branches |
 
-Benchmarks for each phase are in [Resource budgets · CPU time](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-time). How each item was done and its mutation experiments are recorded in the commit messages and in this document as it stood then (`git show <commit>:docs/reference/relative-geometry.md`).
+Benchmarks for each phase are in [Resource budgets · CPU time](/reference/resource-budgets#cpu-time). How each item was done and its mutation experiments are recorded in the commit messages and in this document as it stood then (`git show <commit>:docs/reference/relative-geometry.md`).

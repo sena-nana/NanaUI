@@ -42,7 +42,7 @@ fn resolved_size_specs(
     // `Fill` sizes the border box to the containing block minus the node's own
     // margins — negative margins widen it, matching the stretch path below;
     // percentages keep resolving against the raw containing block.
-    let margin = style.resolved_margin_against_fonts(Some(edge_base), fonts);
+    let margin = style.resolved_margin_against_fonts(Some(edge_base), viewport.lengths(), fonts);
     let width = resolve_axis(
         demote_fill_spec_if_indefinite(style.width, available.width),
         available.width,
@@ -142,8 +142,6 @@ pub(crate) fn reads_offered_block_extent(style: &nana_ui_core::LayoutStyle) -> b
                 || grid.columns.is_some()
                 || grid.rows_subgrid
                 || grid.columns_subgrid
-                || grid.rows_unsupported.is_some()
-                || grid.columns_unsupported.is_some()
                 || grid.rows_repeat.is_some()
                 || grid.columns_repeat.is_some()
                 || grid
@@ -354,8 +352,10 @@ pub(super) fn intrinsic_size_at_main(
 }
 
 /// An out-of-flow box with an auto height, measured for its content at
-/// `available`: its containing block's width, and no definite height, so
-/// what it holds has no height to fill or take a percentage of.
+/// `available`: the width its containing block leaves it, and no definite
+/// height, so what it holds has no height to fill or take a percentage of.
+/// `block_width` is the containing block's own width, which the box's
+/// percentage padding and width limits read whatever its insets leave.
 ///
 /// Its own percentage `min-height` / `max-height` still read that
 /// containing block, whose height is definite for a positioned box (CSS 2.1
@@ -366,6 +366,7 @@ pub(super) fn intrinsic_size_at_main(
 pub(super) fn intrinsic_size_out_of_flow(
     id: StableNodeId,
     available: Size,
+    block_width: f32,
     viewport: LayoutViewport,
     parent_font_px: f32,
     nodes: &mut LayoutInputMap<'_>,
@@ -379,7 +380,18 @@ pub(super) fn intrinsic_size_out_of_flow(
         spec_tracks_containing_block(style.min_height),
         spec_tracks_containing_block(style.max_height),
     );
-    if !min_reads_block && !max_reads_block {
+    let (min_reads_block, max_reads_block) = (
+        min_reads_block && available.height <= 0.0,
+        max_reads_block && available.height <= 0.0,
+    );
+    let inline_reads_block = available.width.to_bits() != block_width.to_bits()
+        && ([style.min_width, style.max_width]
+            .into_iter()
+            .any(spec_tracks_containing_block)
+            || box_edge_specs(&style)
+                .into_iter()
+                .any(spec_tracks_containing_block));
+    if !min_reads_block && !max_reads_block && !inline_reads_block {
         return intrinsic_size_scoped(
             id,
             available,
@@ -397,6 +409,26 @@ pub(super) fn intrinsic_size_out_of_flow(
     }
     if max_reads_block {
         forced.max_height = None;
+    }
+    if inline_reads_block {
+        let fonts = fonts_of(&style, parent_font_px);
+        let vp = viewport.lengths();
+        let base = Some(block_width);
+        if spec_tracks_containing_block(style.min_width) {
+            forced.min_width = Some(LengthSpec::Px(
+                style.resolved_min_width_fonts(base, vp, fonts),
+            ));
+        }
+        if spec_tracks_containing_block(style.max_width) {
+            forced.max_width = style
+                .resolved_max_width_fonts(base, vp, fonts)
+                .map(LengthSpec::Px);
+        }
+        let padding = style.resolved_padding_against_fonts(base, vp, fonts);
+        forced.padding_top = Some(LengthSpec::Px(padding.top));
+        forced.padding_right = Some(LengthSpec::Px(padding.right));
+        forced.padding_bottom = Some(LengthSpec::Px(padding.bottom));
+        forced.padding_left = Some(LengthSpec::Px(padding.left));
     }
     measure_node(
         id,
@@ -753,6 +785,7 @@ fn child_margin_of(
         .map(|style| {
             style.resolved_margin_against_fonts(
                 Some(child_edge_base),
+                nodes.viewport.lengths(),
                 fonts_of(&style, child_font_px),
             )
         })
@@ -1078,6 +1111,7 @@ fn parent_stretches_inline_auto_width(
 ) -> bool {
     if style.width.is_some_and(LengthSpec::is_definite_declared)
         || style.width.is_some_and(LengthSpec::is_content_sized)
+        || style.shrinks_to_fit_inline()
     {
         return false;
     }
@@ -1198,7 +1232,7 @@ fn start_measure_request<'w, 's>(
         && nodes.world.widget_visual_ref(id).is_none()
         && nodes.world.replaced_natural_size(id).is_none();
     if unforced && scope.is_none() && plain_leaf {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         super::measure_trace::record(id);
         let size = measure_plain_childless(
             id,
@@ -1232,7 +1266,7 @@ fn start_measure_request<'w, 's>(
         cache.insert(cache_key, size);
         return Ok(StartOutcome::Fast(size));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     super::measure_trace::record(id);
     let text_natural_width = text_metrics.and_then(|_| nodes.world.text_natural_width(id));
     let text_wrap_limit = text_metrics.and_then(|_| nodes.world.text_wrap_limit(id));
@@ -1243,13 +1277,15 @@ fn start_measure_request<'w, 's>(
     let fonts = fonts_of(style.as_ref(), parent_font_px);
     let child_font_px = fonts.element_px;
     let edge_base = containing_writing.inline_size(available.width, available.height);
-    let padding = style.resolved_padding_against_fonts(Some(edge_base), fonts);
+    let padding =
+        style.resolved_padding_against_fonts(Some(edge_base), nodes.viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     let chrome = Size::new(
         padding.left + padding.right + border.left + border.right,
         padding.top + padding.bottom + border.top + border.bottom,
     );
-    let margin = style.resolved_margin_against_fonts(Some(edge_base), fonts);
+    let margin =
+        style.resolved_margin_against_fonts(Some(edge_base), nodes.viewport.lengths(), fonts);
     let content_axis = |spec: Option<LengthSpec>, available: f32, margins: f32, chrome: f32| {
         let resolved = resolve_axis(
             demote_fill_spec_if_indefinite(spec, available),
@@ -1875,6 +1911,7 @@ fn step_container_frame<'w, 's>(
             let gap = state.common.style.main_gap_against_fonts(
                 state.direction,
                 parent_box,
+                nodes.viewport.lengths(),
                 state.common.fonts,
             );
             let child_edge_base = state
@@ -1975,8 +2012,9 @@ fn after_flow_children_step<'w, 's>(
     let fonts = state.common.fonts;
     let direction = state.direction;
     let parent_box = gap_containing_block(style.as_ref(), content_available);
-    let gap = style.main_gap_against_fonts(direction, parent_box, fonts);
-    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, fonts);
+    let gap = style.main_gap_against_fonts(direction, parent_box, nodes.viewport.lengths(), fonts);
+    let cross_gap =
+        style.cross_gap_against_fonts(direction, parent_box, nodes.viewport.lengths(), fonts);
     let child_edge_base = writing
         .logical_size(content_available.width, content_available.height)
         .0;
@@ -2332,11 +2370,12 @@ fn finish_sequential_children<'w, 's>(
 ) -> Result<FrameOutcome<'s>, UiWorldError> {
     let parent_box =
         gap_containing_block(state.common.style.as_ref(), state.common.content_available);
-    let gap =
-        state
-            .common
-            .style
-            .main_gap_against_fonts(state.direction, parent_box, state.common.fonts);
+    let gap = state.common.style.main_gap_against_fonts(
+        state.direction,
+        parent_box,
+        nodes.viewport.lengths(),
+        state.common.fonts,
+    );
     let child_edge_base = state
         .common
         .writing
@@ -2534,35 +2573,9 @@ fn finish_measure_container(
         children.width.max(text_width),
         children.height.max(text.height),
     );
-    #[cfg(feature = "rich-text")]
-    if let Some(visual) = nodes
-        .world
-        .widget_visual_as::<crate::NativeMarkdownVisual>(id)
-    {
-        let geometry = nodes.world.markdown_layout(
-            id,
-            &visual.blocks,
-            crate::LayoutBox {
-                x: 0.0,
-                y: 0.0,
-                width: content_available.width,
-                height: 0.0,
-            },
-        );
-        content = Size::new(
-            crate::rich_text::markdown_content_width_with_strings(
-                &visual.blocks,
-                &geometry,
-                nodes.world.framework_strings(),
-            ),
-            geometry.bounds.height,
-        );
-    }
-    #[cfg(feature = "diagram")]
-    if let Some(visual) = nodes.world.widget_visual_as::<crate::DiagramViewVisual>(id)
-        && let Some(scene) = nodes.world.diagram_view_scene(id, visual)
-    {
-        let [width, height] = crate::diagram_view::content_size(&scene, content_available.width);
+    if let Some([width, height]) = nodes.world.widget_visual_ref(id).and_then(|visual| {
+        visual.measure_replaced_content(id, nodes.world, content_available.width)
+    }) {
         content = Size::new(width, height);
     }
     if let Some(natural) = natural {
@@ -2575,9 +2588,12 @@ fn finish_measure_container(
         && flow_children.is_empty()
         && let Some(fs) = style.font_size.filter(|value| *value > 0.0)
     {
+        // The strut is the whole content box's least height, and the leading
+        // parts added below are inside that box: a childless component's own
+        // title already is the line.
         content.height = content
             .height
-            .max(text_line_box_height_px(fs, style.line_height));
+            .max(text_line_box_height_px(fs, style.line_height) - lead_inset.height);
     }
     if !header_chrome {
         content.width += visual.width;
@@ -2601,7 +2617,7 @@ fn finish_measure_container(
         + chrome.width;
     let fit_min_w = if !state.context.grid_2d && !wrapping && !direction.is_column() {
         let gap_box = gap_containing_block(style, content_available);
-        let gap = style.main_gap_against_fonts(direction, gap_box, fonts);
+        let gap = style.main_gap_against_fonts(direction, gap_box, viewport.lengths(), fonts);
         let vp = Some((viewport.width, viewport.height));
         let children_min_sum: f32 = child_sizes
             .iter()
@@ -2651,7 +2667,7 @@ fn finish_measure_container(
     let default_width = match style.width {
         Some(LengthSpec::MinContent) => min_content_w,
         Some(LengthSpec::MaxContent) | Some(LengthSpec::Shrink) => max_content_w,
-        Some(LengthSpec::FitContent) => max_content_w.min(available.width).max(fit_min_w),
+        _ if style.shrinks_to_fit_inline() => max_content_w.min(available.width).max(fit_min_w),
         _ if parent_stretches
             && (!flow_children.is_empty() || style.display == Some(DisplaySpec::Grid)) =>
         {
@@ -2687,7 +2703,10 @@ fn finish_measure_container(
                 hugs(style.height) && style.min_height.is_none() && style.max_height.is_none()
             }
             FlexDirection::Row => {
-                hugs(style.width) && style.min_width.is_none() && style.max_width.is_none()
+                hugs(style.width)
+                    && !style.shrinks_to_fit_inline()
+                    && style.min_width.is_none()
+                    && style.max_width.is_none()
             }
         };
         let ifc_local = ifc
@@ -3218,10 +3237,18 @@ fn step_plan_frame<'w, 's>(
                 } => {
                     let measured = results[0];
                     let old_style = plan.entry(entry_child).and_then(|e| e.style.clone());
-                    let old_margin =
-                        seq_margin_of(&old_style, seq.child_edge_base, common.child_font_px);
-                    let new_margin =
-                        seq_margin_of(&current_style, seq.child_edge_base, common.child_font_px);
+                    let old_margin = seq_margin_of(
+                        &old_style,
+                        seq.child_edge_base,
+                        common.child_font_px,
+                        nodes.viewport,
+                    );
+                    let new_margin = seq_margin_of(
+                        &current_style,
+                        seq.child_edge_base,
+                        common.child_font_px,
+                        nodes.viewport,
+                    );
                     if !seq.cross_own
                         && (cross_extent(measured, seq.direction)
                             + cross_margin(new_margin, seq.direction))
@@ -3249,8 +3276,12 @@ fn step_plan_frame<'w, 's>(
                     child_style,
                 } => {
                     let measured = results[0];
-                    let margin =
-                        seq_margin_of(&child_style, seq.child_edge_base, common.child_font_px);
+                    let margin = seq_margin_of(
+                        &child_style,
+                        seq.child_edge_base,
+                        common.child_font_px,
+                        nodes.viewport,
+                    );
                     if !seq.cross_own {
                         let reached = cross_extent(measured, seq.direction)
                             + cross_margin(margin, seq.direction);
@@ -3410,9 +3441,14 @@ fn seq_margin_of(
     style: &Option<Arc<nana_ui_core::LayoutStyle>>,
     edge_base: f32,
     child_font_px: f32,
+    viewport: LayoutViewport,
 ) -> nana_ui_core::PaddingSpec {
     style.as_ref().map_or_else(Default::default, |style| {
-        style.resolved_margin_against_fonts(Some(edge_base), fonts_of(style, child_font_px))
+        style.resolved_margin_against_fonts(
+            Some(edge_base),
+            viewport.lengths(),
+            fonts_of(style, child_font_px),
+        )
     })
 }
 
@@ -3565,7 +3601,12 @@ fn advance_sequential_plan<'w, 's>(
             let Some(old) = entry.intrinsic.get() else {
                 continue;
             };
-            let margin = seq_margin_of(&entry.style, seq.child_edge_base, common.child_font_px);
+            let margin = seq_margin_of(
+                &entry.style,
+                seq.child_edge_base,
+                common.child_font_px,
+                nodes.viewport,
+            );
             if !seq.cross_own {
                 let reached = reach(old, margin);
                 if reached > plan.children_cross {
@@ -3665,6 +3706,7 @@ fn advance_sequential_arrivals<'w, 's>(
     let gap = style.main_gap_against_fonts(
         seq.direction,
         gap_containing_block(style, plan.child_available),
+        nodes.viewport.lengths(),
         fonts,
     );
     let gaps = |count: usize| f64::from(gap * count.saturating_sub(1) as f32);
@@ -3778,7 +3820,8 @@ fn finish_planned_size(
         .inline_size(plan.available.width, plan.available.height);
     let style = plan.style.as_ref();
     let fonts = fonts_of(style, plan.parent_font_px);
-    let padding = style.resolved_padding_against_fonts(Some(edge_base), fonts);
+    let padding =
+        style.resolved_padding_against_fonts(Some(edge_base), nodes.viewport.lengths(), fonts);
     let border = style.resolved_border_edges();
     let chrome = Size::new(
         padding.left + padding.right + border.left + border.right,
@@ -3830,7 +3873,10 @@ fn try_plan_flex_line<'w, 's>(
             return try_plan_ifc_line(common, plan, nodes, cache, scope);
         }
         FlexDirection::Column
-            if style.width.is_some() || style.min_width.is_some() || style.max_width.is_some() =>
+            if style.width.is_some()
+                || style.shrinks_to_fit_inline()
+                || style.min_width.is_some()
+                || style.max_width.is_some() =>
         {
             return try_plan_ifc_line(common, plan, nodes, cache, scope);
         }
@@ -3944,8 +3990,9 @@ fn advance_flex_line_delta<'w, 's>(
     let style = plan.style.as_ref();
     let fonts = fonts_of(style, plan.parent_font_px);
     let parent_box = gap_containing_block(style, plan.child_available);
-    let gap = style.main_gap_against_fonts(direction, parent_box, fonts);
-    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, fonts);
+    let gap = style.main_gap_against_fonts(direction, parent_box, nodes.viewport.lengths(), fonts);
+    let cross_gap =
+        style.cross_gap_against_fonts(direction, parent_box, nodes.viewport.lengths(), fonts);
     let edge_base = plan
         .writing
         .logical_size(plan.child_available.width, plan.child_available.height)
@@ -4107,6 +4154,7 @@ fn try_plan_grid<'w, 's>(
     }
     if style.width.is_some_and(LengthSpec::is_content_sized)
         || style.height.is_some_and(LengthSpec::is_content_sized)
+        || style.shrinks_to_fit_inline()
     {
         return Ok(PlanStart::Fallthrough(common));
     }

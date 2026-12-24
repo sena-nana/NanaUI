@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, replace_padding_xy,
-    shared_label, text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, replace_padding_xy, shared_label,
+    text_area_footer_extent, text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -27,7 +27,8 @@ pub struct List {
     pub multiselectable: bool,
     /// Columns per row when this list lays out a grid (`EachVirtual::grid`);
     /// 1 for a plain list.
-    pub(crate) grid_columns: usize,
+    #[doc(hidden)]
+    pub grid_columns: usize,
     pub style: NodeStyle,
 }
 
@@ -67,9 +68,7 @@ impl ComponentView for List {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::LIST.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.list = Some(&crate::list_selection::LIST_CAPABILITIES);
-        }),
+        capabilities: Some(crate::list_interaction::install_list_capabilities),
         ..crate::TypeBehavior::NONE
     };
 
@@ -563,7 +562,7 @@ impl Stack {
 
     /// 语义背景色。
     pub fn surface(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style_mut().background = Some(role);
+        self.style_mut().set_background(Some(role));
         self
     }
 
@@ -646,6 +645,7 @@ impl Stack {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn is_structural(&self) -> bool {
         self.structural
     }
@@ -670,6 +670,14 @@ impl Stack {
 
 impl ComponentView for Stack {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::STACK.type_id);
+
+    const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        inline_elision: Some(crate::framework::InlineElisionOps {
+            flags: Self::elided_flags,
+            reconstruct: Self::from_elided,
+        }),
+        ..crate::TypeBehavior::NONE
+    };
 
     fn share_layouts(
         &mut self,

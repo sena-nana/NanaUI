@@ -1,6 +1,6 @@
 # 声明式视图
 
-学习路径在 [视图写法](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view.md)、[响应式](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/reactivity.md) 和 [从 Vue 过来](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/from-vue.md)。这篇是合同。
+学习路径在 [视图写法](/guide/essentials/view)、[响应式](/guide/essentials/reactivity) 和 [从 Vue 过来](/guide/from-vue)。这篇是合同。
 
 `nana_ui::runtime::view` 让你把视图写成一个表达式。动态部分是信号或闭包。树只建一次。之后每个绑定只更新它写的那个节点字段。不整树 render。不做 diff。它和命令式的 `create_component` / `mount` 写同一棵 `UiWorld`、同一张 assembly key 表。最后落到的还是 `create` / `insert` / `project` / `commit`。
 
@@ -85,11 +85,11 @@ let view = cx.mount_view(parent, counter)?;                    // 或 mount_view
 ```
 
 - **子节点**：写死的几个用 tuple。`.children((a, b))`。这组子节点装箱一次。元素的大小因此和它下面有多少节点无关（静态树是一个值：子节点内联时一个设置页大小的视图约 70 KB。每个构建器方法、每层构建都整块搬一次。debug 构建会撑爆 1 MB 的主线程栈。`tests/view_stack.rs` 在 1 MB 栈的线程上建这样一页）。需要 `for`、`if`、`let` 时用块。`.with(|c| { c.add(a); … })`。每个子节点装箱一次。块在建树时只跑一次。里面的 `for` / `if` 决定的是建树那一刻的结构。不跟着数据变。要跟着数据变。用 `each` / `when`。
-- **和手写代码配合**：消息驱动的应用（程序保存控件句柄、事件发消息给 `RuntimeProgram`）也可以用视图建界面。`entity_ref::<C>()` 配 `.entity_ref(r)` 记下元素建成的 `Entity<C>`。挂载闭包返回 `with_refs(视图, 句柄)` 时。挂载直接返回 `(MountedView, 解析好的句柄)`（`EntityRef<C>` 变成 `Entity<C>`。`NodeRef` 变成节点 id。元组、数组、`Vec` 逐项解析。有句柄的元素没建出来时挂载报 `InvalidInput`、什么也不留）。之后照常 `update_component`。`El<C>` 只收 `EntityRef<C>`。类型写错编译不过。一个元素可以同时填几个句柄：`.entity_ref(e).node_ref(n)`（例如给程序的 `Entity` 之外再给 teleport 或 `on_mount` 一个 `NodeRef`）。每个都拿到这个节点。谁也不覆盖谁。句柄是信号。在挂载闭包里创建。才归这个挂载所有。`.on_cx::<E>(|组件, 事件, cx| …)` 的处理器拿到组件和 `ViewContext`。可以原地改组件、`cx.emit(..)`、`cx.dispatch_program(..)`。模板里把 `on:E={…}` 写成三个参数的闭包就是它。要先建好再交给别人放置（组合控件按 id 收的 slot）。用 `mount_view_detached`。只有一个根的视图。`view.root::<C>()` 直接拿到它。
+- **和手写代码配合**：消息驱动的应用（程序保存控件句柄、事件发消息给 `RuntimeProgram`）也可以用视图建界面。`entity_ref::<C>()` 配 `.entity_ref(r)` 记下元素建成的 `Entity<C>`。挂载闭包返回 `with_refs(视图, 句柄)` 时。挂载直接返回 `(MountedView, 解析好的句柄)`（`EntityRef<C>` 变成 `Entity<C>`。`NodeRef` 变成节点 id。元组、数组、`Vec` 逐项解析。有句柄的元素没建出来时挂载报 `InvalidInput`、什么也不留）。之后照常 `update_component`。`El<C>` 只收 `EntityRef<C>`。类型写错编译不过。一个元素可以同时填几个句柄：`.entity_ref(e).node_ref(n)`（例如给程序的 `Entity` 之外再给 teleport 或 `on_mount` 一个 `NodeRef`）。每个都拿到这个节点。谁也不覆盖谁。句柄是信号。在挂载闭包里创建。才归这个挂载所有。`.on_cx::<E>(|组件, 事件, cx| …)` 的处理器拿到组件和 `ViewContext`。可以原地改组件、`cx.emit(..)`、`cx.dispatch_program(..)`。`cx.now()` 是该文档当前的动画时钟采样，启动新轨道时用它对齐文档时间。模板里把 `on:E={…}` 写成三个参数的闭包就是它。要先建好再交给别人放置（组合控件按 id 收的 slot）。用 `mount_view_detached`。只有一个根的视图。`view.root::<C>()` 直接拿到它。
 - **从数据出发**：`list.each(key, row)` 就是 `each(list, key, row)`。`cond.then_show(|| v).otherwise(|| w)` 就是 `when(cond, || v).otherwise(|| w)`（不叫 `show`：Vue 的 `v-show` 保留节点。对应的是 `.visible(..)`）。
 
 - **属性**接受常量、`Signal<T>` / `Computed<T>`、`Fn() -> T` 闭包三种。常量在建节点时写进去。之后没有任何成本。信号直接绑定。只存一条"信号 id + 字段写入函数"的记录。没有闭包。闭包装箱一次。
-- **控件属性**由 `view/controls.rs` 按控件表逐字段生成 setter（`button(..).disabled(..)`、`slider(..).value(..)`）。每个 setter 对应一个 `FieldWrite`，可以按名字拿到：`view::fields::<元素函数>::<字段>`（`fields::text::value` 就是 `text(..)` 的 `.value(..)` 绑的那个）。`fields::Visible` 是 `.visible(..)`。`fields::HiddenWhenEmpty<W>` 包住任一字段：值为空（空字符串、`None`、空列表）时节点同时退出布局、绘制和命中，例如 `text("").prop::<_, HiddenWhenEmpty<fields::text::value>>(title)`，两者在同一次写入里变，不会先露出一个空值。有些字段带规则：滑块的 `value` 钳在范围内（还没有值、非有限值落在最小值）；数字框的 `value` 换成新值时光标放到末尾，回显的同一个值不动光标；`Tabs` 的 `selected` 连同标签条的焦点一起换；`ColorField` 的 `value` 经它的 builder 写，色相、饱和度、明度跟着变；`Thumbnail` 的 `resource` 非空即就绪；`EmptyState` 的 `message` 也收 `String`，空字符串就是没有。`Arc<str>` 字段要从 store 里的 `String` 绑定时，用 `fields::FromString<W>`（可选字段用 `FromOptionalString<W>`）包住：先比较、相同不分配，可以和 `HiddenWhenEmpty` 叠用，例如 `HiddenWhenEmpty<FromString<fields::labeled_value::value>>`。`ActionMenu` 不是模板标签（模板里的控件是叶子，它的条目是子节点），字段在 `fields::action_menu`：`label`（空则关上、不显示触发器）、`accessible_name`、`open`；`ReorderList` 的 `items` 在 `fields::reorder_list`（`controls` feature）。`Dialog`、`ConfirmDialog`、`Drawer` 也不是模板标签，`widget(..)` 上有 `.open(..)` 和双向的 `.model(信号)`，挂在 `OverlayHost` 下时开合它们（见 [Dialog](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dialog.md#声明式开合)）。任意控件都能用 `widget(component).bind(|c| …)` 和 `.on::<E>(|e| …)`。自定义字段写 `FieldWrite` 后用 `.prop::<T, W>(..)`。
+- **控件属性**由 `view/controls.rs` 按控件表逐字段生成 setter（`button(..).disabled(..)`、`slider(..).value(..)`）。每个 setter 对应一个 `FieldWrite`，可以按名字拿到：`view::fields::<元素函数>::<字段>`（`fields::text::value` 就是 `text(..)` 的 `.value(..)` 绑的那个）。`fields::Visible` 是 `.visible(..)`。`fields::HiddenWhenEmpty<W>` 包住任一字段：值为空（空字符串、`None`、空列表）时节点同时退出布局、绘制和命中，例如 `text("").prop::<_, HiddenWhenEmpty<fields::text::value>>(title)`，两者在同一次写入里变，不会先露出一个空值。有些字段带规则：滑块的 `value` 钳在范围内（还没有值、非有限值落在最小值）；数字框的 `value` 换成新值时光标放到末尾，回显的同一个值不动光标；`Tabs` 的 `selected` 连同标签条的焦点一起换；`ColorField` 的 `value` 经它的 builder 写，色相、饱和度、明度跟着变；`Thumbnail` 的 `resource` 非空即就绪；`EmptyState` 的 `message` 也收 `String`，空字符串就是没有。`Arc<str>` 字段要从 store 里的 `String` 绑定时，用 `fields::FromString<W>`（可选字段用 `FromOptionalString<W>`）包住：先比较、相同不分配，可以和 `HiddenWhenEmpty` 叠用，例如 `HiddenWhenEmpty<FromString<fields::labeled_value::value>>`。`ActionMenu` 不是模板标签（模板里的控件是叶子，它的条目是子节点），字段在 `fields::action_menu`：`label`（空则关上、不显示触发器）、`accessible_name`、`open`；`ReorderList` 的 `items` 在 `fields::reorder_list`（`reorder-list` feature）。`Dialog`、`ConfirmDialog`、`Drawer` 也不是模板标签，`widget(..)` 上有 `.open(..)` 和双向的 `.model(信号)`，挂在 `OverlayHost` 下时开合它们（见 [Dialog](/components/dialog#声明式开合)）。任意控件都能用 `widget(component).bind(|c| …)` 和 `.on::<E>(|e| …)`。自定义字段写 `FieldWrite` 后用 `.prop::<T, W>(..)`。
 - **key** 只在 `each` 的元素和需要按路径查找（`resolve_assembly_path`）的节点上写。静态结构只建一次。没写 key 的节点按位置命名（`#v0`、`#v1`…）。`when` / `dynamic` 切换后新建的分支、`keep_alive` 重新显示的分支。和 `each` 在挂载之后加进来的行。都和挂载时建的一样登记在容器下：`dynamic(..).key("a")` 里分支根写了 `key("b")`。切换前后 `a/b` 都找到当前显示的那个分支（在 `each_virtual` 的行里也一样）。`each` 的行只有写了 key 的才能按 key 找到（没写的位置名是每次建时各数各的。登记了会互相覆盖）。
 - **`mount_view` 接收闭包。** 视图表达式在挂载作用域里求值。组件函数里创建的信号归这个挂载。`unmount`、销毁根节点、或 `AppContext` 被丢弃时一起回收。`each` 的每一行、`when` 的每个分支各有一个子作用域。行被删掉、分支被切走时只回收它自己的信号和副作用。
 - 在任何作用域之外创建的信号（例如应用启动时的全局状态、事件处理器里新建的信号）不归任何挂载。会一直存在到线程结束。列表数据里每行需要的信号。应该在行视图里创建。或者由持有它的挂载创建。
@@ -185,7 +185,7 @@ suspense(
 
 ## 样式表
 
-样式表就是 CSS。用的是 [布局](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md) 里的 CSS 子集。由引擎 `nana-ui-css` 处理。L3 视图在**构建时**解析和匹配。运行时只拿到结果。
+样式表就是 CSS。用的是 [布局](/reference/layout) 里的 CSS 子集。由引擎 `nana-ui-css` 处理。L3 视图在**构建时**解析和匹配。运行时只拿到结果。
 
 :::api
 
@@ -293,11 +293,11 @@ column()
 
 :::
 
-只需要换行、放得下就并排的排法。优先用 `flex-wrap` 加 `flex-basis`（见[布局](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md)）。不必经过信号。
+只需要换行、放得下就并排的排法。优先用 `flex-wrap` 加 `flex-basis`（见[布局](/reference/layout)）。不必经过信号。
 
 ## 本地化文字
 
-`t(..)` 建一个说某条消息的文本节点。消息按节点所在作用域的 locale 解析。`.locale(..)` 让元素成为一个 locale 作用域。消息目录、回退、格式化和切换的成本见[文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md)的「本地化文本与 locale 作用域」一节。
+`t(..)` 建一个说某条消息的文本节点。消息按节点所在作用域的 locale 解析。`.locale(..)` 让元素成为一个 locale 作用域。消息目录、回退、格式化和切换的成本见[文本引擎](/reference/text-engine)的「本地化文本与 locale 作用域」一节。
 
 :::api
 
@@ -368,8 +368,8 @@ each(items, |t| t.id, row).transition(Transition::slide(0.0, 12.0, ms(180)).move
 - **离场**：被删掉的行或分支不立刻销毁。它的作用域马上回收（不再跟随数据）。节点留在原位。不参与命中测试。焦点移走。播完离场后才销毁。
 - **移动**（`.moves(时长)`）：位置变了的行从原来的位置滑过去（FLIP）。插入、删除、重排都算。离场的行最终销毁、后面的行补位时也算。
 - **节点自己的移动**（`El::moves(时长)`）：不靠数据增删，而是布局把节点在父节点里挪了位置（前面的兄弟变高、出现、消失、换位），节点就从原来显示的位置滑过去（FLIP，主题标准缓动）。滑到一半又被挪动时从当前显示的位置接着滑。父节点整个移动不算移动，只看在父节点里的位置。刚出现、被拿出文档流或放回（绝对或固定定位）、换了父节点、没有尺寸时直接落位。适合拖动排序时让位的行和格子这类不走 `each` 的内容。
-- 一个常驻节点的显示和隐藏（卡片、工具窗口的内容）用同一个 `Transition` 交给 `PresenceLifecycle`，见 [Runtime 与 Scene](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md)。
-- 预设：`Transition::fade`、`slide(dx, dy, 时长)`、`scale(比例, 时长)`。自定义用 `Transition::new().enter(Presence::new(时长).opacity(0.0).translate(0.0, 8.0)).leave(..)`。`.ease(e)` 统一缓动，`Presence::ease_transform(e)` 给位移单独一条曲线。`without_enter()` / `without_leave()` 只要一半。
+- 一个常驻节点的显示和隐藏（卡片、工具窗口的内容）用同一个 `Transition` 交给 `PresenceLifecycle`，见 [Runtime 与 Scene](/reference/runtime-scene)。
+- 预设：`Transition::fade`、`slide(dx, dy, 时长)`、`scale(比例, 时长)`。自定义用 `Transition::new().enter(Presence::new(时长).opacity(0.0).translate(0.0, 8.0)).leave(..)`。按节点自己的尺寸滑用 `Presence::transform(SizedTransform::translate_percent(-100.0, 0.0))`。`.ease(e)` 统一缓动，`Presence::ease_transform(e)` 给位移单独一条曲线。`without_enter()` / `without_leave()` 只要一半。
 - 全部走节点的合成器轨道。不写回逻辑样式。离场结束由 `advance_animations` 的完成事件驱动。移动在布局阶段之后、同一帧提取之前开始。所以不会先闪到新位置。
 - `when` 的新旧分支同时存在：旧分支原位离场。新分支接在它后面进场。加 `.moves` 后。旧分支消失时新分支平滑上移。Vue 的 `mode="out-in"`（先离场再进场）目前没有。
 - 虚拟列表（`each_virtual`）不支持：滚出视口的行本来就要立刻回收。
@@ -411,7 +411,7 @@ widget(DesktopShell::from_model(model).title("Gallery"))
 - `.slot` 的根写了 key 时，它不登记成任何节点的带 key 子节点（放在哪里由控件决定，`resolve_assembly_path` 找不到它），但 `assembly_path` 照样把这个 key 算进路径，再接它实际所在的父节点：`settings_row("名称").control(text_input().key("name"))` 的输入框路径以 `/name` 结尾，自动化和测试可以按路径认出它。
 - **`.child_slot(view, write)`**：slot 是本节点自己的子节点（section 的 header、list item 的图标）。按 slot 的声明顺序插在 `.children(..)` 前面。slot 的根保留它在视图里写的 key。登记在本节点下：`list_item(..).leading(icon.key("icon"))` 之后 `resolve_assembly_path(item, "icon")` 找得到它。没写 key 的按位置命名。
 - slot 必须恰好有一个根节点。否则挂载失败。返回 `InvalidInput`。这次什么也不提交。slot 和组件在同一次提交里建好。slot 里创建的信号归同一个挂载作用域。卸载时一起回收。
-- **装配**：需要装配的控件在 `TypeBehavior::slot_assembler` 里登记自己的 `assemble_*`。视图层在建好这类节点之后。以及绑定改了它之后。自动运行装配。所以视图里不写 `assemble_desktop_shell`。用 `create_component` 手工建的组合控件仍然由调用方自己调用 `assemble_*`：在每次写入时都装配会弄脏空闲的 world。见 `TypeBehavior::assembler`。一个视图里。组合控件在它的 slot 和子节点都装配完之后才装配。所以它对内容的补丁（例如 `DesktopShell` 给主区域内容的圆角）不会被内容自己的装配覆盖。只由自身属性决定子节点的叶子组合控件（`Chip`、`ColorField`、`PathField`、`FileTab`、`DiffView`、`MediaTransportBar`）登记的是 `TypeBehavior::assembler`：它本来就在每次写入后运行。视图层在建好这类节点时也运行一次。所以它们不必再登记 `slot_assembler`。
+- **装配**：需要装配的控件在 `TypeBehavior::slot_assembler` 里登记自己的 `assemble_*`。视图层在建好这类节点之后。以及绑定改了它之后。自动运行装配。所以视图里不写 `DesktopShell::assemble`。用 `create_component` 手工建的组合控件仍然由调用方自己调用 `assemble_*`（或对应类型的 `::assemble`）：在每次写入时都装配会弄脏空闲的 world。见 `TypeBehavior::assembler`。一个视图里。组合控件在它的 slot 和子节点都装配完之后才装配。所以它对内容的补丁（例如 `DesktopShell` 给主区域内容的圆角）不会被内容自己的装配覆盖。只由自身属性决定子节点的叶子组合控件（`Chip`、`ColorField`、`PathField`、`FileTab`、`DiffView`、`MediaTransportBar`）登记的是 `TypeBehavior::assembler`：它本来就在每次写入后运行。视图层在建好这类节点时也运行一次。所以它们不必再登记 `slot_assembler`。
 - **初始焦点**：`Dialog`、`Drawer`、`ConfirmDialog` 的 `.initial_focus_on(entity_ref)` 在打开时聚焦 slot 里的某个控件。例如 `.confirm(button("退出").entity_ref(accept)).initial_focus_on(accept)`。slot 先于面板建好。所以这里读得到它的 id。还没建出来的目标保持面板默认的焦点。
 - **`detached(view)`**：建出节点但不放进任何地方。用 `entity_ref` / `with_refs` 拿到 id。交给按 id 收内容的接口（`set_modal_slots`、`set_form_field_control`）。和其他根写在同一个 tuple 里。一次挂载、一次提交：`with_refs((detached(body.entity_ref(b)), widget(dialog).entity_ref(d)), (b, d))`。
 - slot 的节点在视图的整个生命周期里不换：里面的内容要变。就在 slot 里用 `when` / `each` / `dynamic`。区域显示还是隐藏。由 `WorkspaceModel` 决定。
@@ -419,7 +419,7 @@ widget(DesktopShell::from_model(model).title("Gallery"))
 - **Dock 面板**：面板按布局里的 id 对应。数量由数据决定。所以不用具名 slot。而是用子节点的 key：`widget(Dock::new(layout)).children((files().key("files"), preview().key("preview")))`。模板里写 `<Widget of={dock}><FilesPanel key="files"/>…</Widget>`。装配时每个面板 id 找同名 key 的子节点作为内容。布局被绑定换掉后按 key 重新对应。面板节点不重建。key 对不上任何面板的子节点会被挂起。
 - **侧栏分组**：`widget(SidebarSection::new("资源").count(2).collapsible(true)).tools(…).children(行)`。分组自己建表头（展开按钮、标题、计数）和 body。应用的行（包括 `each` 的列表）被挪进 body。`tools` 放在表头里悬停时显示。建出的结构和手工拼出的分组逐节点相同。`SidebarFrame` 的 `.body(..)` 自动把内容放进它的纵向滚动区域。slot 按 top、body、footer 的顺序写。
 - **分段选择**：`segmented().children((segmented_option("面捕").selected(..).on_select(..), …))`（`view/selection.rs`）。选项就是控件的子节点。`label`、`disabled`、`selected` 可绑定。控件按子节点和 `selected` 标记登记选项与选中项（`assemble_segmented_control`）。任一选项的绑定变了也会重新登记。用户选中一项时。控件先发 `SegmentedSelectionRequested`。再在那一项上发 `SegmentedOptionChosen`。`.on_select` 听的是后者。要隐藏的选项仍留作子节点。同时把它禁用。
-- **设置行**：`settings_row(label).hint(..).divided(..).control(switch(""))`。行自己建标签和说明（`assemble_settings_row`）。结构和 `mount_settings_leaf_row` 建出的行逐节点相同。`label`、`hint`、`divided`、`stacked`、`first_in_group`、`last_in_group` 都可绑定。`.visible(..)` 控制显隐。分组里哪一行是首行、末行。由应用按自己的数据算好再绑定。行标签也是控件的无障碍名字：控件自己没有名字（`switch("")`、滑块、下拉选择）时读屏读行标签。`.label_accessory(view)` 把状态胶囊之类放在标签后面同一行。见[控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)。
+- **设置行**：`settings_row(label).hint(..).divided(..).control(switch(""))`。行自己建标签和说明（`SettingsRow::assemble`）。结构和 `mount_settings_leaf_row` 建出的行逐节点相同。`label`、`hint`、`divided`、`stacked`、`first_in_group`、`last_in_group` 都可绑定。`.visible(..)` 控制显隐。分组里哪一行是首行、末行。由应用按自己的数据算好再绑定。行标签也是控件的无障碍名字：控件自己没有名字（`switch("")`、滑块、下拉选择）时读屏读行标签。`.label_accessory(view)` 把状态胶囊之类放在标签后面同一行。见[控件](/reference/components)。
 
 ## `view!` 与 Rust 写法
 
@@ -596,14 +596,33 @@ pub mod views {
 
 静态依赖目前**只在 debug 里校验。不用来跳过运行时追踪**：一次"值没变"的节点重跑总共约 70 ns。依赖追踪只是其中一部分。release 的正确性不押在 token 扫描上。`examples/reactive-sfc` 的测试断言校验失败数为 0。
 
+### 运行时装载的模板
+
+上面的 `.vue` 在构建期编译，随应用发布。插件或用户提供的模板在构建时还不存在，由单独的 crate `nana-ui-template` 在运行时装载。它不在 `nana-ui` 门面里，需要的宿主自己加依赖。
+
+两者只有写法相像。运行时模板**不能含代码**：没有 `<script>`、没有赋值，表达式只有取字段、下标、字面量、`!`、比较、`&&`、`||`、`? :`、加减乘除和宿主登记的格式化函数。数据是一份 `serde_json::Value`，不是信号。宿主允许时，`v-model` 写实例自己的本地状态，`@click="open(asset.id)"` 把名字和值交给宿主。能用哪些数据名、状态名、组件、属性、图标和样式变量都由宿主列出，清单外的内容在解析时报错并给出行列号。
+
+```rust
+let mut allow = AllowList::new();
+allow.data("asset")?;
+allow.variable("--text", "theme(text)")?;
+
+let template = Template::parse(&source, &Limits::default(), &allow)?;
+let mounted = template.mount(cx, parent, json!({ "asset": { "name": "封面" } }))?;
+mounted.update(json!({ "asset": { "name": "新封面" } }))?;
+mounted.unmount(cx)?;
+```
+
+一份解析结果可以给任意多个实例共用。每个实例有自己的裁剪容器，画不到自己的位置之外。样式只作用于本模板，跟随主题切换，最后一个实例和模板都释放后不留数据。应用自己的界面不要用它：数据一变就要重新求值，更新比 `view!` 慢一些；能写的样式少；拼错的字段名到运行时也只是得到空。完整的写法清单和上限见 [crate 说明](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-template/README.zh-CN.md)。
+
 ## 控件级摇树（按需注册）
 
 `AppContext::new()` 与 `RuntimeDocument::new(document)` 默认就是按需注册：不再预登记全量内置控件的按标签构造表或重投影闭包，也不再需要 `BuiltinComponents::Typed` 或 `ApplicationState::BUILTINS` 编译期切换开关：
 
 - 内置控件仅在 `component_descriptors::BUILTIN_COMPONENT_IDS` 登记静态身份与标签元数据。节点照常带上组件类型标记。按标签也能解析出 `ComponentTypeId`。
-- 每个类型的行为写在 `ComponentView::BEHAVIOR`（`TypeBehavior`：激活、组装器、在某一点上激活、关闭弹出的选项、写入后的维护、`PointerOps` / `A11yBehavior` / `OverlayBehavior` / `FocusBehavior` 及上下文能力注册 `TypeBehavior::capabilities`）。在该类型第一个节点被创建时安装。所有创建路径都经过这一步（`stamp_component_type`、复合控件的 `install_view`）。程序没创建过的类型，这些代码一处都不被引用。
+- 每个类型的行为写在 `ComponentView::BEHAVIOR`（`TypeBehavior`：激活、组装器、在某一点上激活、关闭弹出的选项、写入后的维护、`PointerOps` / `A11yBehavior` / `OverlayBehavior` / `FocusBehavior` 及上下文能力注册 `TypeBehavior::capabilities`，以及 devtools 读写控件字段用的 `TypeBehavior::control`）。在该类型第一个节点被创建时安装。所有创建路径都经过这一步（`stamp_component_type`、复合控件的 `install_view`）。程序没创建过的类型，这些代码一处都不被引用。`register_builtins` 因此只登记描述符。Runtime 自有类型的能力实现在 Runtime 里，用同样的方式安装（`Table`、`TableCell` 与 `List` 带来导航、拖拽和选择，`TextArea` 带来 `CodeEditor` 背后的编辑命令）；某个组件自己的钩子不要写进去，否则每个应用都会链接它。
 - 中心路径（指针与键盘分发、提交、帧循环里的动画推进、焦点与悬停、无障碍动作）按需读取节点自身挂载的行为表与当前上下文里已注册的 `Capabilities`；某类型未实例化的能力对未使用的程序零开销。宿主对齐标题栏最大化状态走 `AppContext::sync_title_bars_maximized`，不再自己点名 `AppTitleBar`。
-- 实测（aarch64 macOS，`[profile.dist]` 下 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"`、strip）：结合按需注册、仅主图形后端与预编译着色器，`examples/reactive-sfc` 可执行体积从 2026-11-11 基线 `15.80 MiB` 降至 `5.56 MiB`（`5,835,088 B`，详见 [资源预算](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md)）。托管应用的剩余体积主要来自 GPU、文字和内置字体。
+- 实测（aarch64 macOS，`[profile.dist]` 下 `opt-level = "z"`、fat LTO、`codegen-units = 1`、`panic = "abort"`、strip）：结合按需注册、仅主图形后端与预编译着色器，`examples/reactive-sfc` 可执行体积从 2026-11-11 基线 `15.80 MiB` 降至 `5.56 MiB`（`5,835,088 B`，详见 [资源预算](/reference/resource-budgets)）。托管应用的剩余体积主要来自 GPU、文字和内置字体。
 
 ## 语义
 
@@ -615,13 +634,13 @@ pub mod views {
 | flush | `AppContext::flush_reactive`。按轮执行：先由外层作用域到内层跑 `each` / `when` 的结构更新，再跑 `watch_effect`，最后把这一轮所有需要改的节点各暂存一次、合进**一次** commit。输入路由在每个事件末尾调用它（所以 `InputRouteOutcome::invalidated_work` 会反映绑定的变化），`take_system_work` 在每帧开头调用它 |
 | 节点绑定 | 同一个节点的所有动态字段共用一个副作用。任何一个输入变了，先按字段逐个与保留的视图比较（`FieldWrite::differs`），全部相等就到此为止：不复制、不投影、不提交。只要有一个字段不同，才复制一份、写入、投影一次 |
 | `each` | 用 key 对照：保留的行不重建，节点 id 和控件的交互状态都不变；删掉的行回收作用域并销毁节点；新行在一次 detached build 里建好。重排只移动最长递增子序列之外的节点：插入或删除一行不移动任何已有节点，整体反转移动 n−1 个。一行里的字段变化应该用行内信号或 `Store`，这样不会触发列表重算 |
-| `each_virtual` | `each_virtual(items, key, 行高, row)`：行放在一个纵向 `ScrollView` 里，只建视口（加 overscan）盖到的行，底层是 Runtime 已有的保留式虚拟列表。滚走的行连同作用域一起回收，持有焦点或输入法组合的行保留。数据变化、滚动（`ScrollChanged`）和视口尺寸变化（`ScrollViewportChanged`，布局后发出）都会移动窗口。5 万行：挂载加布局加出窗口 2.4 ms，`each` 要 175 ms、每行常驻约 2.3 KB。行高默认固定；`.measured()` 让行按内容量高，给定的行高只作估计：新行出现后，下一次布局（`ScrollLaidOut`）量出真实高度并重新放置，视口顶部那一行保持不动；量过的行内容后来变高变矮（展开、换行）时，下一次布局后同样重读，下面的行跟着移动。模板里写 `v-for` 加 `v-virtual="行高"`，按内容量高写 `v-virtual.measured`；要定滚动区域的尺寸，把 `v-for` 元素包进 `<Virtual row-height="24" height="400" measured>`（另有 `width`、`grow`、`overscan`，`:scroll` 传入一个自己配置的 `ScrollView`）。函数 API 对应 `.height()`、`.width()`、`.grow()`、`.scroll_view()`。列表在页面主滚动之内（评论区、页头下的分区）时用 `.within(页面的 NodeRef)`：不另建滚动区域，列表直接放在当前位置，窗口取祖先 `ScrollView` 视口里被列表盖住的那一段；列表上方的内容变高变矮时，下一次布局后窗口跟着移动。`.grid(最小列宽, 间距)` 把项目按列表宽度能放下的列数排成网格，给定的行高是一行网格的高度（不含间距），列等分宽度，最后一行不满时空出的列保持对齐；宽度变化时按新的列数重排。按内容量高时，数据变化（例如翻页追加）保留已量过的行高，不回到估计值。模板里 `<Virtual within={page} grid=220 gap=12>`。`.within(ref)` 的 ref 后来指向另一个滚动区域（列表被挪到另一套布局里）时，列表放开原来的区域、改听新的。**阅读位置**：数据变化时，视口顶部那一项保持在原来的位置（滚动锚定）：在它上面插入或删掉的项（往上加载更早的聊天记录）不会把正在读的内容顶走，下面追加的项什么也不动；视口顶部还没进到列表里（整个列表在视口顶部以下，比如页面里多张卡片中的一张）时不锚定，同样的项只是换了顺序（拖动排序）时也不锚定，视口都原地不动；`ScrollView` 开着 `follow_end` 时照常跟到底。**列表句柄**：`let rows = virtual_list_ref::<K>()`，`each_virtual(..).list_ref(rows.clone())`（模板 `<Virtual list-ref={rows.clone()}>`）：`rows.item(&key)` 给出任一项（建没建出来都算）在列表里的 `offset` 和 `extent`（量过的是实测值，没量过的是估计值；网格项给它那一行的）；`rows.first_visible()` 给出视口顶部的那一项和顶部进到它里面多少，存下来就是阅读位置，`rows.scroll_to_inset(&key, inset)` 回到那里；`rows.scroll_to(&key, VirtualAlignment::Start / Center / End / Nearest)` 把某一项滚进视口（跳到最新一条），它周围的行随之建出；按内容量高时，对齐到底部或居中的项量出真实高度后会再对齐一次。`rows.row(&key)` 是建出来的那一项的视图所在的节点：每一行（网格里是每一格）都是自己的 key 作用域，行里写了 key 的节点从这里按路径找，`cx.resolve_assembly_path(rows.row(&7)?, "title")`，不同的行用同样的 key 互不干扰。读数以列表最近一次同步为准（每次滚动、尺寸变化、数据变化都会同步）|
+| `each_virtual` | `each_virtual(items, key, 行高, row)`：行放在一个纵向 `ScrollView` 里，只建视口（加 overscan）盖到的行，底层是 Runtime 已有的保留式虚拟列表。滚走的行连同作用域一起回收，持有焦点或输入法组合的行保留。数据变化、滚动（`ScrollChanged`）和视口尺寸变化（`ScrollViewportChanged`，布局后发出）都会移动窗口。5 万行：挂载加布局加出窗口 2.4 ms，`each` 要 175 ms、每行常驻约 2.3 KB。行高默认固定；`.measured()` 让行按内容量高，给定的行高只作估计：新行出现后，下一次布局（`ScrollLaidOut`）量出真实高度并重新放置，视口顶部那一行保持不动；各行高度不同又事先知道时加 `.row_estimate(|item| 高度)` 逐项给估计值，没建出来的行也占对位置，滚动偏移一开始就准；量过的行内容后来变高变矮（展开、换行）时，下一次布局后同样重读，下面的行跟着移动。模板里写 `v-for` 加 `v-virtual="行高"`，按内容量高写 `v-virtual.measured`；要定滚动区域的尺寸，把 `v-for` 元素包进 `<Virtual row-height="24" height="400" measured>`（另有 `width`、`grow`、`overscan`，`:scroll` 传入一个自己配置的 `ScrollView`）。函数 API 对应 `.height()`、`.width()`、`.grow()`、`.scroll_view()`。列表在页面主滚动之内（评论区、页头下的分区）时用 `.within(页面的 NodeRef)`：不另建滚动区域，列表直接放在当前位置，窗口取祖先 `ScrollView` 视口里被列表盖住的那一段；列表上方的内容变高变矮时，下一次布局后窗口跟着移动。`.grid(最小列宽, 间距)` 把项目按列表宽度能放下的列数排成网格，给定的行高是一行网格的高度（不含间距），列等分宽度，最后一行不满时空出的列保持对齐；宽度变化时按新的列数重排。按内容量高时，数据变化（例如翻页追加）保留已量过的行高，不回到估计值。模板里 `<Virtual within={page} grid=220 gap=12>`。`.within(ref)` 的 ref 后来指向另一个滚动区域（列表被挪到另一套布局里）时，列表放开原来的区域、改听新的。**阅读位置**：数据变化时，视口顶部那一项保持在原来的位置（滚动锚定）：在它上面插入或删掉的项（往上加载更早的聊天记录）不会把正在读的内容顶走，下面追加的项什么也不动；视口顶部还没进到列表里（整个列表在视口顶部以下，比如页面里多张卡片中的一张）时不锚定，同样的项只是换了顺序（拖动排序）时也不锚定，视口都原地不动；`ScrollView` 开着 `follow_end` 时照常跟到底。**列表句柄**：`let rows = virtual_list_ref::<K>()`，`each_virtual(..).list_ref(rows.clone())`（模板 `<Virtual list-ref={rows.clone()}>`）：`rows.item(&key)` 给出任一项（建没建出来都算）在列表里的 `offset` 和 `extent`（量过的是实测值，没量过的是估计值；网格项给它那一行的）；`rows.first_visible()` 给出视口顶部的那一项和顶部进到它里面多少，存下来就是阅读位置，`rows.scroll_to_inset(&key, inset)` 回到那里；`rows.scroll_to(&key, VirtualAlignment::Start / Center / End / Nearest)` 把某一项滚进视口（跳到最新一条），它周围的行随之建出；按内容量高时，对齐到底部或居中的项量出真实高度后会再对齐一次。`rows.row(&key)` 是建出来的那一项的视图所在的节点：每一行（网格里是每一格）都是自己的 key 作用域，行里写了 key 的节点从这里按路径找，`cx.resolve_assembly_path(rows.row(&7)?, "title")`，不同的行用同样的 key 互不干扰。读数以列表最近一次同步为准（每次滚动、尺寸变化、数据变化都会同步）|
 | `when` | 条件变了才动：旧分支回收作用域并销毁，新分支建好后插入。`.visible(sig)` 则保留节点，只切 `layout.hidden`（对应 `v-show`） |
 | 保活 | `when(..).keep_alive()`：没显示的那个分支连同节点和状态保留，切回来时原样出现（Vue `<KeepAlive>`）。保留的分支移进一个脱离父容器子节点列表的隐藏停靠节点（不占用宿主子节点位置、不参与布局、绘制和命中测试，焦点会移走），宿主销毁时一起销毁。`dynamic(key, render)` 按 key 显示一个视图（Vue `<component :is>`），`.keep_alive()` 保留之前 key 的视图，`.max(n)` 最多保留 n 个、先丢最久没显示的。模板里 `<KeepAlive>` 包住一条 `v-if` 链，可以和 `<Transition>` 互相嵌套；保活的分支切走时不播离场，切回来时播进场 |
 | 传送 | `teleport(to, content)`：`content` 在声明处构建、归声明处的作用域，跟着声明处一起销毁，但在树里挂到 `to` 下面（Vue `<Teleport>`），所以布局、绘制、命中测试、焦点顺序和无障碍都按 `to` 的位置。`to` 可以是 `NodeRef`、节点 id 或选出节点的闭包，变化时跟着移动；为 `None` 或目标不在时回到声明处的原位。无样式和 `.key` 时是无盒片段（传走后在声明处不占任何 `gap` 或位置）；传了 `.class` / `.class_when` / `.css` / `.key` 时在声明处保留锚点容器（模板里 `<Teleport to={layer} class="fill">`）。模板里写 `<Teleport :to="layer">` |
 | 错误 | 错误是值：`Result<V, E>`（`E: Display`）本身就是视图，`Err(e)` 什么都不建，把 `e` 报给上面最近的 `error_boundary(fallback, content)`；`report_error(e)` 手动报。边界里只要还有错误，就隐藏内容、显示 `fallback(错误列表)`。错误跟着报它的作用域走：失败的分支或行因为数据变化被丢掉，错误也就撤掉，内容原样回来。没有边界时报 `runtime.view.error_unhandled` fault。panic 是 bug，不捕获。模板里写 `<ErrorBoundary :fallback='\|errors\| …'>` |
 | 回收 | 节点被销毁时（不管从哪条路径），`commit_mutations` 的清理段会回收它的绑定、结构副作用和锚定在它身上的作用域 |
-| 上下文 | `provide(value)` / `use_context::<T>()`：值挂在当前作用域上，下层作用域（包括之后才建出来的行和分支）沿父链读取，最近的提供者优先。只能在构建视图时读；事件处理器运行时不在任何作用域里 |
+| 上下文 | `provide(value)` / `use_context::<T>()`：值挂在当前作用域上，下层作用域（包括之后才建出来的行和分支）沿父链读取，最近的提供者优先。`AppContext::provide(value)` 提供给这个上下文里之后挂载的所有视图，要在挂载前调用。只能在构建视图时读；事件处理器运行时不在任何作用域里 |
 | 出帧 | 宿主每处理完一次更新（输入、程序消息、定时器），都会检查各窗口有没有待应用的绑定；有就请求重绘，所以在 `RuntimeProgram::update` 里改信号也会出帧 |
 | 线程 | 每个线程一个信号运行时。句柄是 `Copy` 的 id，可以放进 `Send` 的事件处理器；在别的线程上使用会 panic。`AppContext` 要留在创建视图的那个线程上 |
 
@@ -652,6 +671,7 @@ pub mod views {
 | `aria-labelledby` | `.labelled_by(r)`；模板 `labelled_by={r}`，`.vue` 里 `labelled-by="r"` |
 | `onMounted` | `on_mount(move \|cx\| …)` |
 | `provide` / `inject` | `provide(value)` / `use_context::<T>()` |
+| `app.provide` | `AppContext::provide(value)` |
 | `onUnmounted` | `on_cleanup` |
 | 异步 `setup` + `<Suspense>` | `resource(source, fetch)` + `suspense(fallback, content)`；模板里 `<Suspense>` |
 | `defineProps` | `defineProps!(name: Type, …)`（`.vue`） |
@@ -862,7 +882,7 @@ fn page() -> impl IntoView {
 - 字段真的改变时。仍然会复制整个组件、完整投影一遍。再由 world 按字段比对标脏。采样显示投影里真正贵的是没变字段的比较和复制。已经在公共路径和 `Button`、`Text`、`Chip` 上去掉。其余控件的投影仍然先复制再比较。按需逐个改（写法见 `Button::project`）。
 - `.bind(|c| …)` 看不出改了哪个字段。所以每次都按"有改动"处理。走复制路径。
 - 闭包绑定每个各自装箱一次。只有 `view!` 能看到的整段模板。才有机会把同一节点的闭包合成一个。
-- 按名字认识的内置控件只有 `nana-ui-view-schema` 控件表里的这些：`Text`、`Button`、`Checkbox`、`Switch`、`Slider`、`RangeSpan`、`TextInput`、`TextArea`、`NumberInput`、`Select`、`ListItem`、`Progress`、`Spinner`、`Divider`、`Thumbnail`、`Avatar`、`Texture`（`GpuTextureView`）、`IconButton`、`Chip`、`StatusBadge`、`EmptyState`（`#action` slot）、`LabeledValue`、`Tabs`、`TreeView`、`ColorField`、`ActionMenuItem`。外加 `T`（本地化文字）、`Column`、`Row`、`Widget`。其他控件用 `widget(C)` 加 `.bind` / `.on`。
+- 按名字认识的内置控件只有 `nana-ui-view-schema` 控件表里的这些：`Text`、`Button`、`Checkbox`、`Switch`、`Slider`、`RangeSpan`、`TextInput`、`TextArea`、`NumberInput`、`Select`、`ListItem`、`Progress`、`Spinner`、`Divider`、`Thumbnail`、`Avatar`、`Texture`（`GpuTextureView`）、`IconButton`、`Chip`、`StatusBadge`、`StatusDot`、`EmptyState`（`#action` slot）、`LabeledValue`、`Tabs`、`TreeView`、`ColorField`、`ActionMenuItem`。外加 `T`（本地化文字）、`Column`、`Row`、`Widget`。其他控件用 `widget(C)` 加 `.bind` / `.on`。
 
 **无障碍检查**：编译模板时。读屏器无法命名的控件会得到一条警告。不会编译失败。规则两条：`Button`、`Checkbox`、`Switch`、`ListItem` 没有文字（空的子节点或空的 `label`）。`TextInput`、`TextArea`、`NumberInput`、`Slider`、`Progress` 没写 `label`（它们的无障碍名字只来自 `label`。占位文字不算）。写了 `labelled_by` 的控件由那段文字起名，不报。`.vue` 的警告经 `cargo:warning` 带行列打印。`view!` 在稳定版上没有警告接口。警告以"使用了已弃用常量"的形式出现在宏调用处。说明写在弃用提示里。
 

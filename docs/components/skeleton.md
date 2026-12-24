@@ -2,6 +2,18 @@
 
 `Skeleton` 是一块不接交互的占位表面。内容还没到的时候用它占住尺寸。它不接收指针，也不能聚焦。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["Skeleton"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 控件表里没有 `<Skeleton>`。
@@ -63,4 +75,4 @@ widget(Skeleton::new(LengthSpec::Px(160.0), 12.0))
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

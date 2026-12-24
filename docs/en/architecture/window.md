@@ -4,6 +4,17 @@ NanaUI targets native desktop software: title bars, system frosted-glass materia
 
 Your application owns the `Window` and the `Surface`. Calling `run_runtime(WindowDescriptor::new("Title"))` creates the main window, initializes the process's single `GpuContext` and starts the event loop. Later auxiliary windows share the same `GpuContext` and component registry, but each window holds its own Surface, input endpoint, IME session, document and render target. Raw window handles (`HWND` / `NSWindow`) are strictly sealed inside `nana-window`; ordinary controls never get a handle. For the complete technical contract, see the [Window reference](../reference/window.md).
 
+```mermaid
+flowchart LR
+  App["Application: business state, routing, region content"] --> Platform["nana-ui-platform<br/>WindowDescriptor / Event / Command"]
+  Platform --> Window["nana-window<br/>native windows, materials, chrome, IME"]
+  Window --> Host["nana-ui host adapter"]
+  Host --> Runtime["nana-ui-runtime<br/>layout, input routing, focus"]
+  Host --> GPU["nana-gpu<br/>GpuContext / FrameContext"]
+  Runtime --> Scene["nana-ui-scene"]
+  Scene --> Host
+```
+
 ## Custom title bar and client-area chrome
 
 By default a window uses a custom title bar (`AppTitleBar`, standard height `36 px`), made of a leading slot (`leading`), a center title (`center`), a trailing business slot (`trailing`) and window control buttons (`controls`):

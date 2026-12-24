@@ -2,6 +2,20 @@
 
 `SettingsRow` is one row of a settings page: label and hint on the left, your control on the right. The actual setting values, such as theme, account, and paths, are still owned by your state.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["SettingsRow"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 There is no `<SettingsRow>` in the control table. The outer layer is still `settings_row`.
@@ -106,7 +120,7 @@ settings_row("Watermark removal")
 
 The mark, help button, and accessory share the label line, separated by `space::XS` and vertically centered with the label. When the row narrows, the label yields first: it narrows and elides, while the mark and accessory keep their own widths. This holds for both horizontal and stacked arrangements. The row's accessible name is still the label; the mark and accessory are read by their own content.
 
-A row with no mark, help button, or accessory is the same as before: the label sits directly in the copy, with no extra node layer. Only when at least one is present does the label get wrapped in a row. Make a slot's root a `when(..)` to show and hide it with state; for a hand-built row, set `label_mark` / `label_accessory` to `None` and then call `assemble_settings_row`, and the label goes back into the copy and the wrapping row is removed along with it.
+A row with no mark, help button, or accessory is the same as before: the label sits directly in the copy, with no extra node layer. Only when at least one is present does the label get wrapped in a row. Make a slot's root a `when(..)` to show and hide it with state; for a hand-built row, set `label_mark` / `label_accessory` to `None` and then call `SettingsRow::assemble`, and the label goes back into the copy and the wrapping row is removed along with it.
 
 ## Label column (inspector layout)
 
@@ -125,13 +139,13 @@ For the control to fill, set its width to `Fill` yourself; otherwise it uses its
 
 ## Flashing
 
-When the user jumps to a row from elsewhere, the application scrolls the page to that row and then calls `AppContext::flash_settings_row(row)` to make it flash: a faint accent background appears behind the row, holds for a moment, then fades out, leaving nothing behind.
+When the user jumps to a row from elsewhere, the application scrolls the page to that row and then calls `SettingsRow::flash(&mut cx, row)` to make it flash: a faint accent background appears behind the row, holds for a moment, then fades out, leaving nothing behind.
 
 ```rust
 let row = entity_ref::<SettingsRow>();
 // In the view: settings_row("Watermark removal").entity_ref(row)
 if let Some(row) = row.get() {
-    cx.flash_settings_row(row)?;
+    SettingsRow::flash(&mut cx, row)?;
 }
 ```
 
@@ -141,7 +155,7 @@ The animation changes its opacity on the presentation layer, starting from the f
 
 ## Assembly
 
-`assemble_settings_row` is a `slot_assembler`. It runs when the view commits; do not call it again in the view. After placing the control slot by hand, call it once yourself.
+`SettingsRow::assemble` is a `slot_assembler`. It runs when the view commits; do not call it again in the view. After placing the control slot by hand, call it once yourself.
 
 ## Hint
 
@@ -198,8 +212,8 @@ If settings use a separate `WorkspaceController`, it does not override the main 
 
 | Method | Description |
 | --- | --- |
-| `AppContext::flash_settings_row(row)` | Flashes this row: a faint accent background holds and then fades out, leaving no trace. Calling again restarts it |
+| `SettingsRow::flash(&mut cx, row)` | Flashes this row: a faint accent background holds and then fades out, leaving no trace. Calling again restarts it |
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

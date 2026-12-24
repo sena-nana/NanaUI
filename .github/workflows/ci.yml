@@ -34,6 +34,13 @@ jobs:
         run: python3 scripts/generate-ucd-tables.py --check
       - name: Self-test repository gate scripts
         run: python3 -m unittest discover -s scripts/tests -v
+      - name: Check headless devtools stays free of winit and nana-window
+        shell: bash
+        run: |
+          if cargo tree -p nana-ui-devtools --features headless-host --locked --prefix none | grep -E '^(winit|nana-window)\b'; then
+            echo "nana-ui-devtools --features headless-host must not pull winit or nana-window" >&2
+            exit 1
+          fi
       - name: Check dependency advisories
         if: runner.os == 'Linux'
         uses: EmbarkStudios/cargo-deny-action@v2
@@ -119,6 +126,9 @@ jobs:
           cargo test --workspace --locked \
             --exclude nana-gpu \
             --exclude nana-frame-exchange \
+            --exclude nana-ui-renderer \
+            --exclude nana-ui-host-desktop \
+            --exclude nana-ui-viewport3d \
             --exclude nana-ui \
             --exclude nana-ui-devtools \
             --exclude nana-wgpu-fork-tests \
@@ -131,6 +141,9 @@ jobs:
           cargo test --locked \
             -p nana-gpu \
             -p nana-frame-exchange \
+            -p nana-ui-renderer \
+            -p nana-ui-host-desktop \
+            -p nana-ui-viewport3d \
             -p nana-ui \
             -p nana-ui-devtools \
             -p nana-wgpu-fork-tests \
@@ -146,7 +159,7 @@ jobs:
       # locked wgpu is checked by the default-feature tests on every OS.
       - name: Precompiled DXIL paints what WGSL paints
         if: runner.os == 'Windows'
-        run: cargo test -p nana-ui --lib --features gpu --locked -- --ignored precompiled_quads_paint --test-threads=1
+        run: cargo test -p nana-ui-renderer --lib --locked -- --ignored precompiled_quads_paint --test-threads=1
       # The wgpu fork's own changes (third_party/wgpu-fork-tests). The
       # workspace tests above already run them, but a test without an adapter
       # skips; here a missing DX12 adapter (WARP on the runner) fails instead.
@@ -154,7 +167,7 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 10
         env:
-          NANA_REQUIRE_WGPU_FORK_TESTS: "1"
+          NANA_REQUIRE_WGPU_FORK_TESTS: dx12
         run: cargo test -p nana-wgpu-fork-tests --locked -- --test-threads=1 --nocapture
       # Issue #242: measured output work, never a prerecorded zero fixture.
       # Linux has lavapipe, macOS Metal and Windows the hosted GPU/WARP path.
@@ -164,7 +177,7 @@ jobs:
           if [ "${RUNNER_OS:-}" = "Linux" ]; then
             ulimit -c unlimited || true
           fi
-          cargo test -p nana-ui --lib --features gpu --locked output:: -- --test-threads=1
+          cargo test -p nana-ui-renderer --lib --locked output:: -- --test-threads=1
           cargo test -p nana-ui --test ui_gpu --features gpu,wgpu-interop --locked output_trace_owner -- --test-threads=1
           cargo test -p nana-gpu --features wgpu-interop --test gpu_loss_and_export --locked controlled_device_loss -- --test-threads=1
           cargo run -p nana-ui --features gpu --bin nana-output-benchmark --locked -- \
@@ -248,9 +261,9 @@ jobs:
         run: cargo test -p nana-ui-runtime --lib --locked
       # The product frame (`RuntimeDocument::flush`) under the per-pass guard:
       # every retained layout pass is checked against a full layout.
-      - name: Run Scene tests under the layout guard
+      - name: Run Scene and RuntimeDocument tests under the layout guard
         if: runner.os == 'Linux'
-        run: cargo test -p nana-ui-scene --lib --features nana-ui-runtime/layout-verify --locked
+        run: cargo test -p nana-ui-headless --lib --features layout-verify runtime_document --locked
       # The headless Agent surface is gated behind non-default features, so the
       # default-feature run above compiles all of it out. Linux has lavapipe, so
       # the offscreen pixel tests genuinely execute there; elsewhere they skip
@@ -261,7 +274,7 @@ jobs:
           if [ "${RUNNER_OS:-}" = "Linux" ]; then
             ulimit -c unlimited || true
           fi
-          cargo test -p nana-ui-devtools --features runtime-agent,nana-ui/components --locked -- --test-threads=1
+          cargo test -p nana-ui-devtools --features runtime-agent,components --locked -- --test-threads=1
       # Self-verifying real-window hosts: one event loop, shared device, close and
       # re-create. Windows runners have a desktop and the WARP adapter.
       - name: Run multi-window lifecycle hosts
@@ -306,16 +319,34 @@ jobs:
       # compiles it out. Without this the `--stdio` / `--screenshot` path that
       # `docs/hot-reload.md` tells L3 authors to use could rot unnoticed.
       - name: Check the L3 dev entry's headless branch
-        run: cargo check -p nana-ui-dev --example l3-dev-entry --features headless --locked
+        run: cargo check -p nana-ui-dev --example l3-dev-entry --locked
       - name: Check default-feature targets
         run: cargo check --workspace --all-targets --locked
       - name: Check legal feature combinations
         shell: bash
         run: |
           cargo check -p nana-ui-runtime --all-targets --no-default-features --locked
-          cargo check -p nana-ui-runtime --all-targets --features components,icu,snippet-transforms,syntax-highlighting,reactive-trace --locked
-          cargo check -p nana-ui-runtime --lib --features components,icu,snippet-transforms,syntax-highlighting,view-macro,reactive-trace --locked
-          cargo check -p nana-ui-scene --lib --features components,icu --locked
+          cargo check -p nana-ui-runtime --all-targets --features icu,reactive-trace --locked
+          cargo check -p nana-ui-runtime --lib --features icu,view-macro,reactive-trace --locked
+          cargo check -p nana-ui-accesskit --all-targets --locked
+          cargo check -p nana-ui-headless --all-targets --no-default-features --locked
+          cargo check -p nana-ui-headless --all-targets --features icu,bundled-fonts,benchmark,layout-verify --locked
+          cargo check -p nana-ui-code-editor --all-targets --no-default-features --locked
+          cargo check -p nana-ui-code-editor --all-targets --features syntax-highlighting,snippet-transforms,benchmark --locked
+          cargo check -p nana-ui-widgets --all-targets --no-default-features --locked
+          cargo check -p nana-ui-widgets --all-targets --features components --locked
+          cargo check -p nana-ui-widgets --lib --features reorder-list --locked
+          cargo check -p nana-ui-shell --all-targets --no-default-features --locked
+          cargo check -p nana-ui-shell --all-targets --features components --locked
+          cargo check -p nana-ui-renderer --all-targets --no-default-features --locked
+          cargo check -p nana-ui-renderer --all-targets --features bundled-fonts,charts,svg,image-codecs-extra,http-fetch,packaged-resources,runtime-wgsl,wgpu-interop --locked
+          cargo check -p nana-ui-host-desktop --all-targets --no-default-features --locked
+          cargo check -p nana-ui-host-desktop --all-targets --features dock,bundled-fonts,charts,svg,runtime-wgsl,wgpu-interop --locked
+          cargo check -p nana-ui-viewport3d --all-targets --no-default-features --locked
+          cargo check -p nana-ui-viewport3d --all-targets --features hosted --locked
+          cargo test -p nana-ui-code-editor --features syntax-highlighting,snippet-transforms --locked
+          cargo test -p nana-ui-widgets --features components --locked
+          cargo test -p nana-ui-shell --features components --locked
           cargo check -p nana-ui --example application-counter --no-default-features --features hosted,bundled-fonts --locked
           cargo check -p nana-ui --all-targets --all-features --locked
           # Issue #226: the pack mount without the hosted window stack.
@@ -324,12 +355,12 @@ jobs:
           # `required-features` hides the dirty-frame benchmark from every
           # workspace-wide check, so without this line it can rot or be deleted
           # with CI still green. It is the Issue #33 / #89 migration baseline.
-          cargo check -p nana-ui-scene --all-targets --features benchmark --locked
+          cargo check -p nana-ui --all-targets --features benchmark --locked
           # Issue #227: the diagnostics hot-path benchmark, same reason.
           cargo check -p nana-diagnostics --all-targets --features benchmark --locked
       - name: Check macOS precompiled MSL syntax
         if: runner.os == 'macOS'
-        run: cargo test -p nana-ui --lib --features full --locked precompiled_msl_stages_pass_metal_syntax_check -- --ignored --test-threads=1
+        run: cargo test -p nana-ui-renderer --lib --locked precompiled_msl_stages_pass_metal_syntax_check -- --ignored --test-threads=1
       - name: Paint minimal scene from precompiled shaders without runtime-wgsl
         shell: bash
         env:
@@ -341,8 +372,8 @@ jobs:
           cargo test -p nana-ui --test ui_gpu --features hosted,components,wgpu-interop --locked precompiled_without_runtime_wgsl -- --test-threads=1
       - name: Check and test nana-ui-scene without default features
         run: |
-          cargo clippy -p nana-ui-scene --all-targets --no-default-features --locked --no-deps -- -D warnings
-          cargo test -p nana-ui-scene --lib --no-default-features --locked
+          cargo clippy -p nana-ui-scene-ir -p nana-ui-scene --all-targets --no-default-features --locked --no-deps -- -D warnings
+          cargo test -p nana-ui-scene-ir -p nana-ui-scene --lib --no-default-features --locked
       - name: Check macOS WebView reference
         if: runner.os == 'macOS'
         working-directory: tools/css-parity-webview
@@ -352,7 +383,7 @@ jobs:
       - name: Enforce workspace Clippy
         run: cargo clippy --workspace --all-targets --locked --no-deps -- -D warnings
       - name: Enforce NanaUI and Gallery Clippy
-        run: cargo clippy -p nana-ui -p component-gallery -p nana-diagnostics --all-targets --all-features --locked --no-deps -- -D warnings
+        run: cargo clippy -p nana-ui -p nana-ui-renderer -p nana-ui-host-desktop -p nana-ui-viewport3d -p component-gallery -p nana-diagnostics --all-targets --all-features --locked --no-deps -- -D warnings
       - name: Collect Linux native crash backtraces
         if: failure() && runner.os == 'Linux'
         run: python3 scripts/ci-linux-crash-capture.py collect target/crash-dumps/cores target/crash-dumps/reports --target-dir target/debug
@@ -370,6 +401,51 @@ jobs:
         run: |
           df -h /
           du -sh target || true
+
+  linux-desktop-session:
+    # The Linux desktop services and the native input shape against a live
+    # session bus and X server. The bus is a private one with no service files,
+    # so stand-in services in the tests are the only ones there.
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the session
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            xvfb xauth dbus dbus-daemon python3-xlib \
+            libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libvulkan1 mesa-vulkan-drivers
+      - name: Follow desktop services on a live session bus
+        timeout-minutes: 15
+        run: |
+          cat > "$RUNNER_TEMP/session.conf" <<'CONF'
+          <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+            "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+          <busconfig>
+            <type>session</type>
+            <listen>unix:tmpdir=/tmp</listen>
+            <policy context="default">
+              <allow send_destination="*" eavesdrop="true"/>
+              <allow eavesdrop="true"/>
+              <allow own="*"/>
+            </policy>
+          </busconfig>
+          CONF
+          dbus-run-session --config-file="$RUNNER_TEMP/session.conf" -- \
+            cargo test -p nana-window --lib --locked -- --ignored live_bus --test-threads=1
+      - name: Read back the X11 input shape
+        timeout-minutes: 20
+        run: |
+          xvfb-run -a cargo test -p nana-window --lib --locked -- --ignored live_x11 --test-threads=1
+          cargo build -p nana-ui --example window-input-region-probe --features hosted,bundled-fonts --locked
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            /usr/bin/python3 scripts/check-x11-input-shape.py target/debug/examples/window-input-region-probe
 
   android-arm64-cross:
     # Check-only: a break in the Android ARM64 cross-compile is otherwise
@@ -475,9 +551,6 @@ jobs:
             a_container_whose_own_text_grows_remeasures_itself \
             an_unset_flow_axis_is_a_column_but_not_a_row \
             scroll_view_with_forty_rows_dirties_forty_one_hit_targets \
-            virtual_list_materializes_only_visible_items_and_reuses_overlap \
-            virtual_table_materializes_a_bounded_grid_and_reuses_both_axes \
-            virtual_tree_materializes_only_visible_rows_and_reuses_overlap_on_scroll_and_expand \
             inline_content::tests \
             world::tests::layout_foundations \
             world::tests::component_parts \
@@ -485,7 +558,12 @@ jobs:
             world::tests::incremental_work \
             world::tests::localization \
             world::tests::replaced_media
-          cargo test --locked -p nana-ui-scene --test scene_contracts -- \
+          cargo test -p nana-ui-widgets --lib --features layout-verify --locked -- \
+            virtual_list::tests \
+            virtual_table::tests \
+            virtual_tree::tests \
+            virtualize_retained::tests
+          cargo test --locked -p nana-ui --features components --test scene_contracts -- \
             inline_content retained_text_node sticky_scroll
           # Dynamic Layout's contract and solver (Issues #208, #209, #210).
           cargo test -p nana-ui-core --lib --locked dynamic_layout
@@ -494,11 +572,11 @@ jobs:
           cargo test -p nana-text --locked --test text_contracts line_decision_gate
           # Issue #89 keeps the Issue #33 head-layout sweep as the text
           # migration baseline; this asserts the 2k/4k/8k cells are still in it.
-          cargo test -p nana-ui-scene --features benchmark --locked \
+          cargo test -p nana-ui --features benchmark --locked \
             --bin nana-dirty-frame-benchmark \
             the_migration_grid_still_spans_two_four_and_eight_thousand_nodes
           # Layout Foundation: Rust/template/CSS authoring agrees on structured layout output.
-          cargo test -p nana-ui-runtime --features view-macro --locked --test contracts view_macro::issue204
+          cargo test -p nana-ui --features components,view-macro --locked --test ui_contracts view_macro::issue204
           # Issue #206: laid-out Text/Button/ListItem keep bounded live memory
           # per node at 1k and 10k, and equal nodes share one layout.
           cargo test -p nana-ui-runtime --locked --test perf_contracts node_memory

@@ -33,7 +33,7 @@ test = false
 
 # The stall watchdog's stack samples and symbols on Apple and Linux/Android.
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.190"
+libc.workspace = true
 
 # Worker thread priority, the monotonic clock origin, the stall
 # watchdog's stack samples, and the native crash handler.

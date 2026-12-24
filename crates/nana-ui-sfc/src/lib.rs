@@ -31,15 +31,16 @@
 //!
 //! Use [`Compiler::build`] from a build script and `include!` the result.
 
-mod analyze;
 pub mod diagnostics;
 pub mod lsp;
 mod parse;
 pub mod source_map;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
+
+use nana_ui_view_codegen::analyze::{Analysis, Class, Kind, Use};
 
 use nana_ui_view_codegen::{Attr, AttrName, AttrValue, Element, Node, TextPart};
 pub use nana_ui_view_codegen::{
@@ -50,7 +51,6 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, Pat, PatType, Stmt};
 
-use analyze::{Analysis, Class, Kind, Use};
 use parse::Component;
 
 /// A compile error at a position in a `.vue` file.
@@ -501,7 +501,7 @@ impl Compiler {
                 }
             })
             .collect::<Vec<_>>();
-        let item = quote! {
+        let fn_item: syn::ItemFn = syn::parse2(quote! {
             #[allow(unused_imports, unused_variables, clippy::all)]
             pub fn #function(#(#props),*) -> impl #runtime::view::IntoView {
                 use #runtime::view::*;
@@ -510,7 +510,10 @@ impl Compiler {
                 #(#script)*
                 #body
             }
-        };
+        })
+        .map_err(|e| parse::syn_error(file, e))?;
+        let item = nana_ui_view_codegen::expand_component(TokenStream::new(), fn_item, runtime)
+            .map_err(|e| parse::syn_error(file, e))?;
         let section = report(file, &name, &analysis, &rows);
         Ok((item, section, warnings, state))
     }
@@ -710,10 +713,8 @@ impl Rewrite<'_> {
         }
         // A text-bearing element's one child is its value.
         if builtin
-            && matches!(
-                name.as_str(),
-                "Text" | "Button" | "Checkbox" | "Chip" | "ListItem" | "ActionMenuItem"
-            )
+            && nana_ui_view_codegen::control(&name)
+                .is_some_and(nana_ui_view_codegen::Control::has_text_argument)
             && let [child @ Node::Mixed(..)] = element.children.as_mut_slice()
         {
             if let Some(value) = self.text(child, &format!("<{name}> 文本")) {
@@ -844,39 +845,25 @@ impl Rewrite<'_> {
     }
 
     /// Match a known view's arguments by prop name: `@done` fills
-    /// `on_done`, `<template #header>` fills `header`, the other children
-    /// fill `children`.
+    /// Match a known view's properties against its `#[component]` signature:
+    /// `@done` fills `on_done`, `#header` fills `header`, optional `#[prop(default...)]`
+    /// props may be omitted, and the rest emit via `Props::__new()...__build()`.
     fn component(&mut self, element: &mut Element, props: &[PatType]) -> Result<(), Error> {
         let name = tag(element);
-        let mut values: HashMap<String, AttrValue> = HashMap::new();
-        let (slots, rest): (Vec<Node>, Vec<Node>) = std::mem::take(&mut element.children)
-            .into_iter()
-            .partition(|child| matches!(child, Node::Element(e) if e.name == "template"));
-        element.children = rest;
-        for slot in slots {
-            let Node::Element(mut template) = slot else {
-                unreachable!("partitioned on elements");
-            };
-            let Some(slot) = template.attrs.iter().find_map(|attr| match &attr.name {
-                AttrName::Directive(directive, _) => directive.strip_prefix("slot:"),
-                _ => None,
-            }) else {
-                return Err(parse::syn_error(
-                    self.file,
-                    syn::Error::new(template.name.span(), "`<template>` here needs `#slot-name`"),
-                ));
-            };
-            let slot = match slot.replace('-', "_") {
-                default if default == "default" => String::from("children"),
-                other => other,
-            };
-            self.nodes(&mut template.children)?;
-            values.insert(slot, AttrValue::View(template.children));
-        }
         let error = |message: String| {
             parse::syn_error(self.file, syn::Error::new(element.name.span(), message))
         };
-        let mut kept = Vec::new();
+        let mut declared: HashMap<String, bool> = HashMap::new();
+        for prop in props {
+            let Pat::Ident(pat) = &*prop.pat else {
+                return Err(error(format!("`{name}` has a prop that is not a name")));
+            };
+            let has_default = prop.attrs.iter().any(|attr| attr.path().is_ident("prop"));
+            declared.insert(pat.ident.to_string(), has_default);
+        }
+
+        let mut provided = HashSet::new();
+        let mut rewritten = Vec::new();
         for attr in std::mem::take(&mut element.attrs) {
             if let Attr {
                 name: AttrName::Directive(directive, span),
@@ -889,10 +876,34 @@ impl Rewrite<'_> {
                         other => other,
                     };
                     self.nodes(&mut nodes)?;
-                    values.insert(slot, AttrValue::View(nodes));
+                    if slot == "children" {
+                        if !element.children.is_empty() {
+                            return Err(error(format!(
+                                "`<{name}>` has both `#default` and other children"
+                            )));
+                        }
+                        if !declared.contains_key("children") {
+                            return Err(error(format!(
+                                "`{name}` takes no children; declare a `children` prop"
+                            )));
+                        }
+                        element.children = nodes;
+                        provided.insert(String::from("children"));
+                        continue;
+                    }
+                    if !declared.contains_key(&slot) {
+                        return Err(error(format!("`{name}` has no prop `{slot}`")));
+                    }
+                    if !provided.insert(slot.clone()) {
+                        return Err(error(format!("`{slot}` is given twice")));
+                    }
+                    rewritten.push(Attr {
+                        name: AttrName::Plain(Ident::new(&slot, span)),
+                        value: AttrValue::View(nodes),
+                    });
                     continue;
                 }
-                kept.push(Attr {
+                rewritten.push(Attr {
                     name: AttrName::Directive(directive, span),
                     value: AttrValue::View(nodes),
                 });
@@ -900,23 +911,43 @@ impl Rewrite<'_> {
             } else if matches!(&attr.name, AttrName::Plain(ident) if ident == "key")
                 || matches!(attr.name, AttrName::Directive(..))
             {
-                kept.push(attr);
+                rewritten.push(attr);
                 continue;
             }
             match attr.name {
                 AttrName::Plain(ident) => {
+                    let prop_name = ident.to_string();
+                    if !declared.contains_key(&prop_name) {
+                        return Err(error(format!("`{name}` has no prop `{prop_name}`")));
+                    }
+                    if !provided.insert(prop_name) {
+                        return Err(error(format!("`{ident}` is given twice")));
+                    }
                     let value = match attr.value {
                         AttrValue::Lit(lit) => {
                             AttrValue::Verbatim(quote!(::core::convert::Into::into(#lit)))
                         }
                         other => other,
                     };
-                    values.insert(ident.to_string(), value);
+                    rewritten.push(Attr {
+                        name: AttrName::Plain(ident),
+                        value,
+                    });
                 }
                 AttrName::Event(event) => {
+                    let prop_name = format!("on_{event}");
+                    if !declared.contains_key(&prop_name) {
+                        return Err(error(format!("`{name}` has no prop `{prop_name}`")));
+                    }
+                    if !provided.insert(prop_name) {
+                        return Err(error(format!("`on_{event}` is given twice")));
+                    }
                     let handler = nana_ui_view_codegen::handler(&attr.value, event.span())
                         .map_err(|e| parse::syn_error(self.file, e))?;
-                    values.insert(format!("on_{event}"), AttrValue::Verbatim(handler));
+                    rewritten.push(Attr {
+                        name: AttrName::Event(event),
+                        value: AttrValue::Verbatim(handler),
+                    });
                 }
                 AttrName::On(_) => {
                     return Err(error(format!(
@@ -926,40 +957,29 @@ impl Rewrite<'_> {
                 AttrName::Directive(..) => unreachable!("kept above"),
             }
         }
-        let mut ordered = Vec::new();
+
         let mut wants_children = false;
-        for (index, prop) in props.iter().enumerate() {
+        let mut children_has_default = false;
+        for prop in props {
             let Pat::Ident(pat) = &*prop.pat else {
-                return Err(error(format!("`{name}` has a prop that is not a name")));
+                continue;
             };
             let prop_name = pat.ident.to_string();
+            let has_default = *declared.get(&prop_name).unwrap_or(&false);
             if prop_name == "children" {
-                if index + 1 != props.len() {
-                    return Err(error(format!("`{name}`: `children` must be the last prop")));
-                }
                 wants_children = true;
-                if let Some(AttrValue::View(nodes)) = values.remove("children") {
-                    if !element.children.is_empty() {
-                        return Err(error(format!(
-                            "`<{name}>` has both `#default` and other children"
-                        )));
-                    }
-                    element.children = nodes;
-                }
+                children_has_default = has_default;
                 continue;
             }
-            let value = values
-                .remove(&prop_name)
-                .ok_or_else(|| error(format!("`<{name}>` is missing `:{prop_name}`")))?;
-            ordered.push(Attr {
-                name: AttrName::Plain(Ident::new(&prop_name, element.name.span())),
-                value,
-            });
+            if !provided.contains(&prop_name) && !has_default {
+                return Err(error(format!("`<{name}>` is missing `:{prop_name}`")));
+            }
         }
-        if let Some(extra) = values.keys().next() {
-            return Err(error(format!("`{name}` has no prop `{extra}`")));
-        }
-        if wants_children && element.children.is_empty() {
+        if wants_children
+            && element.children.is_empty()
+            && !children_has_default
+            && !provided.contains("children")
+        {
             element
                 .children
                 .push(Node::Verbatim(quote!(()), element.name.span()));
@@ -969,15 +989,7 @@ impl Rewrite<'_> {
                 "`{name}` takes no children; declare a `children` prop"
             )));
         }
-        ordered.extend(kept);
-        ordered.push(Attr {
-            name: AttrName::Directive(
-                nana_ui_view_codegen::POSITIONAL.to_owned(),
-                element.name.span(),
-            ),
-            value: AttrValue::None,
-        });
-        element.attrs = ordered;
+        element.attrs = rewritten;
         Ok(())
     }
 }

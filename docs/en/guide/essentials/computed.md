@@ -51,7 +51,7 @@ To merely format a signal, without caching it separately, use `Signal::map`. `te
 Calling `label.get()` directly while constructing the view writes the string of that moment into the node, which no longer follows changes. Pass `label` itself to `text`, or pass a closure.
 :::
 
-To do something when a dependency changes, rather than derive a value, use `watch_effect` from [Watchers](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/watch.md).
+To do something when a dependency changes, rather than derive a value, use `watch_effect` from [Watchers](/guide/essentials/watch).
 
 ## Relation to bindings
 

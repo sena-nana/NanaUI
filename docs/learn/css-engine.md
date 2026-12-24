@@ -4,7 +4,20 @@ title: CSS 引擎：nana-ui-css
 
 # CSS 引擎：`nana-ui-css`
 
-本章深入 `nana-ui-css`：全框架唯一的 CSS 引擎，负责严格遵循 W3C CSS Syntax Level 3 的样式表词法与语法解析、CSS Cascade 5 级联排序、将声明直接降维为强类型 `nana_ui_core::StyleOp` 操作，以及生成零开销的纯 Rust `StylePatch` 补丁代码。读完后你能搞懂：一份 CSS 如何以零外部依赖从源码一路编译为 `StylePatch` 函数指针；`@layer`、`@media`、`@container`、`@supports`、`@keyframes`、`@font-face`、伪元素与祖先交互选择器如何端到端接入运行时；运行时的严格 4 层样式合成模型；以及 `tools/css-parity` 如何用 156 组测试夹具守住引擎与浏览器盒模型的一致性。
+本章深入 `nana-ui-css`：全框架唯一的 CSS 引擎，负责严格遵循 W3C CSS Syntax Level 3 的样式表词法与语法解析、CSS Cascade 5 级联排序、将声明直接降维为强类型 `nana_ui_core::StyleOp` 操作，以及生成零开销的纯 Rust `StylePatch` 补丁代码。读完后你能搞懂：一份 CSS 如何以零外部依赖从源码一路编译为 `StylePatch` 函数指针；`@layer`、`@media`、`@container`、`@supports`、`@keyframes`、`@font-face`、伪元素与祖先交互选择器如何端到端接入运行时；运行时的严格 4 层样式合成模型；以及 `tools/css-parity` 如何用 162 组测试夹具守住引擎与浏览器盒模型的一致性。
+
+## 一图看懂
+
+```mermaid
+flowchart LR
+  Source["CSS 文本"] --> Syntax["Tokenize / Parse"]
+  Syntax --> Cascade["选择器匹配与 Cascade"]
+  Cascade --> Lower["属性解析 → StyleOp 列表"]
+  Lower --> Patch["StylePatch / HotStylePatch"]
+  Patch --> Runtime["构建产物进入 UiWorld"]
+  Syntax --> Diag["结构化 CssDiag"]
+  Cascade --> Diag
+```
 
 ## 职责与边界
 
@@ -18,12 +31,13 @@ title: CSS 引擎：nana-ui-css
 
 ## 依赖与邻居
 
-`crates/nana-ui-css/Cargo.toml` 的普通依赖**只有 `nana-ui-core`**（零外部依赖），属于标准的第 2 层 crate。框架内唯一的直接消费方是构建期的 `nana-ui-view-codegen`（以及开发热重载路径），另有一致性工具 `tools/css-parity` 直接依赖它：
+`crates/nana-ui-css/Cargo.toml` 的普通依赖**只有 `nana-ui-core`**（零外部依赖），属于标准的第 2 层 crate。框架内的直接消费方是构建期的 `nana-ui-view-codegen`（以及开发热重载路径）和运行时的 `nana-ui-template`，另有一致性工具 `tools/css-parity` 直接依赖它：
 
 | 消费方 Crate | 消费时机 | 具体职责 |
 | --- | --- | --- |
 | `nana-ui-view-codegen` | **应用构建时** | 为 `view!`、`stylesheet!`、`css!` 与 `.vue` 解析并级联样式表，通过 `nana-ui-css` 的详尽代码生成器产出静态 `StylePatch`、`SheetMediaQuery`、`FontFaceRule` 与动效数据；开发热重载模式下产出 `HotStylePatch::from_ops(ops)` |
-| `tools/css-parity` | **一致性验证** | 通过 `apply_css_text` / `compile_inline_css` 将 156 组夹具的 CSS 文本映射为 `LayoutStyle`，送入 `RuntimeLayoutEngine::layout_style_tree` 比对几何盒 |
+| `nana-ui-template` | **应用运行时** | 解析插件或用户提供的模板样式：先按自己的清单筛选选择器、属性和取值，再用 `compile_declarations` 得到 `StyleOp`，写入模板自己持有的 `LayoutStyle`；不经过 `Sheet`，模板释放后不留数据 |
+| `tools/css-parity` | **一致性验证** | 通过 `apply_css_text` / `compile_inline_css` 将 162 组夹具的 CSS 文本映射为 `LayoutStyle`，送入 `RuntimeLayoutEngine::layout_style_tree` 比对几何盒 |
 
 ## 关键类型与数据
 
@@ -136,7 +150,7 @@ Layer 3  响应式 Rust 属性绑定（信号与闭包绑定，位于 NodeBindin
 
 ## 与 `tools/css-parity` 的一致性验证
 
-工作区内的 `tools/css-parity`（包名 `nana-css-parity`）使用 **156 组标准 JSON 测试夹具**（覆盖盒模型 `T-B`、Flexbox `T-F` / `T-FX`、Grid `T-G` / `T-GB`、内联 `T-I`、布局 `T-L`、定位 `T-P`、尺寸与 `calc` `T-S`、视口 `T-V`、书写模式与折行 `T-W` / `T-WM`）端到端锁定「CSS 声明 → `StyleOp` → `LayoutStyle` → `RuntimeLayoutEngine` → 几何盒」的准确性：
+工作区内的 `tools/css-parity`（包名 `nana-css-parity`）使用 **162 组标准 JSON 测试夹具**（覆盖盒模型 `T-B`、Flexbox `T-F` / `T-FX`、Grid `T-G` / `T-GB`、内联 `T-I`、布局 `T-L`、定位 `T-P`、尺寸与 `calc` `T-S`、视口 `T-V`、书写模式与折行 `T-W` / `T-WM`）端到端锁定「CSS 声明 → `StyleOp` → `LayoutStyle` → `RuntimeLayoutEngine` → 几何盒」的准确性：
 
 ```bash
 cargo run -p nana-css-parity -- compare
@@ -158,7 +172,7 @@ cargo run -p nana-css-parity -- compare
 | `crates/nana-ui-css/src/codegen.rs` | 详尽无通配的 Rust 代码生成器（`emit_style_ops_rust`、`emit_media_query_list_rust`、`emit_font_face_rule_rust`） |
 | `crates/nana-ui-view-codegen/src/style.rs` | 构建期消费者：匹配模板树、维护分层 `VarScope`、生成 `Sheet` / `StylePatch` / 祖先交互追踪与分级诊断 |
 | `crates/nana-ui-runtime/src/view/style.rs` | 运行时 4 层样式合成、`StyleSite` 缓存、`SheetMediaQuery`、`InteractiveStateHandle` 与 `__patch` 重导出 |
-| `tools/css-parity/` | 156 组 CSS 盒模型一致性夹具与比对 CLI |
+| `tools/css-parity/` | 162 组 CSS 盒模型一致性夹具与比对 CLI |
 
 ## 延伸阅读
 

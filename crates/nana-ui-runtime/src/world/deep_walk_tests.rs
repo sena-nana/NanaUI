@@ -201,8 +201,11 @@ fn the_shifts_above_a_deep_chain_under_a_scroll_are_walked_once() {
 fn retained_plans_down_a_deep_chain_recheck_their_own_children() {
     let walked = mount_leaves(false);
     let children = walked.layout[Walk::PlanChildren as usize];
+    let entries = walked.layout[Walk::PlanEntries as usize];
     assert!(children > 0, "the chain's plans take the leaves");
+    assert!(entries > 0, "the plans query affected placement entries");
     assert_linear("the plans' affected children", children, walked.touched);
+    assert_linear("the plans' entry candidates", entries, walked.touched);
 }
 
 #[test]

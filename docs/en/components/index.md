@@ -1,8 +1,24 @@
 # Components
 
-This page lists the **89 built-in controls and composed views** by family. You use them to attach nodes to the tree. The Rust entry point is `nana_ui::runtime`. Names and template tags come from the same control table: a misspelled tag or attribute is a compile error in `view!`.
+This page lists the **91 built-in controls and composed views** by family. You use them to attach nodes to the tree. The Rust entry point is `nana_ui::runtime`. Names and template tags come from the same control table: a misspelled tag or attribute is a compile error in `view!`.
 
 Each item has its own page with a property table and an event table. The examples switch with the toggle at the top of the sidebar. For controls without their own template tag, the template side is written as `<Widget of={...}>`, and slots as `<template #name>`. The contract for behavior and events is still [Controls](../reference/components.md).
+
+## How controls connect to the framework
+
+Every control follows the same route: application props, bound values, and child nodes write ordinary nodes into `UiWorld`; Runtime owns layout, hit testing, focus, accessibility, and Scene extraction; the input router sends pointer, keyboard, and assistive-technology actions back to the node. Controls emit typed events and **never silently mutate business state owned by the application**.
+
+```mermaid
+flowchart LR
+  App["Application state / configuration"] -->|"props, model, children"| Widget["Built-in control"]
+  Input["Pointer / keyboard / assistive tech"] -->|"hit testing and focus"| Widget
+  Widget -->|"events or callbacks"| Handler["Application handler"]
+  Handler -->|"signals / UiMutation"| App
+  Widget --> World["UiWorld node"]
+  World --> Pipeline["layout → hit testing / accessibility → UiScene"]
+```
+
+When reading a control page, look for three things: **what it receives, what it emits, and who owns the right to change state**. Each family below has a shared logic diagram; exact fields remain on each control page and in the [Controls contract](../reference/components.md).
 
 ## Easily confused
 
@@ -11,6 +27,17 @@ Each item has its own page with a property table and an event table. The example
 - [AppShell](./app-shell.md) is a shell without a sidebar or Dock. [DesktopShell](./desktop-shell.md) is a desktop shell with a grid. [Workspace](./workspace.md) content is child nodes, and what goes in each region is up to the application; see [Workspace](../reference/workspace.md).
 
 ## Actions and input
+
+```mermaid
+flowchart LR
+  App["Application: value / model / enabled"] --> Control["Input or action control"]
+  Gesture["Pointer, keyboard, IME"] --> Control
+  Control -->|"Change / Activate / Input"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Control -->|"read-only projection"| Scene["UiWorld → layout → Scene"]
+```
+
+These controls translate input into stable values or action events. Whether to accept, persist, or write a bound value stays with the application. Editable text and selection also enter `nana-text`'s retained layout and IME composition path.
 
 - [Button](./button.md) — Emits `Activate` when pressed. The label is the accessible name.
 - [IconButton](./icon-button.md) — A single icon. `label` is the accessible name. Activation does not change `selected` on its own.
@@ -38,6 +65,19 @@ Each item has its own page with a property table and an event table. The example
 
 ## Layout and text
 
+```mermaid
+flowchart TD
+  Children["Children and content"] --> Layout["Column / Row / Stack / ScrollView"]
+  Size["Size, spacing, alignment, scroll constraints"] --> Layout
+  Layout --> World["UiWorld retained node"]
+  Text["Text / RichText*"] --> TextEngine["nana-text<br/>measure, shape, line layout"]
+  TextEngine --> World
+  World --> Geometry["RuntimeLayoutEngine<br/>box model and scroll range"]
+  Geometry --> Scene["UiScene primitive"]
+```
+
+Layout controls declare constraints; Runtime solves geometry. Text controls keep text and style state; the single `nana-text` engines performs real layout. Scrolling changes offsets and hit/draw projections without writing back to the unscrolled layout box.
+
 - [Text](./text.md) — Text. Child text with interpolation recomputes with its signals.
 - [RichTextView](./rich-text-view.md) — Text with styled ranges: font, color, stroke, shadow, decoration lines. The application owns the value; changing a color does not relayout.
 - [RichTextEditor](./rich-text-editor.md) — Edits a `RichText` in place, breaking lines the same way as RichTextView. Toolbars send commands through `cx.rich_edit`.
@@ -53,11 +93,34 @@ Each item has its own page with a property table and an event table. The example
 
 ## Tables and trees
 
+```mermaid
+flowchart LR
+  Model["Application-owned row / column / tree data"] --> View["Table / TreeView / ReorderList"]
+  View -->|"select, expand, reorder, resize"| Events["Events with row key or index"]
+  Events --> Handler["Application updates model"]
+  Handler --> Model
+  Model --> View
+  View --> Scene["Virtualized visible nodes → UiScene"]
+```
+
+These controls do not read the file system or reorder data internally. They virtualize visible rows and report user intent; the application updates its model and projects new rows or columns.
+
 - [Table](./table.md) — Table (`TableRow` / `TableCell`). It does not compare data itself.
 - [TreeView](./tree-view.md) — Tree. Does not read paths or watch the file system.
 - [ReorderList](./reorder-list.md) — Drag to reorder. It reports the moved value and the value after it, and does not change the order itself.
 
 ## Display
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture / model"] --> Display["Display control"]
+  Theme["Theme tokens and semantic colors"] --> Display
+  Display --> Node["Read-only UiWorld node"]
+  Node --> Scene["UiScene; charts also have GPU marks"]
+  Display -->|"select, activate, request preview"| Handler["Application decides whether to act"]
+```
+
+Display controls usually do not own domain state. `Avatar`, `Thumbnail`, and `Texture` reference host texture slots; `Chart`, `DiagramView`, and `NativeMarkdown` turn models into retained drawing; `Progress`, `Spinner`, `Tooltip`, and similar controls provide semantic presentation.
 
 - [Card](./card.md) — Card. Actions go on the controls inside; the card itself does not act as a button.
 - [List](./list.md) — List. Screen readers read it as a list.
@@ -88,6 +151,23 @@ Each item has its own page with a property table and an event table. The example
 
 ## Overlays
 
+```mermaid
+sequenceDiagram
+  participant Trigger as Trigger or app request
+  participant Host as OverlayHost
+  participant Panel as Overlay surface
+  participant App as Application state
+  participant Focus as Focus and modal stack
+  Trigger->>Host: Open panel / menu / dialog
+  Host->>Focus: Register modal or non-modal layer and save prior focus
+  Host->>Panel: Assemble content and placement
+  Panel->>App: Confirm, select, close, or dispatch action
+  App->>Host: Update open state or request close
+  Host->>Focus: Restore focus after close
+```
+
+Placement, stacking, dismissal, and focus return all go through Runtime's `OverlayHost`. A modal card and its scrim are separate composition layers; a menu trigger stays outside the hanging surface's fade and scale; `ToastStack` sits above the modal layer without becoming a new focus trap.
+
 - [Dialog](./dialog.md) — Title, body, and footer. No `<Dialog>` tag.
 - [ConfirmDialog](./confirm-dialog.md) — Confirmation box. The role is alert dialog.
 - [Drawer](./drawer.md) — Drawer. The role is dialog.
@@ -103,6 +183,20 @@ Each item has its own page with a property table and an event table. The example
 The framework places overlays in the window. For opening, closing, anchors, and focus return, see [Controls](../reference/components.md).
 
 ## Shell
+
+```mermaid
+flowchart TD
+  AppModel["Application: navigation, pages, tabs, pane content"] --> Shell["AppShell / DesktopShell"]
+  Model["WorkspaceModel / DockNode / SplitPaneModel"] --> Shell
+  Shell --> Regions["Workspace / Dock / AreaLayout / Sidebar / Toolbar"]
+  Regions --> Slots["Content nodes mounted by the application"]
+  Regions -->|"resize, collapse, reorder, dock, window requests"| Controller["Controller emits mutations / WindowCommand"]
+  Controller --> Model
+  Shell --> World["UiWorld"]
+  Slots --> World
+```
+
+Shells provide structure, splitters, dock trees, title-bar slots, and window-chrome requests. The documents, resources, and preview content inside each region are still child nodes mounted by the application. The logical model owns serializable geometry; controllers only translate pointer input and clocks into mutations and keep no second copy of region state.
 
 - [AppShell](./app-shell.md) — Use it when you need no sidebar, inspector, or Dock.
 - [DesktopShell](./desktop-shell.md) — Desktop shell. You still supply the content in the grid.
@@ -127,4 +221,4 @@ What goes in each region is up to your application; see [Workspace](../reference
 
 Sizes, colors, fonts, and control surfaces come from the theme. Switching between dark and light changes colors. Single-line controls have three heights: small, medium, and large. For the exact values and how to switch themes, see [Look](../reference/look.md).
 
-Some families need their own Cargo feature, such as `calendar`, `charts`, `graph-canvas`, and `rich-text`. `components` enables all optional families. See the table in [Application API](../reference/application-api.md).
+Some families need their own Cargo feature, such as `calendar`, `charts`, `diagram`, `graph-canvas`, and `rich-text`. `components` enables all optional families. See the table in [Application API](../reference/application-api.md).

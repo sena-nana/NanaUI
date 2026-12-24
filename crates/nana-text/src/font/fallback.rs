@@ -19,13 +19,15 @@
 use super::query::{GenericFamily, LanguageTag};
 use crate::id::FontId;
 use crate::shape::ScriptTag;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 /// Script-specific fallback families, optionally narrowed to a language.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ScriptFallbackRule {
     pub script: ScriptTag,
     /// Whole-subtag prefix, e.g. `ja` or `zh-hant`. `None` applies to any
@@ -35,7 +37,8 @@ pub struct ScriptFallbackRule {
 }
 
 /// Ordered family names for each fallback situation.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FallbackPolicy {
     generic: BTreeMap<GenericFamily, Vec<Arc<str>>>,
     scripts: Vec<ScriptFallbackRule>,
@@ -396,8 +399,12 @@ mod platform {
 }
 
 /// Why a cluster landed on the face it did.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "kind")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    any(test, feature = "parity"),
+    serde(rename_all = "kebab-case", tag = "kind")
+)]
 pub enum FontChoiceReason {
     /// The selection's primary face covers it.
     Primary,
@@ -431,7 +438,8 @@ pub enum FontChoiceReason {
 }
 
 /// One maximal byte range resolved to one face for one reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontAssignment {
     pub range: Range<usize>,
     /// `None` for [`FontChoiceReason::Missing`], and for a leading

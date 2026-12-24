@@ -1,0 +1,22 @@
+component: diagram-view
+mode: dark
+state: state
+  target: 20.00,20.00 280.00x253.01
+  a11y: role=Image disabled=false checked=None selected=None mixed=false
+  stroke #2/18446741878981263360 158.50,38.93 3.00x41.33 opacity=1.00 points=2 width=1.00 color=#949494ff cap=Butt
+  path #2/18446741878981263361 156.72,77.20 6.55x7.80 opacity=1.00 triangles=10 color=#949494ff
+  stroke #2/18446741878981263362 155.22,75.70 9.55x10.80 opacity=1.00 points=5 width=1.00 color=#949494ff cap=Butt
+  stroke #2/18446741878981263363 158.50,120.27 3.00x41.33 opacity=1.00 points=2 width=1.00 color=#949494ff cap=Butt
+  path #2/18446741878981263364 156.72,158.54 6.55x7.80 opacity=1.00 triangles=10 color=#949494ff
+  stroke #2/18446741878981263365 155.22,157.04 9.55x10.80 opacity=1.00 points=5 width=1.00 color=#949494ff cap=Butt
+  stroke #2/18446741878981263366 158.50,201.61 3.00x41.33 opacity=1.00 points=2 width=1.00 color=#949494ff cap=Butt
+  path #2/18446741878981263367 156.72,239.89 6.55x7.80 opacity=1.00 triangles=10 color=#949494ff
+  stroke #2/18446741878981263368 155.22,238.39 9.55x10.80 opacity=1.00 points=5 width=1.00 color=#949494ff cap=Butt
+  quad #2/18446741878981263369 153.50,27.43 13.00x13.00 opacity=1.00 bg=#ddddddff border=none border_width=0.00 radius=6.50/6.50/6.50/6.50 shadow=none
+  quad #2/18446741878981263370 133.76,85.00 52.48x36.77 opacity=1.00 bg=#202020ff border=#3a3a3aff border_width=1.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  text #2/18446741878981263371 148.62,94.29 29.26x18.20 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Absolute(18.199999) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #2/18446741878981263372 119.72,166.34 80.56x36.77 opacity=1.00 bg=#202020ff border=#3a3a3aff border_width=1.00 radius=10.00/10.00/10.00/10.00 shadow=none
+  text #2/18446741878981263373 134.58,175.63 57.34x18.20 opacity=1.00 color=#ddddddff size=13.00 weight=400 line_height=Absolute(18.199999) tracking=0.00 italic=false underline=false line_through=false spans=0 shadow=false
+  quad #2/18446741878981263374 151.55,247.69 16.90x16.90 opacity=1.00 bg=#202020ff border=none border_width=0.00 radius=8.45/8.45/8.45/8.45 shadow=none
+  quad #2/18446741878981263375 151.05,247.19 17.90x17.90 opacity=1.00 bg=none border=#3a3a3aff border_width=1.00 radius=8.95/8.95/8.95/8.95 shadow=none
+  quad #2/18446741878981263376 155.27,251.40 9.46x9.46 opacity=1.00 bg=#ddddddff border=none border_width=0.00 radius=4.73/4.73/4.73/4.73 shadow=none

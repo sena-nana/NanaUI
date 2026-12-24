@@ -2,6 +2,18 @@
 
 `ValidationMessage` 单独显示一条校验说明。它和控件上的 `invalid`、`FormField` 上的 `error` 是三份显示。字段没填对时，控件标 `invalid`，这句话负责把原因念出来。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["ValidationMessage"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 `ValidationMessage::new(message, intent)` 的 `intent` 是 `nana_ui::runtime::ValidationIntent::Warning` 或 `Danger`。警告用警告色，危险用危险色。构造时 `compact` 为真，字号用提示档，左侧留出指示条。`.compact(false)` 换成更大的字号和更宽的指示。`.intent` 可以再改。
@@ -60,4 +72,4 @@ widget(ValidationMessage::new(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

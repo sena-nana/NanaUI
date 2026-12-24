@@ -1,10 +1,30 @@
 # The Lifecycle of a Frame
 
-A frame's job is to settle the state changes already in `UiWorld` and paint them onto the host's Surface. The path is always the same: application state enters `UiWorld` in `nana-ui-runtime`, `flush` extracts it into `UiScene` in `nana-ui-scene`, and `SceneWgpuPainter` in `nana-ui` records it into the host's `FrameContext` (no extra `Device`, no CPU readback).
+A frame's job is to settle state changes already in `UiWorld` and paint them onto the host's Surface. The path is always the same: application state enters `UiWorld` in `nana-ui-runtime`, `nana-ui-headless` drives `flush`, Runtime emits `nana-ui-scene-ir`, `nana-ui-scene` updates `UiScene`, and `SceneWgpuPainter` in `nana-ui-renderer` records it into the host's `FrameContext` (no extra `Device`, no CPU readback).
 
-Inside `run_runtime`, each window that needs a redraw goes through a frame in the following 8 steps (for the full reference, see [How the framework runs](../reference/how-it-works.md)):
+Inside `run_runtime`, each window that needs a redraw goes through a frame in the following order (for the full reference, see [How the framework runs](/reference/how-it-works)):
 
-![One Frame in NanaUI](../../assets/diagrams/frame-lifecycle.en.svg)
+```mermaid
+sequenceDiagram
+  participant App as Application
+  participant Host as Host scheduling
+  participant World as UiWorld
+  participant IR as Scene IR
+  participant Scene as UiScene
+  participant Renderer as SceneWgpuPainter
+  participant GPU as FrameContext / Surface
+  Host->>App: update and prepare_window_frame
+  App-->>Host: host messages, latest textures or producer state
+  Host->>World: flush: style, text, layout, hit testing, accessibility
+  World->>IR: extract_nodes
+  IR->>Scene: apply_delta
+  Host->>Renderer: compile FramePlan and record UI and external resources
+  Renderer->>GPU: record into the host FrameContext
+  GPU->>GPU: one submit, then present
+  Host->>App: window_frame_presented / bind_window
+```
+
+Host messages and live textures are ready before `flush`; dirty `UiWorld` work converges in the frame transaction; UI, offscreen resources, and custom GPU content share one `FrameContext`, and retired resources are released after the presentation callback.
 
 The key constraints are described below in four phases: "Messages and mutation commit", "Texture preparation", "The flush transaction", and "Present and reclamation".
 

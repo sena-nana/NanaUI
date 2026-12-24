@@ -47,21 +47,32 @@ mod windows_live {
     use raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
     };
-    use windows_sys::Win32::Foundation::{HWND, POINT};
-    use windows_sys::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW};
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
         CURSORINFO, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
         GetCursorInfo, GetCursorPos, GetIconInfo, ICONINFO, IDC_ARROW, LoadCursorW, MSG, PM_REMOVE,
         PeekMessageW, RegisterClassW, SetCursorPos, TranslateMessage, WNDCLASSW, WS_EX_TOOLWINDOW,
         WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     };
+    use windows::core::PCWSTR;
+
+    unsafe extern "system" fn def_window_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // SAFETY: forwards window procedure arguments directly to `DefWindowProcW`.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
 
     struct Window(HWND);
 
     impl HasWindowHandle for Window {
         fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            let hwnd = NonZeroIsize::new(self.0 as isize).ok_or(HandleError::Unavailable)?;
+            let hwnd = NonZeroIsize::new(self.0.0 as isize).ok_or(HandleError::Unavailable)?;
             let raw = RawWindowHandle::Win32(Win32WindowHandle::new(hwnd));
             // SAFETY: the window outlives every borrow the probe takes.
             Ok(unsafe { WindowHandle::borrow_raw(raw) })
@@ -71,7 +82,9 @@ mod windows_live {
     impl Drop for Window {
         fn drop(&mut self) {
             // SAFETY: created by `open` on this thread.
-            unsafe { DestroyWindow(self.0) };
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
         }
     }
 
@@ -86,30 +99,30 @@ mod windows_live {
         let class = wide("NanaCursorProbe");
         // SAFETY: plain Win32 window creation with a static class name.
         unsafe {
-            let instance = GetModuleHandleW(std::ptr::null());
+            let instance: HINSTANCE = GetModuleHandleW(None)
+                .map_err(|e| format!("GetModuleHandleW failed: {e}"))?
+                .into();
             let mut definition: WNDCLASSW = std::mem::zeroed();
-            definition.lpfnWndProc = Some(DefWindowProcW);
+            definition.lpfnWndProc = Some(def_window_proc);
             definition.hInstance = instance;
-            definition.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
-            definition.lpszClassName = class.as_ptr();
+            definition.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            definition.lpszClassName = PCWSTR(class.as_ptr());
             RegisterClassW(&definition);
             let hwnd = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                class.as_ptr(),
-                class.as_ptr(),
+                PCWSTR(class.as_ptr()),
+                PCWSTR(class.as_ptr()),
                 WS_POPUP | WS_VISIBLE,
                 ORIGIN.0,
                 ORIGIN.1,
                 EDGE,
                 EDGE,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                instance,
-                std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return Err("CreateWindowExW failed".into());
-            }
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+            .map_err(|e| format!("CreateWindowExW failed: {e}"))?;
             Ok(Window(hwnd))
         }
     }
@@ -119,10 +132,9 @@ mod windows_live {
         while Instant::now() < deadline {
             // SAFETY: a zeroed MSG is a valid out-parameter.
             let mut message: MSG = unsafe { std::mem::zeroed() };
-            while unsafe { PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0
-            {
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
                 unsafe {
-                    TranslateMessage(&message);
+                    let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
             }
@@ -133,7 +145,7 @@ mod windows_live {
     /// Moves the pointer within the window so it asks for its cursor again.
     fn hover(step: i32) {
         let (x, y) = (ORIGIN.0 + EDGE / 2 + step, ORIGIN.1 + EDGE / 2);
-        unsafe { SetCursorPos(x, y) };
+        let _ = unsafe { SetCursorPos(x, y) };
         pump(Duration::from_millis(250));
     }
 
@@ -144,27 +156,27 @@ mod windows_live {
         unsafe {
             let mut info: CURSORINFO = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
-            if GetCursorInfo(&mut info) == 0 || info.hCursor.is_null() {
+            if GetCursorInfo(&mut info).is_err() || info.hCursor.is_invalid() {
                 return Err("GetCursorInfo failed".into());
             }
             let mut icon: ICONINFO = std::mem::zeroed();
-            if GetIconInfo(info.hCursor, &mut icon) == 0 {
+            if GetIconInfo(info.hCursor.into(), &mut icon).is_err() {
                 return Err("GetIconInfo failed".into());
             }
-            let source = if icon.hbmColor.is_null() {
+            let source = if icon.hbmColor.is_invalid() {
                 icon.hbmMask
             } else {
                 icon.hbmColor
             };
             let mut bitmap: BITMAP = std::mem::zeroed();
             GetObjectW(
-                source,
+                source.into(),
                 std::mem::size_of::<BITMAP>() as i32,
-                (&mut bitmap as *mut BITMAP).cast(),
+                Some((&mut bitmap as *mut BITMAP).cast()),
             );
             for handle in [icon.hbmColor, icon.hbmMask] {
-                if !handle.is_null() {
-                    DeleteObject(handle);
+                if !handle.is_invalid() {
+                    let _ = DeleteObject(handle.into());
                 }
             }
             Ok((bitmap.bmWidth, (icon.xHotspot, icon.yHotspot)))
@@ -220,7 +232,7 @@ mod windows_live {
 
     pub fn run() -> Result<(), String> {
         let mut saved = POINT { x: 0, y: 0 };
-        unsafe { GetCursorPos(&mut saved) };
+        let _ = unsafe { GetCursorPos(&mut saved) };
         let result = (|| {
             let window = open()?;
             pump(Duration::from_millis(150));
@@ -241,7 +253,7 @@ mod windows_live {
             }
             Ok(())
         })();
-        unsafe { SetCursorPos(saved.x, saved.y) };
+        let _ = unsafe { SetCursorPos(saved.x, saved.y) };
         result
     }
 }

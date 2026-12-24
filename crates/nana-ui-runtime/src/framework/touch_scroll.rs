@@ -311,13 +311,18 @@ impl AppContext {
     }
 
     fn touch_scroll_live(&self, id: StableNodeId) -> bool {
+        let is_editor = self
+            .store
+            .views
+            .get(&id)
+            .is_some_and(|view| view.is::<TextArea>())
+            || self
+                .behavior(id)
+                .and_then(|b| b.pointer_ops)
+                .is_some_and(|p| p.is_scrollable_editor);
         self.world.is_mounted(id)
             && self.world.is_overlay_reachable(id)
-            && !self
-                .store
-                .views
-                .get(&id)
-                .is_some_and(|view| view.is::<TextArea>() || view.is::<crate::RichTextEditor>())
+            && !is_editor
             && (self.is_scroll_view(id) || self.overflow_scrolls(id))
     }
 
@@ -468,6 +473,15 @@ impl AppContext {
                 Ok(Some(CONSUMED))
             }
         }
+    }
+
+    /// Whether this finger scrolls, or stopped a fling and is waiting to.
+    pub(super) fn touch_scrolls(&self, document: DocumentId, pointer_id: u64) -> bool {
+        self.component_lifecycle
+            .touch_scroll
+            .gestures
+            .get(&(document, pointer_id))
+            .is_some_and(|gesture| gesture.drag.is_some() || gesture.caught.is_some())
     }
 
     /// Where the ordinary pointer path landed a touch press.
@@ -662,26 +676,24 @@ impl AppContext {
                 .is_some_and(|p| p.is_value_range)
                 || self
                     .capabilities
-                    .range_span
-                    .and_then(|r| (r.target)(self, owner))
-                    .is_some();
+                    .handlers::<&'static crate::framework::ValueControlA11yOps>()
+                    .iter()
+                    .any(|ops| (ops.is_value_target)(self, owner));
             let text = self
                 .text_edit
                 .text_pointer_drag
                 .is_some_and(|(drag, node, _)| drag == pointer_id && node == owner);
-            #[cfg(feature = "rich-text")]
-            let text = text
-                || self
-                    .component_lifecycle
-                    .rich_text_presses
-                    .get(&(document, pointer_id))
-                    == Some(&owner);
+            let rich_drag = self
+                .capabilities
+                .get::<hooks::TouchTextDragOps>()
+                .copied()
+                .filter(|ops| (ops.has_drag)(self, document, pointer_id, owner));
             if range && axis == Axis::Vertical {
                 self.cancel_touch_scroll_drags(document, pointer_id)?;
             } else if text {
                 self.text_editor_pointer_release(pointer_id);
-                #[cfg(feature = "rich-text")]
-                self.end_rich_text_pointer(document, pointer_id, x, y, true)?;
+            } else if let Some(ops) = rich_drag {
+                (ops.end_drag)(self, document, pointer_id, x, y, true)?;
             } else {
                 return Ok(false);
             }

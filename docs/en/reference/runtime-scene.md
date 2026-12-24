@@ -1,13 +1,21 @@
 # Runtime and Scene render extraction contract
 
-This page is for framework maintainers changing `nana-ui-runtime` (the retained tree) or `nana-ui-scene` (draw graph extraction and compositing). For the application-level mental model, see [How the framework works](how-it-works.md); for host entry point signatures, see [Application API](application-api.md).
+This page is for framework maintainers changing `nana-ui-runtime` (retained tree), `nana-ui-scene-ir` (shared extraction IR), `nana-ui-scene` (draw graph), or `nana-ui-headless` (`RuntimeDocument::flush` orchestration). For the application-level mental model, see [How the framework works](how-it-works.md); for host entry-point signatures, see [Application API](application-api.md).
 
-The product path is strictly one-directional: `UiWorld` → `ExtractedNode` → `UiScene` → `SceneWgpuPainter`. Neither `nana-ui-runtime` nor `nana-ui-scene` **depends on WGPU**; `nana-ui-scene` holds no application business state, window handles, or GPU device objects.
+The product path is strictly one-directional: `UiWorld` → `ExtractedNode` (`nana-ui-scene-ir`) → `UiScene` → `SceneWgpuPainter` (`nana-ui-renderer`). Runtime, Scene IR, and Scene do not depend on WGPU; Scene also does not depend on Runtime and holds no application business state, window handles, or GPU device objects.
+
+```mermaid
+flowchart LR
+  Dirty["Dirty UiWorld nodes"] --> Flush["nana-ui-headless<br/>RuntimeDocument::flush"]
+  Flush --> Extracted["ExtractedNode"]
+  Extracted --> Apply["UiScene::apply_delta"]
+  Apply --> Primitive["ScenePrimitive"]
+  Primitive --> Plan["FramePlan"]
+  Plan --> Painter["nana-ui-renderer<br/>SceneWgpuPainter"]
+  Apply --> Changes["SceneChanges / damage"]
+```
 
 ## 1. `UiWorld` as the single authority
-
-Escape first closes a dismissible Popover / ActionMenu inside the currently active Panel / Dialog, and only then closes the outer card.
-A menu in a background card cannot steal Escape from a foreground modal; one key press ends only the current layer of interaction.
 
 `UiWorld` is the sole authority for all of the following state: node identity (`StableNodeId`), document ownership (`DocumentId`), parent/child hierarchy, node kind, computed style, text and committed selection, unscrolled layout boxes (`LayoutResult` / `LayoutBox`), scroll offset (`scroll_offset`), pointer hover / press / capture state, the event routing table, the focus chain and IME, the accessibility projection, text presenters, and custom render slot declarations.
 
@@ -31,7 +39,7 @@ All animations (Rust L3's `ViewContext::transition`, `Spring::to`, `Timeline::pa
 
 ### Document presentation clock (Issue #300)
 
-A document (one `UiWorld`, that is one `RuntimeDocument`) has one presentation time, `animation_now`. Tracks, compositor overlays, reveals and chart transitions all sample it. The host's monotonic clock only drives playback: `advance_animations(now)`, `sync_presentation_clock(now)` and input timestamps all pass host time, which the document's presentation clock maps onto `animation_now`.
+A document (one `UiWorld`, that is one `RuntimeDocument`) has one presentation time, `animation_now`. Tracks, compositor overlays, reveals and chart transitions all sample it. The host's monotonic clock only drives playback: `advance_animations(now)`, `sync_presentation_clock(now)` and input timestamps all pass host time, which the document's presentation clock maps onto `animation_now`. All three also move the time views read as `ViewContext::now()`, so a motion a view starts while a frame is flushed begins at that frame, however long the document was idle before it.
 
 - **Play and pause**: `AppContext::set_presentation_playback(PresentationPlayback::Playing { rate } | Paused)`. The default, `Playing { rate: 1.0 }` with anchors at 0, is the identity mapping, the same as writing host time straight in. Once paused, host frames, compositor presents and input no longer move it; playing again pairs the next host time observed with the held time, so the paused span is not counted. A rate that is not finite and positive pauses. Pausing affects only that document.
 - **Seek**: `AppContext::seek_presentation(t)` drives both evaluation paths in one step: `animation_now` becomes `t` (the compositor and `sync_presentation_clock` read it), and every running track is sampled at `t` wherever its next deadline was, so Layout-class properties are written as their absolute value at `t` and can go back. Compositor tracks only read the time and write nothing into `UiWorld`. A track the seek carries past its end finishes as usual; its `Finished` is delivered by the next advance, still exactly once. A finished track is not revived by seeking back. Round-trip seeks give the same result whether or not a present happened in between. A program that seeks from a callback returns that window's `redraw` as for any other change.
@@ -137,6 +145,20 @@ let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 ```
 
 `UiScene::presentation_epoch()` and `UiScene::projection_revision()` stay for one release, marked `#[deprecated]`. They are read off the same record and change exactly when they did, but their values mean something else: the first is no longer a count, and the second half of the pair no longer moves with a delta (the first half does). `instance_id()` is unchanged: it is an identity and still serves as a tag or a hash key.
+
+### Which primitives draw as they did (`DrawStamp`)
+
+`SceneChanges` says why the scene as a whole changed. A `DrawStamp` says which primitives did. A primitive stays at one place from the time it is written until it is removed. A `PrimitiveHandle` names that place, and its `index()` is a small integer, so a reader can keep what it made of each primitive in an array.
+
+- `UiScene::visible_draws(viewport, &mut draws)` gives the operations in view and the place of each one's primitive. `draw_primitive_at(handle)` reads the draw at a place directly.
+- `UiScene::draw_stamps().get(handle)` returns the primitive's `DrawStamp` as it is now. If two of them are equal, the primitive has the same geometry, position, transform, clips and compositing groups. `None` means the scene does not vouch for the primitive (a compositor layer is presenting it, for example), and a reader looks at it again every frame.
+- `UiScene::draws_changed(&mut cursor, &mut changed)` lists the places whose stamp has changed since the reader last asked, so it need not compare them all. A place may be listed twice, or no longer hold a primitive. `false` means the scene cannot say (the first time a reader asks, for another scene, or after a large change), and the reader should look at every primitive it shows. Primitives without a stamp are not listed and still need a look every frame.
+- `VisibleDraws::version()` stays the same while the operations in view are the same ones.
+- A place is given to another primitive once its own is removed, and all places may be renumbered after a page shrinks a lot. Compare stamps, not handles: no two writes ever get the same stamp.
+
+A box that has children and only changes colour does not void the projection tables. They go only when what the box hands its children changes: its box, clip, transform or branch.
+
+The projection tables have one row per node. A row stays in its place for as long as the node exists, and adding, removing or reordering other nodes does not move it. A delta only notes which rows are out of date (`StaleRows`). The next reader computes those rows again in place, with their subtrees and with the rows registered as reading them from elsewhere in the tree (an overlay and its `visual_parent`, for example). A row that comes out the same keeps its number. Moving one card therefore neither computes the cards beside it again nor makes them look changed. Frames in which the compositor presents an animation still compute every row.
 
 ## 4. Chart presentation clock
 

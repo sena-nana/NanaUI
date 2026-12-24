@@ -50,7 +50,7 @@ use nana_ui_runtime::{
     NanaTextEngineShaper, ScrollOffset, StableNodeId, Stack, Text, TextContent, TextMetrics,
     TextShapeConstraints, TextShaper,
 };
-use nana_ui_scene::RuntimeDocument;
+use nana_ui::RuntimeDocument;
 
 /// Live heap bytes: allocations minus frees.
 static LIVE: AtomicIsize = AtomicIsize::new(0);

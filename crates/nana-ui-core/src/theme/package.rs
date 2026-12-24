@@ -550,6 +550,43 @@ mod tests {
             ThemeCategoryGenerations::diff_themes(&dark, &menu_only),
             ThemeDependencyMask::RECIPE_MENU
         );
+        use crate::{
+            FocusMark, ProgressRecipe, RangeRecipe, SegmentedFit, SegmentedRecipe, SwitchRecipe,
+        };
+        for (definition, mask) in [
+            (
+                ThemeDefinition::NANA_DARK.with_segmented(SegmentedRecipe {
+                    fit: SegmentedFit::Flush,
+                    track_border: None,
+                    focus: FocusMark::Ring,
+                    ..SegmentedRecipe::DEFAULT
+                }),
+                ThemeDependencyMask::RECIPE_SEGMENTED,
+            ),
+            (
+                ThemeDefinition::NANA_DARK.with_switch(SwitchRecipe {
+                    thumb_aspect: 1.4,
+                    ..SwitchRecipe::DEFAULT
+                }),
+                ThemeDependencyMask::RECIPE_SWITCH,
+            ),
+            (
+                ThemeDefinition::NANA_DARK.with_range(RangeRecipe {
+                    disabled_opacity: Some(0.45),
+                    ..RangeRecipe::DEFAULT
+                }),
+                ThemeDependencyMask::RECIPE_RANGE,
+            ),
+            (
+                ThemeDefinition::NANA_DARK.with_progress(ProgressRecipe { gap: 2.0 }),
+                ThemeDependencyMask::RECIPE_PROGRESS,
+            ),
+        ] {
+            assert_eq!(
+                ThemeCategoryGenerations::diff_themes(&dark, &definition.compile().unwrap()),
+                mask
+            );
+        }
     }
 
     #[test]

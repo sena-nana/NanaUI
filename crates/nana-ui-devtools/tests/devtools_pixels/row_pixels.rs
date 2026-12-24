@@ -1,5 +1,6 @@
-use nana_ui::runtime::{DocumentId, LengthSpec, ListItem, RuntimeDocument, Stack};
 use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{DocumentId, LengthSpec, ListItem, Stack};
 use std::sync::Arc;
 
 #[test]

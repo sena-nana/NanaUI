@@ -34,14 +34,14 @@ enum ChildClaim {
 }
 
 /// Nested tree builder that commits one mutation batch, then installs handlers.
-pub(crate) struct UiBuilder<'a> {
+pub struct UiBuilder<'a> {
     context: &'a mut AppContext,
     document: DocumentId,
     stack: Vec<Level>,
     queue: MutationQueue,
     working: HashMap<StableNodeId, ParentAssembly, crate::BuildIdHasher>,
     pending_views: crate::NodeMap<Box<dyn Any + Send>>,
-    pending_stacks: Vec<(StableNodeId, u8)>,
+    pending_elided: Vec<(StableNodeId, crate::framework::ErasedInlineElision, u8)>,
     pending_ons: Vec<Box<dyn FnOnce(&mut AppContext) -> Result<(), FrameworkError>>>,
     /// How many `on` calls this build has already made for a given
     /// `(node, event type)`. The count is the handler's identity, so rebuilding
@@ -123,7 +123,7 @@ impl<'a> UiBuilder<'a> {
             queue: MutationQueue::new(),
             working: HashMap::default(),
             pending_views: crate::NodeMap::default(),
-            pending_stacks: Vec::new(),
+            pending_elided: Vec::new(),
             pending_ons: Vec::new(),
             on_slots: HashMap::new(),
             pending_forget: std::collections::HashSet::new(),
@@ -145,22 +145,22 @@ impl<'a> UiBuilder<'a> {
         self.stack.last_mut().expect("builder always has a level")
     }
 
-    pub(crate) fn failed(&self) -> bool {
+    pub fn failed(&self) -> bool {
         self.error.is_some()
     }
 
-    pub(crate) fn media_env(&self) -> nana_ui_core::MediaEnv {
+    pub fn media_env(&self) -> nana_ui_core::MediaEnv {
         self.context.world().media_env()
     }
 
     /// The batch this build commits, for what a view sets on a node it just
     /// placed beside the node's own projection: a locale scope, there before
     /// the children it holds are inserted.
-    pub(crate) fn mutations(&mut self) -> &mut MutationQueue {
+    pub fn mutations(&mut self) -> &mut MutationQueue {
         &mut self.queue
     }
 
-    pub(crate) fn fail<C: View>(&mut self, error: FrameworkError) -> Entity<C> {
+    pub fn fail<C: View>(&mut self, error: FrameworkError) -> Entity<C> {
         if self.error.is_none() {
             self.error = Some(error);
         }
@@ -176,12 +176,12 @@ impl<'a> UiBuilder<'a> {
 
     fn install_component<C: ComponentView>(&mut self, id: StableNodeId, component: C) {
         let view_type = super::registry::ViewType::of::<C>();
-        if TypeId::of::<C>() == TypeId::of::<Stack>() {
-            // SAFETY: `TypeId` matched `Stack`.
-            let stack = unsafe { &*std::ptr::from_ref(&component).cast::<Stack>() };
+        if let Some(elision) = C::BEHAVIOR.inline_elision {
+            let flags = (elision.flags)(&component);
+            let erased = view_type.inline_elision.expect("inline elision metadata");
             self.context
                 .stamp_component_type_erased(id, &mut self.queue, &view_type);
-            self.pending_stacks.push((id, stack.elided_flags()));
+            self.pending_elided.push((id, erased, flags));
             self.pending_views.remove(&id);
         } else {
             self.install_view(id, &view_type, Box::new(component));
@@ -192,8 +192,13 @@ impl<'a> UiBuilder<'a> {
         if let Some(view) = self.pending_views.get(&id) {
             return Some(view.as_ref().type_id());
         }
-        if self.pending_stacks.iter().rev().any(|&(sid, _)| sid == id) {
-            return Some(TypeId::of::<Stack>());
+        if let Some(&(_, elision, _)) = self
+            .pending_elided
+            .iter()
+            .rev()
+            .find(|&&(sid, _, _)| sid == id)
+        {
+            return Some(elision.type_id);
         }
         self.context.view_type_id(id)
     }
@@ -243,16 +248,11 @@ impl<'a> UiBuilder<'a> {
     /// Key `root`, a top-level node of this detached build, under `parent`,
     /// the existing node it will be placed in: what [`Self::child`] records
     /// for a node built under its parent. `parent`'s other keys stay.
-    pub(crate) fn at_root_level(&self) -> bool {
+    pub fn at_root_level(&self) -> bool {
         self.stack.len() == 1
     }
 
-    pub(crate) fn key_parked_root(
-        &mut self,
-        parent: StableNodeId,
-        key: AssemblyKey,
-        root: StableNodeId,
-    ) {
+    pub fn key_parked_root(&mut self, parent: StableNodeId, key: AssemblyKey, root: StableNodeId) {
         if self.error.is_some() || self.stack.len() != 1 || self.current().parent.is_some() {
             return;
         }
@@ -260,7 +260,7 @@ impl<'a> UiBuilder<'a> {
     }
 
     /// Create or reuse a keyed component under the current parent.
-    pub(crate) fn child<C: ComponentView>(
+    pub fn child<C: ComponentView>(
         &mut self,
         key: impl Into<AssemblyKey>,
         component: C,
@@ -339,7 +339,7 @@ impl<'a> UiBuilder<'a> {
     /// handler rather than appending a second copy that would fire twice.
     /// Registering several handlers for one node and event in a single build
     /// still keeps all of them — they take successive slots.
-    pub(crate) fn on<V, E>(
+    pub fn on<V, E>(
         &mut self,
         entity: Entity<V>,
         handler: impl FnMut(&mut V, &E, &mut ViewContext<'_, V>) + Send + 'static,
@@ -370,7 +370,7 @@ impl<'a> UiBuilder<'a> {
     /// Run `install` on the context once the tree batch commits, with the
     /// event handlers: a declaration about `entity` that lives beside the
     /// tree, such as a roving focus group.
-    pub(crate) fn after_commit<V: View>(
+    pub fn after_commit<V: View>(
         &mut self,
         entity: Entity<V>,
         install: impl FnOnce(&mut AppContext, Entity<V>) -> Result<(), FrameworkError> + 'static,
@@ -386,7 +386,7 @@ impl<'a> UiBuilder<'a> {
     /// whose id goes into the component that takes it.
     #[must_use = "detached nodes are not in the tree; hand the id to whatever \
                   places it, or it never renders"]
-    pub(crate) fn detached<C: ComponentView>(&mut self, component: C) -> Entity<C> {
+    pub fn detached<C: ComponentView>(&mut self, component: C) -> Entity<C> {
         if self.error.is_some() {
             return Entity::from_stable_id(DUMMY_NODE);
         }
@@ -397,7 +397,7 @@ impl<'a> UiBuilder<'a> {
 
     /// Name `root`, a slot's root the composite places itself, by the key
     /// its view declared, for [`AppContext::assembly_path`].
-    pub(crate) fn key_slot(&mut self, root: StableNodeId, key: AssemblyKey) {
+    pub fn key_slot(&mut self, root: StableNodeId, key: AssemblyKey) {
         if self.error.is_some() || root == DUMMY_NODE {
             return;
         }
@@ -406,11 +406,7 @@ impl<'a> UiBuilder<'a> {
 
     /// Place `child`, built detached, under the current parent, keyed
     /// `key` there (the key its view declared) or by position.
-    pub(crate) fn adopt_as(
-        &mut self,
-        child: StableNodeId,
-        key: Option<std::borrow::Cow<'static, str>>,
-    ) {
+    pub fn adopt_as(&mut self, child: StableNodeId, key: Option<std::borrow::Cow<'static, str>>) {
         if self.error.is_some() || child == DUMMY_NODE {
             return;
         }
@@ -437,7 +433,7 @@ impl<'a> UiBuilder<'a> {
     }
 
     /// Temporarily set `parent` as the current insertion parent.
-    pub(crate) fn nest<P: View, R>(
+    pub fn nest<P: View, R>(
         &mut self,
         parent: Entity<P>,
         children: impl FnOnce(&mut Self) -> R,
@@ -454,14 +450,14 @@ impl<'a> UiBuilder<'a> {
 
     /// [`Self::nest`] without generics: `children` runs exactly once.
     #[inline(never)]
-    pub(crate) fn nest_dyn(&mut self, parent: StableNodeId, children: &mut dyn FnMut(&mut Self)) {
+    pub fn nest_dyn(&mut self, parent: StableNodeId, children: &mut dyn FnMut(&mut Self)) {
         let nested = self.enter_nest(parent);
         children(self);
         self.leave_nest(nested);
     }
 
     /// Push a nesting scope onto `self` without running `children` in a closure.
-    pub(crate) fn enter_nest(&mut self, parent: StableNodeId) -> bool {
+    pub fn enter_nest(&mut self, parent: StableNodeId) -> bool {
         let nested = self.error.is_none() && parent != DUMMY_NODE;
         if nested {
             self.stack.push(Level {
@@ -475,7 +471,7 @@ impl<'a> UiBuilder<'a> {
     }
 
     /// Close a nesting scope started by [`Self::enter_nest`].
-    pub(crate) fn leave_nest(&mut self, nested: bool) {
+    pub fn leave_nest(&mut self, nested: bool) {
         if nested {
             self.finish_level();
             self.stack.pop();
@@ -577,7 +573,7 @@ impl<'a> UiBuilder<'a> {
         }
         let queue = self.queue;
         let pending_views = self.pending_views;
-        let pending_stacks = self.pending_stacks;
+        let pending_elided = self.pending_elided;
         let pending_ons = self.pending_ons;
         let pending_forget = self.pending_forget;
         let lifecycle = self.lifecycle;
@@ -596,9 +592,11 @@ impl<'a> UiBuilder<'a> {
             slots.shrink_positional_excess();
             self.context.store_assembled(parent, slots);
         }
-        for (id, flags) in pending_stacks {
+        for (id, elision, flags) in pending_elided {
             self.context.store.views.remove(&id);
-            self.context.world.set_elided_stack_flags(id, flags);
+            self.context
+                .world
+                .set_elided_view(id, Some((elision, flags)));
         }
         self.context.store.views.extend(pending_views);
         for id in lifecycle {

@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
-use nana_ui::runtime::internal::{TEXT_LINE_LABELS_NS, widget_collection_slot};
-use nana_ui::runtime::view::{
-    IntoView, button, column, icon_button, list_item, node_ref, search_input, signal, text, widget,
-};
-use nana_ui::runtime::{
-    DocumentId, Icon, LengthSpec, RowToolsRest, RuntimeDocument, SidebarRow, Stack, TextArea,
-};
 use nana_ui_core::{HAIRLINE, SemanticColorRole};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen::{self, Size};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::scene_contract::{TEXT_LINE_LABELS_NS, widget_collection_slot};
+use nana_ui_runtime::view::{
+    IntoView, button, column, icon_button, list_item, node_ref, search_input, signal, text, widget,
+};
+use nana_ui_runtime::{DocumentId, Icons, LengthSpec, RowToolsRest, Stack, TextArea};
 use nana_ui_scene::{PrimitiveId, ScenePrimitiveKind};
+use nana_ui_shell::SidebarRow;
+use nana_ui_shell::view::SidebarRowSlotsElExt;
 
 fn export_stage0_png(name: &str, size: Size<u32>, pixels: &[u8]) {
     let Some(dir) = std::env::var_os("NANA_STAGE0_SNAPSHOT_DIR") else {
@@ -64,12 +65,12 @@ fn search_input_paints_single_outer_border_focused_and_unfocused() {
                                 expected_border: SemanticColorRole| {
         let world = session.document().context().world();
         let outer_style = world.node_style(outer).unwrap();
-        assert_eq!(outer_style.border, Some(expected_border));
+        assert_eq!(outer_style.border_role(), Some(expected_border));
         assert_eq!(outer_style.layout.border_width, Some(HAIRLINE));
 
         let inner_style = world.node_style(inner).unwrap();
-        assert_eq!(inner_style.border, None);
-        assert_eq!(inner_style.background, None);
+        assert_eq!(inner_style.border_role(), None);
+        assert_eq!(inner_style.background_role(), None);
         assert_eq!(inner_style.layout.border_width, Some(0.0));
 
         let scene = session.document().scene();
@@ -256,7 +257,7 @@ fn list_item_leading_text_and_sidebar_row_yield_tools_render_cleanly() {
                     list_item("src/main.rs").leading(text("M")),
                     widget(SidebarRow::new("Shader").tools_rest(RowToolsRest::Yield))
                         .node_ref(row_ref)
-                        .tools(icon_button(Icon::Close, "Pin").node_ref(tool_ref)),
+                        .tools(icon_button(Icons::Close, "Pin").node_ref(tool_ref)),
                 ))
         })
         .unwrap();

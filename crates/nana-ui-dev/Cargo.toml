@@ -17,11 +17,6 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# Lets a dev binary answer the headless Agent flags (`--stdio`, `--screenshot`,
-# `--a11y`) from the same document it puts in a window, so a rebuild can be
-# verified without opening one. Off by default: an L3 project that only wants
-# the restart loop should not build an offscreen WGPU stack to get it.
-headless = ["dep:nana-ui-devtools"]
 # Hot text for `.vue` views compiled in hot mode (`watch_templates`): a save
 # that changes only static text reaches the running window without a rebuild.
 templates = ["dep:nana-ui-sfc"]
@@ -36,11 +31,11 @@ nana-ui = { workspace = true, features = ["hosted"] }
 notify = "8.2"
 serde.workspace = true
 serde_json.workspace = true
-# `runtime-agent`: offscreen pixels and the JSON protocol.
-nana-ui-devtools = { workspace = true, optional = true, features = ["runtime-agent"] }
 nana-ui-sfc = { workspace = true, optional = true }
 
 [dev-dependencies]
+# `runtime-agent`: offscreen pixels and the JSON protocol for `examples/l3-dev-entry.rs`.
+nana-ui-devtools = { workspace = true, features = ["runtime-agent"] }
 nana-ui-platform.workspace = true
 nana-ui-runtime.workspace = true
 nana-ui-scene.workspace = true

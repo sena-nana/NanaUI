@@ -9,22 +9,30 @@
 //! Scroll and virtual-list coverage is a later phase.
 
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_android::InjectingAdapter;
 use accesskit_android::jni;
 use accesskit_android::jni::objects::JObject;
-use android_activity::AndroidApp;
-use nana_ui::AccessTreeProjector;
+use android_activity::{AndroidApp, AndroidAppWaker};
+use nana_ui_accesskit::AccessTreeProjector;
 
 use nana_mobile_host::MobileRuntime;
 
-struct InitialTree(Option<TreeUpdate>);
+struct InitialTree {
+    activated: Arc<AtomicBool>,
+    needs_initial_sync: Arc<AtomicBool>,
+    waker: AndroidAppWaker,
+}
 
 impl ActivationHandler for InitialTree {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.0.take()
+        self.activated.store(true, Ordering::Release);
+        self.needs_initial_sync.store(true, Ordering::Release);
+        self.waker.wake();
+        None
     }
 }
 
@@ -48,12 +56,15 @@ pub struct SlotAccessibility {
     adapter: InjectingAdapter,
     projector: AccessTreeProjector,
     actions: SlotActions,
+    activated: Arc<AtomicBool>,
+    needs_initial_sync: Arc<AtomicBool>,
 }
 
 impl SlotAccessibility {
-    /// Attach the accessibility delegate to the Activity's decor view and
-    /// publish the slot tree as the initial (full) update.
-    pub fn new(app: &AndroidApp, runtime: &MobileRuntime) -> Result<Self, String> {
+    /// Attach the accessibility delegate to the Activity's decor view with
+    /// lazy activation gating so inactive frames pay zero tree projection cost.
+    pub fn new(app: &AndroidApp, runtime: &mut MobileRuntime) -> Result<Self, String> {
+        runtime.set_accessibility_enabled(false);
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }
             .map_err(|error| format!("a11y jvm: {error}"))?;
         let mut env = vm
@@ -72,35 +83,55 @@ impl SlotAccessibility {
             .and_then(|value| value.l())
             .map_err(|error| format!("a11y decor view: {error}"))?;
 
-        let projector = AccessTreeProjector::new(
-            runtime.accessibility_nodes(),
-            true,
-            runtime.viewport().scale,
-        );
-        let initial = projector.full_update();
+        let projector = AccessTreeProjector::new_empty(true, runtime.viewport().scale);
         let actions = SlotActions::default();
-        let adapter = InjectingAdapter::new(
-            &mut env,
-            &decor,
-            InitialTree(Some(initial)),
-            actions.clone(),
-        );
+        let activated = Arc::new(AtomicBool::new(false));
+        let needs_initial_sync = Arc::new(AtomicBool::new(false));
+        let initial_tree = InitialTree {
+            activated: Arc::clone(&activated),
+            needs_initial_sync: Arc::clone(&needs_initial_sync),
+            waker: app.create_waker(),
+        };
+        let adapter = InjectingAdapter::new(&mut env, &decor, initial_tree, actions.clone());
         Ok(Self {
             adapter,
             projector,
             actions,
+            activated,
+            needs_initial_sync,
         })
     }
 
-    /// Publish the current slot tree. Cheap no-op while TalkBack has not
-    /// initialized the tree.
-    pub fn push(&mut self, runtime: &MobileRuntime) {
-        let nodes = runtime.accessibility_nodes();
-        if let Some(update) = self
-            .projector
-            .synchronize_full(nodes, runtime.viewport().scale)
-        {
+    pub fn is_activated(&self) -> bool {
+        self.activated.load(Ordering::Acquire)
+    }
+
+    pub fn needs_initial_sync(&self) -> bool {
+        self.needs_initial_sync.load(Ordering::Acquire)
+    }
+
+    /// Publish pending accessibility updates. Early-returns with zero tree
+    /// projection while TalkBack has not activated the tree.
+    pub fn push(&mut self, runtime: &mut MobileRuntime) {
+        if !self.is_activated() {
+            return;
+        }
+        let scale = runtime.viewport().scale;
+        if self.needs_initial_sync.swap(false, Ordering::AcqRel) {
+            runtime.set_accessibility_enabled(true);
+            let _ = runtime.take_accessibility_updates();
+            let snapshot = runtime.accessibility_snapshot();
+            let update = self
+                .projector
+                .synchronize(snapshot, scale)
+                .unwrap_or_else(|| self.projector.full_update());
             self.adapter.update_if_active(|| update);
+            return;
+        }
+        for update in runtime.take_accessibility_updates() {
+            if let Some(tree_update) = self.projector.synchronize(update, scale) {
+                self.adapter.update_if_active(|| tree_update);
+            }
         }
     }
 

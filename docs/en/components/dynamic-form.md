@@ -4,6 +4,18 @@
 
 There is no `<DynamicForm>` template tag in the control table; both authoring styles mount it with `widget(DynamicForm::new(...))`. A form has two presentations: the default settings page, and the dense [inspector](#presentation) of a professional tool's property panel. Fields, their `id`s, and events are the same in both. When the application supplies each row's control itself, or needs a draggable shared label column and mixed values, use [PropertyGrid](property-grid.md).
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["DynamicForm"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 :::api

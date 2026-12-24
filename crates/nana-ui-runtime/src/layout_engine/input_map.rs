@@ -130,34 +130,62 @@ impl StyleFacts {
 /// over the whole id range (the rows below an edit near the top), and keeps
 /// them in a hash map: a dense table would grow to the highest id and be
 /// allocated, zeroed and walked every frame.
-pub(super) enum PassOutput {
+enum PassBoxes {
     Dense(crate::store::DenseNodeMap<LayoutBox>),
     Sparse(crate::NodeMap<LayoutBox>),
 }
 
+/// Consecutive siblings that sequential replay moved by one identical,
+/// bit-exact parent-relative delta without changing their own layout.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OriginRun {
+    pub(crate) id: u64,
+    pub(crate) container: StableNodeId,
+    pub(crate) members: Arc<[StableNodeId]>,
+    pub(crate) delta: [f32; 2],
+}
+
+pub(super) struct PassOutput {
+    boxes: PassBoxes,
+    order: Vec<StableNodeId>,
+    ordered: bool,
+}
+
 impl Default for PassOutput {
     fn default() -> Self {
-        Self::Sparse(crate::NodeMap::default())
+        Self {
+            boxes: PassBoxes::Sparse(crate::NodeMap::default()),
+            order: Vec::new(),
+            ordered: true,
+        }
     }
 }
 
 impl PassOutput {
     /// A dense table with room for every id of `ids`.
     pub(super) fn with_highest_of(ids: &[StableNodeId]) -> Self {
-        Self::Dense(crate::store::DenseNodeMap::with_highest_of(ids))
-    }
-
-    pub(super) fn insert(&mut self, id: StableNodeId, layout: LayoutBox) -> Option<LayoutBox> {
-        match self {
-            Self::Dense(map) => map.insert(id, layout),
-            Self::Sparse(map) => map.insert(id, layout),
+        Self {
+            boxes: PassBoxes::Dense(crate::store::DenseNodeMap::with_highest_of(ids)),
+            order: Vec::with_capacity(ids.len()),
+            ordered: true,
         }
     }
 
+    pub(super) fn insert(&mut self, id: StableNodeId, layout: LayoutBox) -> Option<LayoutBox> {
+        let previous = match &mut self.boxes {
+            PassBoxes::Dense(map) => map.insert(id, layout),
+            PassBoxes::Sparse(map) => map.insert(id, layout),
+        };
+        if previous.is_none() {
+            self.note_inserted(id);
+        }
+        previous
+    }
+
     pub(super) fn get(&self, id: &StableNodeId) -> Option<&LayoutBox> {
-        match self {
-            Self::Dense(map) => map.get(id),
-            Self::Sparse(map) => map.get(id),
+        match &self.boxes {
+            PassBoxes::Dense(map) => map.get(id),
+            PassBoxes::Sparse(map) => map.get(id),
         }
     }
 
@@ -166,25 +194,49 @@ impl PassOutput {
     }
 
     pub(super) fn remove(&mut self, id: &StableNodeId) -> Option<LayoutBox> {
-        match self {
-            Self::Dense(map) => map.remove(id),
-            Self::Sparse(map) => map.remove(id),
+        self.ordered = false;
+        match &mut self.boxes {
+            PassBoxes::Dense(map) => map.remove(id),
+            PassBoxes::Sparse(map) => map.remove(id),
         }
     }
 
     /// `id`'s box, an empty one placed first if it has none.
     pub(super) fn or_default(&mut self, id: StableNodeId) -> &mut LayoutBox {
-        match self {
-            Self::Dense(map) => map.entry(id).or_default(),
-            Self::Sparse(map) => map.entry(id).or_default(),
+        if !self.contains_key(&id) {
+            self.note_inserted(id);
         }
+        match &mut self.boxes {
+            PassBoxes::Dense(map) => map.entry(id).or_default(),
+            PassBoxes::Sparse(map) => map.entry(id).or_default(),
+        }
+    }
+
+    fn note_inserted(&mut self, id: StableNodeId) {
+        if !matches!(&self.boxes, PassBoxes::Sparse(_)) {
+            return;
+        }
+        if self.order.last().is_some_and(|last| *last >= id) {
+            self.ordered = false;
+        }
+        self.order.push(id);
     }
 
     /// Every box, in id order.
     pub(super) fn sorted(&self) -> Vec<(StableNodeId, LayoutBox)> {
-        let mut emitted: Vec<_> = match self {
-            Self::Dense(map) => map.iter().map(|(id, &layout)| (id, layout)).collect(),
-            Self::Sparse(map) => map.iter().map(|(&id, &layout)| (id, layout)).collect(),
+        if self.ordered
+            && matches!(&self.boxes, PassBoxes::Sparse(_))
+            && self.order.len() == self.get_len()
+        {
+            return self
+                .order
+                .iter()
+                .filter_map(|id| self.get(id).copied().map(|layout| (*id, layout)))
+                .collect();
+        }
+        let mut emitted: Vec<_> = match &self.boxes {
+            PassBoxes::Dense(map) => map.iter().map(|(id, &layout)| (id, layout)).collect(),
+            PassBoxes::Sparse(map) => map.iter().map(|(&id, &layout)| (id, layout)).collect(),
         };
         emitted.sort_unstable_by_key(|(id, _)| *id);
         emitted
@@ -193,9 +245,16 @@ impl PassOutput {
     /// Move every box into `boxes`: a dense table whole when `boxes` is
     /// empty (a first layout).
     pub(super) fn move_into(self, boxes: &mut crate::store::DenseNodeMap<LayoutBox>) {
-        match self {
-            Self::Dense(mut map) => boxes.absorb(&mut map),
-            Self::Sparse(map) => boxes.extend(map),
+        match self.boxes {
+            PassBoxes::Dense(mut map) => boxes.absorb(&mut map),
+            PassBoxes::Sparse(map) => boxes.extend(map),
+        }
+    }
+
+    fn get_len(&self) -> usize {
+        match &self.boxes {
+            PassBoxes::Dense(map) => map.len(),
+            PassBoxes::Sparse(map) => map.len(),
         }
     }
 }
@@ -300,6 +359,8 @@ pub(super) struct LayoutInputMap<'a> {
     /// back in flow that had another one: what its box is measured from.
     pub(super) frames: crate::NodeMap<crate::LayoutFrame>,
     pub(super) world: &'a UiWorld,
+    /// The viewport this pass lays its document out in.
+    pub(super) viewport: LayoutViewport,
     pub(super) nodes: crate::store::DenseNodeMap<PassInput<'a>>,
     /// Effective styles for nodes this pass never materialized into `nodes`.
     ///
@@ -448,11 +509,12 @@ impl<'a> LayoutInputMap<'a> {
                 .unwrap_or(crate::LayoutContentKind::Empty),
         )
     }
-    pub(super) fn new(world: &'a UiWorld) -> Self {
+    pub(super) fn new(world: &'a UiWorld, viewport: LayoutViewport) -> Self {
         Self {
             inline_objects: HashMap::new(),
             frames: crate::NodeMap::default(),
             world,
+            viewport,
             nodes: crate::store::DenseNodeMap::default(),
             styles: RefCell::default(),
             materialized: 0,
@@ -758,7 +820,8 @@ impl<'a> LayoutInputMap<'a> {
         let kind = self.world.node_baseline_kind(id);
         let fonts = fonts_of(&style, fallback_font_px);
         let font = fonts.element_px;
-        let padding = style.resolved_padding_against_fonts(inline_base, fonts);
+        let padding =
+            style.resolved_padding_against_fonts(inline_base, self.viewport.lengths(), fonts);
         let border = style.resolved_border_edges();
         let chrome_block_start = grid::margin_at(padding, writing.block_start())
             + grid::margin_at(border, writing.block_start());
@@ -781,16 +844,13 @@ impl<'a> LayoutInputMap<'a> {
                 last: block,
             };
         }
-        #[cfg(feature = "rich-text")]
-        if let Some(visual) = self
-            .world
-            .widget_visual_as::<crate::NativeMarkdownVisual>(id)
-            && let Some(used) = used
-            && !writing.is_vertical()
+        if let Some(used) = used
+            && let Some(visual) = self.world.widget_visual_ref(id)
         {
             let width =
                 (used.width - padding.left - padding.right - border.left - border.right).max(0.0);
-            if let Some((first, last)) = self.world.markdown_baselines(id, &visual.blocks, width) {
+            if let Some((first, last)) = visual.intrinsic_baselines(id, self.world, width, writing)
+            {
                 return BaselineMetrics {
                     first: Some(chrome_block_start + first),
                     last: Some(chrome_block_start + last),
@@ -907,8 +967,8 @@ impl<'a> LayoutInputMap<'a> {
         // Whether a button's label is there to take a baseline from.
         let button_label = self
             .world
-            .widget_visual_as::<crate::ButtonVisual>(id)
-            .map(|button| !button.label.is_empty());
+            .widget_visual_ref(id)
+            .and_then(|visual| visual.text_baseline_from_label());
         if button_label == Some(false) {
             let block = used.map(|used| {
                 let (_, block) = writing.logical_size(used.width, used.height);
@@ -945,34 +1005,7 @@ impl<'a> LayoutInputMap<'a> {
             .unwrap_or(font * nana_ui_core::TEXT_APPROX_ASCENT_EM);
         let line_h = text_line_box_height_px(font, style.line_height);
         let font_descent = (font - font_ascent).max(0.0);
-        let half_leading = (line_h - (font_ascent + font_descent)) * 0.5;
-        let approx_in_line = if !writing.is_vertical() {
-            match kind {
-                nana_ui_core::UsedBaselineKind::Alphabetic => font_ascent + half_leading,
-                nana_ui_core::UsedBaselineKind::Central => line_h * 0.5,
-                nana_ui_core::UsedBaselineKind::Ideographic => {
-                    (font_ascent + half_leading + font_descent).min(line_h)
-                }
-            }
-        } else {
-            match kind {
-                nana_ui_core::UsedBaselineKind::Central => line_h * 0.5,
-                nana_ui_core::UsedBaselineKind::Alphabetic => {
-                    if writing.block_reversed() {
-                        font_ascent + half_leading
-                    } else {
-                        font_descent + half_leading
-                    }
-                }
-                nana_ui_core::UsedBaselineKind::Ideographic => {
-                    if writing.block_reversed() {
-                        (line_h * 0.5 + 0.5 * (font_ascent + font_descent)).min(line_h)
-                    } else {
-                        (line_h * 0.5 - 0.5 * (font_ascent + font_descent)).max(0.0)
-                    }
-                }
-            }
-        };
+        let approx_in_line = writing.line_baseline(kind, font_ascent, font_descent, line_h);
         let approximate = Some(chrome_block_start + approx_in_line);
         if button_with_label {
             // A labelled button's baseline belongs to its internal label
@@ -1084,6 +1117,8 @@ pub(super) fn collapse_omitted_boxes(
 }
 
 pub(super) struct ScopeContext<'a> {
+    /// The viewport of the pass.
+    pub(super) viewport: LayoutViewport,
     /// What reached each affected node: a seed of its own, or which kind of
     /// dependency edge.
     pub(super) frontier: &'a LayoutFrontier,
@@ -1240,26 +1275,136 @@ pub(super) fn subtree_unchanged(
     let Some(scope) = scope else {
         return false;
     };
-    if scope.affected.contains(&child) || scope.reach.reaches(child) {
-        return false;
-    }
-    let Some(cached) = scope.retained.boxes.get(&child) else {
-        return false;
-    };
     let (relative_x, relative_y) = child_style.relative_offset_against_fonts(
         Some(containing.width),
         Some(containing.height),
+        scope.viewport.lengths(),
         child_fonts,
     );
-    scope.retained.used_padding_of(child)
-        == Some(child_style.resolved_padding_against_fonts(
+    subtree_change_with_style(
+        child,
+        origin,
+        size,
+        [relative_x, relative_y],
+        child_style.resolved_padding_against_fonts(
             Some(writing.inline_size(containing.width, containing.height)),
+            scope.viewport.lengths(),
             child_fonts,
-        ))
-        && cached.x == origin.x + relative_x
-        && cached.y == origin.y + relative_y
-        && cached.width == size.width
-        && cached.height == size.height
+        ),
+        scope,
+    ) == SubtreeChange::Unchanged
+}
+
+/// Complete the cached-box comparison when the caller already resolved the
+/// child's style-derived offset and padding for this containing block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SubtreeChange {
+    Unchanged,
+    MovedOnly,
+    Changed,
+}
+
+pub(super) fn subtree_change_with_style(
+    child: StableNodeId,
+    origin: Point,
+    size: Size,
+    [relative_x, relative_y]: [f32; 2],
+    padding: nana_ui_core::PaddingSpec,
+    scope: &ScopeContext<'_>,
+) -> SubtreeChange {
+    let Some(cached) = scope.retained.boxes.get(&child) else {
+        return SubtreeChange::Changed;
+    };
+    if cached.width != size.width || cached.height != size.height {
+        return SubtreeChange::Changed;
+    }
+    let unaffected = !scope.affected.contains(&child) && !scope.reach.reaches(child);
+    if scope.retained.used_padding_of(child) != Some(padding) {
+        return SubtreeChange::Changed;
+    }
+    if cached.x == origin.x + relative_x && cached.y == origin.y + relative_y {
+        if unaffected {
+            SubtreeChange::Unchanged
+        } else {
+            SubtreeChange::Changed
+        }
+    } else if unaffected {
+        SubtreeChange::MovedOnly
+    } else {
+        SubtreeChange::Changed
+    }
+}
+
+/// Classify a child that already passed the replay's current-style checks.
+/// Placement-frontier membership alone only says the box may have moved;
+/// intrinsic measurement, an affected descendant or a replaced style means
+/// its own local result may have changed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn replay_subtree_change(
+    child: StableNodeId,
+    origin: Point,
+    size: Size,
+    [relative_x, relative_y]: [f32; 2],
+    padding: nana_ui_core::PaddingSpec,
+    style_changed: bool,
+    child_style: &nana_ui_core::LayoutStyle,
+    nodes: &LayoutInputMap<'_>,
+    scope: &ScopeContext<'_>,
+) -> SubtreeChange {
+    let retained = scope.retained;
+    let Some(cached) = retained.boxes.get(&child) else {
+        return SubtreeChange::Changed;
+    };
+    if cached.width != size.width
+        || cached.height != size.height
+        || style_changed
+        || child_style.adaptation.is_some()
+    {
+        return SubtreeChange::Changed;
+    }
+    // `cached` was just found in `boxes`, so the used-padding record needs
+    // only the omitted set and the padding table; a pass with no omitted box
+    // (the common case) skips the set lookup.
+    let used_padding =
+        if retained.omitted_boxes.is_empty() || !retained.omitted_boxes.contains(&child) {
+            Some(
+                retained
+                    .used_padding
+                    .get(&child)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        } else {
+            None
+        };
+    // The frontier, reach, overlay and frame memberships are usually empty
+    // or tiny: checking emptiness first keeps a plain document from paying a
+    // set lookup per member. The widget visual is fetched once for both
+    // questions a replay asks of it, and not at all when none exists.
+    if used_padding != Some(padding)
+        || scope.frontier.is_seed(child)
+        || (!scope.metrics_changed.is_empty() && scope.metrics_changed.contains(&child))
+        || !scope.reach.children(child).is_empty()
+        || (!retained.remote_overlays.is_empty() && retained.remote_overlays.contains(&child))
+        || (nodes.world.has_widget_visuals()
+            && nodes.world.widget_visual_ref(child).is_some_and(|visual| {
+                visual.triggered_menu_overlay(false).is_some()
+                    || visual.is(crate::VisualRole::HAS_OVERLAY_SLOTS)
+            }))
+        || (!retained.frames.is_empty()
+            && nodes
+                .world
+                .child_ids(child)
+                .iter()
+                .any(|nested| retained.frames.contains_key(nested)))
+    {
+        return SubtreeChange::Changed;
+    }
+    if cached.x == origin.x + relative_x && cached.y == origin.y + relative_y {
+        SubtreeChange::Unchanged
+    } else {
+        SubtreeChange::MovedOnly
+    }
 }
 
 pub(super) fn sort_by_order(ids: &mut [StableNodeId], nodes: &LayoutInputMap<'_>) {
@@ -1293,9 +1438,9 @@ impl Point {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Size {
-    pub(crate) width: f32,
-    pub(crate) height: f32,
+pub struct Size {
+    pub width: f32,
+    pub height: f32,
 }
 
 /// All non-content inputs that can change a used measurement.  The containing
@@ -1399,7 +1544,7 @@ impl MeasurementKey {
 
 /// Work a layout pass ran. Frontier membership is recorded separately.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct LayoutExecutionStats {
+pub struct LayoutExecutionStats {
     pub measure_nodes: usize,
     pub measure_cache_hits: usize,
     pub measure_cache_misses: usize,
@@ -1493,6 +1638,13 @@ pub(super) struct PassIntrinsicCache {
     pub(super) retired_facts: Vec<StableNodeId>,
     /// Containers whose retained measure plan answered unchanged this pass.
     pub(super) unchanged_plan_nodes: crate::NodeSet,
+    /// Boxes whose ordered container moved without changing their own or
+    /// descendant geometry. They still need placement writeback and move
+    /// marks, but their published local result is unchanged.
+    pub(super) origin_only_nodes: crate::NodeSet,
+    /// Consecutive parent-relative origin-only siblings that share one exact
+    /// `f32` delta and can later be applied as one movement unit.
+    pub(super) origin_runs: Vec<OriginRun>,
     /// Retained measure plans this pass answered from, by container and the
     /// constraint each holds: they saw what changed under them this pass.
     pub(super) consulted_plans: Vec<(StableNodeId, Size)>,
@@ -1523,6 +1675,8 @@ impl PassIntrinsicCache {
             used_older: Vec::with_capacity(capacity),
             retired_facts: Vec::new(),
             unchanged_plan_nodes: crate::NodeSet::default(),
+            origin_only_nodes: crate::NodeSet::default(),
+            origin_runs: Vec::new(),
             consulted_plans: Vec::new(),
             execution_stats: LayoutExecutionStats::default(),
             records_measure_plans: false,

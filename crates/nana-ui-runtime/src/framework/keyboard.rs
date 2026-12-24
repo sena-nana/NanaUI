@@ -56,13 +56,13 @@ impl AppContext {
                 .get_mut(&target)
                 .is_some_and(|handler| handler(view.as_ref(), key));
         }
-        let Some(stack) = self.world.elided_stack(target) else {
+        let Some(view) = self.world.elided_view(target) else {
             return false;
         };
         self.lifecycle
             .key_handlers
             .get_mut(&target)
-            .is_some_and(|handler| handler(&stack, key))
+            .is_some_and(|handler| handler(view.as_ref(), key))
     }
 }
 

@@ -2,11 +2,11 @@
 
 English · [简体中文](README.zh-CN.md)
 
-NanaUI's facade crate and the single crate applications depend on directly.
+NanaUI's thin umbrella facade crate for applications.
 
-It provides application entry points (`NanaApplication`, `RuntimeApplication`, `RuntimeProgram`), the desktop host built on `winit` and `nana-window`, and `SceneWgpuPainter` for painting a `UiScene` into host WGPU frames. Controls, declarative views, and `AppContext` are re-exported through `nana_ui::runtime`, and `nana-gpu` contract types such as `GpuContext` and `FrameContext` are exposed here as well. Host textures and `CustomRenderNode` let GPU content enter the UI tree as ordinary nodes.
+It re-exports the layered framework crates behind cohesive feature flags: retained core and declarative views (`nana-ui-runtime`, `nana-ui-widgets`, `nana-ui-shell`, `nana-ui-code-editor` via `nana_ui::runtime`), host-free `RuntimeDocument` (`nana-ui-headless`), AccessKit projection (`nana-ui-accesskit`), WGPU `SceneWgpuPainter` and windowless `output` (`nana-ui-renderer`), and the desktop `winit` + `nana-window` host with `NanaApplication` / `RuntimeApplication` (`nana-ui-host-desktop`). `nana-gpu` contract types such as `GpuContext` and `FrameContext`, plus typed `SceneGpuNode` variants (`HostTexture`, `CustomPass`, `InlineGpu`), are re-exported here as well.
 
-The retained tree, components, and layout live in [`nana-ui-runtime`](../nana-ui-runtime), and scene extraction lives in [`nana-ui-scene`](../nana-ui-scene); this crate wires them to native windows and the GPU.
+The retained tree and layout live in [`nana-ui-runtime`](../nana-ui-runtime), widgets/shell/editors live in [`nana-ui-widgets`](../nana-ui-widgets) / [`nana-ui-shell`](../nana-ui-shell) / [`nana-ui-code-editor`](../nana-ui-code-editor), retained scenes live in [`nana-ui-scene`](../nana-ui-scene) (sharing [`nana-ui-scene-ir`](../nana-ui-scene-ir)), rendering lives in [`nana-ui-renderer`](../nana-ui-renderer), and desktop window hosting lives in [`nana-ui-host-desktop`](../nana-ui-host-desktop).
 
 ## Example
 
@@ -35,7 +35,7 @@ cargo run -p nana-ui --example application-counter --features hosted,bundled-fon
 
 No features are enabled by default (`default = []`). Desktop applications typically enable `hosted` (plus `bundled-fonts`, `view-macro`, or any needed optional capabilities), or use `full` for the convenience desktop bundle.
 
-- `hosted`: desktop host including windows, surfaces, frame scheduling, and platform accessibility, implying `gpu`.
+- `hosted`: desktop host including windows, surfaces, frame scheduling, and platform accessibility. It implies `gpu` and `accesskit-tree`.
 - `gpu`: `SceneWgpuPainter`, host textures, frame exchange, and windowless output. Uses the platform's primary backend (`metal` on Apple, `dx12` on Windows, `vulkan` on Unix) unless combined with `wgpu-backends` or custom `wgpu` backend features.
 - `wgpu-backends`: enables the standard cross-platform WGPU backends (`dx12`, `vulkan`, `gles`, `metal`) when `gpu` is enabled.
 - `icu`: opt-in ICU4X locale formatting for numbers, dates, and plurals (`PlainFormatter` when disabled).
@@ -43,10 +43,12 @@ No features are enabled by default (`default = []`). Desktop applications typica
 - `svg`: opt-in SVG image decoding for `url()` textures, `Image`, and SVG-backed host icons (`usvg`/`resvg`/`tiny-skia`, saving about 0.8 MiB when off; vector icons render from their own geometry without it). Effective only with `gpu`. Emits `resource.image_codec_unavailable` if an SVG is loaded while disabled.
 - `http-fetch`: opt-in built-in `http(s)://` image/resource fetching (forwards `nana-ui-platform/fetch`). Without it (or a custom `FetchHost`), remote `http(s)://` requests are skipped and emit `resource.fetch_unavailable`.
 - `image-codecs-extra`: opt-in JPEG, GIF, and WebP decoding in `image` (PNG stays available). Emits `resource.image_codec_unavailable` when an excluded format is decoded.
-- `runtime-wgsl`: opt-in runtime WGSL compilation (`naga` / `wgpu` WGSL fallback; implied by `full`). Without it, `gpu` loads precompiled shader archives (`stages.msl.zz` on macOS 14+ / iOS 17+ and compressed Naga IR elsewhere).
+- `runtime-wgsl`: opt-in runtime WGSL compilation (`naga` / `wgpu` WGSL fallback; implied by `full`). Without it, `gpu` loads precompiled shader archives (`stages.msl.zz` with an MSL 3.0 / macOS 13+ / iOS 16+ floor, and compressed Naga IR elsewhere).
 - `full`: convenience desktop bundle enabling `bundled-fonts`, `components`, `hosted`, `http-fetch`, `icu`, `image-codecs-extra`, `runtime-wgsl`, `snippet-transforms`, `svg`, `syntax-highlighting`, and `wgpu-backends`.
 - `bundled-fonts`: embeds and registers Noto Sans SC as the default UI font (about 4.2 MiB); without it, text falls back to system fonts.
-- `components`: enables `area-layout`, `calendar`, `charts`, `controls`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal`, and `timeline`. `dock` also carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`.
+- `components`: enables `area-layout`, `calendar`, `charts`, `diagram`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `reorder-list`, `rich-text`, `terminal`, and `timeline`. `dock` also carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`.
+- `diagram`: enables the typed diagram models and `DiagramView` in `nana-ui-widgets`; included in `components` and `full`.
+- `benchmark`, `layout-verify`: internal benchmark and re-layout verification gates forwarded to the owning crates; application builds leave them off.
 - `syntax-highlighting`: syntax highlighting for code blocks.
 - `view-macro`: `view!`, `css!`, and `stylesheet!` macros.
 - `icons-tabler`: full Tabler icon catalog (`nana_ui::icons_tabler`).

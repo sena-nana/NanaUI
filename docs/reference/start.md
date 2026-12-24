@@ -10,4 +10,4 @@
 | 理解保留树 `UiWorld`、一帧 8 步生命周期与 GPU 所有权模型 | [框架如何运行](how-it-works.md) |
 | 查阅 `nana_ui` 全部宿主接口、Feature 开关与窗口/持久化 API | [应用 API](application-api.md) |
 | 把 Vue 的概念对应到 Rust 信号与声明式视图 | [从 Vue 过来](../guide/from-vue.md) |
-| 深入源码学习各个 crate 的分层、内部结构与数据流 | [架构学习](/learn/) |
+| 按模块查看各个 crate 的分层、内部结构与数据流 | [模块](/learn/) |

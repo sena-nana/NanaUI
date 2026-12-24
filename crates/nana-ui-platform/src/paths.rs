@@ -37,6 +37,36 @@ use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// The process-wide application paths published by the first started builder
+/// (or host); first one wins.
+static PUBLISHED_PATHS: OnceLock<ApplicationPaths> = OnceLock::new();
+
+/// Publish the process's [`ApplicationPaths`]. First call wins; subsequent calls
+/// return the already-published paths.
+pub fn publish_application_paths(paths: ApplicationPaths) -> &'static ApplicationPaths {
+    PUBLISHED_PATHS.get_or_init(|| paths)
+}
+
+/// The paths published by [`publish_application_paths`], if any.
+pub fn published_application_paths() -> Option<&'static ApplicationPaths> {
+    PUBLISHED_PATHS.get()
+}
+
+fn packaged_resources_base_for(paths: Option<&ApplicationPaths>) -> Option<PathBuf> {
+    paths
+        .filter(|p| p.layout() != RuntimeLayout::Development)
+        .map(|p| p.runtime_resources().to_path_buf())
+}
+
+/// Base for relative resource URLs when no host set one: the runtime resources
+/// location of an installed or portable package. `None` in development and for
+/// embedded hosts without published application paths, which keep resolving
+/// against the working directory.
+pub fn packaged_resources_base() -> Option<PathBuf> {
+    packaged_resources_base_for(published_application_paths())
+}
 
 /// Who the application is. `id` names its per-user directories, so keep it
 /// stable across releases (reverse-DNS is conventional).
@@ -961,5 +991,51 @@ mod tests {
         for location in ApplicationLocation::ALL {
             let _ = p.get(location);
         }
+    }
+
+    #[test]
+    fn published_paths_first_call_wins_and_packaged_resources_base_skips_development() {
+        let installed = ApplicationPaths::resolve_with(
+            &id(),
+            &env(
+                PathPlatform::Windows,
+                "C:/Games/NanaLive/NanaLive.exe",
+                &[("APPDATA", "C:/U/R"), ("LOCALAPPDATA", "C:/U/L")],
+            ),
+        )
+        .unwrap();
+        let development = ApplicationPaths::resolve_with(
+            &id(),
+            &env(
+                PathPlatform::Linux,
+                "/src/NanaUI/target/debug/examples/application-counter",
+                &[("HOME", "/home/u")],
+            ),
+        )
+        .unwrap();
+        let mut portable_env = env(PathPlatform::Windows, "D:/NanaLive/NanaLive.exe", &[]);
+        portable_env.portable_marker = true;
+        let portable = ApplicationPaths::resolve_with(&id(), &portable_env).unwrap();
+
+        assert_eq!(packaged_resources_base_for(None), None);
+        assert_eq!(packaged_resources_base_for(Some(&development)), None);
+        assert_eq!(
+            packaged_resources_base_for(Some(&installed)),
+            Some(installed.runtime_resources().to_path_buf())
+        );
+        assert_eq!(
+            packaged_resources_base_for(Some(&portable)),
+            Some(portable.runtime_resources().to_path_buf())
+        );
+
+        let first = publish_application_paths(installed.clone());
+        let second = publish_application_paths(development);
+        assert_eq!(first, &installed);
+        assert_eq!(second, first);
+        assert_eq!(published_application_paths(), Some(first));
+        assert_eq!(
+            packaged_resources_base(),
+            Some(installed.runtime_resources().to_path_buf())
+        );
     }
 }

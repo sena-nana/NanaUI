@@ -19,22 +19,19 @@ use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
 use raw_window_handle::HasWindowHandle;
-use windows::Win32::Foundation::HWND as ComHwnd;
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 use windows::Win32::Graphics::DirectComposition::{
-    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, DCompositionCreateDevice,
-    IDCompositionDevice, IDCompositionScaleTransform, IDCompositionSurface, IDCompositionTarget,
-    IDCompositionVisual,
+    DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, IDCompositionDevice,
+    IDCompositionScaleTransform, IDCompositionSurface, IDCompositionTarget, IDCompositionVisual,
 };
+use windows::Win32::Graphics::Dwm::{DWMWA_NCRENDERING_ENABLED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::core::Interface;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_NCRENDERING_ENABLED, DwmGetWindowAttribute};
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GetWindowLongPtrW, HTTRANSPARENT,
     IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetLayeredWindowAttributes, SetWindowPos,
@@ -42,9 +39,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
     WS_THICKFRAME,
 };
+use windows::core::{Interface, PCWSTR};
 
 use super::{ShadowApplied, ShadowShape, ShadowStyle, ShadowWork};
-use crate::dcomp::{d3d_device, upload};
+use crate::dcomp::{create_target_root, d3d_device, upload};
 use crate::win32_hooks::{ShadowHookTarget, Win32WindowHooks};
 
 fn hwnd<W: HasWindowHandle + ?Sized>(window: &W) -> Option<HWND> {
@@ -55,19 +53,19 @@ fn hwnd<W: HasWindowHandle + ?Sized>(window: &W) -> Option<HWND> {
 fn has_dwm_frame(hwnd: HWND) -> bool {
     // SAFETY: `hwnd` is a live window; the attribute is a BOOL out-parameter.
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
-    if style & (WS_THICKFRAME | WS_CAPTION) == 0 {
+    if style & (WS_THICKFRAME.0 | WS_CAPTION.0) == 0 {
         return false;
     }
     let mut enabled: i32 = 0;
     let read = unsafe {
         DwmGetWindowAttribute(
             hwnd,
-            DWMWA_NCRENDERING_ENABLED as u32,
+            DWMWA_NCRENDERING_ENABLED,
             std::ptr::from_mut(&mut enabled).cast(),
             std::mem::size_of::<i32>() as u32,
         )
     };
-    read >= 0 && enabled != 0
+    read.is_ok() && enabled != 0
 }
 
 pub(super) fn set_native<W: HasWindowHandle + ?Sized>(window: &W, enabled: bool) -> ShadowApplied {
@@ -102,26 +100,30 @@ impl Placement {
         // SAFETY: both windows are live while `Companion` retains this.
         let hidden = unsafe {
             !self.wanted.get()
-                || IsIconic(self.owner) != 0
-                || IsZoomed(self.owner) != 0
-                || IsWindowVisible(self.owner) == 0
+                || IsIconic(self.owner).as_bool()
+                || IsZoomed(self.owner).as_bool()
+                || !IsWindowVisible(self.owner).as_bool()
         };
         if hidden {
             if self.shown.replace(false) {
-                unsafe { ShowWindow(self.companion, SW_HIDE) };
+                unsafe {
+                    let _ = ShowWindow(self.companion, SW_HIDE);
+                }
             }
             return;
         }
         let mut origin = POINT { x: 0, y: 0 };
-        unsafe { ClientToScreen(self.owner, &mut origin) };
+        unsafe {
+            let _ = ClientToScreen(self.owner, &mut origin);
+        }
         let body = self.body.get();
         let margin = self.margin.get();
         // Inserted right after the owner: directly below it in z-order, and
         // in the owner's band, so a topmost owner keeps a topmost companion.
         unsafe {
-            SetWindowPos(
+            let _ = SetWindowPos(
                 self.companion,
-                self.owner,
+                Some(self.owner),
                 origin.x + body.left - margin,
                 origin.y + body.top - margin,
                 body.right - body.left + 2 * margin,
@@ -131,7 +133,9 @@ impl Placement {
         }
         self.moves.set(self.moves.get() + 1);
         if !self.shown.replace(true) {
-            unsafe { ShowWindow(self.companion, SW_SHOWNOACTIVATE) };
+            unsafe {
+                let _ = ShowWindow(self.companion, SW_SHOWNOACTIVATE);
+            }
         }
     }
 }
@@ -153,29 +157,29 @@ unsafe extern "system" fn companion_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
-        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         // SAFETY: the default procedure for everything else.
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
 
-fn companion_class() -> Option<*const u16> {
+fn companion_class() -> Option<PCWSTR> {
     static CLASS: OnceLock<Option<Vec<u16>>> = OnceLock::new();
     CLASS
         .get_or_init(|| {
             let name = crate::win32::wide("NanaWindowShadow");
-            let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+            let module: HINSTANCE = unsafe { GetModuleHandleW(None) }.ok()?.into();
             let class = WNDCLASSW {
                 lpfnWndProc: Some(companion_proc),
                 hInstance: module,
-                lpszClassName: name.as_ptr(),
-                ..unsafe { std::mem::zeroed() }
+                lpszClassName: PCWSTR(name.as_ptr()),
+                ..Default::default()
             };
             (unsafe { RegisterClassW(&class) } != 0).then_some(name)
         })
         .as_ref()
-        .map(|name| name.as_ptr())
+        .map(|name| PCWSTR(name.as_ptr()))
 }
 
 /// The companion is already at `body` with this visibility, so another
@@ -292,7 +296,8 @@ impl Companion {
         };
         // SAFETY: a plain popup; no owner, so it does not sit above its
         // primary the way an owned window would.
-        let companion = unsafe {
+        let Ok(companion) = (unsafe {
+            let instance: Option<HINSTANCE> = GetModuleHandleW(None).ok().map(Into::into);
             CreateWindowExW(
                 WS_EX_TOOLWINDOW
                     | WS_EX_NOACTIVATE
@@ -300,34 +305,39 @@ impl Companion {
                     | WS_EX_LAYERED
                     | WS_EX_TRANSPARENT,
                 class,
-                std::ptr::null(),
+                None,
                 WS_POPUP,
                 0,
                 0,
                 1,
                 1,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                GetModuleHandleW(std::ptr::null()),
-                std::ptr::null(),
+                None,
+                None,
+                instance,
+                None,
             )
-        };
-        if companion.is_null() {
+        }) else {
             return Some(Err(()));
-        }
+        };
         // Layered + transparent: hit tests pass through to whatever is below,
         // in any process. Fully opaque layer alpha; the content's own alpha
         // comes from DirectComposition.
-        unsafe { SetLayeredWindowAttributes(companion, 0, 255, LWA_ALPHA) };
+        unsafe {
+            let _ = SetLayeredWindowAttributes(companion, COLORREF(0), 255, LWA_ALPHA);
+        }
         let tree = match build_tree(companion) {
             Ok(tree) => tree,
             Err(_) => {
-                unsafe { DestroyWindow(companion) };
+                unsafe {
+                    let _ = DestroyWindow(companion);
+                }
                 return Some(Err(()));
             }
         };
         let Ok(owner_hooks) = Win32WindowHooks::install_or_get(owner) else {
-            unsafe { DestroyWindow(companion) };
+            unsafe {
+                let _ = DestroyWindow(companion);
+            }
             return Some(Err(()));
         };
         let placement = Rc::new(Placement {
@@ -548,19 +558,19 @@ impl Drop for Companion {
                 .retain(|weak| weak.strong_count() > 0 && !Weak::ptr_eq(weak, &target));
         }
         // SAFETY: the companion HWND belongs to this struct.
-        unsafe { DestroyWindow(self.placement.companion) };
+        unsafe {
+            let _ = DestroyWindow(self.placement.companion);
+        }
     }
 }
 
 fn build_tree(companion: HWND) -> windows::core::Result<Tree> {
     let d3d = d3d_device()?;
+    let dxgi: IDXGIDevice = d3d.cast()?;
+    let (device, target, root) = create_target_root(Some(&dxgi), companion)?;
     // SAFETY: COM calls on objects created here, on the window's thread.
     unsafe {
-        let dxgi: IDXGIDevice = d3d.cast()?;
-        let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
         let context = d3d.GetImmediateContext()?;
-        let target = device.CreateTargetForHwnd(ComHwnd(companion), true)?;
-        let root = device.CreateVisual()?;
         let mut pieces = Vec::with_capacity(8);
         for _ in 0..8 {
             let visual = device.CreateVisual()?;
@@ -589,7 +599,7 @@ fn build_tree(companion: HWND) -> windows::core::Result<Tree> {
 mod tests {
     use super::{erfc, placement_already_shown, rasterize};
     use crate::shadow::ShadowStyle;
-    use windows_sys::Win32::Foundation::RECT;
+    use windows::Win32::Foundation::RECT;
 
     #[test]
     fn an_unchanged_companion_is_not_shown_again() {

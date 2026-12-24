@@ -14,7 +14,6 @@ const XSHAPE_INPUT: c_int = 2;
 pub(super) struct BackendState {
     xfixes_ready: Option<bool>,
     wayland: Option<WaylandCompositor>,
-    pointer_captured: bool,
 }
 
 #[derive(Debug)]
@@ -35,9 +34,10 @@ impl BackendState {
     pub(super) fn set_pointer_captured<W: HasWindowHandle + ?Sized>(
         &mut self,
         _window: &W,
-        captured: bool,
+        _captured: bool,
     ) {
-        self.pointer_captured = captured;
+        // A pressed pointer is grabbed by its surface on X11 and Wayland, so a
+        // region change never takes a running gesture away.
     }
 
     pub(super) fn apply<W: HasWindowHandle + HasDisplayHandle + ?Sized>(
@@ -92,10 +92,7 @@ impl BackendState {
             };
         }
 
-        if mode == MousePassthroughMode::Off
-            && !self.pointer_captured
-            && is_full_window_client(snapshot)
-        {
+        if mode == MousePassthroughMode::Off && covers_whole_window(snapshot) {
             // Normal opaque single-client window: reset ShapeInput to default window bounds.
             unsafe {
                 (xfixes.XFixesSetWindowShapeRegion)(display, window, XSHAPE_INPUT, 0, 0, 0);
@@ -104,7 +101,7 @@ impl BackendState {
             return InputRegionOutcome::WholeWindow { passthrough: false };
         }
 
-        if mode == MousePassthroughMode::Passthrough && !self.pointer_captured {
+        if mode == MousePassthroughMode::Passthrough {
             let region = unsafe { (xfixes.XFixesCreateRegion)(display, std::ptr::null_mut(), 0) };
             unsafe {
                 (xfixes.XFixesSetWindowShapeRegion)(display, window, XSHAPE_INPUT, 0, 0, region);
@@ -155,10 +152,7 @@ impl BackendState {
             };
         };
 
-        if mode == MousePassthroughMode::Off
-            && !self.pointer_captured
-            && is_full_window_client(snapshot)
-        {
+        if mode == MousePassthroughMode::Off && covers_whole_window(snapshot) {
             // Opcode 5 on wl_surface = set_input_region(?object). Null clears to full surface.
             let mut arg = wayland_sys::common::wl_argument {
                 o: std::ptr::null(),
@@ -202,7 +196,7 @@ impl BackendState {
         }
 
         let mut rect_count = 0usize;
-        if mode != MousePassthroughMode::Passthrough || self.pointer_captured {
+        if mode != MousePassthroughMode::Passthrough {
             for rect in &snapshot.rects {
                 if rect.class == NativeHitTestClass::PassThrough {
                     continue;
@@ -237,7 +231,7 @@ impl BackendState {
             (lib.wl_display_flush)(display.as_ptr().cast());
         }
 
-        if mode == MousePassthroughMode::Passthrough && !self.pointer_captured {
+        if mode == MousePassthroughMode::Passthrough {
             InputRegionOutcome::WholeWindow { passthrough: true }
         } else {
             InputRegionOutcome::NativeApplied { rect_count }
@@ -491,7 +485,12 @@ fn bind_wl_compositor(
     })
 }
 
-fn is_full_window_client(snapshot: &InputRegionSnapshot) -> bool {
+/// Whether an `Off` window takes its default, whole-window shape: before the
+/// document's first snapshot, or when one client rect covers the window.
+fn covers_whole_window(snapshot: &InputRegionSnapshot) -> bool {
+    if snapshot.revision == 0 {
+        return true;
+    }
     if snapshot.rects.len() != 1 {
         return false;
     }
@@ -507,7 +506,7 @@ fn is_full_window_client(snapshot: &InputRegionSnapshot) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_full_window_client;
+    use super::covers_whole_window;
     use nana_ui_platform::{InputRegionRect, InputRegionSnapshot, NativeHitTestClass};
 
     #[test]
@@ -526,7 +525,7 @@ mod tests {
             capped: false,
             source_rect_count: 1,
         };
-        assert!(is_full_window_client(&full_client));
+        assert!(covers_whole_window(&full_client));
 
         // A PassThrough root with one smaller Client pill has rects.len() == 1
         // and must NOT reset OS ShapeInput / wl_region to the whole window.
@@ -540,7 +539,7 @@ mod tests {
             }],
             ..full_client.clone()
         };
-        assert!(!is_full_window_client(&smaller_pill));
+        assert!(!covers_whole_window(&smaller_pill));
 
         let full_drag = InputRegionSnapshot {
             rects: vec![InputRegionRect {
@@ -552,6 +551,117 @@ mod tests {
             }],
             ..full_client
         };
-        assert!(!is_full_window_client(&full_drag));
+        assert!(!covers_whole_window(&full_drag));
+
+        // No document yet: an empty default snapshot is not an empty region.
+        assert!(covers_whole_window(&InputRegionSnapshot::default()));
+    }
+
+    /// Asks the X server which window takes the pointer: `xvfb-run cargo test -p nana-window
+    /// --lib -- --ignored live_x11 --test-threads=1`.
+    #[test]
+    #[ignore = "needs an X server"]
+    fn live_x11_every_mode_takes_input_where_it_says() {
+        use std::ptr::NonNull;
+        use std::sync::Arc;
+
+        use nana_ui_platform::MousePassthroughMode;
+        use raw_window_handle::{
+            DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+            XlibDisplayHandle, XlibWindowHandle,
+        };
+
+        struct Window(*mut x11_dl::xlib::Display, x11_dl::xlib::Window);
+        impl HasWindowHandle for Window {
+            fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+                let raw = XlibWindowHandle::new(self.1);
+                // SAFETY: the test's window outlives every borrow.
+                Ok(unsafe { WindowHandle::borrow_raw(raw.into()) })
+            }
+        }
+        impl HasDisplayHandle for Window {
+            fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+                let raw = XlibDisplayHandle::new(NonNull::new(self.0.cast()), 0);
+                // SAFETY: the test's display outlives every borrow.
+                Ok(unsafe { DisplayHandle::borrow_raw(raw.into()) })
+            }
+        }
+
+        let xlib = x11_dl::xlib::Xlib::open().expect("libX11");
+        // SAFETY: plain Xlib calls on a display and window this test owns.
+        let window = unsafe {
+            let display = (xlib.XOpenDisplay)(std::ptr::null());
+            assert!(!display.is_null(), "the test needs an X server");
+            let root = (xlib.XDefaultRootWindow)(display);
+            let window = (xlib.XCreateSimpleWindow)(display, root, 0, 0, 400, 300, 0, 0, 0);
+            (xlib.XMapWindow)(display, window);
+            (xlib.XSync)(display, 0);
+            Window(display, window)
+        };
+        // SAFETY: as above.
+        let takes_pointer = |x, y| unsafe {
+            let root = (xlib.XDefaultRootWindow)(window.0);
+            (xlib.XWarpPointer)(window.0, 0, root, 0, 0, 0, 0, x, y);
+            let (mut over_root, mut child, mut mask) = (0, 0, 0);
+            let mut at = [0; 4];
+            let [root_x, root_y, window_x, window_y] = &mut at;
+            (xlib.XQueryPointer)(
+                window.0,
+                root,
+                &mut over_root,
+                &mut child,
+                root_x,
+                root_y,
+                window_x,
+                window_y,
+                &mut mask,
+            );
+            child == window.1
+        };
+        // The backend may write over its own connection, so its request can
+        // land after this one's question.
+        let settles_to = |expected: [bool; 2]| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let read = [takes_pointer(200, 120), takes_pointer(20, 20)];
+                if read == expected || std::time::Instant::now() > deadline {
+                    break read;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        let snapshot = |revision, x, y, width, height| {
+            Arc::new(InputRegionSnapshot {
+                revision,
+                rects: vec![InputRegionRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    class: NativeHitTestClass::Client,
+                }],
+                logical_size: (400.0, 300.0),
+                scale_factor: 1.0,
+                capped: false,
+                source_rect_count: 1,
+            })
+        };
+        let mut state = crate::interaction::WindowInteractionState::default();
+        let pill = snapshot(1, 100.0, 80.0, 200.0, 80.0);
+        let full = snapshot(2, 0.0, 0.0, 400.0, 300.0);
+        for (snapshot, mode, expected) in [
+            (&pill, MousePassthroughMode::Forward, [true, false]),
+            (&pill, MousePassthroughMode::Passthrough, [false, false]),
+            (&full, MousePassthroughMode::Off, [true, true]),
+        ] {
+            state.apply(&window, snapshot, mode, 1.0);
+            assert!(state.owns_input_shape(), "{mode:?}");
+            assert_eq!(settles_to(expected), expected, "{mode:?}");
+        }
+        // SAFETY: as above; nothing uses them afterwards.
+        unsafe {
+            (xlib.XDestroyWindow)(window.0, window.1);
+            (xlib.XCloseDisplay)(window.0);
+        }
     }
 }

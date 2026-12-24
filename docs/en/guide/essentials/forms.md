@@ -89,7 +89,7 @@ select()
 
 In templates it is likewise `options={options}` plus `v-model={picked}`. `placeholder` can be a string, which becomes an `Option<Arc<str>>`.
 
-`.model` adds one listener on top of the ones already there. If you also write `on_input`, both run, and the latter does not replace the former. To only read changes without writing back to a signal, do not use `v-model`; use `on_input` or `on_change` from [Events](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/events.md).
+`.model` adds one listener on top of the ones already there. If you also write `on_input`, both run, and the latter does not replace the former. To only read changes without writing back to a signal, do not use `v-model`; use `on_input` or `on_change` from [Events](/guide/essentials/events).
 
 ::: warning
 Writing `.value(title.get())` at construction puts in only the string of that moment. When the signal changes later, the field does not follow; when the user types, the signal does not update. Use `.model(title)` for two-way binding.

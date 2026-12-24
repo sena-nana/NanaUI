@@ -2,6 +2,20 @@
 
 `SplitPane` is two pieces of content plus an 8px drag handle. Its size comes from `nana_ui::runtime::SplitPaneModel`. Your content stays in the `first` and `second` slots.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["SplitPane"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 The handle takes no part in the content's layout, and the geometry has one writer. The control table has no `<SplitPane>`.
@@ -82,4 +96,4 @@ In `SplitPaneModel::new(axis, default_size, min_size, max_size)`, `axis` is `nan
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

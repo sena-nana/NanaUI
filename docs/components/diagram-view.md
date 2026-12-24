@@ -2,6 +2,18 @@
 
 `DiagramView` 显示一张只读图示：状态图来自类型化模型，其他图从 Mermaid 源码来。可以按 id 强调一部分节点和连线。它不接指针、不可聚焦，无障碍角色是图像。需要打开 `diagram` feature（`rich-text` 已包含它）。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["DiagramView"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 控件表里没有 `<DiagramView>`。
@@ -52,7 +64,7 @@ widget(diagram)
 
 ## 类型化模型
 
-`StateDiagram` 是状态、连线和方向。状态的 `id` 供连线和强调引用，`label` 替代 id 显示；`StateKind` 选起点、终点、选择、分叉或汇合标记。连线的 `id` 可选，只有设了 id 的连线能被强调。标签按原文显示，不解析 Mermaid 标记。模型的写法和用途见 [图表引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagram-engine.md#类型化模型与强调)。
+`StateDiagram` 是状态、连线和方向。状态的 `id` 供连线和强调引用，`label` 替代 id 显示；`StateKind` 选起点、终点、选择、分叉或汇合标记。连线的 `id` 可选，只有设了 id 的连线能被强调。标签按原文显示，不解析 Mermaid 标记。模型的写法和用途见 [图表引擎](/reference/diagram-engine#类型化模型与强调)。
 
 `DiagramView::mermaid(source)` 接收任意 Mermaid 源码，状态图的强调同样按状态 id 生效。
 
@@ -91,4 +103,4 @@ widget(diagram)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [图表引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagram-engine.md) · [NativeMarkdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/native-markdown.md)
+[总览](/components/) · [图表引擎](/reference/diagram-engine) · [NativeMarkdown](/components/native-markdown)

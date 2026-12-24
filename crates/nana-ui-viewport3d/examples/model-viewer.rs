@@ -4,16 +4,19 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glam::Vec3;
-use nana_ui::runtime::view::{Signal, css, signal, text, widget, with_refs};
-use nana_ui::runtime::{
-    Activate, Button, DocumentId, Entity, FrameworkError, GpuTextureView, LengthSpec, MountedView,
-    RuntimeDocument, Stack,
-};
-use nana_ui::{
-    FrameDemand, HostTextureRegistry, RoutedInput, RuntimeProgram, RuntimeProgramContext,
-    RuntimeProgramUpdate, TextureSlot, WindowDescriptor, run_runtime,
-};
+use nana_ui_core::{LogicalPoint, LogicalRect};
+use nana_ui_headless::{DocumentAccessError, RuntimeDocument};
+use nana_ui_host_desktop::{HostedRunError, run_runtime};
 use nana_ui_platform::{InputPayload, PointerPhase, WindowEvent, WindowId};
+use nana_ui_renderer::{
+    FrameDemand, HostTextureRegistry, RoutedInput, RuntimeProgram, RuntimeProgramContext,
+    RuntimeProgramUpdate, TextureSlot, WindowDescriptor,
+};
+use nana_ui_runtime::view::{Signal, css, signal, text, widget, with_refs};
+use nana_ui_runtime::{
+    Activate, Button, DocumentId, Entity, FrameworkError, GpuTextureView, LengthSpec, MountedView,
+    Stack,
+};
 use nana_ui_viewport3d::{
     Instance3d, Material3d, OrbitCamera, Scene3d, Viewport3dRenderer, cube, cylinder, sphere,
 };
@@ -100,8 +103,8 @@ impl ViewerApp {
 
     fn hud(
         status: Signal<String>,
-    ) -> impl nana_ui::runtime::view::Mount<Output = (MountedView, Entity<GpuTextureView>)> {
-        let viewport = nana_ui::runtime::view::entity_ref::<GpuTextureView>();
+    ) -> impl nana_ui_runtime::view::Mount<Output = (MountedView, Entity<GpuTextureView>)> {
+        let viewport = nana_ui_runtime::view::entity_ref::<GpuTextureView>();
         let root = widget(
             Stack::layers()
                 .width(LengthSpec::Fill)
@@ -190,7 +193,7 @@ impl RuntimeProgram for ViewerApp {
         &self,
         id: WindowId,
         f: impl FnOnce(&RuntimeDocument) -> R,
-    ) -> Result<Option<R>, nana_ui::DocumentAccessError> {
+    ) -> Result<Option<R>, DocumentAccessError> {
         Ok((id == WindowId::PRIMARY).then(|| f(&self.document)))
     }
 
@@ -198,7 +201,7 @@ impl RuntimeProgram for ViewerApp {
         &mut self,
         id: WindowId,
         f: impl FnOnce(&mut RuntimeDocument) -> R,
-    ) -> Result<Option<R>, nana_ui::DocumentAccessError> {
+    ) -> Result<Option<R>, DocumentAccessError> {
         Ok((id == WindowId::PRIMARY).then(|| f(&mut self.document)))
     }
 
@@ -302,14 +305,14 @@ impl RuntimeProgram for ViewerApp {
                         .layout_box(self.viewport.stable_id())
                         && let Some(size) = self.textures.painted_extent(SLOT_NAME)
                         && let Some(uv) = GpuTextureView::new(SLOT_NAME).texture_uv_at(
-                            nana_ui::LogicalRect {
+                            LogicalRect {
                                 x: bounds.x,
                                 y: bounds.y,
                                 width: bounds.width,
                                 height: bounds.height,
                             },
                             size,
-                            nana_ui::LogicalPoint { x: p.x, y: p.y },
+                            LogicalPoint { x: p.x, y: p.y },
                         )
                     {
                         let ray = self
@@ -359,7 +362,7 @@ impl RuntimeProgram for ViewerApp {
     }
 }
 
-fn main() -> Result<(), nana_ui::HostedRunError> {
+fn main() -> Result<(), HostedRunError> {
     run_runtime::<ViewerApp>(
         WindowDescriptor::new("NanaUI Viewport3D Model Viewer").initial_size(1024.0, 720.0),
     )

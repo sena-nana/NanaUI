@@ -10,8 +10,9 @@
 
 use crate::properties::DeclState;
 use nana_ui_core::{
-    BackfaceVisibility, LengthSpec, PaintMat4, PaintTransform, StyleOp, TransformBox,
-    TransformOrigin,
+    BackfaceVisibility, CalcExpr, CalcExprRef, ComparedTranslation, LengthSpec, PaintMat4,
+    PaintTransform, RelativeTranslation, SizedTransform, StyleOp, TransformBox, TransformOrigin,
+    ViewportAxis, box_layout::intern_calc,
 };
 
 use crate::properties::CompileContext;
@@ -23,10 +24,12 @@ use crate::syntax::span::Span;
 use crate::syntax::tokenizer::Token;
 use crate::syntax::values::{parse_angle_deg_or_zero, parse_length_spec};
 
-/// Parsed CSS `transform` result: either a 2D affine matrix or a 4×4 3D matrix.
+/// Parsed CSS `transform` result: a 2D affine matrix, one that also moves by
+/// lengths of the box or the viewport, or a 4×4 3D matrix.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParsedTransform {
     Affine(PaintTransform),
+    Sized(SizedTransform),
     Mat4(PaintMat4),
 }
 
@@ -68,25 +71,40 @@ fn compile_transform(
             .as_ident()
             .is_some_and(|id| id.eq_ignore_ascii_case("none"))
     {
-        return Ok(vec![StyleOp::Transform(None), StyleOp::Transform3d(None)]);
+        return Ok(transform_ops(None, None, None));
     }
     match parse_transform_values(trimmed, ctx) {
         Some(ParsedTransform::Affine(affine)) => {
             let next = (!affine.is_identity()).then_some(affine);
-            Ok(vec![StyleOp::Transform(next), StyleOp::Transform3d(None)])
+            Ok(transform_ops(next, None, None))
         }
-        Some(ParsedTransform::Mat4(mat)) => Ok(vec![
-            StyleOp::Transform(None),
-            StyleOp::Transform3d(Some(mat)),
-        ]),
+        // Kept when its pixels are the identity: the relative lengths add to it.
+        Some(ParsedTransform::Sized(sized)) => {
+            Ok(transform_ops(Some(sized.px), Some(sized.relative), None))
+        }
+        Some(ParsedTransform::Mat4(mat)) => Ok(transform_ops(None, None, Some(mat))),
         None => {
             // Fail closed: a list holding a function the engine cannot
             // represent clears the transform instead of applying part of it.
             let raw = serialize_component_values(trimmed).trim().to_string();
             state.unsupported(span, "transform", &raw);
-            Ok(vec![StyleOp::Transform(None), StyleOp::Transform3d(None)])
+            Ok(transform_ops(None, None, None))
         }
     }
+}
+
+/// One `transform` declaration sets every part, so the cascade replaces an
+/// earlier one whole.
+fn transform_ops(
+    transform: Option<PaintTransform>,
+    relative: Option<RelativeTranslation>,
+    mat: Option<PaintMat4>,
+) -> Vec<StyleOp> {
+    vec![
+        StyleOp::Transform(transform),
+        StyleOp::RelativeTranslation(relative),
+        StyleOp::Transform3d(mat),
+    ]
 }
 
 /// Parse a CSS `transform` function list directly from `&[ComponentValue]`.
@@ -99,6 +117,8 @@ pub fn parse_transform_values(
         return None;
     }
     let mut result = PaintMat4::IDENTITY;
+    // What relative lengths move the list by so far, in the space it lands in.
+    let mut relative = RelativeTranslation::ZERO;
     let mut used_3d = false;
     let mut saw_any = false;
 
@@ -124,23 +144,36 @@ pub fn parse_transform_values(
                 | "scalez"
         );
         let arg_groups = split_comma_groups(args);
+        let mut moved = RelativeTranslation::ZERO;
         let next = match lower.as_str() {
             "translate" => match arg_groups.as_slice() {
-                [x] => PaintMat4::translation(parse_tx_len(x, ctx)?, 0.0, 0.0),
-                [x, y] => PaintMat4::translation(parse_tx_len(x, ctx)?, parse_tx_len(y, ctx)?, 0.0),
+                [x] => {
+                    let x = parse_move_length(x, ctx)?;
+                    moved = moved_by(&x, &MoveLength::default());
+                    PaintMat4::translation(x.px, 0.0, 0.0)
+                }
+                [x, y] => {
+                    let (x, y) = (parse_move_length(x, ctx)?, parse_move_length(y, ctx)?);
+                    moved = moved_by(&x, &y);
+                    PaintMat4::translation(x.px, y.px, 0.0)
+                }
                 _ => return None,
             },
             "translatex" => {
                 let [x] = arg_groups.as_slice() else {
                     return None;
                 };
-                PaintMat4::translation(parse_tx_len(x, ctx)?, 0.0, 0.0)
+                let x = parse_move_length(x, ctx)?;
+                moved = moved_by(&x, &MoveLength::default());
+                PaintMat4::translation(x.px, 0.0, 0.0)
             }
             "translatey" => {
                 let [y] = arg_groups.as_slice() else {
                     return None;
                 };
-                PaintMat4::translation(0.0, parse_tx_len(y, ctx)?, 0.0)
+                let y = parse_move_length(y, ctx)?;
+                moved = moved_by(&MoveLength::default(), &y);
+                PaintMat4::translation(0.0, y.px, 0.0)
             }
             "translatez" => {
                 let [z] = arg_groups.as_slice() else {
@@ -152,11 +185,9 @@ pub fn parse_transform_values(
                 let [x, y, z] = arg_groups.as_slice() else {
                     return None;
                 };
-                PaintMat4::translation(
-                    parse_tx_len(x, ctx)?,
-                    parse_tx_len(y, ctx)?,
-                    parse_tx_len(z, ctx)?,
-                )
+                let (x, y) = (parse_move_length(x, ctx)?, parse_move_length(y, ctx)?);
+                moved = moved_by(&x, &y);
+                PaintMat4::translation(x.px, y.px, parse_tx_len(z, ctx)?)
             }
             "scale" => match arg_groups.as_slice() {
                 [x] => {
@@ -298,11 +329,35 @@ pub fn parse_transform_values(
             }
             _ => return None,
         };
+        if !moved.is_zero() {
+            // After a turn out of the plane the move would leave it too.
+            let sized = SizedTransform {
+                px: in_plane(result)?,
+                relative,
+            };
+            let step = SizedTransform {
+                px: PaintTransform::IDENTITY,
+                relative: moved,
+            };
+            relative = sized.then(step).relative;
+        }
         result = result.then(next);
     }
 
     if !saw_any || !result.m.iter().all(|v| v.is_finite()) {
         return None;
+    }
+    if !relative.is_zero() {
+        // Relative lengths have only a 2D form; `translate3d(-50%, 0, 0)` is
+        // one.
+        let px = in_plane(result)?;
+        let linear = [relative.ew, relative.eh, relative.fw, relative.fh];
+        return linear
+            .iter()
+            .chain(&relative.vw)
+            .chain(&relative.vh)
+            .all(|v| v.is_finite())
+            .then_some(ParsedTransform::Sized(SizedTransform { px, relative }));
     }
     if !used_3d {
         let affine = result.as_affine()?;
@@ -312,6 +367,124 @@ pub fn parse_transform_values(
             .then_some(ParsedTransform::Affine(affine));
     }
     Some(ParsedTransform::Mat4(result))
+}
+
+/// `mat` as a 2D transform when it keeps the box in its own plane. Out of it,
+/// a parent's `perspective` would show the difference.
+fn in_plane(mat: PaintMat4) -> Option<PaintTransform> {
+    [mat.m[2], mat.m[6], mat.m[14]]
+        .iter()
+        .all(|z| *z == 0.0)
+        .then(|| mat.as_affine())
+        .flatten()
+}
+
+/// A length of `translate()` along one axis: pixels, and what it adds by the
+/// box's size along that axis and by the viewport.
+#[derive(Default)]
+struct MoveLength {
+    px: f32,
+    of_box: f32,
+    vw: f32,
+    vh: f32,
+    /// The whole length instead, when it compares sizes.
+    compared: Option<CalcExprRef>,
+}
+
+/// A move by `x` across and `y` down.
+fn moved_by(x: &MoveLength, y: &MoveLength) -> RelativeTranslation {
+    RelativeTranslation {
+        ew: x.of_box,
+        fh: y.of_box,
+        vw: [x.vw, y.vw],
+        vh: [x.vh, y.vh],
+        compared: ComparedTranslation {
+            ew: x.compared,
+            fh: y.compared,
+            ..ComparedTranslation::NONE
+        },
+        ..RelativeTranslation::ZERO
+    }
+}
+
+fn parse_move_length(values: &[ComponentValue], ctx: &CompileContext) -> Option<MoveLength> {
+    let spec = parse_length_spec(values)?;
+    let expr = match spec {
+        LengthSpec::Calc(expr) => expr.inner().clone(),
+        _ => spec.as_atom()?.to_calc_expr(),
+    };
+    // Lengths of the viewport stay ones even where the context has a
+    // viewport: they follow it when it changes size.
+    if !expr.reads_percent() && !expr.depends_on_viewport() {
+        return Some(MoveLength {
+            px: ctx.resolve_length_px(spec)?,
+            ..MoveLength::default()
+        });
+    }
+    if compares(&expr) {
+        let length = LengthSpec::Calc(intern_calc(Box::new(with_fonts(&expr, ctx))));
+        length.resolve_with(Some(1.0), Some((1.0, 1.0)))?;
+        let LengthSpec::Calc(compared) = length else {
+            return None;
+        };
+        return Some(MoveLength {
+            compared: Some(compared),
+            ..MoveLength::default()
+        });
+    }
+    // What is left is linear in each size it reads: a line through its value
+    // at none of them.
+    const SPAN: f32 = 1024.0;
+    let at = |base, viewport| spec.resolve_with_fonts(Some(base), Some(viewport), ctx.font_sizes);
+    let px = at(0.0, (0.0, 0.0))?;
+    let slope = |end: Option<f32>| Some((end? - px) / SPAN);
+    Some(MoveLength {
+        px,
+        of_box: slope(at(SPAN, (0.0, 0.0)))?,
+        vw: slope(at(0.0, (SPAN, 0.0)))?,
+        vh: slope(at(0.0, (0.0, SPAN)))?,
+        compared: None,
+    })
+}
+
+/// Whether `expr` compares sizes it reads: `min()`, `max()` or `clamp()` of
+/// one, `vmin` and `vmax`. It is then not linear in them.
+fn compares(expr: &CalcExpr) -> bool {
+    match expr {
+        CalcExpr::Viewport { axis, .. } => matches!(axis, ViewportAxis::Min | ViewportAxis::Max),
+        CalcExpr::Binary { left, right, .. } => compares(left) || compares(right),
+        CalcExpr::Neg(inner) => compares(inner),
+        CalcExpr::Min(..) | CalcExpr::Max(..) | CalcExpr::Clamp { .. } => {
+            expr.reads_percent() || expr.depends_on_viewport()
+        }
+        _ => false,
+    }
+}
+
+/// `expr` with `em` and `rem` in pixels, as they are where they stand alone.
+fn with_fonts(expr: &CalcExpr, ctx: &CompileContext) -> CalcExpr {
+    let boxed = |expr: &CalcExpr| Box::new(with_fonts(expr, ctx));
+    match expr {
+        CalcExpr::Em(em) => CalcExpr::Px(em * ctx.font_sizes.element_px),
+        CalcExpr::Rem(rem) => CalcExpr::Px(rem * ctx.font_sizes.root_px),
+        CalcExpr::Binary { op, left, right } => CalcExpr::Binary {
+            op: *op,
+            left: boxed(left),
+            right: boxed(right),
+        },
+        CalcExpr::Neg(inner) => CalcExpr::Neg(boxed(inner)),
+        CalcExpr::Min(a, b) => CalcExpr::Min(boxed(a), boxed(b)),
+        CalcExpr::Max(a, b) => CalcExpr::Max(boxed(a), boxed(b)),
+        CalcExpr::Clamp { min, val, max } => CalcExpr::Clamp {
+            min: boxed(min),
+            val: boxed(val),
+            max: boxed(max),
+        },
+        CalcExpr::Number(_)
+        | CalcExpr::Px(_)
+        | CalcExpr::Percent(_)
+        | CalcExpr::Viewport { .. } => expr.clone(),
+    }
 }
 
 fn parse_tx_len(values: &[ComponentValue], ctx: &CompileContext) -> Option<f32> {

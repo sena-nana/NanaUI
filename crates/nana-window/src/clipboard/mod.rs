@@ -20,9 +20,9 @@ use nana_ui_platform::{
     TransferImage, shared_clipboard,
 };
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) const CUSTOM_UTI_PREFIX: &str = "org.nanaui.mime.v1.";
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) const CUSTOM_WIN32_PREFIX: &str = "NanaUI-MIME:";
 
 /// Explicit capability report for the host platform's native clipboard.
@@ -275,23 +275,23 @@ fn from_hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn custom_mime_to_win32_format_name(mime: &str) -> String {
     format!("{CUSTOM_WIN32_PREFIX}{mime}")
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn win32_format_name_to_custom_mime(name: &str) -> Option<DataFormat> {
     let mime = name.strip_prefix(CUSTOM_WIN32_PREFIX)?;
     DataFormat::parse(mime).ok()
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn encode_utf16_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn decode_utf16_nul(units: &[u16]) -> String {
     let end = units
         .iter()
@@ -301,7 +301,7 @@ pub(crate) fn decode_utf16_nul(units: &[u16]) -> String {
 }
 
 /// Frame UTF-8 HTML into Windows `CF_HTML` clipboard format.
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn encode_cf_html(html: &str) -> Vec<u8> {
     const HEADER_TEMPLATE: &str = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
     const PREFIX: &str = "<html><body><!--StartFragment-->";
@@ -325,7 +325,7 @@ pub(crate) fn encode_cf_html(html: &str) -> Vec<u8> {
 }
 
 /// Extract HTML fragment/body from Windows `CF_HTML` clipboard bytes.
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn decode_cf_html(raw: &[u8]) -> Option<String> {
     let raw = raw.split(|&b| b == 0).next().unwrap_or(raw);
     let text = std::str::from_utf8(raw).ok()?;
@@ -353,7 +353,7 @@ pub(crate) fn decode_cf_html(raw: &[u8]) -> Option<String> {
     None
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn parse_linux_targets(raw: &str) -> Vec<DataFormat> {
     let mut out = Vec::new();
     for line in raw.lines() {

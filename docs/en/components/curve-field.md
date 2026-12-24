@@ -2,6 +2,19 @@
 
 A polyline inside a unit square; the points on the line keep a fixed horizontal position and can only be dragged up and down to change their height. Use it to edit shapes such as mapping curves and response curves, where an input of 0–1 corresponds to an output of 0–1. The template tag is `<Curve>`, the function is `curve(step)`, and the type is `CurveField`. `step` is `f64`, and heights land on its grid.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["CurveField"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 :::api
@@ -43,11 +56,11 @@ The width fills by default, and with no height the square follows a 1:1 aspect r
 
 ## Look
 
-The square has a thin `Border` frame and `BorderSoft` grid lines dividing it into quarters, and the curve is an accent-colored (`Accent`) polyline with rounded joins. Points match the thumbs of [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md), one step smaller in diameter (`curve_point_extent(size)`). When disabled the curve turns `Faint` and the points turn the disabled color. Moving a point changes only the paint key of the square node and that point's position.
+The square has a thin `Border` frame and `BorderSoft` grid lines dividing it into quarters, and the curve is an accent-colored (`Accent`) polyline with rounded joins. Points match the thumbs of [RangeField](/components/range-field), one step smaller in diameter (`curve_point_extent(size)`). When disabled the curve turns `Faint` and the points turn the disabled color. Moving a point changes only the paint key of the square node and that point's position.
 
 ## Visible values and commits
 
-`CurveInput { point, values }` is every visible value, including the preview during a drag. `CurveChanged { point, values }` is a commit: the pointer released with a point moved, a keyboard step, an accessibility increment, decrement or set value, or `set_curve_point` / `set_curve_values`. `point` is the point that moved; it is `None` when the whole group was replaced. A canceled drag does not commit and restores the height from before the press. Drag start and end have their own `CurveDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` on [RangeSpanField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-span-field.md).
+`CurveInput { point, values }` is every visible value, including the preview during a drag. `CurveChanged { point, values }` is a commit: the pointer released with a point moved, a keyboard step, an accessibility increment, decrement or set value, or `set_curve_point` / `set_curve_values`. `point` is the point that moved; it is `None` when the whole group was replaced. A canceled drag does not commit and restores the height from before the press. Drag start and end have their own `CurveDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` on [RangeSpanField](/components/range-span-field).
 
 ## Pointer
 
@@ -102,4 +115,4 @@ The control is not registered in the component registry; use it from Rust and `v
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [RangeSpanField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-span-field.md) · [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md) · [TimelineEditor](https://github.com/sena-nana/NanaUI/blob/main/docs/components/timeline-editor.md)
+[Overview](/components/) · [RangeSpanField](/components/range-span-field) · [RangeField](/components/range-field) · [TimelineEditor](/components/timeline-editor)

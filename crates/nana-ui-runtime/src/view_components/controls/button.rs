@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -89,24 +89,6 @@ static BUTTON_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::LazyLoc
     layout.adaptation = Some(nana_ui_core::dynamic_layout::AdaptationProfile::shared_control());
     NodeStyle {
         layout: Arc::new(layout),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        background: None,
-        border: None,
-        ring: None,
-        radius: None,
-        corner_radii: None,
-        shape: Some(nana_ui_core::ShapeRole::Button),
-        control_height: Some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Medium,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::Standard),
-        control_padding_y: None,
-        surface_padding: None,
-        square: None,
-        type_role: None,
-        type_weight: None,
-        gap_step: None,
-        padding_step: None,
         interaction: crate::InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Hover),
@@ -129,9 +111,14 @@ static BUTTON_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::LazyLoc
         text_horizontal_alignment: TextHorizontalAlignment::Center,
         text_vertical_alignment: TextVerticalAlignment::Center,
         painter: None,
-        color_overrides: None,
         theme_patch: None,
     }
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_shape(Some(nana_ui_core::ShapeRole::Button))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Medium,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::Standard))
 });
 
 impl Button {
@@ -232,9 +219,13 @@ impl Button {
     /// the layout used to wipe those defaults when they were baked into it, and
     /// a caller who hands over a complete box owns its height, inset and corners.
     pub fn layout(mut self, layout: Arc<nana_ui_core::LayoutStyle>) -> Self {
+        let paint_colors = self.style.layout.paint_colors.clone();
         self.style.layout = layout;
-        self.style.control_height = None;
-        self.style.control_padding_x = None;
+        if self.style.layout.paint_colors.is_shared_default() && !paint_colors.is_shared_default() {
+            Arc::make_mut(&mut self.style.layout).paint_colors = paint_colors;
+        }
+        self.style.set_control_height(None);
+        self.style.set_control_padding_x(None);
         self.style.clear_corners();
         self
     }
@@ -242,8 +233,9 @@ impl Button {
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
         // The step, not the pixels: the installed metrics decide the height.
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.font_size = Some(size.text_size());
         layout.theme.control_typography(size);
@@ -487,23 +479,24 @@ impl ComponentView for Button {
             // from `BUTTON_DEFAULT_STYLE` (or set a mix override for that slot).
             let defaults = &*BUTTON_DEFAULT_STYLE;
             let variant = recipe.variant(self.kind);
-            if effective_style.foreground == defaults.foreground
+            if effective_style.layout.paint_colors.color == defaults.layout.paint_colors.color
                 && effective_style.interaction.base.foreground.is_none()
                 && effective_style.interaction.base.foreground_mix.is_none()
             {
-                effective_style.foreground = Some(variant.foreground);
+                effective_style.set_foreground(Some(variant.foreground));
             }
-            if effective_style.background == defaults.background
+            if effective_style.layout.paint_colors.background
+                == defaults.layout.paint_colors.background
                 && effective_style.interaction.base.background.is_none()
                 && effective_style.interaction.base.background_mix.is_none()
             {
-                effective_style.background = variant.background;
+                effective_style.set_background(variant.background);
             }
-            if effective_style.border == defaults.border
+            if effective_style.layout.paint_colors.border == defaults.layout.paint_colors.border
                 && effective_style.interaction.base.border.is_none()
                 && effective_style.interaction.base.border_mix.is_none()
             {
-                effective_style.border = variant.border;
+                effective_style.set_border(variant.border);
             }
             if variant.border.is_none()
                 && effective_style.interaction.disabled.border
@@ -530,7 +523,7 @@ impl ComponentView for Button {
             // keeps its fill and gains a stroke in every state. Issue #100 §4
             // asks recipes to say which states stack; this is that one.
             let border = Some(recipe.invalid_border);
-            effective_style.border = border;
+            effective_style.set_border(border);
             effective_style.interaction.hovered.border = border;
             effective_style.interaction.pressed.border = border;
             effective_style.interaction.focused.border = border;
@@ -617,6 +610,83 @@ impl ButtonVisual {
     }
 }
 
+#[cfg(test)]
+impl ButtonVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
+fn button_parts(
+    visual: &ButtonVisual,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::FlexPart;
+    let leading = visual.loading || visual.icon.is_some();
+    let trailing = visual.trailing_icon.is_some();
+    let glyph = crate::layout_engine::Size::new(visual.icon_size, visual.icon_size);
+    let mut label_part = FlexPart::new(LayoutPartKind::TextContent, text);
+    label_part.shrink = 1.0;
+    label_part.align = nana_ui_core::AlignSpec::Stretch;
+    label_part.gap_after = if trailing && !visual.label.is_empty() {
+        visual.icon_gap
+    } else {
+        0.0
+    };
+    [
+        leading.then(|| {
+            let mut part = FlexPart::new(
+                if visual.loading {
+                    LayoutPartKind::Spinner
+                } else {
+                    LayoutPartKind::LeadingContent
+                },
+                glyph,
+            );
+            part.gap_after = if !visual.label.is_empty() || trailing {
+                visual.icon_gap
+            } else {
+                0.0
+            };
+            part
+        }),
+        Some(label_part),
+        trailing.then(|| FlexPart::new(LayoutPartKind::TrailingContent, glyph)),
+    ]
+}
+
+fn button_text_budget(visual: &ButtonVisual, available: crate::layout_engine::Size) -> f32 {
+    crate::layout_engine::parts::text_budget(
+        button_parts(visual, crate::layout_engine::Size::default()),
+        available,
+    )
+}
+
+fn button_content_parts(
+    visual: &ButtonVisual,
+    bounds: crate::LayoutBox,
+    text: crate::layout_engine::Size,
+) -> crate::layout_engine::parts::ContentParts {
+    let mut inputs = button_parts(visual, text);
+    crate::layout_engine::parts::fit_glyphs(
+        &mut inputs,
+        crate::layout_engine::Size::new(bounds.width, bounds.height),
+    );
+    let justify = match visual.content_align {
+        crate::TextHorizontalAlignment::Start => nana_ui_core::JustifySpec::Start,
+        crate::TextHorizontalAlignment::Center => nana_ui_core::JustifySpec::Center,
+        crate::TextHorizontalAlignment::End => nana_ui_core::JustifySpec::End,
+    };
+    crate::layout_engine::parts::content_parts(crate::layout_engine::parts::flex_parts(
+        bounds,
+        nana_ui_core::FlexDirection::Row,
+        justify,
+        false,
+        inputs,
+    ))
+}
+
 impl crate::WidgetVisual for ButtonVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -644,6 +714,10 @@ impl crate::WidgetVisual for ButtonVisual {
 
     fn tracks_text_content_part_budget(&self) -> bool {
         true
+    }
+
+    fn text_baseline_from_label(&self) -> Option<bool> {
+        Some(!self.label.is_empty())
     }
 
     fn caps_control_text(&self) -> bool {
@@ -693,8 +767,7 @@ impl crate::WidgetVisual for ButtonVisual {
         _id: StableNodeId,
         _world: &UiWorld,
     ) -> crate::WidgetVisualContent {
-        let parts =
-            crate::layout_engine::parts::button_parts(self, crate::layout_engine::Size::default());
+        let parts = button_parts(self, crate::layout_engine::Size::default());
         let chrome = crate::layout_engine::parts::chrome_extent(&parts);
         crate::WidgetVisualContent {
             width: chrome.width,
@@ -711,7 +784,7 @@ impl crate::WidgetVisual for ButtonVisual {
         available_width: f32,
         available_height: f32,
     ) -> Option<f32> {
-        Some(crate::layout_engine::parts::button_text_budget(
+        Some(button_text_budget(
             self,
             crate::layout_engine::Size::new(available_width, available_height),
         ))
@@ -724,10 +797,9 @@ impl crate::WidgetVisual for ButtonVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
-        Some(crate::layout_engine::parts::button_content_parts(
+        Some(button_content_parts(
             self,
             content,
             crate::layout_engine::Size::new(text.width, text.height),
@@ -752,6 +824,10 @@ impl crate::WidgetVisual for ButtonVisual {
             ctx.source_style.layout.resolved_border_width()
         } else {
             0.0
+        };
+        let (border_color, border_width) = match ctx.contrast_edge() {
+            Some((color, width)) => (Some(color), width),
+            None => (border_color, border_width),
         };
         let mut out = crate::WidgetPaintOutput {
             root_surface: Some(crate::WidgetRootSurface {
@@ -837,6 +913,13 @@ pub struct IconVisual {
     pub tooltip: Option<crate::TooltipVisual>,
 }
 
+#[cfg(test)]
+impl IconVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
 impl crate::WidgetVisual for IconVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -856,7 +939,16 @@ impl crate::WidgetVisual for IconVisual {
     }
 
     fn role(&self) -> crate::VisualRole {
-        crate::VisualRole::REPLACES_FLOW_CONTENT
+        crate::VisualRole::REPLACES_FLOW_CONTENT.union(crate::VisualRole::COMPACT_ICON)
+    }
+
+    fn on_park(&self) -> Option<crate::WidgetVisualHandle> {
+        let tooltip = self.tooltip.as_ref().filter(|t| t.open)?;
+        let mut next = self.clone();
+        let mut closed = tooltip.clone();
+        closed.open = false;
+        next.tooltip = Some(closed);
+        Some(crate::WidgetVisualHandle::new(next))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
@@ -912,7 +1004,8 @@ pub struct IconButton {
     /// [`IconButton::icon_size`].
     pub icon_size: Option<f32>,
     pub tooltip: Option<IconButtonTooltip>,
-    pub(crate) tooltip_open: bool,
+    #[doc(hidden)]
+    pub tooltip_open: bool,
     /// Take every colour from [`Self::style`] as written instead of from
     /// [`Self::kind`], the disabled look included. Off by default; see
     /// [`IconButton::colors_from_style`].
@@ -939,8 +1032,8 @@ pub struct IconButtonTooltip {
 
 impl IconButton {
     pub fn new(icon: nana_ui_core::Icon, label: impl Into<Arc<str>>) -> Self {
-        let mut style = NodeStyle {
-            foreground: Some(nana_ui_core::SemanticColorRole::Muted),
+        let style = NodeStyle {
+            layout: control_layout(),
             interaction: crate::InteractionStyle {
                 selected: SemanticPaint {
                     foreground: Some(nana_ui_core::SemanticColorRole::AccentOnSoft),
@@ -975,14 +1068,14 @@ impl IconButton {
                 ..crate::InteractionStyle::default()
             }
             .into(),
-            shape: Some(nana_ui_core::ShapeRole::IconButton),
-            control_padding_x: Some(nana_ui_core::ControlPadding::Compact),
-            square: Some(nana_ui_core::SquareSize::IconButton),
             text_horizontal_alignment: TextHorizontalAlignment::Center,
             text_vertical_alignment: TextVerticalAlignment::Center,
             ..NodeStyle::default()
-        };
-        style.layout = control_layout();
+        }
+        .with_foreground(Some(nana_ui_core::SemanticColorRole::Muted))
+        .with_shape(Some(nana_ui_core::ShapeRole::IconButton))
+        .with_control_padding_x(Some(nana_ui_core::ControlPadding::Compact))
+        .with_square(Some(nana_ui_core::SquareSize::IconButton));
         Self {
             icon,
             label: label.into(),
@@ -1014,7 +1107,8 @@ impl IconButton {
     }
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
-        self.style.square = Some(nana_ui_core::SquareSize::Control(size));
+        self.style
+            .set_square(Some(nana_ui_core::SquareSize::Control(size)));
         self
     }
     /// A heading tool with the theme's page-spacing target and Body glyph.
@@ -1190,7 +1284,7 @@ impl ComponentView for IconButton {
         if self.round {
             effective_style.clear_corners();
             if !self.compact {
-                effective_style.square = Some(nana_ui_core::SquareSize::Control(self.size));
+                effective_style.set_square(Some(nana_ui_core::SquareSize::Control(self.size)));
             }
             let layout = Arc::make_mut(&mut effective_style.layout);
             layout.border_radius = Some(nana_ui_core::FULL_RADIUS);
@@ -1234,18 +1328,18 @@ impl ComponentView for IconButton {
 /// The colours an [`IconButton`] of `kind` paints with, written over `style`.
 /// Skipped for a button that opted into [`IconButton::colors_from_style`].
 fn kind_colors(kind: nana_ui_core::ButtonKind, selected: bool, style: &mut NodeStyle) {
-    style.background = match kind {
+    style.set_background(match kind {
         nana_ui_core::ButtonKind::Primary => Some(nana_ui_core::SemanticColorRole::Accent),
         nana_ui_core::ButtonKind::Subtle => Some(nana_ui_core::SemanticColorRole::Subtle),
         nana_ui_core::ButtonKind::Selected => Some(nana_ui_core::SemanticColorRole::Selected),
         _ => None,
-    };
-    style.foreground = Some(match kind {
+    });
+    style.set_foreground(Some(match kind {
         nana_ui_core::ButtonKind::Primary => nana_ui_core::SemanticColorRole::AccentText,
         nana_ui_core::ButtonKind::Warning => nana_ui_core::SemanticColorRole::Warning,
         nana_ui_core::ButtonKind::Danger => nana_ui_core::SemanticColorRole::Danger,
         _ => nana_ui_core::SemanticColorRole::Muted,
-    });
+    }));
     style.interaction.hovered.background = Some(match kind {
         nana_ui_core::ButtonKind::Primary => nana_ui_core::SemanticColorRole::AccentStrong,
         nana_ui_core::ButtonKind::Subtle
@@ -1271,8 +1365,8 @@ fn kind_colors(kind: nana_ui_core::ButtonKind, selected: bool, style: &mut NodeS
     style.interaction.selected_pressed.background =
         Some(nana_ui_core::SemanticColorRole::AccentSoftPressed);
     if selected {
-        style.background = Some(nana_ui_core::SemanticColorRole::AccentSoft);
-        style.foreground = Some(nana_ui_core::SemanticColorRole::AccentOnSoft);
+        style.set_background(Some(nana_ui_core::SemanticColorRole::AccentSoft));
+        style.set_foreground(Some(nana_ui_core::SemanticColorRole::AccentOnSoft));
     }
 }
 
@@ -1296,9 +1390,9 @@ impl IconGlyph {
             themed_size: Some(nana_ui_core::ThemeToken::Type(nana_ui_core::TypeRole::Meta).into()),
             decorative: false,
             style: NodeStyle {
-                foreground: Some(nana_ui_core::SemanticColorRole::Muted),
                 ..NodeStyle::default()
-            },
+            }
+            .with_foreground(Some(nana_ui_core::SemanticColorRole::Muted)),
         }
     }
 
@@ -1331,7 +1425,7 @@ impl IconGlyph {
     }
 
     pub fn role(mut self, role: nana_ui_core::SemanticColorRole) -> Self {
-        self.style.foreground = Some(role);
+        self.style.set_foreground(Some(role));
         self
     }
 

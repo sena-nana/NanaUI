@@ -53,6 +53,10 @@ pub struct WindowInteractionRegionConfig {
     pub scale_factor: f32,
     pub background: InputRegionBackground,
     pub resize_border_thickness: f32,
+    /// Optional `[top, right, bottom, left]` insets (in content logical px) from
+    /// the outer viewport to the visible window contour used by automatic
+    /// resize border strips.
+    pub resize_contour_insets: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +68,7 @@ struct RegionCacheKey {
     scale_milli: u32,
     background: u8,
     resize_thickness_bits: u32,
+    resize_contour_insets_bits: [u32; 4],
 }
 
 impl RegionCacheKey {
@@ -89,6 +94,7 @@ impl RegionCacheKey {
             scale_milli,
             background: config.background.tag(),
             resize_thickness_bits: config.resize_border_thickness.to_bits(),
+            resize_contour_insets_bits: config.resize_contour_insets.map(f32::to_bits),
         }
     }
 }
@@ -359,8 +365,19 @@ fn build_snapshot(
         )
     }));
     if config.resize_border_thickness.is_finite() && config.resize_border_thickness > 0.0 {
-        append_resize_border_strips(viewport, config.resize_border_thickness, &mut pipeline);
-        source_rect_count += 8;
+        let sanitize = |v: f32| {
+            if v.is_finite() && v > 0.0 { v } else { 0.0 }
+        };
+        let contour = RegionBox {
+            x0: (viewport.x0 + sanitize(config.resize_contour_insets[3])).min(viewport.x1),
+            y0: (viewport.y0 + sanitize(config.resize_contour_insets[0])).min(viewport.y1),
+            x1: (viewport.x1 - sanitize(config.resize_contour_insets[1])).max(viewport.x0),
+            y1: (viewport.y1 - sanitize(config.resize_contour_insets[2])).max(viewport.y0),
+        };
+        if contour.x1 > contour.x0 && contour.y1 > contour.y0 {
+            append_resize_border_strips(contour, config.resize_border_thickness, &mut pipeline);
+            source_rect_count += 8;
+        }
     }
     pipeline.extend(below_resize);
     if config.background == InputRegionBackground::OpaqueClient {
@@ -639,40 +656,42 @@ fn append_resize_border_strips(
     if t_x <= MIN_REGION_EXTENT || t_y <= MIN_REGION_EXTENT {
         return;
     }
+    let x0 = viewport.x0;
+    let y0 = viewport.y0;
     let w = viewport.x1;
     let h = viewport.y1;
     let strips = [
         (
             RegionBox {
-                x0: 0.0,
-                y0: 0.0,
-                x1: t_x,
-                y1: t_y,
+                x0,
+                y0,
+                x1: (x0 + t_x).min(w),
+                y1: (y0 + t_y).min(h),
             },
             WindowResizeEdge::NorthWest,
         ),
         (
             RegionBox {
-                x0: w - t_x,
-                y0: 0.0,
+                x0: (w - t_x).max(x0),
+                y0,
                 x1: w,
-                y1: t_y,
+                y1: (y0 + t_y).min(h),
             },
             WindowResizeEdge::NorthEast,
         ),
         (
             RegionBox {
-                x0: 0.0,
-                y0: h - t_y,
-                x1: t_x,
+                x0,
+                y0: (h - t_y).max(y0),
+                x1: (x0 + t_x).min(w),
                 y1: h,
             },
             WindowResizeEdge::SouthWest,
         ),
         (
             RegionBox {
-                x0: w - t_x,
-                y0: h - t_y,
+                x0: (w - t_x).max(x0),
+                y0: (h - t_y).max(y0),
                 x1: w,
                 y1: h,
             },
@@ -680,37 +699,37 @@ fn append_resize_border_strips(
         ),
         (
             RegionBox {
-                x0: t_x,
-                y0: 0.0,
-                x1: w - t_x,
-                y1: t_y,
+                x0: (x0 + t_x).min(w),
+                y0,
+                x1: (w - t_x).max(x0),
+                y1: (y0 + t_y).min(h),
             },
             WindowResizeEdge::North,
         ),
         (
             RegionBox {
-                x0: t_x,
-                y0: h - t_y,
-                x1: w - t_x,
+                x0: (x0 + t_x).min(w),
+                y0: (h - t_y).max(y0),
+                x1: (w - t_x).max(x0),
                 y1: h,
             },
             WindowResizeEdge::South,
         ),
         (
             RegionBox {
-                x0: 0.0,
-                y0: t_y,
-                x1: t_x,
-                y1: h - t_y,
+                x0,
+                y0: (y0 + t_y).min(h),
+                x1: (x0 + t_x).min(w),
+                y1: (h - t_y).max(y0),
             },
             WindowResizeEdge::West,
         ),
         (
             RegionBox {
-                x0: w - t_x,
-                y0: t_y,
+                x0: (w - t_x).max(x0),
+                y0: (y0 + t_y).min(h),
                 x1: w,
-                y1: h - t_y,
+                y1: (h - t_y).max(y0),
             },
             WindowResizeEdge::East,
         ),
@@ -928,8 +947,7 @@ fn enforce_rect_cap(rects: &mut Vec<InputRegionRect>, cap: usize) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        AppContext, AppTitleBar, Entity, LayoutViewport, MutationQueue, NodeStyle, OverflowSpec,
-        PaintTransform, PointerEventsSpec, VisibilitySpec,
+        MutationQueue, NodeStyle, OverflowSpec, PaintTransform, PointerEventsSpec, VisibilitySpec,
     };
 
     fn doc() -> DocumentId {
@@ -986,6 +1004,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::TransparentForward,
             resize_border_thickness: resize_thickness,
+            resize_contour_insets: [0.0; 4],
         }
     }
 
@@ -1455,44 +1474,6 @@ mod tests {
     }
 
     #[test]
-    fn app_title_bar_projects_drag_background_and_client_controls() {
-        let mut cx = AppContext::new();
-        let d = doc();
-        let bar: Entity<AppTitleBar> = cx
-            .create_component(d, AppTitleBar::new("Title").native_controls(false))
-            .unwrap();
-        cx.assemble_app_title_bar(bar).unwrap();
-        cx.layout_document(d, LayoutViewport::new(400.0, 200.0))
-            .unwrap();
-        cx.world_mut().rebuild_hit_test(d);
-
-        let mut builder = WindowInteractionRegionBuilder::default();
-        let snap = builder
-            .update(cx.world(), d, forward_cfg(400.0, 200.0, 0.0))
-            .unwrap();
-        // Title bar empty background on the left -> Drag.
-        assert_eq!(snap.classify(100.0, 16.0), NativeHitTestClass::Drag);
-        // Title bar window control buttons on the right -> Client.
-        assert_eq!(snap.classify(385.0, 16.0), NativeHitTestClass::Client);
-
-        // Disabling drag switches background to Client (explicit controls beat resize;
-        // ordinary bar background yields its outermost resize ring).
-        cx.update_component(bar, |b, _| b.drag_enabled = false)
-            .unwrap();
-        cx.layout_document(d, LayoutViewport::new(400.0, 200.0))
-            .unwrap();
-        cx.world_mut().rebuild_hit_test(d);
-        let snap2 = builder
-            .update(cx.world(), d, forward_cfg(400.0, 200.0, 8.0))
-            .unwrap();
-        assert_eq!(
-            snap2.classify(100.0, 2.0),
-            NativeHitTestClass::Resize(WindowResizeEdge::North)
-        );
-        assert_eq!(snap2.classify(100.0, 20.0), NativeHitTestClass::Client);
-    }
-
-    #[test]
     fn full_viewport_auto_children_and_hittable_titlebar_wrapper_preserve_resize_and_drag() {
         let mut world = UiWorld::new();
         let d = doc();
@@ -1578,6 +1559,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::OpaqueClient,
             resize_border_thickness: 8.0,
+            resize_contour_insets: [0.0; 4],
         };
         let snap = builder.update(&world, d, cfg).expect("initial snapshot");
 
@@ -1683,6 +1665,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::OpaqueClient,
             resize_border_thickness: 8.0,
+            resize_contour_insets: [0.0; 4],
         };
 
         // Case A: settled identity compositor transform overlay (like FormShell Chrome after reveal).
@@ -1783,6 +1766,7 @@ mod tests {
                     scale_factor: 1.0,
                     background: InputRegionBackground::TransparentForward,
                     resize_border_thickness: 0.0,
+                    resize_contour_insets: [0.0; 4],
                 },
             )
             .expect("snapshot with auto_resize_border disabled");
@@ -1834,6 +1818,7 @@ mod tests {
             scale_factor: 1.0,
             background: InputRegionBackground::TransparentForward,
             resize_border_thickness: 0.0,
+            resize_contour_insets: [0.0; 4],
         };
         let mut builder = WindowInteractionRegionBuilder::default();
         assert!(builder.update(&world, d, cfg).is_some());
@@ -1873,5 +1858,237 @@ mod tests {
             builder.update(&world, d, cfg).is_none(),
             "settled forwards transform overlay should hit cache on idle frames"
         );
+    }
+
+    #[test]
+    fn resize_contour_insets_hug_visible_inset_contour_and_leave_margin_passthrough() {
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, card) = (nid(1), nid(2));
+
+        let mut q = MutationQueue::new();
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 400.0, 300.0),
+            false,
+            NodeStyle::default(),
+        );
+        add_box(
+            &mut q,
+            d,
+            card,
+            Some(root),
+            rect_box(20.0, 16.0, 360.0, 268.0),
+            true,
+            NodeStyle::default(),
+        );
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+
+        let mut builder = WindowInteractionRegionBuilder::default();
+        let cfg = WindowInteractionRegionConfig {
+            logical_size: (400.0, 300.0),
+            scale_factor: 1.0,
+            background: InputRegionBackground::TransparentForward,
+            resize_border_thickness: 8.0,
+            resize_contour_insets: [16.0, 20.0, 16.0, 20.0],
+        };
+        let snap = builder.update(&world, d, cfg).expect("contour snapshot");
+        // Outer transparent margin stays pass-through.
+        assert_eq!(snap.classify(4.0, 4.0), NativeHitTestClass::PassThrough);
+        // Inner contour edges at (20, 16) .. (380, 284) carry resize strips.
+        assert_eq!(
+            snap.classify(22.0, 18.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::NorthWest)
+        );
+        assert_eq!(
+            snap.classify(200.0, 18.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::North)
+        );
+        assert_eq!(
+            snap.classify(378.0, 282.0),
+            NativeHitTestClass::Resize(WindowResizeEdge::SouthEast)
+        );
+        // Card interior remains Client.
+        assert_eq!(snap.classify(200.0, 150.0), NativeHitTestClass::Client);
+    }
+
+    #[test]
+    fn visual_only_painter_restyle_keeps_input_region_epoch_and_updates_hit_test() {
+        #[derive(Clone, Copy)]
+        struct VisualPainter {
+            key: u64,
+            min_local_x: f32,
+        }
+        impl crate::Painter for VisualPainter {
+            fn paint(&self, cx: &mut crate::PaintContext<'_>) {
+                let mut rect = nana_ui_scene_ir::PaintPath::new();
+                rect.rect(rect_box(0.0, 0.0, 100.0, 100.0));
+                cx.fill_path(&rect, [1.0; 4]);
+            }
+            fn hit_test(&self, local: [f32; 2], _size: [f32; 2]) -> Option<bool> {
+                Some(local[0] >= self.min_local_x)
+            }
+            fn hit_painted_outline(&self) -> bool {
+                false
+            }
+            fn paint_key(&self) -> u64 {
+                self.key
+            }
+        }
+
+        let mut world = UiWorld::new();
+        let d = doc();
+        let (root, card) = (nid(1), nid(2));
+
+        let mut q = MutationQueue::new();
+        add_box(
+            &mut q,
+            d,
+            root,
+            None,
+            rect_box(0.0, 0.0, 400.0, 300.0),
+            true,
+            NodeStyle::default(),
+        );
+        add_box(
+            &mut q,
+            d,
+            card,
+            Some(root),
+            rect_box(50.0, 50.0, 100.0, 100.0),
+            true,
+            NodeStyle::default().painter(VisualPainter {
+                key: 1,
+                min_local_x: 10.0,
+            }),
+        );
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+        world.record_mut(card).dirty.take();
+
+        let mut builder = WindowInteractionRegionBuilder::default();
+        let cfg = WindowInteractionRegionConfig {
+            logical_size: (400.0, 300.0),
+            scale_factor: 1.0,
+            background: InputRegionBackground::OpaqueClient,
+            resize_border_thickness: 0.0,
+            resize_contour_insets: [0.0; 4],
+        };
+        assert!(builder.update(&world, d, cfg).is_some());
+        let epoch_before = world.input_region_epoch();
+        let revision_before = builder.revision();
+        assert_eq!(world.hit_test(d, 65.0, 80.0), Some(card));
+
+        // Visual-only restyle of `style.painter` must dirty RENDER, not INPUT,
+        // keep `input_region_epoch` unchanged, avoid rebuilding window input regions,
+        // and still update in-place `Painter::hit_test` state.
+        let mut q2 = MutationQueue::new();
+        q2.set_style(
+            card,
+            NodeStyle::default().painter(VisualPainter {
+                key: 2,
+                min_local_x: 30.0,
+            }),
+        );
+        world.commit(q2).unwrap();
+        assert_eq!(world.input_region_epoch(), epoch_before);
+        let dirty = world.record(card).dirty;
+        assert!(dirty.intersects(DirtyMask::RENDER));
+        assert!(!dirty.intersects(DirtyMask::INPUT));
+        assert!(
+            builder.update(&world, d, cfg).is_none(),
+            "visual-only painter restyle must produce 0 input region rebuilds"
+        );
+        assert_eq!(builder.revision(), revision_before);
+        // Local x = 15 < 30 falls through to `root`; local x = 40 >= 30 hits `card`.
+        assert_eq!(world.hit_test(d, 65.0, 80.0), Some(root));
+        assert_eq!(world.hit_test(d, 90.0, 80.0), Some(card));
+
+        // Same invariant holds for `UiMutation::SetPainter` on non-outline painters.
+        let mut q3 = MutationQueue::new();
+        q3.set_painter(
+            card,
+            Some(crate::NodePainter::new(VisualPainter {
+                key: 3,
+                min_local_x: 50.0,
+            })),
+        );
+        world.commit(q3).unwrap();
+        assert_eq!(world.input_region_epoch(), epoch_before);
+        assert!(builder.update(&world, d, cfg).is_none());
+        assert_eq!(world.hit_test(d, 90.0, 80.0), Some(root));
+        assert_eq!(world.hit_test(d, 110.0, 80.0), Some(card));
+    }
+
+    #[test]
+    fn outline_painter_restyle_marks_input_and_advances_region_epoch() {
+        struct OutlinePainter {
+            key: u64,
+            width: f32,
+        }
+        impl crate::Painter for OutlinePainter {
+            fn paint(&self, cx: &mut crate::PaintContext<'_>) {
+                let mut rect = nana_ui_scene_ir::PaintPath::new();
+                rect.rect(rect_box(0.0, 0.0, self.width, 100.0));
+                cx.fill_path(&rect, [1.0; 4]);
+            }
+            fn hit_painted_outline(&self) -> bool {
+                true
+            }
+            fn paint_key(&self) -> u64 {
+                self.key
+            }
+        }
+
+        let mut world = UiWorld::new();
+        let d = doc();
+        let card = nid(1);
+        let mut q = MutationQueue::new();
+        add_box(
+            &mut q,
+            d,
+            card,
+            None,
+            rect_box(0.0, 0.0, 100.0, 100.0),
+            true,
+            NodeStyle::default(),
+        );
+        world.commit(q).unwrap();
+        sync_world(&mut world, d);
+        world.record_mut(card).dirty.take();
+
+        let mut epoch = world.input_region_epoch();
+        // Adding an outline painter marks INPUT and bumps region_epoch.
+        let mut q1 = MutationQueue::new();
+        q1.set_style(
+            card,
+            NodeStyle::default().painter(OutlinePainter {
+                key: 1,
+                width: 40.0,
+            }),
+        );
+        world.commit(q1).unwrap();
+        assert!(world.record(card).dirty.intersects(DirtyMask::INPUT));
+        assert!(world.input_region_epoch() > epoch);
+        epoch = world.input_region_epoch();
+        sync_world(&mut world, d);
+        world.record_mut(card).dirty.take();
+
+        // Changing an outline painter's style marks INPUT and bumps region_epoch.
+        let mut q2 = MutationQueue::new();
+        q2.set_style(
+            card,
+            NodeStyle::default().painter(OutlinePainter {
+                key: 2,
+                width: 80.0,
+            }),
+        );
+        world.commit(q2).unwrap();
+        assert!(world.record(card).dirty.intersects(DirtyMask::INPUT));
+        assert!(world.input_region_epoch() > epoch);
     }
 }

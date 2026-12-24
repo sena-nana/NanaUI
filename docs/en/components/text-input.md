@@ -1,8 +1,21 @@
 # TextInput
 
-One line of text. The initial value goes through `value`, not a constructor argument. For multiple lines use [TextArea](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-area.md).
+One line of text. The initial value goes through `value`, not a constructor argument. For multiple lines use [TextArea](/components/text-area).
 
 The template tag is `<TextInput>`.
+
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["TextInput"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
 
 ## Basic usage
 
@@ -73,4 +86,4 @@ There are no slots.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

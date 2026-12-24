@@ -3,7 +3,7 @@ name = "nana-ui-css"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "NanaUI's CSS subset: stylesheet parse, cascade and the mapping onto the Style Model, run at build time by the .vue compiler, view! and css!"
+description = "NanaUI's CSS subset: stylesheet parse, cascade and the mapping onto the Style Model, run at build time by the .vue compiler, view! and css!, and at run time by nana-ui-template"
 license.workspace = true
 
 repository.workspace = true
@@ -17,3 +17,6 @@ path = "src/lib.rs"
 
 [dependencies]
 nana-ui-core.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["test-support"] }

@@ -7,9 +7,10 @@
 
 use std::sync::Arc;
 
+use crate::Icons;
 use nana_ui_core::{
-    AlignSpec, ControlSize, Icon, JustifySpec, LengthSpec, MotionRole, OverflowSpec,
-    PaintTransform, RadiusTier, SemanticColorRole, SpacingStep, TextWeight, TypeRole,
+    AlignSpec, ControlSize, JustifySpec, LengthSpec, MotionRole, OverflowSpec, PaintTransform,
+    RadiusTier, SemanticColorRole, SpacingStep, TextWeight, TypeRole,
 };
 
 use super::controls::StyledComponent;
@@ -62,10 +63,10 @@ impl Collapse {
 /// Bindable height writer for [`Collapse`]'s clipping shell.
 struct CollapseHeight;
 
-impl FieldWrite<Stack, (bool, Option<f32>)> for CollapseHeight {
+impl FieldWrite<Stack, (bool, Option<f32>, bool)> for CollapseHeight {
     const FIELD: &'static str = "Collapse.height";
 
-    fn write(target: &mut Stack, (open, measured): (bool, Option<f32>)) {
+    fn write(target: &mut Stack, (open, measured, collapsing): (bool, Option<f32>, bool)) {
         let layout = Arc::make_mut(&mut target.node_style_mut().layout);
         layout.overflow_y = OverflowSpec::Hidden;
         layout.overflow_x = OverflowSpec::Visible;
@@ -76,26 +77,34 @@ impl FieldWrite<Stack, (bool, Option<f32>)> for CollapseHeight {
             layout.opacity = None;
         } else {
             layout.height = Some(LengthSpec::Px(f32::default()));
-            layout.hidden = true;
+            layout.hidden = !collapsing;
             layout.opacity = Some(f32::default());
         }
     }
 
-    fn differs(target: &Stack, (open, measured): &(bool, Option<f32>)) -> bool {
+    fn differs(target: &Stack, (open, measured, collapsing): &(bool, Option<f32>, bool)) -> bool {
         let layout = &target.node_style().layout;
         let expected_height = if *open {
             measured.map(LengthSpec::Px)
         } else {
             Some(LengthSpec::Px(f32::default()))
         };
-        layout.height != expected_height || layout.hidden != !*open
+        let expected_hidden = !*open && !*collapsing;
+        layout.height != expected_height || layout.hidden != expected_hidden
     }
 }
 
 impl IntoView for Collapse {
     fn build(self, vb: &mut ViewBuilder<'_, '_, '_>) {
         let measured = signal::<Option<f32>>(None);
-        let open = self.open;
+        let open_shared = Arc::new(std::sync::Mutex::new(self.open));
+        let open_for_prop = Arc::clone(&open_shared);
+        let open_for_anim = Arc::clone(&open_shared);
+        let initial_open = super::untrack(|| open_shared.lock().unwrap().get());
+        let was_open = std::cell::Cell::new(initial_open);
+        let collapsing = signal(false);
+        let animate = self.animate;
+
         let inner = widget(Stack::column(f32::default()).width(LengthSpec::Fill))
             .on(move |size: &SizeChanged| {
                 if size.height.is_finite() && size.height >= f32::default() {
@@ -113,12 +122,40 @@ impl IntoView for Collapse {
                 layout.overflow_y = OverflowSpec::Hidden;
                 layout.min_height = Some(LengthSpec::Px(f32::default()));
             });
-        let mut outer = widget(outer_stack)
-            .prop::<(bool, Option<f32>), CollapseHeight>(move || (open.get(), measured.get()));
+        let mut outer =
+            widget(outer_stack).prop::<(bool, Option<f32>, bool), CollapseHeight>(move || {
+                let is_open = open_for_prop.lock().unwrap().get();
+                let prev = was_open.replace(is_open);
+                if animate {
+                    if prev
+                        && !is_open
+                        && measured.get_untracked().is_some_and(|h| h > f32::default())
+                    {
+                        collapsing.set(true);
+                    } else if !prev && is_open && collapsing.get_untracked() {
+                        collapsing.set(false);
+                    }
+                }
+                (is_open, measured.get(), collapsing.get())
+            });
         if self.animate {
             let duration =
                 nana_ui_core::MotionTokens::DEFAULT.duration(MotionRole::SidebarCollapse);
-            outer = outer.animate([super::Implicit::new(AnimatableProperty::Opacity, duration)]);
+            outer = outer
+                .animate([
+                    super::Implicit::new(AnimatableProperty::Height, duration),
+                    super::Implicit::new(AnimatableProperty::Opacity, duration),
+                ])
+                .on(move |event: &crate::AnimationEvent| {
+                    if matches!(
+                        event.kind,
+                        crate::AnimationEventKind::Finished | crate::AnimationEventKind::Cancelled
+                    ) && !super::untrack(|| open_for_anim.lock().unwrap().get())
+                        && collapsing.get_untracked()
+                    {
+                        collapsing.set(false);
+                    }
+                });
         }
         outer.children(inner).build(vb);
     }
@@ -140,7 +177,7 @@ pub struct DisclosureHeaderButton {
 impl DisclosureHeaderButton {
     fn new(label: Arc<str>, open: bool, disabled: bool, size: ControlSize) -> Self {
         let mut style = NodeStyle::default();
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
         style.interaction.hovered.background = Some(SemanticColorRole::Hover);
         style.interaction.pressed.background = Some(SemanticColorRole::Active);
         style.interaction.disabled.foreground = Some(SemanticColorRole::Muted);
@@ -374,7 +411,7 @@ impl IntoView for DisclosureToggle {
             nana_ui_core::MotionTokens::DEFAULT.duration(MotionRole::SidebarCollapse);
         let open_chevron = Arc::clone(&open);
         let chevron = widget(
-            IconGlyph::new(Icon::ChevronRight)
+            IconGlyph::new(Icons::ChevronRight)
                 .size_role(TypeRole::Meta)
                 .role(SemanticColorRole::Muted)
                 .decorative(),
@@ -659,8 +696,8 @@ mod tests {
         let styled = cx.read(Entity::<Text>::from_stable_id(label), |text| {
             (
                 text.value.clone(),
-                text.style.type_role,
-                text.style.foreground,
+                text.style.type_role_step(),
+                text.style.foreground_role(),
                 text.style.layout.text_overflow_ellipsis,
             )
         });
@@ -681,5 +718,45 @@ mod tests {
             text.value.clone()
         });
         assert_eq!(value.unwrap(), "More");
+    }
+
+    #[test]
+    fn collapse_animates_measured_height_before_setting_hidden() {
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let open = signal(true);
+        let view = cx
+            .mount_view_root(document, move || {
+                collapse(
+                    open,
+                    widget(Stack::column(0.0).with_layout(|l| {
+                        l.height = Some(LengthSpec::Px(48.0));
+                    })),
+                )
+                .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 240.0))
+            .unwrap();
+        // Flush reactive so SizeChanged -> measured height updates outer.height.
+        cx.flush_reactive().unwrap();
+        let collapse_id = view.roots()[0];
+        assert!(!cx.world().node_style(collapse_id).unwrap().layout.hidden);
+        let measured_height = cx.world().node_style(collapse_id).unwrap().layout.height;
+        assert!(matches!(measured_height, Some(LengthSpec::Px(h)) if h > 0.0));
+
+        // Closing keeps `hidden = false` while height/opacity animate to 0.
+        open.set(false);
+        cx.flush_reactive().unwrap();
+        let style_mid = cx.world().node_style(collapse_id).unwrap();
+        assert!(!style_mid.layout.hidden);
+        assert_eq!(style_mid.layout.height, Some(LengthSpec::Px(0.0)));
+
+        // Completing the animation hides the collapsed node.
+        let duration = nana_ui_core::MotionTokens::DEFAULT.duration(MotionRole::SidebarCollapse);
+        cx.advance_animations(duration + std::time::Duration::from_millis(20));
+        cx.flush_reactive().unwrap();
+        assert!(cx.world().node_style(collapse_id).unwrap().layout.hidden);
     }
 }

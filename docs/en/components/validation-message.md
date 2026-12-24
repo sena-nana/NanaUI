@@ -2,6 +2,18 @@
 
 `ValidationMessage` shows one validation message on its own. It, `invalid` on a control, and `error` on a `FormField` are three separate displays. When a field is filled in wrong, the control is marked `invalid` and this sentence is responsible for saying why.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["ValidationMessage"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 The `intent` of `ValidationMessage::new(message, intent)` is `nana_ui::runtime::ValidationIntent::Warning` or `Danger`. A warning uses the warning color, danger uses the danger color. At construction `compact` is true: the font size uses the hint tier and an indicator bar is reserved on the left. `.compact(false)` switches to a larger font size and a wider indicator. `.intent` can be changed afterward.

@@ -54,7 +54,6 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::semantics::{ButtonKind, CardKind, ControlSize, StatusTone};
 use crate::theme::tokens::{AccentRamp, MEDIA_FOREGROUND, MODAL_SCRIM, OpacityTokens, StateLayer};
 use crate::theme::{ThemeAppearance, ThemeMetrics, UI_BASE_TEXT_SIZE, UI_METRICS};
 
@@ -469,12 +468,13 @@ pub struct PaintColorSlots {
     pub outline: Option<PaintColor>,
     pub selection_background: Option<PaintColor>,
     pub selection_color: Option<PaintColor>,
+    pub placeholder_color: Option<PaintColor>,
 }
 
 crate::shared::shared_default!(PaintColorSlots);
 
 impl PaintColorSlots {
-    pub fn has_extended_srgb(&self) -> bool {
+    fn slots(&self) -> [Option<PaintColor>; 11] {
         [
             self.color,
             self.background,
@@ -486,32 +486,12 @@ impl PaintColorSlots {
             self.outline,
             self.selection_background,
             self.selection_color,
+            self.placeholder_color,
         ]
-        .into_iter()
-        .flatten()
-        .any(PaintColor::is_extended_srgb)
     }
 
-    pub fn has_dynamic_theme(&self) -> bool {
+    fn slots_mut(&mut self) -> [&mut Option<PaintColor>; 11] {
         [
-            self.color,
-            self.background,
-            self.border,
-            self.border_top,
-            self.border_right,
-            self.border_bottom,
-            self.border_left,
-            self.outline,
-            self.selection_background,
-            self.selection_color,
-        ]
-        .into_iter()
-        .flatten()
-        .any(PaintColor::is_theme_dynamic)
-    }
-
-    pub fn resolve_theme(&mut self, model: StyleModelRef) {
-        for slot in [
             &mut self.color,
             &mut self.background,
             &mut self.border,
@@ -522,7 +502,26 @@ impl PaintColorSlots {
             &mut self.outline,
             &mut self.selection_background,
             &mut self.selection_color,
-        ] {
+            &mut self.placeholder_color,
+        ]
+    }
+
+    pub fn has_extended_srgb(&self) -> bool {
+        self.slots()
+            .into_iter()
+            .flatten()
+            .any(PaintColor::is_extended_srgb)
+    }
+
+    pub fn has_dynamic_theme(&self) -> bool {
+        self.slots()
+            .into_iter()
+            .flatten()
+            .any(PaintColor::is_theme_dynamic)
+    }
+
+    pub fn resolve_theme(&mut self, model: StyleModelRef) {
+        for slot in self.slots_mut() {
             if let Some(color) = slot
                 && color.is_theme_dynamic()
             {
@@ -533,21 +532,7 @@ impl PaintColorSlots {
 
     pub fn dependency_mask(&self) -> crate::theme::ThemeDependencyMask {
         let mut mask = crate::theme::ThemeDependencyMask::NONE;
-        for color in [
-            self.color,
-            self.background,
-            self.border,
-            self.border_top,
-            self.border_right,
-            self.border_bottom,
-            self.border_left,
-            self.outline,
-            self.selection_background,
-            self.selection_color,
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for color in self.slots().into_iter().flatten() {
             mask = mask.union(color.dependency_mask());
         }
         mask
@@ -770,19 +755,10 @@ pub enum SemanticColorRole {
 }
 
 impl SemanticColorRole {
-    /// Map a known CSS / design-token name (not `#hex`) onto a palette role.
-    pub fn from_css_token_name(raw: &str) -> Option<Self> {
-        let mut s = raw.trim().to_ascii_lowercase();
-        if let Some(inner) = s
-            .strip_prefix("var(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
-            s = inner.split(',').next().unwrap_or(inner).trim().to_string();
-        }
-        let s = s.as_str();
-        let s = s.strip_prefix("--nana-").unwrap_or(s);
-        let s = s.strip_prefix("--").unwrap_or(s);
-        Some(match s {
+    /// Map a design-token name (`accent`, `border-soft`, `on-highlight`) onto a palette role.
+    pub fn from_token_name(raw: &str) -> Option<Self> {
+        let s = raw.trim().to_ascii_lowercase();
+        Some(match s.as_str() {
             "background" | "bg" => Self::Background,
             "surface" | "panel" => Self::Surface,
             "subtle" => Self::Subtle,
@@ -1588,26 +1564,6 @@ impl Default for StyleModelRef {
     }
 }
 
-/// Control-facing semantic slice of the Style Model (L3 builders).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ControlSemantics {
-    pub size: ControlSize,
-    pub button_kind: Option<ButtonKind>,
-    pub card_kind: Option<CardKind>,
-    pub status: Option<StatusTone>,
-}
-
-impl Default for ControlSemantics {
-    fn default() -> Self {
-        Self {
-            size: ControlSize::Medium,
-            button_kind: None,
-            card_kind: None,
-            status: None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1671,11 +1627,11 @@ mod tests {
             assert_eq!(custom.get_in(SemanticColorRole::Highlight, opacity), yellow);
         }
         assert_eq!(
-            SemanticColorRole::from_css_token_name("highlight"),
+            SemanticColorRole::from_token_name("highlight"),
             Some(SemanticColorRole::Highlight)
         );
         assert_eq!(
-            SemanticColorRole::from_css_token_name("on-highlight"),
+            SemanticColorRole::from_token_name("on-highlight"),
             Some(SemanticColorRole::HighlightText)
         );
     }
@@ -1754,7 +1710,7 @@ mod tests {
             raised
         );
         assert_eq!(
-            SemanticColorRole::from_css_token_name("raised"),
+            SemanticColorRole::from_token_name("raised"),
             Some(SemanticColorRole::Raised)
         );
     }
@@ -1782,7 +1738,7 @@ mod tests {
             header
         );
         assert_eq!(
-            SemanticColorRole::from_css_token_name("header"),
+            SemanticColorRole::from_token_name("header"),
             Some(SemanticColorRole::Header)
         );
     }
@@ -1814,19 +1770,15 @@ mod tests {
     }
 
     #[test]
-    fn known_css_token_maps_to_role_hex_does_not() {
+    fn known_token_maps_to_role_hex_does_not() {
         assert_eq!(
-            SemanticColorRole::from_css_token_name("accent"),
+            SemanticColorRole::from_token_name("accent"),
             Some(SemanticColorRole::Accent)
         );
+        assert_eq!(SemanticColorRole::from_token_name("#e74c3c"), None);
+        assert_eq!(SemanticColorRole::from_token_name("rgb(1,2,3)"), None);
         assert_eq!(
-            SemanticColorRole::from_css_token_name("var(--nana-muted)"),
-            Some(SemanticColorRole::Muted)
-        );
-        assert_eq!(SemanticColorRole::from_css_token_name("#e74c3c"), None);
-        assert_eq!(SemanticColorRole::from_css_token_name("rgb(1,2,3)"), None);
-        assert_eq!(
-            SemanticColorRole::from_css_token_name("titlebar"),
+            SemanticColorRole::from_token_name("titlebar"),
             Some(SemanticColorRole::Titlebar)
         );
     }

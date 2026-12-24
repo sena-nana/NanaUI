@@ -4,6 +4,20 @@
 
 The control table has no `<MediaTransportBar>`.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["MediaTransportBar"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 `MediaTransportBar::new()` defaults to regular density, pinned to the parent's bottom edge, volume 100, and a draggable progress range.
@@ -68,7 +82,7 @@ Applications must not move nodes inside the bar, or change their size or opacity
 
 `.placement` is `MediaTransportPlacement::Overlay` or `Inline`.
 
-Overlay positions the bar absolutely along the containing block's bottom edge, and only the bar receives hits; Inline takes part in the parent's layout and ignores `max_width`. An Overlay bar hangs off the nearest positioned ancestor, so the parent of the picture area must set `position: relative` (see [Layout positioning](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md#能用的)).
+Overlay positions the bar absolutely along the containing block's bottom edge, and only the bar receives hits; Inline takes part in the parent's layout and ignores `max_width`. An Overlay bar hangs off the nearest positioned ancestor, so the parent of the picture area must set `position: relative` (see [Layout positioning](/reference/layout#能用的)).
 
 ## Visibility
 
@@ -126,7 +140,7 @@ view! {
 }
 ```
 
-With the bar under the same parent as the picture, the pointer counts as “on the picture” anywhere in the window. The title bar uses [`over_media(true)`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/app-title-bar.md#叠在媒体上), so buttons and the title stay legible over the picture in light themes. The window's aspect ratio is left to [`content_aspect_ratio`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#内容宽高比).
+With the bar under the same parent as the picture, the pointer counts as “on the picture” anywhere in the window. The title bar uses [`over_media(true)`](/components/app-title-bar#叠在媒体上), so buttons and the title stay legible over the picture in light themes. The window's aspect ratio is left to [`content_aspect_ratio`](/reference/window#内容宽高比).
 
 ## Time readout
 
@@ -186,4 +200,4 @@ The view slots are `.leading`, `.trailing`, `.secondary` and `.settings`.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

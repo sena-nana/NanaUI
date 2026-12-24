@@ -156,10 +156,6 @@ fn compile_background_shorthand(
         return Ok(vec![
             StyleOp::Background(None),
             StyleOp::BackgroundLayers(Vec::new()),
-            StyleOp::BackgroundSizeList(Vec::new()),
-            StyleOp::BackgroundSizeLengths(Vec::new()),
-            StyleOp::BackgroundPositionList(Vec::new()),
-            StyleOp::BackgroundRepeatList(Vec::new()),
         ]);
     }
 
@@ -173,10 +169,6 @@ fn compile_background_shorthand(
         return Ok(vec![
             StyleOp::Background(Some(pc)),
             StyleOp::BackgroundLayers(Vec::new()),
-            StyleOp::BackgroundSizeList(Vec::new()),
-            StyleOp::BackgroundSizeLengths(Vec::new()),
-            StyleOp::BackgroundPositionList(Vec::new()),
-            StyleOp::BackgroundRepeatList(Vec::new()),
         ]);
     }
 
@@ -205,13 +197,7 @@ fn compile_background_shorthand(
     state.bg_position_list.clear();
     state.bg_repeat_list.clear();
 
-    let mut ops = vec![
-        StyleOp::BackgroundSizeList(Vec::new()),
-        StyleOp::BackgroundSizeLengths(Vec::new()),
-        StyleOp::BackgroundPositionList(Vec::new()),
-        StyleOp::BackgroundRepeatList(Vec::new()),
-        StyleOp::BackgroundLayers(layers),
-    ];
+    let mut ops = vec![StyleOp::BackgroundLayers(layers)];
     if let Some(pc) = color {
         ops.push(StyleOp::Background(Some(pc)));
     }
@@ -407,12 +393,9 @@ fn compile_background_size(
         fits.push(f);
         lengths.push((w, h));
     }
-    state.bg_size_list = fits.clone();
-    state.bg_size_lengths = lengths.clone();
-    let mut ops = vec![
-        StyleOp::BackgroundSizeList(fits),
-        StyleOp::BackgroundSizeLengths(lengths),
-    ];
+    state.bg_size_list = fits;
+    state.bg_size_lengths = lengths;
+    let mut ops = Vec::new();
     if !state.bg_layers.is_empty() {
         let mut layers = state.bg_layers.clone();
         zip_background_longhands(&mut layers, state);
@@ -500,8 +483,8 @@ fn compile_background_position(
         })?;
         positions.push(p);
     }
-    state.bg_position_list = positions.clone();
-    let mut ops = vec![StyleOp::BackgroundPositionList(positions)];
+    state.bg_position_list = positions;
+    let mut ops = Vec::new();
     if !state.bg_layers.is_empty() {
         let mut layers = state.bg_layers.clone();
         zip_background_longhands(&mut layers, state);
@@ -550,8 +533,8 @@ fn compile_background_repeat(
         })?;
         repeats.push(r);
     }
-    state.bg_repeat_list = repeats.clone();
-    let mut ops = vec![StyleOp::BackgroundRepeatList(repeats)];
+    state.bg_repeat_list = repeats;
+    let mut ops = Vec::new();
     if !state.bg_layers.is_empty() {
         let mut layers = state.bg_layers.clone();
         zip_background_longhands(&mut layers, state);
@@ -1435,10 +1418,7 @@ fn compile_border_image_shorthand(
     {
         state.border_image = None;
         state.unsupported_border_image = false;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(false),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     }
     let items = split_whitespace_items(trimmed);
     let mut source: Option<BackgroundImage> = None;
@@ -1455,18 +1435,12 @@ fn compile_border_image_shorthand(
     let Some(source) = source else {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     };
     let Some((slice, fill)) = parse_border_image_slice_items(&tail_items) else {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     };
     let spec = BorderImageSpec {
         source,
@@ -1476,17 +1450,11 @@ fn compile_border_image_shorthand(
     if !spec.paints_linear_or_url() {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     }
     state.border_image = Some(spec.clone());
     state.unsupported_border_image = false;
-    Ok(vec![
-        StyleOp::BorderImage(Some(spec)),
-        StyleOp::UnsupportedBorderImage(false),
-    ])
+    Ok(vec![StyleOp::BorderImage(Some(spec))])
 }
 
 fn compile_border_image_source(
@@ -1514,10 +1482,7 @@ fn compile_border_image_source(
     let Some(source) = parse_background_image_item(trimmed, ctx) else {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     };
     let mut spec = state
         .border_image
@@ -1527,10 +1492,7 @@ fn compile_border_image_source(
     if !spec.paints_linear_or_url() {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     }
     if state.unsupported_border_image {
         return Ok(Vec::new());
@@ -1555,10 +1517,7 @@ fn compile_border_image_slice(
     let Some((slice, fill)) = parse_border_image_slice_items(&items) else {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     };
     if state.unsupported_border_image {
         return Ok(Vec::new());
@@ -1606,10 +1565,7 @@ fn compile_border_image_extra(
     if !is_default {
         state.border_image = None;
         state.unsupported_border_image = true;
-        return Ok(vec![
-            StyleOp::BorderImage(None),
-            StyleOp::UnsupportedBorderImage(true),
-        ]);
+        return Ok(vec![StyleOp::BorderImage(None)]);
     }
     Ok(Vec::new())
 }

@@ -2,6 +2,18 @@
 
 `texture()` 在布局盒子里显示一块宿主纹理。模板里的标签是 `<Texture>`，类型是 `GpuTextureView`。它没有构造参数。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["Texture"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 用来放视频帧和预览，不加载网页。字段是 `resource: TextureSlotName`、`opacity: f32`、`corner_radius: f32`。没有事件，也没有 `model`。`resource` 是宿主纹理登记的槽名，十进制 id 也可以，只要宿主用这个键登记过。
@@ -62,4 +74,4 @@ texture().resource(frame).corner_radius(8_f32)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -1,11 +1,12 @@
 use raw_window_handle::HasWindowHandle;
 use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
-use windows_sys::Win32::UI::Controls::MARGINS;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::Foundation::{COLORREF, HWND};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_NOREDIRECTIONBITMAP,
 };
+use windows::core::PCWSTR;
 
 use crate::win32::wide;
 use crate::win32_hooks::{TaskbarHookState, Win32WindowHooks};
@@ -88,25 +89,27 @@ pub(crate) fn show_without_activation<W: HasWindowHandle + ?Sized>(_window: &W) 
 /// only that it is shown. Attributes someone else set (a colour key, a real
 /// alpha) are left alone.
 pub(crate) fn settle_layered_window<W: HasWindowHandle + ?Sized>(window: &W) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetLayeredWindowAttributes, LWA_ALPHA, LWA_COLORKEY, SetLayeredWindowAttributes,
-        WS_EX_LAYERED,
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetLayeredWindowAttributes, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY,
+        SetLayeredWindowAttributes, WS_EX_LAYERED,
     };
 
     let Some(hwnd) = hwnd(window) else {
         return false;
     };
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-    if ex_style & WS_EX_LAYERED as isize == 0 {
+    if ex_style & WS_EX_LAYERED.0 as isize == 0 {
         return false;
     }
-    let (mut key, mut alpha, mut flags) = (0u32, 0u8, 0u32);
+    let (mut key, mut alpha, mut flags) = (COLORREF(0), 0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
     // SAFETY: `hwnd` is a live layered window; the out pointers are locals.
-    let read = unsafe { GetLayeredWindowAttributes(hwnd, &mut key, &mut alpha, &mut flags) };
-    if read == 0 || flags & (LWA_ALPHA | LWA_COLORKEY) == 0 {
+    let read = unsafe {
+        GetLayeredWindowAttributes(hwnd, Some(&mut key), Some(&mut alpha), Some(&mut flags))
+    };
+    if read.is_err() || flags.0 & (LWA_ALPHA.0 | LWA_COLORKEY.0) == 0 {
         // SAFETY: as above.
         unsafe {
-            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         }
     }
     true
@@ -116,7 +119,7 @@ pub(crate) fn settle_layered_window<W: HasWindowHandle + ?Sized>(window: &W) -> 
 /// swap chain presents and `IsWindowVisible` is true) but is not composed to
 /// the screen and is not hit-tested.
 pub(crate) fn set_presentation_hold<W: HasWindowHandle + ?Sized>(window: &W, hold: bool) -> bool {
-    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 
     let Some(hwnd) = hwnd(window) else {
         return false;
@@ -126,10 +129,11 @@ pub(crate) fn set_presentation_hold<W: HasWindowHandle + ?Sized>(window: &W, hol
     unsafe {
         DwmSetWindowAttribute(
             hwnd,
-            DWMWA_CLOAK as u32,
+            DWMWA_CLOAK,
             std::ptr::from_ref(&cloak).cast(),
             std::mem::size_of_val(&cloak) as u32,
-        ) >= 0
+        )
+        .is_ok()
     }
 }
 
@@ -155,7 +159,7 @@ fn apply_transparent<W: HasWindowHandle + ?Sized>(window: &W) {
 /// created that way; a plain HWND swapchain keeps the bitmap.
 fn has_redirection_bitmap(hwnd: HWND) -> bool {
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-    ex_style & WS_EX_NOREDIRECTIONBITMAP as isize == 0
+    ex_style & WS_EX_NOREDIRECTIONBITMAP.0 as isize == 0
 }
 
 /// Glass margin for a transparent client.
@@ -228,23 +232,29 @@ mod tests {
 /// # Safety
 /// `popup` is a live menu handle owned by the caller.
 pub(crate) unsafe fn append_menu_entries(
-    popup: windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
+    popup: windows::Win32::UI::WindowsAndMessaging::HMENU,
     entries: &[crate::MenuEntry],
 ) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateMenu, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     };
 
     for entry in entries {
         match entry {
             crate::MenuEntry::Separator => unsafe {
-                AppendMenuW(popup, MF_SEPARATOR, 0, std::ptr::null());
+                let _ = AppendMenuW(popup, MF_SEPARATOR, 0, None);
             },
             crate::MenuEntry::Submenu(child) => unsafe {
-                let child_popup = CreateMenu();
-                append_menu_entries(child_popup, &child.entries);
-                let title = wide(&child.title);
-                AppendMenuW(popup, MF_POPUP, child_popup as usize, title.as_ptr());
+                if let Ok(child_popup) = CreateMenu() {
+                    append_menu_entries(child_popup, &child.entries);
+                    let title = wide(&child.title);
+                    let _ = AppendMenuW(
+                        popup,
+                        MF_POPUP,
+                        child_popup.0 as usize,
+                        PCWSTR(title.as_ptr()),
+                    );
+                }
             },
             crate::MenuEntry::Item {
                 id,
@@ -281,7 +291,7 @@ pub(crate) unsafe fn append_menu_entries(
                     flags |= MF_CHECKED;
                 }
                 let text = wide(&text);
-                AppendMenuW(popup, flags, *id as usize, text.as_ptr());
+                let _ = AppendMenuW(popup, flags, *id as usize, PCWSTR(text.as_ptr()));
             },
         }
     }
@@ -294,7 +304,7 @@ pub(crate) unsafe fn append_menu_entries(
 /// which winit forwards to the application as a menu event; the id is the
 /// item's command id, matching [`crate::MenuEntry::Item::id`].
 pub(crate) fn install_menu_bar<W: HasWindowHandle + ?Sized>(window: &W, bar: &crate::MenuBar) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateMenu, DrawMenuBar, MF_POPUP, SetMenu,
     };
 
@@ -303,15 +313,18 @@ pub(crate) fn install_menu_bar<W: HasWindowHandle + ?Sized>(window: &W, bar: &cr
     };
 
     unsafe {
-        let root = CreateMenu();
+        let Ok(root) = CreateMenu() else {
+            return;
+        };
         for menu in &bar.menus {
-            let popup = CreateMenu();
-            append_menu_entries(popup, &menu.entries);
-            let title = wide(&menu.title);
-            AppendMenuW(root, MF_POPUP, popup as usize, title.as_ptr());
+            if let Ok(popup) = CreateMenu() {
+                append_menu_entries(popup, &menu.entries);
+                let title = wide(&menu.title);
+                let _ = AppendMenuW(root, MF_POPUP, popup.0 as usize, PCWSTR(title.as_ptr()));
+            }
         }
-        SetMenu(handle, root);
-        DrawMenuBar(handle);
+        let _ = SetMenu(handle, Some(root));
+        let _ = DrawMenuBar(handle);
         // Without this the menu draws but choosing an item goes nowhere:
         // `WM_COMMAND` reaches winit's window procedure, which has no reason to
         // forward it.
@@ -333,7 +346,7 @@ thread_local! {
     static DIALOG_CANCEL: std::cell::RefCell<Option<DialogCancellation>> = const { std::cell::RefCell::new(None) };
 }
 pub(crate) struct DialogHook {
-    hook: windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
+    hook: windows::Win32::UI::WindowsAndMessaging::HHOOK,
     cancellation: DialogCancellation,
 }
 impl DialogCancellation {
@@ -351,29 +364,28 @@ impl DialogCancellation {
             .unwrap_or_else(|poison| poison.into_inner());
         if *thread != 0 {
             unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::EnumThreadWindows(
+                let _ = windows::Win32::UI::WindowsAndMessaging::EnumThreadWindows(
                     *thread,
                     Some(close_picker),
-                    0,
+                    windows::Win32::Foundation::LPARAM(0),
                 );
             }
         }
     }
     pub(crate) fn install(&self) -> Result<DialogHook, nana_ui_core::FileDialogError> {
-        use windows_sys::Win32::{
+        use windows::Win32::{
             System::Threading::GetCurrentThreadId,
             UI::WindowsAndMessaging::{SetWindowsHookExW, WH_CBT},
         };
         let thread = unsafe { GetCurrentThreadId() };
         DIALOG_CANCEL.with(|slot| *slot.borrow_mut() = Some(self.clone()));
-        let hook =
-            unsafe { SetWindowsHookExW(WH_CBT, Some(dialog_hook), std::ptr::null_mut(), thread) };
-        if hook.is_null() {
+        let Ok(hook) = (unsafe { SetWindowsHookExW(WH_CBT, Some(dialog_hook), None, thread) })
+        else {
             DIALOG_CANCEL.with(|slot| slot.borrow_mut().take());
             return Err(nana_ui_core::FileDialogError::Platform(
                 std::io::Error::last_os_error().to_string(),
             ));
-        }
+        };
         *self
             .thread
             .lock()
@@ -393,26 +405,32 @@ impl Drop for DialogHook {
             .unwrap_or_else(|poison| poison.into_inner()) = 0;
         DIALOG_CANCEL.with(|slot| slot.borrow_mut().take());
         unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(self.hook);
+            let _ = windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(self.hook);
         }
     }
 }
 unsafe extern "system" fn close_picker(
-    window: windows_sys::Win32::Foundation::HWND,
-    _: isize,
-) -> i32 {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, PostMessageW, WM_CLOSE};
+    window: windows::Win32::Foundation::HWND,
+    _: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, PostMessageW, WM_CLOSE};
     let mut class = [0u16; 32];
-    let length = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+    let length = unsafe { GetClassNameW(window, &mut class) };
     if length == 6 && class[..6] == [35, 51, 50, 55, 55, 48] {
         unsafe {
-            PostMessageW(window, WM_CLOSE, 0, 0);
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }
-    1
+    windows::core::BOOL(1)
 }
-unsafe extern "system" fn dialog_hook(code: i32, wparam: usize, lparam: isize) -> isize {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HCBT_ACTIVATE};
+unsafe extern "system" fn dialog_hook(
+    code: i32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HCBT_ACTIVATE};
     if code == HCBT_ACTIVATE as i32
         && DIALOG_CANCEL.with(|slot| {
             slot.borrow()
@@ -421,10 +439,10 @@ unsafe extern "system" fn dialog_hook(code: i32, wparam: usize, lparam: isize) -
         })
     {
         unsafe {
-            close_picker(wparam as _, 0);
+            let _ = close_picker(HWND(wparam.0 as *mut std::ffi::c_void), LPARAM(0));
         }
     }
-    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 /// Keeps a window off the taskbar the way the shell itself decides: an owned
@@ -452,7 +470,7 @@ pub(crate) fn set_skip_taskbar<W: HasWindowHandle + ?Sized>(
 }
 
 fn hide_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         GW_OWNER, GWLP_HWNDPARENT, GetWindow, IsWindowVisible, SW_HIDE, SW_SHOWNA,
         SetWindowLongPtrW, ShowWindow, WS_EX_APPWINDOW,
     };
@@ -463,16 +481,16 @@ fn hide_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
     let failed = |reason: &str| Err(crate::SkipTaskbarError::Failed(reason.into()));
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
     let had_button = shell_gives_taskbar_button(hwnd);
-    let app_window = ex_style & WS_EX_APPWINDOW as isize != 0;
+    let app_window = ex_style & WS_EX_APPWINDOW.0 as isize != 0;
     // A window that already has an owner (an auxiliary window or a modal
     // dialog) keeps it.
-    let owner = if unsafe { GetWindow(hwnd, GW_OWNER) }.is_null() {
+    let owner = if unsafe { GetWindow(hwnd, GW_OWNER) }.is_err() {
         let Some(owner) = taskbar_owner() else {
             return failed("CreateWindowExW failed for the taskbar owner");
         };
         owner
     } else {
-        std::ptr::null_mut()
+        HWND::default()
     };
     // Installed first, so a style write from winit cannot slip the bit back
     // in between.
@@ -491,23 +509,23 @@ fn hide_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
     // The shell reads a window's ownership when it is shown. A shown window
     // given an owner loses its button, but capture keeps refusing it until it
     // is shown again; a hidden one is simply shown without a button later.
-    let reshow = had_button && unsafe { IsWindowVisible(hwnd) } != 0;
+    let reshow = had_button && unsafe { IsWindowVisible(hwnd).as_bool() };
     // SAFETY: `hwnd` is the caller's live window and `owner` this hook's.
     let owned = unsafe {
         if reshow {
-            ShowWindow(hwnd, SW_HIDE);
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
-        if !owner.is_null() {
-            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner as isize);
+        if !owner.is_invalid() {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0 as isize);
         }
-        let owned = owner.is_null() || GetWindow(hwnd, GW_OWNER) == owner;
+        let owned = owner.is_invalid() || GetWindow(hwnd, GW_OWNER).ok() == Some(owner);
         if owned && app_window {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !(WS_EX_APPWINDOW as isize));
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !(WS_EX_APPWINDOW.0 as isize));
         }
         // Back where it was, without taking activation; winit's own record of
         // the window as shown stays true.
         if reshow {
-            ShowWindow(hwnd, SW_SHOWNA);
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
         }
         owned
     };
@@ -520,7 +538,7 @@ fn hide_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
 }
 
 fn restore_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         GW_OWNER, GWLP_HWNDPARENT, GetWindow, IsWindowVisible, SetWindowLongPtrW, WS_EX_APPWINDOW,
     };
 
@@ -534,23 +552,23 @@ fn restore_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
     let owner = state.owner;
     // SAFETY: `hwnd` is the caller's live window and `owner` this hook's.
     unsafe {
-        if !owner.is_null() && GetWindow(hwnd, GW_OWNER) == owner {
+        if !owner.is_invalid() && GetWindow(hwnd, GW_OWNER).ok() == Some(owner) {
             SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
         }
         // Destroying an owner destroys the windows it owns.
-        if GetWindow(hwnd, GW_OWNER) != owner {
+        if GetWindow(hwnd, GW_OWNER).ok() != Some(owner) {
             destroy_taskbar_owner(owner);
         }
         if state.app_window {
             let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_APPWINDOW as isize);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_APPWINDOW.0 as isize);
         }
     }
     // Windows the shell never gives a button (such as owned dialogs) stay
     // without one. A hidden window gets its button back on its next show; a
     // shown one is added now, which capture accepts (unlike a deleted one).
     if state.had_button
-        && unsafe { IsWindowVisible(hwnd) } != 0
+        && unsafe { IsWindowVisible(hwnd).as_bool() }
         && let Err(error) = add_taskbar_tab(hwnd)
     {
         // The entry is still hidden: keep the hook, so the state reported
@@ -570,45 +588,44 @@ fn restore_taskbar_button(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
 /// above it. An ordinary popup rather than a `WS_EX_TOOLWINDOW`: capture also
 /// refuses a window whose owner is a tool window.
 fn taskbar_owner() -> Option<HWND> {
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, HWND_BOTTOM, RegisterClassW, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SetWindowPos, WNDCLASSW, WS_POPUP,
+    use windows::Win32::Foundation::HINSTANCE;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, HWND_BOTTOM, RegisterClassW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SetWindowPos, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
     };
 
     let class = wide("NanaTaskbarOwner");
     // SAFETY: the class name and procedure live for the process; a second
     // registration fails harmlessly and the first one is used.
     unsafe {
-        let instance = GetModuleHandleW(std::ptr::null());
+        let instance: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
         let definition = WNDCLASSW {
-            lpfnWndProc: Some(DefWindowProcW),
+            lpfnWndProc: Some(crate::win32::def_window_proc),
             hInstance: instance,
-            lpszClassName: class.as_ptr(),
+            lpszClassName: PCWSTR(class.as_ptr()),
             // SAFETY: all-zero is the documented unset state of WNDCLASSW.
-            ..std::mem::zeroed()
+            ..Default::default()
         };
         RegisterClassW(&definition);
         let owner = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            class.as_ptr(),
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class.as_ptr()),
+            PCWSTR(class.as_ptr()),
             WS_POPUP,
             0,
             0,
             0,
             0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            instance,
-            std::ptr::null(),
-        );
-        if owner.is_null() {
-            return None;
-        }
-        SetWindowPos(
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+        .ok()?;
+        let _ = SetWindowPos(
             owner,
-            HWND_BOTTOM,
+            Some(HWND_BOTTOM),
             0,
             0,
             0,
@@ -621,11 +638,13 @@ fn taskbar_owner() -> Option<HWND> {
 
 /// Destroys a [`taskbar_owner`] that no longer owns its window; null is none.
 fn destroy_taskbar_owner(owner: HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
-    if !owner.is_null() {
+    if !owner.is_invalid() {
         // SAFETY: a hidden window this module created on this thread.
-        unsafe { DestroyWindow(owner) };
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
     }
 }
 
@@ -634,16 +653,16 @@ fn destroy_taskbar_owner(owner: HWND) {
 /// without `WS_EX_TOOLWINDOW`. winit marks owned windows as popups without
 /// `WS_EX_APPWINDOW`, so modal dialogs have none.
 fn shell_gives_taskbar_button(hwnd: HWND) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         GW_OWNER, GetWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-    if ex_style & WS_EX_APPWINDOW != 0 {
+    if ex_style & WS_EX_APPWINDOW.0 != 0 {
         return true;
     }
-    let owned = !unsafe { GetWindow(hwnd, GW_OWNER) }.is_null();
-    !owned && ex_style & WS_EX_TOOLWINDOW == 0
+    let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok();
+    !owned && ex_style & WS_EX_TOOLWINDOW.0 == 0
 }
 
 /// Balances a successful `CoInitializeEx`; a thread already in another
@@ -682,7 +701,6 @@ fn add_taskbar_tab(hwnd: HWND) -> Result<(), crate::SkipTaskbarError> {
     let failed = |step: &str, error: windows::core::Error| {
         crate::SkipTaskbarError::Failed(format!("{step}: {error}"))
     };
-    let hwnd = windows::Win32::Foundation::HWND(hwnd);
     unsafe {
         let list: ITaskbarList = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)
             .map_err(|error| failed("CoCreateInstance(TaskbarList)", error))?;
@@ -701,7 +719,7 @@ mod taskbar_tests {
     use super::*;
     use raw_window_handle::{HandleError, RawWindowHandle, Win32WindowHandle, WindowHandle};
     use std::num::NonZeroIsize;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, GW_OWNER, GWLP_HWNDPARENT, GetWindow,
         IsWindow, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNA, SetWindowLongPtrW,
         ShowWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
@@ -718,26 +736,26 @@ mod taskbar_tests {
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_APPWINDOW,
-                    wide("STATIC").as_ptr(),
-                    wide("taskbar fixture").as_ptr(),
+                    PCWSTR(wide("STATIC").as_ptr()),
+                    PCWSTR(wide("taskbar fixture").as_ptr()),
                     WS_OVERLAPPEDWINDOW,
                     -32000,
                     -32000,
                     200,
                     160,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null(),
+                    None,
+                    None,
+                    None,
+                    None,
                 )
-            };
-            assert!(!hwnd.is_null(), "fixture window");
+            }
+            .expect("fixture window");
             Self(hwnd)
         }
 
         fn owner(&self) -> HWND {
             // SAFETY: a live fixture window.
-            unsafe { GetWindow(self.0, GW_OWNER) }
+            unsafe { GetWindow(self.0, GW_OWNER) }.unwrap_or_default()
         }
 
         fn ex_style(&self) -> u32 {
@@ -747,7 +765,7 @@ mod taskbar_tests {
 
     impl HasWindowHandle for Window {
         fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            let raw = Win32WindowHandle::new(NonZeroIsize::new(self.0 as isize).unwrap());
+            let raw = Win32WindowHandle::new(NonZeroIsize::new(self.0.0 as isize).unwrap());
             // SAFETY: this fixture owns the HWND until Drop on the same thread.
             Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(raw)) })
         }
@@ -756,7 +774,9 @@ mod taskbar_tests {
     impl Drop for Window {
         fn drop(&mut self) {
             // SAFETY: the fixture's own window, on its creating thread.
-            unsafe { DestroyWindow(self.0) };
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
         }
     }
 
@@ -767,7 +787,7 @@ mod taskbar_tests {
 
     fn alive(hwnd: HWND) -> bool {
         // SAFETY: IsWindow accepts any handle value.
-        unsafe { IsWindow(hwnd) != 0 }
+        unsafe { IsWindow(Some(hwnd)).as_bool() }
     }
 
     /// Delivers what was posted to this thread's windows.
@@ -775,7 +795,7 @@ mod taskbar_tests {
         let mut message = MSG::default();
         // SAFETY: the message stays live through dispatch.
         unsafe {
-            while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 DispatchMessageW(&message);
             }
         }
@@ -791,17 +811,17 @@ mod taskbar_tests {
         set_skip_taskbar(&second, true).unwrap();
 
         let owner = first.owner();
-        assert!(!owner.is_null());
+        assert!(!owner.is_invalid());
         assert_ne!(
             second.owner(),
             owner,
             "windows sharing an owner move together"
         );
         // SAFETY: a live window.
-        assert_eq!(unsafe { IsWindowVisible(owner) }, 0);
+        assert!(!unsafe { IsWindowVisible(owner).as_bool() });
         // Capture refuses a window owned by a tool window.
-        assert_eq!(ex_style(owner) & WS_EX_TOOLWINDOW, 0);
-        assert_eq!(first.ex_style() & WS_EX_APPWINDOW, 0);
+        assert_eq!(ex_style(owner) & WS_EX_TOOLWINDOW.0, 0);
+        assert_eq!(first.ex_style() & WS_EX_APPWINDOW.0, 0);
 
         // winit rewrites the extended style from its own flags.
         // SAFETY: a live window.
@@ -809,10 +829,10 @@ mod taskbar_tests {
             SetWindowLongPtrW(
                 first.0,
                 GWL_EXSTYLE,
-                (first.ex_style() | WS_EX_APPWINDOW) as isize,
+                (first.ex_style() | WS_EX_APPWINDOW.0) as isize,
             );
         }
-        assert_eq!(first.ex_style() & WS_EX_APPWINDOW, 0);
+        assert_eq!(first.ex_style() & WS_EX_APPWINDOW.0, 0);
 
         // Asking again changes nothing.
         set_skip_taskbar(&first, true).unwrap();
@@ -828,27 +848,27 @@ mod taskbar_tests {
 
         set_skip_taskbar(&window, false).unwrap();
 
-        assert!(window.owner().is_null());
+        assert!(window.owner().is_invalid());
         assert!(!alive(owner));
-        assert_ne!(window.ex_style() & WS_EX_APPWINDOW, 0);
+        assert_ne!(window.ex_style() & WS_EX_APPWINDOW.0, 0);
         // The style guard went with the hook.
         // SAFETY: a live window.
         unsafe {
             SetWindowLongPtrW(
                 window.0,
                 GWL_EXSTYLE,
-                (window.ex_style() & !WS_EX_APPWINDOW) as isize,
+                (window.ex_style() & !WS_EX_APPWINDOW.0) as isize,
             );
             SetWindowLongPtrW(
                 window.0,
                 GWL_EXSTYLE,
-                (window.ex_style() | WS_EX_APPWINDOW) as isize,
+                (window.ex_style() | WS_EX_APPWINDOW.0) as isize,
             );
         }
-        assert_ne!(window.ex_style() & WS_EX_APPWINDOW, 0);
+        assert_ne!(window.ex_style() & WS_EX_APPWINDOW.0, 0);
         // A window that was never hidden is left alone.
         set_skip_taskbar(&window, false).unwrap();
-        assert!(window.owner().is_null());
+        assert!(window.owner().is_invalid());
     }
 
     #[test]
@@ -857,7 +877,7 @@ mod taskbar_tests {
         let parent = Window::new();
         let window = Window::new();
         // SAFETY: both fixture windows are live.
-        unsafe { SetWindowLongPtrW(window.0, GWLP_HWNDPARENT, parent.0 as isize) };
+        unsafe { SetWindowLongPtrW(window.0, GWLP_HWNDPARENT, parent.0.0 as isize) };
 
         set_skip_taskbar(&window, true).unwrap();
         assert_eq!(window.owner(), parent.0);
@@ -872,13 +892,15 @@ mod taskbar_tests {
         let _serial = crate::test_serial_lock();
         let window = Window::new();
         // SAFETY: a live fixture window, shown off every screen.
-        unsafe { ShowWindow(window.0, SW_SHOWNA) };
+        unsafe {
+            let _ = ShowWindow(window.0, SW_SHOWNA);
+        }
 
         set_skip_taskbar(&window, true).unwrap();
 
-        assert!(!window.owner().is_null());
+        assert!(!window.owner().is_invalid());
         // SAFETY: a live window.
-        assert_ne!(unsafe { IsWindowVisible(window.0) }, 0);
+        assert!(unsafe { IsWindowVisible(window.0).as_bool() });
     }
 
     #[test]

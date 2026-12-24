@@ -73,8 +73,8 @@ mod platform {
         cell::Cell,
         rc::{Rc, Weak},
     };
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
         GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindow, GetWindowLongPtrW, HWND_NOTOPMOST,
         HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
         WS_EX_APPWINDOW, WS_EX_TOPMOST,
@@ -94,12 +94,16 @@ mod platform {
         child_hooks.owned_style_guard.set(true);
         // SAFETY: both HWNDs belong to live windows on the host thread.
         unsafe {
-            SetWindowLongPtrW(window, GWLP_HWNDPARENT, parent as isize);
+            SetWindowLongPtrW(window, GWLP_HWNDPARENT, parent.0 as isize);
             let ex_style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-            if ex_style & WS_EX_APPWINDOW as isize != 0 {
-                SetWindowLongPtrW(window, GWL_EXSTYLE, ex_style & !(WS_EX_APPWINDOW as isize));
+            if ex_style & WS_EX_APPWINDOW.0 as isize != 0 {
+                SetWindowLongPtrW(
+                    window,
+                    GWL_EXSTYLE,
+                    ex_style & !(WS_EX_APPWINDOW.0 as isize),
+                );
             }
-            if GetWindow(window, GW_OWNER) != parent {
+            if GetWindow(window, GW_OWNER).ok() != Some(parent) {
                 return Err(AuxiliaryWindowError(
                     "native owner was not installed".into(),
                 ));
@@ -129,7 +133,7 @@ mod platform {
             let parent_hooks =
                 Win32WindowHooks::install_or_get(parent).map_err(AuxiliaryWindowError)?;
             let actual =
-                unsafe { GetWindowLongPtrW(parent, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0;
+                unsafe { GetWindowLongPtrW(parent, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
             let guard = Rc::new(AuxiliaryLevelGuard {
                 expected: Cell::new(Some(actual)),
                 attached: Cell::new(true),
@@ -182,16 +186,17 @@ mod platform {
 
     fn conform_band(window: HWND, topmost: bool) {
         // SAFETY: the host releases this binding before either live HWND.
-        let actual = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0;
+        let actual =
+            unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
         if actual != topmost {
             unsafe {
-                SetWindowPos(
+                let _ = SetWindowPos(
                     window,
-                    if topmost {
+                    Some(if topmost {
                         HWND_TOPMOST
                     } else {
                         HWND_NOTOPMOST
-                    },
+                    }),
                     0,
                     0,
                     0,
@@ -207,11 +212,12 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GetWindowRect,
-            RegisterClassW, WNDCLASSW, WS_CAPTION, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU,
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GWL_STYLE, GetWindowRect, RegisterClassW, WNDCLASSW,
+            WS_CAPTION, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU,
         };
+        use windows::core::PCWSTR;
 
         use crate::win32::wide;
 
@@ -221,21 +227,20 @@ mod platform {
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_APPWINDOW,
-                    class.as_ptr(),
-                    wide("fixture").as_ptr(),
+                    PCWSTR(class.as_ptr()),
+                    PCWSTR(wide("fixture").as_ptr()),
                     WS_OVERLAPPEDWINDOW,
                     x,
                     120,
                     200,
                     160,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
+                    None,
+                    None,
+                    None,
+                    None,
                 )
             };
-            assert!(!hwnd.is_null(), "fixture window");
-            hwnd
+            hwnd.expect("fixture window")
         }
 
         fn ex_style(hwnd: HWND) -> u32 {
@@ -247,10 +252,10 @@ mod platform {
         fn an_owned_window_keeps_its_caption_and_screen_position_and_stays_off_the_taskbar() {
             let class_name = wide("NanaOwnedWindowFixture");
             let class = WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
-                lpszClassName: class_name.as_ptr(),
+                lpfnWndProc: Some(crate::win32::def_window_proc),
+                lpszClassName: PCWSTR(class_name.as_ptr()),
                 // SAFETY: all-zero is the documented unset state of WNDCLASSW.
-                ..unsafe { std::mem::zeroed() }
+                ..Default::default()
             };
             // SAFETY: a plain registration with DefWindowProcW.
             unsafe {
@@ -260,21 +265,26 @@ mod platform {
             let window = fixture_window(&class_name, 340);
             let mut before = RECT::default();
             // SAFETY: live window, valid output buffer.
-            unsafe { GetWindowRect(window, &mut before) };
+            unsafe {
+                let _ = GetWindowRect(window, &mut before);
+            }
 
             install_owner(parent, window).unwrap();
 
             // SAFETY: live windows.
             unsafe {
-                assert_eq!(GetWindow(window, GW_OWNER), parent);
+                assert_eq!(GetWindow(window, GW_OWNER).ok(), Some(parent));
                 let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
-                assert_eq!(style & (WS_CAPTION | WS_SYSMENU), WS_CAPTION | WS_SYSMENU);
-                assert_eq!(style & WS_POPUP, 0);
+                assert_eq!(
+                    style & (WS_CAPTION.0 | WS_SYSMENU.0),
+                    WS_CAPTION.0 | WS_SYSMENU.0
+                );
+                assert_eq!(style & WS_POPUP.0, 0);
                 let mut after = RECT::default();
-                GetWindowRect(window, &mut after);
+                let _ = GetWindowRect(window, &mut after);
                 assert_eq!((after.left, after.top), (before.left, before.top));
             }
-            assert_eq!(ex_style(window) & WS_EX_APPWINDOW, 0);
+            assert_eq!(ex_style(window) & WS_EX_APPWINDOW.0, 0);
 
             // winit rewrites the extended style from its own flags.
             // SAFETY: live window.
@@ -282,17 +292,17 @@ mod platform {
                 SetWindowLongPtrW(
                     window,
                     GWL_EXSTYLE,
-                    (ex_style(window) | WS_EX_APPWINDOW) as isize,
+                    (ex_style(window) | WS_EX_APPWINDOW.0) as isize,
                 );
             }
-            assert_eq!(ex_style(window) & WS_EX_APPWINDOW, 0);
+            assert_eq!(ex_style(window) & WS_EX_APPWINDOW.0, 0);
             // The parent is not owned and keeps its taskbar button.
-            assert_ne!(ex_style(parent) & WS_EX_APPWINDOW, 0);
+            assert_ne!(ex_style(parent) & WS_EX_APPWINDOW.0, 0);
 
             // SAFETY: destroying the fixture windows, owned one first.
             unsafe {
-                DestroyWindow(window);
-                DestroyWindow(parent);
+                let _ = DestroyWindow(window);
+                let _ = DestroyWindow(parent);
             }
         }
     }

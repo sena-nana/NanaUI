@@ -1,6 +1,6 @@
 # Off-window output (ExternalSurface)
 
-`nana_ui::output` is the presentation boundary after `UiScene`. It is available with the `gpu` feature and does not require `hosted`, winit or an OS window. The device, frames and submission stay under the host's same `GpuContext` / `FrameContext`, and every UI draw still uses `SceneWgpuPainter`.
+`nana-ui-renderer::output` (re-exported as `nana_ui::output` under the `gpu` feature) is the presentation boundary after `UiScene` and does not require `nana-ui-host-desktop` (`hosted`), winit or an OS window. The device, frames and submission stay under the host's same `GpuContext` / `FrameContext`, and every UI draw still uses `SceneWgpuPainter`.
 
 Ordinary window-only presentation keeps painting directly into the Surface target the host acquired. Adding compatible consumers shares one persistent canonical output; incompatible size, pixel density, text antialiasing, alpha or color contracts form separate draw groups. The framework has no implicit CPU readback/upload fallback, and enabling output adds no target texture, pass, copy or submit to an ordinary window.
 
@@ -24,7 +24,7 @@ let completed = driver.sample(consumer_id)?;
 
 `render_document` returns the Runtime flush result and does not guarantee GPU submission. If `driver.work().output_deferred` is greater than zero, the host should retry presentation later; `render_scene(document.scene(), ...)` retries the same Scene without repeating business mutations. `poll` alone does not submit skipped production frames. `render_scene`'s return value reports each group as `Submitted`, `Reused` or `Deferred`.
 
-All incompatible groups share one `SceneWgpuPainter` inside the driver and record into the same frame. Each group's target state, uniforms and instance buffers are its own, and the shared glyph atlas uploads in recording order (see [Live GPU content](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md)); removing a group reclaims its targets and the pipeline sets no longer used. A `PresentationDriver` is pinned to the `GpuContext` generation it was created on: `configure` rejects consumers from another generation and keeps the old plan, `render_scene` returns an error and submits nothing after device loss, and the host creates a new driver when it moves to a new generation.
+All incompatible groups share one `SceneWgpuPainter` inside the driver and record into the same frame. Each group's target state, uniforms and instance buffers are its own, and the shared glyph atlas uploads in recording order (see [Live GPU content](/reference/gpu)); removing a group reclaims its targets and the pipeline sets no longer used. A `PresentationDriver` is pinned to the `GpuContext` generation it was created on: `configure` rejects consumers from another generation and keeps the old plan, `render_scene` returns an error and submits nothing after device loss, and the host creates a new driver when it moves to a new generation.
 
 A windowless host can inject the same policy-gated HTTP(S) image transport a window uses with `set_resource_fetch_host`, and have asynchronous image completion wake its own scheduler with `set_image_update_waker`; install the waker before the first frame. Switching or clearing the fetch host cancels unfinished requests on the old egress, and old caches are never used across hosts.
 
@@ -84,7 +84,7 @@ for _ in 0..frames {
 
 The contract test (`output::driver_tests::presentation_time`, #322) runs this order with no window Surface and no encoder over a free layer, an isolated group filter and a time-sampled resource: with no aligned frame the call fails explicitly; a frame 15 ms off aligns under a 40 ms step; the next step swaps the frame and the group filter darkens at the new time.
 
-The original `ApplicationState` / `RuntimeApplication` / `RuntimeProgramContext` remain the compatibility entry for window applications. A windowless application is driven by `RuntimeDocument` + `PresentationDriver`; `EmbeddedRuntime`, which still depends on a winit window, is not this entry.
+The original `ApplicationState` / `RuntimeApplication` (in `nana-ui-host-desktop`) and `RuntimeProgramContext` (in `nana-ui-renderer`) remain the compatibility entry for window applications. A windowless application is driven by `nana-ui-headless::RuntimeDocument` + `nana-ui-renderer::output::PresentationDriver`; `nana-ui-host-desktop::EmbeddedRuntime`, which still depends on a winit window, is not this entry.
 
 ## Retained resources, versions and leases
 
@@ -202,7 +202,7 @@ The window path likewise keeps its production cache by the producer signatures a
 The seven real GPU fixtures are `output-static`, `output-multi`, `output-nested`, `output-conversion`, `output-slow`, `output-recovery` and `output-incompatible` (the SDR group and its float working group share one painter with one submit per frame and report the shared painter's texel bytes as `painter_resources`); `output-direct` is signed off separately by the real native Window/Surface probe. That probe also runs attach/detach, compatible and incompatible output, resize and the hidden/static phases. A headless target must not pose as a direct Surface, and resize recovery must not pose as real device loss.
 
 ```bash
-cargo test --locked -p nana-ui --features hosted,bundled-fonts --lib output:: -- --test-threads=1
+cargo test --locked -p nana-ui-renderer --features bundled-fonts --lib output:: -- --test-threads=1
 cargo run --release --locked -p nana-ui --features gpu --bin nana-output-benchmark -- --output target/performance/output/live.json
 cargo run --release --locked -p nana-ui --example presentation-output-probe --features hosted,bundled-fonts -- --output target/performance/output/window.json
 python3 perf/runners/nana/run.py --scenario output-direct --from-report target/performance/output/window.json --output target/performance/output/direct.json
@@ -228,4 +228,4 @@ Normal observe/query updates in-memory values and metrics only and emits no per-
 
 ## See also
 
-- [Live GPU content](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md) · [Window](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md) · [Architecture contracts](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/architecture.md) · [Issue #242 delivery record](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/issue242-delivery.md) · [GPU and frame lifecycle](/learn/gpu-frame)
+- [Live GPU content](/reference/gpu) · [Window](/reference/window) · [Architecture contracts](/reference/architecture) · [Issue #242 delivery record](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/issue242-delivery.md) · [GPU and frame lifecycle](/learn/gpu-frame)

@@ -50,14 +50,11 @@ fn children_reaching_affected(
     plan: &ContainerPlan,
     scope: &ScopeContext<'_>,
 ) -> Vec<u32> {
-    let mut indices = plan.affected_entries(scope);
-    indices.extend(
-        scope
-            .reach
-            .children(container)
-            .iter()
-            .filter_map(|&child| plan.entry_index(child)),
-    );
+    let affected = scope.affected_children(container);
+    let reaching = scope.reach.children(container);
+    let mut indices = Vec::with_capacity(affected.len() + reaching.len());
+    plan.extend_affected_entries(affected, &mut indices);
+    indices.extend(reaching.iter().filter_map(|&child| plan.entry_index(child)));
     indices.sort_unstable();
     indices.dedup();
     indices
@@ -135,6 +132,7 @@ fn inherited_tracks(
 /// move a child without resizing it -- `margin`, `align_self`, `order`,
 /// `flex_grow` all change the placement while the intrinsic stays put.
 fn check_plan_children(
+    container: StableNodeId,
     plan: &ContainerPlan,
     viewport: LayoutViewport,
     nodes: &mut LayoutInputMap<'_>,
@@ -142,7 +140,7 @@ fn check_plan_children(
     scope: &ScopeContext<'_>,
 ) -> Result<PlanCheck, UiWorldError> {
     let mut first_changed: Option<usize> = None;
-    for index in plan.affected_entries(scope) {
+    for index in plan.affected_entries(container, scope) {
         let index = index as usize;
         let entry = plan.entries[index].clone();
         let child = entry.child;
@@ -295,6 +293,7 @@ impl RunChild {
 /// container relayout.
 #[allow(clippy::too_many_arguments)]
 fn replay_sequential_suffix(
+    container: StableNodeId,
     plan: &ContainerPlan,
     from: usize,
     content: Size,
@@ -308,28 +307,33 @@ fn replay_sequential_suffix(
         .entries
         .get(from)
         .map_or(0.0, |entry| entry.cursor_before);
-    let run: Vec<RunChild> = plan.entries[from..].iter().map(RunChild::planned).collect();
-    let Some(replayed) = replay_sequential_run(
-        plan, cursor, run, content, viewport, nodes, intrinsic, descend, scope,
-    )?
-    else {
+    // Stream directly into the patch. Neither the run nor a second copy
+    // of its output needs to live alongside these rows.
+    let run = plan.entries[from..].iter().map(RunChild::planned);
+    let mut rows = Vec::with_capacity(run.len());
+    if !replay_sequential_run(
+        container,
+        plan,
+        cursor,
+        run,
+        content,
+        viewport,
+        nodes,
+        intrinsic,
+        descend,
+        scope,
+        |entry| rows.push(((from + rows.len()) as u32, entry)),
+    )? {
         return Ok(None);
-    };
-    let shifted = shift_reversed_prefix(plan, from, content, descend);
-    // The plan stays the previous pass's; what moved is a patch the pass
-    // commits, and a bail-out above leaves nothing.
-    let mut rows = Vec::with_capacity(shifted.len() + replayed.len());
-    rows.extend(shifted.into_iter().map(|(index, origin)| {
+    }
+    // Keep descent order (suffix, then prefix) and patch order (ascending).
+    let suffix_len = rows.len();
+    shift_reversed_prefix(plan, from, content, descend, |index, origin| {
         let mut entry = plan.entries[index].clone();
         entry.origin = origin;
-        (index as u32, entry)
-    }));
-    rows.extend(
-        replayed
-            .into_iter()
-            .enumerate()
-            .map(|(offset, entry)| ((from + offset) as u32, entry)),
-    );
+        rows.push((index as u32, entry));
+    });
+    rows.rotate_left(suffix_len);
     Ok(Some(PlanPatch {
         rows,
         placed_main: Some(main_extent(content, plan.main_direction)),
@@ -337,9 +341,10 @@ fn replay_sequential_suffix(
 }
 
 /// Give `run`, children of a sequential container in placement order, their
-/// boxes from `cursor` on, and return what the plan records for each. The
+/// boxes from `cursor` on, and emit what the plan records for each. The
 /// children whose subtrees have to be placed again go to `descend`, entered
-/// once this frame is gone; on a refusal what it pushed is taken back.
+/// once this frame is gone. On refusal, undo those pushes. The caller
+/// discards its private, unpublished output.
 ///
 /// This is the one place that reproduces the container's per-child arithmetic
 /// rather than calling into the placement loop, so it is deliberately narrow:
@@ -349,24 +354,26 @@ fn replay_sequential_suffix(
 /// flow-relative — the cursor and each child's leading margin are read from
 /// the start edge — and turns a reversed axis onto the page the same way.
 /// Anything this function meets that it cannot express, it refuses by
-/// returning `None`.
+/// returning `false`.
 #[allow(clippy::too_many_arguments)]
 fn replay_sequential_run(
+    container: StableNodeId,
     plan: &ContainerPlan,
     cursor: f32,
-    run: Vec<RunChild>,
+    run: impl Iterator<Item = RunChild>,
     content: Size,
     viewport: LayoutViewport,
     nodes: &mut LayoutInputMap<'_>,
     intrinsic: &mut PassIntrinsicCache,
     descend: &mut Vec<Descend>,
     scope: &ScopeContext<'_>,
-) -> Result<Option<Vec<PlannedChild>>, UiWorldError> {
+    emit: impl FnMut(PlannedChild),
+) -> Result<bool, UiWorldError> {
     let pushed = descend.len();
     let replayed = replay_sequential_children(
-        plan, cursor, run, content, viewport, nodes, intrinsic, descend, scope,
+        container, plan, cursor, run, content, viewport, nodes, intrinsic, descend, scope, emit,
     )?;
-    if replayed.is_none() {
+    if !replayed {
         descend.truncate(pushed);
     }
     Ok(replayed)
@@ -375,16 +382,18 @@ fn replay_sequential_run(
 /// [`replay_sequential_run`] before a refusal takes back what it pushed.
 #[allow(clippy::too_many_arguments)]
 fn replay_sequential_children(
+    container: StableNodeId,
     plan: &ContainerPlan,
     mut cursor: f32,
-    run: Vec<RunChild>,
+    run: impl Iterator<Item = RunChild>,
     content: Size,
     viewport: LayoutViewport,
     nodes: &mut LayoutInputMap<'_>,
     intrinsic: &mut PassIntrinsicCache,
     descend: &mut Vec<Descend>,
     scope: &ScopeContext<'_>,
-) -> Result<Option<Vec<PlannedChild>>, UiWorldError> {
+    mut emit: impl FnMut(PlannedChild),
+) -> Result<bool, UiWorldError> {
     let direction = plan.main_direction;
     let writing = plan.writing;
     let container_align = plan.style.child_align_items();
@@ -393,24 +402,56 @@ fn replay_sequential_children(
     // axis that is where the far edge, and every origin, is measured from.
     let full_main = main_extent(content, direction);
     let (main_reversed, cross_reversed) = (plan.main_reversed, plan.cross_reversed);
-    let mut replayed: Vec<PlannedChild> = Vec::with_capacity(run.len());
+    struct ReplayStyle {
+        style: Arc<LayoutStyle>,
+        align: AlignSpec,
+        fonts: nana_ui_core::FontSizeContext,
+        margin: nana_ui_core::PaddingSpec,
+        relative: [f32; 2],
+        padding: nana_ui_core::PaddingSpec,
+    }
+    let mut style_cache: Option<ReplayStyle> = None;
+    let mut origin_events: Vec<(StableNodeId, bool)> = Vec::new();
+    let mut origin_runs: Vec<OriginRun> = Vec::new();
+    let mut pending_run: Option<([f32; 2], Vec<StableNodeId>)> = None;
+    // A two- or three-member suffix is cheaper on the established
+    // per-record path; sharing pays for the retained range cache and handle
+    // bookkeeping from four members onward.
+    const MIN_SHARED_ORIGIN_RUN: usize = 4;
+    let mut flush_run = |pending: &mut Option<([f32; 2], Vec<StableNodeId>)>| {
+        if let Some((delta, members)) = pending.take()
+            && members.len() >= MIN_SHARED_ORIGIN_RUN
+        {
+            origin_runs.push(OriginRun {
+                id: 0,
+                container,
+                members: members.into(),
+                delta,
+            });
+        }
+    };
 
     for RunChild { child, planned } in run {
         // Outside the closure nothing can have moved, so reuse the cached
         // measurement; inside it, both were already refreshed by the check.
         // A child that arrived has neither.
-        let (style_arc, child_intrinsic) = match planned {
+        let (style_arc, child_intrinsic, style_changed) = match planned {
             Some((cached_style, cached_intrinsic)) if !scope.measure.contains(&child) => {
                 if scope.affected.contains(&child) {
-                    let style = nodes.style(child).unwrap_or(cached_style);
-                    (style, cached_intrinsic)
+                    match nodes.style(child) {
+                        Some(current) => {
+                            let changed = !Arc::ptr_eq(&current, &cached_style);
+                            (current, cached_intrinsic, changed)
+                        }
+                        None => (cached_style, cached_intrinsic, false),
+                    }
                 } else {
-                    (cached_style, cached_intrinsic)
+                    (cached_style, cached_intrinsic, false)
                 }
             }
             _ => {
                 let Some(style) = nodes.style(child) else {
-                    return Ok(None);
+                    return Ok(false);
                 };
                 let measured = intrinsic_size_scoped(
                     child,
@@ -422,50 +463,68 @@ fn replay_sequential_children(
                     intrinsic,
                     Some(scope),
                 )?;
-                (style, measured)
+                (style, measured, true)
             }
         };
         let child_style = style_arc.as_ref();
-        // Leaving the flow (or being omitted) changes sibling coupling the
-        // suffix arithmetic does not model. The caller lays the container out
-        // again, still inside this formatting context.
-        if crate::layout_node::leaves_parent_flow(Some(&plan.style), child_style)
-            || child_style.omits_box()
+        if style_cache
+            .as_ref()
+            .is_none_or(|cached| !Arc::ptr_eq(&cached.style, &style_arc))
         {
-            return Ok(None);
+            // Leaving the flow (or being omitted) changes sibling coupling the
+            // suffix arithmetic does not model. The caller lays the container out
+            // again, still inside this formatting context.
+            if crate::layout_node::leaves_parent_flow(Some(&plan.style), child_style)
+                || child_style.omits_box()
+                || child_style.margin_auto_left()
+                || child_style.margin_auto_right()
+                || child_style.margin_auto_top()
+                || child_style.margin_auto_bottom()
+                || child_style.flex_grow.unwrap_or(0.0) > 0.0
+                || child_style.flex_shrink.unwrap_or(0.0) > 0.0
+            {
+                return Ok(false);
+            }
+            let align = child_style.resolved_align_self(container_align);
+            if !matches!(align, AlignSpec::Start | AlignSpec::Stretch) {
+                return Ok(false);
+            }
+            let fonts = fonts_of(child_style, plan.child_font_px);
+            let containing_inline = writing.inline_size(plan.content.width, plan.content.height);
+            let margin = child_style.resolved_margin_against_fonts(
+                Some(containing_inline),
+                viewport.lengths(),
+                fonts,
+            );
+            let (relative_x, relative_y) = child_style.relative_offset_against_fonts(
+                Some(plan.content.width),
+                Some(plan.content.height),
+                viewport.lengths(),
+                fonts,
+            );
+            let padding = child_style.resolved_padding_against_fonts(
+                Some(containing_inline),
+                viewport.lengths(),
+                fonts,
+            );
+            style_cache = Some(ReplayStyle {
+                style: Arc::clone(&style_arc),
+                align,
+                fonts,
+                margin,
+                relative: [relative_x, relative_y],
+                padding,
+            });
         }
-        // Any auto margin couples child placement to free space distribution,
-        // which sequential replay does not recompute; fall back to full layout.
-        if child_style.margin_auto_left()
-            || child_style.margin_auto_right()
-            || child_style.margin_auto_top()
-            || child_style.margin_auto_bottom()
-        {
-            return Ok(None);
-        }
-        let align = child_style.resolved_align_self(container_align);
-        if !matches!(align, AlignSpec::Start | AlignSpec::Stretch) {
-            return Ok(None);
-        }
-        // The replay hands every child its intrinsic main size, which is only
-        // the used size while nothing redistributes free space. A child that
-        // opts into growing or shrinking does, so refuse it here -- an edit can
-        // introduce either one on a child that had neither when the plan was
-        // recorded.
-        if child_style.flex_grow.unwrap_or(0.0) > 0.0
-            || child_style.flex_shrink.unwrap_or(0.0) > 0.0
-        {
-            return Ok(None);
-        }
-        let child_fonts = fonts_of(child_style, plan.child_font_px);
-        let margin = child_style.resolved_margin_against_fonts(
-            Some(writing.inline_size(plan.content.width, plan.content.height)),
-            child_fonts,
-        );
+        let cached = style_cache.as_ref().expect("replay style was resolved");
+        let align = cached.align;
+        let child_fonts = cached.fonts;
+        let margin = cached.margin;
         let mut child_size = child_intrinsic;
         if align == AlignSpec::Stretch && {
-            let natural_ratio = has_natural_ratio(nodes.world, child);
-            !cross_axis_is_definite(child_style, direction, natural_ratio)
+            let definite = cross_axis_is_definite(child_style, direction, false);
+            let natural_ratio = !definite && has_natural_ratio(nodes.world, child);
+            !(definite || cross_axis_is_definite(child_style, direction, natural_ratio))
                 && !block_keeps_content_size(&plan.style, writing, child_style, natural_ratio)
         } {
             let cross_available = container_cross - cross_margin(margin, direction);
@@ -513,16 +572,56 @@ fn replay_sequential_children(
         };
         let cursor_before = cursor;
         cursor += main_extent(child_size, direction) + main_lead + main_trail + plan.gap;
-        if !subtree_unchanged(
+        let change = super::input_map::replay_subtree_change(
             child,
             child_origin,
             child_size,
-            plan.content,
+            cached.relative,
+            cached.padding,
+            style_changed,
             child_style,
-            child_fonts,
-            writing,
-            Some(scope),
-        ) {
+            nodes,
+            scope,
+        );
+        if change != super::input_map::SubtreeChange::Unchanged {
+            origin_events.push((child, change == super::input_map::SubtreeChange::MovedOnly));
+        }
+        if change == super::input_map::SubtreeChange::MovedOnly {
+            let cached_box = scope
+                .retained
+                .boxes
+                .get(&child)
+                .expect("a moved-only child has a retained box");
+            let next = [
+                child_origin.x + cached.relative[0],
+                child_origin.y + cached.relative[1],
+            ];
+            let delta = [next[0] - cached_box.x, next[1] - cached_box.y];
+            let exact = (cached_box.x + delta[0]).to_bits() == next[0].to_bits()
+                && (cached_box.y + delta[1]).to_bits() == next[1].to_bits();
+            if exact
+                && nodes.world.layout_frame(child) == Some(crate::LayoutFrame::Parent)
+                && nodes.world.parent_id(child) == Some(container)
+            {
+                match pending_run.as_mut() {
+                    Some((grouped, members))
+                        if grouped.map(f32::to_bits) == delta.map(f32::to_bits) =>
+                    {
+                        members.push(child);
+                    }
+                    Some(_) => {
+                        flush_run(&mut pending_run);
+                        pending_run = Some((delta, vec![child]));
+                    }
+                    None => pending_run = Some((delta, vec![child])),
+                }
+            } else {
+                flush_run(&mut pending_run);
+            }
+        } else {
+            flush_run(&mut pending_run);
+        }
+        if change != super::input_map::SubtreeChange::Unchanged {
             descend.push(Descend {
                 child,
                 origin: child_origin,
@@ -531,7 +630,7 @@ fn replay_sequential_children(
                 inherited: None,
             });
         }
-        replayed.push(PlannedChild {
+        emit(PlannedChild {
             child,
             style: style_arc,
             intrinsic: child_intrinsic,
@@ -544,7 +643,16 @@ fn replay_sequential_children(
             baseline: PackedOptF32::NONE,
         });
     }
-    Ok(Some(replayed))
+    flush_run(&mut pending_run);
+    for (child, moved_only) in origin_events {
+        if moved_only {
+            intrinsic.origin_only_nodes.insert(child);
+        } else {
+            intrinsic.origin_only_nodes.remove(&child);
+        }
+    }
+    intrinsic.origin_runs.extend(origin_runs);
+    Ok(true)
 }
 
 /// A child's main margins in the order its axis reads them: the leading one
@@ -577,7 +685,8 @@ fn shift_reversed_prefix(
     from: usize,
     content: Size,
     descend: &mut Vec<Descend>,
-) -> Vec<(usize, Point)> {
+    mut emit: impl FnMut(usize, Point),
+) {
     let direction = plan.main_direction;
     let shift = if plan.main_reversed {
         main_extent(content, direction) - plan.placed_main
@@ -585,32 +694,23 @@ fn shift_reversed_prefix(
         0.0
     };
     if shift == 0.0 {
-        return Vec::new();
+        return;
     }
-    let prefix: Vec<(usize, StableNodeId, Point, Size)> = plan.entries[..from]
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let mut origin = entry.origin;
-            match direction {
-                FlexDirection::Row => origin.x += shift,
-                FlexDirection::Column => origin.y += shift,
-            }
-            (index, entry.child, origin, entry.size)
-        })
-        .collect();
-    let mut shifted = Vec::with_capacity(prefix.len());
-    for (index, child, origin, size) in prefix {
+    for (index, entry) in plan.entries[..from].iter().enumerate() {
+        let mut origin = entry.origin;
+        match direction {
+            FlexDirection::Row => origin.x += shift,
+            FlexDirection::Column => origin.y += shift,
+        }
         descend.push(Descend {
-            child,
+            child: entry.child,
             origin,
-            size,
+            size: entry.size,
             containing: plan.content,
             inherited: None,
         });
-        shifted.push((index, origin));
+        emit(index, origin);
     }
-    shifted
 }
 
 /// The entry of the nearest child in flow among `beside`, the children next
@@ -650,6 +750,7 @@ fn nearest_entry(
 /// container out again.
 #[allow(clippy::too_many_arguments)]
 fn replay_child_list_edit(
+    container: StableNodeId,
     plan: &ContainerPlan,
     children: &Arc<Vec<StableNodeId>>,
     edit: ChildListEdit,
@@ -724,7 +825,7 @@ fn replay_child_list_edit(
         reads_cross |= reads_container_size(&style, direction);
         arrivals.push(child);
     }
-    let (from, cursor, run, prefix) = {
+    let (from, cursor, run) = {
         let entries = &plan.entries;
         // Entries run in placement order. A stable sort by `order` keeps the
         // children that set none in document order, next to each other, so
@@ -752,6 +853,7 @@ fn replay_child_list_edit(
                         plan.writing
                             .inline_size(plan.content.width, plan.content.height),
                     ),
+                    viewport.lengths(),
                     fonts_of(&last.style, plan.child_font_px),
                 );
                 let (lead, trail) = main_margins(margin, direction, plan.main_reversed);
@@ -760,31 +862,38 @@ fn replay_child_list_edit(
                 cursor
             }),
         };
-        let run: Vec<RunChild> = entries[from..at]
+        let run = entries[from..at]
             .iter()
             .map(RunChild::planned)
             .chain(arrivals.iter().map(|&child| RunChild {
                 child,
                 planned: None,
             }))
-            .chain(entries[at + left.len()..].iter().map(RunChild::planned))
-            .collect();
-        (from, cursor, run, entries[..from].to_vec())
+            .chain(entries[at + left.len()..].iter().map(RunChild::planned));
+        (from, cursor, run)
     };
     // An omitted arrival gets no slot; a box it kept from before collapses.
     retire_omitted_children(edit.arrivals(children), nodes, output, scope);
-    let Some(replayed) = replay_sequential_run(
-        plan, cursor, run, content, viewport, nodes, intrinsic, descend, scope,
-    )?
-    else {
+    let mut entries = Vec::with_capacity(plan.entries.len() - left.len() + arrivals.len());
+    entries.extend_from_slice(&plan.entries[..from]);
+    if !replay_sequential_run(
+        container,
+        plan,
+        cursor,
+        run,
+        content,
+        viewport,
+        nodes,
+        intrinsic,
+        descend,
+        scope,
+        |entry| entries.push(entry),
+    )? {
         return Ok(None);
-    };
-    let shifted = shift_reversed_prefix(plan, from, content, descend);
-    let mut entries = prefix;
-    for (index, origin) in shifted {
-        entries[index].origin = origin;
     }
-    entries.extend(replayed);
+    shift_reversed_prefix(plan, from, content, descend, |index, origin| {
+        entries[index].origin = origin;
+    });
     // The children before the edit keep their index, the ones after it move
     // by the arrivals less the children that left, and the arrivals take
     // the indices in between. Still sorted by child but for the arrivals,
@@ -841,6 +950,7 @@ fn replay_child_list_edit(
         cross_independent: plan.cross_independent && !reads_cross,
         main_dependent: plan.main_dependent,
         overlay: plan.overlay.clone(),
+        scrollbar_reserve_budget: plan.scrollbar_reserve_budget,
     }))
 }
 
@@ -965,6 +1075,7 @@ fn replay_wrapped_flex_line(
                 .map(|child_style| {
                     child_style.resolved_margin_against_fonts(
                         Some(edge_base),
+                        viewport.lengths(),
                         fonts_of(child_style.as_ref(), plan.child_font_px),
                     )
                 })
@@ -1316,14 +1427,19 @@ fn place_level(
                     scope,
                 )
             {
-                intrinsic.note_moved_subtree_kept();
-                #[cfg(any(test, feature = "layout-verify"))]
-                super::verify::note_kept_subtree(id);
-                return Ok(());
+                intrinsic.origin_only_nodes.insert(id);
+                // A box with no children has no walk to save. Its body still
+                // runs; what a move of it leaves alone is as sure.
+                if !head.facts.children.is_empty() {
+                    intrinsic.note_moved_subtree_kept();
+                    #[cfg(any(test, feature = "layout-verify"))]
+                    super::verify::note_kept_subtree(id);
+                    return Ok(());
+                }
             }
             // A leaf has no subtree to wait: placing it here descends no
             // further.
-            let leaf = head.facts.children.is_empty() && head.facts.modal.is_none();
+            let leaf = head.facts.children.is_empty() && !head.facts.has_overlay_slots;
             // A boundary an earlier pass deferred, reached again: placed
             // from this pass's inputs, and through the queue, which may defer
             // it again.
@@ -1430,7 +1546,7 @@ fn keeps_moved_subtree(
     let Some(scope) = scope else {
         return false;
     };
-    if facts.children.is_empty() || facts.modal.is_some() {
+    if facts.has_overlay_slots {
         return false;
     }
     // Affected only to be placed again: reached by an edge from its parent
@@ -1471,6 +1587,7 @@ fn keeps_moved_subtree(
                 .containing_writing
                 .inline_size(containing.width, containing.height),
         ),
+        nodes.viewport.lengths(),
         fonts,
     );
     if scope.retained.used_padding_of(id) != Some(padding) {
@@ -1764,7 +1881,10 @@ fn place_node_head<'a>(
         children: node.children,
         writing: node.writing,
         containing_writing: node.containing_writing,
-        modal: nodes.world.modal_layout_input(id).map(Box::new),
+        has_overlay_slots: nodes
+            .world
+            .widget_visual_ref(id)
+            .is_some_and(|w| w.is(crate::VisualRole::HAS_OVERLAY_SLOTS)),
     };
     let style_arc = facts.style.shared();
     // Explicit boundaries and native atomic entries need a saved placement for independent reflow.
@@ -1797,8 +1917,12 @@ fn place_node_head<'a>(
         return Ok(None);
     }
     let fonts = fonts_of(style, parent_font_px);
-    let (relative_x, relative_y) =
-        style.relative_offset_against_fonts(Some(containing.width), Some(containing.height), fonts);
+    let (relative_x, relative_y) = style.relative_offset_against_fonts(
+        Some(containing.width),
+        Some(containing.height),
+        nodes.viewport.lengths(),
+        fonts,
+    );
     let origin = Point {
         x: origin.x + relative_x,
         y: origin.y + relative_y,
@@ -1833,7 +1957,7 @@ struct NodeFacts<'a> {
     /// its ancestors when it declares none of its own, and its parent's.
     writing: nana_ui_core::WritingContext,
     containing_writing: nana_ui_core::WritingContext,
-    modal: Option<Box<crate::ModalLayoutInput>>,
+    has_overlay_slots: bool,
 }
 
 /// Everything a level does once its own box is written: lay out and place
@@ -1863,7 +1987,10 @@ fn place_node_body<'a>(
                 children: node.children,
                 writing: node.writing,
                 containing_writing: node.containing_writing,
-                modal: nodes.world.modal_layout_input(id).map(Box::new),
+                has_overlay_slots: nodes
+                    .world
+                    .widget_visual_ref(id)
+                    .is_some_and(|w| w.is(crate::VisualRole::HAS_OVERLAY_SLOTS)),
             }
         }
     };
@@ -1872,7 +1999,7 @@ fn place_node_body<'a>(
         children: child_ids,
         writing,
         containing_writing,
-        modal,
+        has_overlay_slots,
     } = facts;
     let style = style_arc.as_ref();
     let fonts = fonts_of(style, parent_font_px);
@@ -1883,7 +2010,8 @@ fn place_node_body<'a>(
     let origin = Point::ZERO;
 
     let containing_inline = containing_writing.inline_size(containing.width, containing.height);
-    let padding = style.resolved_padding_against_fonts(Some(containing_inline), fonts);
+    let padding =
+        style.resolved_padding_against_fonts(Some(containing_inline), viewport.lengths(), fonts);
     // A box its line shrank closes its own padding up first (Issue #212).
     let padding = intrinsic.dynamic.resolve_padding(
         id,
@@ -1902,15 +2030,14 @@ fn place_node_body<'a>(
         nodes.cleared_padding.insert(id);
     }
 
-    if let Some(modal) = modal.as_ref() {
+    if has_overlay_slots {
         let context = establish_context(id, style, child_ids, nodes);
         debug_assert_eq!(context.kind, crate::FormattingContextKind::Overlay);
         nodes.contexts.insert(id, context.kind);
-        place_modal_children(
+        place_overlay_slots(
             id,
             origin,
             size,
-            modal,
             viewport,
             child_font_px,
             nodes,
@@ -2015,26 +2142,15 @@ fn place_node_body<'a>(
         }
     }
 
-    let ChildrenLayout {
-        descend,
-        positioned,
-        plan_entries,
-        gap,
-        plan_sequential,
-        cross_independent,
-        main_dependent,
-        direction,
-        main_reversed,
-        cross_reversed,
-        recorded_grid,
-        #[cfg(feature = "benchmark")]
-        mut child_phase,
-    } = lay_out_children(
+    let reserve_budget = nodes.world.vertical_scrollbar_reserve(id, style);
+    let effective_reserve = (reserve_budget - padding.right).max(0.0);
+    let mut layout_content = content;
+    let mut children = lay_out_children(
         id,
         style_arc.arc(),
         child_ids,
         content_origin,
-        content,
+        layout_content,
         writing,
         fonts,
         child_font_px,
@@ -2046,6 +2162,46 @@ fn place_node_body<'a>(
         output,
         scope,
     )?;
+    if effective_reserve > 0.0 && children.content_bottom > size.height {
+        let reserved_width = (content.width - effective_reserve).max(0.0);
+        if (reserved_width - layout_content.width).abs() > 0.01 {
+            nodes.scratch.give_descend(children.descend);
+            layout_content.width = reserved_width;
+            children = lay_out_children(
+                id,
+                style_arc.arc(),
+                child_ids,
+                content_origin,
+                layout_content,
+                writing,
+                fonts,
+                child_font_px,
+                viewport,
+                false,
+                inherited,
+                nodes,
+                intrinsic,
+                output,
+                scope,
+            )?;
+        }
+    }
+    let ChildrenLayout {
+        descend,
+        positioned,
+        plan_entries,
+        gap,
+        content_bottom: _,
+        plan_sequential,
+        cross_independent,
+        main_dependent,
+        direction,
+        main_reversed,
+        cross_reversed,
+        recorded_grid,
+        #[cfg(feature = "benchmark")]
+        mut child_phase,
+    } = children;
     place_descendants(
         descend,
         viewport,
@@ -2077,19 +2233,20 @@ fn place_node_body<'a>(
                 viewport,
                 style: style_arc.to_arc(),
                 children: Arc::clone(child_ids),
-                content,
+                content: layout_content,
                 child_font_px,
-                child_available: content,
+                child_available: layout_content,
                 main_direction: direction,
                 writing,
                 main_reversed,
                 cross_reversed,
                 entries,
-                placed_main: main_extent(content, direction),
+                placed_main: main_extent(layout_content, direction),
                 grid: recorded_grid,
                 cross_independent,
                 main_dependent,
                 overlay: Vec::new(),
+                scrollbar_reserve_budget: (reserve_budget > 0.0).then_some(reserve_budget),
             },
         );
     }
@@ -2121,7 +2278,7 @@ fn place_node_body<'a>(
         if let Some(entry) = place_positioned_child(
             child,
             content_origin,
-            content,
+            layout_content,
             viewport,
             child_font_px,
             writing,
@@ -2307,6 +2464,11 @@ fn place_edited_child_list(
     let Some(plan) = scope.retained.container_plans.get(&id) else {
         return Ok(None);
     };
+    if plan.scrollbar_reserve_budget.is_some()
+        || nodes.world.vertical_scrollbar_reserve(id, style_arc) > 0.0
+    {
+        return Ok(None);
+    }
     if !(plan.sequential
         && !Arc::ptr_eq(&plan.children, child_ids)
         && plan.can_reuse_flow(
@@ -2326,7 +2488,7 @@ fn place_edited_child_list(
     }
     let edit = ChildListEdit::between(&plan.children, child_ids);
     let changed_from = if plan.flow_membership_holds(id, Some(&edit), scope, nodes) {
-        match check_plan_children(plan, viewport, nodes, intrinsic, scope)? {
+        match check_plan_children(id, plan, viewport, nodes, intrinsic, scope)? {
             PlanCheck::Stale => None,
             PlanCheck::Unchanged => Some(plan.child_count()),
             PlanCheck::ChangedFrom(index) => Some(index),
@@ -2339,6 +2501,7 @@ fn place_edited_child_list(
     };
     let mut descend = nodes.scratch.descend();
     let edited = replay_child_list_edit(
+        id,
         plan,
         child_ids,
         edit,
@@ -2411,7 +2574,16 @@ fn place_from_plan(
     let far_edge_moved = plan.sequential
         && plan.main_reversed
         && main_extent(content, plan.main_direction).to_bits() != plan.placed_main.to_bits();
-    let check = check_plan_children(plan, viewport, nodes, intrinsic, scope)?;
+    let reserve_budget = nodes.world.vertical_scrollbar_reserve(id, style_arc);
+    let current_reserve_budget = (reserve_budget > 0.0).then_some(reserve_budget);
+    let check = check_plan_children(id, plan, viewport, nodes, intrinsic, scope)?;
+    if (plan.scrollbar_reserve_budget.is_some() || current_reserve_budget.is_some())
+        && (!matches!(check, PlanCheck::Unchanged)
+            || plan.size != size
+            || plan.scrollbar_reserve_budget != current_reserve_budget)
+    {
+        return Ok(None);
+    }
     let check = match check {
         PlanCheck::Unchanged if far_edge_moved => PlanCheck::ChangedFrom(plan.child_count()),
         check => check,
@@ -2443,6 +2615,7 @@ fn place_from_plan(
         // it cannot have moved, so a sequential container replays only from
         // there; a tail edit shifts nothing and costs O(1).
         PlanCheck::ChangedFrom(from) if plan.sequential => replay_sequential_suffix(
+            id,
             plan,
             from,
             content,
@@ -2539,6 +2712,7 @@ struct ChildrenLayout {
     positioned: Vec<StableNodeId>,
     plan_entries: Option<Vec<PlannedChild>>,
     gap: f32,
+    content_bottom: f32,
     plan_sequential: bool,
     cross_independent: bool,
     main_dependent: bool,
@@ -2616,8 +2790,8 @@ fn lay_out_children(
         positioned.reverse();
     }
     let parent_box = gap_containing_block(style, content);
-    let mut gap = style.main_gap_against_fonts(direction, parent_box, fonts);
-    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, fonts);
+    let mut gap = style.main_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
+    let cross_gap = style.cross_gap_against_fonts(direction, parent_box, viewport.lengths(), fonts);
     // A new child list that moved only the main extent of the content box:
     // a child the container kept keeps the size its last plan recorded, as
     // when the container's main size moves. A line aligned by baselines
@@ -2730,6 +2904,7 @@ fn lay_out_children(
     }
 
     let mut recorded_grid = None;
+    let mut content_bottom = 0.0_f32;
     if grid_2d {
         let mut grid = layout_grid_2d(
             style,
@@ -2766,6 +2941,20 @@ fn lay_out_children(
             plan_entries.as_mut(),
             &mut descend,
         )?;
+        content_bottom = plan_entries.as_deref().map_or_else(
+            || {
+                descend
+                    .iter()
+                    .map(|child| child.origin.y + child.size.height)
+                    .fold(0.0_f32, f32::max)
+            },
+            |entries| {
+                entries
+                    .iter()
+                    .map(|entry| entry.origin.y + entry.size.height)
+                    .fold(0.0_f32, f32::max)
+            },
+        );
     } else {
         let arranged = arrange_flow(
             id,
@@ -2793,6 +2982,10 @@ fn lay_out_children(
         let line_count = arranged.lines.len();
         let mut items = arranged.children;
         let lines = arranged.lines;
+        for item in &items {
+            content_bottom =
+                content_bottom.max(content_origin.y + item.offset.y + item.size.height);
+        }
         for item in items.drain(..) {
             let child = item.child;
             let child_style = item.style.as_ref();
@@ -2878,6 +3071,7 @@ fn lay_out_children(
         positioned,
         plan_entries,
         gap,
+        content_bottom,
         plan_sequential,
         cross_independent,
         main_dependent,
@@ -3196,6 +3390,7 @@ pub(super) fn arrange_flow<'a>(
                     .map(|style| {
                         style.resolved_margin_against_fonts(
                             Some(writing.inline_size(content.width, content.height)),
+                            viewport.lengths(),
                             fonts_of(style.as_ref(), child_font_px),
                         )
                     })
@@ -3428,6 +3623,7 @@ pub(super) fn arrange_flow<'a>(
             let child_fonts = fonts_of(child_style, child_font_px);
             let mut margin = child_style.resolved_margin_against_fonts(
                 Some(writing.inline_size(content.width, content.height)),
+                viewport.lengths(),
                 child_fonts,
             );
             let line_box_cross = if line_count > 1 {
@@ -3449,8 +3645,9 @@ pub(super) fn arrange_flow<'a>(
             // baseline whatever `align-self` says, and is not stretched.
             let on_baseline_line = line_atom_baseline.is_some() && child_style.is_inline_level();
             if align == AlignSpec::Stretch && !on_baseline_line && {
-                let natural_ratio = has_natural_ratio(nodes.world, child);
-                !cross_axis_is_definite(child_style, direction, natural_ratio)
+                let definite = cross_axis_is_definite(child_style, direction, false);
+                let natural_ratio = !definite && has_natural_ratio(nodes.world, child);
+                !(definite || cross_axis_is_definite(child_style, direction, natural_ratio))
                     && !block_keeps_content_size(style, writing, child_style, natural_ratio)
             } {
                 set_cross_extent(&mut child_size, direction, cross_available.max(0.0));
@@ -3724,7 +3921,7 @@ pub(super) fn place_positioned_child(
     if free_item_of(child, child_style, nodes).is_some() {
         return place_free_item(
             child,
-            child_style_arc,
+            child_style,
             content_origin,
             content,
             viewport,
@@ -3763,56 +3960,94 @@ pub(super) fn place_positioned_child(
         },
     };
     let child_fonts = fonts_of(child_style, child_font_px);
+    let inset = |spec, extent| {
+        LayoutStyle::resolve_inset_fonts(spec, extent, viewport.lengths(), child_fonts)
+    };
+    let left = inset(child_style.offset_left, base.width);
+    let right = inset(child_style.offset_right, base.width);
+    let top = inset(child_style.offset_top, base.height);
+    let bottom = inset(child_style.offset_bottom, base.height);
+    // Percentages read the block's inline size on every side; an `auto`
+    // side is 0 until the free space is known.
+    let margin = child_style.resolved_margin_against_fonts(
+        Some(writing.inline_size(base.width, base.height)),
+        viewport.lengths(),
+        child_fonts,
+    );
+    let static_position =
+        !fixed && ((left.is_none() && right.is_none()) || (top.is_none() && bottom.is_none()));
+    // Where the container's content box stands in the child's frame: the
+    // box's static position. Only read when an axis keeps it.
+    let static_origin = match (frame, container) {
+        (_, _) if fixed || !static_position => content_origin,
+        (crate::LayoutFrame::Parent, _) | (_, None) => content_origin,
+        (crate::LayoutFrame::Block(block), Some(container)) => {
+            content_origin_in(Some(block), container, content_origin, nodes, output, scope)
+        }
+        (crate::LayoutFrame::Page, Some(container)) => {
+            content_origin_in(None, container, content_origin, nodes, output, scope)
+        }
+    };
+    let (static_x, static_y) = if fixed {
+        (0.0, 0.0)
+    } else {
+        (
+            static_origin.x - base_origin.x,
+            static_origin.y - base_origin.y,
+        )
+    };
+    // Between two insets an axis without a size of its own takes what they
+    // and the margins leave; a CSS content keyword keeps the content's.
+    // `Shrink`, what a component without a width of its own is given, is auto.
+    let stretches = |spec: Option<LengthSpec>, start: Option<f32>, end: Option<f32>| {
+        start.is_some()
+            && end.is_some()
+            && !spec.is_some_and(|spec| {
+                spec.is_definite_declared()
+                    || (spec.is_content_sized() && spec != LengthSpec::Shrink)
+            })
+    };
+    let stretch_width = stretches(child_style.width, left, right);
+    let stretch_height = stretches(child_style.height, top, bottom);
+    // The width the block leaves the box: from its start inset, or its
+    // static position, to its end inset (CSS 2.1 §10.3.7).
+    let room = {
+        let start = left.unwrap_or(if right.is_some() { 0.0 } else { static_x });
+        let end = right.unwrap_or(0.0);
+        (base.width - start - end - margin.left - margin.right).max(0.0)
+    };
+    let measured_width = if stretch_width || child_style.shrinks_to_fit_inline() {
+        room
+    } else {
+        base.width
+    };
     // An auto height is the content's (CSS shrink-to-fit): what inside it
     // fills or takes a percentage of its height has nothing definite to
     // resolve against, rather than the containing block's height --
     // which a box that sizes the containing block (a measured virtual
     // row) would feed back into itself.
-    let auto_height = child_style
-        .height
-        .is_none_or(|height| height == LengthSpec::Auto || height.is_content_sized())
-        && !(child_style.offset_top.is_some() && child_style.offset_bottom.is_some());
-    let mut child_size = if auto_height {
-        // Its own percentage min/max height read `base`; they apply below.
-        intrinsic_size_out_of_flow(
-            child,
-            Size::new(base.width, 0.0),
-            viewport,
-            child_font_px,
-            nodes,
-            intrinsic,
-            scope,
-        )?
-    } else {
-        intrinsic_size_scoped(
-            child,
-            base,
-            None,
-            viewport,
-            child_font_px,
-            nodes,
-            intrinsic,
-            scope,
-        )?
-    };
-    let left = LayoutStyle::resolve_inset_fonts(child_style.offset_left, base.width, child_fonts);
-    let right = LayoutStyle::resolve_inset_fonts(child_style.offset_right, base.width, child_fonts);
-    let top = LayoutStyle::resolve_inset_fonts(child_style.offset_top, base.height, child_fonts);
-    let bottom =
-        LayoutStyle::resolve_inset_fonts(child_style.offset_bottom, base.height, child_fonts);
-    if let (Some(left), Some(right)) = (left, right)
-        && !child_style
-            .width
-            .is_some_and(LengthSpec::is_definite_declared)
-    {
-        child_size.width = (base.width - left - right).max(0.0);
-    }
-    if let (Some(top), Some(bottom)) = (top, bottom)
-        && !child_style
+    let auto_height = !stretch_height
+        && child_style
             .height
-            .is_some_and(LengthSpec::is_definite_declared)
-    {
-        child_size.height = (base.height - top - bottom).max(0.0);
+            .is_none_or(|height| height == LengthSpec::Auto || height.is_content_sized());
+    // Its own percentage min/max height read `base`; they apply below.
+    let mut child_size = intrinsic_size_out_of_flow(
+        child,
+        Size::new(measured_width, if auto_height { 0.0 } else { base.height }),
+        base.width,
+        viewport,
+        child_font_px,
+        nodes,
+        intrinsic,
+        scope,
+    )?;
+    if stretch_width {
+        child_size.width = room;
+    }
+    if stretch_height {
+        child_size.height =
+            (base.height - top.unwrap_or(0.0) - bottom.unwrap_or(0.0) - margin.top - margin.bottom)
+                .max(0.0);
     }
     let vp = Some((viewport.width, viewport.height));
     child_size.width = child_size.width.max(child_style.resolved_min_width_fonts(
@@ -3843,33 +4078,28 @@ pub(super) fn place_positioned_child(
     if let Some(max) = child_style.resolved_max_height_fonts(Some(base.height), vp, child_fonts) {
         child_size.height = child_size.height.min(max);
     }
-    let static_position =
-        !fixed && ((left.is_none() && right.is_none()) || (top.is_none() && bottom.is_none()));
-    // Where the container's content box stands in the child's frame: the
-    // box's static position. Only read when an axis keeps it.
-    let static_origin = match (frame, container) {
-        (_, _) if fixed || !static_position => content_origin,
-        (crate::LayoutFrame::Parent, _) | (_, None) => content_origin,
-        (crate::LayoutFrame::Block(block), Some(container)) => {
-            content_origin_in(Some(block), container, content_origin, nodes, output, scope)
-        }
-        (crate::LayoutFrame::Page, Some(container)) => {
-            content_origin_in(None, container, content_origin, nodes, output, scope)
-        }
-    };
-    let (static_x, static_y) = if fixed {
-        (0.0, 0.0)
-    } else {
-        (
-            static_origin.x - base_origin.x,
-            static_origin.y - base_origin.y,
-        )
-    };
     let inset = match child_style.anchor.as_deref().copied().filter(|_| fixed) {
         // Anchor positioning: hung from its anchor, at the size it measured,
         // by the one resolver every anchored surface shares.
         Some(anchor) => {
-            let surface = anchored_surface(anchor, child_size, viewport);
+            let mut surface = anchored_surface(anchor, child_size, viewport);
+            if anchor.cap {
+                if auto_height && surface.width < child_size.width {
+                    child_size = intrinsic_size_out_of_flow(
+                        child,
+                        Size::new(surface.width, 0.0),
+                        surface.width,
+                        viewport,
+                        child_font_px,
+                        nodes,
+                        intrinsic,
+                        scope,
+                    )?;
+                    surface = anchored_surface(anchor, child_size, viewport);
+                }
+                child_size.width = surface.width;
+                child_size.height = surface.height;
+            }
             Point {
                 x: surface.x - base_origin.x,
                 y: surface.y - base_origin.y,
@@ -3879,12 +4109,30 @@ pub(super) fn place_positioned_child(
         // the box would start in flow: the parent's content origin (CSS 2.1
         // §10.3.7). A fixed box keeps the viewport's origin there.
         None => Point {
-            x: left.unwrap_or_else(|| {
-                right.map_or(static_x, |value| base.width - value - child_size.width)
-            }),
-            y: top.unwrap_or_else(|| {
-                bottom.map_or(static_y, |value| base.height - value - child_size.height)
-            }),
+            x: positioned_axis(
+                (left, right),
+                (margin.left, margin.right),
+                (
+                    child_style.margin_auto_left(),
+                    child_style.margin_auto_right(),
+                ),
+                base.width,
+                child_size.width,
+                static_x,
+                writing.physical_axis_reversed(FlexDirection::Row),
+            ),
+            y: positioned_axis(
+                (top, bottom),
+                (margin.top, margin.bottom),
+                (
+                    child_style.margin_auto_top(),
+                    child_style.margin_auto_bottom(),
+                ),
+                base.height,
+                child_size.height,
+                static_y,
+                writing.physical_axis_reversed(FlexDirection::Column),
+            ),
         },
     };
     let child_origin = Point {
@@ -3929,7 +4177,6 @@ pub(super) fn place_positioned_child(
     let tracks_containing_block = positioned_tracks_containing_block(child_style);
     Ok(Some(PlannedOverlay {
         child,
-        style: child_style_arc,
         fixed,
         block,
         in_container,
@@ -3940,6 +4187,40 @@ pub(super) fn place_positioned_child(
         origin: child_origin,
         size: child_size,
     }))
+}
+
+/// Where a positioned box's border box starts on one axis, from its
+/// containing block's edge (CSS 2.1 §10.3.7 and §10.6.4).
+///
+/// Between two insets the space the box leaves goes to its `auto` margins:
+/// halved between two, except that a box too large for it overflows at its
+/// end. Without one the box is over-constrained and its end inset gives way:
+/// the right or bottom one, or in a `reversed` axis the left or top one.
+fn positioned_axis(
+    (start, end): (Option<f32>, Option<f32>),
+    (margin_start, margin_end): (f32, f32),
+    auto: (bool, bool),
+    extent: f32,
+    size: f32,
+    static_start: f32,
+    reversed: bool,
+) -> f32 {
+    match (start, end) {
+        (Some(start), Some(end)) => {
+            let free = extent - start - end - margin_start - margin_end - size;
+            let before = match auto {
+                (true, true) if free >= 0.0 => free / 2.0,
+                (true, true) if reversed => free,
+                (true, false) => free,
+                (false, false) if reversed => free,
+                _ => 0.0,
+            };
+            start + margin_start + before
+        }
+        (Some(start), None) => start + margin_start,
+        (None, Some(end)) => extent - end - margin_end - size,
+        (None, None) => static_start + margin_start,
+    }
 }
 
 /// `child`'s parent when it is a `display: free` container placing `child`
@@ -3964,7 +4245,7 @@ fn free_item_of(
 #[allow(clippy::too_many_arguments)]
 fn place_free_item(
     child: StableNodeId,
-    child_style_arc: Arc<LayoutStyle>,
+    child_style: &LayoutStyle,
     content_origin: Point,
     content: Size,
     viewport: LayoutViewport,
@@ -3975,7 +4256,6 @@ fn place_free_item(
     output: &mut PassOutput,
     scope: Option<&ScopeContext<'_>>,
 ) -> Result<Option<PlannedOverlay>, UiWorldError> {
-    let child_style = child_style_arc.as_ref();
     let Some(parent) = nodes.world.parent_id(child) else {
         return Ok(None);
     };
@@ -3996,6 +4276,7 @@ fn place_free_item(
             intrinsic_size_out_of_flow(
                 child,
                 Size::new(base.width, 0.0),
+                base.width,
                 viewport,
                 child_font_px,
                 nodes,
@@ -4039,7 +4320,6 @@ fn place_free_item(
     }
     Ok(Some(PlannedOverlay {
         child,
-        style: child_style_arc,
         fixed: false,
         block: Some(parent),
         in_container: true,
@@ -4237,7 +4517,11 @@ fn anchored_surface(
         anchor.placement,
         anchor.alignment,
         anchor.gap,
-        crate::popover::AnchorOverflow::Shift,
+        if anchor.cap {
+            crate::popover::AnchorOverflow::Cap
+        } else {
+            crate::popover::AnchorOverflow::Shift
+        },
     )
 }
 
@@ -4255,12 +4539,17 @@ fn positioned_tracks_containing_block(style: &LayoutStyle) -> bool {
         || tracks(style.offset_right)
         || tracks(style.offset_top)
         || tracks(style.offset_bottom)
+        || box_edge_specs(style).into_iter().any(tracks)
         || (style.offset_left.is_some()
             && style.offset_right.is_some()
             && !style.width.is_some_and(LengthSpec::is_definite_declared))
         || (style.offset_top.is_some()
             && style.offset_bottom.is_some()
             && !style.height.is_some_and(LengthSpec::is_definite_declared))
+        // Between two insets an `auto` margin takes a share of the space
+        // left over, and a reversed axis starts from its far inset.
+        || (style.offset_left.is_some() && style.offset_right.is_some())
+        || (style.offset_top.is_some() && style.offset_bottom.is_some())
         // Anchored to the far edge: the position is the block's size less
         // the offset and the box.
         || (style.offset_right.is_some() && style.offset_left.is_none())
@@ -4611,14 +4900,13 @@ fn publish_overlay_plan(
     nodes.container_plans.rebuild(id, updated);
 }
 
-fn triggered_menu_overlay(
+pub(super) fn triggered_menu_overlay(
     world: &crate::UiWorld,
     id: StableNodeId,
 ) -> Option<crate::TriggeredMenuOverlay> {
     world
-        .widget_visual_as::<crate::MenuSurfaceVisual>(id)
-        .filter(|v| v.open)
-        .and_then(|v| v.overlay)
+        .widget_visual_ref(id)
+        .and_then(|v| v.triggered_menu_overlay(false))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4636,6 +4924,145 @@ fn place_triggered_menu_items(
 ) -> Result<(), UiWorldError> {
     let inner_width = (overlay.width - overlay.padding * 2.0).max(0.0);
     let available = Size::new(inner_width, viewport.height);
+    let raw_inset = if overlay.viewport_inset.is_finite() {
+        overlay.viewport_inset.max(0.0)
+    } else {
+        0.0
+    };
+    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
+    let viewport_box = LayoutBox {
+        x: inset,
+        y: inset,
+        width: (viewport.width - 2.0 * inset).max(0.0),
+        height: (viewport.height - 2.0 * inset).max(0.0),
+    };
+    // The items are viewport-fixed, so they hang off where the trigger shows:
+    // its box through the scroll offsets and transforms above it, not the
+    // unscrolled layout box. Not through its own transform: the trigger's
+    // open animation would otherwise leave the surface where its first
+    // frame put it.
+    let trigger = nodes
+        .world
+        .project_placement_bounds(id, trigger)
+        .unwrap_or(trigger);
+
+    if items.len() == 1
+        && nodes
+            .style_ref(items[0])
+            .is_some_and(|style| style.overflow_y.scrolls())
+    {
+        let scroll_port = items[0];
+        let has_box_child = nodes.world.node(scroll_port).is_some_and(|node| {
+            node.children.iter().any(|&child| {
+                nodes
+                    .style_ref(child)
+                    .is_some_and(|style| !style.omits_box())
+            })
+        });
+        let intrinsic_size = intrinsic_size_scoped(
+            scroll_port,
+            available,
+            None,
+            viewport,
+            parent_font_px,
+            nodes,
+            intrinsic,
+            scope,
+        )?;
+        let (child_origin, child_size) = if intrinsic_size.height <= 0.0 && !has_box_child {
+            (
+                Point {
+                    x: trigger.x,
+                    y: trigger.y,
+                },
+                Size::new(0.0, 0.0),
+            )
+        } else {
+            let natural_surface_height = overlay.padding * 2.0 + intrinsic_size.height;
+            let mut surface = crate::popover::resolve_anchored_surface(
+                trigger,
+                overlay.width,
+                natural_surface_height,
+                viewport_box,
+                overlay.placement,
+                overlay.alignment,
+                overlay.gap,
+                crate::popover::AnchorOverflow::Cap,
+            );
+            let capped_inner_width = (surface.width - overlay.padding * 2.0).max(0.0);
+            if (capped_inner_width - inner_width).abs() > 0.5 && capped_inner_width > 0.0 {
+                let remeasured = intrinsic_size_scoped(
+                    scroll_port,
+                    Size::new(capped_inner_width, viewport.height),
+                    None,
+                    viewport,
+                    parent_font_px,
+                    nodes,
+                    intrinsic,
+                    scope,
+                )?;
+                if remeasured.height > 0.0 {
+                    surface = crate::popover::resolve_anchored_surface(
+                        trigger,
+                        overlay.width,
+                        overlay.padding * 2.0 + remeasured.height,
+                        viewport_box,
+                        overlay.placement,
+                        overlay.alignment,
+                        overlay.gap,
+                        crate::popover::AnchorOverflow::Cap,
+                    );
+                }
+            }
+            (
+                Point {
+                    x: surface.x + overlay.padding,
+                    y: surface.y + overlay.padding,
+                },
+                Size::new(
+                    (surface.width - overlay.padding * 2.0).max(0.0),
+                    (surface.height - overlay.padding * 2.0).max(0.0),
+                ),
+            )
+        };
+        let Some(child_style) = nodes.style_ref(scroll_port) else {
+            return Ok(());
+        };
+        let child_style = child_style.as_ref();
+        let child_fonts = fonts_of(child_style, parent_font_px);
+        let has_box = !child_style.omits_box();
+        if pass_frame(scroll_port, nodes, scope) != crate::LayoutFrame::Page
+            || !subtree_unchanged(
+                scroll_port,
+                child_origin,
+                child_size,
+                child_size,
+                child_style,
+                child_fonts,
+                nodes.world.containing_writing(scroll_port),
+                scope,
+            )
+        {
+            place_node_scoped(
+                scroll_port,
+                child_origin,
+                child_size,
+                child_size,
+                viewport,
+                parent_font_px,
+                None,
+                nodes,
+                intrinsic,
+                output,
+                scope,
+            )?;
+        }
+        if has_box {
+            nodes.frames.insert(scroll_port, crate::LayoutFrame::Page);
+        }
+        return Ok(());
+    }
+
     let mut item_sizes = Vec::with_capacity(items.len());
     let mut content_height = 0.0;
     // Gaps fall between items that take room: an empty group of items (a
@@ -4663,28 +5090,7 @@ fn place_triggered_menu_items(
         item_sizes.push(size);
     }
     let surface_height = overlay.padding * 2.0 + content_height;
-    let raw_inset = if overlay.viewport_inset.is_finite() {
-        overlay.viewport_inset.max(0.0)
-    } else {
-        0.0
-    };
-    let inset = raw_inset.min((viewport.width.min(viewport.height) * 0.5).max(0.0));
-    let viewport_box = LayoutBox {
-        x: inset,
-        y: inset,
-        width: (viewport.width - 2.0 * inset).max(0.0),
-        height: (viewport.height - 2.0 * inset).max(0.0),
-    };
-    // The items are viewport-fixed, so they hang off where the trigger shows:
-    // its box through the scroll offsets and transforms above it, not the
-    // unscrolled layout box. Not through its own transform: the trigger's
-    // open animation would otherwise leave the surface where its first
-    // frame put it.
-    let trigger = nodes
-        .world
-        .project_placement_bounds(id, trigger)
-        .unwrap_or(trigger);
-    let (origin_x, origin_y) = crate::popover::resolve_popover_origin(
+    let surface = crate::popover::resolve_anchored_surface(
         trigger,
         overlay.width,
         surface_height,
@@ -4692,9 +5098,10 @@ fn place_triggered_menu_items(
         overlay.placement,
         overlay.alignment,
         overlay.gap,
+        crate::popover::AnchorOverflow::Cap,
     );
-    let mut cursor_y = origin_y + overlay.padding;
-    let item_x = origin_x + overlay.padding;
+    let mut cursor_y = surface.y + overlay.padding;
+    let item_x = surface.x + overlay.padding;
     for (child, child_size) in items.iter().copied().zip(item_sizes) {
         let Some(child_style) = nodes.style_ref(child) else {
             continue;

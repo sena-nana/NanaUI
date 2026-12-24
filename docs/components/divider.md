@@ -2,6 +2,19 @@
 
 `divider()` 创建一条横向分隔线。模板里的标签是 `<Divider>`。分组标题仍是旁边的 `Text`，不要把标题塞进这条线。
 
+## 工作逻辑
+
+控件只声明内容、尺寸和对齐约束；盒模型由 Runtime 求解，文本排版由唯一的 nana-text 完成。
+
+```mermaid
+flowchart LR
+  Content["应用内容与布局属性"] --> Widget["Divider"]
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["Runtime 布局 / 命中"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## 基本用法
 
 它没有构造参数，也没有字段。内部是 `Divider::horizontal()`。没有事件，也没有 `model`。
@@ -74,4 +87,4 @@ column().gap(8).children((
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

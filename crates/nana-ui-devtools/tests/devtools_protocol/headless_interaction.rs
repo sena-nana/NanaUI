@@ -2,14 +2,15 @@
 //! Retained scroll and nested clipping only misbehave once something has
 //! actually scrolled, so a session that cannot scroll cannot reproduce them.
 
-use nana_ui::runtime::{
-    Button, DocumentId, List, MutationQueue, NodeStyle, RuntimeDocument, ScrollAxes, ScrollView,
-    SecondaryPress, StableNodeId,
-};
 use nana_ui_core::{LayoutStyle, LengthSpec};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen;
+use nana_ui_headless::RuntimeDocument;
 use nana_ui_platform::InputModifiers;
+use nana_ui_runtime::{
+    Button, DocumentId, Entity, List, MutationQueue, NodeStyle, ScrollAxes, ScrollView,
+    SecondaryPress, StableNodeId,
+};
 use std::sync::Arc;
 
 const ROWS: usize = 40;
@@ -151,7 +152,7 @@ fn secondary_click_reaches_handlers_that_a_primary_click_does_not() {
         .document_mut()
         .context_mut()
         .on(
-            nana_ui::runtime::Entity::<Button>::from_stable_id(first),
+            Entity::<Button>::from_stable_id(first),
             move |_, press: &SecondaryPress, _| {
                 recorder.lock().unwrap().push(press.target);
             },

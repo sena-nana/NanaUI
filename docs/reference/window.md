@@ -4,13 +4,24 @@
 
 NanaUI 给你画的是桌面窗口。标题栏、图标、系统材质、多窗口都按桌面软件来。不按浏览器来。
 
+```mermaid
+flowchart TD
+  Descriptor["WindowDescriptor"] --> Platform["nana-ui-platform"]
+  Platform --> Native["nana-window"]
+  Native --> Outcome["ResolvedWindowPresentation<br/>实际材质、阴影、chrome 结果"]
+  Native --> Events["WindowEvent / WindowCommand"]
+  Events --> Host["nana-ui 宿主"]
+  Host --> Runtime["RuntimeDocument 与输入端点"]
+  Outcome --> Host
+```
+
 ## WindowShadow（Issue #215）
 
 `WindowDescriptor::shadow` 是平台无关的桌面阴影语义。默认 `WindowShadow::Auto`。它只描述顶层窗口装饰。不会给客户区增加 padding。也不改变 `WindowId`、输入、IME、无障碍或 capture 的坐标。`None` 显式关闭。`Custom` 可选择 `WindowShape` 或显式高成本的 `ContentAlpha`。
 
 WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window/Platform 层决定。后者属于 framebuffer 内的视觉效果。输入、拖拽和缩放区域不会被当作阴影形状来源。
 
-谁来画阴影由一处决定（`nana_ui::window_shadow` 的 intent → `nana_window::shadow::WindowShadowState` 应用 → 结果写回 `ResolvedWindowPresentation::shadow()`）：
+谁来画阴影由一处决定（`nana-ui-host-desktop` 的 `window_shadow` intent → `nana_window::shadow::WindowShadowState` 应用 → 结果写回 `ResolvedWindowPresentation::shadow()`）：
 
 | 请求 | 不透明 / 材质窗口 | 透明窗口 |
 | --- | --- | --- |
@@ -38,7 +49,7 @@ WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window
 
 默认自绘标题栏：左侧内容、中间标题、右侧窗口按钮。空白处拖动窗口。按钮先吃到指针。不会被拖走。
 
-叠加在舞台上的标题栏仍使用 `AppTitleBar`。通过 `leading / center / trailing / controls` 布局槽承载文字和操作。并调用 `assemble_app_title_bar`。`transparent(true)` 仅移除栏背景。保留内容与命中。不需要开启整窗透明。叠在视频上时用 `over_media(true)`：媒体遮罩渐变垫在栏后，标题与窗口按钮用主题的浅色媒体前景，不随浅色主题变暗。`drag_enabled(false)` 禁止栏内空白与文字启动拖窗。并在后续输入时取消已按下但未完成的手势。隐藏或卸载标题栏也会取消。默认分别为 `false`、`true`。全屏保留业务入口时设置 `drag_enabled(false)` 和 `show_window_controls(false)`。不要另外添加顶边坐标拖动逻辑。语义入口支持 `transparent` 和 `drag-enabled`。标题为空且没有 center 内容时不保留中间占位。右侧按内容宽度保留空间。左侧使用剩余宽度并可收缩。有标题或 center 时保持左右对称布局。放不下时按这个次序让位：中间列先挪开（右侧内容比均分宽度宽时。中间列向左让出。宽度不变）。再收窄（内容省略。可收到零）。右侧列（应用的按钮与窗口按钮）永远保有它内容的宽度。所以窗口按钮不会被裁掉。左侧列在中间列之前被挤窄。
+叠加在舞台上的标题栏仍使用 `AppTitleBar`。通过 `leading / center / trailing / controls` 布局槽承载文字和操作。并调用 `AppTitleBar::assemble`。`transparent(true)` 仅移除栏背景。保留内容与命中。不需要开启整窗透明。叠在视频上时用 `over_media(true)`：媒体遮罩渐变垫在栏后，标题与窗口按钮用主题的浅色媒体前景，不随浅色主题变暗。`drag_enabled(false)` 禁止栏内空白与文字启动拖窗。并在后续输入时取消已按下但未完成的手势。隐藏或卸载标题栏也会取消。默认分别为 `false`、`true`。全屏保留业务入口时设置 `drag_enabled(false)` 和 `show_window_controls(false)`。不要另外添加顶边坐标拖动逻辑。语义入口支持 `transparent` 和 `drag-enabled`。标题为空且没有 center 内容时不保留中间占位。右侧按内容宽度保留空间。左侧使用剩余宽度并可收缩。有标题或 center 时保持左右对称布局。放不下时按这个次序让位：中间列先挪开（右侧内容比均分宽度宽时。中间列向左让出。宽度不变）。再收窄（内容省略。可收到零）。右侧列（应用的按钮与窗口按钮）永远保有它内容的宽度。所以窗口按钮不会被裁掉。左侧列在中间列之前被挤窄。
 
 系统窗口按钮是标题栏的 `controls` 组件 `AppTitleBarControls`。布局由组件节点决定。两平台对外一致：
 
@@ -47,7 +58,9 @@ WindowShadow 与 UiScene 的 `DropShadow` 是两条 authority：前者由 Window
 
 按指针显现 chrome 的应用用 `WindowCommand::SetNativeWindowControlsVisible { id, visible, duration }` 让原生窗口按钮随 chrome 淡入淡出：macOS 以 `duration` 渐变红黄绿透明度。隐藏在渐变结束后移出绘制与命中。中途收到显示则从当前值接管。宿主记住隐藏状态。全屏切换等改写原生样式后重新隐藏。Windows / Linux 的按钮是 `AppTitleBar` 控件。命令为空操作。由应用随标题栏一起显隐。淡出只改透明度。占位布局保持不动。`show_window_controls(false)` 才会隐藏占位并让出左侧空间。
 
-自绘 chrome 可拖窗口客户区最外 8px 缩放（四边与四角）。系统 caption、最大化、全屏、`resizable: false` 交给平台边框或禁用。不叠第二套命中。非矩形无边框窗口若在文档里用 `HitTestBehavior::Resize(WindowResizeEdge)` 自行沿实际轮廓布置缩放热区，可设 `WindowDescriptor::auto_resize_border(false)`（默认 `true`）关闭外圈自动矩形缩放条，保持透明裁切区 `PassThrough`。
+自绘 chrome 可拖窗口客户区最外 8px 缩放（四边与四角）。系统 caption、最大化、全屏、`resizable: false` 交给平台边框或禁用。不叠第二套命中。非矩形无边框窗口若在文档里用 `HitTestBehavior::Resize(WindowResizeEdge)` 自行沿实际轮廓布置缩放热区，可设 `WindowDescriptor::auto_resize_border(false)`（默认 `true`）关闭外圈自动矩形缩放条，保持透明裁切区 `PassThrough`；若悬浮轮廓只是相对客户区四边统一或非对称内缩，也可保留 `auto_resize_border(true)` 并设置 `WindowDescriptor::resize_contour_insets([top, right, bottom, left])`（以及对应 `WindowInteractionRegionConfig::resize_contour_insets`）将自动缩放条贴合到内缩后的可见轮廓。
+
+平台层同时维护当前进程的前景与键盘焦点状态：`WindowFocusTracker`、`WindowService::{focused_window, is_window_focused, has_focused_window}`、`WindowHandle::is_focused`、`RuntimeProgramContext::{focused_window, is_window_focused}` 与 `nana_ui::is_application_foreground()` 反映应用与窗口焦点；跨平台低级后台物理按键监听由 `NativeBackgroundInputMonitor` / `BackgroundInputMonitor` 与 `HeldInputTracker` 提供（macOS / Windows 无障碍权限探测见 `BackgroundInputMonitorSupport`）。
 
 没有自绘标题栏的窗口设 `WindowDescriptor::system_caption(true)`。避免 Windows 无框窗口失去关闭按钮。
 
@@ -103,7 +116,7 @@ DX12 的 HWND swapchain 硬编码只上报 `Opaque`（`wgpu-hal` `dx12/adapter.r
 | surface target（普通窗口 surface vs 合成 visual） | **每扇窗口** | `WindowDescriptor::surface` |
 | 色彩空间与动态范围（SDR / Display-P3 / HDR scRGB / PQ / HLG） | **每扇窗口** | `WindowDescriptor::presentation_policy`（`SurfacePresentationPolicy`） |
 
-透明客户区与 10 位 HDR 交换链格式有明确的 alpha 位宽边界：`Rgb10a2Unorm`（`HdrPq` / `HdrHlg` 的常见 10 位格式）仅有 2 位 alpha，不能表达平滑半透明边缘，因此在透明窗口上会被拒绝并记录 `SurfaceProfileFallback::TransparencyIncompatible`，回退到支持完整 8/16 位 alpha 的 `Rgba16Float` 线性扩展或 SDR 表面（若底层能力声明了 `Rgba16Float` + `Bt2100Pq`/`Bt2100Hlg`，则保留全精度透明 HDR）。详见 [实时画面与 GPU 集成合同 · HDR 显示信息与色彩空间合同](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#3-hdr-显示信息与色彩空间合同issue-279--283)。
+透明客户区与 10 位 HDR 交换链格式有明确的 alpha 位宽边界：`Rgb10a2Unorm`（`HdrPq` / `HdrHlg` 的常见 10 位格式）仅有 2 位 alpha，不能表达平滑半透明边缘，因此在透明窗口上会被拒绝并记录 `SurfaceProfileFallback::TransparencyIncompatible`，回退到支持完整 8/16 位 alpha 的 `Rgba16Float` 线性扩展或 SDR 表面（若底层能力声明了 `Rgba16Float` + `Bt2100Pq`/`Bt2100Hlg`，则保留全精度透明 HDR）。详见 [实时画面与 GPU 集成合同 · HDR 显示信息与色彩空间合同](/reference/gpu#3-hdr-显示信息与色彩空间合同issue-279--283)。
 
 `GpuBackendPolicy::CompositionCapable` 是进程级默认策略：在 Windows 上优先选用 DX12 以开启 DirectComposition 合成路径（仅当没有任何可呈现窗口的 DX12 适配器时自动退回其它后端，此后合成不可用；若应用显式不走合成路径可返回 `GpuBackendPolicy::Plain`）。窗口自己用 `WindowSurfacePreference` 决定每扇窗的 target：
 
@@ -136,7 +149,7 @@ DX12 的 HWND swapchain 硬编码只上报 `Opaque`（`wgpu-hal` `dx12/adapter.r
 
 ### 一份 presentation，一个 chrome 权威
 
-`ResolvedWindowPresentation` 是每扇窗口「在呈现什么」的**唯一**权威。`crates/nana-ui/src/presentation.rs`：
+`ResolvedWindowPresentation` 是每扇窗口「在呈现什么」的**唯一**权威。`crates/nana-ui-renderer/src/presentation.rs`（桌面端由 `crates/nana-ui-host-desktop/src/presentation.rs` 附着 chrome 策略）：
 
 ```text
 requested_material   业务请求。只决定去问平台和 surface 要什么。
@@ -188,7 +201,7 @@ winit 的无边框窗口并不去掉 frame 样式位。`to_window_styles()` 对�
 
 `apply_diff` 在任何 `WindowFlags` 变化时整体覆写 `GWL_STYLE`。**包括在它自己的 WndProc 里**（`WM_DPICHANGED` 且尺寸变化时）。那条路径宿主看不见。所以剥样式位不能靠每次宿主调用之后重放。只能挡在消息上：`install_style_guard` 挂一个 `WM_STYLECHANGING` 子类。
 
-**这个子类不独占消息链。** NanaUI 是挂在别人窗口上的 framework：原生扩展、无障碍 shim、嵌入宿主都可能在同一个 HWND 上有自己的子类。所以守卫**先** `DefSubclassProc` 把消息往下传。**再**把 mask 里的位从 `styleNew` 抹掉。放在转发之后。才是排在它下面的所有环节（winit 的 proc 就在那儿）之上的最终一票。装在它之后的子类会先于它跑、并在它之后拿回控制权。仍可能把位写回去。这是 Win32 子类顺序的固有性质。也是不独占消息的代价。下一次 style 写入时重新装守卫会再次生效。不透明窗口用空 mask 让它变成透传。不必卸载。`WM_NCDESTROY` 时自己 `RemoveWindowSubclass`。同一个 `(window, proc, id)` 三元组重复 `SetWindowSubclass` 是原地换 mask。不会叠出第二个子类。宿主每次 chrome 重放都装一次。链子始终只有一节。`crates/nana-window/src/chrome.rs` 里有一个真实 HWND 的 fixture 验证另一个子类仍然收到 `WM_STYLECHANGING`、而 NanaUI 的 invariant 仍是最后一票。
+**这个子类不独占消息链。** NanaUI 是挂在别人窗口上的 framework：原生扩展、无障碍 shim、嵌入宿主都可能在同一个 HWND 上有自己的子类。所以守卫**先** `DefSubclassProc` 把消息往下传。**再**把 mask 里的位从 `styleNew` 抹掉。放在转发之后。才是排在它下面的所有环节（winit 的 proc 就在那儿）之上的最终一票。装在它之后的子类会先于它跑、并在它之后拿回控制权。仍可能把位写回去。这是 Win32 子类顺序的固有性质。也是不独占消息的代价。下一次 style 写入时重新装守卫会再次生效。不透明窗口用空 mask 让它变成透传。不必卸载。`WM_NCDESTROY` 时自己 `RemoveWindowSubclass`。同一个 `(window, proc, id)` 三元组重复 `SetWindowSubclass` 是原地换 mask。不会叠出第二个子类。宿主每次 chrome 重放都装一次。链子始终只有一节。`crates/nana-window/src/chrome/mod.rs` 里有一个真实 HWND 的 fixture 验证另一个子类仍然收到 `WM_STYLECHANGING`、而 NanaUI 的 invariant 仍是最后一票。
 
 `arm_frameless_guard` 只装守卫、不写样式。因而不发任何窗口消息。`can_create_surfaces` 里可以调。显示窗口本身就是一次 `apply_diff`：它重写整条样式（被守卫抹掉 frame 位）并紧接着发自己的 `SetWindowPos(SWP_FRAMECHANGED)`。所以窗口从第一帧起就没有 frame。宿主不必在 surface 回调里自己发帧变更。`allow_caption_change` 只决定「现在能不能直接写样式」。不决定要不要剥。
 
@@ -206,7 +219,7 @@ winit 的无边框窗口并不去掉 frame 样式位。`to_window_styles()` 对�
 
 ### DirectComposition 是 retained compositor
 
-DComp tree 不跟着 GPU 帧率提交。三道闸。从便宜到贵（`NativeContentMirror`。`crates/nana-ui/src/native_content.rs`）：
+DComp tree 不跟着 GPU 帧率提交。三道闸。从便宜到贵（`NativeContentMirror`。`crates/nana-ui-renderer/src/native_content.rs`）：
 
 1. scene 的 `change_stamp(SceneChanges::PROJECTION)`（scene 最后一次记下会让投影答案作废的原因的位置：写入过记录，或呈现改了节点继承的变换 / 裁剪）、viewport、`scale_factor` 与 `physical_size` 都没动 → 直接用上一帧的答案。不扫 node。
 2. scene 里没有 native-content 节点 → 根本不跑 `native_content_regions()`。
@@ -249,6 +262,10 @@ Scene Host                       →  唯一负责 transaction Commit
 
 反过来。`native_content_frame` **不是**后端唯一能动 visual 的地方。它只在 scene 的 region 变了时才被回调。后端自己有理由改一个 visual（引擎出了新帧、应用把某层藏了）时。直接改它手上那个 `WindowsNativeVisual` 就行：改动会把 tree 标脏。下一帧的 commit 自然把它发出去。等这个回调等的是一次可能永远不来的几何变化。确实需要手动提交的高级宿主（自己驱动 GPU context、不跑 Scene host）直接拿 `WindowsComposition`。这是显式的高级 API。不是默认回调顺手能做的事。`native-content-probe --surface-lifecycle` 就是这种宿主。
 
+macOS 上同一个回调收到 `MacosLayerTree`。它的 `create_native_visual` 给出一张放在 UI 图层之下的 Core Animation 图层，几何与 Windows 一样是物理像素，`set_geometry` 另收窗口的缩放倍率，用来换算成图层的点。没有单独的提交：改动随窗口线程的 Core Animation 事务生效，只能在窗口线程上做。能不能用由 `RuntimeProgramContext::native_content_available()` 回答：窗口的 UI surface 谈不到带 alpha 的模式时为 `false`，此时 UI 会盖住下面的内容，应用应改由 UI 自己画。要在实色窗口里用它，窗口须声明 `Composition` 或 `RequireComposition`：macOS 据此让 UI surface 始终带 alpha，与 Windows 的合成目标一致。
+
+两个平台都用 `context.create_native_surface(&visual)` 在这层上建 `NativeSurface`，之后可在任意线程取帧与呈现。系统合成器按编码后的颜色乘 alpha 来读 8 位 surface，半透明像素要写成 `encode(color) × alpha`；写线性预乘再编码的值，边缘会偏亮。
+
 自定义标题栏按钮宽高均为 `WINDOW_CONTROL_WIDTH`。在高 `TITLE_BAR_HEIGHT` 的 controls 槽内垂直居中。按钮组两侧保留 `WINDOW_CONTROL_PADDING`。
 
 命中顺序（逻辑像素。已含当前 `scale_factor`）：
@@ -259,6 +276,8 @@ Scene Host                       →  唯一负责 transaction Commit
 
 `WindowCommand::Drag` 是「用当前在飞的手势移动这扇窗」的唯一信号：标题栏拖动和消费应用自定的手势（例如整窗中键拖动）发的是同一个。host 按按下的键分派。默认主键走上面的原生拖窗。设置 `WindowDescriptor::host_managed_drag = true` 的窗口也把主键交给 `LiveFrameMove`。因此不会进入 Windows 的嵌套移动循环。宿主事件循环可以继续驱动其他窗口。其他键仍走 `LiveFrameMove`（macOS `setFrameOrigin`、Windows `SetWindowPos`）。因为平台拖窗只认主键。AppKit 直接拒绝。Win32 的 caption 移动循环只有主键释放才收尾。窗口会粘在光标上。host 自管的移动在该键释放、新的主键按下、Esc（还原原位）或失焦时结束。结束时补发一次 `PointerPhase::Cancel`。全屏窗口（Borderless 与 Simple）不响应移动或缩放：原生拖窗、LiveFrameMove、LiveFrameResize 与 WindowHandle::begin_drag / begin_resize 均直接拒绝，不会退出全屏；进入全屏也会立即结束在飞的 LiveFrameMove / LiveFrameResize。最大化窗口先还原。还原后的窗口放回光标下、光标在宽度上的比例和到顶边的距离与按下时一致（与系统拖窗相同。不会跳回它原来的还原位置）。期间指针事件在到达文档前被吃掉。移动本身不改 drawable 因而不重绘。原生模式保留系统贴边等平台拖动能力。host-managed 模式只保留 NanaUI 的持续事件循环与指针跟随。该路径只在 macOS 与 Windows 上存在。其他平台仍回落原生拖窗。
 
+`WindowCommand::TakeHeldDrag { id, from, grab }`（`WindowHandle::take_held_drag(from, grab)`）让 `id` 接过 `from` 上按住的手势，用于把一个面板从窗口里拖成独立窗口：`id` 先放到 `grab`（它自己内容逻辑坐标里的一点）正好落在光标下的位置，隐藏时显示出来（macOS 上此时不抢焦点；Windows 上一显示就取得焦点，拖动照常继续），随后 `LiveFrameMove` 跟随 `from` 的指针，松手时聚焦 `id`；`from` 上已经没有按住的键时只摆放、显示并聚焦。新开的窗口用 `visible: false` 打开，这样命令到达前焦点和指针一直留在 `from`。跟随只在 macOS 与 Windows 上存在，其他平台只显示窗口。
+
 窗口光标还会消费 CSS `cursor` 的常用关键字：`default`、`pointer`、`text`、`move`、`grab`、`grabbing`、`not-allowed`、`crosshair`、`help`、`wait`、`progress`、`zoom-in`、`zoom-out`、`none`。该属性按 CSS 继承。未知关键字和 `url()` 光标 fail-closed。`WindowCursor` 程序化入口与上述关键字对齐，并新增 `WindowCursor::Custom(CustomCursorSpec)`（支持栅格 `Raster { variants, fallback }` 多 DPI 变体与矢量 `Vector { vector, base_size, hotspot, fallback }`，hotspot 严格校验在尺寸边界内；`nana-window` 持有 `MAX_CACHED_CURSORS = 64` 的 `PlatformCursorCache` 在宿主 DPI 变更时自动按量化 `scale_milli` 重选变体并安装平台句柄，不把系统光标以外的大图标写入通用纹理图集）与 `Automatic` 以恢复 Runtime/CSS 选择。光标优先级低于窗口边框缩放和分割/停靠/工作区 resize 手柄。高于未声明 cursor 时 TextInput 的 I 型光标。`none` 只隐藏系统光标，不加载自定义图片（#151）。
 
 ### 实时缩放
@@ -267,7 +286,7 @@ Scene Host                       →  唯一负责 transaction Commit
 
 DPI 与多显示器：指针、拖拽与缩放都用逻辑坐标。物理像素只用于 Surface。窗口位置由宿主记录。创建前按当前显示器工作区 clamp（原屏断开则主屏居中）。带 `parent` 的辅助窗（模态与非模态，排除 Underlay）保持在父窗之上，仍是可独立拖动的顶层窗口，不限制在父窗客户区。Windows 在首次显示前由 `AuxiliaryWindow::attach` 写 `GWLP_HWNDPARENT` 绑定父 HWND，随父窗最小化且没有独立任务栏按钮（子类守卫挡住 winit 每次改样式时写回的 `WS_EX_APPWINDOW`）；不交给 winit 的 `with_owner_window`：它把 owned 窗口变成 `WS_POPUP`，丢掉系统标题栏、带上 `WS_EX_NOACTIVATE`，并按父窗客户区换算位置（上游修复见 [winit#4753](https://github.com/rust-windowing/winit/pull/4753)）；macOS 使用 AppKit child-window 关联；Linux X11 使用 `WM_TRANSIENT_FOR`，Wayland 使用 `xdg_toplevel.set_parent`，顺序由窗口管理器／合成器执行。不能用 Windows／X11 的嵌入子窗口替代，也不靠重复聚焦或全局置顶维持顺序。
 
-辅助窗的有效层级由宿主统一派生：父窗置顶时辅助窗也进入置顶层，父窗恢复普通层后重新使用辅助窗自身的请求；`ModeChanged.level` 报告有效层级。创建、隐藏再显示和父窗层级变化均使用实时父窗状态，应用无须复制置顶设置或转发命令。Windows 在原生创建属性中先继承层级，并在窗口样式、阴影与显隐操作后核对实际置顶标志；只有标志与有效请求不符才修正，避免所属窗口组改变后框架缓存仍认为已置顶。原生窗口顺序提交点同时保留已请求的置顶目标，防止隐藏 IME 窗口参与所属窗口组解析后把主窗留在普通层；原生全屏期间层级交由后端管理，不覆盖它的临时层级。主窗口首次隐藏时可独立显示使用准备类辅助窗；需要已显示父窗的关联延后到父窗首帧提交。Wayland 在父窗取消映射时清除关联，因此每次重新显示后首帧提交都会恢复关联；不等待 GPU completion 或阻塞 UI。关联在子窗原生资源之前释放，父窗关闭时仍先关闭其子窗。初始化关联失败沿现有 `OpenFailed`／窗口创建请求错误报告。原生验收入口为 `cargo run -p nana-ui --example auxiliary-window-probe --features hosted,bundled-fonts,controls`：初始隐藏主窗并显示使用准备，stdin 的 `main/top/normal/hide/show/focus/minimize/restore/close/reopen/quit` 驱动真实宿主；JSON 模式与焦点事件须结合目标平台的实际窗口顺序检查。
+辅助窗的有效层级由宿主统一派生：父窗置顶时辅助窗也进入置顶层，父窗恢复普通层后重新使用辅助窗自身的请求；`ModeChanged.level` 报告有效层级。创建、隐藏再显示和父窗层级变化均使用实时父窗状态，应用无须复制置顶设置或转发命令。Windows 在原生创建属性中先继承层级，并在窗口样式、阴影与显隐操作后核对实际置顶标志；只有标志与有效请求不符才修正，避免所属窗口组改变后框架缓存仍认为已置顶。原生窗口顺序提交点同时保留已请求的置顶目标，防止隐藏 IME 窗口参与所属窗口组解析后把主窗留在普通层；原生全屏期间层级交由后端管理，不覆盖它的临时层级。主窗口首次隐藏时可独立显示使用准备类辅助窗；需要已显示父窗的关联延后到父窗首帧提交。Wayland 在父窗取消映射时清除关联，因此每次重新显示后首帧提交都会恢复关联；不等待 GPU completion 或阻塞 UI。关联在子窗原生资源之前释放，父窗关闭时仍先关闭其子窗。初始化关联失败沿现有 `OpenFailed`／窗口创建请求错误报告。原生验收入口为 `cargo run -p nana-ui --example auxiliary-window-probe --features hosted,bundled-fonts,reorder-list`：初始隐藏主窗并显示使用准备，stdin 的 `main/top/normal/hide/show/focus/minimize/restore/close/reopen/quit` 驱动真实宿主；JSON 模式与焦点事件须结合目标平台的实际窗口顺序检查。
 
 贴底窗口（`WindowRole::Underlay`，必须带 `parent`，不能是模态）：一扇具有独立 surface 的原生窗口，始终盖住父窗的客户区、紧贴在父窗正下方（与父窗同一置顶层级），随父窗移动、缩放、全屏、最小化与隐藏，不接收输入也不激活，点击都落在上面的父窗。用途是把一扇看起来的窗口拆成两扇原生窗口：父窗是透明的界面层，贴底窗口画画面；它有自己的标题，录屏软件能单独列出并捕获它，捕获里没有父窗的界面。宿主按父窗填几何，并强制透明、无阴影、不进任务栏、不持久化几何、没有无障碍树（父窗的树才是读屏读的那份）；父窗遮住它时它照常出帧。macOS 保持两扇窗口相互独立，避免 ScreenCaptureKit 的 `includeChildWindows` 将整个原生关联组（包括界面）带入捕获；由主线程 AppKit move / resize 通知同步校正后层，在原生操作内完成跟随，不等应用事件队列或重绘。焦点、应用激活、最小化与还原通知同步显隐和顺序，宿主继续在模式与显隐变化时校正。父窗阴影仍以父窗形状为准，但其原生 companion 改挂在贴底窗口下方；关闭贴底窗口时恢复到父窗下方，保持界面、画面、阴影的顺序。包含子窗的捕获只会额外包含阴影 companion，不会带入界面；关闭 `includeChildWindows` 则仅取画面自身的 surface。Windows 不归父窗 own（own 的窗口在父窗之上），也不是 `WS_EX_TOOLWINDOW`（OBS 的窗口列表会滤掉）：父窗的子类在 `WM_WINDOWPOSCHANGED` 里同一条消息内把它放到父窗之后，最小化或隐藏时用 DWM cloak 藏起，它自己的子类保证 `WS_EX_NOACTIVATE`、`HTTRANSPARENT`，被重排时仍插在父窗之后。其他平台打开失败（`Unsupported`）。真机入口：`nana-ui` 的 `underlay-probe` 示例（`UNDERLAY_PROBE_STEPS=1` 自动移动、缩放、最小化再还原）。
 
@@ -301,7 +320,7 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 
 `installed_menu_bar()` 读回平台实际持有的菜单（macOS）。供宿主自检。`crates/nana-window/examples/menu-probe.rs` 就是用它做真机验收的。
 
-要画在界面里、跟随主题的菜单栏（自绘标题栏、Linux），用运行时组件 [`AppMenuBar`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/app-menu-bar.md)。它读同一份模型，选中项进同一个 `take_menu_activations()` 队列。
+要画在界面里、跟随主题的菜单栏（自绘标题栏、Linux），用运行时组件 [`AppMenuBar`](/components/app-menu-bar)。它读同一份模型，选中项进同一个 `take_menu_activations()` 队列。
 
 菜单是整体替换：再调一次 `SetMenuBar` 换掉整条。没有增量条目 API。重建一个菜单很便宜。而跨三个平台做 diff 不便宜。
 
@@ -317,7 +336,7 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 | --- | --- | --- |
 | macOS | `MenuBarExtra` | `NSStatusItem`。点击总是打开菜单，`primary` 不起作用。根据菜单栏深浅选用对应单色变体或 `template_icon` alpha 模板 |
 | Windows | `NotificationArea` | `Shell_NotifyIcon`。右键打开菜单；设了 `primary` 时左键报告那个 id，否则左键也打开菜单；`double_click` 响应 `WM_LBUTTONDBLCLK`。按 `SystemUsesLightTheme` 与 `SM_CXSMICON` 适配任务栏深浅和 DPI（响应 `ImmersiveColorSet` / `WM_DPICHANGED`）；资源管理器重启（`TaskbarCreated`）后自动加回 |
-| Linux | `StatusNotifierItem` | `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`（`zbus`）。启动时探测会话总线及 `org.kde.StatusNotifierWatcher`（500 ms 超时）；缺失 watcher 时返回 `TraySupport::Unavailable` 并记录原因，不挂起或 panic |
+| Linux | `StatusNotifierItem` | `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`（`zbus`）。安装时探测会话总线及 `org.kde.StatusNotifierWatcher`（500 ms 超时）；缺失 watcher 时返回 `TraySupport::Unavailable` 并记录原因，不挂起或 panic。安装后跟随 watcher：面板重启后自动重新注册同一个条目 |
 | 其它 | `Unavailable` | 什么都不装。把这些命令留在窗口里 |
 
 `installed_tray()` 读回平台实际持有的提示与菜单条目（macOS、Linux；Windows 由 `Shell_NotifyIconGetRect` 确认 Shell 仍放置该图标，条目为已安装的内容），`crates/nana-window/examples/tray-probe.rs` 用它做真机验收，在 Windows 上还会驱动双击激活、`TaskbarCreated` 重新添加与主题 / DPI 图标刷新。`notification-probe` 对照 Windows 通知历史检查 toast，`cursor-probe` 从 `GetCursorInfo` 读回自定义光标的尺寸与热点。
@@ -330,8 +349,10 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 | --- | --- | --- |
 | macOS | `UserNotifications` | `UNUserNotificationCenter`。先检查 `NSBundle.mainBundle.bundleIdentifier`；无 bundle（如 CLI 测试或裸二进制）显式返回 `Unavailable`，绝不触碰会抛出 `NSInternalInconsistencyException` 崩溃的系统单例 |
 | Windows | `WindowsToast` | `Windows.UI.Notifications.ToastNotificationManager`（XML Toast、Action 按钮、`SetTag` 原位替换与 `History` 撤回） |
-| Linux | `FreedesktopNotifications` | `org.freedesktop.Notifications`（`Notify`、`replaces_id`、动作按钮、RGBA `image-data` 与信号监听，D-Bus 操作受 500 ms 超时保护）；无桌面守护进程时返回 `Unavailable` |
+| Linux | `FreedesktopNotifications` | `org.freedesktop.Notifications`（`Notify`、`replaces_id`、动作按钮、RGBA `image-data` 与信号监听，D-Bus 操作受 500 ms 超时保护）；没有守护进程、也无法由 D-Bus 激活时返回 `Unavailable`。守护进程退出时，它显示的通知以 `Dismissed`（`Unknown`）交付 |
 | 其它 | `Unavailable` | 返回显式不可用原因，不上抛 panic |
+
+Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调用共用进程内的一条会话总线连接：通知守护进程按发送方连接投递信号，连接断开后还可能撤下它的通知，所以各服务不自己建连接
 
 ## 登录时启动
 
@@ -344,6 +365,27 @@ IME：焦点进可编辑字段时 `Window::request_ime_update(Enable)` 一次（
 | Windows | 当前用户的 `Run` 注册表项，值名是 `id` |
 | macOS | 13 及以上的主应用登录项（`SMAppService`）。登记的是正在运行的应用包，命令不起作用；不从应用包运行时是 `Unavailable` |
 | Linux | `$XDG_CONFIG_HOME/autostart/<id>.desktop` |
+
+## 单实例
+
+`NanaApplication::builder(identity).single_instance()` 让同一个数据目录只有一个实例在运行。再次启动时，新进程把命令行和工作目录交给正在运行的实例，`run` 不开窗口、不创建程序，直接返回 `Ok(())`。
+
+正在运行的实例通过 `launch_requested(LaunchRequest)`（`ApplicationState` 与 `RuntimeProgram` 都有）收到它。默认实现是 `RuntimeProgramUpdate::present(WindowId::PRIMARY)`：显示、还原并聚焦主窗口，关闭后藏进托盘的应用不用再写。要打开文件或链接的应用自己实现，从 `arguments` 取参数；其中的相对路径以 `working_directory` 为基准。实例还在启动时收到的请求，等主窗口显示后再交付。
+
+- 界限是 `ApplicationPaths::data`：两份便携版、两个系统用户各自运行自己的实例。文件放在别处的应用用 `single_instance_in(directory)` 指定那个目录。
+- `run` 之前的代码在第二个进程里也会执行。数据目录里的文件在程序里读写，不要放在 `run` 之前。
+- 实例退出时不再接受请求。这时启动的进程等它写完并结束，再自己成为实例。应用要重启自己时，在 `run` 返回之后再启动新进程。
+- 实例崩溃不留痕迹，下一次启动照常运行。
+- 另一个实例在运行、10 秒内都没有回应时（例如它在同一用户的另一个登录会话里），`run` 返回 `HostedRunError::Startup`，不再开第二个。
+- 系统拒绝加锁或通信时，应用照常运行，不受单实例保护，并记一条 `host.single_instance_unavailable` 故障。
+
+| 平台 | 送达方式 | 把窗口带到前面 |
+| --- | --- | --- |
+| Windows | 发给隐藏窗口的 `WM_COPYDATA` | 新进程把前台权限让给正在运行的实例 |
+| macOS | Unix 套接字 | 直接启动可执行文件时生效。从 Finder 或 Dock 再次打开应用包由系统处理，不会启动第二个进程，也不产生 `LaunchRequest` |
+| Linux | `$XDG_RUNTIME_DIR` 里的 Unix 套接字 | X11 由窗口管理器决定。Wayland 不允许应用自行聚焦：请求照常送达，窗口不会自动到前面 |
+
+自己组装宿主时用 `SingleInstance::claim(directory, &request)`，把 `inbox()` 交给 `StartupOptions::with_launches`，并持有 `SingleInstance` 到最后一次写入之后。示例见 `crates/nana-ui/examples/single-instance.rs`。
 
 ## 路径规范化与显示
 
@@ -405,7 +447,7 @@ Linux portal 返回 URI 数组。可保留路径中的换行。zenity fallback �
 - 未设置时用默认几何标记。不要把它当品牌
 - 应用总是注册自己的图标时，可打开 `nana-ui` 的 `no-default-app-icon`：默认标记（约 1 MB PNG）不再链接进二进制，没有图标的窗口沿用平台默认。只由应用本身打开，库不要打开。打包时的默认 ICO/ICNS（`embed_windows`、`encode_icns`）不受影响
 - Windows exe 可在 `build.rs` 里 `nana_app_icon::embed_windows()`
-- macOS Dock：`nana_window::set_application_icon_png`。`.app` 由 `nana-packager` 生成（见[打包与分发](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/packaging.md)）
+- macOS Dock：`nana_window::set_application_icon_png`。`.app` 由 `nana-packager` 生成（见[打包与分发](/reference/packaging)）
 
 ## 打包
 
@@ -419,7 +461,7 @@ cargo run -p nana-packager -- macos-app --exe target/dist/component-gallery --na
 `dist` = `release` + `lto = "fat"` + `codegen-units = 1` + `strip = "symbols"` +
 `panic = "abort"`。`release` 保持原样。CI 和 benchmark 继续快速迭代。
 
-`macos-app` 只生成一个裸 `.app`。用来取代原来的 `nana-package-app`。完整的产品包（资源包、manifest、Steam/安装包布局、最终产物校验）用 `nana-packager package`。见[打包与分发](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/packaging.md)。两者默认都会再跑一次 `strip -x`（`--no-strip` 可关掉）。可执行文件里有溢出检查的 panic 文本时会警告（debug 构建一定有。个别目标的 release 构建也可能有）。并记入 manifest 的 `debug_assertions_suspected`。曾经有一个 108 MB 的 `.app` 就是误打了 debug 构建。其中 55 MB 是符号表。
+`macos-app` 只生成一个裸 `.app`。用来取代原来的 `nana-package-app`。完整的产品包（资源包、manifest、Steam/安装包布局、最终产物校验）用 `nana-packager package`。见[打包与分发](/reference/packaging)。两者默认都会再跑一次 `strip -x`（`--no-strip` 可关掉）。可执行文件里有溢出检查的 panic 文本时会警告（debug 构建一定有。个别目标的 release 构建也可能有）。并记入 manifest 的 `debug_assertions_suspected`。曾经有一个 108 MB 的 `.app` 就是误打了 debug 构建。其中 55 MB 是符号表。
 
 用 `scripts/report-artifact-size.py <artifact>` 逐段核对体积：它会数出二进制里内嵌了几份字体。发现 debug 构建时也会报警。
 
@@ -464,7 +506,7 @@ window.close().wait()?;
 
 `WindowDescriptor` 的字段全部公开。并且会随平台能力继续增加（`shadow`、`host_managed_drag` 都是这样加进来的）。构造时总是以 `..Default::default()` 或 `WindowDescriptor::new(...)` 的 builder 收尾。逐字段写满的结构体字面量在下一次加字段时就会编译失败。
 
-创建结果仅在隐藏原生窗口、Surface、输入状态和应用文档初始化成功后完成。失败会回滚。不发送 `Ready`。主窗口配置了 Early Splash 时是例外：窗口带着 Logo 先显示。设备和程序在其后就绪。失败时撤下 Logo 并关窗。见 [两阶段启动](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/startup.md)。`ApplicationState::build` 为每个窗口构建独立文档。自定义 `RuntimeProgram` 在 `initialize_window` 中完成构建。在 `discard_window` 中撤销失败的应用状态。成功后才注册并按 `WindowDescriptor::visible` 显示窗口。
+创建结果仅在隐藏原生窗口、Surface、输入状态和应用文档初始化成功后完成。失败会回滚。不发送 `Ready`。主窗口配置了 Early Splash 时是例外：窗口带着 Logo 先显示。设备和程序在其后就绪。失败时撤下 Logo 并关窗。见 [两阶段启动](/reference/startup)。`ApplicationState::build` 为每个窗口构建独立文档。自定义 `RuntimeProgram` 在 `initialize_window` 中完成构建。在 `discard_window` 中撤销失败的应用状态。成功后才注册并按 `WindowDescriptor::visible` 显示窗口。
 
 窗口 id 由服务分配。应用用 `WindowDescriptor::tag` 声明这扇窗口是哪种文档。不要靠创建请求的顺序去对应 id。标识对宿主不透明。从 `RuntimeProgramContext::window_tag()` 读回：`initialize_window` / `ApplicationState::build` 构建文档时。以及之后该窗口的每个回调（包括 `Ready`）都能读到。窗口关闭后为 `None`。按 id 持有的状态在 `window_closed` / `discard_window` 里清理。
 
@@ -510,15 +552,15 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 - Windows：读取「在 Windows 中显示动画」（`SPI_GETCLIENTAREAANIMATION`。关闭即减少动态效果）。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETCLIENTAREAANIMATION`）后在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。不轮询。
 - macOS：读取「减少动态效果」（`NSWorkspace.accessibilityDisplayShouldReduceMotion`）。首次读取时在工作区通知中心注册一个进程级观察者（`NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`）。通知在主运行循环送达，宿主在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。
-- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `reduced-motion`（500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`）；`SettingChanged` 信号唤醒宿主事件循环并仅在值变化时派发 `ReducedMotionChanged`。
+- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `reduced-motion`（首次读取受 500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`；Portal 之后启动或重启会重新读取）；`SettingChanged` 信号唤醒宿主事件循环并仅在值变化时派发 `ReducedMotionChanged`。
 
 ### 系统高对比
 
-`RuntimeProgramContext::high_contrast()` 返回系统高对比是否打开。窗口创建时读取。用户在运行中切换时，宿主向每扇窗口发送 `WindowEvent::HighContrastChanged { id, high_contrast }`。之后的回调上下文读到新值。原生宿主在窗口初始化和每次切换时对窗口文档调用 `AppContext::set_high_contrast`，已装主题随之改用同明暗的高对比调色板绘制（见 [外观](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/look.md)）。这是呈现层覆盖：已装主题不被改写，关闭后原样回来。自己持有 `AppContext` 的嵌入式宿主要自己调用它。
+`RuntimeProgramContext::high_contrast()` 返回系统高对比是否打开。窗口创建时读取。用户在运行中切换时，宿主向每扇窗口发送 `WindowEvent::HighContrastChanged { id, high_contrast }`。之后的回调上下文读到新值。原生宿主在窗口初始化和每次切换时对窗口文档调用 `AppContext::set_high_contrast`，已装主题随之改用同明暗的高对比调色板绘制（见 [外观](/reference/look)）。这是呈现层覆盖：已装主题不被改写，关闭后原样回来。自己持有 `AppContext` 的嵌入式宿主要自己调用它。
 
 - Windows：读取 `SPI_GETHIGHCONTRAST` 的 `HCF_HIGHCONTRASTON`。宿主窗口子类收到 `WM_SETTINGCHANGE`（`SPI_SETHIGHCONTRAST`）后在下一次 `about_to_wait` 重新读取。只在值变化时发送事件。这不是 DirectWrite 的文字 gamma。
 - macOS：读取「增强对比度」（`NSWorkspace.accessibilityDisplayShouldIncreaseContrast`）。变化走与减少动态效果同一个显示选项通知。只在值变化时发送事件。
-- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `high-contrast`（500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`）；`SettingChanged` 信号唤醒事件循环并在值变化时派发 `HighContrastChanged`。
+- Linux：通过 `org.freedesktop.portal.Settings` 查询并订阅 `org.freedesktop.appearance` 的 `high-contrast`（首次读取受 500 ms 超时保护，缺少 Portal 时退回 `None`，宿主视为 `false`；Portal 之后启动或重启会重新读取）；`SettingChanged` 信号唤醒事件循环并在值变化时派发 `HighContrastChanged`。
 - 测试用 `nana_window::SystemSettings::force_high_contrast(Some(true))` 强制该标志，`None` 回到平台读取。
 
 ### 减少透明度
@@ -546,6 +588,10 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 ### 显示器与全屏
 
 `WindowService::displays()`（嵌入式宿主用 `EmbeddedRuntime::displays(event_loop)`）在窗口线程枚举当前连接的显示器。返回 `DisplayInfo`：id、名称、物理位置/尺寸、缩放、刷新率、是否主屏。Wayland 不上报主屏。`DisplayInfo::logical_bounds()` 把物理矩形换算成 `WindowDescriptor::initial_position` 使用的全局逻辑坐标。没有位置或尺寸时返回 `None`。
+
+`desktop_scale(own_scale, reference_scale(displays))` 是桌面像素换算成这套全局逻辑坐标的比例：macOS 每块屏用自己的点，其余平台整张桌面是一张像素网格，按主屏（没有主屏时按第一块）的缩放。宿主放置窗口用的就是它。
+
+窗口横向变宽或变窄（比如打开一栏编辑区）用 `WindowGeometry::resized_sideways(width, displays, margins, keep)`：窗口在它中心所在（否则最近）的显示器上，保留 `keep` 指定的竖边，没指定时保留离屏幕中线较远的那条，也就是朝屏幕中间长；宽度不超过这块屏，超出屏边时整体移回屏内。`margins`（左、右）是允许伸出屏边的透明外边距（例如阴影），不参与这些判断。结果里的 `position`（交给 `Move`）和 `size` 一起提交；`kept` 是实际保留的边，变回原宽时把它作为 `keep` 传回去，窗口就回到原处，即使变宽时中心跨过了屏幕中线。`WindowGeometry::display_place(displays)` 给出窗口在那块屏上的左缘、宽度和屏宽（都用窗口自己的逻辑单位），应用据此判断放不放得下。两者在两边都有物理坐标时按物理像素计算，不同缩放的屏也能对齐。窗口里一块区域在另一块区域内这样变宽时，用同一规则的一维形式 `resize_span`。
 
 `DisplayId` 是本次进程里的显示器身份。跨次枚举相等。它是否在拔插后仍然指向同一块屏。取决于平台：
 
@@ -607,7 +653,7 @@ commands.push(WindowCommand::SetContentAspectRatio { id, ratio: Some(9.0 / 16.0)
 - **最大化与全屏**不受约束，用平台给的尺寸。在最大化或全屏时换了比例，窗口回到普通状态后的第一次尺寸变化时再按新比例调整。
 - **平台**：拖动时保持比例只在 Windows 上实现。macOS 与 Linux 上开窗尺寸、换比例时的调整和最小尺寸照常生效，用户拖动不受约束。
 
-只放视频的窗口，外壳的显隐交给媒体条的 `auto_hide(true)`：指针空闲、离开窗口（包括全屏时）都会收起，标题栏听条的 `OverlayVisibilityChanged` 跟着走。标题栏写 `AppTitleBar::over_media(true)`，不要只写 `transparent(true)`：浅色主题的深色前景落在画面上看不清。不要再用 `PointerPresenceChanged` 自己维护「指针在不在」来切换外壳，那样全屏时外壳永远不会收起。写法见 [MediaTransportBar](https://github.com/sena-nana/NanaUI/blob/main/docs/components/media-transport-bar.md#自动收起)。
+只放视频的窗口，外壳的显隐交给媒体条的 `auto_hide(true)`：指针空闲、离开窗口（包括全屏时）都会收起，标题栏听条的 `OverlayVisibilityChanged` 跟着走。标题栏写 `AppTitleBar::over_media(true)`，不要只写 `transparent(true)`：浅色主题的深色前景落在画面上看不清。不要再用 `PointerPresenceChanged` 自己维护「指针在不在」来切换外壳，那样全屏时外壳永远不会收起。写法见 [MediaTransportBar](/components/media-transport-bar#自动收起)。
 
 ### 运行中改尺寸限制
 
@@ -675,7 +721,7 @@ let _ = cx.window().set_content_zoom(zoom);
 `WindowService::create_window` 在完整就绪并发送 `WindowEvent::Ready` 后完成凭据。创建失败通过凭据返回错误。窗口若在处理 `Ready` 时被应用关闭。凭据返回 `WindowClosed`。服务从 `1 << 63` 起分配窗口 ID。并跳过仍存活的程序自选 ID（例如 Dock 浮动窗口的哈希 ID）。宿主批次适配器另通过 `OpenFailed { id, error }` 通知失败。撤销创建中状态。`SetMousePassthrough { id, enabled }` 关闭整窗原生命中测试（Windows `WS_EX_TRANSPARENT`）。overlay 收不到指针。也无法按命中自己收回。`SetMousePassthroughForward { id, enabled }` 是宿主持有的 Forward 模式，并与显式交互/chrome 区域雕刻统一在同一份命中测试权威下（#159）：宿主通过 `WindowInteractionRegionBuilder` 直接从 `UiWorld`、`HitIndex`、自绘标题栏 `Drag` 槽位与可缩放窗边增量派生 `InputRegionSnapshot`（不读取 GPU 帧缓冲像素，也不绑定 `WindowVisualShape` 视觉裁剪）：
 
 - **组件与样式声明**：元素可通过 `El::hit_test(HitTestBehavior)`、`.vue` / `view!` `hit_test` 属性或 CSS `hit-test: auto | client | passthrough | drag | resize-<edge>`（仅在声明节点的 `box_visible` + `visible` + `pointer-events` 非 `none` 且未受滚动裁剪时生效；显式 `Client` 控件、弹出浮层以及 `Drag` 区域内的交互控件永远优先于后层 `Drag` 与 8px 窗边 `Resize`，普通 `Auto` 内容层向窗边 `Resize` 让位）。两个盒子重叠处归画在上面的那个，和指针命中一致：带 `z-index` 的盒子可以盖过父级后面的 `passthrough` 空洞，见 [布局](layout.md) 的层叠上下文。
-- **平台执行与 `#49` 统一回退**：`WindowHandle::interaction()`（`WindowInteraction`）提供 `capabilities()`、`outcome()`、`snapshot()` 与模式切换。Windows 在 `WM_NCHITTEST` 中对 `Client`、`Drag` 与 `Resize` 均返回 `HTCLIENT`（不触碰 `SetWindowRgn`，保留 `LiveFrameResize` 对无 `WS_THICKFRAME` 的 `StripFrameStyles` 透明窗的边缘缩放以及 `host_managed_drag` / `AppTitleBar` 的客户端拖动与双击最大化，避免进入 Win32 模态循环），并对 `Passthrough` 模式及 `Off` 模式空洞返回 `HTTRANSPARENT`；`HTTRANSPARENT` 只会落到同一线程的窗口，因此 Windows 不报告原生输入区域，`Forward` 返回 `ForwardFallback`，并把空洞保持为 `HTCLIENT`，让宿主看到指针离开交互 UI 后恢复 `WS_EX_TRANSPARENT`；Linux X11 使用 XFixes `ShapeInput`、Wayland 使用 `wl_region` (`wl_surface.set_input_region`) 原生雕刻输入孔洞（`InputRegionOutcome::NativeApplied`，无需 8ms 轮询）；macOS 与无原生输入区域后端返回 `InputRegionOutcome::ForwardFallback`，保留 `#49` 宿主持有 `Forward` 8ms 采样路径并在收回命中时查询同一份 `InputRegionSnapshot`。在内容或边框上开始的按住/拖拽手势、`LiveFrameMove` 与 `LiveFrameResize` 通过 `set_pointer_captured` 保持命中捕获直至手势结束（跨越透明缝隙或离开客户区不中断）。诊断指标记入 `window.interaction.*`（ID 19–28）；边界回归探针见 `cargo run -p nana-ui --example window-input-region-probe --features hosted,bundled-fonts`。
+- **平台执行与 `#49` 统一回退**：`WindowHandle::interaction()`（`WindowInteraction`）提供 `capabilities()`、`outcome()`、`snapshot()` 与模式切换。Windows 在 `WM_NCHITTEST` 中对 `Client`、`Drag` 与 `Resize` 均返回 `HTCLIENT`（不触碰 `SetWindowRgn`，保留 `LiveFrameResize` 对无 `WS_THICKFRAME` 的 `StripFrameStyles` 透明窗的边缘缩放以及 `host_managed_drag` / `AppTitleBar` 的客户端拖动与双击最大化，避免进入 Win32 模态循环），并对 `Passthrough` 模式及 `Off` 模式空洞返回 `HTTRANSPARENT`；`HTTRANSPARENT` 只会落到同一线程的窗口，因此 Windows 不报告原生输入区域，`Forward` 返回 `ForwardFallback`，并把空洞保持为 `HTCLIENT`，让宿主看到指针离开交互 UI 后恢复 `WS_EX_TRANSPARENT`；Linux X11 使用 XFixes `ShapeInput`、Wayland 使用 `wl_region` (`wl_surface.set_input_region`) 原生雕刻输入孔洞（`InputRegionOutcome::NativeApplied`，无需 8ms 轮询）；macOS 与无原生输入区域后端返回 `InputRegionOutcome::ForwardFallback`，保留 `#49` 宿主持有 `Forward` 8ms 采样路径并在收回命中时查询同一份 `InputRegionSnapshot`。窗口的输入形状只有一个写入者：后端持有原生区域时，宿主既不调用 winit 的 `set_cursor_hittest`（它在 X11 与 Wayland 上改写同一个形状），也不采样指针。在内容或边框上开始的按住/拖拽手势、`LiveFrameMove` 与 `LiveFrameResize` 通过 `set_pointer_captured` 保持命中捕获直至手势结束（跨越透明缝隙或离开客户区不中断）。诊断指标记入 `window.interaction.*`（ID 19–28）；边界回归探针见 `cargo run -p nana-ui --example window-input-region-probe --features hosted,bundled-fonts`。
 
 `WindowHandle::set_mouse_passthrough_mode` 对应 `MousePassthroughMode::{Off, Passthrough, Forward}`。每次命中测试变化都回报 `MousePassthroughChanged { id, enabled, result }`（`enabled` 为当前 OS 穿透是否开启。未知窗口也回报失败）。应用收到成功确认后才显示锁定状态。并保留另一窗口的解除穿透入口。异形窗 / per-pixel alpha 视觉外形裁剪走 `WindowVisualShape`（阴影同步）而非原生输入区域。
 
@@ -714,7 +760,7 @@ python scripts/validate-desktop-overlay.py --presents
 
 **验证状态**：2026-10-08 在 Windows 11（RTX 5060 Ti，DX12）真机上，`--presents` 三轮均为每窗 60 帧 / 2 秒，三扇窗的标记像素都在屏幕上。完整的 `validate-desktop-overlay.py`（指针路由、任务栏）这次没有跑，因为这台机器没装 `comtypes`。
 
-隐藏、最小化或被遮挡的窗口仍可以出画面：程序用 `RuntimeProgram::window_output` 要一个窗口输出，并设 `while_hidden`。宿主在只做 GPU 的隐藏 tick 里 flush 文档，只画输出。合同与真机结果见 [Window-independent presentation](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/output.md#window-outputs)。
+隐藏、最小化或被遮挡的窗口仍可以出画面：程序用 `RuntimeProgram::window_output` 要一个窗口输出，并设 `while_hidden`。宿主在只做 GPU 的隐藏 tick 里 flush 文档，只画输出。合同与真机结果见 [Window-independent presentation](/reference/output#window-outputs)。
 
 ### 锚定弹出窗口
 
@@ -790,7 +836,7 @@ popup.set_popup_anchor(Some(new_anchor)).wait()?;  // 换对齐或锚点
 原生验收入口（自驱动，逐项打印 JSON，失败或超过 30 s 墙钟上限以非零退出；不移动鼠标，Escape 只投递给探针自己的窗口；系统不肯把前台交给探针时，焦点相关的检查记为 `skipped` 而不是通过）：
 
 ```powershell
-cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fonts,controls
+cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fonts,reorder-list
 ```
 
 **验证状态**：2026-12-05 在 Windows 11 专业版 build 26300（RTX 5060 Ti，DX12；三屏，探针在 2560×1080 的主屏上）真机上探针连续两轮 10 项全部通过、无跳过：上方放置、owner 移到屏幕顶部后翻到下方、owner 越出左边缘时夹到 `margin`、5000 宽的请求封顶为 2544、恢复原尺寸、焦点 owner → 弹窗 → owner 不关闭、焦点交给无关窗口后以 `FocusLost` 隐藏、再次显示时回到新位置、未被消费的 Escape 以 `Escape` 隐藏且程序看到 `prevent_default`。跨显示器移动时的工作区选择、`OwnerContent` 与内容缩放只有求解器和坐标换算的单元测试覆盖，没有真窗口实测。macOS、X11、Wayland 这次没有运行。
@@ -838,7 +884,7 @@ cargo run -p nana-ui --example anchored-popup-probe --features hosted,bundled-fo
 `RuntimeProgram::web_surface_requests` 声明不挂在任何窗口上的网页实例，帧经
 `WebFrameSink` 直接交给应用，事件经 `web_surface_event` 回流。`ShowWindow` 打开的交互窗口
 由宿主平台层拥有，不是 Runtime 窗口，不进 `WindowService`。合同见
-[GPU 参考](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#无头网页画面websurface)。
+[GPU 参考](/reference/gpu#无头网页画面websurface)。
 
 ### Surface 故障恢复
 

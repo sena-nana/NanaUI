@@ -24,6 +24,10 @@ view! {
 
 Literals are constants, `{path}` passes through as-is, and any other `{expr}` expands to `move || expr`.
 
+## Features
+
+No features are enabled by default (`default = []`). `test-support` forwards the internal generator test fixtures from `nana-ui-view-codegen` and is not intended for application builds.
+
 ## Tests
 
 ```bash

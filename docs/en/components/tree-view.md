@@ -2,6 +2,19 @@
 
 `TreeView` draws the stable nodes, expansion facts, and hierarchy you give it as disclosure rows. It does not read paths and does not watch the file system. Collapsed children are not projected.
 
+## How it works
+
+The control reads the application-provided model and reports user intent. It does not reorder data, read paths, or persist state internally.
+
+```mermaid
+flowchart LR
+  Model["Application data model"] --> Widget["TreeView"]
+  Widget --> View["Visible rows and layout"] --> Scene["UiScene"]
+  Input["Select / expand / reorder / resize"] --> Widget
+  Widget -->|"row key or index event"| App["Application updates model"]
+  App --> Model
+```
+
 ## Basic usage
 
 `TreeView::new(nodes)` takes `TreeNode<Arc<str>>`. Leaves use `TreeNode::leaf(id, label)`; branches use `TreeNode::branch(id, label, expanded, children)`. `.icon` and `.disabled` are set on the node. Which rows are selected is not set on the nodes but given with `.selection(selection)`; see Selection below.
@@ -66,7 +79,7 @@ The default width fills; the height is computed from the visible row count and p
 
 ## Selection
 
-Which rows are selected is your state: a `SelectionState<Arc<str>>`, the same type tables and lists use (see [Table's SelectionState](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/table.md#selectionstate)). Hand it to the tree with `.selection(selection)`; the tree only reads it to paint the selected background and report it to assistive technology. With `SelectionState::multiple()` the tree reports that it is multi-selectable.
+Which rows are selected is your state: a `SelectionState<Arc<str>>`, the same type tables and lists use (see [Table's SelectionState](/components/table#selectionstate)). Hand it to the tree with `.selection(selection)`; the tree only reads it to paint the selected background and report it to assistive technology. With `SelectionState::multiple()` the tree reports that it is multi-selectable.
 
 The tree does not change the selection. It emits `TreeSelectionRequested { id, gesture }` on the `TreeView`:
 

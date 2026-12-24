@@ -1,8 +1,8 @@
 # L3：用 Rust 构建保留式界面
 
-本文说明 Rust 声明式视图（L3）的挂载方式、节点身份（Key）规则、细粒度更新合同以及与即时模式 / GPUI 类框架的本质区别。首次编写窗口请先看 [快速开始](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/quick-start.md) 与 [创建应用](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/application.md)。
+本文说明 Rust 声明式视图（L3）的挂载方式、节点身份（Key）规则、细粒度更新合同以及与即时模式 / GPUI 类框架的本质区别。首次编写窗口请先看 [快速开始](/guide/quick-start) 与 [创建应用](/guide/essentials/application)。
 
-Rust 应用通过 [声明式视图](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md) 构建界面：视图是一个普通 Rust 表达式（可用 `view!` 宏或等价的函数调用编写），**只在挂载时求值一次**并批量提交（commit）进保留的 `UiWorld`；后续状态变化仅通过信号（`Signal` / `Store`）或组件句柄定点更新受影响的字段，绝不每帧重跑整棵视图函数。
+Rust 应用通过 [声明式视图](/reference/reactive-view) 构建界面：视图是一个普通 Rust 表达式（可用 `view!` 宏或等价的函数调用编写），**只在挂载时求值一次**并批量提交（commit）进保留的 `UiWorld`；后续状态变化仅通过信号（`Signal` / `Store`）或组件句柄定点更新受影响的字段，绝不每帧重跑整棵视图函数。
 
 ## 挂载与句柄提取
 
@@ -48,10 +48,10 @@ let (view, start) = cx.mount_view_root(document_id, || {
 | 控件字段随响应式状态变化 | 直接绑定信号或闭包：`.label(sig)`、`.bind(\|c\| …)`、`text!("{count}")` |
 | 在消息循环（`RuntimeProgram::update`）中改单个控件 | 挂载时用 `entity_ref` / `with_refs` 留住句柄，随后调用 `update_component(entity, \|v, _\| …)` |
 | 动态增删子项或切换分支 | 使用 `each` / `when`（底层命令式 `cx.mount(parent, …)` 仍可用于复合控件内部装配） |
-| 大规模长列表 / 树 / 表格 | 使用 `each_virtual`（底层对应 `materialize_virtual_*_retained`） |
+| 大规模长列表 / 树 / 表格 | 使用 `each_virtual`（底层对应 `VirtualList::materialize_retained_in` 等，位于 `nana-ui-widgets`） |
 
 ::: warning
-切勿在 `RuntimeProgram::update` 或点击回调里卸载再重新 `mount_view_root` 整棵树。如果需要开发期改代码后快速预览，请参考 [开发期热重载](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/hot-reload.md)。
+切勿在 `RuntimeProgram::update` 或点击回调里卸载再重新 `mount_view_root` 整棵树。如果需要开发期改代码后快速预览，请参考 [开发期热重载](/reference/hot-reload)。
 :::
 
 ## 作者面 API 分工
@@ -60,7 +60,7 @@ let (view, start) = cx.mount_view_root(document_id, || {
 | --- | --- |
 | 声明式视图（`view!` / 函数式视图） | **产品默认作者面**：应用界面与复合视图首选 |
 | `create_component` / `append_child` / `on` | 底层原语：用于单元测试、基准测试或单节点命令式补丁 |
-| `mount`（`AssemblyScope`） | 命令式 keyed 装配：供框架内置复合控件的 `assemble_*` 使用 |
+| `mount`（`AssemblyScope`） | 命令式 keyed 装配：供框架内置复合控件的装配函数（如 `Workspace::assemble`、`Dock::assemble`）使用 |
 | `bind_component` | 仅供已有固定 ID 的桥接层使用 |
 | `RuntimeProgram` / `ApplicationState` | 宿主生命周期与跨窗口/GPU 消息编排，与声明式视图配合使用 |
 
@@ -72,7 +72,7 @@ let (view, start) = cx.mount_view_root(document_id, || {
 
 - **稳态渲染**：60 秒、21 万帧纯 Rust 场景下 CPU prepare 的 P95 为 `0.0105 ms`。
 - **首次挂载与大批量结构变更**：5,000 节点的 Runtime 布局 P95 为 `11.6–29.7 ms`；超过 5,000 节点应使用虚拟滚动或分批挂载。
-- **单次指针移动事件**：$O(1)$ 常数开销，约为 `0.0003 ms`，不随树规模增长（详见 [输入成本](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/input-cost.md)）。
+- **单次指针移动事件**：$O(1)$ 常数开销，约为 `0.0003 ms`，不随树规模增长（详见 [输入成本](/reference/input-cost)）。
 
 ### 与 GPUI 类框架的差异
 

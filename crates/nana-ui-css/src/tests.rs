@@ -174,22 +174,28 @@ fn gradient_stops_preserve_explicit_first_last_and_reject_px_without_dividing_by
 
 #[test]
 fn background_position_handles_right_10px_and_center_20px() {
-    let a = layout_of("background-position: right 10px;");
+    let a = layout_of("background-image: url(a.png); background-position: right 10px;");
     assert_eq!(
-        a.paint.background_position_list,
-        vec![BackgroundPosition {
+        a.paint.background_layers.first().and_then(|l| match l {
+            BackgroundImage::Url { position, .. } => Some(*position),
+            _ => None,
+        }),
+        Some(BackgroundPosition {
             x: LengthSpec::Percent(100.0),
             y: LengthSpec::Px(10.0),
-        }]
+        })
     );
 
-    let b = layout_of("background-position: center 20px;");
+    let b = layout_of("background-image: url(b.png); background-position: center 20px;");
     assert_eq!(
-        b.paint.background_position_list,
-        vec![BackgroundPosition {
+        b.paint.background_layers.first().and_then(|l| match l {
+            BackgroundImage::Url { position, .. } => Some(*position),
+            _ => None,
+        }),
+        Some(BackgroundPosition {
             x: LengthSpec::Percent(50.0),
             y: LengthSpec::Px(20.0),
-        }]
+        })
     );
 }
 
@@ -283,7 +289,7 @@ fn pseudo_elements_map_to_typed_style_ops() {
     if has_scrollbar {
         StyleOp::Scrollbar(Some(merged_scrollbar)).apply(&mut layout);
     }
-    assert!(layout.text_ext.placeholder_color.is_some());
+    assert!(layout.paint_colors.placeholder_color.is_some());
     assert_eq!(layout.text_ext.placeholder_opacity, Some(0.65));
     assert!(layout.paint_colors.selection_background.is_some());
     assert!(layout.paint_colors.selection_color.is_some());
@@ -559,7 +565,11 @@ fn values_the_engine_cannot_represent_warn_and_leave_no_marker_in_the_style() {
     // two leave the style as it was.
     assert_eq!(
         compiled.ops,
-        vec![StyleOp::Transform(None), StyleOp::Transform3d(None)]
+        vec![
+            StyleOp::Transform(None),
+            StyleOp::RelativeTranslation(None),
+            StyleOp::Transform3d(None)
+        ]
     );
 
     let supported = compile_inline_css(
@@ -568,4 +578,122 @@ fn values_the_engine_cannot_represent_warn_and_leave_no_marker_in_the_style() {
         &default_ctx(),
     );
     assert!(supported.diags.is_empty(), "{:?}", supported.diags);
+}
+
+#[test]
+fn css_token_name_parser_resolves_var_and_custom_prop_prefixes() {
+    use crate::syntax::values::semantic_role_from_css_token;
+    use nana_ui_core::SemanticColorRole;
+    assert_eq!(
+        semantic_role_from_css_token("var(--nana-muted)"),
+        Some(SemanticColorRole::Muted)
+    );
+    assert_eq!(
+        semantic_role_from_css_token("--nana-modal-scrim"),
+        Some(SemanticColorRole::ModalScrim)
+    );
+    assert_eq!(semantic_role_from_css_token("#e74c3c"), None);
+}
+
+#[test]
+fn transform_lengths_stay_relative_to_the_box_and_the_viewport() {
+    // What the declaration does to a 200 by 100 box in a 1000 by 500 viewport.
+    let on_box = |css: &str| {
+        let layout = layout_of(css);
+        assert!(layout.transforms.transform_3d.is_none(), "{css}");
+        let t = layout
+            .resolved_transform(200.0, 100.0, Some((1000.0, 500.0)))
+            .expect(css);
+        [t.a, t.b, t.c, t.d, t.e, t.f]
+    };
+    for (css, expected) in [
+        ("translate(-50%, -50%)", [1.0, 0.0, 0.0, 1.0, -100.0, -50.0]),
+        ("translate(25%)", [1.0, 0.0, 0.0, 1.0, 50.0, 0.0]),
+        (
+            "translateX(calc(-50% + 10px))",
+            [1.0, 0.0, 0.0, 1.0, -90.0, 0.0],
+        ),
+        (
+            "translateY(calc((100% - 20px) / 2))",
+            [1.0, 0.0, 0.0, 1.0, 0.0, 40.0],
+        ),
+        // Functions apply right to left: the move is in the scaled, then in
+        // the turned space.
+        (
+            "scale(2) translate(-50%, 10px)",
+            [2.0, 0.0, 0.0, 2.0, -200.0, 20.0],
+        ),
+        (
+            "translate(-50%, 0) scale(2)",
+            [2.0, 0.0, 0.0, 2.0, -100.0, 0.0],
+        ),
+        (
+            "rotate(90deg) translate(-50%, 0)",
+            [0.0, 1.0, -1.0, 0.0, 0.0, -100.0],
+        ),
+        (
+            "translate3d(-50%, -50%, 0)",
+            [1.0, 0.0, 0.0, 1.0, -100.0, -50.0],
+        ),
+        ("translate(10vw, 10vh)", [1.0, 0.0, 0.0, 1.0, 100.0, 50.0]),
+        (
+            "translateX(calc(50vw - 50% + 1em))",
+            [1.0, 0.0, 0.0, 1.0, 416.0, 0.0],
+        ),
+        ("translate(1vmin, 1vmax)", [1.0, 0.0, 0.0, 1.0, 5.0, 10.0]),
+        (
+            "translate(min(50%, 10px), max(50%, 10px))",
+            [1.0, 0.0, 0.0, 1.0, 10.0, 50.0],
+        ),
+        (
+            "translateY(clamp(2em, 10%, 50vh))",
+            [1.0, 0.0, 0.0, 1.0, 0.0, 32.0],
+        ),
+        (
+            "translateX(calc(min(50%, 10vw) - 1em))",
+            [1.0, 0.0, 0.0, 1.0, 84.0, 0.0],
+        ),
+        // Compared lengths turn, scale and add up like any other.
+        (
+            "translateX(max(10%, 5px)) rotate(90deg) scale(2) translate(min(50%, 10vh), max(10%, 1px))",
+            [0.0, 2.0, -2.0, 0.0, 0.0, 100.0],
+        ),
+    ] {
+        let got = on_box(&format!("transform: {css};"));
+        for (got, expected) in got.iter().zip(expected) {
+            assert!(
+                (got - expected).abs() < 1e-3,
+                "{css}: {got} is not {expected}"
+            );
+        }
+    }
+
+    // A later transform replaces an earlier one's lengths.
+    let replaced = layout_of("transform: translate(-50%); transform: translateX(4px);");
+    assert_eq!(replaced.transforms.relative_translation, None);
+    let cleared = layout_of("transform: translate(-50%); transform: none;");
+    assert!(cleared.sized_transform().is_none());
+    // Nothing of the box in it: the plain form.
+    let zero = layout_of("transform: translate(0%, 3px);");
+    assert_eq!(zero.transforms.relative_translation, None);
+
+    // No 2D form: reported, and nothing of it applied.
+    for css in [
+        "transform: translateX(10vw) rotateY(30deg);",
+        "transform: rotateX(30deg) translateY(min(50%, 10px));",
+        "transform: rotateY(30deg) translateX(-50%);",
+        "transform: translateX(-50%) rotateY(30deg);",
+        "transform: translateZ(50%);",
+    ] {
+        let compiled = compile_inline_css(css, &VarScope::default(), &CompileContext::default());
+        assert!(
+            compiled
+                .diags
+                .iter()
+                .any(|d| d.severity == DiagSeverity::Warning && d.message.contains("transform")),
+            "{css}: {:?}",
+            compiled.diags
+        );
+        assert!(layout_of(css).sized_transform().is_none(), "{css}");
+    }
 }

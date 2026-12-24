@@ -7,9 +7,20 @@ This page is for looking up entry points. If you are writing your first applicat
 | Consumer | crate / package | Entry points |
 | --- | --- | --- |
 | New desktop UI | `nana-ui` (feature `hosted`) | `nana_ui::runtime`, `ApplicationState`, `RuntimeApplication`, `NanaApplication::builder` / `run_runtime` |
-| Window settings / input types | Usually re-exported through `nana-ui`; use `nana-ui-platform` directly when needed (the input contract itself lives in `nana-ui-input`) | `WindowDescriptor`, `WindowHandle`, `CanonicalInputEvent`, `InputPayload`, `InputEndpoint`, `HostServices` |
+| Window settings / input / paths | Standalone geometry/paths live in `nana-path`; window/platform primitives in `nana-ui-platform` (re-exported via `nana_ui::path` / `nana_ui::platform`); input contract in `nana-ui-input` | `nana_path`, `WindowDescriptor`, `WindowHandle`, `CanonicalInputEvent`, `InputPayload`, `InputEndpoint`, `HostServices`, `BoundedBackgroundWorker`, `SingleflightGate`, `TtlBackgroundCache`, `DeadlineCoalescer` |
 
 Do not depend on `nana-ui-devtools` or `nana-css-parity` directly to draw product UI. The former is headless debugging. The latter is CSS parity testing.
+
+```mermaid
+flowchart LR
+  App["ApplicationState / RuntimeProgram"] --> Host["run_runtime / EmbeddedRuntime"]
+  Host --> Docs["RuntimeDocument"]
+  Host --> GPU["GpuContext + FrameContext"]
+  Docs --> Runtime["UiWorld → UiScene"]
+  Runtime --> Painter["SceneWgpuPainter"]
+  GPU --> Painter
+  Painter --> Surface["Window or ExternalSurface"]
+```
 
 ### Input: one route
 
@@ -27,7 +38,7 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
         → RoutedEvent → host → RuntimeProgram::input_event(RoutedInput)
 ```
 
-- **Payloads**: `Pointer`, `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
+- **Payloads**: `Pointer` (carrying host multi-click `click_count: u8`, with `PointerState::pointer_event_at` for explicit timestamps), `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
   `code`, such as `KeyA`; the logical key is the name after layout resolution), `Text(CommittedText)`, `Composition`,
   `Focus`, and device and source connect/disconnect. A key press and the text it types are two events. The text carries the key's
   sequence: when a control handles the key (shortcut, focus traversal, form submit, terminal already sent bytes), the
@@ -142,7 +153,7 @@ Each item has exactly one owner and one recommended call. Action/Menu conversion
 | --- | --- | --- | --- |
 | Component update | `update_component` / `set_component` / `create_component` | `create_view` (`doc(hidden)` host primitive; does not run the component projection) | Host adapters no longer need unprojected placeholder nodes |
 | CSS color | `nana-ui-css` parses strings. PaintScript accepts only semantic roles and typed RGBA | Caller-supplied color parser | Runtime never gets a second CSS parser |
-| Virtual list / table / tree | `materialize_virtual_*_retained_in` | None (legacy `materialize_virtual_*` removed) | Removed; `scripts/check-api-convergence.py` rejects reintroduction |
+| Virtual list / table / tree | `VirtualList::materialize_retained_in` / `VirtualTable::materialize_retained_in` / `VirtualTree::materialize_retained_in` | None (legacy `materialize_virtual_*` removed) | Removed; `scripts/check-api-convergence.py` rejects reintroduction |
 | Query editing | `TextInputState`, through `query_text()` / `set_query()` | No second query field | The query authority stays this one |
 | Virtual row identity | `each_virtual::Unit::Row { columns, keys }` | No hash identity | Row identity stays a structured key |
 | Event subscription | The host's own stream | None (`Subscription<T>` removed) | Removed; `scripts/check-api-convergence.py` rejects `Subscription::new` |
@@ -183,7 +194,7 @@ There is exactly one `ActionDescriptor`, defined in Runtime (`nana_ui::runtime`;
 | `image-codecs-extra` | Opt-in JPEG / GIF / WebP decoding in `image`; when disabled, PNG stays available and excluded formats emit `resource.image_codec_unavailable` |
 | `svg` | Opt-in SVG images: SVG documents in `url()` textures and `Image`, and a host icon wrapped with an SVG and no shapes. Icons are drawn from their own geometry and do not need it. When disabled, an SVG image is treated as unreadable with `resource.image_codec_unavailable`, and `usvg`, `resvg`, and `tiny-skia` (about 0.8 MiB) are not linked. Effective only with `gpu` |
 | `snippet-transforms` | Opt-in regular-expression transforms in snippets (`${1/(.*)/${1:/upcase}/}`). When disabled, a snippet still parses, expands and links its placeholders, transforms return values unchanged with a one-shot `runtime.snippet.transform_unavailable` event, and `fancy-regex` (about 0.7 MiB) is not linked |
-| `area-layout` / `calendar` / `charts` / `controls` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `rich-text` / `terminal` / `timeline` | Enables the matching optional component family and re-exports it (`calendar`, `charts`, `controls`, `graph-canvas`, `image-viewer`, `rich-text` forward to both `nana-ui-runtime` and `nana-ui-scene`; `area-layout`, `diff-view`, `dock`, `paint-script`, `property-grid`, `qr-code`, `terminal`, `timeline` gate runtime-only clusters, with `dock` also carrying the host adapters `nana_ui::dock` and `runtime_dock_window_update`). When disabled, the family is not compiled. Historical no-op aliases (`overlays`, `selects`, etc.) have been removed; use `components` / `full` |
+| `area-layout` / `calendar` / `charts` / `diagram` / `diff-view` / `dock` / `graph-canvas` / `image-viewer` / `paint-script` / `property-grid` / `qr-code` / `reorder-list` / `rich-text` / `terminal` / `timeline` | Enables the matching optional component family and re-exports it (forwarded to `nana-ui-widgets` / `nana-ui-shell`, with `charts` and `rich-text` also forwarding to `nana-ui-renderer`; `reorder-list` replaces the former `controls` feature name; `dock` also forwards to `nana-ui-host-desktop/dock` and carries the host adapters `nana_ui::dock` and `runtime_dock_window_update`). When disabled, the family is not compiled. Historical aliases (`overlays`, `selects`, `controls`, etc.) have been removed; use `components` / `full` |
 | `syntax-highlighting` | The `"highlight"` presenter for `TextArea` |
 | `no-default-app-icon` | The application always registers its own icon: the default icon marker is not linked, and windows without an icon keep the platform default. Enabled only by applications |
 | `accesskit-tree` | Exports the TreeUpdate projection of `AccessTreeProjector` for hosts that wire their own platform adapter (such as Android `accesskit_android`); implied by `hosted` |
@@ -252,6 +263,7 @@ Some programs cannot be built yet when the host starts: they read settings and o
 
 - During construction, `Staged` answers the main window's document with `Launch::document` (other windows do not open yet), answers appearance with `Launch::theme_mode` / `window_material_mode` / `window_background`, and hands messages to `Launch::update`.
 - After `Launch::update` returns `LaunchUpdate::Ready(program, update)`, `Staged` hands the animation clock to the program and from then on forwards **every** hook to it unchanged; hooks added to `RuntimeProgram` in the future are forwarded too, so the application does not forward them one by one.
+- Window state events (pointer presence, focus, visibility, geometry, window mode, displays, system appearance and preferences) are sent only on change, so the host does not repeat the ones it sent during construction. `Staged` keeps the last of each kind and delivers each once to the program's `window_event` when the program is built, in arrival order. `Ready`, `CloseRequested` and answers to requests are not repeated.
 - Splash screen: `Staged` answers `Deferred` to the host; once the program is built and its own `startup_takeover()` is `Immediate`, `Staged` requests takeover on its behalf. If the host has not issued a ticket yet, it asks again every 50 ms; past `Launch::TAKEOVER_TIMEOUT` (default 30 s) it calls `Launch::takeover_failed` (exits by default). When the program answers `Deferred`, it takes over itself.
 - The associated functions `gpu_backend_policy` / `startup_window_material_mode` come from the final program.
 
@@ -262,6 +274,7 @@ Offscreen acceptance has to run the real program, not a document extracted from 
 - `turn()` is one host iteration (returning `HeadlessTurn { work: WorkCounters, did_work: bool }`): window requests, queued messages (`update`), due `wake`s and animation frames, then one frame per visible window: `prepare_window_frame`, layout, `window_frame_presented`, and `bind_window` once there are messages (`present(id)` returns `Option<WorkCounters>` for a single frame). The main window is bound once after the first frame, which corresponds to the message that installs the program in the native host.
 - `input(id, payload, text)` runs the capture phase (`claim_input`), routes into the document through that window's own input source, then hands off to `input_event`; `accessibility_action`, `window_event`, and `resize` likewise go through hooks. `update`, `dispatch`, and `wake` let an acceptance script add a message or a wakeup for the primary window; send a message of another window with `context_for(id).dispatch(..)`.
 - Windows: `WindowService::create_window` and `WindowCommand::Open` create a virtual window and call `initialize_window`; `set_visible` and `set_size` change it and send the matching events; `Close` closes it and its child windows. Other commands only go into `take_window_commands()`. File dialogs immediately answer `FileDialogCompleted` with the answer set by `set_file_dialog`, which reverts to cancel after one use.
+- `cursor(id)` returns the `CursorIcon` the window last requested from its host services (a node's CSS or custom cursor, a resize handle, or a text beam); it is `None` before input reaches that window, letting headless acceptance check the cursor a user would see.
 - `take_report()` reports the merged redraw target, whether exit was requested, and how many times messages, wakes, input, and window events requested a redraw (frame callbacks are not counted; `set_quiet_messages` can exclude messages that arrive every frame).
 - It draws no pixels. `nana_ui_devtools::headless::HeadlessHost` (feature `headless-host`) adds a painter and readback on top of it: `screenshot(id, clear)` first produces a frame, then draws, waits for images to finish decoding, and hands the learned image sizes back to the document; it also provides `accessibility`, `click`, `mouse`, `key`, `type_text`, and `click_node`.
 
@@ -272,7 +285,7 @@ Messages from `dispatch` and `run_task` are applied for **the window whose conte
 - Order: all windows share one queue. Messages are applied in the order the host received them, not grouped by window.
 - The window has closed: the message still reaches `update` and `window_id()` is still the sender's, but the window has no document (it is not in `ApplicationState`'s `windows`), `window_tag()` is `None`, and operations on `window()` return `WindowClosed`. The host does not drop it, because a message such as "the run finished" often changes shared state, and no other window receives it instead. A message that only concerns its own window's UI can be ignored when the window is not found.
 - The `bind_window` that follows a message also runs only for the window that sent it, after that window's next present. It does not run once the window has closed.
-- Hooks that belong to no window (`wake`, `notification_event`, `web_surface_event`, `startup_changed`) get the context of the open window with the lowest id, and the messages `initialize` returns belong to the primary window. Messages sent from those contexts belong to that window too. To have another window handle a message, send it from that window's own context; to tell every window, change the shared state in one `update` and go through `windows`.
+- Hooks that belong to no window (`wake`, `notification_event`, `launch_requested`, `web_surface_event`, `startup_changed`) get the context of the open window with the lowest id, and the messages `initialize` returns belong to the primary window. Messages sent from those contexts belong to that window too. To have another window handle a message, send it from that window's own context; to tell every window, change the shared state in one `update` and go through `windows`.
 - A window's identity is its `WindowId`. Ids assigned by the service are never repeated. A program that picks its own ids and reopens one receives late messages of the old window in the new one.
 
 `ApplicationState` passes through the following hooks. `RuntimeApplication<State>` forwards them unchanged to `RuntimeProgram`, so applications with transparent overlay windows or that need the compositor path do not have to hand-write another `RuntimeProgram` layer:
@@ -289,13 +302,13 @@ Messages from `dispatch` and `run_task` are applied for **the window whose conte
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `CloseRequested` from `window_event`. Returns `WindowCommand::Close(id)` by default; if the answer does not contain it, the window stays (confirm first, minimize to tray) and can be closed later from `update` once decided |
 
-Rich text: `nana_ui::runtime::rich` is the value vocabulary (`RichText`, `RichSpanStyle`, `RichTextStroke`, `RichTextShadow`, and the Style Model's `PaintColor`). The `RichTextView` component or `MutationQueue::set_rich_text(id, rich)` attaches it to a text node, and the cost depends on which layer changed: the shaping layer relays out text, the paint layer only repaints, and `effect` does no text work. See [RichTextView](../components/rich-text-view.md) and [Text engine](text-engine.md#rich-text-spans). For editing use [RichTextEditor](../components/rich-text-editor.md): the toolbar calls `AppContext::rich_edit(entity, RichEditCommand)`, and the document is handed back to the application through `RichTextEditorEvent::Changed`. Per-glyph effects and typewriter reveals use `AppContext::set_rich_presentation(node, effects, reveal)`; it is presentation only, does no text work, and requests frames only while playing.
+Rich text: `nana_ui::runtime::rich` is the value vocabulary (`RichText`, `RichSpanStyle`, `RichTextStroke`, `RichTextShadow`, and the Style Model's `PaintColor`). The `RichTextView` component or `MutationQueue::set_rich_text(id, rich)` attaches it to a text node, and the cost depends on which layer changed: the shaping layer relays out text, the paint layer only repaints, and `effect` does no text work. See [RichTextView](../components/rich-text-view.md) and [Text engine](text-engine.md#rich-text-spans). For editing use [RichTextEditor](../components/rich-text-editor.md): the toolbar calls `RichTextEditor::edit(&mut cx, entity, RichEditCommand)` (or `RichTextEditor::bind(&mut cx, entity)`), and the document is handed back to the application through `RichTextEditorEvent::Changed`. Per-glyph effects and typewriter reveals use `MutationQueue::set_glyph_presentation(node, effects, reveal)` (or `RichTextView::presentation(...)`); it is presentation only, does no text work, and requests frames only while playing.
 
 `AppContext::animation_now()` is the document's animation clock: the time the compositor last used to sample animations. Presentation the application schedules itself (typewriter reveals, the start of per-glyph effects) reads it, using the same clock as the compositor instead of a wall clock that drifts.
 
-A document's presentation time can be set, played and paused (Issue #300): `set_presentation_playback(PresentationPlayback::Paused)` holds this one document at the current frame, `seek_presentation(t)` puts layout-class samples and the compositor clock at `t` together, `step_presentation(interval)` advances by a step, and `Playing { rate }` plays at a rate. At rate 1 without pausing it advances exactly as the wall clock did; input and delays keep the wall clock. A tour that stops at a step and a headless screenshot aimed at the middle of a transition both use it. See the [Runtime and Scene contract](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/runtime-scene.md#document-presentation-clock-issue-300).
+A document's presentation time can be set, played and paused (Issue #300): `set_presentation_playback(PresentationPlayback::Paused)` holds this one document at the current frame, `seek_presentation(t)` puts layout-class samples and the compositor clock at `t` together, `step_presentation(interval)` advances by a step, and `Playing { rate }` plays at a rate. At rate 1 without pausing it advances exactly as the wall clock did; input and delays keep the wall clock. A tour that stops at a step and a headless screenshot aimed at the middle of a transition both use it. See the [Runtime and Scene contract](/reference/runtime-scene#document-presentation-clock-issue-300).
 
-Video, image sequences and sprite frames sample frames at the document's time (Issue #303): give a `Video` or `GpuTextureView` `media_time(Some(MediaTimeMapping::new(origin, in_point)))`, and reversing or changing speed rewrites only that mapping; the host reads `RuntimeDocument::media_sample_requests()` in `prepare_window_frame`, publishes the frame for each `media_time`, and the window binds it with `FrameBinding::prepare_media` within half a frame. `MediaTransportBar::source(Some(node))` makes the progress bar show that node's resource time, and the application writes the `Seek` on release back into the mapping. See the [Runtime and Scene contract](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/runtime-scene.md#resources-sampled-at-presentation-time-issue-303).
+Video, image sequences and sprite frames sample frames at the document's time (Issue #303): give a `Video` or `GpuTextureView` `media_time(Some(MediaTimeMapping::new(origin, in_point)))`, and reversing or changing speed rewrites only that mapping; the host reads `RuntimeDocument::media_sample_requests()` in `prepare_window_frame`, publishes the frame for each `media_time`, and the window binds it with `FrameBinding::prepare_media` within half a frame. `MediaTransportBar::source(Some(node))` makes the progress bar show that node's resource time, and the application writes the `Seek` on release back into the mapping. See the [Runtime and Scene contract](/reference/runtime-scene#resources-sampled-at-presentation-time-issue-303).
 
 `RuntimeProgramUpdate.redraw` supports `None`, `Window(id)`, `Windows(ids)`, and `All`.
 Merging partial updates keeps the actual set of windows. `RuntimeRedraw::for_windows` sorts and deduplicates.
@@ -388,6 +401,14 @@ slots / overlay assembly interfaces. `mount` is still for dynamic regions that c
 `create_component` / `append_child` / `on` remain low-level primitives.
 
 The public identity is `StableNodeId` / `Entity<V>`. Do not depend on the internal entity encoding.
+
+### Floating panes
+
+`FloatingPane` (view function `floating_pane(rect, content)`) is a draggable, resizable panel constrained by its viewport or safe area. `default_rect` accepts a constant or reactive `IntoProp`; when its signal changes, the title bar's double-click reset and a handle's `Home` reset restore the new default geometry. `height_from_content(follow, min, max)` makes the height follow the laid-out header and content while `follow` is true, clamped by `min`, `max`, and the room before the current bounds. Layout writes that height back into `rect` without invoking `on_change`. Past the limit the content area shrinks and a filling `ScrollView` scrolls; content should use `flex_grow` with `min_height: 0`, not `height: Fill`. Dragging a horizontal edge by pointer or keyboard writes `false` to the handle's `follow` signal, cancelling the drag restores it, and resetting to `default_rect` writes `true` again. `min_size` / `max_size` continue to constrain manual resizing.
+
+`header_parts(drag_handle, trailing)` splits the header into a shrink-wrapped drag handle and trailing controls; the middle gap passes pointers through by default, while `header_fill_drag(true)` extends the drag surface up to the trailing controls without making them part of it. Magnetic snapping is off until configured by `snap_targets(IntoProp<Vec<FloatingPaneRect>>)`, `snap_threshold` (10 px by default), `snap_gap` (12 px by default), `envelope_insets` / `envelope_for_rect`, or `on_snap_guides`; `snap_enabled` toggles it explicitly. Dragging and resizing snap the pane's composite envelope to safe-area edges, sibling edges, and gap spacing. `on_snap_guides` receives active 1 px `SnapGuide`s during the gesture and an empty list on release or cancel; `snap_guides_overlay(guides)` provides the matching pointer-transparent full-stage guide layer.
+
+`on_drag_out(area, handler)` lets a header drag take the pane out of `area` (such as the window bounds, in the same space as `rect`; while `None` the pane is clamped as usual). The first sample with the pointer outside it ends the drag: the pane stays where the drag began, `on_change` hears nothing, and `handler` gets one `FloatingDragOut { pointer, grab }`. With `WindowHandle::take_held_drag` the panel becomes a window of its own that follows the pointer. `PointerDragged::window_x` / `window_y` give the pointer in the window's logical coordinates.
 
 ## Extension controls
 
@@ -597,7 +618,7 @@ The engine's resource egress goes through this path. `url()` images, `<img src>`
 
 ## Performance work you do not write by hand
 
-Mounting a view (`mount_view*`) collects the whole subtree into one commit. After mutations commit, Runtime schedules dirty work itself. No changes means no frame. Large lists use `materialize_virtual_*`. Swapping a GPU texture bumps the generation without rebuilding layout.
+Mounting a view (`mount_view*`) collects the whole subtree into one commit. After mutations commit, Runtime schedules dirty work itself. No changes means no frame. Large lists use `VirtualList::materialize_retained_in`. Swapping a GPU texture bumps the generation without rebuilding layout.
 
 ### Image sampling
 
@@ -648,14 +669,14 @@ Components that handle the pointer themselves can use `UiWorld::pointer_layout_p
 ## Rust virtual lists and trees
 
 When you need real scroll space and retention of offscreen edits, put the List inside a ScrollView and use
-`materialize_virtual_list_retained_in` (`materialize_virtual_table_retained_in` for tables, and
-`materialize_virtual_tree_retained_in` with a `VirtualTreeLayout` that contains only expanded rows for trees). The old
+`VirtualList::materialize_retained_in` (`VirtualTable::materialize_retained_in` for tables, and
+`VirtualTree::materialize_retained_in` with a `VirtualTreeLayout` that contains only expanded rows for trees). The old
 unpositioned `materialize_virtual_{list,table,tree}[_in]` compatibility entry points have been removed. List example
 (`list` is already mounted; `items` is kept across frames):
 
 ```rust
-cx.materialize_virtual_list_retained_in(
-    list, &mut items, &layout,
+VirtualList::materialize_retained_in(
+    &mut cx, list, &mut items, &layout,
     VirtualViewport::vertical(offset, height, overscan),
     &[], // extra business edit sessions; focus and Runtime IME are retained automatically
     |index| model.key_at(index),
@@ -664,8 +685,8 @@ cx.materialize_virtual_list_retained_in(
 )?;
 ```
 
-Scroll-driven windows use `sync_virtual_list_retained_in(scroll, list, items, layout, overscan, fingerprint, …)`
-(trees/tables use `sync_virtual_tree_retained_in` / `sync_virtual_table_retained_in`). It reads the current `ScrollOffset` and viewport from the
+Scroll-driven windows use `VirtualList::sync_retained_in(&mut cx, scroll, list, items, layout, overscan, fingerprint, …)`
+(trees/tables use `VirtualTree::sync_retained_in` / `VirtualTable::sync_retained_in`). It reads the current `ScrollOffset` and viewport from the
 ScrollView and determines the range with `window_for` (including overscan).
 When the range, data fingerprint, and active focus/IME state are all unchanged, it commits no Runtime mutation and still translates.
 The application computes the fingerprint from the key sequence, data version, and retained keys. Reordering keys with the same length and extent must change it.
@@ -674,12 +695,12 @@ Call it in `prepare` / frame hooks. Do not tie it to `ScrollChanged` (it would m
 When the data key sequence, version, or `retained_keys` change, update the fingerprint and keep calling sync. When row height or layout changes,
 update `layout` first and then materialize. Covers, events, and paging stay in `on_mount` / the row diff. The framework does not fetch images.
 
-When each row needs events bound, use `materialize_virtual_list_retained_with` (or `sync_virtual_list_retained_with`).
+When each row needs events bound, use `VirtualList::materialize_retained_with` (or `VirtualList::sync_retained_with`).
 It takes an extra `on_mount` callback: called once **only** for rows newly created in this call (scrolling back to an already-mounted row does not call it again).
 It runs after the commit, so you can call `cx.on(entity, ...)` directly. Rows released by scrolling away are released together with their handlers.
 
 When row height is determined by content (wrapping, `line_clamp`, expansion), do not estimate character widths in the application: build the items with
-`VirtualListItems::measured()` and call `sync_virtual_list_measured_with(scroll, list, items,
+`VirtualListItems::measured()` and call `VirtualList::sync_measured_with(&mut cx, scroll, list, items,
 &mut layout, …)` instead. Row containers are no longer pinned to the height in `layout`; they lay out by content. Each sync first reads back
 the real heights of mounted rows from the previous layout and writes them into `layout` (`measure_anchored`). The row at the top of the viewport stays put. When rows above it measure
 taller, the scroll offset grows by the difference instead of pushing the content down. Values in `layout` are only estimates for rows not yet measured.
@@ -697,13 +718,13 @@ The old materialize entry points only reconcile identity. Do not mix them with t
 
 ## Rust frozen tables
 
-`materialize_virtual_table_retained_in(table, items, layout, viewport, frozen, retained_cells,
+`VirtualTable::materialize_retained_in(&mut cx, table, items, layout, viewport, frozen, retained_cells,
 row_key_at, row_index_of, column_key_at, column_index_of, build_row, build_cell)` uses the same
 `VirtualTableLayout` and key data model. `frozen` is ordered as `[column count, row count]`. `retained_cells`
 are additional `(row key, column key)` pairs to retain. Cells holding focus or the Runtime IME are retained automatically.
 The framework manages the table content size, absolute row and column positions, frozen transforms, and frozen region order. When no cell background is specified,
-Surface is used. The application maintains the latest inverse index for both axes. When data changes, call `materialize_virtual_table_retained_in`.
-For scrolling use `sync_virtual_table_retained_in(..., overscan, fingerprint, frozen, ...)`. When the body and frozen ranges,
+Surface is used. The application maintains the latest inverse index for both axes. When data changes, call `VirtualTable::materialize_retained_in`.
+For scrolling use `VirtualTable::sync_retained_in(&mut cx, ..., overscan, fingerprint, frozen, ...)`. When the body and frozen ranges,
 fingerprint, and active focus/IME state are all unchanged, no cells are mounted/unmounted. The frozen prefix
 still updates its transform from the current offset. Do not override the managed transforms.
 For offscreen navigation, first `reveal_cell_with_frozen`, then materialize, publish layout, and scroll, then focus the control inside the target.
@@ -722,7 +743,7 @@ macOS `WKWebView` is supported. Windows/Linux are explicitly unavailable. `nana-
 
 When you need a web page as visual material (live-stream widgets, overlays), use a headless `WebSurface`:
 `RuntimeProgram::web_surface_requests` declares the pages, and frames go to the application's own sink. It is not in the
-UI tree, and it is not a WebView product shell. For the contract, see the [GPU reference](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#无头网页画面websurface).
+UI tree, and it is not a WebView product shell. For the contract, see the [GPU reference](/reference/gpu#无头网页画面websurface).
 
 
 ### Multi-document layout cache
@@ -759,7 +780,7 @@ contributes only its own box, and an `overflow: hidden` box contributes only its
 To use an existing control directly as the region surface, use `WorkspaceRegionSlot::borrowed`: Workspace only projects region layout and surface style,
 and the control keeps its current input and accessibility semantics. Reassembly does not restore old label, disabled, or focusable snapshots.
 `DesktopShell` selects this contract automatically for a directly borrowed ScrollView. Ordinary structural regions keep the original behavior.
-After creating a Workspace, call `AppContext::assemble_workspace` to establish the region tracks before building layout and the hit index.
+After creating a Workspace, call `Workspace::assemble(&mut cx, workspace)` to establish the region tracks before building layout and the hit index.
 
 ### Accessibility node coordinates
 
@@ -821,7 +842,7 @@ not that the message implement `Clone`. Clones share the host GPU resources, mes
 
 ## Window service
 
-`RuntimeProgramContext::windows()` provides a thread-safe `WindowService`. `window()` provides the current window's `WindowHandle`. Window descriptions are unified as `WindowDescriptor`. A window that shows a single picture uses `content_aspect_ratio` to lock the client area's aspect ratio; the framework handles edge dragging, minimum size, and ratio changes; see [Content aspect ratio](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#内容宽高比). `ApplicationState::build` runs before each window is published. If building fails, the window is not shown. Window events can be observed in `ApplicationState::window_event`. See [Window](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#多窗口) for completion semantics, the embedded interface, and migration notes.
+`RuntimeProgramContext::windows()` provides a thread-safe `WindowService`. `window()` provides the current window's `WindowHandle`. Window descriptions are unified as `WindowDescriptor`. A window that shows a single picture uses `content_aspect_ratio` to lock the client area's aspect ratio; the framework handles edge dragging, minimum size, and ratio changes; see [Content aspect ratio](/reference/window#内容宽高比). `ApplicationState::build` runs before each window is published. If building fails, the window is not shown. Window events can be observed in `ApplicationState::window_event`. See [Window](/reference/window#多窗口) for completion semantics, the embedded interface, and migration notes.
 
 ### Claiming windows by kind (`WindowRegistry`)
 

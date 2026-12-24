@@ -110,7 +110,8 @@ impl UiWorld {
                     && index.raised.contains(&id) == fresh.raised.contains(&id)
                     && a.menu == b.menu
                     && a.escaped == b.escaped
-                    && a.path_clips.is_empty() == b.path_clips.is_empty(),
+                    && a.path_clips.is_empty() == b.path_clips.is_empty()
+                    && own_children(index, ours).eq(own_children(&fresh, theirs)),
                 "{id:?}: a moved hit entry differs from a rebuilt one: {a:?} != {b:?} \
                  (bounds {:?} != {:?}, parent {:?} != {:?}, scroll shift {shift:?} / {:?})",
                 ours.bounds,
@@ -121,6 +122,18 @@ impl UiWorld {
             );
         }
     }
+}
+
+/// The children an entry holds that are its own in the tree, in paint order.
+/// An escaped box hangs here at its place among other siblings, so it may
+/// tie with one of these.
+#[cfg(any(test, feature = "layout-verify"))]
+fn own_children<'a>(
+    index: &'a HitIndex,
+    hit: &'a IndexedHit,
+) -> impl Iterator<Item = StableNodeId> + 'a {
+    let held = hit.children.iter().flatten().copied();
+    held.filter(|child| !index.entries[child].entry.escaped)
 }
 
 /// World size up to which commits and hit-index builds re-check the index

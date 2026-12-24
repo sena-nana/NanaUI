@@ -2,6 +2,19 @@
 
 Two thumbs enclose a span, and the track can also mark a live value. The template tag is `<RangeSpan>`, the function is `range_span(min, max, step)`, and the type is `RangeSpanField`. All three parameters are `f64`. The starting span is the whole range: the function calls `RangeSpanField::new(minimum, maximum, minimum, maximum, step)` internally.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["RangeSpanField"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 :::api
@@ -49,11 +62,11 @@ The minimum and maximum are not at the edges of the node; each is inset by `rang
 
 ## Look
 
-Between the two thumbs is a solid accent-colored (`Accent`) bar about two thirds the thickness of the track, centered and rounded at both ends; outside the span is a neutral track (`BorderStrong`). The thumbs match those of [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md). When disabled, the track turns `Border`, the span turns `Faint`, and the thumbs turn the disabled color.
+Between the two thumbs is a solid accent-colored (`Accent`) bar about two thirds the thickness of the track, centered and rounded at both ends; outside the span is a neutral track (`BorderStrong`). The thumbs match those of [RangeField](/components/range-field). When disabled, the track turns `Border`, the span turns `Faint`, and the thumbs turn the disabled color.
 
 ## Value thumbs
 
-`value_thumbs={true}` (or `RangeSpanField::value_thumbs(true)`) draws the two thumbs as accent-colored capsules that carry their own value, the same as `value_thumb` on [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md): both capsules are the same width, wide enough for the minimum, the maximum and both thumb values, and the height is `range_span_value_thumb_height(size, typography, spacing)`. When vertical, the default control width is the capsule plus the focus ring, the track inset becomes half the capsule height plus the focus ring, and anything aligned beside it uses `range_span_value_track_inset(size, typography, spacing)` (take the theme from `cx.theme()` on the paint context). The live indicator is drawn below the capsule and never covers the digits.
+`value_thumbs={true}` (or `RangeSpanField::value_thumbs(true)`) draws the two thumbs as accent-colored capsules that carry their own value, the same as `value_thumb` on [RangeField](/components/range-field): both capsules are the same width, wide enough for the minimum, the maximum and both thumb values, and the height is `range_span_value_thumb_height(size, typography, spacing)`. When vertical, the default control width is the capsule plus the focus ring, the track inset becomes half the capsule height plus the focus ring, and anything aligned beside it uses `range_span_value_track_inset(size, typography, spacing)` (take the theme from `cx.theme()` on the paint context). The live indicator is drawn below the capsule and never covers the digits.
 
 Pressing on a capsule and moving no more than a short distance before releasing is a click: the thumb does not move, a number input replaces the capsule in place, selects the current value and takes focus; moving further is a drag. With focus on the capsule, Enter, Space or an accessibility press do the same. Enter commits, Esc restores, and afterwards focus returns to that thumb; focus leaving the control also ends entry. On commit it first emits `RangeSpanEntered { thumb, value }`: which thumb was entered and with what value (clamped into range, snapped to the step, but not held at the other thumb), then emits `RangeSpanInput` / `RangeSpanChanged` with the pair of that value and the other thumb, swapping the two when it crosses the other thumb. When the application saves this pair in some other orientation (allowing the pair to be inverted, say), listen to `RangeSpanEntered` to know which end changed.
 
@@ -63,7 +76,7 @@ Pressing on a capsule and moving no more than a short distance before releasing 
 
 ## Visible values and commits
 
-`RangeSpanInput { low, high }` is every visible value, including the preview during a drag. `RangeSpanChanged { low, high }` is a commit: the pointer released with a thumb moved, a keyboard step, an accessibility increment, decrement or set value, or `set_range_span` / `set_range_span_thumb`. A canceled drag does not commit and restores the pair from before the press. Drag start and end have their own `RangeSpanDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeInput` / `RangeChanged` / `RangeDragging` on [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md).
+`RangeSpanInput { low, high }` is every visible value, including the preview during a drag. `RangeSpanChanged { low, high }` is a commit: the pointer released with a thumb moved, a keyboard step, an accessibility increment, decrement or set value, or `set_range_span` / `set_range_span_thumb`. A canceled drag does not commit and restores the pair from before the press. Drag start and end have their own `RangeSpanDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeInput` / `RangeChanged` / `RangeDragging` on [RangeField](/components/range-field).
 
 ## Pointer
 
@@ -124,4 +137,4 @@ The control is not registered in the component registry and has no tag of its ow
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [RangeField](/components/range-field) · [Controls](/reference/components)

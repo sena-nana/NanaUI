@@ -1,6 +1,6 @@
 # 打包与分发合同
 
-本文规定 NanaUI 应用的打包配置（`nana-package.toml`）、资源包二进制格式（`.nrpack`）、分层密钥与发布者签名，以及最终交付物的自动化篡改校验流程（Issue #226）。日常快速上手步骤请先看指南中的 [打包](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/scaling/packaging.md)。
+本文规定 NanaUI 应用的打包配置（`nana-package.toml`）、资源包二进制格式（`.nrpack`）、分层密钥与发布者签名，以及最终交付物的自动化篡改校验流程（Issue #226）。日常快速上手步骤请先看指南中的 [打包](/guide/scaling/packaging)。
 
 分发形态以 Steam 与独立安装包为主：正常启动始终只有**一个主进程、一个可执行文件**，不引入常驻启动器、不增加额外 IPC，也不依赖 A/B 双目录切换。`nana-packager` 不逆向调用 `cargo`，而是接收已经构建好的可执行文件并完成打包与验证：
 
@@ -28,7 +28,7 @@ CI 中的 `scripts/check-package-boundary.py` 强制守护以下边界：`nana-p
 
 ## 2. 逻辑位置与跨平台安装布局
 
-业务代码统一通过 `ApplicationPaths` 获取逻辑目录（详见 [诊断与应用路径](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/diagnostics.md)），切勿硬编码 `./runtime/...` 相对路径：
+业务代码统一通过 `ApplicationPaths` 获取逻辑目录（详见 [诊断与应用路径](/reference/diagnostics)），切勿硬编码 `./runtime/...` 相对路径：
 
 | 逻辑位置 | Windows / Linux | macOS（`.app` Bundle） |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ platform = ["macos-codesign", "windows-authenticode"]
 
 ### SteamPipe 增量更新（Delta）优化
 
-通过 `--baseline <上一版 out>` 或 `--cache <DIR>` 打包时，未变化条目的密文块（含原 nonce）在原文件偏移（extent）处原样保留；修改后仍放得下的条目原地覆写并将尾部补零；新增或变大的条目填入空闲空洞（first-fit）或追加到末尾（仅当空洞率超过 `max_free_ratio` 或传入 `--compact` 时才重排紧凑化）。因此修改一个小资源只会改动 Header、该条目的 extent 与 TOC 所在的少量 1 MiB 块，最大化复用 SteamPipe 增量补丁（由 `crates/nana-packager/tests/steam_delta.rs` 门禁守卫）。
+通过 `--baseline <上一版 out>` 或 `--cache <DIR>` 打包时，未变化条目的密文块（含原 nonce）在原文件偏移（extent）处原样保留；修改后仍放得下的条目原地覆写并将尾部补零；新增或变大的条目填入空闲空洞（first-fit）或追加到末尾（仅当空洞率超过 `max_free_ratio` 或传入 `--compact` 时才重排紧凑化）。因此修改一个小资源只会改动 Header、该条目的 extent 与 TOC 所在的少量 1 MiB 块，最大化复用 SteamPipe 增量补丁（由 `crates/nana-packager/tests/packager/steam_delta.rs` 门禁守卫）。
 
 ## 5. 应用侧挂载与最终产物防篡改校验（`validate`）
 

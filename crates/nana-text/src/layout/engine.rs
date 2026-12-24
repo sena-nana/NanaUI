@@ -15,6 +15,7 @@ use crate::source::{ObjectFlow, SnappedSpans, TextSource};
 use crate::style::{TextKind, TextStyle};
 use nana_ui_core::DirSpec;
 use nana_ui_core::sort::CompactSort as _;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -138,7 +139,8 @@ impl<'a> LayoutRequest<'a> {
 /// cannot be broken further, and the width the text would take if it never
 /// wrapped. Both are computed on shaped advances and on UAX #14 opportunities,
 /// whether or not these constraints happen to allow wrapping.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct IntrinsicWidths {
     pub min_px: f32,
     pub max_px: f32,
@@ -146,7 +148,8 @@ pub struct IntrinsicWidths {
 
 /// Work counts for layout. Accumulate until [`Layouter::reset_counters`];
 /// the two cache gauges are read when [`Layouter::counters`] is called.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct LayoutCounters {
     pub layout_requests: usize,
     pub layout_created: usize,

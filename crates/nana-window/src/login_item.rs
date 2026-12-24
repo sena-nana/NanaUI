@@ -124,27 +124,35 @@ pub fn set_login_item(item: &LoginItem, enabled: bool) -> Result<(), LoginItemEr
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey,
-        RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SAM_FLAGS, REG_SZ,
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
+    use windows::core::PCWSTR;
 
     use super::{LoginItem, LoginItemError, LoginItemState, command_line};
     use crate::win32::wide;
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-    fn open(access: u32) -> Result<HKEY, u32> {
+    fn open(access: REG_SAM_FLAGS) -> Result<HKEY, u32> {
         let path = wide(RUN_KEY);
-        let mut key: HKEY = std::ptr::null_mut();
+        let mut key = HKEY::default();
         // SAFETY: a NUL-terminated path and a valid out pointer.
-        let status =
-            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut key) };
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                Some(0),
+                access,
+                &mut key,
+            )
+        };
         if status == ERROR_SUCCESS {
             Ok(key)
         } else {
-            Err(status)
+            Err(status.0)
         }
     }
 
@@ -154,18 +162,10 @@ mod platform {
         };
         let name = wide(&item.id);
         // SAFETY: only asks whether the value exists.
-        let status = unsafe {
-            RegQueryValueExW(
-                key,
-                name.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
+        let status =
+            unsafe { RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, None, None, None) };
         // SAFETY: opened above.
-        unsafe { RegCloseKey(key) };
+        let _ = unsafe { RegCloseKey(key) };
         if status == ERROR_SUCCESS {
             LoginItemState::Enabled
         } else {
@@ -174,32 +174,26 @@ mod platform {
     }
 
     pub(super) fn set(item: &LoginItem, enabled: bool) -> Result<(), LoginItemError> {
-        let failed = |status: u32| LoginItemError::System(format!("registry error {status}"));
-        let key = open(KEY_SET_VALUE).map_err(failed)?;
+        let failed =
+            |status: WIN32_ERROR| LoginItemError::System(format!("registry error {}", status.0));
+        let key = open(KEY_SET_VALUE).map_err(|code| failed(WIN32_ERROR(code)))?;
         let name = wide(&item.id);
         let status = if enabled {
             let value = wide(&command_line(item));
             // SAFETY: `value` is NUL-terminated UTF-16 of the given byte size.
-            unsafe {
-                RegSetValueExW(
-                    key,
-                    name.as_ptr(),
-                    0,
-                    REG_SZ,
-                    value.as_ptr().cast(),
-                    (value.len() * 2) as u32,
-                )
-            }
+            let bytes =
+                unsafe { std::slice::from_raw_parts(value.as_ptr().cast::<u8>(), value.len() * 2) };
+            unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), Some(0), REG_SZ, Some(bytes)) }
         } else {
             // SAFETY: a NUL-terminated value name.
-            match unsafe { RegDeleteValueW(key, name.as_ptr()) } {
+            match unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) } {
                 // Already absent is the state asked for.
-                windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND => ERROR_SUCCESS,
+                ERROR_FILE_NOT_FOUND => ERROR_SUCCESS,
                 status => status,
             }
         };
         // SAFETY: opened above.
-        unsafe { RegCloseKey(key) };
+        let _ = unsafe { RegCloseKey(key) };
         if status == ERROR_SUCCESS {
             Ok(())
         } else {

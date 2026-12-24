@@ -20,7 +20,10 @@
 //! categories. Issue #102 forbids a `ThemeColors2`, and the way to not write
 //! one is to hold the original.
 
-use super::controls::{InputRecipe, MenuRecipe, SelectRecipe, TabsRecipe, TreeViewRecipe};
+use super::controls::{
+    InputRecipe, MenuRecipe, ProgressRecipe, RangeRecipe, SegmentedRecipe, SelectRecipe,
+    SwitchRecipe, TabsRecipe, TreeViewRecipe,
+};
 use super::recipe::{
     BUTTON_KINDS, ButtonRecipe, ButtonRecipeDraft, ButtonVariantDraft, ButtonVariantRecipe,
     CompiledRecipes, ComponentRecipe, ComponentRecipeDraft, ComponentRecipeId,
@@ -664,6 +667,26 @@ impl ThemeDefinition {
         self.bump()
     }
 
+    pub const fn with_segmented(mut self, segmented: SegmentedRecipe) -> Self {
+        self.components.segmented = super::SegmentedRecipeDraft::all(segmented);
+        self.bump()
+    }
+
+    pub const fn with_switch(mut self, switch: SwitchRecipe) -> Self {
+        self.components.switch = super::SwitchRecipeDraft::all(switch);
+        self.bump()
+    }
+
+    pub const fn with_range(mut self, range: RangeRecipe) -> Self {
+        self.components.range = super::RangeRecipeDraft::all(range);
+        self.bump()
+    }
+
+    pub const fn with_progress(mut self, progress: ProgressRecipe) -> Self {
+        self.components.progress = super::ProgressRecipeDraft::all(progress);
+        self.bump()
+    }
+
     /// Re-derive the whole accent family from one ramp.
     ///
     /// This is the foundation layer earning its place: setting
@@ -828,17 +851,12 @@ impl ThemeDefinition {
             foreground_checked: None,
         }; ComponentRecipeId::COUNT];
         for id in ComponentRecipeId::ALL {
-            let draft = self.components.draft(id);
-            let Some(foreground) = draft.foreground else {
-                return Err(ThemeCompileError::MissingRecipe {
+            families[id.index()] = self.components.draft(id).complete().map_err(|field| {
+                ThemeCompileError::MissingRecipe {
                     theme: self.id.clone(),
-                    slot: format!("families.{}.foreground", id.name()),
-                });
-            };
-            families[id.index()] = ComponentRecipe {
-                foreground,
-                foreground_checked: draft.foreground_checked,
-            };
+                    slot: format!("families.{}.{field}", id.name()),
+                }
+            })?;
         }
 
         let mut variants = [ButtonVariantRecipe {
@@ -850,22 +868,21 @@ impl ThemeDefinition {
         }; 8];
         for kind in BUTTON_KINDS {
             let draft = self.components.button.variants[button_index(kind)];
-            let missing = |slot: &'static str| ThemeCompileError::MissingButtonSlot {
-                theme: self.id.clone(),
-                variant: button_kind_name(kind),
-                slot,
-            };
-            variants[button_index(kind)] = ButtonVariantRecipe {
-                foreground: draft.foreground.ok_or_else(|| missing("foreground"))?,
-                background: draft.background.ok_or_else(|| missing("background"))?,
-                border: draft.border.ok_or_else(|| missing("border"))?,
-                hovered_background: draft
-                    .hovered_background
-                    .ok_or_else(|| missing("hovered_background"))?,
-                pressed_background: draft
-                    .pressed_background
-                    .ok_or_else(|| missing("pressed_background"))?,
-            };
+            variants[button_index(kind)] =
+                draft
+                    .complete()
+                    .map_err(|slot| ThemeCompileError::MissingButtonSlot {
+                        theme: self.id.clone(),
+                        variant: button_kind_name(kind),
+                        slot: match slot.as_str() {
+                            "foreground" => "foreground",
+                            "background" => "background",
+                            "border" => "border",
+                            "hovered_background" => "hovered_background",
+                            "pressed_background" => "pressed_background",
+                            _ => unreachable!(),
+                        },
+                    })?;
         }
         let invalid_border =
             self.components
@@ -1010,6 +1027,13 @@ fn validate_dialog_recipe(
     };
     for (token, value) in dialog.lengths() {
         check.length(token, value);
+    }
+    if let Some(
+        crate::box_layout::LineHeightSpec::Relative(value)
+        | crate::box_layout::LineHeightSpec::Absolute(value),
+    ) = dialog.body_line_height
+    {
+        check.length("dialog.body_line_height", value);
     }
     check.font_size("dialog.title.size", dialog.title.size);
     if let Some(weight) = dialog.title.weight {
@@ -1181,6 +1205,82 @@ fn validate_compiled_control_recipes(
     for (token, value) in menu.lengths() {
         check.length(token, value);
     }
+
+    for (token, mix) in [
+        ("select.hover_background", select.hover_background),
+        ("select.handle_divider", select.handle_divider),
+    ] {
+        if let Some(mix) = mix {
+            check.color_mix(token, mix);
+        }
+    }
+
+    let segmented = recipes.segmented();
+    for (token, mix) in segmented.mixes() {
+        check.color_mix(token, mix);
+    }
+    check.alpha("segmented.divider_extent", segmented.divider_extent);
+
+    let switch = recipes.switch();
+    for (paint, tokens) in [
+        (
+            switch.off,
+            [
+                "switch.off.track",
+                "switch.off.hover_track",
+                "switch.off.pressed_track",
+                "switch.off.thumb",
+                "switch.off.border",
+                "switch.off.hover_border",
+                "switch.off.pressed_border",
+            ],
+        ),
+        (
+            switch.on,
+            [
+                "switch.on.track",
+                "switch.on.hover_track",
+                "switch.on.pressed_track",
+                "switch.on.thumb",
+                "switch.on.border",
+                "switch.on.hover_border",
+                "switch.on.pressed_border",
+            ],
+        ),
+    ] {
+        let mixes = [
+            Some(paint.track),
+            Some(paint.hover_track),
+            Some(paint.pressed_track),
+            Some(paint.thumb),
+            paint.border,
+            paint.hover_border,
+            paint.pressed_border,
+        ];
+        for (token, mix) in tokens.into_iter().zip(mixes) {
+            if let Some(mix) = mix {
+                check.color_mix(token, mix);
+            }
+        }
+    }
+    check.length("switch.thumb_aspect", switch.thumb_aspect);
+    check.alpha("switch.disabled_opacity", switch.disabled_opacity);
+
+    let range = recipes.range();
+    for (token, mix) in [
+        ("range.filled", range.filled),
+        ("range.rest", range.rest),
+        ("range.thumb", range.thumb),
+    ] {
+        if let Some(mix) = mix {
+            check.color_mix(token, mix);
+        }
+    }
+    if let Some(opacity) = range.disabled_opacity {
+        check.alpha("range.disabled_opacity", opacity);
+    }
+
+    check.length("progress.gap", recipes.progress().gap);
 
     if let Some(error) = error {
         return Err(error);
@@ -1377,6 +1477,10 @@ const fn builtin_registry() -> ComponentThemeRegistry {
         tabs: super::TabsRecipeDraft::all(TabsRecipe::DEFAULT),
         tree_view: super::TreeViewRecipeDraft::all(TreeViewRecipe::DEFAULT),
         menu: super::MenuRecipeDraft::all(MenuRecipe::DEFAULT),
+        segmented: super::SegmentedRecipeDraft::all(SegmentedRecipe::DEFAULT),
+        switch: super::SwitchRecipeDraft::all(SwitchRecipe::DEFAULT),
+        range: super::RangeRecipeDraft::all(RangeRecipe::DEFAULT),
+        progress: super::ProgressRecipeDraft::all(ProgressRecipe::DEFAULT),
     }
 }
 
@@ -1639,7 +1743,7 @@ mod tests {
             expected
         );
         assert_eq!(
-            SemanticColorRole::from_css_token_name("--nana-modal-scrim"),
+            SemanticColorRole::from_token_name("modal-scrim"),
             Some(SemanticColorRole::ModalScrim)
         );
     }
@@ -2054,6 +2158,16 @@ mod tests {
         assert!(matches!(
             runaway.compile(),
             Err(ThemeCompileError::NotFinite { token, .. }) if token == "dialog.title_max_width"
+        ));
+        let mut collapsed = dark();
+        collapsed.components.dialog = From::from(super::super::DialogRecipe {
+            body_line_height: Some(crate::box_layout::LineHeightSpec::Absolute(-1.0)),
+            ..super::super::DialogRecipe::DEFAULT
+        });
+        assert!(matches!(
+            collapsed.compile(),
+            Err(ThemeCompileError::NegativeLength { token, .. })
+                if token == "dialog.body_line_height"
         ));
         let mut unreadable = dark();
         unreadable.components.dialog = From::from(super::super::DialogRecipe {

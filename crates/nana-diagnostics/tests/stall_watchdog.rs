@@ -12,9 +12,14 @@ use nana_diagnostics::{DiagnosticsConfig, DiagnosticsPaths, PersistMode, Session
 /// reported it. How long that takes is the watchdog thread's to say: its
 /// sleeps run several times over on a loaded virtual machine, and a callback
 /// that returns on a clock of its own returns before the report there.
+///
+/// It spins on plain arithmetic, which calls nothing even unoptimized. A
+/// sample inside a callee without a frame record (Linux x86_64) loses its
+/// caller, and the caller is the name the report has to hold.
 #[inline(never)]
 fn stall_watchdog_stuck_callback(cap: Instant, reported: &dyn Fn() -> bool) {
     let mut look = Instant::now() + LOOK;
+    let mut mixed = 1u64;
     loop {
         let now = Instant::now();
         if now >= cap {
@@ -26,7 +31,14 @@ fn stall_watchdog_stuck_callback(cap: Instant, reported: &dyn Fn() -> bool) {
             }
             look = now + LOOK;
         }
-        std::hint::spin_loop();
+        let mut round = 0;
+        while round < 100_000 {
+            mixed ^= mixed << 13;
+            mixed ^= mixed >> 7;
+            mixed ^= mixed << 17;
+            round += 1;
+        }
+        std::hint::black_box(mixed);
     }
 }
 

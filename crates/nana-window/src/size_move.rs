@@ -101,8 +101,8 @@ mod windows_hook {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use raw_window_handle::HasWindowHandle;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsZoomed};
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsZoomed};
 
     use crate::aspect::{AspectLock, SizingBasis};
     use crate::win32_hooks::{SizeMoveHookState, Win32WindowHooks};
@@ -174,7 +174,7 @@ mod windows_hook {
     /// `lock`, unless `hwnd` is maximized.
     fn windowed(hwnd: HWND, lock: AspectLock) -> Option<AspectLock> {
         // SAFETY: a plain query on a live window.
-        (unsafe { IsZoomed(hwnd) } == 0).then_some(lock)
+        (!unsafe { IsZoomed(hwnd) }.as_bool()).then_some(lock)
     }
 
     /// `hwnd`'s frame, client size and minimum client size in physical
@@ -182,8 +182,8 @@ mod windows_hook {
     pub(crate) fn sizing_basis(hwnd: HWND, min_track: (f64, f64)) -> Option<SizingBasis> {
         let (mut outer, mut client) = (RECT::default(), RECT::default());
         // SAFETY: plain queries on a live window.
-        if unsafe { GetWindowRect(hwnd, &mut outer) } == 0
-            || unsafe { GetClientRect(hwnd, &mut client) } == 0
+        if unsafe { GetWindowRect(hwnd, &mut outer) }.is_err()
+            || unsafe { GetClientRect(hwnd, &mut client) }.is_err()
         {
             return None;
         }
@@ -220,7 +220,7 @@ mod windows_hook {
         let Some(lock) = state.aspect.get() else {
             return false;
         };
-        let Some(edge) = crate::aspect::sizing_edge(wparam) else {
+        let Some(edge) = crate::aspect::sizing_edge(wparam.0) else {
             return false;
         };
         let Some(lock) = windowed(hwnd, lock) else {
@@ -231,7 +231,7 @@ mod windows_hook {
             return false;
         };
         // SAFETY: WM_SIZING's lParam is the drag rectangle, writable.
-        let rect = unsafe { &mut *(lparam as *mut RECT) };
+        let rect = unsafe { &mut *(lparam.0 as *mut RECT) };
         let next = lock.constrain_frame(
             [
                 f64::from(rect.left),
@@ -274,22 +274,22 @@ mod tests {
             HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
         };
         use std::num::NonZeroIsize;
-        use std::ptr;
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
         use std::time::{Duration, Instant};
-        use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-            SendMessageW, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WS_OVERLAPPEDWINDOW,
+            SendMessageW, WINDOW_EX_STYLE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WS_OVERLAPPEDWINDOW,
         };
+        use windows::core::PCWSTR;
 
         struct Window(HWND);
         impl HasWindowHandle for Window {
             fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-                let raw = Win32WindowHandle::new(NonZeroIsize::new(self.0 as isize).unwrap());
+                let raw = Win32WindowHandle::new(NonZeroIsize::new(self.0.0 as isize).unwrap());
                 // SAFETY: this fixture owns the HWND until Drop on the same thread.
                 Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(raw)) })
             }
@@ -297,7 +297,9 @@ mod tests {
         impl Drop for Window {
             fn drop(&mut self) {
                 // SAFETY: the fixture's own hidden window, on its creating thread.
-                unsafe { DestroyWindow(self.0) };
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
             }
         }
         fn pump(hwnd: HWND) {
@@ -306,7 +308,7 @@ mod tests {
                 let mut message = MSG::default();
                 // SAFETY: the message and fixture window remain live through dispatch.
                 unsafe {
-                    while PeekMessageW(&mut message, hwnd, 0, 0, PM_REMOVE) != 0 {
+                    while PeekMessageW(&mut message, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
                         DispatchMessageW(&message);
                     }
                 }
@@ -315,23 +317,25 @@ mod tests {
         }
 
         // SAFETY: STATIC is a system window class; all pointers are valid for this call.
-        let window = Window(unsafe {
-            CreateWindowExW(
-                0,
-                crate::win32::wide("STATIC").as_ptr(),
-                ptr::null(),
-                WS_OVERLAPPEDWINDOW,
-                0,
-                0,
-                64,
-                64,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null(),
-            )
-        });
-        assert!(!window.0.is_null());
+        let window = Window(
+            unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    PCWSTR(crate::win32::wide("STATIC").as_ptr()),
+                    None,
+                    WS_OVERLAPPEDWINDOW,
+                    0,
+                    0,
+                    64,
+                    64,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("fixture window"),
+        );
         let count = Arc::new(AtomicUsize::new(0));
         let observed = count.clone();
         let hook = super::LiveSizeMove::install_with_wake(
@@ -342,11 +346,16 @@ mod tests {
         )
         .unwrap();
         // SAFETY: these carry no pointer payload and target the fixture window.
-        unsafe { SendMessageW(window.0, WM_ENTERSIZEMOVE, 0, 0) };
+        unsafe { SendMessageW(window.0, WM_ENTERSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0))) };
         assert!(hook.is_active());
         assert!(!hook.is_resizing());
         unsafe {
-            SendMessageW(window.0, 0x0005 /* WM_SIZE */, 0, 0)
+            SendMessageW(
+                window.0,
+                0x0005, /* WM_SIZE */
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            )
         };
         assert!(hook.is_resizing());
         let entered = count.load(Ordering::Relaxed);
@@ -356,14 +365,14 @@ mod tests {
             "stationary native loop must wake"
         );
         // SAFETY: same fixture and pointer-free native message.
-        unsafe { SendMessageW(window.0, WM_EXITSIZEMOVE, 0, 0) };
+        unsafe { SendMessageW(window.0, WM_EXITSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0))) };
         assert!(!hook.is_active());
         assert!(!hook.is_resizing());
         let exited = count.load(Ordering::Relaxed);
         pump(window.0);
         assert_eq!(count.load(Ordering::Relaxed), exited, "no timer after exit");
         // SAFETY: same fixture and pointer-free native message.
-        unsafe { SendMessageW(window.0, WM_ENTERSIZEMOVE, 0, 0) };
+        unsafe { SendMessageW(window.0, WM_ENTERSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0))) };
         pump(window.0);
         let dropped = count.load(Ordering::Relaxed);
         drop(hook);

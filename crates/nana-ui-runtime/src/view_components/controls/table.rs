@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -48,25 +48,11 @@ impl Table {
     }
 }
 
-static TABLE_CAPABILITIES: crate::framework::TableCapabilities =
-    crate::framework::TableCapabilities {
-        navigate: AppContext::navigate_focused_table,
-        selection_key: AppContext::table_selection_key,
-    };
-
-static TABLE_CELL_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
-    column_edge_at: Some(AppContext::table_column_edge_at),
-    ..crate::framework::PointerOps::EMPTY
-};
-
 impl ComponentView for Table {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::TABLE.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.data_table = Some(&TABLE_CAPABILITIES);
-            caps.add_edit_canceller(crate::AppContext::cancel_table_column_resize);
-        }),
+        capabilities: Some(crate::table_interaction::install_table_capabilities),
         ..crate::TypeBehavior::NONE
     };
 
@@ -161,9 +147,9 @@ impl ComponentView for TableRow {
 /// A selected row or cell paints the theme's selection behind its content,
 /// over whatever background it set.
 fn selected_table_style(style: &NodeStyle, selected: bool) -> std::borrow::Cow<'_, NodeStyle> {
-    if selected && style.background != Some(nana_ui_core::SemanticColorRole::Selected) {
+    if selected && style.background_role() != Some(nana_ui_core::SemanticColorRole::Selected) {
         let mut style = style.clone();
-        style.background = Some(nana_ui_core::SemanticColorRole::Selected);
+        style.set_background(Some(nana_ui_core::SemanticColorRole::Selected));
         std::borrow::Cow::Owned(style)
     } else {
         std::borrow::Cow::Borrowed(style)
@@ -184,7 +170,6 @@ pub struct TableCell {
     /// What a header drag clamps the column's width to, px.
     pub extent_limits: (f32, f32),
     pub style: NodeStyle,
-    pub(crate) resize: Option<crate::data_table::ColumnResizeDrag>,
 }
 
 impl TableCell {
@@ -197,11 +182,10 @@ impl TableCell {
             resizable: false,
             extent_limits: (0.0, f32::INFINITY),
             style: NodeStyle {
-                control_padding_x: Some(nana_ui_core::ControlPadding::ListItem),
                 text_vertical_alignment: TextVerticalAlignment::Center,
                 ..NodeStyle::default()
-            },
-            resize: None,
+            }
+            .with_control_padding_x(Some(nana_ui_core::ControlPadding::ListItem)),
         }
     }
 
@@ -222,17 +206,6 @@ impl TableCell {
         self
     }
 
-    /// The header of `column`: its key, whether it resizes and the width
-    /// limits a drag clamps to.
-    pub fn header_for(self, column: &nana_ui_core::TableColumn) -> Self {
-        let mut cell = self
-            .column_header(true)
-            .column(column.key.as_str())
-            .resizable(column.resizable);
-        cell.extent_limits = (column.min_extent, column.max_extent);
-        cell
-    }
-
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
@@ -248,19 +221,9 @@ impl ComponentView for TableCell {
     const TYPE_ID: Option<&'static str> = Some(crate::component_descriptors::TABLE_CELL.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        capabilities: Some(|caps| {
-            caps.add_edit_canceller(crate::AppContext::cancel_table_column_resize);
-        }),
-        pointer: Some(&crate::data_table::TABLE_CELL_POINTER),
-        pointer_ops: Some(&TABLE_CELL_POINTER_OPS),
+        capabilities: Some(crate::table_interaction::install_table_cell_capabilities),
         ..crate::TypeBehavior::NONE
     };
-
-    fn reconcile(&mut self, mut next: Self) {
-        // a header drag in progress is the cell's own
-        next.resize = self.resize.take();
-        *self = next;
-    }
 
     fn share_layouts(
         &mut self,

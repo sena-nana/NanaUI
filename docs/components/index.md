@@ -1,8 +1,24 @@
 # 组件
 
-这一页按族列出 **89 个内置控件与组合视图**。你用它们往树上挂节点。Rust 入口是 `nana_ui::runtime`。名称和模板标签来自同一份控件表：标签写错、属性写错，在 `view!` 里是编译错误。
+这一页按族列出 **91 个内置控件与组合视图**。你用它们往树上挂节点。Rust 入口是 `nana_ui::runtime`。名称和模板标签来自同一份控件表：标签写错、属性写错，在 `view!` 里是编译错误。
 
 每一项都有自己的一页，页里有属性表和事件表。示例会跟着侧边栏顶部的开关切换。没有单独模板标签的控件，模板一侧写成 `<Widget of={...}>`，插槽写成 `<template #名字>`。行为和事件的合同仍以 [控件](../reference/components.md) 为准。
+
+## 控件如何接入框架
+
+所有控件都走同一条路：应用的属性、绑定值和子节点写入 `UiWorld` 中的普通节点；Runtime 统一完成布局、命中、焦点、无障碍与 Scene 抽取；输入路由再把指针、键盘和辅助技术动作送回节点。控件只发类型化事件，**不会偷偷修改应用拥有的业务状态**。
+
+```mermaid
+flowchart LR
+  App["应用状态 / 配置"] -->|"props、model、子节点"| Widget["内置控件"]
+  Input["指针 / 键盘 / 辅助技术"] -->|"命中与焦点"| Widget
+  Widget -->|"事件或回调"| Handler["应用处理器"]
+  Handler -->|"写入信号 / UiMutation"| App
+  Widget --> World["UiWorld 节点"]
+  World --> Pipeline["布局 → 命中 / 无障碍 → UiScene"]
+```
+
+读每个控件页时可以只看三件事：**它接收什么、它发出什么、谁拥有改变状态的权力**。下面每族给出一张共同逻辑图，具体字段仍以各控件页和 [控件合同](../reference/components.md) 为准。
 
 ## 容易混淆
 
@@ -11,6 +27,17 @@
 - [AppShell](./app-shell.md) 是没有侧栏和 Dock 的壳。[DesktopShell](./desktop-shell.md) 是带格子的桌面壳。[Workspace](./workspace.md) 的内容是子节点，区域里放什么由应用决定，见 [工作区](../reference/workspace.md)。
 
 ## 操作与输入
+
+```mermaid
+flowchart LR
+  App["应用：value / model / enabled"] --> Control["输入或动作控件"]
+  Gesture["指针、键盘、IME"] --> Control
+  Control -->|"Change / Activate / Input"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Control -->|"只读呈现"| Scene["UiWorld → 布局 → Scene"]
+```
+
+这类控件负责把输入翻译成稳定的值或动作事件；是否接受、是否保存、是否回写绑定值由应用决定。输入框的文本与选区还会进入 `nana-text` 的保留布局和 IME 组合输入路径。
 
 - [Button](./button.md) — 按下后发出 `Activate`。标签是可访问名称。
 - [IconButton](./icon-button.md) — 一枚图标。`label` 是可访问名称。激活不自己改 `selected`。
@@ -38,6 +65,19 @@
 
 ## 布局与文本
 
+```mermaid
+flowchart TD
+  Children["子节点与内容"] --> Layout["Column / Row / Stack / ScrollView"]
+  Size["尺寸、间距、对齐与滚动约束"] --> Layout
+  Layout --> World["UiWorld 保留节点"]
+  Text["Text / RichText*"] --> TextEngine["nana-text<br/>测量、整形、行布局"]
+  TextEngine --> World
+  World --> Geometry["RuntimeLayoutEngine<br/>盒模型与滚动范围"]
+  Geometry --> Scene["UiScene 图元"]
+```
+
+布局控件只声明约束，几何由 Runtime 求解；文本控件只保存文本与样式状态，真实排版由唯一的 `nana-text` 完成。滚动改变的是偏移与命中/绘制投影，不会写回未滚动布局盒。
+
 - [Text](./text.md) — 文本。带插值的子文本会跟着信号重算。
 - [RichTextView](./rich-text-view.md) — 带样式范围的文本：字体、颜色、描边、阴影、装饰线。值由应用持有，改色不重新排版。
 - [RichTextEditor](./rich-text-editor.md) — 就地编辑一份 `RichText`，和 RichTextView 断出同样的行。工具栏经 `cx.rich_edit` 发命令。
@@ -53,11 +93,34 @@
 
 ## 表格与树
 
+```mermaid
+flowchart LR
+  Model["应用拥有的行 / 列 / 树数据"] --> View["Table / TreeView / ReorderList"]
+  View -->|"选择、展开、排序、调整尺寸"| Events["带行键或索引的事件"]
+  Events --> Handler["应用更新模型"]
+  Handler --> Model
+  Model --> View
+  View --> Scene["虚拟化后的可见节点 → UiScene"]
+```
+
+这些控件不读取文件系统，也不在内部重排数据。它们把可见行虚拟化布局，报告用户意图；应用更新自己的模型后再投影新的行或列。
+
 - [Table](./table.md) — 表（`TableRow` / `TableCell`）。它自己不比较数据。
 - [TreeView](./tree-view.md) — 树。不读路径，也不监视文件系统。
 - [ReorderList](./reorder-list.md) — 拖动排序。它报告被移动的值和它后面的值，自己不改顺序。
 
 ## 展示
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理 / 模型"] --> Display["展示控件"]
+  Theme["主题令牌与语义色"] --> Display
+  Display --> Node["只读 UiWorld 节点"]
+  Node --> Scene["UiScene；图表还有自己的 GPU 标记"]
+  Display -->|"选中、激活或请求预览"| Handler["应用决定是否处理"]
+```
+
+展示控件通常不拥有领域状态。`Avatar`、`Thumbnail`、`Texture` 只引用宿主纹理槽；`Chart`、`DiagramView`、`NativeMarkdown` 把模型转成保留绘制；`Progress`、`Spinner`、`Tooltip` 等只负责语义呈现。
 
 - [Card](./card.md) — 卡片。动作放在里面的控件上，卡片自己不充当按钮。
 - [List](./list.md) — 列表。读屏按列表来念。
@@ -88,6 +151,23 @@
 
 ## 浮层
 
+```mermaid
+sequenceDiagram
+  participant Trigger as 触发器或应用请求
+  participant Host as OverlayHost
+  participant Panel as 浮层表面
+  participant App as 应用状态
+  participant Focus as 焦点与模态栈
+  Trigger->>Host: 打开面板 / 菜单 / 对话框
+  Host->>Focus: 登记模态或非模态层，保存原焦点
+  Host->>Panel: 装配内容与定位
+  Panel->>App: 确认、选择、关闭或动作事件
+  App->>Host: 更新 open / 关闭请求
+  Host->>Focus: 关闭后归还焦点
+```
+
+浮层的位置、层叠、关闭和焦点归还统一走 Runtime 的 `OverlayHost`。模态卡片与遮罩是不同组合层；菜单触发器不属于挂出菜单的淡入或缩放组；`ToastStack` 位于模态层之上，但不会成为新的焦点陷阱。
+
 - [Dialog](./dialog.md) — 标题、正文和底栏。没有 `<Dialog>` 标签。
 - [ConfirmDialog](./confirm-dialog.md) — 确认框。角色是警报对话框。
 - [Drawer](./drawer.md) — 抽屉。角色是对话框。
@@ -103,6 +183,20 @@
 浮层由框架放在窗口里。打开、关闭、锚点和焦点归还见 [控件](../reference/components.md)。
 
 ## 壳层
+
+```mermaid
+flowchart TD
+  AppModel["应用：导航、业务页、标签和面板内容"] --> Shell["AppShell / DesktopShell"]
+  Model["WorkspaceModel / DockNode / SplitPaneModel"] --> Shell
+  Shell --> Regions["Workspace / Dock / AreaLayout / Sidebar / Toolbar"]
+  Regions --> Slots["应用挂入的内容节点"]
+  Regions -->|"尺寸、折叠、重排、停靠、窗口请求"| Controller["Controller 生成 mutation / WindowCommand"]
+  Controller --> Model
+  Shell --> World["UiWorld"]
+  Slots --> World
+```
+
+壳层只提供结构、分隔条、停靠树、标题栏槽位和窗口 chrome 请求；每个区域里的文档、资源和预览内容仍由应用挂进子树。逻辑模型负责可序列化几何，控制器只把指针和时钟翻译成 mutation，不保存第二份区域状态。
 
 - [AppShell](./app-shell.md) — 不需要侧栏、检查器和 Dock 时用它。
 - [DesktopShell](./desktop-shell.md) — 桌面壳。格子里的内容仍由你给。
@@ -127,4 +221,4 @@
 
 尺寸、颜色、字体和控件表面来自主题。深色和浅色切换的是颜色。单行控件有小、中、大三档高度。具体数值和换主题的方式见 [视觉](../reference/look.md)。
 
-有些族需要单独的 Cargo feature，例如 `calendar`、`charts`、`graph-canvas`、`rich-text`。`components` 会启用全部可选族。表见 [应用 API](../reference/application-api.md)。
+有些族需要单独的 Cargo feature，例如 `calendar`、`charts`、`diagram`、`graph-canvas`、`rich-text`。`components` 会启用全部可选族。表见 [应用 API](../reference/application-api.md)。

@@ -857,7 +857,7 @@ fn parse_color_depth(
                 return Some(ParsedColor::Paint(PaintColor::Srgb { rgba }));
             }
             if !ident.starts_with("--")
-                && let Some(role) = SemanticColorRole::from_css_token_name(ident)
+                && let Some(role) = SemanticColorRole::from_token_name(ident)
             {
                 return Some(ParsedColor::Paint(PaintColor::ThemeRole { role }));
             }
@@ -1330,6 +1330,23 @@ fn split_color_mix_operand(values: &[ComponentValue]) -> Option<(&[ComponentValu
     }
 }
 
+/// Map a CSS / design-token color name (`accent`, `--nana-muted`, `var(--nana-accent)`)
+/// onto a [`SemanticColorRole`]. CSS syntax (`var(...)`, `--nana-*`, `--*`) stays in
+/// `nana-ui-css`; runtime tokens use [`SemanticColorRole::from_token_name`].
+pub fn semantic_role_from_css_token(raw: &str) -> Option<SemanticColorRole> {
+    let mut s = raw.trim().to_ascii_lowercase();
+    if let Some(inner) = s
+        .strip_prefix("var(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        s = inner.split(',').next().unwrap_or(inner).trim().to_string();
+    }
+    let s = s.as_str();
+    let s = s.strip_prefix("--nana-").unwrap_or(s);
+    let s = s.strip_prefix("--").unwrap_or(s);
+    SemanticColorRole::from_token_name(s)
+}
+
 fn parse_theme_color_fn(args: &[ComponentValue]) -> Option<PaintColor> {
     let [cv] = trim_ws(args) else { return None };
     let raw = match cv.as_token()? {
@@ -1342,7 +1359,7 @@ fn parse_theme_color_fn(args: &[ComponentValue]) -> Option<PaintColor> {
         .or_else(|| lower.strip_prefix("color."))
         .or_else(|| lower.strip_prefix("palette."))
         .unwrap_or(&lower);
-    SemanticColorRole::from_css_token_name(stripped).map(PaintColor::theme_role)
+    semantic_role_from_css_token(stripped).map(PaintColor::theme_role)
 }
 
 fn parse_nana_var_color_fn(args: &[ComponentValue]) -> Option<PaintColor> {
@@ -1351,7 +1368,7 @@ fn parse_nana_var_color_fn(args: &[ComponentValue]) -> Option<PaintColor> {
     let [cv] = *first else { return None };
     let name = cv.as_ident()?;
     if name.starts_with("--nana-") {
-        return SemanticColorRole::from_css_token_name(name).map(PaintColor::theme_role);
+        return semantic_role_from_css_token(name).map(PaintColor::theme_role);
     }
     None
 }

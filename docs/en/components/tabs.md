@@ -2,6 +2,19 @@
 
 `Tabs` is a standalone tab strip. Selection, reordering, close requests and dragging between strips are all reported from here. The tab values and their order still belong to you; when a reorder succeeds, the control changes the option order it keeps to match the new one.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["Tabs"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 `Tabs::new(selected)` takes the currently selected value. Options are `TabOption::new(value, label)`, which also takes `.icon`, `.disabled`, `.draggable` and `.closable`. The strip itself also has `.label`, `.size`, `.fill`, `.strip_id` and `.accepts_external_drop`.
@@ -96,4 +109,4 @@ There are no named slots. Tabs come from the option data.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

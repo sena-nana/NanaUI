@@ -1,11 +1,12 @@
 //! The host's material policy: a refused program paints natively and is
 //! compiled again once admitted; every admitted draw is charged its area.
 //! Its own binary, since the policy is process-wide.
-use nana_ui::runtime::view::widget;
-use nana_ui::runtime::{DocumentId, RuntimeDocument, Stack, Text};
-use nana_ui::{MaterialPolicy, set_material_policy};
 use nana_ui_core::{LengthSpec, MaterialProgram, MaterialRef};
 use nana_ui_devtools::agent::{AgentSession, RuntimeAgentSession};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_renderer::{MaterialPolicy, set_material_policy};
+use nana_ui_runtime::view::widget;
+use nana_ui_runtime::{DocumentId, NodeStyle, Stack, Text};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -50,7 +51,7 @@ fn session(materials: bool) -> RuntimeAgentSession {
                         Some(nana_ui_core::PaintColor::srgb([0.2, 0.2, 0.2, 1.]));
                     l.paint.background_material = material(RED);
                 });
-            let mut text = nana_ui::runtime::NodeStyle::default();
+            let mut text = NodeStyle::default();
             let layout = Arc::make_mut(&mut text.layout);
             layout.font_size = Some(28.);
             layout.paint_colors.color = Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.]));

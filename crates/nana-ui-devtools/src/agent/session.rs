@@ -58,13 +58,6 @@ pub trait AgentSession {
     fn scene_probe(&self, node: u64) -> Option<SceneProbeDump>;
     fn screenshot_rgba(&mut self) -> Result<(Size<u32>, Vec<u8>), AgentError>;
 
-    /// Replace one keyed stylesheet. Creates and destroys no node.
-    fn reload_stylesheet(&mut self, _key: &str, _path: &Path) -> Result<(), AgentError> {
-        Err(AgentError(
-            "this session has no author stylesheets to replace".into(),
-        ))
-    }
-
     /// Recorded errors and device loss. Empty for a session that records none.
     fn diagnostics(&self) -> Vec<DiagnosticDump> {
         Vec::new()
@@ -325,7 +318,9 @@ pub trait AgentSession {
                 self.set_clear(color);
                 AgentReply::ok().with_info(self.describe())
             }
-            AgentCommand::Reload { css, css_key } => self.dispatch_reload(&css, css_key.as_deref()),
+            AgentCommand::Reload { .. } => {
+                AgentReply::err("this session has no author stylesheets to replace")
+            }
             AgentCommand::ThemeInspect { target } => match self.resolve(&target) {
                 Ok(node) => match self.theme_inspect(node) {
                     Ok(inspect) => AgentReply::ok()
@@ -377,20 +372,6 @@ pub trait AgentSession {
         };
         match self.load_theme_package(payload, apply) {
             Ok(package) => AgentReply::ok().with_theme_package(package),
-            Err(error) => AgentReply::err(error.0),
-        }
-    }
-
-    /// Replace one keyed author stylesheet, then flush so the reply reflects
-    /// the updated tree.
-    #[doc(hidden)]
-    fn dispatch_reload(&mut self, css: &str, css_key: Option<&str>) -> AgentReply {
-        let key = css_key.unwrap_or(css);
-        if let Err(error) = self.reload_stylesheet(key, Path::new(css)) {
-            return AgentReply::err(error.0);
-        }
-        match self.flush() {
-            Ok(()) => AgentReply::ok().with_info(self.describe()),
             Err(error) => AgentReply::err(error.0),
         }
     }

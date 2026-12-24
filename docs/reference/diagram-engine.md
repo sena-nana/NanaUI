@@ -1,6 +1,6 @@
 # 原生图表引擎（nana-ui-diagram）
 
-`NativeMarkdown` 里的 ` ```mermaid ` / ` ```mmd ` 围栏由 `nana-ui-diagram` 解析和布局，产出与主题无关的矢量显示列表，再由 Runtime 按当前主题录成自绘（`PaintRecording`），Scene 细分成 GPU 路径网格与普通文字图元。全程不经 SVG 字符串，也不做 CPU 栅格化，任意缩放比都清晰。单独显示一张图用 [`DiagramView`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/diagram-view.md)（feature `diagram`），它走同一条管线。
+`NativeMarkdown` 里的 ` ```mermaid ` / ` ```mmd ` 围栏由 `nana-ui-diagram` 解析和布局，产出与主题无关的矢量显示列表，再由 Runtime 按当前主题录成自绘（`PaintRecording`），Scene 细分成 GPU 路径网格与普通文字图元。全程不经 SVG 字符串，也不做 CPU 栅格化，任意缩放比都清晰。单独显示一张图用 [`DiagramView`](/components/diagram-view)（feature `diagram`），它走同一条管线。
 
 ## 管线与缓存
 
@@ -134,4 +134,4 @@ cargo run --release -p nana-ui-diagram --features benchmark --bin nana-diagram-b
 
 ## 参见
 
-- [Markdown、图片查看器与富内容绘制](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/markdown-rendering.md) · [NativeMarkdown 组件](https://github.com/sena-nana/NanaUI/blob/main/docs/components/native-markdown.md)
+- [Markdown、图片查看器与富内容绘制](/reference/markdown-rendering) · [NativeMarkdown 组件](/components/native-markdown)

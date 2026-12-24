@@ -1,5 +1,5 @@
 //! Host-owned persistence lane. Only the worker calls the physical backend.
-use nana_ui_core::{FlushStats, KvBackend, SharedStore, StoreError};
+use crate::persist::{FlushStats, KvBackend, SharedStore, StoreError};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
@@ -458,8 +458,8 @@ fn finish_owner(owner: &Arc<Owner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::persist::{KvBackend, RestorationPath, ViewStateStore, memory_store, shared_store};
     use crate::{FileStore, WindowDescriptor, WindowGeometry, persist_live_window_geometry};
-    use nana_ui_core::{KvBackend, ViewStateStore, memory_store, shared_store};
     #[test]
     fn bursts_coalesce_and_idle_does_no_work() {
         for count in [100, 1000] {
@@ -502,7 +502,7 @@ mod tests {
         let lane = Arc::new(PersistenceCoordinator::new(backend).unwrap());
         let mut settings = WindowDescriptor::new("storm");
         settings.persist_key = Some("main".into());
-        let store = ViewStateStore::new(lane.clone(), nana_ui_core::RestorationPath::root());
+        let store = ViewStateStore::new(lane.clone(), RestorationPath::root());
 
         persist_live_window_geometry(&store, &settings, &storm_geometry(0), false, false).unwrap();
         let flushing = Arc::clone(&lane);
@@ -527,10 +527,7 @@ mod tests {
         assert!(work.writes_started <= 2);
         assert_eq!(work.writes_started, work.writes_completed);
         let reopened = FileStore::open(&dir).unwrap();
-        let restored = ViewStateStore::new(
-            shared_store(reopened),
-            nana_ui_core::RestorationPath::root(),
-        );
+        let restored = ViewStateStore::new(shared_store(reopened), RestorationPath::root());
         let persisted = crate::PersistedWindowGeometry::load(&restored, "main")
             .unwrap()
             .unwrap();

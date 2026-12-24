@@ -4,7 +4,7 @@ use nana_ui_platform::{
     InputRegionOutcome, InputRegionSnapshot, MousePassthroughMode, WindowInteractionCapabilities,
 };
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use windows_sys::Win32::Foundation::HWND;
+use windows::Win32::Foundation::HWND;
 
 use crate::win32_hooks::Win32WindowHooks;
 
@@ -105,7 +105,7 @@ impl BackendState {
         let hooks = Win32WindowHooks::install_or_get(hwnd).ok()?;
         let state = Win32InteractionHookState::new();
         *hooks.interaction.borrow_mut() = Some(state.clone());
-        self.hwnd = Some(hwnd as isize);
+        self.hwnd = Some(hwnd.0 as isize);
         self.hook = Some(state.clone());
         Some(state)
     }
@@ -163,7 +163,7 @@ impl BackendState {
 
     pub(super) fn release(&mut self) {
         if let Some(hwnd_raw) = self.hwnd.take()
-            && let Some(hooks) = Win32WindowHooks::get(hwnd_raw as HWND)
+            && let Some(hooks) = Win32WindowHooks::get(HWND(hwnd_raw as *mut std::ffi::c_void))
         {
             *hooks.interaction.borrow_mut() = None;
         }

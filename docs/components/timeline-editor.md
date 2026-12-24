@@ -6,6 +6,19 @@
 
 这个类型在 Cargo feature `timeline` 后面（`components` 包含它）。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["TimelineEditor"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 ```rust
@@ -129,4 +142,4 @@ widget(
 
 ## 参见
 
-[PropertyGrid](https://github.com/sena-nana/NanaUI/blob/main/docs/components/property-grid.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[PropertyGrid](/components/property-grid) · [总览](/components/)

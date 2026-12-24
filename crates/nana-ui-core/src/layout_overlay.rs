@@ -29,25 +29,8 @@ trait Overlay: Sized {
     /// Write over `self` each field `over` holds away from `default`.
     fn overlay(&mut self, default: &Self, over: &Self);
 
-    /// Collect dotted leaf paths where `self` differs from `default`, or where
-    /// applying the declarations onto `witness` changed a field to match `self`.
-    fn collect_written(
-        &self,
-        default: &Self,
-        over_witness: &Self,
-        witness: &Self,
-        prefix: &str,
-        out: &mut Vec<String>,
-    );
-
-    /// Collect dotted leaf paths whose values equal `default`.
-    fn unchanged_leaves(&self, default: &Self, prefix: &str, out: &mut Vec<String>);
-
     /// The dotted path of each leaf field, under `prefix`.
     fn leaf_paths(prefix: &str, out: &mut Vec<String>);
-
-    /// Copy the leaf named by dotted `path` from `from` into `self`.
-    fn apply_leaf(&mut self, from: &Self, path: &str) -> bool;
 }
 
 /// A nested struct held in place.
@@ -55,33 +38,6 @@ fn plain<T: Overlay + PartialEq>(base: &mut T, default: &T, over: &T) {
     if over != default {
         base.overlay(default, over);
     }
-}
-
-fn plain_collect_written<T: Overlay + PartialEq>(
-    applied: &T,
-    default: &T,
-    over_witness: &T,
-    witness: &T,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    if applied == default && over_witness == witness {
-        return;
-    }
-    applied.collect_written(default, over_witness, witness, prefix, out);
-}
-
-fn plain_unchanged_leaves<T: Overlay>(
-    applied: &T,
-    default: &T,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    applied.unchanged_leaves(default, prefix, out);
-}
-
-fn plain_apply_leaf<T: Overlay>(base: &mut T, from: &T, path: &str) -> bool {
-    base.apply_leaf(from, path)
 }
 
 /// A nested struct held as [`Shared`]: untouched, and so still shared,
@@ -96,41 +52,6 @@ fn shared<T: Overlay + SharedDefault + PartialEq>(
     }
     let base: &mut T = base;
     base.overlay(default, over);
-}
-
-fn shared_collect_written<T: Overlay + SharedDefault>(
-    applied: &Shared<T>,
-    default: &Shared<T>,
-    over_witness: &Shared<T>,
-    witness: &Shared<T>,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    if applied.ptr_eq(default) && over_witness.ptr_eq(witness) {
-        return;
-    }
-    (**applied).collect_written(&**default, &**over_witness, &**witness, prefix, out);
-}
-
-fn shared_unchanged_leaves<T: Overlay + SharedDefault>(
-    applied: &Shared<T>,
-    default: &Shared<T>,
-    prefix: &str,
-    out: &mut Vec<String>,
-) {
-    (**applied).unchanged_leaves(&**default, prefix, out);
-}
-
-fn shared_apply_leaf<T: Overlay + SharedDefault>(
-    base: &mut Shared<T>,
-    from: &Shared<T>,
-    path: &str,
-) -> bool {
-    if base.ptr_eq(from) {
-        return true;
-    }
-    let base: &mut T = base;
-    base.apply_leaf(&**from, path)
 }
 
 macro_rules! overlay {
@@ -152,38 +73,6 @@ macro_rules! overlay {
                 $( $kind(&mut self.$nested, &default.$nested, &over.$nested); )*
             }
 
-            fn collect_written(
-                &self,
-                default: &Self,
-                over_witness: &Self,
-                witness: &Self,
-                prefix: &str,
-                out: &mut Vec<String>,
-            ) {
-                $(
-                    if self.$leaf != default.$leaf
-                        || (over_witness.$leaf != witness.$leaf
-                            && over_witness.$leaf == self.$leaf)
-                    {
-                        out.push(format!("{prefix}{}", stringify!($leaf)));
-                    }
-                )*
-                $(
-                    overlay!(@collect $kind, &self.$nested, &default.$nested, &over_witness.$nested, &witness.$nested, &format!("{prefix}{}.", stringify!($nested)), out);
-                )*
-            }
-
-            fn unchanged_leaves(&self, default: &Self, prefix: &str, out: &mut Vec<String>) {
-                $(
-                    if self.$leaf == default.$leaf {
-                        out.push(format!("{prefix}{}", stringify!($leaf)));
-                    }
-                )*
-                $(
-                    overlay!(@unchanged $kind, &self.$nested, &default.$nested, &format!("{prefix}{}.", stringify!($nested)), out);
-                )*
-            }
-
             fn leaf_paths(prefix: &str, out: &mut Vec<String>) {
                 $( out.push(format!("{prefix}{}", stringify!($leaf))); )*
                 $(
@@ -193,208 +82,56 @@ macro_rules! overlay {
                     );
                 )*
             }
-
-            fn apply_leaf(&mut self, from: &Self, path: &str) -> bool {
-                match path {
-                    $(
-                        stringify!($leaf) => {
-                            self.$leaf = from.$leaf.clone();
-                            true
-                        }
-                    )*
-                    _ => {
-                        $(
-                            if let Some(rest) = path.strip_prefix(concat!(stringify!($nested), ".")) {
-                                return overlay!(@apply_leaf $kind, &mut self.$nested, &from.$nested, rest);
-                            }
-                        )*
-                        false
-                    }
-                }
-            }
         }
     };
-    (@collect plain, $a:expr, $d:expr, $ow:expr, $w:expr, $p:expr, $out:expr) => {
-        plain_collect_written($a, $d, $ow, $w, $p, $out)
-    };
-    (@collect shared, $a:expr, $d:expr, $ow:expr, $w:expr, $p:expr, $out:expr) => {
-        shared_collect_written($a, $d, $ow, $w, $p, $out)
-    };
-    (@unchanged plain, $a:expr, $d:expr, $p:expr, $out:expr) => {
-        plain_unchanged_leaves($a, $d, $p, $out)
-    };
-    (@unchanged shared, $a:expr, $d:expr, $p:expr, $out:expr) => {
-        shared_unchanged_leaves($a, $d, $p, $out)
-    };
-    (@apply_leaf plain, $b:expr, $f:expr, $p:expr) => {
-        plain_apply_leaf($b, $f, $p)
-    };
-    (@apply_leaf shared, $b:expr, $f:expr, $p:expr) => {
-        shared_apply_leaf($b, $f, $p)
+}
+
+macro_rules! overlay_sub {
+    (margin, LogicalEdges { $($f:ident),* $(,)? }) => {};
+    (inset, LogicalEdges { $($f:ident),* $(,)? }) => {};
+    ($sub:ident, $sub_ty:ident { $($f:ident),* $(,)? }) => {
+        overlay! {
+            $sub_ty { $($f,)* }
+            nested {}
+        }
     };
 }
 
-overlay! {
-    LayoutStyle {
-        layout_isolation, direction, dir, writing_mode, flex_reverse, order,
-        flex_wrap, equal_wrap, display, box_sizing, position, anchor, z_index,
-        isolation, gap, row_gap, column_gap, padding, padding_top,
-        padding_right, padding_bottom, padding_left, margin, margin_top,
-        margin_right, margin_bottom, margin_left, offset_top, offset_right,
-        offset_bottom, offset_left, width, height, min_width, max_width,
-        min_height, max_height, allow_shrink, align_items, align_self,
-        align_content, justify_content, justify_items, justify_self, flex_grow,
-        flex_shrink, flex_basis, adaptation, overflow_x, overflow_y,
-        text_overflow_ellipsis, pointer_events, hit_test, inert, cursor, user_select,
-        white_space, aspect_ratio, text_align,
-        font_size, font_weight, font_italic, line_height, hidden,
-        opacity, border_radius, border_width, border_style,
-    }
-    nested {
-        theme: shared ThemeLayout,
-        paint_colors: shared PaintColorSlots,
-        transforms: shared TransformStyle,
-        logical_edges: shared LogicalBoxEdges,
-        text_ext: shared TextStyleExt,
-        grid: shared GridStyle,
-        paint: shared PaintStyle,
-        border_sides: shared BorderSides,
-        container: shared ContainerStyle,
-    }
+macro_rules! gen_overlay_impls {
+    (
+        top { $([$top_var:ident => $top_field:ident : $top_ty:ty, ($($top_chg:tt)*), $top_sample:expr]),* $(,)? }
+        groups {
+            $(
+                group $group:ident : $group_ty:ident, $mode:ident($mode_arg:ident) {
+                    fields { $([$g_var:ident => $g_field:ident : $g_ty:ty, ($($g_chg:tt)*), $g_sample:expr]),* $(,)? }
+                    nested {
+                        $(
+                            $sub:ident : $sub_kind:ident $sub_ty:ident, ($($sub_chg:tt)*) {
+                                $([$s_var:ident => $s_field:ident : $s_ty:ty, $s_sample:expr]),* $(,)?
+                            }
+                        )*
+                    }
+                }
+            )*
+        }
+    ) => {
+        overlay! {
+            LayoutStyle { $($top_field,)* }
+            nested { $($group: shared $group_ty,)* }
+        }
+        $(
+            overlay! {
+                $group_ty { $($g_field,)* }
+                nested { $($sub: $sub_kind $sub_ty,)* }
+            }
+            $(
+                overlay_sub!($sub, $sub_ty { $($s_field),* });
+            )*
+        )*
+    };
 }
 
-overlay! {
-    TransformStyle {
-        transform, transform_3d, origin, css_perspective,
-        perspective_origin, preserve_3d, backface_visibility, transform_box,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    LogicalBoxEdges {
-    }
-    nested {
-        padding: plain LogicalEdges,
-        margin: plain LogicalEdges,
-        inset: plain LogicalEdges,
-    }
-}
-
-overlay! {
-    TextStyleExt {
-        font_family, letter_spacing, line_clamp, word_break, overflow_wrap,
-        text_decoration, text_emphasis_style, text_emphasis_position,
-        text_emphasis_color, font_features, font_variation_settings,
-        font_kerning, line_break, hyphens,
-        text_orientation, dominant_baseline, vertical_align,
-        placeholder_color,
-        placeholder_opacity,
-    }
-    nested {
-        text_typography: plain TextTypography,
-    }
-}
-
-overlay! {
-    GridStyle {
-        columns, rows, columns_unsupported, rows_unsupported, auto_columns,
-        auto_rows, auto_flow, columns_repeat, rows_repeat, columns_subgrid,
-        rows_subgrid, template_areas, column_line_names, row_line_names,
-    }
-    nested {
-        placement: shared GridPlacement,
-    }
-}
-
-overlay! {
-    BorderSides {
-        top_width, right_width, bottom_width, left_width, top_style,
-        right_style, bottom_style, left_style,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    ContainerStyle {
-        container_type, container_name,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    ThemeLayout {
-        gap, row_gap, column_gap, padding, padding_top, padding_right,
-        padding_bottom, padding_left, margin, margin_top, margin_right,
-        margin_bottom, margin_left, offset_top, offset_right, offset_bottom,
-        offset_left, width, height, min_width, max_width, min_height, max_height,
-        flex_basis, font_size, font_weight, line_height, letter_spacing,
-        border_width, border_top_width, border_right_width, border_bottom_width,
-        border_left_width, border_radius, scrollbar_room,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    PaintColorSlots {
-        color, background, border, border_top, border_right, border_bottom,
-        border_left, outline, selection_background, selection_color,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    LogicalEdges {
-        inline_start, inline_end, block_start, block_end, phys_top, phys_right,
-        phys_bottom, phys_left, generations, next_gen, derived,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    TextTypography {
-        spacing_trim, autospace, justify, wrap_style, justify_lines,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    GridPlacement {
-        column_start, column_end, row_start, row_end, area,
-    }
-    nested {
-    }
-}
-
-overlay! {
-    PaintStyle {
-        background_material, border_material, text_material, visibility,
-        border_radii, box_shadows, elevation, scrollbar, scroll_edge_fade,
-        text_shadows, text_stroke, paint_order_stroke_first, mix_blend,
-        wide_filter_blur, motion_shutter, unsupported_border_image, border_image, background_layers,
-        background_size_list, background_size_lengths, background_position_list,
-        background_repeat_list, content_image, object_fit,
-        object_position, mask, clip_path, filter, backdrop_filter,
-    }
-    nested {
-        outline: plain OutlineSpec,
-    }
-}
-
-overlay! {
-    OutlineSpec {
-        width, style,
-    }
-    nested {
-    }
-}
+crate::with_layout_schema!(gen_overlay_impls);
 
 impl LayoutStyle {
     /// How many fields [`Self::overlaid`] carries one by one. The Style
@@ -420,41 +157,6 @@ impl LayoutStyle {
         let mut layout = self.clone();
         layout.overlay(&LayoutStyle::default(), over);
         layout
-    }
-
-    /// Collect dotted leaf paths written by a declaration block: fields where
-    /// `self` moved from `default`, plus fields where applying onto `witness`
-    /// changed the value to match `self`.
-    pub fn collect_written_leaves(
-        &self,
-        default: &Self,
-        over_witness: &Self,
-        witness: &Self,
-    ) -> Vec<String> {
-        let mut written = Vec::new();
-        <LayoutStyle as Overlay>::collect_written(
-            self,
-            default,
-            over_witness,
-            witness,
-            "",
-            &mut written,
-        );
-        written
-    }
-
-    /// Collect dotted leaf paths where `self` still equals `default`.
-    pub fn unchanged_leaf_paths(&self, default: &Self) -> Vec<String> {
-        let mut unchanged = Vec::new();
-        <LayoutStyle as Overlay>::unchanged_leaves(self, default, "", &mut unchanged);
-        unchanged
-    }
-
-    /// Copy the leaf fields listed in `paths` from `from` into `self`.
-    pub fn apply_written_leaves(&mut self, from: &Self, paths: &[String]) {
-        for path in paths {
-            let _ = <LayoutStyle as Overlay>::apply_leaf(self, from, path);
-        }
     }
 }
 
@@ -498,40 +200,5 @@ mod tests {
         let through = base.overlaid(&LayoutStyle::default());
         assert_eq!(through, base);
         assert!(through.paint.ptr_eq(&base.paint));
-    }
-
-    #[test]
-    fn apply_written_leaves_copies_selected_leaves_and_resets_defaults() {
-        use crate::LengthSpec;
-        let mut target = LayoutStyle {
-            opacity: Some(0.5),
-            order: 7,
-            ..LayoutStyle::default()
-        };
-        target.paint.outline.width = 3.0;
-        let mut patch = LayoutStyle {
-            opacity: Some(1.0),
-            ..LayoutStyle::default()
-        };
-        patch.padding = Some(LengthSpec::Px(12.0));
-        patch.paint.outline.width = 0.0;
-
-        target.apply_written_leaves(
-            &patch,
-            &[
-                "opacity".into(),
-                "padding".into(),
-                "paint.outline.width".into(),
-            ],
-        );
-        assert_eq!(target.opacity, Some(1.0));
-        assert_eq!(target.padding, Some(LengthSpec::Px(12.0)));
-        assert_eq!(target.paint.outline.width, 0.0);
-        assert_eq!(target.order, 7, "unwritten fields stay intact");
-        assert!(!<LayoutStyle as Overlay>::apply_leaf(
-            &mut target,
-            &patch,
-            "no_such_field"
-        ));
     }
 }

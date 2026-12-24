@@ -4,11 +4,9 @@ use std::fmt;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4};
-use nana_ui::wgpu::{self, util::DeviceExt};
-use nana_ui::{
-    DeviceGeneration, GpuContext, GpuTexture, HostTexture, HostTextureAlphaMode,
-    HostTextureRegistry, TextureSlot,
-};
+use nana_gpu::wgpu::{self, util::DeviceExt};
+use nana_gpu::{DeviceGeneration, GpuContext, GpuTexture};
+use nana_ui_renderer::{HostTexture, HostTextureAlphaMode, HostTextureRegistry, TextureSlot};
 
 use crate::camera::OrbitCamera;
 use crate::mesh::{MeshData, Vertex3d, ground_grid};
@@ -706,14 +704,12 @@ mod tests {
     use std::time::Duration;
 
     use glam::Vec3;
-    use nana_ui::runtime::view::widget;
-    use nana_ui::runtime::{
-        DocumentId, GpuTextureView, LayoutViewport, LengthSpec, MeasureTextShaper, RuntimeDocument,
-        Stack,
-    };
-    use nana_ui::{
-        GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages, ScenePaintViewport,
-        SceneWgpuPainter,
+    use nana_gpu::{GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages};
+    use nana_ui_headless::RuntimeDocument;
+    use nana_ui_renderer::{PaintRequest, ScenePaintViewport, SceneWgpuPainter};
+    use nana_ui_runtime::view::widget;
+    use nana_ui_runtime::{
+        DocumentId, GpuTextureView, LayoutViewport, LengthSpec, MeasureTextShaper, Stack,
     };
 
     use super::*;
@@ -846,7 +842,7 @@ mod tests {
         let mut frame = gpu.begin_frame("viewport3d test");
         painter
             .paint(
-                nana_ui::PaintRequest::new(
+                PaintRequest::new(
                     &ui_scene,
                     &mut frame,
                     &target.render_target().expect("rt"),

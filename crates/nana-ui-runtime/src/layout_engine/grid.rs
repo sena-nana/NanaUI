@@ -816,12 +816,14 @@ pub(super) fn layout_grid_2d_begin(
     let (content_inline, content_block) = writing.logical_size(content.width, content.height);
     let mut col_gap = style.resolved_column_gap_against_fonts(
         Some(content_inline).filter(|inline| *inline > 0.0),
+        nodes.viewport.lengths(),
         fonts,
     );
     let mut row_gap = style.resolved_row_gap_against_fonts(
         Some(content_block)
             .filter(|block| *block > 0.0)
             .or(Some(content_inline).filter(|inline| *inline > 0.0)),
+        nodes.viewport.lengths(),
         fonts,
     );
     let mut col_tracks = if style.is_subgrid_columns() {
@@ -836,8 +838,9 @@ pub(super) fn layout_grid_2d_begin(
             let base = inherited
                 .map(|grid| grid.area_inline)
                 .filter(|extent| *extent > 0.0);
-            let margin = style.resolved_margin_against_fonts(base, fonts);
-            let padding = style.resolved_padding_against_fonts(base, fonts);
+            let margin = style.resolved_margin_against_fonts(base, nodes.viewport.lengths(), fonts);
+            let padding =
+                style.resolved_padding_against_fonts(base, nodes.viewport.lengths(), fonts);
             let border = style.resolved_border_edges();
             let start_edge = writing.inline_start();
             let end_edge = writing.inline_end();
@@ -867,8 +870,9 @@ pub(super) fn layout_grid_2d_begin(
             let base = inherited
                 .map(|grid| grid.area_inline)
                 .filter(|extent| *extent > 0.0);
-            let margin = style.resolved_margin_against_fonts(base, fonts);
-            let padding = style.resolved_padding_against_fonts(base, fonts);
+            let margin = style.resolved_margin_against_fonts(base, nodes.viewport.lengths(), fonts);
+            let padding =
+                style.resolved_padding_against_fonts(base, nodes.viewport.lengths(), fonts);
             let border = style.resolved_border_edges();
             let start_edge = writing.block_start();
             let end_edge = writing.block_end();
@@ -1084,6 +1088,7 @@ pub(super) fn layout_grid_2d_begin(
                 .map(|style| {
                     style.resolved_margin_against_fonts(
                         Some(writing.inline_size(content.width, content.height)),
+                        nodes.viewport.lengths(),
                         fonts_of(&style, fonts.element_px),
                     )
                 })
@@ -1383,6 +1388,7 @@ pub(super) fn arrange_grid_2d(
         };
         let margin = child_style.resolved_margin_against_fonts(
             Some(writing.inline_size(cell.width, cell.height)),
+            viewport.lengths(),
             child_fonts,
         );
         let inline_lead = margin_at(margin, writing.inline_start());
@@ -1612,6 +1618,7 @@ pub(super) fn grid_intrinsic_size(
             .map(|style| {
                 style.resolved_margin_against_fonts(
                     Some(edge_base),
+                    nodes.viewport.lengths(),
                     fonts_of(style.as_ref(), parent_font_px),
                 )
             })
@@ -1807,6 +1814,7 @@ pub(super) fn apply_grid_main_sizes(
             .map(|style| {
                 style.resolved_margin_against_fonts(
                     Some(edge_base),
+                    viewport.lengths(),
                     fonts_of(style.as_ref(), parent_font_px),
                 )
             })

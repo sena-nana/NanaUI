@@ -2,6 +2,18 @@
 
 `chip(label)` creates a compact selectable token, pill-shaped. `label` is the constructor argument and its field type is `Arc<str>`. The template tag is `<Chip>`.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["Chip"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 Child text and `label` both write this one field.
@@ -83,4 +95,4 @@ The default size is `ControlSize::Small`. `Chip::size` changes it, and it is not
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

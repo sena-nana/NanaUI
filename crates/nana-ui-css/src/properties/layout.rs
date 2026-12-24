@@ -309,7 +309,7 @@ pub(crate) fn parse_layout_property(
         "z-index" => Some(compile_z_index(values, span)),
         "isolation" => Some(compile_isolation(values, span)),
         "aspect-ratio" => Some(compile_aspect_ratio(values, span)),
-        "direction" => Some(compile_direction(values, span)),
+        "direction" => Some(compile_direction(values, span, state)),
         "writing-mode" => Some(compile_writing_mode(values, span, state)),
         "unicode-bidi" => Some(Ok(Vec::new())),
         "container-type" => Some(compile_container_type(values, span)),
@@ -875,16 +875,13 @@ fn compile_box_edge_shorthand(
         }
     };
 
-    let snapshot = {
+    {
         let edges = state.edges_mut(kind);
-        edges.set_phys(PhysicalEdge::Top, t);
-        edges.set_phys(PhysicalEdge::Right, r);
-        edges.set_phys(PhysicalEdge::Bottom, b);
-        edges.set_phys(PhysicalEdge::Left, l);
-        *edges
-    };
-    state.mark_edges_dirty(kind);
-    ops.extend(emit_logical_edges_ops(kind, &snapshot));
+        if edges.has_logical() {
+            *edges = LogicalEdges::default();
+            ops.extend(emit_clear_all_logical_ops(kind));
+        }
+    }
     Ok(ops)
 }
 
@@ -936,13 +933,29 @@ fn compile_physical_edge(
             vec![StyleOp::OffsetLeft(val), StyleOp::ThemeOffsetLeft(None)]
         }
     };
-    let snapshot = {
-        let edges = state.edges_mut(kind);
-        edges.set_phys(edge, val);
-        *edges
-    };
-    state.mark_edges_dirty(kind);
-    ops.extend(emit_logical_edges_ops(kind, &snapshot));
+    let wctx = state.writing_context();
+    let edges = state.edges_mut(kind);
+    if edges.has_logical() {
+        for (logical_edge, landing) in [
+            (LogicalEdge::InlineStart, wctx.inline_start()),
+            (LogicalEdge::InlineEnd, wctx.inline_end()),
+            (LogicalEdge::BlockStart, wctx.block_start()),
+            (LogicalEdge::BlockEnd, wctx.block_end()),
+        ] {
+            if landing == edge {
+                let slot = match logical_edge {
+                    LogicalEdge::InlineStart => &edges.inline_start,
+                    LogicalEdge::InlineEnd => &edges.inline_end,
+                    LogicalEdge::BlockStart => &edges.block_start,
+                    LogicalEdge::BlockEnd => &edges.block_end,
+                };
+                if slot.is_some() {
+                    edges.set(logical_edge, None);
+                    ops.push(emit_logical_single_op(kind, logical_edge, None));
+                }
+            }
+        }
+    }
     Ok(ops)
 }
 
@@ -979,14 +992,13 @@ fn compile_logical_shorthand(
             ));
         }
     };
-    let snapshot = {
-        let edges = state.edges_mut(kind);
-        edges.set(start, v_start);
-        edges.set(end, v_end);
-        *edges
-    };
-    state.mark_edges_dirty(kind);
-    Ok(emit_logical_edges_ops(kind, &snapshot))
+    let edges = state.edges_mut(kind);
+    edges.set(start, v_start);
+    edges.set(end, v_end);
+    Ok(vec![
+        emit_logical_single_op(kind, start, v_start),
+        emit_logical_single_op(kind, end, v_end),
+    ])
 }
 
 fn compile_logical_single(
@@ -999,73 +1011,42 @@ fn compile_logical_single(
     let val = parse_edge_value(values, kind).ok_or_else(|| {
         CssDiag::error(span, DiagCode::InvalidValue, "invalid logical edge length")
     })?;
-    let snapshot = {
-        let edges = state.edges_mut(kind);
-        edges.set(edge, val);
-        *edges
-    };
-    state.mark_edges_dirty(kind);
-    Ok(emit_logical_edges_ops(kind, &snapshot))
+    state.edges_mut(kind).set(edge, val);
+    Ok(vec![emit_logical_single_op(kind, edge, val)])
 }
 
-fn emit_logical_edges_ops(kind: EdgeKind, e: &LogicalEdges) -> Vec<StyleOp> {
-    match kind {
-        EdgeKind::Padding => vec![
-            StyleOp::LogicalPaddingInlineStart(e.inline_start),
-            StyleOp::LogicalPaddingInlineEnd(e.inline_end),
-            StyleOp::LogicalPaddingBlockStart(e.block_start),
-            StyleOp::LogicalPaddingBlockEnd(e.block_end),
-            StyleOp::LogicalPaddingPhysTop(e.phys_top),
-            StyleOp::LogicalPaddingPhysRight(e.phys_right),
-            StyleOp::LogicalPaddingPhysBottom(e.phys_bottom),
-            StyleOp::LogicalPaddingPhysLeft(e.phys_left),
-            StyleOp::LogicalPaddingGenerations(e.generations),
-            StyleOp::LogicalPaddingNextGen(e.next_gen),
-            StyleOp::LogicalPaddingDerived(e.derived),
-        ],
-        EdgeKind::Margin => vec![
-            StyleOp::LogicalMarginInlineStart(e.inline_start),
-            StyleOp::LogicalMarginInlineEnd(e.inline_end),
-            StyleOp::LogicalMarginBlockStart(e.block_start),
-            StyleOp::LogicalMarginBlockEnd(e.block_end),
-            StyleOp::LogicalMarginPhysTop(e.phys_top),
-            StyleOp::LogicalMarginPhysRight(e.phys_right),
-            StyleOp::LogicalMarginPhysBottom(e.phys_bottom),
-            StyleOp::LogicalMarginPhysLeft(e.phys_left),
-            StyleOp::LogicalMarginGenerations(e.generations),
-            StyleOp::LogicalMarginNextGen(e.next_gen),
-            StyleOp::LogicalMarginDerived(e.derived),
-        ],
-        EdgeKind::Inset => vec![
-            StyleOp::LogicalInsetInlineStart(e.inline_start),
-            StyleOp::LogicalInsetInlineEnd(e.inline_end),
-            StyleOp::LogicalInsetBlockStart(e.block_start),
-            StyleOp::LogicalInsetBlockEnd(e.block_end),
-            StyleOp::LogicalInsetPhysTop(e.phys_top),
-            StyleOp::LogicalInsetPhysRight(e.phys_right),
-            StyleOp::LogicalInsetPhysBottom(e.phys_bottom),
-            StyleOp::LogicalInsetPhysLeft(e.phys_left),
-            StyleOp::LogicalInsetGenerations(e.generations),
-            StyleOp::LogicalInsetNextGen(e.next_gen),
-            StyleOp::LogicalInsetDerived(e.derived),
-        ],
+fn emit_logical_single_op(kind: EdgeKind, edge: LogicalEdge, val: Option<LengthSpec>) -> StyleOp {
+    match (kind, edge) {
+        (EdgeKind::Padding, LogicalEdge::InlineStart) => StyleOp::LogicalPaddingInlineStart(val),
+        (EdgeKind::Padding, LogicalEdge::InlineEnd) => StyleOp::LogicalPaddingInlineEnd(val),
+        (EdgeKind::Padding, LogicalEdge::BlockStart) => StyleOp::LogicalPaddingBlockStart(val),
+        (EdgeKind::Padding, LogicalEdge::BlockEnd) => StyleOp::LogicalPaddingBlockEnd(val),
+        (EdgeKind::Margin, LogicalEdge::InlineStart) => StyleOp::LogicalMarginInlineStart(val),
+        (EdgeKind::Margin, LogicalEdge::InlineEnd) => StyleOp::LogicalMarginInlineEnd(val),
+        (EdgeKind::Margin, LogicalEdge::BlockStart) => StyleOp::LogicalMarginBlockStart(val),
+        (EdgeKind::Margin, LogicalEdge::BlockEnd) => StyleOp::LogicalMarginBlockEnd(val),
+        (EdgeKind::Inset, LogicalEdge::InlineStart) => StyleOp::LogicalInsetInlineStart(val),
+        (EdgeKind::Inset, LogicalEdge::InlineEnd) => StyleOp::LogicalInsetInlineEnd(val),
+        (EdgeKind::Inset, LogicalEdge::BlockStart) => StyleOp::LogicalInsetBlockStart(val),
+        (EdgeKind::Inset, LogicalEdge::BlockEnd) => StyleOp::LogicalInsetBlockEnd(val),
     }
+}
+
+fn emit_clear_all_logical_ops(kind: EdgeKind) -> [StyleOp; 4] {
+    [
+        emit_logical_single_op(kind, LogicalEdge::InlineStart, None),
+        emit_logical_single_op(kind, LogicalEdge::InlineEnd, None),
+        emit_logical_single_op(kind, LogicalEdge::BlockStart, None),
+        emit_logical_single_op(kind, LogicalEdge::BlockEnd, None),
+    ]
 }
 
 impl DeclState {
     fn edges_mut(&mut self, kind: EdgeKind) -> &mut LogicalEdges {
         match kind {
-            EdgeKind::Padding => &mut self.logical_edges.padding,
-            EdgeKind::Margin => &mut self.logical_edges.margin,
-            EdgeKind::Inset => &mut self.logical_edges.inset,
-        }
-    }
-
-    fn mark_edges_dirty(&mut self, kind: EdgeKind) {
-        match kind {
-            EdgeKind::Padding => self.dirty_padding_edges = true,
-            EdgeKind::Margin => self.dirty_margin_edges = true,
-            EdgeKind::Inset => self.dirty_inset_edges = true,
+            EdgeKind::Padding => &mut self.cascade_padding,
+            EdgeKind::Margin => &mut self.cascade_margin,
+            EdgeKind::Inset => &mut self.cascade_inset,
         }
     }
 }
@@ -1620,7 +1601,11 @@ fn compile_aspect_ratio(values: &[ComponentValue], span: Span) -> Result<Vec<Sty
     Ok(vec![StyleOp::AspectRatio(Some(ratio))])
 }
 
-fn compile_direction(values: &[ComponentValue], span: Span) -> Result<Vec<StyleOp>, CssDiag> {
+fn compile_direction(
+    values: &[ComponentValue],
+    span: Span,
+    state: &mut DeclState,
+) -> Result<Vec<StyleOp>, CssDiag> {
     let [cv] = trim_ws(values) else {
         return Err(CssDiag::error(
             span,
@@ -1632,8 +1617,14 @@ fn compile_direction(values: &[ComponentValue], span: Span) -> Result<Vec<StyleO
         .as_ident()
         .ok_or_else(|| CssDiag::error(span, DiagCode::InvalidValue, "invalid `direction`"))?;
     match kw.to_ascii_lowercase().as_str() {
-        "rtl" => Ok(vec![StyleOp::Dir(Some(DirSpec::Rtl))]),
-        "ltr" | "initial" => Ok(vec![StyleOp::Dir(Some(DirSpec::Ltr))]),
+        "rtl" => {
+            state.writing_dir = Some(DirSpec::Rtl);
+            Ok(vec![StyleOp::Dir(Some(DirSpec::Rtl))])
+        }
+        "ltr" | "initial" => {
+            state.writing_dir = Some(DirSpec::Ltr);
+            Ok(vec![StyleOp::Dir(Some(DirSpec::Ltr))])
+        }
         "inherit" | "unset" => Ok(Vec::new()),
         _ => Err(CssDiag::error(
             span,
@@ -1660,16 +1651,23 @@ fn compile_writing_mode(
         .ok_or_else(|| CssDiag::error(span, DiagCode::InvalidValue, "invalid `writing-mode`"))?;
     match kw.to_ascii_lowercase().as_str() {
         "horizontal-tb" | "initial" | "unset" | "inherit" | "lr-tb" | "lr" => {
+            state.writing_mode = Some(WritingModeSpec::HorizontalTb);
             Ok(vec![StyleOp::WritingMode(Some(
                 WritingModeSpec::HorizontalTb,
             ))])
         }
-        "vertical-rl" | "tb-rl" | "tb" => Ok(vec![StyleOp::WritingMode(Some(
-            WritingModeSpec::VerticalRl,
-        ))]),
-        "vertical-lr" => Ok(vec![StyleOp::WritingMode(Some(
-            WritingModeSpec::VerticalLr,
-        ))]),
+        "vertical-rl" | "tb-rl" | "tb" => {
+            state.writing_mode = Some(WritingModeSpec::VerticalRl);
+            Ok(vec![StyleOp::WritingMode(Some(
+                WritingModeSpec::VerticalRl,
+            ))])
+        }
+        "vertical-lr" => {
+            state.writing_mode = Some(WritingModeSpec::VerticalLr);
+            Ok(vec![StyleOp::WritingMode(Some(
+                WritingModeSpec::VerticalLr,
+            ))])
+        }
         "sideways-rl" | "sideways-lr" | "bt" => {
             state.unsupported(span, "writing-mode", kw);
             Ok(Vec::new())

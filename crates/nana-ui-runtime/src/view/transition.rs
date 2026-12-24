@@ -21,7 +21,7 @@
 
 use std::time::Duration;
 
-use nana_ui_core::PaintTransform;
+use nana_ui_core::{PaintTransform, SizedTransform};
 
 use crate::Easing;
 
@@ -30,7 +30,7 @@ use crate::Easing;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Presence {
     pub(crate) opacity: Option<f32>,
-    pub(crate) transform: Option<PaintTransform>,
+    pub(crate) transform: Option<SizedTransform>,
     pub(crate) duration: Duration,
     /// `None`: the theme's standard easing.
     pub(crate) easing: Option<Easing>,
@@ -54,8 +54,10 @@ impl Presence {
         self
     }
 
-    pub fn transform(mut self, transform: PaintTransform) -> Self {
-        self.transform = Some(transform);
+    /// A [`PaintTransform`], or a [`SizedTransform`] to travel by a share of
+    /// the node's own size.
+    pub fn transform(mut self, transform: impl Into<SizedTransform>) -> Self {
+        self.transform = Some(transform.into());
         self
     }
 
@@ -142,6 +144,8 @@ pub enum CompiledMotionValue {
     Scalar(f32),
     Color(fn() -> nana_ui_core::PaintColor),
     Transform(nana_ui_core::PaintTransform),
+    /// A `transform` with lengths of the node's box or the viewport.
+    SizedTransform(fn() -> nana_ui_core::SizedTransform),
     /// A whole `filter` value; a theme-tracked drop-shadow colour resolves at
     /// playback start like [`Self::Color`].
     Filter(fn() -> nana_ui_core::ColorFilter),
@@ -155,7 +159,7 @@ impl CompiledMotionValue {
             Self::Filter(filter) => filter()
                 .drop_shadow
                 .is_some_and(|shadow| shadow.color.is_theme_dynamic()),
-            Self::Scalar(_) | Self::Transform(_) => false,
+            Self::Scalar(_) | Self::Transform(_) | Self::SizedTransform(_) => false,
         }
     }
 }
@@ -166,6 +170,7 @@ impl std::fmt::Debug for CompiledMotionValue {
             Self::Scalar(v) => f.debug_tuple("Scalar").field(v).finish(),
             Self::Color(_) => f.write_str("Color(<fn>)"),
             Self::Transform(t) => f.debug_tuple("Transform").field(t).finish(),
+            Self::SizedTransform(t) => f.debug_tuple("SizedTransform").field(&t()).finish(),
             Self::Filter(filter) => f.debug_tuple("Filter").field(&filter()).finish(),
         }
     }
@@ -177,6 +182,7 @@ impl PartialEq for CompiledMotionValue {
             (Self::Scalar(a), Self::Scalar(b)) => a == b,
             (Self::Color(a), Self::Color(b)) => a() == b(),
             (Self::Transform(a), Self::Transform(b)) => a == b,
+            (Self::SizedTransform(a), Self::SizedTransform(b)) => a() == b(),
             (Self::Filter(a), Self::Filter(b)) => a() == b(),
             _ => false,
         }

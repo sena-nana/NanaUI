@@ -108,6 +108,9 @@ impl PointerDescriptor {
 
 /// Pure per-window pointer, button, modifier, and last-device state shared by
 /// host input adapters.
+const MULTI_CLICK_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+const MULTI_CLICK_SLOP: f32 = 4.0;
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PointerState {
     pub cursor: (f32, f32),
@@ -116,6 +119,8 @@ pub struct PointerState {
     pub last_device: DeviceId,
     pub buttons: u16,
     pub modifiers: InputModifiers,
+    click_streak: u8,
+    last_press: Option<(std::time::Duration, f32, f32, u64, i16)>,
 }
 
 impl PointerState {
@@ -129,6 +134,13 @@ impl PointerState {
 
     pub fn clear_buttons(&mut self) {
         self.buttons = 0;
+        self.click_streak = 0;
+        self.last_press = None;
+    }
+
+    /// Current multi-click streak count tracked by [`Self::pointer_event_at`].
+    pub fn click_streak(&self) -> u8 {
+        self.click_streak
     }
 
     /// Updates held button mask for `button_code` and returns the new bitmask.
@@ -181,8 +193,79 @@ impl PointerState {
             twist: descriptor.twist,
             is_primary: descriptor.is_primary,
             activation_click,
+            click_count: u8::from(phase == PointerPhase::Down),
             modifiers,
         }
+    }
+
+    /// Builds a [`PointerInput`] at [`Self::cursor`] and updates the raw
+    /// multi-click streak counter (`click_count`) using `now`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Direct projection onto canonical PointerInput fields"
+    )]
+    pub fn pointer_event_at(
+        &mut self,
+        descriptor: PointerDescriptor,
+        phase: PointerPhase,
+        button: i16,
+        buttons: u16,
+        activation_click: bool,
+        modifiers: InputModifiers,
+        screen_origin: Option<ScreenSpace>,
+        pressure: Option<f32>,
+        now: std::time::Duration,
+    ) -> PointerInput {
+        let click_count = match phase {
+            PointerPhase::Down => {
+                let repeat = self
+                    .last_press
+                    .is_some_and(|(at, px, py, prev_id, prev_btn)| {
+                        prev_id == descriptor.pointer_id
+                            && prev_btn == button
+                            && now.saturating_sub(at) <= MULTI_CLICK_WINDOW
+                            && (px - self.cursor.0).abs() < MULTI_CLICK_SLOP
+                            && (py - self.cursor.1).abs() < MULTI_CLICK_SLOP
+                    });
+                self.click_streak = if repeat {
+                    self.click_streak.saturating_add(1)
+                } else {
+                    1
+                };
+                self.last_press = Some((
+                    now,
+                    self.cursor.0,
+                    self.cursor.1,
+                    descriptor.pointer_id,
+                    button,
+                ));
+                self.click_streak
+            }
+            PointerPhase::Up => self
+                .last_press
+                .filter(|&(_, _, _, prev_id, prev_btn)| {
+                    prev_id == descriptor.pointer_id && prev_btn == button
+                })
+                .map_or(0, |_| self.click_streak),
+            PointerPhase::Cancel => {
+                self.click_streak = 0;
+                self.last_press = None;
+                0
+            }
+            PointerPhase::Move => 0,
+        };
+        let mut event = self.pointer_event(
+            descriptor,
+            phase,
+            button,
+            buttons,
+            activation_click,
+            modifiers,
+            screen_origin,
+            pressure,
+        );
+        event.click_count = click_count;
+        event
     }
 
     /// Ends an active mouse gesture whose release the platform will not deliver.
@@ -470,5 +553,68 @@ mod tests {
             drag.on_dropped((8.0, 16.0), InputModifiers::default()),
             None
         );
+    }
+
+    #[test]
+    fn pointer_state_tracks_multi_click_streak_within_window_and_slop() {
+        let mut state = PointerState::default();
+        let desc = PointerDescriptor::simple(1, PointerType::Mouse, true, None);
+        let mods = InputModifiers::default();
+
+        state.set_cursor(50.0, 60.0);
+        let first = state.pointer_event_at(
+            desc,
+            PointerPhase::Down,
+            0,
+            1,
+            false,
+            mods,
+            None,
+            None,
+            std::time::Duration::from_millis(100),
+        );
+        assert_eq!(first.click_count, 1);
+        let first_up = state.pointer_event_at(
+            desc,
+            PointerPhase::Up,
+            0,
+            0,
+            false,
+            mods,
+            None,
+            None,
+            std::time::Duration::from_millis(140),
+        );
+        assert_eq!(first_up.click_count, 1);
+
+        // Second press within 500ms and <4px -> click_count = 2.
+        state.set_cursor(52.0, 61.0);
+        let second = state.pointer_event_at(
+            desc,
+            PointerPhase::Down,
+            0,
+            1,
+            false,
+            mods,
+            None,
+            None,
+            std::time::Duration::from_millis(320),
+        );
+        assert_eq!(second.click_count, 2);
+
+        // Far move resets streak back to 1.
+        state.set_cursor(90.0, 61.0);
+        let reset = state.pointer_event_at(
+            desc,
+            PointerPhase::Down,
+            0,
+            1,
+            false,
+            mods,
+            None,
+            None,
+            std::time::Duration::from_millis(400),
+        );
+        assert_eq!(reset.click_count, 1);
     }
 }

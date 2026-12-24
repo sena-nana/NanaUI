@@ -1,6 +1,6 @@
 # Chart model and rendering (nana-ui-charts)
 
-The `Chart` control has three layers behind it: `nana-ui-charts` lays a `ChartOption` out into labels, hit data and GPU mark arrays; the `Chart` in `nana-ui-runtime` owns interaction state and hands the marks to the Scene; the chart pipelines in `nana-ui` draw them with `chart.wgsl`. This page is the contract between the three. For using the control, see [Chart](../components/chart.md).
+The `Chart` control has three layers behind it: `nana-ui-charts` lays a `ChartOption` out into labels, hit data, and GPU mark arrays; `Chart` in `nana-ui-widgets` owns interaction state and hands the marks to Scene; the chart pipelines in `nana-ui-renderer` draw them with `chart.wgsl`. This page is the contract between the three. For using the control, see [Chart](../components/chart.md).
 
 ## Pipeline
 
@@ -8,8 +8,8 @@ The `Chart` control has three layers behind it: `nana-ui-charts` lays a `ChartOp
 | --- | --- | --- | --- | --- |
 | Layout | `nana_ui_charts::layout` | option, `ChartViewState` (legend, zoom), size, `ChartTheme`, `LabelMeasure` | `ChartLayout`: text, `HitModel`, `ChartMarks`, zoom maps | any of the four inputs changes |
 | Transition | `nana_ui_charts::transition` | the new layout, the layout shown before, the motion clock | every element's `from` | a new option or a legend change; zoom lands at once |
-| Interaction | `Chart` and `framework/charts.rs` in `nana-ui-runtime` | pointer, wheel, the finished layout | hover, zoom windows, the selection box, `ChartEvent` | every pointer event, without relayout |
-| Paint | `scene_paint/chart.rs` + `chart.wgsl` in `nana-ui` | `ChartGpuPayload` (marks and hover) | GPU draws | uploads only when the marks' `revision` changes |
+| Interaction | `Chart` and its interaction controller in `nana-ui-widgets` | pointer, wheel, the finished layout | hover, zoom windows, the selection box, `ChartEvent` | every pointer event, without relayout |
+| Paint | `scene_paint/chart.rs` + `chart.wgsl` in `nana-ui-renderer` | `ChartGpuPayload` (marks and hover) | GPU draws | uploads only when the marks' `revision` changes |
 
 `nana-ui-charts` depends only on `nana-ui-core`: it does not measure text (the caller passes a `LabelMeasure`) and touches neither the retained tree nor the GPU.
 
@@ -87,7 +87,7 @@ cargo test -p nana-ui-runtime --features charts --lib charts
 ```
 
 ```bash
-cargo test -p nana-ui --features hosted,gpu,charts --lib -- scene_paint::wgsl scene_paint::msl_precompiled scene_paint::naga_ir chart --test-threads=1
+cargo test -p nana-ui-renderer --lib -- scene_paint --test-threads=1
 ```
 
 The first covers layout, candlestick/boxplot/heatmap geometry and multi-row tooltips, the placement and hit testing of mark lines and areas, value-axis and category y-axis zoom, and transition matching; the second box selection, double-click restore, markLine/markArea tooltips, and the y-axis wheel and slider; the third validates the shader, the precompiled artifacts, and GPU drawing (including markLine hover widening, markArea draw order/deepening, and the new series).

@@ -1,11 +1,16 @@
 //! Compact line icons used by NanaUI navigation surfaces.
 //!
 //! [`Icon`] is a `Copy` identity that holds a pointer to static Tabler geometry.
-//! Unused catalog constants are not referenced by a central match table, so fat
-//! LTO can drop them. [`parse_name`] only resolves shell chrome names.
+//! Unused catalog constants live in `nana-ui-runtime` (`Icons`) and are not
+//! referenced by a central match table, so fat LTO can drop them.
+//! [`Icon::parse_name`] delegates to a runtime-registered table when installed,
+//! falling back to a tiny 4-glyph core set (`info-circle`, `circle-check`,
+//! `alert-triangle`, `x` plus toast/shell aliases) for pre-runtime themes and
+//! `nana-ui-core` unit tests.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::sync::OnceLock;
 
 /// Backend-neutral 24×24 stroke geometry. Tests and hit-testing use these shapes;
 /// painters rasterize [`IconData::svg`].
@@ -64,6 +69,71 @@ pub struct IconData {
 #[derive(Clone, Copy)]
 pub struct Icon(pub(crate) &'static IconData);
 
+static ICON_NAME_RESOLVER: OnceLock<fn(&str) -> Option<Icon>> = OnceLock::new();
+
+/// Register the full runtime icon-name table used by [`Icon::parse_name`].
+///
+/// Called automatically by `nana-ui-runtime` when constructing an `AppContext`.
+pub fn register_icon_name_resolver(resolver: fn(&str) -> Option<Icon>) {
+    let _ = ICON_NAME_RESOLVER.set(resolver);
+}
+
+static CORE_INFO_SHAPES: &[IconShape] = &[IconShape::Circle {
+    center: [12.0, 12.0],
+    radius: 9.0,
+}];
+static CORE_INFO_DATA: IconData = IconData {
+    name: "info-circle",
+    shapes: CORE_INFO_SHAPES,
+    svg: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>"#,
+};
+
+static CORE_CHECK_PATH: &[IconPathCommand] = &[
+    IconPathCommand::MoveTo([9.0, 12.0]),
+    IconPathCommand::LineTo([11.0, 14.0]),
+    IconPathCommand::LineTo([15.0, 10.0]),
+];
+static CORE_CHECK_SHAPES: &[IconShape] = &[
+    IconShape::Circle {
+        center: [12.0, 12.0],
+        radius: 9.0,
+    },
+    IconShape::Path(CORE_CHECK_PATH),
+];
+static CORE_CHECK_DATA: IconData = IconData {
+    name: "circle-check",
+    shapes: CORE_CHECK_SHAPES,
+    svg: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>"#,
+};
+
+static CORE_WARN_PATH: &[IconPathCommand] = &[
+    IconPathCommand::MoveTo([12.0, 4.0]),
+    IconPathCommand::LineTo([21.0, 19.0]),
+    IconPathCommand::LineTo([3.0, 19.0]),
+    IconPathCommand::Close,
+];
+static CORE_WARN_SHAPES: &[IconShape] = &[IconShape::Path(CORE_WARN_PATH)];
+static CORE_WARN_DATA: IconData = IconData {
+    name: "alert-triangle",
+    shapes: CORE_WARN_SHAPES,
+    svg: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4L21 19H3Z"/></svg>"#,
+};
+
+static CORE_X_A: &[IconPathCommand] = &[
+    IconPathCommand::MoveTo([18.0, 6.0]),
+    IconPathCommand::LineTo([6.0, 18.0]),
+];
+static CORE_X_B: &[IconPathCommand] = &[
+    IconPathCommand::MoveTo([6.0, 6.0]),
+    IconPathCommand::LineTo([18.0, 18.0]),
+];
+static CORE_X_SHAPES: &[IconShape] = &[IconShape::Path(CORE_X_A), IconShape::Path(CORE_X_B)];
+static CORE_X_DATA: IconData = IconData {
+    name: "x",
+    shapes: CORE_X_SHAPES,
+    svg: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>"#,
+};
+
 impl Icon {
     pub fn name(self) -> &'static str {
         self.0.name
@@ -97,11 +167,17 @@ impl Icon {
         Self(data)
     }
 
-    /// Parse a stable shell icon name (`search`, `settings`, …).
+    /// Parse a stable icon name (`info-circle`, `search`, …).
     ///
-    /// Catalog icons (`puzzle`, `palette`, `atom`, …) are typed constants and
-    /// return `None` here so a name table cannot keep unused geometry live.
+    /// Delegates to the runtime-registered catalog resolver when available;
+    /// otherwise resolves the 4 core status/dismiss glyphs (`info-circle`,
+    /// `circle-check`, `alert-triangle`, `x` plus existing aliases).
     pub fn parse_name(raw: &str) -> Option<Self> {
+        if let Some(resolver) = ICON_NAME_RESOLVER.get()
+            && let Some(icon) = resolver(raw)
+        {
+            return Some(icon);
+        }
         let s = raw.trim().to_ascii_lowercase();
         let s = s
             .strip_prefix("icon-")
@@ -114,37 +190,12 @@ impl Icon {
             .unwrap_or(s);
         let s = s.strip_suffix("-icon").unwrap_or(s);
         Some(match s {
-            "about" | "info" | "circle-info" | "info-circle" => Self::About,
-            "add" | "plus" => Self::Add,
-            "appearance" | "sun" => Self::Appearance,
-            "arrow-left" | "arrowleft" | "back" => Self::ArrowLeft,
-            "arrow-right" | "arrowright" => Self::ArrowRight,
-            "arrow-up" | "arrowup" => Self::ArrowUp,
-            "bot" | "robot" => Self::Bot,
-            "chevron-right" => Self::ChevronRight,
-            "chevron-up" => Self::ChevronUp,
-            "chevron-down" => Self::ChevronDown,
-            "chart" | "line-chart" | "linechart" | "chart-line" => Self::Chart,
-            "close" | "x" | "x-mark" => Self::Close,
-            "eye" | "visibility" => Self::Eye,
-            "file" | "document" => Self::File,
-            "folder" | "directory" => Self::Folder,
-            "git-branch" | "gitbranch" | "branch" => Self::GitBranch,
-            "maximize" | "square" => Self::Maximize,
-            "message-square-plus" | "messagesquareplus" | "square-plus" => Self::MessageSquarePlus,
-            "minimize" | "minus" => Self::Minimize,
-            "moon" | "dark" => Self::Moon,
-            "more" | "ellipsis" | "dots" => Self::More,
-            "nodes" | "graph" | "network" => Self::Nodes,
-            "paperclip" | "attachment" | "paper-clip" => Self::Paperclip,
-            "restore" => Self::Restore,
-            "search" | "magnifier" | "magnifying-glass" => Self::Search,
-            "settings" | "gear" | "cog" => Self::Settings,
-            "shield-check" | "shieldcheck" | "shield" => Self::ShieldCheck,
-            "sidebar" | "panel-left" | "layout-panel-left" | "panel-left-open"
-            | "panelleftopen" | "panel-left-close" | "panelleftclose" => Self::Sidebar,
-            "sparkles" | "sparkle" => Self::Sparkles,
-            "workspace" | "layout-dashboard" => Self::Workspace,
+            "about" | "info" | "circle-info" | "info-circle" => Self::from_data(&CORE_INFO_DATA),
+            "circle-check" | "shield-check" | "shieldcheck" | "shield" | "success" => {
+                Self::from_data(&CORE_CHECK_DATA)
+            }
+            "alert-triangle" | "warning" | "eye" | "visibility" => Self::from_data(&CORE_WARN_DATA),
+            "close" | "x" | "x-mark" | "danger" => Self::from_data(&CORE_X_DATA),
             _ => return None,
         })
     }
@@ -175,97 +226,32 @@ mod tests {
     use super::{Icon, IconData, IconShape};
 
     #[test]
-    fn parse_name_accepts_shell_aliases() {
-        assert_eq!(Icon::parse_name("search"), Some(Icon::Search));
-        assert_eq!(Icon::parse_name("icon-settings"), Some(Icon::Settings));
-        assert_eq!(Icon::parse_name("nana-close"), Some(Icon::Close));
-        assert_eq!(Icon::parse_name("plus"), Some(Icon::Add));
-        assert_eq!(Icon::parse_name("lucide-search-icon"), Some(Icon::Search));
-        assert_eq!(Icon::parse_name("tabler-search"), Some(Icon::Search));
+    fn parse_name_accepts_core_fallback_aliases() {
         assert_eq!(
-            Icon::parse_name("icon-tabler-settings"),
-            Some(Icon::Settings)
+            Icon::parse_name("info-circle").map(Icon::name),
+            Some("info-circle")
         );
-        assert_eq!(Icon::parse_name("lucide-folder"), Some(Icon::Folder));
+        assert_eq!(Icon::parse_name("about"), Icon::parse_name("info"));
         assert_eq!(
-            Icon::parse_name("lucide-panel-left-open"),
-            Some(Icon::Sidebar)
+            Icon::parse_name("circle-check").map(Icon::name),
+            Some("circle-check")
         );
-        assert_eq!(
-            Icon::parse_name("lucide-chevron-right"),
-            Some(Icon::ChevronRight)
-        );
-        assert_eq!(Icon::parse_name("chevron-right"), Some(Icon::ChevronRight));
-        assert_eq!(Icon::parse_name("arrow-right"), Some(Icon::ArrowRight));
-        assert_eq!(Icon::parse_name("chevron-down"), Some(Icon::ChevronDown));
-        assert_eq!(
-            Icon::parse_name("lucide-chevron-down"),
-            Some(Icon::ChevronDown)
-        );
-        assert_eq!(Icon::parse_name("lucide-minus"), Some(Icon::Minimize));
-        assert_eq!(Icon::parse_name("lucide-square"), Some(Icon::Maximize));
-        assert_eq!(Icon::parse_name("lucide-arrow-up"), Some(Icon::ArrowUp));
-        assert_eq!(Icon::parse_name("lucide-bot"), Some(Icon::Bot));
-        assert_eq!(Icon::parse_name("lucide-git-branch"), Some(Icon::GitBranch));
-        assert_eq!(
-            Icon::parse_name("lucide-message-square-plus"),
-            Some(Icon::MessageSquarePlus)
-        );
-        assert_eq!(Icon::parse_name("lucide-paperclip"), Some(Icon::Paperclip));
         assert_eq!(
             Icon::parse_name("lucide-shield-check"),
-            Some(Icon::ShieldCheck)
+            Icon::parse_name("success")
         );
-        assert_eq!(Icon::parse_name("lucide-sparkles"), Some(Icon::Sparkles));
-        assert_eq!(Icon::parse_name("sun"), Some(Icon::Appearance));
-        assert_eq!(Icon::parse_name("more"), Some(Icon::More));
-        assert_eq!(Icon::parse_name("ellipsis"), Some(Icon::More));
-        assert_eq!(Icon::Sun, Icon::Appearance);
+        assert_eq!(
+            Icon::parse_name("alert-triangle").map(Icon::name),
+            Some("alert-triangle")
+        );
+        assert_eq!(Icon::parse_name("warning"), Icon::parse_name("eye"));
+        assert_eq!(Icon::parse_name("x").map(Icon::name), Some("x"));
+        assert_eq!(Icon::parse_name("nana-close"), Icon::parse_name("danger"));
     }
 
     #[test]
     fn parse_name_rejects_an_unknown_token() {
         assert_eq!(Icon::parse_name("not-an-icon"), None);
-    }
-
-    #[test]
-    fn shell_icons_have_geometry() {
-        for icon in [
-            Icon::About,
-            Icon::Add,
-            Icon::Appearance,
-            Icon::ArrowLeft,
-            Icon::ArrowRight,
-            Icon::ArrowUp,
-            Icon::Bot,
-            Icon::ChevronDown,
-            Icon::ChevronRight,
-            Icon::ChevronUp,
-            Icon::Chart,
-            Icon::Close,
-            Icon::ColorPicker,
-            Icon::Eye,
-            Icon::File,
-            Icon::Folder,
-            Icon::GitBranch,
-            Icon::Maximize,
-            Icon::MessageSquarePlus,
-            Icon::Minimize,
-            Icon::Moon,
-            Icon::More,
-            Icon::Nodes,
-            Icon::Paperclip,
-            Icon::Restore,
-            Icon::Search,
-            Icon::Settings,
-            Icon::ShieldCheck,
-            Icon::Sidebar,
-            Icon::Sparkles,
-            Icon::Workspace,
-        ] {
-            assert!(!icon.shapes().is_empty(), "{icon:?}");
-            assert!(!icon.svg().is_empty(), "{icon:?}");
-        }
     }
 
     #[test]
@@ -283,6 +269,6 @@ mod tests {
         assert_eq!(icon.name(), "host-dot");
         assert_eq!(icon.shapes().len(), 1);
         assert_eq!(icon, Icon::from_data(&HOST));
-        assert_ne!(icon, Icon::Add);
+        assert_ne!(Some(icon), Icon::parse_name("x"));
     }
 }

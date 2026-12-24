@@ -1,6 +1,6 @@
 use nana_ui_core::LogicalPoint;
 
-pub use nana_ui_core::SplitAxis;
+pub use nana_ui_shell::SplitAxis;
 
 /// Framework-owned interaction emitted by a split pane host.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,13 +19,13 @@ pub enum SplitPaneAction {
 /// Owns a split pane's constraints, persisted size, and transient interaction.
 #[derive(Debug, Clone)]
 pub struct SplitPaneController {
-    model: nana_ui_core::SplitPaneModel,
+    model: nana_ui_shell::SplitPaneModel,
 }
 
 impl SplitPaneController {
     pub fn new(axis: SplitAxis, default_size: f32, min_size: f32, max_size: f32) -> Self {
         Self {
-            model: nana_ui_core::SplitPaneModel::new(axis, default_size, min_size, max_size),
+            model: nana_ui_shell::SplitPaneModel::new(axis, default_size, min_size, max_size),
         }
     }
 
@@ -71,20 +71,20 @@ impl SplitPaneController {
     /// Applies one interaction and reports whether observable state changed.
     pub fn update(&mut self, action: SplitPaneAction) -> bool {
         let mutation = match action {
-            SplitPaneAction::SetSize(size) => nana_ui_core::SplitPaneMutation::SetSize(size),
-            SplitPaneAction::Reset => nana_ui_core::SplitPaneMutation::Reset,
-            SplitPaneAction::ResizeStart => nana_ui_core::SplitPaneMutation::ResizeStart,
-            SplitPaneAction::ResizeMove(position) => nana_ui_core::SplitPaneMutation::ResizeMove {
+            SplitPaneAction::SetSize(size) => nana_ui_shell::SplitPaneMutation::SetSize(size),
+            SplitPaneAction::Reset => nana_ui_shell::SplitPaneMutation::Reset,
+            SplitPaneAction::ResizeStart => nana_ui_shell::SplitPaneMutation::ResizeStart,
+            SplitPaneAction::ResizeMove(position) => nana_ui_shell::SplitPaneMutation::ResizeMove {
                 x: position.x,
                 y: position.y,
             },
-            SplitPaneAction::ResizeEnd => nana_ui_core::SplitPaneMutation::ResizeEnd,
+            SplitPaneAction::ResizeEnd => nana_ui_shell::SplitPaneMutation::ResizeEnd,
             SplitPaneAction::Adjust(direction) => {
-                nana_ui_core::SplitPaneMutation::Adjust(direction)
+                nana_ui_shell::SplitPaneMutation::Adjust(direction)
             }
-            SplitPaneAction::Focus => nana_ui_core::SplitPaneMutation::Focus,
-            SplitPaneAction::Blur => nana_ui_core::SplitPaneMutation::Blur,
-            SplitPaneAction::Hover(hovered) => nana_ui_core::SplitPaneMutation::Hover(hovered),
+            SplitPaneAction::Focus => nana_ui_shell::SplitPaneMutation::Focus,
+            SplitPaneAction::Blur => nana_ui_shell::SplitPaneMutation::Blur,
+            SplitPaneAction::Hover(hovered) => nana_ui_shell::SplitPaneMutation::Hover(hovered),
         };
         self.model.update(mutation)
     }

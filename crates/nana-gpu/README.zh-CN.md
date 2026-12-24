@@ -33,7 +33,7 @@ fn record(gpu: &GpuContext, usage: GpuTextureUsages) {
 ## Features
 
 - `wgpu-interop`：拿到 `GpuContext` 背后的 `wgpu` 设备、编码器和纹理。自己录制渲染管线、或者要接入已有 WGPU 设备时才需要。
-- `native-export`（仅 Windows）：把纹理导出为 DX12 共享纹理，交给其他 D3D 设备读取。
+- `native-export`：在 Windows 上提供 DX12 共享纹理与围栏导出（`NativeExportPool`），供其他 D3D 设备读取；在 Apple 目标上同时编入 WGPU 的 Metal 后端，让使用 `wgpu-interop` 的宿主可以取得原生 Metal 句柄（例如 Syphon）。
 - `native-import`（仅 Windows）：接收外部 GPU 生产者写入的 DX12 共享纹理。
 
 ## 测试

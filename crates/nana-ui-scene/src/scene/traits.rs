@@ -11,12 +11,10 @@
 //! there and nowhere else in those passes.
 //!
 //! The bits are a function of the record alone, and are kept with it: the
-//! scene holds each record as a [`KeptNode`], the record and its bits in one
-//! allocation, so whoever holds the record holds its classification and
-//! asking is one read. A `KeptNode` is made by classifying
-//! ([`KeptNode::new`]) and its record is written only through
-//! [`KeptNode::edit`], which classifies again: there is no way to leave the
-//! bits behind the record. A delta wraps the record it was handed before it
+//! scene holds each retained node's classification in [`SceneNodeMeta`], so
+//! asking is one read. Whenever a node is inserted or updated, its
+//! [`SceneNodeMeta`] is rebuilt with [`SceneTraits::classify`], keeping the bits
+//! in sync with the record. A delta wraps the record it was handed before it
 //! compares it with the one it holds, so both sides answer the same way.
 //!
 //! Like the runtime's `NodeSpace`, only what a node's own record decides is
@@ -37,7 +35,10 @@
 //! from where [`SceneTraits::ESCAPES_CLIP`] only says that it is not the
 //! parent.
 
-use nana_ui_runtime::scene_contract::{ExtractedNode, WidgetFloatingOverlayKind};
+use nana_ui_scene_ir::{
+    ExtractedLayout, ExtractedNode, SceneGpuNode, StableNodeId, VisualRole,
+    WidgetFloatingOverlayKind,
+};
 
 /// The classification ([module docs](self)): a set of bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -87,8 +88,8 @@ impl SceneTraits {
         Self(Self::FIXED.0 | Self::ESCAPES_CLIP.0 | Self::DROPS_PARENT_CLIP.0);
 
     /// What `node`'s own record makes it: the one definition of every bit.
-    /// A record the scene holds has this kept with it ([`KeptNode`]); this
-    /// is for asking of one it does not hold yet.
+    /// A node the scene holds has this kept in [`SceneNodeMeta`]; this is for
+    /// asking of one it does not hold yet.
     pub(super) fn of(node: &ExtractedNode) -> Self {
         let mut bits = 0;
         if let Some(paint) = node.widget_paint.as_deref() {
@@ -102,35 +103,24 @@ impl SceneTraits {
             if paint.modal_frame.is_some() {
                 bits |= Self::STACKING_BOUNDARY.0;
             }
-            if paint
-                .role
-                .contains(nana_ui_runtime::scene_contract::VisualRole::READS_PAGE)
-            {
+            if paint.role.contains(VisualRole::READS_PAGE) {
                 bits |= Self::ON_PAGE.0;
             }
-            if paint
-                .role
-                .contains(nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT)
-            {
+            if paint.role.contains(VisualRole::REPLACES_FLOW_CONTENT) {
                 bits |= Self::PAINTS_OVER_FLOW.0;
             }
         }
         if node
             .custom_render
             .as_ref()
-            .is_some_and(|custom| custom.covers_subtree)
+            .is_some_and(SceneGpuNode::covers_subtree)
         {
             bits |= Self::PAINTS_OVER_ALL.0;
         }
         if node.source_style.layout.is_out_of_flow() {
             bits |= Self::OUT_OF_FLOW.0;
         }
-        if node
-            .source_style
-            .painter
-            .as_ref()
-            .is_some_and(|painter| painter.painter().escapes_parent_clip())
-        {
+        if node.source_style.escapes_parent_clip {
             bits |= Self::DROPS_PARENT_CLIP.0;
         }
         if node.source_style.layout.position == nana_ui_core::PositionSpec::Fixed {
@@ -145,16 +135,32 @@ impl SceneTraits {
         Self(bits)
     }
 
+    /// Updates placement-dependent bits after an [`ExtractedMove`].
+    pub(super) fn with_move(
+        mut self,
+        position: nana_ui_core::PositionSpec,
+        extracted_layout: Option<ExtractedLayout>,
+        parent: Option<StableNodeId>,
+    ) -> Self {
+        self.0 &= !(Self::FIXED.0 | Self::ESCAPES_CLIP.0);
+        if position == nana_ui_core::PositionSpec::Fixed {
+            self.0 |= Self::FIXED.0;
+        } else if extracted_layout.is_some_and(|layout| layout.clip_parent != parent) {
+            self.0 |= Self::ESCAPES_CLIP.0;
+        }
+        self
+    }
+
     /// The bits of `mask` that `node` has.
     #[inline]
-    pub(super) fn among(node: &KeptNode, mask: Self) -> Self {
-        Self(node.traits.0 & mask.0)
+    pub(super) fn among(node: &super::meta::SceneNodeMeta, mask: Self) -> Self {
+        Self(node.traits().0 & mask.0)
     }
 
     /// Whether `node` has every bit of `bit`.
     #[inline]
-    pub(super) fn has(node: &KeptNode, bit: Self) -> bool {
-        node.traits.contains(bit)
+    pub(super) fn has(node: &super::meta::SceneNodeMeta, bit: Self) -> bool {
+        node.traits().contains(bit)
     }
 
     /// Whether every bit of `other` is set.
@@ -183,108 +189,4 @@ impl SceneTraits {
     }
 }
 
-/// A record as the scene holds it: the record and its [`SceneTraits`], which
-/// are always that record's ([module docs](self)).
-///
-/// It reads as the record it wraps. It cannot be written as one: the fields
-/// are this module's, [`Self::new`] classifies and [`Self::edit`] classifies
-/// again, so no pass can change a record and keep the bits of the old one.
-///
-/// # What may be read off a kept record's `source_style`
-///
-/// The Runtime hands a record back only when something the scene reads off
-/// it changed. Of the fields only layout resolves, the scene reads off
-/// `source_style.layout` exactly these, and the Runtime's list
-/// (`record_style_read_differs` in `nana-ui-runtime`'s `world.rs`, and the
-/// check beside it, `record_style_read` in `world/extraction.rs`) names
-/// the same ones:
-///
-/// - `position`;
-/// - `overflow_x` and `overflow_y`;
-/// - whether `display` is `Inline`;
-/// - the physical padding: `padding` and its four sides;
-/// - of a sticky box, its insets (`offset_*`), its margins (`margin` and its
-///   four sides) and its `logical_edges`.
-///
-/// Every other such field (sizes and their limits, gaps, alignment, flow,
-/// grid, writing, `anchor`, the insets and margins of a box that is not
-/// sticky) may be, in a kept record, what it was before the last write: the
-/// box layout resolved them into is in `layout`, and that is what to read.
-/// A pass that comes to read one of them off the record is reading a stale
-/// value until the Runtime's list and its check name the field too; the
-/// three change together. What paint reads off the style (borders, radii,
-/// transforms, filters, opacity, how text breaks and aligns) is not such a
-/// field: a write of one hands the node back.
-///
-/// The reads are not gathered behind one accessor. The scene reads the style
-/// in some hundred and fifty places, most of them paint fields, and many
-/// pass the whole `LayoutStyle` to a `nana-ui-core` helper
-/// (`node_scene_transform`, `sticky_translation`, `overflow_clip_box`), so a
-/// narrower view would have to be threaded through those too.
-#[derive(Clone, Debug)]
-pub(crate) struct KeptNode {
-    node: ExtractedNode,
-    traits: SceneTraits,
-}
-
-impl KeptNode {
-    pub(super) fn new(node: ExtractedNode) -> Self {
-        let traits = SceneTraits::of(&node);
-        Self { node, traits }
-    }
-
-    /// The record's classification.
-    #[inline]
-    pub(super) fn traits(&self) -> SceneTraits {
-        self.traits
-    }
-
-    /// Changes the record in place and classifies what `edit` left.
-    pub(super) fn edit<R>(&mut self, edit: impl FnOnce(&mut ExtractedNode) -> R) -> R {
-        let result = edit(&mut self.node);
-        self.traits = SceneTraits::of(&self.node);
-        result
-    }
-}
-
-impl std::ops::Deref for KeptNode {
-    type Target = ExtractedNode;
-
-    fn deref(&self) -> &ExtractedNode {
-        &self.node
-    }
-}
-
-/// A record with its classification, borrowed: one the scene holds
-/// ([`KeptNode::classified`]), or one a delta brings that the scene does not
-/// hold yet ([`Self::of`]). A pass that compares two records' bits takes
-/// these, so it cannot be handed one record and another's bits.
-#[derive(Clone, Copy)]
-pub(super) struct Classified<'a> {
-    node: &'a ExtractedNode,
-    traits: SceneTraits,
-}
-
-impl<'a> Classified<'a> {
-    /// Classifies a record the scene does not hold.
-    pub(super) fn of(node: &'a ExtractedNode) -> Self {
-        Self {
-            node,
-            traits: SceneTraits::of(node),
-        }
-    }
-
-    /// The record's classification.
-    #[inline]
-    pub(super) fn traits(self) -> SceneTraits {
-        self.traits
-    }
-}
-
-impl std::ops::Deref for Classified<'_> {
-    type Target = ExtractedNode;
-
-    fn deref(&self) -> &ExtractedNode {
-        self.node
-    }
-}
+// `KeptNode` & `Classified` replaced by `meta::SceneNodeMeta`.

@@ -1,5 +1,8 @@
 //! Snapshot workspace; no product state is stored here.
 use super::*;
+use nana_ui::runtime::view::{
+    AppShellElExt, DesktopShellElExt, PaneChromeElExt, SidebarFrameElExt, WorkspaceElExt,
+};
 
 pub(super) fn mount_runtime_sidebar_section(
     document: &mut RuntimeDocument,
@@ -168,9 +171,9 @@ pub(super) fn mount_runtime_pane_chrome(
 /// the baseline *are* the tree.
 fn pane_leaf_style() -> NodeStyle {
     let mut style = slot_label_style();
-    style.background = Some(SemanticColorRole::Surface);
-    style.border = Some(SemanticColorRole::Border);
-    style.radius = Some(nana_ui_core::RadiusTier::Sm);
+    style.set_background(Some(SemanticColorRole::Surface));
+    style.set_border(Some(SemanticColorRole::Border));
+    style.set_radius(Some(nana_ui_core::RadiusTier::Sm));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(LengthSpec::Fill);
     layout.height = Some(LengthSpec::Fill);
@@ -260,9 +263,9 @@ pub(super) fn snapshot_settings_model() -> &'static SettingsModel {
         SettingsModel::new(
             "appearance",
             [
-                SettingsTab::new("appearance", "外观").icon(Icon::Appearance),
+                SettingsTab::new("appearance", "外观").icon(Icons::Appearance),
                 SettingsTab::new("about", "关于")
-                    .icon(Icon::About)
+                    .icon(Icons::About)
                     .full_page(true),
             ],
         )
@@ -419,7 +422,7 @@ pub(super) fn mount_runtime_sidebar_frame(
                 RuntimeSidebarFrame::body,
             )
             .footer(widget(RuntimeSidebarFooter::new()).children(widget(
-                RuntimeSidebarFooterButton::new("设置", Icon::Settings).selected(true),
+                RuntimeSidebarFooterButton::new("设置", Icons::Settings).selected(true),
             )))
     })?)
 }

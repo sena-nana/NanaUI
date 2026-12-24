@@ -51,10 +51,14 @@ pub enum ThemeRecipeFamily {
     Shape = 9,
     Status = 10,
     Family = 11,
+    Segmented = 12,
+    Switch = 13,
+    Range = 14,
+    Progress = 15,
 }
 
 impl ThemeRecipeFamily {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 16;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::Button,
@@ -69,6 +73,10 @@ impl ThemeRecipeFamily {
         Self::Shape,
         Self::Status,
         Self::Family,
+        Self::Segmented,
+        Self::Switch,
+        Self::Range,
+        Self::Progress,
     ];
 
     pub const fn index(self) -> usize {
@@ -89,6 +97,10 @@ impl ThemeRecipeFamily {
             Self::Shape => ThemeDependencyMask::RECIPE_SHAPE,
             Self::Status => ThemeDependencyMask::RECIPE_STATUS,
             Self::Family => ThemeDependencyMask::RECIPE_FAMILY,
+            Self::Segmented => ThemeDependencyMask::RECIPE_SEGMENTED,
+            Self::Switch => ThemeDependencyMask::RECIPE_SWITCH,
+            Self::Range => ThemeDependencyMask::RECIPE_RANGE,
+            Self::Progress => ThemeDependencyMask::RECIPE_PROGRESS,
         }
     }
 }
@@ -121,6 +133,10 @@ impl ThemeDependencyMask {
     pub const CUSTOM_PAINT: Self = Self(1 << 19);
     pub const CHART: Self = Self(1 << 20);
     pub const INHERITED_TYPOGRAPHY: Self = Self(1 << 21);
+    pub const RECIPE_SEGMENTED: Self = Self(1 << 22);
+    pub const RECIPE_SWITCH: Self = Self(1 << 23);
+    pub const RECIPE_RANGE: Self = Self(1 << 24);
+    pub const RECIPE_PROGRESS: Self = Self(1 << 25);
 
     pub const COLOR_ANY: Self = Self(Self::PALETTE.0 | Self::ACCENT.0);
     pub const TYPOGRAPHY_ANY: Self = Self(Self::TYPOGRAPHY_SHAPE.0 | Self::TYPOGRAPHY_LAYOUT.0);
@@ -136,7 +152,11 @@ impl ThemeDependencyMask {
             | Self::RECIPE_TOAST.0
             | Self::RECIPE_SHAPE.0
             | Self::RECIPE_STATUS.0
-            | Self::RECIPE_FAMILY.0,
+            | Self::RECIPE_FAMILY.0
+            | Self::RECIPE_SEGMENTED.0
+            | Self::RECIPE_SWITCH.0
+            | Self::RECIPE_RANGE.0
+            | Self::RECIPE_PROGRESS.0,
     );
     pub const VISUAL_ANY: Self = Self(
         Self::COLOR_ANY.0
@@ -221,7 +241,7 @@ impl ThemeDependencyMask {
 
     /// Human-readable class names present in this mask, in stable order.
     pub fn names(self) -> Vec<&'static str> {
-        const LABELS: [(ThemeDependencyMask, &str); 23] = [
+        const LABELS: [(ThemeDependencyMask, &str); 27] = [
             (ThemeDependencyMask::PALETTE, "PALETTE"),
             (ThemeDependencyMask::ACCENT, "ACCENT"),
             (ThemeDependencyMask::METRICS, "METRICS"),
@@ -241,6 +261,10 @@ impl ThemeDependencyMask {
             (ThemeDependencyMask::RECIPE_SHAPE, "RECIPE_SHAPE"),
             (ThemeDependencyMask::RECIPE_STATUS, "RECIPE_STATUS"),
             (ThemeDependencyMask::RECIPE_FAMILY, "RECIPE_FAMILY"),
+            (ThemeDependencyMask::RECIPE_SEGMENTED, "RECIPE_SEGMENTED"),
+            (ThemeDependencyMask::RECIPE_SWITCH, "RECIPE_SWITCH"),
+            (ThemeDependencyMask::RECIPE_RANGE, "RECIPE_RANGE"),
+            (ThemeDependencyMask::RECIPE_PROGRESS, "RECIPE_PROGRESS"),
             (ThemeDependencyMask::CUSTOM_PAINT, "CUSTOM_PAINT"),
             (ThemeDependencyMask::CHART, "CHART"),
             (

@@ -316,7 +316,7 @@ fn inline_fixed_size_atomic_does_not_reflow_its_line() {
                 let mut queue = MutationQueue::new();
                 queue.set_custom_render(
                     id(10),
-                    Some(crate::CustomRenderNode::new("test", "atom", 1)),
+                    Some(crate::SceneGpuNode::custom_pass("test", "atom", 1)),
                 );
                 world.commit(queue).unwrap();
             } else {

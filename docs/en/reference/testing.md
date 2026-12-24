@@ -14,7 +14,7 @@ The gate script lives in [check-test-hygiene.py](https://github.com/sena-nana/Na
   - Pure example, fixture, and verification crates (`examples/component-gallery`, `examples/reactive-sfc`, `examples/runtime-host-fixture`, `examples/realtime-fixture`, `tools/css-parity`, `third_party/wgpu-fork-tests`) set `doctest = false` under `[lib]`.
 - **Integration harness caps and domain grouping**:
   - Integration `[[test]]` harnesses are capped at **4** per package (`MAX_TESTS_PER_PACKAGE = 4`) and **30** across the workspace (`MAX_TESTS_WORKSPACE = 30`).
-  - Add new coverage to an existing domain harness (such as `contracts` / `perf_contracts` in `nana-ui-runtime`, or `packager` in `nana-packager`) instead of creating one integration test binary per issue.
+  - Add new coverage to an existing domain harness (such as `contracts` in `nana-ui-runtime`, `nana-ui-widgets`, and `nana-ui-shell`, `ui_contracts` / `scene_contracts` / `scene_perf` / `ui_gpu` in `nana-ui`, or `packager` in `nana-packager`) instead of creating one integration test binary per issue. Keep unit tests inside `src/` `#[cfg(test)]` modules.
 - **No per-issue test filenames**:
   - Files matching `issue<digits>*.rs` are forbidden under any `tests/` directory and under `crates/nana-ui-runtime/src/world/`. Runtime layout regressions are organized by topic under `crates/nana-ui-runtime/src/world/tests/`.
 
@@ -40,6 +40,7 @@ The gate script lives in [check-test-hygiene.py](https://github.com/sena-nana/Na
 
 - **Do not concurrently create or destroy `wgpu::Instance` / `wgpu::Device` across `libtest` worker threads**: concurrent device/instance lifecycle churn triggers `SIGSEGV` in Mesa 26.0 Lavapipe/LLVMpipe on Ubuntu 26.04 and loader deadlocks in the Windows NVIDIA Vulkan ICD during `libtest` thread exit. GPU test fixtures must retain `wgpu::Instance` (and shared devices) in a process-wide `OnceLock`, serialize GPU execution with a thread-reentrant test guard, and declare the guard before any owned `GpuContext` / `Device` so the lock is released only after device teardown and any detached retirement threads finish draining.
 - **CI serialization boundary**: `Run default-feature tests` in `.github/workflows/ci.yml` runs the 10 `gpu-serial` and `os-global` packages from `.config/nextest.toml` serially with `-- --test-threads=1` (as does `Run Gallery snapshot-gate tests`).
+- **Linux desktop session**: the `linux-desktop-session` job runs the `#[ignore]`d `live_bus` / `live_x11` tests of `nana-window` on a private session bus and Xvfb, and reads back a real window's input shape with `scripts/check-x11-input-shape.py`. It does not cover Wayland.
 - **Linux core dump and GDB backtrace capture**: Linux CI installs `gdb`, sets `ulimit -c unlimited`, and runs [ci-linux-crash-capture.py](https://github.com/sena-nana/NanaUI/blob/main/scripts/ci-linux-crash-capture.py); on failure, it prints a backtrace summary to the job log and uploads the `linux-crash-diagnostics` artifact.
 
 ## Running Tests Safely Locally
@@ -52,11 +53,14 @@ The gate script lives in [check-test-hygiene.py](https://github.com/sena-nana/Na
 # 1. Static hygiene gate: target caps, naming, and anti-hang rules
 python3 scripts/check-test-hygiene.py
 
-# 2. CPU-only crate tests
+# 2. CPU-only crate tests (runtime, widgets, shell, headless, accesskit, code-editor)
 cargo test -j 6 -p nana-ui-runtime --lib --locked -- --test-threads=4
+cargo test -j 6 -p nana-ui-widgets -p nana-ui-shell --locked -- --test-threads=4
 
 # 3. Serial GPU / native window suites
 cargo test -j 6 -p nana-gpu --locked -- --test-threads=1
+cargo test -j 6 -p nana-ui-renderer --locked -- --test-threads=1
+cargo test -j 6 -p nana-ui-host-desktop --locked -- --test-threads=1
 cargo test -j 6 -p nana-ui --locked -- --test-threads=1
 cargo test -j 6 -p nana-window --locked -- --test-threads=1
 

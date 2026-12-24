@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use nana_ui::WindowChromeEvent;
-use nana_ui::runtime::view::{entity_ref, widget, with_refs};
+use nana_ui::runtime::view::{
+    DesktopShellElExt, SettingsCollapsibleCardElExt, entity_ref, widget, with_refs,
+};
 use nana_ui::runtime::{
     AboutSection, Activate, AppearanceEvent, AppearanceSection, Button, ControlSize, DesktopShell,
     DocumentId, Entity, FrameworkError, IconButton, LayoutViewport, LengthSpec, OverlayHost,
@@ -72,6 +74,7 @@ impl GallerySettingsRuntime {
             RuntimeDocument::new(DocumentId::new(SETTINGS_DOCUMENT).expect("settings document id"));
         let document_id = document.document();
         let context = document.context_mut();
+        nana_ui::runtime::register_builtins(context);
         let _ = context.set_preset_theme(state.theme);
 
         let sidebar_collapsed = state
@@ -370,12 +373,12 @@ impl GallerySettingsRuntime {
             shell.navigation = Some(self.sidebar.into());
             shell.primary = Some(self.page.into());
         });
-        let _ = context.assemble_settings_sidebar(self.sidebar);
-        let _ = context.assemble_appearance_section(self.appearance);
-        let _ = context.assemble_about_section(self.about);
-        let _ = context.assemble_settings_collapsible_card(self.workspace_card);
-        let _ = context.assemble_settings_page(self.page);
-        let _ = context.assemble_desktop_shell(self.shell);
+        let _ = SettingsSidebar::assemble(context, self.sidebar);
+        let _ = AppearanceSection::assemble(context, self.appearance);
+        let _ = AboutSection::assemble(context, self.about);
+        let _ = SettingsCollapsibleCard::assemble(context, self.workspace_card);
+        let _ = SettingsPage::assemble(context, self.page);
+        let _ = DesktopShell::assemble(context, self.shell);
         apply_workspace_corners(
             context,
             self.shell,

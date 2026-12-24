@@ -16,6 +16,15 @@ device CJK / TalkBack evidence.
 Rust owns the wgpu Vulkan Surface, the Runtime document and
 `AndroidShellStub`. There is no System WebView and no JS engine.
 
+## Features
+
+- `probe` (default): builds this crate's probe APK and its `android_main`. An
+  application crate disables it and exports its own entry point with
+  `export_android_app!`.
+- `experimental-android`: selects the experimental NanaUI Runtime slot. This is
+  a compatibility marker for the phase 2 host, not a claim that Android is a
+  product UI target.
+
 ## Layout
 
 | Path | Role |

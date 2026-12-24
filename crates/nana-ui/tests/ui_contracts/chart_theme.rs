@@ -25,9 +25,7 @@ fn settle(cx: &mut AppContext, doc: DocumentId, shaper: &mut NanaTextShaper) {
 }
 
 fn layout(cx: &AppContext, chart: Entity<Chart>) -> Arc<ChartLayout> {
-    cx.world()
-        .chart_layout(chart.stable_id())
-        .expect("chart geometry")
+    Chart::layout(cx.world(), chart.stable_id()).expect("chart geometry")
 }
 
 fn check_labels(

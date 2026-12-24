@@ -553,7 +553,7 @@ mod structural_gates {
         let mut queue = MutationQueue::new();
         for item in &toolbar.items {
             let mut style = toolbar.context.world().node_style(*item).unwrap().clone();
-            style.background = Some(SemanticColorRole::Accent);
+            style.set_background(Some(SemanticColorRole::Accent));
             queue.set_style(*item, style);
         }
         toolbar.context.commit_mutations(queue).unwrap();

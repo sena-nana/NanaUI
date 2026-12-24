@@ -40,6 +40,9 @@ fn device() -> GpuContext {
     .expect("GPU tests require a WGPU adapter");
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("text device recreation"),
+        // As a host's device: the painter then loads its precompiled stages.
+        // Without them WARP needs about ten seconds for the first quad.
+        required_features: adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS,
         ..Default::default()
     }))
     .expect("GPU tests require a WGPU device");
@@ -171,7 +174,9 @@ fn paint(gpu: &GpuContext, painter: &mut SceneWgpuPainter, scene: &UiScene, scal
     );
     frame.submit();
     let slice = buffer.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |result| result.expect("map readback"));
+    // The callback must not panic: if the poll below times out, unwinding drops
+    // the buffer, which calls it with an error, and a second panic aborts.
+    slice.map_async(wgpu::MapMode::Read, |_| {});
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

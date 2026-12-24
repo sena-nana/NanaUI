@@ -1,21 +1,20 @@
 # 文本测量、整形与绘制
 
-NanaUI 的文本测量、OpenType 整形与保留文本布局由单一权威 `nana-text` 负责；字形栅格化、图集打包与 GPU 绘制由 `nana-ui` 的 `SceneWgpuPainter::text`（`scene_paint/text/`）完成。测量与绘制共享同一个进程级引擎实例（`text_engine.rs`），`RuntimeDocument::flush` 调用的 `NanaTextShaper` 正是它的测量入口。
+NanaUI 的文本测量、OpenType 整形与保留文本布局由单一权威 `nana-text` 负责；测量桥接位于 `nana-ui-headless`，字形栅格化、图集打包与 GPU 绘制由 `nana-ui-renderer` 的 `SceneWgpuPainter::text`（`scene_paint/text/`）完成。两者围绕同一份 `nana-text` 保留布局工作，`RuntimeDocument::flush` 调用的 `NanaTextShaper` 是测量入口。
 
-```text
-UiWorld 中的文本节点
-    │  NanaTextShaper（flush 阶段）
-    ▼
-nana-text               字体匹配 → OpenType 整形（ShapedText）→ 行排版（TextLayout）
-    │  TextLayoutId 世代句柄留在节点上
-    ▼
-UiScene                 ScenePrimitiveKind::Text（直接携带保留的 TextLayout）
-    │
-    ▼
-SceneWgpuPainter::text  字形栅格化、多页图集（Atlas）上传，按文档顺序画入当前帧
+```mermaid
+flowchart TD
+  Node["UiWorld 文本节点<br/>字符串、样式、修订号"] --> Shaper["NanaTextShaper<br/>flush 期间测量"]
+  Shaper --> Font["nana-text：字体匹配与回退"]
+  Font --> Shape["OpenType / BiDi 整形<br/>ShapedText"]
+  Shape --> Layout["折行、对齐与截断<br/>TextLayout"]
+  Layout --> Handle["TextLayoutId 世代句柄留在节点"]
+  Handle --> Extract["UiScene 文本图元"]
+  Extract --> Atlas["SceneWgpuPainter::text<br/>字形栅格与图集"]
+  Atlas --> Frame["当前宿主帧"]
 ```
 
-关于缓存键、中日文标点挤压与评测语料的完整细节，请查阅维护者文档 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md) 与 [架构学习：文本引擎](/learn/text-engine)。
+关于缓存键、中日文标点挤压与评测语料的完整细节，请查阅维护者文档 [文本引擎](/reference/text-engine) 与 [模块：文本引擎](/learn/text-engine)。
 
 ## 引擎职责与三段式流水线
 
@@ -23,10 +22,14 @@ SceneWgpuPainter::text  字形栅格化、多页图集（Atlas）上传，按文
 
 一段文本从样式到布局依次经过严格解耦的三个阶段：
 
-```text
-1. 字体匹配（FontSystem）  ：TextStyle → FontQuery → FontSelection → FontAssignment
-2. 文本整形（Shaper）      ：按字素簇 / Script / BiDi 分段 → HarfRust 整形 → 不可变 ShapedText
-3. 段落排版（Layouter）    ：ShapedText + TextConstraints → 单行快路径或 UAX #14 折行 → 不可变 TextLayout
+```mermaid
+flowchart LR
+  A["TextStyle"] --> B["字体查询与回退链"]
+  B --> C["字素簇 / Script / BiDi 分段"]
+  C --> D["HarfRust OpenType 整形"]
+  D --> E["不可变 ShapedText"]
+  E --> F["约束与 UAX #14 折行"]
+  F --> G["不可变 TextLayout"]
 ```
 
 - **阶段一：字体选择与覆盖率回退**。字体层将样式收敛为一次查询，选出主字体与回退链，并按 `cmap` 覆盖率将文本区间分配到具体的字体面（face）。字体不存在的变体轴会被安全跳过，不会谎报或改写为 `wght`；若覆盖率选中的字体面在整形后仍产出 `.notdef` 缺字字形，整形器会自动换候选字体重试。

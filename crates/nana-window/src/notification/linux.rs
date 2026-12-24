@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures_lite::future;
-use futures_lite::stream::StreamExt;
+use futures_lite::stream::{Stream, StreamExt};
 use zbus::zvariant::{OwnedValue, Str, Structure, Value};
 
 use super::{
@@ -13,8 +12,8 @@ use super::{
     NotificationEvent, NotificationOutcome, NotificationPermission, NotificationRequest,
     NotificationSupport, decode_png_freedesktop_image_data, timeout_to_freedesktop_ms,
 };
+use crate::session_bus::{self, OwnerChange};
 
-const DBUS_TIMEOUT: Duration = Duration::from_millis(500);
 const NOTIF_SERVICE: &str = "org.freedesktop.Notifications";
 const NOTIF_PATH: &str = "/org/freedesktop/Notifications";
 const NOTIF_IFACE: &str = "org.freedesktop.Notifications";
@@ -57,6 +56,15 @@ impl TrackedIds {
         Some(logical)
     }
 
+    /// Forget everything; the logical ids that were shown.
+    fn take_all(&mut self) -> Vec<String> {
+        self.by_native.clear();
+        self.by_logical
+            .drain()
+            .map(|(logical, _)| logical)
+            .collect()
+    }
+
     fn remove_by_logical(&mut self, logical: &str) -> Option<u32> {
         let native = self.by_logical.remove(logical)?;
         self.by_native.remove(&native);
@@ -67,8 +75,8 @@ impl TrackedIds {
 pub(super) struct LinuxNotificationBackend {
     hub: Arc<EventHub>,
     tracked: Arc<Mutex<TrackedIds>>,
-    stop: Arc<AtomicBool>,
-    listener: Mutex<Option<JoinHandle<()>>>,
+    /// Follows the server's signals, from before the first notification.
+    follower: Mutex<Option<(zbus::Connection, zbus::Task<()>)>>,
 }
 
 impl LinuxNotificationBackend {
@@ -76,8 +84,7 @@ impl LinuxNotificationBackend {
         Self {
             hub,
             tracked: Arc::new(Mutex::new(TrackedIds::new())),
-            stop: Arc::new(AtomicBool::new(false)),
-            listener: Mutex::new(None),
+            follower: Mutex::new(None),
         }
     }
 
@@ -141,17 +148,7 @@ impl LinuxNotificationBackend {
         let Some(native_id) = native_id else {
             return Ok(());
         };
-        future::block_on(async move {
-            let conn = connect_and_check_owner().await?;
-            let proxy = notif_proxy(&conn).await?;
-            with_timeout(
-                proxy.call_method("CloseNotification", &(native_id,)),
-                "CloseNotification",
-            )
-            .await?
-            .map_err(|e| NotificationError::Platform(e.to_string()))?;
-            Ok(())
-        })
+        call(async move { close(&server().await?, native_id).await })
     }
 
     pub(super) fn clear(&self) -> Result<(), NotificationError> {
@@ -168,38 +165,39 @@ impl LinuxNotificationBackend {
         if native_ids.is_empty() {
             return Ok(());
         }
-        future::block_on(async move {
-            let conn = connect_and_check_owner().await?;
-            let proxy = notif_proxy(&conn).await?;
+        call(async move {
+            let server = server().await?;
             for id in native_ids {
-                let _ = with_timeout(
-                    proxy.call_method("CloseNotification", &(id,)),
-                    "CloseNotification",
-                )
-                .await;
+                close(&server, id).await?;
             }
             Ok(())
         })
     }
 
-    fn ensure_listener(&self) {
-        let Ok(mut guard) = self.listener.lock() else {
-            return;
-        };
-        if guard.is_some() {
-            return;
-        }
-        let hub = Arc::clone(&self.hub);
-        let tracked = Arc::clone(&self.tracked);
-        let stop = Arc::clone(&self.stop);
-        let (ready_tx, ready_rx) = mpsc::channel();
-        if let Ok(handle) = std::thread::Builder::new()
-            .name("nana-linux-notifications".into())
-            .spawn(move || run_signal_listener(hub, tracked, stop, ready_tx))
+    /// Subscribe to the server's signals once per connection.
+    fn ensure_follower(&self) -> Result<(), NotificationError> {
+        let mut follower = self
+            .follower
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if follower
+            .as_ref()
+            .is_some_and(|(connection, _)| !connection.is_closed())
         {
-            let _ = ready_rx.recv_timeout(DBUS_TIMEOUT);
-            *guard = Some(handle);
+            return Ok(());
         }
+        let (hub, tracked) = (Arc::clone(&self.hub), Arc::clone(&self.tracked));
+        *follower = Some(call(async move {
+            let connection = session_bus::connection().await?;
+            let signals = Signals::subscribe(&connection).await?;
+            let task = session_bus::spawn(
+                &connection,
+                signals.follow(hub, tracked),
+                "nana notifications",
+            );
+            Ok((connection, task))
+        })?);
+        Ok(())
     }
 
     fn send(
@@ -207,7 +205,7 @@ impl LinuxNotificationBackend {
         logical_id: &str,
         request: NotificationRequest,
     ) -> Result<NotificationOutcome, NotificationError> {
-        self.ensure_listener();
+        self.ensure_follower()?;
         let replaces_id = self
             .tracked
             .lock()
@@ -221,9 +219,8 @@ impl LinuxNotificationBackend {
             .map(decode_png_freedesktop_image_data)
             .transpose()?;
 
-        let native_id = future::block_on(async move {
-            let conn = connect_and_check_owner().await?;
-            let proxy = notif_proxy(&conn).await?;
+        let native_id = call(async move {
+            let proxy = server().await?;
 
             let app_name = request.app_name.as_deref().unwrap_or("NanaUI").to_owned();
             let app_icon = String::new();
@@ -250,8 +247,8 @@ impl LinuxNotificationBackend {
             }
 
             let expire_timeout = timeout_to_freedesktop_ms(request.timeout);
-            let reply = with_timeout(
-                proxy.call_method(
+            let reply = proxy
+                .call_method(
                     "Notify",
                     &(
                         app_name,
@@ -263,16 +260,9 @@ impl LinuxNotificationBackend {
                         hints,
                         expire_timeout,
                     ),
-                ),
-                "org.freedesktop.Notifications.Notify",
-            )
-            .await?
-            .map_err(|e| NotificationError::Platform(e.to_string()))?;
-
-            reply
-                .body()
-                .deserialize::<u32>()
-                .map_err(|e| NotificationError::Platform(format!("invalid Notify reply: {e}")))
+                )
+                .await?;
+            reply.body().deserialize::<u32>()
         })?;
 
         let replaced = self
@@ -289,168 +279,124 @@ impl LinuxNotificationBackend {
     }
 }
 
-impl Drop for LinuxNotificationBackend {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Ok(mut guard) = self.listener.lock()
-            && let Some(handle) = guard.take()
-        {
-            drop(handle);
-        }
+/// One bounded exchange with the notification server.
+fn call<T>(work: impl Future<Output = zbus::Result<T>>) -> Result<T, NotificationError> {
+    match session_bus::block(work) {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) if session_bus::is_absent(&error) => Err(NotificationError::Unavailable(
+            format!("org.freedesktop.Notifications is unavailable: {error}"),
+        )),
+        Some(Err(error)) => Err(NotificationError::Platform(error.to_string())),
+        None => Err(NotificationError::Unavailable(
+            "org.freedesktop.Notifications did not answer in time".into(),
+        )),
     }
 }
 
-async fn with_timeout<T>(
-    fut: impl std::future::Future<Output = T>,
-    label: &str,
-) -> Result<T, NotificationError> {
-    crate::system_settings::linux::dbus_timeout(DBUS_TIMEOUT, fut)
+async fn server() -> zbus::Result<zbus::Proxy<'static>> {
+    let connection = session_bus::connection().await?;
+    session_bus::proxy(&connection, NOTIF_SERVICE, NOTIF_PATH, NOTIF_IFACE).await
+}
+
+async fn close(server: &zbus::Proxy<'_>, id: u32) -> zbus::Result<()> {
+    server
+        .call_method("CloseNotification", &(id,))
         .await
-        .ok_or_else(|| NotificationError::Unavailable(format!("{label} timed out")))
-}
-
-async fn connect_and_check_owner() -> Result<zbus::Connection, NotificationError> {
-    let conn = with_timeout(zbus::Connection::session(), "session D-Bus connect")
-        .await?
-        .map_err(|e| NotificationError::Unavailable(format!("session D-Bus unavailable: {e}")))?;
-    let dbus = with_timeout(
-        zbus::fdo::DBusProxy::new(&conn),
-        "org.freedesktop.DBus proxy",
-    )
-    .await?
-    .map_err(|e| NotificationError::Unavailable(format!("DBus proxy failed: {e}")))?;
-    let owned = with_timeout(
-        dbus.name_has_owner(
-            NOTIF_SERVICE
-                .try_into()
-                .map_err(|e| NotificationError::Platform(format!("invalid service name: {e}")))?,
-        ),
-        "NameHasOwner(org.freedesktop.Notifications)",
-    )
-    .await?
-    .map_err(|e| NotificationError::Unavailable(format!("NameHasOwner failed: {e}")))?;
-    if !owned {
-        return Err(NotificationError::Unavailable(
-            "org.freedesktop.Notifications service is unavailable".into(),
-        ));
-    }
-    Ok(conn)
-}
-
-async fn notif_proxy(conn: &zbus::Connection) -> Result<zbus::Proxy<'_>, NotificationError> {
-    with_timeout(
-        zbus::Proxy::new(conn, NOTIF_SERVICE, NOTIF_PATH, NOTIF_IFACE),
-        "org.freedesktop.Notifications proxy",
-    )
-    .await?
-    .map_err(|e| NotificationError::Platform(e.to_string()))
+        .map(|_| ())
 }
 
 fn probe_capabilities() -> Result<Vec<String>, String> {
-    future::block_on(async {
-        let conn = connect_and_check_owner().await.map_err(|e| e.to_string())?;
-        let proxy = notif_proxy(&conn).await.map_err(|e| e.to_string())?;
-        let reply = with_timeout(proxy.call_method("GetCapabilities", &()), "GetCapabilities")
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        reply
+    call(async {
+        server()
+            .await?
+            .call_method("GetCapabilities", &())
+            .await?
             .body()
             .deserialize::<Vec<String>>()
-            .map_err(|e| e.to_string())
     })
+    .map_err(|error| error.to_string())
 }
 
-fn run_signal_listener(
-    hub: Arc<EventHub>,
-    tracked: Arc<Mutex<TrackedIds>>,
-    stop: Arc<AtomicBool>,
-    ready_tx: mpsc::Sender<()>,
-) {
-    future::block_on(async move {
-        let Ok(conn) = connect_and_check_owner().await else {
-            let _ = ready_tx.send(());
-            return;
-        };
-        let Ok(proxy) = notif_proxy(&conn).await else {
-            let _ = ready_tx.send(());
-            return;
-        };
-        let Ok(mut action_stream) = proxy.receive_signal("ActionInvoked").await else {
-            let _ = ready_tx.send(());
-            return;
-        };
-        let Ok(mut closed_stream) = proxy.receive_signal("NotificationClosed").await else {
-            let _ = ready_tx.send(());
-            return;
-        };
-        let _ = ready_tx.send(());
+/// What the server reports, subscribed before anything is shown.
+struct Signals {
+    actions: zbus::proxy::SignalStream<'static>,
+    closed: zbus::proxy::SignalStream<'static>,
+    owners: std::pin::Pin<Box<dyn Stream<Item = OwnerChange> + Send>>,
+}
 
-        enum Msg {
-            Action(u32, String),
-            Closed(u32, u32),
-            Done,
+impl Signals {
+    async fn subscribe(connection: &zbus::Connection) -> zbus::Result<Self> {
+        let server = session_bus::proxy(connection, NOTIF_SERVICE, NOTIF_PATH, NOTIF_IFACE).await?;
+        Ok(Self {
+            actions: server.receive_signal("ActionInvoked").await?,
+            closed: server.receive_signal("NotificationClosed").await?,
+            owners: Box::pin(session_bus::owner_changes(connection, NOTIF_SERVICE).await?),
+        })
+    }
+
+    async fn follow(mut self, hub: Arc<EventHub>, tracked: Arc<Mutex<TrackedIds>>) {
+        enum Event {
+            Action(Option<zbus::Message>),
+            Closed(Option<zbus::Message>),
+            Owner(Option<OwnerChange>),
         }
-
-        while !stop.load(Ordering::Relaxed) {
-            let next = future::or(
-                async {
-                    match action_stream.next().await {
-                        Some(msg) => match msg.body().deserialize::<(u32, String)>() {
-                            Ok((id, key)) => Msg::Action(id, key),
-                            Err(_) => Msg::Done,
-                        },
-                        None => Msg::Done,
-                    }
-                },
-                async {
-                    match closed_stream.next().await {
-                        Some(msg) => match msg.body().deserialize::<(u32, u32)>() {
-                            Ok((id, reason)) => Msg::Closed(id, reason),
-                            Err(_) => Msg::Done,
-                        },
-                        None => Msg::Done,
-                    }
-                },
+        // Servers may broadcast these for every application's notifications;
+        // an id this host did not show is not its event.
+        let tracked = || {
+            tracked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        loop {
+            let event = future::or(
+                async { Event::Action(self.actions.next().await) },
+                future::or(async { Event::Closed(self.closed.next().await) }, async {
+                    Event::Owner(self.owners.next().await)
+                }),
             )
             .await;
-
-            match next {
-                Msg::Action(native_id, key) => {
-                    let logical = tracked
-                        .lock()
-                        .ok()
-                        .and_then(|map| map.by_native.get(&native_id).cloned())
-                        .unwrap_or_else(|| format!("freedesktop-{native_id}"));
-                    let action_id = if key == "default" || key.is_empty() {
-                        None
-                    } else {
-                        Some(key)
+            match event {
+                Event::Action(Some(message)) => {
+                    let Ok((native, key)) = message.body().deserialize::<(u32, String)>() else {
+                        continue;
+                    };
+                    let Some(id) = tracked().by_native.get(&native).cloned() else {
+                        continue;
                     };
                     hub.push(NotificationEvent::Activated {
-                        id: logical,
-                        action_id,
+                        id,
+                        action_id: (key != "default" && !key.is_empty()).then_some(key),
                     });
                 }
-                Msg::Closed(native_id, reason_code) => {
-                    let logical = tracked
-                        .lock()
-                        .ok()
-                        .and_then(|mut map| map.remove_by_native(native_id))
-                        .unwrap_or_else(|| format!("freedesktop-{native_id}"));
-                    let reason = match reason_code {
+                Event::Closed(Some(message)) => {
+                    let Ok((native, reason)) = message.body().deserialize::<(u32, u32)>() else {
+                        continue;
+                    };
+                    let Some(id) = tracked().remove_by_native(native) else {
+                        continue;
+                    };
+                    let reason = match reason {
                         1 => NotificationDismissReason::Expired,
                         2 => NotificationDismissReason::User,
                         3 => NotificationDismissReason::Closed,
                         _ => NotificationDismissReason::Unknown,
                     };
-                    hub.push(NotificationEvent::Dismissed {
-                        id: logical,
-                        reason,
-                    });
+                    hub.push(NotificationEvent::Dismissed { id, reason });
                 }
-                Msg::Done => break,
+                Event::Owner(Some(change)) => {
+                    if change.lost {
+                        // The server took its notifications and their numbers
+                        // with it; the next one counts from the start.
+                        for id in tracked().take_all() {
+                            hub.push(NotificationEvent::Dismissed {
+                                id,
+                                reason: NotificationDismissReason::Unknown,
+                            });
+                        }
+                    }
+                }
+                Event::Action(None) | Event::Closed(None) | Event::Owner(None) => return,
             }
         }
-    });
+    }
 }

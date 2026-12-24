@@ -4,6 +4,20 @@
 
 There is no `<Popover>` in the control table.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["Popover"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 `Popover::new()` has empty trigger text, opens below, and is center-aligned.
@@ -38,6 +52,8 @@ widget(Popover::new().trigger("More")).children(widget(ActionMenuItem::new("Copy
 
 `.bare_trigger(true)` removes the background and outline in the resting state. Hover, press and open still add a wash. When you do not pass it, the light background and outline stay. `ActionMenu` forwards it as well.
 
+`.bare_surface(true)` omits the popup card's own fill, border, and shadow while keeping the items and the hover bridge across the trigger gap; child items can then float directly over the scene as independent capsules. The trigger's appearance is unaffected.
+
 Do not put bare symbols into a text trigger.
 
 For "icon + text + count", use the view's `.trigger(view)`, which corresponds to `Popover::trigger_content`.
@@ -65,7 +81,9 @@ Popover::new().trigger_icon(Icon::Add, "More").trigger_style(round)
 
 `.alignment` takes a `PopoverAlignment`.
 
-When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport.
+When the preferred side does not fit and the opposite side does, it flips to the opposite side and is then pulled into the viewport. If neither side can fit the full panel, layout chooses the roomier side and caps the panel to the available viewport while wrapping body content in a framework-managed vertical scroll area (wheel events do not leak to background scroll views; reopening or replacing a level resets scroll to the top).
+
+`.viewport_inset(px)` keeps a minimum safe distance from every viewport edge after that clamp; negative and non-finite values read as 0, and the default is 0. `ActionMenu` forwards it as well.
 
 After it opens, scrolling the page leaves the popup where it was until the next layout.
 
@@ -77,7 +95,9 @@ When the panel closes because of the trigger, Escape, a click outside, or your w
 
 `.close_on_escape` and `.close_on_outside` are both on by default.
 
-While the panel is open, the trigger (including a button with a tooltip inside `.trigger(view)`) shows no tooltip of its own, and a hover tooltip showing elsewhere does not take Escape first: one press closes the panel. See [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/en/components/tooltip.md#pointer-and-keyboard).
+`.toggle_on_activate(false)` stops trigger activation from toggling `open`: a hover-submenu trigger can run its primary action on click and close the currently open hover menu without immediately reopening while the pointer remains there. The default is `true`.
+
+While the panel is open, the trigger (including a button with a tooltip inside `.trigger(view)`) shows no tooltip of its own, and a hover tooltip showing elsewhere does not take Escape first: one press closes the panel. See [Tooltip](/components/tooltip#pointer-and-keyboard).
 
 ## Size
 
@@ -89,7 +109,7 @@ There is no "use an arbitrary node as the anchor" path; the anchor is the trigge
 
 ## Leaving the window
 
-A `Popover` panel is drawn inside the client area of its trigger's window; when it does not fit it flips and is pulled into the viewport, and it never crosses the window edge. When the window itself is smaller than the panel (an input bar, a small edge-docked window), use an [anchored popup window](https://github.com/sena-nana/NanaUI/blob/main/docs/en/reference/window.md#anchored-popup-windows) instead: the panel is an auxiliary top-level window that the host flips and clamps against the display work area and keeps attached to its owner.
+A `Popover` panel is drawn inside the client area of its trigger's window; when it does not fit it flips and is pulled into the viewport, and it never crosses the window edge. When the window itself is smaller than the panel (an input bar, a small edge-docked window), use an [anchored popup window](/reference/window#anchored-popup-windows) instead: the panel is an auxiliary top-level window that the host flips and clamps against the display work area and keeps attached to its owner.
 
 | | `Popover` | Anchored popup window |
 | --- | --- | --- |
@@ -116,6 +136,9 @@ Use `Popover` whenever the panel fits inside the window.
 | `open` | — | Toggled by the control itself. Writing `false` closes it |
 | `.close_on_escape` | — | On by default |
 | `.close_on_outside` | — | On by default |
+| `.toggle_on_activate` | `bool` | Whether trigger activation toggles `open`; `true` by default, `false` for a hover-submenu trigger whose click runs a primary action |
+| `.bare_surface` | `bool` | `true` omits the popup card's own fill, border, and shadow while keeping items and the hover bridge; `false` by default |
+| `.viewport_inset` | `f32` | Minimum distance from every viewport edge after clamping; negative, NaN, and infinite values read as 0, default 0. `ActionMenu` forwards it as well |
 | `.width` | — | Has a minimum width |
 | `.gap` | — | Collapses to 0 when below 0 |
 | `.padding` | — | Collapses to 0 when below 0 |
@@ -123,6 +146,8 @@ Use `Popover` whenever the panel fits inside the window.
 | `.hover_open_delay` | `Option<Duration>` | Optional hover-intent dwell (`None` by default, click-only); when `Some(delay)`, hovering for `delay` opens the surface with `HoverCard`-style gap bridging while preserving click-toggle, Escape, and outside-click dismissal |
 | `.hover_close_delay` | `Duration` | Grace period after the pointer leaves both trigger and surface before a hover-opened popover closes |
 | `.hover_suppressed` | `bool` | Temporarily suppresses hover-intent opening (e.g. during drags or fast pointer sweeps) without disabling click activation; bindable in views via `.hover_suppressed(..)` |
+| `.hover_flick_velocity` | `Option<f32>` | Optional pointer speed threshold (`px/s`) above which hover-intent opening is suppressed so fast pointer flicks do not accidentally open the surface |
+| `bare_surface` / `bare_trigger` / `toggle_on_activate` | `bool` | Remove resting panel surface chrome, remove resting trigger chrome, or control click-toggle behavior; also exposed on `view::popover()` and `fields::popover::*` |
 
 ## Events
 
@@ -142,6 +167,8 @@ The events are `PopoverToggled` and `PopoverClosed`.
 | `.children` | The items inside the panel |
 | `.trigger(view)` | Corresponds to `Popover::trigger_content`. The trigger's own child node; it shows even while the panel is closed and does not count as a panel item. Put display only inside it; do not place pressable controls there |
 
+You can also construct and bind popovers directly in declarative views via `nana_ui::runtime::view::popover()` and `fields::popover::*`.
+
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

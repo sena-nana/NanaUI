@@ -1,8 +1,21 @@
 # Select
 
-A single-value dropdown. Option identity belongs to the application; the framework does not invent a separate id. For multiple selection, or to share the field surface with a menu, use [Dropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dropdown.md). To search while typing, use [SearchDropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/search-dropdown.md).
+A single-value dropdown. Option identity belongs to the application; the framework does not invent a separate id. For multiple selection, or to share the field surface with a menu, use [Dropdown](/components/dropdown). To search while typing, use [SearchDropdown](/components/search-dropdown).
 
 Its template tag is `<Select>`. It has no constructor arguments. Options are given with `.options(…)`.
+
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["Select"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
 
 ## Basic usage
 
@@ -32,7 +45,7 @@ An option is `SelectOption::new(value, label)`; both arguments go into `Arc<str>
 
 `.hint(text)` gives an option a piece of secondary text, such as the original name after a translated one: `SelectOption::new("x", "Head turn left/right").hint("FaceAngleX")`. In the menu it sits at the end of the row, one size smaller than the label, in the secondary color; in the collapsed field it follows the selected item's label. Width goes to the label first; the hint is elided when it does not fit, and is not drawn at all when not even a short piece fits. The screen reader reads it after the label, even when it is not drawn. An empty string means no hint.
 
-`.image(slot)` gives an option a round image, drawing host texture slot `slot`, the same as an [Avatar](https://github.com/sena-nana/NanaUI/blob/main/docs/components/avatar.md) on the same slot (Cover, cropped to a circle; in the scene it is the same `nana.host-texture` resource, named by the slot name). In the menu it sits before the row's label; in the collapsed field, when the selected item has an image, it is drawn before the label. Its side length is the line height of text at this size, one step larger than an icon, and the row does not grow taller. Options without an image lay out as before with no empty space reserved. An empty slot draws a Subtle placeholder circle and the label does not move; the convention for missing slots rejecting a frame is the same as Avatar. The image is decorative only; the screen reader reads only the label.
+`.image(slot)` gives an option a round image, drawing host texture slot `slot`, the same as an [Avatar](/components/avatar) on the same slot (Cover, cropped to a circle; in the scene it is the same `nana.host-texture` resource, named by the slot name). In the menu it sits before the row's label; in the collapsed field, when the selected item has an image, it is drawn before the label. Its side length is the line height of text at this size, one step larger than an icon, and the row does not grow taller. Options without an image lay out as before with no empty space reserved. An empty slot draws a Subtle placeholder circle and the label does not move; the convention for missing slots rejecting a frame is the same as Avatar. The image is decorative only; the screen reader reads only the label.
 
 `options` can be a `Vec<SelectOption>` or a signal of that type. This is a single-value field, not multiple selection.
 
@@ -124,10 +137,10 @@ When there are more options than fit, they scroll inside the menu and are clippe
 
 - The wheel over the menu scrolls the options and does not pass to the page below even at the end. When the menu fits all options, the wheel scrolls the page as usual. While Ctrl is held, the wheel does not belong to the menu.
 - When arrow keys move the highlight, the highlighted item is scrolled into view by only the necessary distance. When the menu opens, the currently selected item is placed as close to the middle as possible.
-- A scrollbar on the right has the same size and colors as [ScrollView](https://github.com/sena-nana/NanaUI/blob/main/docs/components/scroll-view.md)'s, taken from the theme's `ScrollbarMetrics` and `ScrollbarRecipe`. While the menu is open and does not fit, it is always shown; when the theme's visibility policy is `Always` it has a persistent track, and when it is `Hidden` it is not drawn, while wheel and keyboard work as usual. When the pointer moves onto the scrollbar, the thumb thickens and switches to the hover color; dragging the thumb scrolls the options; pressing the empty track first aligns the thumb to the press point and then continues as a drag; a canceled drag returns to the position before the press. Options leave room for the scrollbar strip, so the thumb never covers text or the highlight.
+- A scrollbar on the right has the same size and colors as [ScrollView](/components/scroll-view)'s, taken from the theme's `ScrollbarMetrics` and `ScrollbarRecipe`. While the menu is open and does not fit, it is always shown; when the theme's visibility policy is `Always` it has a persistent track, and when it is `Hidden` it is not drawn, while wheel and keyboard work as usual. When the pointer moves onto the scrollbar, the thumb thickens and switches to the hover color; dragging the thumb scrolls the options; pressing the empty track first aligns the thumb to the press point and then continues as a drag; a canceled drag returns to the position before the press. Options leave room for the scrollbar strip, so the thumb never covers text or the highlight.
 - What you click is the item drawn under the pointer: only the part visible in the menu accepts clicks, and the scrollbar strip is not an option. This holds after the page scrolls as well.
 
-The scroll position, like the highlight, is interaction state (`Select::menu`, type `ListboxState`: the fields `opened`, `highlighted` and `scroll`, the last a `SelectMenuScroll`): it starts over each time the menu opens, and is kept across application refreshes when the value and options do not change. [Dropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dropdown.md) and [SearchDropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/search-dropdown.md) use the same menu and behave the same; when SearchDropdown's query changes, it returns to the first match.
+The scroll position, like the highlight, is interaction state (`Select::menu`, type `ListboxState`: the fields `opened`, `highlighted` and `scroll`, the last a `SelectMenuScroll`): it starts over each time the menu opens, and is kept across application refreshes when the value and options do not change. [Dropdown](/components/dropdown) and [SearchDropdown](/components/search-dropdown) use the same menu and behave the same; when SearchDropdown's query changes, it returns to the first match.
 
 ## Screen reader
 
@@ -182,4 +195,4 @@ No slots. Options are data in `options`, not children.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

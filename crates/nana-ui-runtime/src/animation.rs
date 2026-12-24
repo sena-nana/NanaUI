@@ -135,7 +135,7 @@ pub fn toast_timeout_animation(
 
 /// A one-shot timer on `id`'s `kind` timeline that samples once, at its end:
 /// a zero `timeout` wakes the next frame.
-pub(crate) fn component_timer(
+pub fn component_timer(
     kind: u64,
     id: StableNodeId,
     start: Duration,
@@ -173,20 +173,6 @@ pub fn loading_animation(id: StableNodeId, start: Duration) -> Option<AnimationS
             paused_at: None,
         }),
     )
-}
-
-/// Layout-class workspace collapse/expand scheduler. Extent values stay on
-/// [`nana_ui_core::WorkspaceModel`]; this track is the deadline authority.
-pub fn workspace_animation(id: StableNodeId, start: Duration) -> Option<AnimationSpec> {
-    let animation = component_animation_id(component_animation_kinds::WORKSPACE, id)?;
-    Some(AnimationSpec::new(
-        animation,
-        id,
-        start,
-        nana_ui_core::WORKSPACE_REGION_TRANSITION_DURATION,
-        Duration::from_millis(16),
-        Easing::EaseInOutCubic,
-    ))
 }
 
 /// Compositor invert hold: visual First, layout already Last.
@@ -515,7 +501,23 @@ impl AnimationSpec {
         self.timing.end(self.playback)
     }
 
+    /// Whether it has lengths of the target's box or the viewport.
+    pub(crate) fn is_sized(&self) -> bool {
+        self.from.is_sized() || self.to.is_sized() || self.velocity.is_sized()
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
+        if self.is_sized() {
+            // Any size will do: they only add to the translation.
+            let resolve = |transform: nana_ui_core::SizedTransform| {
+                transform.resolve(1.0, 1.0, Some((1.0, 1.0)))
+            };
+            let mut spec = self.clone();
+            spec.from = self.from.map_sized(resolve);
+            spec.to = self.to.map_sized(resolve);
+            spec.velocity = self.velocity.map_sized(resolve);
+            return spec.is_valid();
+        }
         self.to_motion_track().is_some_and(|track| track.is_valid())
     }
 
@@ -850,18 +852,6 @@ mod tests {
                     AnimationFillMode::None,
                 ))
                 .is_valid()
-        );
-    }
-
-    #[test]
-    fn runtime_sidebar_and_workspace_motion_share_ir_duration() {
-        assert_eq!(
-            crate::SidebarSectionState::animation_duration(),
-            nana_ui_core::motion::SIDEBAR_COLLAPSE
-        );
-        assert_eq!(
-            nana_ui_core::WORKSPACE_REGION_TRANSITION_DURATION,
-            nana_ui_core::motion::SIDEBAR_COLLAPSE
         );
     }
 

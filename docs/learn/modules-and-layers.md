@@ -1,143 +1,160 @@
 # 模块与分层
 
-本章回答三个基础问题：**`crates/` 下 25 个 crate（24 个工作区成员 + 独立 `nana-icons-tabler`）各自处于哪一层**、**依赖边如何单向流动**，以及**如何用一条命令亲手验证分层结论**。读完后你应能在脑中画出整个仓库的依赖地图，并能立即判断「某条新依赖该不该加」。
+本章回答三个基础问题：**`crates/` 下 36 个 crate 各自负责什么**、**依赖为什么只能单向流动**，以及**如何用一条命令核对当前图谱**。其中 35 个是根工作区成员，`nana-icons-tabler` 是独立工作区。
 
-分层在 NanaUI 中不是形式主义，而是用编译期可见性守住三条底线：**只有一棵权威保留树**、**每个支撑引擎只有一处实现**、**核心树与场景对图形后端中立**。一旦依赖方向倒置，第二套权威就会随之滋生。
+```mermaid
+flowchart TB
+  App["应用"] --> Facade["nana-ui<br/>薄门面"]
+  Facade --> Host["nana-ui-host-desktop<br/>桌面宿主"]
+  Facade --> Renderer["nana-ui-renderer<br/>WGPU 绘制与输出"]
+  Facade --> Shell["nana-ui-shell<br/>壳层与工作台"]
+  Facade --> Widgets["nana-ui-widgets<br/>复合控件"]
+  Facade --> Editor["nana-ui-code-editor<br/>编辑器"]
 
-## 核心结论
+  Host --> Renderer
+  Host --> AccessKit["nana-ui-accesskit<br/>AccessKit 投影"]
+  Host --> Window["nana-window<br/>原生窗口"]
+  Renderer --> Scene["nana-ui-scene<br/>UiScene 与 FramePlan"]
+  Renderer --> Headless["nana-ui-headless<br/>文档与程序驱动"]
+  Renderer --> GPU["nana-gpu<br/>GPU 合同"]
 
-`crates/` 下 25 个 crate 的普通依赖（normal dependencies）全部沿「上层 → 下层」单向流动，**严格无环**。产品渲染主线分为四层：
-
-```text
-nana-ui-core → nana-ui-runtime → nana-ui-scene → nana-ui
-  共享合同         保留树权威         保留绘制图      宿主适配 + SceneWgpuPainter
+  Headless --> Runtime["nana-ui-runtime<br/>UiWorld 保留树"]
+  Headless --> Scene
+  Scene --> IR["nana-ui-scene-ir<br/>共享抽取与绘制 IR"]
+  Shell --> Widgets
+  Widgets --> Runtime
+  Editor --> Runtime
+  Runtime --> IR
+  Runtime --> Core["nana-ui-core<br/>样式、主题、几何、动效"]
+  Runtime --> Text["nana-text<br/>唯一文本引擎"]
+  Runtime --> Input["nana-ui-input<br/>规范输入"]
+  IR --> Core
+  IR --> Text
+  AccessKit --> Runtime
 ```
 
-- `nana-ui-core` 的依赖表中没有 `runtime`、`scene` 或 `nana-ui`；
-- `nana-ui-scene` 的依赖表中没有 `nana-ui`、`nana-ui-charts`，也没有任何 GPU crate；
-- 整张依赖图拓扑排序成功，不存在任何环路。
+## 三条架构底线
 
-仅用于单元测试与基准测试的 `dev-dependencies` 有少量「向上」指向宿主层的边，已单独列在文末的 [dev 边与例外](#dev-边与例外)，不参与产品二进制分层。
+- **只有一棵权威保留树**：`UiWorld` 位于 `nana-ui-runtime`。控件、文字、输入、焦点、IME 和无障碍语义都围绕它工作，上层 crate 不再复制第二棵树。
+- **只有一份场景和文本权威**：Runtime 产出 `nana-ui-scene-ir`，Scene 汇总为 `UiScene`；`nana-text` 是唯一测量、整形与文本布局引擎。
+- **边界由依赖方向守住**：Scene 不依赖 Runtime 或 WGPU；Runtime 不反向依赖 widgets、shell、code-editor；CSS 引擎只在构建期进入 `view-codegen`，以及由宿主自行选择链接的 `nana-ui-template`。
 
-## 如何用命令验证
+## 按职责分为五组
 
-全部分层读数来自在工作区根目录执行的一条标准命令：
+### 1. 产品主线（12）
+
+`nana-ui`、`nana-ui-host-desktop`、`nana-ui-renderer`、`nana-ui-scene`、`nana-ui-scene-ir`、`nana-ui-headless`、`nana-ui-accesskit`、`nana-ui-shell`、`nana-ui-widgets`、`nana-ui-code-editor`、`nana-ui-runtime`、`nana-ui-core`。
+
+这组 crate 把一棵保留树拆成可分别复用的宿主边界：Core 提供共享数据；Runtime 持有树；Widgets/Shell/Editor 组合控件；Scene IR 和 Scene 产出纯数据；Renderer 与 Host 接 GPU 和桌面窗口；AccessKit/Headless 支持非桌面与无窗口宿主。
+
+### 2. 引擎与平台合同（9）
+
+`nana-text`、`nana-ui-css`、`nana-ui-input`、`nana-gpu`、`nana-frame-exchange`、`nana-window`、`nana-ui-platform`、`nana-path`、`nana-diagnostics`。
+
+它们分别守住文本、CSS、输入、GPU、帧交换、原生窗口、平台服务、路径拼写和诊断合同。上层只调用这些能力，不在自己的模块里复制实现。
+
+### 3. 作者工具链（5）
+
+`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` / `nana-ui-sfc`；`nana-ui-template`。
+
+`view!` 与 `.vue` 共用同一张控件表和代码生成器；CSS 引擎在构建期编译样式，产物仍是普通的 Style Model 数据和视图函数调用。`nana-ui-template` 不走这条链：它在应用运行时装载插件或用户提供的、不含代码的 `.vue` 文件，只能使用宿主允许的内容，结果同样是 Runtime 视图函数和 Style Model 数据。
+
+### 4. 富内容与资源（8）
+
+`nana-ui-charts`、`nana-ui-diagram`、`nana-ui-viewport3d`、`nana-svg-raster`、`nana-icons-tabler`、`nana-app-icon`、`nana-package`、`nana-packager`。
+
+这组 crate 处理图表、Mermaid、3D、SVG、图标、应用图标和资源打包，不拥有界面树或第二个产品绘制管线。
+
+### 5. 开发与测试（2）
+
+`nana-ui-dev` 负责仅限 debug 的热重载；`nana-ui-devtools` 负责无头会话、检查与离屏快照。CPU 像素回读只允许出现在 devtools 的离屏路径。
+
+## 依赖怎样流动
+
+根工作区 35 个 crate 之间共有 **145 条普通路径依赖边**（含可选依赖），独立的 `nana-icons-tabler → nana-ui-core` 再加 1 条，合计 **146 条**。全部沿上层到下层流动，无环；`dev-dependencies` 不计入产品边。
+
+核对命令：
 
 ```bash
-cargo metadata --format-version 1
+cargo metadata --format-version 1 --no-deps --locked
 ```
 
-输出中的 `resolve.nodes` 与包清单列出了每个包声明和解析出的依赖及 `dep_kinds`（可精确区分 `normal`、`dev` 与 `build`）。过滤出 24 个工作区成员指向 `crates/` 内路径包的 `normal` 依赖边，即可得到全仓 **58 条工作区成员普通依赖边**（24 个工作区成员之间 57 条 + `nana-ui → nana-icons-tabler` 可选边 1 条；另加非成员 `nana-icons-tabler → nana-ui-core` 1 条）。
-
-## 依赖层级总表（Level 0 → Level 8）
-
-![工作区依赖分层](../assets/diagrams/crate-layers.zh-CN.svg)
-
-下表按依赖深度归组排布，满足一条严格的不变量：**每一条非 optional 的普通依赖边都指向层级号更小的 crate**。仅有的两条同层依赖均为 feature 门控的 optional 依赖：`nana-app-icon → nana-ui-platform`（第 3 层，`runtime` feature，`crates/nana-app-icon/Cargo.toml:14,22`）与 `nana-ui-dev → nana-ui-devtools`（第 8 层，`headless` feature，`crates/nana-ui-dev/Cargo.toml:20,36`）。
-
-| 层级 | Crate | 工作区内直接依赖（normal） | 核心角色 |
-| --- | --- | --- | --- |
-| 0 | `nana-diagnostics` | — | 框架诊断底座：`event!` / `metric!` / `fault!` / `span!` |
-| 0 | `nana-svg-raster` | — | CPU 侧 SVG 栅格化工具 |
-| 0 | `nana-package` | — | 资源包（`.nrpack`）与清单的运行时只读模型 |
-| 0 | `nana-ui-view-schema` | — | 声明式视图内置控件的唯一 schema 表 |
-| 1 | `nana-ui-core` | `nana-diagnostics` | 共享基础合同：Style Model、主题、几何、WorkspaceModel、Motion IR、`WorkCounters` |
-| 2 | `nana-text` | `nana-ui-core` | 文本测量、OpenType 整形、字形定位/可选光栅化与保留文本布局（产品唯一排版权威） |
-| 2 | `nana-ui-css` | `nana-ui-core` | CSS 解析、选择器匹配与级联的唯一实现 |
-| 2 | `nana-ui-charts` | `nana-ui-core` | 图表模型、刻度与 GPU 标记数组 |
-| 2 | `nana-ui-input` | `nana-ui-core`, `nana-diagnostics` | 规范输入事件、序列器、有界端点与 `HostServices` |
-| 2 | `nana-gpu` | `nana-diagnostics` | GPU 后端合同：`GpuContext` / `FrameContext` / `GpuTexture` |
-| 2（独立） | `nana-icons-tabler` | `nana-ui-core`（path 依赖，非 workspace member） | 自动生成的 Tabler 矢量图标常量目录 |
-| 3 | `nana-ui-platform` | `nana-ui-core`, `nana-ui-input`, `nana-diagnostics` | 平台中立窗口、路径规范化与屏幕取色合同（并再导出输入合同） |
-| 3 | `nana-app-icon` | `nana-ui-platform`（optional，`runtime` feature） | 应用默认图标与三平台图标编码 |
-| 3 | `nana-frame-exchange` | `nana-gpu` | 跨线程有界最新帧交换池 |
-| 3 | `nana-ui-view-codegen` | `nana-ui-core`, `nana-ui-css`, `nana-ui-view-schema` | `view!` 与 `.vue` 的代码生成器（构建时调用 CSS 引擎） |
-| 3 | `nana-ui-diagram` | `nana-ui-core`, `nana-ui-charts` | 原生 Mermaid 图表引擎：34 种图表家族（`DiagramKind::ALL`）解析、分层布局与主题无关矢量显示列表 |
-| 4 | `nana-window` | `nana-ui-core`, `nana-ui-platform` | 原生窗口句柄、系统材质、客户区 chrome、缩放、辅助父子窗口、WebSurface |
-| 4 | `nana-ui-view-macros` | `nana-ui-view-codegen` | `view!` / `css!` / `stylesheet!` 过程宏 |
-| 4 | `nana-ui-sfc` | `nana-ui-view-codegen` | `.vue` 单文件组件（Rust 脚本）构建期编译器 |
-| 5 | `nana-ui-runtime` | `nana-diagnostics`, `nana-ui-core`, `nana-text`, `nana-ui-input`, `nana-ui-view-schema`，可选 `nana-ui-charts` / `nana-ui-diagram` / `nana-ui-view-macros` | **`UiWorld` 保留树权威**、内置控件、纯五上下文布局引擎、输入路由、Shell/Dock/AreaLayout |
-| 6 | `nana-ui-scene` | `nana-diagnostics`, `nana-ui-core`, `nana-ui-runtime`，可选 `nana-text`（benchmark） | `UiScene` 保留绘制图与 `FramePlan`（无 WGPU、无图表模型依赖） |
-| 7 | `nana-ui` | 必选：`nana-diagnostics`, `nana-text`, `nana-ui-core`, `nana-ui-platform`, `nana-ui-runtime`, `nana-ui-scene`；可选：`nana-app-icon`, `nana-frame-exchange`, `nana-gpu`, `nana-icons-tabler`, `nana-package`, `nana-svg-raster`, `nana-ui-charts`, `nana-window` | 宿主适配器、`SceneWgpuPainter`、`run_runtime`（`default = []`） |
-| 8 | `nana-packager` | `nana-app-icon`, `nana-package` | 应用打包与防篡改校验 CLI |
-| 8 | `nana-ui-dev` | `nana-ui`, `nana-ui-core`，可选 `nana-ui-devtools` / `nana-ui-sfc` | 开发期热重载工具（仅限 debug 构建） |
-| 8 | `nana-ui-devtools` | `nana-ui-core`，可选 `nana-gpu` / `nana-ui` / `nana-ui-platform` / `nana-ui-scene` | 开发期结构化诊断记录与无头 Agent 会话 |
-
-::: tip 层级号代表依赖深度，而非“重要程度”
-`nana-ui-core` 位于第 1 层，却是全框架最核心的数据合同；层级号越大，代表它越靠近宿主组装层与应用入口。
-:::
-
-## 按职能分为五大板块
-
-1. **产品渲染主线（一帧的骨架）**：`输入（Rust / `.vue` 方言） → nana-ui-core → nana-ui-runtime → nana-ui-scene → nana-ui → 宿主 Surface`。
-2. **支撑引擎与领域模型（各自唯一权威）**：
-   - 文本引擎：`nana-text`（被 `runtime` 测量、`nana-ui` 绘制与光栅化）；
-   - CSS 引擎：`nana-ui-css`（仅被构建期的 `view-codegen` 消费，`runtime`、`scene` 与 `nana-ui` 均不依赖它）；
-   - 图表模型：`nana-ui-charts`（被 `runtime`、`diagram` 与 `nana-ui` 管线消费，`scene` 不再依赖它）；
-   - Mermaid 图表引擎：`nana-ui-diagram`（纯 CPU 解析/布局/矢量显示列表，被 `runtime` 的 `rich-text` 按 feature 启用消费）；
-   - 输入合同：`nana-ui-input`（经 `platform` 再导出，由 `runtime` 唯一消费路由）；
-   - GPU 合同：`nana-gpu`（被 `nana-ui`、`frame-exchange`、`devtools` 消费）；
-   - 原生窗口：`nana-window`（在第 4 层基于 `core` 与 `platform` 实现，仅被 `nana-ui` 宿主层调用）。
-3. **声明式视图编译工具链**：`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` 与 `nana-ui-sfc`（详见 [作者工具链](/learn/toolchain)）。
-4. **资产、图标与打包分发**：`nana-svg-raster`、`nana-app-icon`、`nana-icons-tabler`、`nana-package`（运行时读侧）、`nana-packager`（构建期写侧）。
-5. **开发期与自动化验证工具**：`nana-ui-dev`（热重载）、`nana-ui-devtools`（无头 Agent 会话与像素/语义快照）。
-
-## 58 条工作区成员普通依赖边完整清单
+`packages[].dependencies` 中带本地 `path`、`kind = null` 的边就是普通依赖；`kind = "dev"` 只属于测试。
 
 ```text
-nana-diagnostics     → （零工作区依赖）
-nana-svg-raster      → （零工作区依赖）
-nana-package         → （零工作区依赖）
-nana-ui-view-schema  → （零工作区依赖）
-nana-icons-tabler    → nana-ui-core（非 member 的 path 依赖，不计入 24 成员起点的 58 条边；由链接器按引用裁剪）
-nana-ui-core         → nana-diagnostics
-nana-text            → nana-ui-core
-nana-ui-css          → nana-ui-core
-nana-ui-charts       → nana-ui-core
-nana-ui-input        → nana-ui-core, nana-diagnostics
-nana-gpu             → nana-diagnostics
-nana-ui-platform     → nana-ui-core, nana-ui-input, nana-diagnostics
-nana-app-icon        → nana-ui-platform（optional，feature `runtime`）
-nana-frame-exchange  → nana-gpu
-nana-ui-view-codegen → nana-ui-core, nana-ui-css, nana-ui-view-schema
-nana-ui-diagram      → nana-ui-core, nana-ui-charts
-nana-window          → nana-ui-core, nana-ui-platform
-nana-ui-view-macros  → nana-ui-view-codegen
-nana-ui-sfc          → nana-ui-view-codegen
-nana-ui-runtime      → nana-diagnostics, nana-ui-core, nana-text, nana-ui-input, nana-ui-view-schema,
-                       nana-ui-charts (optional), nana-ui-diagram (optional), nana-ui-view-macros (optional)
-nana-ui-scene        → nana-diagnostics, nana-ui-core, nana-ui-runtime,
-                       nana-text（benchmark feature，optional）
-nana-ui              → nana-diagnostics, nana-text, nana-ui-core, nana-ui-platform, nana-ui-runtime, nana-ui-scene,
-                       nana-app-icon (optional), nana-frame-exchange (optional), nana-gpu (optional),
-                       nana-icons-tabler (optional), nana-package (optional), nana-svg-raster (optional),
-                       nana-ui-charts (optional), nana-window (optional)
-nana-packager        → nana-app-icon, nana-package
-nana-ui-dev          → nana-ui, nana-ui-core, nana-ui-devtools（optional，feature `headless`）,
-                       nana-ui-sfc（optional，feature `templates`）
-nana-ui-devtools     → nana-ui-core, nana-gpu (optional), nana-ui (optional),
-                       nana-ui-platform (optional), nana-ui-scene (optional)
+nana-app-icon          → nana-ui-platform [optional]
+nana-diagnostics       → （零工作区依赖）
+nana-frame-exchange    → nana-gpu
+nana-gpu               → nana-diagnostics
+nana-icons-tabler      → nana-ui-core（独立工作区）
+nana-package           → （零工作区依赖）
+nana-packager          → nana-app-icon, nana-package
+nana-path              → （零工作区依赖）
+nana-svg-raster        → （零工作区依赖）
+nana-text              → nana-ui-core, nana-svg-raster [optional]
+nana-ui                → nana-diagnostics, nana-frame-exchange [optional], nana-gpu [optional],
+                         nana-icons-tabler [optional],
+                         nana-package [optional], nana-text, nana-ui-accesskit [optional],
+                         nana-ui-charts [optional], nana-ui-code-editor, nana-ui-core,
+                         nana-ui-headless, nana-ui-host-desktop [optional], nana-ui-input,
+                         nana-ui-platform, nana-ui-renderer [optional], nana-ui-runtime,
+                         nana-ui-scene, nana-ui-scene-ir, nana-ui-shell, nana-ui-widgets,
+                         nana-window [optional]
+nana-ui-accesskit      → nana-ui-core, nana-ui-runtime
+nana-ui-charts         → nana-ui-core
+nana-ui-code-editor    → nana-text, nana-ui-core, nana-ui-input, nana-ui-runtime,
+                         nana-ui-scene-ir
+nana-ui-core           → nana-diagnostics
+nana-ui-css            → nana-ui-core
+nana-ui-dev            → nana-ui, nana-ui-core, nana-ui-sfc [optional]
+nana-ui-devtools       → nana-gpu [optional], nana-text, nana-ui-accesskit [optional],
+                         nana-ui-core, nana-ui-headless [optional], nana-ui-platform [optional],
+                         nana-ui-renderer [optional], nana-ui-runtime, nana-ui-scene [optional],
+                         nana-ui-scene-ir [optional], nana-ui-shell [optional], nana-ui-widgets [optional]
+nana-ui-diagram        → nana-ui-core
+nana-ui-headless       → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input,
+                         nana-ui-platform, nana-ui-runtime, nana-ui-scene, nana-ui-scene-ir
+nana-ui-host-desktop   → nana-app-icon, nana-diagnostics, nana-frame-exchange, nana-gpu,
+                         nana-text, nana-ui-accesskit, nana-ui-code-editor [optional],
+                         nana-ui-core, nana-ui-headless, nana-ui-input, nana-ui-platform,
+                         nana-ui-renderer, nana-ui-runtime, nana-ui-scene, nana-ui-scene-ir,
+                         nana-ui-shell, nana-window
+nana-ui-input          → nana-diagnostics, nana-ui-core
+nana-ui-platform       → nana-diagnostics, nana-path, nana-ui-core, nana-ui-input
+nana-ui-renderer       → nana-diagnostics, nana-frame-exchange, nana-gpu, nana-package [optional],
+                         nana-svg-raster [optional], nana-text, nana-ui-charts [optional],
+                         nana-ui-core, nana-ui-headless, nana-ui-input, nana-ui-platform,
+                         nana-ui-runtime, nana-ui-scene, nana-ui-scene-ir
+nana-ui-runtime        → nana-diagnostics, nana-text, nana-ui-core, nana-ui-input,
+                         nana-ui-scene-ir, nana-ui-view-macros [optional], nana-ui-view-schema
+nana-ui-scene          → nana-diagnostics, nana-ui-core, nana-ui-scene-ir
+nana-ui-scene-ir       → nana-text, nana-ui-core
+nana-ui-sfc            → nana-ui-view-codegen
+nana-ui-shell          → nana-diagnostics, nana-ui-core, nana-ui-input, nana-ui-platform,
+                         nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema, nana-ui-widgets
+nana-ui-template       → nana-ui-core, nana-ui-css, nana-ui-runtime, nana-ui-widgets
+nana-ui-view-codegen   → nana-ui-core, nana-ui-css, nana-ui-view-schema
+nana-ui-view-macros    → nana-ui-view-codegen
+nana-ui-view-schema    → （零工作区依赖）
+nana-ui-viewport3d     → nana-gpu, nana-ui-core, nana-ui-host-desktop [optional],
+                         nana-ui-renderer, nana-ui-runtime
+nana-ui-widgets        → nana-diagnostics, nana-text, nana-ui-charts [optional], nana-ui-core,
+                         nana-ui-diagram [optional], nana-ui-input, nana-ui-platform,
+                         nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema
+nana-window            → nana-diagnostics, nana-ui-core, nana-ui-platform
 ```
 
-## dev 边与例外
+## 遇到新依赖时先问三件事
 
-以下 `dev-dependencies` 仅服务于各 crate 自身的集成测试与基准测试，不会进入任何产品构建产物：
+1. 它是不是加入了第二套保留树、文本引擎、CSS 引擎或 GPU 所有权？
+2. 依赖箭头有没有反转，例如让 Runtime 反向依赖 widgets，或让 Scene 依赖 WGPU？
+3. 新能力是否可以留在消费者、构建工具或上层宿主中，而不下沉到公共合同？
 
-```text
-nana-text           → nana-ui-core（dev，bundled-fonts 测试语料）
-nana-ui-scene       → nana-text, nana-ui-core, nana-ui-input（dev，构造基准与场景测试）
-nana-packager       → nana-ui-platform（dev）
-nana-ui-dev         → nana-ui-platform, nana-ui-runtime, nana-ui-scene（dev）
-```
-
-## 给学习者的三条判断法则
-
-1. **想找某件事的权威实现，先看依赖表**：`nana-ui-runtime` 依赖 `nana-text` 而非相反，说明文本排版权威在 `nana-text`；`nana-ui` 位于第 7 层依赖各子系统，说明它是宿主组装层而非树或样式权威。
-2. **反向依赖等于滋生第二套权威**：如果哪天 `nana-ui-core` 依赖了 `nana-ui-runtime`，基础合同层就会耦合保留树的内部结构，分层屏障随之失效。
-3. **一个 crate 所处的层级决定了它的视野**：第 2 层的 `nana-ui-css` 看不见树和窗口，因此不可能在 CSS 引擎里偷偷测量容器；第 6 层的 `nana-ui-scene` 看不见 `nana-gpu`，因此绘制图天然与 WGPU 解耦。
+如果三个答案都是否，再看是否应归入现有能力岛；否则先把边界画进 Mermaid，再改 `Cargo.toml`。
 
 ## 接着读
 
-- [合同与不变量](/learn/contracts-and-invariants)：分层所守护的九条核心架构合同
-- [25 crate 覆盖矩阵](/learn/coverage-matrix)：每个 crate 的关键入口类型与源码锚点速查
-- [架构合同（参考）](/reference/architecture)：面向维护者的边界合同全文
+- [36 crate 覆盖矩阵](/learn/coverage-matrix)：逐个 crate 的职责、主章与关键入口。
+- [合同与不变量](/learn/contracts-and-invariants)：分层守护的架构合同。
+- [运行原理](/architecture/)：从输入到像素的端到端流程。
+- [架构合同](/reference/architecture)：面向维护者的边界全文。

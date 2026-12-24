@@ -12,6 +12,8 @@ pub(super) fn generate(
     for theme in [ThemeAppearance::Dark, ThemeAppearance::Light] {
         let doc = DocumentId::new(1).unwrap();
         let mut document = RuntimeDocument::new(doc);
+        // What a real host does with a document it takes.
+        nana_ui::runtime::register_builtins(document.context_mut());
         let cx = document.context_mut();
         cx.set_preset_theme(theme)?;
         let canvas = cx.create_component(doc, Stack::fill_column(0.0))?;
@@ -91,12 +93,12 @@ pub(super) fn generate(
                 cx.update_component(menu, |menu, _| menu.open = true)?;
                 cx.update_component(switch, |switch, _| switch.checked = true)?;
                 cx.set_pointer_hover_at(doc, 1, Some(button.stable_id()), Duration::ZERO)?;
-                cx.activate_sidebar_section(section)?;
+                SidebarSection::activate(cx, section)?;
             } else if ms == 260 {
                 cx.update_component(menu, |menu, _| menu.open = false)?;
                 cx.update_component(switch, |switch, _| switch.checked = false)?;
                 cx.set_pointer_hover_at(doc, 1, None, Duration::from_millis(ms))?;
-                cx.activate_sidebar_section(section)?;
+                SidebarSection::activate(cx, section)?;
             } else if ms == 520 {
                 cx.activate_overlay(host, dialog)?;
             } else if ms == 660 {

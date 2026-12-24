@@ -2,6 +2,20 @@
 
 `ToolGroup` puts a set of tool buttons on one shared well: a group of tools in a drawing toolbar, a canvas's display toggles, a panel's own few actions. You place the buttons, usually `IconButton`s; which one is selected is still decided by your state, just as with standalone icon buttons. Compared with `Stack::row`, it adds two things: a well that reads the buttons as one group, and an accessibility role that has the screen reader announce the buttons as a group.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["ToolGroup"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 `ToolGroup::new()` is horizontal; `ToolGroup::vertical()` is vertical, for example a tool rack at the side of a canvas. `.label` is the group's accessible name, for example "Selection tools". `.mode` describes how the buttons relate.

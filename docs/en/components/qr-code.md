@@ -2,6 +2,18 @@
 
 `QrCode` draws a piece of data as a scannable QR code. It is not focusable, and its accessibility role is image. The default name is "QR code", and an empty label falls back to it.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["QrCode"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 There is no `<QrCode>` in the control table.
@@ -77,4 +89,4 @@ The QR code itself does not take the pointer. When the card's empty space should
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

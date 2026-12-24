@@ -141,11 +141,11 @@ impl RuntimeProgram for BrowserExample {
         ));
         RuntimeProgramUpdate::redraw(WindowId::PRIMARY)
     }
-    fn native_browser_requests(&self, id: WindowId) -> Vec<NativeBrowserRequest> {
+    fn desktop_native_browser_requests(&self, id: WindowId) -> Option<Box<dyn std::any::Any>> {
         if id != WindowId::PRIMARY {
-            return Vec::new();
+            return None;
         }
-        vec![NativeBrowserRequest {
+        Some(Box::new(vec![NativeBrowserRequest {
             id: "main".into(),
             node: self.view.stable_id(),
             policy: BrowserPolicy { allow_web: true },
@@ -153,14 +153,18 @@ impl RuntimeProgram for BrowserExample {
             visible: self.visible,
             revision: self.revision,
             command: Some(self.command.clone()),
-        }]
+        }]))
     }
-    fn native_browser_event(
+    fn desktop_native_browser_event(
         &mut self,
         _: WindowId,
-        event: NativeBrowserEvent,
+        event: Box<dyn std::any::Any>,
         _: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
+        let Ok(event) = event.downcast::<NativeBrowserEvent>() else {
+            return RuntimeProgramUpdate::default();
+        };
+        let event = *event;
         report(format_args!(
             "event revision={} {:?}",
             event.revision,

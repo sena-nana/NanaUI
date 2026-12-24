@@ -11,12 +11,16 @@ pub use browser::{
 };
 mod aspect;
 mod auxiliary;
+pub mod background_input;
 pub use auxiliary::{AuxiliaryWindow, AuxiliaryWindowError};
+pub use background_input::{NativeBackgroundInputMonitor, is_application_foreground};
 mod color_sampler;
 #[cfg(target_os = "linux")]
 mod color_sampler_linux;
 #[cfg(target_os = "windows")]
 mod color_sampler_windows;
+#[cfg(target_os = "windows")]
+pub mod composition;
 #[cfg(target_os = "windows")]
 mod dcomp;
 mod display_topology;
@@ -28,11 +32,16 @@ mod live_frame;
 mod login_item;
 mod material;
 mod menu;
+#[cfg(target_os = "macos")]
+pub mod native_layer;
 mod notification;
 mod pen;
 mod platform;
 mod reveal;
+#[cfg(target_os = "linux")]
+mod session_bus;
 pub mod shadow;
+mod single_instance;
 mod size_move;
 mod splash;
 mod system_settings;
@@ -109,6 +118,9 @@ pub use notification::{
 pub use pen::{PenFrame, PenInput};
 pub use pointer::pointer_in_client_area;
 pub use reveal::{RevealError, reveal_in_file_manager};
+pub use single_instance::{
+    InstanceClaim, LaunchInbox, LaunchRequest, SingleInstance, SingleInstanceError,
+};
 pub use size_move::LiveSizeMove;
 pub use splash::{
     LogoInfo, MAX_LOGO_DECODED_BYTES, MAX_LOGO_EDGE, MAX_LOGO_ENCODED_BYTES, NativeSplash,
@@ -236,7 +248,7 @@ pub fn set_application_icon_png(png: &[u8]) {
 pub fn validate_client_area<W: raw_window_handle::HasWindowHandle + ?Sized>(window: &W) {
     if let Some(hwnd) = win32::hwnd(window) {
         unsafe {
-            windows_sys::Win32::Graphics::Gdi::ValidateRect(hwnd, std::ptr::null());
+            let _ = windows::Win32::Graphics::Gdi::ValidateRect(Some(hwnd), None);
         }
     }
 }
@@ -246,13 +258,13 @@ pub fn validate_client_area<W: raw_window_handle::HasWindowHandle + ?Sized>(wind
 pub fn display_work_area(point: (i32, i32)) -> Option<((i32, i32), (u32, u32))> {
     #[cfg(target_os = "windows")]
     {
-        use windows_sys::Win32::Foundation::POINT;
-        use windows_sys::Win32::Graphics::Gdi::{
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::{
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
         };
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..unsafe { std::mem::zeroed() }
+            ..Default::default()
         };
         unsafe {
             let monitor = MonitorFromPoint(
@@ -262,7 +274,7 @@ pub fn display_work_area(point: (i32, i32)) -> Option<((i32, i32), (u32, u32))> 
                 },
                 MONITOR_DEFAULTTONEAREST,
             );
-            if GetMonitorInfoW(monitor, &mut info) == 0 {
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
                 return None;
             }
         }
