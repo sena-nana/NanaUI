@@ -222,7 +222,10 @@ impl LinuxNotificationBackend {
         let native_id = call(async move {
             let proxy = server().await?;
 
-            let app_name = request.app_name.as_deref().unwrap_or("NanaUI").to_owned();
+            let app_name = request
+                .app_name
+                .or_else(|| super::application().map(|application| application.name.clone()))
+                .unwrap_or_else(|| "NanaUI".to_owned());
             let app_icon = String::new();
             let mut actions: Vec<String> = Vec::with_capacity(request.actions.len() * 2 + 2);
             actions.push("default".into());
