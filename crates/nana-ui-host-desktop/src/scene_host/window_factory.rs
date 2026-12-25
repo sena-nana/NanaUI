@@ -476,8 +476,8 @@ pub(super) fn prepare_primary_descriptor(
 pub(super) fn initialize<Program: RuntimeProgram>(
     event_loop: &dyn ActiveEventLoop,
     proxy: EventLoopProxy,
-    message_tx: std::sync::mpsc::Sender<Program::Message>,
-    message_rx: Receiver<Program::Message>,
+    message_tx: std::sync::mpsc::Sender<(WindowId, Program::Message)>,
+    message_rx: Receiver<(WindowId, Program::Message)>,
     mut settings: WindowDescriptor,
     startup_failure: Arc<Mutex<Option<String>>>,
     shared_gpu: crate::HostedGpuShared,
@@ -520,8 +520,8 @@ pub(super) fn initialize<Program: RuntimeProgram>(
 /// Where the program's messages and a startup failure go.
 pub(super) struct StartupChannels<Message> {
     pub(super) proxy: EventLoopProxy,
-    pub(super) message_tx: std::sync::mpsc::Sender<Message>,
-    pub(super) message_rx: Receiver<Message>,
+    pub(super) message_tx: std::sync::mpsc::Sender<(WindowId, Message)>,
+    pub(super) message_rx: Receiver<(WindowId, Message)>,
     pub(super) startup_failure: Arc<Mutex<Option<String>>>,
 }
 
@@ -615,11 +615,11 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         let task_wake = Arc::clone(&host_work);
         nana_ui_runtime::view::set_task_wake(move || task_wake.wake());
     }
-    let dispatch: Arc<dyn Fn(Program::Message) + Send + Sync> = {
+    let dispatch: Arc<dyn Fn(WindowId, Program::Message) + Send + Sync> = {
         let wake = Arc::clone(&host_work);
         let tx = message_tx.clone();
-        Arc::new(move |message| {
-            if tx.send(message).is_ok() {
+        Arc::new(move |window, message| {
+            if tx.send((window, message)).is_ok() {
                 wake.wake();
             }
         })
@@ -907,7 +907,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         if event_loop.exiting() {
             break;
         }
-        ready.process_message(event_loop, message);
+        ready.process_message(event_loop, WindowId::PRIMARY, message);
     }
     if !event_loop.exiting() && ready.window(WindowId::PRIMARY).is_some() {
         if !shown_early {

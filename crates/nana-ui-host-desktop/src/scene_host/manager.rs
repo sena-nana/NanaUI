@@ -130,6 +130,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// The context of a hook that belongs to no window (`wake`, a launch
+    /// request, a notification event): the lowest open window's.
     pub(super) fn context(&self) -> RuntimeProgramContext<Program::Message> {
         self.context_for(
             self.window_contexts
@@ -459,7 +461,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     reason = "Host-owned resources form one callback context"
 )]
 pub(super) fn program_context<Message: Send + 'static>(
-    dispatch: Arc<dyn Fn(Message) + Send + Sync>,
+    dispatch: Arc<dyn Fn(WindowId, Message) + Send + Sync>,
     graphics: &crate::HostedGpuShared,
     id: WindowId,
     geometry: WindowGeometry,

@@ -887,7 +887,7 @@ mod tests {
             crate::test_gpu::context(),
             ResolvedWindowPresentation::closed(),
             CompositionWork::default(),
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             crate::scene_host::TaskPool::disconnected(),
             None,
             crate::startup::StartupHandle::detached(),

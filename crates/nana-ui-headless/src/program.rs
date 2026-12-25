@@ -190,7 +190,7 @@ pub struct HeadlessProgramContext<Message: Send + 'static> {
     window_tag: Option<Arc<str>>,
     geometry: WindowGeometry,
     presentation: WindowPresentationSummary,
-    dispatch: Arc<dyn Fn(Message) + Send + Sync>,
+    dispatch: Arc<dyn Fn(WindowId, Message) + Send + Sync>,
     tasks: TaskPool<Message>,
     system_appearance: Option<SystemAppearance>,
     reduced_motion: bool,
@@ -235,7 +235,7 @@ impl<Message: Send + 'static> HeadlessProgramContext<Message> {
         window_id: WindowId,
         geometry: WindowGeometry,
         presentation: WindowPresentationSummary,
-        dispatch: Arc<dyn Fn(Message) + Send + Sync>,
+        dispatch: Arc<dyn Fn(WindowId, Message) + Send + Sync>,
         tasks: TaskPool<Message>,
         system_appearance: Option<SystemAppearance>,
         startup: StartupHandle,
@@ -319,7 +319,7 @@ impl<Message: Send + 'static> HeadlessProgramContext<Message> {
     }
 
     #[doc(hidden)]
-    pub fn raw_dispatch(&self) -> &Arc<dyn Fn(Message) + Send + Sync> {
+    pub fn raw_dispatch(&self) -> &Arc<dyn Fn(WindowId, Message) + Send + Sync> {
         &self.dispatch
     }
 
@@ -400,15 +400,34 @@ impl<Message: Send + 'static> HeadlessProgramContext<Message> {
         self.presentation.alpha_mode()
     }
 
+    /// Queue `message` for the program's `update`, from any thread. It is
+    /// applied in the context of this context's window, also when a clone on
+    /// another thread or a timer sends it, and in the order the host received
+    /// it among the messages of all windows.
+    ///
+    /// The window may have closed by then. The message still reaches the
+    /// program, as the state it reports is often shared: the update's
+    /// [`Self::window_id`] stays the sender's, and that window has no
+    /// document any more. No other window stands in for it.
     pub fn dispatch(&self, message: Message) {
-        (self.dispatch)(message);
+        (self.dispatch)(self.window_id, message);
     }
 
+    /// Run a Nana Runtime task on host-owned execution infrastructure and
+    /// route its completion back through the native event loop, to this
+    /// context's window as [`Self::dispatch`] does.
+    ///
+    /// A task that panics delivers no message: the host records
+    /// `host.task_panicked` and its workers keep serving the queue. A caller
+    /// that waits for the result should catch the failure inside the task and
+    /// return a failure message instead.
     pub fn run_task(&self, task: Task<Message>) -> Result<(), RuntimeTaskError> {
-        self.tasks.try_send(task).map_err(|error| match error {
-            TrySendError::Full(_) => RuntimeTaskError::QueueFull,
-            TrySendError::Disconnected(_) => RuntimeTaskError::HostStopped,
-        })
+        self.tasks
+            .try_send(self.window_id, task)
+            .map_err(|error| match error {
+                TrySendError::Full(_) => RuntimeTaskError::QueueFull,
+                TrySendError::Disconnected(_) => RuntimeTaskError::HostStopped,
+            })
     }
 }
 

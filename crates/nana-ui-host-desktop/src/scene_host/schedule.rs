@@ -106,15 +106,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
                 // Startup messages go first: they were returned before
                 // anything else could be sent.
-                let Some(message) = self
+                let Some((window, message)) = self
                     .startup_messages
                     .pop_front()
+                    .map(|message| (WindowId::PRIMARY, message))
                     .or_else(|| self.driver.pending_messages.pop_front())
                     .or_else(|| self.driver.messages.try_recv().ok())
                 else {
                     return false;
                 };
-                self.process_message(event_loop, message);
+                self.process_message(event_loop, window, message);
                 !self.shutting_down && !event_loop.exiting()
             },
             Instant::now,
@@ -173,15 +174,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// Apply `message` in the context of `id`, the window whose context sent
+    /// it. A window that has closed since keeps its identity there and has no
+    /// document; another window never answers for it.
     pub(super) fn process_message(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
         message: Program::Message,
     ) {
-        if let Some(id) = self.window_contexts.keys().copied().min() {
+        if self.window_contexts.contains_key(&id) {
             self.driver.bind_after_present.insert(id);
         }
-        let update = self.program.update(message, &self.context());
+        let update = self.program.update(message, &self.context_for(id));
         self.sync_appearance();
         self.apply_update(event_loop, update, None);
     }

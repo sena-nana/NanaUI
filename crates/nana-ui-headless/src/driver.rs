@@ -31,9 +31,10 @@ pub struct ProgramDriver<M: Send + 'static> {
     pub service: WindowService,
     pub requests: Receiver<Request>,
     pub pending_requests: VecDeque<Request>,
-    pub dispatch: Arc<dyn Fn(M) + Send + Sync>,
-    pub messages: Receiver<M>,
-    pub pending_messages: VecDeque<M>,
+    pub dispatch: Arc<dyn Fn(WindowId, M) + Send + Sync>,
+    /// Each message with the window whose context sent it.
+    pub messages: Receiver<(WindowId, M)>,
+    pub pending_messages: VecDeque<(WindowId, M)>,
     pub tasks: TaskPool<M>,
     pub clock: RuntimeAnimationClock,
     pub bind_after_present: BTreeSet<WindowId>,
@@ -46,11 +47,11 @@ impl<M: Send + 'static> ProgramDriver<M> {
     pub fn new(
         installed_theme: Arc<CompiledTheme>,
         wake: Arc<dyn Fn() + Send + Sync>,
-        make_dispatch: impl FnOnce(Sender<M>) -> Arc<dyn Fn(M) + Send + Sync>,
+        make_dispatch: impl FnOnce(Sender<(WindowId, M)>) -> Arc<dyn Fn(WindowId, M) + Send + Sync>,
         task_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
         let (service, requests) = WindowService::channel(wake);
-        let (message_tx, messages) = channel::<M>();
+        let (message_tx, messages) = channel::<(WindowId, M)>();
         let tasks = match task_wake {
             Some(wake_fn) => spawn_task_workers(message_tx.clone(), move || (wake_fn)()),
             None => spawn_detached_task_workers(message_tx.clone()),
@@ -77,8 +78,8 @@ impl<M: Send + 'static> ProgramDriver<M> {
             installed_theme,
             Arc::new(|| {}),
             |sender| {
-                Arc::new(move |message| {
-                    let _ = sender.send(message);
+                Arc::new(move |window, message| {
+                    let _ = sender.send((window, message));
                 })
             },
             None,
@@ -91,7 +92,7 @@ impl<M: Send + 'static> ProgramDriver<M> {
         !self.pending_requests.is_empty() || !self.pending_messages.is_empty()
     }
 
-    pub fn drain_messages(&mut self) -> Vec<M> {
+    pub fn drain_messages(&mut self) -> Vec<(WindowId, M)> {
         self.pending_messages.extend(self.messages.try_iter());
         self.pending_messages.drain(..).collect()
     }

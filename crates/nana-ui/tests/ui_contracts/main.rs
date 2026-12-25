@@ -15,6 +15,8 @@ mod icon_theme;
 mod inherited_theme;
 #[cfg(all(feature = "hosted", feature = "wgpu-interop"))]
 mod input_capture;
+#[cfg(all(feature = "hosted", feature = "wgpu-interop"))]
+mod message_windows;
 mod navigation_icon_theme;
 mod overlay_geometry_facade;
 mod retained_text_paint;
