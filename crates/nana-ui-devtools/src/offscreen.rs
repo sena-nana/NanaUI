@@ -234,11 +234,18 @@ pub struct OffscreenSnapshots {
     /// [`Self::upload_rgba8_texture`], [`HostTextureRegistry::upload_rgba8`], or
     /// [`GpuContext::create_texture`] / [`GpuContext::write_texture`].
     pub gpu: GpuContext,
-    painter: SceneWgpuPainter,
+    painter: GpuOwned<SceneWgpuPainter>,
     image_ready: std::sync::mpsc::Receiver<()>,
 }
 
-struct GpuSerialGuard;
+/// Held while this crate creates, paints, reads back or releases GPU objects.
+///
+/// All snapshot hosts of a process share one device, and a GLES device admits
+/// one thread at a time and panics when it cannot get in for a few seconds,
+/// which a software renderer on a busy machine reaches with several hosts at
+/// work. Never held while a program's hooks run or while waiting for another
+/// host's thread, which may need it.
+pub(crate) struct GpuSerialGuard;
 
 static GPU_SERIAL_STATE: std::sync::Mutex<(u64, usize)> = std::sync::Mutex::new((0, 0));
 static GPU_SERIAL_FREE: std::sync::Condvar = std::sync::Condvar::new();
@@ -263,7 +270,7 @@ impl Drop for GpuSerialGuard {
     }
 }
 
-fn gpu_serial_lock() -> GpuSerialGuard {
+pub(crate) fn gpu_serial_lock() -> GpuSerialGuard {
     let token = GPU_SERIAL_TOKEN.with(|token| *token);
     let mut state = GPU_SERIAL_STATE
         .lock()
@@ -276,6 +283,36 @@ fn gpu_serial_lock() -> GpuSerialGuard {
     state.0 = token;
     state.1 += 1;
     GpuSerialGuard
+}
+
+/// GPU objects that are released under [`gpu_serial_lock`], wherever their
+/// owner is dropped.
+pub(crate) struct GpuOwned<T>(Option<T>);
+
+impl<T> GpuOwned<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(Some(value))
+    }
+}
+
+impl<T> std::ops::Deref for GpuOwned<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.as_ref().expect("present until dropped")
+    }
+}
+
+impl<T> std::ops::DerefMut for GpuOwned<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.as_mut().expect("present until dropped")
+    }
+}
+
+impl<T> Drop for GpuOwned<T> {
+    fn drop(&mut self) {
+        let _serial = gpu_serial_lock();
+        self.0 = None;
+    }
 }
 
 impl OffscreenSnapshots {
@@ -310,7 +347,7 @@ impl OffscreenSnapshots {
         }));
         Ok(Self {
             gpu,
-            painter,
+            painter: GpuOwned::new(painter),
             image_ready,
         })
     }
@@ -341,6 +378,7 @@ impl OffscreenSnapshots {
         format: HostTextureRgba8Format,
         bytes: &[u8],
     ) -> Result<HostTextureBinding, GpuError> {
+        let _serial = gpu_serial_lock();
         registry.upload_rgba8(&self.gpu, slot, width, height, format, bytes)
     }
 
@@ -452,7 +490,7 @@ impl OffscreenSnapshots {
         if size.width == 0 || size.height == 0 {
             return Err("snapshot size must be non-zero".into());
         }
-        let (texture, target) = {
+        let painted = {
             let _serial = gpu_serial_lock();
             let texture = self.gpu.create_texture(&GpuTextureDescriptor {
                 label: Some("nana-ui snapshot offscreen"),
@@ -462,8 +500,9 @@ impl OffscreenSnapshots {
                 usage: GpuTextureUsages::RENDER_TARGET | GpuTextureUsages::COPY_SRC,
             })?;
             let target = texture.render_target()?;
-            (texture, target)
+            GpuOwned::new((texture, target))
         };
+        let (texture, target) = &*painted;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
         loop {
             if std::time::Instant::now() >= deadline {
@@ -478,7 +517,7 @@ impl OffscreenSnapshots {
                         &wgpu::RenderPassDescriptor {
                             label: Some("nana-ui snapshot clear"),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: __framework::texture_view(&texture),
+                                view: __framework::texture_view(texture),
                                 depth_slice: None,
                                 resolve_target: None,
                                 ops: wgpu::Operations {
@@ -523,7 +562,7 @@ impl OffscreenSnapshots {
                     };
                     self.painter
                         .paint(
-                            nana_ui::PaintRequest::new(scene, &mut frame, &target, viewport)
+                            nana_ui::PaintRequest::new(scene, &mut frame, target, viewport)
                                 .maybe_host_textures(host_textures)
                                 .maybe_gpu_renderers(gpu_renderers),
                         )
@@ -551,7 +590,7 @@ impl OffscreenSnapshots {
                 .recv_timeout(remaining)
                 .map_err(|_| "snapshot timed out waiting for URL images")?;
         }
-        readback_image(&self.gpu, &texture, size)
+        readback_image(&self.gpu, texture, size)
     }
 }
 

@@ -40,7 +40,9 @@ pub use crate::agent::{
     AccessibilityViolation, AccessibilityViolationKind, format_accessibility_violations,
     validate_accessibility_tree,
 };
-use crate::offscreen::{FORMAT, Size, read_png, readback, write_painter_png};
+use crate::offscreen::{
+    FORMAT, GpuOwned, Size, gpu_serial_lock, read_png, readback, write_painter_png,
+};
 
 /// How long a screenshot waits for the images its scene shows to decode.
 const IMAGE_DEADLINE: Duration = Duration::from_secs(35);
@@ -127,7 +129,8 @@ impl MonotonicClockBridge {
 /// [`HeadlessRuntime`] with pixels.
 pub struct HeadlessHost<P: RuntimeProgram> {
     runtime: HeadlessRuntime<P>,
-    painter: SceneWgpuPainter,
+    /// After the runtime: the last of the two releases the device context.
+    painter: GpuOwned<SceneWgpuPainter>,
     theme_registry: nana_ui_core::ThemeRegistry,
     clock_bridge: MonotonicClockBridge,
 }
@@ -154,8 +157,12 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         geometry: WindowGeometry,
         options: HeadlessOptions,
     ) -> Result<Self, AgentError> {
-        let painter = SceneWgpuPainter::try_new(&gpu, FORMAT)
-            .map_err(|error| AgentError(error.to_string()))?;
+        let painter = {
+            let _serial = gpu_serial_lock();
+            SceneWgpuPainter::try_new(&gpu, FORMAT)
+                .map(GpuOwned::new)
+                .map_err(|error| AgentError(error.to_string()))?
+        };
         let runtime = HeadlessRuntime::new(gpu, primary, geometry, options).map_err(AgentError)?;
         let initial_now = runtime.now_instant();
         Ok(Self {
@@ -185,6 +192,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         format: HostTextureRgba8Format,
         bytes: &[u8],
     ) -> Result<HostTextureBinding, AgentError> {
+        let _serial = gpu_serial_lock();
         self.runtime
             .upload_rgba8_texture(id, slot, width, height, format, bytes)
             .map_err(AgentError)
@@ -448,16 +456,21 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         let geometry = window.geometry.content(window.content_zoom);
         let size = Size::new(geometry.physical_size.0, geometry.physical_size.1);
         let gpu = self.runtime.gpu().clone();
-        let texture = gpu
-            .create_texture(&GpuTextureDescriptor {
-                label: Some("nana-ui headless screenshot"),
-                width: size.width,
-                height: size.height,
-                format: FORMAT,
-                usage: GpuTextureUsages::RENDER_TARGET | GpuTextureUsages::COPY_SRC,
-            })
-            .map_err(|e| error(&e))?;
-        let target = texture.render_target().map_err(|e| error(&e))?;
+        let painted = {
+            let _serial = gpu_serial_lock();
+            let texture = gpu
+                .create_texture(&GpuTextureDescriptor {
+                    label: Some("nana-ui headless screenshot"),
+                    width: size.width,
+                    height: size.height,
+                    format: FORMAT,
+                    usage: GpuTextureUsages::RENDER_TARGET | GpuTextureUsages::COPY_SRC,
+                })
+                .map_err(|e| error(&e))?;
+            let target = texture.render_target().map_err(|e| error(&e))?;
+            GpuOwned::new((texture, target))
+        };
+        let (texture, target) = &*painted;
         let scene = self
             .runtime
             .with_document(id, |document| document.shared_scene())
@@ -477,17 +490,19 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         };
         let deadline = Instant::now() + IMAGE_DEADLINE;
         let pixels = loop {
+            let serial = gpu_serial_lock();
             let revision = self.painter.image_revision();
             let mut frame = gpu.begin_frame("nana-ui headless screenshot");
             self.painter
                 .paint(
-                    nana_ui::PaintRequest::new(&scene, &mut frame, &target, viewport)
+                    nana_ui::PaintRequest::new(&scene, &mut frame, target, viewport)
                         .maybe_host_textures(textures.as_ref())
                         .maybe_gpu_renderers(renderers.as_ref()),
                 )
                 .map_err(|e| AgentError(format!("scene paint failed: {e:?}")))?;
             frame.submit();
-            let pixels = readback(&gpu, &texture, size).map_err(|e| error(&e))?;
+            let pixels = readback(&gpu, texture, size).map_err(|e| error(&e))?;
+            drop(serial);
             if revision == self.painter.image_revision() && !self.painter.has_pending_images() {
                 break pixels;
             }
@@ -720,7 +735,129 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{ClockSyncAction, MonotonicClockBridge};
+    use nana_ui::{
+        ApplicationState, ApplicationWindow, GpuTextureDescriptor, GpuTextureFormat,
+        GpuTextureUsages, RuntimeApplication, RuntimeProgramContext, RuntimeProgramUpdate,
+        WindowDescriptor,
+    };
+    use nana_ui_platform::WindowId;
+
+    use super::{ClockSyncAction, HeadlessHost, HeadlessOptions, MonotonicClockBridge};
+    use crate::offscreen::{gpu_serial_lock, optional};
+
+    struct Empty;
+
+    impl ApplicationState for Empty {
+        type Message = ();
+        type Error = String;
+
+        fn initialize(_context: &RuntimeProgramContext<()>) -> Result<Self, String> {
+            Ok(Self)
+        }
+
+        fn build(
+            &mut self,
+            _window: &mut ApplicationWindow,
+            _context: &RuntimeProgramContext<()>,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn update(
+            &mut self,
+            _message: (),
+            _windows: &mut std::collections::HashMap<WindowId, ApplicationWindow>,
+            _context: &RuntimeProgramContext<()>,
+        ) -> RuntimeProgramUpdate {
+            RuntimeProgramUpdate::default()
+        }
+    }
+
+    type Host = HeadlessHost<RuntimeApplication<Empty>>;
+
+    fn host(gpu: nana_gpu::GpuContext) -> Host {
+        Host::new(
+            gpu,
+            WindowDescriptor::new("Empty"),
+            super::headless_geometry((64.0, 64.0), 1.0),
+            HeadlessOptions::default(),
+        )
+        .expect("headless host")
+    }
+
+    /// Runs `work` on another thread and checks that it ends only after this
+    /// thread's GPU work.
+    fn waits_for_gpu_work<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let busy = gpu_serial_lock();
+            scope.spawn(move || {
+                let _ = done.send(work());
+            });
+            let early = ended.recv_timeout(Duration::from_millis(300)).is_ok();
+            drop(busy);
+            assert!(!early, "used the device beside another thread's GPU work");
+            ended
+                .recv_timeout(Duration::from_secs(15))
+                .expect("the work ends once the device is free")
+        })
+    }
+
+    #[test]
+    fn hosts_wait_for_the_gpu_work_of_other_threads() {
+        let Some(snapshots) = optional() else { return };
+        let gpu = snapshots.gpu.clone();
+        waits_for_gpu_work(|| drop(snapshots));
+        waits_for_gpu_work(|| drop(host(gpu.clone())));
+        // Hosts are not `Send`: this one lives and ends on its thread.
+        let (made, is_made) = std::sync::mpsc::channel();
+        let (end, ends) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let gpu = &gpu;
+            let owner = scope.spawn(move || {
+                let host = host(gpu.clone());
+                made.send(()).unwrap();
+                let _ = ends.recv();
+                drop(host);
+            });
+            is_made.recv_timeout(Duration::from_secs(15)).unwrap();
+            waits_for_gpu_work(|| {
+                drop(end);
+                owner.join().unwrap();
+            });
+        });
+    }
+
+    #[test]
+    fn two_hosts_and_a_thread_that_uses_the_device_do_not_block_each_other() {
+        let Some(gpu) = optional().map(|snapshots| snapshots.gpu) else {
+            return;
+        };
+        let (mut one, mut two) = (host(gpu.clone()), host(gpu.clone()));
+        let busy = gpu_serial_lock();
+        // What a program's own thread does needs no lock.
+        std::thread::scope(|scope| {
+            let made = scope.spawn(|| {
+                gpu.create_texture(&GpuTextureDescriptor {
+                    label: Some("program texture"),
+                    width: 1,
+                    height: 1,
+                    format: GpuTextureFormat::RGBA8_UNORM,
+                    usage: GpuTextureUsages::SAMPLED,
+                })
+                .map(drop)
+            });
+            made.join().unwrap().unwrap();
+        });
+        for host in [&mut one, &mut two] {
+            host.screenshot(WindowId::PRIMARY, [0.0, 0.0, 0.0, 1.0])
+                .unwrap();
+        }
+        drop(one);
+        drop(busy);
+        two.screenshot(WindowId::PRIMARY, [0.0, 0.0, 0.0, 1.0])
+            .unwrap();
+    }
 
     #[test]
     fn use_system_clock_never_moves_backward_after_manual_advance() {
