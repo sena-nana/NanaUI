@@ -1,0 +1,241 @@
+# TypeScript 脚本设计（提案）
+
+让 `.vue` 文件可以写 `<script setup lang="ts">`，改完立即看到结果，同时不让这层接口成为以后更新框架的负担。
+
+**状态。** 提案，尚未实现。仓库里目前没有 JS 引擎，也没有 `lang="ts"`。「引擎选型」里的体积和耗时是 2026-12-25 用独立小程序实测的；其余各节是设计，标明「待验证」的由[原型](#原型与验收)回答。
+
+## 目标与硬约束
+
+四条约束任何一条做不到，就重新设计，不放宽约束。
+
+1. **裁剪不失效。** 发布版只链接 TS 模板用到的控件和属性，粒度与 `view!` 相同。
+2. **不影响原本能力。** 不用脚本的应用，依赖图、二进制和每帧成本都不变；`view!` 与 `lang="rust"` 不变。
+3. **JS 与前端直觉一致。** 写法、响应式语义、异步顺序和编辑器体验与 Vue 相同，不需要学 NanaUI 专用的 JS 知识。
+4. **接口不随框架增长。** 加控件、改布局或改绘制，不需要改脚本层。
+
+不做的事：不提供 DOM，不引入 WebView，不建第二棵 UI 树，不承诺独立于应用版本的脚本 ABI。脚本是应用自己的代码，随应用一起编译和发布。不可信的插件界面继续用 `nana-ui-template`。
+
+## 核心决定：JS 只管值，Rust 管界面
+
+JS 拥有状态和逻辑，只向外给出值、接收事件。模板结构、控件、样式、布局和虚拟列表都在 Rust。
+
+```text
+Foo.vue
+ ├ <script setup lang="ts"> ┐
+ ├ 模板表达式 {{ a.b }}      ┴→ JS 引擎 + @vue/reactivity
+ │                              ↑↓ 只有值和事件
+ ├ <template> 的结构 ────→ 模板执行层（Rust）
+ └ <style> ─────────────→ nana-ui-css（构建期或开发期）
+                               ↓
+                  现有的视图函数、Signal → UiWorld
+```
+
+考虑过的另外两种：
+
+| 方案 | 接口随什么增长 | 不选的原因 |
+| --- | --- | --- |
+| JS 直接调用控件 API | 控件 × 属性 × 事件 | 每加一个控件都要补绑定，违反约束 4 |
+| Vue 自定义渲染器（`createElement`、`patchProp` 等） | 操作数固定，但属性成了无类型字符串 | JS 里多一棵虚拟 DOM；虚拟列表、`each` 和作用域样式都要重接 |
+
+### 边界协议
+
+模板里每个绑定有一个编号槽位，在 Rust 里就是一个 `Signal`。整个协议只有六个操作：
+
+| 方向 | 操作 | 用途 |
+| --- | --- | --- |
+| Rust → JS | `open(scope, block, key, props)` | 建一个组件、分支或行的作用域，返回各槽位初值 |
+| Rust → JS | `event(scope, handler, payload)` | 用户操作 |
+| Rust → JS | `close(scope)` | 回收作用域 |
+| Rust → JS | `settle(call, result)` | 异步能力返回 |
+| JS → Rust | `commit([(slot, value), …])` | 一次刷新里变化的值，合并成一批 |
+| JS → Rust | `call(capability, args)` | 调用宿主登记的能力 |
+
+- `v-if` 和 `v-for` 由 Rust 决定何时建分支或行，再向 JS `open`。虚拟列表因此只为建出来的行执行 JS。
+- 每个输入事件之后，先排空微任务，再 `commit`，再走现有的 `flush_reactive`。`await nextTick()` 之后，节点已经更新。
+- 模板 `ref` 给 JS 的是不透明句柄，能调用的命令（如 `focus()`）登记在控件表里，不逐个手写。
+- 滚动、动画、布局和绘制不调用 JS。
+
+协议里没有控件、样式或布局的概念，所以框架这些部分的改动不会到达这里。
+
+## 控件绑定从现有的表生成
+
+`nana-ui-view-schema` 已经登记了内置控件的标签、属性、事件和 `v-model`，`runtime`、`widgets`、`shell` 和模板编译器都从它展开。脚本层再展开一次，得到绑定代码、模板检查和 `.d.ts`。
+
+| 框架改动 | 脚本层要做的事 |
+| --- | --- |
+| 新控件，属性都是已有类型 | 无 |
+| 新的属性类型 | 写一次值转换，或标记为不对脚本开放 |
+| 布局、绘制、动画、GPU | 无 |
+| 控件改名或删除属性 | 无；使用处在模板编译时报错 |
+| 表外的能力（Dock、Workspace 等） | 默认不开放；需要时由应用用 Rust 包成组件再登记 |
+
+负担不是零：表里约有 65 种属性类型，其中布尔、字符串和数字占属性总数的约四分之三，图标、`SelectOption`、树节点这类要各写一次转换。
+
+事件名也按规则生成：`Activate` 在 TS 方言里统一叫 `click`，不逐个控件写别名。
+
+## 约束 1：裁剪
+
+现在的裁剪靠一条规则：没创建过的控件类型，代码不会被引用（见[按需注册](/reference/reactive-view#控件级摇树-按需注册)）。所以发布版不能有「所有控件的按名查找表」。
+
+发布构建时，TS 模板里的标签和属性都是已知的，构建脚本只生成用到的绑定：
+
+```rust
+// 构建时生成
+script_controls! {
+    Button    { label, disabled, @click }
+    TextInput { value, placeholder, @input }
+}
+```
+
+- 没写到的控件和属性不被引用，链接器照常裁掉。
+- `<component :is>` 可以在 import 进来的组件之间切换。用运行时字符串指定内置控件是编译错误，因为它会迫使所有控件都被链接。
+- 全量表只存在于开发构建，由 `nana-ui-dev` 提供；那个 crate 在 release 下本来就无法编译。
+- 模板执行层在开发和发布时是同一份代码，只有上面这张表的大小不同，避免两边行为不一致。
+- JS 代码由打包器摇树。
+
+## 约束 2：不影响原本能力
+
+- 新建叶子 crate `nana-ui-script`，任何框架 crate 都不能依赖它。删掉它，其余代码照常编译。
+- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层和普通应用一样，只用公开的视图接口。
+- `lang="ts"` 目前会直接报错，所以是纯新增。Rust 组件和 TS 组件可以互相嵌套。
+- 脚本抛错只影响对应组件；超过执行时限会被引擎中断，Rust 界面继续运行。
+- 发布版不运行 CSS 引擎：样式在构建时编译成数据。「只有 `nana-ui-template` 在发布的应用里运行 `nana-ui-css`」这条合同不变。
+
+## 约束 3：前端直觉
+
+下面的组件应当原样运行：
+
+```vue
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { useTodos } from './stores/todos'
+
+const props = defineProps<{ userId: string }>()
+const emit = defineEmits<{ select: [id: string] }>()
+
+const todos = useTodos()
+const draft = ref('')
+const empty = computed(() => !draft.value.trim())
+
+onMounted(() => todos.load(props.userId))
+</script>
+
+<template>
+  <TextInput v-model="draft" />
+  <Button :disabled="empty" @click="todos.add(draft)">添加</Button>
+  <TodoItem v-for="t in todos.list" :key="t.id" :todo="t"
+            @select="emit('select', t.id)" />
+</template>
+```
+
+| 部分 | 做法 |
+| --- | --- |
+| 响应式 | 官方 `@vue/reactivity`，不改 |
+| `import … from 'vue'` | 薄实现，补上生命周期、`provide` / `inject`、`nextTick`、组件实例和插件安装，用 Vue 官方对应的测试核对 |
+| `<script setup>` 宏 | 官方 `@vue/compiler-sfc`，不仿写 |
+| 类型 | 构建时去掉类型；检查交给 `vue-tsc` 和 Volar，控件类型来自生成的 `.d.ts` |
+| 异步与 Web API | `Promise`、`setTimeout`、`fetch`、`AbortController`、`URL`、`console`；`fetch` 走宿主的 [`FetchPolicy`](/guide/scaling/fetch) |
+| 生态 | 不碰 DOM 的 npm 包可用，Pinia 是必须通过的用例 |
+| 报错 | source map 指回 `.vue` 的行列 |
+
+`vue` 那层薄实现跟随的是 Vue 的 API，不是 NanaUI 的 API，框架更新不会波及它。能否直接复用官方 `@vue/runtime-core` 的组件实例、免去这层实现，待验证。
+
+**边界是没有 DOM。** `document`、`window` 和 `querySelector` 不存在，类型配置也不包含它们，所以编辑器里就会报错。标签仍是 `<Button>`、`<TextInput>`。不把 `<div>`、`<input>` 做成别名，否则用户会期待完整的 HTML 行为。
+
+## 快速迭代
+
+| 改动 | 动作 |
+| --- | --- |
+| 模板或样式 | 保留 JS 状态，重建这个组件的视图 |
+| 脚本 | 重建组件实例，按变量名恢复能序列化的 `ref`，其余重置 |
+| Rust | 与现在相同，见[开发期热重载](/reference/hot-reload) |
+
+前两种不运行 `cargo`。
+
+## 引擎选型
+
+**选 QuickJS-NG，经 `rquickjs` 使用，单独以 `opt-level = 2` 编译。Hermes 精简版作备选。不自己 fork 引擎。**
+
+### 实测
+
+负载是压缩后的官方 `@vue/reactivity` 3.5.48：1,000 个深层响应式对象、各带一个 effect，外加一个对 1,000 项过滤的 `computed`。另跑一段 Pinia 加 `@vue/runtime-core` 自定义渲染器的程序，验证组件实例、`onMounted` 和异步 action。
+
+程序用本仓库 `dist` 配置编译（`opt-level = "z"`、fat LTO、strip）。环境是 4 核 x86_64 Linux 云容器；耗时取 7 轮最小值。体积是减去空程序后的增量。
+
+| 引擎 | 实现语言 | 体积增量 | 一次事件加 effect | 过滤 1,000 项 | 加载脚本 | Pinia |
+| --- | --- | --- | --- | --- | --- | --- |
+| QuickJS-NG 0.18（rquickjs 0.15），`z` | C | 0.79 MiB | 2.8 µs | 4.1 ms | 2.7 ms | 通过 |
+| **同上，引擎单独 `opt-level = 2`** | C | **1.10 MiB** | **2.0 µs** | **3.2 ms** | **1.7 ms** | 通过 |
+| Hermes 完整版（rusty_hermes 0.4.4） | C++ | 4.93 MiB | 1.2–1.7 µs | 1.9–3.1 ms | 6.9 ms | 通过 |
+| Hermes 精简版，只跑字节码 | C++ | 2.54 MiB | 未测 | 1.2 ms | 1.0 ms（含创建引擎） | 未测 |
+| Boa 0.22，`z` | Rust | 4.75 MiB | 11.5 µs | 18.3 ms | 8.5 ms | 通过 |
+| Boa 0.22，整个程序 `opt-level = 3` | Rust | 7.88 MiB | 5.8 µs | 10.4 ms | 6.5 ms | 通过 |
+| Nova 1.0 | Rust | 5.10 MiB | — | — | — | 未跑到 |
+
+Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波动比其他引擎大。Hermes 精简版的过滤耗时是 200 次的平均值。
+
+语法和内置对象抽查 17 项，缺少的如下（四者在 Linux 上默认都没有 `Intl`）：
+
+| 引擎 | 缺少 |
+| --- | --- |
+| QuickJS-NG | `Temporal` |
+| Hermes | `let` 的暂时性死区检查、`Array.fromAsync`、`using`、`Temporal`。`let` 每轮循环独立绑定和异步生成器要手动打开开关 |
+| Boa | `Array.fromAsync`、`using` |
+| Nova | 正则的前后断言和反向引用；压缩后的脚本 12 秒内没有跑完，未压缩的版本触发 `not yet implemented` panic |
+
+### 各引擎的结论
+
+- **QuickJS-NG：选它。** 体积最小，抽查的语法最全，开发和发布都能直接跑源码。引擎是纯 C，有执行中断和内存上限。
+- **Hermes：备选。** 最快，也是 React Native 的默认引擎。代价是体积多约 1.4 MiB，依赖 C++ 运行库，移动平台没有预编译包、要用 CMake 从源码构建，且 `let` 的语义有偏差。如果原型证明 QuickJS 的速度不够，就换它。
+- **Boa：Rust 引擎里最可靠的。** 能完整运行 Vue 和 Pinia，项目自报 test262 通过率 95.6%，但 README 仍自称 experimental。按产品配置编译，比选定的 QuickJS 慢约 6 倍、大 3.7 MiB，并带来约 170 个传递依赖。
+- **Nova：还不能用。** 跑不完本文的负载。直接加进新项目时，默认解析出的依赖也无法编译，要用它自带的锁文件。
+- **Brimstone：没有测。** README 写明不可用于生产，也没有发布到 crates.io。
+- **V8、JavaScriptCore、SpiderMonkey：没有测。** 带 JIT 的引擎体积和构建成本高一个量级，iOS 也不允许普通应用使用 JIT。
+- **MicroQuickJS：排除。** README 写明只支持接近 ES5 的子集，不够运行 Vue 3。
+
+### 为什么不魔改一个 Rust 引擎
+
+技术上只有 Boa 可以作为起点（许可证是 Unlicense 或 MIT）。不做的理由：
+
+- **裁剪空间小。** 关掉 Boa 全部默认功能（含 `Temporal`）只从 4.75 MiB 降到 4.06 MiB，仍是 QuickJS 的近 4 倍，速度没有变化。
+- **差距在核心。** 要追平速度，得改值表示、属性访问缓存、字节码和 GC，等于长期维护一个引擎。仅引擎、解析器和 GC 三个 crate 就约 18.7 万行（含测试）。
+- **与约束 4 冲突。** 我们想避免的正是长期负担。wgpu 的 fork 换来了渲染核心能力，JS 引擎的 fork 换不来 NanaUI 独有的东西。
+
+纯 Rust 的真正好处是交叉编译简单和内存安全。前者要在原型里逐个平台验证 QuickJS；后者的风险有限，因为只运行应用自己的脚本。
+
+### 保留更换的余地
+
+引擎相关代码集中在 `nana-ui-script` 的一个私有模块里，只实现上面六个操作和微任务、中断、内存上限。不做公开的「引擎接口」，也不同时支持两个引擎。以后 Boa 成熟了，换掉这个模块即可，应用代码和框架都不受影响。
+
+字节码不作为跨版本格式。QuickJS 的字节码绑定引擎版本，且加载时不校验，只能由同一次构建产生、随应用发布。
+
+## 风险与代价
+
+| 项 | 处理 |
+| --- | --- |
+| JS 占用 UI 线程 | `v-model` 和输入法需要同步，所以 JS 跑在 UI 线程。设执行时限，重活交给 Rust 异步能力 |
+| 大列表 | 深层响应式代理过滤 1,000 项要约 3 ms。大数据集用 `shallowRef`，或在 Rust 里过滤 |
+| 固定体积 | 使用脚本的应用多出引擎约 1.1 MiB，再加 Vue 运行部分和模板执行层（待测），不随控件数量增长 |
+| 交叉编译 | Windows、macOS、Android、iOS、OHOS 都要验证；目前只在 x86_64 Linux 上编译过 |
+| `Intl` | 引擎不带。需要时把框架现有的 ICU 能力包成宿主能力，不链接第二份 ICU |
+| 与现有文档冲突 | [从 Vue 过来](/guide/from-vue)写明没有 JS 运行时，实现时一并改 |
+
+## CI 约束
+
+- `check-engine-boundary.py`：框架 crate 不得依赖 `nana-ui-script`，默认依赖图里不得有 `rquickjs`。
+- `check-dist-size.py`：`reactive-sfc` 的体积基线不变；新增一个 TS 示例的基线。
+- 同一页面的 Rust 版和 TS 版，链接的控件集合相同。
+- `nana-ui-script` 的源码里不得出现具体控件名；生成的 `.d.ts` 存快照，变化要经过评审。
+
+## 原型与验收
+
+范围：一个带 `v-model`、`v-if`、子组件和千行虚拟列表的 TS 页面，加上对应的 Rust 版本。
+
+1. 不用脚本的 `reactive-sfc`，体积和性能与现在一致。
+2. TS 版和 Rust 版链接的控件集合相同。
+3. 新加一个使用已有属性类型的控件，脚本层零改动。
+4. 上面的示例原样运行，Pinia 不改源码即可使用。
+5. 测出输入、虚拟列表滚动、模板改动和脚本改动到画面更新的耗时。
+6. QuickJS 在所有支持的平台目标上编译通过。
+
+前四条任一不满足就重新设计。第 5 条如果是引擎拖慢，换 Hermes 精简版再测一次。
