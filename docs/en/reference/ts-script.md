@@ -1,8 +1,8 @@
-# TypeScript scripts (proposal)
+# TypeScript scripts: design (prototype)
 
 Let a `.vue` file hold `<script setup lang="ts">` and show an edit at once, without the interface between the two becoming a cost for every later change to the framework.
 
-**Status.** A proposal; nothing is built. The repository has no JavaScript engine and no `lang="ts"` today. The sizes and times under "Choosing the engine" were measured on 2026-12-25 with separate small programs. Everything else is design, and what is marked "to verify" is for the [prototype](#prototype-and-acceptance) to answer.
+**Status.** There is a prototype: `nana-ui-script`, `nana-ui-script-build` and the example `examples/ts-script`. It is not published and its API may change. The [results](#results) were measured on 2026-12-25; [what is missing](#what-is-missing) lists what cannot be written yet.
 
 ## Goals and hard constraints
 
@@ -51,8 +51,9 @@ Every binding in a template has a numbered slot, which is a `Signal` in Rust. Th
 | JS → Rust | `call(capability, args)` | Call something the host registered |
 
 - Rust decides when `v-if` and `v-for` build a branch or row, and then calls `open`. A virtual list therefore runs JavaScript only for the rows it builds.
-- After each input event the microtasks are drained, then `commit` runs, then the existing `flush_reactive`. Nodes are up to date after `await nextTick()`.
-- A template `ref` gives JavaScript an opaque handle. The commands it takes, such as `focus()`, are listed in the control table rather than written per control.
+- JavaScript never calls Rust directly. `commit`, `call`, timers and `console` go into an outbox. After each call Rust drains the microtasks, takes the outbox, and then runs the existing `flush_reactive`.
+- The prototype has a few more entries, none about controls: `mounted` (the component is in the tree; runs `onMounted`), `timer`, and `detach`, `snapshot` and `resume` for hot reload.
+- A template `ref` gives JavaScript an opaque handle (not in the prototype). The commands it takes, such as `focus()`, are listed in the control table rather than written per control.
 - Scrolling, animation, layout and painting never call JavaScript.
 
 The protocol has no notion of a control, a style or a layout, so changes to those parts of the framework do not reach it.
@@ -69,6 +70,8 @@ The protocol has no notion of a control, a style or a layout, so changes to thos
 | A control renamed or an attribute removed | None; each use fails when its template is compiled |
 | Things outside the table (Dock, Workspace, …) | Closed by default; an application wraps what it needs in a Rust component and registers that |
 
+In the prototype, an enum such as `kind="ghost"` has one line of words in `bind.rs`; a new variant that is left out there fails to compile.
+
 The cost is not zero. The table has about 65 attribute types. Booleans, text and numbers make up about three quarters of all attributes; icons, `SelectOption`, tree nodes and the like need one conversion each.
 
 Event names follow a rule too: `Activate` is `click` in the TS dialect everywhere, with no alias written per control.
@@ -80,24 +83,25 @@ Tree shaking rests on one rule today: the code of a control type nobody creates 
 In a release build the tags and attributes in TS templates are known, so the build script generates only the bindings they use:
 
 ```rust
-// Generated at build time
-script_controls! {
-    Button    { label, disabled, @click }
-    TextInput { value, placeholder, @input }
+// Generated at build time, in outline
+match tag {
+    "Button" => { /* label, disabled, @click */ }
+    "TextInput" => { /* value, placeholder, @input */ }
+    _ => None,
 }
 ```
 
 - Controls and attributes nobody wrote are not referenced, and the linker drops them as before.
 - `<component :is>` can switch between imported components. Naming a built-in control with a run-time string is a compile error, because it would force every control to be linked.
-- The full table exists only in development builds, supplied by `nana-ui-dev`, which already refuses to compile in a release.
+- The full table exists only in debug builds; `nana-ui-script-build` decides by `PROFILE`.
 - The template executor is the same code in development and release; only the table differs in size. This keeps the two from behaving differently.
 - The bundler shakes the JavaScript.
 
 ## Constraint 2: existing abilities are untouched
 
-- A new leaf crate, `nana-ui-script`, that no framework crate may depend on. Delete it and the rest still compiles.
-- `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface, as an application does.
-- `lang="ts"` is an error today, so it is purely an addition. Rust and TS components can nest in each other.
+- The leaf crate `nana-ui-script` and its build-time half `nana-ui-script-build`, which no framework crate may depend on. Delete them and the rest still compiles.
+- `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
+- The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view. Using a Rust component inside a TS template is not in the prototype.
 - A script that throws affects its own component only. One that runs past its time limit is interrupted by the engine, and the Rust UI keeps going.
 - A release runs no CSS engine: styles are compiled to data at build time. The contract that only `nana-ui-template` runs `nana-ui-css` in a shipped application still holds.
 
@@ -130,15 +134,15 @@ onMounted(() => todos.load(props.userId))
 
 | Part | How |
 | --- | --- |
-| Reactivity | The official `@vue/reactivity`, unmodified |
-| `import … from 'vue'` | A thin implementation that adds lifecycle hooks, `provide` / `inject`, `nextTick`, component instances and plugin installation, checked against Vue's own tests for them |
+| Reactivity and components | The official `@vue/runtime-core`, unmodified: `ref`, `watch`, lifecycle hooks, `provide` / `inject`, `nextTick` and component instances are Vue's own |
+| `import … from 'vue'` | The same package; only `createApp().mount()` is replaced, to hand mounting to Rust |
 | `<script setup>` macros | The official `@vue/compiler-sfc`, not an imitation |
 | Types | Stripped at build time; checked by `vue-tsc` and Volar, with control types from the generated `.d.ts` |
-| Async and web APIs | `Promise`, `setTimeout`, `fetch`, `AbortController`, `URL`, `console`; `fetch` goes through the host's [`FetchPolicy`](/guide/scaling/fetch) |
+| Async and web APIs | `Promise`, `setTimeout`, `setInterval` and `console` are there; `fetch`, `AbortController` and `URL` are not. `fetch` is to go through the host's [`FetchPolicy`](/guide/scaling/fetch) |
 | Ecosystem | npm packages that do not touch the DOM work; Pinia is a case that must pass |
-| Errors | Source maps point back to the line and column in the `.vue` file |
+| Errors | Template errors carry the line and column in the `.vue` file. Source maps for scripts are not built |
 
-The thin `vue` layer follows Vue's API, not NanaUI's, so framework updates do not reach it. Whether the component instances of the official `@vue/runtime-core` can be used directly, which would remove this layer, is to verify.
+The first plan was a hand-written `vue` layer. The prototype shows none is needed: component instances are made through the `ssrUtils` Vue itself exports. That is not a stable API, so the example's tests guard it when Vue is upgraded.
 
 **The boundary is that there is no DOM.** `document`, `window` and `querySelector` do not exist, and the type configuration leaves them out, so the editor already reports them. Tags stay `<Button>` and `<TextInput>`. `<div>` and `<input>` are not offered as aliases, because people would then expect all of HTML's behaviour.
 
@@ -150,7 +154,7 @@ The thin `vue` layer follows Vue's API, not NanaUI's, so framework updates do no
 | Script | The component instance is rebuilt; each `ref` that can be serialized is restored by variable name, the rest reset |
 | Rust | As today, see [hot reload in development](/reference/hot-reload) |
 
-The first two do not run `cargo`.
+Templates and scripts do not run `cargo`. **In the prototype, styles need a `cargo build`**, because they are compiled at build time, and the old engine's `onUnmounted` hooks do not run when scripts reload.
 
 ## Choosing the engine
 
@@ -214,28 +218,72 @@ Bytecode is not a format that crosses versions. QuickJS bytecode is tied to the 
 | Item | Handling |
 | --- | --- |
 | JavaScript takes time on the UI thread | `v-model` and input methods need synchronous answers, so JavaScript runs on the UI thread. It has a time limit, and heavy work goes to async capabilities in Rust |
-| Large lists | Filtering 1,000 items through deep reactive proxies takes about 3 ms. Use `shallowRef` for large data, or filter in Rust |
-| Fixed size | An application with scripts gains about 1.1 MiB of engine, plus Vue's run-time part and the template executor (to be measured). It does not grow with the number of controls |
-| Cross-compilation | Windows, macOS, Android, iOS and OHOS all need checking; so far it was compiled on x86_64 Linux only |
+| Large lists | Filtering 1,000 items through deep reactive proxies takes the engine about 3 ms, and about 8 ms to a laid-out frame. Use `shallowRef` for large data, or filter in Rust |
+| Fixed size | The example with scripts is 1.22 MiB larger, which covers the engine, Vue, Pinia and the template executor. The engine, Vue and the executor do not grow with the number of controls |
+| Cross-compilation | See item 6 of the [results](#results); Android, iOS and OHOS are not checked yet |
 | `Intl` | The engine has none. When needed, wrap the framework's ICU support as a host capability instead of linking a second ICU |
 | Existing documentation | [Coming from Vue](/guide/from-vue) says there is no JavaScript runtime; change it when this is built |
 
 ## CI constraints
 
-- `check-engine-boundary.py`: no framework crate depends on `nana-ui-script`, and the default dependency graph has no `rquickjs`.
-- `check-dist-size.py`: the size baseline of `reactive-sfc` does not move; a TS example gets its own baseline.
-- The Rust and TS versions of one page link the same set of controls.
-- No control name appears in the source of `nana-ui-script`; the generated `.d.ts` is kept as a snapshot, so a change to it is reviewed.
+- `check-engine-boundary.py`: no workspace crate but the example depends on `nana-ui-script` or `rquickjs`. **In place.**
+- `check-dist-size.py`: the size baseline of `reactive-sfc` does not move; a TS example gets its own baseline (not added yet).
+- The Rust and TS versions of one page link the same set of controls (checked by hand for now).
+- No control name appears in the source of `nana-ui-script`; the generated `controls.d.ts` is committed with the example, so a change to it shows up in review.
 
 ## Prototype and acceptance
 
-Scope: a TS page with `v-model`, `v-if`, a child component and a virtual list of 1,000 rows, and the same page in Rust.
+Scope: a TS page with `v-model`, `v-if`, a child component and a virtual list of 1,000 rows (`examples/ts-script/ui`), and the same page in Rust (`twin`).
 
-1. `reactive-sfc`, which uses no scripts, has the same size and speed as now.
-2. The TS and Rust versions link the same set of controls.
-3. A new control whose attributes have known types needs no change in the script layer.
-4. The example above runs as it is, with Pinia's source unchanged.
-5. Times are measured for input, scrolling the virtual list, and from an edited template or script to the updated picture.
-6. QuickJS compiles for every supported platform target.
+```bash
+cd examples/ts-script
+npm ci
+npm run dev
+```
 
-If any of the first four fails, the design changes. If the fifth shows the engine is what is slow, measure again with lean Hermes.
+In a second terminal, from the repository root:
+
+```bash
+NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
+```
+
+Edit a template or a script in `ui/` and the window follows. `npm run build` writes the `dist/` that is committed, so a plain `cargo build` needs no Node. `npm run check` checks types with `vue-tsc`.
+
+### Results
+
+On a 4-core x86_64 Linux cloud container, with the `dist` profile.
+
+| # | Requirement | Result |
+| --- | --- | --- |
+| 1 | `reactive-sfc`, without scripts, does not change | **Met.** No framework crate's source changed and its dependency graph has none of the new packages, so its inputs are the same as before. The old version was not built again to compare |
+| 2 | The TS and Rust versions link the same controls | **Met.** The types that implement `ComponentView` are the same in both binaries, and neither has unused controls such as `Select` or `Dialog` |
+| 3 | A new attribute or control needs no change in the script layer | **Met.** With `read_only` listed on `TextInput` for a trial, it could be bound with the script layer untouched. With `Switch` taken out of the table, the template failed to compile with its line and column; put back, it worked at once |
+| 4 | The example runs as it is, with Pinia unchanged | **Met.** Pinia 4.1.1 and Vue 3.5.48 are the packages from npm |
+| 5 | Times are measured | See the next table |
+| 6 | QuickJS compiles for every platform | **In part.** The engine's C sources compile with the clang that comes with Zig for Windows (x86_64 and aarch64, GNU ABI), macOS (x86_64 and aarch64) and Linux aarch64. Nothing was linked or run on those systems, and MSVC was not tried. Android, iOS and OHOS are unchecked for lack of their SDKs |
+
+From an action to a laid-out frame, without GPU painting, 1,000 items in the list, medians in milliseconds:
+
+| | Mount and load | Type a character | Filter the list | Toggle an item | Scroll 1 row | Scroll 5 rows |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rust | 4.1 | 0.03 | 2.9 | 2.0 | 0.9 | 1.6 |
+| TypeScript | 30.9 | 0.04 | 8.0 | 2.5 | 1.2 | 2.4 |
+
+- Mounting in TS includes 8.6 ms to create the engine and run Vue, Pinia and the page's scripts.
+- Stripped, the TS binary has 15,564,328 bytes and the Rust one 14,286,200: **1.22 MiB** more.
+- Hot reload has two parts. From reload to a laid-out frame alone: 13.6 ms for a template, 54.0 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template and 0.15–0.18 s for a script. That includes compiling and a 50 ms poll, but not the frame that follows.
+
+**Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.8 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.
+
+### What is missing
+
+A template that uses something unsupported fails to compile, with its line and column, unless the table says otherwise.
+
+| Area | Not supported |
+| --- | --- |
+| Controls | `Icon`, `IconButton`, `Skeleton`, and attributes whose values are Rust types such as icons and tree nodes |
+| Templates | `:style`, `ref` on a control, event modifiers, `class` / `style` on a component's tag, custom directives |
+| Built-in components | `KeepAlive`, `Teleport`, `Transition`, `Suspense` |
+| Components | Rust components inside a TS template; components registered globally with `app.component()` |
+| Web APIs | `fetch`, `URL`, `AbortController` (these fail at run time) |
+| Development | Source maps for scripts, hot reload of styles |

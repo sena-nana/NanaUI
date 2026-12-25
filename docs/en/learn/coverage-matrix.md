@@ -1,10 +1,10 @@
 ---
-title: The 36-crate coverage matrix
+title: The 38-crate coverage matrix
 ---
 
-# 36-crate coverage matrix: which chapter covers each crate
+# 38-crate coverage matrix: which chapter covers each crate
 
-This page is the complete lookup ledger for the [Modules](/learn/) section: for all **36** crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`), it records responsibility, dependency direction, primary chapter, and key entry points. The dependency map matches [Modules and layers](/learn/modules-and-layers).
+This page is the complete lookup ledger for the [Modules](/learn/) section: for all **38** crates under `crates/` (37 workspace members plus standalone `nana-icons-tabler`), it records responsibility, dependency direction, primary chapter, and key entry points. The dependency map matches [Modules and layers](/learn/modules-and-layers).
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,7 @@ flowchart LR
 | `nana-path` | Pure `std` path normalization, lexical cleanup, and read-only display-text contracts | In: no workspace dependency | [Windows and platforms](/learn/window-platform) · path cleanup, `PathText` display contract |
 | `nana-diagnostics` | Low-overhead structured events, metrics, faults, flight recorder, and `.nlog` | In: no workspace dependency; consumed by every layer | [Diagnostics](/reference/diagnostics) · `event!`, `metric!`, `fault!`, `span!` |
 
-## 3. Authoring toolchain (5)
+## 3. Authoring toolchain (7)
 
 | Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
 | --- | --- | --- | --- |
@@ -60,6 +60,8 @@ flowchart LR
 | `nana-ui-view-macros` | `view!`, `css!`, `stylesheet!`, `#[component]`, and `#[derive(Store)]` | In: view-codegen | [Reactive view](/reference/reactive-view) · proc-macro entry points |
 | `nana-ui-sfc` | Compiles `.vue` single-file components with Rust scripts into view functions | In: view-codegen | [Authoring toolchain](/learn/toolchain) · `Compiler`, `component()` |
 | `nana-ui-template` | Loads code-free `.vue` templates at run time and shows them as controls, within the host's allow list | In: core, css, runtime, widgets; linked only by hosts that need it | [Reactive view](/reference/reactive-view#templates-loaded-at-run-time) · `Template`, `AllowList`, `Instance` |
+| `nana-ui-script` | Prototype: runs the TypeScript scripts of `.vue` files in QuickJS; Rust keeps structure, controls and layout | In: core, runtime, widgets; linked only by applications that use it | [TypeScript scripts](/reference/ts-script) · `Script`, `Bundle`, `watch` |
+| `nana-ui-script-build` | Prototype: generates the bindings of the controls TypeScript pages use, in `build.rs` | In: view-codegen, view-schema; build time only | [TypeScript scripts](/reference/ts-script) · `Bindings` |
 
 ## 4. Rich content and assets (8)
 
@@ -83,7 +85,7 @@ flowchart LR
 
 ## Coverage totals
 
-The five groups contain `12 + 9 + 5 + 8 + 2 = 36` crates, covering all 36 crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`) at 100%.
+The five groups contain `12 + 9 + 7 + 8 + 2 = 38` crates, covering all 38 crates under `crates/` (37 workspace members plus standalone `nana-icons-tabler`) at 100%.
 
 ## Continue reading
 

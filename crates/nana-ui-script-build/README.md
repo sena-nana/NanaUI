@@ -1,0 +1,15 @@
+# nana-ui-script-build
+
+[中文](README.zh-CN.md)
+
+The build-time half of [`nana-ui-script`](../nana-ui-script): **a prototype**, not published. From `build.rs` it reads the output of `js/compile.mjs` and generates the Rust bindings of the controls, attributes and events the pages use, from the control table in `nana-ui-view-schema`. It also compiles the pages' styles and writes `controls.d.ts` for editors and `vue-tsc`.
+
+```rust
+fn main() {
+    if let Err(error) = nana_ui_script_build::Bindings::new("dist").build() {
+        panic!("{error}");
+    }
+}
+```
+
+A debug build binds every control, so a template edit needs no Rust build; a release build binds only what is used, so linking still drops the rest.

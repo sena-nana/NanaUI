@@ -27,7 +27,7 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 # How to read it: walk dependencies[] of every member package; an entry whose path falls inside crates/ and whose kind is empty (normal) is one normal dependency edge
 ```
 
-**Current reading**: the 35 root-workspace crates under `crates/` declare **145 normal path-dependency edges** (including optional dependencies); the standalone `nana-icons-tabler → nana-ui-core` edge adds one more, for **146 total**, all strictly forward and acyclic. Core mainline: `nana-ui-core` depends only on `nana-diagnostics`; `nana-ui-runtime` depends on `{core, text, input, scene-ir, view-schema, diagnostics}` plus optional `view-macros`; `nana-ui-scene` depends only on `{core, scene-ir, diagnostics}` and no longer on Runtime, chart models, or WGPU; `nana-ui-renderer` sits above Scene, `nana-ui-host-desktop` integrates windows and AccessKit, and `nana-ui` is only a facade. Test-only `dev-dependencies` are excluded from product edges; see [Modules and layers](/learn/modules-and-layers) for the full list.
+**Current reading**: the 37 root-workspace crates under `crates/` declare **151 normal path-dependency edges** (including optional dependencies); the standalone `nana-icons-tabler → nana-ui-core` edge adds one more, for **152 total**, all strictly forward and acyclic. Core mainline: `nana-ui-core` depends only on `nana-diagnostics`; `nana-ui-runtime` depends on `{core, text, input, scene-ir, view-schema, diagnostics}` plus optional `view-macros`; `nana-ui-scene` depends only on `{core, scene-ir, diagnostics}` and no longer on Runtime, chart models, or WGPU; `nana-ui-renderer` sits above Scene, `nana-ui-host-desktop` integrates windows and AccessKit, and `nana-ui` is only a facade. Test-only `dev-dependencies` are excluded from product edges; see [Modules and layers](/learn/modules-and-layers) for the full list.
 
 ### A2. No product-spine crate depends on the CSS engine
 
@@ -90,5 +90,5 @@ rg "fn redraw" crates/nana-ui-host-desktop/src/scene_host/present.rs      # loca
 ## Read next
 
 - [Contracts and invariants](/learn/contracts-and-invariants): why the nine core contracts are designed this way and what violating them costs
-- [Modules and layers](/learn/modules-and-layers): the full list of 146 normal dependency edges and the layered diagram
-- [36-crate coverage matrix](/learn/coverage-matrix): the four-part quick-reference table for each crate
+- [Modules and layers](/learn/modules-and-layers): the full list of 152 normal dependency edges and the layered diagram
+- [38-crate coverage matrix](/learn/coverage-matrix): the four-part quick-reference table for each crate

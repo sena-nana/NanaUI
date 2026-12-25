@@ -88,11 +88,11 @@ The packaging system (Issue #226, detailed in [Packaging and distribution contra
 
 ## The repository ecosystem at a glance
 
-Beyond the 36 crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
+Beyond the 38 crates under `crates/` (37 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
 
 | Directory path | Contents and purpose |
 | --- | --- |
-| `examples/` (7 workspace members) | `component-gallery` (the full control gallery, shipping four extra binaries `ui-benchmark` / `ui-snapshots` / `ui-migration-ab` / `ui-host-ab`), `reactive-sfc` (`.vue` Rust script examples), `native-rhi-probe`, `runtime-host-fixture`, `realtime-fixture` (an application-owned 60 Hz fixed update presented through common mechanics, Issue #177), `task-workbench`, `package-fixture` (the fixture application for packaging and anti-tamper validation) |
+| `examples/` (8 workspace members) | `component-gallery` (the full control gallery, shipping four extra binaries `ui-benchmark` / `ui-snapshots` / `ui-migration-ab` / `ui-host-ab`), `reactive-sfc` (`.vue` Rust script examples), `ts-script` (the `.vue` TypeScript script prototype with its Rust twin), `native-rhi-probe`, `runtime-host-fixture`, `realtime-fixture` (an application-owned 60 Hz fixed update presented through common mechanics, Issue #177), `task-workbench`, `package-fixture` (the fixture application for packaging and anti-tamper validation) |
 | `platform/` | Experimental Android ARM64, the shared mobile-host layer, and the iOS host; they share `UiWorld` → `UiScene` → `SceneWgpuPainter` (see [Android](/reference/android), [Mobile host](/reference/mobile-host), and [iOS](/reference/ios)) |
 | `tools/css-parity/` | 162 CSS box-model conformance fixtures and the comparison tool (plus `tools/css-parity-webview` outside the workspace for local WKWebView comparison) |
 | `perf/` | The performance regression benchmark suite (covering `compositor-steady`, `windows-composition-steady`, `nana_text_ids` and `nana_gpu_scale_ids`) |
@@ -101,4 +101,4 @@ Beyond the 36 crates under `crates/` (35 workspace members plus standalone `nana
 
 - [GPU and frame lifecycle](/learn/gpu-frame): how the GPU mark arrays `nana-ui-charts` produces are consumed by `chart.wgsl`
 - [Authoring toolchain](/learn/toolchain): how `nana-ui-dev`'s `watch_templates` drives `nana-ui-sfc`'s static text hot replacement
-- [The 36-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)
+- [The 38-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)

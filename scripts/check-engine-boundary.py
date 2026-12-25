@@ -50,6 +50,7 @@ BACKEND_NEUTRAL_PACKAGES = {
     "nana-ui-runtime",
     "nana-ui-scene",
     "nana-ui-scene-ir",
+    "nana-ui-script",
     "nana-ui-shell",
     "nana-ui-template",
     "nana-ui-widgets",
@@ -190,6 +191,11 @@ CSS_FREE_PACKAGES = {
 CSS_ENGINE_PACKAGES = {"nana-ui-css"}
 HEADLESS_ISOLATION_PACKAGES = {"nana-ui-headless", "nana-ui-accesskit"}
 HEADLESS_FORBIDDEN_PACKAGES = {"wgpu", "nana-wgpu", "nana-gpu", "winit", "nana-window"}
+# The JS engine and the script layer over it. Only an application links them:
+# no other workspace crate may reach one, so a framework change never waits
+# for the script layer (docs/reference/ts-script.md).
+SCRIPT_PACKAGES = {"nana-ui-script", "nana-ui-script-build", "rquickjs", "rquickjs-sys"}
+SCRIPT_CONSUMERS = {"nana-ui-script", "nana-ui-script-build", "ts-script"}
 LAYER_FORBIDDEN_EDGES = {
     "nana-ui-scene": {"nana-ui-runtime"},
     "nana-ui-runtime": {"nana-ui-code-editor", "nana-ui-widgets", "nana-ui-shell"},
@@ -253,6 +259,8 @@ def check_dependency_graph(data: dict) -> list[str]:
             forbidden |= GPU_BACKEND_PACKAGES
         if name in CSS_FREE_PACKAGES:
             forbidden |= CSS_ENGINE_PACKAGES
+        if name not in SCRIPT_CONSUMERS:
+            forbidden |= SCRIPT_PACKAGES
         if name in HEADLESS_ISOLATION_PACKAGES:
             forbidden |= HEADLESS_FORBIDDEN_PACKAGES
         forbid_legacy_text = name not in REFERENCE_ONLY_PACKAGES
@@ -376,9 +384,12 @@ GPU_FRAMEWORK_PACKAGES = {
 }
 GPU_FRAMEWORK_OWNER = "nana-gpu"
 # Sibling crates extracted from `nana-ui-runtime` may use `nana_ui_runtime::__framework`.
+# `nana-ui-script` reads one trait there, `FieldText`: a field's value from
+# text, so that a new field type needs no conversion of its own.
 RUNTIME_FRAMEWORK_PACKAGES = {
     "nana-ui-code-editor",
     "nana-ui-headless",
+    "nana-ui-script",
     "nana-ui-shell",
     "nana-ui-widgets",
 }

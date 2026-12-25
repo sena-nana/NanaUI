@@ -1,0 +1,10 @@
+{
+  "name": "@nanaui/script",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "Compiles .vue files with TypeScript scripts for nana-ui-script",
+  "bin": { "nana-script": "compile.mjs" },
+  "exports": { ".": { "types": "./host.d.ts", "default": "./host.js" } },
+  "peerDependencies": { "esbuild": ">=0.25", "vue": "^3.5" }
+}

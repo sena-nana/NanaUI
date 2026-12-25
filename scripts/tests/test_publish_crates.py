@@ -25,7 +25,11 @@ class PublishCratesTests(unittest.TestCase):
         self.assertEqual(by_name["nana-ui"].version, ws_version)
         self.assertEqual(by_name["nana-icons-tabler"].version, ws_version)
         crates_dirs = {
-            p.name for p in (publish_crates.ROOT / "crates").iterdir() if p.is_dir() and (p / "Cargo.toml").is_file()
+            p.name
+            for p in (publish_crates.ROOT / "crates").iterdir()
+            if (p / "Cargo.toml").is_file()
+            # A prototype says so itself and is not released.
+            and tomllib.loads((p / "Cargo.toml").read_text(encoding="utf-8"))["package"].get("publish") is not False
         }
         self.assertTrue(crates_dirs.issubset(by_name.keys()), f"missing crates: {sorted(crates_dirs - by_name.keys())}")
 

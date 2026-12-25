@@ -1,8 +1,8 @@
-# TypeScript 脚本设计（提案）
+# TypeScript 脚本设计（原型）
 
 让 `.vue` 文件可以写 `<script setup lang="ts">`，改完立即看到结果，同时不让这层接口成为以后更新框架的负担。
 
-**状态。** 提案，尚未实现。仓库里目前没有 JS 引擎，也没有 `lang="ts"`。「引擎选型」里的体积和耗时是 2026-12-25 用独立小程序实测的；其余各节是设计，标明「待验证」的由[原型](#原型与验收)回答。
+**状态。** 已有原型：`nana-ui-script`、`nana-ui-script-build` 和示例 `examples/ts-script`。它不发布，API 可能变化。[验收结果](#验收结果)是 2026-12-25 的实测，[尚缺的部分](#尚缺的部分)列出还不能用的写法。
 
 ## 目标与硬约束
 
@@ -51,8 +51,9 @@ Foo.vue
 | JS → Rust | `call(capability, args)` | 调用宿主登记的能力 |
 
 - `v-if` 和 `v-for` 由 Rust 决定何时建分支或行，再向 JS `open`。虚拟列表因此只为建出来的行执行 JS。
-- 每个输入事件之后，先排空微任务，再 `commit`，再走现有的 `flush_reactive`。`await nextTick()` 之后，节点已经更新。
-- 模板 `ref` 给 JS 的是不透明句柄，能调用的命令（如 `focus()`）登记在控件表里，不逐个手写。
+- JS 从不直接调用 Rust。`commit`、`call`、计时器和 `console` 都先放进发件箱，Rust 在每次调用后排空微任务，再一并取走，然后走现有的 `flush_reactive`。
+- 原型另有几个与控件无关的入口：`mounted`（组件已进树，触发 `onMounted`）、`timer`，以及热重载用的 `detach`、`snapshot` 和 `resume`。
+- 模板 `ref` 给 JS 的是不透明句柄（原型未实现），能调用的命令（如 `focus()`）登记在控件表里，不逐个手写。
 - 滚动、动画、布局和绘制不调用 JS。
 
 协议里没有控件、样式或布局的概念，所以框架这些部分的改动不会到达这里。
@@ -69,6 +70,8 @@ Foo.vue
 | 控件改名或删除属性 | 无；使用处在模板编译时报错 |
 | 表外的能力（Dock、Workspace 等） | 默认不开放；需要时由应用用 Rust 包成组件再登记 |
 
+原型里，`kind="ghost"` 这类枚举在 `bind.rs` 列一行可选值；新增枚举成员时，漏改会编译失败。
+
 负担不是零：表里约有 65 种属性类型，其中布尔、字符串和数字占属性总数的约四分之三，图标、`SelectOption`、树节点这类要各写一次转换。
 
 事件名也按规则生成：`Activate` 在 TS 方言里统一叫 `click`，不逐个控件写别名。
@@ -80,24 +83,25 @@ Foo.vue
 发布构建时，TS 模板里的标签和属性都是已知的，构建脚本只生成用到的绑定：
 
 ```rust
-// 构建时生成
-script_controls! {
-    Button    { label, disabled, @click }
-    TextInput { value, placeholder, @input }
+// 构建时生成的代码，示意
+match tag {
+    "Button" => { /* label、disabled、@click */ }
+    "TextInput" => { /* value、placeholder、@input */ }
+    _ => None,
 }
 ```
 
 - 没写到的控件和属性不被引用，链接器照常裁掉。
 - `<component :is>` 可以在 import 进来的组件之间切换。用运行时字符串指定内置控件是编译错误，因为它会迫使所有控件都被链接。
-- 全量表只存在于开发构建，由 `nana-ui-dev` 提供；那个 crate 在 release 下本来就无法编译。
+- 全量表只存在于 debug 构建，由 `nana-ui-script-build` 按 `PROFILE` 决定。
 - 模板执行层在开发和发布时是同一份代码，只有上面这张表的大小不同，避免两边行为不一致。
 - JS 代码由打包器摇树。
 
 ## 约束 2：不影响原本能力
 
-- 新建叶子 crate `nana-ui-script`，任何框架 crate 都不能依赖它。删掉它，其余代码照常编译。
-- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层和普通应用一样，只用公开的视图接口。
-- `lang="ts"` 目前会直接报错，所以是纯新增。Rust 组件和 TS 组件可以互相嵌套。
+- 叶子 crate `nana-ui-script` 和它的构建期部分 `nana-ui-script-build`，任何框架 crate 都不能依赖。删掉它，其余代码照常编译。
+- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口，唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
+- Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图；反过来在 TS 模板里用 Rust 组件，原型还不支持。
 - 脚本抛错只影响对应组件；超过执行时限会被引擎中断，Rust 界面继续运行。
 - 发布版不运行 CSS 引擎：样式在构建时编译成数据。「只有 `nana-ui-template` 在发布的应用里运行 `nana-ui-css`」这条合同不变。
 
@@ -130,15 +134,15 @@ onMounted(() => todos.load(props.userId))
 
 | 部分 | 做法 |
 | --- | --- |
-| 响应式 | 官方 `@vue/reactivity`，不改 |
-| `import … from 'vue'` | 薄实现，补上生命周期、`provide` / `inject`、`nextTick`、组件实例和插件安装，用 Vue 官方对应的测试核对 |
+| 响应式与组件 | 官方 `@vue/runtime-core`，不改：`ref`、`watch`、生命周期、`provide` / `inject`、`nextTick` 和组件实例都是 Vue 自己的 |
+| `import … from 'vue'` | 就是上面这个包，只有 `createApp().mount()` 换成交给 Rust 挂载 |
 | `<script setup>` 宏 | 官方 `@vue/compiler-sfc`，不仿写 |
 | 类型 | 构建时去掉类型；检查交给 `vue-tsc` 和 Volar，控件类型来自生成的 `.d.ts` |
-| 异步与 Web API | `Promise`、`setTimeout`、`fetch`、`AbortController`、`URL`、`console`；`fetch` 走宿主的 [`FetchPolicy`](/guide/scaling/fetch) |
+| 异步与 Web API | `Promise`、`setTimeout`、`setInterval`、`console` 已有；`fetch`、`AbortController`、`URL` 未实现。计划让 `fetch` 走宿主的 [`FetchPolicy`](/guide/scaling/fetch) |
 | 生态 | 不碰 DOM 的 npm 包可用，Pinia 是必须通过的用例 |
-| 报错 | source map 指回 `.vue` 的行列 |
+| 报错 | 模板错误带 `.vue` 的行列。脚本的 source map 未实现 |
 
-`vue` 那层薄实现跟随的是 Vue 的 API，不是 NanaUI 的 API，框架更新不会波及它。能否直接复用官方 `@vue/runtime-core` 的组件实例、免去这层实现，待验证。
+原先担心要手写一层 `vue`，原型证明不需要：组件实例通过 Vue 自己导出的 `ssrUtils` 创建。它不是稳定 API，升级 Vue 时由示例的测试把关。
 
 **边界是没有 DOM。** `document`、`window` 和 `querySelector` 不存在，类型配置也不包含它们，所以编辑器里就会报错。标签仍是 `<Button>`、`<TextInput>`。不把 `<div>`、`<input>` 做成别名，否则用户会期待完整的 HTML 行为。
 
@@ -150,7 +154,7 @@ onMounted(() => todos.load(props.userId))
 | 脚本 | 重建组件实例，按变量名恢复能序列化的 `ref`，其余重置 |
 | Rust | 与现在相同，见[开发期热重载](/reference/hot-reload) |
 
-前两种不运行 `cargo`。
+模板和脚本不运行 `cargo`。**原型里样式要重新运行 `cargo build`**，因为样式在构建期编译；旧引擎里的 `onUnmounted` 在脚本重载时也不会执行。
 
 ## 引擎选型
 
@@ -215,27 +219,71 @@ Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波
 | --- | --- |
 | JS 占用 UI 线程 | `v-model` 和输入法需要同步，所以 JS 跑在 UI 线程。设执行时限，重活交给 Rust 异步能力 |
 | 大列表 | 深层响应式代理过滤 1,000 项要约 3 ms。大数据集用 `shallowRef`，或在 Rust 里过滤 |
-| 固定体积 | 使用脚本的应用多出引擎约 1.1 MiB，再加 Vue 运行部分和模板执行层（待测），不随控件数量增长 |
-| 交叉编译 | Windows、macOS、Android、iOS、OHOS 都要验证；目前只在 x86_64 Linux 上编译过 |
+| 固定体积 | 使用脚本的示例多 1.22 MiB，含引擎、Vue、Pinia 和模板执行层；引擎、Vue 和执行层不随控件数量增长 |
+| 交叉编译 | 见[验收结果](#验收结果)第 6 条；Android、iOS 和 OHOS 还没验证 |
 | `Intl` | 引擎不带。需要时把框架现有的 ICU 能力包成宿主能力，不链接第二份 ICU |
 | 与现有文档冲突 | [从 Vue 过来](/guide/from-vue)写明没有 JS 运行时，实现时一并改 |
 
 ## CI 约束
 
-- `check-engine-boundary.py`：框架 crate 不得依赖 `nana-ui-script`，默认依赖图里不得有 `rquickjs`。
-- `check-dist-size.py`：`reactive-sfc` 的体积基线不变；新增一个 TS 示例的基线。
-- 同一页面的 Rust 版和 TS 版，链接的控件集合相同。
-- `nana-ui-script` 的源码里不得出现具体控件名；生成的 `.d.ts` 存快照，变化要经过评审。
+- `check-engine-boundary.py`：除示例外，工作区里的 crate 不得依赖 `nana-ui-script` 或 `rquickjs`。**已加。**
+- `check-dist-size.py`：`reactive-sfc` 的体积基线不变；新增一个 TS 示例的基线（未加）。
+- 同一页面的 Rust 版和 TS 版，链接的控件集合相同（目前手动核对）。
+- `nana-ui-script` 的源码里不得出现具体控件名；生成的 `controls.d.ts` 随示例提交，变化会出现在评审里。
 
 ## 原型与验收
 
-范围：一个带 `v-model`、`v-if`、子组件和千行虚拟列表的 TS 页面，加上对应的 Rust 版本。
+范围：一个带 `v-model`、`v-if`、子组件和千行虚拟列表的 TS 页面（`examples/ts-script/ui`），加上写法对应的 Rust 版本（`twin`）。
 
-1. 不用脚本的 `reactive-sfc`，体积和性能与现在一致。
-2. TS 版和 Rust 版链接的控件集合相同。
-3. 新加一个使用已有属性类型的控件，脚本层零改动。
-4. 上面的示例原样运行，Pinia 不改源码即可使用。
-5. 测出输入、虚拟列表滚动、模板改动和脚本改动到画面更新的耗时。
-6. QuickJS 在所有支持的平台目标上编译通过。
+```bash
+cd examples/ts-script
+npm ci
+npm run dev
+```
 
-前四条任一不满足就重新设计。第 5 条如果是引擎拖慢，换 Hermes 精简版再测一次。
+另开一个终端，在仓库根目录运行：
+
+```bash
+NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
+```
+
+之后改 `ui/` 里的模板或脚本，窗口会直接更新。`npm run build` 写出随仓库提交的 `dist/`，所以只跑 `cargo build` 不需要 Node。`npm run check` 用 `vue-tsc` 检查类型。
+
+### 验收结果
+
+环境是 4 核 x86_64 Linux 云容器，`dist` 配置。
+
+| # | 要求 | 结果 |
+| --- | --- | --- |
+| 1 | 不用脚本的 `reactive-sfc` 不变 | **通过。** 没有改动任何框架 crate 的源码，它的依赖图里也没有新增的包，编译输入与之前相同。没有另外构建旧版本来比对 |
+| 2 | TS 版与 Rust 版链接的控件相同 | **通过。** 两个二进制里实现 `ComponentView` 的类型一致，都没有 `Select`、`Dialog` 等未用到的控件 |
+| 3 | 新属性、新控件不改脚本层 | **通过。** 临时给 `TextInput` 登记 `read_only`，脚本层未改就能绑定；从表里去掉 `Switch`，模板在编译时报出行列，加回后直接可用 |
+| 4 | 示例原样运行，Pinia 不改 | **通过。** Pinia 4.1.1 与 Vue 3.5.48 都是 npm 上的原包 |
+| 5 | 测出耗时 | 见下表 |
+| 6 | QuickJS 在所有平台编译 | **部分。** 引擎的 C 源码用 Zig 自带的 clang 编译通过：Windows（x86_64、aarch64，GNU ABI）、macOS（x86_64、aarch64）、Linux aarch64。没有在这些系统上链接或运行过，也没有试 MSVC。Android、iOS、OHOS 缺 SDK，未验证 |
+
+从操作到布局完成的一帧，不含 GPU 绘制，列表有 1,000 项，取中位数，单位毫秒：
+
+| | 挂载并加载 | 输入一个字 | 过滤列表 | 勾选一项 | 滚动 1 行 | 滚动 5 行 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rust | 4.1 | 0.03 | 2.9 | 2.0 | 0.9 | 1.6 |
+| TypeScript | 30.9 | 0.04 | 8.0 | 2.5 | 1.2 | 2.4 |
+
+- TS 的挂载时间包含创建引擎并执行 Vue、Pinia 和页面脚本的 8.6 ms。
+- 去符号后，TS 版二进制 15,564,328 字节，Rust 版 14,286,200 字节，多 **1.22 MiB**。
+- 热重载分两段。只算重载到布局完成，改模板 13.6 ms，改脚本 54.0 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，含编译和 50 ms 轮询，不含随后的一帧。
+
+**结论：继续用 QuickJS。** 表里的交互都在 60 Hz 的一帧（16.7 ms）以内。最重的是过滤 1,000 项，约为 Rust 的 2.8 倍；这类列表更大时应改用 `shallowRef`，或在 Rust 里过滤。
+
+### 尚缺的部分
+
+遇到不支持的模板写法，编译时会报错并给出行列，表中注明的除外。
+
+| 类别 | 不支持的写法 |
+| --- | --- |
+| 控件 | `Icon`、`IconButton`、`Skeleton`，以及值是图标、树节点等 Rust 类型的属性 |
+| 模板 | `:style`、控件上的 `ref`、事件修饰符、写在组件标签上的 `class` / `style`、自定义指令 |
+| 内置组件 | `KeepAlive`、`Teleport`、`Transition`、`Suspense` |
+| 组件 | 在 TS 模板里使用 Rust 组件；用 `app.component()` 全局注册的组件 |
+| Web API | `fetch`、`URL`、`AbortController`（运行时才报错） |
+| 开发 | 脚本的 source map、样式热重载 |

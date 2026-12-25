@@ -14,6 +14,8 @@ members = [
     "crates/nana-ui-css",
     "crates/nana-ui-sfc",
     "crates/nana-ui-template",
+    "crates/nana-ui-script",
+    "crates/nana-ui-script-build",
     "crates/nana-ui-view-macros",
     "crates/nana-ui-charts",
     "crates/nana-ui-diagram",
@@ -47,6 +49,7 @@ members = [
     "examples/realtime-fixture",
     "examples/package-fixture",
     "examples/reactive-sfc",
+    "examples/ts-script",
     "examples/task-workbench",
     # Tests for the wgpu fork's changes (the vendored crates are not members).
     "third_party/wgpu-fork-tests",
@@ -96,6 +99,8 @@ nana-ui-dev = { version = "0.1.0-alpha.1", path = "crates/nana-ui-dev" }
 nana-ui-sfc = { version = "0.1.0-alpha.1", path = "crates/nana-ui-sfc" }
 nana-ui-css = { version = "0.1.0-alpha.1", path = "crates/nana-ui-css" }
 nana-ui-template = { version = "0.1.0-alpha.1", path = "crates/nana-ui-template" }
+nana-ui-script = { version = "0.1.0-alpha.1", path = "crates/nana-ui-script" }
+nana-ui-script-build = { version = "0.1.0-alpha.1", path = "crates/nana-ui-script-build" }
 nana-ui-view-schema = { version = "0.1.0-alpha.1", path = "crates/nana-ui-view-schema" }
 nana-ui-view-codegen = { version = "0.1.0-alpha.1", path = "crates/nana-ui-view-codegen" }
 nana-ui-view-macros = { version = "0.1.0-alpha.1", path = "crates/nana-ui-view-macros" }
@@ -185,6 +190,11 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# The JS engine of `nana-ui-script`, for what links it: 0.3 MiB more buys back
+# a third of the time spent in scripts.
+[profile.dist.package.rquickjs-sys]
+opt-level = 2
+
 # Keep panic backtrace line numbers without paying full DWARF bloat and
 # linker stalls locally (matches CI's line-tables-only policy).
 [profile.dev]
@@ -209,3 +219,5 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.zstd-sys]
 opt-level = 3
+[profile.dev.package.rquickjs-sys]
+opt-level = 2

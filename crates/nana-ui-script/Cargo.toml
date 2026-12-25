@@ -1,0 +1,24 @@
+[package]
+name = "nana-ui-script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Prototype: .vue files with TypeScript scripts, run by QuickJS and shown as NanaUI controls"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+
+[lib]
+name = "nana_ui_script"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+nana-ui-core.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-widgets.workspace = true
+# Exact pin: only `src/engine.rs` may name it, and its API moves between
+# minor versions.
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }

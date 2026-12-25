@@ -1,0 +1,168 @@
+{
+ "components": {
+  "App.vue": {
+   "css": "\n.page {\n  gap: 12px;\n  padding: 48px 16px 16px;\n}\n.bar {\n  width: 100%;\n  gap: 8px;\n}\n.draft {\n  flex-grow: 1;\n  width: 0;\n}\n",
+   "line": 43,
+   "classes": [
+    "page",
+    "bar",
+    "draft"
+   ],
+   "controls": [
+    {
+     "tag": "Column",
+     "attrs": [],
+     "events": [],
+     "loc": "App.vue:22:3",
+     "children": true
+    },
+    {
+     "tag": "Row",
+     "attrs": [],
+     "events": [],
+     "loc": "App.vue:23:5",
+     "children": true
+    },
+    {
+     "tag": "TextInput",
+     "attrs": [
+      [
+       "label",
+       "App.vue:24:34"
+      ],
+      [
+       "placeholder",
+       "App.vue:24:60"
+      ]
+     ],
+     "events": [
+      [
+       "submit",
+       "App.vue:24:92"
+      ]
+     ],
+     "loc": "App.vue:24:7",
+     "model": "App.vue:24:18"
+    },
+    {
+     "tag": "Button",
+     "attrs": [
+      [
+       "disabled",
+       "App.vue:25:15"
+      ]
+     ],
+     "events": [
+      [
+       "click",
+       "App.vue:25:43"
+      ]
+     ],
+     "loc": "App.vue:25:7",
+     "text": true
+    },
+    {
+     "tag": "TextInput",
+     "attrs": [
+      [
+       "label",
+       "App.vue:27:38"
+      ],
+      [
+       "placeholder",
+       "App.vue:27:49"
+      ]
+     ],
+     "events": [],
+     "loc": "App.vue:27:5",
+     "model": "App.vue:27:16"
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "App.vue:28:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "App.vue:29:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "App.vue:30:5",
+     "text": true
+    }
+   ]
+  },
+  "TodoItem.vue": {
+   "css": "\n.item {\n  gap: 8px;\n  height: 32px;\n  align-items: center;\n}\n.done {\n  opacity: 0.5;\n}\n",
+   "line": 16,
+   "classes": [
+    "item",
+    "done"
+   ],
+   "controls": [
+    {
+     "tag": "Row",
+     "attrs": [],
+     "events": [],
+     "loc": "TodoItem.vue:9:3",
+     "children": true
+    },
+    {
+     "tag": "Checkbox",
+     "attrs": [
+      [
+       "label",
+       "TodoItem.vue:10:15"
+      ]
+     ],
+     "events": [],
+     "loc": "TodoItem.vue:10:5",
+     "model": "TodoItem.vue:10:35"
+    },
+    {
+     "tag": "Button",
+     "attrs": [
+      [
+       "kind",
+       "TodoItem.vue:11:13"
+      ]
+     ],
+     "events": [
+      [
+       "click",
+       "TodoItem.vue:11:26"
+      ]
+     ],
+     "loc": "TodoItem.vue:11:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [
+      [
+       "kind",
+       "TodoItem.vue:12:13"
+      ]
+     ],
+     "events": [
+      [
+       "click",
+       "TodoItem.vue:12:26"
+      ]
+     ],
+     "loc": "TodoItem.vue:12:5",
+     "text": true
+    }
+   ]
+  }
+ },
+ "inline": []
+}
