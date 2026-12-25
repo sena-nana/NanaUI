@@ -1,8 +1,8 @@
-//! `cargo run -p ts-script`. With `NANA_UI_DEV=<dir>` it runs the files
-//! `npm run dev` writes there and follows their changes.
+//! `cargo run -p ts-script`. With `--features dev` and `NANA_UI_DEV=<dir>`
+//! it runs the files `npm run dev` writes there and follows their changes.
 
 use nana_ui::runtime::{AppContext, DocumentId, FrameworkError, MountedView};
-use nana_ui_script::{Bundle, Level, Script};
+use nana_ui_script::{Level, Script};
 use ts_script::window::{self, Page};
 
 struct Scripted {
@@ -22,10 +22,10 @@ impl Page for Scripted {
             })
             .start()
             .unwrap_or_else(|error| panic!("{error}"));
-        if cfg!(debug_assertions)
-            && let Some(dir) = std::env::var_os("NANA_UI_DEV")
-        {
-            let loaded = Bundle::read(&dir).and_then(|bundle| script.reload(bundle));
+        #[cfg(feature = "dev")]
+        if let Some(dir) = std::env::var_os("NANA_UI_DEV") {
+            let loaded =
+                nana_ui_script::Bundle::read(&dir).and_then(|bundle| script.reload(bundle));
             if let Err(error) = loaded {
                 println!("[Error] {error}");
             }

@@ -27,6 +27,10 @@ name = "ts-script-benchmark"
 path = "src/bin/benchmark.rs"
 test = false
 
+[features]
+# Follow edited templates, scripts and styles (`npm run dev`).
+dev = ["nana-ui-script/dev"]
+
 [dependencies]
 nana-ui = { path = "../../crates/nana-ui", default-features = false, features = ["hosted", "view-macro"] }
 nana-ui-script = { path = "../../crates/nana-ui-script" }
@@ -34,3 +38,7 @@ nana-ui-script = { path = "../../crates/nana-ui-script" }
 [build-dependencies]
 nana-ui-script-build = { path = "../../crates/nana-ui-script-build" }
 nana-ui-sfc.workspace = true
+
+[dev-dependencies]
+# The tests edit styles too.
+nana-ui-script = { path = "../../crates/nana-ui-script", features = ["dev"] }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use nana_ui::NanaTextShaper;
 use nana_ui::runtime::{
     Button, Checkbox, DocumentId, Entity, LayoutViewport, MountedView, RuntimeDocument,
-    ScrollOffset, ScrollView, Select, StableNodeId, Text, TextChanged, TextInput,
+    ScrollOffset, ScrollView, Select, StableNodeId, Stack, Text, TextChanged, TextInput,
 };
 use nana_ui_script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder};
 
@@ -339,6 +339,146 @@ fn a_template_edit_keeps_every_instance_and_a_script_edit_its_data() {
     page.type_into(1, "998");
     assert_eq!(page.all(|_: &Checkbox| ()).len(), 1);
     assert_eq!(page.errors(), [""; 0]);
+}
+
+/// The page with `edits` made in its styles, as `npm run dev` hands it over.
+fn styled(edits: &[(&str, &str)]) -> Bundle {
+    let mut styles = include_str!("../dist/manifest.json").to_owned();
+    for (from, to) in edits {
+        assert!(styles.contains(from), "{from}");
+        styles = styles.replacen(from, to, 1);
+    }
+    Bundle {
+        styles: styles.into(),
+        ..ts_script::ui::BUNDLE
+    }
+}
+
+type Look = (String, Option<f32>, String);
+
+/// Every stack's gap, opacity and padding; the first is around the page.
+fn stacks(page: &Stage) -> Vec<(Entity<Stack>, Look)> {
+    let found = page.all(|_: &Stack| ()).into_iter();
+    let look = |entity: Entity<Stack>| {
+        let world = page.document.context().world();
+        let layout = &world.node_style(entity.stable_id()).unwrap().layout;
+        let text = |of: &dyn std::fmt::Debug| format!("{of:?}");
+        (text(&layout.gap), layout.opacity, text(&layout.padding))
+    };
+    found.map(|(entity, ())| (entity, look(entity))).collect()
+}
+
+const PAGE: &str = ".page {\\n  gap: 12px;";
+
+#[test]
+fn a_style_edit_keeps_elements_and_an_error_the_styles_before() {
+    let mut page = page();
+    let built = stacks(&page);
+    // What `main.rs` does before it shows anything: styles that can change.
+    page.script.reload(styled(&[])).unwrap();
+    page.settle();
+    let before = stacks(&page);
+    let looks = |stacks: &[(Entity<Stack>, Look)]| -> Vec<Look> {
+        stacks.iter().map(|(_, look)| look.clone()).collect()
+    };
+    assert_eq!(looks(&built), looks(&before), "the same as the build's");
+
+    page.type_into(0, "草稿");
+    let input = page.inputs()[0].0;
+    let edit = styled(&[
+        (PAGE, ".page {\\n  gap: 30px;"),
+        ("opacity: 0.5", "opacity: 0.25"),
+    ]);
+    let calls = page.script.calls();
+    assert_eq!(page.script.reload(edit.clone()).unwrap(), Reloaded::Styles);
+    page.settle();
+    let after = stacks(&page);
+    let ids = |stacks: &[(Entity<Stack>, Look)]| -> Vec<_> {
+        stacks.iter().map(|(entity, _)| *entity).collect()
+    };
+    assert_eq!(ids(&before), ids(&after), "no element was built again");
+    assert_eq!(page.inputs()[0], (input, "草稿".into()));
+    assert_eq!(page.script.calls(), calls, "JS had no part in it");
+    assert!(after[1].1.0.contains("30"), "{:?}", after[1]);
+    let faded = |stacks: &[(Entity<Stack>, Look)]| {
+        stacks
+            .iter()
+            .filter(|(_, look)| look.1 == Some(0.25))
+            .count()
+    };
+    assert!(faded(&after) > 0 && faded(&before) == 0);
+    assert_eq!(page.script.reload(edit).unwrap(), Reloaded::Unchanged);
+    // A class switched on later uses the edited rule.
+    let row = page.all(|_: &Checkbox| ())[0].0;
+    page.document.context_mut().toggle_checkbox(row).unwrap();
+    page.settle();
+    assert_eq!(faded(&stacks(&page)), faded(&after) + 1);
+
+    // `App.vue:45`, not the line in the stylesheet.
+    let line = include_str!("../ui/App.vue")
+        .lines()
+        .position(|line| line.contains("gap: 12px"))
+        .unwrap()
+        + 1;
+    let shown = stacks(&page);
+    let wrong = styled(&[("gap: 12px;", "gap: calc(1px;")]);
+    let error = page.script.reload(wrong).unwrap_err().to_string();
+    assert!(error.contains(&format!("App.vue:{line}: ")), "{error}");
+    page.settle();
+    assert_eq!(shown, stacks(&page));
+    assert_eq!(page.errors(), [""; 0]);
+}
+
+#[test]
+fn new_classes_and_motion_arrive_without_a_build() {
+    let mut page = page();
+    page.script.reload(styled(&[])).unwrap();
+    page.settle();
+    page.type_into(0, "草稿");
+    page.click("查看");
+
+    // The template and the styles of one save.
+    let edits = [
+        (
+            PAGE,
+            ".wide {\\n  gap: 40px;\\n}\\n.page {\\n  gap: 12px;\\n  transition: opacity 1ms;",
+        ),
+        ("\"page\"", "\"page\", \"wide\""),
+        (
+            "\"inline\": []",
+            "\"inline\": [\"padding: 7px; opacity: 0.75\"]",
+        ),
+    ];
+    let used = [
+        (
+            "k:[\"page\"]",
+            "k:[\"page\"],y:\"padding: 7px; opacity: 0.75\"",
+        ),
+        ("k:[\"bar\"]", "k:[\"wide\"]"),
+    ];
+    let mut bundle = styled(&edits);
+    for (from, to) in used {
+        bundle = edited(bundle, from, to, false);
+    }
+    assert_eq!(page.script.reload(bundle).unwrap(), Reloaded::Templates);
+    page.settle();
+    let found = stacks(&page);
+    assert!(found[1].1.2.contains('7'), "the attribute wins: {found:?}");
+    assert_eq!(found[1].1.1, Some(0.75));
+    assert!(found[2].1.0.contains("40"), "{found:?}");
+    assert_eq!(page.inputs()[0].1, "草稿");
+    assert!(page.has("选中第 1 项"));
+
+    // What the runtime takes as code stays as it was, and says so.
+    let query = "@media (min-width: 1px) { .page { gap: 99px; } }\\n.page {\\n  gap: 12px;";
+    page.script.reload(styled(&[(PAGE, query)])).unwrap();
+    page.settle();
+    assert!(!stacks(&page).iter().any(|(_, look)| look.0.contains("99")));
+    let said = page.said.borrow();
+    let warned = |(level, text): &(Level, String)| {
+        *level == Level::Warn && text.contains("App.vue") && text.contains("`@media`")
+    };
+    assert!(said.iter().any(warned), "{said:?}");
 }
 
 #[test]

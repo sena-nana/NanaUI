@@ -71,7 +71,7 @@ These crates provide charts, Mermaid, 3D, SVG, icon catalogs, application icons,
 
 ## How dependencies flow
 
-The 37 root-workspace crates under `crates/` declare **151 normal path-dependency edges** (including optional dependencies). The standalone `nana-icons-tabler → nana-ui-core` adds one more, for **152 total**. Every edge points from an upper layer to a lower layer and the graph is acyclic. `dev-dependencies` are not product edges.
+The 37 root-workspace crates under `crates/` declare **152 normal path-dependency edges** (including optional dependencies). The standalone `nana-icons-tabler → nana-ui-core` adds one more, for **153 total**. Every edge points from an upper layer to a lower layer and the graph is acyclic. `dev-dependencies` are not product edges.
 
 Verify the graph with:
 
@@ -129,7 +129,7 @@ nana-ui-runtime        → nana-diagnostics, nana-text, nana-ui-core, nana-ui-in
                          nana-ui-scene-ir, nana-ui-view-macros [optional], nana-ui-view-schema
 nana-ui-scene          → nana-diagnostics, nana-ui-core, nana-ui-scene-ir
 nana-ui-scene-ir       → nana-text, nana-ui-core
-nana-ui-script         → nana-ui-core, nana-ui-runtime, nana-ui-widgets
+nana-ui-script         → nana-ui-core, nana-ui-runtime, nana-ui-view-codegen, nana-ui-widgets
 nana-ui-script-build   → nana-ui-view-codegen, nana-ui-view-schema
 nana-ui-sfc            → nana-ui-view-codegen
 nana-ui-shell          → nana-diagnostics, nana-ui-core, nana-ui-input, nana-ui-platform,

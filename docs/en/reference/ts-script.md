@@ -150,11 +150,14 @@ The first plan was a hand-written `vue` layer. The prototype shows none is neede
 
 | Change | What happens |
 | --- | --- |
-| Template or styles | JavaScript state stays; the component's view is rebuilt |
+| Values in styles | JavaScript state and the mounted elements stay; they are updated in place |
+| Template, or in styles a class, a pseudo-class, a `transition`, `@keyframes`, an `@container` condition or a `style="…"` | JavaScript state stays; the view is rebuilt, without its focus and scroll position |
 | Script | The component instance is rebuilt; each `ref` that can be serialized is restored by variable name, the rest reset |
 | Rust | As today, see [hot reload in development](/reference/hot-reload) |
 
-Templates and scripts do not run `cargo`. **In the prototype, styles need a `cargo build`**, because they are compiled at build time, and the old engine's `onUnmounted` hooks do not run when scripts reload.
+None of the three runs `cargo`. When scripts reload, the old engine's `onUnmounted` hooks do not run.
+
+Hot reload of styles is behind the `dev` feature of `nana-ui-script`, which links the CSS engine: **do not turn it on in a shipped application**. Without it, styles are only what the build compiled. When the CSS has an error, nothing of that save takes effect, and the message names the file and the line. Some things are functions at run time and need a build: `@media`, `@font-face`, and in `@keyframes` colours, `filter` and a `transform` with relative lengths. A component that uses one keeps the last styles that worked, and a message asks for `cargo build`.
 
 ## Choosing the engine
 
@@ -226,7 +229,7 @@ Bytecode is not a format that crosses versions. QuickJS bytecode is tied to the 
 
 ## CI constraints
 
-- `check-engine-boundary.py`: no workspace crate but the example depends on `nana-ui-script` or `rquickjs`. **In place.**
+- `check-engine-boundary.py`: no workspace crate but the example depends on `nana-ui-script` or `rquickjs`, and without `dev` `nana-ui-script` does not link the CSS engine. **In place.**
 - `check-dist-size.py`: the size baseline of `reactive-sfc` does not move; a TS example gets its own baseline (not added yet).
 - The Rust and TS versions of one page link the same set of controls (checked by hand for now).
 - No control name appears in the source of `nana-ui-script`; the generated `controls.d.ts` is committed with the example, so a change to it shows up in review.
@@ -244,10 +247,10 @@ npm run dev
 In a second terminal, from the repository root:
 
 ```bash
-NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
+NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 ```
 
-Edit a template or a script in `ui/` and the window follows. `npm run build` writes the `dist/` that is committed, so a plain `cargo build` needs no Node. `npm run check` checks types with `vue-tsc`.
+Edit a template, a script or a style in `ui/` and the window follows. `npm run build` writes the `dist/` that is committed, so a plain `cargo build` needs no Node. `npm run check` checks types with `vue-tsc`.
 
 ### Results
 
@@ -255,7 +258,7 @@ On a 4-core x86_64 Linux cloud container, with the `dist` profile.
 
 | # | Requirement | Result |
 | --- | --- | --- |
-| 1 | `reactive-sfc`, without scripts, does not change | **Met.** No framework crate's source changed and its dependency graph has none of the new packages, so its inputs are the same as before. The old version was not built again to compare |
+| 1 | `reactive-sfc`, without scripts, does not change | **Met.** The source of the framework crates it links did not change and its dependency graph has none of the new packages; only `nana-ui-view-codegen`, which runs at build time, gained a function it does not call. The old version was not built again to compare |
 | 2 | The TS and Rust versions link the same controls | **Met.** The types that implement `ComponentView` are the same in both binaries, and neither has unused controls such as `Select` or `Dialog` |
 | 3 | A new attribute or control needs no change in the script layer | **Met.** With `read_only` listed on `TextInput` for a trial, it could be bound with the script layer untouched. With `Switch` taken out of the table, the template failed to compile with its line and column; put back, it worked at once |
 | 4 | The example runs as it is, with Pinia unchanged | **Met.** Pinia 4.1.1 and Vue 3.5.48 are the packages from npm |
@@ -271,7 +274,7 @@ From an action to a laid-out frame, without GPU painting, 1,000 items in the lis
 
 - Mounting in TS includes 8.6 ms to create the engine and run Vue, Pinia and the page's scripts.
 - Stripped, the TS binary has 15,564,328 bytes and the Rust one 14,286,200: **1.22 MiB** more.
-- Hot reload has two parts. From reload to a laid-out frame alone: 13.6 ms for a template, 54.0 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template and 0.15–0.18 s for a script. That includes compiling and a 50 ms poll, but not the frame that follows.
+- Hot reload has two parts. From reload to a laid-out frame alone: 13.6 ms for a template, 54.0 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
 
 **Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.8 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.
 
@@ -286,4 +289,4 @@ A template that uses something unsupported fails to compile, with its line and c
 | Built-in components | `KeepAlive`, `Teleport`, `Transition`, `Suspense` |
 | Components | Rust components inside a TS template; components registered globally with `app.component()` |
 | Web APIs | `fetch`, `URL`, `AbortController` (these fail at run time) |
-| Development | Source maps for scripts, hot reload of styles |
+| Development | Source maps for scripts |

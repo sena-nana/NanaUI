@@ -111,7 +111,7 @@ impl<'a> Element<'a> {
         if let Some(key) = &self.control.key {
             el = el.key(key.to_string());
         }
-        let known = (inner.controls.classes)(&self.scope.template);
+        let known = inner.classes(&self.scope.template);
         for name in &self.control.classes {
             if let Some((_, class)) = known.iter().find(|(known, _)| **known == **name) {
                 el = el.class(*class);
@@ -132,9 +132,12 @@ impl<'a> Element<'a> {
             }
         }
         if let Some(text) = &self.control.css {
-            match (inner.controls.css)(text) {
-                Some(css) => el = el.css(css),
-                None => self.say("this `style` is newer than this build"),
+            if let Some(class) = inner.inline(&self.scope.template, text) {
+                el = el.class(class);
+            } else if let Some(css) = (inner.controls.css)(text) {
+                el = el.css(css);
+            } else {
+                self.say("this `style` is newer than this build");
             }
         }
         if let Some(slot) = self.control.show.and_then(|at| self.scope.slot(at)) {

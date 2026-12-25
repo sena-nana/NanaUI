@@ -15,13 +15,21 @@ name = "nana_ui_script"
 path = "src/lib.rs"
 doctest = false
 
+[features]
+# Development only: apply edited styles while the application runs. It links
+# the CSS engine, which no shipped application may.
+dev = ["dep:nana-ui-view-codegen", "dep:serde", "dep:serde_json"]
+
 [dependencies]
 nana-ui-core.workspace = true
 nana-ui-runtime.workspace = true
+nana-ui-view-codegen = { workspace = true, optional = true }
 nana-ui-widgets.workspace = true
 # Exact pin: only `src/engine.rs` may name it, and its API moves between
 # minor versions.
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 # rquickjs ships no bindings for these; bindgen makes them, which needs
 # libclang on the machine that builds.

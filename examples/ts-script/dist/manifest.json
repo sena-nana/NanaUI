@@ -8,6 +8,7 @@
     "bar",
     "draft"
    ],
+   "inline": [],
    "controls": [
     {
      "tag": "Column",
@@ -107,6 +108,7 @@
     "item",
     "done"
    ],
+   "inline": [],
    "controls": [
     {
      "tag": "Row",
@@ -163,6 +165,5 @@
     }
    ]
   }
- },
- "inline": []
+ }
 }

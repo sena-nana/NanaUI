@@ -4,6 +4,7 @@
    "css": "",
    "line": 0,
    "classes": [],
+   "inline": [],
    "controls": [
     {
      "tag": "Text",
@@ -18,6 +19,7 @@
    "css": "",
    "line": 0,
    "classes": [],
+   "inline": [],
    "controls": [
     {
      "tag": "Column",
@@ -46,6 +48,7 @@
    "css": "",
    "line": 0,
    "classes": [],
+   "inline": [],
    "controls": [
     {
      "tag": "Column",
@@ -222,6 +225,7 @@
    "css": "",
    "line": 0,
    "classes": [],
+   "inline": [],
    "controls": [
     {
      "tag": "Button",
@@ -242,6 +246,5 @@
     }
    ]
   }
- },
- "inline": []
+ }
 }

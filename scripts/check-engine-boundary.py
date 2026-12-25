@@ -644,6 +644,27 @@ def check_devtools_headless_host_tree() -> list[str]:
     return check_headless_host_tree_output(result.stdout)
 
 
+def check_script_tree_output(output: str) -> list[str]:
+    """Only its `dev` feature may bring the CSS engine into nana-ui-script."""
+    return [
+        f"nana-ui-script without `dev` must not link the CSS engine: {line.strip()}"
+        for line in output.splitlines()
+        if line.split(" ")[0] in CSS_ENGINE_PACKAGES | {"nana-ui-view-codegen"}
+    ]
+
+
+def check_script_tree() -> list[str]:
+    result = subprocess.run(
+        "cargo tree -p nana-ui-script -e normal --locked --prefix none".split(),
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return check_script_tree_output(result.stdout)
+
+
 def check_cargo_commands(source: str, packages: dict, origin: str) -> list[str]:
     failures = []
     source = source.replace("\\\n", " ")
@@ -701,6 +722,7 @@ def main() -> int:
     failures.extend(check_dependency_graph(root_metadata))
     failures.extend(check_reference_only_packages(root_metadata))
     failures.extend(check_devtools_headless_host_tree())
+    failures.extend(check_script_tree())
     packages = {p["name"]: p for p in root_metadata["packages"] if p["id"] in root_metadata["workspace_members"]}
     for package in packages.values():
         crate_root = Path(package["manifest_path"]).parent

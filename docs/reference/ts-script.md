@@ -150,11 +150,14 @@ onMounted(() => todos.load(props.userId))
 
 | 改动 | 动作 |
 | --- | --- |
-| 模板或样式 | 保留 JS 状态，重建这个组件的视图 |
+| 样式里的取值 | 保留 JS 状态和已挂载的元素，原地更新 |
+| 模板，或样式里的类、伪类、`transition`、`@keyframes`、`@container` 条件和 `style="…"` | 保留 JS 状态，重建视图；焦点和滚动位置不保留 |
 | 脚本 | 重建组件实例，按变量名恢复能序列化的 `ref`，其余重置 |
 | Rust | 与现在相同，见[开发期热重载](/reference/hot-reload) |
 
-模板和脚本不运行 `cargo`。**原型里样式要重新运行 `cargo build`**，因为样式在构建期编译；旧引擎里的 `onUnmounted` 在脚本重载时也不会执行。
+三种改动都不运行 `cargo`。脚本重载时，旧引擎里的 `onUnmounted` 不会执行。
+
+样式的热重载在 `nana-ui-script` 的 `dev` feature 后面，它会链接 CSS 引擎，**发布的应用不要打开**；不开时样式只用构建期编译好的。CSS 有错误时，这次保存的改动都不生效，消息里给出文件和行号。下面几种写法在运行时是函数，只能靠构建：`@media`、`@font-face`，以及 `@keyframes` 里的颜色、`filter` 和相对长度的 `transform`。组件用了其中一种，它的样式就停在上一次能用的版本，并提示运行 `cargo build`。
 
 ## 引擎选型
 
@@ -226,7 +229,7 @@ Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波
 
 ## CI 约束
 
-- `check-engine-boundary.py`：除示例外，工作区里的 crate 不得依赖 `nana-ui-script` 或 `rquickjs`。**已加。**
+- `check-engine-boundary.py`：除示例外，工作区里的 crate 不得依赖 `nana-ui-script` 或 `rquickjs`；不开 `dev` 的 `nana-ui-script` 不得链接 CSS 引擎。**已加。**
 - `check-dist-size.py`：`reactive-sfc` 的体积基线不变；新增一个 TS 示例的基线（未加）。
 - 同一页面的 Rust 版和 TS 版，链接的控件集合相同（目前手动核对）。
 - `nana-ui-script` 的源码里不得出现具体控件名；生成的 `controls.d.ts` 随示例提交，变化会出现在评审里。
@@ -244,10 +247,10 @@ npm run dev
 另开一个终端，在仓库根目录运行：
 
 ```bash
-NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
+NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 ```
 
-之后改 `ui/` 里的模板或脚本，窗口会直接更新。`npm run build` 写出随仓库提交的 `dist/`，所以只跑 `cargo build` 不需要 Node。`npm run check` 用 `vue-tsc` 检查类型。
+之后改 `ui/` 里的模板、脚本或样式，窗口会直接更新。`npm run build` 写出随仓库提交的 `dist/`，所以只跑 `cargo build` 不需要 Node。`npm run check` 用 `vue-tsc` 检查类型。
 
 ### 验收结果
 
@@ -255,7 +258,7 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
 
 | # | 要求 | 结果 |
 | --- | --- | --- |
-| 1 | 不用脚本的 `reactive-sfc` 不变 | **通过。** 没有改动任何框架 crate 的源码，它的依赖图里也没有新增的包，编译输入与之前相同。没有另外构建旧版本来比对 |
+| 1 | 不用脚本的 `reactive-sfc` 不变 | **通过。** 它链接的框架 crate 源码没有改动，依赖图里也没有新增的包；只有构建期的 `nana-ui-view-codegen` 多了一个它不调用的函数。没有另外构建旧版本来比对 |
 | 2 | TS 版与 Rust 版链接的控件相同 | **通过。** 两个二进制里实现 `ComponentView` 的类型一致，都没有 `Select`、`Dialog` 等未用到的控件 |
 | 3 | 新属性、新控件不改脚本层 | **通过。** 临时给 `TextInput` 登记 `read_only`，脚本层未改就能绑定；从表里去掉 `Switch`，模板在编译时报出行列，加回后直接可用 |
 | 4 | 示例原样运行，Pinia 不改 | **通过。** Pinia 4.1.1 与 Vue 3.5.48 都是 npm 上的原包 |
@@ -271,7 +274,7 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
 
 - TS 的挂载时间包含创建引擎并执行 Vue、Pinia 和页面脚本的 8.6 ms。
 - 去符号后，TS 版二进制 15,564,328 字节，Rust 版 14,286,200 字节，多 **1.22 MiB**。
-- 热重载分两段。只算重载到布局完成，改模板 13.6 ms，改脚本 54.0 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，含编译和 50 ms 轮询，不含随后的一帧。
+- 热重载分两段。只算重载到布局完成，改模板 13.6 ms，改脚本 54.0 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，改样式约 0.1 秒，含编译和 50 ms 轮询，不含随后的一帧。
 
 **结论：继续用 QuickJS。** 表里的交互都在 60 Hz 的一帧（16.7 ms）以内。最重的是过滤 1,000 项，约为 Rust 的 2.8 倍；这类列表更大时应改用 `shallowRef`，或在 Rust 里过滤。
 
@@ -286,4 +289,4 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
 | 内置组件 | `KeepAlive`、`Teleport`、`Transition`、`Suspense` |
 | 组件 | 在 TS 模板里使用 Rust 组件；用 `app.component()` 全局注册的组件 |
 | Web API | `fetch`、`URL`、`AbortController`（运行时才报错） |
-| 开发 | 脚本的 source map、样式热重载 |
+| 开发 | 脚本的 source map |

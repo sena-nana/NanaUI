@@ -27,6 +27,44 @@ mod engine;
 mod ir;
 mod render;
 mod script;
+#[cfg(feature = "dev")]
+mod styles;
+/// Without `dev`, styles are what the build made of them.
+#[cfg(not(feature = "dev"))]
+mod styles {
+    use nana_ui_runtime::view::Class;
+
+    pub(crate) struct Styles;
+
+    #[derive(Default)]
+    pub(crate) struct Change {
+        pub rebuild: bool,
+        pub apply: Vec<String>,
+        pub warnings: Vec<String>,
+    }
+
+    impl Styles {
+        pub fn built(_: &str) -> Self {
+            Self
+        }
+
+        pub fn classes(&self, _: &str) -> Option<&'static [(&'static str, Class)]> {
+            None
+        }
+
+        pub fn inline(&self, _: &str, _: &str) -> Option<Class> {
+            None
+        }
+
+        pub fn change(&self, _: u32, _: &str) -> Result<Change, String> {
+            Ok(Change::default())
+        }
+
+        pub fn commit(&mut self, _: Change) -> Result<(), String> {
+            Ok(())
+        }
+    }
+}
 mod value;
 
 pub use dev::watch;

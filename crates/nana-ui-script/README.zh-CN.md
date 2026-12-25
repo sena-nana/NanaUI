@@ -18,3 +18,5 @@ let view = script.view();
 ```
 
 `js/compile.mjs` 用应用自己的 `vue` 和 `esbuild` 编译 `.vue` 与 `.ts` 文件；[`nana-ui-script-build`](../nana-ui-script-build) 再为页面用到的控件生成绑定。框架 crate 都不依赖这两个 crate。
+
+`dev` feature 用于开发：打开后，改动的样式和模板、脚本一样在应用运行时生效。它会链接 CSS 引擎，发布时不要打开。

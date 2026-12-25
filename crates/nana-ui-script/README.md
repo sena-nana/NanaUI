@@ -18,3 +18,5 @@ let view = script.view();
 ```
 
 `js/compile.mjs` compiles an application's `.vue` and `.ts` files with the application's own `vue` and `esbuild`; [`nana-ui-script-build`](../nana-ui-script-build) then generates bindings for the controls the pages use. No framework crate depends on either.
+
+The `dev` feature is for development: with it, edited styles are applied while the application runs, as templates and scripts are. It links the CSS engine, so leave it off in what you ship.

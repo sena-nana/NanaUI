@@ -13,9 +13,10 @@ pub use nana_ui_core::{HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule,
 #[cfg(any(test, feature = "test-support"))]
 pub use style::emit_all_style_ops_verification_fn;
 pub use style::{
-    CompiledHotStyles, CompiledInlineStyle, CompiledStyles, CompiledStylesheet, StyleAt,
-    StyleSeverity, StyleWarning, compile_inline, compile_styles, compile_styles_hot,
-    compile_stylesheet,
+    AnimationData, AnimationTrack, CompiledHotStyles, CompiledInlineStyle, CompiledStyles,
+    CompiledStylesheet, StopValue, StyleAt, StyleSeverity, StyleWarning, StylesheetData,
+    TransitionData, TransitionItem, compile_inline, compile_styles, compile_styles_hot,
+    compile_stylesheet, stylesheet_data,
 };
 
 use proc_macro2::{Span, TokenStream};

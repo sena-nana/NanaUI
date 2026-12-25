@@ -13,7 +13,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use nana_ui_runtime::view::{
-    AnyView, IntoView, Signal, Task, dynamic, report_error, signal, spawn_local,
+    AnyView, Class, IntoView, Signal, Task, dynamic, report_error, signal, spawn_local,
 };
 
 use crate::bind::Controls;
@@ -21,6 +21,7 @@ use crate::clock::sleep;
 use crate::engine::{Engine, Entry};
 use crate::ir::{self, Templates};
 use crate::render;
+use crate::styles::{Change, Styles};
 use crate::value::Value;
 
 /// What `js/compile.mjs` wrote.
@@ -30,6 +31,9 @@ pub struct Bundle {
     pub vendor: Cow<'static, str>,
     pub scripts: Cow<'static, str>,
     pub templates: Cow<'static, str>,
+    /// `manifest.json`, for `Script::reload` to see edited styles in. Empty
+    /// in a release build.
+    pub styles: Cow<'static, str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +78,10 @@ impl std::error::Error for ScriptError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reloaded {
     Unchanged,
+    /// Only styles changed (needs the `dev` feature): every component
+    /// instance stayed, and mounted elements too unless what they are built
+    /// with changed, such as a class or a `transition`.
+    Styles,
     /// Only templates changed: every component instance stayed.
     Templates,
     /// The scripts ran again; `ref`s that are data were put back by name.
@@ -123,10 +131,12 @@ impl ScriptBuilder {
         let id = ScriptId(NEXT.fetch_add(1, Ordering::Relaxed));
         let inner = Rc::new(Inner {
             engine: RefCell::new(engine),
+            id,
             epoch: Cell::new(0),
             templates: RefCell::new(templates),
             slots: RefCell::default(),
             version: Cell::new(None),
+            styles: RefCell::new(Styles::built(&self.bundle.styles)),
             bundle: RefCell::new(self.bundle),
             limits: self.limits,
             controls: self.controls,
@@ -214,6 +224,7 @@ impl ScriptId {
 }
 
 pub(crate) struct Inner {
+    id: ScriptId,
     engine: RefCell<Engine>,
     /// Counts engines: a view of an earlier one has nothing to tell this one.
     epoch: Cell<u32>,
@@ -221,6 +232,7 @@ pub(crate) struct Inner {
     pub slots: RefCell<HashMap<u32, Arc<[Signal<Value>]>>>,
     version: Cell<Option<Signal<u64>>>,
     bundle: RefCell<Bundle>,
+    styles: RefCell<Styles>,
     limits: Limits,
     pub controls: Controls,
     capabilities: HashMap<String, Capability>,
@@ -297,6 +309,17 @@ fn boot(
 impl Inner {
     pub fn epoch(&self) -> u32 {
         self.epoch.get()
+    }
+
+    /// The classes of a component's `<style>`.
+    pub fn classes(&self, component: &str) -> &'static [(&'static str, Class)] {
+        let edited = self.styles.borrow().classes(component);
+        edited.unwrap_or_else(|| (self.controls.classes)(component))
+    }
+
+    /// A `style="…"`, if it is one that came with an edit.
+    pub fn inline(&self, component: &str, text: &str) -> Option<Class> {
+        self.styles.borrow().inline(component, text)
     }
 
     /// Call JS and do what it asked for.
@@ -393,8 +416,19 @@ impl Inner {
                 now.templates == bundle.templates,
             )
         };
+        // First, so that a stylesheet with an error changes nothing.
+        let change = self.styles.borrow().change(self.id.0, &bundle.styles);
+        let change: Change = change.map_err(ScriptError)?;
+        for warning in &change.warnings {
+            self.say(Level::Warn, warning);
+        }
         let kept = match (same_scripts, same_templates) {
-            (true, true) => return Ok(Reloaded::Unchanged),
+            (true, true) if change.rebuild => {
+                self.detach();
+                Reloaded::Styles
+            }
+            (true, true) if change.apply.is_empty() => Reloaded::Unchanged,
+            (true, true) => Reloaded::Styles,
             (true, false) => {
                 self.reload_templates(&bundle)?;
                 Reloaded::Templates
@@ -412,8 +446,11 @@ impl Inner {
                 Reloaded::Scripts
             }
         };
+        let rebuild = change.rebuild || !(same_scripts && same_templates);
         *self.bundle.borrow_mut() = bundle;
-        if let Some(version) = self.version.get() {
+        let shown = self.styles.borrow_mut().commit(change);
+        shown.map_err(ScriptError)?;
+        if rebuild && let Some(version) = self.version.get() {
             version.try_update(|version| *version += 1);
         }
         Ok(kept)
@@ -423,9 +460,14 @@ impl Inner {
         let ran = self.engine.borrow().eval("templates.js", &bundle.templates);
         ran.map_err(ScriptError)?;
         let structure = self.call(Entry::Structure, &[]);
-        self.call(Entry::Detach, &[]);
-        self.slots.borrow_mut().clear();
+        self.detach();
         *self.templates.borrow_mut() = ir::templates(&structure);
         Ok(())
+    }
+
+    /// Close every view and keep the component instances for the next ones.
+    fn detach(&self) {
+        self.call(Entry::Detach, &[]);
+        self.slots.borrow_mut().clear();
     }
 }

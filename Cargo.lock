@@ -2806,8 +2806,11 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "nana-ui-core",
  "nana-ui-runtime",
+ "nana-ui-view-codegen",
  "nana-ui-widgets",
  "rquickjs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

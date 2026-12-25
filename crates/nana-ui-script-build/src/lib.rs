@@ -198,7 +198,6 @@ fn event_name(method: &str) -> &str {
 #[derive(Deserialize)]
 struct Manifest {
     components: BTreeMap<String, Component>,
-    inline: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -206,6 +205,8 @@ struct Component {
     css: String,
     line: usize,
     classes: Vec<String>,
+    #[serde(default)]
+    inline: Vec<String>,
     controls: Vec<Used>,
 }
 
@@ -301,11 +302,18 @@ impl Bindings {
             quote!(::std::borrow::Cow::Borrowed(include_str!(#path)))
         };
         let (scripts, templates) = (text("scripts.js"), text("templates.js"));
+        // What a running application compares edited styles with.
+        let styles = if all {
+            text("manifest.json")
+        } else {
+            quote!(::std::borrow::Cow::Borrowed(""))
+        };
         let code = quote! {
             pub const BUNDLE: ::nana_ui_script::Bundle = ::nana_ui_script::Bundle {
                 vendor: ::std::borrow::Cow::Borrowed(""),
                 scripts: #scripts,
                 templates: #templates,
+                styles: #styles,
             };
             #bindings
         };
@@ -546,16 +554,25 @@ fn generate(manifest: &str, all: bool) -> Result<(TokenStream, Vec<String>), Bui
         };
         warnings.extend(sheet.warnings.iter().map(located));
         errors.extend(sheet.errors.iter().map(located));
-        let entries = component.classes.iter().map(|class| {
-            let name = class.replace('-', "_");
-            let name = syn::parse_str::<syn::Ident>(&name)
-                .unwrap_or_else(|_| syn::Ident::new_raw(&name, Span::call_site()));
-            quote!((#class, #module::#name))
-        });
+        // A class only an ignored selector names has no constant.
+        let known = component.classes.iter();
+        let entries = known
+            .filter(|class| sheet.classes.contains(class))
+            .map(|class| {
+                let name = class.replace('-', "_");
+                let name = syn::parse_str::<syn::Ident>(&name)
+                    .unwrap_or_else(|_| syn::Ident::new_raw(&name, Span::call_site()));
+                quote!((#class, #module::#name))
+            });
         classes.push(quote!(#id => &[#(#entries),*],));
         sheets.push(sheet.tokens);
     }
-    let inline = manifest.inline.iter().map(|text| {
+    let inline: BTreeSet<&String> = manifest
+        .components
+        .values()
+        .flat_map(|c| &c.inline)
+        .collect();
+    let inline = inline.into_iter().map(|text| {
         let compiled = nana_ui_view_codegen::compile_inline(text, &runtime);
         warnings.extend(
             compiled
@@ -724,7 +741,7 @@ mod tests {
 
     fn manifest(control: &str) -> String {
         format!(
-            r#"{{"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[{control}]}}}},"inline":[]}}"#
+            r#"{{"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[{control}]}}}}}}"#
         )
     }
 

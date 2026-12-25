@@ -20,6 +20,7 @@ impl Bundle {
             vendor: read("vendor.js").unwrap_or_default().into(),
             scripts: read("scripts.js")?.into(),
             templates: read("templates.js")?.into(),
+            styles: read("manifest.json")?.into(),
         })
     }
 }

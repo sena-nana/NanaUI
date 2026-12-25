@@ -441,7 +441,7 @@ const isRelative = (path) => /^[./]/.test(path) || /^[A-Za-z]:/.test(path);
 
 async function build() {
   const templates = new Map();
-  const manifest = { components: {}, inline: [] };
+  const manifest = { components: {} };
   const vendored = new Set();
 
   const vue = {
@@ -473,9 +473,9 @@ async function build() {
           css,
           line: descriptor.styles[0]?.loc.start.line ?? 0,
           classes: classes.filter((name) => named.includes(name)),
+          inline: [...new Set(template.inline)].sort(),
           controls: template.used,
         };
-        manifest.inline.push(...template.inline);
         const contents = [
           sfc.rewriteDefault(compiled.content, "__sfc", ["typescript"]),
           `__sfc.__nana = ${JSON.stringify(id)};`,
@@ -556,7 +556,6 @@ async function build() {
   });
   files["templates.js"] = js;
   manifest.components = Object.fromEntries(ids.map((id) => [id, manifest.components[id]]));
-  manifest.inline = [...new Set(manifest.inline)].sort();
   files["manifest.json"] = `${JSON.stringify(manifest, null, 1)}\n`;
   return files;
 }
