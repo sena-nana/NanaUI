@@ -37,117 +37,94 @@ macro_rules! words {
 
 nana_ui_view_schema::for_each_word_type!(words);
 
-/// The other types with a `FromScript` of their own, in TypeScript.
-const DATA: &[(&str, &str)] = &[
-    (
-        "BreadcrumbItem",
-        "string | { label: string; tone?: BreadcrumbTone; interactive?: boolean }",
-    ),
-    (
-        "DialogClosePolicy",
-        "{ closeOnEscape?: boolean; closeOnOutside?: boolean; closeDisabled?: boolean }",
-    ),
-    (
-        "DialogSize",
-        "\"compact\" | \"default\" | \"medium\" | \"wide\" | \"workspace\" | number | \
-         `${number}${\"px\" | \"%\" | \"em\" | \"rem\" | \"vw\" | \"vh\"}` | \
-         `min(${number}px, ${number}vw)`",
-    ),
-    ("GpuViewPalette", "{ background?: Color; accent?: Color }"),
-    ("Icon", "string"),
-    (
-        "MediaTimeMapping",
-        "number | { origin?: number; inPoint?: number; rate?: number; outPoint?: number | null }",
-    ),
-    (
-        "MediaTransportIcons",
-        "{ play?: Icon; pause?: Icon; volume?: Icon; volumeMuted?: Icon; fullscreen?: Icon; \
-         fullscreenExit?: Icon; settings?: Icon }",
-    ),
-    (
-        "MenuItemMark",
-        "\"command\" | { check: boolean } | { radio: boolean }",
-    ),
-    ("ModalInitialFocus", "\"surface\" | \"first-action\""),
-    ("RangeMarker", "number | { value: number; label?: string }"),
-    (
-        "RangeTick",
-        "number | { value: number; shape?: RangeTickShape; filled?: boolean; tone?: string; \
-         color?: Color }",
-    ),
-    (
-        "SelectOption",
-        "string | { value: string; label?: string; hint?: string; image?: string; \
-         disabled?: boolean }",
-    ),
-    (
-        "SizePreset",
-        "Size | { value: Size; label?: string; disabled?: boolean }",
-    ),
-    (
-        "TooltipConfig",
-        "{ placement?: TooltipPlacement; delayMs?: number; gap?: number; \
-         viewportPadding?: number; maxWidth?: number; overlayMount?: OverlayMount }",
-    ),
-    (
-        "TreeNode",
-        "{ id: string; label?: string; icon?: Icon; disabled?: boolean; expanded?: boolean; \
-         children?: TreeNode[] }",
-    ),
-    ("TreeSelection", "string | string[] | null"),
+/// Types that are text in JS and have no name there.
+const TEXT: &[&str] = &[
+    "InlineContent",
+    "SemanticColorRole",
+    "TextValue",
+    "TextureSlotName",
 ];
 
-/// What handlers get, in TypeScript.
-const EVENTS: &[(&str, &str)] = &[
-    ("BreadcrumbEvent", "{ index: number }"),
-    ("ColorChanged", "{ value: Color }"),
-    ("ColorSubmitted", "{ value: Color }"),
-    ("CurveChanged", "{ point: number | null; values: number[] }"),
-    ("CurveInput", "{ point: number | null; values: number[] }"),
-    ("DialogToggled", "{ open: boolean }"),
-    (
-        "MediaTransportEvent",
-        "{ type: \"play-pause\" | \"seek-started\" | \"seek-ended\" | \"fullscreen\" | \
-         \"menu-opened\" | \"menu-closed\" } | { type: \"seek\"; position: number } | \
-         { type: \"volume\"; volume: number } | { type: \"mute\"; muted: boolean }",
-    ),
-    ("NumberChanged", "{ value: number }"),
-    ("NumberSubmitted", "{ value: number }"),
-    ("OverlayChanged", "{ open: boolean }"),
-    ("OverlayClosing", "null"),
-    ("PanelResized", "{ width: number }"),
-    ("RangeChanged", "{ value: number }"),
-    ("RangeInput", "{ value: number }"),
-    ("RangeSpanChanged", "{ low: number; high: number }"),
-    (
-        "RangeSpanEntered",
-        "{ thumb: \"low\" | \"high\"; value: number }",
-    ),
-    ("RangeSpanInput", "{ low: number; high: number }"),
-    ("ScrollChanged", "{ offset: { x: number; y: number } }"),
-    ("SelectChanged", "{ value: string }"),
-    ("SelectToggled", "{ open: boolean }"),
-    ("SizeFieldChanged", "{ value: Size }"),
-    ("SizeFieldSubmitted", "{ value: Size }"),
-    (
-        "TabsEvent",
-        "{ type: \"select\" | \"reorder\" | \"close\" | \"transfer\"; value: string }",
-    ),
-    ("TextChanged", "{ value: string }"),
-    ("TextSubmitted", "{ value: string }"),
-    (
-        "ThumbnailPick",
-        "{ type: \"leave\" } | { type: \"hover\"; x: number; y: number } | { type: \"press\"; \
-         x: number; y: number; altKey: boolean; ctrlKey: boolean; metaKey: boolean; \
-         shiftKey: boolean }",
-    ),
-    ("ToggleChanged", "{ checked: boolean }"),
-    (
-        "TreeSelectionRequested",
-        "{ type: \"press\" | \"move\" | \"toggle\" | \"select-all\"; id: string; \
-         toggle: boolean; extend: boolean }",
-    ),
-];
+type Fields = &'static [(&'static str, &'static str)];
+
+/// The JS form of an entry of the tables.
+enum Form {
+    Object {
+        /// In TypeScript, empty for none.
+        short: &'static str,
+        required: Fields,
+        optional: Fields,
+    },
+    /// In TypeScript.
+    ByHand(&'static str),
+}
+
+macro_rules! data {
+    (objects {$(
+        $krate:ident::$ty:ident $(<$of:ty>)? $(($($short:literal |)? $($must:ident: $must_ty:ty),*))? {
+            $($field:ident: $field_ty:ty),* $(; without $($skipped:ident),*)?
+        }
+    )*} by_hand {$($hand_krate:ident::$hand:ident = $($text:literal)+)*}) => {
+        /// The other types with a `FromScript` of their own.
+        const DATA: &[(&str, Form)] = &[
+            $((stringify!($ty), Form::Object {
+                short: concat!($($($short)?)?),
+                required: &[$($((stringify!($must), stringify!($must_ty))),*)?],
+                optional: &[$((stringify!($field), stringify!($field_ty))),*],
+            }),)*
+            $((stringify!($hand), Form::ByHand(concat!($($text),+))),)*
+        ];
+    };
+}
+
+nana_ui_view_schema::for_each_data_type!(data);
+
+macro_rules! events {
+    (objects {$(
+        $krate:ident::$ty:ident {
+            $($field:ident: $field_ty:ty $(=> |$value:ident| $as:expr)?),*
+            $(; without $($skipped:ident),*)?
+        }
+    )*} by_hand {$($hand_krate:ident::$hand:ident = $($text:literal)+)*}) => {
+        /// What handlers get.
+        const EVENTS: &[(&str, Form)] = &[
+            $((stringify!($ty), Form::Object {
+                short: "",
+                required: &[$((stringify!($field), stringify!($field_ty))),*],
+                optional: &[],
+            }),)*
+            $((stringify!($hand), Form::ByHand(concat!($($text),+))),)*
+        ];
+    };
+}
+
+nana_ui_view_schema::for_each_event_type!(events);
+
+impl Form {
+    fn typescript(&self) -> String {
+        let (short, required, optional) = match self {
+            Self::ByHand(text) => return (*text).to_owned(),
+            Self::Object {
+                short,
+                required,
+                optional,
+            } => (short, required.iter(), optional.iter()),
+        };
+        let required = required.map(|(name, ty)| {
+            let null = if bare(ty).starts_with("Option<") {
+                " | null"
+            } else {
+                ""
+            };
+            format!("{}: {}{null}", camel(name), typescript(&parse(ty)))
+        });
+        let optional =
+            optional.map(|(name, ty)| format!("{}?: {}", camel(name), typescript(&parse(ty))));
+        let fields: Vec<_> = required.chain(optional).collect();
+        let or = if short.is_empty() { "" } else { " | " };
+        format!("{short}{or}{{ {} }}", fields.join("; "))
+    }
+}
 
 /// `stringify!` spaces a type as it was written or passed on.
 pub(crate) fn bare(ty: &str) -> String {
@@ -173,7 +150,7 @@ fn data(ty: &Type) -> bool {
         Type::Array(_) => true,
         Type::Slice(items) => data(&items.elem),
         Type::Path(path) => match component::generic(&path.path) {
-            Some((name, _)) if declared(&name).is_some() => true,
+            Some((name, _)) if is_declared(&name) => true,
             Some((name, Some(of))) if ["Arc", "Option", "Vec"].contains(&&*name) => data(&of),
             _ => false,
         },
@@ -181,16 +158,16 @@ fn data(ty: &Type) -> bool {
     }
 }
 
-/// The type `name` of [`WORDS`] or [`DATA`], in TypeScript.
-fn declared(name: &str) -> Option<String> {
-    if let Some((_, ty)) = DATA.iter().find(|(known, _)| *known == name) {
-        return Some((*ty).to_owned());
-    }
-    let (_, variants) = WORDS.iter().find(|(known, _)| *known == name)?;
+fn is_declared(name: &str) -> bool {
+    WORDS.iter().any(|(known, _)| *known == name) || DATA.iter().any(|(known, _)| *known == name)
+}
+
+/// The words of an enum, in TypeScript.
+fn words(variants: &[&str]) -> String {
     let words = variants
         .iter()
         .map(|variant| format!("\"{}\"", kebab(variant)));
-    Some(words.collect::<Vec<_>>().join(" | "))
+    words.collect::<Vec<_>>().join(" | ")
 }
 
 /// `AutoHide` → `auto-hide`.
@@ -241,12 +218,8 @@ fn typescript(ty: &Type) -> String {
             Some((name, Some(of))) if name == "Option" => typescript(&of),
             Some((name, Some(of))) if name == "Vec" => format!("{}[]", typescript(&of)),
             Some((name, Some(of @ Type::Slice(_)))) if name == "Arc" => typescript(&of),
-            Some((name, _)) if declared(&name).is_some() => name,
-            Some((name, _))
-                if ["InlineContent", "SemanticColorRole", "TextureSlotName"].contains(&&*name) =>
-            {
-                "string".into()
-            }
+            Some((name, _)) if is_declared(&name) => name,
+            Some((name, _)) if TEXT.contains(&&*name) => "string".into(),
             _ => component::typescript(ty),
         },
         _ => "any".into(),
@@ -260,25 +233,22 @@ pub(crate) fn declarations(rust: &[RustComponent]) -> String {
          import type { DefineComponent, StyleValue } from \"vue\";\n\n\
          type Control<P> = DefineComponent<P & { class?: unknown; style?: StyleValue }>;\n\
          type Component<P, S> = new () => { $props: P & { key?: PropertyKey }; $slots: S };\n\n\
+         /** A number, which an attribute may write as text: `gap=\"4\"`. */\n\
+         export type Numeric = number | `${number}`;\n\
          /** A CSS colour; events give `#rrggbb`, or `#rrggbbaa` where it is not opaque. */\n\
          export type Color = string;\n\
          /** Width and height. */\n\
          export type Size = [number, number];\n",
     );
-    let named = WORDS
-        .iter()
-        .map(|(name, _)| *name)
-        .chain(DATA.iter().map(|(name, _)| *name));
-    for name in named {
-        let ty = declared(name).unwrap_or_default();
-        _ = writeln!(out, "export type {name} = {ty};");
+    for (name, variants) in WORDS {
+        _ = writeln!(out, "export type {name} = {};", words(variants));
     }
-    for (name, ty) in EVENTS {
-        _ = writeln!(out, "export type {name} = {ty};");
+    for (name, form) in DATA.iter().chain(EVENTS) {
+        _ = writeln!(out, "export type {name} = {};", form.typescript());
     }
     out.push_str("\ndeclare module \"vue\" {\n  export interface GlobalComponents {\n");
     for (tag, _) in LAYOUT {
-        _ = writeln!(out, "    {tag}: Control<{{ gap?: number }}>;");
+        _ = writeln!(out, "    {tag}: Control<{{ gap?: Numeric }}>;");
     }
     _ = writeln!(
         out,
@@ -294,8 +264,23 @@ pub(crate) fn declarations(rust: &[RustComponent]) -> String {
     for component in rust.iter().filter(|c| c.unsupported().is_none()) {
         out.push_str(&component.declaration());
     }
-    out.push_str("  }\n}\n\nexport {};\n");
+    // Vue's own, and what they take here besides.
+    out.push_str(
+        "  }\n  export interface TransitionProps {\n    \
+         /** Milliseconds a moved row of a `<TransitionGroup>` travels for. */\n    \
+         move?: Numeric;\n    \
+         /** Of the `tag` of a `<TransitionGroup>`. */\n    \
+         gap?: Numeric;\n  }\n}\n\nexport {};\n",
+    );
     out
+}
+
+/// What an attribute of the type takes, given that it may be text.
+fn attribute(typescript: String) -> String {
+    match &*typescript {
+        "number" => "Numeric".into(),
+        _ => typescript,
+    }
 }
 
 /// The attributes, events and `v-model` of `control`, by their names in JS.
@@ -305,13 +290,13 @@ fn properties(control: &Control) -> BTreeMap<String, String> {
         let ty = match *kind {
             "text" => "string",
             "expr" => "number | string",
-            _ => "number",
+            _ => "Numeric",
         };
         props.insert(camel(name), ty.to_owned());
     }
     let fields = control.fields.iter();
     for (name, ty) in fields.filter(|(_, ty)| !is_one_of(NOT_FROM_JS, ty)) {
-        props.insert(camel(name), typescript(&parse(ty)));
+        props.insert(camel(name), attribute(typescript(&parse(ty))));
     }
     for (on, event, with) in control.events() {
         if with && NOT_TO_JS.contains(&event) {
@@ -331,7 +316,14 @@ fn properties(control: &Control) -> BTreeMap<String, String> {
         let ty = ty.map_or_else(|| "any".into(), |(_, ty)| typescript(&parse(ty)));
         let update = format!("(value: {ty}) => void");
         props.insert("\"onUpdate:modelValue\"".into(), update);
-        props.insert("modelValue".into(), ty);
+        // A field shows the number that `v-model.number` makes of its text.
+        let shown = match &*ty {
+            "string" => "string | number".into(),
+            _ => attribute(ty),
+        };
+        props.insert("modelValue".into(), shown);
+        let modifiers = "{ trim?: true; number?: true; lazy?: true }";
+        props.insert("modelModifiers".into(), modifiers.into());
     }
     props
 }

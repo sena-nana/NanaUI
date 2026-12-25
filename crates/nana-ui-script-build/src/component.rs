@@ -42,6 +42,8 @@ enum Kind {
     Event(Option<Type>),
     /// `impl IntoView` or `AnyView`; or an `Option<AnyView>`.
     Slot { option: bool },
+    /// `impl Fn(T) -> V` of a view, or without `T`: filled at every call.
+    Scoped(Option<Type>),
     /// Why a script cannot give it.
     Unsupported(String),
 }
@@ -195,7 +197,14 @@ fn kind(ty: &Type, item: &ItemFn) -> Kind {
         if let PathArguments::Parenthesized(call) = &last.arguments {
             let silent = matches!(&call.output, ReturnType::Default)
                 || matches!(&call.output, ReturnType::Type(_, ty) if tokens(ty) == "()");
+            let shown = match &call.output {
+                ReturnType::Type(_, output) => {
+                    matches!(kind(output, item), Kind::Slot { option: false })
+                }
+                ReturnType::Default => false,
+            };
             return match call.inputs.len() {
+                0 | 1 if shown => Kind::Scoped(call.inputs.first().cloned()),
                 _ if !silent => unsupported(": a handler of a script returns nothing to Rust"),
                 0 => Kind::Event(None),
                 1 => Kind::Event(call.inputs.first().cloned()),
@@ -226,12 +235,16 @@ fn is_option(ty: &Type) -> bool {
 }
 
 impl Parameter {
+    fn is_slot(&self) -> bool {
+        matches!(self.kind, Kind::Slot { .. } | Kind::Scoped(_))
+    }
+
     /// Whether a template may leave it out.
     fn optional(&self) -> bool {
         self.default
             || match &self.kind {
                 Kind::Once { ty, .. } | Kind::Bound(ty) => is_option(ty),
-                Kind::Event(_) | Kind::Slot { .. } => true,
+                Kind::Event(_) | Kind::Slot { .. } | Kind::Scoped(_) => true,
                 Kind::Unsupported(_) => false,
             }
     }
@@ -254,7 +267,7 @@ impl RustComponent {
 
     fn slot(&self, name: &str) -> bool {
         let mut parameters = self.parameters.iter();
-        parameters.any(|p| p.name == name && matches!(p.kind, Kind::Slot { .. }))
+        parameters.any(|p| p.name == name && p.is_slot())
     }
 
     /// What is wrong with a use of it.
@@ -301,6 +314,15 @@ impl RustComponent {
                 wrong.push(format!("{at}: <{tag}> has no slot `{name}`"));
             }
         }
+        for (name, at) in &used.scoped {
+            let passes =
+                |p: &&Parameter| p.name == *name && matches!(p.kind, Kind::Scoped(Some(_)));
+            if self.slot(name) && self.parameters.iter().find(passes).is_none() {
+                wrong.push(format!(
+                    "{at}: the slot `{name}` of <{tag}> passes nothing to the template"
+                ));
+            }
+        }
         if (used.text || used.children) && !self.slot("children") {
             wrong.push(format!("{}: <{tag}> has no children", used.loc));
         }
@@ -336,7 +358,7 @@ impl RustComponent {
         let bound = names(&|p| matches!(p.kind, Kind::Bound(_)));
         let needed = names(&|p| matches!(p.kind, Kind::Bound(_)) && !p.optional());
         let events = names(&|p| matches!(p.kind, Kind::Event(_)));
-        let slots = names(&|p| matches!(p.kind, Kind::Slot { .. }));
+        let slots = names(&Parameter::is_slot);
         let setters = self.parameters.iter().filter_map(|parameter| {
             let (name, ident) = (&parameter.name, &parameter.ident);
             // The default is written beside the function; `#[component]`
@@ -366,6 +388,14 @@ impl RustComponent {
                         quote!({ #send move || send(::nana_ui_script::Value::Null) })
                     }
                 }
+                Kind::Scoped(Some(_)) => quote!({
+                    let slot = c.scoped(#name);
+                    move |given| slot(given.into())
+                }),
+                Kind::Scoped(None) => quote!({
+                    let slot = c.scoped(#name);
+                    move || slot(::nana_ui_script::Value::Null)
+                }),
                 Kind::Slot { option: true } if parameter.default => {
                     quote!(c.slot(#name).or_else(|| #default))
                 }
@@ -422,12 +452,16 @@ impl RustComponent {
                         _ = write!(props, "on{name}?: ({event}) => void; ");
                     }
                 }
-                Kind::Slot { .. } => {
+                Kind::Slot { .. } | Kind::Scoped(_) => {
                     let name = match &*parameter.name {
                         "children" => "default",
                         _ => &name,
                     };
-                    _ = write!(slots, "{name}?: () => unknown; ");
+                    let given = match &parameter.kind {
+                        Kind::Scoped(Some(ty)) => format!("props: {}", typescript(ty)),
+                        _ => String::new(),
+                    };
+                    _ = write!(slots, "{name}?: ({given}) => unknown; ");
                 }
                 Kind::Unsupported(_) => {}
             }

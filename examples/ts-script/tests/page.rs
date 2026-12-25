@@ -14,12 +14,16 @@ use nana_ui::runtime::{
 };
 use nana_ui_script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder};
 
+#[path = "page/built.rs"]
+mod built;
 #[path = "page/data.rs"]
 mod data;
 #[path = "page/vue.rs"]
 mod vue;
 #[path = "page/web.rs"]
 mod web;
+#[path = "page/widgets.rs"]
+mod widgets;
 mod parts {
     include!(concat!(env!("OUT_DIR"), "/test_script.rs"));
 }
@@ -30,6 +34,7 @@ struct Stage {
     script: Script,
     said: Rc<RefCell<Vec<(Level, String)>>>,
     _view: MountedView,
+    began: Instant,
 }
 
 impl Stage {
@@ -52,6 +57,7 @@ impl Stage {
             script,
             said,
             _view: view,
+            began: Instant::now(),
         };
         stage.settle();
         stage
@@ -129,6 +135,17 @@ impl Stage {
             })
             .unwrap();
         self.settle();
+    }
+
+    /// Frames for as long as `ms`, with animations.
+    fn wait(&mut self, ms: u64) {
+        let until = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+            let now = self.began.elapsed();
+            self.document.context_mut().advance_animations(now);
+            self.settle();
+        }
     }
 
     fn errors(&self) -> Vec<String> {

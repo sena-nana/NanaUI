@@ -3,7 +3,7 @@
 import { AbortSignal } from "./abort.js";
 import { decode, encode } from "./encoding.js";
 import { URL, URLSearchParams } from "./url.js";
-import { FETCH, ask } from "../runtime.js";
+import { FETCH, ask } from "../outbox.js";
 
 const byteString = (value) => {
   const text = `${value}`;

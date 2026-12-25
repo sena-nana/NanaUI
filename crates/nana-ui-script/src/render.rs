@@ -2,19 +2,21 @@
 //! functions only.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use nana_ui_runtime::view::{
-    AnyView, IntoView, Signal, computed, dynamic, each, on_cleanup, on_mount, signal,
+    AnyView, IntoView, Presence, Signal, Transition, computed, dynamic, each, on_cleanup, on_mount,
+    signal,
 };
 use nana_ui_widgets::view::each_virtual;
 
 use crate::bind::Element;
 use crate::engine::Entry;
-use crate::ir::{Control, Node, Source, Window, WindowOf};
+use crate::ir::{Control, Motion, Node, Source, Window, WindowOf};
 use crate::script::{Level, ScriptId};
 use crate::value::Value;
 
-/// `v-if` slots count drops above this (`BRANCHES` in `js/runtime.js`).
+/// `v-if` slots count drops above this (`BRANCHES` in `js/scopes.js`).
 const BRANCHES: u64 = 4096;
 
 /// One open block: what its nodes read their slots from.
@@ -91,10 +93,24 @@ pub(crate) fn build(scope: &Scope, nodes: &[Node]) -> Vec<AnyView> {
     for node in nodes {
         match node {
             Node::Open { site } => views.extend(scope.open(*site, Value::Null)),
-            Node::Choice { slot, sites } => views.push(choice(scope, *slot, sites.clone())),
-            Node::Rows { slot, site, window } => {
-                views.push(rows(scope, *slot, *site, window.as_ref()))
-            }
+            Node::Choice {
+                slot,
+                sites,
+                keep,
+                motion,
+            } => views.push(choice(scope, *slot, sites, *keep, motion.as_deref())),
+            Node::Rows {
+                slot,
+                site,
+                window,
+                motion,
+            } => views.push(rows(
+                scope,
+                *slot,
+                *site,
+                window.as_ref(),
+                motion.as_deref(),
+            )),
             Node::Control(control) => views.extend(element(scope, control)),
         }
     }
@@ -175,22 +191,129 @@ impl Scope {
     }
 }
 
-fn choice(scope: &Scope, slot: u32, sites: Vec<u32>) -> AnyView {
+/// What a slot of a Rust component holds. `given` reaches the template as
+/// the slot's properties.
+pub(crate) fn slotted(scope: &Scope, nodes: &[Node], given: Value) -> Vec<AnyView> {
+    match nodes {
+        [Node::Open { site }] => scope.open(*site, given),
+        nodes => build(scope, nodes),
+    }
+}
+
+/// `classes` of the template's own style, as Vue's transitions name them,
+/// else one of the framework's.
+fn transition(scope: &Scope, motion: &Motion) -> Transition {
+    let ms = |ms: f64| Duration::from_secs_f64(ms.clamp(0.0, 1e9) / 1000.0);
+    let known = scope.script.get().map(|inner| {
+        let known = inner.classes(&scope.template);
+        let class = |part: &str| {
+            let is = |name: &str| name.strip_prefix(&*motion.name) == Some(part);
+            known.iter().find(|(name, _)| is(name)).map(|(_, c)| *c)
+        };
+        let half =
+            |state: &str, active: &str| Some(Presence::of_classes(class(state)?, class(active)));
+        let moving = class("-move").map(|class| Presence::of_classes(class, Some(class)));
+        let found = [
+            half("-enter-from", "-enter-active"),
+            half("-leave-to", "-leave-active"),
+        ];
+        (found, moving)
+    });
+    let (found, moving) = known.unwrap_or_default();
+    let mut made = Transition::new();
+    let [enter, leave] = match found {
+        [None, None] => {
+            let time = Duration::from_millis(150);
+            let far = 12.0;
+            let half = Presence::new(time).opacity(0.0);
+            let half = match &*motion.name {
+                "slide-up" => half.translate(0.0, far),
+                "slide-down" => half.translate(0.0, -far),
+                "slide-left" => half.translate(far, 0.0),
+                "slide-right" => half.translate(-far, 0.0),
+                "scale" => half.scale(0.95),
+                _ => half,
+            };
+            [Some(half), Some(half)]
+        }
+        found => found,
+    };
+    let timed = |half: Option<Presence>, own: Option<f64>| {
+        half.map(|half| own.map_or(half, |own| half.lasting(ms(own))))
+    };
+    let (enter, leave) = (timed(enter, motion.enter), timed(leave, motion.leave));
+    if let Some(enter) = enter {
+        made = made.enter(enter);
+    }
+    if let Some(leave) = leave {
+        made = made.leave(leave);
+    }
+    let still = |half: Option<Presence>| half.is_some_and(|half| !half.plays());
+    if (still(enter) || still(leave))
+        && motion.enter != Some(0.0)
+        && motion.leave != Some(0.0)
+        && let Some(inner) = scope.script.get()
+    {
+        let (at, name) = (&motion.at, &motion.name);
+        let what = format!(
+            "{at}: \"{name}\" shows nothing: it takes an opacity or a transform in \
+             .{name}-enter-from and a `transition` of it in .{name}-enter-active"
+        );
+        inner.say(Level::Warn, &what);
+    }
+    let moves = motion.moves.map(ms);
+    match moves.or(moving.map(|moving| moving.duration())) {
+        Some(moves) if !moves.is_zero() => made.moves(moves),
+        _ => made,
+    }
+}
+
+fn choice(
+    scope: &Scope,
+    slot: u32,
+    sites: &[u32],
+    keep: Option<usize>,
+    motion: Option<&Motion>,
+) -> AnyView {
     let Some(shown) = scope.slot(slot) else {
         return ().into_any();
     };
     let scope = scope.clone();
     // A `<slot>` whose content cannot become another.
-    if let (true, [site]) = (shown.with_untracked(|v| *v == Value::Null), &*sites) {
-        return scope.open(*site, Value::Null).into_any();
+    if let Value::Bool(there) = shown.with_untracked(Value::clone) {
+        let site = sites.first().filter(|_| there);
+        return site.map_or_else(
+            || ().into_any(),
+            |site| scope.open(*site, Value::Null).into_any(),
+        );
     }
-    let shown = move || shown.with(|value| value.as_f64().unwrap_or(0.0) as u64);
-    dynamic(shown, move |shown: &u64| {
-        let branch = (*shown % BRANCHES) as usize;
-        let site = branch.checked_sub(1).and_then(|at| sites.get(at));
-        site.map_or_else(Vec::new, |site| scope.open(*site, Value::Null))
-    })
-    .into_any()
+    let number = |value: &Value| value.as_f64().unwrap_or(0.0) as u64;
+    // With what is kept, the numbers that are not any more come after it.
+    let first = move |value: &Value| match value {
+        Value::List(all) => all.first().map_or(0, number),
+        value => number(value),
+    };
+    let transition = motion.map(|motion| transition(&scope, motion));
+    let sites: Box<[u32]> = sites.into();
+    let mut view = dynamic(
+        move || shown.with(first),
+        move |shown: &u64| {
+            let branch = (*shown % BRANCHES) as usize;
+            let site = branch.checked_sub(1).and_then(|at| sites.get(at));
+            site.map_or_else(Vec::new, |site| scope.open(*site, Value::Null))
+        },
+    );
+    if let Some(keep) = keep {
+        let dropped = move |key: &u64| {
+            shown
+                .with_untracked(|value| value.items().iter().skip(1).any(|one| number(one) == *key))
+        };
+        view = view.keep_alive_if(move |key| !dropped(key)).max(keep);
+    }
+    if let Some(transition) = transition {
+        view = view.transition(transition);
+    }
+    view.into_any()
 }
 
 /// A `v-for` key: a JS number or string.
@@ -217,7 +340,13 @@ impl Key {
     }
 }
 
-fn rows(scope: &Scope, slot: u32, site: u32, window: Option<&WindowOf>) -> AnyView {
+fn rows(
+    scope: &Scope,
+    slot: u32,
+    site: u32,
+    window: Option<&WindowOf>,
+    motion: Option<&Motion>,
+) -> AnyView {
     let Some(keys) = scope.slot(slot) else {
         return ().into_any();
     };
@@ -230,7 +359,11 @@ fn rows(scope: &Scope, slot: u32, site: u32, window: Option<&WindowOf>) -> AnyVi
     let open = scope.clone();
     let row = move |key: Key| open.open(site, key.value());
     let Some(attrs) = window else {
-        return each(keys, Key::clone, row).into_any();
+        let list = each(keys, Key::clone, row);
+        return match motion {
+            Some(motion) => list.transition(transition(scope, motion)).into_any(),
+            None => list.into_any(),
+        };
     };
     let list = move |window: &Window| {
         let mut list = each_virtual(keys, Key::clone, window.row_height, row.clone());

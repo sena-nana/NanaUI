@@ -206,16 +206,34 @@ impl Component {
         }
     }
 
+    /// [`Self::slot`] for a slot the component fills again and again, each
+    /// time with a value: `<template #row="…">`.
+    pub fn scoped(&self, name: &'static str) -> impl Fn(Value) -> AnyView + Send + Sync + 'static {
+        let (scope, control) = (self.scope.clone(), Arc::clone(&self.control));
+        move |given| {
+            let this = Self {
+                scope: scope.clone(),
+                control: Arc::clone(&control),
+            };
+            let view = this.filled(name, given);
+            view.unwrap_or_else(|| ().into_any())
+        }
+    }
+
     /// What the template puts into the slot `name`; `children` is what is
     /// between the component's tags.
     pub fn slot(&self, name: &str) -> Option<AnyView> {
+        self.filled(name, Value::Null)
+    }
+
+    fn filled(&self, name: &str, given: Value) -> Option<AnyView> {
         let control = &*self.control;
         if name != "children" {
             let (_, content) = control.slots.iter().find(|(slot, _)| &**slot == name)?;
-            return Some(render::build(&self.scope, content).into_any());
+            return Some(render::slotted(&self.scope, content, given).into_any());
         }
         if !control.children.is_empty() {
-            return Some(render::build(&self.scope, &control.children).into_any());
+            return Some(render::slotted(&self.scope, &control.children, given).into_any());
         }
         let text = control.attrs.iter().find(|attr| &*attr.name == "$text")?;
         let text = Control {

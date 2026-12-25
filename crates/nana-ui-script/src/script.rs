@@ -10,13 +10,13 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use nana_ui_core::{Icon, LayoutStyle};
+use nana_ui_core::{Icon, LayoutStyle, LengthSpec};
 use nana_ui_platform::SharedFetchHost;
 use nana_ui_runtime::view::{
-    AfterFlush, AnyView, Class, IntoView, NodeRef, Signal, Task, dynamic, report_error, signal,
-    spawn_local,
+    AfterFlush, AnyView, Class, IntoView, NodeRef, Signal, Task, column, dynamic, node_ref,
+    report_error, signal, spawn_local,
 };
 
 use crate::after::Due;
@@ -178,6 +178,7 @@ impl ScriptBuilder {
             after: Cell::new(None),
             due: RefCell::default(),
             nodes: RefCell::default(),
+            body: Cell::new(None),
             calls: Cell::new(0),
         });
         SCRIPTS.with(|scripts| scripts.borrow_mut().insert(id, Rc::clone(&inner)));
@@ -209,11 +210,15 @@ impl Script {
     pub fn view(&self) -> AnyView {
         let id = self.id;
         let version = signal(0_u64);
+        let body = node_ref();
         if let Some(inner) = id.get() {
             inner.version.set(Some(version));
+            inner.body.set(Some(body));
         }
-        dynamic(version, move |_| render::root(id))
-            .grow()
+        column()
+            .css_with(fill)
+            .node_ref(body)
+            .children(dynamic(version, move |_| render::root(id)))
             .into_any()
     }
 
@@ -233,6 +238,14 @@ impl Script {
     pub(crate) fn id(&self) -> ScriptId {
         self.id
     }
+}
+
+/// Take the space the host gives, all of it.
+fn fill(layout: &mut LayoutStyle) {
+    layout.flex_grow = Some(1.0);
+    layout.flex_shrink = Some(1.0);
+    layout.flex_basis = Some(LengthSpec::Px(0.0));
+    layout.min_height = Some(LengthSpec::Px(0.0));
 }
 
 impl Drop for Script {
@@ -282,13 +295,16 @@ pub(crate) struct Inner {
     pub due: RefCell<Vec<Due>>,
     /// Controls with a template ref, by their block and its number there.
     pub nodes: RefCell<HashMap<(u32, u32), NodeRef>>,
+    /// The element the whole view is in: `<Teleport to="body">`.
+    pub body: Cell<Option<NodeRef>>,
     calls: Cell<u64>,
 }
 
 /// What a pending future tells JS.
 enum Done {
     Call(Result<Value, String>),
-    Timer,
+    /// Due then.
+    Timer(Instant),
 }
 
 type Pending = Pin<Box<dyn Future<Output = Done>>>;
@@ -320,10 +336,15 @@ impl Future for Driver {
                 }
             }
         }
+        // After a long frame several timers may be due.
+        done.sort_by_key(|(_, done)| match done {
+            Done::Timer(due) => Some(*due),
+            Done::Call(_) => None,
+        });
         for (id, result) in done {
             let id = id.into();
             match result {
-                Done::Timer => inner.call(Entry::Timer, &[id]),
+                Done::Timer(_) => inner.call(Entry::Timer, &[id]),
                 Done::Call(Ok(value)) => inner.call(Entry::Settle, &[id, true.into(), value]),
                 Done::Call(Err(error)) => {
                     inner.call(Entry::Settle, &[id, false.into(), error.into()])
@@ -430,7 +451,7 @@ impl Inner {
         }
     }
 
-    /// The outbox of `js/runtime.js`: entries of a kind and three parts.
+    /// The outbox of `js/outbox.js`: entries of a kind and three parts.
     pub fn apply(&self, said: Vec<Value>) {
         for [kind, first, second, third] in said.as_chunks::<4>().0 {
             match kind.index() {
@@ -450,9 +471,10 @@ impl Inner {
                     let wait = Duration::from_secs_f64(
                         second.as_f64().unwrap_or(0.0).clamp(0.0, 1e12) / 1000.0,
                     );
+                    let due = Instant::now() + wait;
                     self.pend(first, async move {
                         sleep(wait).await;
-                        Done::Timer
+                        Done::Timer(due)
                     });
                 }
                 Some(3) => {

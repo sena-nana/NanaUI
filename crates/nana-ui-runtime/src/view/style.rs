@@ -1455,6 +1455,23 @@ impl Class {
     pub const fn new(sheet: &'static Sheet, index: u16) -> Self {
         Self { sheet, index }
     }
+
+    /// The style and the transitions of an element with this class only.
+    #[track_caller]
+    pub(crate) fn alone(self) -> (Arc<LayoutStyle>, &'static [Implicit]) {
+        let (site, animate) = resolve(self.sheet, &[], &[self], &[]);
+        let base = Arc::new(LayoutStyle::default());
+        let sheets = site.hot.iter().map(|part| {
+            let signal = part.view.and_then(super::hot::hot_styles_signal)?;
+            signal.get_untracked()
+        });
+        let sheets: Vec<_> = sheets.collect();
+        if sheets.iter().any(Option::is_some) {
+            let at = Location::caller();
+            return (site.hot(&base, 0, &sheets, None, None, at).0, animate);
+        }
+        (site.compose(&base, 0), animate)
+    }
 }
 
 /// Single table for bindable inline/reactive layout properties shared between
@@ -2099,7 +2116,8 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
         self.class_at(class, Location::caller())
     }
 
-    /// `class` while `condition` holds (Vue's `:class="{ done: … }"`).
+    /// `class` while `condition` holds (Vue's `:class="{ done: … }"`). Given
+    /// more than once, a class applies while any of its conditions holds.
     #[track_caller]
     pub fn class_when(self, class: Class, condition: impl IntoProp<bool>) -> Self {
         self.class_when_at(class, condition.into_source(), Location::caller())
@@ -2132,8 +2150,19 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
         at: &'static Location<'static>,
     ) -> Self {
         self.with_classes(class, at, move |classes| {
-            if classes.conditional.len() < MAX_CONDITIONAL_CLASSES {
+            let mut known = classes.conditional.iter_mut();
+            if let Some((_, before)) = known.find(|(known, _)| *known == class) {
+                let first = std::mem::replace(before, PropSource::Const(false));
+                // Both are read, so that both are watched.
+                *before = PropSource::Dyn(Box::new(move || first.get() | condition.get()));
+            } else if classes.conditional.len() < MAX_CONDITIONAL_CLASSES {
                 classes.conditional.push((class, condition));
+            } else {
+                nana_diagnostics::fault!(
+                    nana_diagnostics::framework::runtime::VIEW_CONDITIONAL_CLASS_DROPPED,
+                    limit = MAX_CONDITIONAL_CLASSES as u64;
+                    "a conditional class given at {at} never applies"
+                );
             }
         })
     }

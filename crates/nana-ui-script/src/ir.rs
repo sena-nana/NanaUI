@@ -15,17 +15,32 @@ pub(crate) enum Node {
     Choice {
         slot: u32,
         sites: Vec<u32>,
+        /// `<KeepAlive>`: how many stay besides the one shown.
+        keep: Option<usize>,
+        motion: Option<Arc<Motion>>,
     },
     /// `v-for`: the slot holds the keys.
     Rows {
         slot: u32,
         site: u32,
         window: Option<WindowOf>,
+        motion: Option<Arc<Motion>>,
     },
     /// A component, or what is under `v-once`.
     Open {
         site: u32,
     },
+}
+
+/// A `<Transition>` or `<TransitionGroup>`. Durations are in milliseconds;
+/// those left out are the stylesheet's.
+pub(crate) struct Motion {
+    pub name: Arc<str>,
+    pub enter: Option<f64>,
+    pub leave: Option<f64>,
+    pub moves: Option<f64>,
+    /// Where it is, for what is wrong with it.
+    pub at: Arc<str>,
 }
 
 /// `<Virtual>`'s attributes, by name.
@@ -54,13 +69,15 @@ pub(crate) struct Control {
     pub model: Option<(u32, u32)>,
     pub classes: Vec<Arc<str>>,
     pub class_slot: Option<u32>,
+    /// The names its text may have; `None`: any.
+    pub class_names: Option<Vec<Arc<str>>>,
     pub css: Option<Arc<str>>,
     /// `:style`.
     pub style_slot: Option<u32>,
     pub show: Option<u32>,
     /// The number of its template ref in the block.
     pub reference: Option<u32>,
-    /// What objects and the parent give it: see `given` in `js/runtime.js`.
+    /// What objects and the parent give it: see `given` in `js/components.js`.
     pub spread: Option<u32>,
     pub children: Arc<[Node]>,
     /// `<template #name>` of a Rust component.
@@ -139,6 +156,8 @@ fn node(value: &Value) -> Option<Node> {
                 .iter()
                 .filter_map(Value::index)
                 .collect(),
+            keep: value.get("keep").as_f64().map(|keep| keep as usize),
+            motion: motion(value.get("tr")),
         },
         "$for" => Node::Rows {
             slot: slot()?,
@@ -152,12 +171,24 @@ fn node(value: &Value) -> Option<Node> {
                 ),
                 _ => None,
             },
+            motion: motion(value.get("tr")),
         },
         "$open" => Node::Open {
             site: value.get("s").index()?,
         },
         _ => Node::Control(Arc::new(control(tag, value))),
     })
+}
+
+fn motion(value: &Value) -> Option<Arc<Motion>> {
+    let ms = |name: &str| value.get(name).as_f64();
+    Some(Arc::new(Motion {
+        name: text(value.get("n"))?,
+        enter: ms("enter"),
+        leave: ms("leave"),
+        moves: ms("move"),
+        at: text(value.get("at")).unwrap_or_default(),
+    }))
 }
 
 /// A literal and a slot, one of them left out.
@@ -194,6 +225,13 @@ impl Window {
             measured: flag("measured"),
             grow: flag("grow"),
         }
+    }
+}
+
+fn names(value: &Value) -> Option<Vec<Arc<str>>> {
+    match value {
+        Value::List(names) => Some(names.iter().filter_map(text).collect()),
+        _ => None,
     }
 }
 
@@ -235,6 +273,7 @@ fn control(tag: Arc<str>, value: &Value) -> Control {
         model: pair(value.get("m")).and_then(|(slot, handler)| Some((slot.index()?, handler))),
         classes: value.get("k").items().iter().filter_map(text).collect(),
         class_slot: value.get("kd").index(),
+        class_names: names(value.get("kn")),
         css: text(value.get("y")),
         style_slot: value.get("yd").index(),
         show: value.get("v").index(),

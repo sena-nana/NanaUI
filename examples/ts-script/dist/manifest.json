@@ -21,7 +21,7 @@
        "App.vue:22:11"
       ]
      ],
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -144,7 +144,7 @@
        "TodoItem.vue:9:21"
       ]
      ],
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -197,12 +197,23 @@
   }
  },
  "given": {
-  "attrs": [
-   "todo"
-  ],
-  "events": [
-   "remove",
-   "select"
-  ]
+  "parent": {
+   "attrs": [
+    "todo"
+   ],
+   "events": [
+    "remove",
+    "select"
+   ]
+  },
+  "object": {
+   "attrs": [
+    "todo"
+   ],
+   "events": [
+    "remove",
+    "select"
+   ]
+  }
  }
 }

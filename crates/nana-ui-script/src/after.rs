@@ -10,7 +10,7 @@ use crate::engine::Entry;
 use crate::script::{Inner, Level, ScriptId};
 use crate::value::Value;
 
-/// `COMMAND` and `TICK` of `js/runtime.js`, in the order they were asked.
+/// `COMMAND` and `TICK` of `js/outbox.js`, in the order they were asked.
 pub(crate) enum Due {
     Tick,
     /// The block, its template ref, and the name with what follows it.

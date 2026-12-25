@@ -21,6 +21,14 @@ fn main() {
     {
         panic!("{error}");
     }
+    if let Err(error) = nana_ui_script_build::Bindings::new("tests/dist/built")
+        .output("built_script.rs")
+        .components("tests/page/widgets.rs", "crate::widgets")
+        .all(false)
+        .build()
+    {
+        panic!("{error}");
+    }
     // The same page with Rust scripts, to compare with.
     if let Err(error) = nana_ui_sfc::Compiler::new("::nana_ui::runtime").build("twin") {
         panic!("{error}");

@@ -29,6 +29,7 @@ mod style;
 mod types;
 
 use component::RustComponent;
+use nana_ui_view_schema::camel;
 use types::{NOT_FROM_JS, NOT_TO_JS, declarations, is_data, is_one_of, spelled};
 
 /// One control of the table.
@@ -136,6 +137,14 @@ impl Control {
     }
 }
 
+/// What Vue's built-in components in `js/builtin` are made of, and the
+/// functions of `nana_ui_script::builtin` that build it.
+const BUILTIN: &[(&str, &str)] = &[
+    ("nana:teleport", "teleport"),
+    ("nana:suspense", "suspense_of"),
+    ("nana:error-boundary", "error_boundary_of"),
+];
+
 /// `on_activate` is `@click` everywhere; the rest keep their names.
 fn event_name(method: &str) -> &str {
     match method {
@@ -155,12 +164,35 @@ struct Manifest {
     style: style::Computed,
 }
 
-/// What reaches elements by other ways than being written on them: with
-/// `v-bind="object"`, and from a component's parent to its root element.
+/// What reaches elements by other ways than being written on them: from a
+/// component's parent to its root element, and with `v-bind="object"`.
 #[derive(Deserialize, Default)]
 struct Given {
+    parent: Names,
+    object: Names,
+}
+
+#[derive(Deserialize, Default)]
+struct Names {
     attrs: Vec<String>,
     events: Vec<String>,
+}
+
+/// Which names of [`Given`] an element may have, too.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Open {
+    Parent,
+    Object,
+}
+
+impl Given {
+    fn of(&self, open: Option<Open>) -> Option<&Names> {
+        Some(match open? {
+            Open::Parent => &self.parent,
+            Open::Object => &self.object,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -184,12 +216,13 @@ struct Used {
     #[serde(default)]
     children: bool,
     model: Option<String>,
-    /// Whether it may have what [`Given`] names, too.
-    #[serde(default)]
-    open: bool,
+    open: Option<Open>,
     /// `<template #name>` inside it.
     #[serde(default)]
     slots: Vec<(String, String)>,
+    /// Those of them, and `children`, that take properties.
+    #[serde(default)]
+    scoped: Vec<(String, String)>,
     /// `class`, `style` and `v-show`.
     #[serde(default)]
     outer: Vec<(String, String)>,
@@ -205,7 +238,9 @@ impl Used {
     /// Whether attribute `name` is there, or may be by the time it runs.
     fn may_have(&self, name: &str, given: &Given) -> bool {
         self.attrs.iter().any(|(attr, _)| attr == name)
-            || (self.open && given.attrs.iter().any(|attr| attr == name))
+            || given
+                .of(self.open)
+                .is_some_and(|given| given.attrs.iter().any(|attr| attr == name))
     }
 }
 
@@ -213,6 +248,8 @@ impl Used {
 #[derive(Default, Clone)]
 struct Needs {
     fields: BTreeSet<String>,
+    /// Those of them that are bound only because everything is.
+    debug_only: BTreeSet<String>,
     events: BTreeSet<String>,
     model: bool,
     children: bool,
@@ -354,6 +391,9 @@ fn needs(
             component.check(used, given, &mut wrong);
             continue;
         }
+        if BUILTIN.iter().any(|(tag, _)| *tag == used.tag) {
+            continue;
+        }
         let layout = LAYOUT.iter().any(|(tag, _)| *tag == used.tag);
         let control = Control::named(&used.tag);
         if control.is_none() && !layout {
@@ -392,6 +432,9 @@ fn needs(
         for (name, at) in &used.slots {
             wrong.push(format!("{at}: <{}> has no slot `{name}`", used.tag));
         }
+        for (_, at) in &used.scoped {
+            wrong.push(format!("{at}: <{}> has no slot with properties", used.tag));
+        }
         for (name, at) in &used.events {
             let event = control.and_then(|c| c.events().find(|(on, ..)| event_name(on) == name));
             match event {
@@ -420,7 +463,7 @@ fn needs(
             }
             entry.children = true;
         }
-        if used.open {
+        if let Some(given) = given.of(used.open) {
             let field = |name: &&String| match control {
                 Some(c) => c
                     .fields
@@ -454,10 +497,14 @@ fn needs(
             let events = control
                 .events()
                 .filter(|(_, event, with)| !with || !NOT_TO_JS.contains(event));
+            let fields: BTreeSet<_> = fields.map(|(name, _)| (*name).to_owned()).collect();
+            let used = needs.get(control.tag).map(|needs| &needs.fields);
+            let unused = |name: &&String| used.is_none_or(|used| !used.contains(*name));
             needs.insert(
                 control.tag.to_owned(),
                 Needs {
-                    fields: fields.map(|(name, _)| (*name).to_owned()).collect(),
+                    debug_only: fields.iter().filter(unused).cloned().collect(),
+                    fields,
                     events: events.map(|(on, ..)| event_name(on).to_owned()).collect(),
                     model: control.model.is_some(),
                     children: control.children,
@@ -527,7 +574,12 @@ fn arm(tag: &str, needs: &Needs, runtime: &TokenStream) -> TokenStream {
             _ => quote!(data),
         };
         let ty = ty.map_or_else(|| quote!(_), |(_, ty)| spelled(ty));
-        quote!(#name => a.#method::<_, #ty, #writer>(x),)
+        let attr = if needs.debug_only.contains(name) {
+            quote!(a.debug_only())
+        } else {
+            quote!(a)
+        };
+        quote!(#name => #attr.#method::<_, #ty, #writer>(x),)
     });
     // Read above, once.
     let read = control.map_or(&[][..], |c| c.arguments).iter();
@@ -691,6 +743,11 @@ fn generate(
         .iter()
         .filter(|component| component.unsupported().is_none() && (all || used(&component.tag)))
         .map(|component| component.arm(&runtime));
+    let builtin = BUILTIN.iter().filter(|(tag, _)| all || used(tag));
+    let builtin = builtin.map(|(tag, function)| {
+        let function = format_ident!("{function}");
+        quote!(#tag => ::nana_ui_script::builtin::#function(e),)
+    });
     let code = quote! {
         #(#sheets)*
 
@@ -710,6 +767,7 @@ fn generate(
             Some(match e.tag() {
                 #(#arms)*
                 #(#components)*
+                #(#builtin)*
                 _ => return None,
             })
         }
@@ -742,17 +800,6 @@ fn generate(
         }
     };
     Ok((code, warnings))
-}
-
-/// `read_only` → `readOnly`.
-fn camel(name: &str) -> String {
-    let mut parts = name.split('_');
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts.filter(|part| !part.is_empty()) {
-        out.push_str(&part[..1].to_uppercase());
-        out.push_str(&part[1..]);
-    }
-    out
 }
 
 #[cfg(test)]

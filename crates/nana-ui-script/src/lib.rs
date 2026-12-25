@@ -22,6 +22,7 @@
 
 mod after;
 pub mod bind;
+pub mod builtin;
 mod clock;
 pub mod component;
 mod css;

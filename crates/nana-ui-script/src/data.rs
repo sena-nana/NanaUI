@@ -1,6 +1,8 @@
 //! JS values as the types control fields hold, and control events as JS
-//! values. Every struct is taken apart whole and every enum matched, so what
-//! the framework adds to one asks for its JS form here.
+//! values. The shapes are entries of `nana-ui-view-schema`'s tables, which also
+//! make `controls.d.ts`; here is what an entry cannot say. Every struct is
+//! taken apart whole and every enum matched, so what the framework adds to one
+//! asks for its JS form.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -9,17 +11,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nana_ui_core::{
-    DialogClosePolicy, DialogSize, Icon, PaintColor, SelectionGesture, SelectionModifiers,
-    SelectionState, SemanticColorRole, TooltipConfig, TreeNode,
+    DialogSize, Icon, PaintColor, SelectionGesture, SelectionModifiers, SelectionState,
+    SemanticColorRole, TreeNode,
 };
 use nana_ui_runtime::__framework::FieldText;
 use nana_ui_runtime::{
-    GpuViewPalette, InputModifiers, LengthSpec, MediaTimeMapping, MenuItemMark, ModalInitialFocus,
-    OverlayChanged, OverlayClosing, SelectOption, TabsEvent, ThumbnailPick, ThumbnailPoint,
+    InputModifiers, LengthSpec, MediaTimeMapping, MenuItemMark, ModalInitialFocus, OverlayChanged,
+    OverlayClosing, ScrollChanged, SelectOption, TabsEvent, ThumbnailPick, ThumbnailPoint,
 };
+use nana_ui_view_schema::camel;
 use nana_ui_widgets::{
-    BreadcrumbItem, BreadcrumbTone, MediaTransportEvent, MediaTransportIcons, RangeMarker,
-    RangeSpanThumb, RangeTick, SizePreset, TreeSelectionRequested, format_hex,
+    BreadcrumbItem, BreadcrumbTone, MediaTransportEvent, RangeMarker, RangeSpanEntered,
+    RangeSpanThumb, RangeTick, SizePreset, TreeSelectionRequested,
 };
 
 use crate::css::Css;
@@ -320,96 +323,108 @@ impl FromScript for MenuItemMark {
 
 // ---- Objects ----
 
-/// Whether `js` is `rust` in camel case: `delayMs` for `delay_ms`.
-fn is_camel(js: &str, rust: &str) -> bool {
-    let mut js = js.bytes();
-    let mut upper = false;
-    for byte in rust.bytes() {
-        if byte == b'_' {
-            upper = true;
-            continue;
-        }
-        let wanted = if upper {
-            byte.to_ascii_uppercase()
-        } else {
-            byte
-        };
-        upper = false;
-        if js.next() != Some(wanted) {
-            return false;
-        }
+/// Put the field `name` of an object into `slot`, which keeps what it holds
+/// when there is none.
+fn update<T: FromScript>(object: &Value, name: &str, slot: &mut T) -> Option<()> {
+    let value = object.get(&camel(name));
+    if *value != Value::Null {
+        *slot = T::from_script(value)?;
     }
-    js.next().is_none()
+    Some(())
 }
 
-/// The field `name` of an object, `otherwise` when it has none.
-fn field<T: FromScript>(object: &Value, name: &str, otherwise: T) -> Option<T> {
-    let Value::Object(fields) = object else {
-        return None;
-    };
-    match fields.iter().find(|(key, _)| is_camel(key, name)) {
-        None | Some((_, Value::Null)) => Some(otherwise),
-        Some((_, value)) => T::from_script(value),
-    }
+/// Stands in a struct that is never made: a field missing from one is an error
+/// that names both, which a pattern in a macro does not. Its table entry in
+/// `nana-ui-view-schema` takes the field, or says `without` it.
+fn any<T>() -> T {
+    unreachable!()
 }
 
-/// Structs a script gives the fields of that it changes: the others keep
-/// their defaults.
-macro_rules! settings {
-    ($($ty:ident { $($field:ident),* })*) => {$(
-        impl FromScript for $ty {
+/// A struct with required fields, or from its short form, before the optional
+/// ones are read.
+trait Start: Sized {
+    fn start(value: &Value) -> Option<Self>;
+}
+
+macro_rules! data {
+    (objects {$(
+        $krate:ident::$ty:ident $(<$of:ty>)? $(($($short:literal |)? $($must:ident: $must_ty:ty),*))? {
+            $($field:ident: $field_ty:ty),* $(; without $($skipped:ident),*)?
+        }
+    )*} by_hand {$($hand_krate:ident::$hand:ident = $($text:literal)+)*}) => {
+        $(impl FromScript for $krate::$ty $(<$of>)? {
             fn from_script(value: &Value) -> Option<Self> {
-                let Self { $($field),* } = Self::default();
-                Some(Self { $($field: field(value, stringify!($field), $field)?),* })
+                let mut it: Self = data!(@start value $($($must)*)?)?;
+                $($(let _: &$must_ty = &it.$must;)*)?
+                $(update::<$field_ty>(value, stringify!($field), &mut it.$field)?;)*
+                let _every_field = || Self {
+                    $($($must: any(),)*)? $($field: any(),)* $($($skipped: any(),)*)?
+                };
+                Some(it)
             }
-        }
-    )*};
+        })*
+        const _: () = {
+            const fn by_hand<T: FromScript>() {}
+            $(by_hand::<$hand_krate::$hand>();)*
+        };
+    };
+    (@start $value:ident) => {
+        matches!($value, Value::Object(_)).then(Self::default)
+    };
+    (@start $value:ident $($must:ident)+) => { Start::start($value) };
 }
 
-settings! {
-    DialogClosePolicy { close_on_escape, close_on_outside, close_disabled }
-    GpuViewPalette { background, accent }
-    MediaTransportIcons { play, pause, volume, volume_muted, fullscreen, fullscreen_exit, settings }
-    TooltipConfig { placement, delay_ms, gap, viewport_padding, max_width, overlay_mount }
-}
+nana_ui_view_schema::for_each_data_type!(data);
 
-impl FromScript for SelectOption {
-    /// `{ value, label?, hint?, image?, disabled? }`, or a string.
-    fn from_script(item: &Value) -> Option<Self> {
-        if let Some(text) = item.as_str() {
-            return Some(Self::new(text, text));
-        }
-        let value: Arc<str> = convert(item.get("value"))?;
-        Some(Self {
-            label: field(item, "label", Arc::clone(&value))?,
-            hint: field(item, "hint", None)?,
-            image: field(item, "image", None)?,
-            disabled: field(item, "disabled", false)?,
-            // Spans over the label, which no attribute writes.
-            content: None,
-            value,
-        })
+impl Start for SelectOption {
+    fn start(item: &Value) -> Option<Self> {
+        let value: Arc<str> = match item {
+            Value::Text(text) => Arc::clone(text),
+            Value::Object(_) => convert(item.get("value"))?,
+            _ => return None,
+        };
+        Some(Self::new(Arc::clone(&value), value))
     }
 }
 
-impl FromScript for TreeNode<Arc<str>> {
-    /// `{ id, label?, icon?, disabled?, expanded?, children? }`. A node with
-    /// `children` opens and closes, also while they are empty.
-    fn from_script(node: &Value) -> Option<Self> {
+impl Start for TreeNode<Arc<str>> {
+    /// A node with `children` opens and closes, also while they are empty.
+    fn start(node: &Value) -> Option<Self> {
         let id = Arc::<str>::from_script(node.get("id"))?;
-        let children: Option<Vec<Self>> = field(node, "children", None)?;
-        Some(Self {
-            label: field(node, "label", id.to_string())?,
-            icon: field(node, "icon", None)?,
-            branch: children.is_some(),
-            expanded: field(node, "expanded", false)?,
-            disabled: field(node, "disabled", false)?,
-            // States of toggle columns, which no attribute adds to a tree.
-            toggles: Vec::new(),
-            hidden_toggles: 0,
-            children: children.unwrap_or_default(),
-            id,
-        })
+        let mut leaf = Self::leaf(Arc::clone(&id), &*id);
+        leaf.branch = *node.get("children") != Value::Null;
+        Some(leaf)
+    }
+}
+
+impl Start for SizePreset {
+    fn start(preset: &Value) -> Option<Self> {
+        let size = match preset {
+            Value::List(_) => preset,
+            preset => preset.get("value"),
+        };
+        let size = <[f64; 2]>::from_script(size)?;
+        Some(Self::new(format!("{} × {}", size[0], size[1]), size))
+    }
+}
+
+/// The `value` of an object, or the number that stands for it.
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => Some(*number),
+        value => f64::from_script(value.get("value")),
+    }
+}
+
+impl Start for RangeTick {
+    fn start(tick: &Value) -> Option<Self> {
+        number(tick).map(Self::new)
+    }
+}
+
+impl Start for RangeMarker {
+    fn start(marker: &Value) -> Option<Self> {
+        number(marker).map(|value| Self::new(value, ""))
     }
 }
 
@@ -436,14 +451,19 @@ impl FromScript for Arc<SelectionState<Arc<str>>> {
 
 /// `{ label, tone?, interactive? }` or a string, with the tone of its place.
 fn breadcrumb(item: &Value, tone: BreadcrumbTone) -> Option<BreadcrumbItem> {
-    if let Value::Text(label) = item {
-        return Some(BreadcrumbItem::new(Arc::clone(label)).tone(tone));
-    }
-    Some(BreadcrumbItem {
-        label: Arc::from_script(item.get("label"))?,
-        tone: field(item, "tone", tone)?,
-        interactive: field(item, "interactive", false)?,
-    })
+    let label = match item {
+        Value::Text(label) => Arc::clone(label),
+        item => Arc::from_script(item.get("label"))?,
+    };
+    let mut part = BreadcrumbItem::new(label).tone(tone);
+    let BreadcrumbItem {
+        label: _,
+        tone,
+        interactive,
+    } = &mut part;
+    update(item, "tone", tone)?;
+    update(item, "interactive", interactive)?;
+    Some(part)
 }
 
 impl FromScript for BreadcrumbItem {
@@ -462,82 +482,28 @@ impl FromScript for BreadcrumbItem {
     }
 }
 
-impl FromScript for SizePreset {
-    /// `{ value: [width, height], label?, disabled? }`, or `[width, height]`.
-    fn from_script(preset: &Value) -> Option<Self> {
-        let (value, label, disabled) = match preset {
-            Value::List(_) => (<[f64; 2]>::from_script(preset)?, None, false),
-            preset => (
-                <[f64; 2]>::from_script(preset.get("value"))?,
-                field(preset, "label", None)?,
-                field(preset, "disabled", false)?,
-            ),
-        };
-        let label = label.unwrap_or_else(|| format!("{} × {}", value[0], value[1]).into());
-        Some(Self {
-            label,
-            value,
-            disabled,
-        })
-    }
-}
-
-impl FromScript for RangeTick {
-    /// `{ value, shape?, filled?, tone?, color? }`, or a number.
-    fn from_script(tick: &Value) -> Option<Self> {
-        if let Value::Number(value) = tick {
-            return Some(Self::new(*value));
-        }
-        let Self {
-            value,
-            shape,
-            filled,
-            tone,
-            color,
-        } = Self::new(f64::from_script(tick.get("value"))?);
-        Some(Self {
-            value,
-            shape: field(tick, "shape", shape)?,
-            filled: field(tick, "filled", filled)?,
-            tone: field(tick, "tone", tone)?,
-            color: field(tick, "color", color)?,
-        })
-    }
-}
-
-impl FromScript for RangeMarker {
-    /// `{ value, label? }`, or a number.
-    fn from_script(marker: &Value) -> Option<Self> {
-        if let Value::Number(value) = marker {
-            return Some(Self::new(*value, ""));
-        }
-        Some(Self {
-            value: f64::from_script(marker.get("value"))?,
-            label: field(marker, "label", "".into())?,
-        })
-    }
-}
-
 impl FromScript for MediaTimeMapping {
     /// Seconds: `{ inPoint?, origin?, rate?, outPoint? }`, or a number to
     /// hold the resource at.
     fn from_script(value: &Value) -> Option<Self> {
-        if let Value::Number(held) = value {
-            return Some(Self::held(*held));
-        }
+        let mut time = match value {
+            Value::Number(held) => return Some(Self::held(*held)),
+            Value::Object(_) => Self::new(Duration::ZERO, 0.0),
+            _ => return None,
+        };
         let Self {
             origin,
             in_point,
             rate,
             out_point,
-        } = Self::new(Duration::ZERO, 0.0);
-        let origin = field(value, "origin", origin.as_secs_f64())?;
-        Some(Self {
-            origin: Duration::try_from_secs_f64(origin).ok()?,
-            in_point: field(value, "in_point", in_point)?,
-            rate: field(value, "rate", rate)?,
-            out_point: field(value, "out_point", out_point)?,
-        })
+        } = &mut time;
+        let mut seconds = origin.as_secs_f64();
+        update(value, "origin", &mut seconds)?;
+        *origin = Duration::try_from_secs_f64(seconds).ok()?;
+        update(value, "in_point", in_point)?;
+        update(value, "rate", rate)?;
+        update(value, "out_point", out_point)?;
+        Some(time)
     }
 }
 
@@ -548,21 +514,28 @@ pub trait Payload: 'static {
     fn payload(&self) -> Value;
 }
 
-/// `without` names the fields that mean nothing to a script.
-macro_rules! payloads {
-    ($($krate:ident::$event:ident {
-        $($field:ident $(=> |$value:ident| $as:expr)?),* $(; without $($skipped:ident),*)?
-    })*) => {$(
-        impl Payload for $krate::$event {
+macro_rules! events {
+    (objects {$(
+        $krate:ident::$event:ident {
+            $($field:ident: $field_ty:ty $(=> |$value:ident| $as:expr)?),*
+            $(; without $($skipped:ident),*)?
+        }
+    )*} by_hand {$($hand_krate:ident::$hand:ident = $($text:literal)+)*}) => {
+        $(impl Payload for $krate::$event {
             fn payload(&self) -> Value {
-                let Self { $($field,)* $($($skipped: _,)*)? } = self;
+                let _every_field = || Self { $($field: any(),)* $($($skipped: any(),)*)? };
+                $(let $field: &$field_ty = &self.$field;)*
                 Value::object([$((
-                    stringify!($field),
-                    payloads!(@field $field $(, $value, $as)?),
+                    camel(stringify!($field)),
+                    events!(@field $field $(, $value, $as)?),
                 )),*])
             }
-        }
-    )*};
+        })*
+        const _: () = {
+            const fn by_hand<T: Payload>() {}
+            $(by_hand::<$hand_krate::$hand>();)*
+        };
+    };
     (@field $field:ident) => { Value::from($field.clone()) };
     (@field $field:ident, $value:ident, $as:expr) => {{
         let $value = $field;
@@ -570,38 +543,25 @@ macro_rules! payloads {
     }};
 }
 
-payloads! {
-    nana_ui_runtime::DialogToggled { open }
-    nana_ui_runtime::NumberChanged { value }
-    nana_ui_runtime::NumberSubmitted { value }
-    nana_ui_runtime::RangeChanged { value }
-    nana_ui_runtime::RangeInput { value }
-    nana_ui_runtime::ScrollChanged {
-        offset => |offset| Value::object([("x", offset.x.into()), ("y", offset.y.into())])
+nana_ui_view_schema::for_each_event_type!(events);
+
+impl Payload for ScrollChanged {
+    fn payload(&self) -> Value {
+        let Self { offset } = self;
+        let offset = Value::object([("x", offset.x.into()), ("y", offset.y.into())]);
+        Value::object([("offset", offset)])
     }
-    nana_ui_runtime::SelectChanged { value }
-    nana_ui_runtime::SelectToggled { open }
-    nana_ui_runtime::TextChanged { value => |value| value.to_string(); without selection }
-    nana_ui_runtime::TextSubmitted { value }
-    nana_ui_runtime::ToggleChanged { checked }
-    nana_ui_shell::PanelResized { width }
-    nana_ui_widgets::BreadcrumbEvent { index }
-    // As `FromScript` reads it, and as the control's own text shows it.
-    nana_ui_widgets::ColorChanged { value => |value| format_hex(*value) }
-    nana_ui_widgets::ColorSubmitted { value => |value| format_hex(*value) }
-    nana_ui_widgets::CurveChanged { point, values }
-    nana_ui_widgets::CurveInput { point, values }
-    nana_ui_widgets::RangeSpanChanged { low, high }
-    nana_ui_widgets::RangeSpanEntered {
-        thumb => |thumb| match thumb {
+}
+
+impl Payload for RangeSpanEntered {
+    fn payload(&self) -> Value {
+        let Self { thumb, value } = self;
+        let thumb = match thumb {
             RangeSpanThumb::Low => "low",
             RangeSpanThumb::High => "high",
-        },
-        value
+        };
+        Value::object([("thumb", thumb.into()), ("value", (*value).into())])
     }
-    nana_ui_widgets::RangeSpanInput { low, high }
-    nana_ui_widgets::SizeFieldChanged { value }
-    nana_ui_widgets::SizeFieldSubmitted { value }
 }
 
 /// An event that is one of several, which its `type` tells apart.
@@ -709,7 +669,7 @@ impl Payload for OverlayClosing {
 
 #[cfg(test)]
 mod tests {
-    use nana_ui_core::{OverlayMount, TooltipPlacement};
+    use nana_ui_core::{DialogClosePolicy, OverlayMount, TooltipConfig, TooltipPlacement};
     use nana_ui_runtime::{AccessibilityRole, StableNodeId};
     use nana_ui_widgets::RangeTickShape;
 
@@ -737,7 +697,9 @@ mod tests {
         let policy = object([("closeOnOutside", false.into())]);
         let policy: DialogClosePolicy = read(policy).unwrap();
         assert!(policy.close_on_escape && !policy.close_on_outside && !policy.close_disabled);
-        assert!(!is_camel("delay_ms", "delay_ms") && !is_camel("delayM", "delay_ms"));
+        // Neither is the Rust name, which is none of its fields.
+        let rust: TooltipConfig = read(object([("delay_ms", 7.0.into())])).unwrap();
+        assert_eq!(rust, TooltipConfig::default());
     }
 
     #[test]

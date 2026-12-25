@@ -135,11 +135,58 @@ function styleObject(node) {
       return all([node.consequent, node.alternate]);
     case "LogicalExpression":
       return node.operator === "&&" ? styleObject(node.right) : all([node.left, node.right]);
-    case "NullLiteral":
-    case "BooleanLiteral":
-      return [];
     default:
-      return node.type === "Identifier" && node.name === "undefined" ? [] : null;
+      return isNothing(node) ? [] : null;
+  }
+}
+
+const isNothing = (node) =>
+  /^(NullLiteral|BooleanLiteral)$/.test(node.type) || (node.type === "Identifier" && node.name === "undefined");
+
+const words = (text) => text.split(/\s+/).filter(Boolean);
+
+/** The names a `:class` may give, or `null` when some come from elsewhere. */
+function classNames(node) {
+  node = bareNode(node);
+  const all = (nodes) => {
+    const parts = nodes.map(classNames);
+    return parts.includes(null) ? null : parts.flat();
+  };
+  switch (node.type) {
+    case "StringLiteral":
+      return words(node.value);
+    case "ObjectExpression":
+      return node.properties.every((p) => p.key && nameOf(p)) ? node.properties.flatMap((p) => words(nameOf(p))) : null;
+    case "ArrayExpression":
+      return node.elements.every(Boolean) ? all(node.elements) : null;
+    case "ConditionalExpression":
+      return all([node.consequent, node.alternate]);
+    case "LogicalExpression":
+      return node.operator === "&&" ? classNames(node.right) : all([node.left, node.right]);
+    default:
+      return isNothing(node) ? [] : null;
+  }
+}
+
+/** What an expression written as a literal is; `undefined` for others. */
+function literal(node) {
+  if (!node) return undefined;
+  node = bareNode(node);
+  switch (node.type) {
+    case "StringLiteral":
+    case "NumericLiteral":
+    case "BooleanLiteral":
+      return node.value;
+    case "UnaryExpression": {
+      const value = node.operator === "-" ? literal(node.argument) : undefined;
+      return typeof value === "number" ? -value : undefined;
+    }
+    case "ObjectExpression": {
+      const fields = node.properties.map((p) => (p.type === "ObjectProperty" ? [nameOf(p), literal(p.value)] : []));
+      return fields.some(([name, value]) => !name || value === undefined) ? undefined : Object.fromEntries(fields);
+    }
+    default:
+      return undefined;
   }
 }
 
@@ -175,6 +222,12 @@ const source = (value) => {
 // What `<Virtual>` takes, as src/ir.rs reads it.
 const WINDOW = ["row_height", "height", "width", "overscan", "measured", "grow"];
 
+// Components that come with this compiler, in `builtin/`.
+const BUILTIN = ["Teleport", "Suspense", "ErrorBoundary"];
+
+// The framework's own transitions (`transition` in src/render.rs).
+const MOTIONS = ["fade", "slide-up", "slide-down", "slide-left", "slide-right", "scale"];
+
 const isStatic = (arg) => !arg || (arg.type === 4 && arg.isStatic);
 
 /**
@@ -184,6 +237,9 @@ const isStatic = (arg) => !arg || (arg.type === 4 && arg.isStatic);
  *   e  expressions, one per slot        k  slots that are more than a value
  *   h  handlers                         m  what a handler asks for first
  *   s  sites: what can open in it       r  template refs
+ *   c  include and exclude of <KeepAlive>, by slot
+ *   o  the name of a <slot>, by slot, where it is written out
+ *   f  the <slot> that is all there is in the content of another
  *   n  the structure, for Rust
  */
 class Template {
@@ -198,6 +254,8 @@ class Template {
     this.inline = [];
     this.locals = [];
     this.loops = 0;
+    // Names of transitions, whose classes no template writes out.
+    this.motions = new Set();
     // Whether some element shows what its parent gives undeclared.
     this.rooted = source.includes("$attrs");
     // What components are given: their root element may be what takes it.
@@ -271,11 +329,14 @@ class Template {
 
   /** Compile `nodes` as a block of its own; its index. */
   block(nodes, root = false) {
-    const index = this.blocks.length;
-    const block = { e: [], h: [], s: [], k: {}, m: {}, r: [] };
-    this.blocks.push(block);
+    const index = this.reserve();
+    const block = this.blocks[index];
     block.n = this.nodes(nodes, block, root);
     return index;
+  }
+
+  reserve() {
+    return this.blocks.push({ e: [], h: [], s: [], k: {}, m: {}, r: [] }) - 1;
   }
 
   within(params, names, run) {
@@ -363,15 +424,21 @@ class Template {
   chain({ branches, tests }, block, root) {
     const slot = this.slot(block, this.first(tests), "branch");
     const sites = branches.map((branch) =>
-      this.site(block, { b: this.block(this.unwrapped(branch), root), i: slot }),
+      this.site(block, { b: this.branch(branch, root), i: slot }),
     );
     return { t: "$if", v: slot, s: sites };
   }
 
-  /** What a branch shows: a `<template>`'s children, or the element. */
-  unwrapped(node) {
+  /** The block of a branch: a `<template>`'s children, or the element. */
+  branch(node, root) {
     node.props = node.props.filter((p) => !(p.type === 7 && /^(if|else|else-if)$/.test(p.name)));
-    return node.tag === "template" && !this.directive(node, "for") ? node.children : [node];
+    if (node.tag !== "template" || this.directive(node, "for")) return this.block([node], root);
+    const key = this.attribute(node, "key");
+    if (key?.type !== 7) return this.block(node.children, root);
+    const index = this.reserve();
+    const block = this.blocks[index];
+    block.n = [this.anew(this.bound(key), node.children, block, root)];
+    return index;
   }
 
   directive(node, name) {
@@ -395,10 +462,8 @@ class Template {
   /** A literal or slot, as the tail of an attribute's tuple. */
   value(prop, block) {
     if (prop.type === 6) return [prop.value?.content ?? true, -1];
-    const { content = "" } = prop.exp ?? {};
-    if (/^\s*(true|false|-?\d+(\.\d+)?|'[^'\\]*')\s*$/.test(content)) {
-      return [JSON.parse(content.trim().replace(/^'|'$/g, '"')), -1];
-    }
+    const written = literal(prop.exp?.ast);
+    if (written !== undefined && typeof written !== "object") return [written, -1];
     return [null, this.slot(block, this.bound(prop))];
   }
 
@@ -523,6 +588,16 @@ class Template {
     return block.r.push({ n: this.fn(name), l: this.loops > 0 || undefined, c: component }) - 1;
   }
 
+  /** What the text of `props` can have: `true` when it is always the same. */
+  classNames(props) {
+    if (props.every((prop) => prop.type === 6)) return true;
+    const names = props.map((prop) => {
+      if (prop.type === 6) return words(prop.value.content);
+      return prop.exp?.ast ? classNames(prop.exp.ast) : null;
+    });
+    return names.includes(null) ? null : names.flat();
+  }
+
   classes(props) {
     const all = props.map((prop) => (prop.type === 6 ? JSON.stringify(prop.value.content) : this.bound(prop)));
     return `_normalizeClass(${all.length === 1 ? all[0] : `[${all}]`})`;
@@ -541,18 +616,126 @@ class Template {
     }
     const key = this.attribute(node, "key");
     // Another key is another element.
-    if (key?.type === 7) return this.anew(this.bound(this.without(node, key)), node, block, root);
+    if (key?.type === 7) return this.anew(this.bound(this.without(node, key)), [node], block, root);
     if (node.tag === "slot") return this.outlet(node, block);
     if (node.tag === "Virtual") return this.virtual(node, block);
     if (node.tag === "component") return this.dynamic(node, block, root);
+    if (this.isOurs(node.tag, "Transition")) return this.transition(node, block, root);
+    if (this.isOurs(node.tag, "TransitionGroup")) return this.group(node, block, root);
+    if (this.isOurs(node.tag, "KeepAlive")) return this.keepAlive(node, block, root);
     const type = this.componentType(node.tag);
     return type ? this.component(node, type, block, root) : this.control(node, block, root);
   }
 
-  /** `node` in a block that opens again whenever `identity` changes. */
-  anew(identity, node, block, root) {
+  /** Whether `tag` is Vue's own `name` and no component of the application. */
+  isOurs(tag, name) {
+    return pascal(tag) === name && !this.scripts.own(name);
+  }
+
+  /** The one `$if` or `$for` in `node`, which says what it does with it. */
+  only(node, block, root, wanted) {
+    const made = this.nodes(node.children, block, root);
+    const [one] = made;
+    const kind = one && block.k[one.v]?.[0];
+    if (made.length !== 1 || !wanted.includes(kind) || one.w) {
+      const shown = node.children.find((c) => c.type === 1 && this.directive(c, "show"));
+      const why = shown
+        ? "v-show stays in place without an animation: use v-if"
+        : wanted.includes("list")
+          ? "it holds one element with v-for"
+          : "it holds one element with v-if or :key, or a <component :is>";
+      this.fail(`<${node.tag}>: ${why}`, node.loc);
+    }
+    return one;
+  }
+
+  /** A number, or an object of numbers, that is written out. */
+  constant(prop) {
+    const text = prop.type === 6 ? prop.value?.content : prop.exp?.content;
+    const value = prop.type === 6 ? Number(text) : literal(prop.exp?.ast);
+    if (Number.isFinite(value) || typeof value === "object") return value;
+    return this.fail(`${text}: it is read when the page is built: write the number out`, prop.loc);
+  }
+
+  /** The name and times of a `<Transition>`, with the props that are not. */
+  motion(node) {
+    const read = this.read(node);
+    const wrong = [...read.on, ...read.models, read.ref, read.show].find(Boolean);
+    if (wrong) this.fail(`<${node.tag}> tells nothing and takes no more than name, duration and move`, wrong.loc);
+    const motion = { at: this.at(node.loc) };
+    let name;
+    const others = [];
+    for (const [own, prop] of read.attrs) {
+      if (own === "name") {
+        name = prop.type === 6 ? prop.value.content : literal(prop.exp?.ast);
+        if (typeof name !== "string") this.fail("the name of a transition is written out", prop.loc);
+      } else if (own === "duration") {
+        const time = this.constant(prop);
+        [motion.enter, motion.leave] = typeof time === "number" ? [time, time] : [time.enter, time.leave];
+      } else if (own === "move") motion.move = this.constant(prop);
+      else others.push(prop);
+    }
+    const { classes } = this.scripts;
+    const styled = (one) => classes.some((c) => c === `${one}-enter-from` || c === `${one}-leave-to`);
+    motion.n = name ?? (styled("v") ? "v" : "fade");
+    if (!styled(motion.n) && !MOTIONS.includes(motion.n)) {
+      const known = MOTIONS.join(", ");
+      this.fail(`no transition is named ${motion.n}: give it .${motion.n}-enter-from and .${motion.n}-enter-active, or use one of ${known}`, node.loc);
+    }
+    this.motions.add(motion.n);
+    return [motion, [...others, ...read.classes, ...read.styles]];
+  }
+
+  transition(node, block, root) {
+    const [motion, [other]] = this.motion(node);
+    if (other) {
+      const { rawName, name } = other;
+      const what = `<Transition> has no ${rawName ?? name}`;
+      this.fail(name === "mode" ? `${what}: the old one leaves in its place while the new one enters` : what, other.loc);
+    }
+    return Object.assign(this.only(node, block, root, ["branch", "key", "is"]), { tr: motion });
+  }
+
+  group(node, block, root) {
+    const tag = this.attribute(node, "tag");
+    const [motion, others] = this.motion({ ...node, props: node.props.filter((prop) => prop !== tag) });
+    if (!tag) {
+      if (others.length) this.fail("without a `tag` there is no element for it", others[0].loc);
+      return Object.assign(this.only(node, block, root, ["list"]), { tr: motion });
+    }
+    if (tag.type !== 6) this.fail("the tag of a <TransitionGroup> is written out", tag.loc);
+    // The element, with the list in it.
+    const made = this.element({ ...node, tag: tag.value.content, props: others }, block, root);
+    const [one] = made.c ?? [];
+    if (made.c?.length !== 1 || block.k[one.v]?.[0] !== "list" || one.w) {
+      this.fail("<TransitionGroup>: it holds one element with v-for", node.loc);
+    }
+    one.tr = motion;
+    return made;
+  }
+
+  keepAlive(node, block, root) {
+    const { attrs, spreads, ...rest } = this.read(node);
+    const wrong = attrs.find(([name]) => !["include", "exclude", "max"].includes(name));
+    const other = Object.values(rest).some((part) => (Array.isArray(part) ? part.length : part));
+    if (spreads || wrong || other) this.fail("<KeepAlive> takes include, exclude and max", node.loc);
+    const given = Object.fromEntries(attrs);
+    const one = this.only(node, block, root, ["branch", "key", "is"]);
+    // Those that wait; the one shown counts for Vue.
+    one.keep = given.max ? Math.max(0, this.constant(given.max) - 1) : 1e9;
+    const rule = ["include", "exclude"].map((name) => {
+      const prop = given[name];
+      if (!prop) return "null";
+      return prop.type === 6 ? JSON.stringify(prop.value.content) : this.bound(prop);
+    });
+    (block.c ??= {})[one.v] = this.fn(`[${rule}]`);
+    return one;
+  }
+
+  /** `nodes` in a block that opens again whenever `identity` changes. */
+  anew(identity, nodes, block, root) {
     const slot = this.slot(block, identity, "key");
-    return { t: "$if", v: slot, s: [this.site(block, { b: this.block([node], root), i: slot })] };
+    return { t: "$if", v: slot, s: [this.site(block, { b: this.block(nodes, root), i: slot })] };
   }
 
   virtual(node, block) {
@@ -598,8 +781,8 @@ class Template {
   /** The component a tag names, as an expression; `null` for a control. */
   componentType(tag) {
     const names = [tag, camelize(tag), pascal(tag)];
-    const { bindings, registered, self } = this.scripts;
-    const own = names.find((name) => bindings[name]?.startsWith("setup"));
+    const { registered, self } = this.scripts;
+    const own = names.find((name) => this.scripts.own(name));
     if (own) return `$setup[${JSON.stringify(own)}]`;
     const known = names.find((name) => registered.has(name) || name === self);
     return known ? `_component(_ctx.$,${JSON.stringify(known)})` : null;
@@ -610,17 +793,17 @@ class Template {
     const is = this.attribute(node, "is");
     if (!is) this.fail("<component> needs :is with a component", node.loc);
     this.without(node, is);
-    const literal = is.type === 6 ? is.value?.content : /^\s*'([^']*)'\s*$/.exec(is.exp?.content ?? "")?.[1];
-    if (literal !== undefined) {
-      const type = this.componentType(literal);
+    const name = is.type === 6 ? is.value?.content : literal(is.exp?.ast);
+    if (typeof name === "string") {
+      const type = this.componentType(name);
       // By name at run time, every control would have to be linked.
-      if (!type) this.fail(`no component is named ${literal}; a control is written as its tag`, is.loc);
+      if (!type) this.fail(`no component is named ${name}; a control is written as its tag`, is.loc);
       return this.component(node, type, block, root);
     }
     const type = `_component(_ctx.$,${this.bound(is)})`;
     const slot = this.slot(block, type, "is");
-    const inner = { e: [], h: [], s: [], k: {}, m: {}, r: [] };
-    const at = this.blocks.push(inner) - 1;
+    const at = this.reserve();
+    const inner = this.blocks[at];
     inner.n = [this.component(node, type, inner, root)];
     return { t: "$if", v: slot, s: [this.site(block, { b: at, i: slot })] };
   }
@@ -646,6 +829,9 @@ class Template {
         last.push(`${JSON.stringify(name === "modelValue" ? "modelModifiers" : `${name}Modifiers`)}:{${flags}}`);
       }
     }
+    // An object may have a class of its own beside it.
+    const names = read.classes.length && !read.spreads ? this.classNames(read.classes) : null;
+    if (read.spreads) this.computed.passed = true;
     if (read.classes.length) last.push(`"class":${this.classes(read.classes)}`);
     if (read.styles.length) last.push(`"style":[${read.styles.map((prop) => this.styled(prop))}]`);
     for (const [name] of read.attrs) if (name !== null) this.given.attrs.add(snake(name));
@@ -664,6 +850,7 @@ class Template {
       v: read.show && this.fn(`!!(${this.code(read.show.exp)})`),
       f: read.ref && this.ref(read.ref, block, true),
       g: root || undefined,
+      k: names ?? undefined,
       sl: slots,
       d: slots.some((slot) => slot.n instanceof Code || slot.i || slot.l) || undefined,
     };
@@ -693,6 +880,9 @@ class Template {
       }
       const param = at?.exp && this.params(at.exp);
       const inner = this.within([param], param ? this.text(param) : "", () => this.block(children));
+      // A lone <slot> without content of its own.
+      const { n: made, k: kinds, o: names } = this.blocks[inner];
+      if (made.length === 1 && names?.[made[0].v] && !kinds[made[0].v][2]) this.blocks[inner].f = names[made[0].v];
       out.push({ n: name, b: inner, ...extra });
     };
     let tests = [];
@@ -735,7 +925,9 @@ class Template {
     read.attrs = read.attrs.map(([own, prop]) => [own && camelize(own), prop]);
     const parts = this.parts(read);
     const named = !name ? '"default"' : name.type === 6 ? JSON.stringify(name.value.content) : this.bound(name);
-    const slot = this.slot(block, named, "outlet", name?.type === 7, node.children.length > 0);
+    const own = node.children.length > 0;
+    const slot = this.slot(block, named, "outlet", name?.type === 7, own);
+    if (name?.type !== 7) (block.o ??= {})[slot] = name?.value.content ?? "default";
     const site = {
       i: slot,
       b: node.children.length ? this.block(node.children) : undefined,
@@ -776,7 +968,7 @@ class Template {
     }
     if (read.models.length) ir.m = this.edited(read.models, node, used, block);
     if (read.spreads || root) {
-      used.open = true;
+      used.open = read.spreads ? "object" : "parent";
       this.rooted ||= root;
       ir.w = this.slot(block, read.spreads ? `[${this.parts(read)}]` : null, "spread", root);
     }
@@ -790,7 +982,10 @@ class Template {
     for (const prop of styles) outer("style", prop);
     const [written, bound] = [classes.filter((p) => p.type === 6), classes.filter((p) => p.type === 7)];
     if (written.length) ir.k = written.flatMap((prop) => prop.value.content.split(/\s+/).filter(Boolean));
-    if (bound.length) ir.kd = this.slot(block, this.classes(bound));
+    if (bound.length) {
+      ir.kd = this.slot(block, this.classes(bound));
+      ir.kn = this.classNames(bound) ?? undefined;
+    }
     for (const prop of styles) {
       if (prop.type === 7) ir.yd = this.slot(block, `_styleOf(${this.styled(prop, used)})`);
       else {
@@ -824,16 +1019,24 @@ class Template {
     const slots = this.slotted(node);
     const children = this.rest(node, slots);
     const named = read.slot ? this.slotName(read.slot) : "children";
-    const add = (name, content, loc) => {
+    const add = (name, content, loc, at) => {
+      const made = () => {
+        if (!at?.exp) return this.nodes(content, block);
+        // The component fills it, each time with other properties.
+        (used.scoped ??= []).push([name, this.at(loc)]);
+        const param = this.params(at.exp);
+        const inner = this.within([param], this.text(param), () => this.block(content));
+        return [{ t: "$open", s: this.site(block, { b: inner, a: true }) }];
+      };
       if (name === "children") {
         if (ir.c) this.fail(`<${node.tag}> has both #default and other children`, loc);
         used.children = true;
-        ir.c = this.nodes(content, block);
+        ir.c = made();
         return;
       }
       if (ir.sl?.[name]) this.fail(`the slot ${name} is given twice`, loc);
       (used.slots ??= []).push([name, this.at(loc)]);
-      (ir.sl ??= {})[name] = this.nodes(content, block);
+      (ir.sl ??= {})[name] = made();
     };
     // Text goes where the control's own text goes: which controls have one
     // is the control table's to say, so only layout containers wrap it.
@@ -842,8 +1045,8 @@ class Template {
       if (children.length) this.fail("v-text and content", read.text.loc);
       used.text = true;
       ir.a.push(["$text", null, this.slot(block, `_toDisplayString(${this.code(read.text.exp)})`)]);
-    } else if (children.length && named !== "children") {
-      add(named, children, node.loc);
+    } else if (children.length && (named !== "children" || read.slot?.exp)) {
+      add(named, children, node.loc, read.slot);
     } else if (children.length && !layout && children.every((c) => c.type === 2 || c.type === 5)) {
       used.text = true;
       ir.a.push(["$text", ...this.content(children, block)]);
@@ -853,7 +1056,8 @@ class Template {
     for (const slot of slots) {
       const fixed = ["if", "else", "else-if", "for"].map((name) => this.directive(slot, name)).find(Boolean);
       if (fixed) this.fail("a slot of a Rust component is always given: put the condition inside", fixed.loc);
-      add(this.slotName(this.directive(slot, "slot")), slot.children, slot.loc);
+      const at = this.directive(slot, "slot");
+      add(this.slotName(at), slot.children, slot.loc, at);
     }
   }
 
@@ -883,7 +1087,6 @@ class Template {
   /** The parameter of a Rust component `#name` fills. */
   slotName(prop) {
     if (!isStatic(prop.arg)) this.fail("a slot of a Rust component has its name written out", prop.loc);
-    if (prop.exp) this.fail("a slot of a Rust component passes nothing to the template", prop.loc);
     const name = prop.arg?.content ?? "default";
     return name === "default" ? "children" : snake(name);
   }
@@ -1000,9 +1203,18 @@ function css(style, id, path) {
   return { content: code, line: start.line };
 }
 
+/** Whether what a script exports as its component has a `render`. */
+function hasRender(content) {
+  const { program } = sfc.babelParse(content, { sourceType: "module", plugins: ["typescript"] });
+  const made = program.body.find(({ type }) => type === "ExportDefaultDeclaration")?.declaration;
+  const options = made?.type === "CallExpression" ? made.arguments[0] : made;
+  return Boolean(options && options.type === "ObjectExpression" && options.properties.some((p) => p.key && nameOf(p) === "render"));
+}
+
 /** A `.vue` file, its script compiled. */
 function component(path) {
-  const id = relative(root, path).replaceAll("\\", "/");
+  const own = dirname(path) === join(here, "builtin");
+  const id = own ? `nana:${basename(path)}` : relative(root, path).replaceAll("\\", "/");
   const { descriptor, errors } = sfc.parse(readFileSync(path, "utf8"), { filename: path });
   if (errors.length) throw new CompileError(`${id}: ${errors[0].message}`);
   const script = descriptor.scriptSetup ?? descriptor.script;
@@ -1011,6 +1223,9 @@ function component(path) {
   }
   if (descriptor.cssVars.length) {
     throw new CompileError(`${id}: v-bind(${descriptor.cssVars[0]}) in <style>: a stylesheet is compiled; use :style`);
+  }
+  if (!descriptor.template && script && hasRender(script.content)) {
+    throw new CompileError(`${id}: a render function makes DOM elements; what a component shows here is its <template>`);
   }
   const compiled = script
     ? sfc.compileScript(descriptor, { id, inlineTemplate: false, isProd: !dev, genDefaultAs: "__sfc" })
@@ -1021,13 +1236,18 @@ function component(path) {
   }
   const styles = descriptor.styles.map((style) => ({ ...css(style, id, path), module: style.module }));
   const scripts = [descriptor.script, descriptor.scriptSetup].filter(Boolean).map(({ content }) => content);
-  return { id, template, styles, scripts, compiled };
+  // A name of the script's, other than one Vue has.
+  const isOwn = (name) =>
+    Boolean(compiled.bindings?.[name]?.startsWith("setup")) && compiled.imports?.[name]?.source !== "vue";
+  const wanted = (name) => new RegExp(`<(${name}|${hyphenate(name)})[\\s/>]`).test(template?.content ?? "");
+  const builtin = BUILTIN.filter((name) => wanted(name) && !isOwn(name));
+  return { id, template, styles, scripts, compiled, isOwn, builtin };
 }
 
 const classesIn = (css) => [...new Set([...css.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1]))];
 
 /** The module of a `.vue` file. */
-function moduleOf({ id, styles, compiled }) {
+function moduleOf({ id, styles, compiled, builtin }) {
   // A class keeps its name: it is its component's own anyway.
   const modules = styles
     .filter((style) => style.module)
@@ -1037,42 +1257,50 @@ function moduleOf({ id, styles, compiled }) {
     ]);
   const lines = [compiled.content, `__sfc.__nana = ${JSON.stringify(id)};`, "__sfc.render ??= () => null;"];
   if (modules.length) lines.push(`__sfc.__cssModules = ${JSON.stringify(Object.fromEntries(modules))};`);
+  for (const name of builtin) {
+    lines.push(`import __${name} from ${JSON.stringify(join(here, "builtin", `${name}.vue`))};`);
+  }
+  if (builtin.length) lines.push(`__sfc.__builtin = {${builtin.map((name) => `${name}:__${name}`)}};`);
   return `${lines.join("\n")}\nexport default __sfc;${compiled.map ? inline(compiled.map) : ""}`;
 }
 
 /** A component's part of the manifest. */
-function looks({ styles, template, scripts }, { inline, used }) {
+function looks({ styles, template, scripts }, { inline, used, motions }) {
   const css = styles.map(({ content }) => content).join("\n");
   const named = [template?.content ?? "", ...scripts].join("\n");
+  const moves = [...motions].map((name) => new RegExp(`^${name}-(enter|leave|move)`));
   return {
     css,
     line: styles[0]?.line ?? 0,
-    classes: classesIn(css).filter((name) => named.includes(name)),
+    classes: classesIn(css).filter((name) => named.includes(name) || moves.some((one) => one.test(name))),
     inline: [...new Set(inline)].sort(),
     controls: used,
   };
 }
 
 /**
- * What an element marked `open` may be given besides its own attributes:
- * whatever some component is given, and with objects or names from scripts,
- * every name there is in them. No control is linked for it; those in use have
- * a few more attributes.
+ * What an element may be given besides its own attributes. `parent`, for the
+ * root of a component: whatever some component is given. `object`, for one
+ * with `v-bind="object"`: that, and every name there is in scripts, since an
+ * object's own are not known. No control is linked for them; those in use
+ * have a few more attributes. A name that comes from data alone is in
+ * neither, and a debug build says so when it comes (`AttrOf` in bind.rs).
  */
 function givenBy(templates, computed) {
   const all = (kind) => templates.flatMap(({ given }) => [...given[kind]]);
-  const [attrs, events] = [new Set(all("attrs")), new Set(all("events"))];
-  if (computed.spread) {
-    for (const name of [...computed.keys, ...computed.words]) {
-      if (!/^[a-z][\w-]*$/i.test(name)) continue;
-      const event = /^on-?([A-Za-z].*)$/.exec(name);
-      if (event) events.add(snake(event[1][0].toLowerCase() + event[1].slice(1)));
-      attrs.add(snake(name));
-      // `@[name]` and the keys of `v-on="{ … }"`.
-      events.add(snake(name));
-    }
+  const parent = { attrs: new Set(all("attrs")), events: new Set(all("events")) };
+  const object = { attrs: new Set(parent.attrs), events: new Set(parent.events) };
+  for (const name of computed.spread ? [...computed.keys, ...computed.words] : []) {
+    if (!/^[a-z][\w-]*$/i.test(name)) continue;
+    const event = /^on-?([A-Za-z].*)$/.exec(name);
+    if (event) object.events.add(snake(event[1][0].toLowerCase() + event[1].slice(1)));
+    object.attrs.add(snake(name));
+    // `@[name]` and the keys of `v-on="{ … }"`.
+    object.events.add(snake(name));
   }
-  return { attrs: [...attrs].sort(), events: [...events].sort() };
+  const sorted = ({ attrs, events }) => ({ attrs: [...attrs].sort(), events: [...events].sort() });
+  // A component may pass on what an object gives it.
+  return { parent: sorted(computed.passed ? object : parent), object: sorted(object) };
 }
 
 async function build() {
@@ -1185,12 +1413,14 @@ async function build() {
   // of them registers.
   const ids = [...components.keys()].sort();
   const templates = ids.map((id) => {
-    const { template, compiled, local } = components.get(id);
+    const { template, styles, local, isOwn, builtin } = components.get(id);
     const { content, start, id: from } = template ?? { content: "", start: { line: 1, column: 1 }, id };
     computed.template(content);
-    const names = new Set([...registered, ...local]);
+    const bindings = components.get(id).compiled.bindings ?? {};
+    const names = new Set([...registered, ...local, ...builtin]);
+    const classes = styles.flatMap(({ content }) => classesIn(content));
     const self = pascal(basename(id, ".vue"));
-    return new Template(from, content, start, { bindings: compiled.bindings ?? {}, registered: names, self }, computed);
+    return new Template(from, content, start, { bindings, registered: names, self, own: isOwn, classes }, computed);
   });
   const table = ids.map((id, at) => `${JSON.stringify(id)}:${templates[at].js()}`).join(",\n");
   const helpers = [

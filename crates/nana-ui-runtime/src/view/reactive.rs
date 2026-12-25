@@ -1124,12 +1124,6 @@ pub(crate) fn take_pending(context: u64, out: &mut Vec<(EffectKey, EffectTarget)
     });
 }
 
-/// Drop what `context` has queued, after a flush that did not settle.
-pub(crate) fn drop_pending(context: u64) {
-    let mut dropped = Vec::new();
-    take_pending(context, &mut dropped);
-}
-
 pub fn create_scope(parent: Option<ScopeKey>) -> ScopeKey {
     with_rt(|rt| {
         let parent_node = parent.and_then(|parent| rt.scopes.get(parent.index, parent.generation));

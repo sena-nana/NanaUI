@@ -7,6 +7,18 @@ declare module "@vue/runtime-core" {
     /** Show the application where the Rust host mounts the script's view. */
     mount(): void;
   }
+  interface GlobalComponents {
+    /** With the name of a registered component. */
+    component: new () => { $props: { is: string } & Record<string, unknown> };
+    /** Shows `#fallback` in place of a content that failed. */
+    ErrorBoundary: new () => {
+      $props: { key?: PropertyKey };
+      $slots: {
+        default?: () => unknown;
+        fallback?: (props: { errors: Error[]; reset: () => void }) => unknown;
+      };
+    };
+  }
 }
 
 declare global {

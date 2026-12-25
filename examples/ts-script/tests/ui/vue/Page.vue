@@ -52,7 +52,7 @@ async function edit() {
 // Models.
 const name = ref("n");
 const amount = ref<number | string>(1);
-const upper = ref("b");
+const upper = ref<string | undefined>("b");
 
 const frozen = ref(0);
 const style = useCssModule();
@@ -79,8 +79,11 @@ const style = useCssModule();
     <Button key="event" @[event]="say('dynamic')">event</Button>
     <Button key="none" @click="event = ''">none</Button>
 
+    <!-- @vue-expect-error What falls through is not declared. -->
     <Field key="fall" :kind="label" class="wide" :style="{ height: '30px' }" v-show="shown" @click="say('fell')" />
+    <!-- @vue-expect-error What falls through is not declared. -->
     <Pass key="pass" kind="danger" class="wide" @click.once="say('through')" />
+    <!-- @vue-expect-error What falls through is not declared. -->
     <Wrap key="wrap" kind="ghost" disabled />
     <Card key="loud" class="loud" />
     <Button key="hide" @click="shown = false">hide</Button>

@@ -86,6 +86,46 @@ struct SuspenseContext {
     pending: Signal<usize>,
 }
 
+/// Keeps the suspense it was made in from showing its content, once, until
+/// it is released or the scope it was made in is gone.
+#[derive(Clone)]
+struct Hold(Rc<Cell<Option<SuspenseContext>>>);
+
+impl Hold {
+    fn new() -> Self {
+        let suspense = use_context::<SuspenseContext>();
+        if let Some(suspense) = suspense {
+            suspense.pending.update(|pending| *pending += 1);
+        }
+        let hold = Self(Rc::new(Cell::new(suspense)));
+        if suspense.is_some() {
+            let hold = hold.clone();
+            reactive::on_cleanup(move || hold.release());
+        }
+        hold
+    }
+
+    fn release(&self) {
+        if let Some(suspense) = self.0.take() {
+            // The suspense's scope may be gone first.
+            suspense.pending.try_update(|pending| *pending -= 1);
+        }
+    }
+}
+
+/// Have the nearest [`suspense`] above show its fallback until `ready()`
+/// holds for the first time: for what loads by other means than a
+/// [`resource`]. `ready` is tracked like an effect.
+#[track_caller]
+pub fn suspend_until(ready: impl Fn() -> bool + 'static) {
+    let hold = Hold::new();
+    watch_effect(move || {
+        if ready() {
+            hold.release();
+        }
+    });
+}
+
 /// Load `fetch(source())` now and again whenever `source` changes (it is
 /// tracked like an effect). Inside a [`suspense`], the suspense shows its
 /// fallback until the first fetch resolves.
@@ -103,19 +143,7 @@ where
         refetch: signal(0u64),
     };
     // Held by the suspense until the first value lands, once.
-    let suspense = use_context::<SuspenseContext>();
-    let holding = Rc::new(Cell::new(false));
-    if let Some(suspense) = suspense {
-        suspense.pending.update(|pending| *pending += 1);
-        holding.set(true);
-        let holding = Rc::clone(&holding);
-        reactive::on_cleanup(move || {
-            // The boundary's scope may be gone first.
-            if holding.replace(false) {
-                suspense.pending.try_update(|pending| *pending -= 1);
-            }
-        });
-    }
+    let hold = Hold::new();
     let running: Rc<Cell<Option<Task>>> = Rc::new(Cell::new(None));
     let cancel = Rc::clone(&running);
     reactive::on_cleanup(move || {
@@ -134,16 +162,12 @@ where
                 resource.loading.set(true);
             }
             let future = fetch(input);
-            let holding = Rc::clone(&holding);
+            let hold = hold.clone();
             running.set(Some(spawn_detached(async move {
                 let value = future.await;
                 resource.value.set(Some(value));
                 resource.loading.set(false);
-                if holding.replace(false)
-                    && let Some(suspense) = suspense
-                {
-                    suspense.pending.try_update(|pending| *pending -= 1);
-                }
+                hold.release();
             })));
         });
     });

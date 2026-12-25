@@ -28,7 +28,7 @@ pub(crate) struct Engine {
 /// Promises that failed with nobody listening yet, and what with.
 type Rejected = Rc<RefCell<Vec<(rquickjs::qjs::JSValue, String)>>>;
 
-/// A console line in the outbox, as in `js/runtime.js`.
+/// A console line in the outbox, as in `js/outbox.js`.
 const LOG: u32 = 3;
 
 /// The functions of `__nana` in `js/runtime.js`.
@@ -223,7 +223,7 @@ fn caught(error: CaughtError<'_>) -> String {
     }
 }
 
-/// What was thrown, as `show` in `js/runtime.js` prints it.
+/// What was thrown, as `show` in `js/outbox.js` prints it.
 fn describe(value: &rquickjs::Value<'_>) -> String {
     let field = |name: &str| value.as_object()?.get::<_, Option<String>>(name).ok()?;
     match field("message") {

@@ -11,7 +11,7 @@
      "attrs": [],
      "events": [],
      "loc": "Broken.vue:10:3",
-     "open": true,
+     "open": "parent",
      "text": true
     }
    ]
@@ -27,7 +27,7 @@
      "attrs": [],
      "events": [],
      "loc": "Web.vue:2:3",
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -125,7 +125,13 @@
   }
  },
  "given": {
-  "attrs": [],
-  "events": []
+  "parent": {
+   "attrs": [],
+   "events": []
+  },
+  "object": {
+   "attrs": [],
+   "events": []
+  }
  }
 }

@@ -11,7 +11,7 @@
      "attrs": [],
      "events": [],
      "loc": "Badge.vue:12:3",
-     "open": true,
+     "open": "parent",
      "text": true
     }
    ]
@@ -27,7 +27,7 @@
      "attrs": [],
      "events": [],
      "loc": "Data.vue:45:3",
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -426,7 +426,7 @@
      "attrs": [],
      "events": [],
      "loc": "Panel.vue:9:3",
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -461,7 +461,7 @@
      ],
      "events": [],
      "loc": "Parts.vue:49:3",
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -680,7 +680,7 @@
       ]
      ],
      "loc": "Stepper.vue:10:3",
-     "open": true,
+     "open": "parent",
      "text": true
     }
    ]
@@ -701,7 +701,7 @@
      "attrs": [],
      "events": [],
      "loc": "Styles.vue:23:3",
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -955,7 +955,7 @@
      "attrs": [],
      "events": [],
      "loc": "Widgets.vue:15:3",
-     "open": true,
+     "open": "parent",
      "children": true
     },
     {
@@ -1174,15 +1174,28 @@
   }
  },
  "given": {
-  "attrs": [
-   "label",
-   "max",
-   "step",
-   "title"
-  ],
-  "events": [
-   "update_model_value"
-  ]
+  "parent": {
+   "attrs": [
+    "label",
+    "max",
+    "step",
+    "title"
+   ],
+   "events": [
+    "update_model_value"
+   ]
+  },
+  "object": {
+   "attrs": [
+    "label",
+    "max",
+    "step",
+    "title"
+   ],
+   "events": [
+    "update_model_value"
+   ]
+  }
  },
  "style": {
   "keys": [

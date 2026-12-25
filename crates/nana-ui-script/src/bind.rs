@@ -8,7 +8,6 @@ use nana_ui_core::{Icon, LayoutStyle, icon::IconData};
 use nana_ui_runtime::__framework::FieldText;
 use nana_ui_runtime::view::{
     AnyView, Class, El, FieldWrite, InlineStyle, PropSource, Signal, StyledComponent, node_ref,
-    untrack,
 };
 use nana_ui_runtime::{ComponentView, InputModifiers, LengthSpec, ViewContext};
 
@@ -141,35 +140,46 @@ impl<'a> Element<'a> {
         let given = self.control.spread.and_then(|at| self.scope.slot(at));
         let given = given.filter(|slot| slot.with_untracked(|v| *v != Value::Null));
         // Whether the spread has a part; that does not change (`s` in
-        // `given` of js/runtime.js).
+        // `given` of js/components.js).
         let has = |part: &str| {
             let there = |slot: &Signal<Value>| slot.with_untracked(|v| *v.get(part) != Value::Null);
             given.filter(there)
         };
         let known = inner.classes(&self.scope.template);
-        for name in &self.control.classes {
-            if let Some((_, class)) = known.iter().find(|(known, _)| **known == **name) {
-                el = el.class(*class);
-            }
+        let own = |name: &str| self.control.classes.iter().any(|own| **own == *name);
+        for (_, class) in known.iter().filter(|(name, _)| own(name)) {
+            el = el.class(*class);
         }
         if let Some(slot) = self.control.class_slot.and_then(|at| self.scope.slot(at)) {
-            for (name, class) in known {
-                if self.control.classes.iter().any(|fixed| **fixed == **name) {
-                    continue;
-                }
+            let only = self.control.class_names.as_deref();
+            let may = |name: &str| only.is_none_or(|only| only.iter().any(|one| **one == *name));
+            for (name, class) in known.iter().filter(|(name, _)| may(name) && !own(name)) {
                 el = el.class_when(*class, move || slot.with(|value| names(value, name)));
             }
         }
-        if let Some(slot) = has("k") {
-            let looks = slot.with_untracked(|given| given.get("k").items().len());
-            for at in 0..looks {
-                let look = move |of: usize| {
-                    slot.with(|given| given.get("k").items()[at].items()[of].clone())
+        let looks = has("k").map(|slot| (slot, slot.with_untracked(|v| v.get("k").clone())));
+        for (at, slot, look) in looks.iter().flat_map(|(slot, looks)| {
+            let looks = looks.items().iter().enumerate();
+            looks.map(move |(at, look)| (at, *slot, look))
+        }) {
+            let [template, text, only] = look.items() else {
+                continue;
+            };
+            let known = inner.classes(template.as_str().unwrap_or_default());
+            // `merged` of js/components.js says what `only` is.
+            let fixed = *only == Value::Bool(true);
+            let may = |name: &str| match only {
+                Value::List(only) => only.iter().any(|one| one.as_str() == Some(name)),
+                _ => !fixed || names(text, name),
+            };
+            for (name, class) in known.iter().filter(|(name, _)| may(name)) {
+                el = if fixed {
+                    el.class(*class)
+                } else {
+                    el.class_when(*class, move || {
+                        slot.with(|given| names(&given.get("k").items()[at].items()[1], name))
+                    })
                 };
-                let template = untrack(|| look(0));
-                for (name, class) in inner.classes(template.as_str().unwrap_or_default()) {
-                    el = el.class_when(*class, move || names(&look(1), name));
-                }
             }
         }
         if let Some(text) = &self.control.css {
@@ -306,6 +316,22 @@ impl AttrOf<'_> {
         bind::<C, T, W>(self.scope, self.control, el, &self.attr.value, convert)
     }
 
+    /// For an attribute that a debug build binds and a release would not:
+    /// say so when it came by a name that no template or script has.
+    pub fn debug_only(&self) -> &Self {
+        if matches!(self.attr.value, Source::Given(..))
+            && let Some(inner) = self.scope.script.get()
+        {
+            let what = format!(
+                "{}: <{}> is given `{}` by an object, and nothing in the scripts names it: a \
+                 release will not have it. Write it in the template or name it in a script",
+                self.control.at, self.control.tag, self.attr.name
+            );
+            inner.say(Level::Warn, &what);
+        }
+        self
+    }
+
     /// An attribute the bindings do not have.
     pub fn unknown<C: ComponentView>(&self, el: El<C>) -> El<C> {
         let argument = self.attr.name.starts_with('$');
@@ -394,7 +420,7 @@ pub(crate) fn sender(
 ) -> impl Fn(Value, InputModifiers) + Copy + Send + Sync + 'static {
     let (script, epoch, id) = (scope.script, scope.epoch, scope.id);
     move |payload, keys| {
-        // As `HELD` in js/runtime.js numbers them.
+        // As `HELD` in js/events.js numbers them.
         let keys = [keys.control, keys.shift, keys.alt, keys.meta];
         let held = (0..).zip(keys).map(|(bit, held)| u32::from(held) << bit);
         let held: u32 = held.sum();
