@@ -14,6 +14,12 @@ use nana_ui::runtime::{
 };
 use nana_ui_script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder};
 
+#[path = "page/data.rs"]
+mod data;
+#[path = "page/vue.rs"]
+mod vue;
+#[path = "page/web.rs"]
+mod web;
 mod parts {
     include!(concat!(env!("OUT_DIR"), "/test_script.rs"));
 }

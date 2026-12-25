@@ -22,8 +22,12 @@ dev = ["dep:nana-ui-view-codegen", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 nana-ui-core.workspace = true
+# The contract of `fetch`; the network stack is its `fetch` feature.
+nana-ui-platform.workspace = true
 nana-ui-runtime.workspace = true
+nana-ui-shell.workspace = true
 nana-ui-view-codegen = { workspace = true, optional = true }
+nana-ui-view-schema.workspace = true
 nana-ui-widgets.workspace = true
 # Exact pin: only `src/engine.rs` may name it, and its API moves between
 # minor versions.

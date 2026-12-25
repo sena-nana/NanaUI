@@ -10,7 +10,8 @@ pub(crate) type Templates = HashMap<Arc<str>, Vec<Arc<[Node]>>>;
 
 pub(crate) enum Node {
     Control(Arc<Control>),
-    /// `v-if` chain: the slot says which of `sites` shows.
+    /// One of `sites` at a time: a `v-if` chain, what a `:key` or `:is`
+    /// makes another, or what `<slot>` shows. The slot says which.
     Choice {
         slot: u32,
         sites: Vec<u32>,
@@ -19,16 +20,19 @@ pub(crate) enum Node {
     Rows {
         slot: u32,
         site: u32,
-        window: Option<Window>,
+        window: Option<WindowOf>,
     },
-    /// A component or `<slot>`.
+    /// A component, or what is under `v-once`.
     Open {
         site: u32,
     },
 }
 
-/// `<Virtual>`'s attributes.
-#[derive(Clone, Copy)]
+/// `<Virtual>`'s attributes, by name.
+pub(crate) type WindowOf = Arc<[(Arc<str>, Source)]>;
+
+/// What they say.
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Window {
     pub row_height: f32,
     pub height: Option<f32>,
@@ -38,7 +42,7 @@ pub(crate) struct Window {
     pub grow: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Control {
     pub tag: Arc<str>,
     pub at: Arc<str>,
@@ -54,21 +58,49 @@ pub(crate) struct Control {
     /// `:style`.
     pub style_slot: Option<u32>,
     pub show: Option<u32>,
+    /// The number of its template ref in the block.
+    pub reference: Option<u32>,
+    /// What objects and the parent give it: see `given` in `js/runtime.js`.
+    pub spread: Option<u32>,
     pub children: Arc<[Node]>,
     /// `<template #name>` of a Rust component.
     pub slots: Vec<(Arc<str>, Arc<[Node]>)>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Attr {
     pub name: Arc<str>,
     pub value: Source,
 }
 
-/// A literal, or the slot of an expression.
+/// A literal, the slot of an expression, or an attribute in a spread.
 #[derive(Clone)]
 pub(crate) enum Source {
     Const(Value),
     Slot(u32),
+    Given(u32, Arc<str>),
+}
+
+impl Control {
+    /// The control with what its spread holds now, whose values stay bound:
+    /// an attribute given replaces its own, and both listeners hear.
+    pub fn merged(&self, slot: u32, given: &Value) -> Self {
+        let Value::Object(attrs) = given.get("a") else {
+            return self.clone();
+        };
+        let named = |name: &str| attrs.iter().any(|(given, _)| **given == *name);
+        let own = self.attrs.iter().filter(|attr| !named(&attr.name));
+        let given_attrs = attrs.iter().map(|(name, _)| Attr {
+            name: Arc::clone(name),
+            value: Source::Given(slot, Arc::clone(name)),
+        });
+        let given_events = given.get("o").items().iter().filter_map(event);
+        Self {
+            attrs: own.cloned().chain(given_attrs).collect(),
+            events: self.events.iter().cloned().chain(given_events).collect(),
+            ..self.clone()
+        }
+    }
 }
 
 pub(crate) fn templates(value: &Value) -> Templates {
@@ -111,7 +143,15 @@ fn node(value: &Value) -> Option<Node> {
         "$for" => Node::Rows {
             slot: slot()?,
             site: value.get("s").index()?,
-            window: window(value.get("w")),
+            window: match value.get("w") {
+                Value::Object(attrs) => Some(
+                    attrs
+                        .iter()
+                        .filter_map(|(name, value)| Some((Arc::clone(name), source(value)?)))
+                        .collect(),
+                ),
+                _ => None,
+            },
         },
         "$open" => Node::Open {
             site: value.get("s").index()?,
@@ -120,29 +160,57 @@ fn node(value: &Value) -> Option<Node> {
     })
 }
 
-fn window(value: &Value) -> Option<Window> {
-    let number = |name: &str| match value.get(name) {
-        Value::Text(text) => text.trim().parse().ok(),
-        Value::Number(number) => Some(*number as f32),
-        _ => None,
+/// A literal and a slot, one of them left out.
+fn source(value: &Value) -> Option<Source> {
+    let [literal, slot] = value.items() else {
+        return None;
     };
-    matches!(value, Value::Object(_)).then(|| Window {
-        row_height: number("row_height").unwrap_or(32.0),
-        height: number("height"),
-        width: number("width"),
-        overscan: number("overscan"),
-        measured: value.get("measured").truthy(),
-        grow: value.get("grow").truthy(),
-    })
+    let constant = || Source::Const(literal.clone());
+    Some(slot.index().map_or_else(constant, Source::Slot))
+}
+
+impl Window {
+    pub fn of(attrs: &[(Arc<str>, Value)]) -> Self {
+        let named = |name: &str| {
+            let mut attrs = attrs.iter();
+            attrs
+                .find(|(key, _)| **key == *name)
+                .map(|(_, value)| value)
+        };
+        let number = |name: &str| match named(name)? {
+            Value::Text(text) => text.trim().parse().ok(),
+            Value::Number(number) => Some(*number as f32),
+            _ => None,
+        };
+        let flag = |name: &str| match named(name) {
+            Some(Value::Text(text)) => **text != *"false",
+            value => value.is_some_and(Value::truthy),
+        };
+        Self {
+            row_height: number("row_height").unwrap_or(32.0),
+            height: number("height"),
+            width: number("width"),
+            overscan: number("overscan"),
+            measured: flag("measured"),
+            grow: flag("grow"),
+        }
+    }
+}
+
+fn pair(value: &Value) -> Option<(&Value, u32)> {
+    let [first, second] = value.items() else {
+        return None;
+    };
+    Some((first, second.index()?))
+}
+
+/// An event's name and handler.
+fn event(value: &Value) -> Option<(Arc<str>, u32)> {
+    let (name, handler) = pair(value)?;
+    Some((text(name)?, handler))
 }
 
 fn control(tag: Arc<str>, value: &Value) -> Control {
-    let pair = |value: &Value| {
-        let [first, second] = value.items() else {
-            return None;
-        };
-        Some((first.clone(), second.index()?))
-    };
     Control {
         tag,
         at: text(value.get("at")).unwrap_or_default(),
@@ -163,21 +231,15 @@ fn control(tag: Arc<str>, value: &Value) -> Control {
                 })
             })
             .collect(),
-        events: value
-            .get("o")
-            .items()
-            .iter()
-            .filter_map(|event| {
-                let (name, handler) = pair(event)?;
-                Some((text(&name)?, handler))
-            })
-            .collect(),
+        events: value.get("o").items().iter().filter_map(event).collect(),
         model: pair(value.get("m")).and_then(|(slot, handler)| Some((slot.index()?, handler))),
         classes: value.get("k").items().iter().filter_map(text).collect(),
         class_slot: value.get("kd").index(),
         css: text(value.get("y")),
         style_slot: value.get("yd").index(),
         show: value.get("v").index(),
+        reference: value.get("r").index(),
+        spread: value.get("w").index(),
         children: nodes(value.get("c")),
         slots: match value.get("sl") {
             Value::Object(slots) => slots

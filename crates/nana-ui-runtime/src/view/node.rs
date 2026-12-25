@@ -1710,7 +1710,8 @@ impl<C: ComponentView> El<C> {
             site,
             source,
         } = self;
-        for sheet in sheets {
+        let styled = classes.iter().flat_map(|classes| classes.sheets());
+        for sheet in sheets.into_iter().chain(styled) {
             if sheet.has_font_faces()
                 && !vb
                     .st
@@ -1723,17 +1724,6 @@ impl<C: ComponentView> El<C> {
             }
         }
         if let Some(classes) = classes {
-            let sheet = classes.sheet();
-            if sheet.has_font_faces()
-                && !vb
-                    .st
-                    .parts
-                    .font_face_sheets
-                    .iter()
-                    .any(|existing| std::ptr::eq(*existing, sheet))
-            {
-                vb.st.parts.font_face_sheets.push(sheet);
-            }
             let media_env = vb.ui.media_env();
             implicit.extend_from_slice(classes.apply(
                 &mut component,

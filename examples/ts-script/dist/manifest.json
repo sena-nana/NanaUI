@@ -21,6 +21,7 @@
        "App.vue:22:11"
       ]
      ],
+     "open": true,
      "children": true
     },
     {
@@ -55,13 +56,13 @@
       ]
      ],
      "loc": "App.vue:24:7",
-     "model": "App.vue:24:18",
      "outer": [
       [
        "class",
        "App.vue:24:46"
       ]
-     ]
+     ],
+     "model": "App.vue:24:18"
     },
     {
      "tag": "Button",
@@ -143,6 +144,7 @@
        "TodoItem.vue:9:21"
       ]
      ],
+     "open": true,
      "children": true
     },
     {
@@ -193,5 +195,14 @@
     }
    ]
   }
+ },
+ "given": {
+  "attrs": [
+   "todo"
+  ],
+  "events": [
+   "remove",
+   "select"
+  ]
  }
 }

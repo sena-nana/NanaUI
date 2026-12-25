@@ -50,6 +50,10 @@
 //! one text child), `f32` / `f64` (a number attribute, literals typed) or
 //! `expr` (any Rust expression, such as an icon). A `text` argument is also
 //! the field of the same name.
+//!
+//! [`for_each_word_type!`] is the list of field types a script writes as words.
+
+mod words;
 
 #[doc(hidden)]
 #[macro_export]

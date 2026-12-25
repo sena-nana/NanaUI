@@ -238,6 +238,8 @@ struct Runtime {
     current_scope: Option<ScopeKey>,
     /// [`on_mount`] callbacks of views being built, with their scopes.
     mounted: Vec<(Option<ScopeKey>, MountFn)>,
+    /// [`AfterFlush`] callbacks, with the tag of the context they wait for.
+    after_flush: Vec<(u64, MountFn)>,
     stats: ReactiveStats,
     /// Subscribers compacting has looked at, for tests.
     #[cfg(test)]
@@ -274,6 +276,7 @@ impl Runtime {
             notify_stack: Vec::new(),
             current_scope: None,
             mounted: Vec::new(),
+            after_flush: Vec::new(),
             stats: ReactiveStats::default(),
             #[cfg(test)]
             compacted: 0,
@@ -922,6 +925,51 @@ pub(crate) fn run_mounted(cx: &mut crate::AppContext) {
     }
 }
 
+/// Runs callbacks once a context has shown every signal write so far
+/// ([`AppContext::after_flush`](crate::AppContext::after_flush)). It can be
+/// kept and used where no context is at hand, such as an event handler of a
+/// view or a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AfterFlush {
+    context: u64,
+}
+
+impl AfterFlush {
+    pub(crate) fn of(context: u64) -> Self {
+        Self { context }
+    }
+
+    /// Run `f` with the context, untracked, when its next flush has nothing
+    /// left to apply: rows and branches are placed and fields are written.
+    /// What `f` writes is applied by the same flush. Keeps a flush pending,
+    /// also when no signal changed.
+    pub fn run(self, f: impl FnOnce(&mut crate::AppContext) + 'static) {
+        with_rt(|rt| rt.after_flush.push((self.context, Box::new(f))));
+    }
+}
+
+/// Run the [`AfterFlush`] callbacks of `context`; whether there were any.
+pub(crate) fn run_after_flush(context: u64, cx: &mut crate::AppContext) -> bool {
+    let batch: Vec<_> = with_rt(|rt| {
+        let mine = rt.after_flush.extract_if(.., |(of, _)| *of == context);
+        mine.collect()
+    });
+    let any = !batch.is_empty();
+    for (_, f) in batch {
+        untrack(|| f(cx));
+    }
+    any
+}
+
+/// Forget the callbacks of a context that is gone.
+pub(crate) fn drop_after_flush(context: u64) {
+    let dropped: Vec<_> = with_rt(|rt| {
+        let gone = rt.after_flush.extract_if(.., |(of, _)| *of == context);
+        gone.collect()
+    });
+    drop(dropped);
+}
+
 /// Run `f` without recording what it reads.
 pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
     with_rt(|rt| rt.begin(None));
@@ -1052,7 +1100,7 @@ pub(crate) fn has_pending(context: u64) -> bool {
             rt.effects
                 .get(key.index, key.generation)
                 .is_some_and(|node| node.context == context || node.context == 0)
-        })
+        }) || rt.after_flush.iter().any(|(of, _)| *of == context)
     })
 }
 

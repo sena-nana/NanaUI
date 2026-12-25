@@ -20,15 +20,18 @@
 //! No framework crate depends on this one, and an application that does not
 //! link it has no JS engine.
 
+mod after;
 pub mod bind;
 mod clock;
 pub mod component;
 mod css;
+mod data;
 mod dev;
 mod engine;
 mod ir;
 mod render;
 mod script;
+mod sourcemap;
 #[cfg(feature = "dev")]
 mod styles;
 /// Without `dev`, styles are what the build made of them.
@@ -76,6 +79,7 @@ mod styles {
     }
 }
 mod value;
+mod web;
 
 pub use dev::watch;
 pub use script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder, ScriptError};

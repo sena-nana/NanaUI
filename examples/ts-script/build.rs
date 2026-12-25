@@ -13,6 +13,14 @@ fn main() {
     {
         panic!("{error}");
     }
+    // As a release: what objects and parents give must be bound all the same.
+    if let Err(error) = nana_ui_script_build::Bindings::new("tests/dist/vue")
+        .output("vue_script.rs")
+        .all(false)
+        .build()
+    {
+        panic!("{error}");
+    }
     // The same page with Rust scripts, to compare with.
     if let Err(error) = nana_ui_sfc::Compiler::new("::nana_ui::runtime").build("twin") {
         panic!("{error}");

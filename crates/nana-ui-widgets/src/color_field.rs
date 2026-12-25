@@ -197,7 +197,13 @@ impl ColorField {
     }
 
     fn apply_rgb(&mut self, value: [f32; 4]) {
+        let same = format_hex(value) == format_hex(self.value);
         self.value = sanitize_rgba(value);
+        // What went through `#rrggbb` and back is the colour the picker
+        // shows: read again, a grey would lose its hue.
+        if same {
+            return;
+        }
         let (hue, sat, val) = rgb_to_hsv(self.value);
         self.hue = hue;
         self.sat = sat;
@@ -1049,6 +1055,18 @@ mod tests {
                     .focus_background_mix
             )
         );
+    }
+
+    #[test]
+    fn a_colour_echoed_as_text_keeps_the_picker_where_it_is() {
+        let mut field = ColorField::new([0.2, 0.4, 0.6, 1.0]);
+        (field.hue, field.sat) = (210.0, 0.0);
+        field.apply_hsv();
+        let echoed = parse_hex(&format_hex(field.value)).unwrap();
+        let field = field.value(echoed);
+        assert_eq!((field.hue, field.value), (210.0, echoed));
+        let field = field.value([1.0, 0.0, 0.0, 1.0]);
+        assert_eq!((field.hue, field.sat, field.val), (0.0, 1.0, 1.0));
     }
 
     #[test]

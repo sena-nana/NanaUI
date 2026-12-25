@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -13,21 +13,26 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use nana_ui_core::{Icon, LayoutStyle};
+use nana_ui_platform::SharedFetchHost;
 use nana_ui_runtime::view::{
-    AnyView, Class, IntoView, Signal, Task, dynamic, report_error, signal, spawn_local,
+    AfterFlush, AnyView, Class, IntoView, NodeRef, Signal, Task, dynamic, report_error, signal,
+    spawn_local,
 };
 
+use crate::after::Due;
 use crate::bind::Controls;
 use crate::clock::sleep;
 use crate::css::Css;
 use crate::engine::{Engine, Entry};
 use crate::ir::{self, Templates};
 use crate::render;
+use crate::sourcemap::{Origins, SCRIPTS as SCRIPTS_JS, TEMPLATES as TEMPLATES_JS};
 use crate::styles::{Change, Styles};
 use crate::value::Value;
+use crate::web::{self, Fetch};
 
 /// What `js/compile.mjs` wrote.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Bundle {
     /// `vue` and other packages, when they are apart (development).
     pub vendor: Cow<'static, str>,
@@ -36,6 +41,11 @@ pub struct Bundle {
     /// `manifest.json`, for `Script::reload` to see edited styles in. Empty
     /// in a release build.
     pub styles: Cow<'static, str>,
+    /// `scripts.js.map` and `templates.js.map`: with them, errors name the
+    /// files the bundle was made from. Empty unless [`Bundle::read`] gave it;
+    /// an application may ship them all the same.
+    pub scripts_map: Cow<'static, str>,
+    pub templates_map: Cow<'static, str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +100,7 @@ pub enum Reloaded {
     Scripts,
 }
 
-type Answer = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
+pub(crate) type Answer = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
 type Capability = Box<dyn Fn(Value) -> Answer>;
 type Hear = Box<dyn Fn(Level, &str)>;
 
@@ -99,6 +109,7 @@ pub struct ScriptBuilder {
     controls: Controls,
     limits: Limits,
     capabilities: HashMap<String, Capability>,
+    fetch: Option<Fetch>,
     hear: Option<Hear>,
 }
 
@@ -114,12 +125,19 @@ impl ScriptBuilder {
         self
     }
 
+    /// Let scripts `fetch` what the policy of `host` allows. Without this,
+    /// `fetch` rejects.
+    pub fn fetch(mut self, host: SharedFetchHost) -> Self {
+        self.fetch = Some(web::over(host));
+        self
+    }
+
     /// Let templates and data name `icon`, as in `<Icon icon="heart">`. The
     /// framework's own icons (`search`, `settings`, …) have their names
     /// already; what is not named here is not linked. The scripts of one
     /// thread share the names.
     pub fn icon(self, name: &str, icon: Icon) -> Self {
-        crate::bind::name_icon(name, icon);
+        crate::data::name_icon(name, icon);
         self
     }
 
@@ -149,12 +167,17 @@ impl ScriptBuilder {
             version: Cell::new(None),
             styles: RefCell::new(Styles::built(&self.bundle.styles)),
             bundle: RefCell::new(self.bundle),
+            origins: RefCell::default(),
             limits: self.limits,
             controls: self.controls,
             capabilities: self.capabilities,
+            fetch: self.fetch,
             hear: self.hear,
             pending: RefCell::default(),
             waker: RefCell::new(None),
+            after: Cell::new(None),
+            due: RefCell::default(),
+            nodes: RefCell::default(),
             calls: Cell::new(0),
         });
         SCRIPTS.with(|scripts| scripts.borrow_mut().insert(id, Rc::clone(&inner)));
@@ -177,6 +200,7 @@ impl Script {
             controls,
             limits: Limits::default(),
             capabilities: HashMap::new(),
+            fetch: None,
             hear: None,
         }
     }
@@ -243,21 +267,31 @@ pub(crate) struct Inner {
     pub slots: RefCell<HashMap<u32, Arc<[Signal<Value>]>>>,
     version: Cell<Option<Signal<u64>>>,
     bundle: RefCell<Bundle>,
+    origins: RefCell<Origins>,
     styles: RefCell<Styles>,
     limits: Limits,
     pub controls: Controls,
     capabilities: HashMap<String, Capability>,
+    fetch: Option<Fetch>,
     hear: Option<Hear>,
-    pending: RefCell<Vec<Pin<Box<dyn Future<Output = Done>>>>>,
+    /// By the number JS gave each.
+    pending: RefCell<BTreeMap<u32, Pending>>,
     waker: RefCell<Option<Waker>>,
+    /// The context that shows the view, once it does.
+    pub after: Cell<Option<AfterFlush>>,
+    pub due: RefCell<Vec<Due>>,
+    /// Controls with a template ref, by their block and its number there.
+    pub nodes: RefCell<HashMap<(u32, u32), NodeRef>>,
     calls: Cell<u64>,
 }
 
 /// What a pending future tells JS.
 enum Done {
-    Call(Value, Result<Value, String>),
-    Timer(Value),
+    Call(Result<Value, String>),
+    Timer,
 }
+
+type Pending = Pin<Box<dyn Future<Output = Done>>>;
 
 /// Runs a script's timers and capability calls. They are the script's, not
 /// the view's that started them: closing a view must not lose a store's
@@ -273,18 +307,25 @@ impl Future for Driver {
         };
         *inner.waker.borrow_mut() = Some(cx.waker().clone());
         let mut done = Vec::new();
-        inner.pending.borrow_mut().retain_mut(|future| {
-            let Poll::Ready(result) = future.as_mut().poll(cx) else {
-                return true;
+        let ids: Vec<u32> = inner.pending.borrow().keys().copied().collect();
+        for id in ids {
+            // Out of the map meanwhile: a capability may touch what JS sees.
+            let Some(mut future) = inner.pending.borrow_mut().remove(&id) else {
+                continue;
             };
-            done.push(result);
-            false
-        });
-        for result in done {
+            match future.as_mut().poll(cx) {
+                Poll::Ready(result) => done.push((id, result)),
+                Poll::Pending => {
+                    inner.pending.borrow_mut().insert(id, future);
+                }
+            }
+        }
+        for (id, result) in done {
+            let id = id.into();
             match result {
-                Done::Timer(id) => inner.call(Entry::Timer, &[id]),
-                Done::Call(id, Ok(value)) => inner.call(Entry::Settle, &[id, true.into(), value]),
-                Done::Call(id, Err(error)) => {
+                Done::Timer => inner.call(Entry::Timer, &[id]),
+                Done::Call(Ok(value)) => inner.call(Entry::Settle, &[id, true.into(), value]),
+                Done::Call(Err(error)) => {
                     inner.call(Entry::Settle, &[id, false.into(), error.into()])
                 }
             };
@@ -293,31 +334,49 @@ impl Future for Driver {
     }
 }
 
+/// Errors name the origins of `bundle`.
 fn boot(
     bundle: &Bundle,
     limits: Limits,
     resume: Option<Value>,
 ) -> Result<(Engine, Templates, Vec<Value>), ScriptError> {
+    run(bundle, limits, resume)
+        .map_err(|error| ScriptError(Origins::default().name(bundle, &error).into_owned()))
+}
+
+fn run(
+    bundle: &Bundle,
+    limits: Limits,
+    resume: Option<Value>,
+) -> Result<(Engine, Templates, Vec<Value>), String> {
     let mut sources = Vec::with_capacity(3);
     if !bundle.vendor.is_empty() {
         sources.push(("vendor.js", &*bundle.vendor));
     }
-    sources.push(("scripts.js", &*bundle.scripts));
-    sources.push(("templates.js", &*bundle.templates));
-    let engine = Engine::start(&sources, limits.memory, limits.call).map_err(ScriptError)?;
+    sources.push((SCRIPTS_JS, &*bundle.scripts));
+    sources.push((TEMPLATES_JS, &*bundle.templates));
+    let engine = Engine::start(&sources, limits.memory, limits.call)?;
     let mut said = Vec::new();
     if let Some(state) = resume {
         let (result, more) = engine.call(Entry::Resume, &[state]);
-        result.map_err(ScriptError)?;
+        result?;
         said.extend(more);
     }
     let (structure, more) = engine.call(Entry::Structure, &[]);
     said.extend(more);
-    let templates = ir::templates(&structure.map_err(ScriptError)?);
+    let templates = ir::templates(&structure?);
     Ok((engine, templates, said))
 }
 
+fn refuse(error: String) -> Answer {
+    Box::pin(std::future::ready(Err(error)))
+}
+
 impl Inner {
+    pub fn id(&self) -> ScriptId {
+        self.id
+    }
+
     pub fn epoch(&self) -> u32 {
         self.epoch.get()
     }
@@ -357,10 +416,15 @@ impl Inner {
     }
 
     pub fn say(&self, level: Level, message: &str) {
+        let message = self
+            .origins
+            .borrow()
+            .name(&self.bundle.borrow(), message)
+            .into_owned();
         match &self.hear {
-            Some(hear) => hear(level, message),
+            Some(hear) => hear(level, &message),
             None if level == Level::Error => {
-                report_error(message);
+                report_error(&message);
             }
             None => {}
         }
@@ -378,15 +442,17 @@ impl Inner {
                         slot.try_update(|value| *value = third.clone());
                     }
                 }
-                Some(1) => self.start_call(first.clone(), second, third.clone()),
+                Some(1) => {
+                    let answer = self.start_call(second, third.clone());
+                    self.pend(first, async move { Done::Call(answer.await) });
+                }
                 Some(2) => {
                     let wait = Duration::from_secs_f64(
                         second.as_f64().unwrap_or(0.0).clamp(0.0, 1e12) / 1000.0,
                     );
-                    let id = first.clone();
-                    self.pend(async move {
+                    self.pend(first, async move {
                         sleep(wait).await;
-                        Done::Timer(id)
+                        Done::Timer
                     });
                 }
                 Some(3) => {
@@ -398,27 +464,41 @@ impl Inner {
                     };
                     self.say(level, second.as_str().unwrap_or_default());
                 }
+                Some(4) => {
+                    let answer = match &self.fetch {
+                        Some(fetch) => fetch(second.clone()),
+                        None => refuse("fetch: the host gave this script no `FetchHost`".into()),
+                    };
+                    self.pend(first, async move { Done::Call(answer.await) });
+                }
+                Some(5) => {
+                    let dropped = first
+                        .index()
+                        .and_then(|id| self.pending.borrow_mut().remove(&id));
+                    drop(dropped);
+                }
+                Some(6) => {
+                    if let Some((block, at)) = first.index().zip(second.index()) {
+                        self.later(Due::Command(block, at, third.clone()));
+                    }
+                }
+                Some(7) => self.later(Due::Tick),
                 _ => {}
             }
         }
     }
 
-    fn start_call(&self, id: Value, name: &Value, args: Value) {
+    fn start_call(&self, name: &Value, args: Value) -> Answer {
         let name = name.as_str().unwrap_or_default();
         match self.capabilities.get(name) {
-            Some(run) => {
-                let answer = run(args);
-                self.pend(async move { Done::Call(id, answer.await) });
-            }
-            None => {
-                let error = format!("the host has no capability `{name}`");
-                self.pend(async move { Done::Call(id, Err(error)) });
-            }
+            Some(run) => run(args),
+            None => refuse(format!("the host has no capability `{name}`")),
         }
     }
 
-    fn pend(&self, future: impl Future<Output = Done> + 'static) {
-        self.pending.borrow_mut().push(Box::pin(future));
+    fn pend(&self, id: &Value, future: impl Future<Output = Done> + 'static) {
+        let Some(id) = id.index() else { return };
+        self.pending.borrow_mut().insert(id, Box::pin(future));
         if let Some(waker) = &*self.waker.borrow() {
             waker.wake_by_ref();
         }
@@ -438,6 +518,8 @@ impl Inner {
         for warning in &change.warnings {
             self.say(Level::Warn, warning);
         }
+        // Heard only once errors can be named after the new bundle.
+        let mut heard = Vec::new();
         let kept = match (same_scripts, same_templates) {
             (true, true) if change.rebuild => {
                 self.detach();
@@ -453,17 +535,20 @@ impl Inner {
                 let state = self.call(Entry::Snapshot, &[]);
                 let (engine, templates, said) = boot(&bundle, self.limits, Some(state))?;
                 self.pending.borrow_mut().clear();
+                self.due.borrow_mut().clear();
                 self.slots.borrow_mut().clear();
                 self.epoch.set(self.epoch.get() + 1);
                 *self.templates.borrow_mut() = templates;
                 let old = self.engine.replace(engine);
                 drop(old);
-                self.apply(said);
+                heard = said;
                 Reloaded::Scripts
             }
         };
         let rebuild = change.rebuild || !(same_scripts && same_templates);
         *self.bundle.borrow_mut() = bundle;
+        self.origins.take();
+        self.apply(heard);
         let shown = self.styles.borrow_mut().commit(change);
         shown.map_err(ScriptError)?;
         if rebuild && let Some(version) = self.version.get() {
@@ -473,8 +558,8 @@ impl Inner {
     }
 
     fn reload_templates(&self, bundle: &Bundle) -> Result<(), ScriptError> {
-        let ran = self.engine.borrow().eval("templates.js", &bundle.templates);
-        ran.map_err(ScriptError)?;
+        let ran = self.engine.borrow().eval(TEMPLATES_JS, &bundle.templates);
+        ran.map_err(|error| ScriptError(Origins::default().name(bundle, &error).into_owned()))?;
         let structure = self.call(Entry::Structure, &[]);
         self.detach();
         *self.templates.borrow_mut() = ir::templates(&structure);

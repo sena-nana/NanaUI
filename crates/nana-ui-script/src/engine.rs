@@ -1,12 +1,17 @@
 //! The JS engine. Nothing outside this file names it: replacing it means
 //! rewriting this file.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rquickjs::context::EvalOptions;
-use rquickjs::{Array, CatchResultExt, Context, Ctx, Function, Object, Persistent, Runtime};
+use rquickjs::{
+    Array, CatchResultExt, CaughtError, Context, Ctx, Function, Object, Persistent, Runtime,
+    TypedArray,
+};
 
 use crate::value::Value;
 
@@ -17,7 +22,14 @@ pub(crate) struct Engine {
     _runtime: Runtime,
     clock: Arc<Deadline>,
     budget: Duration,
+    rejected: Rejected,
 }
+
+/// Promises that failed with nobody listening yet, and what with.
+type Rejected = Rc<RefCell<Vec<(rquickjs::qjs::JSValue, String)>>>;
+
+/// A console line in the outbox, as in `js/runtime.js`.
+const LOG: u32 = 3;
 
 /// The functions of `__nana` in `js/runtime.js`.
 #[derive(Clone, Copy)]
@@ -27,6 +39,7 @@ pub(crate) enum Entry {
     Mounted,
     Close,
     Event,
+    Ticked,
     Settle,
     Timer,
     Detach,
@@ -36,12 +49,13 @@ pub(crate) enum Entry {
 }
 
 impl Entry {
-    const ALL: [(Self, &'static str); 11] = [
+    const ALL: [(Self, &'static str); 12] = [
         (Self::Take, "take"),
         (Self::Open, "open"),
         (Self::Mounted, "mounted"),
         (Self::Close, "close"),
         (Self::Event, "event"),
+        (Self::Ticked, "ticked"),
         (Self::Settle, "settle"),
         (Self::Timer, "timer"),
         (Self::Detach, "detach"),
@@ -100,6 +114,20 @@ impl Engine {
         });
         let watch = Arc::clone(&clock);
         runtime.set_interrupt_handler(Some(Box::new(move || watch.passed())));
+        let rejected = Rejected::default();
+        let seen = Rc::clone(&rejected);
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(
+            move |_, promise, reason, handled| {
+                // Only compared: the promise may be gone.
+                let promise = promise.as_raw();
+                let mut seen = seen.borrow_mut();
+                if !handled {
+                    seen.push((promise, describe(&reason)));
+                } else if let Some(at) = seen.iter().rposition(|(one, _)| same(*one, promise)) {
+                    seen.remove(at);
+                }
+            },
+        )));
         let context = Context::full(&runtime).map_err(error)?;
         clock.set(budget.max(Duration::from_secs(10)));
         let functions = context.with(|ctx| {
@@ -128,6 +156,7 @@ impl Engine {
             _runtime: runtime,
             clock,
             budget,
+            rejected,
         })
     }
 
@@ -149,10 +178,14 @@ impl Engine {
             let jobs = ctx.drain_jobs().map_err(|e| e.to_string());
             // What was said before a call ran out of time still arrives.
             self.clock.set(self.budget);
-            let taken = match self.invoke(&ctx, Entry::Take, &[]) {
+            let mut taken = match self.invoke(&ctx, Entry::Take, &[]) {
                 Ok(Value::List(items)) => items.to_vec(),
                 _ => Vec::new(),
             };
+            for (_, reason) in self.rejected.take() {
+                let text = format!("Uncaught (in promise) {reason}");
+                taken.extend([LOG.into(), "error".into(), text.into(), Value::Null]);
+            }
             (result.and_then(|value| jobs.map(|()| value)), taken)
         })
     }
@@ -166,7 +199,43 @@ impl Engine {
             }
             from_js(&function.call_arg::<rquickjs::Value>(list)?, 0)
         };
-        run().catch(ctx).map_err(|error| error.to_string())
+        run().catch(ctx).map_err(caught)
+    }
+}
+
+/// `text` as JSON, in an engine of its own. For what is read once.
+pub(crate) fn json(text: &str) -> Option<Value> {
+    let runtime = Runtime::new().ok()?;
+    let context = Context::custom::<rquickjs::context::intrinsic::Json>(&runtime).ok()?;
+    context.with(|ctx| from_js(&ctx.json_parse(text).ok()?, 0).ok())
+}
+
+fn same(one: rquickjs::qjs::JSValue, other: rquickjs::qjs::JSValue) -> bool {
+    // SAFETY: both are objects, whose pointer is read and not followed.
+    unsafe { rquickjs::qjs::JS_VALUE_GET_PTR(one) == rquickjs::qjs::JS_VALUE_GET_PTR(other) }
+}
+
+fn caught(error: CaughtError<'_>) -> String {
+    match error {
+        CaughtError::Error(error) => error.to_string(),
+        CaughtError::Exception(error) => describe(error.as_value()),
+        CaughtError::Value(value) => describe(&value),
+    }
+}
+
+/// What was thrown, as `show` in `js/runtime.js` prints it.
+fn describe(value: &rquickjs::Value<'_>) -> String {
+    let field = |name: &str| value.as_object()?.get::<_, Option<String>>(name).ok()?;
+    match field("message") {
+        Some(message) => format!(
+            "{}: {message}\n{}",
+            field("name").unwrap_or_default(),
+            field("stack").unwrap_or_default()
+        ),
+        None => match from_js(value, 0) {
+            Ok(Value::Text(text)) => text.to_string(),
+            other => format!("{:?}", other.unwrap_or_default()),
+        },
     }
 }
 
@@ -176,7 +245,7 @@ fn eval(ctx: &Ctx<'_>, name: &str, code: &str) -> Result<(), String> {
     options.filename = Some(name.to_owned());
     ctx.eval_with_options::<(), _>(code, options)
         .catch(ctx)
-        .map_err(|error| error.to_string())
+        .map_err(caught)
 }
 
 fn to_js<'js>(ctx: &Ctx<'js>, value: &Value) -> rquickjs::Result<rquickjs::Value<'js>> {
@@ -185,6 +254,7 @@ fn to_js<'js>(ctx: &Ctx<'js>, value: &Value) -> rquickjs::Result<rquickjs::Value
         Value::Bool(value) => rquickjs::Value::new_bool(ctx.clone(), *value),
         Value::Number(value) => rquickjs::Value::new_number(ctx.clone(), *value),
         Value::Text(text) => rquickjs::String::from_str(ctx.clone(), text)?.into_value(),
+        Value::Bytes(bytes) => TypedArray::new_copy(ctx.clone(), bytes)?.into_value(),
         Value::List(items) => {
             let list = Array::new(ctx.clone())?;
             for (at, item) in items.iter().enumerate() {
@@ -229,6 +299,12 @@ fn from_js(value: &rquickjs::Value<'_>, depth: usize) -> rquickjs::Result<Value>
         return Ok(Value::Null);
     }
     if let Some(object) = value.as_object() {
+        if let Some(bytes) = object.as_typed_array::<u8>() {
+            // SAFETY: no JS runs while the slice is read.
+            return Ok(Value::Bytes(
+                unsafe { bytes.as_bytes() }.unwrap_or_default().into(),
+            ));
+        }
         let fields: rquickjs::Result<Vec<(Arc<str>, Value)>> = object
             .props::<String, rquickjs::Value>()
             .map(|field| {

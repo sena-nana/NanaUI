@@ -48,10 +48,7 @@ impl Element<'_> {
         };
         // The values it is built for, and whether those it cannot do without
         // are there.
-        let slot = |name: &&'static str| match component.source(name)? {
-            Source::Slot(slot) => component.scope.slot(slot),
-            Source::Const(_) => None,
-        };
+        let slot = |name: &&'static str| component.scope.bound(&component.source(name)?);
         let once: Vec<_> = shape.once.iter().filter_map(slot).collect();
         let needed: Vec<_> = shape.needed.iter().filter_map(slot).collect();
         if once.is_empty() && needed.is_empty() {
@@ -79,7 +76,18 @@ impl Component {
             let what = format!("has no {kind} `{name}` in this build");
             say(&self.scope, control, &what);
         };
-        let styled = !control.classes.is_empty() || control.class_slot.is_some();
+        let given = control.spread.and_then(|at| self.scope.slot(at));
+        let given = given.is_some_and(|given| {
+            given.with_untracked(|given| {
+                let looks = given.get("k").items().iter();
+                let mut names = looks.map(|look| look.items()[1].as_str().unwrap_or_default());
+                names.any(|names| !names.is_empty())
+                    || ["y", "v"]
+                        .iter()
+                        .any(|part| *given.get(part) != Value::Null)
+            })
+        });
+        let styled = given || !control.classes.is_empty() || control.class_slot.is_some();
         if styled || control.css.is_some() || control.style_slot.is_some() || control.show.is_some()
         {
             let what = "takes no `class`, `style` or `v-show`";
@@ -123,7 +131,7 @@ impl Component {
     pub fn value<T: FromScript>(&self, name: &str) -> Option<T> {
         let value = match self.source(name) {
             Some(Source::Const(value)) => value,
-            Some(Source::Slot(slot)) => self.scope.slot(slot)?.get(),
+            Some(source) => self.scope.bound(&source)?.get(),
             None => Value::Null,
         };
         self.read(name, &value)
@@ -144,10 +152,11 @@ impl Component {
         name: &'static str,
         default: Option<PropSource<T>>,
     ) -> Option<PropSource<T>> {
-        let slot = match self.source(name) {
-            Some(Source::Slot(slot)) => self.scope.slot(slot)?,
+        let source = self.source(name);
+        let slot = match source.as_ref().and_then(|source| self.scope.bound(source)) {
+            Some(bound) => bound,
             // Written in the template, or left out.
-            source => {
+            None => {
                 let left_out = source.is_none() && default.is_some();
                 let value = if left_out { None } else { self.value(name) };
                 return value.map(PropSource::Const).or(default);

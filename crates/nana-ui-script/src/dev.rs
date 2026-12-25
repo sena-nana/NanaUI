@@ -21,6 +21,8 @@ impl Bundle {
             scripts: read("scripts.js")?.into(),
             templates: read("templates.js")?.into(),
             styles: read("manifest.json")?.into(),
+            scripts_map: read("scripts.js.map").unwrap_or_default().into(),
+            templates_map: read("templates.js.map").unwrap_or_default().into(),
         })
     }
 }

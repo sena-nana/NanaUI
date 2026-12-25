@@ -2805,8 +2805,11 @@ name = "nana-ui-script"
 version = "0.1.0-alpha.1"
 dependencies = [
  "nana-ui-core",
+ "nana-ui-platform",
  "nana-ui-runtime",
+ "nana-ui-shell",
  "nana-ui-view-codegen",
+ "nana-ui-view-schema",
  "nana-ui-widgets",
  "rquickjs",
  "serde",

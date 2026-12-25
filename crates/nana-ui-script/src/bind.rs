@@ -1,25 +1,24 @@
 //! What the bindings `nana-ui-script-build` generates call. They name every
 //! control and attribute; this module knows types only.
 
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nana_ui_core::{Icon, LayoutStyle, icon::IconData};
 use nana_ui_runtime::__framework::FieldText;
 use nana_ui_runtime::view::{
-    AnyView, Class, El, FieldWrite, InlineStyle, PropSource, StyledComponent,
+    AnyView, Class, El, FieldWrite, InlineStyle, PropSource, Signal, StyledComponent, node_ref,
+    untrack,
 };
-use nana_ui_runtime::{ComponentView, InputModifiers, LengthSpec, SelectOption, ViewContext};
-use nana_ui_widgets::MediaTransportIcons;
+use nana_ui_runtime::{ComponentView, InputModifiers, LengthSpec, ViewContext};
 
 pub use crate::css::Css;
+pub(crate) use crate::data::convert;
+pub use crate::data::{FromScript, Payload};
 use crate::engine::Entry;
 use crate::ir::{Attr, Control, Source};
 use crate::render::{self, Scope};
-use crate::script::Level;
+use crate::script::{Inner, Level};
 use crate::value::Value;
 
 /// The controls and styles an application's templates use.
@@ -83,18 +82,15 @@ impl<'a> Element<'a> {
         otherwise: fn() -> T,
     ) -> PropSource<T> {
         let named = |wanted: &str| self.control.attrs.iter().find(|attr| &*attr.name == wanted);
-        match named(name).or_else(|| named("$text")).map(|a| &a.value) {
-            Some(Source::Const(value)) => {
-                PropSource::Const(convert(value).unwrap_or_else(otherwise))
-            }
-            Some(Source::Slot(slot)) => match self.scope.slot(*slot) {
-                Some(slot) => PropSource::Dyn(Box::new(move || {
-                    slot.with(convert).unwrap_or_else(otherwise)
-                })),
-                None => PropSource::Const(otherwise()),
-            },
-            None => PropSource::Const(otherwise()),
+        let source = named(name).or_else(|| named("$text")).map(|a| &a.value);
+        if let Some(bound) = source.and_then(|source| self.scope.bound(source)) {
+            let read = move || bound.with(convert).unwrap_or_else(otherwise);
+            return PropSource::Dyn(Box::new(read));
         }
+        PropSource::Const(match source {
+            Some(Source::Const(value)) => convert(value).unwrap_or_else(otherwise),
+            _ => otherwise(),
+        })
     }
 
     /// The control's own text: its attribute `name`, or its text content.
@@ -129,7 +125,7 @@ impl<'a> Element<'a> {
         render::build(self.scope, &self.control.children)
     }
 
-    /// `class`, `style`, `v-show` and `key`.
+    /// `class`, `style`, `v-show`, `key` and `ref`, its own and those given.
     pub fn style<C: StyledComponent + ComponentView>(&self, mut el: El<C>) -> El<C> {
         let Some(inner) = self.scope.script.get() else {
             return el;
@@ -137,6 +133,19 @@ impl<'a> Element<'a> {
         if let Some(key) = &self.control.key {
             el = el.key(key.to_string());
         }
+        if let Some(at) = self.control.reference {
+            let node = node_ref();
+            Inner::name_node(self.scope.script, self.scope.id, at, node);
+            el = el.node_ref(node);
+        }
+        let given = self.control.spread.and_then(|at| self.scope.slot(at));
+        let given = given.filter(|slot| slot.with_untracked(|v| *v != Value::Null));
+        // Whether the spread has a part; that does not change (`s` in
+        // `given` of js/runtime.js).
+        let has = |part: &str| {
+            let there = |slot: &Signal<Value>| slot.with_untracked(|v| *v.get(part) != Value::Null);
+            given.filter(there)
+        };
         let known = inner.classes(&self.scope.template);
         for name in &self.control.classes {
             if let Some((_, class)) = known.iter().find(|(known, _)| **known == **name) {
@@ -148,13 +157,19 @@ impl<'a> Element<'a> {
                 if self.control.classes.iter().any(|fixed| **fixed == **name) {
                     continue;
                 }
-                el = el.class_when(*class, move || {
-                    slot.with(|value| {
-                        value
-                            .as_str()
-                            .is_some_and(|all| all.split_whitespace().any(|one| one == *name))
-                    })
-                });
+                el = el.class_when(*class, move || slot.with(|value| names(value, name)));
+            }
+        }
+        if let Some(slot) = has("k") {
+            let looks = slot.with_untracked(|given| given.get("k").items().len());
+            for at in 0..looks {
+                let look = move |of: usize| {
+                    slot.with(|given| given.get("k").items()[at].items()[of].clone())
+                };
+                let template = untrack(|| look(0));
+                for (name, class) in inner.classes(template.as_str().unwrap_or_default()) {
+                    el = el.class_when(*class, move || names(&look(1), name));
+                }
             }
         }
         if let Some(text) = &self.control.css {
@@ -166,12 +181,21 @@ impl<'a> Element<'a> {
                 self.say("this `style` is newer than this build");
             }
         }
-        if let Some(slot) = self.control.style_slot.and_then(|at| self.scope.slot(at)) {
+        let own = self.control.style_slot.and_then(|at| self.scope.slot(at));
+        let styles = [
+            own.map(|slot| (slot, false)),
+            has("y").map(|slot| (slot, true)),
+        ];
+        for (slot, spread) in styles.into_iter().flatten() {
             let (scope, control) = (self.scope.clone(), Arc::clone(self.control));
             // The element's other bindings run this again: say it once.
             let refused = Mutex::new(Value::Null);
             el = el.css_with(move |layout| {
-                let wrong = slot.with(|style| restyle(&scope, style, layout));
+                let style = |value: &Value| {
+                    let style = if spread { value.get("y") } else { value };
+                    restyle(&scope, style, layout)
+                };
+                let wrong = slot.with(style);
                 let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
                 if wrong != *refused {
                     if let Value::Object(wrong) = &wrong {
@@ -183,8 +207,15 @@ impl<'a> Element<'a> {
                 }
             });
         }
-        if let Some(slot) = self.control.show.and_then(|at| self.scope.slot(at)) {
-            el = el.visible(move || slot.with(Value::truthy));
+        let own = self.control.show.and_then(|at| self.scope.slot(at));
+        match (own, has("v")) {
+            (None, None) => {}
+            (own, given) => {
+                el = el.visible(move || {
+                    own.is_none_or(|slot| slot.with(Value::truthy))
+                        && given.is_none_or(|slot| slot.with(|given| given.get("v").truthy()))
+                });
+            }
         }
         el
     }
@@ -192,6 +223,12 @@ impl<'a> Element<'a> {
     fn say(&self, what: &str) {
         say(self.scope, self.control, what);
     }
+}
+
+/// Whether the text of a `class` has `name`.
+fn names(classes: &Value, name: &str) -> bool {
+    let all = classes.as_str().unwrap_or_default();
+    all.split_whitespace().any(|one| one == name)
 }
 
 /// Write `style` into `layout`; what no property takes comes back.
@@ -313,12 +350,10 @@ where
             read
         }
     };
-    let source = match source {
-        Source::Const(value) => PropSource::Const(read(value)),
-        Source::Slot(slot) => match scope.slot(*slot) {
-            Some(slot) => PropSource::Dyn(Box::new(move || slot.with(&read))),
-            None => return el,
-        },
+    let source = match (source, scope.bound(source)) {
+        (Source::Const(value), _) => PropSource::Const(read(value)),
+        (_, Some(bound)) => PropSource::Dyn(Box::new(move || bound.with(&read))),
+        (_, None) => return el,
     };
     el.prop::<Option<T>, Given<W>>(source)
 }
@@ -424,316 +459,5 @@ impl ModelOf<'_> {
     ) -> impl FnMut(&E) + Send + 'static {
         let send = sender(self.event.scope, self.event.handler);
         move |event| send(value(event).into(), InputModifiers::default())
-    }
-}
-
-// ---- Values into fields ----
-
-/// A Rust type read from a JS value: attributes that are not plain text, and
-/// the properties of Rust components. Implement it for a type of your own to
-/// take it as an object:
-///
-/// ```ignore
-/// impl FromScript for Point {
-///     fn from_script(value: &Value) -> Option<Self> {
-///         let field = |name| f64::from_script(value.get(name));
-///         Some(Self { x: field("x")?, y: field("y")? })
-///     }
-/// }
-/// ```
-///
-/// `None` says that the value is none of the type's.
-#[diagnostic::on_unimplemented(
-    message = "a script cannot give a `{Self}`",
-    label = "implement `nana_ui_script::bind::FromScript` for it"
-)]
-pub trait FromScript: Sized {
-    fn from_script(value: &Value) -> Option<Self>;
-}
-
-impl FromScript for LengthSpec {
-    /// Logical pixels, or a percentage such as `"50%"`.
-    fn from_script(value: &Value) -> Option<Self> {
-        let percent = value
-            .as_str()
-            .and_then(|text| text.trim().strip_suffix('%'));
-        match percent {
-            Some(percent) => percent.trim().parse().ok().map(Self::Percent),
-            None => f32::from_script(value).map(Self::Px),
-        }
-    }
-}
-
-impl FromScript for SelectOption {
-    /// `{ value, label?, disabled? }`, or a string.
-    fn from_script(item: &Value) -> Option<Self> {
-        if let Some(text) = item.as_str() {
-            return Some(Self::new(text, text));
-        }
-        let value: Arc<str> = convert(item.get("value"))?;
-        let label: Option<Arc<str>> = convert(item.get("label"))?;
-        let label = label.unwrap_or_else(|| Arc::clone(&value));
-        let mut option = Self::new(value, label);
-        option.disabled = item.get("disabled").truthy();
-        Some(option)
-    }
-}
-
-impl FromScript for Value {
-    fn from_script(value: &Value) -> Option<Self> {
-        Some(value.clone())
-    }
-}
-
-impl FromScript for bool {
-    fn from_script(value: &Value) -> Option<Self> {
-        convert(value)
-    }
-}
-
-macro_rules! plain {
-    ($($ty:ty),*) => {$(
-        impl FromScript for $ty {
-            fn from_script(value: &Value) -> Option<Self> {
-                (*value != Value::Null).then(|| convert(value)).flatten()
-            }
-        }
-    )*};
-}
-
-plain!(String, Arc<str>, f32, f64);
-
-macro_rules! integers {
-    ($($ty:ty),*) => {$(
-        impl FromScript for $ty {
-            fn from_script(value: &Value) -> Option<Self> {
-                let number = f64::from_script(value)?;
-                let whole = number as $ty;
-                (whole as f64 == number).then_some(whole)
-            }
-        }
-    )*};
-}
-
-integers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
-
-impl<T: FromScript> FromScript for Option<T> {
-    /// `undefined` and `null` are `None`.
-    fn from_script(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            value => T::from_script(value).map(Some),
-        }
-    }
-}
-
-impl<T: FromScript> FromScript for Vec<T> {
-    fn from_script(value: &Value) -> Option<Self> {
-        match value {
-            Value::List(items) => items.iter().map(T::from_script).collect(),
-            _ => None,
-        }
-    }
-}
-
-thread_local! {
-    /// What [`ScriptBuilder::icon`](crate::ScriptBuilder::icon) named.
-    static ICONS: RefCell<HashMap<String, Icon>> = RefCell::default();
-}
-
-pub(crate) fn name_icon(name: &str, icon: Icon) {
-    ICONS.with(|icons| icons.borrow_mut().insert(name.to_owned(), icon));
-}
-
-impl FromScript for MediaTransportIcons {
-    /// The icons to replace: `{ play, volumeMuted, … }`.
-    fn from_script(value: &Value) -> Option<Self> {
-        let Value::Object(_) = value else {
-            return None;
-        };
-        let mut icons = Self::default();
-        for (name, icon) in [
-            ("play", &mut icons.play),
-            ("pause", &mut icons.pause),
-            ("volume", &mut icons.volume),
-            ("volumeMuted", &mut icons.volume_muted),
-            ("fullscreen", &mut icons.fullscreen),
-            ("fullscreenExit", &mut icons.fullscreen_exit),
-            ("settings", &mut icons.settings),
-        ] {
-            if let Some(given) = Option::<Icon>::from_script(value.get(name))? {
-                *icon = given;
-            }
-        }
-        Some(icons)
-    }
-}
-
-impl FromScript for Icon {
-    /// A name of the application's, then of the framework's.
-    fn from_script(value: &Value) -> Option<Self> {
-        let name = value.as_str()?;
-        let named = ICONS.with(|icons| icons.borrow().get(name).copied());
-        named.or_else(|| Self::parse_name(name))
-    }
-}
-
-/// Types whose values are words: `kind="ghost"`, `visibility="auto-hide"`.
-/// The match makes a new variant ask for its word here; nothing else of the
-/// script layer names one.
-macro_rules! words {
-    ($($krate:ident::$ty:ident { $($variant:ident),* })*) => {$(
-        impl FromScript for $krate::$ty {
-            fn from_script(value: &Value) -> Option<Self> {
-                const ALL: &[(&str, $krate::$ty)] =
-                    &[$((stringify!($variant), $krate::$ty::$variant)),*];
-                const _: fn($krate::$ty) = |value| match value {
-                    $($krate::$ty::$variant)|* => {}
-                };
-                let word = value.as_str()?;
-                let same = |name: &str| {
-                    let word = word.bytes().filter(|byte| *byte != b'-');
-                    word.map(|byte| byte.to_ascii_lowercase())
-                        .eq(name.bytes().map(|byte| byte.to_ascii_lowercase()))
-                };
-                ALL.iter().find(|(name, _)| same(name)).map(|(_, value)| *value)
-            }
-        }
-    )*};
-}
-
-words! {
-    nana_ui_core::ButtonKind { Ghost, Subtle, Selected, Primary, Warning, Danger, Text, Menu }
-    nana_ui_core::CardKind { Surface, Outlined, Raised, Flat, Selected }
-    nana_ui_core::ContentFit { Fill, Contain, Cover, None, ScaleDown }
-    nana_ui_core::ControlSize { Small, Medium, Large }
-    nana_ui_core::DrawerSide { Left, Right, Bottom }
-    nana_ui_core::ScrollbarVisibility { AutoHide, Always, Hidden }
-    nana_ui_core::StatusTone { Neutral, Info, Success, Warning, Danger }
-    nana_ui_core::ValidationIntent { Warning, Danger }
-    nana_ui_runtime::ListItemRole { ListItem, Button, ToggleButton }
-    nana_ui_runtime::RowToolsRest { Yield, Reserve }
-    nana_ui_runtime::ScrollAxes { Horizontal, Vertical, Both }
-    nana_ui_runtime::SelectionOrientation { Horizontal, Vertical }
-    nana_ui_runtime::ToolGroupMode { Actions, Exclusive, Toggles }
-    nana_ui_widgets::MediaTransportDensity { Regular, Compact, Stacked, Mini }
-    nana_ui_widgets::MediaTransportPlacement { Overlay, Inline }
-    nana_ui_widgets::RangeSpanOrientation { Horizontal, Vertical }
-}
-
-impl FromScript for nana_ui_core::DialogSize {
-    /// A preset's name, or a width in logical pixels.
-    fn from_script(value: &Value) -> Option<Self> {
-        Some(match value.as_str() {
-            Some("compact") => Self::Compact,
-            Some("default") => Self::Default,
-            Some("medium") => Self::Medium,
-            Some("wide") => Self::Wide,
-            Some("workspace") => Self::Workspace,
-            Some(_) => return None,
-            None => Self::Width(LengthSpec::Px(value.as_f64()? as f32)),
-        })
-    }
-}
-
-fn cast<A: 'static, B: 'static>(value: A) -> Option<B> {
-    let mut value = Some(value);
-    let value: &mut dyn Any = &mut value;
-    value.downcast_mut::<Option<B>>()?.take()
-}
-
-/// `value` as a field's type. The common types are taken as they are; the
-/// rest read the text a template would hold.
-fn convert<T: FieldText + 'static>(value: &Value) -> Option<T> {
-    // A flag follows JS truthiness (`:disabled="list.length"`), but bare
-    // `disabled` is on and the word `false` is off.
-    let flag = match value {
-        Value::Text(text) => &**text != "false",
-        value => value.truthy(),
-    };
-    if let Some(flag) = cast(flag) {
-        return Some(flag);
-    }
-    match value {
-        // `undefined` and `null` are what empty text means.
-        Value::Null => T::parse("").ok(),
-        Value::Bool(value) => T::parse(&value.to_string()).ok(),
-        Value::Number(value) => cast(*value)
-            .or_else(|| cast(*value as f32))
-            .or_else(|| T::parse(&value.to_string()).ok()),
-        Value::Text(text) => cast(Arc::clone(text)).or_else(|| T::parse(text).ok()),
-        Value::List(items) => {
-            let mut parts = Vec::with_capacity(items.len());
-            for item in items.iter() {
-                parts.push(convert::<String>(item)?);
-            }
-            T::parse(&parts.join(",")).ok()
-        }
-        Value::Object(_) => None,
-    }
-}
-
-// ---- Events into values ----
-
-/// An event as the object a handler gets.
-pub trait Payload: 'static {
-    fn payload(&self) -> Value;
-}
-
-macro_rules! payloads {
-    ($($krate:ident::$event:ident { $($field:ident $(=> |$value:ident| $as:expr)?),* })*) => {$(
-        impl Payload for $krate::$event {
-            fn payload(&self) -> Value {
-                Value::object([$((
-                    stringify!($field),
-                    payloads!(@field self, $field $(, $value, $as)?),
-                )),*])
-            }
-        }
-    )*};
-    (@field $event:expr, $field:ident) => { Value::from($event.$field.clone()) };
-    (@field $event:expr, $field:ident, $value:ident, $as:expr) => {{
-        let $value = &$event.$field;
-        Value::from($as)
-    }};
-}
-
-payloads! {
-    nana_ui_runtime::DialogToggled { open }
-    nana_ui_runtime::NumberChanged { value }
-    nana_ui_runtime::NumberSubmitted { value }
-    nana_ui_runtime::RangeChanged { value }
-    nana_ui_runtime::RangeInput { value }
-    nana_ui_runtime::ScrollChanged {
-        offset => |offset| Value::object([("x", offset.x.into()), ("y", offset.y.into())])
-    }
-    nana_ui_runtime::SelectChanged { value }
-    nana_ui_runtime::SelectToggled { open }
-    nana_ui_runtime::TextChanged { value => |value| value.to_string() }
-    nana_ui_runtime::TextSubmitted { value }
-    nana_ui_runtime::ToggleChanged { checked }
-    nana_ui_widgets::BreadcrumbEvent { index }
-    nana_ui_widgets::ColorChanged { value }
-    nana_ui_widgets::ColorSubmitted { value }
-    nana_ui_widgets::CurveChanged { point, values }
-    nana_ui_widgets::CurveInput { point, values }
-    nana_ui_widgets::RangeSpanChanged { low, high }
-    nana_ui_widgets::RangeSpanEntered { value }
-    nana_ui_widgets::RangeSpanInput { low, high }
-    nana_ui_widgets::SizeFieldChanged { value }
-    nana_ui_widgets::SizeFieldSubmitted { value }
-    nana_ui_widgets::TreeSelectionRequested { id }
-}
-
-impl Payload for nana_ui_runtime::TabsEvent {
-    /// `type` says which event it is, and `value` the tab.
-    fn payload(&self) -> Value {
-        let (kind, value) = match self {
-            Self::Select(value) => ("select", value),
-            Self::Reorder { value, .. } => ("reorder", value),
-            Self::Close(value) => ("close", value),
-            Self::Transfer { value, .. } => ("transfer", value),
-        };
-        Value::object([("type", kind.into()), ("value", Arc::clone(value).into())])
     }
 }

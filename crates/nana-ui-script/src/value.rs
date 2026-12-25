@@ -10,6 +10,8 @@ pub enum Value {
     Bool(bool),
     Number(f64),
     Text(Arc<str>),
+    /// A `Uint8Array`.
+    Bytes(Arc<[u8]>),
     List(Arc<[Value]>),
     Object(Arc<[(Arc<str>, Value)]>),
 }
@@ -48,6 +50,13 @@ impl Value {
         }
     }
 
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Number(number) => Some(*number),
@@ -62,7 +71,7 @@ impl Value {
             Self::Bool(value) => *value,
             Self::Number(value) => *value != 0.0 && !value.is_nan(),
             Self::Text(text) => !text.is_empty(),
-            Self::List(_) | Self::Object(_) => true,
+            Self::Bytes(_) | Self::List(_) | Self::Object(_) => true,
         }
     }
 

@@ -13,7 +13,7 @@ use syn::{
     TraitBound, Type, TypeParamBound, Visibility, WherePredicate,
 };
 
-use crate::Used;
+use crate::{Given, Used};
 
 /// A function a template can use as a tag.
 pub struct RustComponent {
@@ -142,7 +142,7 @@ fn bounds(ty: &Type, item: &ItemFn) -> Option<Vec<TraitBound>> {
 }
 
 /// The type in `Name<T>`, and `Name`.
-fn generic(path: &syn::Path) -> Option<(String, Option<Type>)> {
+pub(crate) fn generic(path: &syn::Path) -> Option<(String, Option<Type>)> {
     let last = path.segments.last()?;
     let inner = match &last.arguments {
         PathArguments::AngleBracketed(arguments) => {
@@ -213,7 +213,7 @@ fn kind(ty: &Type, item: &ItemFn) -> Kind {
 }
 
 fn tokens(ty: &Type) -> String {
-    crate::bare(&ty.to_token_stream().to_string())
+    crate::types::bare(&ty.to_token_stream().to_string())
 }
 
 /// Types that can be named where the bindings are.
@@ -258,7 +258,7 @@ impl RustComponent {
     }
 
     /// What is wrong with a use of it.
-    pub fn check(&self, used: &Used, wrong: &mut Vec<String>) {
+    pub(crate) fn check(&self, used: &Used, given: &Given, wrong: &mut Vec<String>) {
         let tag = &self.tag;
         if let Some(why) = self.unsupported() {
             wrong.push(format!("{}: {why}", used.loc));
@@ -317,9 +317,8 @@ impl RustComponent {
         }
         for parameter in self.parameters.iter().filter(|p| !p.optional()) {
             let name = &parameter.name;
-            let given = used.attrs.iter().any(|(attr, _)| attr == name)
-                || (name == MODEL && used.model.is_some());
-            if !given {
+            let model = name == MODEL && used.model.is_some();
+            if !model && !used.may_have(name, given) {
                 wrong.push(format!("{}: <{tag}> needs `{name}`", used.loc));
             }
         }
@@ -438,7 +437,7 @@ impl RustComponent {
 }
 
 /// How a script writes a Rust type; `any` for one of the application's.
-fn typescript(ty: &Type) -> String {
+pub(crate) fn typescript(ty: &Type) -> String {
     let ty = match ty {
         Type::Reference(reference) => &*reference.elem,
         ty => ty,

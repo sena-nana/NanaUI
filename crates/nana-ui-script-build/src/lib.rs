@@ -17,7 +17,7 @@
 //! so a template edited while the application runs may use any of it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::path::PathBuf;
 
 use proc_macro2::{Span, TokenStream};
@@ -26,8 +26,10 @@ use serde::Deserialize;
 
 mod component;
 mod style;
+mod types;
 
 use component::RustComponent;
+use types::{NOT_FROM_JS, NOT_TO_JS, declarations, is_data, is_one_of, spelled};
 
 /// One control of the table.
 struct Control {
@@ -95,79 +97,6 @@ nana_ui_view_schema::for_each_control!(table);
 /// table; their one attribute is a layout field.
 const LAYOUT: [(&str, &str); 2] = [("Column", "column"), ("Row", "row")];
 
-/// Field types that are Rust values with no text or data form yet. A type
-/// missing here that has none fails to compile, in the arm that needs it.
-const NOT_FROM_JS: &[&str] = &[
-    "Arc<[RangeMarker]>",
-    "Arc<[RangeTick]>",
-    "Option<HintPlacement>",
-    "Option<MediaTimeMapping>",
-    "Option<NodePainter>",
-    "PanelEdge",
-    "SidebarRowState",
-    "SidebarRowTone",
-    "TreeSelection",
-    "Vec<BreadcrumbItem>",
-    "Vec<SizePreset>",
-    "Vec<TreeNode<Arc<str>>>",
-    "[f32; 4]",
-    "[f64; 2]",
-    "DialogClosePolicy",
-    "GpuViewMode",
-    "GpuViewPalette",
-    "MenuItemMark",
-    "ModalInitialFocus",
-    "Option<AccessibilityRole>",
-    "RowToolsPresence",
-    "TooltipConfig",
-];
-
-fn bare(ty: &str) -> String {
-    ty.split_whitespace().collect()
-}
-
-/// `stringify!` spaces a type as it was written or passed on.
-fn is_one_of(types: &[&str], ty: &str) -> bool {
-    types.iter().any(|known| bare(known) == bare(ty))
-}
-
-/// Field types with a `FromScript` of their own: words and arrays of
-/// objects. Any other type reads the text a template would hold.
-const DATA: &[&str] = &[
-    "ButtonKind",
-    "CardKind",
-    "ContentFit",
-    "ControlSize",
-    "DialogSize",
-    "DrawerSide",
-    "Icon",
-    "ListItemRole",
-    "MediaTransportDensity",
-    "MediaTransportIcons",
-    "MediaTransportPlacement",
-    "Option<Icon>",
-    "Option<ScrollbarVisibility>",
-    "RangeSpanOrientation",
-    "RowToolsRest",
-    "ScrollAxes",
-    "SelectionOrientation",
-    "StatusTone",
-    "ToolGroupMode",
-    "ValidationIntent",
-    "Vec<SelectOption>",
-];
-
-/// Events that name nodes or belong to a crate the script crate does not
-/// know.
-const NOT_TO_JS: &[&str] = &[
-    "ListSelectionRequested",
-    "MediaTransportEvent",
-    "OverlayChanged",
-    "OverlayClosing",
-    "PanelResized",
-    "ThumbnailPick",
-];
-
 impl Control {
     fn named(tag: &str) -> Option<&'static Self> {
         CONTROLS.iter().find(|control| control.tag == tag)
@@ -221,7 +150,17 @@ fn event_name(method: &str) -> &str {
 struct Manifest {
     components: BTreeMap<String, Component>,
     #[serde(default)]
+    given: Given,
+    #[serde(default)]
     style: style::Computed,
+}
+
+/// What reaches elements by other ways than being written on them: with
+/// `v-bind="object"`, and from a component's parent to its root element.
+#[derive(Deserialize, Default)]
+struct Given {
+    attrs: Vec<String>,
+    events: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +184,9 @@ struct Used {
     #[serde(default)]
     children: bool,
     model: Option<String>,
+    /// Whether it may have what [`Given`] names, too.
+    #[serde(default)]
+    open: bool,
     /// `<template #name>` inside it.
     #[serde(default)]
     slots: Vec<(String, String)>,
@@ -257,6 +199,14 @@ struct Used {
     /// Events and those of their modifiers that ask for held keys.
     #[serde(default)]
     held: Vec<(String, String)>,
+}
+
+impl Used {
+    /// Whether attribute `name` is there, or may be by the time it runs.
+    fn may_have(&self, name: &str, given: &Given) -> bool {
+        self.attrs.iter().any(|(attr, _)| attr == name)
+            || (self.open && given.attrs.iter().any(|attr| attr == name))
+    }
 }
 
 /// What one control needs bound.
@@ -377,6 +327,8 @@ impl Bindings {
                 scripts: #scripts,
                 templates: #templates,
                 styles: #styles,
+                scripts_map: ::std::borrow::Cow::Borrowed(""),
+                templates_map: ::std::borrow::Cow::Borrowed(""),
             };
             #bindings
         };
@@ -388,6 +340,7 @@ impl Bindings {
 
 fn needs(
     components: &BTreeMap<String, Component>,
+    given: &Given,
     all: bool,
     rust: &[RustComponent],
 ) -> Result<BTreeMap<String, Needs>, BuildError> {
@@ -398,7 +351,7 @@ fn needs(
         .flat_map(|component| &component.controls)
     {
         if let Some(component) = rust.iter().find(|component| component.tag == used.tag) {
-            component.check(used, &mut wrong);
+            component.check(used, given, &mut wrong);
             continue;
         }
         let layout = LAYOUT.iter().any(|(tag, _)| *tag == used.tag);
@@ -421,7 +374,7 @@ fn needs(
             match field {
                 Some((_, ty)) if is_one_of(NOT_FROM_JS, ty) => {
                     wrong.push(format!(
-                        "{at}: `{name}` is a Rust `{ty}`, which has no JS form yet"
+                        "{at}: `{name}` is a Rust `{ty}`, which has no JS form"
                     ));
                 }
                 Some(_) => _ = entry.fields.insert(name.clone()),
@@ -432,7 +385,7 @@ fn needs(
         }
         let made_of = control.map_or(&[][..], |c| c.arguments).iter();
         for (name, _) in made_of.filter(|(_, kind)| *kind == "expr") {
-            if !used.attrs.iter().any(|(given, _)| given == name) {
+            if !used.may_have(name, given) {
                 wrong.push(format!("{}: <{}> needs `{name}`", used.loc, used.tag));
             }
         }
@@ -443,7 +396,7 @@ fn needs(
             let event = control.and_then(|c| c.events().find(|(on, ..)| event_name(on) == name));
             match event {
                 Some((_, event, true)) if NOT_TO_JS.contains(&event) => {
-                    wrong.push(format!("{at}: `@{name}` has no JS form yet"));
+                    wrong.push(format!("{at}: `@{name}` has no JS form"));
                 }
                 Some(_) => _ = entry.events.insert(name.clone()),
                 None => wrong.push(format!("{at}: <{}> has no event `@{name}`", used.tag)),
@@ -466,6 +419,27 @@ fn needs(
                 wrong.push(format!("{}: <{}> has no children", used.loc, used.tag));
             }
             entry.children = true;
+        }
+        if used.open {
+            let field = |name: &&String| match control {
+                Some(c) => c
+                    .fields
+                    .iter()
+                    .any(|(field, ty)| field == name && !is_one_of(NOT_FROM_JS, ty)),
+                None => *name == "gap",
+            };
+            let event = |name: &&String| {
+                let mut events = control.into_iter().flat_map(Control::events);
+                events.any(|(on, event, with)| {
+                    event_name(on) == *name && !(with && NOT_TO_JS.contains(&event))
+                })
+            };
+            entry
+                .fields
+                .extend(given.attrs.iter().filter(field).cloned());
+            entry
+                .events
+                .extend(given.events.iter().filter(event).cloned());
         }
     }
     if !wrong.is_empty() {
@@ -497,25 +471,6 @@ fn needs(
         }
     }
     Ok(needs)
-}
-
-/// A field's type where it can be named without its crate. Some fields are
-/// written as two types, which leaves nothing to infer from.
-fn spelled(ty: &str) -> TokenStream {
-    let known = [
-        "bool",
-        "f32",
-        "f64",
-        "u64",
-        "Arc<str>",
-        "String",
-        "Option<Arc<str>>",
-    ];
-    if !is_one_of(&known, ty) {
-        return quote!(_);
-    }
-    let ty: syn::Type = syn::parse_str(ty).expect("a type of the table");
-    quote!(#ty)
 }
 
 /// What the code of an arm names.
@@ -568,7 +523,7 @@ fn arm(tag: &str, needs: &Needs, runtime: &TokenStream) -> TokenStream {
             None => quote!(view::fields::layout::#field),
         };
         let method = match ty {
-            Some((_, ty)) if !is_one_of(DATA, ty) => quote!(set),
+            Some((_, ty)) if !is_data(ty) => quote!(set),
             _ => quote!(data),
         };
         let ty = ty.map_or_else(|| quote!(_), |(_, ty)| spelled(ty));
@@ -706,8 +661,7 @@ fn generate(
         .flat_map(|component| &component.controls)
     {
         let name = Control::named(&used.tag).and_then(|control| control.named_by);
-        if let Some(name) =
-            name.filter(|name| !used.text && !used.attrs.iter().any(|(a, _)| a == name))
+        if let Some(name) = name.filter(|name| !used.text && !used.may_have(name, &manifest.given))
         {
             warnings.push(format!(
                 "{}: <{}> has no `{name}`: a screen reader cannot say what it is for",
@@ -718,7 +672,7 @@ fn generate(
     let written = manifest.components.values();
     let written = written.flat_map(|c| &c.controls).flat_map(|c| &c.style);
     let restyle = style::compile(&manifest.style, written, &runtime, &mut errors);
-    let needs = needs(&manifest.components, all, rust);
+    let needs = needs(&manifest.components, &manifest.given, all, rust);
     match &needs {
         Err(BuildError(more)) => errors.extend(more.iter().cloned()),
         Ok(_) if errors.is_empty() => {}
@@ -798,88 +752,6 @@ fn camel(name: &str) -> String {
         out.push_str(&part[..1].to_uppercase());
         out.push_str(&part[1..]);
     }
-    out
-}
-
-/// `controls.d.ts`: the tags, attributes and events for Volar and `vue-tsc`.
-fn declarations(rust: &[RustComponent]) -> String {
-    let ts = |ty: &str| match ty.split_whitespace().collect::<String>().as_str() {
-        "bool" | "Option<bool>" => "boolean",
-        "f32" | "f64" | "u16" | "u64" | "Option<f32>" | "Option<f64>" | "Option<usize>" => "number",
-        "Vec<f64>" => "number[]",
-        "(f64,f64)" | "Option<(f64,f64)>" | "Option<(f32,f32)>" => "[number, number]",
-        "Vec<Arc<str>>" => "string[]",
-        "MediaTransportIcons" => {
-            "{ play?: string; pause?: string; volume?: string; volumeMuted?: string; \
-             fullscreen?: string; fullscreenExit?: string; settings?: string }"
-        }
-        "Vec<SelectOption>" => "(string | { value: string; label?: string; disabled?: boolean })[]",
-        _ => "string",
-    };
-    let mut out = String::from(
-        "// Generated by nana-ui-script-build from the control table.\n\
-         import type { DefineComponent, StyleValue } from \"vue\";\n\n\
-         type Control<P> = DefineComponent<P & { class?: unknown; style?: StyleValue }>;\n\
-         type Component<P, S> = new () => { $props: P & { key?: PropertyKey }; $slots: S };\n\n\
-         declare module \"vue\" {\n  export interface GlobalComponents {\n",
-    );
-    for (tag, _) in LAYOUT {
-        _ = writeln!(out, "    {tag}: Control<{{ gap?: number }}>;");
-    }
-    _ = writeln!(
-        out,
-        "    Virtual: Control<{{ rowHeight: number | string; height?: number | string; \
-         width?: number | string; overscan?: number | string; measured?: boolean; grow?: boolean }}>;"
-    );
-    for control in CONTROLS.iter().filter(|c| c.unsupported().is_none()) {
-        let mut props = BTreeMap::new();
-        for (name, kind) in control.arguments {
-            let ty = match *kind {
-                "text" => "string",
-                "expr" => "number | string",
-                _ => "number",
-            };
-            props.insert(camel(name), ty.to_owned());
-        }
-        for (name, ty) in control
-            .fields
-            .iter()
-            .filter(|(_, ty)| !is_one_of(NOT_FROM_JS, ty))
-        {
-            props.insert(camel(name), ts(ty).to_owned());
-        }
-        for (on, event, with) in control.events() {
-            if with && NOT_TO_JS.contains(&event) {
-                continue;
-            }
-            let name = event_name(on);
-            let name = format!("on{}{}", name[..1].to_uppercase(), camel(&name[1..]));
-            props.insert(name, "(event: any) => void".to_owned());
-        }
-        if let Some((field, ..)) = control.model {
-            let ty = control.fields.iter().find(|(name, _)| *name == field);
-            let ty = ty.map_or("any", |(_, ty)| ts(ty));
-            props.insert("modelValue".into(), ty.to_owned());
-            props.insert(
-                "\"onUpdate:modelValue\"".into(),
-                format!("(value: {ty}) => void"),
-            );
-        }
-        let props: Vec<_> = props
-            .iter()
-            .map(|(name, ty)| format!("{name}?: {ty}"))
-            .collect();
-        _ = writeln!(
-            out,
-            "    {}: Control<{{ {} }}>;",
-            control.tag,
-            props.join("; ")
-        );
-    }
-    for component in rust.iter().filter(|c| c.unsupported().is_none()) {
-        out.push_str(&component.declaration());
-    }
-    out.push_str("  }\n}\n\nexport {};\n");
     out
 }
 

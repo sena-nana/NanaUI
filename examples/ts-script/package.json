@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node ../../crates/nana-ui-script/js/compile.mjs ui/main.ts --out dist && node ../../crates/nana-ui-script/js/compile.mjs tests/ui/main.ts --out tests/dist",
+    "build": "node ../../crates/nana-ui-script/js/compile.mjs ui/main.ts --out dist && node ../../crates/nana-ui-script/js/compile.mjs tests/ui/main.ts --out tests/dist && node ../../crates/nana-ui-script/js/compile.mjs tests/ui/web/main.ts --out tests/dist/web && node ../../crates/nana-ui-script/js/compile.mjs tests/ui/vue/main.ts --out tests/dist/vue",
     "check": "vue-tsc -p tsconfig.json",
     "dev": "node ../../crates/nana-ui-script/js/compile.mjs ui/main.ts --out target/ui --dev --watch"
   },

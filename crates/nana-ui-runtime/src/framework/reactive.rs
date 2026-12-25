@@ -164,6 +164,7 @@ impl Default for ReactiveHost {
 
 impl Drop for ReactiveHost {
     fn drop(&mut self) {
+        rx::drop_after_flush(self.tag);
         let effects = self
             .nodes
             .values()
@@ -650,6 +651,12 @@ impl AppContext {
         rx::has_pending(self.reactive.tag)
     }
 
+    /// What runs a callback after this context's next flush, for code that
+    /// is not given the context then (a DOM framework's `nextTick`).
+    pub fn after_flush(&self) -> rx::AfterFlush {
+        rx::AfterFlush::of(self.reactive.tag)
+    }
+
     /// Apply every binding whose signals changed: rebuild keyed lists and
     /// conditional blocks (outermost scopes first), run watchers, then stage
     /// each changed node once and commit them together. Input routing and
@@ -696,6 +703,9 @@ impl AppContext {
             queue.clear();
             rx::take_pending(tag, &mut queue);
             if queue.is_empty() {
+                if rx::run_after_flush(tag, self) {
+                    continue;
+                }
                 break;
             }
             #[cfg(feature = "reactive-trace")]

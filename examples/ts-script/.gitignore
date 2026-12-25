@@ -1,1 +1,5 @@
 node_modules/
+# `npm run build` writes them to read errors of a release with. The tests read
+# theirs.
+*.js.map
+!tests/dist/web/*.js.map

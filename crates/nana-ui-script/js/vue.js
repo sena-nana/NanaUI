@@ -1,8 +1,14 @@
 // `import … from "vue"`: Vue's own runtime without its DOM layer. Only
 // `createApp().mount()` is ours, as it is `@vue/runtime-dom`'s in a browser.
 export * from "@vue/runtime-core";
-import { createRenderer } from "@vue/runtime-core";
-import { mountRoot } from "./runtime.js";
+import { createRenderer, getCurrentInstance } from "@vue/runtime-core";
+import { mountRoot, nextTick } from "./runtime.js";
+
+export { nextTick };
+
+export function useCssModule(name = "$style") {
+  return getCurrentInstance()?.type.__cssModules?.[name] ?? {};
+}
 
 let renderer;
 

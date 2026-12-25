@@ -620,6 +620,49 @@ fn an_activate_handler_reads_the_modifiers_its_click_held() {
     assert_eq!(*heard.lock().unwrap(), [true, false, false]);
 }
 
+/// It waits for bindings and branches alike, keeps the flush pending by
+/// itself, and what it writes shows in the same flush.
+#[test]
+fn after_flush_sees_what_every_earlier_write_changed() {
+    let (mut cx, _, parent) = setup();
+    let set = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let (open, name) = (signal(false), signal(String::from("旧")));
+            set.set(Some((open, name)));
+            column().children((text(name), when(open, || text("里面"))))
+        })
+        .unwrap();
+    let column = view.roots()[0];
+    let (open, name) = set.get().unwrap();
+    let handle = cx.after_flush();
+    assert!(!cx.has_pending_reactive());
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = std::rc::Rc::clone(&seen);
+    open.set(true);
+    name.set("新".into());
+    handle.run(move |cx| {
+        let children = cx.world().node(column).unwrap().children.to_vec();
+        let first = Entity::from_stable_id(children[0]);
+        sink.borrow_mut().push((children.len(), text_of(cx, first)));
+        name.set("更新".into());
+    });
+    cx.flush_reactive().unwrap();
+    assert_eq!(*seen.borrow(), [(2, "新".to_owned())]);
+    let first = cx.world().node(column).unwrap().children[0];
+    let first = Entity::from_stable_id(first);
+    assert_eq!(text_of(&cx, first), "更新");
+    assert!(!cx.has_pending_reactive());
+
+    // Another context's flush leaves it alone; without a write it is due.
+    let sink = std::rc::Rc::clone(&seen);
+    handle.run(move |_| sink.borrow_mut().clear());
+    AppContext::new().flush_reactive().unwrap();
+    assert!(cx.has_pending_reactive() && !seen.borrow().is_empty());
+    cx.flush_reactive().unwrap();
+    assert!(seen.borrow().is_empty());
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct Theme(&'static str);
 
