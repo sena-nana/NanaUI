@@ -11,16 +11,14 @@
 use nana_ui_core::{
     ClipPath, LayoutStyle, OverflowSpec, PositionSpec, ScrollEdgeFade, TransformStyle,
 };
-use nana_ui_runtime::{
-    PaintRecording, ScrollMetrics, StickyBoxes,
-    scene_contract::{
-        ExtractedLayout, ExtractedMove, VisualParent, WidgetFloatingOverlay,
-        WidgetFloatingOverlayKind, WidgetPaintOutput,
-    },
+use nana_ui_scene_ir::{
+    ExtractedLayout, ExtractedMove, PaintRecording, ScrollMetrics, StickyBoxes, VisualParent,
+    WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetPaintOutput,
 };
 
 use super::super::change::{self, ChangeSet as C, reads};
 use super::super::derived_counts;
+use super::super::stamps::check::{Drawn, drawn};
 use super::*;
 use Left::{Dropped, Kept, Patched};
 
@@ -77,6 +75,8 @@ struct Did {
     seen: C,
     left: Fates,
     /// What the delta says may draw differently: none if the whole page.
+    /// The nodes whose primitives a painter has to look at again.
+    restamped: std::collections::BTreeSet<u64>,
     damage: Option<SceneRect>,
 }
 
@@ -118,6 +118,7 @@ fn edit_moving(
     scene.visible_operations(window).expect("a culling index");
     scene.frame_plan().expect("a frame plan");
     let _ = scene.has_extended_color();
+    let before = drawn(scene);
     let _ = derived_counts::take();
     let _ = change::take_said();
     let (stream, revision) = (scene.scene_stream_id(), scene.damage_revision());
@@ -125,6 +126,8 @@ fn edit_moving(
     let damage = scene.damage_since(stream, revision);
     let counts = derived_counts::take().delta;
     let said = change::take_said();
+    // Whatever the delta was: what is stamped as before draws as before.
+    let restamped = restamped(&before, &drawn(scene));
     assert_eq!(counts.runs, 1);
     assert_eq!(
         counts.projection.kept_past_row, 0,
@@ -191,7 +194,58 @@ fn edit_moving(
         seen: said.seen,
         left,
         damage,
+        restamped,
     }
+}
+
+/// The nodes painting something in `after` that has no stamp from `before`.
+#[track_caller]
+fn restamped(before: &[Drawn], after: &[Drawn]) -> std::collections::BTreeSet<u64> {
+    let mut nodes = std::collections::BTreeSet::new();
+    for draw in after {
+        match before
+            .iter()
+            .find(|was| was.stamp.is_some() && was.stamp == draw.stamp)
+        {
+            Some(was) => assert_eq!(was, draw, "stamped as before, and drawn otherwise"),
+            None => {
+                nodes.insert(draw.primitive.node.get());
+            }
+        }
+    }
+    nodes
+}
+
+#[test]
+fn a_delta_stamps_again_only_what_draws_otherwise() {
+    let card = |colour: f32, x: f32| {
+        let mut style = LayoutStyle::default();
+        style.paint_colors.background =
+            Some(nana_ui_core::PaintColor::srgb([colour, 0.1, 0.1, 1.0]));
+        let mut record = styled(node(3, Some(1), &[4]), style);
+        record.layout.x = x;
+        record.local_layout.x = x;
+        record
+    };
+    let mut scene = page(3, card(0.1, 0.0), painted(node(4, Some(3), &[])));
+    scene.apply_delta(
+        [node(1, None, &[2, 3, 6]), painted(node(6, Some(1), &[]))],
+        [],
+    );
+    let (inside, beside) = (4, 6);
+    // Painted otherwise: itself, though what it holds hangs from it.
+    let did = edit(&mut scene, [card(0.9, 0.0)], []);
+    assert_eq!(did.restamped, [3].into());
+    // Moved: what stands in it, and not what stands beside it, though the
+    // tables of the page were built anew.
+    let did = edit(&mut scene, [card(0.9, 7.0)], []);
+    assert_eq!(did.left.tables, Dropped);
+    assert!(did.restamped.contains(&3) && !did.restamped.contains(&beside));
+    // Nothing changed, and one gone: nobody else looks new.
+    let did = edit(&mut scene, [card(0.9, 7.0)], []);
+    assert!(did.restamped.is_subset(&[3].into()));
+    let did = edit(&mut scene, [node(1, None, &[2, 6])], [3, inside]);
+    assert!(did.restamped.is_empty(), "{:?}", did.restamped);
 }
 
 const fn fates(tables: Left, plan: Left, culling: Left, colour: Left) -> Fates {
@@ -220,7 +274,6 @@ impl Did {
 /// What a box that holds something is given when what it holds is projected
 /// again through it.
 const PROJECTED_AGAIN: C = C::OWN_PROJECTION
-    .or(C::HANDED)
     .or(C::HANDS_DOWN)
     .or(C::HANDS_DOWN_TRANSFORM);
 
@@ -334,7 +387,7 @@ fn what_a_box_holds_is_projected_again_for_its_perspective_and_for_where_it_stan
     let did = edit(&mut scene, [holder(800.0, 12.0)], []);
     did.is(
         3,
-        PROJECTED_AGAIN | C::PLACEMENT,
+        PROJECTED_AGAIN | C::HANDED | C::PLACEMENT,
         Some(C::EMPTY),
         fates(Dropped, Kept, Patched, Kept),
     );
@@ -346,6 +399,8 @@ fn what_a_box_holds_is_handed_another_radius() {
         styled(
             node(3, Some(1), &[4]),
             LayoutStyle {
+                overflow_x: OverflowSpec::Hidden,
+                overflow_y: OverflowSpec::Hidden,
                 border_radius: Some(radius),
                 ..LayoutStyle::default()
             },
@@ -366,6 +421,102 @@ fn what_a_box_holds_is_handed_another_radius() {
     );
 }
 
+/// A button hovered, a row selected: the box paints otherwise, and hands
+/// what it holds nothing else. The tables of the page stay.
+#[test]
+fn what_a_box_holds_is_handed_nothing_of_how_the_box_is_painted() {
+    let looks: [fn(&mut LayoutStyle); 5] = [
+        |_| {},
+        |style| {
+            style.paint_colors.background =
+                Some(nana_ui_core::PaintColor::srgb([0.2, 0.4, 0.6, 1.0]));
+        },
+        |style| {
+            style.paint_colors.border = Some(nana_ui_core::PaintColor::srgb([0.9, 0.4, 0.6, 1.0]));
+        },
+        |style| style.border_radius = Some(6.0),
+        |style| style.border_width = Some(2.0),
+    ];
+    for clips in [false, true] {
+        let holder = |look: fn(&mut LayoutStyle)| {
+            // Painted from the start, so that no look adds a primitive.
+            let mut style = LayoutStyle::default();
+            style.paint_colors.background =
+                Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.0]));
+            style.paint_colors.border = Some(nana_ui_core::PaintColor::srgb([0.1, 0.1, 0.1, 1.0]));
+            look(&mut style);
+            if clips {
+                style.overflow_x = OverflowSpec::Hidden;
+                style.overflow_y = OverflowSpec::Hidden;
+                style.border_radius = Some(4.0);
+            }
+            styled(node(3, Some(1), &[4]), style)
+        };
+        let mut scene = page(3, holder(looks[0]), painted(node(4, Some(3), &[])));
+        for look in looks.into_iter().skip(1).chain([looks[0]]) {
+            let did = edit(&mut scene, [holder(look)], []);
+            assert!(!did.of(3).intersects(C::HANDED | C::HANDS_DOWN));
+            assert_eq!(did.left.tables, Kept);
+            assert_eq!(did.left.culling, Patched);
+        }
+    }
+}
+
+/// Each thing a clip is made of is handed down with it.
+#[test]
+fn what_a_box_holds_is_handed_every_part_of_its_clip() {
+    let clips: [fn(&mut LayoutStyle); 7] = [
+        |_| {},
+        |style| style.overflow_x = OverflowSpec::Hidden,
+        |style| {
+            style.overflow_x = OverflowSpec::Hidden;
+            style.overflow_y = OverflowSpec::Hidden;
+        },
+        |style| {
+            style.overflow_x = OverflowSpec::Hidden;
+            style.overflow_y = OverflowSpec::Hidden;
+            style.border_radius = Some(5.0);
+        },
+        |style| {
+            style.overflow_x = OverflowSpec::Hidden;
+            style.overflow_y = OverflowSpec::Hidden;
+            style.border_radius = Some(5.0);
+            style.paint.border_radii = Some([nana_ui_core::LengthSpec::Px(9.0); 4]);
+        },
+        |style| {
+            style.paint.clip_path = Some(ClipPath::Polygon(
+                [[0.0, 0.0], [30.0, 0.0], [0.0, 30.0]]
+                    .map(|[x, y]| nana_ui_core::ClipPoint {
+                        x: nana_ui_core::LengthSpec::Px(x),
+                        y: nana_ui_core::LengthSpec::Px(y),
+                    })
+                    .to_vec(),
+            ));
+        },
+        |style| {
+            style.paint.clip_path = Some(ClipPath::Polygon(
+                [[0.0, 0.0], [40.0, 0.0], [0.0, 40.0]]
+                    .map(|[x, y]| nana_ui_core::ClipPoint {
+                        x: nana_ui_core::LengthSpec::Px(x),
+                        y: nana_ui_core::LengthSpec::Px(y),
+                    })
+                    .to_vec(),
+            ));
+        },
+    ];
+    let holder = |clip: fn(&mut LayoutStyle)| {
+        let mut style = LayoutStyle::default();
+        clip(&mut style);
+        styled(node(3, Some(1), &[4]), style)
+    };
+    let mut scene = page(3, holder(clips[0]), painted(node(4, Some(3), &[])));
+    for (at, clip) in clips.into_iter().enumerate().skip(1) {
+        let did = edit(&mut scene, [holder(clip)], []);
+        assert!(did.of(3).intersects(C::HANDS_DOWN), "clip {at}");
+        assert_eq!(did.left.tables, Dropped, "clip {at}");
+    }
+}
+
 #[test]
 fn a_scroller_given_an_edge_fade_opens_a_group() {
     let scroller = |fade: Option<ScrollEdgeFade>| {
@@ -384,7 +535,7 @@ fn a_scroller_given_an_edge_fade_opens_a_group() {
     );
     did.is(
         3,
-        C::HANDED | C::HANDS_DOWN | C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::CONTENT,
+        C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Dropped, Dropped, Dropped),
     );
@@ -432,7 +583,7 @@ fn a_translucent_box_that_holds_nothing_and_is_given_another_radius_is_in_the_ta
     let did = edit(&mut scene, [leaf(9.0)], []);
     did.is(
         4,
-        C::HANDED | C::GROUP_STYLE | C::CONTENT,
+        C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -530,7 +681,7 @@ fn a_box_that_holds_nothing_and_is_isolated_is_sorted_again() {
         let did = edit(&mut scene, [leaf(isolated)], []);
         did.is(
             4,
-            C::HANDED | C::STACKING | C::CONTENT,
+            C::STACKING | C::CONTENT,
             Some(C::REBUILT),
             fates(Dropped, Dropped, Dropped, Dropped),
         );
@@ -638,6 +789,7 @@ fn a_fade_taken_off_as_the_content_grows_is_out_of_the_tables() {
                 origin_y: 0.0,
             }),
             atomic_inline: false,
+            sticky_viewport: None,
             sticky_boxes: StickyBoxes {
                 padding_box: whole,
                 content_box: whole,
@@ -647,13 +799,7 @@ fn a_fade_taken_off_as_the_content_grows_is_out_of_the_tables() {
         record
     };
     let mut scene = page(3, scroller(true, 200.0), painted(node(4, Some(3), &[])));
-    let regrouped = C::HANDED
-        | C::HANDS_DOWN
-        | C::STACKING
-        | C::GROUP_CANDIDACY
-        | C::GROUP_STYLE
-        | C::PROJECTED
-        | C::CONTENT;
+    let regrouped = C::STACKING | C::GROUP_CANDIDACY | C::GROUP_STYLE | C::PROJECTED | C::CONTENT;
     const ALL: Fates = fates(Dropped, Dropped, Dropped, Dropped);
     // The fade goes and comes back as the content grows; then the content
     // grows under a fade that stays.
@@ -759,6 +905,7 @@ fn result(clip_parent: Option<u64>, generation: u64, whole: LayoutBox) -> Extrac
         clip_parent: clip_parent.map(id),
         scroll_metrics: None,
         atomic_inline: false,
+        sticky_viewport: None,
         sticky_boxes: StickyBoxes {
             padding_box: whole,
             content_box: whole,
@@ -817,7 +964,7 @@ fn a_box_that_starts_to_float_a_surface_hands_its_children_other_branches() {
                 overlay_mount: nana_ui_core::OverlayMount::TopLayer,
                 trigger_content: None,
             }),
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+            ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
         }));
         record
     };
@@ -880,8 +1027,8 @@ fn a_box_whose_record_goes_on_the_page_is_projected_and_cut_again() {
     let leaf = |geometry_on_page| {
         let mut record = node(4, Some(2), &[]);
         record.widget_paint = Some(Arc::new(WidgetPaintOutput {
-            role: nana_ui_runtime::scene_contract::VisualRole::READS_PAGE.when(geometry_on_page),
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+            role: nana_ui_scene_ir::VisualRole::READS_PAGE.when(geometry_on_page),
+            ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
         }));
         record
     };
@@ -1031,7 +1178,7 @@ fn a_box_a_motion_composes_as_a_group_draws_its_edge_again_for_another_radius() 
     let did = edit(&mut scene, [holder(9.0)], []);
     did.is(
         3,
-        C::HANDED | C::HANDS_DOWN | C::GROUP_STYLE | C::CONTENT,
+        C::GROUP_STYLE | C::CONTENT,
         Some(C::REBUILT),
         fates(Dropped, Kept, Patched, Dropped),
     );
@@ -1271,7 +1418,7 @@ fn a_box_sent_where_it_moved_with_what_sticks_in_it_damages_the_page() {
 /// keeps what it painted.
 #[test]
 fn a_box_sent_where_it_moved_measured_from_another_frame_stands_elsewhere() {
-    use nana_ui_runtime::LayoutFrame;
+    use nana_ui_scene_ir::LayoutFrame;
     let mut leaf = painted(node(4, Some(2), &[]));
     leaf.local_layout = leaf.layout;
     leaf.extracted_layout = Some(result(Some(2), 1, WHOLE));
@@ -1301,97 +1448,6 @@ fn a_box_sent_where_it_moved_measured_from_another_frame_stands_elsewhere() {
         let did = edit_moving(&mut scene, [], [to], []);
         assert_eq!(did.seen, C::EMPTY);
         assert_eq!(did.delta.updated_nodes, 0);
-    }
-}
-
-/// The runtime sends a box that holds a sticking box, moved by layout
-/// under the scroller the box sticks to, as a move: the scene classifies
-/// it as one, with what sticks bound through it. (That such a page then
-/// paints like a cold scene is `moved_extraction` in `scene_contracts`.)
-#[test]
-fn a_box_the_runtime_moves_with_what_sticks_in_it_comes_as_a_move() {
-    use nana_ui_core::{FlexDirection, LengthSpec};
-    use nana_ui_runtime::{DocumentId, LayoutViewport, MeasureTextShaper, MutationQueue};
-    let px = |value: f32| Some(LengthSpec::Px(value));
-    let boxed = |layout: LayoutStyle| NodeStyle {
-        layout: Arc::new(layout),
-        background: Some(nana_ui_core::SemanticColorRole::Accent),
-        ..NodeStyle::default()
-    };
-    let sized = |width: f32, height: f32| LayoutStyle {
-        width: px(width),
-        height: px(height),
-        ..LayoutStyle::default()
-    };
-    let column = |width: f32, height: f32| LayoutStyle {
-        direction: Some(FlexDirection::Column),
-        ..sized(width, height)
-    };
-    let sticky = |height: f32| {
-        boxed(LayoutStyle {
-            position: PositionSpec::Sticky,
-            offset_top: px(0.0),
-            ..sized(120.0, height)
-        })
-    };
-    let document = DocumentId::new(1).unwrap();
-    let mut runtime = crate::RuntimeDocument::new(document);
-    let mut queue = MutationQueue::new();
-    queue.create(id(1), document, NodeKind::Document);
-    // A scroller (2) holding a box (3), a box (4) that holds a sticking
-    // box (5), and a tall box (6).
-    for (node, parent, style) in [
-        (
-            2,
-            1,
-            boxed(LayoutStyle {
-                overflow_y: OverflowSpec::Scroll,
-                ..column(200.0, 100.0)
-            }),
-        ),
-        (3, 2, boxed(sized(50.0, 30.0))),
-        (
-            4,
-            2,
-            NodeStyle {
-                layout: Arc::new(column(150.0, 200.0)),
-                ..NodeStyle::default()
-            },
-        ),
-        (5, 4, sticky(20.0)),
-        (6, 2, boxed(sized(50.0, 600.0))),
-    ] {
-        queue.create(id(node), document, NodeKind::Element { tag: "div".into() });
-        queue.insert(id(parent), id(node), None);
-        queue.set_style(id(node), style);
-    }
-    runtime.context_mut().commit_mutations(queue).unwrap();
-    let flush = |runtime: &mut crate::RuntimeDocument| {
-        runtime
-            .flush(LayoutViewport::new(300.0, 800.0), &mut MeasureTextShaper)
-            .unwrap()
-    };
-    flush(&mut runtime);
-    assert!(runtime.scene().sticky_nodes.has_dependents(id(4)));
-
-    for (before, stuck) in [(42.5, 26.5), (17.25, 20.0)] {
-        let stood = runtime.scene().nodes[&id(4)].local_layout;
-        let mut queue = MutationQueue::new();
-        queue.set_style(id(3), boxed(sized(50.0, before)));
-        queue.set_style(id(5), sticky(stuck));
-        runtime.context_mut().commit_mutations(queue).unwrap();
-        let _ = change::take_said();
-        flush(&mut runtime);
-        let said = change::take_said();
-        let sets: Vec<C> = (said.records.iter())
-            .filter(|(record, _)| *record == id(4))
-            .map(|(_, set)| *set)
-            .collect();
-        // Not extracted again: a record extracted again is never given
-        // `MOVED`.
-        assert_eq!(sets, [C::MOVED]);
-        assert_ne!(runtime.scene().nodes[&id(4)].local_layout, stood);
-        assert!(runtime.scene().sticky_nodes.has_dependents(id(4)));
     }
 }
 
@@ -1479,7 +1535,7 @@ fn a_clipping_box_painted_where_it_was_not_keeps_the_projection_tables() {
 /// another. It is placed again all the same.
 #[test]
 fn a_box_extracted_where_it_stands_measured_from_another_frame_is_placed_again() {
-    use nana_ui_runtime::LayoutFrame;
+    use nana_ui_scene_ir::LayoutFrame;
     let leaf = |frame| {
         let mut leaf = painted(node(4, Some(3), &[]));
         leaf.local_layout = leaf.layout;
@@ -1504,6 +1560,8 @@ fn a_box_that_held_something_hands_down_as_the_last_of_it_goes() {
         styled(
             node(3, Some(1), children),
             LayoutStyle {
+                overflow_x: OverflowSpec::Hidden,
+                overflow_y: OverflowSpec::Hidden,
                 border_radius: Some(radius),
                 ..LayoutStyle::default()
             },
@@ -1671,30 +1729,6 @@ fn a_set_of_reasons_prints_the_rows_it_touches() {
     );
 }
 
-/// The two accessors kept from before the reasons crossed the boundary are
-/// another value exactly when their row happened.
-#[test]
-#[allow(deprecated)]
-fn the_accessors_kept_from_before_move_with_their_rows() {
-    let mut scene = page(3, node(3, Some(1), &[4]), painted(node(4, Some(3), &[])));
-    let before = (scene.presentation_epoch(), scene.projection_revision());
-    scene.set_surface_generation(scene.surface_generation() + 1);
-    assert_ne!(scene.presentation_epoch(), before.0);
-    assert_eq!(scene.projection_revision(), before.1);
-    let before = (scene.presentation_epoch(), scene.projection_revision());
-    scene.set_corner_shape(nana_ui_core::CornerShape::Superellipse(2.0));
-    assert_eq!(scene.presentation_epoch(), before.0);
-    assert_ne!(scene.projection_revision(), before.1);
-    // The second half of the pair is the row's other reason: it moves when
-    // what is presented moves what the nodes inherit, and the first half,
-    // which names what is drawn, stays.
-    let before = (scene.presentation_epoch(), scene.projection_revision());
-    scene.presentation_changed(C::PRESENTED_PROJECTION);
-    assert_ne!(scene.presentation_epoch(), before.0);
-    assert_eq!(scene.projection_revision().0, before.1.0);
-    assert!(scene.projection_revision().1 > before.1.1);
-}
-
 /// A page (1) of two boxes (2, 3): the second holds a box (4) that holds a
 /// painted leaf (5).
 fn nested(second: ExtractedNode, middle: ExtractedNode) -> UiScene {
@@ -1716,8 +1750,8 @@ fn nested(second: ExtractedNode, middle: ExtractedNode) -> UiScene {
 /// beside it.
 fn glyph(mut record: ExtractedNode, over: bool) -> ExtractedNode {
     record.widget_paint = Some(Arc::new(WidgetPaintOutput {
-        role: nana_ui_runtime::scene_contract::VisualRole::REPLACES_FLOW_CONTENT.when(over),
-        ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+        role: nana_ui_scene_ir::VisualRole::REPLACES_FLOW_CONTENT.when(over),
+        ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
     }));
     record
 }
@@ -1726,7 +1760,7 @@ fn glyph(mut record: ExtractedNode, over: bool) -> ExtractedNode {
 fn vector(mut record: ExtractedNode, texture: bool) -> ExtractedNode {
     record.kind = Arc::new(NodeKind::Element { tag: "svg".into() });
     record.custom_render = texture
-        .then(|| CustomRenderNode::new("nana.host-texture", "icon", 1).with_covers_subtree(true));
+        .then(|| SceneGpuNode::HostTexture(HostTextureNode::new("icon").with_covers_subtree(true)));
     record
 }
 
@@ -2401,7 +2435,7 @@ fn a_surface_given_another_transform_under_one_presented_for_it_drops_the_cullin
                 overlay_mount: nana_ui_core::OverlayMount::TopLayer,
                 trigger_content: trigger.then(|| id(4)),
             }),
-            ..nana_ui_runtime::scene_contract::WidgetPaintOutput::with_node_text()
+            ..nana_ui_scene_ir::WidgetPaintOutput::with_node_text()
         }));
         record.compositor.request_layer = requested;
         record

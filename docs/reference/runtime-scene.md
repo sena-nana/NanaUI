@@ -1,13 +1,21 @@
 # Runtime 与 Scene 渲染抽取合同
 
-本文面向修改 `nana-ui-runtime`（保留树）或 `nana-ui-scene`（绘制图抽取与合成）的框架维护者。应用层心智模型请见 [框架如何运行](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/how-it-works.md)，宿主入口签名请见 [应用 API](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/application-api.md)。
+本文面向修改 `nana-ui-runtime`（保留树）、`nana-ui-scene-ir`（共享抽取 IR）、`nana-ui-scene`（绘制图）或 `nana-ui-headless`（`RuntimeDocument::flush` 编排）的框架维护者。应用层心智模型请见 [框架如何运行](/reference/how-it-works)，宿主入口签名见 [应用 API](/reference/application-api)。
 
-产品主线严格保持单向：`UiWorld` → `ExtractedNode` → `UiScene` → `SceneWgpuPainter`。`nana-ui-runtime` 与 `nana-ui-scene` 均**不依赖 WGPU**；`nana-ui-scene` 不持有任何应用业务状态、窗口句柄或 GPU 设备对象。
+产品主线严格保持单向：`UiWorld` → `ExtractedNode`（`nana-ui-scene-ir`）→ `UiScene` → `SceneWgpuPainter`（`nana-ui-renderer`）。Runtime、Scene IR 与 Scene 均**不依赖 WGPU**；Scene 也不依赖 Runtime，不持有任何应用业务状态、窗口句柄或 GPU 设备对象。
+
+```mermaid
+flowchart LR
+  Dirty["UiWorld 脏节点"] --> Flush["nana-ui-headless<br/>RuntimeDocument::flush"]
+  Flush --> Extracted["ExtractedNode"]
+  Extracted --> Apply["UiScene::apply_delta"]
+  Apply --> Primitive["ScenePrimitive"]
+  Primitive --> Plan["FramePlan"]
+  Plan --> Painter["nana-ui-renderer<br/>SceneWgpuPainter"]
+  Apply --> Changes["SceneChanges / damage"]
+```
 
 ## 1. `UiWorld` 的单一权威边界
-
-Escape 先关闭当前活动 Panel／Dialog 内允许关闭的 Popover／ActionMenu，再关闭外层卡片。
-背景卡片里的菜单不能抢走前景模态框的 Escape；一次按键只结束当前这一层交互。
 
 `UiWorld` 是以下全部状态的唯一权威：节点身份（`StableNodeId`）、文档归属（`DocumentId`）、父子层级、节点种类、计算样式、文本与已提交选区、未滚动的布局盒（`LayoutResult` / `LayoutBox`）、滚动偏移（`scroll_offset`）、指针 hover / press / capture 状态、事件路由表、焦点链与 IME、无障碍投影、文本呈现器（text presenter）以及自定义渲染槽声明。
 
@@ -31,7 +39,7 @@ Runtime 按节点的脏标记（`DirtyMask`）确定性地生成各阶段工作�
 
 ### 文档呈现时钟（Issue #300）
 
-一个文档（一个 `UiWorld`，即一个 `RuntimeDocument`）只有一份呈现时间 `animation_now`。轨道、合成器 overlay、揭示与图表过渡都在它上面采样。宿主的单调时钟只是播放驱动：`advance_animations(now)`、`sync_presentation_clock(now)` 与输入时间戳传入的都是宿主时间，由文档的呈现时钟映射到 `animation_now`。
+一个文档（一个 `UiWorld`，即一个 `RuntimeDocument`）只有一份呈现时间 `animation_now`。轨道、合成器 overlay、揭示与图表过渡都在它上面采样。宿主的单调时钟只是播放驱动：`advance_animations(now)`、`sync_presentation_clock(now)` 与输入时间戳传入的都是宿主时间，由文档的呈现时钟映射到 `animation_now`。三者同时更新视图经 `ViewContext::now()` 读到的时间，所以视图在某一帧 flush 中启动的动画从这一帧起算，与此前空闲多久无关。
 
 - **播放与停住**：`AppContext::set_presentation_playback(PresentationPlayback::Playing { rate } | Paused)`。默认 `Playing { rate: 1.0 }` 且锚点为 0，映射是恒等，与此前直接写入宿主时间相同。停住后宿主帧、合成器 present 与输入都不再改它；重新播放时，下一次观测到的宿主时间与停住的时间配对，停住期间不计入。速率非有限或不为正时按停住处理。停住只影响这一份文档。
 - **设定时间**：`AppContext::seek_presentation(t)` 一步完成两条求值路径：`animation_now` 设为 `t`（合成器与 `sync_presentation_clock` 读它），所有运行中的轨道无论下一 deadline 在何处都在 `t` 采样，Layout 类属性写成 `t` 时刻的绝对值，因此可以倒回。合成器轨道只读时间，不写 `UiWorld`。seek 越过终点的轨道照常结束，`Finished` 留给下一次 advance 送达，仍是恰好一次；已结束的轨道不会因倒回而复活。往返 seek 的结果与两次之间是否 present 无关。在程序回调里 seek 后照常返回该窗口的 `redraw`。
@@ -137,6 +145,20 @@ let geometry = scene.change_stamp(SceneChanges::PROJECTION);
 ```
 
 `UiScene::presentation_epoch()` 与 `UiScene::projection_revision()` 保留一个版本并标了 `#[deprecated]`。它们由同一份记录导出，「变 / 不变」的时机与以前相同，但数值含义变了：前者不再是次数，后者的第二个分量不再随 delta 变化（第一个分量会）。`instance_id()` 不变：它是身份，
+
+### 哪些图元画得和以前一样（`DrawStamp`）
+
+`SceneChanges` 说的是整个 Scene 为什么变了，`DrawStamp` 说的是具体哪些图元变了。每个图元从写入到移除都待在同一个位置，用 `PrimitiveHandle` 指代，`index()` 是一个小整数，读者可以按它用数组存自己的东西。
+
+- `UiScene::visible_draws(viewport, &mut draws)` 给出视口内的操作，以及每个操作的图元在哪个位置；`draw_primitive_at(handle)` 直接按位置取绘制数据。
+- `UiScene::draw_stamps().get(handle)` 返回这个图元当前的 `DrawStamp`。两次取到的 stamp 相等，就保证这个图元的几何、位置、变换、裁剪和所在的合成组都没变。返回 `None` 表示 Scene 不作保证（例如正由合成层呈现），读者每帧都要重新查看。
+- `UiScene::draws_changed(&mut cursor, &mut changed)` 直接列出自上次询问以来 stamp 变过的位置（可能重复，也可能已经不再持有图元），读者不必逐个比对。返回 `false` 表示 Scene 说不清（第一次询问、换了 Scene，或一次改动太多），读者应把看到的图元全查一遍。没有 stamp 的图元不在列表里，仍要每帧查看。
+- `VisibleDraws::version()` 在可见操作还是同一批时保持不变。
+- 位置会在图元移除后让给别的图元，页面大幅缩小后也可能整体重排。所以要比较的是 stamp，不是 handle：任何两次写入都不会得到相同的 stamp。
+
+一个有子节点的盒子只改颜色时，不会让投影表失效；只有它交给子节点的东西（盒子、裁剪、变换、分支）变了才会。
+
+投影表每个节点一行，行的位置在节点存在期间固定不变，增删或重排别的节点不会移动它。delta 只记下哪些行过时（`StaleRows`），下一个读者就地重算这些行、它们的子树，以及登记过从树的别处读取它们的行（例如浮层与其 `visual_parent`）。算出来没变的行保留原来的编号，所以移动一张卡片既不会重算旁边的卡片，也不会让它们看起来变了。合成器呈现动画的帧仍会重算所有行。
 
 ## 4. 图表专用呈现时钟（Chart Presentation Clock）
 

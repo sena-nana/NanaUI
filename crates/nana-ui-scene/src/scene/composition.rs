@@ -7,10 +7,12 @@ use super::*;
 #[derive(Debug)]
 pub struct FramePlan {
     pub operations: Arc<[RenderOperation]>,
+    /// Where the scene holds the primitive of each operation.
+    pub handles: Arc<[PrimitiveHandle]>,
     pub preparations: Arc<[PrimitiveId]>,
     pub custom_nodes: Arc<[PrimitiveId]>,
     pub image_urls: Arc<[Arc<str>]>,
-    pub host_texture_slots: Arc<[nana_ui_runtime::TextureSlotName]>,
+    pub host_texture_slots: Arc<[nana_ui_scene_ir::TextureSlotName]>,
 }
 
 impl FramePlan {
@@ -19,8 +21,8 @@ impl FramePlan {
         &self.image_urls
     }
 
-    /// Deduplicated, sorted `nana.host-texture` slot names referenced by custom nodes.
-    pub fn host_texture_slots(&self) -> &[nana_ui_runtime::TextureSlotName] {
+    /// Deduplicated, sorted host-texture slot names referenced by custom nodes.
+    pub fn host_texture_slots(&self) -> &[nana_ui_scene_ir::TextureSlotName] {
         &self.host_texture_slots
     }
 
@@ -61,8 +63,10 @@ impl UiScene {
         // orders the preparations without a second map.
         let mut prepared: BTreeMap<(Option<&str>, &str), PrimitiveId> = BTreeMap::new();
         let mut custom_nodes = Vec::new();
-        let mut operations = Vec::new();
-        for primitive in self.primitives() {
+        let mut operations = Vec::with_capacity(self.primitives.len());
+        let mut handles = Vec::with_capacity(self.primitives.len());
+        for (handle, primitive) in self.placed_primitives() {
+            handles.push(handle);
             match external_claim(&primitive.kind) {
                 Some(claim) => {
                     prepared
@@ -78,6 +82,7 @@ impl UiScene {
         let (image_urls, host_texture_slots) = collect_plan_resources(self.primitives());
         Ok(Arc::new(FramePlan {
             operations: operations.into(),
+            handles: handles.into(),
             preparations: preparations.into(),
             custom_nodes: custom_nodes.into(),
             image_urls,
@@ -151,7 +156,7 @@ fn external_claim(kind: &ScenePrimitiveKind) -> Option<ExternalClaim<'_>> {
             revision: texture.revision,
         }),
         ScenePrimitiveKind::Custom { node, .. } => Some(ExternalClaim {
-            renderer: Some(node.renderer.as_ref()),
+            renderer: Some(node.renderer_id.as_ref()),
             resource: node.resource.as_ref(),
             revision: node.revision,
         }),
@@ -161,9 +166,9 @@ fn external_claim(kind: &ScenePrimitiveKind) -> Option<ExternalClaim<'_>> {
 
 pub(super) fn collect_plan_resources<'a>(
     primitives: impl Iterator<Item = &'a ScenePrimitive>,
-) -> (Arc<[Arc<str>]>, Arc<[nana_ui_runtime::TextureSlotName]>) {
+) -> (Arc<[Arc<str>]>, Arc<[nana_ui_scene_ir::TextureSlotName]>) {
     let mut urls: BTreeSet<Arc<str>> = BTreeSet::new();
-    let mut slots: BTreeSet<nana_ui_runtime::TextureSlotName> = BTreeSet::new();
+    let mut slots: BTreeSet<nana_ui_scene_ir::TextureSlotName> = BTreeSet::new();
     for primitive in primitives {
         match &primitive.kind {
             ScenePrimitiveKind::Quad { surface, .. }
@@ -174,7 +179,7 @@ pub(super) fn collect_plan_resources<'a>(
                 if let Some(nana_ui_core::MaskImage::Url(url)) = mask {
                     urls.insert(Arc::from(url.as_str()));
                 }
-                slots.insert(nana_ui_runtime::TextureSlotName::new(Arc::clone(
+                slots.insert(nana_ui_scene_ir::TextureSlotName::new(Arc::clone(
                     &texture.slot,
                 )));
             }

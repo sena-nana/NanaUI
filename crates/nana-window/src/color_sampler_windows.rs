@@ -1,33 +1,32 @@
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BeginPaint, BitBlt, CLEARTYPE_QUALITY,
-    CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteDC, DeleteObject, Ellipse, EndPaint, FW_MEDIUM, GetDC,
-    GetDIBits, GetDeviceCaps, GetStockObject, HBRUSH, HFONT, InvalidateRect, LOGPIXELSX, LineTo,
-    MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MoveToEx, NULL_BRUSH, PAINTSTRUCT, PS_SOLID,
-    Rectangle, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor, StretchDIBits,
-    TRANSPARENT, TextOutW, WHITE_PEN,
+    CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteDC, DeleteObject, Ellipse, EndPaint,
+    FW_MEDIUM, GetDC, GetDIBits, GetDeviceCaps, GetStockObject, HBRUSH, HFONT, InvalidateRect,
+    LOGPIXELSX, LineTo, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MoveToEx, NULL_BRUSH,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, Rectangle, ReleaseDC, SRCCOPY, SelectObject,
+    SetBkMode, SetTextColor, StretchDIBits, TRANSPARENT, TextOutW, WHITE_PEN,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::{
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetThreadDpiAwarenessContext,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
     VK_SHIFT, VK_SPACE, VK_UP,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS,
-    LWA_ALPHA, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
+    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HCURSOR, HWND_TOPMOST,
+    IDC_CROSS, LWA_ALPHA, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW,
     SW_SHOWNA, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetCursorPos, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
@@ -36,6 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
+use windows::core::PCWSTR;
 
 use crate::color_sampler::{
     ColorSamplerError, ColorSamplerHandle, ColorSamplerResult, hex_rgb_u8, srgb_u8_to_rgb,
@@ -76,7 +76,12 @@ impl CancelState {
         if raw != 0 {
             // SAFETY: `overlay_hwnd` stores a live Win32 HWND created on the sampler thread until `WM_DESTROY`.
             unsafe {
-                PostMessageW(raw as HWND, WM_CLOSE, 0, 0);
+                let _ = PostMessageW(
+                    Some(HWND(raw as *mut c_void)),
+                    WM_CLOSE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
         }
     }
@@ -107,26 +112,34 @@ impl ScreenBuffer {
         let mut bgra = vec![0u8; len];
         // SAFETY: Captures the virtual desktop surface into a top-down 32bpp DIB using valid GDI handles.
         unsafe {
-            let screen = GetDC(ptr::null_mut());
-            if screen.is_null() {
+            let screen = GetDC(None);
+            if screen.is_invalid() {
                 return None;
             }
-            let mem_dc = CreateCompatibleDC(screen);
+            let mem_dc = CreateCompatibleDC(Some(screen));
             let bmp = CreateCompatibleBitmap(screen, rect.w, rect.h);
-            let ok = if !mem_dc.is_null() && !bmp.is_null() {
-                let prev = SelectObject(mem_dc, bmp);
+            let ok = if !mem_dc.is_invalid() && !bmp.is_invalid() {
+                let prev = SelectObject(mem_dc, bmp.into());
                 let blt = BitBlt(
-                    mem_dc, 0, 0, rect.w, rect.h, screen, rect.x, rect.y, SRCCOPY,
+                    mem_dc,
+                    0,
+                    0,
+                    rect.w,
+                    rect.h,
+                    Some(screen),
+                    rect.x,
+                    rect.y,
+                    SRCCOPY,
                 );
                 let mut bmi: BITMAPINFO = std::mem::zeroed();
                 bmi.bmiHeader = top_down_bmi(rect.w, rect.h);
-                let rows = if blt != 0 {
+                let rows = if blt.is_ok() {
                     GetDIBits(
                         mem_dc,
                         bmp,
                         0,
                         rect.h as u32,
-                        bgra.as_mut_ptr().cast(),
+                        Some(bgra.as_mut_ptr().cast()),
                         &mut bmi,
                         DIB_RGB_COLORS,
                     )
@@ -138,13 +151,13 @@ impl ScreenBuffer {
             } else {
                 false
             };
-            if !bmp.is_null() {
-                DeleteObject(bmp);
+            if !bmp.is_invalid() {
+                let _ = DeleteObject(bmp.into());
             }
-            if !mem_dc.is_null() {
-                DeleteDC(mem_dc);
+            if !mem_dc.is_invalid() {
+                let _ = DeleteDC(mem_dc);
             }
-            ReleaseDC(ptr::null_mut(), screen);
+            ReleaseDC(None, screen);
             ok.then_some(Self { rect, bgra })
         }
     }
@@ -169,7 +182,7 @@ fn top_down_bmi(w: i32, h: i32) -> BITMAPINFOHEADER {
         biHeight: -h,
         biPlanes: 1,
         biBitCount: 32,
-        biCompression: BI_RGB,
+        biCompression: BI_RGB.0,
         biSizeImage: 0,
         biXPelsPerMeter: 0,
         biYPelsPerMeter: 0,
@@ -199,24 +212,24 @@ fn capture_patch(
     } else {
         // SAFETY: Reads an 11x11 live desktop patch around `(cx, cy)` when `WDA_EXCLUDEFROMCAPTURE` hides our windows.
         unsafe {
-            let screen = GetDC(ptr::null_mut());
-            if !screen.is_null() {
-                let mem_dc = CreateCompatibleDC(screen);
+            let screen = GetDC(None);
+            if !screen.is_invalid() {
+                let mem_dc = CreateCompatibleDC(Some(screen));
                 let bmp = CreateCompatibleBitmap(screen, LOUPE_GRID, LOUPE_GRID);
-                if !mem_dc.is_null() && !bmp.is_null() {
-                    let prev = SelectObject(mem_dc, bmp);
+                if !mem_dc.is_invalid() && !bmp.is_invalid() {
+                    let prev = SelectObject(mem_dc, bmp.into());
                     let blt = BitBlt(
                         mem_dc,
                         0,
                         0,
                         LOUPE_GRID,
                         LOUPE_GRID,
-                        screen,
+                        Some(screen),
                         cx - half,
                         cy - half,
                         SRCCOPY,
                     );
-                    if blt != 0 {
+                    if blt.is_ok() {
                         let mut bmi: BITMAPINFO = std::mem::zeroed();
                         bmi.bmiHeader = top_down_bmi(LOUPE_GRID, LOUPE_GRID);
                         GetDIBits(
@@ -224,20 +237,20 @@ fn capture_patch(
                             bmp,
                             0,
                             LOUPE_GRID as u32,
-                            patch.as_mut_ptr().cast(),
+                            Some(patch.as_mut_ptr().cast()),
                             &mut bmi,
                             DIB_RGB_COLORS,
                         );
                     }
                     SelectObject(mem_dc, prev);
                 }
-                if !bmp.is_null() {
-                    DeleteObject(bmp);
+                if !bmp.is_invalid() {
+                    let _ = DeleteObject(bmp.into());
                 }
-                if !mem_dc.is_null() {
-                    DeleteDC(mem_dc);
+                if !mem_dc.is_invalid() {
+                    let _ = DeleteDC(mem_dc);
                 }
-                ReleaseDC(ptr::null_mut(), screen);
+                ReleaseDC(None, screen);
             }
         }
         // Fill off-screen coordinates with a dark border color.
@@ -272,7 +285,7 @@ struct SamplerWindowState {
     loupe_h: i32,
     cursor_x: i32,
     cursor_y: i32,
-    crosshair_cursor: *mut c_void,
+    crosshair_cursor: HCURSOR,
     completion: SharedCompletion,
 }
 
@@ -283,16 +296,16 @@ impl SamplerWindowState {
         }
         // SAFETY: Runs on the owning Win32 thread to release mouse capture and close both sampler windows.
         unsafe {
-            ReleaseCapture();
-            if !self.loupe_hwnd.is_null() {
+            let _ = ReleaseCapture();
+            if !self.loupe_hwnd.is_invalid() {
                 let loupe = self.loupe_hwnd;
-                self.loupe_hwnd = ptr::null_mut();
-                DestroyWindow(loupe);
+                self.loupe_hwnd = HWND::default();
+                let _ = DestroyWindow(loupe);
             }
-            if !self.overlay_hwnd.is_null() {
+            if !self.overlay_hwnd.is_invalid() {
                 let overlay = self.overlay_hwnd;
-                self.overlay_hwnd = ptr::null_mut();
-                DestroyWindow(overlay);
+                self.overlay_hwnd = HWND::default();
+                let _ = DestroyWindow(overlay);
             }
         }
     }
@@ -325,7 +338,7 @@ impl SamplerWindowState {
             self.virtual_rect.y + self.virtual_rect.h - 1,
         );
         self.update_scale_for_dpi(dpi_at_point(self.cursor_x, self.cursor_y));
-        if self.loupe_hwnd.is_null() {
+        if self.loupe_hwnd.is_invalid() {
             return;
         }
         let offset = LOUPE_OFFSET_BASE * self.scale;
@@ -348,16 +361,16 @@ impl SamplerWindowState {
 
         // SAFETY: Moves and triggers repaint of `loupe_hwnd` on the owning UI thread.
         unsafe {
-            SetWindowPos(
+            let _ = SetWindowPos(
                 self.loupe_hwnd,
-                HWND_TOPMOST,
+                Some(HWND_TOPMOST),
                 lx,
                 ly,
                 self.loupe_w,
                 self.loupe_h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            InvalidateRect(self.loupe_hwnd, ptr::null(), 0);
+            let _ = InvalidateRect(Some(self.loupe_hwnd), None, false);
         }
     }
 
@@ -366,13 +379,13 @@ impl SamplerWindowState {
         unsafe {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
-            if hdc.is_null() {
+            if hdc.is_invalid() {
                 return;
             }
-            let mem_dc = CreateCompatibleDC(hdc);
+            let mem_dc = CreateCompatibleDC(Some(hdc));
             let mem_bmp = CreateCompatibleBitmap(hdc, self.loupe_w, self.loupe_h);
-            if !mem_dc.is_null() && !mem_bmp.is_null() {
-                let prev_bmp = SelectObject(mem_dc, mem_bmp);
+            if !mem_dc.is_invalid() && !mem_bmp.is_invalid() {
+                let prev_bmp = SelectObject(mem_dc, mem_bmp.into());
                 let scale = self.scale;
                 let pad = LOUPE_PAD_BASE * scale;
                 let cell = LOUPE_CELL_BASE * scale;
@@ -380,9 +393,9 @@ impl SamplerWindowState {
 
                 let bg_brush = CreateSolidBrush(rgb_ref(24, 24, 27));
                 let border_pen = CreatePen(PS_SOLID, scale, rgb_ref(63, 63, 70));
-                let old_brush = SelectObject(mem_dc, bg_brush);
-                let old_pen = SelectObject(mem_dc, border_pen);
-                Rectangle(mem_dc, 0, 0, self.loupe_w, self.loupe_h);
+                let old_brush = SelectObject(mem_dc, bg_brush.into());
+                let old_pen = SelectObject(mem_dc, border_pen.into());
+                let _ = Rectangle(mem_dc, 0, 0, self.loupe_w, self.loupe_h);
 
                 let (patch, rgb) = capture_patch(
                     &self.virtual_rect,
@@ -402,7 +415,7 @@ impl SamplerWindowState {
                     0,
                     LOUPE_GRID,
                     LOUPE_GRID,
-                    patch.as_ptr().cast(),
+                    Some(patch.as_ptr().cast()),
                     &bmi,
                     DIB_RGB_COLORS,
                     SRCCOPY,
@@ -410,16 +423,16 @@ impl SamplerWindowState {
 
                 // subtle grid lines
                 let grid_pen = CreatePen(PS_SOLID, 1, rgb_ref(46, 46, 52));
-                SelectObject(mem_dc, grid_pen);
+                SelectObject(mem_dc, grid_pen.into());
                 for i in 1..LOUPE_GRID {
                     let gx = pad + i * cell;
-                    MoveToEx(mem_dc, gx, pad, ptr::null_mut());
-                    LineTo(mem_dc, gx, pad + grid_px);
+                    let _ = MoveToEx(mem_dc, gx, pad, None);
+                    let _ = LineTo(mem_dc, gx, pad + grid_px);
                     let gy = pad + i * cell;
-                    MoveToEx(mem_dc, pad, gy, ptr::null_mut());
-                    LineTo(mem_dc, pad + grid_px, gy);
+                    let _ = MoveToEx(mem_dc, pad, gy, None);
+                    let _ = LineTo(mem_dc, pad + grid_px, gy);
                 }
-                DeleteObject(grid_pen);
+                let _ = DeleteObject(grid_pen.into());
 
                 // center cell highlight
                 let center = LOUPE_GRID / 2;
@@ -429,28 +442,28 @@ impl SamplerWindowState {
                 SelectObject(mem_dc, null_brush);
                 let white_pen = GetStockObject(WHITE_PEN);
                 SelectObject(mem_dc, white_pen);
-                Rectangle(mem_dc, cx0, cy0, cx0 + cell, cy0 + cell);
+                let _ = Rectangle(mem_dc, cx0, cy0, cx0 + cell, cy0 + cell);
                 let black_pen = CreatePen(PS_SOLID, 1, rgb_ref(0, 0, 0));
-                SelectObject(mem_dc, black_pen);
-                Rectangle(mem_dc, cx0 + 1, cy0 + 1, cx0 + cell - 1, cy0 + cell - 1);
-                DeleteObject(black_pen);
+                SelectObject(mem_dc, black_pen.into());
+                let _ = Rectangle(mem_dc, cx0 + 1, cy0 + 1, cx0 + cell - 1, cy0 + cell - 1);
+                let _ = DeleteObject(black_pen.into());
 
                 // footer: swatch + hex label
                 let footer_top = pad + grid_px + 8 * scale;
                 let swatch_size = 18 * scale;
                 let swatch_brush = CreateSolidBrush(rgb_ref(rgb[0], rgb[1], rgb[2]));
                 let swatch_pen = CreatePen(PS_SOLID, 1, rgb_ref(82, 82, 91));
-                SelectObject(mem_dc, swatch_brush);
-                SelectObject(mem_dc, swatch_pen);
-                Ellipse(
+                SelectObject(mem_dc, swatch_brush.into());
+                SelectObject(mem_dc, swatch_pen.into());
+                let _ = Ellipse(
                     mem_dc,
                     pad,
                     footer_top,
                     pad + swatch_size,
                     footer_top + swatch_size,
                 );
-                DeleteObject(swatch_brush);
-                DeleteObject(swatch_pen);
+                let _ = DeleteObject(swatch_brush.into());
+                let _ = DeleteObject(swatch_pen.into());
 
                 let face = wide("Consolas");
                 let font: HFONT = CreateFontW(
@@ -458,60 +471,69 @@ impl SamplerWindowState {
                     0,
                     0,
                     0,
-                    FW_MEDIUM as i32,
+                    FW_MEDIUM.0 as i32,
                     0,
                     0,
                     0,
-                    DEFAULT_CHARSET as u32,
+                    DEFAULT_CHARSET,
+                    OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY,
                     0,
-                    0,
-                    CLEARTYPE_QUALITY as u32,
-                    0,
-                    face.as_ptr(),
+                    PCWSTR(face.as_ptr()),
                 );
-                let old_font = if !font.is_null() {
-                    SelectObject(mem_dc, font)
+                let old_font = if !font.is_invalid() {
+                    Some(SelectObject(mem_dc, font.into()))
                 } else {
-                    ptr::null_mut()
+                    None
                 };
-                SetBkMode(mem_dc, TRANSPARENT as i32);
+                SetBkMode(mem_dc, TRANSPARENT);
                 SetTextColor(mem_dc, rgb_ref(244, 244, 245));
                 let hex = hex_rgb_u8(rgb[0], rgb[1], rgb[2]);
                 let hex_w: Vec<u16> = hex.encode_utf16().collect();
-                TextOutW(
+                let _ = TextOutW(
                     mem_dc,
                     pad + swatch_size + 8 * scale,
                     footer_top + 2 * scale,
-                    hex_w.as_ptr(),
-                    hex_w.len() as i32,
+                    &hex_w,
                 );
-                if !font.is_null() {
+                if let Some(old_font) = old_font {
                     SelectObject(mem_dc, old_font);
-                    DeleteObject(font);
+                    let _ = DeleteObject(font.into());
                 }
 
                 SelectObject(mem_dc, old_pen);
                 SelectObject(mem_dc, old_brush);
-                DeleteObject(border_pen);
-                DeleteObject(bg_brush);
+                let _ = DeleteObject(border_pen.into());
+                let _ = DeleteObject(bg_brush.into());
 
-                BitBlt(hdc, 0, 0, self.loupe_w, self.loupe_h, mem_dc, 0, 0, SRCCOPY);
+                let _ = BitBlt(
+                    hdc,
+                    0,
+                    0,
+                    self.loupe_w,
+                    self.loupe_h,
+                    Some(mem_dc),
+                    0,
+                    0,
+                    SRCCOPY,
+                );
                 SelectObject(mem_dc, prev_bmp);
             }
-            if !mem_bmp.is_null() {
-                DeleteObject(mem_bmp);
+            if !mem_bmp.is_invalid() {
+                let _ = DeleteObject(mem_bmp.into());
             }
-            if !mem_dc.is_null() {
-                DeleteDC(mem_dc);
+            if !mem_dc.is_invalid() {
+                let _ = DeleteDC(mem_dc);
             }
-            EndPaint(hwnd, &ps);
+            let _ = EndPaint(hwnd, &ps);
         }
     }
 }
 
 #[inline]
 fn rgb_ref(r: u8, g: u8, b: u8) -> COLORREF {
-    u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)
+    COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16))
 }
 
 fn window_state_mut<'a>(hwnd: HWND) -> Option<&'a mut SamplerWindowState> {
@@ -527,9 +549,9 @@ unsafe extern "system" fn overlay_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_NCCREATE {
-        let cs = unsafe { &*(lparam as *const CREATESTRUCTW) };
+        let cs = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize) };
-        return 1;
+        return LRESULT(1);
     }
 
     match msg {
@@ -538,27 +560,29 @@ unsafe extern "system" fn overlay_wnd_proc(
                 state
                     .cancel_state
                     .overlay_hwnd
-                    .store(hwnd as isize, Ordering::Release);
+                    .store(hwnd.0 as isize, Ordering::Release);
             }
-            0
+            LRESULT(0)
         }
         WM_SETCURSOR => {
             if let Some(state) = window_state_mut(hwnd)
-                && !state.crosshair_cursor.is_null()
+                && !state.crosshair_cursor.is_invalid()
             {
-                unsafe { SetCursor(state.crosshair_cursor) };
-                return 1;
+                unsafe {
+                    SetCursor(Some(state.crosshair_cursor));
+                }
+                return LRESULT(1);
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_MOUSEMOVE => {
             if let Some(state) = window_state_mut(hwnd) {
                 let mut pt = POINT { x: 0, y: 0 };
-                if unsafe { GetCursorPos(&mut pt) } != 0 {
+                if unsafe { GetCursorPos(&mut pt) }.is_ok() {
                     state.move_cursor_to(pt.x, pt.y);
                 }
             }
-            0
+            LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             if let Some(state) = window_state_mut(hwnd) {
@@ -566,61 +590,61 @@ unsafe extern "system" fn overlay_wnd_proc(
                     x: state.cursor_x,
                     y: state.cursor_y,
                 };
-                unsafe { GetCursorPos(&mut pt) };
+                let _ = unsafe { GetCursorPos(&mut pt) };
                 state.pick_at(pt.x, pt.y);
             }
-            0
+            LRESULT(0)
         }
         WM_RBUTTONDOWN | WM_KILLFOCUS | WM_CLOSE => {
             if let Some(state) = window_state_mut(hwnd) {
                 state.cancel();
             } else {
-                unsafe { DestroyWindow(hwnd) };
+                let _ = unsafe { DestroyWindow(hwnd) };
             }
-            0
+            LRESULT(0)
         }
         WM_KEYDOWN => {
             if let Some(state) = window_state_mut(hwnd) {
-                let key = wparam as u16;
-                let step = if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 {
+                let key = wparam.0 as u16;
+                let step = if unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0 {
                     10
                 } else {
                     1
                 };
-                match key {
+                match windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(key) {
                     VK_ESCAPE => state.cancel(),
                     VK_RETURN | VK_SPACE => state.pick_at(state.cursor_x, state.cursor_y),
                     VK_LEFT => {
                         let nx = state.cursor_x - step;
-                        unsafe { SetCursorPos(nx, state.cursor_y) };
+                        let _ = unsafe { SetCursorPos(nx, state.cursor_y) };
                         state.move_cursor_to(nx, state.cursor_y);
                     }
                     VK_RIGHT => {
                         let nx = state.cursor_x + step;
-                        unsafe { SetCursorPos(nx, state.cursor_y) };
+                        let _ = unsafe { SetCursorPos(nx, state.cursor_y) };
                         state.move_cursor_to(nx, state.cursor_y);
                     }
                     VK_UP => {
                         let ny = state.cursor_y - step;
-                        unsafe { SetCursorPos(state.cursor_x, ny) };
+                        let _ = unsafe { SetCursorPos(state.cursor_x, ny) };
                         state.move_cursor_to(state.cursor_x, ny);
                     }
                     VK_DOWN => {
                         let ny = state.cursor_y + step;
-                        unsafe { SetCursorPos(state.cursor_x, ny) };
+                        let _ = unsafe { SetCursorPos(state.cursor_x, ny) };
                         state.move_cursor_to(state.cursor_x, ny);
                     }
                     _ => {}
                 }
             }
-            0
+            LRESULT(0)
         }
         WM_DPICHANGED => {
             if let Some(state) = window_state_mut(hwnd) {
-                let dpi = (wparam & 0xffff) as i32;
+                let dpi = (wparam.0 & 0xffff) as i32;
                 state.update_scale_for_dpi(dpi);
             }
-            0
+            LRESULT(0)
         }
         WM_DESTROY => {
             if let Some(state) = window_state_mut(hwnd) {
@@ -633,7 +657,7 @@ unsafe extern "system" fn overlay_wnd_proc(
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 PostQuitMessage(0);
             }
-            0
+            LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -646,30 +670,30 @@ unsafe extern "system" fn loupe_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_NCCREATE {
-        let cs = unsafe { &*(lparam as *const CREATESTRUCTW) };
+        let cs = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize) };
-        return 1;
+        return LRESULT(1);
     }
 
     match msg {
-        WM_ERASEBKGND => 1,
+        WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             if let Some(state) = window_state_mut(hwnd) {
                 state.paint_loupe(hwnd);
-                return 0;
+                return LRESULT(0);
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_DPICHANGED => {
             if let Some(state) = window_state_mut(hwnd) {
-                let dpi = (wparam & 0xffff) as i32;
+                let dpi = (wparam.0 & 0xffff) as i32;
                 state.update_scale_for_dpi(dpi);
             }
-            0
+            LRESULT(0)
         }
         WM_DESTROY => {
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
-            0
+            LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -686,21 +710,21 @@ fn dpi_at_point(x: i32, y: i32) -> i32 {
     // SAFETY: Queries effective DPI of the monitor containing `(x, y)`, falling back to the screen DC DPI.
     unsafe {
         let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
-        if !monitor.is_null() {
+        if !monitor.is_invalid() {
             let mut dpi_x: u32 = 0;
             let mut dpi_y: u32 = 0;
-            if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0
+            if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
                 && dpi_x > 0
             {
                 return (dpi_x as i32).max(96);
             }
         }
-        let dc = GetDC(ptr::null_mut());
-        let d = if dc.is_null() {
+        let dc = GetDC(None);
+        let d = if dc.is_invalid() {
             96
         } else {
-            let v = GetDeviceCaps(dc, LOGPIXELSX as i32);
-            ReleaseDC(ptr::null_mut(), dc);
+            let v = GetDeviceCaps(Some(dc), LOGPIXELSX);
+            ReleaseDC(None, dc);
             v
         };
         d.max(96)
@@ -757,24 +781,26 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
         x: vx + vw / 2,
         y: vy + vh / 2,
     };
-    unsafe { GetCursorPos(&mut pt) };
+    let _ = unsafe { GetCursorPos(&mut pt) };
 
     let (scale, loupe_w, loupe_h) = scale_and_loupe_size_for_dpi(dpi_at_point(pt.x, pt.y));
 
-    let hinstance: HINSTANCE = unsafe { GetModuleHandleW(ptr::null()) };
+    let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None) }
+        .map(Into::into)
+        .unwrap_or_default();
     let seq = CLASS_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let (overlay_name, loupe_name) = class_names(request_id, seq);
     let overlay_class = wide(&overlay_name);
     let loupe_class = wide(&loupe_name);
-    let crosshair = unsafe { LoadCursorW(ptr::null_mut(), IDC_CROSS) };
+    let crosshair = unsafe { LoadCursorW(None, IDC_CROSS) }.unwrap_or_default();
 
     let mut state = Box::new(SamplerWindowState {
         request_id,
         virtual_rect,
         fallback: None,
         cancel_state: Arc::clone(&cancel_state),
-        overlay_hwnd: ptr::null_mut(),
-        loupe_hwnd: ptr::null_mut(),
+        overlay_hwnd: HWND::default(),
+        loupe_hwnd: HWND::default(),
         scale,
         loupe_w,
         loupe_h,
@@ -791,8 +817,8 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
         wc_overlay.lpfnWndProc = Some(overlay_wnd_proc);
         wc_overlay.hInstance = hinstance;
         wc_overlay.hCursor = crosshair;
-        wc_overlay.hbrBackground = GetStockObject(BLACK_BRUSH) as HBRUSH;
-        wc_overlay.lpszClassName = overlay_class.as_ptr();
+        wc_overlay.hbrBackground = HBRUSH(GetStockObject(BLACK_BRUSH).0);
+        wc_overlay.lpszClassName = PCWSTR(overlay_class.as_ptr());
         if RegisterClassExW(&wc_overlay) == 0 {
             if let Some(done) = take_completion(&state.completion) {
                 done(ColorSamplerResult::failed(
@@ -807,28 +833,28 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
         wc_loupe.cbSize = size_of::<WNDCLASSEXW>() as u32;
         wc_loupe.lpfnWndProc = Some(loupe_wnd_proc);
         wc_loupe.hInstance = hinstance;
-        wc_loupe.lpszClassName = loupe_class.as_ptr();
+        wc_loupe.lpszClassName = PCWSTR(loupe_class.as_ptr());
         let loupe_registered = RegisterClassExW(&wc_loupe) != 0;
 
         let state_ptr: *mut SamplerWindowState = &mut *state;
         let overlay = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-            overlay_class.as_ptr(),
-            ptr::null(),
+            PCWSTR(overlay_class.as_ptr()),
+            None,
             WS_POPUP,
             state.virtual_rect.x,
             state.virtual_rect.y,
             state.virtual_rect.w,
             state.virtual_rect.h,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            hinstance,
-            state_ptr.cast(),
+            None,
+            None,
+            Some(hinstance),
+            Some(state_ptr.cast()),
         );
-        if overlay.is_null() {
-            UnregisterClassW(overlay_class.as_ptr(), hinstance);
+        let Ok(overlay) = overlay else {
+            let _ = UnregisterClassW(PCWSTR(overlay_class.as_ptr()), Some(hinstance));
             if loupe_registered {
-                UnregisterClassW(loupe_class.as_ptr(), hinstance);
+                let _ = UnregisterClassW(PCWSTR(loupe_class.as_ptr()), Some(hinstance));
             }
             if let Some(done) = take_completion(&state.completion) {
                 done(ColorSamplerResult::failed(
@@ -837,31 +863,30 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
                 ));
             }
             return;
-        }
+        };
         state.overlay_hwnd = overlay;
-        SetLayeredWindowAttributes(overlay, 0, 1, LWA_ALPHA);
+        let _ = SetLayeredWindowAttributes(overlay, COLORREF(0), 1, LWA_ALPHA);
 
-        let excluded_overlay = SetWindowDisplayAffinity(overlay, WDA_EXCLUDEFROMCAPTURE) != 0;
+        let excluded_overlay = SetWindowDisplayAffinity(overlay, WDA_EXCLUDEFROMCAPTURE).is_ok();
         let mut excluded_loupe = true;
-        if loupe_registered {
-            let loupe = CreateWindowExW(
+        if loupe_registered
+            && let Ok(loupe) = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                loupe_class.as_ptr(),
-                ptr::null(),
+                PCWSTR(loupe_class.as_ptr()),
+                None,
                 WS_POPUP,
                 0,
                 0,
                 state.loupe_w,
                 state.loupe_h,
-                overlay,
-                ptr::null_mut(),
-                hinstance,
-                state_ptr.cast(),
-            );
-            if !loupe.is_null() {
-                excluded_loupe = SetWindowDisplayAffinity(loupe, WDA_EXCLUDEFROMCAPTURE) != 0;
-                state.loupe_hwnd = loupe;
-            }
+                Some(overlay),
+                None,
+                Some(hinstance),
+                Some(state_ptr.cast()),
+            )
+        {
+            excluded_loupe = SetWindowDisplayAffinity(loupe, WDA_EXCLUDEFROMCAPTURE).is_ok();
+            state.loupe_hwnd = loupe;
         }
         // Defer virtual-screen snapshot until `WDA_EXCLUDEFROMCAPTURE` is unavailable, while both
         // temporary sampler windows are still hidden prior to `ShowWindow`.
@@ -869,36 +894,36 @@ fn run_sampler(request_id: u64, cancel_state: Arc<CancelState>, completion: Shar
             state.fallback = ScreenBuffer::capture(state.virtual_rect);
         }
 
-        ShowWindow(overlay, SW_SHOW);
-        SetForegroundWindow(overlay);
+        let _ = ShowWindow(overlay, SW_SHOW);
+        let _ = SetForegroundWindow(overlay);
         SetCapture(overlay);
-        if !state.loupe_hwnd.is_null() {
+        if !state.loupe_hwnd.is_invalid() {
             state.move_cursor_to(pt.x, pt.y);
-            ShowWindow(state.loupe_hwnd, SW_SHOWNA);
+            let _ = ShowWindow(state.loupe_hwnd, SW_SHOWNA);
         }
 
         if cancel_state.cancelled.load(Ordering::Acquire) {
             state.cancel();
         } else {
             let mut msg: MSG = std::mem::zeroed();
-            while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
-                TranslateMessage(&msg);
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
 
-        if !state.loupe_hwnd.is_null() {
-            DestroyWindow(state.loupe_hwnd);
-            state.loupe_hwnd = ptr::null_mut();
+        if !state.loupe_hwnd.is_invalid() {
+            let _ = DestroyWindow(state.loupe_hwnd);
+            state.loupe_hwnd = HWND::default();
         }
-        if !state.overlay_hwnd.is_null() {
-            DestroyWindow(state.overlay_hwnd);
-            state.overlay_hwnd = ptr::null_mut();
+        if !state.overlay_hwnd.is_invalid() {
+            let _ = DestroyWindow(state.overlay_hwnd);
+            state.overlay_hwnd = HWND::default();
         }
         if loupe_registered {
-            UnregisterClassW(loupe_class.as_ptr(), hinstance);
+            let _ = UnregisterClassW(PCWSTR(loupe_class.as_ptr()), Some(hinstance));
         }
-        UnregisterClassW(overlay_class.as_ptr(), hinstance);
+        let _ = UnregisterClassW(PCWSTR(overlay_class.as_ptr()), Some(hinstance));
     }
 }
 

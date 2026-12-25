@@ -24,6 +24,10 @@ view! {
 
 字面量是常量，`{path}` 原样传入，其他 `{表达式}` 变为 `move || 表达式`。
 
+## Features
+
+默认不开启任何 feature（`default = []`）。`test-support` 转发 `nana-ui-view-codegen` 的内部生成器测试夹具，不供应用构建使用。
+
 ## 测试
 
 ```bash

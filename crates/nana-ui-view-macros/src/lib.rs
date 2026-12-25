@@ -20,6 +20,7 @@ pub fn view(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 
 /// Internal compile-time verification macro that emits code invoking all
 /// `StyleOp` Rust setters from `nana-ui-css` against `nana_ui_runtime::view::__patch`.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[proc_macro]
 pub fn __test_all_style_ops(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
@@ -52,12 +53,13 @@ pub fn component(
     item: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
     syn::parse::<syn::ItemFn>(item)
-        .and_then(|item| component::expand(args.into(), item, &store::runtime_path()))
+        .and_then(|item| {
+            nana_ui_view_codegen::expand_component(args.into(), item, &store::runtime_path())
+        })
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
 
-mod component;
 mod css_tokens;
 mod store;
 
@@ -790,7 +792,7 @@ mod tests {
             "attributes in the order written, a bare one is true: {expanded}"
         );
         assert!(
-            expanded.contains(".children(") && expanded.ends_with(".__build()"),
+            expanded.contains(".children(") && expanded.ends_with(".__build()}"),
             "children are the `children` property: {expanded}"
         );
         for (source, token) in [

@@ -49,7 +49,8 @@ impl SceneTextEffects {
             .iter()
             .map(|shadow| {
                 shadow.offset[0].abs().max(shadow.offset[1].abs())
-                    + shadow.blur_px.max(0.0)
+                    // Three deviations of the Gaussian, each half the radius.
+                    + shadow.blur_px.max(0.0) * 1.5
                     + shadow.spread_px.max(0.0)
             })
             .fold(0.0f32, f32::max);
@@ -488,7 +489,7 @@ pub struct SceneTextOpenType {
     /// The language the Runtime shaped this text in (BCP 47). A renderer that
     /// lays the text out again shapes in the same one, or its `locl` forms
     /// and fallback faces would differ from what was measured.
-    pub language: Option<nana_ui_runtime::LanguageTag>,
+    pub language: Option<nana_ui_scene_ir::LanguageTag>,
     /// The CJK line decision the Runtime laid this text out with (#211):
     /// punctuation trim, autospace, justification and pretty wrapping. A
     /// renderer laying the text out again hands the engine the same.
@@ -496,7 +497,7 @@ pub struct SceneTextOpenType {
 }
 
 impl SceneTextOpenType {
-    pub fn from_computed(style: &nana_ui_runtime::ComputedStyle) -> Self {
+    pub fn from_computed(style: &nana_ui_scene_ir::ComputedStyle) -> Self {
         Self {
             features: style.font_features.clone(),
             variations: style.font_variations.clone(),

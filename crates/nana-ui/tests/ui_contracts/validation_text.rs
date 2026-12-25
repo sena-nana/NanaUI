@@ -55,12 +55,8 @@ fn long_validation_keeps_its_final_instruction_visible_after_theme_changes() {
                 .unwrap();
             let ScenePrimitiveKind::Text {
                 content,
-                size,
-                weight,
-                line_height,
-                wrap,
-                ellipsis,
-                max_lines,
+                layout,
+                fallback,
                 ..
             } = &primitive.kind
             else {
@@ -71,15 +67,26 @@ fn long_validation_keeps_its_final_instruction_visible_after_theme_changes() {
                 .computed_style(notice.stable_id())
                 .unwrap()
                 .clone();
-            style.font_size = *size;
-            style.font_weight = *weight;
-            style.line_height = *line_height;
+            let (wrap, ellipsis, max_lines) = match (layout.as_ref(), fallback.as_deref()) {
+                (Some(retained), None) => (
+                    retained.layout.constraints.wrap.is_some(),
+                    retained.layout.constraints.ellipsis,
+                    retained.layout.constraints.max_lines,
+                ),
+                (_, Some(fb)) => {
+                    style.font_size = fb.size;
+                    style.font_weight = fb.weight;
+                    style.line_height = fb.line_height;
+                    (fb.wrap, fb.ellipsis, fb.max_lines)
+                }
+                (None, None) => unreachable!(),
+            };
             let constraints = TextShapeConstraints {
                 max_width: Some(primitive.bounds.width),
                 max_height: Some(primitive.bounds.height),
-                wrap: *wrap,
-                ellipsis: *ellipsis,
-                max_lines: *max_lines,
+                wrap,
+                ellipsis,
+                max_lines,
                 ..TextShapeConstraints::default()
             };
             let text = TextContent {
@@ -173,11 +180,22 @@ fn validation_preserves_explicit_single_line_overflow() {
                 && matches!(primitive.kind, ScenePrimitiveKind::Text { .. })
         })
         .unwrap();
-    let ScenePrimitiveKind::Text { wrap, ellipsis, .. } = &primitive.kind else {
+    let ScenePrimitiveKind::Text {
+        layout, fallback, ..
+    } = &primitive.kind
+    else {
         unreachable!()
     };
+    let (wrap, ellipsis) = match (layout.as_ref(), fallback.as_deref()) {
+        (Some(retained), None) => (
+            retained.layout.constraints.wrap.is_some(),
+            retained.layout.constraints.ellipsis,
+        ),
+        (_, Some(fb)) => (fb.wrap, fb.ellipsis),
+        (None, None) => unreachable!(),
+    };
     assert!(
-        !wrap && *ellipsis,
+        !wrap && ellipsis,
         "explicit overflow remains an authored choice"
     );
 }

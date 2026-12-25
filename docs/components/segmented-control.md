@@ -2,6 +2,19 @@
 
 `SegmentedControl` 是横排的分段选择，无障碍角色是单选组。选项是它的子节点，每个选项有自己的标签、禁用和选中。方向键只移动焦点，不改选中；选中跟随点击、Enter 或空格，这是读屏对 radiogroup 的预期。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["SegmentedControl"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 公开的视图函数是 `segmented` 和 `segmented_option`。`segmented()` 就是 `widget(SegmentedControl::new())`。控件表里没有 `<SegmentedControl>`。选项仍是 `segmented_option`。
@@ -74,7 +87,16 @@ heading_row(
 
 ## 布局
 
-一个选项是一行：竖排圆环在前（`Indicator`，固定的控件档尺寸，隔 `indicator_gap`），图标其次（`LeadingContent`，分段项取标签字号的 1em，竖排取控件档的图标尺寸，隔主题的 `xs`），标签取余下的宽度（`TextContent`）。这些是布局发布的部件，intrinsic measure、段落预算、摆放和绘制都读这一份；内边距只剩选项自己的内缩，不再替圆环和图标留位置。分段项的标签在它那条宽度里居中，竖排的标签起点对齐。标签不是垂直居中时，图标对齐标签第一行的中线。选中、禁用、悬停只改绘制，不重新布局。从右到左的方向下圆环和图标仍在左侧，不镜像。
+一个选项是一行：竖排圆环在前（`Indicator`，固定的控件档尺寸，隔 `indicator_gap`），图标其次（`LeadingContent`，分段项取标签字号的 1em，竖排取控件档的图标尺寸，隔主题的 `xs`），标签取余下的宽度（`TextContent`）。这些是布局发布的部件，intrinsic measure、段落预算、摆放和绘制都读这一份；内边距只剩选项自己的内缩，不再替圆环和图标留位置。分段项的标签在它那条宽度里居中，带图标时图标紧挨标签、两者一起居中；竖排的标签起点对齐。标签不是垂直居中时，图标对齐标签第一行的中线。选中、禁用、悬停只改绘制，不重新布局；主题给选中项另一个字重时，选中也会重新测量文字。从右到左的方向下圆环和图标仍在左侧，不镜像。
+
+## 外观
+
+颜色、分隔线和选项的摆法来自主题的 `SegmentedRecipe`（见[主题](/reference/theme)）。`fit` 有两种：
+
+- `Inset`（默认）：每个选项是嵌在轨道里的一枚胶囊。
+- `Flush`：选项铺满轨道，彼此只隔一条细线。选中的填色在轨道两端跟着轨道的圆角，中间是直角；换行后按每一行实际落到的角取圆角，轨道不会比一行更圆。
+
+选中字重和常态不同时，不拉满的分段会随选择改变宽度；要宽度稳定就用 `.fill(true)`，或让两个字重相同。
 
 ## 登记
 
@@ -125,4 +147,4 @@ heading_row(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

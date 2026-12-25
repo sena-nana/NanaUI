@@ -245,10 +245,10 @@ Q-->>G: running\nG-->>C: pending\nNote right of Q: scan takes ~2 s\nQ->>S: mark 
 }
 
 #[cfg(feature = "rich-text")]
-pub fn mermaid(edit: Option<usize>) -> nana_ui_runtime::NativeMarkdown {
+pub fn mermaid(edit: Option<usize>) -> nana_ui::runtime::NativeMarkdown {
     let mut style = NodeStyle::default();
     Arc::make_mut(&mut style.layout).width = Some(LengthSpec::Px(1200.0));
-    nana_ui_runtime::NativeMarkdown::from_source(&mermaid_source(edit)).style(style)
+    nana_ui::runtime::NativeMarkdown::from_source(&mermaid_source(edit)).style(style)
 }
 
 /// Per frame: how many path meshes the scene holds, how many of them are not

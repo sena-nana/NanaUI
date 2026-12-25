@@ -1511,6 +1511,46 @@ pub(super) const FIXTURE_REGISTRY: &[Fixture] = &[
         "focused",
         "focused xy pad takes an accent field border",
     ),
+    f(
+        Component::Terminal,
+        "prompt",
+        "monospace cells and a block cursor paint on the surface",
+    ),
+    f(
+        Component::Terminal,
+        "disabled",
+        "the same screen takes no input and reports disabled",
+    ),
+    f(
+        Component::DiffView,
+        "unified",
+        "one hunk lists context, removed and added lines with their numbers",
+    ),
+    f(
+        Component::DiffView,
+        "split",
+        "the same hunk puts the old and the new side by side",
+    ),
+    f(
+        Component::PaintScript,
+        "commands",
+        "the scripted fill and stroke replay at the node size",
+    ),
+    f(
+        Component::StatusDot,
+        "neutral",
+        "an 8px round dot in the neutral tone",
+    ),
+    f(
+        Component::StatusDot,
+        "danger",
+        "an 8px round dot in the danger tone",
+    ),
+    f(
+        Component::DiagramView,
+        "state",
+        "a state diagram draws its nodes and edges in theme colours",
+    ),
 ];
 
 const fn f(component: Component, state: &'static str, expected: &'static str) -> Fixture {

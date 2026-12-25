@@ -1,7 +1,18 @@
 //! Logical vs presentation query. Overlay storage is Motion IR; UiWorld style
 //! remains the logical authority.
 
+use std::sync::OnceLock;
+
 use super::*;
+
+static RICH_TEXT_SELECTION_BOUNDS: OnceLock<fn(&UiWorld, StableNodeId) -> Option<LayoutBox>> =
+    OnceLock::new();
+
+pub(crate) fn register_rich_text_selection_bounds(
+    f: fn(&UiWorld, StableNodeId) -> Option<LayoutBox>,
+) {
+    let _ = RICH_TEXT_SELECTION_BOUNDS.set(f);
+}
 use crate::PresentationPlayback;
 use nana_ui_core::{
     DisplaySpec, LengthSpec, PaintTransform, ParentPerspective,
@@ -162,7 +173,7 @@ impl UiWorld {
                 })
             })
             .collect::<Vec<_>>();
-        requests.sort_unstable_by_key(|request| request.node);
+        requests.compact_sort_by_key(|request| request.node);
         requests
     }
 
@@ -188,8 +199,10 @@ impl UiWorld {
     /// visible document; `None` for a detached, parked, hidden or slotless
     /// node.
     fn media_sampled_slot(&self, id: StableNodeId) -> Option<Arc<str>> {
-        let custom = self.custom_render(id)?;
-        if !custom.is_host_texture() || !self.is_mounted(id) {
+        let Some(crate::SceneGpuNode::HostTexture(host)) = self.custom_render(id) else {
+            return None;
+        };
+        if !self.is_mounted(id) {
             return None;
         }
         let mut root = id;
@@ -199,7 +212,7 @@ impl UiWorld {
         if !self.is_document_node(root) || !self.is_overlay_reachable(id) {
             return None;
         }
-        Some(Arc::clone(&custom.resource))
+        Some(Arc::clone(&host.slot))
     }
 
     /// Bring the document to host time `now`.
@@ -226,6 +239,37 @@ impl UiWorld {
         self.motion.motion_descriptors.handle_for(id.track_id())
     }
 
+    /// [`Self::logical_motion_value`] with the relative lengths of a
+    /// `transform` kept, for a run to start from or end at.
+    pub(crate) fn authored_motion_value(
+        &self,
+        id: StableNodeId,
+        property: AnimatableProperty,
+    ) -> Option<MotionValue> {
+        if property == AnimatableProperty::Transform {
+            let layout = &self.nodes.get(id)?.resolved_layout;
+            return Some(layout.sized_transform().unwrap_or_default().into());
+        }
+        self.logical_motion_value(id, property)
+    }
+
+    /// The value a run on `property` presents at `now`, its relative
+    /// lengths kept; `None` where nothing is presented over the logical value.
+    pub(crate) fn presented_authored_value(
+        &self,
+        id: StableNodeId,
+        property: AnimatableProperty,
+        now: Duration,
+    ) -> Option<MotionValue> {
+        let target = MotionTargetId::new(id.get())?;
+        let sample = self.motion.presentation.sample(target, property, now)?;
+        let value = sample.applied_value()?;
+        Some(
+            self.sized_run_value(sample.id, now)
+                .map_or(value, |(value, _)| value),
+        )
+    }
+
     /// Logical / base value from retained style. Not the in-flight overlay.
     pub fn logical_motion_value(
         &self,
@@ -237,9 +281,18 @@ impl UiWorld {
         let layout = record.resolved_layout.as_ref();
         match property {
             AnimatableProperty::Opacity => Some(MotionValue::Scalar(layout.opacity.unwrap_or(1.0))),
-            AnimatableProperty::Transform => Some(MotionValue::Transform(
-                layout.transforms.transform.unwrap_or_default(),
-            )),
+            AnimatableProperty::Transform => {
+                let bounds = self.nodes.local_layout(id);
+                Some(MotionValue::Transform(
+                    layout
+                        .resolved_transform(
+                            bounds.width,
+                            bounds.height,
+                            self.transform_viewport_for(id, layout),
+                        )
+                        .unwrap_or_default(),
+                ))
+            }
             AnimatableProperty::Background => {
                 let model = self.node_style_model(id);
                 layout
@@ -653,6 +706,7 @@ impl UiWorld {
                 bounds.width,
                 bounds.height,
                 parent_perspective,
+                self.transform_viewport_for(id, style),
             )
             .unwrap_or((IDENTITY_AFFINE, [0.0, 0.0]))
     }
@@ -660,22 +714,19 @@ impl UiWorld {
     /// A modal frame's presentation pivot: its card's centre. Only a modal
     /// frame is asked for its geometry here, and only while it moves.
     fn modal_pivot(&self, id: StableNodeId, bounds: LayoutBox) -> Option<[f32; 2]> {
-        crate::WidgetVisual::presentation_pivot(
-            self.widget_visual_as::<crate::ModalFrameVisual>(id)?,
-            id,
-            self,
-            bounds,
-        )
+        self.widget_visual_ref(id)
+            .filter(|visual| visual.is(crate::VisualRole::MODAL_FRAME))?
+            .presentation_pivot(id, self, bounds)
     }
 
     fn is_triggered_menu(&self, id: StableNodeId) -> bool {
         self.widget_visual_ref(id)
-            .is_some_and(|visual| crate::MenuSurfaceVisual::triggered_overlay_of(visual).is_some())
+            .is_some_and(|visual| visual.triggered_menu_overlay(true).is_some())
     }
 
     fn has_triggered_menu_chrome(&self, id: StableNodeId) -> bool {
-        self.widget_visual_as::<crate::MenuSurfaceVisual>(id)
-            .is_some_and(|visual| visual.overlay.is_some() && visual.has_trigger())
+        self.widget_visual_ref(id)
+            .is_some_and(|visual| visual.has_triggered_overlay_chrome())
     }
 
     /// Where the viewport-fixed branch rooted at `fixed` starts: the identity,
@@ -689,7 +740,7 @@ impl UiWorld {
             .and_then(|menu| {
                 let overlay = self
                     .widget_visual_ref(menu)
-                    .and_then(crate::MenuSurfaceVisual::triggered_overlay_of)?;
+                    .and_then(|v| v.triggered_menu_overlay(true))?;
                 (overlay.trigger_content != Some(fixed)).then_some(menu)
             })
             .and_then(|menu| self.hanging_surface_transform(menu))
@@ -729,32 +780,12 @@ impl UiWorld {
     ///
     /// For anchoring a floating toolbar to a selection. Ask after the update
     /// that changed the selection returns, and again after a scroll moves it.
+    /// Text selection bounding box in input-space for `id` (dispatched through
+    /// [`RichTextMeasureOps`] registered by `nana-ui-widgets`).
     pub fn text_selection_bounds(&self, id: StableNodeId) -> Option<LayoutBox> {
-        #[cfg(not(feature = "rich-text"))]
-        {
-            let _ = id;
-            None
-        }
-        #[cfg(feature = "rich-text")]
-        {
-            let selection = if let Some(layout) = self.native_markdown_layout(id) {
-                layout.selection
-            } else {
-                let layout = self.selectable_rich_text_paint_layout(id)?;
-                layout.selection
-            };
-            let enclosing = selection.into_iter().reduce(|a, b| {
-                let left = a.x.min(b.x);
-                let top = a.y.min(b.y);
-                LayoutBox {
-                    x: left,
-                    y: top,
-                    width: (a.x + a.width).max(b.x + b.width) - left,
-                    height: (a.y + a.height).max(b.y + b.height) - top,
-                }
-            })?;
-            self.project_input_bounds(id, enclosing)
-        }
+        RICH_TEXT_SELECTION_BOUNDS
+            .get()
+            .and_then(|resolve| resolve(self, id))
     }
 
     /// Focus geometry follows compositor presentation, not the logical rest

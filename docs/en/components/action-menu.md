@@ -4,6 +4,20 @@
 
 There is no `<ActionMenu>` in the control table: controls in templates are leaves, but a menu's items are its children. The item `<ActionMenuItem>` is in the control table (`label`, `accessible_name`, `leading_image`, `disabled`, `danger`, `active`, `@activate`). The Rust authoring style has `action_menu(label)`; the trigger text, accessible name and open state are `label`, `accessible_name` and `open` in `fields::action_menu`. When `label` is an empty string the menu closes and the trigger is not shown.
 
+## How it works
+
+OverlayHost owns placement, stacking, dismissal, and focus return. The application owns open state and business content.
+
+```mermaid
+flowchart LR
+  App["Application open state"] --> Widget["ActionMenu"]
+  Widget --> Host["OverlayHost"]
+  Trigger["Trigger / close request"] --> Widget
+  Host --> Focus["Modal stack and focus return"]
+  Host --> Scene["UiScene document order"]
+  Widget -->|"select / close / action"| App
+```
+
 ## Basic usage
 
 `ActionMenu::new()` takes no title argument. Use `ActionMenu::trigger` for a text trigger and `trigger_icon` for an icon. In views, items go into the menu with `.children`.
@@ -79,7 +93,7 @@ action_menu("Presets").children((
 
 An item is `ActionMenuItem::new(label)`. For actions registered in `ActionRegistry`, call `ActionRegistry::action_menu_item(&id, &context, Some(&keymap))` to construct an `ActionMenuItem` carrying the live resolved label, disabled state, and shortcut hint.
 
-`.hint` is one line of supplementary text; an empty string is dropped.
+`.hint` is one line of supplementary text; an empty string is dropped. `.hint_fill(role)` draws it as a tag: a filled pill of that color role at the end of the row.
 
 `.leading` places an icon.
 
@@ -95,7 +109,7 @@ An item is `ActionMenuItem::new(label)`. For actions registered in `ActionRegist
 
 `.placement` and `.width` are passed to the inner popover.
 
-As with popover, the menu surface is pinned to where the trigger is shown, and near a viewport edge it flips and then tucks back in.
+As with popover, the menu surface is pinned to where the trigger is shown, and near a viewport edge it flips and then tucks back in. When long item lists exceed available viewport height, the surface chooses the taller side, caps to the viewport, and scrolls inside a framework-managed vertical scroll container: arrow keys / Home / End scroll the focused item into view, wheel events isolate background scrolling even at clamped edges, and `keep_open` submenu replacements reset scroll to the top while in-place toggles keep position.
 
 If the page scrolls after opening, the surface stays where it is until the next layout.
 
@@ -117,9 +131,12 @@ Clicking the trigger, Escape, clicking outside, or writing `open` as `false` all
 | `.width` | — | Passed to the inner popover |
 | `.trigger_style` | `NodeStyle` | Passed to the inner popover: layered over the trigger's existing style, replacing only the fields written; see [Popover](popover.md#trigger) |
 | `.trigger_icon_size` | `f32` | Passed to the inner popover: the glyph side length of an icon trigger; the trigger's box does not change |
+| `.overlay_mount` | `OverlayMount` | Passed to the inner popover to choose the overlay's visual mount scope |
+| `.viewport_inset` | `f32` | Passed to the inner popover as the minimum distance from every viewport edge after clamping |
 | `.open` | — | Writes the open state directly. As in popover, the control toggles it itself |
 | `ActionMenuItem::new(label)` | — | An item |
 | `.hint` | — | One line of supplementary text; an empty string is dropped |
+| `.hint_fill` | `SemanticColorRole` | Draws `.hint` as a filled tag of that color |
 | `.leading` | — | Places an icon |
 | `.leading_image(slot)` | `Option<TextureSlotName>` | Round image in the icon's position, drawing a host texture slot; when written together with `.leading`, the image wins |
 | `.danger` | — | `.danger(true)` uses the danger color |

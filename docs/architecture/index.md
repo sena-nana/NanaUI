@@ -1,10 +1,28 @@
 # 架构总览
 
-本板块面向**应用作者**，建立开发 NanaUI 桌面产品所需的核心心智模型。如果你需要查阅 crate 之间的完整边界合同，请见 [架构合同](../reference/architecture.md)；如果你想深入各个 crate 的内部源码与数据流，请进入 [架构学习](/learn/)。
+本板块面向**应用作者**，用较短的篇幅建立 NanaUI 的核心心智模型。精确的 crate 边界合同见 [架构合同](/reference/architecture)，按 crate 组织的内部实现与数据流见 [模块](/learn/)。
 
 ## 一条唯一的产品路径
 
-![NanaUI 架构总览](../assets/diagrams/architecture-pipeline.zh-CN.svg)
+```mermaid
+flowchart LR
+  subgraph Build["构建期"]
+    Rust["Rust 构建器 / view!"] --> Style["Style Model"]
+    Vue[".vue 方言"] --> Codegen["nana-ui-sfc / view-codegen"]
+    CSS["nana-ui-css"] --> Codegen
+    Codegen --> Style
+  end
+  Style --> Runtime["nana-ui-runtime<br/>UiWorld"]
+  Runtime --> IR["nana-ui-scene-ir<br/>共享绘制 IR"]
+  IR --> Scene["nana-ui-scene<br/>UiScene"]
+  Scene --> Renderer["nana-ui-renderer<br/>SceneWgpuPainter"]
+  Renderer --> Host["nana-ui-host-desktop<br/>桌面宿主"]
+  Host --> Surface["宿主 Surface"]
+  Text["nana-text"] --> Runtime
+  Input["nana-ui-input"] --> Runtime
+  GPU["nana-gpu / frame-exchange"] --> Host
+  Window["nana-ui-platform / nana-window"] --> Host
+```
 
 Rust 的 `view!` 宏、函数式视图以及 `.vue` 方言写的都是同一棵 `UiWorld`——它们是不同的作者入口，而不是第二棵树或第二套绘制器。CSS 解析与级联也只有 `nana-ui-css` 一处实现：`.vue` 的 `<style>`、`stylesheet!` 与 `css!` 在构建时调用它并编译为 Style Model 数据。
 
@@ -14,14 +32,23 @@ Rust 的 `view!` 宏、函数式视图以及 `.vue` 方言写的都是同一棵 
 
 | Crate | 核心职责 |
 | --- | --- |
-| `nana-ui-core` | 共享基础合同：Style Model（Tokens + Semantics + Layout）、OKLCH/Color 4、主题令牌、几何、WorkspaceModel、Motion IR |
-| `nana-ui-runtime` | 保留树权威 `UiWorld`、内置控件、纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` 迭代布局引擎、输入路由、焦点、Shell、Workspace、Dock、AreaLayout |
-| `nana-ui-scene` | 绘制图权威 `UiScene` 与 `FramePlan`（依赖 runtime，不依赖 WGPU） |
-| `nana-ui` | 宿主适配器、`run_runtime` 与 `SceneWgpuPainter`（预编译 MSL / Naga IR 管线、线性 scRGB / HDR `Rgba16Float` 合成） |
-| `nana-ui-css` | 唯一的样式表解析与级联引擎（仅构建期运行，不进入 core / runtime / scene / nana-ui） |
+| `nana-path` | 共享路径规范化、I/O 规范解析与只读显示省略 |
+| `nana-ui-core` | 共享基础合同：Style Model（Tokens + Semantics + Layout）、OKLCH/Color 4、主题令牌、几何、Motion IR |
+| `nana-ui-runtime` | 保留树权威 `UiWorld` / `AppContext`、核心原语、纯 `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` 迭代布局引擎、输入路由与焦点/IME |
+| `nana-ui-scene-ir` | Runtime、Scene 与 Renderer 共享的抽取、GPU 节点、绘制录制与控件视觉 IR |
+| `nana-ui-accesskit` | 纯 AccessKit 树增量投影（`AccessTreeProjector` / `AccessibilityProjector`，不依赖 `winit` 或系统适配器） |
+| `nana-ui-scene` | 绘制图权威 `UiScene` 与 `FramePlan`（消费 `SceneIR`，零依赖 `nana-ui-runtime` 与 WGPU） |
+| `nana-ui-headless` | 无宿主 `RuntimeDocument`、`ProgramDriver`、`NanaTextShaper` 与窗口/任务服务 |
+| `nana-ui-code-editor` | 独立代码编辑器（`CodeEditor`、`FindReplaceBar`）与富文本编辑器（`RichTextEditor`） |
+| `nana-ui-widgets` | 可复用控件、虚拟化容器与按需编译组件族（不依赖 `nana-ui-shell`） |
+| `nana-ui-shell` | `AppShell`、`DesktopShell`、`AppTitleBar`、`Workspace`、`Dock`、`AreaLayout`、设置页与全局检索 |
+| `nana-ui-renderer` | `SceneWgpuPainter`（预编译 MSL / Naga IR 管线、线性 scRGB / HDR `Rgba16Float` 合成）、`SurfaceBootstrap` 与无窗口 `output::PresentationDriver` |
+| `nana-ui-host-desktop` | 桌面 `winit` + `nana-window` 宿主适配、`HostedAccessibility`、`run_runtime` 与 `EmbeddedRuntime` |
+| `nana-ui` | 面向应用层的薄伞形入口（重导出以上各层并透传 Cargo feature） |
+| `nana-ui-css` | 唯一的样式表解析与级联引擎（仅构建期运行，不进入 core / runtime / scene / renderer） |
 | `nana-text` | 产品唯一的文本测量、OpenType 整形与保留文本布局权威 |
 | `nana-ui-charts` | ECharts 风格图表模型、刻度、布局与 GPU 标记数组（仅依赖 `nana-ui-core`） |
-| `nana-ui-diagram` | 原生 Mermaid 图表引擎：支持全部 34 种图表类型（仅依赖 `nana-ui-core` 与 `nana-ui-charts`） |
+| `nana-ui-diagram` | 原生 Mermaid 图表引擎：支持全部 34 种图表类型（仅依赖 `nana-ui-core`） |
 | `nana-ui-input` | 规范输入事件、序列器与 `HostServices` 合同（Runtime 路由器是唯一消费方） |
 | `nana-gpu` | `GpuContext`、`FrameContext`、`GpuTexture` 合同（WGPU 是唯一正式后端） |
 | `nana-window` | 原生窗口句柄、系统材质、标题栏拖拽、客户区 chrome、缩放与屏幕取色（`ColorSampler`） |
@@ -60,7 +87,7 @@ NanaUI 不提供整窗浏览器 DOM、内置业务路由栈或服务端渲染。
     <p class="next-step-caption">原生窗口、自绘标题栏、系统材质与多窗口。</p>
   </a>
   <a class="next-step" href="/learn/">
-    <p class="next-step-link">架构学习（深入源码）</p>
-    <p class="next-step-caption">按 crate 与子系统拆解框架内部实现与数据流。</p>
+    <p class="next-step-link">模块</p>
+    <p class="next-step-caption">按 crate 分类查看内部实现、跨层合同与数据流。</p>
   </a>
 </div>

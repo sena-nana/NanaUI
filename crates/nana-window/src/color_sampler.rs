@@ -135,7 +135,10 @@ impl fmt::Debug for ColorSamplerHandle {
 }
 
 impl ColorSamplerHandle {
-    #[allow(dead_code)]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux", test)),
+        allow(dead_code)
+    )]
     pub(crate) fn new(cancel: impl FnOnce() + Send + 'static) -> Self {
         Self {
             cancel: Some(Box::new(cancel)),
@@ -212,7 +215,7 @@ where
     }
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 #[inline]
 pub(crate) fn srgb_u8_to_rgb(r: u8, g: u8, b: u8) -> [f32; 3] {
     [
@@ -222,7 +225,7 @@ pub(crate) fn srgb_u8_to_rgb(r: u8, g: u8, b: u8) -> [f32; 3] {
     ]
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 #[inline]
 pub(crate) fn srgb_u16_to_rgb(r: u16, g: u16, b: u16) -> [f32; 3] {
     [
@@ -232,7 +235,7 @@ pub(crate) fn srgb_u16_to_rgb(r: u16, g: u16, b: u16) -> [f32; 3] {
     ]
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 #[inline]
 pub(crate) fn hex_rgb_u8(r: u8, g: u8, b: u8) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")

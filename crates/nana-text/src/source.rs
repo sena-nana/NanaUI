@@ -7,6 +7,7 @@
 use crate::id::TextRevision;
 use crate::style::TextStyle;
 use nana_ui_core::sort::CompactSort as _;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::hash::{DefaultHasher, Hasher};
 use std::ops::Range;
@@ -28,8 +29,9 @@ const FOLDED_SEPARATORS: [char; 7] = ['\n', '\r', '\u{1c}', '\u{1d}', '\u{1e}', 
 ///
 /// Orthogonal to styling: a preedit run is a *state* of the text, not a font
 /// choice, so it does not live inside [`TextStyle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum CompositionSegment {
     /// Under composition.
     Preedit,
@@ -43,8 +45,9 @@ pub enum CompositionSegment {
 pub const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 
 /// Vertical alignment of an inline object relative to its line box.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum InlineObjectAlign {
     /// Positioned relative to the line's baseline (plus [`InlineObjectMetrics::baseline_shift_px`]).
     #[default]
@@ -60,29 +63,31 @@ pub enum InlineObjectAlign {
 /// The object sits on the baseline: `ascent_px` above it, `descent_px` below.
 /// A zero width is an object that takes no room at all (an editor's marker),
 /// so text around it breaks exactly as it would without it.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct InlineObjectMetrics {
     pub width_px: f32,
     pub ascent_px: f32,
     pub descent_px: f32,
     /// How this object aligns on the line (`baseline`, `top`, `bottom`).
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub align: InlineObjectAlign,
     /// Vertical offset in logical px above (`> 0`) or below (`< 0`) the line
     /// baseline when [`Self::align`] is [`InlineObjectAlign::Baseline`].
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub baseline_shift_px: f32,
     /// What the object gives a line deciding where to break (Issue #211):
     /// a gap it keeps after itself that may close up, and whether a line may
     /// break before or after it. `None`: no gap, and breaks as UAX #14 says.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub envelope: Option<InlineEnvelope>,
 }
 
 /// An inline object's part in the CJK line decision. The decision never
 /// looks inside the object: it sees a gap, how much of it may close, and
 /// where it may break.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct InlineEnvelope {
     /// The gap the object keeps after itself, in logical px.
     pub gap_px: f32,
@@ -109,7 +114,8 @@ impl Default for InlineEnvelope {
 /// large it is. What it *is* — an image, a texture — is the caller's: the
 /// engine only needs its box. Its size is read at layout, never at shaping, so
 /// resizing an object lays the paragraph out again without shaping it again.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct InlineObject {
     /// Byte offset of the object's U+FFFC in [`TextSource::text`].
     pub offset: usize,
@@ -120,8 +126,9 @@ pub struct InlineObject {
 }
 
 /// Whether an object shares its line with the text around it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum ObjectFlow {
     /// Among the text, broken around like any cluster.
     #[default]
@@ -139,11 +146,12 @@ pub enum ObjectFlow {
 /// Kept beside the objects rather than in [`InlineObject`], as
 /// [`ObjectLabel`] is: a source with none pays nothing, and an object built
 /// without one is inline at its own size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ObjectPlacement {
     /// Byte offset of the object's U+FFFC in [`TextSource::text`].
     pub offset: usize,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub flow: ObjectFlow,
     /// Scaled down, keeping its aspect, when wider than the room a line has
     /// for it: the line budget, less the gap its envelope keeps. Never scaled
@@ -151,7 +159,7 @@ pub struct ObjectPlacement {
     /// an image with CSS `max-width: 100%` does — while `max-content` stays
     /// its own width. A labelled object is sized by its label and does not
     /// scale.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub fit_width: bool,
 }
 
@@ -184,7 +192,8 @@ impl ObjectPlacement {
 /// spaced out when the annotation is wider than it. The annotation is shaped
 /// once, at [`RUBY_SCALE`] of the base's size, and placed centred above it.
 /// Horizontal text only: a vertical layout drops annotations and says so.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct RubySpan {
     /// Byte range of the base in [`TextSource::text`].
     pub range: Range<usize>,
@@ -204,7 +213,8 @@ pub const RUBY_SCALE: f32 = 0.5;
 /// mark. A line holding marks grows by their height on their side, as it
 /// does for ruby; the characters themselves are neither reshaped nor moved.
 /// Horizontal text only: a vertical layout drops marks and says so.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct EmphasisSpan {
     /// Byte range in [`TextSource::text`].
     pub range: Range<usize>,
@@ -223,26 +233,36 @@ pub const EMPHASIS_SCALE: f32 = 0.5;
 /// plus padding and the icon's square — instead of its own
 /// [`InlineObjectMetrics`], and the layout places the label's runs inside it
 /// ([`crate::PlacedLabel`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ObjectLabel {
     /// Byte offset of the object's U+FFFC in [`TextSource::text`].
     pub offset: usize,
     pub text: Arc<str>,
     /// Size relative to the text around the object.
-    #[serde(default = "label_scale")]
+    #[cfg_attr(any(test, feature = "parity"), serde(default = "label_scale"))]
     pub scale: f32,
     /// Weight; `None` takes the text's around it, held to 500..=700.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub weight: Option<u16>,
     /// Ink, straight sRGB with alpha; `None` is the light tag ink.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub color: Option<[f32; 4]>,
     /// Keep a square before the text for a picture
     /// ([`crate::PlacedLabel::icon`]).
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub icon: bool,
+    /// Room between the tag's edge and its text, sideways and above/below,
+    /// in em of the label's own size; `None` is [`LABEL_PADDING_EM`].
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
+    pub padding_em: Option<[f32; 2]>,
+    /// Room kept clear either side of the tag, in em of the label's own
+    /// size; `None` is [`LABEL_GAP_EM`].
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
+    pub gap_em: Option<f32>,
 }
 
+#[cfg(any(test, feature = "parity"))]
 fn label_scale() -> f32 {
     LABEL_SCALE
 }
@@ -257,35 +277,64 @@ impl ObjectLabel {
             weight: None,
             color: None,
             icon: false,
+            padding_em: None,
+            gap_em: None,
         }
     }
 
-    /// What the layout reads besides the shaped text: the icon square and
-    /// the ink, as bits for a cache key.
-    pub fn layout_bits(&self) -> [u32; 5] {
+    /// The padding the layout uses, in em.
+    pub(crate) fn padding(&self) -> [f32; 2] {
+        self.padding_em
+            .map_or(LABEL_PADDING_EM, |padding| padding.map(label_room))
+    }
+
+    /// The clear room the layout uses, in em.
+    pub(crate) fn gap(&self) -> f32 {
+        self.gap_em.map_or(LABEL_GAP_EM, label_room)
+    }
+
+    /// What the layout reads besides the shaped text: the icon square, the
+    /// ink and the room around the text, as bits for a cache key.
+    pub fn layout_bits(&self) -> [u32; 8] {
         let [r, g, b, a] = self.color.unwrap_or([-1.0; 4]);
+        let [pad_x, pad_y] = self.padding();
         [
             u32::from(self.icon),
             r.to_bits(),
             g.to_bits(),
             b.to_bits(),
             a.to_bits(),
+            pad_x.to_bits(),
+            pad_y.to_bits(),
+            self.gap().to_bits(),
         ]
     }
+}
+
+/// A label's room that is not a finite, non-negative length takes none.
+fn label_room(em: f32) -> f32 {
+    if em.is_finite() { em.max(0.0) } else { 0.0 }
 }
 
 /// A label's size relative to the text around its object.
 pub const LABEL_SCALE: f32 = 0.62;
 
+/// A label's own padding, sideways and above/below, in em of its size.
+pub const LABEL_PADDING_EM: [f32; 2] = [0.45, 0.18];
+
+/// The room a label keeps clear either side of its tag, in em of its size.
+pub const LABEL_GAP_EM: f32 = 0.2;
+
 /// One styled byte range of a [`TextSource`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextSpan {
     /// Byte range into [`TextSource::text`]. Must land on char boundaries.
     pub range: Range<usize>,
     /// A full style, not a sparse override. A sparse override layer is a later
     /// decision, deliberately not half-built here.
     pub style: TextStyle,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub composition: Option<CompositionSegment>,
 }
 
@@ -355,31 +404,32 @@ impl<'a> SnappedSpans<'a> {
 ///
 /// The text is an `Arc<str>`, so a shape cache can keep it as a key without
 /// copying a byte, and its content hash is computed at most once per revision.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextSource {
     text: Arc<str>,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     paragraph_alignments: Vec<(usize, Option<nana_ui_core::TextAlignSpec>)>,
     spans: Vec<TextSpan>,
     /// Sorted by offset; each names a U+FFFC of `text`.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     objects: Vec<InlineObject>,
     /// Sorted, non-overlapping.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     rubies: Vec<RubySpan>,
     /// Sorted by offset; each names an object of `objects`.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     labels: Vec<ObjectLabel>,
     /// Sorted by offset; each names an object of `objects`, and none is the
     /// default placement.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     placements: Vec<ObjectPlacement>,
     /// Sorted, non-overlapping.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     emphasis: Vec<EmphasisSpan>,
     revision: TextRevision,
     /// Hash of `text`, filled on first use and reset by every mutation.
-    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "parity"), serde(skip))]
     content_hash: OnceLock<u64>,
     /// This source read under `preserve_lines: false`, folded at most once per
     /// revision. `None` inside the cell means there was nothing to fold.
@@ -387,7 +437,7 @@ pub struct TextSource {
     /// Memoized here rather than in the engine because that is where the
     /// lifetime already is: a folded copy is a new string whose content hash
     /// would otherwise be recomputed for every frame that lays this source out.
-    #[serde(skip)]
+    #[cfg_attr(any(test, feature = "parity"), serde(skip))]
     folded: OnceLock<Option<Box<TextSource>>>,
 }
 

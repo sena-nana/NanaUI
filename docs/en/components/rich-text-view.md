@@ -4,6 +4,19 @@
 
 There is no `<RichTextView>` in the control table. The tag `rich-text` only creates unstyled plain text; styled values come in from Rust.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["RichTextView"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 `RichText::builder()` builds the text one run at a time. `plain` uses the node's own style, and `push` attaches a style to that run. Fields left unset inherit the node's computed style.

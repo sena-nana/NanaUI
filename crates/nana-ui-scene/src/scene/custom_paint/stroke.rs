@@ -109,20 +109,93 @@ pub(super) fn transform_stroke_shapes(shapes: &mut Shapes, t: Affine) {
     }
 }
 
-/// A usable dash pattern: `None` for a solid stroke.
-pub(super) fn dash_pattern(dash: &[f32]) -> Option<Vec<f64>> {
+/// Normalized polyline dash pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DashPattern {
+    Solid,
+    Empty,
+    Cycle(Vec<f64>),
+}
+
+/// Normalizes CSS/SVG `stroke-dasharray` values into a repeatable cycle.
+pub fn normalize_dash_pattern(dash: &[f32]) -> DashPattern {
     if dash.is_empty()
         || dash
             .iter()
             .any(|length| !length.is_finite() || *length < 0.0)
     {
-        return None;
+        return DashPattern::Solid;
+    }
+    if dash.iter().all(|length| *length == 0.0) {
+        return DashPattern::Empty;
     }
     let mut pattern: Vec<f64> = dash.iter().map(|length| f64::from(*length)).collect();
     if pattern.len() % 2 == 1 {
         pattern.extend_from_within(..);
     }
-    (pattern.iter().sum::<f64>() > 1e-6).then_some(pattern)
+    if pattern.iter().sum::<f64>() <= 1e-6 {
+        DashPattern::Empty
+    } else {
+        DashPattern::Cycle(pattern)
+    }
+}
+
+/// Evaluates whether `distance` lands in an "on" dash and how much length remains
+/// until the next transition.
+pub fn dash_phase_at(distance: f64, pattern: &[f64], cycle: f64) -> (bool, f64) {
+    let mut d = distance.rem_euclid(cycle);
+    let mut on = true;
+    for &len in pattern {
+        if d < len {
+            return (on, (len - d).max(0.0));
+        }
+        d -= len;
+        on = !on;
+    }
+    (false, 0.0)
+}
+
+/// Walks one polyline segment of geometric length `seg_len` starting at path
+/// distance `path_s`, emitting `(t0, t1, on, starts_at_vertex, ends_at_vertex)`
+/// sub-spans in `0.0..=1.0`.
+pub fn walk_dashed_segment(
+    seg_len: f64,
+    path_s: f64,
+    scale: f64,
+    dash_offset: f64,
+    pattern: &[f64],
+    cycle: f64,
+    mut emit: impl FnMut(f64, f64, bool, bool, bool),
+) {
+    if seg_len <= 0.0 || cycle <= f64::EPSILON || scale <= 0.0 || !scale.is_finite() {
+        return;
+    }
+    let mut local = 0.0f64;
+    while local < seg_len {
+        let (on, remaining) = dash_phase_at((path_s + local) * scale + dash_offset, pattern, cycle);
+        let remaining_geo = remaining / scale;
+        if remaining_geo <= 1e-5 {
+            local += 1e-4;
+            continue;
+        }
+        let take = remaining_geo.min(seg_len - local);
+        if take > f64::EPSILON {
+            let t0 = (local / seg_len).clamp(0.0, 1.0);
+            let t1 = ((local + take) / seg_len).clamp(t0, 1.0);
+            let starts_at_vertex = local <= 1e-5;
+            let ends_at_vertex = (local + take) >= seg_len - 1e-5;
+            emit(t0, t1, on, starts_at_vertex, ends_at_vertex);
+        }
+        local += take;
+    }
+}
+
+/// A usable dash pattern: `None` for a solid stroke.
+pub(super) fn dash_pattern(dash: &[f32]) -> Option<Vec<f64>> {
+    match normalize_dash_pattern(dash) {
+        DashPattern::Cycle(pattern) => Some(pattern),
+        DashPattern::Solid | DashPattern::Empty => None,
+    }
 }
 
 /// Past this many dashes a stroke is drawn solid: the pieces would be
@@ -149,44 +222,46 @@ pub(super) fn dashes(points: &Contour, closed: bool, pattern: &[f64], offset: f3
         path.push(points[0]);
     }
     let period: f64 = pattern.iter().sum();
-    // Where in the pattern the path starts.
-    let mut phase = f64::from(offset).rem_euclid(period);
-    let mut index = 0;
-    while phase >= pattern[index] {
-        phase -= pattern[index];
-        index = (index + 1) % pattern.len();
-    }
-    let mut left = pattern[index] - phase;
-    let mut on = index % 2 == 0;
     let mut pieces = Vec::new();
-    let mut current: Contour = if on { vec![path[0]] } else { Vec::new() };
+    let mut current: Contour = Vec::new();
+    let mut path_s = 0.0f64;
     for segment in path.windows(2) {
-        let (mut from, to) = (segment[0], segment[1]);
-        let mut length = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
-        while length > left {
-            let k = left / length;
-            let cut = [
-                from[0] + (to[0] - from[0]) * k,
-                from[1] + (to[1] - from[1]) * k,
-            ];
-            if on {
-                current.push(cut);
-                pieces.push(std::mem::take(&mut current));
-            } else {
-                current = vec![cut];
-            }
-            on = !on;
-            length -= left;
-            from = cut;
-            index = (index + 1) % pattern.len();
-            left = pattern[index];
-        }
-        left -= length;
-        if on {
-            current.push(to);
-        }
+        let (from, to) = (segment[0], segment[1]);
+        let seg_len = (to[0] - from[0]).hypot(to[1] - from[1]);
+        walk_dashed_segment(
+            seg_len,
+            path_s,
+            1.0,
+            f64::from(offset),
+            pattern,
+            period,
+            |t0, t1, on, _starts, ends_at_vertex| {
+                if on {
+                    let p0 = [
+                        from[0] + (to[0] - from[0]) * t0,
+                        from[1] + (to[1] - from[1]) * t0,
+                    ];
+                    let p1 = [
+                        from[0] + (to[0] - from[0]) * t1,
+                        from[1] + (to[1] - from[1]) * t1,
+                    ];
+                    if current.is_empty() {
+                        current.push(p0);
+                    }
+                    current.push(p1);
+                    if !ends_at_vertex && current.len() >= 2 {
+                        pieces.push(std::mem::take(&mut current));
+                    }
+                } else if current.len() >= 2 {
+                    pieces.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+            },
+        );
+        path_s += seg_len;
     }
-    if on && current.len() >= 2 {
+    if current.len() >= 2 {
         pieces.push(current);
     }
     pieces

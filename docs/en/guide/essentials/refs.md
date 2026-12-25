@@ -76,7 +76,7 @@ cx.update_component(label, |text, _| {
 
 Do not write `*text = Text::new("Started")` in this closure. That paints over the interaction state too. To replace the whole thing, use `set_component(label, Text::new("Started"))` and let the control's own `reconcile` decide what stays.
 
-For a field the view already binds with a signal, change the signal instead. Handles are for code that still has to act on an entity after mount: a label the program keeps, a teleport target, focus. To mount a whole page again on a click, see the contract in [Creating an app](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/application.md).
+For a field the view already binds with a signal, change the signal instead. Handles are for code that still has to act on an entity after mount: a label the program keeps, a teleport target, focus. To mount a whole page again on a click, see the contract in [Creating an app](/guide/essentials/application).
 
 ## Next steps
 

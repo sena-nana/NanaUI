@@ -429,9 +429,14 @@ impl<'a> ValidationPlan<'a> {
                 }
                 UiMutation::SetCustomRender { id, content } => {
                     self.require_exists(*id)?;
-                    if content.as_ref().is_some_and(|content| {
-                        content.renderer.trim().is_empty() || content.resource.trim().is_empty()
-                    }) {
+                    let invalid = match content.as_deref() {
+                        Some(crate::SceneGpuNode::HostTexture(host)) => host.slot.trim().is_empty(),
+                        Some(crate::SceneGpuNode::CustomPass(pass)) => {
+                            pass.renderer_id.trim().is_empty() || pass.resource.trim().is_empty()
+                        }
+                        Some(crate::SceneGpuNode::InlineGpu(_)) | None => false,
+                    };
+                    if invalid {
                         return Err(UiWorldError::InvalidCustomRender(*id));
                     }
                 }
@@ -674,17 +679,7 @@ impl<'a> ValidationPlan<'a> {
                         return Err(UiWorldError::InvalidHighlightRequest(*id));
                     }
                 }
-                UiMutation::SetTextInputFoldCollapsed { id, .. }
-                | UiMutation::SetTextInputInlays { id, .. }
-                | UiMutation::SetTextInputSnippet { id, .. }
-                | UiMutation::SetTextInputCompletions { id, .. }
-                | UiMutation::SetTextInputCompletionView { id, .. }
-                | UiMutation::SetTextInputCompletionDismissed { id }
-                | UiMutation::SetTextInputCompletionReopened { id }
-                | UiMutation::SetTextInputHover { id, .. }
-                | UiMutation::SetTextInputDiagnosticHover { id, .. }
-                | UiMutation::SetTextInputHoverScroll { id, .. }
-                | UiMutation::SetTextInputSignature { id, .. } => {
+                UiMutation::UpdateTextEditorOverlay { id, .. } => {
                     self.require_exists(*id)?;
                 }
             }
@@ -1249,7 +1244,7 @@ impl<'a> ValidationPlan<'a> {
                 || self.node(id)?.parent.is_some_and(|parent| {
                     self.source
                         .widget_visual_ref(parent)
-                        .is_some_and(|w| crate::MenuSurfaceVisual::closed_hides(w, id))
+                        .is_some_and(|w| w.closed_hides(id))
                 })
             {
                 return Ok(false);
@@ -1499,9 +1494,11 @@ impl UiWorld {
                     super::apply_topology::placement_already(style.layout.as_ref(), *top, *height)
                 })
             }
-            UiMutation::PatchTransform { id, transform } => self
-                .node_style(*id)
-                .is_some_and(|style| style.layout.transforms.transform == *transform),
+            UiMutation::PatchTransform { id, transform } => {
+                self.node_style(*id).is_some_and(|style| {
+                    super::apply_topology::patches_nothing(&style.layout, *transform)
+                })
+            }
             UiMutation::SetSelected { id, selected } => {
                 self.nodes.contains(*id) && self.selected_override(*id) == *selected
             }

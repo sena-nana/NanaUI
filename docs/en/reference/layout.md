@@ -4,7 +4,7 @@ The primary Rust path uses each control's own layout. You do not write CSS. For 
 
 This page describes only the part of web CSS that `nana-ui-css` can map. The `.vue` dialect's `<style>`, `view!`, `stylesheet!`, and `css!` use it at build time. You use it to lay out the skeleton of an interface.
 
-Build-time compilation covers class and compound class selectors (`.card`, `.card.active`), static child (`>`) and descendant (` `) combinators, subject and ancestor interactive pseudo-classes (`:hover`, `:focus`, `:focus-visible`, `:active`, `:selected`, `.card:hover .icon`), paint-only pseudo-elements (`::placeholder`, `::selection`, `::-webkit-scrollbar*`), element-scoped static `--*` custom properties, inline `style="..."` and `css!`, plus `@layer`, `@media`, `@container`, `@supports`, `@keyframes`/`animation`/`transition`, and `@font-face`. Diagnostics are tiered: syntax errors, invalid values, unknown properties, and unsupported selectors or at-rules are compile errors; known safely-ignorable vendor-prefixed properties (such as `-moz-*`, `-ms-*`) are compile warnings; invalid declarations never clobber prior cascaded values. `tools/css-parity` checks the box model against a browser across 156 fixtures.
+Build-time compilation covers class and compound class selectors (`.card`, `.card.active`), static child (`>`) and descendant (` `) combinators, subject and ancestor interactive pseudo-classes (`:hover`, `:focus`, `:focus-visible`, `:active`, `:selected`, `.card:hover .icon`), paint-only pseudo-elements (`::placeholder`, `::selection`, `::-webkit-scrollbar*`), element-scoped static `--*` custom properties, inline `style="..."` and `css!`, plus `@layer`, `@media`, `@container`, `@supports`, `@keyframes`/`animation`/`transition`, and `@font-face`. Diagnostics are tiered: syntax errors, invalid values, unknown properties, and unsupported selectors or at-rules are compile errors; known safely-ignorable vendor-prefixed properties (such as `-moz-*`, `-ms-*`) are compile warnings; invalid declarations never clobber prior cascaded values. `tools/css-parity` checks the box model against a browser across 162 fixtures.
 
 It is not a browser CSS engine. There is no full selector world. When it does not match, change the layout. Do not fake agreement with tolerances.
 
@@ -191,7 +191,8 @@ left in LTR, right in RTL, `LeadingParts::end`, #388), `extent` long and at leas
 the padding: measure adds `extent` in front of the children, treats `breadth` as the lower bound of the content box's cross direction, and subtracts `extent` from the available space handed to the
 children; placement starts the children after the band; the component solves its own parts at the start of the content
 box. The padding is only what the box declares (written by the author, or the component's default); the published used padding
-does not include the parts, and the author's padding and the parts' space neither add up nor replace each other. Leading parts go into the measure
+does not include the parts, and the author's padding and the parts' space neither add up nor replace each other. A box with no children and no text of its own is at least one line
+high, and a column band's `extent` counts toward that line: no second line is kept under the title. Leading parts go into the measure
 plan's input comparison along with `VisualContent`; grid increments do not re-solve boxes with leading parts. In use: EmptyState's icon, title, and description (before the action
 buttons), the title band of a Card with a title (before the body), and an assembled Toast's mark and gap (before the copy). The gate is
 `world/tests/component_parts.rs`: all three are compared step by step with a cold layout under author padding, theme switches, and part visibility changes, and it checks that the
@@ -203,6 +204,38 @@ A box whose text is cleared gives up its old metrics: when a box's text becomes 
 `issue205_a_cleared_label_lays_out_as_a_cold_unlabelled_control`.
 
 ## Incremental reflow frontier
+
+### Bounds on layout replay work
+
+A change can reach several nodes. `AffectedChildren` records directly affected children by parent. `AffectedIndex` separately records direct children that lead to affected descendants. Checking a retained container plan reads only that parent's affected children, avoiding repeated traversal of the whole pass closure and inspection of unrelated siblings for each container. This can multiply lookup work along a chain. The plan then looks up the current placement slots.
+
+Sequential replay calculates the affected position and the children after it. Let T be the number of children in that span and P the number of prefix children translated for a reversed axis. The old plan remains in use while the pass produces a committable patch and the subtrees still to place, so writing still takes O(T + P). A translated prefix can reuse measured sizes and does not enter the measure frontier. The implementation streams replay entries directly into the final patch and updates prefix origins there. The retained patch has T + P rows, without separate run, replay-result and prefix vectors of the same scale. Affected children are still measured one at a time, and at most T + P subtrees await placement. An addition or removal can also update child indices, and preserving logical positions on a reversed main axis can move the prefix. Those operations retain the same bound.
+
+This does not turn T + P into a cost that depends only on the number of edited nodes. Growing the first row moves T following children, and layout must still publish their boxes. A virtual list retains only a bounded window. Growing the last row can avoid replaying following positions, although an auto-height container can still send an outer layout through another replay path.
+
+### Move-only evidence and batched consumers
+
+Sequential replay records a child as `MovedOnly` only when all of these conditions hold together: its own size is bit-identical, its style is unchanged, it is outside this pass's metric-change set, it has no affected descendant, it enables no dynamic adaptation, it is neither a remote overlay nor an overlay slot placed by its own body, it triggers no menu, and it has no direct child hanging from an independent layout frame. The resulting patch carries `LayoutPlacement { origin_only: true }` and the new parent-relative origin. The local layout result and published generation stay unchanged. Page position is still derived from the latest layout boxes, so skipping the result rebuild does not freeze final coordinates.
+
+Layout commit grants the node `INPUT | RENDER | ACCESSIBILITY | MOVED | RESHAPED` and records `origin_only_hit` evidence only when its size is unchanged and the geometry write is a genuine origin-only move. A non-origin-only size write or a relevant semantic write blocks that node until its work in this drain is consumed. The order of those writes does not matter. A resize carries `RESHAPED` as well, while an accessibility-only write adds `ACCESSIBILITY`, so the final dirty set alone cannot distinguish them from a move. The block survives a later origin-only move until the node's work for this drain is consumed. A semantic write also evicts the accessibility projection cache immediately, preventing a restored or cross-pass accumulation from reusing stale semantics.
+
+The hit index updates only the origin of ordinary entries that satisfy every safety condition: the entry is not clipped or pinned, has no perspective, rotation, scale, local children, scrolling, self clip, child clip, path clip, menu or custom painter, has z-index zero, and its hit parent equals its tree parent. Updates of one stable run from several layout passes in a frame are applied as ordered per-axis `f32` additions. When the run is first established, every member checks bit-for-bit that its current local origin equals the held origin plus that ordered sequence; bounds then refresh once in a batch. After scoped rebuilds, cached runs are revalidated against the current plain-entry conditions and stale entries are dropped. Sibling bounds write their leaves as a batch and rebuild the internal tree once. Let m be the number of dirty same-parent entries and k the current bounds-tree leaf count. A dense batch with m ≥ k/8 takes O(m + k) writes and rebuilds. Sparse batches retain the individual O(m log k) path so a small edit does not scan the whole tree. Parent bounds refresh once per distinct parent, so one parent no longer incurs the complete ancestor walk once for every sibling. Every other entry still uses the original scoped patch or full rebuild.
+
+An accessibility delta may reuse a previous projection node under narrow conditions: the node has no transform or clip, zero scroll, no widget visual and no external `labelled_by` name source, has a parent and non-empty children, and uses the `Parent` layout frame. These conditions exclude virtual children attached by a control visual and nodes that read a name from another node in the same pass. A hit updates `bounds` in place and clones the output once for the host. Every write that can change semantics evicts the cache immediately, so a final dirty set, restored work or later origin-only move cannot re-certify stale semantics. A hit takes expected O(1) time plus cloning the output node. Cache space covers only nodes that enable accessibility projection and satisfy the conditions.
+
+### Shared translations across layers
+
+Sequential replay emits an `OriginRun` for at least four consecutive `MovedOnly` children that share a parent and one bit-exact, reversible `f32` delta. The retained layout cache assigns a stable handle to the member set. Later frames reuse both the handle and the members' shared `Arc` and carry only the new delta. A membership change allocates a new handle and retires the old one. Updates from multiple layout passes keep their order, and overlapping runs with different identities fall back together to the ordinary per-node path. When the Scene already holds an active run, Runtime skips `ExtractedMove` extraction for its members and sends one run update.
+
+Scene members retain their local boxes from before the run, and the run shares shifts ordered by time. Effective local coordinates start at the base and apply the same `f32` additions in the same order as Runtime. At eight pending shifts, they are folded into every member's base in that order and the run is detached; appending a shift is O(1), with one O(m) fold every eight updates, or O(m/8 + 1) amortized. To ground culling ranges in the actual page origins, if neither the container nor any ancestor changed its layout origin in this delta and the container's page origin is zero, `fl(0 + local) = local` makes the certified exact `f32` increment the common `f64` shift without a per-member origin walk. Otherwise each update computes every member's old and new page-space origin in Θ(m), and uses one shared range translation only when all members receive the same `f64` shift. Replacement, ordinary movement, removal or a handed-space change materializes only genuinely overlapping runs. The culling index coalesces the primitives under run members and validates cached ranges by run handle, member snapshot and frame plan; member replacement, materialization or a rebuilt plan drops them. Culling bounds keep the established page-projection ULP tolerance rather than claiming that a coordinate bound alone proves f32 associativity. Before writing, damage reads pre-translation bounds from those ranges; after every run (including nested runs) has translated and primitive bounds are refreshed, the final post-translation bounds are derived once, so no intermediate or inexact-frame bounds are retained.
+
+The steady path still emits per-node accessibility output, updates the per-member `SceneDeltaStats` count and refreshes hit entries, and layout replay itself remains O(m).
+
+Runtime layout writeback now commits two things as one batch: per-box `LayoutPlacement` records and the shared `OriginRun`s the pass's replay produced. The whole box/run batch is validated before any of it lands: every box and run member must be a live node with a legal box, under one parent with the `Parent` layout frame, and no node may be written twice (within a run, across runs, or by both a placement and a run); any failure leaves this box/run batch unapplied. Each run also checks every member: the node's local box plus the run's delta must be bit-exact against the pass's new box, its size, padding, far-start and formatting-context records must already stand, and its published local result must exist with move-only evidence. A member failing any check demotes only that run; its members fall back to per-box placements inside the same atomic commit.
+
+A committed run shifts each member by the run's `f32` delta with the side effects `write_local_layout` gives a moved-only box: the `INPUT|RENDER|ACCESSIBILITY|MOVED|RESHAPED` dirty bits, the hit rebuild queue, move-only accessibility evidence, the render moved epoch, deferred scroll content, the parent's `paint_depends_on_child` mark and the focus-nav epoch. No temporary `UiMutation::PlaceLayout` (and so no per-box `Box<LayoutFrame>` allocation) is built per member, and run members are left out of the per-node result publish and inline-sync scope: both consumers take a `publish_scope` with the run members removed, and a result a run moved is reused in place. `take_last_layout_scope` is still the complete scope. After a run, each member still writes its local box, dirty bits and hit/accessibility queue entries — those per-member writes remain Θ(m); what this removes is per-box temporary mutation, per-box writeback re-derivation, the result filter and inline scans, not the layout algorithm's dependence on member count.
+
+When the frame driver accumulates one frame's `SystemWork` across layout passes it no longer inserts each id into a `BTreeSet`. Every `SystemWork` list is already ascending and duplicate-free, so headless keeps the hit, accessibility, render and move-only evidence sets as ascending `Vec`s: a pass's result merges in order, intersection, difference and union take a linear two-pointer walk, and the hit/accessibility origin-only evidence is checked against ascending slices by binary search. Per-member semantics are unchanged; what goes away is the logarithmic comparison and rebalancing a balanced tree paid per id. `SystemWork`, hit runs and the accessibility projection still receive the same members in the same order.
 
 Runtime's incremental layout represents one layout invalidation as a `LayoutInvalidation`: it records the
 `InvalidationKind`, the changed fields, and the `LayoutDependencyFootprint` together. Retained layout can merge several seeds of the same frame
@@ -532,7 +565,7 @@ Gates in `world/tests/layout_foundations.rs`:
 - H: an `inline-flex` atom whose line boxes are all in descendants sits with the baseline of its first descendant line box on the line's baseline: a fixed box with a label below an empty container, a label wrapped into several lines inside a container (takes the first line, not the second), two inline labels each on its own line (takes the first), and a label inside a fixed-size container. A larger descendant font, the container above getting taller, and a larger font inside a fixed-size container each place the line again; a text change that does not move the first line moves no box. Each step matches cold layout item by item.
 - I: line boxes of an `Inline` flow start from the container's strut: when `line-height` equals the font size, an empty inline atom leaves the font's descent below it, and the default line height adds half a leading; a very short atom's top is no higher than the strut's ascent; a line occupied by a non-inline container child (`Flex` / `Grid` / `Layers`) alone has no strut; lines of a native paragraph likewise leave a gap below atoms.
 
-`nana-ui`'s `scene_paint/replaced_context_tests.rs` has two more: a host texture moving across contexts does not rebind
+`nana-ui-renderer`'s `scene_paint/replaced_context_tests.rs` has two more: a host texture moving across contexts does not rebind
 its texture; under all five fits the `url()` path and the host-texture path give the same target rect.
 
 Baseline: replaced content (including `IconVisual`) aligns by its bottom edge (`aligns_by_bottom_edge`), decided by layout, not by the painter correcting y. Inline formatting contexts (the line boxes of a native paragraph `InlineFlow`, and line boxes in an `Inline` context sharing a line with inline atoms) support CSS `vertical-align` (`baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, and signed `<length>` / `<percentage>` against the child's `line-height`, reading parent font ascent, descent, and x-height from the strut), and both read the same function `LayoutInputMap::atom_line_metrics` -> `resolve_atom_vertical_align`:
@@ -568,7 +601,7 @@ A grid container's baseline (CSS Grid 2 §11.8, per Chrome measurements) is like
 `inline::grid_first_baseline`): take the first row where an item starts; if the row has items aligned by baseline, take their shared baseline, otherwise take
 the first item in grid order in that row (the smallest column number, rightmost under RTL, regardless of DOM order; an item spanning rows counts in the row it starts in);
 without line boxes take the bottom of its border box; the last baseline is again the first baseline. Grid items likewise read content.
-The gates are in `world/tests/layout_foundations.rs` (including #395 vertical baselines and #409 growth/shim/stretch gates), and the parity fixtures are `T-FX01`–`T-FX04`, `T-GB01`–`T-GB03`, `T-G37`, and `T-WM01`. Baseline-aligned flex lines expand cross-size to `max_ascent + max_descent` merged with non-baseline items (`inline::flex_baseline_line_metrics`), `auto` grid rows apply the CSS Grid 2 §12.5 baseline shim (`grid::apply_grid_row_baseline_shim`), multi-track `auto` span deficits distribute evenly across spanned `auto` tracks (`grid::distribute_spanned_auto_tracks`), and auto-width `display: grid` items stretch to the inner width of sized `inline-flex` (column) and `inline-grid` atomic containers (`measure::parent_stretches_inline_auto_width`).
+The gates are in `world/tests/layout_foundations.rs` (including #395 vertical baselines and #409 growth/shim/stretch gates), and the parity fixtures are `T-FX01`–`T-FX04`, `T-GB01`–`T-GB03`, `T-G37`, and `T-WM01`–`T-WM03`. Baseline-aligned flex lines expand cross-size to `max_ascent + max_descent` merged with non-baseline items (`inline::flex_baseline_line_metrics`), `auto` grid rows apply the CSS Grid 2 §12.5 baseline shim (`grid::apply_grid_row_baseline_shim`), multi-track `auto` span deficits distribute evenly across spanned `auto` tracks (`grid::distribute_spanned_auto_tracks`), and auto-width `display: grid` items stretch to the inner width of sized `inline-flex` (column) and `inline-grid` atomic containers (`measure::parent_stretches_inline_auto_width`).
 
 An atom's baseline moves with its content, and invalidation follows it: a fixed-size `inline-flex` / `inline-grid` atom (whatever its `overflow`), or another inline atom whose `overflow` is visible, in an `Inline` flow
 is no longer a metric boundary (`UiWorld::atom_baseline_reads_content`), so changes inside it realign the line;
@@ -593,7 +626,7 @@ The host reports the sizes decoded from images. How big a `url(...)` image is, o
 - Remote images are loaded in buckets by the document's fetch host, and a size is handed only to the document of the target that painted it; an image one document's policy allows
   does not leak its size to another document. When the window is hidden and only an output is painting, the output target's records are taken.
 
-The host-side gates are in `nana-ui`'s `scene_paint/natural_size_tests.rs`: one case each for a data URL and a local HTTP image.
+The host-side gates are in `nana-ui-renderer`'s `scene_paint/natural_size_tests.rs`: one case each for a data URL and a local HTTP image.
 A box with no size set first has no area; once the image is ready and the host commits, it is laid out and painted at the decoded size; after that nothing more is reported.
 
 `GpuTextureView`'s HostTexture does not report. Such a texture is prepared by `painted_extent` by default, which is the paint
@@ -700,7 +733,7 @@ The gates are in `world/tests/dynamic_layout.rs`:
 Every layer projects to the same kind of rule:
 - Rust: `MutationQueue::set_responsive`;
 - `.vue`'s `<style>`, `view!`, `stylesheet!`: at build time `@container` is compiled into the stylesheet, and the rule is installed when the element mounts
-  (see [Reactive views](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md); `css!` writes only declarations, and `@container` inside it produces a warning).
+  (see [Reactive views](/reference/reactive-view); `css!` writes only declarations, and `@container` inside it produces a warning).
 
 The CSS path only produces data and does not measure containers (see "`@container`" below).
 
@@ -711,7 +744,7 @@ Uncertain structural changes keep the root-level recompute boundary.
 
 ## Layout recursion and the stack
 
-For the overall stack contract (runtime environment, tree depth limit, which traversals may recurse, gates and comparisons with peers) see [Resource budgets](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md). This section covers only layout's two recursions.
+For the overall stack contract (runtime environment, tree depth limit, which traversals may recurse, gates and comparisons with peers) see [Resource budgets](/reference/resource-budgets). This section covers only layout's two recursions.
 
 Measure (`measure_node`) now runs iteratively in `layout_engine/measure.rs` on an explicit heap `Vec` work-stack: its call-stack depth is O(1) with respect to tree depth, with zero `stacker` usage (per-level measure stack cost in `stack_budget` is `0 B`). `layout_engine::recursion::level` is now used exclusively to price placement recursion:
 
@@ -841,7 +874,7 @@ In vertical writing the block axis is horizontal and the inline axis is vertical
 
 `text-orientation: mixed | upright | sideways` inherits. It decides whether glyphs in vertical writing stand upright or lie on their side. `upright` turns the used `direction` into `ltr`, per CSS. So the line head returns to the top for `vertical-rl; direction: rtl; text-orientation: upright`. Logical edges land accordingly too.
 
-Text nodes lay out in columns. CJK stands upright. That uses the font's vertical metrics and the `vert` punctuation glyphs. Latin letters and digits lie on their side. Columns break at the box height. See [Text engine](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md#writing-mode-与-59).
+Text nodes lay out in columns. CJK stands upright. That uses the font's vertical metrics and the `vert` punctuation glyphs. Latin letters and digits lie on their side. Columns break at the box height. See [Text engine](/reference/text-engine#writing-mode-与-59).
 
 TextInput and TextArea also edit inside columns. The caret crosses a column. Up and down arrows move along the column. Left and right arrows cross columns. A click hits the glyph in the column.
 
@@ -887,7 +920,7 @@ For a form such as `repeat(3, repeat(2, 1fr))`, the whole axis fails closed and 
 
 A whole-value `subgrid` (with optional `[line-name]` groups) inherits the resolved track sizes and gaps from the parent grid across the item's span, adjusting boundary tracks for the subgrid's own `border` / `padding` / `margin` and compensating for custom subgrid `gap` deltas. When the parent has no tracks it computes to `none`. No auto tracks are invented.
 
-Mixing `subgrid` with explicit track tokens, such as `subgrid 80px`, emits a build-time CSS migration warning and records [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout.rs).
+Mixing `subgrid` with explicit track tokens, such as `subgrid 80px`, emits a build-time CSS migration warning and records [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout/mod.rs).
 
 When you build `LayoutStyle { display: Grid }` directly, without going through `nana-ui-css` property lowering, `align-items` defaults to `start`. Hand-written tests rely on this. `Default` cannot tell "not written" from an explicit `start` by display. Parsed through `display:grid`, it writes `stretch`.
 
@@ -901,7 +934,7 @@ Inline children are arranged along the **inline axis**. Rightward under `horizon
 
 In vertical writing a box's physical width and height are still width and height. But the main axis of an IFC and of `flex-direction: row` follows the writing-mode's inline axis. `vertical-rl` lines start at the right.
 
-You can use `text-align`. `start` and `end` follow `direction`, horizontally only. `left` and `right` stay physical. There is also `center`. For placing inline boxes, `justify` is treated as `start`, while inheriting to the text below as in CSS so paragraphs are justified (see [Text engine](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md#cjk-行决策211)).
+You can use `text-align`. `start` and `end` follow `direction`, horizontally only. `left` and `right` stay physical. There is also `center`. For placing inline boxes, `justify` is treated as `start`, while inheriting to the text below as in CSS so paragraphs are justified (see [Text engine](/reference/text-engine#cjk-行决策211)).
 
 `white-space: pre` preserves newlines and spaces during measurement.
 
@@ -954,7 +987,15 @@ This is the "flip, then pull in" part of CSS anchor positioning. Every anchored 
 
 When the window resizes, layout replays these surfaces directly without reprojecting the component. Hit testing and accessibility read the box layout gives. This field has no CSS spelling; controls write it. The gates are in `world/tests/layout_foundations.rs`.
 
-The menus of Select, Dropdown, and SearchDropdown are not layout boxes; they are the field's component geometry: they are placed with the same resolver from the field's box and "the space the menu can be seen in" (`SelectMenuRoom`: the window, minus the clips on the field's clip chain, at the current scroll position). What Scene paints, what `select_option_at` selects, and the menu surface carried by the field's entry in the hit index all come from this one geometry. The space is recorded when the field projects; after each layout pass (after scroll retention), the engine computes the space again for the menus open in the document against the layout just published, and writes it back only when it changed, so when the window resizes or the field or an outer container is moved, the menu flips and truncates again without waiting for the field to reproject, and the hit index rebuilds the field's entry with it. Only scrolling runs no layout: while the page scrolls the menu follows the field and is placed again at the next change, and painting and hits still use the same one. Gate `issue200_a_select_menu_follows_the_viewport_and_hits_where_it_paints`: the window gets shorter and then taller, the menu flips up and down, and at every step the row painted at a point is the row the pointer selects, the hit on the field is that point, the old position no longer hits, and it matches the menu a cold layout produces. The field's (`ComboBox`) range is its layout box; while the menu is open there is a list box under the field, one option node for each row that shows, and its range likewise comes from this geometry (the row intersected with the menu viewport, with "the space that can be seen" at this moment, then through the field's transform), so what a screen reader reads, what is painted, and what the pointer selects are the same row; see [Select's screen reader](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#读屏). The gates are in the same file: `issue200_a_select_listbox_*`, `issue200_an_open_select_menu_reads_as_a_listbox_of_its_rows`, and others.
+The menus of Select, Dropdown, and SearchDropdown are not layout boxes; they are the field's component geometry: they are placed with the same resolver from the field's box and "the space the menu can be seen in" (`SelectMenuRoom`: the window, minus the clips on the field's clip chain, at the current scroll position). What Scene paints, what `select_option_at` selects, and the menu surface carried by the field's entry in the hit index all come from this one geometry. The space is recorded when the field projects; after each layout pass (after scroll retention), the engine computes the space again for the menus open in the document against the layout just published, and writes it back only when it changed, so when the window resizes or the field or an outer container is moved, the menu flips and truncates again without waiting for the field to reproject, and the hit index rebuilds the field's entry with it. Only scrolling runs no layout: while the page scrolls the menu follows the field and is placed again at the next change, and painting and hits still use the same one. Gate `issue200_a_select_menu_follows_the_viewport_and_hits_where_it_paints`: the window gets shorter and then taller, the menu flips up and down, and at every step the row painted at a point is the row the pointer selects, the hit on the field is that point, the old position no longer hits, and it matches the menu a cold layout produces. The field's (`ComboBox`) range is its layout box; while the menu is open there is a list box under the field, one option node for each row that shows, and its range likewise comes from this geometry (the row intersected with the menu viewport, with "the space that can be seen" at this moment, then through the field's transform), so what a screen reader reads, what is painted, and what the pointer selects are the same row; see [Select's screen reader](/components/select#读屏). The gates are in the same file: `issue200_a_select_listbox_*`, `issue200_an_open_select_menu_reads_as_a_listbox_of_its_rows`, and others.
+
+Along each axis, an out-of-flow box (`absolute` or `fixed`) is sized and placed as CSS 2.1 §10.3.7 and §10.6.4 say:
+
+- **Its width shrinks to its content.** With no width written and not both `left` and `right`, it takes its content's width, up to the room left in the containing block. With both `left` and `right` it stretches between the two insets. `LengthSpec::Shrink`, the default of controls, behaves the same: between two insets it still stretches. To cover the containing block, write `inset: 0`, `width: 100%`, or both `left` and `right`.
+- **Margins count.** A box with `right: 0; margin-right: 10px` sits 10px off the right edge; a box with no inset keeps its margin off its static position; a box stretched between two insets gives up its margins. When both insets and the size are written, `auto` margins share the room that is left, so `left: 0; right: 0; width: 40px; margin: 0 auto` centers. Negative margins work, and percentages are of the containing block's inline size.
+- **`vw` / `vh` count.** `vw`, `vh`, `vmin`, and `vmax` in insets, margin, padding, and `gap` are of the document's viewport, and so are `relative` offsets and `sticky` insets. A new window size replays only the boxes that read the side that changed.
+
+The gate is the `out_of_flow_sizing` module of `world/tests/layout_foundations.rs`: the content grows, the margin alone changes, the containing block widens, the window narrows, and every step matches a cold layout. css-parity `T-P22`–`T-P25` hold values measured in a browser. The `sticky` one is in `scene_contracts/sticky_scroll.rs`: paint, hit bounds, and accessibility move with the window together.
 
 When an out-of-flow box has no height written and does not write both `top` and `bottom`, its height comes from content. A child inside it that fills by height (`Fill`, percentage height) has no definite height to resolve against and is treated as content. It no longer takes the containing block's height. When the containing block's height is grown by these boxes (a virtual list row measured by content), that would grow a bit on every layout pass and the frame would never settle.
 
@@ -980,7 +1021,7 @@ The card face is the backing the trigger node paints. It likewise carries none o
 
 Hit ordering at overlaps cuts at the same prefix. Otherwise a later sibling card would steal menu clicks. The card face itself takes the pointer in this layer too. A press that lands between items or on padding stays in the menu. It does not fall through to the page underneath. Nor is it treated as a press on the trigger that opens or closes the menu.
 
-The menus opened by Select, Dropdown, and SearchDropdown also sort into the root stacking context. The layer is `MENU_OVERLAY_Z_INDEX`, or the field's own `z-index` when that is higher, and within the layer they order by the field's document order. So it paints above a later sibling group, and hits at overlaps go to it. Unlike a popup layer it is not viewport-fixed: it carries the field's transform and is still clipped by the field's outer layers. Menu placement uses only the part that can be seen; see [Select's menu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单).
+The menus opened by Select, Dropdown, and SearchDropdown also sort into the root stacking context. The layer is `MENU_OVERLAY_Z_INDEX`, or the field's own `z-index` when that is higher, and within the layer they order by the field's document order. So it paints above a later sibling group, and hits at overlaps go to it. Unlike a popup layer it is not viewport-fixed: it carries the field's transform and is still clipped by the field's outer layers. Menu placement uses only the part that can be seen; see [Select's menu](/components/select#菜单).
 
 Do not rely on your app raising the whole card's `z_index`.
 
@@ -996,7 +1037,7 @@ The hit index is still walked by tree. Only where a box at the pointer paints in
 
 `text-decoration: underline | line-through` is drawn as a line on the text box by Scene.
 
-`text-emphasis`, `text-emphasis-style`, `text-emphasis-position`, and `text-emphasis-color` (and the `-webkit-` prefixes) put an emphasis mark on each glyph: `dot`, `circle`, `double-circle`, `triangle`, `sesame` with `filled` / `open`, or a string (only its first glyph is taken). The position is `over` or `under` (Chinese usually uses `under`), default `over right`. All three inherit; the shorthand sets style and color and leaves position alone. A mark is an ordinary glyph at half the font size, and punctuation and whitespace get none; the line box grows by the mark's actual height. Changing style or position relays out only, and changing color only repaints. See "Emphasis marks" in [text-engine.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md).
+`text-emphasis`, `text-emphasis-style`, `text-emphasis-position`, and `text-emphasis-color` (and the `-webkit-` prefixes) put an emphasis mark on each glyph: `dot`, `circle`, `double-circle`, `triangle`, `sesame` with `filled` / `open`, or a string (only its first glyph is taken). The position is `over` or `under` (Chinese usually uses `under`), default `over right`. All three inherit; the shorthand sets style and color and leaves position alone. A mark is an ordinary glyph at half the font size, and punctuation and whitespace get none; the line box grows by the mark's actual height. Changing style or position relays out only, and changing color only repaints. See "Emphasis marks" in [text-engine.md](/reference/text-engine).
 
 `font-feature-settings` and `font-kerning` write into `nana-text`'s OpenType features.
 
@@ -1024,6 +1065,22 @@ The internal `layout.hidden` (sidebar, menus, and so on) skips layout like `disp
 
 The 2D subset is affine: `matrix()`, `rotate()`, `rotateZ()`, `translate()`, `scale()`, `skew()`.
 
+`translate()`, `translateX()`, `translateY()`, and the x and y of `translate3d()` take relative lengths:
+
+- Percentages are of the box's own width and height (the box `transform-box` names). So `left: 50%; top: 50%; transform: translate(-50%, -50%)` centers a box of unknown size.
+- `vw`, `vh`, `vmin`, and `vmax` are of the document's viewport.
+- `calc()`, `min()`, `max()`, and `clamp()` mix these with pixels, as in `calc(-50% + 10px)` or `min(50%, 10vw)`.
+
+The style keeps these lengths (`TransformStyle::relative_translation`); extraction, hit testing, and accessibility resolve them to pixels against the current box and viewport, and Scene and the GPU only ever see pixels. They are resolved again only when the box or the window changes; a new window size updates only the nodes that use viewport units, and runs no layout for them. A `transition`, a spring, and `@keyframes` follow too: when the box or the window is resized midway, or the run is interrupted, it goes on in relative lengths. In Rust, write `SizedTransform::translate_percent(-50.0, -50.0)`.
+
+Exceptions and limits:
+
+- Between ends with different `min()`, `max()`, `clamp()`, `vmin`, or `vmax`, an animation plays and follows sizes as usual, but if it is interrupted midway the new start is the pixel position it was showing, which no longer follows the box or the window.
+- Relative lengths together with a 3D function that turns the box out of its plane (such as `rotateY`) are still reported as unsupported.
+- A percentage in `translateZ` is invalid, as in CSS.
+
+End-to-end gate: `scene_contracts/percent_transform.rs`.
+
 The z of `translate3d` and `translateZ` does not change the projection at z=0 without perspective.
 
 `perspective()` together with `rotateY`, `rotateX`, `rotate3d`, or a `matrix3d` with a perspective remainder goes through the same Scene planar homography. That is a 4-vertex perspective divide. **Quad, Text, Icon, and HostTexture share this `(g,h)`.** A node never gets a trapezoid underside with affine glyphs.
@@ -1034,7 +1091,7 @@ A parent's `perspective` property and `transform-style: preserve-3d` still fail 
 
 `transform-origin` is a separate 2D field. The default is the box center. It applies to both 2×3 and 4×4. `transition` and `@keyframes` interpolate its `%` and `px`. It still does not count as layout.
 
-Animating `transform` itself goes through the compositor overlay. It does not change logical style every frame. See [Architecture](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/architecture.md).
+Animating `transform` itself goes through the compositor overlay. It does not change logical style every frame. See [Architecture](/reference/architecture).
 
 In `transform-box`, `border-box` and `view-box` are relative to the border box. Under HTML, `view-box` is the border box. There is no SVG viewport. `content-box` and `fill-box` are relative to the content box. The content box is the border box minus border and padding. A padding `%` resolves to 0 when there is no containing block. That matches the other paint-time padding resolution. `stroke-box` does not resolve.
 
@@ -1089,11 +1146,11 @@ Cancellation fires when the painter is dropped and when an image goes 120 consec
 
 The body cap is the smaller of 8 MB and `FetchPolicy.max_response_bytes`.
 
-A relative path prefers the document or a host-set base. See [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/scene_paint/image_url.rs). When unset, the installed and portable builds are relative to `ApplicationPaths::runtime_resources()`. A development layout, and an embedding host with no application paths, is relative to the process cwd.
+A relative path prefers the document or a host-set base. See [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/scene_paint/image_url.rs). When unset, the installed and portable builds are relative to `ApplicationPaths::runtime_resources()`. A development layout, and an embedding host with no application paths, is relative to the process cwd.
 
 The jail for an absolute path and for `file:` is unchanged. A host base is used when there is one, otherwise the cwd.
 
-`nana://res/<logical path>` reads from packaged resources. See [Packaging and distribution](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/packaging.md). A relative `url()` in a packaged stylesheet is rewritten at load time into an absolute `nana://res/` address inside the same package.
+`nana://res/<logical path>` reads from packaged resources. See [Packaging and distribution](/reference/packaging). A relative `url()` in a packaged stylesheet is rewritten at load time into an absolute `nana://res/` address inside the same package.
 
 An SVG's `<image href>` does not read local files.
 
@@ -1127,7 +1184,7 @@ When both axes clip, descendant painting is rounded by the box's own `border-rad
 
 For `overflow: auto|scroll` the scroll authority is Runtime's `ScrollOffset`. The wheel goes through this path. Scrolling does not write back into `LayoutBox`.
 
-The offset keeps its fraction. The picture snaps to device pixels. See [Runtime and Scene](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md).
+The offset keeps its fraction. The picture snaps to device pixels. See [Runtime and Scene](/reference/runtime-scene).
 
 The scroll origin is the start edge. That is CSSOM View's scrolling area. Rows with `direction: rtl`, the block axis of `vertical-rl`, and `row-reverse` and `column-reverse` start at the right or bottom. The initial view is the right or bottom edge. Content that overflows to the left or up is scrolled to with a negative offset. As in CSSOM, the offset goes from 0 toward negative. Content past the other side of the start edge cannot be scrolled to.
 
@@ -1147,7 +1204,7 @@ The gates are in `world/tests/layout_foundations.rs`. The page is as tall as the
 - the viewport goes from 600 to 500: only the page, which follows the viewport, counts one viewport change, with 1 extent recompute (only the page's own entry) and 0 clips. Storing identical metrics does not count. A row in a list gets taller, so the extent changes, and the viewport does not count.
 - a virtual list scrolls past its window: all three scroll-frame counts are 0. After syncing, the number of rows created equals the row count of the new window; the entities created next frame are the new window's, and those removed are the old window's. Extent recomputes do not exceed the number of published batches times the entity count, and the set is the same for ten thousand rows and a million rows.
 
-A custom scrollbar is chrome, [`ScrollView`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md). `overflow` does not draw a second thumb.
+A custom scrollbar is chrome, [`ScrollView`](/reference/components). `overflow` does not draw a second thumb.
 
 **Selectors and pseudo-elements.** Build-time view compilation supports class and compound class selectors (`.card`, `.card.active`), static child (`>`) and descendant (` `) class combinators within a template `<style>`, subject interactive pseudo-classes (`:hover`, `:focus`, `:focus-visible`, `:active`, `:selected`), and ancestor interactive selectors (such as `.card:hover .icon`, `.row:active .label`). `:focus-visible` is tracked distinctly from `:focus` for keyboard-visible focus, and ancestor interactive selectors lower at build time to `El::track_interactive_state` on the ancestor and `El::ancestor_pseudo` on the descendant, with zero runtime DOM selector traversal.
 
@@ -1171,7 +1228,7 @@ At runtime, `El` / `NodeStyle` enforces a strict 4-layer precedence independent 
 
 Transitioning `font-variation-settings` is not supported via CSS `transition`; to animate by axis, use Rust's `TransitionBuilder::font_axis` (one Layout-class track per axis).
 
-Which animation class each property takes (Compositor, Paint, Layout), the fallbacks, and the performance meaning are in [Architecture](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/architecture.md).
+Which animation class each property takes (Compositor, Paint, Layout), the fallbacks, and the performance meaning are in [Architecture](/reference/architecture).
 
 **What is recomputed when a node is added or removed.** Nothing. The view runtime does not match selectors, so adding or removing a child does not re-cascade siblings, parents, or ancestors.
 
@@ -1228,9 +1285,9 @@ Cycles and depth are capped at 16. Imported rules merge into the same cascade. A
 
 At build time `nana-ui-css` lowers `@media` preludes into backend-neutral `nana_ui_core::MediaQueryList` values evaluated under CSS Media Queries Level 4 strong Kleene 3-valued logic (`Some(true)` / `Some(false)` / `None`), attached via `Sheet::with_media` and `SheetMediaQuery`. At runtime, `media_env_signal()` reacts to `MediaEnv` updates (viewport size, resolution, color scheme, reduced motion, contrast, hover/pointer) without ever rescanning CSS text.
 
-**`@font-face`.** Supports `font-family`, `src` (`url(...)`, `local(...)`, and optional `format(...)`), `font-weight` (single weight or range such as `200 700`), and `font-style`. At build time it lowers into `nana_ui_core::FontFaceRule` carried on `Sheet::with_font_faces` (attached to the root via `El::sheet(&SHEET)`); the host loads and registers faces into the shared `FontSystem` via [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs) / `drain_world_font_faces` from local files inside the jail, `nana://res/` packages, or `data:` URLs.
+**`@font-face`.** Supports `font-family`, `src` (`url(...)`, `local(...)`, and optional `format(...)`), `font-weight` (single weight or range such as `200 700`), and `font-style`. At build time it lowers into `nana_ui_core::FontFaceRule` carried on `Sheet::with_font_faces` (attached to the root via `El::sheet(&SHEET)`); the host loads and registers faces into the shared `FontSystem` via [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs) / `drain_world_font_faces` from local files inside the jail, `nana://res/` packages, or `data:` URLs.
 
-Direct host registration also remains available via [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/nana_text.rs) (with `HostFontScope` for grouped replacement) or [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs). The per-file cap is 8 MiB (`MAX_FONT_FACE_BYTES`) and the cumulative cap across registered faces is 16 MiB (`MAX_REGISTERED_FONT_BYTES`).
+Direct host registration also remains available via [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-headless/src/nana_text.rs) (with `HostFontScope` for grouped replacement) or [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs). The per-file cap is 8 MiB (`MAX_FONT_FACE_BYTES`) and the cumulative cap across registered faces is 16 MiB (`MAX_REGISTERED_FONT_BYTES`).
 
 **`@supports`.** Evaluated at parse time against the engine's `is_supported_declaration`. When a branch matches, its inner rules merge into the cascade and compile normally in views; unknown or unsupported predicates fail closed.
 
@@ -1279,7 +1336,7 @@ Do not expect these:
 - An unknown `@supports` predicate.
 - `@import … layer()` and `supports()`.
 - `display: block` / `flow-root` / `inline-block` / `contents`, and CSS `float` / `clear` (the core model is `Flex + Grid + Inline + Layers`; use `inline-flex` / `inline-grid` when you need an inline container box).
-- A full IFC. Inline atoms now support fine-grained `vertical-align` (`baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, and `<length>` / `<percentage>`) as well as vertical `dominant-baseline` (`auto`, `central`, `alphabetic`, `ideographic`) and descendant baseline derivation (#395), though inline unboxing across nodes is still not supported. `subgrid` still does not derive descendant first and last line positions and approximates from the box's own font.
+- A full IFC. Inline atoms now support fine-grained `vertical-align` (`baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, and `<length>` / `<percentage>`) as well as vertical `dominant-baseline` (`auto`, `central`, `alphabetic`, `ideographic`; Chrome does not read this property in HTML inline layout and picks the baseline by `text-orientation` alone, so explicit values have no browser reference) and descendant baseline derivation (#395), though inline unboxing across nodes is still not supported. `subgrid` still does not derive descendant first and last line positions and approximates from the box's own font.
 - `subgrid` as a track-list token.
 - Using `position: fixed` as a Dialog or Drawer. Use Nana's overlays.
 - A custom `url()` cursor image.
@@ -1288,14 +1345,14 @@ Do not expect these:
 - `::before` and `::after` generating boxes, `content`, `attr()`, counters, and `quotes`.
 - `-webkit-app-region` and `app-region`. An arbitrary box cannot be the title bar. Window dragging only goes through `AppTitleBar` and then `nana-window`. Writing it does not make a drag.
 - Custom scrollbar chrome for `overflow:auto`. Use `ScrollView`.
-- `<iframe>` loading. See [In-app browser](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#应用内浏览器). This one is not implemented.
-- Browser-style `<video>` decoding and playback. For host-pushed frames and poster rules see [Live frames](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md).
-- Treating `<canvas>` as a 2D bitmap or as a browser's 2D / WebGPU context. GPU content goes through `GpuTextureView` (`"nana.host-texture"`) in [Live frames](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md). That is not Chromium 2D.
+- `<iframe>` loading. See [In-app browser](/reference/gpu#应用内浏览器). This one is not implemented.
+- Browser-style `<video>` decoding and playback. For host-pushed frames and poster rules see [Live frames](/reference/gpu).
+- Treating `<canvas>` as a 2D bitmap or as a browser's 2D / WebGPU context. GPU content goes through `GpuTextureView` (`"nana.host-texture"`) in [Live frames](/reference/gpu). That is not Chromium 2D.
 - A parent's CSS `perspective` property and `preserve-3d`. The element's own `perspective()` with `rotateY` already paints.
 
 A malformed `font-variation-settings` still fails closed. An axis the font does not have is skipped at shaping time and not rewritten as `wght`.
 
-Android and iOS are **not** product layout targets. The two experimental hosts ([Mobile host](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)) still use the same `LayoutStyle`, Runtime, and UiScene, with no second mobile layout engine. See [Android](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/android.md) and [iOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ios.md). HarmonyOS / OpenHarmony share this same layout too and are only another compile target; see [OHOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ohos.md).
+Android and iOS are **not** product layout targets. The two experimental hosts ([Mobile host](/reference/mobile-host)) still use the same `LayoutStyle`, Runtime, and UiScene, with no second mobile layout engine. See [Android](/reference/android) and [iOS](/reference/ios). HarmonyOS / OpenHarmony share this same layout too and are only another compile target; see [OHOS](/reference/ohos).
 
 `::placeholder`, `::selection`, and `::-webkit-scrollbar*` compile directly into Style Model fields; `:has()` and box-generating `::before` / `::after` are outside the view subset and fail with compile errors.
 
@@ -1309,13 +1366,13 @@ An unknown declaration or invalid value does not enter the Style Model and fails
 
 What CSS parses is the same `LayoutStyle`.
 
-L3 expresses this contract with [`Stack`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md). Use `from_layout`, or the field builders.
+L3 expresses this contract with [`Stack`](/reference/rust-layout). Use `from_layout`, or the field builders.
 
 What actually computes boxes is Runtime's `RuntimeLayoutEngine`. Product frames go through `RuntimeDocument::flush`.
 
 ## Page and card whitespace
 
-Where NanaUI assigns container margins is in the [Rust layout contract](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md#浮层定位与容器内边距归属).
+Where NanaUI assigns container margins is in the [Rust layout contract](/reference/rust-layout#浮层定位与容器内边距归属).
 
 CSS covers only the edges you declare. `padding: 0` explicitly zeroes them.
 

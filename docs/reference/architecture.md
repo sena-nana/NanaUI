@@ -3,39 +3,76 @@
 本文面向参与 NanaUI 框架开发与维护的贡献者，固定工作区内各 crate 的职责边界与对象所有权，防止演进过程中长出第二棵树、第二套渲染器或第二个 GPU 设备。
 
 - 如果你正在使用 NanaUI 开发桌面应用，请先阅读 [框架如何运行](how-it-works.md) 与 [快速开始](../guide/quick-start.md)。
-- 如果你想按模块与源码行号深入学习各子系统的内部实现，请阅读 [架构学习](/learn/) 板块。
+- 如果你想按 crate 分类查看各子系统的内部实现与数据流，请阅读 [模块](/learn/) 板块。
 - 工作区、窗口、实时画面与内置控件的消费侧合同分别见 [工作区](workspace.md)、[窗口](window.md)、[实时画面](gpu.md) 与 [控件](components.md)。
 
-## Crate 边界与依赖方向
+```mermaid
+flowchart TB
+  App["应用 / Demo"] --> Facade["nana-ui<br/>薄门面与 feature 转发"]
+  Facade --> Host["nana-ui-host-desktop<br/>窗口宿主"]
+  Facade --> Renderer["nana-ui-renderer<br/>SceneWgpuPainter / output"]
+  Facade --> Runtime["nana-ui-runtime<br/>UiWorld"]
+  Facade --> Widgets["nana-ui-widgets / shell / code-editor"]
+  Host --> Renderer
+  Renderer --> Scene["nana-ui-scene<br/>UiScene、FramePlan"]
+  Scene --> IR["nana-ui-scene-ir<br/>共享 IR"]
+  Runtime --> IR
+  Runtime --> Core["nana-ui-core"]
+  IR --> Core
+  Renderer --> GPU["nana-gpu / nana-frame-exchange"]
+  Host --> Platform["nana-ui-platform / nana-window"]
+  Widgets --> Runtime
+  Runtime --> Text["nana-text"]
+  CSS["nana-ui-css"] --> Codegen["nana-ui-view-codegen"]
+  Codegen --> Runtime
+  CSS --> Template["nana-ui-template<br/>运行时模板"]
+  Template --> Widgets
+```
 
-![工作区依赖分层](../assets/diagrams/crate-layers.zh-CN.svg)
+## Crate 边界与依赖方向
 
 ```text
 应用 / Demo
     │
     ▼
-nana-ui                  宿主适配器：run_runtime、控件再导出、SceneWgpuPainter、
-    │                    FrameBinding、窗口外输出 ExternalSurface（gpu feature）
-    ├── nana-gpu         GPU 后端合同：GpuContext（设备、代次、能力、丢失状态、纹理与提交顺序）、
-    │                    FrameContext（独占 encoder 的单帧上下文）、GpuTexture。
-    │                    WGPU 是唯一后端，wgpu-interop 是显式逃生口
-    ├── nana-frame-exchange  跨线程最新帧交换（建在 nana-gpu 之上并再导出合同类型；
-    │                        生产端渲染库只需依赖它，不必依赖 nana-ui）
-    ├── nana-ui-runtime  保留树权威（UiWorld）、内置控件、布局引擎、输入路由、
-    │                    Shell、Workspace、Dock、AreaLayout、GPU 槽声明（不依赖 WGPU）
-    ├── nana-ui-scene    绘制图权威（UiScene）与帧图（FramePlan）（依赖 runtime，不依赖 WGPU）
-    ├── nana-ui-charts   图表模型：ChartOption、刻度、布局、命中与 GPU 标记数组（仅依赖 nana-ui-core）
-    ├── nana-ui-diagram  Mermaid 图表：解析、布局与主题无关的矢量显示列表（依赖 nana-ui-core 与 nana-ui-charts 的刻度）
-    ├── nana-ui-core     共享基础合同：Style Model、主题令牌、WorkspaceModel、Motion IR、几何
-    ├── nana-ui-platform 平台中立窗口合同（WindowId、描述符、事件、命令、显示器）并再导出输入合同
-    └── nana-window      原生窗口句柄、系统材质、标题栏拖拽、客户区 chrome、缩放与全屏
+nana-ui                  薄伞状门面：NanaApplicationBuilder、nana_ui::runtime 聚合视图与
+    │                    控件再导出、门面 view!/css!/stylesheet! 宏与 feature 转发
+    ├── nana-ui-host-desktop  桌面宿主：winit 事件循环、WindowManager（共享 ProgramDriver）、
+    │                         HostedAccessibility（经 nana-window + nana-ui-accesskit）、chrome/材质
+    ├── nana-ui-renderer      GPU 绘制与输出核：SceneWgpuPainter、SurfaceBootstrap（桌面/移动/离屏
+    │                         共用）、output（PresentationDriver、ExternalSurface）、RuntimeProgram
+    ├── nana-gpu              GPU 后端合同：GpuContext（设备、代次、能力、丢失状态、纹理与提交顺序）、
+    │                         FrameContext（独占 encoder 的单帧上下文）、GpuTexture。
+    │                         WGPU 是唯一后端，wgpu-interop 是显式逃生口
+    ├── nana-frame-exchange   跨线程最新帧交换（建在 nana-gpu 之上并再导出合同类型；
+    │                         生产端渲染库只需依赖它，不必依赖 nana-ui）
+    ├── nana-ui-headless      后端中立文档与驱动：RuntimeDocument、ProgramDriver、HeadlessRuntime、
+    │                         NanaTextShaper、TaskPool、后端中立 WindowService/WindowRegistry
+    ├── nana-ui-accesskit     后端中立 AccessKit 树投影（AccessibilityProjector、AccessTreeProjector）
+    ├── nana-ui-shell         桌面壳层与设置 UI（AppShell、DesktopShell、Workspace、Dock、AreaLayout、
+    │                         SplitPane、WorkspaceModel/SettingsModel；可依赖 widgets，反之不可）
+    ├── nana-ui-widgets       高层控件与模型（Chart、DiagramView、GraphCanvas、ReorderList、
+    │                         ToastStack、虚拟列表/表/树与 GraphModel/Virtual* 模型）
+    ├── nana-ui-code-editor   代码编辑器、语法高亮、查找替换栏、Snippet 与 RichTextEditor
+    ├── nana-ui-runtime       保留树权威（UiWorld）、核心原语、迭代布局、输入路由、焦点、IME、
+    │                         无障碍 IR 与 __framework 内部钩子（对抽取的控件/壳层/编辑器零反向依赖）
+    ├── nana-ui-scene         绘制图权威（UiScene）与帧图（FramePlan）（仅依赖 core 与 scene-ir，
+    │                         对 nana-ui-runtime 与 WGPU 均零依赖）
+    ├── nana-ui-scene-ir      Runtime 与 Scene 共享的抽取、GPU 槽位与控件视觉 IR 合同
+    ├── nana-ui-charts        图表模型：ChartOption、刻度、布局、命中与 GPU 标记数组（仅依赖 nana-ui-core）
+    ├── nana-ui-diagram       Mermaid 图表：解析、布局与主题无关的矢量显示列表（依赖 nana-ui-core 与 nana-ui-charts）
+    ├── nana-ui-core          精简共享基础合同：Style Model、主题令牌、几何、Motion IR
+    ├── nana-ui-platform      平台中立窗口/剪贴板/fetch/统一 persist/材质与启动画面数据合同
+    ├── nana-path             纯 std 文件路径规范化、词法归一化与展示格式化（零外部依赖）
+    └── nana-window           原生窗口句柄、系统材质、标题栏拖拽、客户区 chrome、缩放与全屏
 
 文本引擎（产品唯一的排版权威）
     nana-text            文本 IR、稳定代际 ID、字体层（注册/代际/匹配/变体轴/覆盖率回退）、
                          整形（分段/BiDi/HarfRust/ShapeCache）、行布局（单行快路径/UAX #14 断行/
                          视觉重排/行盒度量/对齐/省略号/LayoutCache）与保留布局句柄（TextLayoutStore）。
-                         测量与绘制共用进程内唯一引擎（nana-ui/text_engine.rs）：
-                         nana_text.rs（NanaTextShaper）负责测量，scene_paint/text/ 负责绘制。
+                         测量与绘制共用进程内唯一引擎（nana-ui-headless::text_engine）：
+                         nana-ui-headless::nana_text（NanaTextShaper）负责测量，
+                         nana-ui-renderer::scene_paint::text 负责栅格化（raster feature）与绘制。
                          详见 [文本引擎](text-engine.md)
 
 图标目录（可选，独立构建，不在 workspace members 中）
@@ -43,15 +80,15 @@ nana-ui                  宿主适配器：run_runtime、控件再导出、Scene
                          应用直接引用常量，未引用图标由链接器剔除，不属于产品绘制核
 ```
 
-主线依赖单向流动：`nana-ui` 依赖 `nana-ui-scene` 与 `nana-ui-runtime`；`nana-ui-scene` 依赖 `nana-ui-runtime`（不依赖 `nana-ui-charts` 或 WGPU）；`nana-ui-runtime`（`charts`）、`nana-ui-diagram` 与 `nana-ui`（`charts`）引入仅构建在 `nana-ui-core` 之上的 `nana-ui-charts`。`nana-ui-runtime` 的 `rich-text` 控件族另外引入 `nana-ui-diagram`，Scene 只看到它录成的 `PaintRecording`。`nana-ui` 与 `nana-frame-exchange` 依赖 `nana-gpu`。`SceneWgpuPainter` 位于 `nana-ui` 内，建立在宿主的 `GpuContext` 之上，每一帧画进宿主的 `FrameContext`。
+主线依赖单向流动：`nana-ui` 是薄伞状门面，按 feature 转发至 `nana-ui-host-desktop`（`hosted`）、`nana-ui-renderer`（`gpu`）、`nana-ui-accesskit`（`accesskit-tree`）以及 `nana-ui-shell` / `nana-ui-widgets` / `nana-ui-code-editor` / `nana-ui-headless` / `nana-ui-runtime`。`nana-ui-scene` 仅依赖 `nana-ui-core` 与 `nana-ui-scene-ir`（零 `nana-ui-runtime` 与 WGPU 依赖）；`nana-ui-runtime` 通过 `CapabilityRegistry`、`TypeBehavior` 与 `#[doc(hidden)] __framework` 供上层注册能力，对 `nana-ui-code-editor`、`nana-ui-widgets` 与 `nana-ui-shell` 保持零反向依赖；`nana-ui-shell` 可依赖 `nana-ui-widgets`，绝不反向依赖；抽取出的控件、壳层与编辑器操作统一改为各自类型上的关联方法与短生命周期借用控制器（`*Bind`），`AppContext` 与 `UiWorld` 上不再保留任何控件/壳层/编辑器方法或扩展 trait。`nana-ui-renderer` 持有 `SceneWgpuPainter`、`SurfaceBootstrap`（桌面、移动与离屏宿主共用一套 WGPU 实例/适配器/设备/交换链/HDR 初始化）与 `RuntimeProgram` / `output` 边界，不含任何 `winit` 或 `nana-window` 依赖；`nana-ui-host-desktop` 则在 `nana-window` 与 `winit` 之上驱动桌面窗口，并通过 `nana-ui-headless::ProgramDriver` 与无头运行时共享同一套回合状态机。`nana-ui-widgets`（`charts`）、`nana-ui-diagram` 与 `nana-ui-renderer`（`charts`）引入仅构建在 `nana-ui-core` 之上的 `nana-ui-charts`；`nana-ui-widgets` 的 `rich-text` 族引入 `nana-ui-diagram`，Scene 只看到它录成的 `PaintRecording`。`nana-ui-renderer`、`nana-ui-host-desktop`、`nana-ui` 与 `nana-frame-exchange` 依赖 `nana-gpu`；`SceneWgpuPainter` 建立在宿主的 `GpuContext` 之上，每一帧画进宿主的 `FrameContext`。
 
 ### 无窗口输出与边界守护脚本
 
-操作系统窗口并非输出 API 的唯一语义根：Window 与无窗口 `PresentationDriver` 共用真实的 presentation 编排。普通 Window-only 直接画进 Surface；`RenderTargetPlanner` 在消费者或显示需求变化时缓存兼容分组，兼容 Window/外部消费方共享一次 canonical 渲染，仅最终 transfer 独立计数；像素密度、文本 AA、HDR 等不兼容需求明确分组。`ExternalSurface` 为无窗口、嵌套与无头消费方保留有界 GPU 槽位和真实提交租约：静态生产端跳过渲染和提交，消费方只采样已完成版本。整个路径仍只有一份 `UiWorld → UiScene` 和同设备 `SceneWgpuPainter`，产品不提供 CPU 回读 fallback（详见 [窗口外输出](output.md)）。
+操作系统窗口并非输出 API 的唯一语义根：Window 与无窗口 `PresentationDriver`（位于 `nana-ui-renderer::output`）共用真实的 presentation 编排。普通 Window-only 直接画进 Surface；`RenderTargetPlanner` 在消费者或显示需求变化时缓存兼容分组，兼容 Window/外部消费方共享一次 canonical 渲染，仅最终 transfer 独立计数；像素密度、文本 AA、HDR 等不兼容需求明确分组。`ExternalSurface` 为无窗口、嵌套与无头消费方保留有界 GPU 槽位和真实提交租约：静态生产端跳过渲染和提交，消费方只采样已完成版本。整个路径仍只有一份 `UiWorld → UiScene` 和同设备 `SceneWgpuPainter`，产品不提供 CPU 回读 fallback（详见 [窗口外输出](output.md)）。
 
 `scripts/check-engine-boundary.py` 在 CI 中静态守卫以下边界：
 
-1. **后端中立与 `wgpu` 签名隔离**：保持 `nana-ui-runtime` 与 `nana-ui-scene` 对图形后端中立；`nana-gpu`、`nana-frame-exchange`、`nana-ui`、`nana-ui-devtools` 的公开签名只有在 `wgpu-interop` feature 下才允许出现 `wgpu::*`；`nana_gpu::__framework` 仅供这些框架 crate 自身源码内部使用（详见 [实时画面](gpu.md#gpu-合同与-wgpu-逃生口)）。
+1. **后端中立与 `wgpu` 签名隔离**：保持 `nana-path`、`nana-ui-core`、`nana-ui-runtime`、`nana-ui-code-editor`、`nana-ui-widgets`、`nana-ui-shell`、`nana-ui-scene`、`nana-ui-scene-ir`、`nana-ui-accesskit` 与 `nana-ui-headless` 100% 脱离 `wgpu`、`nana-gpu`、`winit`、`nana-window`、`accesskit_*` 与 `nana-ui-css`；`nana-gpu`、`nana-frame-exchange`、`nana-ui-renderer`、`nana-ui`、`nana-ui-devtools` 的公开签名只有在 `wgpu-interop` feature 下才允许出现 `wgpu::*`；`nana_gpu::__framework` 仅供框架 crate 自身源码内部使用（详见 [实时画面](gpu.md#gpu-合同与-wgpu-逃生口)）。同时校验 `nana-ui-scene` 不依赖 `nana-ui-runtime`、`nana-ui-runtime` 不反向依赖三大控件/壳层/编辑器 crate、`nana-ui-widgets` 不依赖 `nana-ui-shell`，以及 `nana-ui-devtools --features headless-host` 依赖图中零 `winit`、零 `nana-window`。
 2. **排版词汇白名单**：`nana-text` 仅从 `nana-ui-core` 导入白名单内的排版与动态布局代价词汇（变体轴、字距、断行、对齐、方向、书写模式、行高、中日文标点挤压与 `dynamic_layout`）。
 3. **单一文本引擎**：`nana-ui-runtime` 的保留文本节点修订号、分级脏图及 `TextLayout` 句柄均以 `nana-text` 为唯一权威；`cosmic-text`、`cryoglyph` 与 `glyphon`（含改名 fork）已从 `Cargo.lock` 彻底移除，严禁任何工作区成员引入通向它们的非 dev 依赖边。
 
@@ -102,13 +139,13 @@ nana_ui::runtime → UiWorld → ExtractedNode → UiScene → SceneWgpuPainter
 | 跨线程帧槽池（`FrameExchange`） | 生产线程 | 窗口侧通过 `FrameInbox` / `FrameBinding` 采样；已声明的色彩空间元数据随租约（lease）传递，消费端不得将 PQ/HLG/P3 未经转换当作 sRGB 或 linear scRGB |
 | 业务状态、应用配置、区域与窗格**内容** | 应用 | 框架不持有业务路由或领域数据 |
 | 可选的窗口 / Dock 视图状态恢复 | `ViewStateStore` | 应用指定稳定的 scope / key |
-| 持久化落盘（`PersistenceCoordinator`） | 宿主后台线程合并写盘 | 程序经 `RuntimeProgramContext::store()` 拿到 `ProgramStore`：`flush` 仅请求尽快落盘而不阻塞等待，`clear` 仅清理应用命名空间而不触碰 `nana.*` 框架键；关闭时宿主执行至多 2 s 的有界最终 flush（超时记录 `persistence.flush_timed_out`） |
-| 保留树、样式、未滚动布局、命中、焦点、IME、无障碍 | `UiWorld`（`nana-ui-runtime`） | 唯一 UI 树权威 |
+| 持久化落盘（`PersistenceCoordinator`） | 宿主后台线程合并写盘（合同在 `nana-ui-platform::persist`） | 程序经 `RuntimeProgramContext::store()` 拿到 `ProgramStore`：`flush` 仅请求尽快落盘而不阻塞等待，`clear` 仅清理应用命名空间而不触碰 `nana.*` 框架键；关闭时宿主执行至多 2 s 的有界最终 flush（超时记录 `persistence.flush_timed_out`） |
+| 保留树、样式、未滚动布局、命中、焦点、IME、无障碍 | `UiWorld`（`nana-ui-runtime`） | 唯一 UI 树权威；AccessKit 树投影在 `nana-ui-accesskit`，桌面原生适配器包装在 `nana-ui-host-desktop` 的 `HostedAccessibility` |
 | Motion IR（曲线、时序、分类、求值、`PresentationStore`、`MotionDescriptor` 表） | `nana-ui-core::motion` | 内置控件动效、L3 过渡与 CSS 动效共用同一条时间线 |
-| 绘制图与合成层 | `UiScene`（`nana-ui-scene`） | `CompositorLayer` 持有呈现与 `CompositorMotionBinding`；`SceneWgpuPainter` 上传描述符存储缓冲与时间 uniform |
-| 系统材质与标题栏原生 chrome | `nana-window` | 失败返回实际生效结果或显式回退 |
-| Workspace 区域尺寸与折叠过渡 | `WorkspaceModel`（`nana-ui-core`） | `WorkspaceController` 仅做指针与时钟转换 |
-| Dock 停靠树 | Runtime `DockWorkspace` | `nana_ui::dock::*` 仅是宿主适配器 |
+| 绘制图与合成层 | `UiScene`（`nana-ui-scene`） | `CompositorLayer` 持有呈现与 `CompositorMotionBinding`；`SceneWgpuPainter`（`nana-ui-renderer`）上传描述符存储缓冲与时间 uniform |
+| 系统材质与标题栏原生 chrome | `nana-window`（及 `nana-ui-platform` 材质/启动画面数据合同） | 失败返回实际生效结果或显式回退 |
+| Workspace 区域尺寸与折叠过渡 | `WorkspaceModel`（`nana-ui-shell`） | `nana_ui::workspace::WorkspaceController` 仅做指针与时钟转换 |
+| Dock 停靠树 | `nana-ui-shell` `DockWorkspace` | `nana_ui::dock::*` 仅是宿主适配器 |
 
 ## 输入入口与宿主内容边界
 
@@ -117,37 +154,21 @@ Rust 声明式视图（`nana_ui::runtime` 构建器与 `view!`）和 `.vue` 方�
 - **单一组件注册 ABI**：内置控件与扩展控件共用同一份 `ComponentRegistry` 与 `register_component`。`ComponentSupport` 不是实例化 ABI。
 - **`BrowserView` 与 `WebSurface` 边界**：
   - `BrowserView` 是显式的宿主原生子视图例外：Runtime 节点仍拥有布局、无障碍、可见性与生命周期锚点，宿主负责创建并管理原生 `WKWebView` 子视图（当前仅支持 macOS，Windows 与 Linux 返回明确的 `Unsupported`，不创建占位浏览器）。它不等同于 `GpuTextureView`，不进 Runtime/Scene 离屏截图；遇到非矩形裁剪、透明度/滤镜组或被后续 Runtime 内容遮挡时，由宿主自动隐藏。
-  - 无头 `WebSurface` 是宿主内容生产者：页面不进入任何窗口视图树，捕获帧经应用的 sink 离开框架（平台实现在 `nana-window`，支持 macOS `WKWebView` 与 Windows WebView2，`nana-ui` 按请求对账实例）。
+  - 无头 `WebSurface` 是宿主内容生产者：页面不进入任何窗口视图树，捕获帧经应用的 sink 离开框架（平台实现在 `nana-window`，支持 macOS `WKWebView` 与 Windows WebView2，`nana-ui-host-desktop` 按请求对账实例）。
   - 盒模型对照工具 `tools/css-parity-webview` 独立于 workspace 之外，严禁链接进任何产品 crate。
 
 ## Cargo Feature 与编译边界
 
 `nana-ui` 默认不开启任何 feature（`default = []`）：打开桌面窗口必须显式启用 `hosted`（隐含 `gpu` 并仅拉起当前平台主图形后端）；需要全部跨平台标准后端时加 `wgpu-backends`，或直接启用 `full`。它绝不会创建第二套宿主或 GPU 所有者。
 
-控件族 feature 分为两类，并共同决定 `ComponentSupport::compiled`（完整对照表见 [应用 API](application-api.md)）：
+控件族 feature 按所属域划分并转发至 `nana-ui-widgets`、`nana-ui-shell`、`nana-ui-renderer` 与 `nana-ui-host-desktop`，并共同决定 `ComponentSupport::compiled`（完整对照表见 [应用 API](application-api.md)）：
 
-- 同步控制 `nana-ui-runtime` 与 `nana-ui-scene`：`calendar`、`charts`、`controls`、`graph-canvas`、`image-viewer`、`rich-text`。
-- 仅控制 `nana-ui-runtime`（及对应门面导出）：`area-layout`、`diff-view`、`dock`（同时带上门面宿主适配 `nana_ui::dock` 与 `runtime_dock_window_update`）、`paint-script`（`PaintPath::from_svg` 仍始终可用）、`property-grid`、`qr-code`、`terminal`、`timeline`。
+- 门面按需转发至 `nana-ui-widgets`（其中 `charts`、`rich-text` 同时转发至 `nana-ui-renderer`）：`calendar`、`charts`、`diagram`、`diff-view`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`reorder-list`（取代原 `controls`）、`rich-text`、`terminal`、`timeline`。
+- 门面按需转发至 `nana-ui-shell`（及桌面适配）：`area-layout`、`dock`（同时转发至 `nana-ui-host-desktop/dock` 与门面 `nana_ui::dock` / `runtime_dock_window_update`）。
 
-未启用的控件族及其专属依赖不参与编译，`nana_ui::runtime` 仅导出当前构建实际编入的控件；`components` 一次启用以上 14 族。`component-gallery` 是独立的示例 crate，其分类导航与演示状态不属于 `nana-ui` 的公共 API。
+未启用的控件族及其专属依赖不参与编译，`nana_ui::runtime` 仅导出当前构建实际编入的控件；`components` 一次启用以上全部可选控件族。`component-gallery` 是独立的示例 crate，其分类导航与演示状态不属于 `nana-ui` 的公共 API。
 
-控件族按实测编译成本与耦合边界划分，粒度停在能力岛，不为基础控件拆 feature。`Workspace`、`SplitPane` 与 Shell 始终编入：`assemble_desktop_shell` 自己创建 `Workspace`，拆开等于拆 Shell。`BrowserView` 只是 67 行的锚点声明，单独成族没有收益。`TerminalView` 的输入路由（键盘、指针、粘贴、IME）和 `TimelineEditor` 的删除按键只通过按 `StableNodeId` 传参或擦除后的能力回调到达，路由器不点名具体组件类型，关掉 `terminal` / `timeline` 时输入分发代码不需要条件编译。
+控件族按实测编译成本与耦合边界划分，粒度停在能力岛，不为基础控件拆 feature。`Workspace`、`SplitPane` 与 Shell 在启用 `nana-ui-shell` 时始终编入：`DesktopShell::assemble` 自己创建 `Workspace`，拆开等于拆 Shell。`BrowserView` 只是 67 行的锚点声明，单独成族没有收益。`TerminalView` 的输入路由（键盘、指针、粘贴、IME）和 `TimelineEditor` 的删除按键只通过按 `StableNodeId` 传参或 `CapabilityRegistry` 擦除后的能力回调到达，核心 `nana-ui-runtime` 路由器不点名具体组件类型，关掉 `terminal` / `timeline` 时输入分发代码不需要条件编译。
 
-实测 1（2026-11-25，macOS Apple Silicon，`dev` 配置，`CARGO_INCREMENTAL=0`、关闭 `sccache`，依赖已就绪，每次 `touch crates/nana-ui-runtime/src/lib.rs` 后只重编 `nana-ui-runtime` 这一个单元；三组交替 3 轮、读最小值）：
 
-| `nana-ui-runtime` 单元 | 全关（`--no-default-features`） | 7 个仅 runtime 族全开 | `components`（14 族全开） | 全关相对 `components` |
-| --- | --- | --- | --- | --- |
-| `cargo build` | 13.63 s | 13.50 s | 17.08 s | −20.2% |
-| `cargo check` | 7.03 s | 6.88 s | 7.71 s | −8.8% |
-
-> 说明：7 个仅 runtime 族（`area-layout`、`diff-view`、`dock`、`paint-script`、`property-grid`、`terminal`、`timeline`）共约 1.1 万行代码，与基线（约 17 万行）相比仅占单单元重编耗时的小部分，且受机器瞬时负载波动影响；而 `components` 同时拉入 `nana-ui-charts`、`nana-ui-diagram`、`pulldown-cmark`、`ratex-*`、`qrcode` 等可选依赖及 `rich-text` / `calendar` / `image-viewer` / `graph-canvas` / `controls` 代码，整体差值稳定在 ~20%。
-
-实测 2（2026-11-25，同机 `cargo build -p nana-ui --example application-counter --no-default-features --timings --locked`，各自使用全新独立 `target` 目录，`CARGO_INCREMENTAL=0`、关闭 `sccache`；全量构建期间系统 1 分钟 load 为 18–30，wall-clock 含并行调度波动，编译单元数与目标体积为确定值）：
-
-| 桌面应用配置（`application-counter`） | 全量编译单元数 | 产物目录体积 | 全量 `wall-clock` | `nana-ui-runtime` 单元 | 改动 `runtime` 后增量重编（4 单元） |
-| --- | --- | --- | --- | --- | --- |
-| 最小桌面（`hosted,bundled-fonts`） | 272 | 1.5 GiB | 64.05 s | 18.58 s | 21.95 s（`runtime` 15.84 s） |
-| 桌面 + 全部组件（`hosted,bundled-fonts,components`） | 340 | 1.8 GiB | 53.73 s | 21.15 s | 77.74 s（`runtime` 64.89 s） |
-| 桌面全量（`full`） | 399 | 2.0 GiB | 71.16 s | 21.79 s | 53.77 s（`runtime` 42.82 s） |
-
-相对 `full`（399 单元），最小桌面配置省去了 127 个编译单元（−31.8%），包括 `nana-ui-diagram`、`nana-ui-charts`、`pulldown-cmark`、`ratex-*`、`qrcode`、`usvg`/`resvg`/`tiny-skia`、`icu_datetime`/`icu_calendar`、`two-face`/`syntect`、`fancy-regex` 等可选依赖图；相对 `hosted,bundled-fonts,components`（340 单元）省去了 68 个编译单元（−20.0%）。复测时 `--features` 要作为两个独立参数传给 cargo（zsh 不做单词切分），并确认 `RUSTC_WRAPPER` 为空，否则 `sccache` 命中会把重编时间压到 2 s 以内。
+编译成本取决于目标平台、工具链、缓存与启用 feature；文档不固化某次机器上的秒数。哪些 feature 存在、启用后拉入哪些 crate，以 `Cargo.toml` 和 `scripts/check-component-features.py` 的隔离检查为准。

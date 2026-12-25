@@ -91,6 +91,27 @@ impl BoundsTree {
         self.set_value(index, Bounds::Empty);
     }
 
+    /// Apply many leaf changes. A dense batch shares the ancestor merges
+    /// instead of walking the root path once per sibling.
+    pub(super) fn set_many(&mut self, changes: &[(usize, Bounds)]) {
+        if changes.is_empty() {
+            return;
+        }
+        if changes.len().saturating_mul(8) < self.len {
+            for &(index, value) in changes {
+                self.set_value(index, value);
+            }
+            return;
+        }
+        for &(index, value) in changes {
+            assert!(index < self.len);
+            self.nodes[self.leaf + index] = value;
+        }
+        for at in (1..self.leaf).rev() {
+            self.nodes[at] = self.nodes[at * 2].merge(self.nodes[at * 2 + 1]);
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         matches!(self.nodes.get(1), None | Some(Bounds::Empty))
     }

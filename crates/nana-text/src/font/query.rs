@@ -6,6 +6,7 @@
 
 use crate::style::TextStyle;
 use nana_ui_core::FontVariationSetting;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -20,8 +21,9 @@ pub(crate) fn canonical_bits(value: f32) -> u32 {
 ///
 /// Which concrete families each one names is policy, owned by
 /// [`FallbackPolicy`](super::FallbackPolicy), not by this enum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum GenericFamily {
     Serif,
     SansSerif,
@@ -53,8 +55,9 @@ impl GenericFamily {
 }
 
 /// One entry of a family list.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum FamilyName {
     /// A concrete family, matched ASCII-case-insensitively against every name
     /// a face carries (typographic, legacy and localized).
@@ -69,7 +72,8 @@ impl FamilyName {
 }
 
 /// An ordered family preference list: `font-family: "Inter", sans-serif`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FamilyList(Vec<FamilyName>);
 
 impl FamilyList {
@@ -170,7 +174,8 @@ fn split_css_list(value: &str) -> Vec<CssEntry> {
 
 /// CSS `font-weight` on the 1..=1000 scale. Fractional, because a variable
 /// `wght` coordinate is.
-#[derive(Debug, Clone, Copy, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialOrd)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontWeight(pub f32);
 
 impl FontWeight {
@@ -215,7 +220,8 @@ impl Hash for FontWeight {
 }
 
 /// CSS `font-stretch` as a percentage of normal width (`wdth` units).
-#[derive(Debug, Clone, Copy, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialOrd)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontStretch(pub f32);
 
 impl FontStretch {
@@ -253,8 +259,9 @@ impl Hash for FontStretch {
 }
 
 /// CSS `font-style`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum FontStyle {
     #[default]
     Normal,
@@ -268,7 +275,8 @@ pub enum FontStyle {
 ///
 /// Only used as a fallback hint (`zh-Hant` picks traditional Han faces, `ja`
 /// Japanese ones); it is never validated against a registry.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct LanguageTag(Arc<str>);
 
 impl LanguageTag {
@@ -299,16 +307,17 @@ impl LanguageTag {
 /// Variation settings and features are deliberately absent: they pick
 /// coordinates *within* a face ([`FontInstance`](super::FontInstance)), not
 /// which face, with the one exception documented on [`Self::from_style`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct FontQuery {
     pub families: FamilyList,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub weight: FontWeight,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub stretch: FontStretch,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub style: FontStyle,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub language: Option<LanguageTag>,
 }
 

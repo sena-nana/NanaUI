@@ -2,6 +2,18 @@
 
 `avatar(size)` 创建一个圆形头像。`size` 是 `f32`，边长按逻辑像素。模板里的标签是 `<Avatar>`。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["Avatar"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 内部是 `Avatar::new("").size(size)`，资源一开始是空的。
@@ -76,4 +88,4 @@ avatar(32_f32).resource(photo).label("头像")
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

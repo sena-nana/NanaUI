@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use component_gallery::{GalleryMessage, GallerySection, GalleryState};
-use nana_ui::runtime::view::widget;
+use nana_ui::runtime::view::{WorkspaceElExt, widget};
 use nana_ui::runtime::{
     ContextMenu, ContextMenuItem, DocumentId, Dropdown, DropdownOption, LayoutViewport, LengthSpec,
     List, ListItem, NodeStyle, RuntimeDocument, ScrollAxes, ScrollView, SearchDropdown,

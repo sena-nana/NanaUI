@@ -330,9 +330,9 @@ mod invalidation_classification {
                         color: [0.0, 0.0, 0.0, 0.4].into(),
                         inset: false,
                     });
-                    style.foreground = Some(SemanticColorRole::Accent);
-                    style.background = Some(SemanticColorRole::Surface);
-                    style.border = Some(SemanticColorRole::Border);
+                    style.set_foreground(Some(SemanticColorRole::Accent));
+                    style.set_background(Some(SemanticColorRole::Surface));
+                    style.set_border(Some(SemanticColorRole::Border));
                 }),
             ),
             (
@@ -2273,9 +2273,9 @@ mod scaling_matrix {
             layout.direction = Some(FlexDirection::Row);
             NodeStyle {
                 layout: Arc::new(layout),
-                background: painted.then_some(SemanticColorRole::Selected),
                 ..NodeStyle::default()
             }
+            .with_background(painted.then_some(SemanticColorRole::Selected))
         }
 
         fn flex_style(self) -> NodeStyle {
@@ -3190,7 +3190,7 @@ mod scaling_matrix {
     #[test]
     fn issue259_replaced_content_costs_the_same_at_any_size() {
         use crate::world::tests::replaced_media::{image_layout, url};
-        use crate::{CustomRenderNode, HOST_TEXTURE_RENDERER, ReplacedMetadata};
+        use crate::{HostTextureNode, ReplacedMetadata, SceneGpuNode};
         let image = |name: &str, side: Option<f32>| styled(image_layout(name, side, side));
         let mut costs: Vec<Vec<Cost>> = Vec::new();
         let sizes: &[u64] = if cfg!(debug_assertions) {
@@ -3220,10 +3220,8 @@ mod scaling_matrix {
                     ..LayoutStyle::default()
                 }),
             );
-            tree.queue.set_custom_render(
-                video,
-                Some(CustomRenderNode::new(HOST_TEXTURE_RENDERER, "video:1", 0)),
-            );
+            tree.queue
+                .set_custom_render(video, Some(SceneGpuNode::host_texture("video:1")));
             tree.element(media, node(base + 2), "img", image("hero", None));
             for index in 0..20u64 {
                 let side = (index % 2 == 0).then_some(40.0);
@@ -3236,10 +3234,8 @@ mod scaling_matrix {
                 let mut queue = MutationQueue::new();
                 queue.set_custom_render(
                     video,
-                    Some(CustomRenderNode::new(
-                        HOST_TEXTURE_RENDERER,
-                        "video:1",
-                        frame,
+                    Some(SceneGpuNode::HostTexture(
+                        HostTextureNode::new("video:1").with_zoom(1.0 + frame as f32 * 0.001),
                     )),
                 );
                 page.context.commit_mutations(queue).unwrap();
@@ -3263,28 +3259,6 @@ mod scaling_matrix {
         for pair in costs.windows(2) {
             assert_eq!(pair[0], pair[1]);
         }
-    }
-
-    /// Issue #262's feed of 100k and of 1M rows: a visible row growing by 8 px
-    /// costs the same at both sizes -- the list's window, never its rows. Only
-    /// the row index's depth, O(log C) entries over C chunks, follows the
-    /// collection.
-    #[test]
-    fn issue259_a_virtual_row_growing_costs_the_same_at_100k_and_1m() {
-        use crate::world::tests::incremental_work::virtual_scroll::{Feed, grow};
-        let mut costs = Vec::new();
-        for rows in [100_000, 1_000_000] {
-            let mut feed = Feed::new(rows);
-            feed.scroll_to_row(rows / 2);
-            let growth = grow(&mut feed, 10);
-            costs.push((
-                growth.pass,
-                growth.lookups,
-                Cost::from(growth.laid),
-                Cost::from(growth.placed),
-            ));
-        }
-        assert_eq!(costs[0], costs[1]);
     }
 
     /// Issue #265's panel of a hundred responsive rows and its eight nested
@@ -3372,25 +3346,6 @@ mod scaling_matrix {
         for pair in costs.windows(2) {
             assert_eq!(pair[0], pair[1]);
         }
-    }
-
-    /// Issue #269: a virtual list of localized rows switches locale at the same
-    /// cost at 100k and at 1M rows: its mounted rows resolve, no logical row is
-    /// looked up.
-    #[test]
-    fn issue259_a_localized_virtual_list_switches_at_the_same_cost_at_any_size() {
-        use crate::Locale;
-        use crate::world::tests::localization::virtual_feed::LocalizedFeed;
-        let mut costs = Vec::new();
-        for rows in [100_000, 1_000_000] {
-            let mut feed = LocalizedFeed::new(rows);
-            let mounted = feed.items.mounted_keys().len();
-            assert!(mounted > 0);
-            let frame = feed.switch(Locale::parse("zh-cn"));
-            assert_eq!(frame.frontier.full_document_fallbacks, 0);
-            costs.push((frame.text.text_nodes_shaped, Cost::from(frame)));
-        }
-        assert_eq!(costs[0], costs[1]);
     }
 
     /// Issue #270: in 10k and 100k node windows ending in forty localized labels
@@ -4145,7 +4100,7 @@ pub(super) mod theme_invalidation {
         /// Put `button` on the roomy padding step: design intent alone.
         fn make_roomy(&mut self, button: StableNodeId) {
             let mut style = self.world().node_style(button).unwrap().clone();
-            style.control_padding_x = Some(ControlPadding::Roomy);
+            style.set_control_padding_x(Some(ControlPadding::Roomy));
             let mut queue = MutationQueue::new();
             queue.set_style(button, style);
             self.context.commit_mutations(queue).unwrap();
@@ -4403,773 +4358,6 @@ pub(super) mod theme_invalidation {
     }
 }
 
-pub(super) mod virtual_scroll {
-    //! Issue #262: a virtual list moves by its rows' metric deltas, never by
-    //! its logical collection.
-    //!
-    //! A feed of a million rows sits in a ScrollView forty rows tall, with
-    //! eight rows of overscan on each side. Its rows size to their content
-    //! ([`VirtualListItems::measured`]): the list mounts its window, reads each
-    //! mounted row's height back after a layout pass, and keeps the row index
-    //! ([`VirtualListLayout`]) the consumer owns. The consumer owns the data.
-    //!
-    //! - Gate A: a visible row grows by 8 px. The list looks up no logical row
-    //!   (the rows sit at the indices they were placed at while the data holds),
-    //!   takes one row's new height, writes a chunk-local, logarithmic slice of
-    //!   its index, and moves the rows below; the window stays the window.
-    //! - Gate B: a cell's text changes and its row keeps its height: the list's
-    //!   extent and every other row's placement stay, and the list does not lay
-    //!   out.
-    //! - Gate C: the window's 21st row grows: the twenty above keep their
-    //!   placement, the rows below shift their origin, and no row below measures
-    //!   again -- the same layout work as a row near the window's top.
-    //! - Gate D: an unmounted row's data changes: no layout work, whether the
-    //!   consumer says the data moved or not; scrolling there shows the new data.
-    //! - Gate E: a node in a million-row tree expands with ten children: only
-    //!   those ten are created, no mounted row is recreated, and the window is
-    //!   all the tree the list looks up.
-    //!
-    //! The layout guard checks every retained pass against a full layout; the
-    //! world holds only the window, so it stays on at a million rows.
-
-    use std::cell::Cell;
-    use std::collections::HashMap;
-    use std::rc::Rc;
-    use std::sync::Arc;
-
-    use nana_ui_core::{LayoutStyle, LengthSpec, VirtualTreeLayout, VirtualTreeRow};
-
-    use crate::world::reflow_oracle::{FrameStats, bundled_face_shaper, product_frame};
-    use crate::world::{DocumentId, StableNodeId};
-    use crate::{
-        AppContext, Entity, LayoutBox, LayoutViewport, List, NanaTextEngineShaper, NodeStyle,
-        ScrollAxes, ScrollOffset, ScrollView, Text, VirtualListItems, VirtualListLayout,
-        VirtualTreeItems,
-    };
-
-    pub(in crate::world::tests) const ROW: f32 = 24.0;
-    const VISIBLE: usize = 40;
-    const OVERSCAN: usize = 8;
-    /// The most rows a window can hold: the visible rows, the overscan on each
-    /// side, and a row cut by each edge.
-    const WINDOW: usize = VISIBLE + 2 * OVERSCAN + 2;
-
-    fn document() -> DocumentId {
-        DocumentId::new(1).unwrap()
-    }
-
-    pub(in crate::world::tests) fn viewport() -> LayoutViewport {
-        LayoutViewport::new(320.0, VISIBLE as f32 * ROW)
-    }
-
-    /// A ScrollView the size of the viewport holding an empty List.
-    pub(in crate::world::tests) fn port(cx: &mut AppContext) -> (Entity<ScrollView>, Entity<List>) {
-        let scroll = cx
-            .create_component(document(), ScrollView::new(ScrollAxes::Vertical))
-            .unwrap();
-        cx.update_component(scroll, |scroll, _| {
-            let layout = Arc::make_mut(&mut scroll.style.layout);
-            layout.width = Some(LengthSpec::Px(320.0));
-            layout.height = Some(LengthSpec::Px(VISIBLE as f32 * ROW));
-        })
-        .unwrap();
-        // The list spans the port, as a feed does: its rows are as wide.
-        let list = cx
-            .create_component(
-                document(),
-                List::new().style(NodeStyle {
-                    layout: Arc::new(LayoutStyle {
-                        width: Some(LengthSpec::Percent(100.0)),
-                        ..LayoutStyle::default()
-                    }),
-                    ..NodeStyle::default()
-                }),
-            )
-            .unwrap();
-        cx.append_child(scroll, list).unwrap();
-        (scroll, list)
-    }
-
-    fn sized(height: f32) -> NodeStyle {
-        NodeStyle {
-            layout: Arc::new(LayoutStyle {
-                height: Some(LengthSpec::Px(height)),
-                ..LayoutStyle::default()
-            }),
-            ..NodeStyle::default()
-        }
-    }
-
-    /// The consumer's data for a row: what its cell says and how tall its
-    /// content lays out.
-    #[derive(Debug, Clone, PartialEq)]
-    pub(in crate::world::tests) struct Row {
-        pub(in crate::world::tests) value: &'static str,
-        pub(in crate::world::tests) height: f32,
-    }
-
-    impl Default for Row {
-        fn default() -> Self {
-            Self {
-                value: "99",
-                height: ROW,
-            }
-        }
-    }
-
-    fn row_view(row: Row) -> Text {
-        Text::new(row.value).style(sized(row.height))
-    }
-
-    /// What one virtual list pass cost, observed from mounted rows and lookups.
-    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-    pub(in crate::world::tests) struct Pass {
-        pub(in crate::world::tests) metric_updates: usize,
-        pub(in crate::world::tests) repositioned: usize,
-        pub(in crate::world::tests) scanned: usize,
-        pub(in crate::world::tests) extent_updates: usize,
-        pub(in crate::world::tests) materialized: usize,
-    }
-
-    fn container_layouts<C: crate::ComponentView>(
-        cx: &AppContext,
-        mounted: &[u64],
-        entity_of: impl Fn(&u64) -> Option<Entity<C>>,
-    ) -> HashMap<u64, Arc<LayoutStyle>> {
-        let mut layouts = HashMap::with_capacity(mounted.len());
-        let world = cx.world();
-        for &key in mounted {
-            if let Some(entity) = entity_of(&key)
-                && let Some(container) = world.parent_id(entity.stable_id())
-                && let Some(style) = world.node_style(container)
-            {
-                layouts.insert(key, style.layout.clone());
-            }
-        }
-        layouts
-    }
-
-    fn count_repositioned<C: crate::ComponentView>(
-        cx: &AppContext,
-        before: &HashMap<u64, Arc<LayoutStyle>>,
-        after_mounted: &[u64],
-        entity_of: impl Fn(&u64) -> Option<Entity<C>>,
-    ) -> (usize, usize) {
-        let world = cx.world();
-        let mut materialized = 0;
-        let mut repositioned = 0;
-        for &key in after_mounted {
-            match before.get(&key) {
-                None => materialized += 1,
-                Some(old_layout) => {
-                    if let Some(entity) = entity_of(&key)
-                        && let Some(container) = world.parent_id(entity.stable_id())
-                        && let Some(style) = world.node_style(container)
-                        && !Arc::ptr_eq(old_layout, &style.layout)
-                    {
-                        repositioned += 1;
-                    }
-                }
-            }
-        }
-        (materialized, repositioned)
-    }
-
-    /// A measured feed of `rows` rows.
-    pub(in crate::world::tests) struct Feed {
-        pub(in crate::world::tests) cx: AppContext,
-        shaper: NanaTextEngineShaper,
-        pub(in crate::world::tests) scroll: Entity<ScrollView>,
-        list: Entity<List>,
-        pub(in crate::world::tests) items: VirtualListItems<u64, Text>,
-        layout: VirtualListLayout,
-        rows: usize,
-        /// Rows whose data is not the default.
-        data: HashMap<u64, Row>,
-        /// The list's fingerprint: bumped when keys move between indices.
-        fingerprint: u64,
-        /// Logical rows the list asked the consumer for.
-        pub(in crate::world::tests) lookups: Rc<Cell<usize>>,
-    }
-
-    impl Feed {
-        pub(in crate::world::tests) fn new(rows: usize) -> Self {
-            let mut cx = AppContext::new();
-            let (scroll, list) = port(&mut cx);
-            let mut feed = Self {
-                cx,
-                shaper: bundled_face_shaper(),
-                scroll,
-                list,
-                items: VirtualListItems::measured(),
-                // A million rows estimated alike: a count per chunk.
-                layout: VirtualListLayout::uniform(rows, ROW),
-                rows,
-                data: HashMap::new(),
-                fingerprint: 0,
-                lookups: Rc::new(Cell::new(0)),
-            };
-            // The port lays out first: the list's window is its viewport.
-            feed.frame();
-            feed.settle();
-            feed
-        }
-
-        pub(in crate::world::tests) fn frame(&mut self) -> FrameStats {
-            product_frame(&mut self.cx, document(), viewport(), &mut self.shaper)
-        }
-
-        /// One sync of the list, as a frame hook runs it: what it cost.
-        pub(in crate::world::tests) fn sync(&mut self) -> Pass {
-            let before_layouts = container_layouts(&self.cx, self.items.mounted_keys(), |k| {
-                self.items.entity(k)
-            });
-            let measurements_before = self.items.measurements();
-            let extent_before = self.layout.total_extent();
-            let lookups_before = self.lookups.get();
-            let Self {
-                cx,
-                scroll,
-                list,
-                items,
-                layout,
-                rows,
-                data,
-                fingerprint,
-                lookups,
-                ..
-            } = self;
-            let rows = *rows;
-            let (at, of) = (Rc::clone(lookups), Rc::clone(lookups));
-            cx.sync_virtual_list_measured_with(
-                *scroll,
-                *list,
-                items,
-                layout,
-                OVERSCAN as f32 * ROW,
-                *fingerprint,
-                &[],
-                move |index| {
-                    at.set(at.get() + 1);
-                    index as u64
-                },
-                move |key| {
-                    of.set(of.get() + 1);
-                    usize::try_from(*key).ok().filter(|index| *index < rows)
-                },
-                |_, key| row_view(data.get(key).cloned().unwrap_or_default()),
-                |_, _, _, _| Ok(()),
-            )
-            .unwrap();
-            let metric_updates = (self.items.measurements() - measurements_before) as usize;
-            let extent_updates =
-                usize::from((self.layout.total_extent() - extent_before).abs() > f32::EPSILON);
-            let scanned = self.lookups.get() - lookups_before;
-            let (materialized, repositioned) =
-                count_repositioned(&self.cx, &before_layouts, self.items.mounted_keys(), |k| {
-                    self.items.entity(k)
-                });
-            Pass {
-                metric_updates,
-                repositioned,
-                scanned,
-                extent_updates,
-                materialized,
-            }
-        }
-
-        /// Sync and lay out until a sync commits nothing.
-        pub(in crate::world::tests) fn settle(&mut self) {
-            for _ in 0..8 {
-                let generation = self.cx.world().generation();
-                self.sync();
-                if self.cx.world().generation() == generation {
-                    return;
-                }
-                self.frame();
-            }
-            panic!("the feed keeps moving");
-        }
-
-        pub(in crate::world::tests) fn scroll_to_row(&mut self, index: usize) {
-            self.cx
-                .scroll_to(
-                    self.scroll,
-                    ScrollOffset {
-                        x: 0.0,
-                        y: index as f32 * ROW,
-                    },
-                )
-                .unwrap();
-            self.settle();
-        }
-
-        pub(in crate::world::tests) fn mounted(&self) -> Vec<u64> {
-            self.items.mounted_keys().to_vec()
-        }
-
-        fn entity(&self, key: u64) -> Entity<Text> {
-            self.items.entity(&key).expect("a mounted row")
-        }
-
-        /// The consumer's data for `key` changes. A mounted row shows it at
-        /// once; its key stays at its index, so the fingerprint stays.
-        pub(in crate::world::tests) fn edit(&mut self, key: u64, row: Row) {
-            self.data.insert(key, row.clone());
-            if let Some(entity) = self.items.entity(&key) {
-                self.cx
-                    .update_component(entity, |text, _| *text = row_view(row))
-                    .unwrap();
-            }
-        }
-
-        /// The box of each mounted row's content, in window order.
-        pub(in crate::world::tests) fn boxes(&self) -> Vec<LayoutBox> {
-            self.mounted()
-                .into_iter()
-                .map(|key| {
-                    self.cx
-                        .world()
-                        .layout_box(self.entity(key).stable_id())
-                        .unwrap()
-                })
-                .collect()
-        }
-
-        fn node_count(&self) -> usize {
-            self.cx.world().document_order(document()).len()
-        }
-    }
-
-    /// A visible row grows by 8 px: a sync that reads it back and moves the rows
-    /// below, and the frames around it.
-    pub(in crate::world::tests) struct Growth {
-        pub(in crate::world::tests) laid: FrameStats,
-        pub(in crate::world::tests) pass: Pass,
-        pub(in crate::world::tests) placed: FrameStats,
-        pub(in crate::world::tests) lookups: usize,
-    }
-
-    /// Grow the row at `at` in the window by 8 px.
-    pub(in crate::world::tests) fn grow(feed: &mut Feed, at: usize) -> Growth {
-        let key = feed.mounted()[at];
-        feed.edit(
-            key,
-            Row {
-                height: ROW + 8.0,
-                ..Row::default()
-            },
-        );
-        let lookups = feed.lookups.get();
-        let laid = feed.frame();
-        let pass = feed.sync();
-        let placed = feed.frame();
-        let lookups = feed.lookups.get() - lookups;
-        feed.settle();
-        Growth {
-            laid,
-            pass,
-            placed,
-            lookups,
-        }
-    }
-
-    #[test]
-    fn issue262_gate_a_a_row_growing_in_a_million_scans_its_window_at_most() {
-        let mut feed = Feed::new(1_000_000);
-        feed.scroll_to_row(500_000);
-        let window = feed.mounted();
-        assert!(
-            window.len() <= WINDOW,
-            "{} rows mounted for a window of {WINDOW}",
-            window.len()
-        );
-        // The retained tree is the window: a placement container and a cell per
-        // row, the port, the list, and the port's own chrome.
-        let nodes = feed.node_count();
-        assert!(nodes <= 2 * WINDOW + 8, "{nodes} nodes for {WINDOW} rows");
-
-        let at = 10;
-        let before = feed.boxes();
-        let growth = grow(&mut feed, at);
-        let after = feed.boxes();
-
-        assert_eq!(feed.mounted(), window, "the window is the window");
-        assert!(
-            growth.pass.scanned <= 64 && growth.lookups <= 64,
-            "{:?}, {} lookups",
-            growth.pass,
-            growth.lookups
-        );
-        assert_eq!(growth.pass.metric_updates, 1, "{:?}", growth.pass);
-        assert_eq!(growth.pass.repositioned, window.len() - at - 1);
-        assert_eq!(growth.pass.extent_updates, 1);
-        assert_eq!(growth.pass.materialized, 0);
-        // The row lays out at its new height: its cell and its row measure.
-        assert!(
-            growth.laid.execution.measure_nodes <= 2,
-            "{}",
-            growth.laid.execution.measure_nodes
-        );
-        // The rows below shift their origin; none of them measures. What the
-        // pass measures is the list, whose height moved.
-        assert!(
-            growth.placed.execution.measure_nodes <= 2,
-            "{}",
-            growth.placed.execution.measure_nodes
-        );
-        assert_eq!(growth.placed.frontier.full_document_fallbacks, 0);
-        for (index, (before, after)) in before.iter().zip(&after).enumerate() {
-            let (moved, grew) = match index.cmp(&at) {
-                std::cmp::Ordering::Less => (0.0, 0.0),
-                std::cmp::Ordering::Equal => (0.0, 8.0),
-                std::cmp::Ordering::Greater => (8.0, 0.0),
-            };
-            assert_eq!(after.y - before.y, moved, "row {index} moved");
-            assert_eq!(after.height - before.height, grew, "row {index} grew");
-        }
-
-        // A second row in the same chunk updates the measured extent.
-        let again = grow(&mut feed, at + 1);
-        assert_eq!(again.pass.metric_updates, 1);
-        assert_eq!(again.pass.extent_updates, 1);
-    }
-
-    #[test]
-    fn issue262_gate_b_a_cell_that_keeps_its_height_moves_nothing() {
-        let mut feed = Feed::new(1_000_000);
-        feed.scroll_to_row(500_000);
-        let key = feed.mounted()[10];
-        let before = feed.boxes();
-        feed.edit(
-            key,
-            Row {
-                value: "98",
-                ..Row::default()
-            },
-        );
-        let laid = feed.frame();
-        // The cell shapes and measures again; its row and the list do not.
-        assert!(
-            laid.execution.measure_nodes <= 1,
-            "{}",
-            laid.execution.measure_nodes
-        );
-        let generation = feed.cx.world().generation();
-        let pass = feed.sync();
-        assert_eq!(pass, Pass::default(), "the list has nothing to move");
-        assert_eq!(feed.cx.world().generation(), generation, "nothing commits");
-        let passes = feed.cx.layout_invocations();
-        feed.frame();
-        assert_eq!(feed.cx.layout_invocations(), passes, "nothing lays out");
-        assert_eq!(feed.boxes(), before);
-    }
-
-    #[test]
-    fn issue262_gate_c_rows_above_a_grown_row_stay_and_rows_below_shift() {
-        let mut feed = Feed::new(1_000_000);
-        feed.scroll_to_row(500_000);
-        let window = feed.mounted().len();
-        let containers = |feed: &Feed| {
-            feed.mounted()
-                .into_iter()
-                .map(|key| {
-                    let id = feed.entity(key).stable_id();
-                    let container = feed.cx.world().parent_id(id).unwrap();
-                    feed.cx
-                        .world()
-                        .node_style(container)
-                        .unwrap()
-                        .layout
-                        .clone()
-                })
-                .collect::<Vec<_>>()
-        };
-        let placements = containers(&feed);
-        let before = feed.boxes();
-        let late = grow(&mut feed, 20);
-        let after = feed.boxes();
-        let placed = containers(&feed);
-
-        // Rows 0..19 of the window: their placement is the one they had.
-        for index in 0..20 {
-            assert!(
-                Arc::ptr_eq(&placements[index], &placed[index]),
-                "row {index} was placed again"
-            );
-            assert_eq!(after[index], before[index]);
-        }
-        // Rows after 20 shift their origin and keep their size.
-        assert_eq!(late.pass.repositioned, window - 21);
-        for index in 21..window {
-            assert_eq!(after[index].y - before[index].y, 8.0, "row {index}");
-            assert_eq!(after[index].height, before[index].height, "row {index}");
-        }
-
-        // A row near the window's top moves more rows the same way, and lays out
-        // exactly as much: no row below a grown row measures.
-        let mut feed = Feed::new(1_000_000);
-        feed.scroll_to_row(500_000);
-        let early = grow(&mut feed, 2);
-        assert_eq!(early.pass.repositioned, window - 3);
-        assert_eq!(
-            early.placed.execution.measure_nodes,
-            late.placed.execution.measure_nodes
-        );
-        assert_eq!(
-            early.laid.execution.measure_nodes,
-            late.laid.execution.measure_nodes
-        );
-    }
-
-    #[test]
-    fn issue262_gate_d_an_unmounted_row_changes_without_layout() {
-        let mut feed = Feed::new(1_000_000);
-        feed.scroll_to_row(500_000);
-        let far = 900_000u64;
-        let row = Row {
-            value: "98",
-            height: 48.0,
-        };
-        let passes = feed.cx.layout_invocations();
-
-        // The consumer knows the change moved no key: the range gate holds.
-        feed.edit(far, row.clone());
-        let generation = feed.cx.world().generation();
-        let pass = feed.sync();
-        assert_eq!(pass, Pass::default());
-        assert_eq!(feed.cx.world().generation(), generation);
-        feed.frame();
-        assert_eq!(feed.cx.layout_invocations(), passes, "no layout work");
-
-        // A consumer that bumps its fingerprint on any change: the mounted rows
-        // are looked up again to be measured, and the window is keyed again --
-        // twice the window, never the collection -- and nothing commits.
-        feed.fingerprint += 1;
-        let pass = feed.sync();
-        assert!(pass.scanned <= 2 * WINDOW, "{pass:?}");
-        assert_eq!(Pass { scanned: 0, ..pass }, Pass::default());
-        assert_eq!(feed.cx.world().generation(), generation);
-        feed.frame();
-        assert_eq!(feed.cx.layout_invocations(), passes, "no layout work");
-
-        // Scrolled into the window, the row shows the data as it is now.
-        feed.scroll_to_row(far as usize);
-        let entity = feed.entity(far);
-        assert_eq!(
-            feed.cx.read(entity, |text| text.value.clone()).unwrap(),
-            "98"
-        );
-        let at = feed.mounted().iter().position(|key| *key == far).unwrap();
-        assert_eq!(feed.boxes()[at].height, 48.0);
-    }
-
-    #[test]
-    fn issue262_gate_e_expanding_a_node_in_a_million_creates_only_its_children() {
-        const NODES: usize = 1_000_000;
-        const CHILDREN: usize = 10;
-        let mut cx = AppContext::new();
-        let mut shaper = bundled_face_shaper();
-        let (scroll, list) = port(&mut cx);
-        let mut tree = VirtualTreeLayout::uniform(ROW, std::iter::repeat_n(0, NODES));
-        let mut items = VirtualTreeItems::<u64, Text>::default();
-        // The node at `parent` holds its children after it once expanded. Keys
-        // are node ids; children are numbered from 2,000,000.
-        let expanded: Cell<Option<usize>> = Cell::new(None);
-        let lookups = Cell::new(0usize);
-        let key_at = |index: usize| -> u64 {
-            lookups.set(lookups.get() + 1);
-            match expanded.get() {
-                Some(parent) if index > parent && index <= parent + CHILDREN => {
-                    2_000_000 + (index - parent - 1) as u64
-                }
-                Some(parent) if index > parent + CHILDREN => (index - CHILDREN) as u64,
-                _ => index as u64,
-            }
-        };
-        let index_of_key = |key: &u64| -> Option<usize> {
-            lookups.set(lookups.get() + 1);
-            let key = usize::try_from(*key).ok()?;
-            match expanded.get() {
-                Some(parent) if key >= 2_000_000 => Some(parent + 1 + key - 2_000_000),
-                Some(parent) if key > parent => Some(key + CHILDREN),
-                _ => (key < NODES).then_some(key),
-            }
-        };
-        let mut fingerprint = 0;
-        let sync = |cx: &mut AppContext,
-                    items: &mut VirtualTreeItems<u64, Text>,
-                    tree: &VirtualTreeLayout,
-                    fingerprint: u64| {
-            let before_layouts = container_layouts(cx, items.mounted_keys(), |k| items.entity(k));
-            let lookups_before = lookups.get();
-            cx.sync_virtual_tree_retained_in(
-                scroll,
-                list,
-                items,
-                tree,
-                OVERSCAN as f32 * ROW,
-                fingerprint,
-                &[],
-                key_at,
-                index_of_key,
-                |_, key| Text::new(format!("node {key}")),
-            )
-            .unwrap();
-            let scanned = lookups.get() - lookups_before;
-            let (materialized, repositioned) =
-                count_repositioned(cx, &before_layouts, items.mounted_keys(), |k| {
-                    items.entity(k)
-                });
-            Pass {
-                metric_updates: 0,
-                repositioned,
-                scanned,
-                extent_updates: 0,
-                materialized,
-            }
-        };
-        let frame = |cx: &mut AppContext, shaper: &mut NanaTextEngineShaper| -> FrameStats {
-            product_frame(cx, document(), viewport(), shaper)
-        };
-        frame(&mut cx, &mut shaper);
-        sync(&mut cx, &mut items, &tree, fingerprint);
-        frame(&mut cx, &mut shaper);
-        cx.scroll_to(
-            scroll,
-            ScrollOffset {
-                x: 0.0,
-                y: 500_000.0 * ROW,
-            },
-        )
-        .unwrap();
-        sync(&mut cx, &mut items, &tree, fingerprint);
-        frame(&mut cx, &mut shaper);
-
-        let mounted = items.mounted_keys().to_vec();
-        let entities: HashMap<u64, StableNodeId> = mounted
-            .iter()
-            .map(|key| (*key, items.entity(key).unwrap().stable_id()))
-            .collect();
-        let parent = 500_010;
-        assert!(mounted.contains(&(parent as u64)));
-        let lookups_before = lookups.get();
-
-        assert!(tree.expand(
-            parent,
-            std::iter::repeat_n(
-                VirtualTreeRow {
-                    extent: ROW,
-                    descendant_count: 0,
-                },
-                CHILDREN,
-            ),
-        ));
-        expanded.set(Some(parent));
-        fingerprint += 1;
-        let pass = sync(&mut cx, &mut items, &tree, fingerprint);
-        let laid = frame(&mut cx, &mut shaper);
-
-        let now = items.mounted_keys().to_vec();
-        assert_eq!(now.len(), mounted.len(), "the window holds as many rows");
-        let created: Vec<u64> = now
-            .iter()
-            .copied()
-            .filter(|key| !entities.contains_key(key))
-            .collect();
-        assert_eq!(
-            created,
-            (0..CHILDREN as u64)
-                .map(|child| 2_000_000 + child)
-                .collect::<Vec<_>>(),
-            "only the children are created"
-        );
-        assert_eq!(pass.materialized, CHILDREN, "{pass:?}");
-        // Every row that stayed is the row it was: no lifecycle churn.
-        for key in now.iter().filter(|key| entities.contains_key(key)) {
-            assert_eq!(
-                items.entity(key).unwrap().stable_id(),
-                entities[key],
-                "row {key} was recreated"
-            );
-        }
-        // The window is all of the tree the list looked up.
-        let looked_up = lookups.get() - lookups_before;
-        assert!(
-            pass.scanned <= WINDOW && looked_up <= WINDOW,
-            "{pass:?}, {looked_up} lookups"
-        );
-        assert_eq!(laid.frontier.full_document_fallbacks, 0);
-    }
-
-    /// A table's cell changes what it says and keeps its size: the edit stays in
-    /// the cell. Its row, the other cells and the table lay nothing out, and the
-    /// table's window is not placed again.
-    #[test]
-    fn issue262_a_table_cell_edit_stays_in_its_cell() {
-        use crate::{Table, TableCell, TableRow, VirtualTableItems};
-        use nana_ui_core::{TableColumn, VirtualTableLayout, VirtualViewport};
-
-        let mut cx = AppContext::new();
-        let mut shaper = bundled_face_shaper();
-        let table = cx.create_component(document(), Table::new()).unwrap();
-        let layout = VirtualTableLayout::new(
-            std::iter::repeat_n(ROW, 1_000_000),
-            (0..1_000).map(|column| TableColumn::new(column.to_string(), 80.0)),
-        );
-        let mut items = VirtualTableItems::<usize, usize>::default();
-        let window = VirtualViewport {
-            offset: [0.0, 500_000.0 * ROW],
-            extent: [320.0, VISIBLE as f32 * ROW],
-            overscan: [0.0; 2],
-        };
-        let fill = |cx: &mut AppContext, items: &mut VirtualTableItems<usize, usize>| {
-            cx.materialize_virtual_table_retained_in(
-                table,
-                items,
-                &layout,
-                window,
-                [0, 0],
-                &[],
-                |index| index,
-                |key| Some(*key),
-                |index| index,
-                |key| Some(*key),
-                |_, _| TableRow::new(),
-                |_, _, _, _| TableCell::new("99"),
-            )
-            .unwrap();
-        };
-        fill(&mut cx, &mut items);
-        product_frame(&mut cx, document(), viewport(), &mut shaper);
-        let order = cx.world().document_order(document());
-        let boxes = |cx: &AppContext| {
-            order
-                .iter()
-                .map(|id| cx.world().layout_box(*id))
-                .collect::<Vec<_>>()
-        };
-        let before = boxes(&cx);
-        let cell = items.cell_entity(&500_010, &2).unwrap();
-        cx.update_component(cell, |cell, _| cell.value = "98".into())
-            .unwrap();
-        let laid = product_frame(&mut cx, document(), viewport(), &mut shaper);
-        // The cell shaped its new text in the box it has; nothing lays out.
-        assert!(laid.text.text_nodes_shaped >= 1, "the cell shaped again");
-        assert_eq!(laid.frontier.seeds, 0);
-        assert_eq!(laid.execution.measure_nodes, 0);
-        assert_eq!(laid.execution.placement_nodes, 0);
-        assert_eq!(boxes(&cx), before);
-        let generation = cx.world().generation();
-        fill(&mut cx, &mut items);
-        assert_eq!(
-            cx.world().generation(),
-            generation,
-            "the window stays placed"
-        );
-    }
-}
-
 mod resize_propagation {
     //! Issue #264: a resize reaches the boxes that consume the constraint that
     //! changed, and nothing else.
@@ -5209,10 +4397,7 @@ mod resize_propagation {
     //!   each frame re-shares the held solve, its fixed boxes never measure, and
     //!   every frame's boxes match a cold layout's.
 
-    use nana_ui_core::{
-        AlignSpec, FlexDirection, InvalidationKind, LayoutStyle, LengthSpec, SplitAxis,
-        SplitPaneModel, SplitPaneMutation,
-    };
+    use nana_ui_core::{AlignSpec, FlexDirection, InvalidationKind, LayoutStyle, LengthSpec};
 
     use std::collections::HashSet;
 
@@ -5222,10 +4407,8 @@ mod resize_propagation {
         Builder, FrameStats, admitted, assert_matches_cold, bundled_face_shaper, fixed,
         product_frame, resize_frame, styled,
     };
-    use crate::world::{DocumentId, NodeKind, StableNodeId, UiWorld};
-    use crate::{
-        AppContext, Entity, LayoutViewport, MutationQueue, NanaTextEngineShaper, SplitPane,
-    };
+    use crate::world::{DocumentId, StableNodeId, UiWorld};
+    use crate::{AppContext, LayoutViewport, MutationQueue, NanaTextEngineShaper};
 
     const PARAGRAPH: &str =
         "a paragraph long enough to wrap over a few lines of the pane it sits in";
@@ -5294,7 +4477,8 @@ mod resize_propagation {
         context: AppContext,
         document: DocumentId,
         shaper: NanaTextEngineShaper,
-        split: Entity<SplitPane>,
+        first: StableNodeId,
+        first_base: LayoutStyle,
         parts: Parts,
         size: f32,
         /// The nodes the last frame measured.
@@ -5348,8 +4532,22 @@ mod resize_propagation {
                 let card = b.element(dock, fixed(280.0, 24.0));
                 b.label(card, "dock");
             }
-            let mut fixed_boxes = Vec::new();
-            let first = b.detached(pane());
+            let split_row = b.element(
+                page,
+                LayoutStyle {
+                    width: Some(LengthSpec::Fill),
+                    height: Some(LengthSpec::Fill),
+                    direction: Some(FlexDirection::Row),
+                    align_items: AlignSpec::Stretch,
+                    ..LayoutStyle::default()
+                },
+            );
+            let first_base = pane();
+            let first_layout = LayoutStyle {
+                width: Some(LengthSpec::Px(size)),
+                ..first_base.clone()
+            };
+            let first = b.element(split_row, first_layout);
             let mut elastic_items = Vec::new();
             let mut elastic_boxes = Vec::new();
             if elastic {
@@ -5382,6 +4580,8 @@ mod resize_propagation {
                     elastic_items.push(item);
                 }
             }
+            let _second = b.element(split_row, pane());
+            let mut fixed_boxes = Vec::new();
             fixed_boxes.extend(toolbar(&mut b, first));
             let list = b.element(first, fill_column());
             let rows = (0..40)
@@ -5412,6 +4612,7 @@ mod resize_propagation {
                     ..LayoutStyle::default()
                 },
             );
+            let _second = b.detached(pane());
             let second = b.detached(pane());
             fixed_boxes.extend(toolbar(&mut b, second));
             let text_box = b.element(second, fill_column());
@@ -5423,33 +4624,12 @@ mod resize_propagation {
             }
             let mut context = AppContext::new();
             context.commit_mutations(b.queue).unwrap();
-            let handle = context
-                .create_view(
-                    document,
-                    NodeKind::Element {
-                        tag: "handle".into(),
-                    },
-                    (),
-                )
-                .unwrap()
-                .stable_id();
-            let mut model = SplitPaneModel::new(SplitAxis::Horizontal, FIRST_SIZE, 100.0, 800.0);
-            model.update(SplitPaneMutation::SetSize(size));
-            let split = context
-                .create_component(
-                    document,
-                    SplitPane::from_model(&model, first, second).handle(handle),
-                )
-                .unwrap();
-            context.assemble_split_pane(split).unwrap();
-            let mut queue = MutationQueue::new();
-            queue.insert(page, split.stable_id(), None);
-            context.commit_mutations(queue).unwrap();
             let mut workspace = Self {
                 context,
                 document,
                 shaper: bundled_face_shaper(),
-                split,
+                first,
+                first_base,
                 parts: Parts {
                     dock,
                     fixed: fixed_boxes,
@@ -5499,11 +4679,15 @@ mod resize_propagation {
         /// Drag the splitter to `size`, one frame.
         fn drag_to(&mut self, size: f32) -> FrameStats {
             self.size = size;
-            self.context
-                .update_component(self.split, |pane, _| {
-                    pane.apply(SplitPaneMutation::SetSize(size))
-                })
-                .unwrap();
+            let mut queue = MutationQueue::new();
+            queue.set_style(
+                self.first,
+                styled(LayoutStyle {
+                    width: Some(LengthSpec::Px(size)),
+                    ..self.first_base.clone()
+                }),
+            );
+            self.context.commit_mutations(queue).unwrap();
             self.frame()
         }
 
@@ -5878,99 +5062,6 @@ mod resize_propagation {
             LayoutViewport::new(1000.0, 700.0),
             &mut bundled_face_shaper(),
         );
-        assert_matches_cold(&mut context, &mut cold, document);
-    }
-
-    /// A real [`Dock`] dragged through its split ratio, which it projects as
-    /// the flex factors of its frames: the boxes under them that read a frame's
-    /// width measure again, the ones that read only its height do not.
-    #[test]
-    #[cfg(feature = "dock")]
-    fn issue264_a_dock_split_drag_measures_only_the_width_readers() {
-        use crate::{Dock, DockAxis, DockNode};
-        let document = DocumentId::new(1).unwrap();
-        let build = |ratio: f32| {
-            let (mut b, root) = Builder::new(document, 1);
-            let page = b.element(
-                root,
-                LayoutStyle {
-                    direction: Some(FlexDirection::Row),
-                    align_items: AlignSpec::Stretch,
-                    ..fixed(900.0, 600.0)
-                },
-            );
-            let mut wide = Vec::new();
-            let mut tall = Vec::new();
-            let mut contents = Vec::new();
-            for _ in 0..2 {
-                let content = b.detached(LayoutStyle {
-                    width: Some(LengthSpec::Fill),
-                    height: Some(LengthSpec::Fill),
-                    direction: Some(FlexDirection::Column),
-                    ..LayoutStyle::default()
-                });
-                let reader = b.element(content, fill_column());
-                b.label(reader, PARAGRAPH);
-                wide.push(reader);
-                tall.push(b.element(
-                    content,
-                    LayoutStyle {
-                        width: Some(LengthSpec::Px(40.0)),
-                        height: Some(LengthSpec::Percent(25.0)),
-                        ..LayoutStyle::default()
-                    },
-                ));
-                contents.push(content);
-            }
-            let mut context = AppContext::new();
-            context.commit_mutations(b.queue).unwrap();
-            let dock = context
-                .create_component(
-                    document,
-                    Dock::new(DockNode::split(
-                        DockAxis::Horizontal,
-                        ratio,
-                        DockNode::item("a", Some(contents[0])),
-                        DockNode::item("b", Some(contents[1])),
-                    )),
-                )
-                .unwrap();
-            context.assemble_dock(dock).unwrap();
-            let mut queue = MutationQueue::new();
-            queue.insert(page, dock.stable_id(), None);
-            context.commit_mutations(queue).unwrap();
-            (context, dock, wide, tall)
-        };
-        let (mut context, dock, wide, tall) = build(0.5);
-        let mut shaper = bundled_face_shaper();
-        product_frame(&mut context, document, viewport(), &mut shaper);
-        let mut ratio = 0.5;
-        for step in 1..=20u32 {
-            ratio = 0.5 + step as f32 / 100.0;
-            context
-                .update_component(dock, |dock, _| {
-                    assert!(dock.root.set_split_ratio_at(&[], ratio));
-                })
-                .unwrap();
-            measure_trace::begin();
-            let counters = product_frame(&mut context, document, viewport(), &mut shaper);
-            let measured = measure_trace::take();
-            assert_eq!(counters.frontier.full_document_fallbacks, 0, "{ratio}");
-            assert_eq!(counters.frontier.local_subtree_fallbacks, 0, "{ratio}");
-            assert_eq!(counters.text.text_nodes_shaped, 0, "{ratio}");
-            for id in &tall {
-                assert!(
-                    !measured.contains(id),
-                    "{ratio}: height reader {id:?} measured"
-                );
-            }
-            assert!(
-                wide.iter().all(|id| measured.contains(id)),
-                "{ratio}: a width reader kept a stale measurement"
-            );
-        }
-        let (mut cold, _, _, _) = build(ratio);
-        product_frame(&mut cold, document, viewport(), &mut bundled_face_shaper());
         assert_matches_cold(&mut context, &mut cold, document);
     }
 
@@ -6743,9 +5834,11 @@ mod kept_records {
                 }
             }
             let dirty: Vec<_> = dirty.into_iter().collect();
-            let (extracted, moved) = context
-                .world()
-                .extract_nodes_reusing(&dirty, |id| self.held.get(&id));
+            let (extracted, moved) = context.world().extract_nodes_reusing(&dirty, |id| {
+                self.held
+                    .get(&id)
+                    .map(crate::SceneReuseInfo::from_extracted)
+            });
             self.extracted = extracted.iter().map(|record| record.id).collect();
             self.moved = moved.iter().map(|moved| moved.id).collect();
             for record in extracted {

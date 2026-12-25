@@ -2,6 +2,19 @@
 
 `column()` is a vertically arranged `Stack`. The template tag is `<Column>`. For horizontal arrangement use `row()` or `<Row>`; the properties are the same and are not repeated here.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["Column"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 Spacing is `.gap(…)` in logical pixels; it accepts any `Px`, integer or `f32`. Writing `gap=8` in a template expands to `.gap(8_f32)` with the type suffix.
@@ -32,7 +45,7 @@ column().gap(8).children((
 
 ## Child nodes
 
-There are two ways to place child nodes. With a fixed count, use `.children((a, b))`. When you need to write `if`, `for` or `let` while building, use `.with(|c| c.add(…))`. For a list that follows data use `each`, see [Writing views](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view.md).
+There are two ways to place child nodes. With a fixed count, use `.children((a, b))`. When you need to write `if`, `for` or `let` while building, use `.with(|c| c.add(…))`. For a list that follows data use `each`, see [Writing views](/guide/essentials/view).
 
 `.with` runs once while building. An `if` in the block decides the structure of this mount. Later data changes do not rerun the block.
 
@@ -56,4 +69,4 @@ There are two ways to place child nodes. With a fixed count, use `.children((a, 
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Writing views](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Writing views](/guide/essentials/view) · [Controls](/reference/components)

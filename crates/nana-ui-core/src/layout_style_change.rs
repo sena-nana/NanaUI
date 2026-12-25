@@ -377,149 +377,69 @@ macro_rules! layout_style_fields {
     (@eq $left:expr, $right:expr, $eq:path) => { $eq($left, $right) };
 }
 
-layout_style_fields! {
-    top {
-        theme: NONE,
-        paint_colors: PAINT,
-        layout_isolation: FLOW_STRUCTURE,
-        direction: WRITING by same_direction,
-        dir: WRITING,
-        writing_mode: WRITING,
-        flex_reverse: FLOW_STRUCTURE,
-        order: FLOW_STRUCTURE,
-        flex_wrap: FLOW_STRUCTURE,
-        equal_wrap: FLOW_STRUCTURE,
-        display: FLOW_STRUCTURE,
-        box_sizing: SIZING_BOTH,
-        position: POSITION,
-        anchor: POSITION,
-        z_index: STACKING,
-        isolation: STACKING,
-        gap: SPACING,
-        row_gap: SPACING,
-        column_gap: SPACING,
-        padding: SPACING,
-        padding_top: SPACING,
-        padding_right: SPACING,
-        padding_bottom: SPACING,
-        padding_left: SPACING,
-        margin: SPACING,
-        margin_top: SPACING,
-        margin_right: SPACING,
-        margin_bottom: SPACING,
-        margin_left: SPACING,
-        offset_top: POSITION,
-        offset_right: POSITION,
-        offset_bottom: POSITION,
-        offset_left: POSITION,
-        width: WIDTH,
-        height: HEIGHT,
-        min_width: WIDTH,
-        max_width: WIDTH,
-        min_height: HEIGHT,
-        max_height: HEIGHT,
-        allow_shrink: SIZING_BOTH,
-        align_items: ALIGNMENT,
-        align_self: ALIGNMENT,
-        align_content: ALIGNMENT,
-        justify_content: ALIGNMENT,
-        justify_items: ALIGNMENT,
-        justify_self: ALIGNMENT,
-        flex_grow: FLEX_SIZING,
-        flex_shrink: FLEX_SIZING,
-        flex_basis: FLEX_SIZING,
-        adaptation: FLEX_SIZING,
-        overflow_x: SCROLL,
-        overflow_y: SCROLL,
-        text_overflow_ellipsis: TEXT_LAYOUT,
-        pointer_events: INTERACTION,
-        hit_test: INTERACTION,
-        inert: INERT,
-        cursor: CURSOR,
-        user_select: CURSOR,
-        white_space: TEXT_LAYOUT,
-        aspect_ratio: SIZING_BOTH,
-        text_align: TEXT_LAYOUT,
-        font_size: FONT,
-        font_weight: FONT,
-        font_italic: TEXT_LAYOUT,
-        line_height: FONT,
-        hidden: VISIBILITY,
-        paint: PAINT,
-        opacity: PAINT,
-        border_radius: PAINT,
-        border_width: BORDER_GEOMETRY,
-        border_style: BORDER_STYLE,
-    }
-    shared transforms: TransformStyle {
-        transform => transforms_transform: TRANSFORM,
-        transform_3d => transforms_transform_3d: TRANSFORM,
-        origin => transforms_origin: TRANSFORM,
-        css_perspective => transforms_css_perspective: TRANSFORM,
-        perspective_origin => transforms_perspective_origin: TRANSFORM,
-        preserve_3d => transforms_preserve_3d: TRANSFORM,
-        backface_visibility => transforms_backface_visibility: TRANSFORM,
-        transform_box => transforms_transform_box: TRANSFORM,
-    }
-    shared logical_edges: LogicalBoxEdges {
-        padding => logical_padding: SPACING,
-        margin => logical_margin: SPACING,
-        inset => logical_inset: POSITION,
-    }
-    shared text_ext: TextStyleExt {
-        font_family => text_ext_font_family: FONT,
-        letter_spacing => text_ext_letter_spacing: FONT,
-        line_clamp => text_ext_line_clamp: TEXT_LAYOUT,
-        word_break => text_ext_word_break: TEXT_LAYOUT,
-        overflow_wrap => text_ext_overflow_wrap: TEXT_LAYOUT,
-        text_decoration => text_ext_text_decoration: PAINT,
-        text_emphasis_style => text_ext_text_emphasis_style: TEXT_LAYOUT,
-        text_emphasis_position => text_ext_text_emphasis_position: TEXT_LAYOUT,
-        text_emphasis_color => text_ext_text_emphasis_color: PAINT,
-        font_features => text_ext_font_features: FONT,
-        font_variation_settings => text_ext_font_variation_settings: FONT,
-        font_kerning => text_ext_font_kerning: FONT,
-        line_break => text_ext_line_break: TEXT_LAYOUT,
-        hyphens => text_ext_hyphens: TEXT_LAYOUT,
-        text_typography => text_ext_text_typography: TEXT_LAYOUT,
-        text_orientation => text_ext_text_orientation: WRITING,
-        dominant_baseline => text_ext_dominant_baseline: ALIGNMENT,
-        vertical_align => text_ext_vertical_align: ALIGNMENT,
-        placeholder_color => text_ext_placeholder_color: PAINT,
-        placeholder_opacity => text_ext_placeholder_opacity: PAINT,
-    }
-    shared grid: GridStyle {
-        columns => grid_columns: GRID,
-        rows => grid_rows: GRID,
-        columns_unsupported => grid_columns_unsupported: GRID,
-        rows_unsupported => grid_rows_unsupported: GRID,
-        auto_columns => grid_auto_columns: GRID,
-        auto_rows => grid_auto_rows: GRID,
-        auto_flow => grid_auto_flow: GRID,
-        columns_repeat => grid_columns_repeat: GRID,
-        rows_repeat => grid_rows_repeat: GRID,
-        columns_subgrid => grid_columns_subgrid: GRID,
-        rows_subgrid => grid_rows_subgrid: GRID,
-        placement => grid_placement: GRID,
-        template_areas => grid_template_areas: GRID,
-        column_line_names => grid_column_line_names: GRID,
-        row_line_names => grid_row_line_names: GRID,
-    }
-    shared border_sides: BorderSides {
-        top_width => border_top_width: BORDER_GEOMETRY,
-        right_width => border_right_width: BORDER_GEOMETRY,
-        bottom_width => border_bottom_width: BORDER_GEOMETRY,
-        left_width => border_left_width: BORDER_GEOMETRY,
-        top_style => border_top_style: BORDER_STYLE,
-        right_style => border_right_style: BORDER_STYLE,
-        bottom_style => border_bottom_style: BORDER_STYLE,
-        left_style => border_left_style: BORDER_STYLE,
-    }
-    shared container: ContainerStyle {
-        container_type => container_type: CONTAINER,
-        container_name => container_name: CONTAINER,
-    }
+macro_rules! gen_layout_style_fields {
+    (
+        @acc [$($top_acc:tt)*] [$($shared_acc:tt)*];
+    ) => {
+        layout_style_fields! {
+            top {
+                $($top_acc)*
+            }
+            $($shared_acc)*
+        }
+    };
+    (
+        @acc [$($top_acc:tt)*] [$($shared_acc:tt)*];
+        group $group:ident : $group_ty:ident, opaque($top_kind:ident) {
+            fields { $($gf:tt)* }
+            nested { $($gn:tt)* }
+        }
+        $($rest:tt)*
+    ) => {
+        gen_layout_style_fields! {
+            @acc [$($top_acc)* $group: $top_kind,] [$($shared_acc)*];
+            $($rest)*
+        }
+    };
+    (
+        @acc [$($top_acc:tt)*] [$($shared_acc:tt)*];
+        group $group:ident : $group_ty:ident, expand($ignored:ident) {
+            fields {
+                $([$g_var:ident => $g_field:ident : $g_ty:ty, ($gcvar:ident : $gckind:ident $(by $gceq:path)?), $g_sample:expr]),* $(,)?
+            }
+            nested {
+                $(
+                    $sub:ident : $sub_kind:ident $sub_ty:ty, ($scvar:ident : $sckind:ident) {
+                        $($sf:tt)*
+                    }
+                )*
+            }
+        }
+        $($rest:tt)*
+    ) => {
+        gen_layout_style_fields! {
+            @acc [$($top_acc)*] [
+                $($shared_acc)*
+                shared $group: $group_ty {
+                    $($g_field => $gcvar: $gckind $(by $gceq)?,)*
+                    $($sub => $scvar: $sckind,)*
+                }
+            ];
+            $($rest)*
+        }
+    };
+    (
+        top { $([$top_var:ident => $top_field:ident : $top_ty:ty, ($tkind:ident $(by $teq:path)?), $top_sample:expr]),* $(,)? }
+        groups { $($groups:tt)* }
+    ) => {
+        gen_layout_style_fields! {
+            @acc [$($top_field: $tkind $(by $teq)?,)*] [];
+            $($groups)*
+        }
+    };
 }
+
+crate::with_layout_schema!(gen_layout_style_fields);
 
 #[cfg(test)]
 mod tests {

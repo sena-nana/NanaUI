@@ -6,11 +6,10 @@ use std::{
 
 use crate::{
     Activate, AnimationId, AnimationSpec, Button, Card, Checkbox, Easing, IconButton, List,
-    ListItem, NodeStyle, RangeAdjustment, RangeChanged, RangeField, RangeInput, RangeMarker,
-    ScrollAxes, ScrollChanged, ScrollView, SegmentedControl, SegmentedOption,
+    ListItem, NodeStyle, ScrollAxes, ScrollChanged, ScrollView, SegmentedControl, SegmentedOption,
     SegmentedSelectionRequested, Select, SelectOption, Stack, Switch, TabOption, Table, TableCell,
-    TableCellFocused, TableNavigation, TableRow, Tabs, Text, TextArea, TextCaretIntent,
-    TextChanged, TextCodeFold, TextContent, TextInlay, TextInput, TextSelection, ToggleChanged,
+    TableRow, Tabs, Text, TextArea, TextCaretIntent, TextChanged, TextContent, TextInlay,
+    TextInput, TextSelection, ToggleChanged,
 };
 
 fn seeds(ids: &[StableNodeId]) -> Vec<crate::LayoutFrontierSeed> {
@@ -835,14 +834,14 @@ fn sidebar_row_activate_queues_a_program_message() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let row = context
-        .create_component(document, SidebarRow::new("舞台"))
+        .create_component(document, Button::new("舞台"))
         .unwrap();
     context
         .on(row, |_row, _event: &Activate, cx| {
             cx.dispatch_program("stage");
         })
         .unwrap();
-    assert!(context.activate_sidebar_row(row).unwrap());
+    assert!(context.activate_node(row.stable_id()).unwrap());
     let queued = context.take_program_messages();
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].downcast_ref::<&str>().copied(), Some("stage"));
@@ -854,7 +853,7 @@ fn dispatch_program_keeps_the_latest_message_of_each_type() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let row = context
-        .create_component(document, SidebarRow::new("舞台"))
+        .create_component(document, Button::new("舞台"))
         .unwrap();
     context
         .on(row, |_row, _event: &Activate, cx| {
@@ -863,7 +862,7 @@ fn dispatch_program_keeps_the_latest_message_of_each_type() {
             cx.dispatch_program(1_u8);
         })
         .unwrap();
-    assert!(context.activate_sidebar_row(row).unwrap());
+    assert!(context.activate_node(row.stable_id()).unwrap());
     assert!(context.has_program_messages());
     let queued = context.take_program_messages();
     assert_eq!(queued.len(), 2);
@@ -877,7 +876,7 @@ fn dispatch_program_all_keeps_every_message_of_one_type_in_order() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let row = context
-        .create_component(document, SidebarRow::new("舞台"))
+        .create_component(document, Button::new("舞台"))
         .unwrap();
     context
         .on(row, |_row, _event: &Activate, cx| {
@@ -887,7 +886,7 @@ fn dispatch_program_all_keeps_every_message_of_one_type_in_order() {
             cx.dispatch_program_all("functions");
         })
         .unwrap();
-    assert!(context.activate_sidebar_row(row).unwrap());
+    assert!(context.activate_node(row.stable_id()).unwrap());
     let queued = context.take_program_messages();
     assert_eq!(queued.len(), 2);
     assert_eq!(queued[0].downcast_ref::<&str>().copied(), Some("stage"));
@@ -1259,2442 +1258,6 @@ fn plugin_pointer_hooks_hear_every_button_modifiers_and_clicks() {
 }
 
 #[test]
-#[cfg(feature = "property-grid")]
-fn property_grid_places_controls_drags_its_column_folds_and_disables() {
-    use crate::view::widget;
-    use crate::{
-        PropertyGrid, PropertyLabelWidthChanged, PropertyRow, PropertySection,
-        PropertySectionToggled, ScrubChanged, ScrubDragging, ScrubField,
-    };
-    use nana_ui_input::{InputPayload, PointerInput, PointerPhase};
-
-    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    let sections = || {
-        [
-            PropertySection::new(
-                "transform",
-                "Transform",
-                [
-                    PropertyRow::new("x", "X").mixed(true),
-                    PropertyRow::new("y", "Y").disabled(Some("locked by the parent")),
-                ],
-            ),
-            PropertySection::new("draw", "Draw", [PropertyRow::new("opacity", "Opacity")]),
-        ]
-    };
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(PropertyGrid::new(sections()))
-                .on(|e: &PropertyLabelWidthChanged| {
-                    HEARD.lock().unwrap().push(format!("width {}", e.width))
-                })
-                .on(|e: &PropertySectionToggled| {
-                    HEARD
-                        .lock()
-                        .unwrap()
-                        .push(format!("{} {}", e.id, e.collapsed))
-                })
-                .children((
-                    widget(ScrubField::new(1.0).mixed(true)).key("x"),
-                    widget(ScrubField::new(2.0))
-                        .key("y")
-                        .on(|_: &ScrubDragging| HEARD.lock().unwrap().push("y drag".into()))
-                        .on(|_: &ScrubChanged| HEARD.lock().unwrap().push("y changed".into())),
-                    widget(ScrubField::new(0.5)).key("opacity"),
-                ))
-        })
-        .unwrap();
-    let grid = Entity::<PropertyGrid>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let parts = |context: &AppContext| {
-        context
-            .assembled_slot::<crate::property_grid::GridParts>(grid.stable_id())
-            .cloned()
-            .unwrap()
-    };
-    let row = |context: &AppContext, section: usize, row: usize| {
-        parts(context).sections[section].rows[row].clone()
-    };
-    let bounds = |context: &AppContext, id| context.world().component_layout_box(id).unwrap();
-    let keyed = |context: &AppContext, key: &str| {
-        context
-            .assembled_child(grid.stable_id(), key)
-            .expect("keyed control")
-    };
-
-    // each control sits in its row; every label is one width
-    let x = row(&context, 0, 0);
-    assert_eq!(
-        context.world().parent_id(keyed(&context, "x")),
-        Some(x.slot)
-    );
-    for (section, index) in [(0, 0), (0, 1), (1, 0)] {
-        assert_eq!(
-            bounds(&context, row(&context, section, index).label).width,
-            96.0
-        );
-    }
-    // the mixed label stands out; the disabled one fades and says why
-    let label_color = |context: &AppContext, id| {
-        context
-            .read(Entity::<crate::Text>::from_stable_id(id), |t| {
-                t.style.foreground
-            })
-            .unwrap()
-    };
-    let y = row(&context, 0, 1);
-    assert_eq!(
-        label_color(&context, x.label),
-        Some(nana_ui_core::SemanticColorRole::Text)
-    );
-    assert_eq!(
-        label_color(&context, y.label),
-        Some(nana_ui_core::SemanticColorRole::Faint)
-    );
-    assert_eq!(context.world().text(y.reason), Some("locked by the parent"));
-
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
-    let mid = |b: crate::LayoutBox| (b.x + b.width / 2.0, b.y + b.height / 2.0);
-
-    // the disabled row's control takes no press
-    let control = mid(bounds(&context, y.slot));
-    input
-        .route(&mut context, mouse(PointerPhase::Down, control))
-        .unwrap();
-    input
-        .route(
-            &mut context,
-            mouse(PointerPhase::Move, (control.0 + 40.0, control.1)),
-        )
-        .unwrap();
-    input
-        .route(
-            &mut context,
-            mouse(PointerPhase::Up, (control.0 + 40.0, control.1)),
-        )
-        .unwrap();
-    assert!(take().is_empty(), "the veil swallowed it");
-
-    // the column edge drags every label to one new width
-    let divider = mid(bounds(&context, parts(&context).divider));
-    input
-        .route(&mut context, mouse(PointerPhase::Down, divider))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Move, (140.0, divider.1)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, (140.0, divider.1)))
-        .unwrap();
-    assert_eq!(take(), ["width 140"]);
-    relayout(&mut context);
-    for (section, index) in [(0, 0), (0, 1), (1, 0)] {
-        assert_eq!(
-            bounds(&context, row(&context, section, index).label).width,
-            140.0
-        );
-    }
-
-    // a header press folds its section
-    let header = mid(bounds(&context, parts(&context).sections[0].header));
-    input
-        .route(&mut context, mouse(PointerPhase::Down, header))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, header))
-        .unwrap();
-    assert_eq!(take(), ["transform true"]);
-    assert_eq!(
-        context
-            .read(grid, PropertyGrid::collapsed_sections)
-            .unwrap(),
-        [Arc::<str>::from("transform")]
-    );
-    let body = parts(&context).sections[0].body;
-    assert_eq!(
-        context
-            .read(
-                Entity::<crate::property_grid::GridBox>::from_stable_id(body),
-                |b| b.style.layout.display
-            )
-            .unwrap(),
-        Some(nana_ui_core::DisplaySpec::None)
-    );
-
-    // a row the model drops keeps its control, hidden
-    let opacity = keyed(&context, "opacity");
-    context
-        .update_component(grid, |grid, _| grid.sections.truncate(1))
-        .unwrap();
-    assert!(context.world().contains(opacity));
-    assert_eq!(
-        context.world().parent_id(opacity),
-        Some(parts(&context).stash)
-    );
-}
-
-#[test]
-#[cfg(feature = "timeline")]
-fn timeline_editor_scrubs_selects_drags_keys_and_handles_and_zooms() {
-    use crate::view::widget;
-    use crate::{
-        TIMELINE_ROW, TIMELINE_RULER, TimelineEditor, TimelineHandleMoved, TimelineKey,
-        TimelineKeyRef, TimelineKeysMoved, TimelineMode, TimelinePlayheadChanged,
-        TimelineSelectionChanged, TimelineTrack, TimelineTrackToggled, TimelineViewChanged,
-    };
-    use nana_ui_input::{
-        InputModifiers, InputPayload, PointerInput, PointerPhase, WheelInput, WheelUnit,
-    };
-
-    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(
-                TimelineEditor::new([
-                    TimelineTrack::new("head", "Head", []).expanded(true),
-                    TimelineTrack::new(
-                        "x",
-                        "Angle X",
-                        [TimelineKey::new(0.0, 0.0), TimelineKey::new(1.0, 30.0)],
-                    )
-                    .depth(1),
-                    TimelineTrack::new("blink", "Blink", [TimelineKey::new(0.5, 1.0)]),
-                ])
-                .fps(30.0)
-                .header_width(100.0),
-            )
-            .on(|e: &TimelinePlayheadChanged| {
-                HEARD
-                    .lock()
-                    .unwrap()
-                    .push(format!("playhead {:.4} {}", e.time, e.committed))
-            })
-            .on(|e: &TimelineSelectionChanged| {
-                HEARD.lock().unwrap().push(format!("select {:?}", e.keys))
-            })
-            .on(|e: &TimelineKeysMoved| {
-                HEARD
-                    .lock()
-                    .unwrap()
-                    .push(format!("move {:.4} {:.2} {}", e.dt, e.dv, e.committed))
-            })
-            .on(|e: &TimelineHandleMoved| {
-                HEARD.lock().unwrap().push(format!(
-                    "handle {} {:.3} {}",
-                    e.out, e.handle[0], e.committed
-                ))
-            })
-            .on(|e: &TimelineTrackToggled| {
-                HEARD
-                    .lock()
-                    .unwrap()
-                    .push(format!("toggle {} {}", e.track, e.expanded))
-            })
-            .on(|e: &TimelineViewChanged| {
-                HEARD
-                    .lock()
-                    .unwrap()
-                    .push(format!("view {:.1}", e.view.pixels_per_second))
-            })
-        })
-        .unwrap();
-    let editor = Entity::<TimelineEditor>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    context
-        .layout_document(document, crate::LayoutViewport::new(500.0, 200.0))
-        .unwrap();
-    context.rebuild_hit_test(document);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
-    let mut drag = |context: &mut AppContext, from: (f32, f32), to: (f32, f32)| {
-        input
-            .route(context, mouse(PointerPhase::Down, from))
-            .unwrap();
-        input.route(context, mouse(PointerPhase::Move, to)).unwrap();
-        input.route(context, mouse(PointerPhase::Up, to)).unwrap();
-    };
-    let x_of = |context: &AppContext, t: f64| context.read(editor, |e| e.time_to_x(t)).unwrap();
-
-    // the ruler scrubs the playhead onto frames
-    let at = x_of(&context, 0.5) + 1.0;
-    let to = x_of(&context, 1.0) + 1.0;
-    drag(&mut context, (at, 10.0), (to, 10.0));
-    assert_eq!(
-        take(),
-        [
-            "playhead 0.5000 false",
-            "playhead 1.0000 false",
-            "playhead 1.0000 true"
-        ]
-    );
-
-    // a key: selected, dragged by whole frames, committed on release
-    let row1 = TIMELINE_RULER + TIMELINE_ROW * 1.5;
-    let key = (x_of(&context, 1.0), row1);
-    drag(&mut context, key, (key.0 + 13.0, row1));
-    let one = TimelineKeyRef { track: 1, key: 1 };
-    // 13 px at 120 px/s is 0.108 s: 3 frames
-    assert_eq!(
-        take(),
-        [
-            format!("select {:?}", [one]),
-            "move 0.1000 0.00 false".to_owned(),
-            "move 0.1000 0.00 true".to_owned(),
-        ]
-    );
-
-    // a box from 0.4 s to past 1 s takes the two keys there
-    let (from, to) = (x_of(&context, 0.4), x_of(&context, 1.05));
-    drag(&mut context, (from, TIMELINE_RULER + 2.0), (to, 199.0));
-    assert_eq!(
-        take(),
-        [format!(
-            "select {:?}",
-            [one, TimelineKeyRef { track: 2, key: 0 }]
-        )]
-    );
-
-    // the branch's disclosure folds it
-    drag(
-        &mut context,
-        (8.0, TIMELINE_RULER + TIMELINE_ROW / 2.0),
-        (8.0, TIMELINE_RULER + TIMELINE_ROW / 2.0),
-    );
-    assert_eq!(take(), ["toggle 0 false"]);
-    assert_eq!(
-        context.read(editor, |e| e.visible_tracks()).unwrap(),
-        [0, 2]
-    );
-
-    // the curve view: a selected key's out handle drags, aligned
-    context
-        .update_component(editor, |e, _| {
-            e.tracks[0].expanded = Some(true);
-            e.mode = TimelineMode::Curves;
-            e.view.value_min = -10.0;
-            e.view.value_max = 40.0;
-            e.selection = vec![one];
-        })
-        .unwrap();
-    let (h, y) = context
-        .read(editor, |e| {
-            let k = e.tracks[1].keys[1];
-            (
-                e.time_to_x(k.time + k.out_handle[0]),
-                e.value_to_y(k.value + k.out_handle[1], 200.0),
-            )
-        })
-        .unwrap();
-    drag(&mut context, (h, y), (h + 12.0, y));
-    let heard = take();
-    assert_eq!(heard.len(), 2, "{heard:?}");
-    assert!(heard[0].starts_with("handle true 0.433 false"), "{heard:?}");
-    assert!(heard[1].ends_with("true"), "{heard:?}");
-
-    // the wheel zooms about the time under the pointer
-    let before = context.read(editor, |e| e.x_to_time(300.0)).unwrap();
-    input
-        .route(
-            &mut context,
-            InputPayload::Wheel(WheelInput {
-                pointer_id: nana_ui_input::PointerId(0),
-                x: 300.0,
-                y: 100.0,
-                delta_x: 0.0,
-                delta_y: -100.0,
-                unit: WheelUnit::Pixels,
-                modifiers: InputModifiers::default(),
-            }),
-        )
-        .unwrap();
-    let heard = take();
-    assert_eq!(heard.len(), 1, "{heard:?}");
-    let after = context.read(editor, |e| e.x_to_time(300.0)).unwrap();
-    assert!((after - before).abs() < 1e-9);
-    assert!(context.read(editor, |e| e.view.pixels_per_second).unwrap() > 120.0);
-}
-
-#[test]
-#[cfg(feature = "timeline")]
-fn timeline_editor_selects_moves_trims_and_deletes_clips() {
-    use crate::view::widget;
-    use crate::{
-        TIMELINE_ROW, TIMELINE_RULER, TimelineClip, TimelineClipSelectionChanged,
-        TimelineClipTrimmed, TimelineClipsDeleteRequested, TimelineClipsMoved, TimelineEditor,
-        TimelineTrack,
-    };
-    use nana_ui_input::{
-        InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
-        PointerPhase,
-    };
-
-    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(
-                TimelineEditor::new([
-                    TimelineTrack::new("a", "A", []).clips([
-                        TimelineClip::new("a1", 0.5, 1.0, "One"),
-                        TimelineClip::new("a2", 2.0, 1.0, "Two"),
-                    ]),
-                    TimelineTrack::new("b", "B", []),
-                ])
-                .fps(30.0)
-                .snap(false)
-                .header_width(100.0),
-            )
-            .on(|e: &TimelineClipSelectionChanged| {
-                HEARD.lock().unwrap().push(format!("select {:?}", e.clips))
-            })
-            .on(|e: &TimelineClipsMoved| {
-                HEARD.lock().unwrap().push(format!(
-                    "move {:?} {:.3} {:?} {}",
-                    e.clips, e.dt, e.track, e.committed
-                ))
-            })
-            .on(|e: &TimelineClipTrimmed| {
-                HEARD.lock().unwrap().push(format!(
-                    "trim {} {:.3} {:.3} {}",
-                    e.clip, e.start, e.length, e.committed
-                ))
-            })
-            .on(|e: &TimelineClipsDeleteRequested| {
-                HEARD.lock().unwrap().push(format!("delete {:?}", e.clips))
-            })
-        })
-        .unwrap();
-    let editor = Entity::<TimelineEditor>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    context
-        .layout_document(document, crate::LayoutViewport::new(600.0, 200.0))
-        .unwrap();
-    context.rebuild_hit_test(document);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let pointer = |phase, (x, y): (f32, f32), shift: bool| {
-        let mut p = PointerInput::mouse(phase, x, y);
-        p.modifiers = InputModifiers {
-            shift,
-            ..InputModifiers::empty()
-        };
-        InputPayload::Pointer(p)
-    };
-    let mut drag = |context: &mut AppContext, from: (f32, f32), to: (f32, f32), shift: bool| {
-        for (phase, at) in [
-            (PointerPhase::Down, from),
-            (PointerPhase::Move, to),
-            (PointerPhase::Up, to),
-        ] {
-            input.route(context, pointer(phase, at, shift)).unwrap();
-        }
-    };
-    // 120 px a second from x 100: a1 spans 160..280, a2 340..460
-    let (row_a, row_b) = (
-        TIMELINE_RULER + TIMELINE_ROW / 2.0,
-        TIMELINE_RULER + TIMELINE_ROW * 1.5,
-    );
-
-    // a press on a2's body selects it; dragging 60 px left stops at a1's end
-    drag(&mut context, (400.0, row_a), (300.0, row_a), false);
-    assert_eq!(
-        take(),
-        [
-            "select [\"a2\"]",
-            "move [\"a2\"] -0.500 None false",
-            "move [\"a2\"] -0.500 None true",
-        ]
-    );
-    // the app has not applied it: the clip shows where it was
-    assert_eq!(
-        context
-            .read(editor, |e| e.clip_rect(0, 1).unwrap().x)
-            .unwrap(),
-        340.0
-    );
-
-    // Shift adds a1; the pair drags together, a1 stopping at 0
-    drag(&mut context, (220.0, row_a), (100.0, row_a), true);
-    let heard = take();
-    assert_eq!(heard[0], "select [\"a2\", \"a1\"]");
-    assert_eq!(
-        heard.last().unwrap(),
-        "move [\"a2\", \"a1\"] -0.500 None true"
-    );
-
-    // a press on the empty key area clears the clips
-    drag(&mut context, (560.0, row_a), (560.0, row_a), false);
-    assert_eq!(take(), ["select []"]);
-
-    // a2's end edge trims, snapping nowhere, the clip alone
-    drag(&mut context, (458.0, row_a), (494.0, row_a), false);
-    assert_eq!(
-        take(),
-        [
-            "select [\"a2\"]",
-            "trim a2 2.000 1.300 false",
-            "trim a2 2.000 1.300 true",
-        ]
-    );
-
-    // a single clip drags to the next row
-    drag(&mut context, (400.0, row_a), (400.0, row_b), false);
-    assert_eq!(
-        take(),
-        [
-            "move [\"a2\"] 0.000 Some(1) false",
-            "move [\"a2\"] 0.000 Some(1) true"
-        ]
-    );
-
-    // hovering an edge shows its trim handle
-    input
-        .route(
-            &mut context,
-            pointer(PointerPhase::Move, (458.0, row_a), false),
-        )
-        .unwrap();
-    assert_eq!(
-        context.read(editor, |e| e.hover_edge).unwrap(),
-        Some((0, 1, crate::TimelineClipEdge::End))
-    );
-    input
-        .route(
-            &mut context,
-            pointer(PointerPhase::Move, (400.0, row_a), false),
-        )
-        .unwrap();
-    assert_eq!(context.read(editor, |e| e.hover_edge).unwrap(), None);
-
-    // Delete on the focused timeline asks to delete the selection
-    let key = |name: &'static str| {
-        InputPayload::Key(KeyInput {
-            physical: PhysicalKey(name.into()),
-            logical: LogicalKey(name.into()),
-            state: KeyState::Pressed,
-            repeat: false,
-            modifiers: InputModifiers::empty(),
-        })
-    };
-    input.route(&mut context, key("Delete")).unwrap();
-    input.route(&mut context, key("Backspace")).unwrap();
-    assert_eq!(take(), ["delete [\"a2\"]", "delete [\"a2\"]"]);
-}
-
-#[test]
-#[cfg(feature = "timeline")]
-fn timeline_editor_clips_that_are_not_editable_only_select() {
-    use crate::view::widget;
-    use crate::{
-        TIMELINE_ROW, TIMELINE_RULER, TimelineClip, TimelineClipSelectionChanged,
-        TimelineClipTrimmed, TimelineClipsDeleteRequested, TimelineClipsMoved, TimelineEditor,
-        TimelineTrack,
-    };
-    use nana_ui_input::{
-        InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
-        PointerPhase,
-    };
-
-    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(
-                TimelineEditor::new([TimelineTrack::new("a", "A", [])
-                    .clips([TimelineClip::new("a1", 0.5, 1.0, "One")])])
-                .snap(false)
-                .header_width(100.0)
-                .clips_editable(false),
-            )
-            .on(|e: &TimelineClipSelectionChanged| {
-                HEARD.lock().unwrap().push(format!("select {:?}", e.clips))
-            })
-            .on(|_: &TimelineClipsMoved| HEARD.lock().unwrap().push("move".into()))
-            .on(|_: &TimelineClipTrimmed| HEARD.lock().unwrap().push("trim".into()))
-            .on(|_: &TimelineClipsDeleteRequested| HEARD.lock().unwrap().push("delete".into()))
-        })
-        .unwrap();
-    let editor = Entity::<TimelineEditor>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    context
-        .layout_document(document, crate::LayoutViewport::new(600.0, 200.0))
-        .unwrap();
-    context.rebuild_hit_test(document);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let row = TIMELINE_RULER + TIMELINE_ROW / 2.0;
-    let pointer = |phase, x: f32| InputPayload::Pointer(PointerInput::mouse(phase, x, row));
-    // a1 spans 160..280: its body and its end edge select it, nothing more
-    for (from, to) in [(220.0, 120.0), (278.0, 320.0)] {
-        for (phase, at) in [
-            (PointerPhase::Down, from),
-            (PointerPhase::Move, to),
-            (PointerPhase::Up, to),
-        ] {
-            input.route(&mut context, pointer(phase, at)).unwrap();
-        }
-    }
-    assert_eq!(take(), ["select [\"a1\"]"]);
-    input
-        .route(&mut context, pointer(PointerPhase::Move, 278.0))
-        .unwrap();
-    assert_eq!(context.read(editor, |e| e.hover_edge).unwrap(), None);
-    input
-        .route(
-            &mut context,
-            InputPayload::Key(KeyInput {
-                physical: PhysicalKey("Delete".into()),
-                logical: LogicalKey("Delete".into()),
-                state: KeyState::Pressed,
-                repeat: false,
-                modifiers: InputModifiers::empty(),
-            }),
-        )
-        .unwrap();
-    assert!(take().is_empty());
-}
-
-#[test]
-fn tree_view_selects_toggles_drags_and_renames() {
-    use crate::{
-        TreeDragReleased, TreeDropIntent, TreeDropPosition, TreeDropRequested, TreeRenameRequested,
-        TreeSelectionRequested, TreeToggleChanged, TreeToggleColumn, TreeView,
-    };
-    use nana_ui_core::{Icon, SelectionState, TreeNode, TreeOrder};
-    use nana_ui_input::{
-        InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
-        PointerPhase,
-    };
-
-    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let id = |s: &str| Arc::<str>::from(s);
-    let tree = context
-        .create_component(
-            document,
-            TreeView::new([
-                TreeNode::branch(
-                    id("head"),
-                    "head",
-                    true,
-                    [
-                        TreeNode::leaf(id("face"), "face"),
-                        TreeNode::leaf(id("eye"), "eye"),
-                    ],
-                ),
-                TreeNode::leaf(id("body"), "body"),
-            ])
-            .selection(SelectionState::multiple())
-            .columns([TreeToggleColumn::new(Icon::Eye, "Visible")])
-            .reorderable(true)
-            .renamable(true),
-        )
-        .unwrap();
-    let heard = |s: String| HEARD.lock().unwrap().push(s);
-    context
-        .on(tree, move |t, e: &TreeSelectionRequested, _| {
-            // as the application does: apply the request to its state and
-            // give the tree the result
-            let mut selection = SelectionState::clone(&t.selection);
-            if e.apply_to(&mut selection, &t.nodes) {
-                heard(format!(
-                    "selected {:?} active {:?}",
-                    selection
-                        .selected_in(&TreeOrder::all(&t.nodes))
-                        .iter()
-                        .map(|s| s.as_ref())
-                        .collect::<Vec<_>>(),
-                    selection.current().map(|s| s.as_ref())
-                ));
-                t.selection = Arc::new(selection);
-            }
-        })
-        .unwrap();
-    context
-        .on(tree, |_, e: &TreeToggleChanged, _| {
-            HEARD
-                .lock()
-                .unwrap()
-                .push(format!("toggle {} {} {}", e.id, e.column, e.on))
-        })
-        .unwrap();
-    context
-        .on(tree, |_, e: &TreeDropRequested, _| {
-            HEARD.lock().unwrap().push(format!(
-                "drop {:?} {} {:?}",
-                e.rows.iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
-                e.intent.target,
-                e.intent.position
-            ))
-        })
-        .unwrap();
-    context
-        .on(tree, |_, e: &TreeDragReleased, _| {
-            HEARD.lock().unwrap().push(format!(
-                "released {:?} at {} {}",
-                e.rows.iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
-                e.x,
-                e.y
-            ))
-        })
-        .unwrap();
-    context
-        .on(tree, |_, e: &TreeRenameRequested, _| {
-            HEARD
-                .lock()
-                .unwrap()
-                .push(format!("rename {} {}", e.id, e.text))
-        })
-        .unwrap();
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(300.0, 200.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let rows = |context: &AppContext| match context.world().tree_view_layout(tree.stable_id()) {
-        Some(crate::TreeViewLayout { rows, drop }) => (rows, drop),
-        _ => panic!("tree geometry"),
-    };
-    let row = |context: &AppContext, name: &str| {
-        let (rows, _) = rows(context);
-        let row = rows
-            .into_iter()
-            .find(|row| row.id.as_ref() == name)
-            .unwrap();
-        (row.bounds, row.toggles)
-    };
-    let mid = |b: crate::LayoutBox| (b.x + b.width / 2.0, b.y + b.height / 2.0);
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let with = |modifiers| {
-        move |phase, (x, y): (f32, f32)| {
-            InputPayload::Pointer(PointerInput {
-                modifiers,
-                ..PointerInput::mouse(phase, x, y)
-            })
-        }
-    };
-    let plain = with(InputModifiers::empty());
-    let ctrl = with(InputModifiers {
-        control: true,
-        ..InputModifiers::empty()
-    });
-    let shift = with(InputModifiers {
-        shift: true,
-        ..InputModifiers::empty()
-    });
-    let key = |name: &'static str, shift: bool| {
-        InputPayload::Key(KeyInput {
-            physical: PhysicalKey(name.into()),
-            logical: LogicalKey(name.into()),
-            state: KeyState::Pressed,
-            repeat: false,
-            modifiers: InputModifiers {
-                shift,
-                ..InputModifiers::empty()
-            },
-        })
-    };
-    let click = |input: &mut crate::HeadlessInput,
-                 context: &mut AppContext,
-                 pointer: &dyn Fn(PointerPhase, (f32, f32)) -> InputPayload,
-                 at| {
-        input
-            .route(context, pointer(PointerPhase::Down, at))
-            .unwrap();
-        input.route(context, pointer(PointerPhase::Up, at)).unwrap();
-    };
-    let selected = |context: &AppContext| {
-        context
-            .read(tree, |t| {
-                t.selection
-                    .selected_in(&TreeOrder::all(&t.nodes))
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap()
-    };
-
-    // a press selects one row; Ctrl adds one; Shift selects the range from the anchor
-    let body = mid(row(&context, "body").0);
-    let face = mid(row(&context, "face").0);
-    let eye = mid(row(&context, "eye").0);
-    click(&mut input, &mut context, &plain, body);
-    assert_eq!(take(), [r#"selected ["body"] active Some("body")"#]);
-    click(&mut input, &mut context, &ctrl, face);
-    assert_eq!(take(), [r#"selected ["face", "body"] active Some("face")"#]);
-    click(&mut input, &mut context, &shift, eye);
-    assert_eq!(take(), [r#"selected ["face", "eye"] active Some("eye")"#]);
-    // Shift with an arrow extends it
-    input.route(&mut context, key("ArrowDown", true)).unwrap();
-    assert_eq!(
-        take(),
-        [r#"selected ["face", "eye", "body"] active Some("body")"#]
-    );
-    relayout(&mut context);
-
-    // a toggle flips without touching the selection; a drag down the column sets each row
-    let (_, toggles) = row(&context, "face");
-    let cell = mid(toggles[0].1);
-    input
-        .route(&mut context, plain(PointerPhase::Down, cell))
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Move, (cell.0, eye.1)))
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Move, (cell.0, body.1)))
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Up, (cell.0, body.1)))
-        .unwrap();
-    assert_eq!(
-        take(),
-        [
-            "toggle face 0 true",
-            "toggle eye 0 true",
-            "toggle body 0 true"
-        ]
-    );
-    assert_eq!(selected(&context), ["face", "eye", "body"]);
-    relayout(&mut context);
-
-    // dragging a selected row takes the selection; the preview marks where it lands
-    let (head, _) = row(&context, "head");
-    input
-        .route(&mut context, plain(PointerPhase::Down, body))
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Move, mid(head)))
-        .unwrap();
-    relayout(&mut context);
-    let (_, mark) = rows(&context);
-    let mark = mark.expect("a drop mark");
-    assert!(mark.inside);
-    assert_eq!(mark.bounds, head);
-    input
-        .route(
-            &mut context,
-            plain(PointerPhase::Move, (body.0, head.y + 2.0)),
-        )
-        .unwrap();
-    relayout(&mut context);
-    assert!(
-        !rows(&context).1.unwrap().inside,
-        "the top quarter is before"
-    );
-    input
-        .route(&mut context, plain(PointerPhase::Move, mid(head)))
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Up, mid(head)))
-        .unwrap();
-    assert_eq!(take(), [r#"drop ["face", "eye", "body"] head Inside"#]);
-    assert_eq!(
-        selected(&context),
-        ["face", "eye", "body"],
-        "the tree moves nothing"
-    );
-    relayout(&mut context);
-    assert!(rows(&context).1.is_none());
-
-    // let go outside the tree: the rows and the window point, for another
-    // part of the application to take
-    let bounds = context.world().layout_box(tree.stable_id()).unwrap();
-    let away = (body.0, bounds.y + bounds.height + 40.0);
-    // away from the last press, which would make this a double click
-    input
-        .route(
-            &mut context,
-            plain(PointerPhase::Down, (body.0 - 40.0, body.1)),
-        )
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Move, away))
-        .unwrap();
-    input
-        .route(&mut context, plain(PointerPhase::Up, away))
-        .unwrap();
-    assert_eq!(
-        take(),
-        [format!(
-            r#"released ["face", "eye", "body"] at {} {}"#,
-            away.0, away.1
-        )]
-    );
-
-    // a click without a drag on a selected row selects it alone
-    click(&mut input, &mut context, &plain, eye);
-    assert_eq!(take(), [r#"selected ["eye"] active Some("eye")"#]);
-
-    // a double click renames in place: Enter reports the text, the tree keeps the focus
-    click(&mut input, &mut context, &plain, eye);
-    click(&mut input, &mut context, &plain, eye);
-    assert_eq!(
-        context.read(tree, |t| t.renaming().cloned()).unwrap(),
-        Some(id("eye"))
-    );
-    let field = context
-        .assembled_slot::<crate::tree_view::TreeRenameInput>(tree.stable_id())
-        .unwrap()
-        .0;
-    assert_eq!(context.world().focused(document), Some(field));
-    assert!(context.replace_focused_text(document, "eyes").unwrap());
-    input.route(&mut context, key("Enter", false)).unwrap();
-    assert_eq!(take(), ["rename eye eyes"]);
-    assert_eq!(context.world().focused(document), Some(tree.stable_id()));
-    assert!(!context.world().contains(field), "the input goes");
-
-    // F2 renames the active row; Escape cancels
-    input.route(&mut context, key("F2", false)).unwrap();
-    assert!(context.read(tree, |t| t.renaming().is_some()).unwrap());
-    input.route(&mut context, key("Escape", false)).unwrap();
-    assert!(take().is_empty());
-    assert!(context.read(tree, |t| t.renaming().is_none()).unwrap());
-    let _ = (TreeDropIntent {
-        target: id("x"),
-        position: TreeDropPosition::After,
-    },);
-}
-
-#[test]
-#[cfg(feature = "area-layout")]
-fn area_layout_names_its_areas_with_the_application_labels() {
-    use crate::view::widget;
-    use crate::{AreaAxis, AreaLayout, AreaLayoutModel};
-
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    let mut model = AreaLayoutModel::single("left", "outliner");
-    assert!(model.split("left", AreaAxis::Horizontal, 0.25, "right"));
-    model.set_editor("right", "viewport");
-    let saved = model.to_json();
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(AreaLayout::new(model.clone()).labels([("outliner", "大纲")])).children((
-                widget(crate::Text::new("outliner")).key("left"),
-                widget(crate::Text::new("viewport")).key("right"),
-            ))
-        })
-        .unwrap();
-    let layout = Entity::<AreaLayout>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let regions = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
-            .unwrap();
-        let mut labels: Vec<String> = context
-            .world()
-            .project_accessibility(document)
-            .into_iter()
-            .filter(|n| n.role == crate::AccessibilityRole::Region)
-            .filter_map(|n| n.label.map(|l| l.to_string()))
-            .collect();
-        labels.sort();
-        labels
-    };
-    // a labelled editor is called by its label, another by its id
-    assert_eq!(regions(&mut context), ["viewport", "大纲"]);
-    // a new language: new labels, the same layout
-    context
-        .set_area_labels(layout, [("outliner", "Outliner"), ("viewport", "Viewport")])
-        .unwrap();
-    assert_eq!(regions(&mut context), ["Outliner", "Viewport"]);
-    assert_eq!(context.read(layout, |l| l.model.to_json()).unwrap(), saved);
-}
-
-#[test]
-#[cfg(feature = "area-layout")]
-fn area_layout_chrome_paints_every_frame_and_header() {
-    use crate::area_layout::{AreaBox, AreaPart};
-    use crate::view::widget;
-    use crate::{AreaAxis, AreaChrome, AreaLayout, AreaLayoutModel};
-    use nana_ui_core::{RadiusTier, SemanticColorRole};
-
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    let mut model = AreaLayoutModel::single("left", "outliner");
-    assert!(model.split("left", AreaAxis::Horizontal, 0.25, "right"));
-    let chrome = AreaChrome {
-        frame_radius: RadiusTier::Lg,
-        header_background: SemanticColorRole::Surface,
-        header_divider: true,
-        header_height: Some(28.0),
-        collapsed_width: None,
-    };
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(AreaLayout::new(model.clone()).gap(4.0).chrome(chrome)).children((
-                widget(crate::Text::new("outliner")).key("left"),
-                widget(crate::Text::new("viewport")).key("right"),
-            ))
-        })
-        .unwrap();
-    context
-        .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
-        .unwrap();
-    let layout = Entity::<AreaLayout>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let parts = context
-        .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
-        .unwrap()
-        .nodes
-        .clone();
-    let style = |context: &AppContext, id| {
-        context
-            .read(Entity::<AreaBox>::from_stable_id(id), |b| b.style.clone())
-            .unwrap()
-    };
-    let mut areas = 0;
-    for part in parts {
-        if let AreaPart::Area { frame, header, .. } = part {
-            areas += 1;
-            assert_eq!(style(&context, frame).radius, Some(RadiusTier::Lg));
-            let header = style(&context, header);
-            assert_eq!(header.background, Some(SemanticColorRole::Surface));
-            assert_eq!(header.border, Some(SemanticColorRole::BorderSoft));
-            assert_eq!(
-                header.layout.border_sides.bottom_width,
-                Some(nana_ui_core::HAIRLINE)
-            );
-            assert_eq!(header.layout.border_width, Some(0.0));
-            assert_eq!(header.layout.height, Some(LengthSpec::Px(28.0)));
-            assert_eq!(header.control_height, None);
-        }
-    }
-    assert_eq!(areas, 2);
-}
-
-#[test]
-#[cfg(feature = "area-layout")]
-fn area_layout_places_editor_contents_and_switches_them_from_the_header() {
-    use crate::view::widget;
-    use crate::{
-        AreaAxis, AreaChange, AreaEditorSelect, AreaLayout, AreaLayoutChanged, AreaLayoutModel,
-        Select, SelectChanged,
-    };
-
-    static HEARD: Mutex<Vec<AreaChange>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    let mut model = AreaLayoutModel::single("left", "outliner");
-    assert!(model.split("left", AreaAxis::Horizontal, 0.25, "right"));
-    model.set_editor("right", "viewport");
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(
-                AreaLayout::new(model.clone())
-                    .labels([("outliner", "大纲")])
-                    .editor_select(AreaEditorSelect::new(["outliner", "viewport", "notes"])),
-            )
-            .on(|e: &AreaLayoutChanged| HEARD.lock().unwrap().push(e.change.clone()))
-            .children((
-                widget(crate::Text::new("outliner")).key("editor:outliner"),
-                widget(crate::Text::new("Outliner")).key("editor:outliner:header"),
-                widget(crate::Text::new("viewport")).key("editor:viewport"),
-                widget(crate::Text::new("notes")).key("editor:notes"),
-            ))
-        })
-        .unwrap();
-    let layout = Entity::<AreaLayout>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(402.0, 300.0))
-            .unwrap();
-    };
-    relayout(&mut context);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let keyed = |context: &AppContext, key: &str| {
-        context
-            .assembled_child(layout.stable_id(), key)
-            .expect("keyed child")
-    };
-    let parts = |context: &AppContext| {
-        context
-            .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
-            .cloned()
-            .unwrap()
-    };
-    let area = |context: &AppContext, id: &str| {
-        parts(context)
-            .nodes
-            .into_iter()
-            .find_map(|part| match part {
-                crate::area_layout::AreaPart::Area {
-                    id: area,
-                    header,
-                    content,
-                    select,
-                    ..
-                } if area == id => Some((header, content, select.expect("a select"))),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no area {id}"))
-    };
-    let holder = |context: &AppContext, key: &str| {
-        let parent = context.world().parent_id(keyed(context, key));
-        parts(context)
-            .nodes
-            .into_iter()
-            .find_map(|part| match part {
-                crate::area_layout::AreaPart::Area {
-                    id,
-                    header,
-                    content,
-                    ..
-                } if parent == Some(content) || parent == Some(header) => Some(id),
-                _ => None,
-            })
-    };
-
-    // each editor's content and header sit in the area showing it, after its select
-    assert_eq!(holder(&context, "editor:outliner").as_deref(), Some("left"));
-    assert_eq!(
-        holder(&context, "editor:viewport").as_deref(),
-        Some("right")
-    );
-    assert_eq!(holder(&context, "editor:notes"), None, "no area shows it");
-    let (header, _, select) = area(&context, "left");
-    assert_eq!(
-        context.world().node(header).unwrap().children,
-        [select, keyed(&context, "editor:outliner:header")]
-    );
-    let (options, value, label) = context
-        .read(Entity::<Select>::from_stable_id(select), |s| {
-            (s.options.clone(), s.value.clone(), s.label.clone())
-        })
-        .unwrap();
-    assert_eq!(
-        options
-            .iter()
-            .map(|o| (&*o.value, &*o.label))
-            .collect::<Vec<_>>(),
-        [
-            ("outliner", "大纲"),
-            ("viewport", "viewport"),
-            ("notes", "notes")
-        ],
-        "named by the labels, else by id"
-    );
-    assert_eq!(value.as_deref(), Some("outliner"));
-    assert_eq!(label.as_deref(), Some("编辑器类型"));
-
-    // a split-off area shows the same editor, whose content stays where it is
-    let new = context
-        .split_area(layout, "right", AreaAxis::Vertical, 0.5)
-        .unwrap()
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        holder(&context, "editor:viewport").as_deref(),
-        Some("right")
-    );
-    let (_, content, _) = area(&context, &new);
-    assert!(context.world().node(content).unwrap().children.is_empty());
-    // switching it to another editor brings that one's content
-    assert!(context.set_area_editor(layout, &new, "notes").unwrap());
-    relayout(&mut context);
-    assert_eq!(holder(&context, "editor:notes"), Some(new.clone()));
-    take();
-
-    // choosing an editor in a header's select moves its content there
-    let (_, _, select) = area(&context, &new);
-    context
-        .update_component(Entity::<Select>::from_stable_id(select), |_, cx| {
-            cx.emit(SelectChanged {
-                value: "viewport".into(),
-            })
-        })
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(take(), [AreaChange::Editor { area: new.clone() }]);
-    assert_eq!(
-        context
-            .read(layout, |l| l.model.area(&new).unwrap().editor.clone())
-            .unwrap(),
-        "viewport"
-    );
-    assert_eq!(holder(&context, "editor:viewport"), Some(new.clone()));
-    assert_eq!(holder(&context, "editor:notes"), None);
-    let value = context
-        .read(Entity::<Select>::from_stable_id(select), |s| {
-            s.value.clone()
-        })
-        .unwrap();
-    assert_eq!(value.as_deref(), Some("viewport"));
-
-    // a maximized area showing it takes it while the other is hidden
-    context
-        .toggle_area_maximized(layout, Some("right"))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        holder(&context, "editor:viewport").as_deref(),
-        Some("right")
-    );
-    context.toggle_area_maximized(layout, None).unwrap();
-    relayout(&mut context);
-    assert_eq!(holder(&context, "editor:viewport"), Some(new.clone()));
-
-    // no select: the headers hold the application's controls alone
-    context.set_area_editor_select(layout, None).unwrap();
-    relayout(&mut context);
-    let header = area_header(&context, layout, "left");
-    assert_eq!(
-        context.world().node(header).unwrap().children,
-        [keyed(&context, "editor:outliner:header")]
-    );
-    assert!(!context.world().contains(select));
-}
-
-/// `id`'s header node in `layout`.
-#[cfg(feature = "area-layout")]
-fn area_header(context: &AppContext, layout: Entity<crate::AreaLayout>, id: &str) -> StableNodeId {
-    context
-        .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|part| match part {
-            crate::area_layout::AreaPart::Area {
-                id: area, header, ..
-            } if area == id => Some(*header),
-            _ => None,
-        })
-        .expect("the area")
-}
-
-#[test]
-#[cfg(feature = "area-layout")]
-fn area_layout_resizes_splits_joins_maximizes_and_keeps_contents() {
-    use crate::view::widget;
-    use crate::{AreaAxis, AreaChange, AreaLayout, AreaLayoutChanged, AreaLayoutModel};
-    use nana_ui_input::{InputPayload, PointerInput, PointerPhase};
-
-    static HEARD: Mutex<Vec<AreaChange>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    let mut model = AreaLayoutModel::single("left", "outliner");
-    assert!(model.split("left", AreaAxis::Horizontal, 0.25, "right"));
-    model.set_editor("right", "viewport");
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(AreaLayout::new(model.clone()).min_size(40.0))
-                .on(|e: &AreaLayoutChanged| HEARD.lock().unwrap().push(e.change.clone()))
-                .children((
-                    widget(crate::Text::new("outliner")).key("left"),
-                    widget(crate::Text::new("Outliner")).key("left:header"),
-                    widget(crate::Text::new("viewport")).key("right"),
-                    widget(crate::Text::new("notes")).key("area-9"),
-                ))
-        })
-        .unwrap();
-    let layout = Entity::<AreaLayout>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(402.0, 300.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let keyed = |context: &AppContext, key: &str| {
-        context
-            .assembled_child(layout.stable_id(), key)
-            .expect("keyed child")
-    };
-    let parts = |context: &AppContext| {
-        context
-            .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
-            .cloned()
-            .unwrap()
-    };
-    let area = |context: &AppContext, id: &str| {
-        parts(context)
-            .nodes
-            .into_iter()
-            .find_map(|part| match part {
-                crate::area_layout::AreaPart::Area {
-                    id: area,
-                    frame,
-                    header,
-                    content,
-                    corners,
-                    ..
-                } if area == id => Some((frame, header, content, corners)),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no area {id}"))
-    };
-    let frame_box = |context: &AppContext, id: &str| {
-        context
-            .world()
-            .component_layout_box(area(context, id).0)
-            .unwrap()
-    };
-    let center = |b: crate::LayoutBox| (b.x + b.width / 2.0, b.y + b.height / 2.0);
-    let ratio = |context: &AppContext| match context.read(layout, |l| l.model.root.clone()).unwrap()
-    {
-        crate::AreaNode::Split { ratio, .. } => ratio,
-        crate::AreaNode::Area { .. } => panic!("not split"),
-    };
-
-    // contents and headers sit in their areas; a content without an area waits hidden
-    let (_, header, content, _) = area(&context, "left");
-    assert_eq!(
-        context.world().parent_id(keyed(&context, "left")),
-        Some(content)
-    );
-    assert_eq!(
-        context.world().parent_id(keyed(&context, "left:header")),
-        Some(header)
-    );
-    let notes = keyed(&context, "area-9");
-    let stash = parts(&context).stash;
-    assert_eq!(context.world().parent_id(notes), Some(stash));
-    let left = frame_box(&context, "left");
-    let right = frame_box(&context, "right");
-    assert_eq!((left.x, left.width), (0.0, 100.0), "a quarter of 400 px");
-    assert_eq!((right.x, right.width), (102.0, 300.0));
-
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
-
-    // the divider drags; each side keeps the minimum
-    let bar = parts(&context)
-        .nodes
-        .iter()
-        .find_map(|part| match part {
-            crate::area_layout::AreaPart::Split { bar, .. } => Some(*bar),
-            _ => None,
-        })
-        .unwrap();
-    let grab = center(context.world().component_layout_box(bar).unwrap());
-    // the divider grabs a few px either side of its 2 px seam
-    let beside = (grab.0 + 2.5, grab.1);
-    assert!(beside.0 > right.x, "over the viewport's edge");
-    input
-        .route(&mut context, mouse(PointerPhase::Down, beside))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Move, (201.0, grab.1)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, (201.0, grab.1)))
-        .unwrap();
-    assert_eq!(ratio(&context), 0.5);
-    assert_eq!(take(), [AreaChange::Resized]);
-    relayout(&mut context);
-    assert_eq!(frame_box(&context, "left").width, 200.0);
-    let grab = center(context.world().component_layout_box(bar).unwrap());
-    input
-        .route(&mut context, mouse(PointerPhase::Down, grab))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Move, (3.0, grab.1)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, (3.0, grab.1)))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(frame_box(&context, "left").width, 40.0, "the minimum");
-    take();
-
-    // a corner dragged down into its own area splits it top and bottom, with a preview
-    let (_, _, _, corners) = area(&context, "right");
-    let corner = center(context.world().component_layout_box(corners[0]).unwrap());
-    input
-        .route(&mut context, mouse(PointerPhase::Down, corner))
-        .unwrap();
-    input
-        .route(
-            &mut context,
-            mouse(PointerPhase::Move, (corner.0 + 4.0, 200.0)),
-        )
-        .unwrap();
-    relayout(&mut context);
-    let preview = context
-        .world()
-        .component_layout_box(parts(&context).preview)
-        .unwrap();
-    assert_eq!(preview.height, 2.0, "the cut line");
-    assert!((preview.y - 199.0).abs() < 1.0, "{preview:?}");
-    input
-        .route(
-            &mut context,
-            mouse(PointerPhase::Up, (corner.0 + 4.0, 200.0)),
-        )
-        .unwrap();
-    assert_eq!(
-        take(),
-        [AreaChange::Split {
-            area: "right".into(),
-            new: "area-1".into()
-        }]
-    );
-    relayout(&mut context);
-    let top = frame_box(&context, "right");
-    let bottom = frame_box(&context, "area-1");
-    assert!((top.height - 199.0).abs() < 1.5, "{top:?}");
-    assert_eq!(bottom.y, top.y + top.height + 2.0);
-    assert_eq!(
-        context.world().parent_id(keyed(&context, "right")),
-        Some(area(&context, "right").2),
-        "the content moved into the new tree"
-    );
-
-    // a corner dragged into a non-sibling does nothing; into its sibling joins
-    let (_, _, _, corners) = area(&context, "left");
-    let corner = center(context.world().component_layout_box(corners[1]).unwrap());
-    input
-        .route(&mut context, mouse(PointerPhase::Down, corner))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Move, center(bottom)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, center(bottom)))
-        .unwrap();
-    assert!(take().is_empty());
-    let (_, _, _, corners) = area(&context, "right");
-    let corner = center(context.world().component_layout_box(corners[0]).unwrap());
-    input
-        .route(&mut context, mouse(PointerPhase::Down, corner))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Move, center(bottom)))
-        .unwrap();
-    relayout(&mut context);
-    let preview = context
-        .world()
-        .component_layout_box(parts(&context).preview)
-        .unwrap();
-    assert_eq!(preview, bottom, "the area that goes is shaded");
-    input
-        .route(&mut context, mouse(PointerPhase::Up, center(bottom)))
-        .unwrap();
-    assert_eq!(
-        take(),
-        [AreaChange::Joined {
-            kept: "right".into(),
-            removed: "area-1".into()
-        }]
-    );
-    relayout(&mut context);
-    assert_eq!(context.read(layout, |l| l.model.leaves().len()).unwrap(), 2);
-
-    // maximize shows one area over the whole layout, and restores
-    context
-        .toggle_area_maximized(layout, Some("right"))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(frame_box(&context, "right").width, 402.0);
-    let hidden = context
-        .read(
-            Entity::<crate::area_layout::AreaBox>::from_stable_id(area(&context, "left").0),
-            |frame| frame.style.layout.display,
-        )
-        .unwrap();
-    assert_eq!(hidden, Some(nana_ui_core::DisplaySpec::None));
-    context
-        .toggle_area_maximized(layout, Some("right"))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(frame_box(&context, "left").width, 40.0);
-    assert_eq!(
-        take(),
-        [
-            AreaChange::Maximized(Some("right".into())),
-            AreaChange::Maximized(None)
-        ]
-    );
-
-    // another layout (a workspace) moves the contents; they keep their nodes
-    let outliner = keyed(&context, "left");
-    context
-        .set_area_layout(layout, AreaLayoutModel::single("area-9", "notes"))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        context.world().parent_id(notes),
-        Some(area(&context, "area-9").2)
-    );
-    assert_eq!(
-        context.world().parent_id(outliner),
-        Some(parts(&context).stash)
-    );
-    let saved = context.read(layout, |l| l.model.clone()).unwrap();
-    assert_eq!(saved.leaves(), ["area-9"]);
-    let mut back = AreaLayoutModel::single("left", "outliner");
-    back.split("left", AreaAxis::Horizontal, 0.5, "right");
-    context.set_area_layout(layout, back).unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        keyed(&context, "left"),
-        outliner,
-        "the same node, its state kept"
-    );
-    assert_eq!(
-        context.world().parent_id(outliner),
-        Some(area(&context, "left").2)
-    );
-}
-
-#[test]
-#[cfg(feature = "area-layout")]
-fn area_layout_capabilities_gate_hotzones_dividers_cursors_preview_and_actions() {
-    use crate::view::widget;
-    use crate::{
-        AreaAxis, AreaCapabilities, AreaChange, AreaLayout, AreaLayoutChanged, AreaLayoutModel,
-    };
-    use nana_ui_input::{InputPayload, PointerInput, PointerPhase};
-
-    static HEARD: Mutex<Vec<AreaChange>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    let mut model = AreaLayoutModel::single("left", "outliner");
-    assert!(model.split("left", AreaAxis::Horizontal, 0.25, "right"));
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(
-                AreaLayout::new(model.clone())
-                    .min_size(40.0)
-                    .capabilities(AreaCapabilities::none()),
-            )
-            .on(|e: &AreaLayoutChanged| HEARD.lock().unwrap().push(e.change.clone()))
-            .children((
-                widget(crate::Text::new("outliner")).key("left"),
-                widget(crate::Text::new("viewport")).key("right"),
-            ))
-        })
-        .unwrap();
-    let layout = Entity::<AreaLayout>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(402.0, 300.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    HEARD.lock().unwrap().clear();
-
-    let parts = context
-        .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
-        .cloned()
-        .unwrap();
-    let bar = parts
-        .nodes
-        .iter()
-        .find_map(|p| match p {
-            crate::area_layout::AreaPart::Split { bar, .. } => Some(*bar),
-            _ => None,
-        })
-        .unwrap();
-    let left_corners = parts
-        .nodes
-        .iter()
-        .find_map(|p| match p {
-            crate::area_layout::AreaPart::Area { id, corners, .. } if id == "left" => {
-                Some(*corners)
-            }
-            _ => None,
-        })
-        .unwrap();
-
-    // Corners are hidden & non-interactive; divider has no resize cursor & non-interactive.
-    for corner in left_corners {
-        let style = context.world().node_style(corner).unwrap();
-        assert_eq!(style.layout.display, Some(nana_ui_core::DisplaySpec::None));
-        assert_eq!(style.layout.cursor, None);
-        assert!(!context.world().interaction(corner).unwrap().pointer_events);
-    }
-    let bar_style = context.world().node_style(bar).unwrap();
-    assert_eq!(bar_style.layout.cursor, None);
-    assert!(!context.world().interaction(bar).unwrap().pointer_events);
-
-    // Pointer drags on divider & corner are ignored; no preview, no ratio change, no events.
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
-    let bar_box = context.world().component_layout_box(bar).unwrap();
-    let bar_center = (
-        bar_box.x + bar_box.width / 2.0,
-        bar_box.y + bar_box.height / 2.0,
-    );
-    input
-        .route(&mut context, mouse(PointerPhase::Down, bar_center))
-        .unwrap();
-    input
-        .route(
-            &mut context,
-            mouse(PointerPhase::Move, (220.0, bar_center.1)),
-        )
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, (220.0, bar_center.1)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Down, (4.0, 4.0)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Move, (40.0, 40.0)))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        context
-            .world()
-            .node_style(parts.preview)
-            .unwrap()
-            .layout
-            .display,
-        Some(nana_ui_core::DisplaySpec::None)
-    );
-    input
-        .route(&mut context, mouse(PointerPhase::Up, (40.0, 40.0)))
-        .unwrap();
-
-    // Programmatic actions are also gated by capabilities.
-    assert_eq!(
-        context
-            .split_area(layout, "right", AreaAxis::Vertical, 0.5)
-            .unwrap(),
-        None
-    );
-    assert!(!context.join_areas(layout, "left", "right").unwrap());
-    context
-        .toggle_area_maximized(layout, Some("right"))
-        .unwrap();
-    assert_eq!(
-        context.read(layout, |l| l.model.maximized.clone()).unwrap(),
-        None
-    );
-    assert_eq!(context.read(layout, |l| l.model.leaves().len()).unwrap(), 2);
-    assert!(HEARD.lock().unwrap().is_empty());
-
-    // Enable join only: corner activates, split stays blocked, join into sibling succeeds!
-    context
-        .set_area_capabilities(layout, AreaCapabilities::none().join(true))
-        .unwrap();
-    relayout(&mut context);
-    assert!(
-        context
-            .world()
-            .interaction(left_corners[0])
-            .unwrap()
-            .pointer_events
-    );
-    assert_eq!(
-        context
-            .split_area(layout, "left", AreaAxis::Vertical, 0.5)
-            .unwrap(),
-        None
-    );
-    assert!(context.join_areas(layout, "left", "right").unwrap());
-    assert_eq!(
-        *HEARD.lock().unwrap(),
-        vec![AreaChange::Joined {
-            kept: "left".into(),
-            removed: "right".into()
-        }]
-    );
-}
-
-#[test]
-#[cfg(feature = "area-layout")]
-fn area_layout_collapse_updates_geometry_preserves_ratio_and_hides_content_from_hit_test_and_tab() {
-    use crate::view::widget;
-    use crate::{
-        AreaAxis, AreaChange, AreaChrome, AreaLayout, AreaLayoutChanged, AreaLayoutModel, Button,
-    };
-    use nana_ui_core::{RadiusTier, SemanticColorRole};
-    use nana_ui_input::{InputPayload, KeyInput, KeyState};
-
-    static HEARD: Mutex<Vec<AreaChange>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let root = context
-        .create_component(document, crate::Stack::fill_column(0.0))
-        .unwrap();
-    // Horizontal(Vertical(outliner, layers), viewport)
-    let mut model = AreaLayoutModel::single("outliner", "outliner");
-    assert!(model.split("outliner", AreaAxis::Horizontal, 0.25, "viewport"));
-    model.set_editor("viewport", "viewport");
-    assert!(model.split("outliner", AreaAxis::Vertical, 0.5, "layers"));
-    model.set_editor("layers", "layers");
-
-    let chrome = AreaChrome {
-        frame_radius: RadiusTier::Sm,
-        header_background: SemanticColorRole::Header,
-        header_divider: true,
-        header_height: Some(28.0),
-        collapsed_width: Some(32.0),
-    };
-    context
-        .mount_view(root.stable_id(), move || {
-            widget(AreaLayout::new(model.clone()).gap(2.0).chrome(chrome))
-                .on(|e: &AreaLayoutChanged| HEARD.lock().unwrap().push(e.change.clone()))
-                .children((
-                    widget(Button::new("OutlinerHdr")).key("outliner:header"),
-                    widget(Button::new("OutlinerBtn")).key("outliner"),
-                    widget(Button::new("LayersBtn")).key("layers"),
-                    widget(Button::new("VpBtn")).key("viewport"),
-                ))
-        })
-        .unwrap();
-    let layout = Entity::<AreaLayout>::from_stable_id(
-        context.world().node(root.stable_id()).unwrap().children[0],
-    );
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(802.0, 602.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    HEARD.lock().unwrap().clear();
-
-    let keyed = |context: &AppContext, key: &str| {
-        context
-            .assembled_child(layout.stable_id(), key)
-            .expect("keyed child")
-    };
-    let area_frame = |context: &AppContext, id: &str| {
-        context
-            .assembled_slot::<crate::area_layout::AreaParts>(layout.stable_id())
-            .unwrap()
-            .nodes
-            .iter()
-            .find_map(|p| match p {
-                crate::area_layout::AreaPart::Area { id: a, frame, .. } if a == id => Some(*frame),
-                _ => None,
-            })
-            .unwrap()
-    };
-    let box_of = |context: &AppContext, id| context.world().component_layout_box(id).unwrap();
-
-    let expanded_outliner = box_of(&context, area_frame(&context, "outliner"));
-    let expanded_vp = box_of(&context, area_frame(&context, "viewport"));
-    assert_eq!(expanded_outliner.width, 200.0);
-    assert_eq!(expanded_outliner.height, 300.0);
-    assert_eq!(expanded_vp.width, 600.0);
-
-    let outliner_btn = keyed(&context, "outliner");
-    let outliner_hdr_btn = keyed(&context, "outliner:header");
-    let layers_btn = keyed(&context, "layers");
-    let vp_btn = keyed(&context, "viewport");
-
-    // Collapse "outliner" vertically -> 28px header height, layers gets remaining height; ratio kept.
-    assert!(
-        context
-            .set_area_collapsed(layout, "outliner", true)
-            .unwrap()
-    );
-    assert!(
-        !context
-            .set_area_collapsed(layout, "outliner", true)
-            .unwrap()
-    );
-    relayout(&mut context);
-    assert_eq!(
-        *HEARD.lock().unwrap(),
-        vec![AreaChange::Collapsed {
-            area: "outliner".into(),
-            collapsed: true
-        }]
-    );
-    let collapsed_outliner = box_of(&context, area_frame(&context, "outliner"));
-    let stretched_layers = box_of(&context, area_frame(&context, "layers"));
-    assert_eq!(collapsed_outliner.height, 28.0);
-    assert_eq!(collapsed_outliner.width, 200.0);
-    assert_eq!(stretched_layers.height, 572.0);
-
-    // Collapsed leaf content is omitted from hit-test, accessibility, and Tab focus traversal!
-    let outliner_btn_box = box_of(&context, outliner_btn);
-    let hit =
-        context
-            .world()
-            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
-    assert_ne!(hit, Some(outliner_btn));
-    let a11y_ids: Vec<_> = context
-        .world()
-        .project_accessibility(document)
-        .into_iter()
-        .map(|n| n.id)
-        .collect();
-    assert!(!a11y_ids.contains(&outliner_btn));
-    assert!(a11y_ids.contains(&outliner_hdr_btn));
-
-    context.focus_node(document, outliner_hdr_btn).unwrap();
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    for state in [KeyState::Pressed, KeyState::Released] {
-        input
-            .route(
-                &mut context,
-                InputPayload::Key(KeyInput::named("Tab", "Tab", state, Default::default())),
-            )
-            .unwrap();
-    }
-    assert_ne!(context.world().focused(document), Some(outliner_btn));
-    assert_eq!(context.world().focused(document), Some(layers_btn));
-
-    // Collapse "layers" too -> whole left column subtree propagates collapse to Horizontal split (32px)!
-    assert!(context.set_area_collapsed(layout, "layers", true).unwrap());
-    relayout(&mut context);
-    assert_eq!(
-        box_of(&context, area_frame(&context, "outliner")).width,
-        32.0
-    );
-    assert_eq!(box_of(&context, area_frame(&context, "layers")).width, 32.0);
-    assert_eq!(
-        box_of(&context, area_frame(&context, "viewport")).width,
-        768.0
-    );
-
-    // Maximizing a collapsed area shows its content cleanly, and un-maximizing restores collapsed state.
-    context
-        .toggle_area_maximized(layout, Some("outliner"))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        box_of(&context, area_frame(&context, "outliner")).width,
-        802.0
-    );
-    assert!(
-        !context
-            .world()
-            .node_style(context.world().parent_id(outliner_btn).unwrap())
-            .unwrap()
-            .layout
-            .omits_box()
-    );
-    assert_eq!(
-        context
-            .world()
-            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0),
-        Some(outliner_btn)
-    );
-    context.toggle_area_maximized(layout, None).unwrap();
-    relayout(&mut context);
-    assert_eq!(
-        box_of(&context, area_frame(&context, "outliner")).width,
-        32.0
-    );
-    assert!(
-        context
-            .world()
-            .node_style(context.world().parent_id(outliner_btn).unwrap())
-            .unwrap()
-            .layout
-            .omits_box()
-    );
-
-    // Expand both back -> exact original geometry restored!
-    assert!(
-        context
-            .set_area_collapsed(layout, "outliner", false)
-            .unwrap()
-    );
-    assert!(context.set_area_collapsed(layout, "layers", false).unwrap());
-    relayout(&mut context);
-    assert_eq!(
-        box_of(&context, area_frame(&context, "outliner")),
-        expanded_outliner
-    );
-    assert_eq!(
-        box_of(&context, area_frame(&context, "viewport")),
-        expanded_vp
-    );
-    let hit_after =
-        context
-            .world()
-            .hit_test(document, outliner_btn_box.x + 2.0, outliner_btn_box.y + 2.0);
-    assert_eq!(hit_after, Some(outliner_btn));
-    assert!(vp_btn != outliner_btn);
-}
-
-#[test]
-fn app_menu_bar_opens_switches_cascades_and_reports_ids() {
-    use crate::{AppMenuBar, MenuBarActivated};
-    use nana_ui_core::{Menu, MenuBar, MenuEntry, MenuShortcut};
-    use nana_ui_input::{
-        InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
-        PointerPhase,
-    };
-
-    static HEARD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let model = MenuBar::new([
-        Menu::new(
-            "File",
-            [
-                MenuEntry::item(11, "Open").shortcut(MenuShortcut::primary("o")),
-                MenuEntry::Separator,
-                MenuEntry::Submenu(Menu::new(
-                    "Recent",
-                    [
-                        MenuEntry::item(12, "a.vlive"),
-                        MenuEntry::item(13, "b.vlive"),
-                    ],
-                )),
-                MenuEntry::item(14, "Quit").enabled(false),
-            ],
-        ),
-        Menu::new("Edit", [MenuEntry::item(15, "Undo").checked(true)]),
-    ]);
-    let bar = context
-        .create_component(document, AppMenuBar::new(model))
-        .unwrap();
-    context.assemble_app_menu_bar(bar).unwrap();
-    context
-        .on(bar, |_, e: &MenuBarActivated, _| {
-            HEARD.lock().unwrap().push(e.id)
-        })
-        .unwrap();
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    let relayout_narrow = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(220.0, 300.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    let parts = |context: &AppContext| {
-        context
-            .assembled_slot::<crate::app_menu_bar::MenuBarParts>(bar.stable_id())
-            .cloned()
-            .unwrap()
-    };
-    let center = |context: &AppContext, id| {
-        let b = context.world().component_layout_box(id).unwrap();
-        (b.x + b.width / 2.0, b.y + b.height / 2.0)
-    };
-    let open = |context: &AppContext| {
-        context
-            .read(bar, |b| {
-                b.open_titles()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap()
-    };
-    let hot = |context: &AppContext| {
-        context
-            .read(bar, |b| b.highlighted().map(str::to_owned))
-            .unwrap()
-    };
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let active = |context: &AppContext| context.read(bar, AppMenuBar::is_active).unwrap();
-    let _ = nana_ui_core::take_menu_activations();
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let mouse = |phase, (x, y): (f32, f32)| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
-    let key = |name: &'static str, state| {
-        InputPayload::Key(KeyInput {
-            physical: PhysicalKey(name.into()),
-            logical: LogicalKey(name.into()),
-            state,
-            repeat: false,
-            modifiers: InputModifiers::empty(),
-        })
-    };
-
-    // a press on a title opens its menu; moving onto the next title switches
-    let titles = parts(&context).titles;
-    let file = center(&context, titles[0].0);
-    let edit = center(&context, titles[1].0);
-    input
-        .route(&mut context, mouse(PointerPhase::Down, file))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, file))
-        .unwrap();
-    assert_eq!(open(&context), ["File"]);
-    relayout(&mut context);
-    let panel = parts(&context).panels[0].panel;
-    let menu = context.world().component_layout_box(panel).unwrap();
-    let title = context.world().component_layout_box(titles[0].0).unwrap();
-    assert_eq!(menu.x, title.x, "the menu opens under its title");
-    assert!(menu.y >= title.y + title.height - 0.5);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, edit))
-        .unwrap();
-    assert_eq!(open(&context), ["Edit"]);
-    relayout(&mut context);
-    let undo = parts(&context).panels[0].rows[0].texts.unwrap();
-    assert_eq!(context.world().text(undo[0]), Some("✓"));
-    input
-        .route(&mut context, mouse(PointerPhase::Move, file))
-        .unwrap();
-    relayout(&mut context);
-
-    // a submenu cascades to the side of its row and closes from a sibling row
-    let rows = parts(&context).panels[0].rows.clone();
-    assert_eq!(
-        context.world().text(rows[0].texts.unwrap()[2]),
-        Some(if cfg!(target_os = "macos") {
-            "⌘O"
-        } else {
-            "Ctrl+O"
-        })
-    );
-    let recent = center(&context, rows[2].row);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, recent))
-        .unwrap();
-    assert_eq!(open(&context), ["File", "Recent"]);
-    relayout(&mut context);
-    let sub = parts(&context).panels[1].clone();
-    let sub_box = context.world().component_layout_box(sub.panel).unwrap();
-    assert!(sub_box.x >= menu.x + menu.width - 8.0, "beside its parent");
-    let first = center(&context, sub.rows[0].row);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, first))
-        .unwrap();
-    assert_eq!(hot(&context).as_deref(), Some("a.vlive"));
-    let open_row = center(&context, rows[0].row);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, open_row))
-        .unwrap();
-    assert_eq!(open(&context), ["File"]);
-    assert_eq!(hot(&context).as_deref(), Some("Open"));
-    relayout(&mut context);
-
-    // heading for an open submenu across a sibling row keeps it open
-    input
-        .route(&mut context, mouse(PointerPhase::Move, recent))
-        .unwrap();
-    relayout(&mut context);
-    let quit_row = context.world().component_layout_box(rows[3].row).unwrap();
-    let toward = (
-        menu.x + menu.width - 6.0,
-        quit_row.y + quit_row.height / 2.0,
-    );
-    input
-        .route(&mut context, mouse(PointerPhase::Move, toward))
-        .unwrap();
-    assert_eq!(open(&context), ["File", "Recent"]);
-    let quit = center(&context, rows[3].row);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, quit))
-        .unwrap();
-    assert_eq!(open(&context), ["File"]);
-    assert_eq!(hot(&context).as_deref(), Some("Quit"));
-    relayout(&mut context);
-
-    // resting on the way hands the highlight to the row under the pointer
-    input
-        .route(&mut context, mouse(PointerPhase::Move, recent))
-        .unwrap();
-    relayout(&mut context);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, toward))
-        .unwrap();
-    assert_eq!(open(&context), ["File", "Recent"]);
-    let deadline = context
-        .next_animation_deadline()
-        .expect("the aim wakes a frame");
-    assert_eq!(
-        deadline,
-        input.now() + std::time::Duration::from_millis(300)
-    );
-    context.advance_animations(deadline);
-    assert_eq!(open(&context), ["File"]);
-    assert_eq!(hot(&context).as_deref(), Some("Quit"));
-    assert!(
-        context
-            .next_animation_deadline()
-            .is_none_or(|next| next > deadline),
-        "a settled aim stops waking frames"
-    );
-    input.set_now(deadline);
-    relayout(&mut context);
-
-    // a disabled item does nothing; an item reports its id and closes the bar
-    input
-        .route(&mut context, mouse(PointerPhase::Down, quit))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, quit))
-        .unwrap();
-    assert_eq!(open(&context), ["File"]);
-    input
-        .route(&mut context, mouse(PointerPhase::Down, open_row))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, open_row))
-        .unwrap();
-    assert!(open(&context).is_empty());
-    assert_eq!(take(), [11]);
-    assert_eq!(nana_ui_core::take_menu_activations(), [11]);
-    relayout(&mut context);
-
-    // a press-drag from a title chooses on release
-    input
-        .route(&mut context, mouse(PointerPhase::Down, file))
-        .unwrap();
-    relayout(&mut context);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, recent))
-        .unwrap();
-    relayout(&mut context);
-    let second = center(&context, parts(&context).panels[1].rows[1].row);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, second))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, second))
-        .unwrap();
-    assert_eq!(take(), [13]);
-    relayout(&mut context);
-
-    // a press outside closes the menu and goes no further
-    input
-        .route(&mut context, mouse(PointerPhase::Down, file))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, file))
-        .unwrap();
-    relayout(&mut context);
-    assert_eq!(open(&context), ["File"]);
-    input
-        .route(&mut context, mouse(PointerPhase::Down, (390.0, 290.0)))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, (390.0, 290.0)))
-        .unwrap();
-    assert!(open(&context).is_empty());
-    relayout(&mut context);
-
-    // F10 gives the bar the keyboard; the arrows and Enter choose
-    input
-        .route(&mut context, key("F10", KeyState::Pressed))
-        .unwrap();
-    assert!(active(&context));
-    input
-        .route(&mut context, key("ArrowDown", KeyState::Pressed))
-        .unwrap();
-    assert_eq!(hot(&context).as_deref(), Some("Open"));
-    input
-        .route(&mut context, key("ArrowDown", KeyState::Pressed))
-        .unwrap();
-    input
-        .route(&mut context, key("ArrowRight", KeyState::Pressed))
-        .unwrap();
-    assert_eq!(open(&context), ["File", "Recent"]);
-    input
-        .route(&mut context, key("Escape", KeyState::Pressed))
-        .unwrap();
-    assert_eq!(open(&context), ["File"]);
-    // Right on a submenu row opens it; on an item it moves to the next menu
-    input
-        .route(&mut context, key("ArrowUp", KeyState::Pressed))
-        .unwrap();
-    input
-        .route(&mut context, key("ArrowRight", KeyState::Pressed))
-        .unwrap();
-    assert_eq!(open(&context), ["Edit"]);
-    input
-        .route(&mut context, key("Enter", KeyState::Pressed))
-        .unwrap();
-    assert_eq!(take(), [15]);
-    assert!(!active(&context));
-
-    // Alt alone does the same; Escape lets go
-    input
-        .route(&mut context, key("Alt", KeyState::Pressed))
-        .unwrap();
-    input
-        .route(&mut context, key("Alt", KeyState::Released))
-        .unwrap();
-    assert!(active(&context));
-    input
-        .route(&mut context, key("Escape", KeyState::Pressed))
-        .unwrap();
-    assert!(!active(&context));
-    // Alt with another key in between is a chord, not the menu
-    input
-        .route(&mut context, key("Alt", KeyState::Pressed))
-        .unwrap();
-    input
-        .route(&mut context, key("a", KeyState::Pressed))
-        .unwrap();
-    input
-        .route(&mut context, key("Alt", KeyState::Released))
-        .unwrap();
-    assert!(!active(&context));
-
-    // in a narrow window a submenu stays inside it
-    context
-        .layout_document(document, crate::LayoutViewport::new(220.0, 300.0))
-        .unwrap();
-    context.rebuild_hit_test(document);
-    input
-        .route(&mut context, mouse(PointerPhase::Down, file))
-        .unwrap();
-    input
-        .route(&mut context, mouse(PointerPhase::Up, file))
-        .unwrap();
-    relayout_narrow(&mut context);
-    let recent = center(&context, parts(&context).panels[0].rows[2].row);
-    input
-        .route(&mut context, mouse(PointerPhase::Move, recent))
-        .unwrap();
-    relayout_narrow(&mut context);
-    let sub = context
-        .world()
-        .component_layout_box(parts(&context).panels[1].panel)
-        .unwrap();
-    assert!(sub.x >= 0.0 && sub.x + sub.width <= 220.0, "{sub:?}");
-    let _ = nana_ui_core::take_menu_activations();
-}
-
-#[test]
-fn scrub_field_drags_types_steps_and_shows_mixed_values() {
-    use crate::{ScrubChanged, ScrubDragging, ScrubField, ScrubInput};
-    use nana_ui_input::{
-        InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
-        PointerPhase,
-    };
-
-    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let field = context
-        .create_component(
-            document,
-            ScrubField::new(1.0)
-                .range(0.0, 10.0)
-                .step(0.1)
-                .precision(2)
-                .label("X")
-                .unit("px"),
-        )
-        .unwrap();
-    // a view assembles on build; a component created by hand is assembled by its creator
-    assert!(context.assemble_scrub_field(field).unwrap());
-    context
-        .on(field, |_, e: &ScrubInput, _| {
-            HEARD.lock().unwrap().push(format!("input {:.2}", e.value))
-        })
-        .unwrap();
-    context
-        .on(field, |_, e: &ScrubChanged, _| {
-            HEARD
-                .lock()
-                .unwrap()
-                .push(format!("changed {:.2}", e.value))
-        })
-        .unwrap();
-    context
-        .on(field, |_, e: &ScrubDragging, _| {
-            HEARD
-                .lock()
-                .unwrap()
-                .push(format!("dragging {}", e.dragging))
-        })
-        .unwrap();
-    let relayout = |context: &mut AppContext| {
-        context
-            .layout_document(document, crate::LayoutViewport::new(300.0, 100.0))
-            .unwrap();
-        context.rebuild_hit_test(document);
-    };
-    relayout(&mut context);
-    let texts = |context: &AppContext| -> Vec<String> {
-        let parts = context
-            .assembled_slot::<crate::scrub_field::ScrubParts>(field.stable_id())
-            .copied()
-            .unwrap();
-        [parts.label, parts.value]
-            .iter()
-            .map(|id| context.world().text(*id).unwrap_or("").to_owned())
-            .collect()
-    };
-    assert_eq!(texts(&context), ["X", "1.00 px"]);
-    let take = || std::mem::take(&mut *HEARD.lock().unwrap());
-    let mut input = crate::HeadlessInput::bind(&mut context, document);
-    let ctrl = InputModifiers {
-        control: true,
-        ..InputModifiers::empty()
-    };
-    let at = |phase, x: f32, modifiers| {
-        InputPayload::Pointer(PointerInput {
-            modifiers,
-            ..PointerInput::mouse(phase, x, 10.0)
-        })
-    };
-    let none = InputModifiers::empty();
-
-    // drag: 10 px at 0.1 per px, then 10 px finer with Ctrl; one commit at the end
-    input
-        .route(&mut context, at(PointerPhase::Down, 50.0, none))
-        .unwrap();
-    input
-        .route(&mut context, at(PointerPhase::Move, 51.0, none))
-        .unwrap();
-    assert!(take().is_empty(), "inside the click slop");
-    input
-        .route(&mut context, at(PointerPhase::Move, 60.0, none))
-        .unwrap();
-    input
-        .route(&mut context, at(PointerPhase::Move, 70.0, ctrl))
-        .unwrap();
-    input
-        .route(&mut context, at(PointerPhase::Up, 70.0, ctrl))
-        .unwrap();
-    assert_eq!(
-        take(),
-        [
-            "dragging true",
-            "input 2.00",
-            "input 2.10",
-            "dragging false",
-            "changed 2.10"
-        ]
-    );
-    assert_eq!(context.read(field, |f| f.value).unwrap(), 2.1);
-
-    // the bounds hold
-    input
-        .route(&mut context, at(PointerPhase::Down, 50.0, none))
-        .unwrap();
-    input
-        .route(&mut context, at(PointerPhase::Move, 290.0, none))
-        .unwrap();
-    input
-        .route(&mut context, at(PointerPhase::Up, 290.0, none))
-        .unwrap();
-    assert_eq!(context.read(field, |f| f.value).unwrap(), 10.0);
-    take();
-
-    // a click types: the input takes the focus; Enter commits and gives it back
-    input
-        .route(&mut context, at(PointerPhase::Down, 50.0, none))
-        .unwrap();
-    input
-        .route(&mut context, at(PointerPhase::Up, 50.0, none))
-        .unwrap();
-    let parts = context
-        .assembled_slot::<crate::scrub_field::ScrubParts>(field.stable_id())
-        .copied()
-        .unwrap();
-    assert!(context.read(field, |f| f.editing).unwrap());
-    assert_eq!(context.world().focused(document), Some(parts.input));
-    // typing replaces the selected value
-    let typed = |input: &mut crate::HeadlessInput, context: &mut AppContext, text: &str| {
-        input
-            .route(
-                context,
-                InputPayload::Text(nana_ui_input::CommittedText {
-                    text: text.to_owned(),
-                    key: None,
-                }),
-            )
-            .unwrap();
-    };
-    typed(&mut input, &mut context, "3.5");
-    let key = |name: &'static str| KeyInput {
-        physical: PhysicalKey(name.into()),
-        logical: LogicalKey(name.into()),
-        state: KeyState::Pressed,
-        repeat: false,
-        modifiers: InputModifiers::empty(),
-    };
-    input
-        .route(&mut context, InputPayload::Key(key("Enter")))
-        .unwrap();
-    assert_eq!(take(), ["changed 3.50"]);
-    assert!(!context.read(field, |f| f.editing).unwrap());
-    assert_eq!(context.world().focused(document), Some(field.stable_id()));
-
-    // Escape reverts the typing: no change
-    context.begin_scrub_edit(field).unwrap();
-    typed(&mut input, &mut context, "9");
-    input
-        .route(&mut context, InputPayload::Key(key("Escape")))
-        .unwrap();
-    assert!(take().is_empty());
-    assert!(!context.read(field, |f| f.editing).unwrap());
-    assert_eq!(context.read(field, |f| f.value).unwrap(), 3.5);
-
-    // a mixed field shows a dash; a step sets every object to one value
-    context.set_scrub_field_value(field, 3.5, true).unwrap();
-    relayout(&mut context);
-    assert_eq!(texts(&context), ["X", "—"]);
-    assert_eq!(context.world().focused(document), Some(field.stable_id()));
-    input
-        .route(&mut context, InputPayload::Key(key("ArrowUp")))
-        .unwrap();
-    assert_eq!(take(), ["changed 3.60"]);
-    relayout(&mut context);
-    assert_eq!(texts(&context), ["X", "3.60 px"]);
-}
-
-#[test]
 fn plugin_register_activation_reaches_activate_node() {
     #[derive(Clone, PartialEq)]
     struct Ping;
@@ -3912,7 +1475,7 @@ fn loading_button_owns_size_semantics_animation_and_activation_gate() {
             .world()
             .node_style(button.stable_id())
             .unwrap()
-            .control_height,
+            .control_height_step(),
         Some(nana_ui_core::ControlHeight::Min(
             nana_ui_core::ControlSize::Large
         ))
@@ -3931,9 +1494,7 @@ fn loading_button_owns_size_semantics_animation_and_activation_gate() {
     assert!(accessibility.busy);
     assert!(accessibility.invalid);
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::ButtonVisual>(button.stable_id()),
+        crate::ButtonVisual::in_world(context.world(), button.stable_id()),
         Some(crate::ButtonVisual {
             kind: nana_ui_core::ButtonKind::Warning,
             size: nana_ui_core::ControlSize::Large,
@@ -3947,9 +1508,7 @@ fn loading_button_owns_size_semantics_animation_and_activation_gate() {
     assert_eq!(frame.component_updates, vec![button.stable_id()]);
     assert_eq!(frame.next_deadline, Some(Duration::from_millis(416)));
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::ButtonVisual>(button.stable_id()),
+        crate::ButtonVisual::in_world(context.world(), button.stable_id()),
         Some(crate::ButtonVisual {
             loading_phase,
             ..
@@ -4022,7 +1581,7 @@ fn text_input_owns_editability_privacy_size_and_busy_semantics() {
             .world()
             .node_style(input.stable_id())
             .unwrap()
-            .control_height,
+            .control_height_step(),
         Some(nana_ui_core::ControlHeight::Min(
             nana_ui_core::ControlSize::Large
         ))
@@ -4067,7 +1626,8 @@ fn text_input_placeholder_uses_layout_color_and_opacity() {
     let mut field = TextInput::new("").placeholder("Hint");
     {
         let layout = Arc::make_mut(&mut field.style.layout);
-        layout.text_ext.placeholder_color = Some([1.0, 0.0, 0.0, 1.0]);
+        layout.paint_colors.placeholder_color =
+            Some(nana_ui_core::PaintColor::srgb([1.0, 0.0, 0.0, 1.0]));
         layout.text_ext.placeholder_opacity = Some(0.5);
     }
     let input = context.create_component(document, field).unwrap();
@@ -4107,10 +1667,7 @@ fn card_icon_button_and_list_item_keep_visual_and_semantic_content_distinct() {
         .create_component(document, Card::new().label("Build actions"))
         .unwrap();
     let icon = context
-        .create_component(
-            document,
-            IconButton::new(nana_ui_core::Icon::Add, "Add source"),
-        )
+        .create_component(document, IconButton::new(crate::Icons::Add, "Add source"))
         .unwrap();
     let item = context
         .create_component(document, ListItem::new("Camera").selected(true))
@@ -4132,11 +1689,9 @@ fn card_icon_button_and_list_item_keep_visual_and_semantic_content_distinct() {
     assert!(context.activate_list_item(item).unwrap());
     assert_eq!(context.world().text(icon.stable_id()), Some(""));
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(icon.stable_id()),
+        crate::IconVisual::in_world(context.world(), icon.stable_id()),
         Some(&crate::IconVisual {
-            icon: nana_ui_core::Icon::Add,
+            icon: crate::Icons::Add,
             size: nana_ui_core::ControlSize::Medium.icon_size(),
             tooltip: None,
         })
@@ -4275,7 +1830,11 @@ fn text_area_projects_visual_state_and_deletes_a_whole_grapheme() {
         }) if placeholder.as_ref() == "Write notes"
     ));
     assert_eq!(
-        context.world().node_style(area.stable_id()).unwrap().border,
+        context
+            .world()
+            .node_style(area.stable_id())
+            .unwrap()
+            .border_role(),
         Some(nana_ui_core::SemanticColorRole::Danger)
     );
     assert_eq!(
@@ -4344,34 +1903,6 @@ fn native_table_projects_hierarchy_text_and_accessibility_roles() {
     context.append_child(table, row).unwrap();
     context.append_child(row, header).unwrap();
     context.append_child(row, cell).unwrap();
-    let focused_events = Arc::new(Mutex::new(Vec::new()));
-    let events = Arc::clone(&focused_events);
-    context
-        .on(table, move |_table, event: &TableCellFocused, _cx| {
-            events.lock().unwrap().push(event.clone());
-        })
-        .unwrap();
-
-    assert!(
-        context
-            .navigate_table(table, TableNavigation::NextRow, 10)
-            .unwrap()
-    );
-    assert_eq!(context.world().focused(document), Some(header.stable_id()));
-    assert!(
-        context
-            .navigate_table(table, TableNavigation::NextColumn, 10)
-            .unwrap()
-    );
-    assert_eq!(context.world().focused(document), Some(cell.stable_id()));
-    assert_eq!(
-        focused_events.lock().unwrap().last().unwrap(),
-        &TableCellFocused {
-            row: 0,
-            column: 1,
-            cell: cell.stable_id(),
-        }
-    );
 
     let accessibility = context.world().project_accessibility(document);
     assert_eq!(accessibility[0].role, crate::AccessibilityRole::Table);
@@ -4400,12 +1931,6 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
     let switch = context
         .create_component(document, Switch::new("Auto build", true))
         .unwrap();
-    let slider = context
-        .create_component(
-            document,
-            RangeField::new(25.0, 0.0, 100.0, 1.0).label("Volume"),
-        )
-        .unwrap();
     let toggles = Arc::new(Mutex::new(Vec::new()));
     let checkbox_events = Arc::clone(&toggles);
     context
@@ -4413,29 +1938,13 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
             checkbox_events.lock().unwrap().push(event.checked);
         })
         .unwrap();
-    let slider_values = Arc::new(Mutex::new(Vec::new()));
-    let values = Arc::clone(&slider_values);
-    context
-        .on(slider, move |_slider, event: &RangeChanged, _cx| {
-            values.lock().unwrap().push(event.value);
-        })
-        .unwrap();
 
     assert!(context.toggle_checkbox(checkbox).unwrap());
     assert!(context.toggle_switch(switch).unwrap());
-    assert!(context.set_range_value(slider, 150.0).unwrap());
-    assert!(!context.set_range_value(slider, 100.0).unwrap());
-    assert_eq!(
-        context.set_range_value(slider, f64::NAN),
-        Err(FrameworkError::InvalidComponentValue(slider.stable_id()))
-    );
 
     assert_eq!(*toggles.lock().unwrap(), vec![true]);
-    assert_eq!(*slider_values.lock().unwrap(), vec![100.0]);
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::CheckboxVisual>(checkbox.stable_id()),
+        crate::CheckboxVisual::in_world(context.world(), checkbox.stable_id()),
         Some(&crate::CheckboxVisual {
             checked: true,
             indeterminate: false,
@@ -4452,9 +1961,7 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
         ))
     );
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::SwitchVisual>(switch.stable_id()),
+        crate::SwitchVisual::in_world(context.world(), switch.stable_id()),
         Some(&crate::SwitchVisual {
             thumb_progress: 1.0,
             label: Arc::from("Auto build"),
@@ -4467,30 +1974,6 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
             invalid: false,
         })
     );
-    assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(slider.stable_id()),
-        Some(&crate::RangeVisual {
-            caution: None,
-            label: Some(Arc::from("Volume")),
-            value: Arc::from("100"),
-            limits: Some([Arc::from("0"), Arc::from("100")]),
-            unit: None,
-            size: nana_ui_core::ControlSize::Medium,
-            ratio: 1.0,
-            markers: Arc::from([]),
-            ticks: Arc::from([]),
-            indicator: None,
-            invalid: false,
-            rail: None,
-            track_gradient: None,
-            value_thumb: None,
-            editing: false,
-            bounds: None,
-            reset: false,
-        })
-    );
     let accessibility = context.world().project_accessibility(document);
     assert_eq!(accessibility[0].role, crate::AccessibilityRole::Checkbox);
     assert_eq!(accessibility[0].checked, Some(true));
@@ -4499,8 +1982,6 @@ fn native_toggle_and_slider_state_share_events_visuals_and_accessibility() {
     assert_eq!(accessibility[1].checked, Some(false));
     // The platform names a switch in the user's language; nothing overrides it.
     assert_eq!(accessibility[1].role_description, None);
-    assert_eq!(accessibility[2].role, crate::AccessibilityRole::Slider);
-    assert_eq!(accessibility[2].value.as_deref(), Some("100"));
 
     let work = context.world_mut().take_system_work();
     context.world_mut().resolve_styles(&work.style).unwrap();
@@ -4548,9 +2029,7 @@ fn an_indeterminate_checkbox_reads_mixed_and_paints_as_engaged() {
         )
         .unwrap();
     assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::CheckboxVisual>(mixed.stable_id()),
+        crate::CheckboxVisual::in_world(context.world(), mixed.stable_id()),
         Some(&crate::CheckboxVisual {
             checked: false,
             indeterminate: true,
@@ -4648,619 +2127,6 @@ fn a_divider_is_an_inert_hairline_with_separator_semantics() {
 }
 
 #[test]
-fn a_number_input_steps_snaps_and_settles_its_draft() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(1.0)
-                .range(0.0, 2.0)
-                .step(0.5)
-                .precision(1)
-                .label("Scale"),
-        )
-        .unwrap();
-    let values = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&values);
-    context
-        .on(input, move |_input, event: &crate::NumberChanged, _cx| {
-            observed.lock().unwrap().push(event.value);
-        })
-        .unwrap();
-
-    assert_eq!(
-        context.world().text_input(input.stable_id()).unwrap().value,
-        "1.0"
-    );
-    assert!(context.step_number_input(input, 1).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 1.5);
-    assert!(context.step_number_input(input, 2).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 2.0);
-    // Already at the maximum: no event, no phantom change.
-    assert!(!context.step_number_input(input, 1).unwrap());
-
-    // A draft is only adopted on commit, and it snaps to the step grid.
-    context
-        .update_component(input, |input, _| {
-            input.state.replace_value("0.7".to_owned());
-        })
-        .unwrap();
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 2.0);
-    assert!(context.commit_number_input(input).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 0.5);
-
-    // Nonsense restores the committed value instead of inventing one.
-    context
-        .update_component(input, |input, _| {
-            input.state.replace_value("banana".to_owned());
-        })
-        .unwrap();
-    assert!(context.commit_number_input(input).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 0.5);
-    assert_eq!(
-        context.world().text_input(input.stable_id()).unwrap().value,
-        "0.5"
-    );
-
-    assert_eq!(*values.lock().unwrap(), vec![1.5, 2.0, 0.5]);
-    let accessibility = context.world().project_accessibility(document);
-    assert_eq!(accessibility[0].role, crate::AccessibilityRole::TextInput);
-    assert_eq!(accessibility[0].numeric_value, Some(0.5));
-    assert_eq!(accessibility[0].numeric_minimum, Some(0.0));
-    assert_eq!(accessibility[0].numeric_maximum, Some(2.0));
-    assert_eq!(accessibility[0].numeric_step, Some(0.5));
-}
-
-#[test]
-fn a_disabled_number_input_refuses_both_steppers() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(4.0).range(0.0, 10.0).disabled(true),
-        )
-        .unwrap();
-    assert!(!context.step_number_input(input, 1).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 4.0);
-    let read_only = context
-        .create_component(
-            document,
-            crate::NumberInput::new(4.0)
-                .range(0.0, 10.0)
-                .read_only(true),
-        )
-        .unwrap();
-    assert!(!context.step_number_input(read_only, 1).unwrap());
-}
-
-#[test]
-fn pressing_the_spinner_steps_and_pressing_the_text_does_not() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(4.0).range(0.0, 10.0).step(1.0),
-        )
-        .unwrap();
-    let mut mutations = MutationQueue::new();
-    mutations.write_layout(
-        input.stable_id(),
-        crate::LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            width: 160.0,
-            height: 32.0,
-        },
-    );
-    context.commit_mutations(mutations).unwrap();
-    let work = context.world_mut().take_system_work();
-    context.world_mut().resolve_styles(&work.style).unwrap();
-    context
-        .world_mut()
-        .shape_text(&work.text, &mut crate::MeasureTextShaper)
-        .unwrap();
-
-    let steppers = match context.world().text_input_geometry(input.stable_id()) {
-        Some(crate::TextInputGeometry {
-            steppers: Some(steppers),
-            ..
-        }) => steppers,
-        other => panic!("expected spinner geometry, got {other:?}"),
-    };
-    let point = |bounds: crate::LayoutBox| {
-        (
-            bounds.x + bounds.width / 2.0,
-            bounds.y + bounds.height / 2.0,
-        )
-    };
-    let (up_x, up_y) = point(steppers.increment);
-    let (down_x, down_y) = point(steppers.decrement);
-    assert_eq!(
-        context.number_stepper_at(input.stable_id(), up_x, up_y),
-        Some(1)
-    );
-    assert_eq!(
-        context.number_stepper_at(input.stable_id(), down_x, down_y),
-        Some(-1)
-    );
-    // The editable text area is not a stepper, so caret placement still wins.
-    assert_eq!(
-        context.number_stepper_at(input.stable_id(), 8.0, 16.0),
-        None
-    );
-
-    // Focused, a press on the spinner places no caret; one on the text does.
-    assert!(context.focus_node(document, input.stable_id()).unwrap());
-    let caret = |context: &AppContext| {
-        context
-            .world()
-            .text_input(input.stable_id())
-            .unwrap()
-            .selection
-    };
-    let before = caret(&context);
-    for (x, y) in [(up_x, up_y), (down_x, down_y)] {
-        // The editor owns the press (no document selection starts there),
-        // but places no caret.
-        assert!(
-            context
-                .text_editor_pointer_press(
-                    document,
-                    input.stable_id(),
-                    1,
-                    x,
-                    y,
-                    false,
-                    false,
-                    std::time::Duration::ZERO,
-                    &mut crate::MeasureTextShaper,
-                )
-                .unwrap()
-        );
-        assert_eq!(caret(&context), before);
-    }
-    context.text_editor_pointer_release(1);
-    assert!(
-        context
-            .text_editor_pointer_press(
-                document,
-                input.stable_id(),
-                1,
-                0.0,
-                16.0,
-                false,
-                false,
-                std::time::Duration::from_secs(1),
-                &mut crate::MeasureTextShaper,
-            )
-            .unwrap()
-    );
-    assert_eq!(caret(&context), TextSelection::caret(0));
-    context.text_editor_pointer_release(1);
-
-    // Text, spinner, text again inside the double-click window: two single
-    // clicks, so the second places a caret rather than selecting a word.
-    for (x, y, at) in [(0.0, 16.0, 2000), (up_x, up_y, 2100), (0.0, 16.0, 2200)] {
-        context
-            .text_editor_pointer_press(
-                document,
-                input.stable_id(),
-                1,
-                x,
-                y,
-                false,
-                false,
-                std::time::Duration::from_millis(at),
-                &mut crate::MeasureTextShaper,
-            )
-            .unwrap();
-        context.text_editor_pointer_release(1);
-    }
-    assert!(caret(&context).is_collapsed());
-
-    assert!(
-        context
-            .press_number_stepper(input.stable_id(), up_x, up_y)
-            .unwrap()
-    );
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 5.0);
-    assert!(
-        context
-            .press_number_stepper(input.stable_id(), down_x, down_y)
-            .unwrap()
-    );
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 4.0);
-    assert!(
-        !context
-            .press_number_stepper(input.stable_id(), 8.0, 16.0)
-            .unwrap()
-    );
-}
-
-#[test]
-fn the_spinner_follows_the_draft_and_owns_presses_on_its_inert_half() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(document, crate::NumberInput::new(100.0).range(0.0, 100.0))
-        .unwrap();
-    let node = input.stable_id();
-    let mut mutations = MutationQueue::new();
-    mutations.write_layout(
-        node,
-        crate::LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            width: 160.0,
-            height: 32.0,
-        },
-    );
-    context.commit_mutations(mutations).unwrap();
-    assert!(context.focus_node(document, node).unwrap());
-    let settle = |context: &mut AppContext| {
-        let work = context.world_mut().take_system_work();
-        context.world_mut().resolve_styles(&work.style).unwrap();
-        context
-            .world_mut()
-            .shape_text(&work.text, &mut crate::MeasureTextShaper)
-            .unwrap();
-        match context.world().text_input_geometry(node) {
-            Some(crate::TextInputGeometry {
-                steppers: Some(steppers),
-                ..
-            }) => steppers,
-            other => panic!("expected spinner geometry, got {other:?}"),
-        }
-    };
-    let steppers = settle(&mut context);
-    let (up_x, up_y) = (
-        steppers.increment.x + steppers.increment.width / 2.0,
-        steppers.increment.y + steppers.increment.height / 2.0,
-    );
-    assert!(!steppers.increment_enabled, "at the maximum");
-    assert_eq!(context.number_stepper_at(node, up_x, up_y), None);
-
-    // A press on the inert half is still the spinner's: no caret, no drag.
-    let caret = |context: &AppContext| context.world().text_input(node).unwrap().selection;
-    context.select_focused_text_range(document, 0, 0).unwrap();
-    assert!(
-        context
-            .text_editor_pointer_press(
-                document,
-                node,
-                1,
-                up_x,
-                up_y,
-                false,
-                false,
-                std::time::Duration::ZERO,
-                &mut crate::MeasureTextShaper,
-            )
-            .unwrap()
-    );
-    assert_eq!(caret(&context), TextSelection::caret(0));
-    context.text_editor_pointer_release(1);
-
-    // A typed draft moves the spinner with it: the pointer, the keyboard and
-    // the drawn state all step from 50, not from the committed 100.
-    context.select_all_focused_text(document).unwrap();
-    context.replace_focused_text(document, "50").unwrap();
-    let steppers = settle(&mut context);
-    assert!(steppers.increment_enabled);
-    assert_eq!(context.number_stepper_at(node, up_x, up_y), Some(1));
-    assert_eq!(
-        context.world().accessibility(node).unwrap().numeric_value,
-        Some(50.0)
-    );
-    assert!(context.press_number_stepper(node, up_x, up_y).unwrap());
-    assert_eq!(
-        context.read(input, crate::NumberInput::value).unwrap(),
-        51.0
-    );
-}
-
-#[test]
-fn a_continuous_draft_publishes_its_clamped_step_base() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::continuous(3.0).range(0.0, 100.0),
-        )
-        .unwrap();
-    context.focus_node(document, input.stable_id()).unwrap();
-    context.select_all_focused_text(document).unwrap();
-    context.replace_focused_text(document, "500").unwrap();
-    // The spinner and the accessible value read what a step would start
-    // from: the draft clamped as a commit would clamp it.
-    assert_eq!(
-        context
-            .world()
-            .accessibility(input.stable_id())
-            .unwrap()
-            .numeric_value,
-        Some(100.0)
-    );
-    assert!(!context.step_number_input(input, 1).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 3.0);
-    assert!(context.step_number_input(input, -1).unwrap());
-    assert_eq!(
-        context.read(input, crate::NumberInput::value).unwrap(),
-        99.0
-    );
-}
-
-#[test]
-fn a_step_that_snaps_back_onto_its_base_is_no_step_and_the_spinner_agrees() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(3.0).range(0.0, 10.0).step(3.0),
-        )
-        .unwrap();
-    context.focus_node(document, input.stable_id()).unwrap();
-    context.select_all_focused_text(document).unwrap();
-    context.replace_focused_text(document, "9").unwrap();
-    // 9 + 3 clamps to 10, which snaps back to 9: nothing moves or commits.
-    assert!(!context.step_number_input(input, 1).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 3.0);
-    // The published maximum is the reachable one, so the up half is inert.
-    let state = context.world().accessibility(input.stable_id()).unwrap();
-    assert_eq!(state.numeric_maximum, Some(9.0));
-    assert_eq!(state.numeric_value, Some(9.0));
-}
-
-#[test]
-fn an_infinite_bound_publishes_no_bound() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(5.0).range(f64::NEG_INFINITY, f64::INFINITY),
-        )
-        .unwrap();
-    let state = context.world().accessibility(input.stable_id()).unwrap();
-    assert_eq!((state.numeric_minimum, state.numeric_maximum), (None, None));
-    assert!(context.step_number_input(input, 1).unwrap());
-    assert!(context.step_number_input(input, -3).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 3.0);
-}
-
-#[test]
-fn find_and_replace_cannot_put_a_control_character_in_a_number_draft() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(document, crate::NumberInput::new(15.0))
-        .unwrap();
-    context.focus_node(document, input.stable_id()).unwrap();
-    context.select_all_focused_text(document).unwrap();
-    assert!(
-        !context
-            .replace_focused_text_match(
-                document,
-                "15",
-                crate::TextSearchOptions::default(),
-                "15\n",
-                false,
-            )
-            .unwrap()
-    );
-    assert_eq!(
-        context
-            .read(input, |input| input.state.value.to_string())
-            .unwrap(),
-        "15"
-    );
-}
-
-#[test]
-fn a_read_only_number_input_draws_an_inert_spinner() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(5.0)
-                .range(0.0, 10.0)
-                .read_only(true),
-        )
-        .unwrap();
-    let mut mutations = MutationQueue::new();
-    mutations.write_layout(
-        input.stable_id(),
-        crate::LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            width: 160.0,
-            height: 32.0,
-        },
-    );
-    context.commit_mutations(mutations).unwrap();
-    let work = context.world_mut().take_system_work();
-    context.world_mut().resolve_styles(&work.style).unwrap();
-    context
-        .world_mut()
-        .shape_text(&work.text, &mut crate::MeasureTextShaper)
-        .unwrap();
-    let Some(crate::TextInputGeometry {
-        steppers: Some(steppers),
-        ..
-    }) = context.world().text_input_geometry(input.stable_id())
-    else {
-        panic!("expected spinner geometry");
-    };
-    assert!(!steppers.increment_enabled && !steppers.decrement_enabled);
-    let (x, y) = (
-        steppers.increment.x + steppers.increment.width / 2.0,
-        steppers.increment.y + steppers.increment.height / 2.0,
-    );
-    assert_eq!(context.number_stepper_at(input.stable_id(), x, y), None);
-
-    // Flipping read-only alone changes no text, yet the spinner repaints.
-    context
-        .update_component(input, |input, _| input.read_only = false)
-        .unwrap();
-    let work = context.world_mut().take_system_work();
-    assert!(work.render_extraction.contains(&input.stable_id()));
-    context.world_mut().resolve_styles(&work.style).unwrap();
-    context
-        .world_mut()
-        .shape_text(&work.text, &mut crate::MeasureTextShaper)
-        .unwrap();
-    assert_eq!(context.number_stepper_at(input.stable_id(), x, y), Some(1));
-}
-
-#[test]
-fn accessibility_set_value_reaches_the_maximum_through_float_noise() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(0.2)
-                .range(0.0, 0.3)
-                .step(0.1)
-                .precision(1),
-        )
-        .unwrap();
-    // What a client computes as value + step, and an f32 bridge's 0.3.
-    for request in [format!("{}", 0.2 + 0.1), format!("{}", f64::from(0.3_f32))] {
-        assert!(
-            context
-                .apply_accessibility_action(
-                    document,
-                    AccessibilityActionRequest {
-                        target: input.stable_id(),
-                        action: AccessibilityAction::SetValue(request.clone()),
-                    },
-                )
-                .unwrap(),
-            "{request}"
-        );
-        assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 0.3);
-    }
-}
-
-#[test]
-fn a_hover_card_keeps_a_focused_number_input_editing() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let card = context
-        .create_component(
-            document,
-            crate::HoverCard::new()
-                .trigger("account")
-                .preserve_editor_focus(true),
-        )
-        .unwrap();
-    let action = context
-        .create_component(document, crate::Button::new("refresh"))
-        .unwrap();
-    context.append_child(card, action).unwrap();
-    let input = context
-        .create_component(document, crate::NumberInput::new(1.0))
-        .unwrap();
-    context.focus_node(document, input.stable_id()).unwrap();
-    assert!(context.preserves_hover_card_editor_focus(action.stable_id()));
-}
-
-#[test]
-fn moving_focus_away_settles_a_pending_numeric_draft() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(1.0).range(0.0, 9.0).step(1.0),
-        )
-        .unwrap();
-    let elsewhere = context
-        .create_component(document, Button::new("Done"))
-        .unwrap();
-    assert!(context.focus_node(document, input.stable_id()).unwrap());
-    context
-        .update_component(input, |input, _| {
-            input.state.replace_value("7".to_owned());
-        })
-        .unwrap();
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 1.0);
-
-    assert!(context.focus_node(document, elsewhere.stable_id()).unwrap());
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 7.0);
-}
-
-#[test]
-fn range_accessibility_set_value_uses_quantized_typed_action() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let range = context
-        .create_component(
-            document,
-            RangeField::new(0.25, 0.0, 1.0, 0.25)
-                .label("Opacity")
-                .unit("%"),
-        )
-        .unwrap();
-    let values = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&values);
-    context
-        .on(range, move |_range, event: &RangeChanged, _cx| {
-            observed.lock().unwrap().push(event.value);
-        })
-        .unwrap();
-
-    assert!(
-        context
-            .apply_accessibility_action(
-                document,
-                AccessibilityActionRequest {
-                    target: range.stable_id(),
-                    action: AccessibilityAction::SetValue("0.62".into()),
-                },
-            )
-            .unwrap()
-    );
-    assert_eq!(*values.lock().unwrap(), vec![0.5]);
-    let node = context.world().project_accessibility(document).remove(0);
-    assert_eq!(node.numeric_minimum, Some(0.0));
-    assert_eq!(node.numeric_maximum, Some(1.0));
-    assert_eq!(node.numeric_step, Some(0.25));
-    assert_eq!(node.numeric_value, Some(0.5));
-}
-
-#[test]
-fn accessibility_step_actions_move_a_range_by_one_step() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let range = context
-        .create_component(document, RangeField::new(0.5, 0.0, 1.0, 0.25))
-        .unwrap();
-    let action = |context: &mut AppContext, action| {
-        context
-            .apply_accessibility_action(
-                document,
-                AccessibilityActionRequest {
-                    target: range.stable_id(),
-                    action,
-                },
-            )
-            .unwrap()
-    };
-    assert!(action(&mut context, AccessibilityAction::Increment));
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.75);
-    assert!(action(&mut context, AccessibilityAction::Decrement));
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.5);
-}
-
-#[test]
 fn accessibility_combo_actions_open_and_close_a_select() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
@@ -5288,139 +2154,6 @@ fn accessibility_combo_actions_open_and_close_a_select() {
     assert!(context.read(select, |select| select.menu.opened).unwrap());
     assert!(act(&mut context, AccessibilityAction::Collapse));
     assert!(!context.read(select, |select| select.menu.opened).unwrap());
-}
-
-#[test]
-fn accessibility_actions_edit_a_number_input_through_its_numeric_policy() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let input = context
-        .create_component(
-            document,
-            crate::NumberInput::new(1.0)
-                .range(0.0, 10.0)
-                .step(0.5)
-                .precision(1),
-        )
-        .unwrap();
-    let node = input.stable_id();
-    let values = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&values);
-    context
-        .on(input, move |_input, event: &crate::NumberChanged, _cx| {
-            observed.lock().unwrap().push(event.value);
-        })
-        .unwrap();
-    let act = |context: &mut AppContext, action| {
-        context
-            .apply_accessibility_action(
-                document,
-                AccessibilityActionRequest {
-                    target: node,
-                    action,
-                },
-            )
-            .unwrap()
-    };
-    let draft = |context: &AppContext| {
-        context
-            .read(input, |input| input.state.value.to_string())
-            .unwrap()
-    };
-
-    // Click focuses the field so an IME / TalkBack session can attach.
-    assert!(act(&mut context, AccessibilityAction::Click));
-    assert_eq!(context.world().focused(document), Some(node));
-
-    // SetValue commits a number within bounds, snapped to the step grid.
-    assert!(act(
-        &mut context,
-        AccessibilityAction::SetValue("7.3".into())
-    ));
-    assert_eq!(context.read(input, crate::NumberInput::value).unwrap(), 7.5);
-    assert_eq!(draft(&context), "7.5");
-    assert!(act(
-        &mut context,
-        AccessibilityAction::SetValue("10".into())
-    ));
-    assert_eq!(*values.lock().unwrap(), vec![7.5, 10.0]);
-
-    // A number the field already holds is taken: success, nothing emitted.
-    assert!(act(
-        &mut context,
-        AccessibilityAction::SetValue("10".into())
-    ));
-    assert_eq!(*values.lock().unwrap(), vec![7.5, 10.0]);
-
-    // Out of bounds is refused and changes nothing, a pending draft included.
-    context
-        .update_component(input, |input, _| input.state.replace_value("7"))
-        .unwrap();
-    for request in ["150", "-1", "abc"] {
-        assert!(
-            !act(&mut context, AccessibilityAction::SetValue(request.into())),
-            "{request}"
-        );
-        assert_eq!(draft(&context), "7", "{request}");
-    }
-    assert_eq!(
-        context.read(input, crate::NumberInput::value).unwrap(),
-        10.0
-    );
-    assert_eq!(*values.lock().unwrap(), vec![7.5, 10.0]);
-    context
-        .update_component(input, |input, _| input.state.replace_value("10.0"))
-        .unwrap();
-
-    // SetSelection selects inside the draft; out-of-range selections refuse.
-    assert!(act(
-        &mut context,
-        AccessibilityAction::SetSelection(TextSelection::new(0, 2))
-    ));
-    let selection = context.world().text_input(node).unwrap().selection;
-    assert_eq!((selection.anchor, selection.focus), (0, 2));
-    assert!(!act(
-        &mut context,
-        AccessibilityAction::SetSelection(TextSelection::new(0, 99))
-    ));
-
-    // A read-only field refuses SetValue but still selects, so its text can
-    // be copied.
-    context
-        .update_component(input, |input, _| input.read_only = true)
-        .unwrap();
-    assert!(!act(
-        &mut context,
-        AccessibilityAction::SetValue("3".into())
-    ));
-    assert_eq!(
-        context.read(input, crate::NumberInput::value).unwrap(),
-        10.0
-    );
-    assert!(act(
-        &mut context,
-        AccessibilityAction::SetSelection(TextSelection::new(0, 4))
-    ));
-}
-
-#[test]
-fn failed_component_projection_keeps_typed_state_and_world_unchanged() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let slider = context
-        .create_component(document, RangeField::new(25.0, 0.0, 100.0, 1.0))
-        .unwrap();
-    let generation = context.world().generation();
-    let visual = context.world().widget_visual(slider.stable_id());
-
-    assert!(
-        context
-            .update_component(slider, |slider, _cx| slider.value = f64::NAN)
-            .is_err()
-    );
-    assert_eq!(context.read(slider, |slider| slider.value).unwrap(), 25.0);
-    assert_eq!(context.world().generation(), generation);
-    assert_eq!(context.world().widget_visual(slider.stable_id()), visual);
 }
 
 #[test]
@@ -5961,7 +2694,7 @@ fn segmented_intrinsic_width_is_stable_across_viewports_sizes_icons_and_empty_gr
         let icon = context
             .create_detached_component(
                 document,
-                SegmentedOption::new("Code").icon(nana_ui_core::Icon::File),
+                SegmentedOption::new("Code").icon(crate::Icons::File),
             )
             .unwrap();
         let plain = context
@@ -6477,7 +3210,7 @@ fn focusing_a_descendant_below_the_viewport_scrolls_it_into_view() {
             layout.min_height = Some(LengthSpec::Px(40.0));
             layout.max_height = Some(LengthSpec::Px(40.0));
         }
-        row.style.control_height = None;
+        row.style.set_control_height(None);
         let row = context.create_component(document, row).unwrap();
         context.append_child(scroll, row).unwrap();
         rows.push(row);
@@ -6637,7 +3370,7 @@ fn hidden_overflow_publishes_the_viewport_offset_and_keeps_a_visible_row() {
             layout.min_height = Some(LengthSpec::Px(40.0));
             layout.max_height = Some(LengthSpec::Px(40.0));
         }
-        row.style.control_height = None;
+        row.style.set_control_height(None);
         let row = context.create_component(document, row).unwrap();
         context.append_child(scroll, row).unwrap();
         rows.push(row);
@@ -7504,24 +4237,24 @@ fn an_icon_button_opts_into_its_own_colors_without_touching_its_siblings() {
     let plain = context
         .create_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Add, "Plain")
+            crate::IconButton::new(crate::Icons::Add, "Plain")
                 .kind(nana_ui_core::ButtonKind::Primary),
         )
         .unwrap();
-    let mut own = crate::IconButton::new(nana_ui_core::Icon::Add, "Own")
+    let mut own = crate::IconButton::new(crate::Icons::Add, "Own")
         .kind(nana_ui_core::ButtonKind::Primary)
         .colors_from_style();
-    own.style.background = None;
-    own.style.foreground = Some(Role::AccentText);
+    own.style.set_background(None);
+    own.style.set_foreground(Some(Role::AccentText));
     own.style.interaction.hovered.background = Some(Role::AccentStrong);
     let own = context.create_component(document, own).unwrap();
-    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let style_of = |id| context.world().node_style(id).unwrap().clone();
     let plain = style_of(plain.stable_id());
-    assert_eq!(plain.background, Some(Role::Accent));
-    assert_eq!(plain.foreground, Some(Role::AccentText));
+    assert_eq!(plain.background_role(), Some(Role::Accent));
+    assert_eq!(plain.foreground_role(), Some(Role::AccentText));
     let own = style_of(own.stable_id());
-    assert_eq!(own.background, None);
-    assert_eq!(own.foreground, Some(Role::AccentText));
+    assert_eq!(own.background_role(), None);
+    assert_eq!(own.foreground_role(), Some(Role::AccentText));
     assert_eq!(own.interaction.hovered.background, Some(Role::AccentStrong));
 }
 
@@ -7539,8 +4272,8 @@ fn a_button_opts_into_its_own_colors_without_touching_its_siblings() {
     let mut own = crate::Button::new("Own")
         .kind(nana_ui_core::ButtonKind::Primary)
         .colors_from_style();
-    own.style.background = None;
-    own.style.foreground = Some(Role::AccentText);
+    own.style.set_background(None);
+    own.style.set_foreground(Some(Role::AccentText));
     own.style.interaction.hovered.background = None;
     own.style.interaction.pressed.background = None;
     let own = context.create_component(document, own).unwrap();
@@ -7550,17 +4283,17 @@ fn a_button_opts_into_its_own_colors_without_touching_its_siblings() {
         .recipes()
         .button()
         .variant(nana_ui_core::ButtonKind::Primary);
-    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let style_of = |id| context.world().node_style(id).unwrap().clone();
     let plain = style_of(plain.stable_id());
-    assert_eq!(plain.background, primary_variant.background);
-    assert_eq!(plain.foreground, Some(primary_variant.foreground));
+    assert_eq!(plain.background_role(), primary_variant.background);
+    assert_eq!(plain.foreground_role(), Some(primary_variant.foreground));
     assert_eq!(
         plain.interaction.hovered.background,
         Some(primary_variant.hovered_background)
     );
     let own = style_of(own.stable_id());
-    assert_eq!(own.background, None);
-    assert_eq!(own.foreground, Some(Role::AccentText));
+    assert_eq!(own.background_role(), None);
+    assert_eq!(own.foreground_role(), Some(Role::AccentText));
     assert_eq!(own.interaction.hovered.background, None);
     assert_eq!(own.interaction.pressed.background, None);
 }
@@ -7575,7 +4308,7 @@ fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
     let mut ghost = crate::Button::new("").kind(nana_ui_core::ButtonKind::Ghost);
     ghost.style.interaction.hovered.background = None;
     ghost.style.interaction.pressed.background = None;
-    ghost.style.foreground = Some(Role::Warning);
+    ghost.style.set_foreground(Some(Role::Warning));
     let ghost = context.create_component(document, ghost).unwrap();
 
     // Case B: Primary partial override keeps untouched recipe foreground & background.
@@ -7590,12 +4323,12 @@ fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
     mix_btn.style.interaction.hovered.background_mix = Some(mix);
     let mix_btn = context.create_component(document, mix_btn).unwrap();
 
-    let style_of = |id| context.world().extract_nodes(&[id])[0].source_style.clone();
+    let style_of = |id| context.world().node_style(id).unwrap().clone();
 
     let ghost = style_of(ghost.stable_id());
     assert_eq!(ghost.interaction.hovered.background, None);
     assert_eq!(ghost.interaction.pressed.background, None);
-    assert_eq!(ghost.foreground, Some(Role::Warning));
+    assert_eq!(ghost.foreground_role(), Some(Role::Warning));
 
     let primary_variant = context
         .world()
@@ -7608,8 +4341,8 @@ fn a_buttons_direct_style_color_mutations_are_not_overwritten_by_kind() {
         primary.interaction.hovered.background,
         Some(Role::SelectedHover)
     );
-    assert_eq!(primary.background, primary_variant.background);
-    assert_eq!(primary.foreground, Some(primary_variant.foreground));
+    assert_eq!(primary.background_role(), primary_variant.background);
+    assert_eq!(primary.foreground_role(), Some(primary_variant.foreground));
 
     let mix_btn = style_of(mix_btn.stable_id());
     assert_eq!(mix_btn.interaction.hovered.background, None);
@@ -7625,23 +4358,20 @@ fn an_icon_buttons_icon_size_sets_the_glyph_not_the_box() {
     let plain = context
         .create_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Add, "Add")
-                .size(nana_ui_core::ControlSize::Small),
+            crate::IconButton::new(crate::Icons::Add, "Add").size(nana_ui_core::ControlSize::Small),
         )
         .unwrap();
     let sized = context
         .create_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Add, "Add")
+            crate::IconButton::new(crate::Icons::Add, "Add")
                 .size(nana_ui_core::ControlSize::Small)
                 .icon_size(16.0)
                 .icon_size(f32::NAN),
         )
         .unwrap();
     let glyph = |id: crate::StableNodeId| {
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(id)
+        crate::IconVisual::in_world(context.world(), id)
             .unwrap_or_else(|| panic!("expected an icon visual on {id:?}"))
             .size
     };
@@ -7666,7 +4396,7 @@ fn an_installed_icon_button_size_reaches_the_square() {
     let button = context
         .create_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Add, "Settings"),
+            crate::IconButton::new(crate::Icons::Add, "Settings"),
         )
         .unwrap();
     let extent_of = |context: &AppContext| {
@@ -7709,7 +4439,7 @@ fn an_icon_buttons_authored_box_wins_over_its_square() {
         )
         .unwrap();
     let button = |context: &mut AppContext, width: Option<f32>, height: Option<f32>| {
-        let mut button = crate::IconButton::new(nana_ui_core::Icon::Close, "Close");
+        let mut button = crate::IconButton::new(crate::Icons::Close, "Close");
         let layout = Arc::make_mut(&mut button.style.layout);
         layout.width = width.map(LengthSpec::Px);
         layout.height = height.map(LengthSpec::Px);
@@ -7780,40 +4510,6 @@ fn an_installed_field_padding_reaches_a_textarea_block_inset() {
             .unwrap()
     );
     assert_eq!(pad_of(&context), Some(px(18.0)));
-}
-
-#[test]
-fn an_installed_control_height_reaches_a_sidebar_row() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let row = context
-        .create_component(document, crate::SidebarRow::new("舞台"))
-        .unwrap();
-    let height_of = |context: &AppContext| {
-        context.world().extract_nodes(&[row.stable_id()])[0]
-            .source_style
-            .layout
-            .height
-    };
-    let px = nana_ui_core::LengthSpec::Px;
-    // Sidebar rows default to Small; Medium is `control_height`.
-    assert_eq!(
-        height_of(&context),
-        Some(px(nana_ui_core::UI_METRICS.compact_control_height))
-    );
-    let mut metrics = nana_ui_core::UI_METRICS;
-    metrics.compact_control_height = 36.0;
-    assert!(
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    );
-    assert_eq!(height_of(&context), Some(px(36.0)));
 }
 
 /// A segmented control's dividers are its theme's border colour, whichever
@@ -7967,364 +4663,6 @@ fn an_installed_control_height_reaches_a_segmented_option() {
     );
 }
 
-#[test]
-fn an_installed_compact_height_reaches_a_dismissible_toast() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let toast = context
-        .create_component(
-            document,
-            crate::Toast::new("Copied", crate::ToastTone::Info).dismissible(true),
-        )
-        .unwrap();
-    // The dismiss target is a part the toast's height is measured from
-    // (#205); the style names no height of its own.
-    let height_of = |context: &mut AppContext| {
-        for _ in 0..2 {
-            let work = context.take_system_work();
-            context.resolve_styles(&work.style).unwrap();
-            context
-                .shape_text(&work.text, &mut crate::MeasureTextShaper)
-                .unwrap();
-            context
-                .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
-                .unwrap();
-        }
-        assert_eq!(
-            context
-                .world()
-                .node_style(toast.stable_id())
-                .unwrap()
-                .layout
-                .min_height,
-            None
-        );
-        context
-            .world()
-            .layout_box(toast.stable_id())
-            .unwrap()
-            .height
-    };
-    let padding = nana_ui_core::ToastRecipe::DEFAULT.padding;
-    let block = padding.top + padding.bottom;
-    let default = block + nana_ui_core::UI_METRICS.compact_control_height;
-    assert_eq!(height_of(&mut context), default);
-    let mut metrics = nana_ui_core::UI_METRICS;
-    metrics.compact_control_height = 40.0;
-    assert!(
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    );
-    assert_eq!(height_of(&mut context), block + 40.0);
-}
-
-#[test]
-fn an_installed_compact_height_reaches_a_context_menu_search_field() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let menu = context
-        .create_component(
-            document,
-            crate::ContextMenu::new(24.0, 36.0)
-                .items([crate::ContextMenuItem::new("open", "Open")])
-                .searchable(true),
-        )
-        .unwrap();
-    context
-        .layout_document(document, crate::LayoutViewport::new(400.0, 400.0))
-        .unwrap();
-    let search_height = |context: &AppContext| {
-        context
-            .world()
-            .menu_surface_geometry(menu.stable_id())
-            .expect("menu geometry")
-            .search
-            .as_ref()
-            .map(|region| region.bounds.height)
-    };
-    assert_eq!(
-        search_height(&context),
-        Some(nana_ui_core::UI_METRICS.compact_control_height)
-    );
-    let mut metrics = nana_ui_core::UI_METRICS;
-    metrics.compact_control_height = 40.0;
-    assert!(
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    );
-    assert_eq!(search_height(&context), Some(40.0));
-}
-
-#[test]
-fn an_installed_compact_height_reaches_a_tree_view() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let tree = context
-        .create_component(
-            document,
-            crate::TreeView::new([nana_ui_core::TreeNode::leaf(
-                std::sync::Arc::from("readme"),
-                "README.md",
-            )]),
-        )
-        .unwrap();
-    let height_of = |context: &AppContext| {
-        context.world().extract_nodes(&[tree.stable_id()])[0]
-            .source_style
-            .layout
-            .height
-    };
-    let px = nana_ui_core::LengthSpec::Px;
-    let default = nana_ui_core::UI_METRICS.compact_control_height;
-    assert_eq!(height_of(&context), Some(px(default)));
-    let mut metrics = nana_ui_core::UI_METRICS;
-    metrics.compact_control_height = 40.0;
-    assert!(
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    );
-    assert_eq!(height_of(&context), Some(px(40.0)));
-}
-
-#[test]
-fn an_installed_compact_height_reaches_a_sidebar_footer_button() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let button = context
-        .create_component(
-            document,
-            crate::SidebarFooterButton::new("设置", nana_ui_core::Icon::Settings),
-        )
-        .unwrap();
-    let extent_of = |context: &AppContext| {
-        let layout = &context.world().extract_nodes(&[button.stable_id()])[0]
-            .source_style
-            .layout;
-        (
-            layout.width,
-            layout.height,
-            layout.min_width,
-            layout.min_height,
-        )
-    };
-    let install = |context: &mut AppContext, compact: f32| {
-        let mut metrics = nana_ui_core::UI_METRICS;
-        metrics.compact_control_height = compact;
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    };
-    let px = nana_ui_core::LengthSpec::Px;
-    let default = nana_ui_core::UI_METRICS.compact_control_height;
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(default)),
-            Some(px(default)),
-            Some(px(default)),
-            Some(px(default))
-        )
-    );
-    assert!(install(&mut context, 36.0));
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(px(36.0))
-        )
-    );
-    // A spent `width: 28` would survive this shrink and the square would not.
-    assert!(install(&mut context, 20.0));
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(px(20.0))
-        )
-    );
-}
-
-#[test]
-fn an_installed_compact_height_reaches_a_settings_disclosure() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let summary = context
-        .create_component(document, crate::Text::new("高级"))
-        .unwrap();
-    let details = context
-        .create_component(document, crate::Text::new("明细"))
-        .unwrap();
-    let card = context
-        .create_component(
-            document,
-            crate::SettingsCollapsibleCard::new(false)
-                .summary(summary.stable_id())
-                .details(details.stable_id()),
-        )
-        .unwrap();
-    assert!(context.assemble_settings_collapsible_card(card).unwrap());
-    let disclosure = context
-        .read(card, |card| card.disclosure)
-        .unwrap()
-        .expect("disclosure");
-    let extent_of = |context: &AppContext| {
-        let layout = &context.world().extract_nodes(&[disclosure])[0]
-            .source_style
-            .layout;
-        (
-            layout.width,
-            layout.height,
-            layout.min_width,
-            layout.min_height,
-        )
-    };
-    let install = |context: &mut AppContext, compact: f32| {
-        let mut metrics = nana_ui_core::UI_METRICS;
-        metrics.compact_control_height = compact;
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    };
-    let px = nana_ui_core::LengthSpec::Px;
-    let default = nana_ui_core::UI_METRICS.compact_control_height;
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(default)),
-            Some(px(default)),
-            Some(px(default)),
-            Some(px(default))
-        )
-    );
-    assert!(install(&mut context, 36.0));
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(px(36.0))
-        )
-    );
-    assert!(install(&mut context, 20.0));
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(px(20.0))
-        )
-    );
-}
-
-#[test]
-fn an_installed_compact_height_reaches_a_thumbnail() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let thumb = context
-        .create_component(document, crate::Thumbnail::empty())
-        .unwrap();
-    let extent_of = |context: &AppContext| {
-        let layout = &context.world().extract_nodes(&[thumb.stable_id()])[0]
-            .source_style
-            .layout;
-        (
-            layout.width,
-            layout.height,
-            layout.min_width,
-            layout.min_height,
-            layout.border_radius,
-        )
-    };
-    let install = |context: &mut AppContext, compact: f32, radius: f32| {
-        let mut metrics = nana_ui_core::UI_METRICS;
-        metrics.compact_control_height = compact;
-        metrics.radius_xs = radius;
-        context
-            .set_style_tokens(
-                nana_ui_core::ThemeAppearance::Dark,
-                metrics,
-                nana_ui_core::SemanticPalette::dark(),
-                nana_ui_core::SemanticPalette::dark().surface,
-            )
-            .unwrap()
-    };
-    let px = nana_ui_core::LengthSpec::Px;
-    let default = nana_ui_core::UI_METRICS.compact_control_height;
-    let radius = nana_ui_core::UI_METRICS.radius_xs;
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(default)),
-            Some(px(default)),
-            Some(px(default)),
-            Some(px(default)),
-            Some(radius)
-        )
-    );
-    assert!(install(&mut context, 36.0, 8.0));
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(px(36.0)),
-            Some(8.0)
-        )
-    );
-    // A spent `width: 28` would survive this shrink and the 1:1 box would not.
-    assert!(install(&mut context, 20.0, 8.0));
-    assert_eq!(
-        extent_of(&context),
-        (
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(px(20.0)),
-            Some(8.0)
-        )
-    );
-    context
-        .layout_document(document, crate::LayoutViewport::new(240.0, 80.0))
-        .unwrap();
-    let bounds = context.world().layout_box(thumb.stable_id()).unwrap();
-    assert_eq!((bounds.width, bounds.height), (20.0, 20.0));
-}
-
 /// Issue #101 F1: a control's corner radius follows the **installed** theme.
 ///
 /// The Appearance radius setting produces a `ThemeMetrics`; before this the
@@ -8418,13 +4756,13 @@ fn a_shape_recipe_left_alone_keeps_every_shaped_corner_where_it_was() {
     let icon = context
         .create_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+            crate::IconButton::new(crate::Icons::Close, "Close"),
         )
         .unwrap();
     let tool = context
         .create_component(
             document,
-            crate::IconButton::tool(nana_ui_core::Icon::Close, "Close"),
+            crate::IconButton::tool(crate::Icons::Close, "Close"),
         )
         .unwrap();
     let tag = context
@@ -8464,13 +4802,13 @@ fn an_installed_shape_recipe_reaches_shaped_controls_already_on_screen() {
     let icon = context
         .create_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+            crate::IconButton::new(crate::Icons::Close, "Close"),
         )
         .unwrap();
     let tool = context
         .create_component(
             document,
-            crate::IconButton::tool(nana_ui_core::Icon::Close, "Close"),
+            crate::IconButton::tool(crate::Icons::Close, "Close"),
         )
         .unwrap();
     let tag = context
@@ -8552,10 +4890,6 @@ fn component_default_edges_and_gaps_follow_the_installed_theme() {
         .create_component(document, crate::Select::new(None::<&str>))
         .unwrap()
         .stable_id();
-    let path = context
-        .create_component(document, crate::PathField::new("/tmp"))
-        .unwrap()
-        .stable_id();
     // A roomy (non-compact) row: a medium step apart.
     let mut labeled = crate::LabeledValue::new("Name", "Value");
     labeled.compact = false;
@@ -8589,21 +4923,20 @@ fn component_default_edges_and_gaps_follow_the_installed_theme() {
             layout(tag).border_width.unwrap(),
             layout(card).border_width.unwrap(),
             layout(select).border_width.unwrap(),
-            px(layout(path).gap),
             px(layout(labeled).gap),
             px(layout(field).padding_top),
             layout(open).border_width.unwrap(),
         ]
     };
     // Line (16) + Xs (4) for a medium field's label band.
-    assert_eq!(read(&context), [1.0, 1.0, 1.0, 4.0, 8.0, 20.0, 2.0]);
+    assert_eq!(read(&context), [1.0, 1.0, 1.0, 8.0, 20.0, 2.0]);
 
     let mut wide = ThemeDefinition::NANA_DARK.clone();
     wide.tokens.border.hairline = 2.0;
     wide.tokens.spacing.xs = 5.0;
     wide.tokens.spacing.md = 9.0;
     assert!(context.set_theme_definition(&wide.bump()).unwrap());
-    assert_eq!(read(&context), [2.0, 2.0, 2.0, 5.0, 9.0, 21.0, 2.0]);
+    assert_eq!(read(&context), [2.0, 2.0, 2.0, 9.0, 21.0, 2.0]);
 }
 
 /// The recipe only answers for corners nobody else decided: a step a caller
@@ -8615,10 +4948,10 @@ fn a_radius_the_caller_names_wins_over_the_shape_recipe() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let mut stepped = crate::Button::new("Stepped");
-    stepped.style.radius = Some(RadiusTier::Md);
+    stepped.style.set_radius(Some(RadiusTier::Md));
     let stepped = context.create_component(document, stepped).unwrap();
-    let mut icon = crate::IconButton::new(nana_ui_core::Icon::Close, "Close");
-    icon.style.radius = Some(RadiusTier::Xs);
+    let mut icon = crate::IconButton::new(crate::Icons::Close, "Close");
+    icon.style.set_radius(Some(RadiusTier::Xs));
     let icon = context.create_component(document, icon).unwrap();
     let pinned = context
         .create_component(
@@ -8630,13 +4963,13 @@ fn a_radius_the_caller_names_wins_over_the_shape_recipe() {
         .create_component(document, crate::view::tag_frame().radius(RadiusTier::Xs))
         .unwrap();
     let mut square = crate::Button::new("Square");
-    square.style.shape = None;
+    square.style.set_shape(None);
     let square = context.create_component(document, square).unwrap();
     // A caller's number written over the component's style drops the role.
     let mut over = crate::NodeStyle::default();
     over.layout_mut().border_radius = Some(5.0);
     let overlaid = crate::Button::new("Overlaid").style.overlaid(&over);
-    assert_eq!(overlaid.shape, None);
+    assert_eq!(overlaid.shape_role(), None);
     assert_eq!(overlaid.layout.border_radius, Some(5.0));
 
     let radius = |context: &AppContext, id: StableNodeId| {
@@ -8688,44 +5021,9 @@ fn mount_shaped_controls(context: &mut AppContext, document: DocumentId) -> Shap
             .stable_id(),
     );
     add(
-        "number input",
-        context
-            .create_component(document, crate::NumberInput::new(1.0))
-            .unwrap()
-            .stable_id(),
-    );
-    add(
         "text area",
         context
             .create_component(document, crate::TextArea::new("x"))
-            .unwrap()
-            .stable_id(),
-    );
-    add(
-        "color field",
-        context
-            .create_component(document, crate::ColorField::new([1.0, 0.0, 0.0, 1.0]))
-            .unwrap()
-            .stable_id(),
-    );
-    add(
-        "size field",
-        context
-            .create_component(document, crate::SizeField::new([1.0, 2.0]))
-            .unwrap()
-            .stable_id(),
-    );
-    add(
-        "scrub field",
-        context
-            .create_component(document, crate::ScrubField::new(1.0))
-            .unwrap()
-            .stable_id(),
-    );
-    add(
-        "path field",
-        context
-            .create_component(document, crate::PathField::new("/tmp"))
             .unwrap()
             .stable_id(),
     );
@@ -8881,7 +5179,7 @@ fn a_corner_the_caller_names_or_clears_wins_over_the_control_shapes() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let mut stepped_input = crate::TextInput::new("x");
-    stepped_input.style.radius = Some(RadiusTier::Xs);
+    stepped_input.style.set_radius(Some(RadiusTier::Xs));
     let stepped_input = context.create_component(document, stepped_input).unwrap();
     let mut square_row = crate::ListItem::new("Row");
     square_row.style.clear_corners();
@@ -8893,10 +5191,10 @@ fn a_corner_the_caller_names_or_clears_wins_over_the_control_shapes() {
         )
         .unwrap();
     let mut stepped_select = crate::Select::new(Some("a"));
-    stepped_select.style.radius = Some(RadiusTier::Md);
+    stepped_select.style.set_radius(Some(RadiusTier::Md));
     let stepped_select = context.create_component(document, stepped_select).unwrap();
     let mut stepped_track = SegmentedControl::new();
-    stepped_track.style.radius = Some(RadiusTier::Md);
+    stepped_track.style.set_radius(Some(RadiusTier::Md));
     let track = context.create_component(document, stepped_track).unwrap();
     let pill = context
         .create_detached_component(document, SegmentedOption::new("Code"))
@@ -9061,7 +5359,7 @@ fn a_corner_the_caller_names_or_clears_wins_over_a_radio_row_shape() {
         )
     };
     let mut stepped = radio_option();
-    stepped.style.radius = Some(RadiusTier::Xs);
+    stepped.style.set_radius(Some(RadiusTier::Xs));
     let stepped = context
         .create_detached_component(document, stepped)
         .unwrap();
@@ -9812,8 +6110,7 @@ fn a_secondary_press_reaches_the_nearest_handler_above_the_hit_node() {
 }
 
 #[test]
-#[cfg(feature = "rich-text")]
-fn selection_reads_back_from_editors_and_from_focused_rich_text() {
+fn selection_reads_back_from_editors() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
     let input = context
@@ -9840,38 +6137,6 @@ fn selection_reads_back_from_editors_and_from_focused_rich_text() {
     );
     assert_eq!(context.world().text(input.stable_id()), Some(""));
     assert_eq!(context.cut_focused_text(document).unwrap(), None);
-
-    let text = context
-        .create_component(
-            document,
-            crate::SelectableRichText::new([crate::RichSpan::plain("Hello")]),
-        )
-        .unwrap();
-    assert!(context.focus_node(document, text.stable_id()).unwrap());
-    let area = crate::LayoutBox {
-        x: 0.0,
-        y: 0.0,
-        width: 400.0,
-        height: 20.0,
-    };
-    let caret = |index: usize| index as f32 * crate::rich_text::GRAPHEME_ADVANCE + 1.0;
-    context
-        .read(text, |text| {
-            assert!(text.pointer_down(caret(0), 8.0, area));
-            assert!(text.pointer_move(caret(4), 8.0, area));
-            text.pointer_up(caret(4), 8.0, area)
-        })
-        .unwrap();
-    assert_eq!(
-        context.focused_selected_text(document).as_deref(),
-        Some("Hell"),
-        "a rich-text selection is what a host copy takes"
-    );
-    assert_eq!(
-        context.cut_focused_text(document).unwrap(),
-        None,
-        "rich text is not editable, so nothing is cut"
-    );
 }
 
 #[test]
@@ -10187,7 +6452,7 @@ fn icon_button_tooltip_uses_hover_clock_and_real_overlay_child() {
     let button = context
         .create_component(
             document,
-            IconButton::new(nana_ui_core::Icon::About, "Details").tooltip(
+            IconButton::new(crate::Icons::About, "Details").tooltip(
                 "More details",
                 nana_ui_core::TooltipConfig {
                     placement: nana_ui_core::TooltipPlacement::Left,
@@ -10299,7 +6564,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
     let button = context
         .create_component(
             document,
-            IconButton::new(nana_ui_core::Icon::About, "Details").tooltip(
+            IconButton::new(crate::Icons::About, "Details").tooltip(
                 "More details",
                 nana_ui_core::TooltipConfig {
                     delay_ms: 0,
@@ -10314,9 +6579,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
         .unwrap();
     assert!(context.read(button, |button| button.tooltip_open).unwrap());
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(button.stable_id()),
+        crate::IconVisual::in_world(context.world(), button.stable_id()),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: true, .. }),
             ..
@@ -10328,9 +6591,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
     context.commit_mutations(park).unwrap();
     assert!(!context.read(button, |button| button.tooltip_open).unwrap());
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(button.stable_id()),
+        crate::IconVisual::in_world(context.world(), button.stable_id()),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: false, .. }),
             ..
@@ -10375,9 +6636,7 @@ fn parked_icon_button_closes_tooltip_projection_and_does_not_reopen_on_remount()
         .unwrap();
     assert!(!context.read(button, |button| button.tooltip_open).unwrap());
     assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::IconVisual>(button.stable_id()),
+        crate::IconVisual::in_world(context.world(), button.stable_id()),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: false, .. }),
             ..
@@ -10392,7 +6651,7 @@ fn tooltip_default_delay_stays_closed_until_deadline_and_is_label_only() {
     let button = context
         .create_component(
             document,
-            IconButton::new(nana_ui_core::Icon::About, "Details")
+            IconButton::new(crate::Icons::About, "Details")
                 .tooltip("More details", nana_ui_core::TooltipConfig::default()),
         )
         .unwrap();
@@ -10517,7 +6776,7 @@ fn tooltip_default_follows_pointer_as_a_compact_card() {
     let button = context
         .create_component(
             document,
-            IconButton::new(nana_ui_core::Icon::About, "Details").tooltip(
+            IconButton::new(crate::Icons::About, "Details").tooltip(
                 "More details",
                 nana_ui_core::TooltipConfig {
                     delay_ms: 0,
@@ -10569,7 +6828,7 @@ fn tooltip_default_follows_pointer_as_a_compact_card() {
         Some(TooltipConfig::RADIUS)
     );
     assert_eq!(
-        tooltip_style.border,
+        tooltip_style.border_role(),
         Some(nana_ui_core::SemanticColorRole::BorderSoft)
     );
     assert!(
@@ -10597,7 +6856,7 @@ fn follow_cursor_tooltip_flips_below_when_top_right_corner_overflows_both_axes()
     let button = context
         .create_component(
             document,
-            IconButton::new(nana_ui_core::Icon::About, "Details").tooltip(
+            IconButton::new(crate::Icons::About, "Details").tooltip(
                 "Top right corner tooltip text",
                 nana_ui_core::TooltipConfig {
                     delay_ms: 0,
@@ -10690,68 +6949,6 @@ fn loading_components_schedule_only_while_loading() {
 }
 
 #[test]
-fn workspace_transitions_schedule_only_while_transitioning() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let layout = nana_ui_core::WorkspaceLayout::new([
-        nana_ui_core::RegionState::new(
-            nana_ui_core::RegionId::Resources,
-            nana_ui_core::RegionRole::Resources,
-        )
-        .size(240.0)
-        .collapsible(true),
-        nana_ui_core::RegionState::new(
-            nana_ui_core::RegionId::Primary,
-            nana_ui_core::RegionRole::Primary,
-        )
-        .fill_priority(1),
-    ])
-    .expect("workspace layout");
-    let workspace = context
-        .create_component(
-            document,
-            Workspace::from_model(&nana_ui_core::WorkspaceModel::with_layout(layout), []),
-        )
-        .unwrap();
-    context
-        .update_component(workspace, |workspace, _| {
-            assert!(workspace.model.update(
-                nana_ui_core::WorkspaceMutation::SetRegionCollapsed(
-                    nana_ui_core::RegionId::Resources,
-                    true,
-                ),
-                Duration::ZERO,
-            ));
-        })
-        .unwrap();
-    // 过渡登记进帧调度，deadline 立即生效。
-    assert_eq!(context.next_animation_deadline(), Some(Duration::ZERO));
-    let frame = context.advance_animations(Duration::ZERO);
-    assert!(frame.component_updates.contains(&workspace.stable_id()));
-    assert_eq!(
-        context.next_animation_deadline(),
-        Some(COMPONENT_FRAME_INTERVAL)
-    );
-    // 过渡结束的帧：回收过渡并撤销帧调度。
-    let frame = context.advance_animations(nana_ui_core::WORKSPACE_REGION_TRANSITION_DURATION);
-    assert!(frame.component_updates.contains(&workspace.stable_id()));
-    assert_eq!(context.next_animation_deadline(), None);
-    assert!(
-        !context
-            .advance_animations(nana_ui_core::WORKSPACE_REGION_TRANSITION_DURATION)
-            .has_updates()
-    );
-    assert_eq!(
-        context
-            .read(workspace, |workspace| workspace
-                .model
-                .region_extent(&nana_ui_core::RegionId::Resources))
-            .unwrap(),
-        0.0
-    );
-}
-
-#[test]
 fn list_item_slots_are_unique_direct_children_in_canonical_order() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
@@ -10813,15 +7010,6 @@ fn composite_geometry_separates_text_controls_and_range_drag_axis() {
                 .style(sized(380.0, 52.0)),
         )
         .unwrap();
-    let range = context
-        .create_component(
-            document,
-            RangeField::new(50.0, 0.0, 100.0, 1.0)
-                .label("Volume")
-                .unit("%")
-                .style(sized(300.0, 58.0)),
-        )
-        .unwrap();
     let card = context
         .create_component(
             document,
@@ -10877,361 +7065,6 @@ fn composite_geometry_separates_text_controls_and_range_drag_axis() {
         .as_ref();
     assert_eq!(card_layout.padding_top, Some(LengthSpec::Px(28.0)));
     assert_eq!(card_layout.padding_bottom, Some(LengthSpec::Px(28.0)));
-
-    let track = context
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry must expose the interaction axis")
-        .track;
-    assert!(track.x > context.world().layout_box(range.stable_id()).unwrap().x);
-    context
-        .begin_range_drag(document, 7, range.stable_id(), track.x)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.0);
-    context
-        .update_range_drag(document, 7, track.x + track.width)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 100.0);
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum RangeEvent {
-    Input(f64),
-    Changed(f64),
-}
-
-fn record_range_events(
-    context: &mut AppContext,
-    range: Entity<RangeField>,
-) -> Arc<Mutex<Vec<RangeEvent>>> {
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let input = Arc::clone(&events);
-    context
-        .on(range, move |_, event: &RangeInput, _| {
-            input.lock().unwrap().push(RangeEvent::Input(event.value));
-        })
-        .unwrap();
-    let changed = Arc::clone(&events);
-    context
-        .on(range, move |_, event: &RangeChanged, _| {
-            changed
-                .lock()
-                .unwrap()
-                .push(RangeEvent::Changed(event.value));
-        })
-        .unwrap();
-    events
-}
-
-fn laid_out_range(
-    context: &mut AppContext,
-    document: DocumentId,
-) -> (Entity<RangeField>, f32, f32) {
-    let range = context
-        .create_component(document, RangeField::new(0.0, 0.0, 100.0, 1.0))
-        .unwrap();
-    let mut layout = MutationQueue::new();
-    layout.write_layout(
-        range.stable_id(),
-        crate::LayoutBox {
-            x: 0.0,
-            y: 0.0,
-            width: 300.0,
-            height: 32.0,
-        },
-    );
-    context.commit_mutations(layout).unwrap();
-    let track = context
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry must expose the interaction axis")
-        .track;
-    (range, track.x, track.width)
-}
-
-#[test]
-fn a_range_drag_previews_with_input_and_commits_once_on_release() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let (range, x, width) = laid_out_range(&mut context, document);
-    let events = record_range_events(&mut context, range);
-
-    context
-        .begin_range_drag(document, 7, range.stable_id(), x + width * 0.25)
-        .unwrap();
-    context
-        .update_range_drag(document, 7, x + width * 0.5)
-        .unwrap();
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec![RangeEvent::Input(25.0), RangeEvent::Input(50.0)],
-        "a drag in flight only previews"
-    );
-    assert!(context.end_range_drag(document, 7, false).unwrap());
-    assert_eq!(
-        events.lock().unwrap().last(),
-        Some(&RangeEvent::Changed(50.0)),
-        "release commits the dragged value once"
-    );
-    assert_eq!(context.world().pointer_capture(document, 7), None);
-
-    events.lock().unwrap().clear();
-    context
-        .begin_range_drag(document, 8, range.stable_id(), x + width * 0.5)
-        .unwrap();
-    assert!(context.end_range_drag(document, 8, false).unwrap());
-    assert!(
-        events.lock().unwrap().is_empty(),
-        "a press that does not move the value commits nothing"
-    );
-}
-
-/// A field parked mid-drag loses its capture without a release: the drag
-/// still ends, as a cancel, so whoever paused on it hears it end.
-#[test]
-fn a_range_drag_ends_when_its_field_is_parked_mid_drag() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let (range, x, width) = laid_out_range(&mut context, document);
-    let events = record_range_events(&mut context, range);
-    let dragging = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&dragging);
-    context
-        .on(range, move |_, event: &RangeDragging, _| {
-            seen.lock().unwrap().push(event.dragging);
-        })
-        .unwrap();
-    context
-        .begin_range_drag(document, 7, range.stable_id(), x + width * 0.5)
-        .unwrap();
-    let mut park = MutationQueue::new();
-    park.park_subtree(range.stable_id());
-    context.commit_mutations(park).unwrap();
-    assert_eq!(*dragging.lock().unwrap(), vec![true, false]);
-    assert!(
-        context
-            .read(range, |range| range.dragging.is_none())
-            .unwrap()
-    );
-    assert_eq!(
-        events.lock().unwrap().last(),
-        Some(&RangeEvent::Input(0.0)),
-        "the drag is cancelled back to where it started"
-    );
-}
-
-#[test]
-fn a_press_near_a_range_marker_lands_on_that_marker() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let (range, x, width) = laid_out_range(&mut context, document);
-    context
-        .update_component(range, |range, _| {
-            range.markers = Arc::from([RangeMarker::new(40.0, "章节")]);
-        })
-        .unwrap();
-    // A press 5px left of the marker snaps to it, whatever the track width.
-    let marker_x = x + width * 0.4;
-    context
-        .begin_range_drag(document, 7, range.stable_id(), marker_x - 5.0)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 40.0);
-    context.end_range_drag(document, 7, true).unwrap();
-
-    // Pick a value outside the marker's pixel snap radius without assuming
-    // a fixed track width: the value readout reserves part of the control.
-    let unsnapped_x = x + width * 0.35;
-    assert!(marker_x - unsnapped_x > nana_ui_core::space::SM);
-    context
-        .begin_range_drag(document, 8, range.stable_id(), unsnapped_x)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 35.0);
-    context.end_range_drag(document, 8, true).unwrap();
-
-    context
-        .update_component(range, |range, _| {
-            range.markers = Arc::from([RangeMarker::new(150.0, "")]);
-        })
-        .unwrap();
-    context
-        .begin_range_drag(document, 9, range.stable_id(), x + width * 0.4)
-        .unwrap();
-    assert_eq!(
-        context.read(range, |range| range.value).unwrap(),
-        40.0,
-        "a marker outside the range does not steal the press"
-    );
-}
-
-/// A caution zone reaches the geometry as where it begins along the track
-/// and the theme's warning colour; one that begins outside the range, a
-/// rail or a gradient track has none.
-#[test]
-fn a_range_caution_zone_is_measured_along_the_track_in_the_warning_colour() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let caution = |context: &mut AppContext, field: RangeField| {
-        let range = context.create_component(document, field).unwrap();
-        context
-            .layout_document(document, crate::LayoutViewport::new(640.0, 480.0))
-            .unwrap();
-        context
-            .world()
-            .range_geometry(range.stable_id())
-            .expect("range geometry expected")
-            .caution
-    };
-    let zone = caution(
-        &mut context,
-        RangeField::new(50.0, 0.0, 400.0, 1.0)
-            .value_thumb(true)
-            .caution_from(100.0),
-    )
-    .expect("a caution zone");
-    assert_eq!(zone.from, 0.25);
-    let warning = context
-        .world()
-        .style_model()
-        .color(nana_ui_core::SemanticColorRole::Warning)
-        .as_rgba_array();
-    assert_eq!(zone.color, warning);
-    assert!(!zone.thumb, "the value is short of the zone");
-    let inside = caution(
-        &mut context,
-        RangeField::new(250.0, 0.0, 400.0, 1.0)
-            .value_thumb(true)
-            .caution_from(100.0),
-    )
-    .expect("a caution zone");
-    assert!(inside.thumb, "inside it the thumb warns");
-    let mut off = RangeField::new(250.0, 0.0, 400.0, 1.0).caution_from(100.0);
-    off.disabled = true;
-    assert!(
-        !caution(&mut context, off).expect("a caution zone").thumb,
-        "a disabled range keeps its disabled thumb"
-    );
-
-    for field in [
-        RangeField::new(50.0, 0.0, 100.0, 1.0).caution_from(100.0),
-        RangeField::new(50.0, 0.0, 100.0, 1.0).caution_from(-1.0),
-        RangeField::new(50.0, 0.0, 100.0, 1.0).caution_from(f64::NAN),
-        RangeField::new(50.0, 0.0, 400.0, 1.0)
-            .rail(2.0)
-            .caution_from(100.0),
-        RangeField::new(50.0, 0.0, 400.0, 1.0)
-            .track_gradient(crate::hue_spectrum())
-            .caution_from(100.0),
-    ] {
-        assert_eq!(caution(&mut context, field), None);
-    }
-}
-
-#[test]
-fn a_cancelled_or_disabled_range_drag_restores_without_committing() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let (range, x, width) = laid_out_range(&mut context, document);
-    let events = record_range_events(&mut context, range);
-
-    context
-        .begin_range_drag(document, 7, range.stable_id(), x + width * 0.75)
-        .unwrap();
-    assert!(context.end_range_drag(document, 7, true).unwrap());
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec![RangeEvent::Input(75.0), RangeEvent::Input(0.0)]
-    );
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.0);
-
-    events.lock().unwrap().clear();
-    context
-        .begin_range_drag(document, 8, range.stable_id(), x + width * 0.75)
-        .unwrap();
-    context
-        .update_component(range, |range, _| range.disabled = true)
-        .unwrap();
-    assert!(context.end_range_drag(document, 8, false).unwrap());
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec![RangeEvent::Input(75.0), RangeEvent::Input(0.0)],
-        "a field disabled mid-drag must not commit the stale drag"
-    );
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.0);
-}
-
-#[test]
-fn a_keyboard_step_commits_and_becomes_the_drag_cancel_target() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let (range, x, width) = laid_out_range(&mut context, document);
-    let events = record_range_events(&mut context, range);
-
-    assert!(
-        context
-            .adjust_range(range, RangeAdjustment::PageIncrement)
-            .unwrap()
-    );
-    let stepped = context.read(range, |range| range.value).unwrap();
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec![RangeEvent::Input(stepped), RangeEvent::Changed(stepped)]
-    );
-
-    events.lock().unwrap().clear();
-    context
-        .begin_range_drag(document, 7, range.stable_id(), x + width * 0.75)
-        .unwrap();
-    assert!(
-        context
-            .adjust_range(range, RangeAdjustment::Minimum)
-            .unwrap()
-    );
-    assert!(context.end_range_drag(document, 7, true).unwrap());
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec![
-            RangeEvent::Input(75.0),
-            RangeEvent::Input(0.0),
-            RangeEvent::Changed(0.0),
-        ],
-        "cancel keeps a value committed during the drag"
-    );
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.0);
-}
-
-#[test]
-fn a_focused_range_keeps_its_rail_interaction_free() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let range = context
-        .create_component(
-            document,
-            RangeField::new(25.0, 0.0, 100.0, 1.0)
-                .label("Volume")
-                .unit("%"),
-        )
-        .unwrap();
-    context
-        .layout_document(document, crate::LayoutViewport::new(640.0, 480.0))
-        .unwrap();
-    context.focus_node(document, range.stable_id()).unwrap();
-    let work = context.world_mut().take_system_work();
-    context.world_mut().resolve_styles(&work.style).unwrap();
-    let focused = context
-        .world()
-        .extract_nodes(&[range.stable_id()])
-        .pop()
-        .unwrap();
-    // The rail paints with the resolved border colour, so focus must not
-    // touch it: the thumb carries the focus ring instead (LiliaUI).
-    assert_eq!(
-        focused.style.border_color,
-        Some(
-            nana_ui_core::SemanticPalette::dark()
-                .border_strong
-                .as_rgba_array()
-        ),
-    );
 }
 
 #[test]
@@ -11251,20 +7084,9 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
                     .size(size),
             )
             .unwrap();
-        let range = context
-            .create_component(
-                document,
-                RangeField::new(0.7, 0.0, 1.0, 0.1)
-                    .label("Opacity")
-                    .unit("%")
-                    .size(size),
-            )
-            .unwrap();
         // Layout and component geometry consume the resolved typography,
         // just as they do after the style pass of a product frame.
-        context
-            .resolve_styles(&[switch.stable_id(), range.stable_id()])
-            .unwrap();
+        context.resolve_styles(&[switch.stable_id()]).unwrap();
         context
             .layout_document(document, crate::LayoutViewport::new(380.0, 120.0))
             .unwrap();
@@ -11297,47 +7119,6 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
             .interaction;
         assert_ne!(switch_interaction.hovered, switch_interaction.pressed);
         assert_ne!(switch_interaction.pressed, switch_interaction.focused);
-        let crate::RangeGeometry {
-            label: Some(label),
-            value,
-            unit: Some(unit),
-            track,
-            ..
-        } = context
-            .world()
-            .range_geometry(range.stable_id())
-            .expect("range geometry expected")
-        else {
-            panic!("range geometry expected");
-        };
-        assert_eq!(label.font_size, size.text_size());
-        assert!(label.bounds.x + label.bounds.width <= track.x);
-        assert!(track.x + track.width <= value.bounds.x);
-        assert!(value.bounds.x + value.bounds.width <= unit.bounds.x + 0.01);
-        assert_eq!(
-            context
-                .world()
-                .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
-            Some(&crate::RangeVisual {
-                caution: None,
-                label: Some(Arc::from("Opacity")),
-                value: Arc::from("0.7"),
-                limits: Some([Arc::from("0.0"), Arc::from("1.0")]),
-                unit: Some(Arc::from("%")),
-                size,
-                ratio: 0.7,
-                markers: Arc::from([]),
-                ticks: Arc::from([]),
-                indicator: None,
-                invalid: false,
-                rail: None,
-                track_gradient: None,
-                value_thumb: None,
-                editing: false,
-                bounds: None,
-                reset: false,
-            })
-        );
     }
 
     let mut context = AppContext::new();
@@ -11354,7 +7135,11 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
             .unwrap();
         let (background, border, border_width) = {
             let style = context.world().node_style(card.stable_id()).unwrap();
-            (style.background, style.border, style.layout.border_width)
+            (
+                style.background_role(),
+                style.border_role(),
+                style.layout.border_width,
+            )
         };
         context
             .layout_document(document, crate::LayoutViewport::new(240.0, 120.0))
@@ -11413,11 +7198,11 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
     let style = context.world().node_style(framed.stable_id()).unwrap();
     assert_eq!(
         (
-            style.background,
-            style.border,
+            style.background_role(),
+            style.border_role(),
             style.layout.border_width,
             style.layout.border_style,
-            style.radius,
+            style.radius_tier(),
         ),
         (
             Some(nana_ui_core::SemanticColorRole::Surface),
@@ -11486,239 +7271,6 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
         .expect("trailing layout box expected");
     assert!(leading.x + leading.width <= content.x);
     assert!(content.x + content.width <= trailing.x);
-
-    let disabled_range = context
-        .create_component(
-            document,
-            RangeField::new(0.5, 0.0, 1.0, 0.1)
-                .label("Opacity")
-                .disabled(true),
-        )
-        .unwrap();
-    assert_eq!(
-        context
-            .world()
-            .node_style(disabled_range.stable_id())
-            .unwrap()
-            .interaction
-            .disabled
-            .foreground,
-        Some(nana_ui_core::SemanticColorRole::Muted)
-    );
-}
-
-#[test]
-fn range_field_can_hide_the_value_readout_and_still_expose_the_numeric_value() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let mut style = NodeStyle::default();
-    {
-        let layout = Arc::make_mut(&mut style.layout);
-        layout.width = Some(LengthSpec::Px(300.0));
-        layout.height = Some(LengthSpec::Px(32.0));
-    }
-    let range = context
-        .create_component(
-            document,
-            RangeField::new(40.0, 0.0, 100.0, 1.0)
-                .label("Seek")
-                .show_value(false)
-                .style(style),
-        )
-        .unwrap();
-    context
-        .layout_document(document, crate::LayoutViewport::new(640.0, 480.0))
-        .unwrap();
-    let bounds = context.world().layout_box(range.stable_id()).unwrap();
-    let crate::RangeGeometry {
-        value, unit, track, ..
-    } = context
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry expected");
-    assert!(value.content.is_empty());
-    assert!(unit.is_none());
-    assert!(
-        track.width > bounds.width * 0.5,
-        "track={track:?} bounds={bounds:?}"
-    );
-    assert_eq!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
-        Some(&crate::RangeVisual {
-            caution: None,
-            label: Some(Arc::from("Seek")),
-            value: Arc::from(""),
-            limits: None,
-            unit: None,
-            size: nana_ui_core::ControlSize::Medium,
-            ratio: 0.4,
-            markers: Arc::from([]),
-            ticks: Arc::from([]),
-            indicator: None,
-            invalid: false,
-            rail: None,
-            track_gradient: None,
-            value_thumb: None,
-            editing: false,
-            bounds: None,
-            reset: false,
-        })
-    );
-    let accessibility = context.world().project_accessibility(document);
-    let slider = accessibility
-        .iter()
-        .find(|node| node.id == range.stable_id())
-        .unwrap();
-    assert_eq!(slider.numeric_value, Some(40.0));
-}
-
-#[test]
-fn a_gradient_range_is_a_bare_strip_with_a_ring_thumb_and_keeps_its_slider_semantics() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let mut style = NodeStyle::default();
-    {
-        let layout = Arc::make_mut(&mut style.layout);
-        layout.width = Some(LengthSpec::Px(300.0));
-        layout.height = Some(LengthSpec::Px(32.0));
-    }
-    let spectrum = crate::hue_spectrum();
-    let range = context
-        .create_component(
-            document,
-            RangeField::new(90.0, 0.0, 360.0, 1.0)
-                .label("Hue")
-                .show_label(false)
-                .show_value(false)
-                .track_gradient(Arc::clone(&spectrum))
-                .style(style),
-        )
-        .unwrap();
-    context
-        .layout_document(document, crate::LayoutViewport::new(640.0, 480.0))
-        .unwrap();
-    let bounds = context.world().layout_box(range.stable_id()).unwrap();
-    let crate::RangeGeometry {
-        label,
-        value,
-        unit,
-        track,
-        thumb_ring,
-        ..
-    } = context
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry expected");
-    assert!(label.is_none() && unit.is_none() && value.content.is_empty());
-    // No field padding: the band is inset only by half the ring, so the
-    // ring stays in the box at either end.
-    let ring = nana_ui_core::space::XXXL;
-    assert_eq!(track.x, bounds.x + ring / 2.0);
-    assert_eq!(track.width, bounds.width - ring);
-    assert_eq!(track.height, ring);
-    assert_eq!(
-        thumb_ring,
-        Some(crate::ContrastRing::from_effects(
-            context.world().theme().effects()
-        ))
-    );
-    let ring = thumb_ring.unwrap();
-    assert!(
-        ring.ring[..3].iter().all(|channel| *channel > 0.9)
-            && ring.edge[..3].iter().all(|channel| *channel < 0.1),
-        "a light ring with dark edges reads on any stop: {ring:?}"
-    );
-    assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
-        Some(crate::RangeVisual {
-            value,
-            track_gradient: Some(stops),
-            rail: None,
-            ..
-        }) if value.is_empty() && stops == &spectrum
-    ));
-    // Still a slider: pointer, keyboard and the numeric value all work.
-    context
-        .begin_range_drag(document, 7, range.stable_id(), track.x + track.width)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 360.0);
-    context.end_range_drag(document, 7, false).unwrap();
-    let accessibility = context.world().project_accessibility(document);
-    let slider = accessibility
-        .iter()
-        .find(|node| node.id == range.stable_id())
-        .unwrap();
-    assert_eq!(slider.role, crate::AccessibilityRole::Slider);
-    assert_eq!(slider.label.as_deref(), Some("Hue"));
-    assert_eq!(slider.numeric_value, Some(360.0));
-    assert_eq!(slider.numeric_maximum, Some(360.0));
-
-    // Fewer than two stops keep the regular track.
-    assert!(
-        RangeField::new(0.0, 0.0, 1.0, 0.1)
-            .track_gradient(spectrum[..1].to_vec())
-            .track_gradient
-            .is_none()
-    );
-}
-
-#[test]
-fn a_rail_range_maps_its_whole_box_and_names_itself_only_for_assistive_technology() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let mut style = NodeStyle::default();
-    {
-        let layout = Arc::make_mut(&mut style.layout);
-        layout.width = Some(LengthSpec::Px(300.0));
-        layout.height = Some(LengthSpec::Px(16.0));
-    }
-    let range = context
-        .create_component(
-            document,
-            RangeField::new(40.0, 0.0, 100.0, 1.0)
-                .label("Seek")
-                .rail(2.0)
-                .style(style),
-        )
-        .unwrap();
-    context
-        .layout_document(document, crate::LayoutViewport::new(640.0, 480.0))
-        .unwrap();
-    let bounds = context.world().layout_box(range.stable_id()).unwrap();
-    let crate::RangeGeometry { label, track, .. } = context
-        .world()
-        .range_geometry(range.stable_id())
-        .expect("range geometry expected");
-    assert!(label.is_none());
-    assert_eq!((track.x, track.width), (bounds.x, bounds.width));
-    assert!(matches!(
-        context
-            .world()
-            .widget_visual_as::<crate::RangeVisual>(range.stable_id()),
-        Some(crate::RangeVisual {
-            label: None,
-            rail: Some(2.0),
-            ..
-        })
-    ));
-    context
-        .begin_range_drag(document, 7, range.stable_id(), bounds.x)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.0);
-    context
-        .update_range_drag(document, 7, bounds.x + bounds.width)
-        .unwrap();
-    assert_eq!(context.read(range, |range| range.value).unwrap(), 100.0);
-    let accessibility = context.world().project_accessibility(document);
-    let slider = accessibility
-        .iter()
-        .find(|node| node.id == range.stable_id())
-        .unwrap();
-    assert_eq!(slider.label.as_deref(), Some("Seek"));
 }
 
 #[test]
@@ -11959,9 +7511,9 @@ fn builtin_and_plugin_components_share_one_registry() {
     );
     assert_eq!(
         context
-            .resolve_component_tag("chip")
+            .resolve_component_tag("status-dot")
             .map(ComponentTypeId::as_str),
-        Some("nana.chip")
+        Some("nana.status-dot")
     );
     assert_eq!(
         context.resolve_component_tag("virtual-list"),
@@ -11991,13 +7543,6 @@ fn builtin_and_plugin_components_share_one_registry() {
             .resolve_component_tag("tabs")
             .map(ComponentTypeId::as_str),
         Some("nana.tabs")
-    );
-    // Declared in every build, registered only where `dock` compiles it.
-    assert_eq!(
-        context
-            .resolve_component_tag("dock")
-            .map(ComponentTypeId::as_str),
-        cfg!(feature = "dock").then_some("nana.dock")
     );
     assert_eq!(
         context
@@ -12096,22 +7641,6 @@ fn builtin_and_plugin_components_share_one_registry() {
             .map(ComponentTypeId::as_str),
         Some("nana.select")
     );
-    #[cfg(feature = "dock")]
-    {
-        let dock = context
-            .create_component(
-                document,
-                crate::Dock::new(crate::DockNode::item("dock", None)),
-            )
-            .unwrap();
-        assert_eq!(
-            context
-                .world()
-                .component_type(dock.stable_id())
-                .map(ComponentTypeId::as_str),
-            Some("nana.dock")
-        );
-    }
 
     assert_eq!(
         context
@@ -12140,7 +7669,6 @@ fn builtin_and_plugin_components_share_one_registry() {
 /// Documented containers and chrome must carry a type identity, or tag
 /// resolution and devtools cannot name the node.
 #[test]
-#[cfg(feature = "charts")]
 fn documented_containers_and_chrome_carry_a_type_identity() {
     let mut context = AppContext::new();
     let document = DocumentId::new(1).unwrap();
@@ -12150,17 +7678,6 @@ fn documented_containers_and_chrome_carry_a_type_identity() {
         ("table", "nana.table"),
         ("tr", "nana.table-row"),
         ("td", "nana.table-cell"),
-        #[cfg(feature = "controls")]
-        ("reorder-list", "nana.reorder-list"),
-        ("desktop-shell", "nana.desktop-shell"),
-        ("app-title-bar", "nana.app-title-bar"),
-        ("pane-chrome", "nana.pane-chrome"),
-        ("sidebar-section", "nana.sidebar-section"),
-        ("sidebar-footer", "nana.sidebar-footer"),
-        (
-            "settings-collapsible-card",
-            "nana.settings-collapsible-card",
-        ),
     ] {
         assert_eq!(
             context
@@ -12184,29 +7701,6 @@ fn documented_containers_and_chrome_carry_a_type_identity() {
             .component_type(list.stable_id())
             .map(ComponentTypeId::as_str),
         Some("nana.list")
-    );
-    let section = context
-        .create_component(document, crate::SidebarSection::new("Files"))
-        .unwrap();
-    assert_eq!(
-        context
-            .world()
-            .component_type(section.stable_id())
-            .map(ComponentTypeId::as_str),
-        Some("nana.sidebar-section")
-    );
-    let chart = context
-        .create_component(
-            document,
-            crate::Chart::new(nana_ui_charts::ChartOption::new()),
-        )
-        .unwrap();
-    assert_eq!(
-        context
-            .world()
-            .component_type(chart.stable_id())
-            .map(ComponentTypeId::as_str),
-        Some("nana.chart")
     );
 }
 
@@ -12245,574 +7739,12 @@ fn plugin_component_registration_is_atomic_on_conflict() {
     assert!(context.resolve_component_tag("button").is_some());
 }
 
-#[cfg(feature = "syntax-highlighting")]
-#[test]
-fn new_context_installs_the_official_highlight_presenter() {
-    let mut context = AppContext::new();
-    assert!(context.world().has_presenter(crate::HIGHLIGHT_PRESENTER));
-    let entity = context
-        .create_component(
-            DocumentId::new(1).unwrap(),
-            crate::HostedTextarea::new("fn main() {}", "rs"),
-        )
-        .unwrap();
-    assert_eq!(
-        context
-            .world()
-            .highlight_request(entity.stable_id())
-            .map(|request| request.presenter.as_ref()),
-        Some(crate::HIGHLIGHT_PRESENTER)
-    );
-    context
-        .resolve_presentations(&[entity.stable_id()])
-        .unwrap();
-    let spans = context
-        .world()
-        .text_presentation(entity.stable_id())
-        .map(|presentation| presentation.spans.clone())
-        .unwrap_or_default();
-    assert!(
-        spans.iter().any(|span| {
-            matches!(
-                span.color,
-                nana_ui_core::SemanticColorRole::Accent
-                    | nana_ui_core::SemanticColorRole::AccentStrong
-            ) && &"fn main() {}"[span.start..span.end] == "fn"
-        }),
-        "default Syntect presenter must color rust `fn`, got {spans:?}"
-    );
-}
-
 #[test]
 fn task_preserves_host_owned_async_work() {
     let waker = Waker::noop();
     let mut cx = Context::from_waker(waker);
     let mut future = Task::ready(2).map(|value| value + 1).into_future();
     assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(3));
-}
-
-#[test]
-fn virtual_list_materializes_only_visible_items_and_reuses_overlap() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let list = context.create_component(document, List::new()).unwrap();
-    let layout = VirtualListLayout::new(std::iter::repeat_n(20.0, 10_000));
-    let mut items = VirtualListItems::<usize, Text>::default();
-
-    let first = context
-        .materialize_virtual_list_retained_in(
-            list,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [200.0, 100.0],
-                overscan: [0.0, 20.0],
-            },
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert!(first.range.len() < 10);
-    assert_eq!(
-        context
-            .world()
-            .node(list.stable_id())
-            .unwrap()
-            .children
-            .len(),
-        first.range.len()
-    );
-    let overlap_key = first.range.end - 1;
-    let overlap_entity = items.entity(&overlap_key).unwrap();
-    let removed_key = first.range.start;
-    let removed_entity = items.entity(&removed_key).unwrap();
-
-    let next = context
-        .materialize_virtual_list_retained_in(
-            list,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 80.0],
-                extent: [200.0, 100.0],
-                overscan: [0.0, 20.0],
-            },
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert!(next.range.contains(&overlap_key));
-    assert_eq!(items.entity(&overlap_key), Some(overlap_entity));
-    assert!(!context.world().contains(removed_entity.stable_id()));
-    assert_eq!(items.mounted_keys(), next.range.clone().collect::<Vec<_>>());
-    let generation = context.world().generation();
-
-    context
-        .materialize_virtual_list_retained_in(
-            list,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 80.0],
-                extent: [200.0, 100.0],
-                overscan: [0.0, 20.0],
-            },
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert_eq!(context.world().generation(), generation);
-}
-
-#[test]
-fn virtual_list_rejects_foreign_item_ownership_without_mutating() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let list = context.create_component(document, List::new()).unwrap();
-    let other_list = context.create_component(document, List::new()).unwrap();
-    let layout = VirtualListLayout::new(std::iter::repeat_n(20.0, 100));
-    let mut items = VirtualListItems::<usize, Text>::default();
-
-    let first = context
-        .materialize_virtual_list_retained_in(
-            list,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [200.0, 100.0],
-                overscan: [0.0, 0.0],
-            },
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    let moved = items.entity(&first.range.start).unwrap();
-    context.append_child(other_list, moved).unwrap();
-    let generation = context.world().generation();
-
-    assert_eq!(
-        context.materialize_virtual_list_retained_in(
-            list,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 200.0],
-                extent: [200.0, 100.0],
-                overscan: [0.0, 0.0],
-            },
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index, _| Text::new(format!("row {index}")),
-        ),
-        Err(FrameworkError::InvalidVirtualization)
-    );
-    assert_eq!(context.world().generation(), generation);
-    assert_eq!(
-        context.world().node(moved.stable_id()).unwrap().parent,
-        Some(other_list.stable_id())
-    );
-    assert!(context.world().contains(moved.stable_id()));
-}
-
-#[test]
-fn virtual_table_materializes_a_bounded_grid_and_reuses_both_axes() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let table = context.create_component(document, Table::new()).unwrap();
-    let layout = VirtualTableLayout::new(
-        std::iter::repeat_n(20.0, 10_000),
-        (0..100).map(|index| nana_ui_core::TableColumn::new(index.to_string(), 80.0)),
-    );
-    let mut items = VirtualTableItems::<usize, usize>::default();
-
-    let first = context
-        .materialize_virtual_table_retained_in(
-            table,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [160.0, 100.0],
-                overscan: [0.0, 20.0],
-            },
-            [0, 0],
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index| index,
-            |key| Some(*key),
-            |_index, _| TableRow::new(),
-            |row, _, column, _| TableCell::new(format!("{row}:{column}")),
-        )
-        .unwrap();
-    assert!(first.rows.range.len() < 10);
-    assert!(first.columns.range.len() < 5);
-    let overlap_row = first.rows.range.end - 1;
-    let overlap_column = first.columns.range.end - 1;
-    let overlap_row_entity = items.row_entity(&overlap_row).unwrap();
-    let overlap_cell_entity = items.cell_entity(&overlap_row, &overlap_column).unwrap();
-    let removed_row = first.rows.range.start;
-    let removed_cell = items
-        .cell_entity(&removed_row, &first.columns.range.start)
-        .unwrap();
-
-    let next = context
-        .materialize_virtual_table_retained_in(
-            table,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [80.0, 40.0],
-                extent: [160.0, 100.0],
-                overscan: [0.0, 20.0],
-            },
-            [0, 0],
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index| index,
-            |key| Some(*key),
-            |_index, _| TableRow::new(),
-            |row, _, column, _| TableCell::new(format!("{row}:{column}")),
-        )
-        .unwrap();
-    assert_eq!(items.row_entity(&overlap_row), Some(overlap_row_entity));
-    assert_eq!(
-        items.cell_entity(&overlap_row, &overlap_column),
-        Some(overlap_cell_entity)
-    );
-    assert!(!context.world().contains(removed_cell.stable_id()));
-    assert_eq!(
-        items.mounted_rows(),
-        next.rows.range.clone().collect::<Vec<_>>()
-    );
-    assert_eq!(
-        items.mounted_columns(),
-        next.columns.range.clone().collect::<Vec<_>>()
-    );
-    let retained_cells = next.rows.range.len() * next.columns.range.len();
-    assert_eq!(
-        next.rows
-            .range
-            .clone()
-            .map(|row| context
-                .world()
-                .node(items.row_entity(&row).unwrap().stable_id())
-                .unwrap()
-                .children
-                .len())
-            .sum::<usize>(),
-        retained_cells
-    );
-    let generation = context.world().generation();
-    context
-        .materialize_virtual_table_retained_in(
-            table,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [80.0, 40.0],
-                extent: [160.0, 100.0],
-                overscan: [0.0, 20.0],
-            },
-            [0, 0],
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index| index,
-            |key| Some(*key),
-            |_index, _| TableRow::new(),
-            |row, _, column, _| TableCell::new(format!("{row}:{column}")),
-        )
-        .unwrap();
-    assert_eq!(context.world().generation(), generation);
-}
-
-#[test]
-fn virtual_table_rejects_foreign_row_ownership_without_mutating() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let table = context.create_component(document, Table::new()).unwrap();
-    let other_table = context.create_component(document, Table::new()).unwrap();
-    let layout = VirtualTableLayout::new(
-        std::iter::repeat_n(20.0, 100),
-        (0..10).map(|index| nana_ui_core::TableColumn::new(index.to_string(), 80.0)),
-    );
-    let mut items = VirtualTableItems::<usize, usize>::default();
-    let window = context
-        .materialize_virtual_table_retained_in(
-            table,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [160.0, 100.0],
-                overscan: [0.0, 0.0],
-            },
-            [0, 0],
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index| index,
-            |key| Some(*key),
-            |_index, _| TableRow::new(),
-            |row, _, column, _| TableCell::new(format!("{row}:{column}")),
-        )
-        .unwrap();
-    let moved = items.row_entity(&window.rows.range.start).unwrap();
-    context.append_child(other_table, moved).unwrap();
-    let generation = context.world().generation();
-
-    assert_eq!(
-        context.materialize_virtual_table_retained_in(
-            table,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 200.0],
-                extent: [160.0, 100.0],
-                overscan: [0.0, 0.0],
-            },
-            [0, 0],
-            &[],
-            |index| index,
-            |key| Some(*key),
-            |index| index,
-            |key| Some(*key),
-            |_index, _| TableRow::new(),
-            |row, _, column, _| TableCell::new(format!("{row}:{column}")),
-        ),
-        Err(FrameworkError::InvalidVirtualization)
-    );
-    assert_eq!(context.world().generation(), generation);
-    assert_eq!(
-        context.world().node(moved.stable_id()).unwrap().parent,
-        Some(other_table.stable_id())
-    );
-}
-
-#[test]
-fn virtual_tree_materializes_only_visible_rows_and_reuses_overlap_on_scroll_and_expand() {
-    const ROW: f32 = 20.0;
-    const VIEWPORT: f32 = 100.0;
-    const OVERSCAN: f32 = 20.0;
-    let cap = VirtualListLayout::uniform_window_item_cap(VIEWPORT, OVERSCAN, ROW);
-    assert!(cap < 10_000);
-
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let tree = context.create_component(document, List::new()).unwrap();
-    let mut keys = (0..10_000).collect::<Vec<_>>();
-    let mut layout = VirtualTreeLayout::uniform(ROW, std::iter::repeat_n(0, keys.len()));
-    let mut items = VirtualTreeItems::<usize, Text>::default();
-    let key_index = |keys: &[usize], target: &usize| keys.iter().position(|key| key == target);
-
-    let first = context
-        .materialize_virtual_tree_retained_in(
-            tree,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [200.0, VIEWPORT],
-                overscan: [0.0, OVERSCAN],
-            },
-            &[],
-            |index| keys[index],
-            |key| key_index(&keys, key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert!(first.range.len() <= cap);
-    assert_eq!(
-        context
-            .world()
-            .node(tree.stable_id())
-            .unwrap()
-            .children
-            .len(),
-        first.range.len()
-    );
-    let overlap_key = keys[first.range.end - 1];
-    let overlap_entity = items.entity(&overlap_key).unwrap();
-    let removed_key = keys[first.range.start];
-    let removed_entity = items.entity(&removed_key).unwrap();
-
-    let next = context
-        .materialize_virtual_tree_retained_in(
-            tree,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 80.0],
-                extent: [200.0, VIEWPORT],
-                overscan: [0.0, OVERSCAN],
-            },
-            &[],
-            |index| keys[index],
-            |key| key_index(&keys, key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert!(next.range.len() <= cap);
-    assert!(items.mounted_keys().contains(&overlap_key));
-    assert_eq!(items.entity(&overlap_key), Some(overlap_entity));
-    assert!(!context.world().contains(removed_entity.stable_id()));
-    assert_eq!(
-        items.mounted_keys(),
-        next.range
-            .clone()
-            .map(|index| keys[index])
-            .collect::<Vec<_>>()
-    );
-
-    let parent = keys.iter().position(|key| *key == overlap_key).unwrap();
-    let child_keys = [1_000_000usize, 1_000_001];
-    assert!(layout.expand(
-        parent,
-        child_keys.map(|_| nana_ui_core::VirtualTreeRow {
-            extent: ROW,
-            descendant_count: 0,
-        })
-    ));
-    keys.splice(parent + 1..parent + 1, child_keys);
-    let expanded = context
-        .materialize_virtual_tree_retained_in(
-            tree,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 80.0],
-                extent: [200.0, VIEWPORT],
-                overscan: [0.0, OVERSCAN],
-            },
-            &[],
-            |index| keys[index],
-            |key| key_index(&keys, key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert!(expanded.range.len() <= cap);
-    assert_eq!(items.entity(&overlap_key), Some(overlap_entity));
-    assert!(
-        context
-            .world()
-            .node(tree.stable_id())
-            .unwrap()
-            .children
-            .len()
-            <= cap
-    );
-    assert!(items.entity(&child_keys[0]).is_some());
-    let generation = context.world().generation();
-    context
-        .materialize_virtual_tree_retained_in(
-            tree,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 80.0],
-                extent: [200.0, VIEWPORT],
-                overscan: [0.0, OVERSCAN],
-            },
-            &[],
-            |index| keys[index],
-            |key| key_index(&keys, key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    assert_eq!(context.world().generation(), generation);
-}
-
-#[test]
-fn virtual_tree_expand_keeps_live_children_below_geometric_cap() {
-    const ROW: f32 = 20.0;
-    const VIEWPORT: f32 = 100.0;
-    const OVERSCAN: f32 = 20.0;
-    const DESCENDANTS: usize = 10_000;
-    let cap = VirtualListLayout::uniform_window_item_cap(VIEWPORT, OVERSCAN, ROW);
-    assert!(cap < DESCENDANTS);
-
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let tree = context.create_component(document, List::new()).unwrap();
-    let mut keys = vec![0usize, 1, 2];
-    let mut layout = VirtualTreeLayout::uniform(ROW, [0, 0, 0]);
-    let mut items = VirtualTreeItems::<usize, Text>::default();
-    let key_index = |keys: &[usize], target: &usize| keys.iter().position(|key| key == target);
-
-    context
-        .materialize_virtual_tree_retained_in(
-            tree,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [200.0, VIEWPORT],
-                overscan: [0.0, OVERSCAN],
-            },
-            &[],
-            |index| keys[index],
-            |key| key_index(&keys, key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-
-    let child_keys = (1_000_000..1_000_000 + DESCENDANTS).collect::<Vec<_>>();
-    assert!(layout.expand(
-        0,
-        child_keys.iter().map(|_| nana_ui_core::VirtualTreeRow {
-            extent: ROW,
-            descendant_count: 0,
-        })
-    ));
-    keys.splice(1..1, child_keys);
-    let descendant_count = layout
-        .descendant_count(0)
-        .expect("expanded parent keeps a descendant count");
-    assert_eq!(descendant_count, DESCENDANTS);
-
-    context
-        .materialize_virtual_tree_retained_in(
-            tree,
-            &mut items,
-            &layout,
-            nana_ui_core::VirtualViewport {
-                offset: [0.0, 0.0],
-                extent: [200.0, VIEWPORT],
-                overscan: [0.0, OVERSCAN],
-            },
-            &[],
-            |index| keys[index],
-            |key| key_index(&keys, key),
-            |index, _| Text::new(format!("row {index}")),
-        )
-        .unwrap();
-    let live = context
-        .world()
-        .node(tree.stable_id())
-        .unwrap()
-        .children
-        .len();
-    assert!(
-        live <= cap,
-        "live List children {live} exceed geometric cap {cap}"
-    );
-    assert!(
-        live < descendant_count,
-        "live List children {live} mounted every expanded descendant ({descendant_count})"
-    );
 }
 
 #[test]
@@ -12844,7 +7776,7 @@ fn stack_presets_express_row_and_column_layout() {
         .border(nana_ui_core::SemanticColorRole::Border, 1.0)
         .node_style();
     assert_eq!(
-        bordered.border,
+        bordered.border_role(),
         Some(nana_ui_core::SemanticColorRole::Border)
     );
     assert_eq!(bordered.layout.border_width, Some(1.0));
@@ -12862,10 +7794,10 @@ fn card_kind_defaults_yield_to_explicit_style() {
         .cloned()
         .unwrap();
     assert_eq!(
-        style.background,
+        style.background_role(),
         Some(nana_ui_core::SemanticColorRole::Surface)
     );
-    assert_eq!(style.border, None);
+    assert_eq!(style.border_role(), None);
     assert_eq!(style.layout.border_width, Some(0.0));
 
     let custom = NodeStyle::default().border(nana_ui_core::SemanticColorRole::Border, 2.0);
@@ -12883,7 +7815,7 @@ fn card_kind_defaults_yield_to_explicit_style() {
         .cloned()
         .unwrap();
     assert_eq!(
-        style.border,
+        style.border_role(),
         Some(nana_ui_core::SemanticColorRole::Border),
         "用户显式设置的边框不得被 kind 默认值覆盖"
     );
@@ -13152,61 +8084,6 @@ fn line_end_stops_before_a_trailing_inlay_anchor() {
         context.world().text_input(node).unwrap().selection.focus,
         2,
         "a second End does not step onto the next line"
-    );
-}
-
-/// 折叠摘要上的 Right 同源卡死(既有隐患的回归锚):摘要文本内部没有
-/// caret 边界,Right 一次跨过整个摘要落到折叠后首字符,再按继续前进。
-#[test]
-fn caret_right_steps_across_fold_summaries() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let value = "fn a() {\n    x();\n    y();\n}\nfn b() {}";
-    let fold = TextCodeFold::new(7, 28);
-    let area = context
-        .create_component(document, TextArea::new(value).code_folds(Arc::from([fold])))
-        .unwrap();
-    let node = area.stable_id();
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node, Arc::from([fold]));
-    context.commit_mutations(queue).unwrap();
-    assert!(context.focus_node(document, node).unwrap());
-
-    // 折叠起始行行尾(值 8,摘要 ` …3` 占显示 [8,13)):Right 一次跨过
-    // 整个摘要,落到折叠后首字符(值 28);再 Right 前进到 `fn b` 的
-    // `f`(值 29)。
-    let moved = move_caret_from(&mut context, document, node, 8, TextCaretIntent::Right);
-    assert_eq!(moved, 28, "Right 一次跨过折叠摘要");
-    let moved = move_caret_from(&mut context, document, node, moved, TextCaretIntent::Right);
-    assert_eq!(moved, 29, "摘要之后继续逐字符前进");
-}
-
-/// WordRight past an inlay before the whitespace that ends a fold's first
-/// line: the word after it is hidden, so the caret crosses the fold as
-/// stepping onto its summary does, instead of landing in its hidden lines.
-#[test]
-fn word_right_past_an_inlay_crosses_a_fold_rather_than_entering_it() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let value = "ab \n    xy();\n}\nz";
-    let fold = TextCodeFold::new(0, 15);
-    let area = context
-        .create_component(
-            document,
-            TextArea::new(value)
-                .code_folds(Arc::from([fold]))
-                .inlays(Arc::from([TextInlay::new(2, "k ")])),
-        )
-        .unwrap();
-    let node = area.stable_id();
-    let mut queue = MutationQueue::new();
-    queue.set_text_input_fold_collapsed(node, Arc::from([fold]));
-    context.commit_mutations(queue).unwrap();
-    assert!(context.focus_node(document, node).unwrap());
-    let moved = move_caret_from(&mut context, document, node, 2, TextCaretIntent::WordRight);
-    assert_eq!(
-        moved, 15,
-        "to the end of the fold, not into its hidden lines"
     );
 }
 
@@ -13620,7 +8497,7 @@ fn retained_child_reconciliation_preserves_extracted_tooltip_and_loading_lifecyc
     let icon = context
         .create_detached_component(
             document,
-            IconButton::new(nana_ui_core::Icon::About, "Details").tooltip(
+            IconButton::new(crate::Icons::About, "Details").tooltip(
                 "Details",
                 nana_ui_core::TooltipConfig {
                     delay_ms: 0,
@@ -13659,7 +8536,7 @@ fn retained_child_reconciliation_preserves_extracted_tooltip_and_loading_lifecyc
     assert!(!context.world.is_mounted(old.id));
     assert!(context.read(icon, |icon| icon.tooltip_open).unwrap());
     assert!(matches!(
-        context.world.widget_visual_as::<crate::IconVisual>(icon.id),
+        crate::IconVisual::in_world(&context.world, icon.id),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: true, .. }),
             ..
@@ -13685,7 +8562,7 @@ fn retained_child_reconciliation_preserves_extracted_tooltip_and_loading_lifecyc
     assert_eq!(report.generation, generation + 1);
     assert!(!context.read(icon, |icon| icon.tooltip_open).unwrap());
     assert!(matches!(
-        context.world.widget_visual_as::<crate::IconVisual>(icon.id),
+        crate::IconVisual::in_world(&context.world, icon.id),
         Some(crate::IconVisual {
             tooltip: Some(crate::TooltipVisual { open: false, .. }),
             ..
@@ -13745,7 +8622,7 @@ fn rejected_reconciliation_keeps_active_overlay_and_focus_lifecycle_untouched() 
         .create_component(document, crate::OverlayHost::new())
         .unwrap();
     let panel = context
-        .create_detached_component(document, crate::Panel::new("Task"))
+        .create_detached_component(document, crate::Dialog::new("Task"))
         .unwrap();
     context.append_child(host, panel).unwrap();
     context.activate_overlay(host, panel).unwrap();
@@ -14435,36 +9312,6 @@ fn putting_a_child_back_where_it_is_or_reparking_it_is_no_work() {
     assert!(context.world().has_pending_work());
 }
 
-/// Assemblers run on every write and re-append their parts in order.
-#[test]
-fn rewriting_an_assembled_composite_with_its_own_values_is_no_work() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let tab = context
-        .create_component(document, crate::FileTab::new("main.rs"))
-        .unwrap();
-    let path = context
-        .create_component(document, crate::PathField::new("/tmp"))
-        .unwrap();
-    // Creation does not assemble; the first write does.
-    context.reproject_component(tab).unwrap();
-    context.reproject_component(path).unwrap();
-    let _ = context.take_system_work();
-    let generation = context.world().generation();
-
-    context
-        .update_component(tab, |tab, _| tab.label = "main.rs".into())
-        .unwrap();
-    context
-        .update_component(path, |path, _| path.value = "/tmp".into())
-        .unwrap();
-    context.reproject_component(tab).unwrap();
-    context.reproject_component(path).unwrap();
-
-    assert_eq!(context.world().generation(), generation);
-    assert!(context.take_system_work().is_empty());
-}
-
 /// Projections that emitted a mutation the world then ignored, on every
 /// projection: each such write bumped the generation of an unchanged tree.
 #[test]
@@ -14573,16 +9420,6 @@ fn a_typed_context_installs_hooks_with_the_types_it_creates() {
             .as_deref(),
         Some("docs")
     );
-
-    // A self-assembling composite still assembles on write.
-    let chip = context
-        .create_component(document, Chip::new("附件"))
-        .unwrap();
-    assert!(context.read(chip, |chip| chip.close).unwrap().is_none());
-    context
-        .update_component(chip, |chip, _| chip.dismissible = true)
-        .unwrap();
-    assert!(context.read(chip, |chip| chip.close).unwrap().is_some());
 }
 
 #[test]
@@ -14700,33 +9537,6 @@ fn hover_listeners_hear_entry_and_exit_of_their_subtree_once() {
     assert_eq!(*heard.lock().unwrap(), [true, false, true, false]);
 }
 
-/// A composite makes a component it holds a live region; the component
-/// projecting its own accessibility state again keeps the setting.
-#[test]
-fn a_live_region_survives_its_component_projecting_its_own_state() {
-    let mut context = AppContext::new();
-    let document = DocumentId::new(1).unwrap();
-    let toast = context
-        .create_component(
-            document,
-            crate::Toast::new("Saved", crate::ToastTone::Success),
-        )
-        .unwrap();
-    let mut live = MutationQueue::new();
-    live.set_live(toast.stable_id(), Some(crate::AccessibilityLive::Polite));
-    context.commit_mutations(live).unwrap();
-    context
-        .update_component(toast, |toast, _| toast.title = Arc::from("Exported"))
-        .unwrap();
-    let projected = context
-        .world()
-        .project_accessibility_nodes(&[toast.stable_id()])
-        .pop()
-        .expect("projected");
-    assert_eq!(projected.label.as_deref(), Some("Exported"));
-    assert_eq!(projected.live, Some(crate::AccessibilityLive::Polite));
-}
-
 #[test]
 fn character_counter_tracks_committed_unicode_edits_without_limiting_them() {
     let mut cx = AppContext::new();
@@ -14790,7 +9600,7 @@ fn a_short_single_line_value_sits_where_text_align_puts_it() {
     let shown = |align: Option<nana_ui_core::TextAlignSpec>| {
         let mut cx = AppContext::new();
         let doc = DocumentId::new(1).unwrap();
-        let mut field = NumberInput::new(32.0).steppers(false);
+        let mut field = TextInput::new("32");
         if let Some(align) = align {
             field.style.layout_mut().text_align = align;
         }
@@ -14950,7 +9760,7 @@ fn composer_footer_preserves_the_full_editor_width_for_pointer_selection_and_ime
     let action = cx
         .create_detached_component(
             document,
-            crate::IconButton::new(nana_ui_core::Icon::Close, "Send"),
+            crate::IconButton::new(crate::Icons::Close, "Send"),
         )
         .unwrap();
     let area = cx
@@ -15056,7 +9866,7 @@ fn auto_growing_text_area_counts_only_text_rows_and_keeps_full_width_with_any_fo
             let action = cx
                 .create_detached_component(
                     document,
-                    crate::IconButton::new(nana_ui_core::Icon::Close, "Send"),
+                    crate::IconButton::new(crate::Icons::Close, "Send"),
                 )
                 .unwrap();
             area = area.trailing_action(action.stable_id());
@@ -15128,7 +9938,7 @@ fn auto_growing_text_area_shrinks_under_parent_constraints_and_scrolls_above_its
         let action = cx
             .create_detached_component(
                 document,
-                crate::IconButton::new(nana_ui_core::Icon::Close, "Send"),
+                crate::IconButton::new(crate::Icons::Close, "Send"),
             )
             .unwrap();
         let mut input = TextArea::new("line\n".repeat(20))
@@ -15221,7 +10031,7 @@ fn auto_growing_text_area_follows_nested_composer_constraints_without_losing_its
         let action = cx
             .create_detached_component(
                 document,
-                crate::IconButton::new(nana_ui_core::Icon::Close, "Send"),
+                crate::IconButton::new(crate::Icons::Close, "Send"),
             )
             .unwrap();
         let area = cx
@@ -15403,7 +10213,7 @@ fn a_ring_takes_no_layout_space_and_a_border_does() {
         .ring(Accent, 3.0)
         .ring(Accent, 0.0)
         .node_style();
-    assert_eq!(off.ring, None);
+    assert_eq!(off.ring_role(), None);
     assert!(!off.layout.paint.outline.is_active());
 }
 
@@ -15552,7 +10362,7 @@ fn equal_stacks_share_one_style_with_their_records() {
     assert_ne!(view_style(other), shared);
     assert_eq!(record_style(other), view_style(other));
     assert_eq!(
-        context.world().node_style(other).unwrap().background,
+        context.world().node_style(other).unwrap().background_role(),
         Some(nana_ui_core::SemanticColorRole::Background)
     );
 }
@@ -15658,4 +10468,399 @@ fn an_inert_subtree_leaves_the_tab_order_and_refuses_focus_and_actions() {
             .apply_accessibility_action(document, click(second.id))
             .unwrap()
     );
+}
+
+#[test]
+fn despawning_overlay_host_and_parent_subtree_clears_activation_tokens() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(921).unwrap();
+
+    // Direct despawn of an OverlayHost clears its overlay_activation_tokens entry.
+    let direct_host = context
+        .create_component(document, crate::OverlayHost::new())
+        .unwrap();
+    let direct_dialog = context
+        .create_component(document, crate::Dialog::new("Direct"))
+        .unwrap();
+    context.append_child(direct_host, direct_dialog).unwrap();
+    assert!(
+        context
+            .activate_overlay(direct_host, direct_dialog)
+            .unwrap()
+    );
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_some_and(|tokens| tokens.contains_key(&direct_host.stable_id()))
+    );
+    context.remove_view(direct_host).unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_none_or(|tokens| tokens.is_empty())
+    );
+
+    // Subtree despawn of a parent containing an OverlayHost also clears it.
+    let parent = context
+        .create_component(document, Stack::column(0.0))
+        .unwrap();
+    let nested_host = context
+        .create_component(document, crate::OverlayHost::new())
+        .unwrap();
+    let nested_dialog = context
+        .create_component(document, crate::Dialog::new("Nested"))
+        .unwrap();
+    context.append_child(parent, nested_host).unwrap();
+    context.append_child(nested_host, nested_dialog).unwrap();
+    assert!(
+        context
+            .activate_overlay(nested_host, nested_dialog)
+            .unwrap()
+    );
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_some_and(|tokens| tokens.contains_key(&nested_host.stable_id()))
+    );
+    let mut queue = MutationQueue::new();
+    queue.despawn_subtree(parent.stable_id());
+    context.commit_mutations(queue).unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<OverlayActivationToken>>()
+            .is_none_or(|tokens| tokens.is_empty())
+    );
+}
+
+#[test]
+fn despawning_hover_card_and_popover_clears_hover_cards_without_sweep() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(922).unwrap();
+
+    // HoverCard inserts into hover_cards on creation (`hover_tracking`).
+    let card = context
+        .create_component(document, crate::HoverCard::new())
+        .unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_some_and(|cards| cards.contains_key(&card.stable_id()))
+    );
+
+    // Hover-enabled Popover inside a parent subtree inserts into hover_cards on open.
+    let parent = context
+        .create_component(document, Stack::column(0.0))
+        .unwrap();
+    let popover = context
+        .create_component(
+            document,
+            crate::Popover::new().hover_open_delay(Some(Duration::from_millis(50))),
+        )
+        .unwrap();
+    context.append_child(parent, popover).unwrap();
+    assert!(context.open_hover_popover(popover.stable_id()).unwrap());
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_some_and(|cards| cards.contains_key(&popover.stable_id()))
+    );
+
+    context.remove_view(card).unwrap();
+    assert!(
+        !context
+            .component_lifecycle
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_some_and(|cards| cards.contains_key(&card.stable_id()))
+    );
+
+    let mut queue = MutationQueue::new();
+    queue.despawn_subtree(parent.stable_id());
+    context.commit_mutations(queue).unwrap();
+    assert!(
+        context
+            .component_lifecycle
+            .table::<NodeSideMap<HoverCardLifecycle>>()
+            .is_none_or(|cards| cards.is_empty())
+    );
+}
+
+#[test]
+fn extension_register_behavior_installs_reprojectors_and_open_capabilities() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    struct ExtensionSlotMarker(u32);
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    struct CustomChannelHook(u32);
+
+    #[derive(Clone)]
+    struct CustomExtensionBanner {
+        reprojects: Arc<AtomicUsize>,
+    }
+
+    impl PartialEq for CustomExtensionBanner {
+        fn eq(&self, other: &Self) -> bool {
+            Arc::ptr_eq(&self.reprojects, &other.reprojects)
+        }
+    }
+
+    impl CustomExtensionBanner {
+        fn install_caps(caps: &mut crate::framework::CapabilityRegistry) {
+            caps.set(ExtensionSlotMarker(42));
+        }
+
+        const fn build_behavior() -> crate::framework::TypeBehavior<Self> {
+            let mut behavior = crate::framework::TypeBehavior::NONE;
+            behavior.capabilities = Some(Self::install_caps);
+            behavior
+        }
+    }
+
+    impl ComponentView for CustomExtensionBanner {
+        const TYPE_ID: Option<&'static str> = Some("test.custom_extension_banner");
+        const BEHAVIOR: crate::framework::TypeBehavior<Self> = Self::build_behavior();
+
+        fn node_kind(&self) -> NodeKind {
+            NodeKind::Element {
+                tag: "custom_banner".into(),
+            }
+        }
+
+        fn wants_recipe_reproject() -> bool {
+            true
+        }
+
+        fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+            nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE
+        }
+
+        fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+            self.reprojects.fetch_add(1, Ordering::Relaxed);
+            let mut style = NodeStyle::default();
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.width = Some(LengthSpec::Px(world.node_theme(id).spacing().page));
+            crate::view_components::project_common(
+                id,
+                world,
+                mutations,
+                &style,
+                crate::InteractionState::default(),
+                crate::AccessibilityState::default(),
+            );
+        }
+    }
+
+    impl crate::RegisterableComponent for CustomExtensionBanner {
+        const TYPE_ID: &'static str = "test.custom_extension_banner";
+        const TAGS: &'static [&'static str] = &["custom_banner"];
+    }
+
+    struct CustomExt;
+    impl UiExtension for CustomExt {
+        fn name(&self) -> &'static str {
+            "test.custom_extension_banner_ext"
+        }
+
+        fn install(&self, registrar: &mut ExtensionRegistrar) -> Result<(), FrameworkError> {
+            registrar.register_component::<CustomExtensionBanner>()?;
+            registrar.register_behavior::<CustomExtensionBanner>()?;
+            registrar.add_capability_handler(CustomChannelHook(77), |a, b| a.0 == b.0);
+            Ok(())
+        }
+    }
+
+    let mut duplicate = ExtensionRegistrar::default();
+    duplicate
+        .register_behavior::<CustomExtensionBanner>()
+        .unwrap();
+    assert!(matches!(
+        duplicate.register_behavior::<CustomExtensionBanner>(),
+        Err(FrameworkError::DuplicateComponentType(_))
+    ));
+
+    let mut context = AppContext::new();
+    context.install(&CustomExt).unwrap();
+    assert_eq!(
+        context.install(&CustomExt),
+        Err(FrameworkError::DuplicateExtension(
+            "test.custom_extension_banner_ext".into()
+        ))
+    );
+
+    // `register_behavior` must register reprojectors and open capability channels immediately,
+    // without `register_view_type_erased` short-circuiting on `behaviors`.
+    let tid = TypeId::of::<CustomExtensionBanner>();
+    assert!(context.store.behaviors.contains_key(&tid));
+    assert!(context.store.reprojectors.contains_key(&tid));
+    assert!(context.store.recipe_reproject_types.contains_key(&tid));
+    assert_eq!(
+        context.capabilities.get::<ExtensionSlotMarker>().copied(),
+        Some(ExtensionSlotMarker(42))
+    );
+    assert_eq!(
+        context.capabilities.handler_at::<CustomChannelHook>(0),
+        Some(CustomChannelHook(77))
+    );
+    assert_eq!(
+        context
+            .resolve_component_tag("custom_banner")
+            .map(ComponentTypeId::as_str),
+        Some("test.custom_extension_banner")
+    );
+
+    let reprojects = Arc::new(AtomicUsize::new(0));
+    let document = DocumentId::new(923).unwrap();
+    let entity = context
+        .create_component(
+            document,
+            CustomExtensionBanner {
+                reprojects: Arc::clone(&reprojects),
+            },
+        )
+        .unwrap();
+    assert_eq!(reprojects.load(Ordering::Relaxed), 1);
+    assert!(
+        context
+            .world()
+            .nodes()
+            .component_type(entity.stable_id())
+            .map(ComponentTypeId::as_str)
+            == Some("test.custom_extension_banner")
+            && context
+                .world()
+                .nodes()
+                .get(entity.stable_id())
+                .is_some_and(|record| record.component_type_slot != u16::MAX)
+    );
+
+    // Changing shape recipes exercises the pre-registered recipe reprojector for the extension type.
+    let rounder = nana_ui_core::ThemeDefinition::NANA_DARK.with_shape(
+        nana_ui_core::ShapeRecipe::uniform(nana_ui_core::RadiusTier::Lg),
+    );
+    assert!(context.set_theme_definition(&rounder).unwrap());
+    assert!(reprojects.load(Ordering::Relaxed) >= 2);
+}
+
+#[test]
+fn an_installed_compact_height_reaches_a_context_menu_search_field() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let menu = context
+        .create_component(
+            document,
+            crate::ContextMenu::new(24.0, 36.0)
+                .items([crate::ContextMenuItem::new("open", "Open")])
+                .searchable(true),
+        )
+        .unwrap();
+    context
+        .layout_document(document, crate::LayoutViewport::new(400.0, 400.0))
+        .unwrap();
+    let search_height = |context: &AppContext| {
+        context
+            .world()
+            .menu_surface_geometry(menu.stable_id())
+            .expect("menu geometry")
+            .search
+            .as_ref()
+            .map(|region| region.bounds.height)
+    };
+    assert_eq!(
+        search_height(&context),
+        Some(nana_ui_core::UI_METRICS.compact_control_height)
+    );
+    let mut metrics = nana_ui_core::UI_METRICS;
+    metrics.compact_control_height = 40.0;
+    assert!(
+        context
+            .set_style_tokens(
+                nana_ui_core::ThemeAppearance::Dark,
+                metrics,
+                nana_ui_core::SemanticPalette::dark(),
+                nana_ui_core::SemanticPalette::dark().surface,
+            )
+            .unwrap()
+    );
+    assert_eq!(search_height(&context), Some(40.0));
+}
+
+#[test]
+fn an_installed_compact_height_reaches_a_thumbnail() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let thumb = context
+        .create_component(document, crate::Thumbnail::empty())
+        .unwrap();
+    let extent_of = |context: &AppContext| {
+        let layout = &context.world().extract_nodes(&[thumb.stable_id()])[0]
+            .source_style
+            .layout;
+        (
+            layout.width,
+            layout.height,
+            layout.min_width,
+            layout.min_height,
+            layout.border_radius,
+        )
+    };
+    let install = |context: &mut AppContext, compact: f32, radius: f32| {
+        let mut metrics = nana_ui_core::UI_METRICS;
+        metrics.compact_control_height = compact;
+        metrics.radius_xs = radius;
+        context
+            .set_style_tokens(
+                nana_ui_core::ThemeAppearance::Dark,
+                metrics,
+                nana_ui_core::SemanticPalette::dark(),
+                nana_ui_core::SemanticPalette::dark().surface,
+            )
+            .unwrap()
+    };
+    let px = nana_ui_core::LengthSpec::Px;
+    let default = nana_ui_core::UI_METRICS.compact_control_height;
+    let radius = nana_ui_core::UI_METRICS.radius_xs;
+    assert_eq!(
+        extent_of(&context),
+        (
+            Some(px(default)),
+            Some(px(default)),
+            Some(px(default)),
+            Some(px(default)),
+            Some(radius)
+        )
+    );
+    assert!(install(&mut context, 36.0, 8.0));
+    assert_eq!(
+        extent_of(&context),
+        (
+            Some(px(36.0)),
+            Some(px(36.0)),
+            Some(px(36.0)),
+            Some(px(36.0)),
+            Some(8.0)
+        )
+    );
+    // A spent `width: 28` would survive this shrink and the 1:1 box would not.
+    assert!(install(&mut context, 20.0, 8.0));
+    assert_eq!(
+        extent_of(&context),
+        (
+            Some(px(20.0)),
+            Some(px(20.0)),
+            Some(px(20.0)),
+            Some(px(20.0)),
+            Some(8.0)
+        )
+    );
+    context
+        .layout_document(document, crate::LayoutViewport::new(240.0, 80.0))
+        .unwrap();
+    let bounds = context.world().layout_box(thumb.stable_id()).unwrap();
+    assert_eq!((bounds.width, bounds.height), (20.0, 20.0));
 }

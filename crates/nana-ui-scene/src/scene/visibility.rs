@@ -11,9 +11,14 @@ pub(super) struct VisibilityIndex {
     has_shifts: bool,
     descendants: NodeMap<Vec<std::ops::Range<usize>>>,
     nodes: NodeMap<NodeSlots>,
+    /// Coalesced primitive ranges owned by a stable origin-only run, keyed
+    /// by the run handle, member snapshot and plan pointer that indexed its
+    /// offsets. A reused handle with another membership cannot hit this.
+    #[allow(clippy::type_complexity)]
+    origin_run_ranges: HashMap<u64, (usize, Arc<[StableNodeId]>, Vec<std::ops::Range<usize>>)>,
     /// Set once the scroll fast path has moved bounds by an offset instead of
     /// re-deriving them, for [`UiScene::audit_retained_projection`].
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     translated: bool,
     /// Largest edge magnitude when each leaf was derived from the scene, so
     /// [`Self::placed_mismatch`] accounts for quantization at the build offset
@@ -119,6 +124,7 @@ impl IndexBounds {
         }
     }
 
+    #[cfg(debug_assertions)]
     fn to_bounds(self) -> Bounds {
         Bounds {
             left: self.left as f32,
@@ -299,10 +305,8 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
             bounds.bottom += 4.0;
             return Some(bounds);
         }
-        ScenePrimitiveKind::Chart { ink_bounds, .. }
-        | ScenePrimitiveKind::Custom {
-            node: CustomRenderNode { ink_bounds, .. },
-            ..
+        ScenePrimitiveKind::InlineGpu {
+            node: nana_ui_scene_ir::InlineGpuNode { ink_bounds, .. },
         } => {
             if let Some(ink) = ink_bounds {
                 bounds = Bounds {
@@ -313,19 +317,16 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
                 };
             }
         }
-        ScenePrimitiveKind::HostTexture { .. } => {}
+        ScenePrimitiveKind::Custom { .. } | ScenePrimitiveKind::HostTexture { .. } => {}
         ScenePrimitiveKind::Icon { .. }
         | ScenePrimitiveKind::QuadColorBatch { .. }
         | ScenePrimitiveKind::IconBatch { .. }
         | ScenePrimitiveKind::Spinner { .. } => {}
         ScenePrimitiveKind::Text {
             content,
-            size,
             vertical_alignment,
-            underline,
-            line_through,
-            opentype,
             layout,
+            fallback,
             rich,
             presentation,
             ..
@@ -333,12 +334,9 @@ fn primitive_bounds(scene: &UiScene, id: PrimitiveId) -> Option<Bounds> {
             if let Some(local) = text_primitive_bounds(
                 primitive.bounds,
                 content.as_str(),
-                *size,
                 *vertical_alignment,
-                *underline,
-                *line_through,
-                opentype,
                 layout.as_ref(),
+                fallback.as_deref(),
                 rich.as_deref(),
                 presentation.as_deref(),
             ) {
@@ -407,21 +405,19 @@ fn intersect_bounds(a: Bounds, b: Bounds) -> Bounds {
 fn text_primitive_bounds(
     primitive_bounds: SceneRect,
     content: &str,
-    size: f32,
-    vertical_alignment: nana_ui_runtime::TextVerticalAlignment,
-    underline: bool,
-    line_through: bool,
-    opentype: &SceneTextOpenType,
-    layout: Option<&nana_ui_runtime::RetainedTextLayout>,
+    vertical_alignment: nana_ui_scene_ir::TextVerticalAlignment,
+    layout: Option<&nana_ui_scene_ir::RetainedTextLayout>,
+    fallback: Option<&FallbackTextSpec>,
     rich: Option<&SceneRichPaint>,
     presentation: Option<&SceneGlyphPresentation>,
 ) -> Option<Bounds> {
+    let fallback_size = fallback.map_or(0.0, |fb| fb.size);
     if ![
         primitive_bounds.x,
         primitive_bounds.y,
         primitive_bounds.width,
         primitive_bounds.height,
-        size,
+        fallback_size,
     ]
     .iter()
     .all(|v| v.is_finite())
@@ -438,27 +434,17 @@ fn text_primitive_bounds(
     }
     // Only use RetainedTextLayout when its line-wrapping budget matches the
     // paint box, mirroring `TextPipeline::prepare` (`scene_paint/text/mod.rs`).
-    let retained = layout.filter(|retained| {
-        let layout = &retained.layout;
-        let (budget, line_box) = if layout.is_vertical() {
-            (
-                layout.constraints.max_height_px,
-                primitive_bounds.height.max(0.0),
-            )
-        } else {
-            (
-                layout.constraints.max_width_px,
-                primitive_bounds.width.max(0.0),
-            )
-        };
-        budget == Some(line_box)
-    })?;
+    let retained =
+        layout.filter(|retained| retained_text_layout_matches_box(retained, primitive_bounds))?;
     let text_layout = &retained.layout;
     let (measured_width, laid_out_height) = text_layout.physical_size();
-    let writing = nana_ui_core::WritingContext::new(opentype.writing_mode, opentype.direction);
+    let writing = fallback.map_or_else(
+        || text_layout.writing_context(),
+        |fb| nana_ui_core::WritingContext::new(fb.opentype.writing_mode, fb.opentype.direction),
+    );
     let aligned = if !writing.is_vertical() {
-        nana_ui_runtime::scene_contract::text_layout_origin(
-            nana_ui_runtime::LayoutBox {
+        nana_ui_scene_ir::text_layout_origin(
+            nana_ui_scene_ir::LayoutBox {
                 x: primitive_bounds.x,
                 y: primitive_bounds.y,
                 width: primitive_bounds.width,
@@ -593,12 +579,12 @@ fn text_primitive_bounds(
                 .flat_map(|runs| runs.iter().map(|run| run.font_size_px)),
         )
         .filter(|font_size| font_size.is_finite())
-        .fold(size, f32::max)
+        .fold(fallback_size, f32::max)
         .max(1.0);
     let glyph_pad_x = em * 0.5 + 1.0;
     let glyph_pad_y = em * 0.35 + 1.0;
 
-    let has_decor = underline || line_through || rich.is_some_and(SceneRichPaint::has_decoration);
+    let has_decor = rich.is_some_and(SceneRichPaint::has_decoration);
     let decor_pad_y = if has_decor && !vertical_layout {
         let max_thickness = rich
             .map(|r| {
@@ -750,11 +736,13 @@ fn local_self_clip_bounds(scene: &UiScene, held: &RetainedPrimitive) -> Option<B
     }
     let node = scene.nodes.get(&primitive.node)?;
     let layout = UiScene::record_box(node);
-    let (x, y, width, height) = node.source_style.layout.overflow_clip_box(
+    let (x, y, width, height) = nana_ui_core::box_layout::overflow_clip_rect(
         layout.x,
         layout.y,
         layout.width,
         layout.height,
+        node.overflow.0.clips(),
+        node.overflow.1.clips(),
     )?;
     let bounds = SceneRect {
         x,
@@ -891,7 +879,7 @@ fn bounds_match_at_scale(
 
 impl VisibilityIndex {
     pub(super) fn new(scene: &UiScene, plan: Arc<FramePlan>) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.built += 1);
         let leaf = plan.operations.len().max(1).next_power_of_two();
         let mut index = Self {
@@ -902,7 +890,8 @@ impl VisibilityIndex {
             has_shifts: false,
             descendants: NodeMap::default(),
             nodes: NodeMap::default(),
-            #[cfg(debug_assertions)]
+            origin_run_ranges: HashMap::default(),
+            #[cfg(any(test, debug_assertions))]
             translated: false,
             #[cfg(debug_assertions)]
             build_scale: vec![0.0; leaf],
@@ -962,16 +951,17 @@ impl VisibilityIndex {
     /// frame plan and this index with it. That is worth skipping: those two
     /// maps cost an ancestor walk and a `Vec` per operation.
     pub(super) fn refresh_bounds(&mut self, scene: &UiScene) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.refresh_bounds += 1);
         // Every internal bound below is re-derived from the leaves, so nothing
         // is left owing a scroll offset.
         self.shifts.fill([0.0, 0.0]);
         self.has_shifts = false;
         // Re-derived, so no longer a translation of an older build.
-        #[cfg(debug_assertions)]
+        #[cfg(any(test, debug_assertions))]
         {
             self.translated = false;
+            #[cfg(debug_assertions)]
             self.build_scale.fill(0.0);
         }
         let plan = Arc::clone(&self.plan);
@@ -1135,10 +1125,10 @@ impl VisibilityIndex {
     }
 
     pub(super) fn translate_subtree(&mut self, root: StableNodeId, offset: [f64; 2]) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.translate_subtree += 1);
         if let Some(ranges) = self.descendants.get(&root).cloned() {
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, debug_assertions))]
             {
                 self.translated = true;
             }
@@ -1146,6 +1136,109 @@ impl VisibilityIndex {
                 self.translate_range(1, 0, self.leaf, &range, offset);
             }
         }
+    }
+
+    /// Translate every primitive under one stable run by a uniform page
+    /// shift. The first update coalesces the members' descendant ranges;
+    /// later updates touch those ranges rather than visiting every member.
+    fn origin_run_ranges(
+        &mut self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+    ) -> Vec<std::ops::Range<usize>> {
+        let plan = Arc::as_ptr(&self.plan) as usize;
+        if let Some((indexed, cached_members, ranges)) = self.origin_run_ranges.get(&run)
+            && *indexed == plan
+            && (Arc::ptr_eq(cached_members, members) || cached_members.as_ref() == members.as_ref())
+        {
+            return ranges.clone();
+        }
+        let mut ranges = Vec::new();
+        for &member in members.iter() {
+            if let Some(found) = self.descendants.get(&member) {
+                ranges.extend(found.iter().cloned());
+            }
+        }
+        ranges.sort_unstable_by_key(|range| (range.start, range.end));
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.end
+            {
+                last.end = last.end.max(range.end);
+                continue;
+            }
+            merged.push(range);
+        }
+        self.origin_run_ranges
+            .insert(run, (plan, Arc::clone(members), merged.clone()));
+        merged
+    }
+
+    pub(super) fn translate_origin_run(
+        &mut self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+        offset: [f64; 2],
+    ) {
+        let ranges = self.origin_run_ranges(run, members);
+        #[cfg(any(test, debug_assertions))]
+        {
+            self.translated = true;
+        }
+        for range in ranges {
+            self.translate_range(1, 0, self.leaf, &range, offset);
+        }
+    }
+
+    pub(super) fn origin_run_bounds(
+        &mut self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+    ) -> Option<SceneRect> {
+        let ranges = self.origin_run_ranges(run, members);
+        let mut combined = super::damage::EMPTY_SCENE_RECT;
+        for range in ranges {
+            let bounds = self.query_range_bounds(1, 0, self.leaf, &range, [0.0, 0.0])?;
+            combined = super::damage::union_scene_rect(combined, bounds.to_rect());
+        }
+        Some(combined)
+    }
+
+    /// The same combined run bounds before a delta writes anything, from the
+    /// retained coalesced ranges when they still describe this member
+    /// snapshot, else directly from the members' cached subtrees.
+    pub(super) fn origin_run_bounds_before(
+        &self,
+        run: u64,
+        members: &Arc<[StableNodeId]>,
+    ) -> Option<SceneRect> {
+        let plan = Arc::as_ptr(&self.plan) as usize;
+        if let Some((indexed, cached_members, ranges)) = self.origin_run_ranges.get(&run)
+            && *indexed == plan
+            && (Arc::ptr_eq(cached_members, members) || cached_members.as_ref() == members.as_ref())
+        {
+            let mut combined = super::damage::EMPTY_SCENE_RECT;
+            for range in ranges {
+                let bounds = self.query_range_bounds(1, 0, self.leaf, range, [0.0, 0.0])?;
+                combined = super::damage::union_scene_rect(combined, bounds.to_rect());
+            }
+            return Some(combined);
+        }
+        members
+            .iter()
+            .try_fold(super::damage::EMPTY_SCENE_RECT, |combined, &member| {
+                self.subtree_bounds(member)
+                    .map(|bounds| super::damage::union_scene_rect(combined, bounds))
+            })
+    }
+
+    pub(super) fn invalidate_origin_runs(&mut self) {
+        self.origin_run_ranges.clear();
+    }
+
+    pub(super) fn remove_origin_run(&mut self, run: u64) {
+        self.origin_run_ranges.remove(&run);
     }
     /// Recompute every projected bound under `root`, in place.
     ///
@@ -1159,29 +1252,31 @@ impl VisibilityIndex {
     /// skipping them right: layout resolves them against the viewport, so an
     /// ancestor's transform never reached them in the first place.
     pub(super) fn refresh_subtree(&mut self, scene: &UiScene, root: StableNodeId) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         super::derived_counts::culling_write(|writes| writes.refresh_subtree += 1);
         let Some(ranges) = self.descendants.get(&root).cloned() else {
             return;
         };
         let plan = Arc::clone(&self.plan);
-        for range in ranges {
-            self.refresh_range(scene, &plan, 1, 0, self.leaf, &range);
-        }
+        self.refresh_runs(scene, &plan, 1, 0, self.leaf, &ranges);
     }
 
-    fn refresh_range(
+    /// Computes again what lies in `runs`, which are in order and apart, in
+    /// one walk: what two of them have above them both is put together once.
+    fn refresh_runs(
         &mut self,
         scene: &UiScene,
         plan: &FramePlan,
         at: usize,
         start: usize,
         end: usize,
-        range: &std::ops::Range<usize>,
+        runs: &[std::ops::Range<usize>],
     ) {
-        if start >= range.end || end <= range.start {
+        let runs = &runs[runs.partition_point(|run| run.end <= start)..];
+        let runs = &runs[..runs.partition_point(|run| run.start < end)];
+        let Some(first) = runs.first() else {
             return;
-        }
+        };
         if end - start == 1 {
             let leaf_bound = match plan.operations.get(start) {
                 Some(RenderOperation::Draw(id) | RenderOperation::InvokeCustom(id)) => {
@@ -1199,7 +1294,7 @@ impl VisibilityIndex {
             self.shifts[at] = [0.0, 0.0];
             return;
         }
-        if start >= range.start && end <= range.end {
+        if start >= first.start && end <= first.end {
             // Everything under here is about to be recomputed from the scene,
             // so a translation still owed to it has nothing left to translate.
             self.shifts[at] = [0.0, 0.0];
@@ -1207,8 +1302,8 @@ impl VisibilityIndex {
             self.push(at);
         }
         let mid = (start + end) / 2;
-        self.refresh_range(scene, plan, at * 2, start, mid, range);
-        self.refresh_range(scene, plan, at * 2 + 1, mid, end, range);
+        self.refresh_runs(scene, plan, at * 2, start, mid, runs);
+        self.refresh_runs(scene, plan, at * 2 + 1, mid, end, runs);
         self.bounds[at] = union_index(self.bounds[at * 2], self.bounds[at * 2 + 1]);
     }
 
@@ -1216,16 +1311,16 @@ impl VisibilityIndex {
     ///
     /// By the runs they occupy rather than one at a time: a node's primitives
     /// are consecutive in paint order and so are the nodes of a subtree, so a
-    /// delta that rebuilt a whole column is a handful of runs. One descent per
-    /// run against one per primitive is the difference between O(n) and
-    /// O(n log n) on the frame where everything changed.
+    /// delta that rebuilt a whole column is a handful of runs, and one walk
+    /// covers them all: O(n), and not O(n log n), on the frame where
+    /// everything changed.
     pub(super) fn update(&mut self, scene: &UiScene, changed: &[StableNodeId]) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-counters"))]
         if !changed.is_empty() {
             super::derived_counts::culling_write(|writes| writes.update += 1);
         }
         // Collected first, and into one `Vec` for the whole update rather than
-        // one per node: the descent below needs `&mut self`, and the offsets
+        // one per node: the walk below needs `&mut self`, and the offsets
         // have to be sorted before they can be read as runs.
         let mut offsets = Vec::with_capacity(changed.len());
         for node in changed {
@@ -1238,23 +1333,19 @@ impl VisibilityIndex {
         }
         offsets.sort_unstable();
         let plan = Arc::clone(&self.plan);
-        let mut run = offsets[0]..offsets[0] + 1;
-        for offset in offsets.into_iter().skip(1) {
-            if offset == run.end {
-                run.end += 1;
-                continue;
+        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+        for offset in offsets {
+            match runs.last_mut() {
+                Some(run) if offset < run.end => {}
+                Some(run) if offset == run.end => run.end += 1,
+                _ => runs.push(offset..offset + 1),
             }
-            if offset == run.end - 1 {
-                continue;
-            }
-            self.refresh_range(scene, &plan, 1, 0, self.leaf, &run);
-            run = offset..offset + 1;
         }
-        self.refresh_range(scene, &plan, 1, 0, self.leaf, &run);
+        self.refresh_runs(scene, &plan, 1, 0, self.leaf, &runs);
     }
     /// Whether the scroll fast path has shifted this index since it was last
     /// derived from the scene.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions))]
     pub(super) fn translated(&self) -> bool {
         self.translated
     }
@@ -1412,7 +1503,7 @@ impl VisibilityIndex {
         start: usize,
         end: usize,
         viewport: IndexBounds,
-        out: &mut Vec<RenderOperation>,
+        out: &mut impl FnMut(std::ops::Range<usize>),
     ) {
         if start >= self.plan.operations.len() {
             return;
@@ -1425,12 +1516,12 @@ impl VisibilityIndex {
             // unbounded children, so full containment proves every operation
             // in `start..end` is visible.
             if contains_index_bounds(viewport, bounds) {
-                out.extend_from_slice(&self.plan.operations[start..end]);
+                out(start..end);
                 return;
             }
         }
         if end - start == 1 {
-            out.push(self.plan.operations[start].clone());
+            out(start..end);
             return;
         }
         let viewport = if self.has_shifts {
@@ -1452,16 +1543,18 @@ impl VisibilityIndex {
         self.visit(at * 2, start, mid, viewport, out);
         self.visit(at * 2 + 1, mid, end, viewport, out);
     }
-    pub(super) fn visible(&self, viewport: SceneRect) -> Vec<RenderOperation> {
+
+    /// Hands `out` the operations that may reach `viewport`, as ranges of
+    /// the plan's in order.
+    fn visible(&self, viewport: SceneRect, out: &mut impl FnMut(std::ops::Range<usize>)) {
         if ![viewport.x, viewport.y, viewport.width, viewport.height]
             .iter()
             .all(|value| value.is_finite())
         {
-            return self.plan.operations.to_vec();
+            out(0..self.plan.operations.len());
+            return;
         }
-        let mut out = Vec::with_capacity(self.plan.operations.len());
-        self.visit(1, 0, self.leaf, IndexBounds::from_rect(viewport), &mut out);
-        out
+        self.visit(1, 0, self.leaf, IndexBounds::from_rect(viewport), out);
     }
 }
 
@@ -1470,15 +1563,61 @@ impl UiScene {
         &self,
         viewport: SceneRect,
     ) -> Result<Vec<RenderOperation>, FramePlanError> {
+        let index = self.culling_index()?;
+        let mut out = Vec::with_capacity(index.plan.operations.len());
+        index.visible(viewport, &mut |range| {
+            out.extend_from_slice(&index.plan.operations[range]);
+        });
+        Ok(out)
+    }
+
+    /// [`Self::visible_operations`] with where the primitive of each is
+    /// held, into `out`, whose allocations are kept -- and which is left as
+    /// it is, with its [`VisibleDraws::version`], if it holds them already.
+    pub fn visible_draws(
+        &self,
+        viewport: SceneRect,
+        out: &mut VisibleDraws,
+    ) -> Result<(), FramePlanError> {
+        let index = self.culling_index()?;
+        let was = std::mem::take(&mut out.ranges);
+        let mut ranges = std::mem::take(&mut out.spare);
+        ranges.clear();
+        index.visible(viewport, &mut |range| match ranges.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => ranges.push(range),
+        });
+        let same = ranges == was
+            && out
+                .plan
+                .as_ref()
+                .is_some_and(|plan| Arc::ptr_eq(plan, &index.plan));
+        if !same {
+            out.version = next_primitive_revision();
+            out.operations.clear();
+            out.handles.clear();
+            for range in &ranges {
+                out.operations
+                    .extend_from_slice(&index.plan.operations[range.clone()]);
+                out.handles
+                    .extend_from_slice(&index.plan.handles[range.clone()]);
+            }
+            out.plan = Some(Arc::clone(&index.plan));
+        }
+        out.ranges = ranges;
+        out.spare = was;
+        Ok(())
+    }
+
+    fn culling_index(&self) -> Result<Arc<VisibilityIndex>, FramePlanError> {
         let plan = self.frame_plan()?;
         if let Some(visibility) = self.derived_visibility() {
-            return Ok(visibility.visible(viewport));
+            return Ok(visibility);
         }
         let _ = self.derived_projection();
         let visibility = Arc::new(VisibilityIndex::new(self, plan));
-        let visible = visibility.visible(viewport);
-        self.set_derived_visibility(visibility);
-        Ok(visible)
+        self.set_derived_visibility(Arc::clone(&visibility));
+        Ok(visibility)
     }
 }
 
@@ -1644,7 +1783,7 @@ mod tests {
             },
             &mut counters,
         );
-        let retained = nana_ui_runtime::RetainedTextLayout {
+        let retained = nana_ui_scene_ir::RetainedTextLayout {
             id: layout.id,
             layout,
         };
@@ -1654,17 +1793,13 @@ mod tests {
             width: 200.0,
             height: 60.0,
         };
-        let opentype = crate::SceneTextOpenType::default();
 
         let base_bounds = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             None,
             None,
         )
@@ -1705,12 +1840,9 @@ mod tests {
         let unpulsed = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             rich.as_deref(),
             None,
         )
@@ -1718,12 +1850,9 @@ mod tests {
         let pulsed = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             rich.as_deref(),
             Some(&pres),
         )
@@ -1765,7 +1894,7 @@ mod tests {
         Arc::make_mut(&mut layout)
             .emphasis_marks
             .push(vec![mark_run]);
-        let retained = nana_ui_runtime::RetainedTextLayout {
+        let retained = nana_ui_scene_ir::RetainedTextLayout {
             id: layout.id,
             layout,
         };
@@ -1775,17 +1904,13 @@ mod tests {
             width: 200.0,
             height: 60.0,
         };
-        let opentype = crate::SceneTextOpenType::default();
 
         let base = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             None,
             None,
         )
@@ -1805,12 +1930,9 @@ mod tests {
         let neg_pulsed = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             None,
             Some(&neg_pres),
         )
@@ -1835,12 +1957,9 @@ mod tests {
         let zero_pop = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             None,
             Some(&pres_zero),
         )
@@ -1863,12 +1982,9 @@ mod tests {
         let live_pop = super::text_primitive_bounds(
             box_rect,
             "AB",
-            10.0,
-            nana_ui_runtime::TextVerticalAlignment::Top,
-            false,
-            false,
-            &opentype,
+            nana_ui_scene_ir::TextVerticalAlignment::Top,
             Some(&retained),
+            None,
             None,
             Some(&pres_live),
         )

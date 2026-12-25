@@ -9,7 +9,7 @@ impl UiScene {
         match kind {
             ScenePrimitiveKind::HostTexture { texture, .. } => Some((None, texture.slot.as_ref())),
             ScenePrimitiveKind::Custom { node, .. } => {
-                Some((Some(node.renderer.as_ref()), node.resource.as_ref()))
+                Some((Some(node.renderer_id.as_ref()), node.resource.as_ref()))
             }
             _ => None,
         }
@@ -22,6 +22,7 @@ impl UiScene {
         self.gpu_payload_live.remove(&id);
         self.widget_vector_paint.remove(&id);
         self.glyph_objects.remove(&id);
+        self.suppressed_primitives.remove(&id);
         self.retire_node_primitives(id, |_| true, changes);
     }
 
@@ -62,19 +63,17 @@ impl UiScene {
     }
 
     pub(super) fn node_primitive_count(&self, node: StableNodeId) -> usize {
-        self.node_primitives(node).count()
+        self.nodes.get(&node).map_or_else(
+            || self.node_primitives(node).count(),
+            |m| usize::from(m.slot_count),
+        )
     }
 
-    fn node_primitives(
+    pub(super) fn node_primitives(
         &self,
         node: StableNodeId,
     ) -> impl Iterator<Item = (&PrimitiveId, &RetainedPrimitive)> {
-        self.primitives.range(
-            PrimitiveId { node, slot: 0 }..=PrimitiveId {
-                node,
-                slot: u64::MAX,
-            },
-        )
+        self.primitives.of_node(node)
     }
 
     pub(super) fn insert_primitive(
@@ -82,6 +81,41 @@ impl UiScene {
         primitive: ScenePrimitive,
         changes: &mut DeltaChanges,
     ) {
+        self.insert_primitive_with_reproject(primitive, PrimitiveReproject::default(), changes);
+    }
+
+    pub(super) fn insert_primitive_with_reproject(
+        &mut self,
+        primitive: ScenePrimitive,
+        reproject: PrimitiveReproject,
+        changes: &mut DeltaChanges,
+    ) {
+        // How many of the primitive's clips are its parent's: a reprojection
+        // replaces exactly that prefix, so a primitive held while its node is
+        // hidden must say so too, or the parent chain it was built under is
+        // kept as its own and the next one is put in front of it.
+        let inherited_clips = if super::is_triggered_overlay_surface(primitive.id) {
+            0
+        } else {
+            self.current_build_parent_clips
+                .filter(|&(node, _)| node == primitive.node)
+                .map_or(primitive.clips.len(), |(_, count)| count)
+                .min(primitive.clips.len())
+        };
+        if self.suppressed_build_target == Some(primitive.node) {
+            self.suppressed_primitives
+                .entry(primitive.node)
+                .or_default()
+                .primitives
+                .push(RetainedPrimitive {
+                    primitive,
+                    key: SceneOrderKey::default_for_suppressed(),
+                    build: self.build,
+                    inherited_clips,
+                    reproject,
+                });
+            return;
+        }
         let key = paint_order::scene_order_key(
             &self.nodes,
             &self.node_order,
@@ -93,62 +127,44 @@ impl UiScene {
                 .map(|held| &held.key.stack),
         );
         let build = self.build;
-        let inherited_clips = if super::is_triggered_overlay_surface(primitive.id) {
-            0
-        } else {
-            self.current_build_parent_clips
-                .filter(|&(node, _)| node == primitive.node)
-                .map_or(primitive.clips.len(), |(_, count)| count)
-                .min(primitive.clips.len())
-        };
-        if let Some(held) = self.primitives.get_mut(&primitive.id) {
-            // A rebuild usually puts the same primitive back in the same
-            // place. Re-entering `ordered` at a key it already holds is the
-            // work this avoids.
+        if let Some(handle) = self.primitives.handle_of(&primitive.id)
+            && let Some(held) = self.primitives.at(handle)
+        {
             let moved = held.key != key;
-            // A frame plan names custom nodes by renderer and resource, so one
-            // slot swapping which it draws is a structural change even though
-            // the slot itself stays.
             changes.structure_changed |=
                 Self::custom_binding(&held.primitive.kind) != Self::custom_binding(&primitive.kind);
             changes.frame_plan_resources_changed |=
                 super::composition::primitive_has_summary_resource(&held.primitive.kind)
                     || super::composition::primitive_has_summary_resource(&primitive.kind);
-            // A primitive kept at another place in the order is a change to
-            // the plan with nothing else changing in two cases. A painter
-            // moving `draw_default()` to the other side of the children
-            // re-keys the same slots (Issue #217). And a box that starts
-            // hanging its children from a floating surface, or bounding
-            // their stacking, re-keys what is built again under it. Every
-            // other re-key comes with a change that reaches the plan by
-            // itself: a reorder, a removal, or a group forming or dissolving
-            // under a presentation.
             changes.structure_changed |= moved
                 && (changes.order_reclassified
                     || (!self.custom_paint.is_empty()
                         && has_custom_paint(&self.nodes, primitive.node)));
-            held.primitive = primitive;
-            held.build = build;
-            held.inherited_clips = inherited_clips;
             if moved {
-                let previous = std::mem::replace(&mut held.key, key.clone());
-                self.ordered.remove(&previous);
-                self.ordered.insert(key);
+                self.ordered.remove(&held.key);
+                self.ordered.insert(key.clone(), handle);
             }
+            self.primitives.update(handle, |held| {
+                *held = RetainedPrimitive {
+                    primitive,
+                    key,
+                    build,
+                    inherited_clips,
+                    reproject,
+                };
+            });
             return;
         }
         changes.structure_changed = true;
         changes.frame_plan_resources_changed |=
             super::composition::primitive_has_summary_resource(&primitive.kind);
-        self.primitives.insert(
-            primitive.id,
-            RetainedPrimitive {
-                primitive,
-                key: key.clone(),
-                build,
-                inherited_clips,
-            },
-        );
-        self.ordered.insert(key);
+        let handle = self.primitives.insert(RetainedPrimitive {
+            primitive,
+            key: key.clone(),
+            build,
+            inherited_clips,
+            reproject,
+        });
+        self.ordered.insert(key, handle);
     }
 }

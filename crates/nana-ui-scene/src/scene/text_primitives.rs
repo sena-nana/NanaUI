@@ -22,7 +22,7 @@ fn tag_color(kind: u16) -> [f32; 4] {
 fn text_frame(
     bounds: SceneRect,
     vertical: TextVerticalAlignment,
-    retained: &nana_ui_runtime::RetainedTextLayout,
+    retained: &nana_ui_scene_ir::RetainedTextLayout,
 ) -> (f32, f32) {
     let layout = &retained.layout;
     let (box_width, laid_out_height) = layout.physical_size();
@@ -45,7 +45,7 @@ pub(super) fn rich_span_background_primitives(
     context: &VisualPrimitiveContext<'_>,
     bounds: SceneRect,
     vertical: TextVerticalAlignment,
-    retained: &nana_ui_runtime::RetainedTextLayout,
+    retained: &nana_ui_scene_ir::RetainedTextLayout,
     rich: &nana_ui_core::RichText,
 ) -> Vec<ScenePrimitive> {
     let layout = &retained.layout;
@@ -91,8 +91,8 @@ pub(super) fn rich_editor_mark_primitives(
     context: &VisualPrimitiveContext<'_>,
     bounds: SceneRect,
     vertical: TextVerticalAlignment,
-    retained: &nana_ui_runtime::RetainedTextLayout,
-    marks: &nana_ui_runtime::scene_contract::RichEditorMarks,
+    retained: &nana_ui_scene_ir::RetainedTextLayout,
+    marks: &nana_ui_scene_ir::RichEditorMarks,
     selection_color: [f32; 4],
     selection_paint_color: Option<nana_ui_core::PaintColor>,
     caret_color: [f32; 4],
@@ -128,8 +128,7 @@ pub(super) fn rich_editor_mark_primitives(
             .collect()
     };
     let caret = marks.caret.and_then(|byte| {
-        let (x, line_top, height) =
-            nana_ui_runtime::scene_contract::rich_editor_caret_box(layout, byte)?;
+        let (x, line_top, height) = nana_ui_scene_ir::rich_editor_caret_box(layout, byte)?;
         let mut quad = visual_quad(
             context,
             collection_slot(TEXT_EDITOR_CARET, 0),
@@ -172,7 +171,7 @@ pub(super) fn inline_object_primitives(
     context: &VisualPrimitiveContext<'_>,
     bounds: SceneRect,
     vertical: TextVerticalAlignment,
-    retained: &nana_ui_runtime::RetainedTextLayout,
+    retained: &nana_ui_scene_ir::RetainedTextLayout,
     rich: &nana_ui_core::RichText,
     editor: bool,
 ) -> Vec<ScenePrimitive> {
@@ -197,7 +196,7 @@ pub(super) fn inline_object_primitives(
                 }
                 custom_paint::image_quad(
                     source,
-                    nana_ui_runtime::ImageFit::Contain,
+                    nana_ui_scene_ir::ImageFit::Contain,
                     nana_ui_core::ImageSampling::default(),
                     [0.0; 4],
                     None,
@@ -251,14 +250,26 @@ pub(super) fn inline_object_primitives(
                     }
                     _ => unreachable!("matched above"),
                 };
-                let mut style = VisualQuadStyle::solid(fill);
-                style.corner_radius = corner_radii(radius);
-                out.push(visual_quad(
-                    context,
-                    collection_slot(DOCUMENT_TEXT_SELECTION, RICH_TAG_BASE + index),
-                    pill,
-                    style,
-                ));
+                if fill[3] > 0.0 {
+                    let mut style = VisualQuadStyle::solid(fill);
+                    style.corner_radius = corner_radii(radius);
+                    out.push(visual_quad(
+                        context,
+                        collection_slot(DOCUMENT_TEXT_SELECTION, RICH_TAG_BASE + index),
+                        pill,
+                        style,
+                    ));
+                }
+                if let Some(color) = object.label_style().and_then(|style| style.underline)
+                    && let Some(line) = label.underline()
+                {
+                    out.push(visual_quad(
+                        context,
+                        collection_slot(DOCUMENT_TEXT_SELECTION, RICH_TAG_UNDERLINE_BASE + index),
+                        page(line),
+                        VisualQuadStyle::solid(color),
+                    ));
+                }
                 // A label's picture sits in the square its layout kept.
                 if let (Some(style), Some(icon)) = (object.label_style(), label.icon)
                     && let Some(source) = &style.icon
@@ -284,7 +295,7 @@ pub(super) fn inline_object_primitives(
                         outside_own_layer: false,
                         kind: custom_paint::image_quad(
                             source,
-                            nana_ui_runtime::ImageFit::Cover,
+                            nana_ui_scene_ir::ImageFit::Cover,
                             nana_ui_core::ImageSampling::default(),
                             corner_radii(radius),
                             None,

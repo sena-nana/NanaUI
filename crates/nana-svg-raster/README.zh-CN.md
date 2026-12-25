@@ -4,7 +4,7 @@
 
 在 CPU 上把 SVG 栅格化成 RGBA8 位图，基于 resvg 和 tiny-skia。
 
-[`nana-ui`](../nana-ui) 用它生成图标图集、解码 URL 图片里的 SVG，以及绘制 Canvas Image。几个 `rasterize_*` 函数按用途区分尺寸和 alpha 形式：`rasterize_white_mask` 把图标等比放进正方形并输出白色预乘遮罩，`rasterize_document` 按文档自身尺寸输出直通 alpha，`rasterize_document_capped` 再限制长边。外部 `href` 不会被读取，只接受 `data:` 内嵌资源；解析失败或尺寸无效时返回 `None`。
+[`nana-ui`](../nana-ui) 只在启用 `svg` feature 时用它解码 SVG 图片、绘制 Canvas Image，以及绘制只提供 SVG、没有预生成形状的宿主图标。内置图标目录直接保存路径几何，不会链接这个 crate。几个 `rasterize_*` 函数按用途区分尺寸和 alpha 形式：`rasterize_white_mask` 把图标等比放进正方形并输出白色预乘遮罩，`rasterize_document` 按文档自身尺寸输出直通 alpha，`rasterize_document_capped` 再限制长边。外部 `href` 不会被读取，只接受 `data:` 内嵌资源；解析失败或尺寸无效时返回 `None`。
 
 本 crate 不缓存结果，也不上传 GPU，这些由 `nana-ui` 负责。
 

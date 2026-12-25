@@ -294,6 +294,31 @@ impl WritingContext {
         }
     }
 
+    /// Where the `kind` baseline of a line of text sits, from the line box's
+    /// `block-start` edge: `ascent` and `descent` are the font's, centered in
+    /// `line_height` by the half-leading. A vertical line's glyphs ascend
+    /// towards the right, which is `block-start` only in `vertical-rl`.
+    pub fn line_baseline(
+        self,
+        kind: UsedBaselineKind,
+        ascent: f32,
+        descent: f32,
+        line_height: f32,
+    ) -> f32 {
+        let content = ascent + descent;
+        let half_leading = (line_height - content) * 0.5;
+        let ascends_to_start = !self.is_vertical() || self.block_reversed();
+        match kind {
+            UsedBaselineKind::Central => line_height * 0.5,
+            UsedBaselineKind::Alphabetic if ascends_to_start => half_leading + ascent,
+            UsedBaselineKind::Alphabetic => half_leading + descent,
+            UsedBaselineKind::Ideographic if ascends_to_start => {
+                (half_leading + content).min(line_height)
+            }
+            UsedBaselineKind::Ideographic => half_leading.max(0.0),
+        }
+    }
+
     /// Distance from the container's `block-start` edge to the child box's
     /// `block-start` edge (all dimensions in page coordinates).
     pub fn block_origin_offset(
@@ -335,6 +360,27 @@ mod tests {
         WritingModeSpec::VerticalRl,
         WritingModeSpec::VerticalLr,
     ];
+
+    /// 12 up, 4 down in a 20 px line: 2 px of half-leading on each side.
+    #[test]
+    fn a_line_baseline_is_measured_from_the_block_start_edge() {
+        use UsedBaselineKind::{Alphabetic, Central, Ideographic};
+        for (mode, expected) in [
+            (WritingModeSpec::HorizontalTb, [14.0, 10.0, 18.0]),
+            (WritingModeSpec::VerticalRl, [14.0, 10.0, 18.0]),
+            (WritingModeSpec::VerticalLr, [6.0, 10.0, 2.0]),
+        ] {
+            let context = WritingContext::new(mode, DirSpec::Ltr);
+            let at = |line| {
+                [Alphabetic, Central, Ideographic]
+                    .map(|kind| context.line_baseline(kind, 12.0, 4.0, line))
+            };
+            assert_eq!(at(20.0), expected, "{mode:?}");
+            // A line shorter than its text keeps the em box's edge inside.
+            let ideographic = at(8.0)[2];
+            assert!((0.0..=8.0).contains(&ideographic), "{mode:?}");
+        }
+    }
 
     #[test]
     fn flow_relative_edges_follow_css() {

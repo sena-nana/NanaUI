@@ -24,11 +24,15 @@ pub struct Metric {
 }
 
 /// Histogram storage. Kept out of line so counters and gauges stay small.
+///
+/// All fields are zero-initialized so every static `HistogramCells` lands in
+/// `.bss` rather than shipping initialized bytes in `.data`.
 pub struct HistogramCells {
     buckets: [AtomicU64; HISTOGRAM_BUCKETS],
     sum: AtomicU64,
-    /// Interval min / max; the collector swaps them back to the identity.
-    min: AtomicU64,
+    /// Interval minimum stored inverted (`u64::MAX - min`), so 0 is the
+    /// identity for `fetch_max` and the whole struct is zero-initialized.
+    min_inv: AtomicU64,
     max: AtomicU64,
 }
 
@@ -38,7 +42,7 @@ impl HistogramCells {
         Self {
             buckets: [const { AtomicU64::new(0) }; HISTOGRAM_BUCKETS],
             sum: AtomicU64::new(0),
-            min: AtomicU64::new(u64::MAX),
+            min_inv: AtomicU64::new(0),
             max: AtomicU64::new(0),
         }
     }
@@ -109,8 +113,9 @@ impl Metric {
                 cells.sum.fetch_add(value, Ordering::Relaxed);
                 // Read first: once the interval's extremes settle, neither
                 // needs a read-modify-write.
-                if value < cells.min.load(Ordering::Relaxed) {
-                    cells.min.fetch_min(value, Ordering::Relaxed);
+                let inv = u64::MAX - value;
+                if inv > cells.min_inv.load(Ordering::Relaxed) {
+                    cells.min_inv.fetch_max(inv, Ordering::Relaxed);
                 }
                 if value > cells.max.load(Ordering::Relaxed) {
                     cells.max.fetch_max(value, Ordering::Relaxed);
@@ -168,12 +173,12 @@ impl Metric {
             }
         }
         let sum = cells.sum.swap(0, Ordering::Relaxed);
-        let min = cells.min.swap(u64::MAX, Ordering::Relaxed);
+        let min_inv = cells.min_inv.swap(0, Ordering::Relaxed);
         let max = cells.max.swap(0, Ordering::Relaxed);
         Some(HistogramSample {
             count,
             sum,
-            min: if count == 0 { 0 } else { min },
+            min: if count == 0 { 0 } else { u64::MAX - min_inv },
             max,
             buckets,
         })
@@ -277,6 +282,24 @@ mod tests {
         assert_eq!(sample.buckets, [(1, 1), (2, 1), (10, 1)]);
         let empty = HIST.take_histogram().unwrap();
         assert_eq!(empty, HistogramSample::default());
+    }
+
+    #[test]
+    fn histogram_handles_zero_and_u64_max_extremes() {
+        static EDGE_CELLS: HistogramCells = HistogramCells::new();
+        static EDGE_HIST: Metric =
+            Metric::histogram(Domain(0x7F01), 4, "test.hist.edge", "ns", &EDGE_CELLS);
+        EDGE_HIST.record(u64::MAX);
+        let max_only = EDGE_HIST.take_histogram().unwrap();
+        assert_eq!(max_only.count, 1);
+        assert_eq!((max_only.min, max_only.max), (u64::MAX, u64::MAX));
+
+        EDGE_HIST.record(42);
+        EDGE_HIST.record(0);
+        EDGE_HIST.record(99);
+        let with_zero = EDGE_HIST.take_histogram().unwrap();
+        assert_eq!(with_zero.count, 3);
+        assert_eq!((with_zero.min, with_zero.max), (0, 99));
     }
 
     #[test]

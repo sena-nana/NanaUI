@@ -2,13 +2,13 @@
 
 Android（`platform/android`）是仓库内的**实验性 ARM64 宿主路径**，并非当前正式产品交付目标，也不是第二套产品渲染内核——请勿将其写入面向用户的跨平台承诺。
 
-比它低一级的 HarmonyOS / OpenHarmony 编译档见 [OHOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ohos.md)：只承诺能编译，没有仓库内宿主。
+比它低一级的 HarmonyOS / OpenHarmony 编译档见 [OHOS](/reference/ohos)：只承诺能编译，没有仓库内宿主。
 
-在 Android 宿主上，界面同样进入 `nana-ui-runtime`（`UiWorld`）与 `nana-ui-scene`（`UiScene`），并由同一个 `SceneWgpuPainter` 绘制；窗口与 Vulkan 图形设备由宿主的 Android `Activity` 持有（不调用桌面端的 `run_runtime`）。
+在 Android 宿主上，界面同样进入 `nana-ui-runtime`（`UiWorld`）与 `nana-ui-scene`（`UiScene`），由 `nana-ui-headless` 驱动文档并经 `nana-ui-renderer` 的 `SceneWgpuPainter` 与 `SurfaceBootstrap` 绘制（直接依赖分层 crate，不再拉入 `nana-ui` 门面或桌面宿主 `nana-ui-host-desktop`）；窗口与 Vulkan 图形设备由宿主的 Android `Activity` 持有（不调用桌面端的 `run_runtime`）。
 
 ## 窗口内容
 
-整个 Surface 是一份 Runtime 文档，由 [移动宿主](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)（`nana-mobile-host`）持有，iOS 宿主也用同一层。`GameActivity` 把 Surface 铺到状态栏、导航栏和软键盘下面。文档根节点铺满主题背景色，按四边 inset（`WindowInsets` 的 `systemBars | displayCutout` 与 `ime`）留出内边距，横屏时左右两边的刘海和导航栏同样避让。Primary 之外的触摸交给系统。
+整个 Surface 是一份 Runtime 文档，由 [移动宿主](/reference/mobile-host)（`nana-mobile-host`）持有，iOS 宿主也用同一层。`GameActivity` 把 Surface 铺到状态栏、导航栏和软键盘下面。文档根节点铺满主题背景色，按四边 inset（`WindowInsets` 的 `systemBars | displayCutout` 与 `ime`）留出内边距，横屏时左右两边的刘海和导航栏同样避让。Primary 之外的触摸交给系统。
 
 窗口里显示的是一个 `AndroidHostApp`。本 crate 自己的 APK（默认的 `probe` 特性）挂两个宿主共用的测量页（`nana-mobile-probe`）：Android 在原型里没有接摄像头，打开「CPU 预览」后，以 30 fps 生成 640×480 的帧并上传，用来测上传这条路径的开销。
 
@@ -43,7 +43,7 @@ Android（`platform/android`）是仓库内的**实验性 ARM64 宿主路径**�
 - **输入法（IME）**：组字更新映射为 `CompositionInput::Update`，提交映射为 `Commit`，删除上下文映射为 `DeleteSurrounding`；它们与触摸、按键事件一样，由文档的输入源盖上序列号后统一走 `AppContext::route_input`，不维护第二套 Android 文本状态机。`EditorInfo` 从当前聚焦的编辑器镜像 `password` 与 `multiline` 标志（`PlatformCapabilities::android_mvp().ime = true` 仅表示该通道已接通，不等同于桌面级完整验收）。
 - **系统剪贴板**：通过 JNI 调用系统 `ClipboardManager` 实现 `ClipboardHost`，并接入 `default_shared_clipboard()` 的 Android 分支；文档的 `HostServices` 经 `read_shared_clipboard` / `write_shared_clipboard` 使用这一后端（`clipboard = true`）。
 - **应用数据目录**：`app_data_dir` 在 Android 上直接返回沙箱内的 `Context.getFilesDir()`（忽略 `app_id` 参数）；由宿主自行调用 `FileStore::open` 后注入，框架不私自写盘。
-- **无障碍（TalkBack）**：接入 `Click`、`Focus`、`SetValue`、`SetSelection` 动作投影后，`Button`、`Switch` 与 `TextInput` 可被激活（`TextInput` 的 `Click` 会请求焦点以拉起软键盘；滚动与虚拟列表投影留待后续阶段）。
+- **无障碍（TalkBack）**：由 `nana-ui-accesskit::AccessTreeProjector` 配合激活门控与增量 delta（`MobileRuntime::take_accessibility_updates`）驱动，未激活 TalkBack 时零帧投影开销；接入 `Click`、`Focus`、`SetValue`、`SetSelection` 动作投影后，`Button`、`Switch` 与 `TextInput` 可被激活（`TextInput` 的 `Click` 会请求焦点以拉起软键盘；滚动与虚拟列表投影留待后续阶段）。
 
 ## 交叉编译与 APK 打包
 

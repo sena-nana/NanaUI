@@ -6,9 +6,9 @@ use crate::view_components::project_common;
 use crate::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentElevation, ComponentImage,
     ComponentTextRegion, ComputedStyle, Entity, InteractionState, InteractionStyle, LayoutBox,
-    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuScroll,
-    SelectOptionData, SemanticPaint, StableNodeId, TextContent, TextHorizontalAlignment,
-    TextVerticalAlignment, TextureSlotName, UiWorld,
+    ListboxState, MutationQueue, NodeKind, NodeStyle, SelectMenuGeometry, SelectMenuRoom,
+    SelectMenuScroll, SelectOptionData, SemanticPaint, StableNodeId, TextContent,
+    TextHorizontalAlignment, TextVerticalAlignment, TextureSlotName, UiWorld,
 };
 
 /// Width of the drop-down arrow at the end of the field.
@@ -18,6 +18,8 @@ pub(crate) const HANDLE_WIDTH: f32 = nana_ui_core::TypographyTokens::DEFAULT.lin
 const MENU_BORDER: f32 = nana_ui_core::HAIRLINE;
 /// Between a label and its hint, in the field and in a menu row.
 pub(crate) const HINT_GAP: f32 = nana_ui_core::space::MD;
+/// Set on a row's index to name its tag's pill among the row backgrounds.
+const HINT_FILL_INDEX: usize = 1 << 31;
 /// Between an option's picture and its label, in the field and in a menu
 /// row: the gap a menu row leaves after its icon.
 pub(crate) const IMAGE_GAP: f32 = nana_ui_core::space::MD;
@@ -330,34 +332,33 @@ impl Select {
 
     pub(crate) fn effective_style(&self, recipe: &nana_ui_core::SelectRecipe) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(if self.inactive() {
+        style.set_foreground(Some(if self.inactive() {
             recipe.field.disabled_foreground
         } else if self.display_label().1 {
             recipe.field.placeholder
         } else {
             recipe.field.foreground
-        });
-        style.background = Some(if self.inactive() {
+        }));
+        style.set_background(Some(if self.inactive() {
             recipe.inactive_background
         } else {
             recipe.field.background
-        });
-        style.apply_field_states(&recipe.field, self.invalid);
-        if !self.invalid && self.menu.opened {
-            style.border = Some(recipe.open_border);
-        }
-        if !self.invalid {
-            style.interaction.focused.border = Some(recipe.select_focus_border);
-        }
+        }));
+        style.apply_select_states(
+            recipe,
+            self.invalid,
+            self.menu.opened,
+            recipe.select_focus_border,
+        );
         let has_explicit_height = style.layout.height.is_some();
-        let needs_height = style.control_height.is_none() && !has_explicit_height;
+        let needs_height = style.control_height_step().is_none() && !has_explicit_height;
         // The trigger's corner is the recipe's unless the application
         // named a step or wrote a number of its own.
         let needs_radius = style.layout.border_radius.is_none()
             && style.layout.paint.border_radii.is_none()
-            && style.radius.is_none()
-            && style.corner_radii.is_none()
-            && style.shape.is_none();
+            && style.radius_tier().is_none()
+            && style.corner_radii_tiers().is_none()
+            && style.shape_role().is_none();
         {
             let layout = Arc::make_mut(&mut style.layout);
             if layout.width.is_none() {
@@ -377,16 +378,16 @@ impl Select {
             layout.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
         }
         if needs_radius {
-            style.shape = Some(nana_ui_core::ShapeRole::Select);
+            style.set_shape(Some(nana_ui_core::ShapeRole::Select));
         }
         if has_explicit_height {
             // A CSS/host box is a spent number; don't let the size step
             // write over it.
-            style.control_height = None;
+            style.set_control_height(None);
         } else if needs_height {
-            style.control_height = Some(nana_ui_core::ControlHeight::Exact(self.size));
+            style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(self.size)));
         }
-        style.control_padding_x = Some(self.size.into());
+        style.set_control_padding_x(Some(self.size.into()));
         style.text_vertical_alignment = TextVerticalAlignment::Center;
         style
     }
@@ -479,6 +480,7 @@ impl crate::ComponentView for Select {
                     label: Arc::clone(&option.label),
                     content: option.content.clone(),
                     hint: option.hint.clone(),
+                    hint_fill: None,
                     disabled: option.disabled,
                     checked: false,
                     icon: None,
@@ -493,6 +495,8 @@ impl crate::ComponentView for Select {
             checkable: false,
             fit_options: self.fit_options,
             overlay_mount: self.overlay_mount,
+            trigger_content: None,
+            bare: false,
         };
         if world.widget_visual_as::<SelectVisual>(id) != Some(&visual) {
             mutations.set_widget_visual(id, Some(visual));
@@ -538,6 +542,12 @@ impl crate::ComponentView for Select {
     }
 }
 
+/// Slots of the trigger's own chrome, past the label, arrow, hint and image
+/// and clear of the open menu's.
+const HANDLE_DIVIDER_SLOT: u64 = 1 << 20;
+const HIGH_CONTRAST_EDGE_SLOT: u64 = HANDLE_DIVIDER_SLOT + 1;
+const FOCUS_RING_SLOT: u64 = HANDLE_DIVIDER_SLOT + 2;
+
 /// Retained visual state for `Select`, `Dropdown`, and `SearchDropdown`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectVisual {
@@ -572,6 +582,10 @@ pub struct SelectVisual {
     /// Visual mounting scope of the open dropdown menu (`NearestModal`,
     /// `TopLayer`, or `Inline`). The closed field remains in-flow.
     pub overlay_mount: nana_ui_core::OverlayMount,
+    /// Optional custom trigger node replacing the default text/arrow field.
+    pub trigger_content: Option<StableNodeId>,
+    /// The trigger draws no box at rest. See [`crate::Dropdown::bare_trigger`].
+    pub bare: bool,
 }
 
 /// Resolved geometry for a select / dropdown trigger and its open menu.
@@ -585,6 +599,89 @@ pub struct SelectGeometry {
     pub handle: LayoutBox,
     pub handle_color: [f32; 4],
     pub menu: Option<SelectMenuGeometry>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_trigger_parts_in(
+    bounds: LayoutBox,
+    size: ControlSize,
+    label: &str,
+    hint: Option<&str>,
+    image: bool,
+    placeholder: bool,
+    measure: impl Fn(&str, f32) -> f32,
+    natural_label: Option<f32>,
+    reverse: bool,
+    typography: nana_ui_core::TypographyTokens,
+    handle_gap: f32,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let handle_width = typography.line.min(bounds.width);
+    let image_part = (image && !placeholder).then(|| {
+        let extent = image_size(size)
+            .min(bounds.height)
+            .min((bounds.width - handle_width).max(0.0));
+        let mut part = FlexPart::new(LayoutPartKind::LeadingContent, Size::new(extent, extent));
+        part.gap_after = IMAGE_GAP;
+        part
+    });
+    let image_lane = image_part.map_or(0.0, |part| part.preferred.width + part.gap_after);
+    let label_area = (bounds.width - handle_width - handle_gap - image_lane).max(0.0);
+    let label_natural =
+        natural_label.unwrap_or_else(|| measure(label, size.text_size_in(typography)));
+    let hint_size = size.caption_size_in(typography);
+    let hint_natural = hint
+        .filter(|hint| !placeholder && !hint.is_empty())
+        .map(|hint| measure(hint, hint_size));
+    let hint_fits = hint_natural.is_some_and(|hint| {
+        let room = (label_area - label_natural.min(label_area) - HINT_GAP).max(0.0);
+        room >= hint.min(nana_ui_core::space::XXXL)
+    });
+    let label_width = if hint_fits {
+        label_natural.min(label_area)
+    } else {
+        label_area
+    };
+    let mut label_part = FlexPart::new(
+        LayoutPartKind::TextContent,
+        Size::new(label_width, bounds.height),
+    );
+    label_part.align = AlignSpec::Stretch;
+    label_part.grow = if !hint_fits { 1.0 } else { 0.0 };
+    label_part.gap_after = if hint_fits { HINT_GAP } else { 0.0 };
+    let hint_part = hint_fits.then(|| {
+        let mut part = FlexPart::new(
+            LayoutPartKind::Hint,
+            Size::new(hint_natural.unwrap_or(0.0), bounds.height),
+        );
+        part.align = AlignSpec::Stretch;
+        part.shrink = 1.0;
+        part
+    });
+    let mut spacer = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
+    spacer.grow = if hint_fits { 1.0 } else { 0.0 };
+    spacer.gap_after = handle_gap;
+    let handle = FlexPart::new(
+        LayoutPartKind::TrailingContent,
+        Size::new(handle_width, bounds.height),
+    );
+    let solved = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [
+            image_part,
+            Some(label_part),
+            hint_part,
+            Some(spacer),
+            Some(handle),
+        ],
+    );
+    content_parts([solved[1], solved[2], solved[4], solved[0]])
 }
 
 impl SelectVisual {
@@ -607,7 +704,7 @@ impl SelectVisual {
                 })
                 .fold(0.0, f32::max)
         });
-        crate::layout_engine::parts::select_trigger_parts_in(
+        select_trigger_parts_in(
             content,
             self.size,
             &self.label,
@@ -618,7 +715,29 @@ impl SelectVisual {
             natural_label.or_else(|| world.text_natural_width(id)),
             reverse,
             typography,
+            self.handle_gap(world.node_theme(id)),
         )
+    }
+
+    /// What the divider before the arrow keeps clear on its value side.
+    fn handle_gap(&self, theme: &nana_ui_core::CompiledTheme) -> f32 {
+        if self.handle_divider(theme).is_some() {
+            theme.spacing().xs
+        } else {
+            0.0
+        }
+    }
+
+    /// The rule before the arrow. A bare trigger has no box for it to cross.
+    fn handle_divider(
+        &self,
+        theme: &nana_ui_core::CompiledTheme,
+    ) -> Option<nana_ui_core::SemanticColorMix> {
+        theme
+            .recipes()
+            .select()
+            .handle_divider
+            .filter(|_| !self.bare)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -758,6 +877,247 @@ impl crate::WidgetVisual for SelectVisual {
             .when(self.opened)
     }
 
+    fn adjust_accessibility_node(&self, node: &mut crate::AccessibilityNode) {
+        if node.role == crate::AccessibilityRole::ComboBox {
+            node.expanded = Some(self.opened);
+            node.selected = None;
+        }
+    }
+
+    fn project_virtual_accessibility(
+        &self,
+        world: &UiWorld,
+        field: &mut crate::AccessibilityNode,
+        pages: &mut Vec<LayoutBox>,
+        to_viewport: &mut dyn FnMut(LayoutBox) -> Option<LayoutBox>,
+    ) -> Vec<crate::AccessibilityNode> {
+        if field.role != crate::AccessibilityRole::ComboBox || !self.opened {
+            return Vec::new();
+        }
+        let (
+            Some(SelectGeometry {
+                menu: Some(menu), ..
+            }),
+            Some(listbox),
+        ) = (
+            world.select_geometry(field.id),
+            crate::virtual_listbox_id(field.id),
+        )
+        else {
+            return Vec::new();
+        };
+        let room = match world.select_menu_room(field.id) {
+            Some(room) => Some(LayoutBox {
+                x: room.left,
+                y: room.top,
+                width: room.right - room.left,
+                height: room.bottom - room.top,
+            }),
+            None if world.document_viewport_of(field.id).is_some() => return Vec::new(),
+            None => None,
+        };
+        let seen = |bounds: LayoutBox| match room {
+            Some(room) => crate::world::intersect_layout_boxes(bounds, room),
+            None => Some(bounds),
+        };
+        let Some((surface_page, surface)) =
+            seen(menu.surface).and_then(|local| Some((local, to_viewport(local)?)))
+        else {
+            return Vec::new();
+        };
+        let set_size = u32::try_from(self.options.len()).ok();
+        let slots = crate::menu_row_slots(&self.options);
+        let mut rows = Vec::with_capacity(self.options.len());
+        let mut row_pages = Vec::with_capacity(self.options.len());
+        for (index, (option, row)) in self.options.iter().zip(&menu.options).enumerate() {
+            let Some((page, bounds)) =
+                crate::world::intersect_layout_boxes(row.bounds, menu.viewport)
+                    .and_then(seen)
+                    .and_then(|local| Some((local, to_viewport(local)?)))
+            else {
+                continue;
+            };
+            let Some(id) = crate::virtual_menu_item_id(field.id, slots[index]) else {
+                continue;
+            };
+            if self.highlighted == Some(index) {
+                field.active_descendant = Some(id);
+            }
+            row_pages.push(page);
+            rows.push(crate::AccessibilityNode {
+                id,
+                parent: Some(listbox),
+                children: Vec::new(),
+                role: crate::AccessibilityRole::ListBoxOption,
+                label: Some(
+                    option
+                        .accessible_name
+                        .clone()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| Arc::clone(&option.label)),
+                ),
+                value: None,
+                description: option.hint.clone().filter(|hint| !hint.is_empty()),
+                role_description: None,
+                disabled: option.disabled,
+                display_only: false,
+                inert: field.inert,
+                checked: None,
+                mixed: false,
+                orientation: None,
+                selected: Some(option.mark.checked().unwrap_or(false)),
+                level: None,
+                expanded: None,
+                active_descendant: None,
+                position_in_set: u32::try_from(index + 1).ok(),
+                set_size,
+                multiselectable: false,
+                has_popup: false,
+                multiline: false,
+                editable: false,
+                selection: None,
+                modal: false,
+                busy: false,
+                invalid: false,
+                live: None,
+                numeric_minimum: None,
+                numeric_maximum: None,
+                numeric_step: None,
+                numeric_value: None,
+                scroll_x: None,
+                scroll_y: None,
+                focused: false,
+                bounds,
+                transform: None,
+                scroll: [0.0, 0.0],
+                clip: field.clip,
+                writing: field.writing,
+            });
+        }
+        field.children.push(listbox);
+        pages.push(surface_page);
+        pages.extend(row_pages);
+        let mut nodes = Vec::with_capacity(rows.len() + 1);
+        nodes.push(crate::AccessibilityNode {
+            id: listbox,
+            parent: Some(field.id),
+            children: rows.iter().map(|row| row.id).collect(),
+            role: crate::AccessibilityRole::ListBox,
+            label: field.label.clone(),
+            value: None,
+            description: None,
+            role_description: None,
+            disabled: false,
+            display_only: false,
+            inert: field.inert,
+            checked: None,
+            mixed: false,
+            orientation: None,
+            selected: None,
+            level: None,
+            expanded: None,
+            active_descendant: None,
+            position_in_set: None,
+            set_size,
+            multiselectable: self.checkable,
+            has_popup: false,
+            multiline: false,
+            editable: false,
+            selection: None,
+            modal: false,
+            busy: false,
+            invalid: false,
+            live: None,
+            numeric_minimum: None,
+            numeric_maximum: None,
+            numeric_step: None,
+            numeric_value: None,
+            scroll_x: None,
+            scroll_y: None,
+            focused: false,
+            bounds: surface,
+            transform: None,
+            scroll: [0.0, 0.0],
+            clip: field.clip,
+            writing: field.writing,
+        });
+        nodes.extend(rows);
+        nodes
+    }
+
+    fn virtual_menu_row_index(&self, slot: u16) -> Option<usize> {
+        self.opened
+            .then(|| crate::menu_row_index(&self.options, slot))
+            .flatten()
+    }
+
+    fn fitted_options_width(
+        &self,
+        _id: StableNodeId,
+        style: &ComputedStyle,
+        constraints: crate::TextShapeConstraints,
+        shape: &mut dyn FnMut(
+            &crate::TextContent,
+            &ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> crate::TextMetrics,
+    ) -> Option<f32> {
+        if !self.fit_options {
+            return None;
+        }
+        let line = crate::TextShapeConstraints {
+            max_width: None,
+            wrap: false,
+            ellipsis: false,
+            max_lines: None,
+            ..constraints
+        };
+        self.options
+            .iter()
+            .map(|option| {
+                let label = crate::TextContent::new(Arc::clone(&option.label));
+                let width = shape(&label, style, line).width;
+                match option.hint.as_ref().filter(|hint| !hint.is_empty()) {
+                    Some(hint) => {
+                        let hint = crate::TextContent::new(Arc::clone(hint));
+                        width + HINT_GAP + shape(&hint, style, line).width
+                    }
+                    None => width,
+                }
+            })
+            .reduce(f32::max)
+    }
+
+    fn keeps_floating_overlay(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        overlay: Option<crate::SceneReuseOverlay>,
+    ) -> bool {
+        let Some(crate::SceneReuseOverlay::AttachedPopupSurface(Some(surface))) = overlay else {
+            return false;
+        };
+        world
+            .local_select_menu_surface(id)
+            .is_some_and(|current| crate::world::same_box(current, surface))
+    }
+
+    fn stale_menu_room(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if !self.opened {
+            return None;
+        }
+        let room = world.select_menu_room(id);
+        (self.menu_room != room).then(|| {
+            let mut updated = self.clone();
+            updated.menu_room = room;
+            crate::WidgetVisualHandle::new(updated)
+        })
+    }
+
     fn caps_control_text(&self) -> bool {
         true
     }
@@ -795,11 +1155,13 @@ impl crate::WidgetVisual for SelectVisual {
         id: StableNodeId,
         world: &UiWorld,
     ) -> crate::WidgetVisualContent {
-        if !self.fit_options {
+        // Content of the trigger's own sizes the field; only the menu fits.
+        if !self.fit_options || self.trigger_content.is_some() {
             return crate::WidgetVisualContent::default();
         }
         crate::WidgetVisualContent {
             width: world.node_theme(id).typography().line
+                + self.handle_gap(world.node_theme(id))
                 + if self.options.iter().any(|option| option.image.is_some()) {
                     image_size(self.size) + IMAGE_GAP
                 } else {
@@ -837,7 +1199,6 @@ impl crate::WidgetVisual for SelectVisual {
         _bounds: LayoutBox,
         content: LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(self.content_parts_for(id, world, content))
     }
@@ -847,9 +1208,7 @@ impl crate::WidgetVisual for SelectVisual {
         let (menu_room, viewport) =
             ctx.world
                 .select_menu_paint_room(ctx.id, self.opened, self.menu_room);
-        let fitted = ctx
-            .world
-            .select_fitted_options_width(ctx.id, self.fit_options);
+        let fitted = ctx.world.select_fitted_options_width(ctx.id, self);
         let geometry = self.geometry_from_parts(
             ctx.bounds,
             menu_room,
@@ -864,58 +1223,119 @@ impl crate::WidgetVisual for SelectVisual {
         let mut out = crate::WidgetPaintOutput {
             ..crate::WidgetPaintOutput::new()
         };
-        if let Some(image) = geometry.image.as_ref() {
-            // Slots 2..=7 are the label, the arrow and the hint; 8 is
-            // the open menu's surface.
-            crate::widget_visual::push_component_image(&mut out, 9, 10, image, |op| op);
-        }
-        out.push(
-            2,
-            crate::WidgetPaintOp::Text(crate::WidgetText {
-                bounds: geometry.label.bounds,
-                content: geometry.label.content,
-                color: geometry.label.color,
-                font_size: geometry.label.font_size,
-                font_weight: geometry.label.font_weight,
-                horizontal_alignment: TextHorizontalAlignment::Start,
-                vertical_alignment: TextVerticalAlignment::Center,
-                ellipsis: true,
-                ..Default::default()
-            }),
-        );
-        if let Some(hint) = geometry.hint {
-            // Slots 3..=6 are the handle's strokes.
+        if self.trigger_content.is_none() {
+            if let Some(image) = geometry.image.as_ref() {
+                // Slots 2..=7 are the label, the arrow and the hint; 8 is
+                // the open menu's surface.
+                crate::widget_visual::push_component_image(&mut out, 9, 10, image, |op| op);
+            }
             out.push(
-                7,
+                2,
                 crate::WidgetPaintOp::Text(crate::WidgetText {
-                    bounds: hint.bounds,
-                    content: hint.content,
-                    color: hint.color,
-                    font_size: hint.font_size,
-                    font_weight: hint.font_weight,
+                    bounds: geometry.label.bounds,
+                    content: geometry.label.content,
+                    color: geometry.label.color,
+                    font_size: geometry.label.font_size,
+                    font_weight: geometry.label.font_weight,
                     horizontal_alignment: TextHorizontalAlignment::Start,
                     vertical_alignment: TextVerticalAlignment::Center,
                     ellipsis: true,
                     ..Default::default()
                 }),
             );
+            if let Some(hint) = geometry.hint {
+                // Slots 3..=6 are the handle's strokes.
+                out.push(
+                    7,
+                    crate::WidgetPaintOp::Text(crate::WidgetText {
+                        bounds: hint.bounds,
+                        content: hint.content,
+                        color: hint.color,
+                        font_size: hint.font_size,
+                        font_weight: hint.font_weight,
+                        horizontal_alignment: TextHorizontalAlignment::Start,
+                        vertical_alignment: TextVerticalAlignment::Center,
+                        ellipsis: true,
+                        ..Default::default()
+                    }),
+                );
+            }
+            let hairline = ctx.theme.border().hairline;
+            let mut center_x = geometry.handle.x + geometry.handle.width / 2.0;
+            let center_y = geometry.handle.y + geometry.handle.height / 2.0;
+            if let Some(divider) = self.handle_divider(ctx.theme) {
+                // The arrow's cell runs from the rule to the trigger's edge.
+                let (rule, outer) = if ctx.style.direction == nana_ui_core::DirSpec::Rtl {
+                    (geometry.handle.x + geometry.handle.width, ctx.bounds.x)
+                } else {
+                    (geometry.handle.x, ctx.bounds.x + ctx.bounds.width)
+                };
+                center_x = (rule + outer) / 2.0;
+                let edges = ctx.world.resolved_border_edges(ctx.id);
+                out.push(
+                    HANDLE_DIVIDER_SLOT,
+                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                        rect: LayoutBox {
+                            x: rule - hairline / 2.0,
+                            y: ctx.bounds.y + edges.top,
+                            width: hairline,
+                            height: (ctx.bounds.height - edges.top - edges.bottom).max(0.0),
+                        },
+                        fill: Some(divider.resolve(ctx.style_model).as_rgba_array().into()),
+                        ..Default::default()
+                    }),
+                );
+            }
+            for (index, width) in [8.0_f32, 6.0, 4.0, 2.0].into_iter().enumerate() {
+                out.push(
+                    3 + index as u64,
+                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                        rect: LayoutBox {
+                            x: center_x - width / 2.0,
+                            y: center_y - 1.5 + index as f32,
+                            width,
+                            height: hairline,
+                        },
+                        fill: Some(geometry.handle_color.into()),
+                        ..Default::default()
+                    }),
+                );
+            }
         }
-        let center_x = geometry.handle.x + geometry.handle.width / 2.0;
-        let center_y = geometry.handle.y + geometry.handle.height / 2.0;
-        let hairline = ctx.theme.border().hairline;
-        for (index, width) in [8.0_f32, 6.0, 4.0, 2.0].into_iter().enumerate() {
+        let recipe = ctx.theme.recipes().select();
+        if !recipe.bordered && !self.bare && !self.invalid && ctx.world.high_contrast() {
             out.push(
-                3 + index as u64,
+                HIGH_CONTRAST_EDGE_SLOT,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
-                    rect: LayoutBox {
-                        x: center_x - width / 2.0,
-                        y: center_y - 1.5 + index as f32,
-                        width,
-                        height: hairline,
-                    },
-                    fill: Some(geometry.handle_color.into()),
+                    rect: ctx.bounds,
+                    border: Some((
+                        ctx.style_model
+                            .color(recipe.field.border)
+                            .as_rgba_array()
+                            .into(),
+                        ctx.theme.border().hairline,
+                    )),
+                    corner_radius: [ctx
+                        .world
+                        .resolved_border_radius(ctx.id)
+                        .unwrap_or_default()
+                        .min(ctx.bounds.height / 2.0); 4],
                     ..Default::default()
                 }),
+            );
+        }
+        if recipe.focus == nana_ui_core::FocusMark::Ring && ctx.is_focus_visible() {
+            out.push(
+                FOCUS_RING_SLOT,
+                crate::WidgetPaintOp::FocusRing {
+                    bounds: ctx.bounds,
+                    color: ctx
+                        .style_model
+                        .color(SemanticColorRole::FocusBorder)
+                        .as_rgba_array()
+                        .into(),
+                    extra_outset: 0.0,
+                },
             );
         }
         if let Some(menu) = geometry.menu {
@@ -925,7 +1345,7 @@ impl crate::WidgetVisual for SelectVisual {
             out.floating_overlay = Some(crate::WidgetFloatingOverlay {
                 kind: crate::WidgetFloatingOverlayKind::AttachedPopup,
                 overlay_mount: self.overlay_mount,
-                trigger_content: None,
+                trigger_content: self.trigger_content,
             });
             out.push_tagged(
                 crate::WidgetTaggedOp::new(
@@ -1015,6 +1435,17 @@ impl crate::WidgetVisual for SelectVisual {
                         ..Default::default()
                     }),
                 )));
+                if let Some((pill, color)) = option.hint_fill {
+                    out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
+                        // Among the row backgrounds, under every row's
+                        // text; past their indices.
+                        crate::widget_collection_slot(
+                            crate::SELECT_MENU_BACKGROUNDS,
+                            index | HINT_FILL_INDEX,
+                        ),
+                        crate::WidgetPaintOp::Quad(crate::menus::hint_tag_quad(pill, color)),
+                    )));
+                }
                 if let Some(hint) = option.hint.as_ref() {
                     out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
                         crate::widget_collection_slot(crate::SELECT_MENU_HINTS, index),
@@ -1033,28 +1464,12 @@ impl crate::WidgetVisual for SelectVisual {
                 }
             }
             if let Some(bar) = menu.scrollbar.as_ref() {
-                if let Some(background) = bar.track_background {
-                    out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
-                        crate::widget_collection_slot(crate::SELECT_MENU_SCROLLBAR, 0),
-                        crate::WidgetPaintOp::Quad(crate::WidgetQuad {
-                            rect: bar.track,
-                            fill: Some(background.into()),
-                            border: bar.track_border.map(|c| (c.into(), bar.border_width)),
-                            corner_radius: [bar.track_radius; 4],
-                            ..Default::default()
-                        }),
-                    )));
-                }
-                out.push_tagged(clip_op(crate::WidgetTaggedOp::new(
-                    crate::widget_collection_slot(crate::SELECT_MENU_SCROLLBAR, 1),
-                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
-                        rect: bar.thumb,
-                        fill: Some(bar.thumb_background.into()),
-                        border: bar.thumb_border.map(|c| (c.into(), bar.border_width)),
-                        corner_radius: [bar.thumb_radius; 4],
-                        ..Default::default()
-                    }),
-                )));
+                crate::select::push_menu_scrollbar_ops(
+                    &mut out,
+                    crate::SELECT_MENU_SCROLLBAR,
+                    bar,
+                    clip_op,
+                );
             }
         }
         out
@@ -1229,7 +1644,7 @@ fn select_menu_geometry(
         height: (surface.height - MENU_BORDER * 2.0).max(0.0),
     };
     let max_scroll = (natural_height - height).max(0.0);
-    let scroll = menu_offset(
+    let scroll = menu_scroll_offset(
         menu_scroll.offset,
         highlighted,
         item_height,
@@ -1300,13 +1715,16 @@ fn select_menu_geometry(
                         palette,
                         opacity,
                         menu,
+                        theme.spacing().sm,
                         theme.typography(),
                         measure,
                     )
                 })
                 .flatten();
+            let (hint, hint_fill) = hint.map_or((None, None), |(hint, fill)| (Some(hint), fill));
             crate::SelectOptionGeometry {
                 bounds,
+                hint_fill,
                 label: ComponentTextRegion {
                     bounds: label_box,
                     content: Arc::clone(&option.label).into(),
@@ -1398,9 +1816,16 @@ pub(crate) fn select_menu_surface(
         } else {
             0.0
         };
+        // A tag is wider than its text by its padding.
+        let tag_reserve = if options.iter().any(|option| option.hint_fill.is_some()) {
+            2.0 * theme.spacing().sm
+        } else {
+            0.0
+        };
         widest
             + menu_pad * 2.0
             + size.padding_x_in(metrics) * 2.0
+            + tag_reserve
             + check_reserve
             + image_reserve
             + lane
@@ -1414,6 +1839,27 @@ pub(crate) fn select_menu_surface(
     }
 }
 
+/// The widest row's label and hint on one line each, as the menu draws them.
+fn widest_option(
+    options: &[SelectOptionData],
+    size: ControlSize,
+    typography: nana_ui_core::TypographyTokens,
+    measure: crate::text_width::ChromeTextMeasure<'_>,
+) -> f32 {
+    options
+        .iter()
+        .map(|option| {
+            let label = measure.width(&option.label, size.text_size_in(typography), None);
+            match option.hint.as_ref().filter(|hint| !hint.is_empty()) {
+                Some(hint) => {
+                    label + HINT_GAP + measure.width(hint, size.caption_size_in(typography), None)
+                }
+                None => label,
+            }
+        })
+        .fold(0.0, f32::max)
+}
+
 /// A menu row's hint at its end, a step smaller and quieter than the label,
 /// as an action menu draws its own. The label keeps its natural width first;
 /// the hint takes what is left and ellipsizes, and under the smallest
@@ -1425,17 +1871,20 @@ fn menu_option_hint(
     palette: &SemanticPalette,
     opacity: nana_ui_core::OpacityTokens,
     menu: &nana_ui_core::MenuRecipe,
+    tag_pad: f32,
     typography: nana_ui_core::TypographyTokens,
     measure: crate::text_width::ChromeTextMeasure<'_>,
-) -> Option<ComponentTextRegion> {
+) -> Option<(ComponentTextRegion, Option<(LayoutBox, [f32; 4])>)> {
     let hint = option.hint.as_ref().filter(|hint| !hint.is_empty())?;
     let hint_size = size.caption_size_in(typography);
-    let (new_label, hint_bounds) = crate::layout_engine::parts::menu_option_text_boxes(
+    let tag_pad = option.hint_fill.map_or(0.0, |_| tag_pad);
+    let (new_label, hint_bounds) = crate::menus::menu_option_text_boxes(
         *label_box,
         &option.label,
         Some(hint),
         size.text_size_in(typography),
         hint_size,
+        tag_pad,
         HINT_GAP,
         nana_ui_core::space::XXXL,
         |text, size| measure.width(text, size, None),
@@ -1446,13 +1895,20 @@ fn menu_option_hint(
     } else {
         menu.item_hint
     };
-    Some(ComponentTextRegion {
-        bounds: hint_bounds?,
+    let mut bounds = hint_bounds?;
+    let fill = option.hint_fill.map(|fill| {
+        let (pill, text) = crate::menus::hint_tag_boxes(bounds, tag_pad, typography.line);
+        bounds = text;
+        (pill, palette.get_in(fill, opacity).as_rgba_array())
+    });
+    let region = ComponentTextRegion {
+        bounds,
         content: Arc::clone(hint).into(),
         color: Some(palette.get_in(role, opacity).as_rgba_array().into()),
         font_size: hint_size,
         font_weight: None,
-    })
+    };
+    Some((region, fill))
 }
 
 /// A label and its hint as one line, where only one text fits: a searchable
@@ -1521,7 +1977,37 @@ pub(crate) fn select_option_at(menu: &SelectMenuGeometry, x: f32, y: f32) -> Opt
 /// can scroll. Before anything has scrolled them (`None`) the highlighted
 /// row, the chosen one as the menu opens, sits in the middle where the list
 /// allows.
-fn menu_offset(
+pub(crate) fn push_menu_scrollbar_ops(
+    out: &mut crate::WidgetPaintOutput,
+    collection: u32,
+    bar: &crate::ScrollbarBar,
+    mut wrap: impl FnMut(crate::WidgetTaggedOp) -> crate::WidgetTaggedOp,
+) {
+    if let Some(background) = bar.track_background {
+        out.push_tagged(wrap(crate::WidgetTaggedOp::new(
+            crate::widget_collection_slot(collection, 0),
+            crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                rect: bar.track,
+                fill: Some(background.into()),
+                border: bar.track_border.map(|c| (c.into(), bar.border_width)),
+                corner_radius: [bar.track_radius; 4],
+                ..Default::default()
+            }),
+        )));
+    }
+    out.push_tagged(wrap(crate::WidgetTaggedOp::new(
+        crate::widget_collection_slot(collection, 1),
+        crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+            rect: bar.thumb,
+            fill: Some(bar.thumb_background.into()),
+            border: bar.thumb_border.map(|c| (c.into(), bar.border_width)),
+            corner_radius: [bar.thumb_radius; 4],
+            ..Default::default()
+        }),
+    )));
+}
+
+pub(crate) fn menu_scroll_offset(
     offset: Option<f32>,
     highlighted: Option<usize>,
     item_height: f32,
@@ -1545,6 +2031,23 @@ fn menu_offset(
     }
 }
 
+pub(crate) fn reveal_row_bounds_offset(
+    bounds: LayoutBox,
+    top: f32,
+    bottom: f32,
+    scroll: f32,
+    max_scroll: f32,
+) -> f32 {
+    let offset = if bounds.y < top {
+        scroll - (top - bounds.y)
+    } else if bounds.y + bounds.height > bottom {
+        scroll + (bounds.y + bounds.height - bottom)
+    } else {
+        scroll
+    };
+    offset.clamp(0.0, max_scroll)
+}
+
 /// The offset that shows `row` of an open menu whole, inside the surface's
 /// padding, moving the rows as little as it can from where they are.
 pub(crate) fn menu_offset_revealing(menu: &SelectMenuGeometry, row: usize) -> Option<f32> {
@@ -1552,14 +2055,13 @@ pub(crate) fn menu_offset_revealing(menu: &SelectMenuGeometry, row: usize) -> Op
     let menu_pad = (bounds.x - menu.surface.x).max(0.0);
     let top = menu.surface.y + menu_pad;
     let bottom = menu.surface.y + menu.surface.height - menu_pad;
-    let offset = if bounds.y < top {
-        menu.scroll - (top - bounds.y)
-    } else if bounds.y + bounds.height > bottom {
-        menu.scroll + (bounds.y + bounds.height - bottom)
-    } else {
-        menu.scroll
-    };
-    Some(offset.clamp(0.0, menu.max_scroll))
+    Some(reveal_row_bounds_offset(
+        bounds,
+        top,
+        bottom,
+        menu.scroll,
+        menu.max_scroll,
+    ))
 }
 
 /// After the keyboard moves the highlight to `row`, scroll the menu, as
@@ -1582,7 +2084,7 @@ pub(crate) fn reveal_menu_row(
 /// its bar shows for as long as the rows overflow, unless the theme hides
 /// scrollbars; a resident policy adds the resting track. The thumb is at its
 /// active thickness while the lane is hot or the thumb is dragged.
-fn menu_scrollbar(
+pub(crate) fn menu_scrollbar(
     rows_viewport: LayoutBox,
     content: f32,
     viewport: f32,
@@ -1743,8 +2245,8 @@ pub(crate) fn window_room(
 /// `size()` builders use this instead of rebuilding the whole [`NodeStyle`], so
 /// a style the caller supplied keeps its colors, borders and interaction paints.
 pub(crate) fn apply_field_size(style: &mut NodeStyle, size: ControlSize) {
-    style.control_height = Some(nana_ui_core::ControlHeight::Exact(size));
-    style.control_padding_x = Some(size.into());
+    style.set_control_height(Some(nana_ui_core::ControlHeight::Exact(size)));
+    style.set_control_padding_x(Some(size.into()));
 }
 
 pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
@@ -1755,12 +2257,6 @@ pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
             white_space: nana_ui_core::WhiteSpaceSpec::Nowrap,
             ..nana_ui_core::LayoutStyle::default()
         }),
-        shape: Some(nana_ui_core::ShapeRole::Select),
-        control_height: Some(nana_ui_core::ControlHeight::Exact(size)),
-        control_padding_x: Some(size.into()),
-        foreground: Some(SemanticColorRole::Text),
-        background: Some(SemanticColorRole::Background),
-        border: Some(SemanticColorRole::Border),
         interaction: InteractionStyle {
             hovered: SemanticPaint {
                 border: Some(SemanticColorRole::BorderStrong),
@@ -1779,6 +2275,12 @@ pub(crate) fn field_style_for_size(size: ControlSize) -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_shape(Some(nana_ui_core::ShapeRole::Select))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Exact(size)))
+    .with_control_padding_x(Some(size.into()))
+    .with_foreground(Some(SemanticColorRole::Text))
+    .with_background(Some(SemanticColorRole::Background))
+    .with_border_role(Some(SemanticColorRole::Border))
 }
 
 static SELECT_A11Y: crate::framework::A11yBehavior = crate::framework::A11yBehavior {
@@ -1798,6 +2300,109 @@ static SELECT_KEY_HOOKS: crate::framework::ChoiceKeyHooks = crate::framework::Ch
     commit: crate::AppContext::commit_focused_select,
     commit_on_space: true,
 };
+
+impl UiWorld {
+    pub(crate) fn select_menu_paint_room(
+        &self,
+        id: StableNodeId,
+        opened: bool,
+        menu_room: Option<SelectMenuRoom>,
+    ) -> (Option<SelectMenuRoom>, Option<crate::LayoutViewport>) {
+        if self.geometry_frame_id() == Some(id) {
+            (self.local_select_menu_room(id, opened, menu_room), None)
+        } else {
+            (
+                menu_room,
+                opened.then(|| self.document_viewport_of(id)).flatten(),
+            )
+        }
+    }
+
+    pub(crate) fn select_fitted_options_width(
+        &self,
+        id: StableNodeId,
+        visual: &SelectVisual,
+    ) -> Option<f32> {
+        if !visual.fit_options {
+            return None;
+        }
+        // A field with content of its own holds no text for the text pass to
+        // measure its options through.
+        if visual.trigger_content.is_some() {
+            return Some(widest_option(
+                &visual.options,
+                visual.size,
+                self.node_theme(id).typography(),
+                self.chrome_text_measure(id),
+            ));
+        }
+        self.text_natural_width(id)
+            .or_else(|| self.text_metrics(id).map(|metrics| metrics.width))
+    }
+
+    /// Where `id`'s open menu surface stands in the field's own coordinates
+    /// now, as `local_widget_paint` would place it: the one part of an open
+    /// field's record that depends on where the field stands.
+    pub(crate) fn local_select_menu_surface(&self, id: StableNodeId) -> Option<LayoutBox> {
+        let Some(
+            visual @ SelectVisual {
+                opened: true,
+                size,
+                options,
+                menu_room,
+                checkable,
+                ..
+            },
+        ) = self.widget_visual_as::<SelectVisual>(id)
+        else {
+            return None;
+        };
+        let (bounds, room, fitted) = self.with_geometry_frame(Some(id), false, || {
+            (
+                self.component_layout_box(id),
+                self.local_select_menu_room(id, true, *menu_room),
+                self.select_fitted_options_width(id, visual),
+            )
+        });
+        let node_theme = self.node_theme(id);
+        let style_model = self.node_style_model(id);
+        Some(select_menu_surface(
+            bounds?,
+            *size,
+            options,
+            style_model,
+            node_theme,
+            room,
+            *checkable,
+            fitted,
+        ))
+    }
+
+    /// Page-space geometry of a [`SelectVisual`] node, matching extraction.
+    pub fn select_geometry(&self, id: StableNodeId) -> Option<SelectGeometry> {
+        self.query_visual_geometry::<SelectVisual, _>(id, true, None, false, |visual, style| {
+            let style = style?;
+            let bounds = self.component_layout_box(id)?;
+            let style_model = self.node_style_model(id);
+            let node_theme = self.node_theme(id);
+            let parts = self.component_content_parts(id);
+            let (menu_room, viewport) =
+                self.select_menu_paint_room(id, visual.opened, visual.menu_room);
+            let fitted = self.select_fitted_options_width(id, visual);
+            Some(visual.geometry_from_parts(
+                bounds,
+                menu_room,
+                viewport,
+                style,
+                style_model,
+                node_theme,
+                &parts,
+                self.chrome_text_measure(id),
+                fitted,
+            ))
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1923,7 +2528,7 @@ mod tests {
     #[test]
     fn size_keeps_caller_supplied_style_and_only_rewrites_size_metrics() {
         let mut custom = field_style_for_size(ControlSize::Medium);
-        custom.background = Some(SemanticColorRole::Selected);
+        custom.set_background(Some(SemanticColorRole::Selected));
         Arc::make_mut(&mut custom.layout).border_radius = Some(17.0);
 
         let select = Select::new(Some("a"))
@@ -1931,15 +2536,18 @@ mod tests {
             .size(ControlSize::Large);
 
         // Caller-owned paint and geometry survive `size()`.
-        assert_eq!(select.style.background, Some(SemanticColorRole::Selected));
+        assert_eq!(
+            select.style.background_role(),
+            Some(SemanticColorRole::Selected)
+        );
         assert_eq!(select.style.layout.border_radius, Some(17.0));
         // Metrics that `ControlSize` owns are refreshed as named steps.
         assert_eq!(
-            select.style.control_height,
+            select.style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Large))
         );
         assert_eq!(
-            select.style.control_padding_x,
+            select.style.control_padding_x_step(),
             Some(ControlSize::Large.into())
         );
     }
@@ -2009,6 +2617,101 @@ mod tests {
             ])
     }
 
+    fn recipe_quads(context: &AppContext, id: StableNodeId) -> Vec<(u64, crate::WidgetQuad)> {
+        context
+            .world()
+            .widget_paint(id)
+            .unwrap()
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::WidgetPaintOp::Quad(quad) => Some((op.slot, quad.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_borderless_select_cuts_a_cell_for_its_arrow_and_rings_its_focus() {
+        use nana_ui_core::{FocusMark, SelectRecipe, SemanticColorMix, ThemeDefinition};
+        let mut context = AppContext::new();
+        let select = context.create_component(document(), sample()).unwrap();
+        let id = select.stable_id();
+        let layout = |context: &mut AppContext| {
+            context
+                .layout_document(document(), crate::LayoutViewport::new(200.0, 60.0))
+                .unwrap();
+        };
+        layout(&mut context);
+        let plain = recipe_quads(&context, id);
+        assert_eq!(plain.len(), 4, "the arrow's strokes alone");
+
+        context
+            .set_theme_definition(&ThemeDefinition::NANA_LIGHT.with_select(SelectRecipe {
+                bordered: false,
+                hover_background: Some(SemanticColorMix::role(SemanticColorRole::Hover)),
+                handle_divider: Some(SemanticColorMix::role(SemanticColorRole::BorderStrong)),
+                focus: FocusMark::Ring,
+                ..SelectRecipe::DEFAULT
+            }))
+            .unwrap();
+        layout(&mut context);
+        let style = context.world().node_style(id).unwrap();
+        assert_eq!(style.border_role(), None);
+        assert_eq!(style.interaction.hovered.border, None);
+        assert_eq!(
+            style.interaction.hovered.background,
+            Some(SemanticColorRole::Hover)
+        );
+        assert_eq!(style.interaction.focused, crate::SemanticPaint::default());
+        let bounds = context.world().layout_box(id).unwrap();
+        let quads = recipe_quads(&context, id);
+        let rule = &quads
+            .iter()
+            .find(|(slot, _)| *slot == HANDLE_DIVIDER_SLOT)
+            .expect("the arrow's rule")
+            .1;
+        let arrow = &quads.iter().find(|(slot, _)| *slot == 3).unwrap().1.rect;
+        let cell = (rule.rect.x + rule.rect.width / 2.0 + bounds.width) / 2.0;
+        assert!((arrow.x + arrow.width / 2.0 - cell).abs() < 0.01);
+        let label = context
+            .world()
+            .layout_result(id)
+            .unwrap()
+            .parts
+            .iter()
+            .find(|part| part.kind == crate::LayoutPartKind::TextContent)
+            .unwrap()
+            .bounds;
+        assert!(
+            label.x + label.width < rule.rect.x,
+            "the value keeps clear of the rule"
+        );
+
+        let rings = |context: &AppContext| {
+            context
+                .world()
+                .widget_paint(id)
+                .unwrap()
+                .ops
+                .iter()
+                .filter(|op| matches!(op.op, crate::WidgetPaintOp::FocusRing { .. }))
+                .count()
+        };
+        assert_eq!(rings(&context), 0);
+        context.focus_node(document(), id).unwrap();
+        assert_eq!(rings(&context), 1);
+
+        // An error still draws its edge.
+        context
+            .update_component(select, |select, _| select.invalid = true)
+            .unwrap();
+        assert_eq!(
+            context.world().node_style(id).unwrap().border_role(),
+            Some(SemanticColorRole::Danger)
+        );
+    }
+
     #[test]
     fn select_projects_closed_field_and_keeps_disabled_options() {
         let mut context = AppContext::new();
@@ -2028,11 +2731,11 @@ mod tests {
         ));
         assert_eq!(context.world().text(id), Some("Code"));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Background));
-        assert_eq!(style.border, Some(SemanticColorRole::Border));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Background));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::Border));
         // The field names the radius step; the number is produced at extract
         // against the installed metrics (Issue #101 F1).
-        assert_eq!(style.shape, Some(nana_ui_core::ShapeRole::Select));
+        assert_eq!(style.shape_role(), Some(nana_ui_core::ShapeRole::Select));
         assert_eq!(
             context.world().extract_nodes(&[id])[0]
                 .source_style
@@ -2114,7 +2817,7 @@ mod tests {
             .create_component(document(), sample().invalid(true).opened(true))
             .unwrap();
         let style = context.world().node_style(select.stable_id()).unwrap();
-        assert_eq!(style.border, Some(SemanticColorRole::Danger));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::Danger));
         assert_eq!(style.layout.border_width, Some(2.0));
         assert!(matches!(
             context
@@ -2162,7 +2865,7 @@ mod tests {
         let select = context.create_component(document(), sample()).unwrap();
         let style = context.world().node_style(select.stable_id()).unwrap();
         assert_eq!(
-            style.control_height,
+            style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Medium))
         );
         assert_eq!(style.layout.width, Some(LengthSpec::Fill));
@@ -2296,6 +2999,42 @@ mod tests {
         assert_eq!(label.bounds.width, widest_label);
         assert_eq!(handle.width, HANDLE_WIDTH);
         assert_eq!(handle.x, label.bounds.x + label.bounds.width);
+    }
+
+    #[test]
+    fn a_hint_drawn_as_a_tag_is_a_filled_pill_at_the_row_end() {
+        let mut context = AppContext::new();
+        let dropdown = context
+            .create_component(
+                document(),
+                crate::SearchDropdown::new(None::<&str>)
+                    .options([
+                        crate::SearchDropdownOption::new("cam", "Camera")
+                            .hint("virtual")
+                            .hint_fill(SemanticColorRole::BorderSoft),
+                        crate::SearchDropdownOption::new("plain", "Camera").hint("virtual"),
+                    ])
+                    .opened(true),
+            )
+            .unwrap();
+        frame(&mut context, &mut crate::MeasureTextShaper);
+        let geometry = context
+            .world()
+            .select_geometry(dropdown.stable_id())
+            .expect("select geometry");
+        let menu = geometry.menu.as_ref().expect("an open menu");
+        let (tagged, plain) = (&menu.options[0], &menu.options[1]);
+        let (pill, color) = tagged.hint_fill.expect("a tag");
+        let text = tagged.hint.as_ref().expect("its text").bounds;
+        let plain_text = plain.hint.as_ref().expect("a plain hint").bounds;
+        assert_eq!(plain.hint_fill, None);
+        assert!(color[3] > 0.0);
+        // The pill ends where a plain hint does; its text is inset inside it.
+        assert_eq!(pill.x + pill.width, plain_text.x + plain_text.width);
+        assert!(text.x > pill.x && text.x + text.width < pill.x + pill.width);
+        assert!((text.width - plain_text.width).abs() < 0.5);
+        assert!(pill.height < tagged.bounds.height);
+        assert!(tagged.label.bounds.x + tagged.label.bounds.width <= pill.x);
     }
 
     #[test]

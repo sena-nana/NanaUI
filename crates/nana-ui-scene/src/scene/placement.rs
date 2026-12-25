@@ -12,6 +12,16 @@
 //! is on the page, and the runtime extracts it again whenever it moves.
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    static UNCACHED_ORIGIN_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_uncached_origin_walks() -> usize {
+    UNCACHED_ORIGIN_WALKS.with(|walks| walks.replace(0))
+}
+
 impl UiScene {
     /// Where `node`'s border box stands on the page now: its frame's origin
     /// plus its local box, summed down from the top one axis at a time, as
@@ -19,7 +29,7 @@ impl UiScene {
     /// since the last move above it this is its [`ExtractedNode::layout`]
     /// origin to the bit. A frame the scene does not hold leaves the record
     /// where it was extracted.
-    pub(super) fn placed_origin(&self, node: &ExtractedNode) -> [f32; 2] {
+    pub(super) fn placed_origin(&self, node: &SceneNodeMeta) -> [f32; 2] {
         if !self.placement_live {
             return [node.layout.x, node.layout.y];
         }
@@ -49,19 +59,14 @@ impl UiScene {
     }
 
     /// `node`'s box where it stands now, at its record's size.
-    pub(super) fn placed_layout(&self, node: &ExtractedNode) -> LayoutBox {
-        let [x, y] = self.placed_origin(node);
-        LayoutBox {
-            x,
-            y,
-            ..node.layout
-        }
+    pub(super) fn placed_layout(&self, node: &SceneNodeMeta) -> LayoutBox {
+        self.placed_origin(node).into_layout(node)
     }
 
     /// Where `node`'s primitives, component geometry and own clips are drawn
     /// from: its page origin, or the page's for a record that is on the page
     /// ([`record_on_page`]).
-    pub(super) fn paint_origin(&self, node: &KeptNode) -> [f32; 2] {
+    pub(super) fn paint_origin(&self, node: &SceneNodeMeta) -> [f32; 2] {
         if SceneTraits::has(node, SceneTraits::ON_PAGE) {
             [0.0, 0.0]
         } else {
@@ -79,7 +84,7 @@ impl UiScene {
 
     /// `node`'s border box in the space its record is in: at the origin, or
     /// where it was extracted for a record on the page.
-    pub(super) fn record_box(node: &ExtractedNode) -> LayoutBox {
+    pub(super) fn record_box(node: &SceneNodeMeta) -> LayoutBox {
         if record_on_page(node) {
             node.layout
         } else {
@@ -129,10 +134,8 @@ pub(super) fn offset_rect(rect: SceneRect, [x, y]: [f32; 2]) -> SceneRect {
 /// The record's own answer, for what draws from a record whoever holds it
 /// ([`UiScene::record_box`], a component's text); [`SceneTraits::ON_PAGE`]
 /// is this, kept.
-pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
-    node.widget_paint
-        .as_deref()
-        .is_some_and(|w| w.role.contains(VisualRole::READS_PAGE))
+pub(super) fn record_on_page(node: &SceneNodeMeta) -> bool {
+    SceneTraits::has(node, SceneTraits::ON_PAGE)
 }
 
 /// Uncached `placed_origin` respecting `placement_live`: returns the
@@ -140,7 +143,7 @@ pub(super) fn record_on_page(node: &ExtractedNode) -> bool {
 pub(super) fn placed_origin_live(
     nodes: &SceneNodes,
     placement_live: bool,
-    node: &ExtractedNode,
+    node: &SceneNodeMeta,
 ) -> [f32; 2] {
     if !placement_live {
         [node.layout.x, node.layout.y]
@@ -149,29 +152,249 @@ pub(super) fn placed_origin_live(
     }
 }
 
-/// Iterative [`UiScene::placed_origin`] fallback without shared cache.
-pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &ExtractedNode) -> [f32; 2] {
+/// A memo entry is absolute only when its complete chain stayed within the
+/// depth bound. `depth` lets a deeper query detect that its own walk would
+/// have reached the bound before this entry.
+#[derive(Debug, Clone, Copy)]
+enum Origin {
+    Unknown,
+    Visiting,
+    Placed { point: [f32; 2], depth: u16 },
+}
+
+#[derive(Debug, Default)]
+pub(super) struct PlacementMemo {
+    origins: NodeMap<Origin>,
+    chain: Vec<(StableNodeId, [f32; 2])>,
+}
+
+impl PlacementMemo {
+    pub(super) fn origin(&mut self, nodes: &SceneNodes, node: &SceneNodeMeta) -> [f32; 2] {
+        if is_document(node) {
+            return [0.0, 0.0];
+        }
+        let start = node;
+        let mut cursor = node;
+        let mut depth = 0usize;
+        let mut memo_depth = 0u16;
+        let mut origin = loop {
+            if depth >= MAX_ANCESTOR_DEPTH {
+                return self.unstable(nodes, start);
+            }
+            match self
+                .origins
+                .get(&cursor.id)
+                .copied()
+                .unwrap_or(Origin::Unknown)
+            {
+                Origin::Placed {
+                    point,
+                    depth: parent_depth,
+                } if depth
+                    .checked_add(usize::from(parent_depth))
+                    .is_some_and(|total| total < MAX_ANCESTOR_DEPTH) =>
+                {
+                    memo_depth = parent_depth;
+                    break point;
+                }
+                Origin::Placed { .. } | Origin::Visiting => {
+                    return self.unstable(nodes, start);
+                }
+                Origin::Unknown => {}
+            }
+            let local_layout = cursor.effective_local_layout();
+            let local = [local_layout.x, local_layout.y];
+            if is_document(cursor) {
+                self.origins.insert(
+                    cursor.id,
+                    Origin::Placed {
+                        point: [0.0, 0.0],
+                        depth: 0,
+                    },
+                );
+                break [0.0, 0.0];
+            }
+            let frame = match cursor.layout_frame {
+                LayoutFrame::Parent => cursor.parent,
+                LayoutFrame::Block(block) => Some(block),
+                LayoutFrame::Page => None,
+            };
+            let parent = match frame.map(|id| (id, nodes.get(&id))) {
+                None => {
+                    self.cache_resolved(cursor.id, local, memo_depth);
+                    break local;
+                }
+                Some((_, None)) => {
+                    let extracted = [cursor.layout.x, cursor.layout.y];
+                    self.cache_resolved(cursor.id, extracted, memo_depth);
+                    break extracted;
+                }
+                Some((_, Some(parent))) if is_document(parent) => {
+                    self.cache_resolved(cursor.id, local, memo_depth);
+                    break local;
+                }
+                Some((id, Some(parent))) => (id, parent),
+            };
+            if parent.0 == cursor.id
+                || matches!(
+                    self.origins
+                        .get(&parent.0)
+                        .copied()
+                        .unwrap_or(Origin::Unknown),
+                    Origin::Visiting
+                )
+            {
+                return self.unstable(nodes, start);
+            }
+            self.origins.insert(cursor.id, Origin::Visiting);
+            self.chain.push((cursor.id, local));
+            cursor = parent.1;
+            depth += 1;
+        };
+        while let Some((child, offset)) = self.chain.pop() {
+            memo_depth += 1;
+            origin = [origin[0] + offset[0], origin[1] + offset[1]];
+            self.origins.insert(
+                child,
+                Origin::Placed {
+                    point: origin,
+                    depth: memo_depth,
+                },
+            );
+        }
+        origin
+    }
+
+    fn cache_resolved(&mut self, key: StableNodeId, point: [f32; 2], depth: u16) {
+        self.origins.insert(key, Origin::Placed { point, depth });
+    }
+
+    /// Depth and cycle fallbacks are relative to the query's starting node.
+    /// Drop all provisional entries and reproduce the uncached walk.
+    fn unstable(&mut self, nodes: &SceneNodes, node: &SceneNodeMeta) -> [f32; 2] {
+        for (id, _) in self.chain.drain(..) {
+            self.origins.insert(id, Origin::Unknown);
+        }
+        placed_origin_uncached_raw(nodes, node)
+    }
+
+    pub(super) fn origins_for(
+        &mut self,
+        nodes: &SceneNodes,
+        ancestors: &[&SceneNodeMeta],
+        placement_live: bool,
+    ) -> (NodeMap<usize>, Vec<[f32; 2]>) {
+        let mut index = NodeMap::default();
+        index.reserve(ancestors.len());
+        let mut origins = Vec::with_capacity(ancestors.len());
+        for (slot, ancestor) in ancestors.iter().enumerate() {
+            index.insert(ancestor.id, slot);
+            origins.push(if placement_live {
+                self.origin(nodes, ancestor)
+            } else {
+                [ancestor.layout.x, ancestor.layout.y]
+            });
+        }
+        (index, origins)
+    }
+}
+
+impl UiScene {
+    /// Called only after the pass has finished writing its records. Never
+    /// consult the previous projection or construct the next one here.
+    pub(super) fn rebuild_origin(&mut self, node: &SceneNodeMeta) -> [f32; 2] {
+        if !self.placement_live {
+            return [node.layout.x, node.layout.y];
+        }
+        if self.rebuild_scratch.active {
+            self.rebuild_scratch.placement.origin(&self.nodes, node)
+        } else {
+            placed_origin_uncached(&self.nodes, node)
+        }
+    }
+
+    pub(super) fn rebuild_layout(&mut self, node: &SceneNodeMeta) -> LayoutBox {
+        self.rebuild_origin(node).into_layout(node)
+    }
+
+    pub(super) fn rebuild_paint_origin(&mut self, node: &SceneNodeMeta) -> [f32; 2] {
+        if record_on_page(node) {
+            [0., 0.]
+        } else {
+            self.rebuild_origin(node)
+        }
+    }
+
+    pub(super) fn rebuild_logical_transform(
+        &mut self,
+        node: &SceneNodeMeta,
+        page_layout: LayoutBox,
+        blocks_3d: bool,
+        parent_perspective: Option<nana_ui_core::ParentPerspective>,
+    ) -> AffineTransform {
+        if node.position != nana_ui_core::PositionSpec::Sticky || node.sticky_meta().is_none() {
+            return self.logical_page_transform_at(
+                node,
+                page_layout,
+                blocks_3d,
+                parent_perspective,
+                None,
+            );
+        }
+        let mut memo = std::mem::take(&mut self.rebuild_scratch.placement);
+        let ancestors: Vec<_> = node
+            .parent
+            .into_iter()
+            .flat_map(|parent| super::ancestors::ancestor_nodes(&self.nodes, parent))
+            .map(|(_, ancestor)| ancestor)
+            .collect();
+        let (index, origins) = memo.origins_for(&self.nodes, &ancestors, self.placement_live);
+        drop(ancestors);
+        let transform = self.logical_page_transform_at(
+            node,
+            page_layout,
+            blocks_3d,
+            parent_perspective,
+            Some((&index, &origins)),
+        );
+        self.rebuild_scratch.placement = memo;
+        transform
+    }
+}
+
+pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &SceneNodeMeta) -> [f32; 2] {
+    placed_origin_uncached_raw(nodes, node)
+}
+
+fn placed_origin_uncached_raw(nodes: &SceneNodes, node: &SceneNodeMeta) -> [f32; 2] {
+    #[cfg(test)]
+    UNCACHED_ORIGIN_WALKS.with(|walks| walks.set(walks.get() + 1));
     if is_document(node) {
         return [0.0, 0.0];
     }
-    let mut chain: Vec<&ExtractedNode> = Vec::new();
+    let mut chain: Vec<&SceneNodeMeta> = Vec::new();
     let mut cursor = node;
     let mut depth = 0usize;
     let mut origin = loop {
         if depth >= MAX_ANCESTOR_DEPTH {
-            break [cursor.local_layout.x, cursor.local_layout.y];
+            let local = cursor.effective_local_layout();
+            break [local.x, local.y];
         }
         depth += 1;
         let frame = match cursor.layout_frame {
-            nana_ui_runtime::LayoutFrame::Parent => cursor.parent,
-            nana_ui_runtime::LayoutFrame::Block(block) => Some(block),
-            nana_ui_runtime::LayoutFrame::Page => None,
+            LayoutFrame::Parent => cursor.parent,
+            LayoutFrame::Block(block) => Some(block),
+            LayoutFrame::Page => None,
         };
         match frame {
-            None => break [cursor.local_layout.x, cursor.local_layout.y],
+            None => {
+                let local = cursor.effective_local_layout();
+                break [local.x, local.y];
+            }
             Some(frame) => match nodes.get(&frame) {
                 Some(frame) if is_document(frame) => {
-                    break [cursor.local_layout.x, cursor.local_layout.y];
+                    let local = cursor.effective_local_layout();
+                    break [local.x, local.y];
                 }
                 Some(frame) => {
                     chain.push(cursor);
@@ -182,14 +405,12 @@ pub(super) fn placed_origin_uncached(nodes: &SceneNodes, node: &ExtractedNode) -
         }
     };
     for node in chain.into_iter().rev() {
-        origin = [
-            origin[0] + node.local_layout.x,
-            origin[1] + node.local_layout.y,
-        ];
+        let local = node.effective_local_layout();
+        origin = [origin[0] + local.x, origin[1] + local.y];
     }
     origin
 }
 
-pub(super) fn is_document(node: &ExtractedNode) -> bool {
-    matches!(node.kind.as_ref(), nana_ui_runtime::NodeKind::Document)
+pub(super) fn is_document(node: &SceneNodeMeta) -> bool {
+    node.flags.contains(NodeMetaFlags::IS_DOCUMENT)
 }

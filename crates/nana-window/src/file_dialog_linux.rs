@@ -90,7 +90,7 @@ async fn portal(
     parent: String,
     cancel: &async_channel::Receiver<()>,
 ) -> Option<Result<Picked, FileDialogError>> {
-    let Some(connection) = until_cancel(zbus::Connection::session(), cancel).await else {
+    let Some(connection) = until_cancel(crate::session_bus::connection(), cancel).await else {
         return Some(Ok(Picked::default()));
     };
     let connection = connection.ok()?;

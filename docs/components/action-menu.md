@@ -4,6 +4,20 @@
 
 控件表里没有 `<ActionMenu>`：模板里的控件是叶子，菜单的条目却是它的子节点。条目 `<ActionMenuItem>` 在控件表里（`label`、`accessible_name`、`leading_image`、`disabled`、`danger`、`active`，`@activate`）。Rust 写法有 `action_menu(label)`，触发器文字、可访问名和开关是 `fields::action_menu` 的 `label`、`accessible_name`、`open`；`label` 写成空字符串时菜单关上，触发器也不显示。
 
+## 工作逻辑
+
+浮层的定位、层叠、关闭和焦点归还统一走 OverlayHost；应用只持有打开状态与业务内容。
+
+```mermaid
+flowchart LR
+  App["应用 open 状态"] --> Widget["ActionMenu"]
+  Widget --> Host["OverlayHost"]
+  Trigger["触发器 / 关闭请求"] --> Widget
+  Host --> Focus["模态栈与焦点归还"]
+  Host --> Scene["UiScene 文档顺序"]
+  Widget -->|"选择 / 关闭 / 动作"| App
+```
+
 ## 基本用法
 
 `ActionMenu::new()` 没有标题参数。文本触发器用 `ActionMenu::trigger`，图标用 `trigger_icon`。视图上，条目用 `.children` 放进菜单。
@@ -79,11 +93,11 @@ action_menu("预设").children((
 
 条目是 `ActionMenuItem::new(label)`。若条目对应 `ActionRegistry` 中的已登记动作，可用 `ActionRegistry::action_menu_item(&id, &context, Some(&keymap))` 直接生成带动态标签、禁用状态与快捷键提示的 `ActionMenuItem`。
 
-`.hint` 是一行补充，空字符串会被丢掉。
+`.hint` 是一行补充，空字符串会被丢掉。`.hint_fill(role)` 把它画成标签：行末一个该颜色角色的灰底胶囊。
 
 `.leading` 放一个图标。
 
-`.leading_image(slot)` 在图标的位置放一张圆图，画的是宿主纹理槽 `slot`，和同一个槽的 [Avatar](https://github.com/sena-nana/NanaUI/blob/main/docs/components/avatar.md) 一样（Cover，裁成圆，场景里是同一个 `nana.host-texture` 资源，名字就是槽名）。两个都写时图优先。边长是这一行文字的行高，比图标大一档，行不变高；没有图的条目照旧排。空槽画 Subtle 占位圆，标签位置不变；缺槽拒绝帧的约定和 Avatar 一样。图只作装饰，读屏只读标签。视图里绑 `.leading_image(..)`（`Option<TextureSlotName>`，字段 `fields::action_menu_item::leading_image`）。
+`.leading_image(slot)` 在图标的位置放一张圆图，画的是宿主纹理槽 `slot`，和同一个槽的 [Avatar](/components/avatar) 一样（Cover，裁成圆，场景里是同一个 `nana.host-texture` 资源，名字就是槽名）。两个都写时图优先。边长是这一行文字的行高，比图标大一档，行不变高；没有图的条目照旧排。空槽画 Subtle 占位圆，标签位置不变；缺槽拒绝帧的约定和 Avatar 一样。图只作装饰，读屏只读标签。视图里绑 `.leading_image(..)`（`Option<TextureSlotName>`，字段 `fields::action_menu_item::leading_image`）。
 
 `.danger(true)` 走危险色。
 
@@ -95,7 +109,7 @@ action_menu("预设").children((
 
 `.placement` 和 `.width` 传给内部的 popover。
 
-菜单表面和 popover 一样钉在触发器显示出来的位置上，靠近视口边缘时翻面再收进去。
+菜单表面和 popover 一样钉在触发器显示出来的位置上，靠近视口边缘时翻面再收进去；条目过多超出可用视口时取空间更大的一侧并限高，由框架持有的内部纵向滚动区承接，方向键与 Home/End 会自动把焦点项滚入视野，滚轮触底也不穿透背景页面，切子菜单整批换项回顶而原位开关保持位置。
 
 打开后滚动页面，表面留在原处，直到下一次布局。
 
@@ -115,11 +129,14 @@ action_menu("预设").children((
 | 视图上的 `.trigger(view)` | — | 和 popover 一样，只做显示，里面不要放可按的控件 |
 | `.placement` | — | 传给内部的 popover |
 | `.width` | — | 传给内部的 popover |
-| `.trigger_style` | `NodeStyle` | 传给内部的 popover：盖在触发器原有样式上，只替换写了的字段，见 [Popover](https://github.com/sena-nana/NanaUI/blob/main/docs/components/popover.md#触发器) |
+| `.trigger_style` | `NodeStyle` | 传给内部的 popover：盖在触发器原有样式上，只替换写了的字段，见 [Popover](/components/popover#触发器) |
 | `.trigger_icon_size` | `f32` | 传给内部的 popover：图标触发器的字形边长，触发器的盒子不变 |
+| `.overlay_mount` | `OverlayMount` | 传给内部的 popover，选择浮层视觉挂载范围 |
+| `.viewport_inset` | `f32` | 传给内部的 popover，收进视口后距视口各边的最小距离 |
 | `.open` | — | 直接写出开关。开关跟 popover 一样，由控件自己切换 |
 | `ActionMenuItem::new(label)` | — | 条目 |
 | `.hint` | — | 一行补充，空字符串会被丢掉 |
+| `.hint_fill` | `SemanticColorRole` | 把 `.hint` 画成该颜色的灰底标签 |
 | `.leading` | — | 放一个图标 |
 | `.leading_image(slot)` | `Option<TextureSlotName>` | 图标位置的圆图，画宿主纹理槽；和 `.leading` 都写时图优先 |
 | `.danger` | — | `.danger(true)` 走危险色 |
@@ -140,4 +157,4 @@ action_menu("预设").children((
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

@@ -60,8 +60,9 @@ use crate::{
 };
 
 use super::{
-    queue::Queue, surface_config::validate_surface_configuration, DeviceDescriptor, DeviceError,
-    DeviceLostClosure, UserClosures, ENTRYPOINT_FAILURE_ERROR, ZERO_BUFFER_SIZE,
+    queue::Queue, staging_pool::StagingPool, surface_config::validate_surface_configuration,
+    DeviceDescriptor, DeviceError, DeviceLostClosure, UserClosures, ENTRYPOINT_FAILURE_ERROR,
+    ZERO_BUFFER_SIZE,
 };
 
 #[cfg(supports_64bit_atomics)]
@@ -255,6 +256,10 @@ pub struct Device {
     /// application keeps it alive for as long as it should apply.
     pub(crate) default_pipeline_cache: Mutex<Option<Weak<pipeline::PipelineCache>>>,
 
+    /// NanaUI fork: staging buffers to reuse. `None` on backends where making
+    /// one is cheap.
+    pub(crate) staging_pool: Option<Mutex<StagingPool>>,
+
     /// Stores the state of buffers and textures.
     pub(crate) trackers: Mutex<DeviceTracker>,
     pub(crate) tracker_indices: TrackerIndexAllocators,
@@ -329,6 +334,11 @@ impl Drop for Device {
             timestamp_normalizer.dispose(self.raw.as_ref());
         }
         unsafe {
+            if let Some(ref staging_pool) = self.staging_pool {
+                for raw in staging_pool.lock().drain() {
+                    self.raw.destroy_buffer(raw);
+                }
+            }
             self.raw.destroy_buffer(zero_buffer);
             self.raw.destroy_bind_group_layout(empty_bgl);
             self.raw
@@ -546,6 +556,8 @@ impl Device {
             valid: AtomicBool::new(true),
             device_lost_closure: Mutex::new(rank::DEVICE_LOST_CLOSURE, None),
             default_pipeline_cache: Mutex::new(rank::DEVICE_DEFAULT_PIPELINE_CACHE, None),
+            staging_pool: (adapter.backend() == wgt::Backend::Metal)
+                .then(|| Mutex::new(rank::DEVICE_STAGING_POOL, StagingPool::new())),
             trackers: Mutex::new(
                 rank::DEVICE_TRACKERS,
                 DeviceTracker::new(ordered_buffer_usages, ordered_texture_usages),

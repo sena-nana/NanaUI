@@ -14,6 +14,22 @@ pub mod views {
     include!(concat!(env!("OUT_DIR"), "/nana_views.rs"));
 }
 
+/// Shared Rust `#[component]` invoked directly from `.vue` SFC templates
+/// (`<reactive_sfc::RustChip ... @ping=... />`) to verify bidirectional ABI parity.
+#[nana_ui::runtime::view::component]
+pub fn rust_chip(
+    label: String,
+    #[prop(default = 7u32)] count: u32,
+    on_ping: impl Fn() + Send + 'static,
+) -> impl nana_ui::runtime::view::IntoView {
+    nana_ui::runtime::view! {
+        <Row gap="4px">
+            <Text key="chip-label">{format!("{label}:{count}")}</Text>
+            <Button key="chip-ping" @activate={on_ping}>"Ping"</Button>
+        </Row>
+    }
+}
+
 /// Views `sfc-benchmark` compares with the same views written by hand
 /// (`bench/`, compiled in `build.rs`).
 pub mod bench {

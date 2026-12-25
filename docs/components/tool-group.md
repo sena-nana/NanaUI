@@ -2,6 +2,20 @@
 
 `ToolGroup` 把一组工具按钮放在同一条底槽上：绘图工具栏里的一组工具、画布的显示开关、面板自己的几个操作。按钮由你放，通常是 `IconButton`；哪一枚选中仍由你的状态决定，和单独用图标按钮时一样。相对 `Stack::row`，它多了两样东西：一条把按钮读成一组的底槽，以及让读屏把按钮念成一组的无障碍角色。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["ToolGroup"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 `ToolGroup::new()` 是横排，`ToolGroup::vertical()` 是竖排，例如画布侧边的工具架。`.label` 是这组的可访问名，例如「选择工具」。`.mode` 说明按钮之间的关系。
@@ -54,7 +68,7 @@ widget(ToolGroup::new().label("图层操作")).children((
 
 相邻的组之间留间距就行，不要再加 `Divider`：每条底槽已经收住了自己那一组。
 
-要用方向键在按钮之间走，给组加上 `.roving_focus(RovingFocusGroup::vertical())`（横排用 `horizontal()`）。见 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) 的方向键焦点组。
+要用方向键在按钮之间走，给组加上 `.roving_focus(RovingFocusGroup::vertical())`（横排用 `horizontal()`）。见 [控件](/reference/components) 的方向键焦点组。
 
 ## 属性
 

@@ -4,7 +4,7 @@
 //! retained NanaUI document. This crate is the part both shells share, so the
 //! iOS and Android hosts only lower native events and own their surface:
 //!
-//! - [`MobileRuntime`] owns the [`nana_ui::runtime::RuntimeDocument`] the
+//! - [`MobileRuntime`] owns the [`nana_ui_headless::RuntimeDocument`] the
 //!   application mounts its view into, stamps and routes input, keeps the
 //!   IME lifecycle, pads the root by the safe area, and answers
 //!   [`FrameDemand`] so the shell runs its display link only while something
@@ -33,12 +33,12 @@ pub use runtime::{
 pub use schedule::FrameDemand;
 pub use viewport::{MobileViewport, SafeArea};
 
-pub use nana_ui::SurfacePresentationPolicy;
-pub use nana_ui::runtime::ScrollPhysics;
+pub use nana_ui_platform::SurfacePresentationPolicy;
+pub use nana_ui_runtime::ScrollPhysics;
 
 /// Install the waker the view task executor calls when a future is ready.
 /// It may run on any thread; the shell answers it by requesting a frame on
 /// the main thread, where [`MobileRuntime::prepare_frame`] polls the tasks.
 pub fn set_task_wake(wake: impl Fn() + Send + Sync + 'static) {
-    nana_ui::runtime::view::set_task_wake(wake);
+    nana_ui_runtime::view::set_task_wake(wake);
 }

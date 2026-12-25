@@ -3,19 +3,20 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nana_ui::runtime::{
-    AccessibilityAction, AccessibilityActionRequest, LastThemeInvalidation, LayoutViewport,
-    RuntimeDocument, RuntimeFrameUpdate, StableNodeId, ThemeDependencySummary,
-    ThemeInvalidationTrigger,
-};
-use nana_ui::{HeadlessInput, HostTextureRegistry, InputCounters, NanaTextShaper, ThemeAppearance};
 use nana_ui_core::{
-    SemanticColorRole, ThemeCategoryGenerations, ThemePackageProvenance, ThemeRecipeFamily,
-    ThemeRegistry,
+    SemanticColorRole, ThemeAppearance, ThemeCategoryGenerations, ThemePackageProvenance,
+    ThemeRecipeFamily, ThemeRegistry,
 };
+use nana_ui_headless::{NanaTextShaper, RuntimeDocument, RuntimeFrameUpdate};
 use nana_ui_platform::{
     FileDragInput, FileDragKind, InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey,
     PhysicalKey, PointerInput, PointerPhase, WheelInput, WheelUnit,
+};
+use nana_ui_renderer::{HostTextureRegistry, SceneGpuRendererRegistry};
+use nana_ui_runtime::{
+    AccessibilityAction, AccessibilityActionRequest, HeadlessInput, InputCounters,
+    LastThemeInvalidation, LayoutViewport, StableNodeId, ThemeDependencySummary,
+    ThemeInvalidationTrigger,
 };
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -37,7 +38,7 @@ pub struct RuntimeAgentSession {
     document: RuntimeDocument,
     shaper: NanaTextShaper,
     gpu: Option<OffscreenSnapshots>,
-    gpu_renderers: Option<nana_ui::SceneGpuRendererRegistry>,
+    gpu_renderers: Option<SceneGpuRendererRegistry>,
     scale_factor: f32,
     width: u32,
     height: u32,
@@ -78,6 +79,7 @@ impl RuntimeAgentSession {
         }
         let document_id = document.document();
         let mut document = document;
+        crate::register_document_capabilities(document.context_mut());
         let input = HeadlessInput::bind(document.context_mut(), document_id);
         let mut session = Self {
             scale_factor,
@@ -281,7 +283,7 @@ impl RuntimeAgentSession {
     /// One phase of a file drag from outside the window (#352): `Hover` over
     /// `(x, y)`, `Drop` there, or `Cancel` (the drag left the window). It
     /// takes the route a native window's file drag does, so drop targets
-    /// hear the same [`nana_ui::runtime::FileDropEvent`]s.
+    /// hear the same [`nana_ui_runtime::FileDropEvent`]s.
     pub fn file_drag_xy(
         &mut self,
         kind: FileDragKind,
@@ -328,7 +330,7 @@ impl RuntimeAgentSession {
     }
 
     /// Use the consumer's real GPU nodes in its offscreen evidence.
-    pub fn set_gpu_renderers(&mut self, renderers: nana_ui::SceneGpuRendererRegistry) {
+    pub fn set_gpu_renderers(&mut self, renderers: SceneGpuRendererRegistry) {
         self.gpu_renderers = Some(renderers);
     }
 
@@ -715,6 +717,10 @@ fn category_generations_dump(
             ThemeRecipeFamily::Shape => "shape",
             ThemeRecipeFamily::Status => "status",
             ThemeRecipeFamily::Family => "family",
+            ThemeRecipeFamily::Segmented => "segmented",
+            ThemeRecipeFamily::Switch => "switch",
+            ThemeRecipeFamily::Range => "range",
+            ThemeRecipeFamily::Progress => "progress",
         };
         recipes.insert(name.to_owned(), generations.recipes[family.index()]);
     }
@@ -1052,8 +1058,8 @@ pub(crate) const fn button_mask(button: i16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nana_ui::runtime::view::{entity_ref, widget, with_refs};
-    use nana_ui::runtime::{Button, DocumentId, List, Text};
+    use nana_ui_runtime::view::{entity_ref, widget, with_refs};
+    use nana_ui_runtime::{Button, DocumentId, List, Text};
 
     #[test]
     fn runtime_session_click_node_and_optional_preview() {
@@ -1088,7 +1094,7 @@ mod tests {
 
     #[test]
     fn runtime_session_drops_files_onto_a_drop_target() {
-        use nana_ui::runtime::{FileDropEvent, Stack};
+        use nana_ui_runtime::{FileDropEvent, Stack};
         use std::sync::{Arc, Mutex};
 
         let document_id = DocumentId::new(1).expect("document");
@@ -1180,7 +1186,7 @@ mod tests {
     /// A subtree taken out of paint and input settles in one frame.
     #[test]
     fn hidden_subtree_settles_to_idle_flushes() {
-        use nana_ui::runtime::{PointerEventsSpec, Stack, VisibilitySpec};
+        use nana_ui_runtime::{PointerEventsSpec, Stack, VisibilitySpec};
 
         let document_id = DocumentId::new(1).expect("document");
         let mut document = RuntimeDocument::new(document_id);
@@ -1216,8 +1222,8 @@ mod tests {
     /// changing only a `GpuView` palette must change the painted pixels.
     #[test]
     fn gpu_view_palette_params_reach_the_default_painter() {
-        use nana_ui::default_scene_gpu_renderers;
-        use nana_ui::runtime::{GpuView, GpuViewPalette};
+        use nana_ui_renderer::default_scene_gpu_renderers;
+        use nana_ui_runtime::{GpuView, GpuViewPalette};
 
         const WIDTH: u32 = 96;
         const HEIGHT: u32 = 96;
@@ -1292,8 +1298,8 @@ mod tests {
     /// edge: the right-hand columns must brighten once the bar is drawn.
     #[test]
     fn resident_scrollbar_paints_pixels_on_the_scrollport_edge() {
-        use nana_ui::runtime::{LengthSpec, NodeStyle, ScrollAxes, ScrollView, Text};
         use nana_ui_core::ScrollbarVisibility;
+        use nana_ui_runtime::{LengthSpec, NodeStyle, ScrollAxes, ScrollView, Text};
 
         const WIDTH: u32 = 160;
         const HEIGHT: u32 = 120;
@@ -1395,9 +1401,9 @@ mod tests {
     /// the pixel at the thumb's centre must be the thumb's, not the rows'.
     #[test]
     fn opaque_rows_do_not_cover_the_scrollbar_thumb() {
-        use nana_ui::runtime::scene_contract::ScrollbarBars;
-        use nana_ui::runtime::{LengthSpec, NodeStyle, ScrollAxes, ScrollView, Stack};
         use nana_ui_core::ScrollbarVisibility;
+        use nana_ui_runtime::scene_contract::ScrollbarBars;
+        use nana_ui_runtime::{LengthSpec, NodeStyle, ScrollAxes, ScrollView, Stack};
 
         const WIDTH: u32 = 160;
         const HEIGHT: u32 = 120;
@@ -1479,10 +1485,10 @@ mod tests {
 
     #[test]
     fn divider_and_radio_selection_reach_pixels() {
-        use nana_ui::runtime::{
+        use nana_ui_core::FlexDirection;
+        use nana_ui_runtime::{
             Card, Divider, LengthSpec, NodeStyle, SegmentedControl, SegmentedOption,
         };
-        use nana_ui_core::FlexDirection;
 
         const WIDTH: u32 = 320;
         const HEIGHT: u32 = 360;
@@ -1563,7 +1569,7 @@ mod tests {
 
         // The ring sits a fixed inset in from the option's leading edge; only
         // the selected one carries a filled dot at its center.
-        let dot_x = |option: nana_ui::runtime::LayoutBox| {
+        let dot_x = |option: nana_ui_runtime::LayoutBox| {
             option.x
                 + nana_ui_core::RADIO_ROW_INSET
                 + nana_ui_core::ControlSize::Medium.indicator_size() / 2.0
@@ -1574,5 +1580,73 @@ mod tests {
             selected_dot > empty_ring,
             "only the selected radio fills its ring: {selected_dot} vs {empty_ring}"
         );
+    }
+
+    #[test]
+    fn runtime_session_registers_enabled_component_descriptors_and_hooks() {
+        use nana_ui_runtime::ComponentTypeId;
+        use nana_ui_widgets::RangeField;
+
+        let document_id = DocumentId::new(1).expect("document");
+        let mut document = RuntimeDocument::new(document_id);
+        let (_, range) = document
+            .context_mut()
+            .mount_view_root(document_id, || {
+                let range = entity_ref::<RangeField>();
+                let root = widget(RangeField::new(25.0, 0.0, 100.0, 5.0))
+                    .key("range")
+                    .entity_ref(range);
+                with_refs(root, range)
+            })
+            .expect("mount");
+
+        let mut session = RuntimeAgentSession::new(document, 240, 120).expect("session");
+        assert_eq!(
+            session
+                .document()
+                .context()
+                .resolve_component_tag("range-field")
+                .map(ComponentTypeId::as_str),
+            Some("nana.range-field")
+        );
+
+        let inspected = session
+            .inspect(range.stable_id().get())
+            .expect("widget inspect hook should be wired");
+        assert_eq!(inspected.control.as_deref(), Some("Slider"));
+        assert!(inspected.fields.iter().any(|field| field.name == "value"));
+
+        session
+            .set_field(range.stable_id().get(), "value", "75")
+            .expect("widget edit hook should be wired");
+        let after = session
+            .inspect(range.stable_id().get())
+            .expect("widget inspect hook should reflect edited value");
+        let value_field = after
+            .fields
+            .iter()
+            .find(|field| field.name == "value")
+            .expect("value field");
+        assert_eq!(value_field.value, "75.0");
+
+        #[cfg(feature = "components")]
+        {
+            assert_eq!(
+                session
+                    .document()
+                    .context()
+                    .resolve_component_tag("workspace")
+                    .map(ComponentTypeId::as_str),
+                Some("nana.workspace")
+            );
+            assert_eq!(
+                session
+                    .document()
+                    .context()
+                    .resolve_component_tag("area-layout")
+                    .map(ComponentTypeId::as_str),
+                Some("nana.area-layout")
+            );
+        }
     }
 }

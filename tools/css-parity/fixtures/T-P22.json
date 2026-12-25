@@ -1,0 +1,24 @@
+{
+  "id": "T-P22",
+  "title": "absolute 的 margin：相对 inset 与静态位置外移，百分比按包含块宽度（Chromium 156 实测）",
+  "status": "pass",
+  "viewport": [400, 300],
+  "tolerance_px": 0.5,
+  "tree": { "id": "root", "style": "position:relative;width:200px;height:100px", "children": [
+    { "id": "lt", "style": "position:absolute;left:10px;top:5px;margin:10px;width:50px;height:20px" },
+    { "id": "rb", "style": "position:absolute;right:0;bottom:0;margin:10px;width:50px;height:20px" },
+    { "id": "neg", "style": "position:absolute;left:50%;top:50%;margin:-10px 0 0 -25px;width:50px;height:20px" },
+    { "id": "static", "style": "position:absolute;margin:7px 0 0 9px;width:50px;height:20px" },
+    { "id": "percent", "style": "position:absolute;left:0;top:0;margin:10%;width:50px;height:20px" },
+    { "id": "stretch", "style": "position:absolute;inset:0;margin:10px 20px 30px 40px" }
+  ] },
+  "expected": [
+    { "id": "root", "x": 0, "y": 0, "w": 200, "h": 100 },
+    { "id": "lt", "x": 20, "y": 15, "w": 50, "h": 20 },
+    { "id": "rb", "x": 140, "y": 70, "w": 50, "h": 20 },
+    { "id": "neg", "x": 75, "y": 40, "w": 50, "h": 20 },
+    { "id": "static", "x": 9, "y": 7, "w": 50, "h": 20 },
+    { "id": "percent", "x": 20, "y": 20, "w": 50, "h": 20 },
+    { "id": "stretch", "x": 40, "y": 10, "w": 140, "h": 60 }
+  ]
+}

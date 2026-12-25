@@ -23,49 +23,40 @@ pub mod fonts;
 pub mod frame_stage;
 pub mod framework_strings;
 pub mod geometry;
-pub mod graph;
 pub mod icon;
-mod icon_data;
-pub mod layout;
 pub mod layout_frontier;
 mod layout_overlay;
+mod layout_schema;
 mod layout_style_api;
 pub mod layout_style_change;
 pub mod material;
 pub mod media_query;
 pub mod style_patch;
 pub use material::{
-    MATERIAL_ABI, MaterialInstance, MaterialProgram, MaterialRef, MaterialTexture,
-    PresentationMask, PresentationMaskSample, PresentationMaskSpace,
+    BackdropTarget, DEFAULT_BACKDROP_OPACITY, MATERIAL_ABI, MAX_BACKDROP_OPACITY,
+    MIN_BACKDROP_OPACITY, MaterialInstance, MaterialProgram, MaterialRef, MaterialTexture,
+    PresentationMask, PresentationMaskSample, PresentationMaskSpace, clamp_backdrop_opacity,
 };
 pub mod menu;
 pub mod menu_bar;
 pub mod motion;
-pub mod number_field;
 pub mod overlay;
 pub mod packaged;
-pub mod persist;
 pub mod rich_text;
 pub mod scheme_pair;
 pub mod scrollbar;
 pub mod selection;
 pub mod selection_state;
 pub mod semantics;
-pub mod settings;
 pub mod shared;
 pub mod sort;
-pub mod split_pane;
 pub mod style_model;
 pub mod tab_drag;
 pub mod theme;
 pub mod tree;
 pub mod typography;
 pub mod url_jail;
-pub mod virtual_list;
-pub mod virtual_table;
-pub mod virtual_tree;
 pub mod work;
-pub mod workspace_model;
 pub mod writing;
 
 pub use action::{
@@ -77,23 +68,23 @@ pub use box_layout::{
     BackgroundPosition, BackgroundRepeat, BorderImageSlice, BorderImageSpec, BorderImageTile,
     BorderSides, BorderStyle, BoxShadowSpec, BoxSizing, CalcBinOp, CalcExpr, CalcExprRef,
     ClipCircle, ClipEllipse, ClipInset, ClipPath, ClipPoint, ClipShapeRadius, ColorFilter,
-    ContainerStyle, ContainerType, CssGradient, CursorSpec, CustomCursorError, CustomCursorSpec,
-    CustomCursorVariant, CustomCursorVector, DirSpec, DisplaySpec, FilterDropShadow, FlexDirection,
-    FlexWrap, FontFeatureSetting, FontSizeContext, GradientStop, GridAutoFlow, GridLine,
-    GridPlacement, GridRepeatAuto, GridStyle, GridTemplateAreas, GridTrack,
+    ComparedTranslation, ContainerStyle, ContainerType, CssGradient, CursorSpec, CustomCursorError,
+    CustomCursorSpec, CustomCursorVariant, CustomCursorVector, DirSpec, DisplaySpec,
+    FilterDropShadow, FlexDirection, FlexWrap, FontFeatureSetting, FontSizeContext, GradientStop,
+    GridAutoFlow, GridLine, GridPlacement, GridRepeatAuto, GridStyle, GridTemplateAreas, GridTrack,
     GridTrackListUnsupported, HitTestBehavior, InputRegionOutcome, InputRegionRect,
     InputRegionSnapshot, JustifySpec, LayoutStyle, LengthAtom, LengthSpec, LineHeightSpec,
     LinearGradient, LogicalBoxEdges, LogicalEdge, LogicalEdges, MAX_BACKGROUND_LAYERS,
     MAX_BOX_SHADOWS, MAX_MOTION_STREAK, MaskImage, MaskKind, MixBlendMode, NativeHitTestClass,
     OutlineSpec, OutlineStyle, OverflowSpec, OverflowWrapSpec, PaddingSpec, PaintMat4, PaintStyle,
     PaintTransform, ParentBox, ParentPerspective, PointerEventsSpec, PositionSpec, RadialGradient,
-    SystemCursor, TEXT_APPROX_ASCENT_EM, TextAlignSpec, TextDecorationLine, TextDecorationStyle,
-    TextOrientationSpec, TextShadowSpec, TextStrokeSpec, TextStyleExt, TextWrapBreak, TransformBox,
-    TransformOrigin, TransformStyle, UserSelectSpec, VerticalAlignSpec, ViewportAxes, ViewportAxis,
-    VisibilitySpec, WhiteSpaceSpec, WindowInteractionCapabilities, WindowResizeEdge, WordBreakSpec,
-    WritingModeSpec, glyph_box_center_from_line_top, icon_y_on_text_glyph_center,
-    is_projective_backface, resolve_grid_column_widths, resolve_grid_track_sizes,
-    text_line_box_height_px,
+    RelativeTranslation, SizedTransform, SystemCursor, TEXT_APPROX_ASCENT_EM, TextAlignSpec,
+    TextDecorationLine, TextDecorationStyle, TextOrientationSpec, TextShadowSpec, TextStrokeSpec,
+    TextStyleExt, TextWrapBreak, TransformBox, TransformOrigin, TransformStyle, UserSelectSpec,
+    VerticalAlignSpec, ViewportAxes, ViewportAxis, VisibilitySpec, WhiteSpaceSpec,
+    WindowInteractionCapabilities, WindowResizeEdge, WordBreakSpec, WritingModeSpec,
+    glyph_box_center_from_line_top, icon_y_on_text_glyph_center, is_projective_backface,
+    resolve_grid_column_widths, resolve_grid_track_sizes, text_line_box_height_px,
 };
 pub use damage_history::{DAMAGE_HISTORY_CAPACITY, DamageHistory};
 pub use data_transfer::{
@@ -120,23 +111,10 @@ pub use frame_stage::FrameStage;
 pub use framework_strings::FrameworkStrings;
 pub use geometry::{
     ContentFit, ImageSampling, LogicalPoint, LogicalRect, PhysicalRect, RESIZE_HANDLE_SIZE,
-    RegionRect, TITLE_BAR_HEIGHT, WINDOW_CONTROL_GAP, WINDOW_CONTROL_PADDING, WINDOW_CONTROL_WIDTH,
-    WorkspaceGeometry, custom_window_controls_width,
-};
-pub use graph::{
-    GRAPH_EDGE_HIT_TOLERANCE, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GRAPH_NODE_TITLE_HEIGHT,
-    GRAPH_PORT_HIT_RADIUS, GRAPH_PORT_INSET, GRAPH_PORT_PITCH, GraphCanvasId, GraphEdge,
-    GraphEdgeGeometry, GraphEdgeId, GraphEdgeMarker, GraphEdgeRouting, GraphEdgeStroke,
-    GraphEndpoint, GraphModel, GraphModelError, GraphNode, GraphNodeId, GraphPoint, GraphPort,
-    GraphPortId, GraphPortKind, GraphPortSide, GraphRect, GraphSelection, GraphSize, GraphTarget,
-    GraphTargetDescriptor, GraphTargetId, GraphTargetKind, GraphViewport, cubic_point,
-    graph_node_fitted_height, port_tangent,
+    TITLE_BAR_HEIGHT, WINDOW_CONTROL_GAP, WINDOW_CONTROL_PADDING, WINDOW_CONTROL_WIDTH,
+    custom_window_controls_width,
 };
 pub use icon::{Icon, IconData, IconGeometry, IconPathCommand, IconShape};
-pub use layout::{
-    NarrowBehavior, RegionId, RegionPlacement, RegionRole, RegionScope, RegionState,
-    WorkspaceLayout, WorkspaceLayoutError,
-};
 pub use layout_frontier::{
     InvalidationKind, InvalidationReason, LayoutDependencyFootprint, LayoutInvalidation,
     LayoutInvalidationSource, LayoutMetricDelta,
@@ -171,19 +149,10 @@ pub use motion::{
     evaluate_glyph_chain_in, evaluate_progress, evaluate_track, evaluate_track_at,
     invert_flip_translate, retarget_track, track_completion_deadline,
 };
-pub use number_field::NumberFieldSpec;
 pub use overlay::{ExclusiveOverlay, OverlayMount};
 pub use packaged::{
     PACKAGED_URL_PREFIX, PackagedReadError, PackagedResourceSource, install_packaged_source,
     is_packaged_url, packaged_logical_path, packaged_source_installed, packaged_url, read_packaged,
-};
-pub use persist::{
-    APP_STORAGE_PREFIX, AppSettings, FlushStats, KEY_APPEARANCE_PREFIX, KEY_DOCK_PREFIX,
-    KEY_WINDOW_PREFIX, KvBackend, LocalStorageAdapter, MemoryStore, ProgramStore, RestorationKey,
-    RestorationPath, RestorationScopeId, SETTINGS_PREFIX, SharedStore, StoreError,
-    VIEW_STATE_PREFIX, ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore,
-    appearance_storage_key, dock_storage_key, is_framework_storage_key, memory_store, shared_store,
-    window_storage_key,
 };
 pub use rich_text::{
     AttributedRanges, MAX_TEXT_SHADOWS, OBJECT_REPLACEMENT, RichEmphasisStyle, RichLabelStyle,
@@ -207,18 +176,16 @@ pub use semantics::{
     SwitchControlPosition, ToastTone, TooltipConfig, TooltipPlacement, ValidationIntent,
     WindowChrome, WindowChromeAction, WindowControlMode, XYPadEvent, XYPadValue,
 };
-pub use settings::{
-    AppearanceEvent, AppearancePreference, AppearanceSettings, BackdropTarget, SettingsError,
-    SettingsModel, SettingsState, SettingsTab, SettingsTabId, ThemePreference, WindowMaterialMode,
-};
-pub use split_pane::{SplitAxis, SplitPaneModel, SplitPaneMutation};
 pub use style_model::{
-    ColorOverrides, ControlSemantics, PaintColor, PaintColorSlots, SemanticColor, SemanticColorMix,
+    ColorOverrides, PaintColor, PaintColorSlots, SemanticColor, SemanticColorMix,
     SemanticColorRole, SemanticPalette, StyleModelRef, ThemeColorPairRef, intern_theme_color_pair,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use style_patch::sample_style_ops;
 pub use style_patch::{
-    HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet, STYLE_OP_COUNT,
-    StyleOp, StylePatch, sample_style_ops,
+    AnimDirective, HotSheetAxis, HotSheetQuery, HotStylePatch, HotStyleRule, HotStyleSheet,
+    MAX_CONDITIONAL_CLASSES, PSEUDO_ACTIVE, PSEUDO_BIT_SHIFT, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE,
+    PSEUDO_HOVER, PSEUDO_SELECTED, STYLE_OP_COUNT, StyleOp, StylePatch,
 };
 pub use tab_drag::{
     TabDragGroup, TabDragLease, TabDragRect, TabDragSurface, TabDropIndicator, TabStripPaint,
@@ -231,25 +198,28 @@ pub use theme::{
     ComponentRecipeId, ComponentThemeRegistry, ControlHeight, ControlPadding, CornerShape,
     DesignTokens, DialogAlign, DialogDividerInset, DialogInsets, DialogMotion, DialogRecipe,
     DialogRecipeDraft, EasingRole, EffectPatch, EffectTokens, ElevationRole, FOCUS_RING_METRICS,
-    FULL_RADIUS, FieldChrome, FieldChromeDraft, FocusRingMetrics, FoundationTokens, HAIRLINE,
-    InputRecipe, InputRecipeDraft, KEYCAP_METRICS, KeycapMetrics, LineRole, MAX_COLOR_OVERRIDES,
-    MAX_FAMILY_PATCHES, MAX_INHERITANCE_DEPTH, MAX_METADATA_STR_LEN, MAX_PACKAGE_BYTES, MenuRecipe,
-    MenuRecipeDraft, MotionPatch, MotionRole, MotionTokens, OpacityPatch, OpacityTokens,
-    RadiusTier, Recipe, RecipeDraft, RecipePatch, RecipeText, RecipeTransition, SWITCH_METRICS,
-    ScopeGeneration, ScrollbarMotion, ScrollbarPaint, ScrollbarPaintState, ScrollbarRecipe,
-    ScrollbarRecipeDraft, SelectRecipe, SelectRecipeDraft, ShadowToken, ShapeRecipe,
-    ShapeRecipeDraft, ShapeRole, SpacingPatch, SpacingRole, SpacingStep, SpacingTokens, SquareSize,
-    StateLayer, StatusRecipe, StatusRecipeDraft, SurfaceMaterial, SurfacePadding, SurfacePatch,
-    SurfaceRole, SurfaceSpec, SurfaceTokens, SwitchMetrics, TOUCH_METRICS, TREE_METRICS,
-    TabsRecipe, TabsRecipeDraft, TextWeight, ThemeAppearance, ThemeCategoryGenerations,
-    ThemeChoice, ThemeCompileError, ThemeDefinition, ThemeDependencyMask, ThemeExpr,
-    ThemeGeneration, ThemeId, ThemeIdentity, ThemeLayout, ThemeMetrics, ThemeMetricsPatch,
-    ThemePackage, ThemePackageError, ThemePackageProvenance, ThemePatch, ThemeProperty,
-    ThemeRecipeFamily, ThemeRegistry, ThemeRegistryError, ThemeResolution, ThemeSchemaVersion,
-    ThemeScopeId, ThemeToken, ToastGlyphs, ToastIndicator, ToastMotion, ToastProgressRecipe,
-    ToastRecipe, ToastRecipeDraft, TreeMetrics, TreeViewRecipe, TreeViewRecipeDraft, TypeRole,
-    TypographyPatch, TypographyTokens, UI_BASE_TEXT_SIZE, UI_METRICS, builtin_theme,
-    builtin_theme_arc, compile_theme_packages, linear_scrim_alpha, space, type_scale,
+    FULL_RADIUS, FieldChrome, FieldChromeDraft, FocusMark, FocusRingMetrics, FoundationTokens,
+    HAIRLINE, InputRecipe, InputRecipeDraft, KEYCAP_METRICS, KeycapMetrics, LineRole,
+    MAX_COLOR_OVERRIDES, MAX_FAMILY_PATCHES, MAX_INHERITANCE_DEPTH, MAX_METADATA_STR_LEN,
+    MAX_PACKAGE_BYTES, MenuRecipe, MenuRecipeDraft, MotionPatch, MotionRole, MotionTokens,
+    OpacityPatch, OpacityTokens, ProgressRecipe, ProgressRecipeDraft, RadiusTier, RangeRecipe,
+    RangeRecipeDraft, Recipe, RecipeDraft, RecipePatch, RecipeText, RecipeTransition,
+    SWITCH_METRICS, ScopeGeneration, ScrollbarMotion, ScrollbarPaint, ScrollbarPaintState,
+    ScrollbarRecipe, ScrollbarRecipeDraft, SegmentedFit, SegmentedRecipe, SegmentedRecipeDraft,
+    SelectRecipe, SelectRecipeDraft, ShadowToken, ShapeRecipe, ShapeRecipeDraft, ShapeRole,
+    SpacingPatch, SpacingRole, SpacingStep, SpacingTokens, SquareSize, StateLayer, StatusRecipe,
+    StatusRecipeDraft, SurfaceMaterial, SurfacePadding, SurfacePatch, SurfaceRole, SurfaceSpec,
+    SurfaceTokens, SwitchMetrics, SwitchPaint, SwitchPaintDraft, SwitchRecipe, SwitchRecipeDraft,
+    TOUCH_METRICS, TREE_METRICS, TabsRecipe, TabsRecipeDraft, TextWeight, ThemeAppearance,
+    ThemeCategoryGenerations, ThemeChoice, ThemeCompileError, ThemeDefinition, ThemeDependencyMask,
+    ThemeExpr, ThemeGeneration, ThemeId, ThemeIdentity, ThemeLayout, ThemeMetrics,
+    ThemeMetricsPatch, ThemePackage, ThemePackageError, ThemePackageProvenance, ThemePatch,
+    ThemeProperty, ThemeRecipeFamily, ThemeRegistry, ThemeRegistryError, ThemeResolution,
+    ThemeSchemaVersion, ThemeScopeId, ThemeToken, ToastGlyphs, ToastIndicator, ToastMotion,
+    ToastProgressRecipe, ToastRecipe, ToastRecipeDraft, TreeMetrics, TreeViewRecipe,
+    TreeViewRecipeDraft, TypeRole, TypographyPatch, TypographyTokens, UI_BASE_TEXT_SIZE,
+    UI_METRICS, builtin_theme, builtin_theme_arc, compile_theme_packages, linear_scrim_alpha,
+    space, type_scale,
 };
 pub use tree::{
     TreeNavigation, TreeNode, TreeOrder, TreePreorder, TreeStep, TreeViewEvent,
@@ -267,21 +237,8 @@ pub use url_jail::{
     percent_decode_bytes, read_bytes_within_jail, read_file_within_jail, resolve_filesystem_href,
     stylesheet_base_from_href,
 };
-pub use virtual_list::{
-    VirtualAlignment, VirtualFrozenWindow, VirtualListLayout, VirtualListMaterialization,
-    VirtualListMaterializationError, VirtualListMaterializer, VirtualListMount, VirtualListWindow,
-    VirtualScrollAnchor, VirtualViewport,
-};
-pub use virtual_table::{
-    SortDirection, TableColumn, TableCursor, TableNavigation, TableSort, VirtualTableFrozenWindow,
-    VirtualTableLayout, VirtualTableMaterialization, VirtualTableMaterializer, VirtualTableWindow,
-};
-pub use virtual_tree::{VirtualTreeLayout, VirtualTreeRow, VirtualTreeWindow};
 pub use work::{
     DynamicLayoutCounters, GpuWorkObservation, I18nCounters, OutputWorkObservation,
     ThemeWorkCounters, WorkCounters,
-};
-pub use workspace_model::{
-    WORKSPACE_REGION_TRANSITION_DURATION, WorkspaceModel, WorkspaceMutation,
 };
 pub use writing::{PhysicalEdge, UsedBaselineKind, WritingContext};

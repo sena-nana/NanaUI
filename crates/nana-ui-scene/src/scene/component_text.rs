@@ -83,49 +83,36 @@ impl UiScene {
     /// [`VisualRole::TEXT_HOST`]): only the child spelling that text is
     /// it; the others are content and paint themselves.
     ///
-    /// [`WidgetPaintOp::NodeText`]: nana_ui_runtime::scene_contract::WidgetPaintOp::NodeText
-    pub(super) fn parent_already_paints_text(&self, node: &ExtractedNode) -> bool {
-        if node
-            .extracted_layout
-            .is_some_and(|layout| layout.atomic_inline)
-        {
+    /// [`WidgetPaintOp::NodeText`]: nana_ui_scene_ir::WidgetPaintOp::NodeText
+    pub(super) fn parent_already_paints_text(&self, node: &SceneNodeMeta) -> bool {
+        if node.flags.contains(NodeMetaFlags::ATOMIC_INLINE) {
             return false;
         }
 
-        if !matches!(&*node.kind, NodeKind::Text) {
+        if !node.flags.contains(NodeMetaFlags::IS_TEXT_NODE) {
             return false;
         }
         let Some(parent) = node.parent.and_then(|id| self.nodes.get(&id)) else {
             return false;
         };
-        let parent_text = parent.text.as_ref().filter(|text| !text.value.is_empty());
-        let painted = match parent.widget_paint.as_deref() {
-            Some(paint)
-                if paint
-                    .role
-                    .intersects(VisualRole::TITLE_TEXT.union(VisualRole::TEXT_HOST)) =>
-            {
-                parent_text.is_some_and(|text| {
-                    node.text
-                        .as_ref()
-                        .is_some_and(|own| own.value == text.value)
-                })
-            }
-            Some(paint) if !paint.places_node_text() => true,
-            _ => parent_text.is_some(),
-        };
-        painted
+        let parent_has_text = parent.flags.contains(NodeMetaFlags::HAS_TEXT);
+        if parent
+            .flags
+            .contains(NodeMetaFlags::ROLE_TITLE_OR_TEXT_HOST)
+        {
+            parent_has_text
+                && node.flags.contains(NodeMetaFlags::HAS_TEXT)
+                && parent.text_hash == node.text_hash
+        } else if !parent.flags.contains(NodeMetaFlags::PLACES_NODE_TEXT) {
+            true
+        } else {
+            parent_has_text
+        }
     }
 
-    /// Compact leading glyphs share the parent (or own) text line-box center.
-    ///
-    /// The second half of the answer is what of where the node stands it
-    /// read: nothing, its own offset in its parent's coordinates (it is built
-    /// again when it is the root of a move, [`Self::offset_bound`]), or the
-    /// page (when it or a box above it moves, [`Self::origin_bound`]).
     pub(super) fn icon_y_aligned_to_adjacent_text(
-        &self,
-        node: &KeptNode,
+        &mut self,
+        node: &SceneNodeMeta,
         icon_bounds: SceneRect,
         extent: f32,
     ) -> (f32, PlacementRead) {
@@ -133,61 +120,46 @@ impl UiScene {
         if node.layout.height > extent + 0.5 || node.layout.width > extent + 0.5 {
             return (geometric, PlacementRead::None);
         }
-        let host = if node
-            .text
-            .as_ref()
-            .is_some_and(|text| !text.value.is_empty())
-        {
+        let parent = node.parent.and_then(|id| self.nodes.get(&id)).cloned();
+        let host = if node.flags.contains(NodeMetaFlags::HAS_TEXT) {
             node
         } else {
-            match node.parent.and_then(|id| self.nodes.get(&id)) {
+            match parent.as_deref() {
                 Some(parent)
-                    if parent
-                        .text
-                        .as_ref()
-                        .is_some_and(|text| !text.value.is_empty())
-                        || parent
-                            .widget_paint
-                            .as_deref()
-                            .is_some_and(|w| w.role.contains(VisualRole::TEXT_HOST)) =>
+                    if parent.flags.contains(NodeMetaFlags::HAS_TEXT)
+                        || parent.flags.contains(NodeMetaFlags::ROLE_TEXT_HOST) =>
                 {
                     parent
                 }
                 _ => return (geometric, PlacementRead::None),
             }
         };
-        // In the space the host's record is in.
         let mut text_box = host
-            .widget_paint
-            .as_deref()
+            .widget_meta()
             .filter(|w| w.role.contains(VisualRole::TEXT_HOST))
-            .and_then(|w| w.node_text_box())
+            .and_then(|w| w.node_text_box)
             .unwrap_or_else(|| Self::record_box(host));
-        // Into this node's: a child measured from its parent stands at its
-        // local box in the parent's coordinates, wherever the two stand.
         let mut read = PlacementRead::None;
         if host.id != node.id {
-            if node.layout_frame == nana_ui_runtime::LayoutFrame::Parent
+            if node.layout_frame == LayoutFrame::Parent
                 && !record_on_page(host)
                 && !record_on_page(node)
             {
-                text_box.y -= node.local_layout.y;
+                text_box.y -= node.effective_local_layout().y;
                 read = PlacementRead::Offset;
             } else {
-                text_box.y += self.paint_origin(host)[1] - self.paint_origin(node)[1];
+                text_box.y +=
+                    self.rebuild_paint_origin(host)[1] - self.rebuild_paint_origin(node)[1];
                 read = PlacementRead::Page;
             }
         }
-        let centered = matches!(
-            host.source_style.text_vertical_alignment,
-            TextVerticalAlignment::Center
-        );
+        let centered = host.flags.contains(NodeMetaFlags::TEXT_V_CENTER);
         (
             icon_y_on_text_glyph_center(
                 text_box.y,
                 text_box.height,
-                host.style.font_size,
-                host.style.line_height,
+                host.font_size,
+                host.line_height,
                 centered,
                 extent,
             ),

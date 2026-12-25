@@ -2,6 +2,18 @@
 
 `status_badge(label)` creates a status badge. `label` is the constructor argument, with field type `Arc<str>`; the template tag is `<StatusBadge>`, and child text and `label` both write this one field. It only describes state and owns no action.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["StatusBadge"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 :::api
@@ -24,7 +36,7 @@ status_badge("Saved").tone(StatusTone::Success).compact(false)
 
 :::
 
-The `StatusTone` variants are `Neutral`, `Info`, `Success`, `Warning`, `Danger`. When `tone` is not written, the function uses `StatusTone::Neutral` internally. `compact` defaults to true when the component is constructed; the example above turns it off, so padding and font size take the non-compact tier.
+The `StatusTone` variants are `Neutral`, `Info`, `Success`, `Warning`, `Danger`. When `tone` is not written, the function uses `StatusTone::Neutral` internally. `compact` defaults to true when the component is constructed; the example above turns it off, so padding and font size take the non-compact tier. When you only need a standalone status indicator dot without text or a pill background, use `StatusDot` (`view::status_dot().tone(...)` / `<StatusDot tone={...}/>`).
 
 ## Tone
 
@@ -68,4 +80,4 @@ The fields are `label: Arc<str>`, `tone: StatusTone`, `compact: bool`. There are
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

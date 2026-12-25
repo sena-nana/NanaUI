@@ -59,7 +59,7 @@ use nana_ui_runtime::{
     AppContext, Button, ComputedStyle, DocumentId, FrameStage, LayoutViewport, MutationQueue,
     StableNodeId, Stack, Text, TextContent, TextMetrics, TextShapeConstraints, TextShaper,
 };
-use nana_ui_scene::RuntimeDocument;
+use nana_ui::RuntimeDocument;
 
 thread_local! {
     /// The scroller a `SCROLLED=1` page holds its rows in.

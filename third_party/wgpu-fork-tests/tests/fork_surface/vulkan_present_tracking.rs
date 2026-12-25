@@ -93,7 +93,7 @@ fn resize_with_frames_in_flight(window: HWND, limit: &str) -> Option<Run> {
         flags: wgpu::InstanceFlags::VALIDATION | wgpu::InstanceFlags::DEBUG,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let surface = surface(&instance, window);
+    let surface = surface(&instance, window)?;
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: Some(&surface),
         ..Default::default()

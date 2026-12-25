@@ -338,20 +338,36 @@ impl AppContext {
                     false
                 } else if self.route_overlay_key(document, OverlayKey::Escape)? {
                     true
-                } else if let Some(popover) = self.capabilities.popover
-                    && (popover.dismiss_on_escape)(self)?
-                {
-                    true
                 } else {
-                    let mut cancelled = false;
-                    for i in 0..self.capabilities.edit_cancellers.len() {
-                        let cancel = self.capabilities.edit_cancellers[i];
-                        if cancel(self, document)? {
-                            cancelled = true;
+                    let mut dismissed = false;
+                    let mut i = 0;
+                    while let Some(hook) = self
+                        .capabilities
+                        .handler_at::<super::hooks::OverlayEscapeHook>(i)
+                    {
+                        i += 1;
+                        if (hook.0)(self)? {
+                            dismissed = true;
                             break;
                         }
                     }
-                    cancelled
+                    if dismissed {
+                        true
+                    } else {
+                        let mut cancelled = false;
+                        let mut i = 0;
+                        while let Some(cancel) = self
+                            .capabilities
+                            .handler_at::<super::hooks::EditCancellerHook>(i)
+                        {
+                            i += 1;
+                            if (cancel.0)(self, document)? {
+                                cancelled = true;
+                                break;
+                            }
+                        }
+                        cancelled
+                    }
                 }
             }
         };

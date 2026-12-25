@@ -4,6 +4,18 @@
 
 There is no `<CalendarHeatmap>` in the control table.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["CalendarHeatmap"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 This type is behind the Cargo feature `calendar`.
@@ -104,4 +116,4 @@ The event is `CalendarHeatmapEvent`: `CellEnter` and `CellMove` carry a `Calenda
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -4,6 +4,20 @@
 
 The control table has no `<PaneChrome>`. `.action` takes an action and a view, and cannot be written as `<template #action>`.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["PaneChrome"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 `PaneChrome::new()` makes this pane active by default.
@@ -109,4 +123,4 @@ Changing `active` does not re-assemble automatically.
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

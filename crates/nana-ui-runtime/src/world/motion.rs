@@ -347,14 +347,7 @@ impl UiWorld {
     /// The motion a modal frame comes and goes with: a dialog's from its
     /// theme recipe, a drawer's the fade overlays have always had.
     fn modal_motion(&self, id: StableNodeId) -> Option<(nana_ui_core::DialogMotion, bool)> {
-        match self.widget_visual_as::<crate::ModalFrameVisual>(id) {
-            Some(crate::ModalFrameVisual {
-                kind: crate::ModalSurfaceKind::Drawer(_),
-                ..
-            }) => Some((nana_ui_core::DialogMotion::DEFAULT, false)),
-            Some(_) => Some((self.node_theme(id).recipes().dialog().motion, true)),
-            None => None,
-        }
+        self.widget_visual_ref(id)?.modal_motion(id, self)
     }
 
     /// `duration`, or none while motion is reduced.
@@ -604,12 +597,8 @@ impl UiWorld {
             }
             if self.surface_closing(node) {
                 let trigger_kept = self
-                    .widget_visual_as::<crate::MenuSurfaceVisual>(node)
-                    .filter(|visual| visual.has_trigger())
-                    .is_some_and(|visual| {
-                        prev.is_none()
-                            || visual.overlay.and_then(|overlay| overlay.trigger_content) == prev
-                    });
+                    .widget_visual_ref(node)
+                    .is_some_and(|visual| visual.keeps_trigger_unblocked(prev));
                 if !trigger_kept {
                     return true;
                 }
@@ -1338,8 +1327,8 @@ mod tests {
         assert_eq!(alpha(&cx, menu.stable_id()), opening);
         assert!(
             cx.world()
-                .widget_visual_as::<crate::MenuSurfaceVisual>(menu.stable_id())
-                .is_some_and(|v| v.open)
+                .widget_visual_ref(menu.stable_id())
+                .is_some_and(|v| v.is(crate::VisualRole::OPEN_SURFACE))
         );
         tick(&mut cx, 120);
         let closing = alpha(&cx, menu.stable_id());
@@ -1350,8 +1339,8 @@ mod tests {
         tick(&mut cx, 260);
         assert!(
             cx.world()
-                .widget_visual_as::<crate::MenuSurfaceVisual>(menu.stable_id())
-                .is_some_and(|v| v.open)
+                .widget_visual_ref(menu.stable_id())
+                .is_some_and(|v| v.is(crate::VisualRole::OPEN_SURFACE))
         );
         tick(&mut cx, 300);
         assert_eq!(alpha(&cx, menu.stable_id()), 1.0);
@@ -1359,11 +1348,7 @@ mod tests {
         cx.update_component(menu, |menu, _| menu.popover.open = false)
             .unwrap();
         tick(&mut cx, 480);
-        assert_eq!(
-            cx.world()
-                .widget_visual_as::<crate::MenuSurfaceVisual>(menu.stable_id()),
-            None
-        );
+        assert!(cx.world().widget_visual_ref(menu.stable_id()).is_none());
         assert_eq!(cx.next_animation_deadline(), None);
     }
 
@@ -1468,10 +1453,7 @@ mod tests {
     }
 
     fn thumb(cx: &AppContext, switch: Entity<Switch>) -> f32 {
-        cx.world()
-            .widget_visual_as::<crate::SwitchVisual>(switch.stable_id())
-            .unwrap()
-            .thumb_progress
+        crate::view_components::switch_thumb_progress(cx.world(), switch.stable_id())
     }
 
     #[test]
@@ -1533,113 +1515,6 @@ mod tests {
         );
     }
 
-    /// A range paints its own fill and thumb and keeps the root quad off. Its
-    /// hover fade reaches those through the computed style; it must not
-    /// become CSS surface paint, which would cover the whole slider in the
-    /// accent for the length of the fade. A button's root quad still fades.
-    #[test]
-    fn hover_fade_paints_no_root_surface_under_a_widget_that_owns_it() {
-        let mut cx = AppContext::new();
-        let doc = DocumentId::new(1).unwrap();
-        let root = cx.create_component(doc, crate::Stack::column(0.0)).unwrap();
-        let range = cx
-            .create_component(doc, crate::RangeField::new(50.0, 0.0, 100.0, 1.0))
-            .unwrap();
-        let button = cx.create_component(doc, Button::new("Hover")).unwrap();
-        cx.append_child(root, range).unwrap();
-        cx.append_child(root, button).unwrap();
-        cx.layout_document(doc, crate::LayoutViewport::new(300.0, 120.0))
-            .unwrap();
-        tick(&mut cx, 0);
-        let thumb_fill = |cx: &AppContext| {
-            let node = cx.world().extract_nodes(&[range.stable_id()]).remove(0);
-            let paint = node.widget_paint.expect("range paints itself");
-            assert_eq!(paint.root_paint, crate::RootSurfacePaint::CssOnly);
-            let fill = paint
-                .ops
-                .iter()
-                .rev()
-                .find_map(|op| match &op.op {
-                    crate::WidgetPaintOp::Quad(quad) => quad.fill,
-                    _ => None,
-                })
-                .expect("thumb fill");
-            (node.source_style.layout.has_surface_paint(), fill)
-        };
-        let (_, idle_fill) = thumb_fill(&cx);
-        for (pointer, id) in [(1, range.stable_id()), (2, button.stable_id())] {
-            cx.set_pointer_hover_at(doc, pointer, Some(id), Duration::ZERO)
-                .unwrap();
-        }
-        tick(&mut cx, 0);
-        tick(&mut cx, 60);
-        for id in [range.stable_id(), button.stable_id()] {
-            assert!(cx.world().has_active_hover_track(id), "mid-fade");
-        }
-        let (surface, fading_fill) = thumb_fill(&cx);
-        assert!(!surface, "the fade lays no surface over the range's box");
-        assert_ne!(fading_fill, idle_fill, "the thumb still fades");
-
-        let button_node = cx.world().extract_nodes(&[button.stable_id()]).remove(0);
-        assert!(
-            button_node
-                .source_style
-                .layout
-                .paint_colors
-                .background
-                .is_some(),
-            "a root quad that is painted still fades"
-        );
-    }
-
-    /// The colour picker's hue slider is a range over a spectrum track. Its
-    /// hover fade must not cover the strip in the accent either.
-    #[test]
-    fn hue_slider_hover_fade_paints_no_root_surface() {
-        let mut cx = AppContext::new();
-        let doc = DocumentId::new(1).unwrap();
-        let root = cx
-            .create_component(
-                doc,
-                crate::Stack::column(0.0).width(nana_ui_core::LengthSpec::Px(280.0)),
-            )
-            .unwrap();
-        let field = cx
-            .create_component(
-                doc,
-                crate::ColorField::new([0.2, 0.4, 0.8, 1.0]).inline(true),
-            )
-            .unwrap();
-        cx.append_child(root, field).unwrap();
-        assert!(cx.assemble_color_field(field).unwrap());
-        cx.layout_document(doc, crate::LayoutViewport::new(400.0, 600.0))
-            .unwrap();
-        let hue = cx
-            .read(field, |f| f.hue_slider)
-            .unwrap()
-            .expect("hue slider");
-        tick(&mut cx, 0);
-        let surface = |cx: &AppContext| {
-            let node = cx.world().extract_nodes(&[hue]).remove(0);
-            assert_eq!(
-                node.widget_paint.expect("range paints itself").root_paint,
-                crate::RootSurfacePaint::CssOnly
-            );
-            (
-                node.source_style.layout.has_surface_paint(),
-                node.source_style.layout.paint_colors.background,
-            )
-        };
-        assert!(!surface(&cx).0, "idle");
-        cx.set_pointer_hover_at(doc, 1, Some(hue), Duration::ZERO)
-            .unwrap();
-        for ms in [0, 16, 60, 120] {
-            tick(&mut cx, ms);
-            let (has, bg) = surface(&cx);
-            assert!(!has, "no surface at +{ms}ms: {bg:?}");
-        }
-    }
-
     #[test]
     fn hover_foreground_repaints_inheriting_children_through_the_final_frame() {
         let mut world = UiWorld::new();
@@ -1654,9 +1529,9 @@ mod tests {
         create.insert(root, parent, None);
         create.insert(parent, child, None);
         let mut style = NodeStyle {
-            foreground: Some(SemanticColorRole::Text),
             ..NodeStyle::default()
-        };
+        }
+        .with_foreground(Some(SemanticColorRole::Text));
         style.interaction.hovered.foreground = Some(SemanticColorRole::Accent);
         create.set_style(parent, style);
         create.set_interaction(

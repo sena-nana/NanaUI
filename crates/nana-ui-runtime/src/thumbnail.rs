@@ -21,9 +21,9 @@ use nana_ui_input::InputModifiers;
 use crate::gpu_slots::TextureSlotName;
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, CustomRenderNode, Entity,
-    FrameworkError, HOST_TEXTURE_RENDERER, InteractionState, MutationQueue, NodeKind, NodePointer,
-    NodePointerHooks, NodeStyle, SpinnerVisual, StableNodeId, Stack, TextContent, UiWorld,
+    AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, FrameworkError,
+    HostTextureNode, InteractionState, MutationQueue, NodeKind, NodePointer, NodePointerHooks,
+    NodeStyle, SceneGpuNode, SpinnerVisual, StableNodeId, Stack, TextContent, UiWorld,
 };
 
 /// Width ÷ height when the host does not declare an aspect.
@@ -267,30 +267,30 @@ impl Thumbnail {
     }
 
     /// Host-texture Scene node. Only Ready with a non-empty slot attaches one.
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<SceneGpuNode> {
         if self.state != ThumbnailState::Ready || self.resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(HOST_TEXTURE_RENDERER, self.resource.to_resource(), 0)
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(self.resource.to_resource())
                 .with_fit(self.fit)
                 .with_sampling(self.sampling),
-        )
+        ))
     }
 
     fn effective_style(&self, _world: &UiWorld) -> NodeStyle {
         let mut style = self.style.clone();
-        style.background = match self.state {
+        style.set_background(match self.state {
             ThumbnailState::Ready => None,
             _ => Some(SemanticColorRole::Subtle),
-        };
-        style.border = None;
-        style.foreground = Some(SemanticColorRole::Muted);
+        });
+        style.set_border(None);
+        style.set_foreground(Some(SemanticColorRole::Muted));
         let unset_width = style.layout.width.is_none();
         let unset_height = style.layout.height.is_none();
         // A host that names a tier or a length keeps it; only an unrounded
         // thumbnail takes the compact default.
-        let unset_radius = style.layout.border_radius.is_none() && style.radius.is_none();
+        let unset_radius = style.layout.border_radius.is_none() && style.radius_tier().is_none();
         let aspect = sanitize_aspect(self.aspect);
         {
             let layout = Arc::make_mut(&mut style.layout);
@@ -307,13 +307,13 @@ impl Thumbnail {
             }
         }
         if unset_radius {
-            style.radius = Some(RadiusTier::Xs);
+            style.set_radius(Some(RadiusTier::Xs));
         }
         if unset_height {
-            style.control_height = Some(ControlHeight::Exact(self.size));
+            style.set_control_height(Some(ControlHeight::Exact(self.size)));
         }
         if unset_width && aspect == DEFAULT_ASPECT {
-            style.square = Some(SquareSize::Control(self.size));
+            style.set_square(Some(SquareSize::Control(self.size)));
         }
         style
     }
@@ -530,9 +530,9 @@ mod tests {
         let node = Thumbnail::new("stage.thumb")
             .custom_render()
             .expect("ready slot");
-        assert_eq!(node.renderer.as_ref(), HOST_TEXTURE_RENDERER);
-        assert_eq!(node.resource.as_ref(), "stage.thumb");
-        assert_eq!(node.fit, ContentFit::Contain);
+        let host = node.as_host_texture().expect("host texture node");
+        assert_eq!(host.slot.as_ref(), "stage.thumb");
+        assert_eq!(host.fit, ContentFit::Contain);
         assert!(Thumbnail::new("").custom_render().is_none());
         assert!(
             Thumbnail::new("stage.thumb")
@@ -542,7 +542,9 @@ mod tests {
         );
         let (world, id) = mount(Thumbnail::new("stage.thumb"));
         assert_eq!(
-            world.custom_render(id).map(|node| node.fit),
+            world
+                .custom_render(id)
+                .and_then(|node| node.as_host_texture().map(|h| h.fit)),
             Some(ContentFit::Contain)
         );
         let (world, id) = mount(Thumbnail::loading());
@@ -746,7 +748,7 @@ mod tests {
                     context
                         .world()
                         .custom_render(thumbnail.stable_id())
-                        .map(|node| node.fit),
+                        .and_then(|node| node.as_host_texture().map(|h| h.fit)),
                     (state == ThumbnailState::Ready).then_some(ContentFit::Cover)
                 );
             }
@@ -793,16 +795,22 @@ mod tests {
     #[test]
     fn host_radius_tier_is_kept() {
         let (world, id) = mount(Thumbnail::empty());
-        assert_eq!(world.node_style(id).unwrap().radius, Some(RadiusTier::Xs));
+        assert_eq!(
+            world.node_style(id).unwrap().radius_tier(),
+            Some(RadiusTier::Xs)
+        );
         let mut style = NodeStyle::default();
-        style.radius = Some(RadiusTier::Md);
+        style.set_radius(Some(RadiusTier::Md));
         let (world, id) = mount(Thumbnail::new("stage.thumb").style(style));
-        assert_eq!(world.node_style(id).unwrap().radius, Some(RadiusTier::Md));
+        assert_eq!(
+            world.node_style(id).unwrap().radius_tier(),
+            Some(RadiusTier::Md)
+        );
         let mut style = NodeStyle::default();
         Arc::make_mut(&mut style.layout).border_radius = Some(6.0);
         let (world, id) = mount(Thumbnail::empty().style(style));
         let node = world.node_style(id).unwrap();
-        assert_eq!(node.radius, None);
+        assert_eq!(node.radius_tier(), None);
         assert_eq!(node.layout.border_radius, Some(6.0));
     }
 
@@ -812,7 +820,12 @@ mod tests {
     #[test]
     fn host_texture_node_carries_no_revision() {
         let control = Thumbnail::new("cover:a");
-        assert_eq!(control.custom_render().expect("ready slot").revision, 0);
+        assert!(
+            control
+                .custom_render()
+                .expect("ready slot")
+                .is_host_texture()
+        );
     }
 
     #[test]

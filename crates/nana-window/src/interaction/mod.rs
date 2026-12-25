@@ -3,6 +3,11 @@
 //! Applies [`InputRegionSnapshot`] to native OS backends without touching visual
 //! clipping (`SetWindowRgn` / `WindowVisualShape`), and preserves active pointer
 //! capture across updates.
+//!
+//! One window has one input shape and one writer. Where the backend writes the
+//! shape itself ([`WindowInteractionState::owns_input_shape`]) the host must
+//! not also toggle whole-window hit-testing through winit: on X11 and Wayland
+//! that request replaces the very region applied here.
 
 use std::sync::Arc;
 
@@ -84,6 +89,19 @@ impl WindowInteractionState {
         &self.outcome
     }
 
+    /// Whether the window's native input shape is the one this state applied.
+    ///
+    /// While it is, [`Self::apply`] alone decides what the window receives in
+    /// every mode, `Passthrough` included, and the host neither toggles winit's
+    /// cursor hit-testing nor samples the pointer for `Forward`.
+    pub fn owns_input_shape(&self) -> bool {
+        self.cached_capabilities().input_region
+            && matches!(
+                self.outcome,
+                InputRegionOutcome::NativeApplied { .. } | InputRegionOutcome::WholeWindow { .. }
+            )
+    }
+
     /// Update active pointer-capture status so native hit-test hooks (`WM_NCHITTEST`)
     /// and OS input-region backends never interrupt a live capture/drag gesture.
     pub fn set_pointer_captured<W: HasWindowHandle + ?Sized>(
@@ -119,5 +137,39 @@ impl WindowInteractionState {
         self.last_mode = mode;
         self.outcome = outcome.clone();
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(input_region: bool, outcome: InputRegionOutcome) -> WindowInteractionState {
+        let mut state = WindowInteractionState::default();
+        state.capabilities = Some(WindowInteractionCapabilities {
+            input_region,
+            ..Default::default()
+        });
+        state.outcome = outcome;
+        state
+    }
+
+    #[test]
+    fn the_input_shape_has_one_owner() {
+        let written = [
+            InputRegionOutcome::NativeApplied { rect_count: 2 },
+            InputRegionOutcome::WholeWindow { passthrough: true },
+            InputRegionOutcome::WholeWindow { passthrough: false },
+        ];
+        for outcome in written {
+            assert!(state(true, outcome.clone()).owns_input_shape());
+            // macOS and Windows report the same outcomes for shapes the host
+            // still has to write.
+            assert!(!state(false, outcome).owns_input_shape());
+        }
+        let fallback = InputRegionOutcome::ForwardFallback { rect_count: 2 };
+        assert!(!state(true, fallback).owns_input_shape());
+        assert!(!state(true, InputRegionOutcome::Unsupported).owns_input_shape());
+        assert!(!WindowInteractionState::default().owns_input_shape());
     }
 }

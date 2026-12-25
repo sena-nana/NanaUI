@@ -13,15 +13,16 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+nana-gpu.workspace = true
 nana-ui-core.workspace = true
 nana-ui-platform.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-widgets.workspace = true
+nana-ui-renderer.workspace = true
 nana-mobile-host = { path = "../mobile-core" }
-nana-ui = { path = "../../crates/nana-ui", default-features = false, features = [
-    "gpu",
-    "wgpu-interop",
-    "wgpu-backends",
-] }
-wgpu.workspace = true
 
 [dev-dependencies]
+nana-gpu = { workspace = true, features = ["wgpu-interop"] }
+nana-ui-renderer = { workspace = true, features = ["wgpu-interop"] }
 pollster.workspace = true
+wgpu.workspace = true

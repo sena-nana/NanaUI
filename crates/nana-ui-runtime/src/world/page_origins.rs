@@ -123,7 +123,7 @@ pub(crate) mod steps {
     use std::cell::Cell;
 
     /// How many walks there are.
-    pub(crate) const WALKS: usize = 7;
+    pub(crate) const WALKS: usize = 8;
 
     #[derive(Clone, Copy)]
     pub(crate) enum Walk {
@@ -142,6 +142,8 @@ pub(crate) mod steps {
         /// An affected child a container's retained plan re-checks or
         /// patches (`layout_engine::ScopeContext::affected_children`).
         PlanChildren,
+        /// Candidate children visited to find retained placement entries.
+        PlanEntries,
     }
 
     thread_local! {

@@ -31,7 +31,7 @@ static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
 static PORTAL_SUPPORT_CACHE: Mutex<Option<(PortalCacheKey, bool)>> = Mutex::new(None);
 
 async fn probe_portal_pick_color() -> bool {
-    let Ok(connection) = zbus::Connection::session().await else {
+    let Ok(connection) = crate::session_bus::connection().await else {
         return false;
     };
     let Ok(proxy) = Proxy::new(
@@ -249,7 +249,7 @@ async fn pick_via_portal(
     cancelled: &AtomicBool,
 ) -> PortalAttempt {
     let Some(connection_res) =
-        until_cancel(zbus::Connection::session(), cancel_rx, cancelled).await
+        until_cancel(crate::session_bus::connection(), cancel_rx, cancelled).await
     else {
         return PortalAttempt::Done(ColorSamplerResult::cancelled(request_id));
     };

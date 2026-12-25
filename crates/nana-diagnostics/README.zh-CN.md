@@ -32,6 +32,10 @@ metric!(TRACK_NS, std::time::Duration::from_micros(250));
 cargo run -p nana-diagnostics --bin nana-nlog -- text <file.nlog>
 ```
 
+## Features
+
+默认不开启任何 feature（`default = []`）。`benchmark` 只用于构建内部热路径基准程序，不启用额外的运行期 API。
+
 ## 测试
 
 ```bash

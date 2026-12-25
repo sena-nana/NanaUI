@@ -13,7 +13,7 @@ use crate::{ComputedStyle, TextHorizontalAlignment, TextShapeConstraints};
 
 /// Rough advance estimate for a world without an engine: ASCII glyphs are
 /// narrow, every other script gets a full em.
-pub(crate) fn estimated_text_width(text: &str, font_size: f32) -> f32 {
+pub fn estimated_text_width(text: &str, font_size: f32) -> f32 {
     text.chars()
         .map(|ch| {
             if ch.is_ascii() {
@@ -29,7 +29,7 @@ pub(crate) fn estimated_text_width(text: &str, font_size: f32) -> f32 {
 /// Measures chrome text the way the scene will paint it: in the owning node's
 /// family, letter spacing and features, at the region's own size and weight.
 #[derive(Clone, Copy)]
-pub(crate) struct ChromeTextMeasure<'a> {
+pub struct ChromeTextMeasure<'a> {
     engine: Option<&'a SharedTextEngine>,
     base: Option<&'a ComputedStyle>,
 }
@@ -42,16 +42,12 @@ impl<'a> ChromeTextMeasure<'a> {
         base: None,
     };
 
-    pub(crate) fn new(
-        engine: Option<&'a SharedTextEngine>,
-        base: Option<&'a ComputedStyle>,
-    ) -> Self {
+    pub fn new(engine: Option<&'a SharedTextEngine>, base: Option<&'a ComputedStyle>) -> Self {
         Self { engine, base }
     }
 
     /// Which engine measures: equal values measure alike.
-    #[cfg(feature = "charts")]
-    pub(crate) fn engine_identity(&self) -> usize {
+    pub fn engine_identity(&self) -> usize {
         self.engine
             .map_or(0, |engine| std::ptr::from_ref(engine) as *const () as usize)
     }
@@ -59,19 +55,14 @@ impl<'a> ChromeTextMeasure<'a> {
     /// The advance of `text` on one unwrapped line, rounded up to a whole
     /// pixel so a region exactly this wide never ellipsizes its own run on
     /// float noise.
-    pub(crate) fn width(&self, text: &str, font_size: f32, font_weight: Option<u16>) -> f32 {
+    pub fn width(&self, text: &str, font_size: f32, font_weight: Option<u16>) -> f32 {
         self.width_with(text, font_size, font_weight, false)
     }
 
     /// [`Self::width`] with tabular figures (`tnum`) where the font has
     /// them: every digit as wide, so a number's width depends on how many
     /// digits it has, not which.
-    pub(crate) fn tabular_width(
-        &self,
-        text: &str,
-        font_size: f32,
-        font_weight: Option<u16>,
-    ) -> f32 {
+    pub fn tabular_width(&self, text: &str, font_size: f32, font_weight: Option<u16>) -> f32 {
         self.width_with(text, font_size, font_weight, true)
     }
 

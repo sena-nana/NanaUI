@@ -41,7 +41,7 @@ fn task_list(list: Signal<Vec<Todo>>) -> impl IntoView {
 
 In templates `v-for` must write `key`. Leaving it out is a template error. The function style needs a key too: a position name without one counts separately each time a row is built and cannot find that row again.
 
-While the key is still present, a change to a field inside the row should be written on the row's own signal or [Store](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/reactivity.md), so the whole list is not recomputed. When a row is deleted, only that row's scope is collected and its nodes are destroyed. A new row is mounted in a separate build.
+While the key is still present, a change to a field inside the row should be written on the row's own signal or [Store](/guide/essentials/reactivity), so the whole list is not recomputed. When a row is deleted, only that row's scope is collected and its nodes are destroyed. A new row is mounted in a separate build.
 
 A duplicate key keeps only the first and skips the rest.
 
@@ -67,9 +67,9 @@ Do not use `each` for a fixed set of children. When the count is fixed, use a tu
 
 A static node with no key is named by position, as `#v0`, `#v1` and so on. Write `.key("title")` on a node only when `resolve_assembly_path` has to find it by name. Each row in `each` is its own range: different rows can write the same key without covering each other. Explicitly keyed nodes in a row added after mount are registered under their container too.
 
-For a `Store` list use `keyed(|item| item.id).each(|item| …)`; the key is already in `keyed`, and the row closure is only the view. See [Reactivity](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/reactivity.md).
+For a `Store` list use `keyed(|item| item.id).each(|item| …)`; the key is already in `keyed`, and the row closure is only the view. See [Reactivity](/guide/essentials/reactivity).
 
-Do not build every row of a very long list at once. `each_virtual` builds only the rows the viewport covers; the contract is in [Declarative views](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md). The `each` in this chapter keeps every existing row in the tree.
+Do not build every row of a very long list at once. `each_virtual` builds only the rows the viewport covers; the contract is in [Declarative views](/reference/reactive-view). The `each` in this chapter keeps every existing row in the tree.
 
 ## Next steps
 

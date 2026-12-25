@@ -15,6 +15,7 @@ use crate::source::{ObjectFlow, SnappedSpans, TextSource};
 use crate::style::{TextKind, TextStyle};
 use nana_ui_core::DirSpec;
 use nana_ui_core::sort::CompactSort as _;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -138,7 +139,8 @@ impl<'a> LayoutRequest<'a> {
 /// cannot be broken further, and the width the text would take if it never
 /// wrapped. Both are computed on shaped advances and on UAX #14 opportunities,
 /// whether or not these constraints happen to allow wrapping.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct IntrinsicWidths {
     pub min_px: f32,
     pub max_px: f32,
@@ -146,7 +148,8 @@ pub struct IntrinsicWidths {
 
 /// Work counts for layout. Accumulate until [`Layouter::reset_counters`];
 /// the two cache gauges are read when [`Layouter::counters`] is called.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct LayoutCounters {
     pub layout_requests: usize,
     pub layout_created: usize,
@@ -609,10 +612,9 @@ fn label_box(request: &LayoutRequest<'_>, offset: usize) -> Option<LabelBox> {
         .iter()
         .map(|run| run.metrics.descent_px)
         .fold(0.0f32, f32::max);
-    let pad_x = (size * 0.45).round();
-    let pad_y = (size * 0.18).round();
+    let [pad_x, pad_y] = label.padding().map(|em| (size * em).round());
     // A small gap either side keeps neighbouring text off the tag.
-    let gap = (size * 0.2).round();
+    let gap = (size * label.gap()).round();
     // The icon fills the tag's height less a thin margin, and the text
     // starts a little after it.
     let icon = label.icon.then(|| {
@@ -1086,6 +1088,13 @@ fn line_input<'r>(
                 .collect()
         },
         blocks: block_offsets(request.source),
+        text_labels: request
+            .source
+            .labels()
+            .iter()
+            .filter(|label| label.padding()[1] == 0.0)
+            .map(|label| label.offset)
+            .collect(),
     }
 }
 

@@ -2,6 +2,19 @@
 
 `ReorderList` is selection and dragging on a vertical list. It reports "the value that moved, and the value after it"; it does not change item order itself. Order, grouping and persistence are yours.
 
+## How it works
+
+The control reads the application-provided model and reports user intent. It does not reorder data, read paths, or persist state internally.
+
+```mermaid
+flowchart LR
+  Model["Application data model"] --> Widget["ReorderList"]
+  Widget --> View["Visible rows and layout"] --> Scene["UiScene"]
+  Input["Select / expand / reorder / resize"] --> Widget
+  Widget -->|"row key or index event"| App["Application updates model"]
+  App --> Model
+```
+
 ## Basic usage
 
 There is no `<ReorderList>` in the control table.
@@ -47,7 +60,7 @@ Within one document, lists with the same `.transfer_group("…")` accept drags f
 - When a row dragged out of list A moves over list B in the same group, B computes the target by its own rules: the dragged row's `kind`, the `accepts_inside` and `accepts_sibling` of B's rows, and B's `accepts_root`, `.tree_drop` and depth, exactly as when dragging inside B, except that no row travels with the drag in B. With `.drag_preview(ReorderDragPreview::LiveGap)`, B opens a live gap with a dashed Accent slot; by default B draws the insertion line or the marker for dropping into a row. A no longer draws its own target, and the dragged row's outline and pointer following stay as before. When the pointer returns to A, A returns to normal.
 - Setting `.drop_zone(Some(node_id))` on B extends cross-list transfer hit testing to an enclosing container node (such as an entire group card and its padding), so even an empty flat list opens its landing slot inside the card; hidden or collapsed lists (and their `drop_zone`) never intercept transfers or external drags.
 - With `.drag_preview(ReorderDragPreview::LiveGap)`, the source list also emits `ReorderListEvent::Drag { source, phase, x, y, inside_group }` (in window coordinates, plus whether the pointer is over any list/drop zone in its `transfer_group`) so outer UI can take over when dragging into external containers or other windows.
-- To feed an external drag (such as from another window or drawer) into a list, call `AppContext::set_reorder_external_drag(list_id, Some(ReorderExternalDrag { value, kind, x, y, size }))` (or `None` to clear), and call `AppContext::finish_reorder_external_drag(list_id)` on release to emit/return the drop and clear state.
+- To feed an external drag (such as from another window or drawer) into a list, call `ReorderList::set_external_drag(&mut cx, list_id, Some(ReorderExternalDrag { value, kind, x, y, size }))` (or `None` to clear), and call `ReorderList::finish_external_drag(&mut cx, list_id)` on release to emit/return the drop and clear state.
 - On release over B, when the target is valid, the event is emitted on B: tree lists emit `TreeDrop { source, intent }`, ordinary lists emit `Reorder { source, before }`. `source` is the dragged row's value in A; `intent` and `before` point at rows in B; row values in the same group must be distinguishable from each other. A emits nothing this time. Where B does not accept, no marker is drawn, and release sends nothing on either side.
 - A tree list needs the pointer over one of B's rows to have a target; an empty tree list accepts nothing. Ordinary lists compute by vertical position, so an empty list can still drop at the end.
 - A keeps the pointer capture throughout. Escape or `Cancel` during the drag makes A emit `Cancelled`, and B's marker retracts with it.
@@ -55,7 +68,7 @@ Within one document, lists with the same `.transfer_group("…")` accept drags f
 
 ## Features
 
-This type is behind the Cargo feature `controls`. `components` turns it on.
+This type is behind the Cargo feature `reorder-list` (`nana-ui-widgets` / `nana-ui`). `components` turns it on.
 
 ## Items
 
@@ -121,6 +134,8 @@ each(ids, |id| id.clone(), entry_row).container(
 
 A drag must exceed 4px to count as a move.
 
+`.hide_carried(true)` stops painting dragged rows while they are carried, while preserving their layout boxes, target resolution, and pointer capture. The host can draw its own carried capsule from `ReorderListEvent::Drag`; `LiveGap`'s dashed landing slot still appears where release would drop.
+
 Live-gap dragging (`.drag_preview(ReorderDragPreview::LiveGap)`, as well as live flat lists without `.tree_drop` under `ReorderDragPreview::Auto`):
 
 - The dragged row (together with the child rows it owns) follows the pointer, stacked above other rows but below open menus (the layer is `REORDER_PREVIEW_Z_INDEX`, below `MENU_OVERLAY_Z_INDEX`).
@@ -158,6 +173,7 @@ Rows that used to wrap buttons in a segment registered as `.tools` so the button
 | `.column_gap` | — | Horizontal column gap in grid mode; defaults to `.spacing` |
 | `.layout_mode` | `ReorderLayout` | `Column` (default vertical column) or `Grid` (left-to-right wrapping 2D grid) |
 | `.drag_preview` | `ReorderDragPreview` | `Auto` (default), `LiveGap` (live gap-opening + dashed landing slot), or `Marks` (outlines / insertion line only) |
+| `.hide_carried` | `bool` | When `true`, dragged rows stop painting while keeping their boxes and pointer capture; `false` by default, leaving the host to draw carried content from `Drag` |
 | `.drop_zone` | `Option<StableNodeId>` | Enclosing container node extending cross-list/external hit testing (ignored while hidden) |
 | `.size` | — | Small by default |
 | `.label` | — | The list's accessible name |
@@ -204,4 +220,4 @@ Pointer coordinates are unprojected through the list's layout coordinates before
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -12,5 +12,8 @@
     "markdown-it-container": "^4.0.0",
     "vitepress": "2.0.0-alpha.21",
     "vue": "^3.5.44"
+  },
+  "dependencies": {
+    "mermaid": "^11.17.2"
   }
 }

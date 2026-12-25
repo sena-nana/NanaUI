@@ -312,6 +312,36 @@ pub struct RetainedLayoutCache {
 }
 
 impl RetainedLayoutCache {
+    pub(crate) fn is_origin_only(&self, document: DocumentId, id: StableNodeId) -> bool {
+        self.documents
+            .get(&document)
+            .is_some_and(|document| document.origin_only.contains(&id))
+    }
+
+    pub(crate) fn origin_only(&self, document: DocumentId) -> Option<&crate::NodeSet> {
+        self.documents
+            .get(&document)
+            .map(|cache| &cache.origin_only)
+    }
+
+    /// Exact sequential move groups from the most recent pass of `document`.
+    pub(crate) fn origin_runs(&self, document: DocumentId) -> Option<&[OriginRun]> {
+        self.documents
+            .get(&document)
+            .map(|cache| cache.origin_run_updates.as_slice())
+    }
+
+    /// The box the pass just gave `id`, if it placed one.
+    pub(crate) fn retained_box(&self, document: DocumentId, id: StableNodeId) -> Option<LayoutBox> {
+        self.documents.get(&document)?.boxes.get(&id).copied()
+    }
+
+    pub(crate) fn retired_origin_runs(&self, document: DocumentId) -> &[u64] {
+        self.documents
+            .get(&document)
+            .map_or(&[], |cache| cache.retired_origin_runs.as_slice())
+    }
+
     /// What is left of the frame's slice budget, for the next pass only.
     pub(crate) fn set_slice_limit(&mut self, limit: Option<recursion::SliceLimit>) {
         self.slice = limit;
@@ -554,6 +584,16 @@ pub(super) struct DocumentLayoutCache {
     pub(super) intrinsic_counters: crate::IntrinsicCacheCounters,
     /// Each box from its frame's origin (see [`crate::LayoutFrame`]).
     pub(super) boxes: crate::store::DenseNodeMap<LayoutBox>,
+    /// Boxes this pass changed only by moving their origin. Their published
+    /// local result is unchanged and need not be rebuilt.
+    pub(super) origin_only: crate::NodeSet,
+    /// Exact parent-relative sequential move groups from this pass.
+    pub(super) origin_runs: Vec<OriginRun>,
+    /// Runs actually replayed this pass. Unchanged carried runs stay active
+    /// for identity reuse without being applied to the scene twice.
+    pub(super) origin_run_updates: Vec<OriginRun>,
+    pub(super) retired_origin_runs: Vec<u64>,
+    next_origin_run: u64,
     /// The frame of each box not measured from its parent's origin.
     pub(super) frames: crate::NodeMap<crate::LayoutFrame>,
     pub(super) materialized_inputs: usize,
@@ -883,6 +923,45 @@ pub(super) fn intrinsic_facts_changed(
 }
 
 impl DocumentLayoutCache {
+    pub(super) fn retire_origin_runs(&mut self) {
+        self.retired_origin_runs.clear();
+        self.retired_origin_runs
+            .extend(self.origin_runs.iter().map(|run| run.id));
+        self.origin_runs.clear();
+        self.origin_run_updates.clear();
+    }
+
+    pub(super) fn replace_origin_runs(
+        &mut self,
+        mut fresh: Vec<OriginRun>,
+        touched: impl Fn(StableNodeId) -> bool,
+    ) {
+        let mut previous_runs = std::mem::take(&mut self.origin_runs);
+        for run in &mut fresh {
+            if let Some(index) = previous_runs.iter().position(|previous| {
+                previous.container == run.container && previous.members == run.members
+            }) {
+                let previous = previous_runs.swap_remove(index);
+                run.id = previous.id;
+                run.members = previous.members;
+            } else {
+                self.next_origin_run = self.next_origin_run.wrapping_add(1).max(1);
+                run.id = self.next_origin_run;
+            }
+        }
+        let mut active = Vec::with_capacity(previous_runs.len() + fresh.len());
+        for previous in previous_runs {
+            if previous.members.iter().any(|&member| touched(member)) {
+                self.retired_origin_runs.push(previous.id);
+            } else {
+                active.push(previous);
+            }
+        }
+        self.origin_run_updates = fresh.clone();
+        active.extend(fresh);
+        self.origin_runs = active;
+    }
+
     pub(super) fn used_padding_of(&self, id: StableNodeId) -> Option<nana_ui_core::PaddingSpec> {
         if !self.boxes.contains_key(&id) || self.omitted_boxes.contains(&id) {
             return None;
@@ -979,6 +1058,8 @@ impl DocumentLayoutCache {
         self.intrinsic_counters = crate::IntrinsicCacheCounters::default();
         self.placements.clear();
         self.boxes.clear();
+        self.origin_only.clear();
+        self.retire_origin_runs();
         self.frames.clear();
         self.used_padding.clear();
         self.omitted_boxes.clear();
@@ -994,6 +1075,7 @@ impl DocumentLayoutCache {
         self.frontier_stats = LayoutFrontierStats::default();
         self.last_frontier = LayoutFrontier::default();
         self.execution_stats = LayoutExecutionStats::default();
+        self.origin_run_updates.clear();
         self.materialized_inputs = 0;
         self.deferred.clear();
     }

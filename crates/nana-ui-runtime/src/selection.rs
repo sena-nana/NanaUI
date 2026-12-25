@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use nana_ui_core::{
-    AlignSpec, ControlSize, FlexDirection, Icon, JustifySpec, LayoutStyle, LengthSpec,
-    LineHeightSpec, SemanticColorRole, ThemeExpr, ThemeToken,
+    AlignSpec, ControlSize, FlexDirection, FocusMark, Icon, JustifySpec, LayoutStyle, LengthSpec,
+    LineHeightSpec, SegmentedFit, SemanticColorRole, ThemeExpr, ThemeToken,
 };
 
 use crate::view_components::project_common;
@@ -297,13 +297,14 @@ impl SegmentedControl {
         if compact {
             // The compact target is a spacing step, not a size step: the
             // box names it in place of a control height.
-            self.style.control_height = None;
+            self.style.set_control_height(None);
             compact_target_height(&mut self.style, wrap);
         }
         if wrap {
             // One line keeps the control's height; more lines grow it.
             if !compact {
-                self.style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+                self.style
+                    .set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
             }
             let layout = Arc::make_mut(&mut self.style.layout);
             if self.fill {
@@ -344,6 +345,59 @@ impl SegmentedControl {
     pub const fn focus_target(&self) -> Option<StableNodeId> {
         self.focus_target
     }
+
+    /// [`Self::style`] as the theme's segmented recipe paints and spaces the
+    /// track, its padding on whole device
+    /// pixels ([`segmented_pill_inset`]), so its options start on the same
+    /// grid as its edge. A style whose padding the application named is
+    /// left as it is, as is one the grid does not move.
+    fn track_style(&self, id: StableNodeId, world: &UiWorld) -> std::borrow::Cow<'_, NodeStyle> {
+        use std::borrow::Cow;
+        let authored = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xxs));
+        if self.chrome != SelectionChrome::Segmented || self.style.layout.theme.padding != authored
+        {
+            return Cow::Borrowed(&self.style);
+        }
+        let node_theme = world.node_theme(id);
+        let recipe = node_theme.recipes().segmented();
+        let snap = segmented_pill_inset(id, world) - segmented_design_inset(id, world);
+        if snap == 0.0 && *recipe == nana_ui_core::SegmentedRecipe::DEFAULT {
+            return Cow::Borrowed(&self.style);
+        }
+        let mut style = self.style.clone();
+        // A colour the application gave the track stays.
+        if style.background_role() == Some(SemanticColorRole::Background) {
+            let mut fill = SemanticPaint::default();
+            fill.set_background_mix(recipe.track_background);
+            style.set_background(fill.background);
+            style.interaction.base.background_mix = fill.background_mix;
+        }
+        if style.border_role() == Some(SemanticColorRole::Border) {
+            style.set_border(recipe.track_border);
+        }
+        let layout = Arc::make_mut(&mut style.layout);
+        if recipe.track_border.is_none() {
+            layout.border_width = Some(0.0);
+            layout.theme.border_width = None;
+        }
+        match recipe.fit {
+            SegmentedFit::Inset if snap == 0.0 => {}
+            SegmentedFit::Inset => {
+                layout.theme.padding = None;
+                layout.padding = Some(LengthSpec::Px(node_theme.spacing().xxs + snap));
+            }
+            SegmentedFit::Flush => {
+                layout.theme.padding = None;
+                layout.padding = Some(LengthSpec::Px(snap));
+                layout.theme.gap = None;
+                layout.gap = Some(LengthSpec::Px(on_device_pixels(
+                    node_theme.border().hairline,
+                    world,
+                )));
+            }
+        }
+        Cow::Owned(style)
+    }
 }
 
 impl Default for SegmentedControl {
@@ -352,8 +406,8 @@ impl Default for SegmentedControl {
     }
 }
 
-pub(crate) fn install_segmented_capabilities(caps: &mut crate::framework::Capabilities) {
-    caps.segmented_navigate = Some(crate::AppContext::navigate_focused_segmented);
+pub(crate) fn install_segmented_capabilities(caps: &mut crate::framework::CapabilityRegistry) {
+    caps.add_roving_navigator(crate::AppContext::navigate_focused_segmented);
 }
 
 static SEGMENTED_OPTION_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
@@ -385,10 +439,31 @@ impl ComponentView for SegmentedControl {
             tag: "segmented-control".into(),
         }
     }
+    /// The track's padding is its pill inset on whole device pixels, which
+    /// the display scale moves, and the spacing and border tokens with it
+    /// once the grid has taken the padding off its theme intent.
+    fn wants_scale_reproject() -> bool {
+        true
+    }
+
+    fn wants_metrics_reproject() -> bool {
+        true
+    }
+
+    fn wants_recipe_reproject() -> bool {
+        true
+    }
+
+    fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_SEGMENTED
+    }
+
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        let style = self.track_style(id, world);
         if self.chrome == SelectionChrome::Segmented {
             let visual = SegmentedControlVisual {
                 visible_options: Arc::clone(&self.visible_options),
+                selected: self.selected,
             };
             if world.widget_visual_as::<SegmentedControlVisual>(id) != Some(&visual) {
                 mutations.set_widget_visual(id, Some(visual));
@@ -403,7 +478,7 @@ impl ComponentView for SegmentedControl {
             id,
             world,
             mutations,
-            &self.style,
+            &style,
             InteractionState {
                 pointer_events: false,
                 focusable: false,
@@ -423,6 +498,7 @@ impl ComponentView for SegmentedControl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SegmentedControlVisual {
     pub visible_options: Arc<[StableNodeId]>,
+    pub selected: Option<StableNodeId>,
 }
 
 impl crate::WidgetVisual for SegmentedControlVisual {
@@ -437,6 +513,12 @@ impl crate::WidgetVisual for SegmentedControlVisual {
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_SEGMENTED)
+    }
+
+    /// The dividers stand between the options.
+    fn paint_depends_on_child(&self, child: StableNodeId) -> bool {
+        self.visible_options.contains(&child)
     }
 
     fn content_layout_changed(&self, _prev: Option<&dyn std::any::Any>) -> bool {
@@ -447,15 +529,61 @@ impl crate::WidgetVisual for SegmentedControlVisual {
         let mut out = crate::WidgetPaintOutput {
             ..crate::WidgetPaintOutput::with_node_text()
         };
+        let hairline = ctx.theme.border().hairline;
+        let recipe = ctx.theme.recipes().segmented();
+        let own_radius = ctx.world.resolved_border_radius(ctx.id).unwrap_or_default();
+        // A track of several lines is no rounder than its cells can be.
+        let radius = if recipe.fit == SegmentedFit::Flush {
+            own_radius.min(self.line_radius(ctx.id, ctx.world))
+        } else {
+            own_radius
+        }
+        .min(ctx.bounds.height / 2.0);
+        let redrawn = radius < own_radius.min(ctx.bounds.height / 2.0);
+        let outline = (recipe.track_border.is_none() && ctx.world.high_contrast()).then(|| {
+            let color = ctx.style_model.color(SemanticColorRole::Border);
+            (color.as_rgba_array().into(), hairline)
+        });
+        let border = outline.or_else(|| {
+            redrawn
+                .then(|| ctx.border_paint())
+                .flatten()
+                .map(|color| (color, hairline))
+        });
+        if redrawn {
+            out.root_surface = Some(crate::WidgetRootSurface {
+                background: Some(None),
+                border_color: Some(None),
+                ..Default::default()
+            });
+        }
+        // Slots paint in order: a track drawn here goes under its dividers,
+        // which count up from past the node text's own slot.
+        const FIRST_DIVIDER_SLOT: u64 = crate::NODE_TEXT_SLOT + 1;
+        if redrawn || border.is_some() {
+            out.push(
+                1,
+                crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                    rect: ctx.bounds,
+                    fill: redrawn.then(|| ctx.background_paint()).flatten(),
+                    border,
+                    corner_radius: [radius; 4],
+                    ..crate::WidgetQuad::default()
+                }),
+            );
+        }
         if self.visible_options.len() < 2 {
             return out;
         }
-        let hairline = ctx.theme.border().hairline;
-        let divider_color = ctx
-            .style_model
-            .color(SemanticColorRole::Border)
-            .as_rgba_array();
+        let divider_color = recipe.divider.resolve(ctx.style_model).as_rgba_array();
         for (index, pair) in self.visible_options.windows(2).enumerate() {
+            if !recipe.divide_selected
+                && self
+                    .selected
+                    .is_some_and(|selected| pair.contains(&selected))
+            {
+                continue;
+            }
             let Some(a) = ctx.world.layout_box_from(ctx.id, pair[0]) else {
                 continue;
             };
@@ -475,10 +603,10 @@ impl crate::WidgetVisual for SegmentedControlVisual {
                 (b.x + b.width, a.x)
             };
             let x = (gap_start + gap_end) * 0.5 - hairline * 0.5;
-            let height = (a.height.min(b.height) * 0.55).max(1.0);
+            let height = (a.height.min(b.height) * recipe.divider_extent).max(1.0);
             let y = a.y + (a.height - height) * 0.5;
             out.push(
-                index as u64 + 1,
+                FIRST_DIVIDER_SLOT + index as u64,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: crate::LayoutBox {
                         x,
@@ -499,6 +627,25 @@ impl crate::WidgetVisual for SegmentedControlVisual {
     }
 }
 
+/// The roundest a flush track can be with cells `line` high.
+fn flush_line_radius(line: f32, inset: f32) -> f32 {
+    line / 2.0 + inset
+}
+
+impl SegmentedControlVisual {
+    fn line_radius(&self, id: StableNodeId, world: &UiWorld) -> f32 {
+        self.visible_options
+            .iter()
+            .filter_map(|&option| world.layout_box_from(id, option))
+            .map(|cell| cell.height)
+            .filter(|height| *height > 0.0)
+            .min_by(f32::total_cmp)
+            .map_or(f32::INFINITY, |line| {
+                flush_line_radius(line, segmented_pill_inset(id, world))
+            })
+    }
+}
+
 /// Visual state for [`SegmentedOption`] (Segmented, Tabs, and Radio) nodes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectionOptionVisual {
@@ -511,7 +658,110 @@ pub struct SelectionOptionVisual {
     pub indicator: bool,
 }
 
+/// A selection option's row (a radio row, a segmented item, a tab): the
+/// radio `ring` square and its gap, the `icon` square and its gap, then the
+/// label, which takes the rest so its own alignment has the whole lane. A
+/// `centred` row keeps its label's own width, so the icon stands against the
+/// words and the two are centred together ([`selection_option_row`]).
+fn selection_option_parts(
+    ring: Option<(f32, f32)>,
+    icon: Option<(f32, f32)>,
+    text: crate::layout_engine::Size,
+    centred: bool,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::FlexPart;
+    let glyph = |kind, (extent, gap): (f32, f32)| {
+        let mut part = FlexPart::new(kind, Size::new(extent, extent));
+        part.gap_after = gap;
+        part
+    };
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = if centred { 0.0 } else { 1.0 };
+    label.shrink = 1.0;
+    label.align = nana_ui_core::AlignSpec::Stretch;
+    [
+        ring.map(|ring| glyph(LayoutPartKind::Indicator, ring)),
+        icon.map(|icon| glyph(LayoutPartKind::LeadingContent, icon)),
+        Some(label),
+    ]
+}
+
+fn selection_option_row(
+    bounds: crate::LayoutBox,
+    inputs: [Option<crate::layout_engine::parts::FlexPart>; 3],
+    icon_line: Option<f32>,
+    centred: bool,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    let mut parts = if centred {
+        crate::layout_engine::parts::centred_row_parts(bounds, inputs, reverse)
+    } else {
+        crate::layout_engine::parts::start_row_parts(bounds, inputs, reverse)
+    };
+    if let (Some(line), Some(icon)) = (icon_line, parts[1].as_mut()) {
+        icon.bounds.y = bounds.y + line * 0.5 - icon.bounds.height * 0.5;
+    }
+    parts
+}
+
+/// See [`SelectionOptionVisual::cell_corners`].
+struct SegmentCorners {
+    /// Top left, top right, bottom right, bottom left.
+    corners: [f32; 4],
+    one_line: bool,
+}
+
 impl SelectionOptionVisual {
+    /// An option of a segmented track, not a tab or a radio row.
+    fn is_segment(&self, id: StableNodeId, world: &UiWorld) -> bool {
+        !self.indicator
+            && world
+                .node_style(id)
+                .is_some_and(|style| style.shape_role() != Some(nana_ui_core::ShapeRole::Tab))
+    }
+
+    /// Whether the row is an icon and its label centred as one.
+    fn centred(&self, id: StableNodeId, world: &UiWorld) -> bool {
+        self.icon.is_some() && self.is_segment(id, world)
+    }
+
+    /// The corners of a segment: cut from its track's where it reaches one,
+    /// square everywhere else. Read from where it was placed, since a
+    /// wrapped track has segments at both ends of every line.
+    fn cell_corners(&self, ctx: &crate::WidgetPaintCtx<'_>) -> Option<SegmentCorners> {
+        if !self.is_segment(ctx.id, ctx.world) {
+            return None;
+        }
+        let (cell, track, [width, height]) = ctx.world.placement_in_parent(ctx.id)?;
+        let inset = segmented_pill_inset(ctx.id, ctx.world);
+        let radius = (ctx
+            .world
+            .resolved_border_radius(track)
+            .unwrap_or_default()
+            .min(width / 2.0)
+            .min(height / 2.0)
+            .min(flush_line_radius(cell.height, inset))
+            - inset)
+            .max(0.0);
+        let near = |distance: f32| distance <= inset + 0.5;
+        let left = near(cell.x);
+        let right = near(width - cell.x - cell.width);
+        let top = near(cell.y);
+        let bottom = near(height - cell.y - cell.height);
+        let corner = |at: bool| if at { radius } else { 0.0 };
+        Some(SegmentCorners {
+            corners: [
+                corner(top && left),
+                corner(top && right),
+                corner(bottom && right),
+                corner(bottom && left),
+            ],
+            one_line: top && bottom,
+        })
+    }
+
     fn parts(
         &self,
         id: StableNodeId,
@@ -522,7 +772,7 @@ impl SelectionOptionVisual {
         let gap = if !self.indicator
             && world
                 .node_style(id)
-                .is_some_and(|style| style.shape == Some(nana_ui_core::ShapeRole::Tab))
+                .is_some_and(|style| style.shape_role() == Some(nana_ui_core::ShapeRole::Tab))
         {
             node_theme
                 .spacing()
@@ -540,11 +790,12 @@ impl SelectionOptionVisual {
             };
             (extent, gap)
         });
-        crate::layout_engine::parts::selection_option_parts(
+        selection_option_parts(
             self.indicator
                 .then(|| (self.size.indicator_size(), self.size.indicator_gap())),
             icon,
             text,
+            self.centred(id, world),
         )
     }
 }
@@ -563,6 +814,7 @@ impl crate::WidgetVisual for SelectionOptionVisual {
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_TABS)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_SEGMENTED)
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE)
     }
 
@@ -572,6 +824,11 @@ impl crate::WidgetVisual for SelectionOptionVisual {
 
     fn is_document_select_target(&self) -> bool {
         true
+    }
+
+    /// A segment takes its track's corners where it reaches them.
+    fn paint_depends_on_placement(&self) -> bool {
+        !self.indicator
     }
 
     fn content_layout_changed(&self, prev: Option<&dyn std::any::Any>) -> bool {
@@ -607,7 +864,6 @@ impl crate::WidgetVisual for SelectionOptionVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
         let inputs = self.parts(
@@ -615,10 +871,11 @@ impl crate::WidgetVisual for SelectionOptionVisual {
             world,
             crate::layout_engine::Size::new(text.width, text.height),
         );
-        Some(crate::layout_engine::parts::selection_option_row(
+        Some(selection_option_row(
             content,
             inputs,
             world.selection_option_icon_line(id),
+            self.centred(id, world),
             world.right_to_left(id),
         ))
     }
@@ -642,6 +899,41 @@ impl crate::WidgetVisual for SelectionOptionVisual {
         let mut out = crate::WidgetPaintOutput {
             ..crate::WidgetPaintOutput::new()
         };
+        let cell = self.cell_corners(ctx);
+        if let Some(cell) = &cell {
+            // The node's own surface has the corners of a single line. Where a
+            // cell fills a track of more lines, its fill is drawn here with
+            // the corners it has.
+            let recipe = ctx.theme.recipes().segmented();
+            let refill = (recipe.fit == SegmentedFit::Flush && !cell.one_line)
+                .then(|| ctx.background_paint())
+                .flatten();
+            if refill.is_some() {
+                out.root_surface = Some(crate::WidgetRootSurface {
+                    background: Some(None),
+                    ..Default::default()
+                });
+            }
+            let outline = (self.selected
+                && recipe.track_border.is_none()
+                && ctx.world.high_contrast())
+            .then(|| {
+                let color = ctx.style_model.color(SemanticColorRole::Border);
+                (color.as_rgba_array().into(), ctx.theme.border().hairline)
+            });
+            if refill.is_some() || outline.is_some() {
+                out.push(
+                    1,
+                    crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                        rect: ctx.bounds,
+                        fill: refill,
+                        border: outline,
+                        corner_radius: cell.corners,
+                        ..crate::WidgetQuad::default()
+                    }),
+                );
+            }
+        }
         let indicator_box = ctx.content_part(crate::LayoutPartKind::Indicator);
         let label_bounds = ctx
             .content_part(crate::LayoutPartKind::TextContent)
@@ -741,7 +1033,35 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                 }),
             );
         }
-        if self.show_focus_ring && ctx.is_focus_visible() {
+        if self.show_focus_ring
+            && ctx.is_focus_visible()
+            && let Some(cell) = &cell
+        {
+            // Each corner of the ring follows the cell's.
+            let (width, offset) =
+                crate::widget_visual::focus_ring_stroke(ctx.theme.metrics().focus_ring);
+            let outset = width + offset;
+            out.push(
+                7,
+                crate::WidgetPaintOp::Quad(crate::WidgetQuad {
+                    rect: crate::LayoutBox {
+                        x: ctx.bounds.x - outset,
+                        y: ctx.bounds.y - outset,
+                        width: ctx.bounds.width + outset * 2.0,
+                        height: ctx.bounds.height + outset * 2.0,
+                    },
+                    border: Some((
+                        ctx.style_model
+                            .color(SemanticColorRole::FocusBorder)
+                            .as_rgba_array()
+                            .into(),
+                        width,
+                    )),
+                    corner_radius: cell.corners.map(|corner| corner + outset),
+                    ..crate::WidgetQuad::default()
+                }),
+            );
+        } else if self.show_focus_ring && ctx.is_focus_visible() {
             out.push(
                 7,
                 crate::WidgetPaintOp::FocusRing {
@@ -751,7 +1071,7 @@ impl crate::WidgetVisual for SelectionOptionVisual {
                         .color(SemanticColorRole::FocusBorder)
                         .as_rgba_array())
                     .into(),
-                    extra_outset: 1.0,
+                    extra_outset: if self.indicator { 1.0 } else { 0.0 },
                 },
             );
         }
@@ -945,9 +1265,36 @@ const SEGMENTED_TRACK_BORDER: f32 = nana_ui_core::HAIRLINE;
 /// here with `space::XXS`, which dropped the rule and left the pill a pixel
 /// rounder than the corner it sits in. Deriving the inset from the two values
 /// that produce it is what stops that happening again.
+///
+/// The inset is spent on whole device pixels. The painter snaps the track
+/// and the pill each to the pixel grid on its own, so an inset that is not
+/// a whole number of device pixels (3px at 150% is 4.5) lands as 4 on one
+/// side and 5 on the other, depending on where the track sits. On whole
+/// device pixels both edges move with the track and every side matches.
 fn segmented_pill_inset(id: StableNodeId, world: &UiWorld) -> f32 {
+    on_device_pixels(segmented_design_inset(id, world), world)
+}
+
+/// [`segmented_pill_inset`] as the theme names it, before the device grid.
+fn segmented_design_inset(id: StableNodeId, world: &UiWorld) -> f32 {
     let node_theme = world.node_theme(id);
-    node_theme.spacing().xxs + node_theme.border().hairline
+    let recipe = node_theme.recipes().segmented();
+    let edge = recipe
+        .track_border
+        .map_or(0.0, |_| node_theme.border().hairline);
+    match recipe.fit {
+        SegmentedFit::Inset => node_theme.spacing().xxs + edge,
+        SegmentedFit::Flush => edge,
+    }
+}
+
+/// `length` rounded to whole device pixels at the world's display scale.
+fn on_device_pixels(length: f32, world: &UiWorld) -> f32 {
+    let scale = world.media_env().resolution_dppx;
+    if !scale.is_finite() || scale <= 0.0 {
+        return length;
+    }
+    (length * scale).round() / scale
 }
 
 /// The corner of the track `option` sits in, as the track resolved it: the
@@ -1030,16 +1377,17 @@ pub(crate) fn selection_chrome_style(
     }
     NodeStyle {
         layout: Arc::new(layout),
-        background,
-        border,
-        control_height: (!vertical).then_some(nana_ui_core::ControlHeight::Exact(size)),
         // A segmented control is a control, so by default it takes the
         // controls' step like Button and TextInput; the theme's shape recipe
         // decides (`ShapeRole::Segmented`).
-        shape: matches!(chrome, SelectionChrome::Segmented)
-            .then_some(nana_ui_core::ShapeRole::Segmented),
         ..NodeStyle::default()
     }
+    .with_background(background)
+    .with_border_role(border)
+    .with_control_height((!vertical).then_some(nana_ui_core::ControlHeight::Exact(size)))
+    .with_shape(
+        matches!(chrome, SelectionChrome::Segmented).then_some(nana_ui_core::ShapeRole::Segmented),
+    )
 }
 
 fn segmented_option_style(size: ControlSize, chrome: SelectionChrome, fill: bool) -> NodeStyle {
@@ -1104,16 +1452,6 @@ fn segmented_option_style(size: ControlSize, chrome: SelectionChrome, fill: bool
         // A tab and a radio row stand alone, so the recipe gives their step.
         // A segmented pill has no role: it is cut from its track's corner at
         // projection.
-        shape: match chrome {
-            SelectionChrome::Segmented => None,
-            SelectionChrome::Tabs => Some(nana_ui_core::ShapeRole::Tab),
-            SelectionChrome::Radio => Some(nana_ui_core::ShapeRole::RadioRow),
-        },
-        foreground: Some(if radio {
-            SemanticColorRole::Text
-        } else {
-            SemanticColorRole::Muted
-        }),
         interaction: InteractionStyle {
             selected,
             selected_hovered: SemanticPaint {
@@ -1155,10 +1493,22 @@ fn segmented_option_style(size: ControlSize, chrome: SelectionChrome, fill: bool
             TextHorizontalAlignment::Center
         },
         text_vertical_alignment: TextVerticalAlignment::Center,
-        control_height: (!matches!(chrome, SelectionChrome::Segmented))
-            .then_some(nana_ui_core::ControlHeight::Exact(size)),
         ..NodeStyle::default()
     }
+    .with_shape(match chrome {
+        SelectionChrome::Segmented => None,
+        SelectionChrome::Tabs => Some(nana_ui_core::ShapeRole::Tab),
+        SelectionChrome::Radio => Some(nana_ui_core::ShapeRole::RadioRow),
+    })
+    .with_foreground(Some(if radio {
+        SemanticColorRole::Text
+    } else {
+        SemanticColorRole::Muted
+    }))
+    .with_control_height(
+        (!matches!(chrome, SelectionChrome::Segmented))
+            .then_some(nana_ui_core::ControlHeight::Exact(size)),
+    )
 }
 
 impl ComponentView for SegmentedOption {
@@ -1191,6 +1541,12 @@ impl ComponentView for SegmentedOption {
         true
     }
 
+    /// A segmented pill's height and corner are spent from its inset on
+    /// whole device pixels ([`segmented_pill_inset`]).
+    fn wants_scale_reproject() -> bool {
+        true
+    }
+
     /// A segmented pill is cut from its track's corner, which the shape
     /// recipe decides. (A tab or radio row names its role on its style and
     /// needs no reprojection.)
@@ -1201,6 +1557,7 @@ impl ComponentView for SegmentedOption {
     fn recipe_dependency_mask() -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::RECIPE_SHAPE
             .union(nana_ui_core::ThemeDependencyMask::RECIPE_TABS)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_SEGMENTED)
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
@@ -1219,7 +1576,13 @@ impl ComponentView for SegmentedOption {
             selected: self.selected,
             disabled: self.disabled,
             size: step,
-            show_focus_ring: matches!(self.chrome, SelectionChrome::Radio),
+            show_focus_ring: match self.chrome {
+                SelectionChrome::Radio => true,
+                SelectionChrome::Segmented => {
+                    world.node_theme(id).recipes().segmented().focus == FocusMark::Ring
+                }
+                SelectionChrome::Tabs => false,
+            },
             indicator: matches!(self.chrome, SelectionChrome::Radio),
         };
         if world.widget_visual_as::<SelectionOptionVisual>(id) != Some(&visual) {
@@ -1228,6 +1591,7 @@ impl ComponentView for SegmentedOption {
         let mut effective_style = self.style.clone();
         let node_theme = world.node_theme(id);
         let metrics = node_theme.metrics();
+        let recipe = node_theme.recipes().segmented();
         // A tab or radio row resolves its `shape` like any node; only a
         // segmented pill spends a number here, cut from its track.
         let visible = !self.is_hidden();
@@ -1274,7 +1638,11 @@ impl ComponentView for SegmentedOption {
                 } else {
                     self.size.height_in(metrics)
                 };
-                let height = Some(LengthSpec::Px((track - node_theme.spacing().sm).max(0.0)));
+                // The inset, with what the device grid added to it, comes off
+                // both sides, so the pill stays centred in the track.
+                let height = Some(LengthSpec::Px(
+                    (track - 2.0 * segmented_pill_inset(id, world)).max(0.0),
+                ));
                 if self.wrap {
                     layout.min_height = height;
                 } else {
@@ -1326,7 +1694,7 @@ impl ComponentView for SegmentedOption {
                 let tabs_recipe = node_theme.recipes().tabs();
                 layout.font_weight = Some(node_theme.typography().weight(tabs_recipe.font_weight));
                 crate::theme_intent::weight(layout, tabs_recipe.font_weight);
-                effective_style.foreground = Some(tabs_recipe.foreground);
+                effective_style.set_foreground(Some(tabs_recipe.foreground));
                 let interaction = &mut effective_style.interaction;
                 interaction.hovered.foreground = Some(tabs_recipe.hover_foreground);
                 interaction.hovered.background = Some(tabs_recipe.hover_background);
@@ -1342,6 +1710,41 @@ impl ComponentView for SegmentedOption {
                 interaction.focused.background = Some(tabs_recipe.focus_surface);
                 interaction.focused.border = None;
                 interaction.disabled.foreground = Some(tabs_recipe.disabled_foreground);
+            }
+        }
+        if matches!(self.chrome, SelectionChrome::Segmented)
+            && self.style.interaction
+                == segmented_option_style(step, self.chrome, self.fill).interaction
+        {
+            // An option the application painted itself keeps its paint.
+            let weight = if self.selected {
+                recipe.selected_font_weight
+            } else {
+                recipe.font_weight
+            };
+            crate::theme_intent::weight(Arc::make_mut(&mut effective_style.layout), weight);
+            effective_style.set_foreground(Some(recipe.foreground));
+            let interaction = &mut effective_style.interaction;
+            interaction.hovered.foreground = Some(recipe.hover_foreground);
+            interaction
+                .hovered
+                .set_background_mix(recipe.hover_background);
+            interaction
+                .pressed
+                .set_background_mix(recipe.pressed_background);
+            interaction.selected.foreground = Some(recipe.selected_foreground);
+            interaction
+                .selected
+                .set_background_mix(recipe.selected_background);
+            interaction
+                .selected_hovered
+                .set_background_mix(recipe.selected_hover_background);
+            interaction
+                .selected_pressed
+                .set_background_mix(recipe.selected_pressed_background);
+            interaction.disabled.foreground = Some(recipe.disabled_foreground);
+            if recipe.focus == FocusMark::Ring {
+                interaction.focused = SemanticPaint::default();
             }
         }
         project_common(
@@ -1434,16 +1837,19 @@ mod tests {
             );
             let control = SegmentedControl::new().size(size).wrap(false);
             assert_eq!(
-                control.style.control_height,
+                control.style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Exact(size))
             );
             // Wrapping (the default) floors the height at the same step.
             assert_eq!(
-                SegmentedControl::new().size(size).style.control_height,
+                SegmentedControl::new()
+                    .size(size)
+                    .style
+                    .control_height_step(),
                 Some(nana_ui_core::ControlHeight::Min(size))
             );
             assert_eq!(
-                control.style.shape,
+                control.style.shape_role(),
                 Some(nana_ui_core::ShapeRole::Segmented)
             );
             assert_eq!(control.style.layout.border_width, Some(1.0));
@@ -1458,7 +1864,7 @@ mod tests {
         assert_eq!(tabs.size, ControlSize::Small);
         assert_eq!(tabs.style.layout.border_width, Some(0.0));
         assert_eq!(tabs.style.layout.gap, Some(LengthSpec::Px(4.0)));
-        assert!(tabs.style.background.is_none());
+        assert!(tabs.style.background_role().is_none());
         assert_eq!(tabs.node_kind(), NodeKind::Element { tag: "tabs".into() });
 
         let option = SegmentedOption::new("Preview").surface(
@@ -1467,7 +1873,7 @@ mod tests {
             false,
         );
         assert_eq!(
-            option.style.control_height,
+            option.style.control_height_step(),
             Some(nana_ui_core::ControlHeight::Exact(ControlSize::Small))
         );
         assert_eq!(option.node_kind(), NodeKind::Element { tag: "tab".into() });
@@ -1521,7 +1927,7 @@ mod tests {
         assert_eq!(group.style.layout.direction, Some(FlexDirection::Column));
         assert_eq!(group.style.layout.height, Some(LengthSpec::Shrink));
         assert_eq!(group.style.layout.border_width, Some(0.0));
-        assert!(group.style.background.is_none());
+        assert!(group.style.background_role().is_none());
 
         for size in [ControlSize::Small, ControlSize::Medium, ControlSize::Large] {
             let option =
@@ -1532,7 +1938,7 @@ mod tests {
                 Some(LengthSpec::Px(nana_ui_core::RADIO_ROW_INSET))
             );
             assert_eq!(
-                option.style.control_height,
+                option.style.control_height_step(),
                 Some(nana_ui_core::ControlHeight::Exact(size))
             );
             assert_eq!(option.style.layout.justify_content, JustifySpec::Start);

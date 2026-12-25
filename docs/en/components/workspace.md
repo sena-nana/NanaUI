@@ -2,6 +2,20 @@
 
 `Workspace` binds your content to regions. The content is child nodes in the tree. Collapse, size, visibility, and restore go through `nana_ui::runtime::WorkspaceModel` and `WorkspaceMutation`.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["Workspace"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 When you do not need an IDE-style shell, use `List` or `AppShell`.

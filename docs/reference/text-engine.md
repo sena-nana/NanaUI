@@ -10,6 +10,16 @@ Epic #88 要把文本能力从 `cosmic-text` 和 `cryoglyph` 的 fork 上迁走�
 
 #90 是 Phase 1。`nana-text` 自有字体层。它做注册、代际、匹配、变体坐标。以及按覆盖率的 fallback。见「字体层」一节。
 
+```mermaid
+flowchart LR
+  Source["TextSource + TextStyle"] --> Font["字体注册、匹配、回退"]
+  Font --> Shape["分段与 OpenType 整形"]
+  Shape --> Layout["UAX #14 行布局"]
+  Layout --> Handle["TextLayoutStore"]
+  Handle --> Runtime["UiWorld / UiScene"]
+  Runtime --> Painter["SceneWgpuPainter::text"]
+```
+
 #91 是 Phase 2。它做分段、BiDi、HarfRust shaping 和 ShapeRun cache。见「Shaping」一节。
 
 #92 是 Phase 3。它做单行 Label fast path、断行、行内视觉序、行盒度量、对齐、省略号和 layout cache。见「Layout」一节。
@@ -40,7 +50,7 @@ corpus/golden/TX-*.layout.json  签入的基线(Phase 0 由 cosmic 参照引擎�
 
 文件名里的「cosmic reference」说的是**这批 golden 的出处**。不是还在跑的引擎。
 
-产品文本的**测量**走 `crates/nana-ui/src/nana_text.rs`。它现在只是 `NanaTextEngineShaper` 的壳。**绘制**走 `crates/nana-ui/src/scene_paint/text/`。两边问的是 `crates/nana-ui/src/text_engine.rs` 里那一个进程级引擎。
+产品文本的**测量**走 `crates/nana-ui-headless/src/nana_text.rs`。它现在只是 `NanaTextEngineShaper` 的壳。**绘制**走 `crates/nana-ui-renderer/src/scene_paint/text/`。两边问的是 `crates/nana-ui-headless/src/text_engine.rs` 里那一个进程级引擎。
 
 ## nana-text 自己拥有什么，什么留在成熟 crate 上
 
@@ -64,7 +74,7 @@ corpus/golden/TX-*.layout.json  签入的基线(Phase 0 由 cosmic 参照引擎�
 | 系统字体目录扫描、name / OS/2 元数据读取 | **成熟 crate**（`fontdb`，仅 `font/discovery.rs`） | 不用它的 query 和 fallback |
 | 轴、命名实例、彩色表、`cmap` 与字形轮廓/位图 strike 读取 | **成熟 crate**（`skrifa`，仅 `font/face.rs`） | 与 Phase 2 的 `harfrust` 0.12 同一条 `read-fonts` 线 |
 | 字形落位（`TextLayout::glyph_placements`）、栅格键、CPU 字形栅格化（`raster` 特性） | **nana-text**（`layout/placement.rs`、`raster` 模块） | 画字的人都要走同一遍笔位置与取整，栅格要用排版时那份字体实例；见「字形落位与 CPU 栅格」一节 |
-| glyph IR、raster cache、atlas 策略与生命周期、上传、text pipeline | **SceneWgpuPainter::text**（`nana-ui` 的 `scene_paint/text/`） | #97：renderer 侧的合同，见下节；不属于 `nana-text`，因为它是 device 状态 |
+| glyph IR、raster cache、atlas 策略与生命周期、上传、text pipeline | **SceneWgpuPainter::text**（`nana-ui-renderer` 的 `scene_paint/text/`） | #97：renderer 侧的合同，见下节；不属于 `nana-text`，因为它是 device 状态 |
 | 字形轮廓栅格化与彩色位图 strike 解码 | **成熟 crate**（`zeno` + `png`，只在 `nana-text` 的 `raster/outline.rs` 后面） | #97 非目标明确写了不重写路径栅格器；轮廓缩放由 `skrifa` 在 `font/face.rs` 完成，替代过去的 `swash` |
 | 矩形打包 | **成熟 crate**（`etagere`，只在 `scene_paint/text/atlas.rs` 后面） | 同上；Nana 拥有的是 atlas 策略，不是打包算法 |
 
@@ -382,7 +392,7 @@ family。名字解析不到 face 就跳过。hermetic 测试一律从 `FallbackP
   分别落到 Segoe UI / Microsoft YaHei UI / Malgun Gothic / Segoe UI Emoji。无 `Missing`。
   冷启动（读盘）约 110–140 ms。热路径约 40 µs。
 
-产品路径从 #99 起就接在这一层上：`crates/nana-ui/src/text_engine.rs` 持有进程唯一的
+产品路径从 #99 起就接在这一层上：`crates/nana-ui-headless/src/text_engine.rs` 持有进程唯一的
 `FontSystem`。`@font-face`、`local()` 别名和 `sans-serif` 覆盖都落在它上面。画笔的栅格器也
 按它签发的 `FontId` 取字体数据。
 
@@ -1173,7 +1183,7 @@ locale 作用域有三层：
 - `{name}`：参数原样（文字照写，数字按 locale 写，日期时间用中等长度）；
 - `{name, number}`、`{name, number, integer}`、`{name, number, percent}`、`{name, number, currency}`；
 - `{name, date}`、`{name, time}`、`{name, datetime}`，可加 `short` / `medium` / `long` / `full`；
-- `{name, plural, offset:1 =0 {..} one {..} other {..}}`、`{name, selectordinal, ..}`，`#` 是减去 offset 的数；
+- `{name, plural,  =0 {..} one {..} other {..}}`、`{name, selectordinal,..}`，`#` 是减去 offset 的数；
 - `{name, select, a {..} other {..}}`；
 - `''` 是撇号；撇号后面紧跟 `{`、`}`、`#` 时，引到下一个单独的撇号为止。
 
@@ -1216,7 +1226,7 @@ locale 作用域有三层：
 
 各层的写法：
 - Rust：`Text::localized`，视图里的 `t(...)`，以及 `El::locale(...)` 声明子树的 locale 作用域
-  （见 [响应式视图](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md)）。
+  （见 [响应式视图](/reference/reactive-view)）。
 - `.vue` 编译成 Rust 视图和 `view!`：`<T id="files" :count="n" />`，以及元素上的 `locale="ar"`。
 
 `lang` 一直只管塑形语言；消息、格式和方向跟 locale 走。
@@ -1311,7 +1321,7 @@ text_layouts_reused          解析后句柄不变的节点
 
 ### 测试
 
-`crates/nana-ui-scene/tests/retained_text_node.rs` 全部走 `RuntimeDocument::flush`：
+`crates/nana-ui/tests/scene_contracts/retained_text_node.rs` 全部走 `RuntimeDocument::flush`：
 标签保留的 layout 与度量同源且进入场景、只改对齐 / 只改 line-clamp 也重排保留的 layout、非 Text
 元素清空文本释放 layout、宿主不再提供引擎时全部释放、语言变化让组件文本在引擎宿主下重测、移动全部标签但不改尺寸的帧里每个标签都是候选且零文本
 工作、句柄不变、同约束重新解析拿回同一份 layout 时句柄复用、颜色 / 语义前景 / opacity /
@@ -1463,7 +1473,7 @@ caret_geometry_queries          对保留几何的 caret 查询
 editor_text_bytes_compared      同步几何时为确认文本未变而逐字节比较的字节数（#182；有印记时为 0）
 ```
 
-结构门禁（`crates/nana-text/tests/editable_text.rs`）：caret blink 反复查询 caret 时引擎
+结构门禁（`crates/nana-text/tests/text_contracts/editable_text.rs`）：caret blink 反复查询 caret 时引擎
 `shape_cache_misses` / `shape_cache_hits` / `layout_created` 全不变。selection-only 的一串移动同样不变。
 
 ### Runtime 接入与分阶段门
@@ -1473,7 +1483,7 @@ editor_text_bytes_compared      同步几何时为确认文本未变而逐字节
 | 1. 内部 fixture | `EditSession` + `EditorGeometry` 覆盖 Latin 输入删除、拼音组字提交、日文目标段、韩文字母组字、emoji / 肤色修饰删除、组合记号移动、连字内 caret、阿拉伯混排视觉移动 / affinity / 选区、换行多行选区、点击与拖选、组字中失焦、取消组字、剪贴板 |
 | 2–4. TextInput / TextArea / 编辑器 | **语义委托 `nana-text`**：grapheme / word / 行导航、选区合法性、IME 删除周边（组字中保留 preedit 替换的选区）与宿主上报的 surrounding text 窗口（`clip_ime_surrounding`：放得下的选区完整上报，预算两侧互补）都走 `nana-text` 的规则；**存储是 `EditSession`**（#182，见「编辑器的存储：EditSession」）：Runtime 的 `SetTextInput` / `SetTextSelection` / `ReplaceTextSelection` / `SetIme` 都落在会话上，编辑计数直接取自会话（随下一趟文本 pass 上报）。**几何按宿主分阶段**：`NanaTextEngineShaper`（能绘制 retained layout 的引擎宿主）为每个编辑器节点保留一份 `EditorGeometry`，`text_position` / `text_caret_position` / `text_highlights` / 新增的 `TextShaper::text_hit_at_point` 与编辑器度量都由它回答；上下移动与翻页在支持点命中的宿主上用「caret 位置 + 末行位置 + 一次点命中」解析（目标 y 取相邻行内侧 0.5px，行高不同也不跳行），不再对位置探针二分。几何按节点保留：同一份文本快照的探针批次（`with_text_probes`）只同步一次；批次外的单个探针（上下移动、左右视觉移动、点击、每趟度量）凭文本的**印记**（`TextStamp`）确认几何仍是这份文本，一个字节都不比较（`EditorGeometry::sync_stamped`；没有印记的匿名文本才退回逐段比较，`editor_text_bytes_compared` 记下比较了多少）；探针一律按 presentation 的约束提问（`text_input_presentation_constraints`）——问别的约束等于在问编辑器没有被绘制的那份几何，保留几何的宿主还会为一个节点摆两份布局；编辑器的 shape 不经过 Runtime 的内容寻址 layout cache（`retains_measurement`）；`TextShaper::horizontal_offset` 按单行独立排版，不碰编辑器几何；#99 之后产品 `NanaTextShaper` 就是 `NanaTextEngineShaper` 的壳，测量与绘制同源，编辑器几何因此也走这条路 |
 
-引擎宿主的保证（`crates/nana-ui-scene/tests/editable_text_node.rs`。走 `RuntimeDocument::flush`）：
+引擎宿主的保证（`crates/nana-ui/tests/scene_contracts/editable_text_node.rs`。走 `RuntimeDocument::flush`）：
 caret / 选区移动整帧 `layouts_created == 0` 且引擎 shape miss 不变。在 30 段 TextArea 中间打一个字只新建
 1 个 layout（`paragraphs_relayout_from_edit == 1`）。每次 preedit 更新只新建 1 个 layout。preedit 不计
 `editable_mutations`。点击经 `text_hit_at_point` 命中且不排版。软换行行尾（`"中" * 120`）行内点一次、下一行行首点一次拿到同一个偏移。caret 分别画在两行上。
@@ -1583,7 +1593,7 @@ world 镜像、`TextChanged`、presentation 三处）。现在剩下编辑本身
 
 ## 富文本 span
 
-应用把一段带样式的文本交给普通文本节点：`MutationQueue::set_rich_text(id, RichText)`，或者用 [`RichTextView`](https://github.com/sena-nana/NanaUI/blob/main/docs/components/rich-text-view.md) 组件。值是 `nana_ui_core::RichText`，由应用持有：一个 `Arc<str>` 加一份 `Arc<AttributedRanges<RichSpanStyle>>`，克隆是两次引用计数。框架不在应用背后改它。
+应用把一段带样式的文本交给普通文本节点：`MutationQueue::set_rich_text(id, RichText)`，或者用 [`RichTextView`](/components/rich-text-view) 组件。值是 `nana_ui_core::RichText`，由应用持有：一个 `Arc<str>` 加一份 `Arc<AttributedRanges<RichSpanStyle>>`，克隆是两次引用计数。框架不在应用背后改它。
 
 ```text
 RichText（应用持有）
@@ -1683,7 +1693,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
 | `Tag { label, kind }` | 药丸底色（按 `kind` 取固定色板）画在字形下，标签字形用浅色墨水 | 标签文字的宽度加内边距 |
 | `Label { label, style }` | 同 `Tag`，底色、墨水、圆角由 `RichLabelStyle` 给；`style.icon` 有图时，文字前留一个正方形，按 cover 画进去（`icon_round` 裁成圆） | 标签文字加内边距，再加图标方块 |
 
-`Tag` 和 `Label` 的尺寸来自对象标签（`ObjectLabel { offset, text, scale, weight, color, icon }`）：标签按周围文字 `scale` 倍字号（`Tag` 为 `LABEL_SCALE` 0.62）单独塑形，`label_box` 把宽度、内边距和图标方块算成对象的盒子；`PlacedLabel` 记下药丸的 `rect`、摆好的 `runs`、图标方块 `icon` 和墨水 `color`。图标与墨水进 layout key（`ObjectLabel::layout_bits`），只换颜色也是另一份布局。对象的标签文字或样式变了，`classify_rich_change` 记为 `CONSTRAINT`，源会重建。药丸和图标与标签字形一样跟着对象那个字素的揭示与特效走。
+`Tag` 和 `Label` 的尺寸来自对象标签（`ObjectLabel { offset, text, scale, weight, color, icon, padding_em, gap_em }`）：标签按周围文字 `scale` 倍字号（`Tag` 为 `LABEL_SCALE` 0.62）单独塑形，`label_box` 把宽度、内边距和图标方块算成对象的盒子；`PlacedLabel` 记下药丸的 `rect`、摆好的 `runs`、图标方块 `icon` 和墨水 `color`。图标与墨水进 layout key（`ObjectLabel::layout_bits`），只换颜色也是另一份布局；`padding_em`（默认 `LABEL_PADDING_EM`）和 `gap_em`（默认 `LABEL_GAP_EM`）也进 key，单位是标签字号的 em。标签的 `underline` 只影响绘制：Scene 按标签自身 run metrics 的位置与粗细，把它画在药丸所在的层。对象的标签文字或样式变了，`classify_rich_change` 记为 `CONSTRAINT`，源会重建。药丸和图标与标签字形一样跟着对象那个字素的揭示与特效走。
 
 `RichTextBuilder::object` / `styled_object`、`RichText::insert_object` / `set_object` 维护它们；`replace_range` 删掉对象的字符就删掉对象。`TextNodeState::source_for` 把 `RichObject::line_box()` 交给 `TextSource::set_objects`。`classify_rich_change` 里，同位置的对象换了盒子、流向或 `fit_width` 是 `CONSTRAINT`（只重排），换了内容是 `PAINT`（只重绘）；插入、删除对象改了文本，是 `CONTENT`。场景按文本顺序给每个对象发一个图元，槽位在 `TEXT_INLINE_OBJECTS` 命名空间里，跟着节点的变换、裁剪、透明度和文档顺序走。
 
@@ -1702,7 +1712,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
 
 应用一侧是 `RichText` 的注音表：`RichTextBuilder::ruby(base, annotation)` / `styled_ruby`，`RichText::set_ruby(range, text)` 替换它碰到的注音，`clear_ruby(range)` 删掉，`ruby_at(offset)` 查。`slice` 只带走整条落在范围里的注音，`replace_with` 把它们贴回去。`source_for` 把表交给 `TextSource::set_rubies`；`classify_rich_change` 里注音变了是 `SHAPE_STYLE`。编辑器的 `RichEditCommand::SetRuby(Some(text))` 给选区加注音，`SetRuby(None)` 删掉选区碰到的注音，都可以撤销。
 
-测试：`nana-text` `tests/ruby.rs`（居中在基字上方且行长高、宽注音撑开基字并顺移后文、基字内不断行、编辑平移和丢弃、竖排丢弃）；`nana-ui-core` `rich_text::tests`；`nana-ui-scene` `tests/rich_text_editor.rs`（编辑器加的注音，编辑器和展示框断行逐位相同，可撤销）；`nana-ui` `scene_paint::text`（注音字形画在基字上方，比基字小）。
+测试：`nana-text` `tests/ruby.rs`（居中在基字上方且行长高、宽注音撑开基字并顺移后文、基字内不断行、编辑平移和丢弃、竖排丢弃）；`nana-ui-core` `rich_text::tests`；`nana-ui-scene` `tests/rich_text_editor.rs`（编辑器加的注音，编辑器和展示框断行逐位相同，可撤销）；`nana-ui-renderer` `scene_paint::text`（注音字形画在基字上方，比基字小）。
 
 ### 着重号
 
@@ -1718,7 +1728,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
 
 应用一侧：节点样式是 `LayoutStyle.text_emphasis_style` / `text_emphasis_position` / `text_emphasis_color`，三者都继承；富文本 span 用 `RichSpanStyle::emphasis(style)`、`emphasis_position(pos)`（`RichEmphasisStyle`，span 上写 `TextEmphasisStyle::None` 能关掉节点给的记号）和 `emphasis_color(color)`（在 paint 层）。`source_for` 把 span 叠在节点值上合成 `EmphasisSpan` 表。失效分级：样式或位置变了是 `CONSTRAINT`（重新布局，不重新塑形），只改颜色是 `PAINT`（不塑形、不布局，只换画笔指纹）。
 
-测试：`nana-text` `tests/emphasis.rs`（上方长高且基线下移、下方长高基线不动、跳过标点和空白、字符串记号只取首字素且为半字号、大字号 span 记号更大、换位置不重新塑形、注音上的记号站在注音上、编辑跟随、竖排丢弃）；`nana-ui-css` `css_paint` 的 `text_emphasis_*`；`nana-ui-runtime` `text_node`（`emphasis_relays_out_and_its_colour_only_repaints`）；`nana-ui-scene` `tests/rich_text_spans.rs`（改颜色不塑形不布局，CSS 着重号让行长高、换位置只重新布局）；`nana-ui` `scene_paint::text`（记号画在字上方或下方，比字小）；component-gallery 快照 `component-migration/text` 的 `emphasis` 状态（中文在下、日文在上）。
+测试：`nana-text` `tests/emphasis.rs`（上方长高且基线下移、下方长高基线不动、跳过标点和空白、字符串记号只取首字素且为半字号、大字号 span 记号更大、换位置不重新塑形、注音上的记号站在注音上、编辑跟随、竖排丢弃）；`nana-ui-css` `css_paint` 的 `text_emphasis_*`；`nana-ui-runtime` `text_node`（`emphasis_relays_out_and_its_colour_only_repaints`）；`nana-ui-scene` `tests/rich_text_spans.rs`（改颜色不塑形不布局，CSS 着重号让行长高、换位置只重新布局）；`nana-ui-renderer` `scene_paint::text`（记号画在字上方或下方，比字小）；component-gallery 快照 `component-migration/text` 的 `emphasis` 状态（中文在下、日文在上）。
 
 ### 富文本编辑器
 
@@ -1745,7 +1755,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
 - **方向。** 波浪、跳跃和入场的上升走行的横截方向，朝行上（line-over）一侧：`horizontal-tb` 是页面的上方，`vertical-rl` 与 `vertical-lr` 都是右方（CSS Writing Modes §6.4；竖排里横躺的字顺时针转 90°，字头同样朝右）。页面位移 `(0, dy)` 在竖排里成为 `(-dy, 0)`，所以一列字不会时密时疏、入场也不会撞向前一个字。书写方向取自节点自己的计算样式：场景抽取时写进 `SceneGlyphPresentation::writing_mode`，打包进字表表头第 11 个字（`glyph_over`），CPU 侧走 `evaluate_glyph_chain_in` / `SceneGlyphPresentation::sample`。调用方不用另外传参；`evaluate_glyph` / `evaluate_glyph_chain` 仍是横排的答案。抖动、彩虹、呼吸、闪烁和 pop 的缩放没有方向，不变。
 - **出帧。** 场景记录每个呈现中的节点到什么时候还在动：循环特效一直动，揭示到最后一个字入场结束为止。`compositor_needs_tick` 据此请求帧；揭示播完就回到按需出帧。画笔在有活动呈现时不复用上一帧的 dest。
 
-测试：`nana-ui-core` `motion::glyph::tests`（揭示、上限、确定性、波峰、竖排的横截位移）；`nana-ui-scene` `tests/glyph_presentation.rs`（揭示不做文本工作、只在播放期间要帧、循环特效持续、清除后停止、贴纸按自己的字素揭示、竖排贴纸向右起伏）；`nana-ui` `scene_paint::text`（着色器把字放到 CPU 求值器给的位置：波峰位移、未揭示不画、pop 的缩放、竖排的波浪/跳跃/上升走横向；表头带书写方向；60 帧活动呈现不重建、不上传任何字形或实例）。
+测试：`nana-ui-core` `motion::glyph::tests`（揭示、上限、确定性、波峰、竖排的横截位移）；`nana-ui-scene` `tests/glyph_presentation.rs`（揭示不做文本工作、只在播放期间要帧、循环特效持续、清除后停止、贴纸按自己的字素揭示、竖排贴纸向右起伏）；`nana-ui-renderer` `scene_paint::text`（着色器把字放到 CPU 求值器给的位置：波峰位移、未揭示不画、pop 的缩放、竖排的波浪/跳跃/上升走横向；表头带书写方向；60 帧活动呈现不重建、不上传任何字形或实例）。
 
 ### 字体的装饰线度量
 
@@ -1765,7 +1775,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
 - `nana-text` `tests/block_objects.rs`：块对象独占一行且源字节不变，各种换行组合下不多出空行；块边界是 `Wrap`，边界字节在两行各有光标；`fit_width` 等比缩小并且命中、光标、选区都读缩小后的盒子，不放大、无预算不缩；行内可缩放对象随文字换行；可得空间扣掉包络间距；`min-content` 不计可缩放对象、`max-content` 计它的原宽；改放置只重排不重塑形，同 revision 不同放置不共用布局；放置随编辑平移、随对象删除；折叠换行的源保留放置；旧序列化数据没有放置也能读。
 - `nana-text` `tests/object_labels.rs`：标签对象占标签的宽度并把 run 摆进去；图标标签在文字前留出正方形、对象随之变宽、墨水进 `PlacedLabel`；标签按自己的 `scale` 和字重塑形。
 - `nana-ui-scene` `tests/rich_text_spans.rs`：带头像的 `Label` 占行宽，画出一个药丸和药丸里的方形图片，名字变长重排变宽；贴纸占行宽并画成图片；可缩放的块图片在 400px 列里独占一行、缩到列宽且保持比例；flex 行里可缩放图片让节点收窄到行宽，不可缩放的撑住原宽；改贴纸尺寸只重排不重塑形；纹理对象走宿主纹理渲染器；chip 不占宽度、展示框不画它；只改绘制层时 `text_nodes_shaped == 0` 且保留的 layout 句柄不变；只改特效索引时整帧空闲；大字号 span 撑高行盒；描边、阴影、装饰线进场景且不再出整框 `Stroke`；CSS 是 span 的底。
-- `nana-ui` `scene_paint::text`：改描边重建实例不重排、改色不新栅格化；带模糊阴影的稳态帧不栅格化、不上传；实例按画序排在一个 entry 里；带大字号 span 的段落从 Runtime 句柄画出；描边位图比填充宽且同心；模糊守恒覆盖率。
+- `nana-ui-renderer` `scene_paint::text`：改描边重建实例不重排、改色不新栅格化；带模糊阴影的稳态帧不栅格化、不上传；实例按画序排在一个 entry 里；带大字号 span 的段落从 Runtime 句柄画出；描边位图比填充宽且同心；模糊守恒覆盖率。
 
 ### 这一阶段没做的
 
@@ -1782,7 +1792,7 @@ entry 的颜色指纹把 span 颜色和 `rich.revision` 合在一起：改描边
   那篇写于 constraint-only 门禁之前。2026-09-22 的收口报告见
   [text-cutover-2026-09-22](https://github.com/sena-nana/NanaUI/tree/docs-archive/archive/docs-notes/performance-data/text-cutover-2026-09-22/README.md)（五道门禁。含新增的
   `gpu-scene-text-constraint-resize`）。
-- **第三方与许可证**：[third-party.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/third-party.md)。release 依赖图（全平台 normal + build 边）
+- **第三方与许可证**：[third-party.md](/reference/third-party)。release 依赖图（全平台 normal + build 边）
   586 个外部 crate 全是宽松许可证。`cryoglyph` 与 `cosmic-text` 都不在 `Cargo.lock` 里。
   照抄的片段（`SubpixelBin::split`、DirectWrite 覆盖率校正）已就地署名。
 - **依赖门禁**：`check-engine-boundary.py` 禁止任何工作区成员有通向 cosmic-text / cryoglyph /
@@ -1799,7 +1809,7 @@ cutover 之后仍有几条路径不经过 `nana-text` 量字。或者量了但�
 | 单字符快路径（`NanaTextEngineShaper::shape_cached`） | 见过的字符直接返回缓存 advance、`ascent: None`：同一个 “A” 冷缓存 ascent 13.57、热缓存退回 0.8em 基线 | 删除。引擎自己的 layout cache 已经回答重复字符串；`GlyphCache` 只剩不带引擎的测试 shaper 用 |
 | `RuntimeLayoutEngine::layout_style_tree`（css-parity） | 写死 `MeasureTextShaper` | 调用方传 shaper |
 
-行为测试在 `crates/nana-ui/tests/rich_text_measurement.rs` 与 `nana_text.rs` 的
+行为测试在 `crates/nana-ui/tests/ui_contracts/rich_text_measurement.rs` 与 `nana_text.rs` 的
 `a_measurement_does_not_depend_on_what_was_measured_before`。各自在旧实现上 A/B 过（旧实现分别
 报 134.7 vs 121.0 px、ascent `None`）。
 
@@ -1831,7 +1841,7 @@ cutover 之后仍有几条路径不经过 `nana-text` 量字。或者量了但�
 ## SceneWgpuPainter::text（Phase 6，#97）
 
 绘制这一半从 cryoglyph 换成了 NanaUI 自己的子系统。目录是
-`crates/nana-ui/src/scene_paint/text/`：
+`crates/nana-ui-renderer/src/scene_paint/text/`：
 
 ```text
 已塑形的段落
@@ -1954,7 +1964,7 @@ arena 与 raster cache 都随旧 painter 一起走。画文本所需的一切都
 Runtime 保留、随场景下发的那一份。face 在进程级引擎里。`bump_surface_generation` 只改场景
 代际、不触发 extract。所以新 device 的第一帧把用到的字形各栅格化、上传一次。**不排版、不塑形**。
 
-`crates/nana-ui/tests/text_device_recreation.rs` 钉住这一条：同一份场景在 device A 上画完、
+`crates/nana-ui/tests/ui_gpu/text_device_recreation.rs` 钉住这一条：同一份场景在 device A 上画完、
 `destroy()` 掉 A。在新建的 device B 上用新 painter 再画。`text_retained_layouts_drawn` 等于
 段落数。画笔自己的段落缓存 0 命中 0 未命中。栅格化与上传次数与第一台 device 相同。读回的像素
 逐字节相同。接着同一个 painter 换到 2× 再画。画的仍是那几份保留 layout。只多了新尺寸的栅格化。
@@ -2160,7 +2170,7 @@ run 行号同理是**每个 entry 一个固定槽**。不是画序下标。一�
 字形（`two_paints_of_one_target_before_one_submit_each_draw_their_own_text`）。这只管字形：
 run 表、presentation 表和投影仍然直接 `write_buffer`。两次画之间位置、颜色或尺寸变了的话。
 第一次画用的是第二次的值。现有宿主都是一次画一次提交（多窗口是不同 target）。所以没有把
-这两张表也挪进 ring。代价是只写一小块的帧也多一条拷贝命令：`static` 指令数多约 1%。换成持续映射、直接写进 GPU 读的缓冲的方案测过，没有做：这条路径在真实场景里不到 CPU 的 1%（[GPU](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md) §7）。
+这两张表也挪进 ring。代价是只写一小块的帧也多一条拷贝命令：`static` 指令数多约 1%。换成持续映射、直接写进 GPU 读的缓冲的方案测过，没有做：这条路径在真实场景里不到 CPU 的 1%（[GPU](/reference/gpu) §7）。
 
 一帧要写的超过 256 KiB（长列表的第一帧、整 arena 整理）不进 ring。而是临时建缓冲、拷完即弃。
 ring 不跟着长大。instance 与索引**各用一块**：一帧里每个槽最多写一次。所以每块都不大于它要
@@ -2174,7 +2184,7 @@ staging 拿不到（设备已丢失而宿主还没察觉。或显存不足）时
 （`tests/text_lost_device.rs`）。
 
 因为块和区间是在宿主的 encoder 里拷进去的。**这个 encoder 必须提交**。丢掉它。GPU 上的
-缓冲就落后于 arena 与画序的账本（契约写在 `SceneWgpuPainter::paint` 和 [GPU](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md)）。
+缓冲就落后于 arena 与画序的账本（契约写在 `SceneWgpuPainter::paint` 和 [GPU](/reference/gpu)）。
 
 缓冲区换掉时。wgpu 自己保证旧的活到引用它的命令完成为止。这一侧要保证的是**没有句柄还
 指着旧布局**。那是 arena 代际和 `GlyphAtlasEntryId` 的代际两道闸。

@@ -4,7 +4,9 @@ use std::sync::Arc;
 use component_gallery::{
     GalleryContextMenuEvent, GalleryMessage, GallerySection, GalleryState, SurfaceView,
 };
-use nana_ui::runtime::view::{AnyView, IntoView, entity_ref, widget, with_refs};
+use nana_ui::runtime::view::{
+    AnyView, AppShellElExt, AppTitleBarSlotsElExt, IntoView, entity_ref, widget, with_refs,
+};
 use nana_ui::runtime::{
     AppShell, AppTitleBar, AppTitleBarControls, Button as RuntimeButton, Card as RuntimeCard,
     Checkbox as RuntimeCheckbox, CommandPaletteEvent, ControlSize, Dock as RuntimeDock, DockAxis,
@@ -17,8 +19,8 @@ use nana_ui::runtime::{
     TextInput as RuntimeTextInput, TextVerticalAlignment,
 };
 use nana_ui::{
-    ButtonKind, Icon, LogicalPoint, LogicalRect, NanaTextShaper, SettingsTabId, ThemeAppearance,
-    WindowChrome, WorkspaceAction,
+    ButtonKind, Icon, Icons, LogicalPoint, LogicalRect, NanaTextShaper, SettingsTabId,
+    ThemeAppearance, WindowChrome, WorkspaceAction,
 };
 use nana_ui_core::{LayoutStyle, LengthSpec, SemanticColorRole, type_scale};
 use nana_ui_platform::{InputPayload, PointerInput, PointerPhase};
@@ -552,6 +554,8 @@ fn migration_runtime_document(
 ) -> Result<(RuntimeDocument, Vec<MigrationLayoutMessage>), Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(2).expect("migration fixture document ID is non-zero");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let mut root_style = NodeStyle::default();
     {
@@ -576,18 +580,22 @@ fn migration_runtime_document(
                 widget(RuntimeList::new().style(root_style))
                     .key("root")
                     .children((
-                        widget(RuntimeText::new("Migration fixture").style(NodeStyle {
-                            foreground: Some(SemanticColorRole::Text),
-                            layout: Arc::new(LayoutStyle {
-                                font_size: Some(20.0),
-                                font_weight: Some(400),
-                                width: Some(LengthSpec::Fill),
-                                height: Some(LengthSpec::Px(28.0)),
-                                ..LayoutStyle::default()
-                            }),
-                            text_vertical_alignment: TextVerticalAlignment::Center,
-                            ..NodeStyle::default()
-                        }))
+                        widget(
+                            RuntimeText::new("Migration fixture").style(
+                                NodeStyle {
+                                    layout: Arc::new(LayoutStyle {
+                                        font_size: Some(20.0),
+                                        font_weight: Some(400),
+                                        width: Some(LengthSpec::Fill),
+                                        height: Some(LengthSpec::Px(28.0)),
+                                        ..LayoutStyle::default()
+                                    }),
+                                    text_vertical_alignment: TextVerticalAlignment::Center,
+                                    ..NodeStyle::default()
+                                }
+                                .foreground(SemanticColorRole::Text),
+                            ),
+                        )
                         .key("title")
                         .entity_ref(title),
                         widget(RuntimeTextInput::new("release/issue-7").label("Branch"))
@@ -692,6 +700,8 @@ fn runtime_scene_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(1).expect("snapshot document ID is non-zero");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let slider_component = RuntimeRangeField::new(68.0, 0.0, 100.0, 1.0).label("Volume");
     let rows = [
@@ -716,17 +726,6 @@ fn runtime_scene_document(
             let mut cell_views = Vec::new();
             for (column, value) in values.into_iter().enumerate() {
                 let style = NodeStyle {
-                    foreground: Some(if row_index == 0 {
-                        SemanticColorRole::Muted
-                    } else {
-                        SemanticColorRole::Text
-                    }),
-                    background: Some(if row_index == 0 {
-                        SemanticColorRole::Subtle
-                    } else {
-                        SemanticColorRole::Surface
-                    }),
-                    border: Some(SemanticColorRole::Border),
                     layout: Arc::new(LayoutStyle {
                         padding_left: Some(LengthSpec::Px(10.0)),
                         padding_right: Some(LengthSpec::Px(10.0)),
@@ -736,7 +735,18 @@ fn runtime_scene_document(
                     }),
                     text_vertical_alignment: TextVerticalAlignment::Center,
                     ..NodeStyle::default()
-                };
+                }
+                .foreground(if row_index == 0 {
+                    SemanticColorRole::Muted
+                } else {
+                    SemanticColorRole::Text
+                })
+                .with_background(Some(if row_index == 0 {
+                    SemanticColorRole::Subtle
+                } else {
+                    SemanticColorRole::Surface
+                }))
+                .with_border_role(Some(SemanticColorRole::Border));
                 let cell = entity_ref::<RuntimeTableCell>();
                 cells.push(cell);
                 cell_views.push(
@@ -756,15 +766,19 @@ fn runtime_scene_document(
             );
         }
         let view = (
-            widget(RuntimeText::new("Build queue").style(NodeStyle {
-                foreground: Some(SemanticColorRole::Text),
-                layout: Arc::new(LayoutStyle {
-                    font_size: Some(20.0),
-                    font_weight: Some(600),
-                    ..LayoutStyle::default()
-                }),
-                ..NodeStyle::default()
-            }))
+            widget(
+                RuntimeText::new("Build queue").style(
+                    NodeStyle {
+                        layout: Arc::new(LayoutStyle {
+                            font_size: Some(20.0),
+                            font_weight: Some(600),
+                            ..LayoutStyle::default()
+                        }),
+                        ..NodeStyle::default()
+                    }
+                    .foreground(SemanticColorRole::Text),
+                ),
+            )
             .key("title")
             .entity_ref(title),
             widget(RuntimeTextInput::new("release/issue-7").label("Branch"))
@@ -793,16 +807,18 @@ fn runtime_scene_document(
             widget(
                 RuntimeScrollView::new(ScrollAxes::Vertical)
                     .label("Activity")
-                    .style(NodeStyle {
-                        background: Some(SemanticColorRole::Surface),
-                        border: Some(SemanticColorRole::Border),
-                        layout: Arc::new(LayoutStyle {
-                            border_width: Some(1.0),
-                            border_radius: Some(6.0),
-                            ..LayoutStyle::default()
-                        }),
-                        ..NodeStyle::default()
-                    }),
+                    .style(
+                        NodeStyle {
+                            layout: Arc::new(LayoutStyle {
+                                border_width: Some(1.0),
+                                border_radius: Some(6.0),
+                                ..LayoutStyle::default()
+                            }),
+                            ..NodeStyle::default()
+                        }
+                        .with_background(Some(SemanticColorRole::Surface))
+                        .with_border_role(Some(SemanticColorRole::Border)),
+                    ),
             )
             .key("activity")
             .entity_ref(activity)
@@ -821,7 +837,7 @@ fn runtime_scene_document(
                 .key("card")
                 .entity_ref(card)
                 .children((
-                    widget(RuntimeIconButton::new(nana_ui::Icon::Add, "Add source"))
+                    widget(RuntimeIconButton::new(nana_ui::Icons::Add, "Add source"))
                         .key("add-source")
                         .entity_ref(add_source),
                     widget(
@@ -1113,6 +1129,8 @@ fn titlebar_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(3).expect("titlebar document");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let native = !chrome.uses_custom_controls();
     document.context_mut().mount_view_root(document_id, || {
@@ -1179,6 +1197,8 @@ fn dock_window_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(4).expect("dock window document");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     // Tab chrome only: pane text overlaps titles at this fixture size.
     let dock = RuntimeDock::new(root)
@@ -1243,6 +1263,8 @@ fn dock_preview_document(
 ) -> Result<RuntimeDocument, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(5).expect("dock preview document");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     let drop = if outside {
         None
@@ -1272,7 +1294,7 @@ fn dock_preview_document(
         spec = spec.drop_target(target, zone);
     }
     let dock = document.context_mut().create_component(document_id, spec)?;
-    document.context_mut().assemble_dock(dock)?;
+    nana_ui::runtime::Dock::assemble(document.context_mut(), dock)?;
     document.flush(
         LayoutViewport::new(size.width as f32, size.height as f32),
         &mut NanaTextShaper::default(),
@@ -1368,10 +1390,7 @@ fn labeled_text(
     size: f32,
     weight: u16,
 ) -> RuntimeText {
-    let mut style = NodeStyle {
-        foreground: Some(color),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(color);
     let layout = Arc::make_mut(&mut style.layout);
     layout.font_size = Some(size);
     layout.font_weight = Some(weight);
@@ -1395,15 +1414,15 @@ fn title_bar_controls(native: bool) -> AnyView {
     }
     widget(AppTitleBarControls::new(false).native(false))
         .child_slot(
-            widget(window_control(Icon::Minimize, "Minimize")),
+            widget(window_control(Icons::Minimize, "Minimize")),
             AppTitleBarControls::minimize,
         )
         .child_slot(
-            widget(window_control(Icon::Maximize, "Maximize")),
+            widget(window_control(Icons::Maximize, "Maximize")),
             AppTitleBarControls::maximize,
         )
         .child_slot(
-            widget(window_control(Icon::Close, "Close")),
+            widget(window_control(Icons::Close, "Close")),
             AppTitleBarControls::close,
         )
         .into_any()

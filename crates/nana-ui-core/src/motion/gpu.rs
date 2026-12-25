@@ -243,6 +243,9 @@ pub fn pack_value(value: MotionValue) -> MotionGpuValue {
             extra2: [0.0; 4],
             extra3: [0.0; 4],
         },
+        // Tracks are bound in pixels; this is what one shows before its box
+        // has a size.
+        MotionValue::SizedTransform(v) => pack_value(MotionValue::Transform(v.px)),
         MotionValue::Filter(f) => MotionGpuValue {
             kind: MOTION_GPU_KIND_FILTER,
             discrete: 0,

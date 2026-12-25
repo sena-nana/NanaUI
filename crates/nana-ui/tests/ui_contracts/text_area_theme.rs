@@ -1,6 +1,7 @@
 //! Auto-growing composers budget the same themed rows they shape and paint.
+use nana_ui::icons::Icons;
 use nana_ui::{NanaTextShaper, runtime::*};
-use nana_ui_core::{AlignSpec, Icon, LengthSpec, LineHeightSpec, ThemeDefinition};
+use nana_ui_core::{AlignSpec, LengthSpec, LineHeightSpec, ThemeDefinition};
 use std::sync::Arc;
 
 fn frames(document: &mut RuntimeDocument, shaper: &mut NanaTextShaper) {
@@ -42,7 +43,7 @@ fn auto_grow_tracks_themed_rows_and_preserves_draft_selection_and_focus() {
             }
             if footer {
                 let action = cx
-                    .create_detached_component(id, IconButton::new(Icon::Close, "Send"))
+                    .create_detached_component(id, IconButton::new(Icons::Close, "Send"))
                     .unwrap();
                 composer = composer
                     .character_counter(1000)

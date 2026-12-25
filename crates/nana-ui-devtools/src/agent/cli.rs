@@ -157,7 +157,7 @@ pub fn print_gpu_probe() {
 ///
 /// The entry point a consuming product uses so its own dev binary is three
 /// lines and speaks exactly the protocol the framework's binaries speak.
-pub fn runtime_main(document: nana_ui::runtime::RuntimeDocument, args: &Args) -> ExitCode {
+pub fn runtime_main(document: nana_ui_headless::RuntimeDocument, args: &Args) -> ExitCode {
     let mut session = match crate::agent::RuntimeAgentSession::new_scaled(
         document,
         args.width,

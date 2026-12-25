@@ -2,7 +2,7 @@
 
 一棵子树换了位置，只改它根上的一个偏移：布局、命中索引、提取与 Scene、painter、无障碍都把盒子里的东西存在盒子自己的坐标里，绝对位置在读的时候沿参照系链求和得到。一次编辑的代价因此跟真正变了的东西成正比，而不是跟被挪动的节点数成正比。
 
-本文描述现在的规则：每个子系统在平移、改尺寸、改变换时处理谁，哪些情况仍按节点或整棵处理、为什么，代码在哪，以及改动时要守的冷对照。各阶段的基准数字见 [资源预算 · CPU 时间](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-时间)，演进见文末。
+本文描述现在的规则：每个子系统在平移、改尺寸、改变换时处理谁，哪些情况仍按节点或整棵处理、为什么，代码在哪，以及改动时要守的冷对照。各阶段的基准数字见 [资源预算 · CPU 时间](/reference/resource-budgets#cpu-时间)，演进见文末。
 
 ## 1. 原则
 
@@ -130,7 +130,7 @@ abs(child) = abs(frame) + local(child)
 
 发布时（`publish_layout_results`）：
 
-- 结果投影出新几何（`layout_result_projects_new_geometry`：自身盒子、内边距盒、内容盒、基线、溢出、滚动、裁剪、参与方式、自己的片段与部件，）时标 INPUT | RENDER | ACCESSIBILITY；变化超出滚动范围、溢出与基线（`layout_result_reshapes`）时另标 `DirtyMask::RESHAPED`，进 `SystemWork::layout_reshaped`，无障碍据此判断裁剪盒是否还按原来的盒子裁剪。
+- 结果投影出新几何（`layout_result_projects_new_geometry`：自身盒子、内边距盒、内容盒、基线、溢出、滚动、裁剪、参与方式、自己的片段与部件）时标 INPUT | RENDER | ACCESSIBILITY；变化超出滚动范围、溢出与基线（`layout_result_reshapes`）时另标 `DirtyMask::RESHAPED`，进 `SystemWork::layout_reshaped`，无障碍据此判断裁剪盒是否还按原来的盒子裁剪。
 - 子节点只在父级盒子里挪动（固定高度的列里首行加高）时父级的结果不变：结果不记子节点放置，`layout_result_geometry_current` 只核对被覆盖的子节点仍是本节点的、参照系是本节点、盒子仍在 `overflow` 之内，成立就沿用上一份，不重建、不标脏。子节点伸出或缩回时 `overflow` 变，按上一条投影。结果重建了却投影不出自己的新东西时仍**只标 RENDER**：提取给它的记录带着结果，否则 Scene 会一直留着旧的那份。
 
 样式写入时（`restyle`）：只由布局解析的字段里，渲染器会从记录带的样式（`ExtractedNode::source_style`）读的全集由 `record_style_read_differs` 列出：`position`（是否跟随滚动、固定在窗口或吸顶，是否脱离流）；`overflow_x` / `overflow_y`（裁什么、是否滚动、吸顶盒向上找滚动口到哪为止）；`display` 是否为 `Inline`（吸顶盒与滚动口之间的行内盒不作它的包含块）；物理 padding（`padding` 与四边：文字画在盒内何处、绕内容盒变换的支点）；以及吸顶盒（`position: sticky`）自己的 inset（`offset_*`）、margin（`margin` 与四边）和 `logical_edges`（吸在哪、离包含块边缘多远）。写入改了其中一项，就给被写的节点标 RENDER，不论盒子动没动；只标这一个节点，不标子树。非吸顶盒的 inset 与 margin 没有渲染器读——布局已经把它们解析成盒子的位置——所以逐帧写 inset 挪盒子只按移动交回，不重建图元；盒子变成吸顶时 `position` 变了，记录在那一刻带着当前的 inset 与 margin 重新提取。其余只由布局解析的字段（尺寸与约束、gap、对齐、流、网格、书写方向、`anchor`）照旧不标：盒子因此变了尺寸会在发布时另标，只挪了位置按移动沿用记录，没变就什么都不交回，记录里这些字段留着提取时的值。光标与 `inert` 同样不标 RENDER，效果相同的写入（同一布局换一种写法）什么都不标。渲染器（Scene、painter）要从记录里读名单外的布局字段时，必须先把它加进 `record_style_read_differs`，否则读到的可能是上次写入之前的值。测试与 `layout-verify` 构建里，`check_records_kept_unmarked` 把渲染器留着、这次没交回的每条记录与冷提取比对：样式逐字段比，只放行名单外的布局字段、光标、`inert`，以及 `KEPT_RECORD_UNCHECKED` 列出的字段。
@@ -184,7 +184,7 @@ abs(child) = abs(frame) + local(child)
 
 ### 4.4 仍整棵修补的
 
-透视与 3D 上下文下的分支、变换在「交出本地坐标」与「不交」之间切换、`HitEntry::scroll` 与现在的滚动不一致、子节点列表或层叠变了，都走 `patch_hit_subtree`。原因：这些条目的子孙变换里含着它们的变换（透视并不进仿射，3D 上下文要把变换往下传），一变就都变。
+透视与 3D 上下文下的分支、变换在「交出本地坐标」与「不交」之间切换、`HitEntry::scroll` 与现在的滚动不一致、层叠变了，都走 `patch_hit_subtree`。原因：这些条目的子孙变换里含着它们的变换（透视并不进仿射，3D 上下文要把变换往下传），一变就都变。子节点列表变了而自己交给子节点的东西没变时，留下的子条目原样保留、按新列表重新编号，只为新加的子节点（一次至多 8 个）建分支；子条目换了父节点、挂到视口或裁剪父节点上，或新加的更多时，仍重建整枝。
 
 ## 5. 提取与 Scene
 
@@ -198,7 +198,7 @@ abs(child) = abs(frame) + local(child)
 ### 5.2 图元与绘制
 
 - 图元以 `UiScene::record_box` 为 `bounds` 建（本地记录是 `(0, 0, 宽, 高)`，页面记录是提取时的页面盒子），`bounds`、批量矩形、笔画点、`Path` / `Chart` 的 `origin`、图层裁剪、节点自己的裁剪都在节点自己的坐标里；`transform` 是页面上的变换（祖先的变换、滚动、节点自己绕现在位置的变换），不含原点。
-- 节点现在的页面原点按参照系链累加（`placed_origin`，`placement.rs`，记在投影表 `placed_origins` 里，表由位表的 `reads::PLACED` 一行作废；第一次平移之前直接取 `layout`，`placement_live`）。`paint_origin` 是图元落点：本地记录取 `placed_origin`，页面记录取 0。
+- 节点现在的页面原点按参照系链累加（`placed_origin`，`placement.rs`，记在投影表 `placed_origins` 里，过时的行由位表的 `reads::PROJECTION_TABLES` 点名；第一次平移之前直接取 `layout`，`placement_live`）。`paint_origin` 是图元落点：本地记录取 `placed_origin`，页面记录取 0。
 - `draw_primitive`（`attributes.rs`）给出 `SceneDraw { origin, transform, clips }`：几何先加 `origin`，再过 `transform`；`clips` 全在页面上，继承的由 `fold_ancestor` 从祖先现在的页面盒子（`placed_layout`）现算，节点自己的加上 `origin`（缓存在 `placed_clips`）。冷场景走同一个公式。保留投影直接用建图元时记下的原点（`RetainedPrimitive::origin`，调试构建断言与现算相同）；重定基的原点和继承裁剪记在 `DrawAttributes`。
 
 ### 5.3 平移一棵子树
@@ -220,7 +220,7 @@ abs(child) = abs(frame) + local(child)
 
 ## 6. painter
 
-`crates/nana-ui/src/scene_paint/`。painter 对每个图元：
+`crates/nana-ui-renderer/src/scene_paint/`。painter 对每个图元：
 
 1. **先放到原点**：几何加 `SceneDraw::origin`（`placed_bounds`、`place`、笔画点进复用的暂存区、`Path` / `Chart` / 图层蒙版的 `origin`）；
 2. **再变换**：之后与对页面坐标图元完全一样；
@@ -277,8 +277,10 @@ abs(child) = abs(frame) + local(child)
 | `node_space.rs` | `NodeSpace` 的位与派生答案 |
 | `store.rs` | `NodeRecord::space`、`note_node_space`、`space_pins` / `page_bound` 索引、`check_node_spaces` |
 | `layout_result.rs` | `LayoutFrame`、本地 `LayoutResult` |
-| `world.rs` | `layout_box`、`layout_origin`、`record_layout_origin`、`layout_box_from`、`local_widget_paint`、`publish_layout_results`、`layout_result_projects_new_geometry`、`layout_result_reshapes` |
-| `world/mutation.rs` | `write_local_layout`、`reframe_layouts`、`settle_layout_moves`、`mark_transform_kept` |
+| `world.rs` | `layout_result_projects_new_geometry`、`layout_result_reshapes` |
+| `world/layout_boxes.rs` | `layout_box`、`layout_origin`、`record_layout_origin`、`local_widget_paint` |
+| `world/layout_results.rs` | `layout_box_from`、`publish_layout_results` |
+| `world/mutation/mod.rs` | `write_local_layout`、`reframe_layouts`、`settle_layout_moves`、`mark_transform_kept` |
 | `world/extraction.rs` | `extract_nodes_reusing`、`keeps_select_menu`、`check_records_kept_under_moves` |
 | `world/geometry.rs` | `local_select_menu_room`、`local_select_menu_surface` |
 | `world/scroll_bounds.rs` | `ContentBoundsIndex`、`MaxTree` |
@@ -337,8 +339,8 @@ abs(child) = abs(frame) + local(child)
 | `text_effects.rs`、`text_primitives.rs` | 文字效果与字形呈现；span 背景、编辑器标记、行内对象 |
 | `visual_quads.rs` | 方块、图片、对比环、焦点环、描边与批量图元 |
 | `presentation.rs` | 行内对象动画与图表 / 字形呈现是否在播 |
-| `custom_paint.rs` | `Painter` 录制转成图元 |
-| `composition.rs`、`compositor.rs`、`sticky.rs` | 合成投影、合成层、粘性 |
+| `custom_paint/mod.rs` | `Painter` 录制转成图元 |
+| `composition.rs`、`compositor/mod.rs`、`sticky.rs` | 合成投影、合成层、粘性 |
 
 ## 9. 校验与测试
 
@@ -357,7 +359,7 @@ abs(child) = abs(frame) + local(child)
 | `check_records_kept_under_moves` | 测试、`layout-verify`（1 024 个节点以内） | 本批里盒子相对渲染器所持记录变了的节点，它下面没重新提取的记录逐个冷提取比对 |
 | `geometry_read_page` 断言 | 调试 | 本地推导的组件几何没读页面 |
 | `audit_moved_primitives` | 调试（512 个节点以内） | 每个带平移的 delta 之后克隆、全部重建，比对平移根及其下面的图元、放置原点、纯平移变换、裁剪矩形 |
-| `audit_retained_projection` | 调试 | 保留投影与现算一致；剔除索引被平移过时比 `placed_mismatch`（叶子加上欠着的平移，按盒子量级数 ulp，`bounds_match`），并查内部节点罩住子节点 |
+| `audit_retained_projection` | 调试 | 保留投影与现算一致，过时的表就地补算后也与现算一致；剔除索引被平移过时比 `placed_mismatch`（叶子加上欠着的平移，按盒子量级数 ulp，`bounds_match`），并查内部节点罩住子节点 |
 | `check_kept_accessibility` | 测试、`layout-verify`（4 096 个节点以内） | 没投影的节点逐个与冷投影比对（`ShippedAccessibility` 记下交出过的） |
 | `check_moved_pins` | 测试、`layout-verify` | 从钉子找出的节点与子树，与按旧规则整棵走的结果相同；钉住的盒子都在索引里 |
 | `check_offset_bounds` | 测试、`layout-verify` | 按偏移放置的盒子四角过父节点空间的映射，落在布局盒四角过整条变换链的位置上 |
@@ -368,15 +370,15 @@ abs(child) = abs(frame) + local(child)
 
 孪生页测试每帧把增量世界与只做全量重建的孪生页逐位比对：
 
-- `crates/nana-ui-scene/tests/moved_extraction.rs`：平移、同帧改颜色 / 文字 / 主题，记录与冷提取、图元与冷场景逐位比；`moved_controls_that_read_little_of_the_page_keep_what_they_built`、`an_open_select_moved_keeps_its_menu_until_it_flips`、`a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene`。
-- `crates/nana-ui-scene/tests/turned_container.rs`：容器连续改转角、缩放、原点，夹着平移、滚动、插入；命中网格、无障碍树、场景与孪生页比；`rows_moved_under_a_turn_with_a_popover_open_keep_a_cold_projection`、`rows_grown_under_a_3d_turn_keep_a_cold_projection`。
-- `crates/nana-ui-scene/tests/viewport_frames.rs`：页面根、`fixed`、`sticky`、逃逸的绝对定位连续转与缩放，`AccessibilityPlacements` 核对外接框。
-- `crates/nana-ui-scene/tests/child_placement_records.rs`：子节点在父级里挪动之后，Scene 的每条记录与新提取比。
-- `crates/nana-ui-scene/tests/select_popup_hit.rs`：图元放到页面上（`place_rect`）再与页面几何比。
+- `crates/nana-ui/tests/scene_contracts/moved_extraction.rs`：平移、同帧改颜色 / 文字 / 主题，记录与冷提取、图元与冷场景逐位比；`moved_controls_that_read_little_of_the_page_keep_what_they_built`、`an_open_select_moved_keeps_its_menu_until_it_flips`、`a_moved_subtree_that_reads_the_page_paints_like_a_cold_scene`。
+- `crates/nana-ui/tests/scene_contracts/turned_container.rs`：容器连续改转角、缩放、原点，夹着平移、滚动、插入；命中网格、无障碍树、场景与孪生页比；`rows_moved_under_a_turn_with_a_popover_open_keep_a_cold_projection`、`rows_grown_under_a_3d_turn_keep_a_cold_projection`。
+- `crates/nana-ui/tests/scene_contracts/viewport_frames.rs`：页面根、`fixed`、`sticky`、逃逸的绝对定位连续转与缩放，`AccessibilityPlacements` 核对外接框。
+- `crates/nana-ui/tests/scene_contracts/child_placement_records.rs`：子节点在父级里挪动之后，Scene 的每条记录与新提取比。
+- `crates/nana-ui/tests/scene_contracts/select_popup_hit.rs`：图元放到页面上（`place_rect`）再与页面几何比。
 - `crates/nana-ui-runtime/src/world/hit_test/moved_turned_tests.rs`：九种转过的祖先下平移，60 × 36 指针网格与孪生页及合成层遍历（`visit_presentation_roots`）比；`boxes_moved_under_a_planar_3d_turn_answer_as_a_fresh_index`。`moved_scroll_tests.rs`：滚动列表里的平移；`stuck_sticky_boxes_are_built_again_alone`：带一行格子的粘性页眉与 body 为粘性的模态框，不整齐步长滚动，每步只重建两个粘性条目，指针网格与冷建一致，贴住的 body 只在框架排出的 body 盒子里接指针。
 - `crates/nana-ui-runtime/src/world/accessibility/relative_tests.rs`：不整齐步长、滚动、缩放、转过、钉子、Select、原地改尺寸；`placed_corners_are_the_turned_corners_of_a_cold_projection` 是等价性测试；`a_scroll_projects_the_scroller_and_its_pins_alone`：滚动列表里的粘性页眉、`fixed`、绝对定位与嵌套滚动容器，不整齐步长连续滚动、两个容器同帧滚动、滚动夹着平移、最后滚回原点，每帧增量与全量投影逐位相同，只投影容器与钉子。
 - `crates/nana-ui-runtime/src/world/line_box_memo.rs`：行盒记忆按种子类别清。
-- `crates/nana-ui/src/scene_paint/tests.rs` 的 `rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does`：1、1.1、1.2、1.75 倍下行一帧挪 0.37 px，逐像素对比冷场景。
+- `crates/nana-ui-renderer/src/scene_paint/tests.rs` 的 `rows_a_reflow_moves_by_a_fraction_paint_what_a_cold_scene_does`：1、1.1、1.2、1.75 倍下行一帧挪 0.37 px，逐像素对比冷场景。
 
 ### 9.3 改动时必须跑的
 
@@ -390,9 +392,9 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 ```
 
 - 运行时的单元测试本身就是 `cfg(test)`，冷对照都在跑；Scene 的集成测试只有带 `nana-ui-runtime/layout-verify` 时才在里面跑运行时的冷对照；`rich-text` 打开 Markdown 那几页。
-- `nana-ui` 的 `scene_paint` 在 `gpu` 后面，不带 feature 时匹配 0 条也显示通过。
+- `nana-ui-renderer` 的 `scene_paint` 在 `gpu` 后面，不带 feature 时匹配 0 条也显示通过。
 - 快照预期零像素变化（`gallery-sidebar-collapsed-dark` 是已知抖动）。
-- 成本：`perf/micro/stack-depth` 下 `PRINT_STAGES=1 cargo run --release -- edits 2000 height`，以及 `width`、`transform`、`scale` 和 `CONTROLS=1`、`MIXED=1`、`SCROLLED=1`、`ROTATED=1`、`VISIBLE=1`、`OPEN_SELECT=1` 各页；与基线提交交替 8 轮、每轮交换先后读最小值，指令数取 `RUNS=240` 与 `RUNS=40` 两次 `/usr/bin/time -l` 之差除以 200。`PRINT_COUNTERS=1` 打印最后一次编辑的工作计数。结果写进 [资源预算](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-时间)。
+- 成本：`perf/micro/stack-depth` 下 `PRINT_STAGES=1 cargo run --release -- edits 2000 height`，以及 `width`、`transform`、`scale` 和 `CONTROLS=1`、`MIXED=1`、`SCROLLED=1`、`ROTATED=1`、`VISIBLE=1`、`OPEN_SELECT=1` 各页；与基线提交交替 8 轮、每轮交换先后读最小值，指令数取 `RUNS=240` 与 `RUNS=40` 两次 `/usr/bin/time -l` 之差除以 200。`PRINT_COUNTERS=1` 打印最后一次编辑的工作计数。结果写进 [资源预算](/reference/resource-budgets#cpu-时间)。
 
 ### 9.4 变异实验
 
@@ -405,7 +407,7 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 - **3D 与透视**（`transform_3d`、`perspective`、`preserve-3d`）：命中不交出本地坐标、不原地重建（`rebuilt_hit_entry_in_place` 拒绝透视与 `space.depth()`），平移与改变换整棵修补；无障碍退回外接框，平移根下面逐个判定；剔除索引在继承的变换带透视时整棵重算。原因：透视并不进仿射，3D 上下文要把变换往下传，平台的无障碍 `transform` 只有 2D 仿射。
 - **模态框、变换动画叠加、裁剪 visual**：无障碍的平移根与原地改尺寸的转过盒子都退回逐个判定（`moved_root_hands_offsets` 不成立）。原因：变换叠加（`Transform`）能变换任何盒子，裁剪 visual 裁剪它下面的每个盒子，模态框的无障碍盒是 surface；布局长度动画（`Width` / `Height` / `Padding` / `Margin`）不改变换矩阵，因此仍走钉子 / 偏移快路径。
 - **打开的 MenuSurface**：仍按页面推导（`READS_PAGE`），它或上面的盒子平移时整节点重新提取。原因：表面是菜单项的外接框，菜单项的参照系是页面、由布局在每次平移时重新放置（贴视口翻转），本地表面是「菜单项页面盒子 − 触发器原点」，两边各挪同一个量后相减在末位不同。一次只开一个菜单。
-- **Painter 非恒等局部变换**（`origin_bound`，`custom_paint.rs`）：局部变换绕记录在页面上的角点（`about_origin`），平移量是页面坐标的函数。要改成本地，painter 得在加原点之前先过局部变换，合成矩阵的舍入顺序不同，转过的 painter 内容在末位乃至抗锯齿上与现在不同。只有非恒等局部变换的 painter 节点进集合。
+- **Painter 非恒等局部变换**（`origin_bound`，`custom_paint/mod.rs`）：局部变换绕记录在页面上的角点（`about_origin`），平移量是页面坐标的函数。要改成本地，painter 得在加原点之前先过局部变换，合成矩阵的舍入顺序不同，转过的 painter 内容在末位乃至抗锯齿上与现在不同。只有非恒等局部变换的 painter 节点进集合。
 - **参照系不是父节点的图标**（`PlacementRead::Page`）：按两边的页面原点求差。要与平移无关得沿两边的参照系链求到共同祖先再相减，图标的 `y` 会在末位变。文字宿主下的绝对定位图标、宿主是打开的 MenuSurface 时才出现。
 - **图表悬停指示线**：吸附到页面半像素是要的行为（不吸附线会发虚），只在指针悬停时存在。
 - **逐字形呈现的行内对象**：`present_inline_objects` 把绕页面中心的缩放写进图元变换，与 painter 同一个结构（变换在加原点之后），只在呈现动画进行时存在。
@@ -451,4 +453,4 @@ cargo run --release -p component-gallery --bin ui-snapshots --features snapshots
 | 2572617f5 | 接回合并 3fab98a65 丢掉的 `non_scroll_hit_dirty` 判定与清空：滚动容器同帧改盒子不再走滚动快路径 |
 | 36c731159、62a76afe6 | 滚回原点时贴住过的粘性节点重新投影；粘性偏移进命中条目的 `origin`：贴住的粘性盒子只重建自己一个条目，一次滚动的命中成本不随粘性分支里的盒子数增长 |
 
-各阶段的基准见 [资源预算 · CPU 时间](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md#cpu-时间)。逐项的做法与变异实验记录在各提交的提交信息里，以及当时版本的本文（`git show <提交>:docs/reference/relative-geometry.md`）。
+各阶段的基准见 [资源预算 · CPU 时间](/reference/resource-budgets#cpu-时间)。逐项的做法与变异实验记录在各提交的提交信息里，以及当时版本的本文（`git show <提交>:docs/reference/relative-geometry.md`）。

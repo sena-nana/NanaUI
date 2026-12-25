@@ -21,6 +21,9 @@ pub(in crate::world) struct HitIndex {
     pub(in crate::world) entries: hashbrown::HashMap<StableNodeId, IndexedHit>,
     pub(super) root_bounds: BoundsTree,
     pub(super) viewport_roots: HashSet<StableNodeId>,
+    /// Exact origin-only sibling runs whose hit entries were proven plain
+    /// and can take a batch of parent-relative translations.
+    pub(super) origin_runs: hashbrown::HashMap<u64, HitOriginRun>,
     /// Entries hanging from their clip parent rather than their parent
     /// (#201). Ids whose entry has since gone or stopped escaping only cost a
     /// paint-order ranking they did not need.
@@ -44,6 +47,11 @@ pub(in crate::world) struct HitIndex {
     /// of them: the walks up for one ([`Self::inherited_shift`]) answer
     /// without walking.
     pub(super) shifted: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct HitOriginRun {
+    pub(super) members: Arc<[StableNodeId]>,
 }
 
 /// See [`HitIndex::visit_scratch`].
@@ -74,6 +82,7 @@ pub(in crate::world) struct IndexedHit {
     pub(super) bounds: Bounds,
     pub(super) child_bounds: BoundsTree,
     pub(super) sibling_slot: usize,
+    pub(super) origin_run: Option<u64>,
 }
 
 impl HitEntry {
@@ -359,6 +368,7 @@ impl HitIndex {
                     shift: [0.0, 0.0],
                     child_bounds: std::mem::take(&mut trees[index]),
                     sibling_slot: sibling_slot[index],
+                    origin_run: None,
                 },
             );
         }
@@ -367,6 +377,7 @@ impl HitIndex {
             entries,
             root_bounds,
             viewport_roots: HashSet::new(),
+            origin_runs: hashbrown::HashMap::default(),
             escaped,
             pinned,
             raised,
@@ -474,9 +485,33 @@ impl HitIndex {
                     bounds,
                     child_bounds,
                     sibling_slot: level.sibling_slot,
+                    origin_run: None,
                 },
             );
         }
+    }
+
+    /// Number the children `id` holds by its new child list, and put them in
+    /// its paint order.
+    pub(super) fn relist_children(&mut self, id: StableNodeId) {
+        let Some(node) = self.entries.get_mut(&id) else {
+            return;
+        };
+        let listed = Arc::clone(&node.entry.source_children);
+        let mut children = std::mem::take(&mut node.children);
+        for (order, child) in listed.iter().enumerate() {
+            if let Some(hit) = self.entries.get_mut(child) {
+                hit.entry.order = order;
+            }
+        }
+        children.retain(Option::is_some);
+        children.sort_by_cached_key(|child| {
+            child
+                .and_then(|child| self.entries.get(&child))
+                .map(|hit| (hit.entry.z_index, hit.entry.order))
+        });
+        self.entries.get_mut(&id).unwrap().children = children;
+        self.reindex_children(Some(id));
     }
 
     // Only structural sibling changes rebuild a range index. Geometry and
@@ -581,6 +616,54 @@ impl HitIndex {
         }
     }
 
+    /// Refresh a batch of moved entries. Siblings share one dense update of
+    /// their parent's bounds tree; only the distinct parents need ancestor
+    /// propagation.
+    pub(super) fn refresh_shifted_bounds(&mut self, ids: &[StableNodeId]) {
+        let mut pending = Vec::with_capacity(ids.len());
+        let mut roots = Vec::new();
+        for &id in ids {
+            let Some(node) = self.entries.get_mut(&id) else {
+                continue;
+            };
+            node.bounds = entry_bounds(
+                &node.entry,
+                (!node.children.is_empty()).then(|| node.child_bounds.bounds()),
+                node.shift,
+            );
+            match node.parent {
+                Some(parent) => pending.push((parent, node.sibling_slot, node.bounds)),
+                None => roots.push((node.sibling_slot, node.bounds)),
+            }
+        }
+        self.root_bounds.set_many(&roots);
+        if let Some(&(first, _, _)) = pending.first()
+            && pending.iter().all(|&(parent, _, _)| parent == first)
+        {
+            let changes: Vec<_> = pending
+                .iter()
+                .map(|&(_, slot, bounds)| (slot, bounds))
+                .collect();
+            if let Some(node) = self.entries.get_mut(&first) {
+                node.child_bounds.set_many(&changes);
+            }
+            self.refresh_bounds_of(&[first]);
+            return;
+        }
+        let mut by_parent: crate::NodeMap<Vec<(usize, Bounds)>> = crate::NodeMap::default();
+        for (parent, slot, bounds) in pending {
+            by_parent.entry(parent).or_default().push((slot, bounds));
+        }
+        let mut parents = Vec::with_capacity(by_parent.len());
+        for (parent, updates) in by_parent {
+            if let Some(node) = self.entries.get_mut(&parent) {
+                node.child_bounds.set_many(&updates);
+                parents.push(parent);
+            }
+        }
+        self.refresh_bounds_of(&parents);
+    }
+
     pub(super) fn refresh_bounds(&mut self, mut id: StableNodeId) {
         loop {
             let Some(node) = self.entries.get_mut(&id) else {
@@ -602,6 +685,18 @@ impl HitIndex {
             } else {
                 self.root_bounds.set(slot, bounds);
                 return;
+            }
+        }
+    }
+
+    pub(super) fn remove_origin_run(&mut self, id: u64) {
+        if let Some(run) = self.origin_runs.remove(&id) {
+            for &member in run.members.iter() {
+                if let Some(hit) = self.entries.get_mut(&member)
+                    && hit.origin_run == Some(id)
+                {
+                    hit.origin_run = None;
+                }
             }
         }
     }
@@ -720,7 +815,7 @@ impl HitIndex {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::world) fn find_hit_transform(index: &HitIndex, id: StableNodeId) -> Option<[f32; 6]> {
     let mut transform = index.entries.get(&id)?.entry.transform;
     let shift = index.inherited_shift(id);
@@ -742,5 +837,6 @@ pub(in crate::world) fn count_hit_entries(entry: &HitEntry) -> usize {
 }
 
 pub(in crate::world) fn retain_hit_tree(index: &mut HitIndex, id: StableNodeId) {
+    index.origin_runs.clear();
     index.remove(id);
 }

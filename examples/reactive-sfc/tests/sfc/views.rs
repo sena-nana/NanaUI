@@ -594,3 +594,201 @@ fn localized_text_follows_its_arguments_and_its_scope() {
         );
     }
 }
+
+#[test]
+fn vue_sfc_component_invokes_from_view_macro_with_defaults_and_events() {
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let fired = signal(false);
+    let count = signal(0u32);
+
+    let root = cx
+        .mount_view_root(document, move || {
+            nana_ui::runtime::view! {
+                <Column padding="12px" gap="6px">
+                    <views::ActionBadge
+                        key="defaulted"
+                        label={"Ping".to_owned()}
+                        @trigger={move || fired.set(true)}
+                    />
+                    <views::ActionBadge
+                        key="overridden"
+                        label={"Two".to_owned()}
+                        detail={"custom".to_owned()}
+                        @trigger={move || count.update(|n| *n += 1)}
+                    />
+                    <views::Section key="sec" header={text("SectionHeader")}>
+                        <Text key="sec-body">"Body"</Text>
+                    </views::Section>
+                </Column>
+            }
+        })
+        .unwrap()
+        .roots()[0];
+
+    assert_eq!(
+        text_of(
+            &cx,
+            cx.resolve_assembly_path(root, "defaulted/detail").unwrap()
+        ),
+        "ok"
+    );
+    assert_eq!(
+        text_of(
+            &cx,
+            cx.resolve_assembly_path(root, "overridden/detail").unwrap()
+        ),
+        "custom"
+    );
+    assert_eq!(
+        text_of(&cx, cx.resolve_assembly_path(root, "sec/sec-body").unwrap()),
+        "Body"
+    );
+    assert_eq!(
+        cx.world().node_style(root).unwrap().layout.padding,
+        Some(nana_ui::runtime::LengthSpec::Px(12.0))
+    );
+    assert_eq!(
+        cx.world().node_style(root).unwrap().layout.gap,
+        Some(nana_ui::runtime::LengthSpec::Px(6.0))
+    );
+
+    let btn1 = cx
+        .resolve_assembly_entity::<Button>(root, "defaulted/trigger")
+        .unwrap();
+    cx.activate_button(btn1).unwrap();
+    assert!(fired.get());
+
+    let btn2 = cx
+        .resolve_assembly_entity::<Button>(root, "overridden/trigger")
+        .unwrap();
+    cx.activate_button(btn2).unwrap();
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn rust_component_invokes_from_vue_sfc_with_defaults_and_events() {
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let root = cx
+        .mount_view_root(document, test_views::rust_host)
+        .unwrap()
+        .roots()[0];
+
+    let chip_text = cx.resolve_assembly_path(root, "chip/chip-label").unwrap();
+    assert_eq!(text_of(&cx, chip_text), "from-vue:7");
+
+    let pings_text = cx.resolve_assembly_path(root, "pings").unwrap();
+    assert_eq!(text_of(&cx, pings_text), "0");
+
+    let ping_btn = cx
+        .resolve_assembly_entity::<Button>(root, "chip/chip-ping")
+        .unwrap();
+    cx.activate_button(ping_btn).unwrap();
+    cx.flush_reactive().unwrap();
+    assert_eq!(text_of(&cx, pings_text), "1");
+}
+
+#[test]
+fn extended_controls_and_unified_style_attrs_mount_from_view_macro() {
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let root = cx
+        .mount_view_root(document, || {
+            nana_ui::runtime::view! {
+                <Column width="320px" padding="10px" opacity={0.9}>
+                    <Card key="card" padding="8px" elevation={nana_ui::runtime::ElevationRole::Surface}>
+                        <ScrollView key="scroll">
+                            <FormField key="field" label="Email">
+                                <ValidationMessage key="err" message="Invalid email" />
+                            </FormField>
+                        </ScrollView>
+                    </Card>
+                    <Skeleton key="skel" width={nana_ui::runtime::LengthSpec::Px(120.0)} height={16.0} />
+                    <GpuView key="gpu" slot_id={42} />
+                    <LevelMeter key="meter" value={0.5} />
+                    <Dialog key="dlg" title="Confirm" />
+                </Column>
+            }
+        })
+        .unwrap()
+        .roots()[0];
+
+    let root_layout = &cx.world().node_style(root).unwrap().layout;
+    assert_eq!(
+        root_layout.width,
+        Some(nana_ui::runtime::LengthSpec::Px(320.0))
+    );
+    assert_eq!(
+        root_layout.padding,
+        Some(nana_ui::runtime::LengthSpec::Px(10.0))
+    );
+    assert_eq!(root_layout.opacity, Some(0.9));
+
+    assert!(cx.resolve_assembly_path(root, "card").is_some());
+    assert!(cx.resolve_assembly_path(root, "card/scroll").is_some());
+    assert!(
+        cx.resolve_assembly_path(root, "card/scroll/field")
+            .is_some()
+    );
+    assert!(
+        cx.resolve_assembly_path(root, "card/scroll/field/err")
+            .is_some()
+    );
+    assert!(cx.resolve_assembly_path(root, "skel").is_some());
+    assert!(cx.resolve_assembly_path(root, "gpu").is_some());
+    assert!(cx.resolve_assembly_path(root, "meter").is_some());
+    assert!(cx.resolve_assembly_path(root, "dlg").is_some());
+}
+
+#[test]
+fn vue_sfc_mounts_path_text_and_sidebar_row_with_u16_depth() {
+    use std::sync::Arc;
+
+    use nana_ui::runtime::{PathText, SidebarRow};
+
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let path = signal(Arc::<str>::from("/tmp/initial.rs"));
+    let depth = signal(3u16);
+
+    let root = cx
+        .mount_view_root(document, move || test_views::authoring_parity(path, depth))
+        .unwrap()
+        .roots()[0];
+
+    let static_path = cx
+        .resolve_assembly_entity::<PathText>(root, "static-path")
+        .unwrap();
+    let dyn_path = cx
+        .resolve_assembly_entity::<PathText>(root, "dyn-path")
+        .unwrap();
+    let static_row = cx
+        .resolve_assembly_entity::<SidebarRow>(root, "static-row")
+        .unwrap();
+    let dyn_row = cx
+        .resolve_assembly_entity::<SidebarRow>(root, "dyn-row")
+        .unwrap();
+
+    assert_eq!(
+        cx.read(static_path, |p| p.value.as_ref().to_owned())
+            .unwrap(),
+        "/var/log/nana.log"
+    );
+    assert_eq!(
+        cx.read(dyn_path, |p| p.value.as_ref().to_owned()).unwrap(),
+        "/tmp/initial.rs"
+    );
+    assert_eq!(cx.read(static_row, |r| r.depth).unwrap(), 1);
+    assert_eq!(cx.read(dyn_row, |r| r.depth).unwrap(), 3);
+
+    path.set(Arc::from("/opt/reloaded.rs"));
+    depth.set(6);
+    cx.flush_reactive().unwrap();
+
+    assert_eq!(
+        cx.read(dyn_path, |p| p.value.as_ref().to_owned()).unwrap(),
+        "/opt/reloaded.rs"
+    );
+    assert_eq!(cx.read(dyn_row, |r| r.depth).unwrap(), 6);
+}

@@ -20,8 +20,8 @@
   <a href="https://sena-nana.github.io/NanaUI/guide/quick-start">Quick start</a> ·
   <a href="https://sena-nana.github.io/NanaUI/guide/introduction">Guide</a> ·
   <a href="https://sena-nana.github.io/NanaUI/components/">Components</a> ·
-  <a href="https://sena-nana.github.io/NanaUI/architecture/">Architecture</a> ·
-  <a href="https://sena-nana.github.io/NanaUI/learn/">Architecture Deep Dive</a> ·
+  <a href="https://sena-nana.github.io/NanaUI/architecture/">Runtime Walkthrough</a> ·
+  <a href="https://sena-nana.github.io/NanaUI/learn/">Modules</a> ·
   <a href="examples">Examples</a>
 </p>
 
@@ -47,33 +47,42 @@ That makes it a natural fit for editors and creative tools with preview viewport
 
 - **One retained tree.** Controls, text and live GPU nodes share `UiWorld`, one pure `Flex + Grid (+ subgrid) + Inline + Layers + Overlay` layout engine, one hit-test index and one text engine.
 - **Host-owned GPU & precompiled shaders.** The window, surface and single WGPU device (`third_party/wgpu` fork with rasterizer-ordered storage textures) belong to the application. Built-in shaders ship precompiled (compressed MSL on Apple, compacted Naga IR elsewhere), with no second `Device` and no CPU readback on product paths.
-- **Work proportional to change & bounded stack.** Clean frames do no work, local edits recompute only what they affect (verified in CI via zero-overhead `WorkCounters`), and heap-iterative measurement and mounting eliminate `stacker` / `psm` completely (`52 KiB` thread stack at 500 levels of nesting).
-- **Modular completeness (`default = []`).** Every crate defaults to minimal features so applications opt in only to what they use — from windowing, IME and AccessKit to headless testing, `.nlog` diagnostics, signed resource packs and `[profile.dist]` builds.
+- **Work proportional to change & bounded stack.** Clean frames do no work, local edits recompute only what they affect (verified in CI via zero-overhead `WorkCounters`), and heap-iterative measurement and mounting eliminate `stacker` / `psm`; current depth limits and measured stack usage live in [Resource budgets](https://sena-nana.github.io/NanaUI/reference/resource-budgets).
+- **Modular completeness (`default = []` on the product facades).** `nana-ui`, `nana-ui-runtime`, and `nana-ui-scene` opt in only to what an application uses — from windowing, IME and AccessKit to headless testing, `.nlog` diagnostics, signed resource packs and `[profile.dist]` builds. Helper crates keep only documented small defaults such as `nana-app-icon/runtime`, `nana-ui-platform/clipboard`, and `nana-ui-viewport3d/gltf`.
 
 NanaUI is not a browser shell, does not offer an immediate-mode API, and is not a game engine. Scenes, physics and asset pipelines stay with your renderer; NanaUI handles the UI and composites your live content inside it.
 
 ## Architecture at a glance
 
-<p align="center">
-  <img src="docs/assets/diagrams/architecture-pipeline.en.svg" alt="NanaUI Architecture Pipeline" width="100%">
-</p>
+```mermaid
+flowchart LR
+  Authoring["Rust builders / view! / .vue"] --> Style["Style Model + view functions"]
+  Style --> Runtime["nana-ui-runtime<br/>UiWorld, layout, input, controls"]
+  Runtime --> Scene["nana-ui-scene<br/>UiScene / FramePlan"]
+  Scene --> Host["nana-ui<br/>host adapter + SceneWgpuPainter"]
+  Host --> Surface["Application Surface"]
+  Text["nana-text"] --> Runtime
+  Input["nana-ui-input"] --> Runtime
+  GPU["nana-gpu / nana-frame-exchange"] --> Host
+  Window["nana-ui-platform / nana-window"] --> Host
+```
 
-- **Single product path:** `nana-ui-core` (shared contracts) → `nana-ui-runtime` (`UiWorld`, layout, input, controls) → `nana-ui-scene` (backend-neutral `UiScene` & `FramePlan`) → `nana-ui` (`SceneWgpuPainter` & host adapter).
-- **Build-time CSS only:** `nana-ui-css` runs at build time inside `view!`, `css!`, `stylesheet!` and `.vue` compilation to emit static Style Model patches; runtime crates contain zero CSS parsing.
+- **Single product path:** `nana-ui-core` (shared contracts) → `nana-ui-runtime` (`UiWorld`, layout, input, core primitives) & `nana-ui-widgets` / `nana-ui-shell` / `nana-ui-code-editor` → `nana-ui-scene` (backend-neutral `UiScene` & `FramePlan`) → `nana-ui-renderer` (`SceneWgpuPainter`, `SurfaceBootstrap`, off-window `output`) → `nana-ui-host-desktop` (desktop `winit` / `nana-window` / AccessKit host) → `nana-ui` (thin umbrella facade). Backend-neutral `nana-ui-headless` (`RuntimeDocument`, `ProgramDriver`, `HeadlessRuntime`) and `nana-ui-accesskit` decouple headless/mobile hosts from desktop windowing and WGPU.
+- **Build-time CSS:** `nana-ui-css` runs at build time inside `view!`, `css!`, `stylesheet!` and `.vue` compilation to emit static Style Model patches; the runtime crates contain zero CSS parsing. Only [`nana-ui-template`](crates/nana-ui-template), which loads code-free `.vue` files a plugin or a user supplies, parses CSS in a running application.
 - **Strict host ownership:** Your application holds `Window`, `Surface`, `GpuContext` and `FrameContext`; ordinary controls never see raw window handles (`nana-window` isolates materials, chrome and screen sampling).
 
-See [Architecture](https://sena-nana.github.io/NanaUI/architecture/) for the application author mental model, or [Architecture Deep Dive](https://sena-nana.github.io/NanaUI/learn/) for a full 25-crate source walkthrough.
+See [Runtime Overview](https://sena-nana.github.io/NanaUI/architecture/) for the application author mental model, or [Modules](https://sena-nana.github.io/NanaUI/learn/) for the 36-crate map, dependency layers, and end-to-end flows.
 
 ## Features
 
 | Area | What you get |
 | --- | --- |
-| Controls | 89 documented built-in controls: forms, lists, tables, trees, dialogs, drawers, toasts, date & color pickers (with native screen eyedropper), node graphs (`GraphCanvas`), DCC timeline (`TimelineEditor`), `PropertyGrid`, rich text editor |
-| Layout & Styling | Pure `Flex + Grid (+ subgrid) + Inline + Layers + Overlay`; build-time CSS subset calibrated on 147 Chrome 152 fixtures; CSS Color 4 (`oklch`, `color-mix`), wide-gamut & automatic HDR `Rgba16Float` presentation, light/dark & custom material shaders |
+| Controls | 91 documented built-in controls: forms, lists, tables, trees, dialogs, drawers, toasts, date & color pickers (with native screen eyedropper), node graphs (`GraphCanvas`), DCC timeline (`TimelineEditor`), `PropertyGrid`, rich text editor |
+| Layout & Styling | Pure `Flex + Grid (+ subgrid) + Inline + Layers + Overlay`; build-time CSS subset calibrated on 162 Chrome fixtures; CSS Color 4 (`oklch`, `color-mix`), wide-gamut & automatic HDR `Rgba16Float` presentation, light/dark & custom material shaders |
 | Desktop shell & windows | `AppShell`, `DesktopShell`, `Workspace`, `Dock`, `AreaLayout`, `CommandPalette`, auxiliary parented windows, `Underlay`; Mica / Acrylic / Vibrancy with explicit outcome or fallback |
 | Text & rich content | In-house `nana-text`: shaping, layout, vertical text, BiDi, IME preedit, CLDR locale formatting, `mmap` system fonts; native Markdown, KaTeX math, native `nana-ui-diagram` (all 34 Mermaid families) and GPU ECharts-style charts without a browser |
 | Authoring | Plain Rust builders (`nana_ui::runtime`), `view!` / `css!` / `stylesheet!` macros, and `.vue` single-file components with Rust scripts |
-| GPU & interop | Host-owned WGPU fork (ROV / pixel interlock / `raster_order_group`), precompiled MSL / Naga IR, `HostTexture`, `GpuView`, lock-free `FrameExchange`, windowless `ExternalSurface` |
+| GPU & interop | Host-owned WGPU fork (ROV / pixel interlock / `raster_order_group`), precompiled MSL / Naga IR, `GpuTextureView`, `GpuView`, lock-free `FrameExchange`, windowless `ExternalSurface` |
 | Tooling & packaging | Incremental AccessKit tree, debug-only hot reload, headless snapshots & agent sessions, `.nlog` structured diagnostics, signed/encrypted `.nrpack` packs, Steam output & `[profile.dist]` |
 
 ## Example
@@ -140,7 +149,7 @@ For complete runnable programs, see [`application-counter`](crates/nana-ui/examp
 
 ## Mixing live GPU & other renderers
 
-Because GPU content is an ordinary node in the tree, whatever another renderer draws can become a `HostTexture` or `GpuView` node in NanaUI — laid out, clipped and ordered with surrounding NanaUI controls on the same WGPU device and frame submission.
+Because GPU content is an ordinary node in the tree, whatever another renderer draws can become a `GpuTextureView` (the host-texture slot path) or `GpuView` (the no-intermediate-texture path) in NanaUI — laid out, clipped and ordered with surrounding NanaUI controls on the same WGPU device and frame submission.
 
 For a live custom WGPU shader viewport mixed into the same UI tree, run:
 
@@ -265,7 +274,7 @@ cargo run -p component-gallery
 cargo run -p nana-ui --example gpu-view-demo --features hosted,bundled-fonts
 ```
 
-The first opens the full control and workspace gallery; the second embeds a live GPU node in the same window (`hosted-gpu-demo` adds `wgpu-interop,runtime-wgsl`; `viewport-3d-demo` adds `wgpu-interop,runtime-wgsl,view-macro` for an offscreen 3D `HostTexture` viewport). To add NanaUI to your own project:
+The first opens the full control and workspace gallery; the second embeds a live GPU node in the same window (`hosted-gpu-demo` adds `wgpu-interop,runtime-wgsl`; `viewport-3d-demo` adds `wgpu-interop,runtime-wgsl,view-macro` for an offscreen 3D `GpuTextureView` viewport). To add NanaUI to your own project:
 
 ```toml
 [dependencies]
@@ -287,10 +296,10 @@ cargo build --profile dist
 | Feature | Purpose |
 | --- | --- |
 | `hosted` | Desktop host: windows, event loop, AccessKit platform adapter; implies `gpu` |
-| `gpu` | `SceneWgpuPainter`, `HostTexture`, `FrameExchange`, windowless output (primary backend only, precompiled shader archives) |
+| `gpu` | `SceneWgpuPainter`, `GpuTextureView` host-texture nodes, `FrameExchange`, windowless output (primary backend only, precompiled shader archives) |
 | `bundled-fonts` | Embeds Noto Sans SC as the default UI font (~4.2 MiB); without it, text uses system fonts |
 | `view-macro` | The `view!`, `css!` and `stylesheet!` compile-time macros |
-| `components` | Enables `area-layout`, `calendar`, `charts`, `controls`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `rich-text`, `terminal` and `timeline` |
+| `components` | Enables `area-layout`, `calendar`, `charts`, `diagram`, `diff-view`, `dock`, `graph-canvas`, `image-viewer`, `paint-script`, `property-grid`, `qr-code`, `reorder-list`, `rich-text`, `terminal` and `timeline` |
 | `wgpu-backends` | Enables all standard cross-platform WGPU backends (`dx12`, `vulkan`, `gles`, `metal`) when `gpu` is active |
 | `runtime-wgsl` | Runtime WGSL shader compilation (`naga` / `wgpu` WGSL) for custom user `MaterialProgram` shaders |
 | `wgpu-interop` | Escape hatch exposing underlying WGPU objects on `GpuContext` and `FrameContext` |
@@ -313,53 +322,59 @@ Next, read [Quick start](https://sena-nana.github.io/NanaUI/guide/quick-start) a
 | Platform | Primary GPU / Window | Status |
 | --- | --- | --- |
 | Windows 10 / 11 | DX12 · Mica / Acrylic | Supported |
-| macOS 14+ | Metal (precompiled MSL 3.1) · Vibrancy | Supported |
+| macOS 13+ | Metal (precompiled MSL 3.0) · Vibrancy | Supported |
 | Linux | Vulkan (X11 / Wayland) · system materials unavailable | Supported |
-| Android / iOS 17+ | Vulkan / Metal | Experimental |
+| Android API 24+ / iOS 16+ | Vulkan / Metal | Experimental |
 | OpenHarmony | Vulkan | Builds only |
 
 ## Performance & footprint
 
-| Measurement | Result |
-| --- | --- |
-| Dispatching a pointer move over a list of 250 to 2 000 rows | `0.3 µs`, independent of row count |
-| Changing one control's text on 42 001 boxes / 100k tree p95 local scaling | `21 µs` full frame · `1.17×` (`30.2 µs` at 100k vs `25.8 µs` at 1k) |
-| Minimum thread stack for 500 levels of nesting (zero `stacker` / `psm`) | `52 KiB` full frame (Taffy 0.11: `900 KiB`) |
-| Live heap per box (`stack-depth wide`, 21 001 boxes) / laid-out `Stack` | `943 B / box` (Taffy 0.11: `1 506 B / box`) · `634 B` per 10k `Stack` |
-| Cold full-page flex layout, 21 001 boxes, per box (Taffy 0.11: `0.71 µs`) | `0.91–1.00 µs` (retaining incremental plans & `LayoutResult`) |
-| Distribution binary size (`[profile.dist]`, `reactive-sfc` + precompiled MSL) | `5.56 MiB` (down from `15.80 MiB`, `-64.8%`; `0 B` resident naga IR on Apple) |
+Performance figures depend on the revision, toolchain, hardware, build profile, configured features, and background load. The README therefore does not freeze one machine's timings. The maintained budgets, visible CI gates, reproduction commands, and reviewed historical records live in:
 
-Measured on an Apple M4 with `release` / `dist` builds. Cold layout matches [Taffy](https://github.com/DioxusLabs/taffy) 0.11 box-for-box (`0.0000 px` worst delta) while retaining incremental measurement plans, dependency footprints and `LayoutResult` snapshots for zero-measure edits and accessibility. Methodology and reproduction commands are in [Resource budgets](https://sena-nana.github.io/NanaUI/reference/resource-budgets), [Taffy reference benchmark](https://sena-nana.github.io/NanaUI/reference/taffy-reference) and [`perf/`](perf/README.md).
+- [Resource budgets](https://sena-nana.github.io/NanaUI/reference/resource-budgets) for stack, heap, and CPU contracts;
+- [Taffy reference benchmark](https://sena-nana.github.io/NanaUI/reference/taffy-reference) for same-box cross-engine comparisons;
+- [`perf/README.md`](perf/README.md) for the Scenario harness and invariant gates;
+- [`scripts/baselines/theme-hardcoding.json`](scripts/baselines/theme-hardcoding.json) and [`scripts/baselines/dist-size.json`](scripts/baselines/dist-size.json) for checked-in baselines.
 
 ## Project layout
 
-Applications usually depend on `nana-ui` only. All 25 crates under `crates/` (24 workspace members + standalone `nana-icons-tabler`, 58 acyclic normal dependency edges) plus the vendored `third_party/wgpu` fork are documented in [Architecture contracts](https://sena-nana.github.io/NanaUI/reference/architecture) and [Modules and layers](https://sena-nana.github.io/NanaUI/learn/modules-and-layers).
+Applications usually depend on `nana-ui` only. All 36 crates under `crates/` (35 workspace members + standalone `nana-icons-tabler`) plus the vendored `third_party/wgpu` fork are documented in [Architecture contracts](https://sena-nana.github.io/NanaUI/reference/architecture) and [Modules and layers](https://sena-nana.github.io/NanaUI/learn/modules-and-layers).
 
 <details>
-<summary><b>All 25 crates by architectural layer</b></summary>
+<summary><b>All 36 crates by architectural layer</b></summary>
 <br>
 
 | Layer | Crate | Description |
 | --- | --- | --- |
-| Core pipeline | [`nana-ui`](crates/nana-ui) | Facade crate: application entry points, desktop host, WGPU painting |
-| Core pipeline | [`nana-ui-scene`](crates/nana-ui-scene) | Backend-neutral drawable scene (`UiScene`, `FramePlan`) |
-| Core pipeline | [`nana-ui-runtime`](crates/nana-ui-runtime) | Retained UI tree (`UiWorld`), components, iterative layout, input, accessibility |
-| Core pipeline | [`nana-ui-core`](crates/nana-ui-core) | Shared contracts: Style Model, OKLCH/Color 4, themes, geometry, Motion IR |
+| Core pipeline | [`nana-ui`](crates/nana-ui) | Thin umbrella facade: feature wiring, `NanaApplicationBuilder`, facade `runtime`/`view!`, re-exports |
+| Core pipeline | [`nana-ui-host-desktop`](crates/nana-ui-host-desktop) | Desktop host: `winit` event loop, `nana-window` materials/chrome, `HostedAccessibility` |
+| Core pipeline | [`nana-ui-renderer`](crates/nana-ui-renderer) | `SceneWgpuPainter`, `SurfaceBootstrap`, `output` (`PresentationDriver`, `ExternalSurface`), `RuntimeProgram` |
+| Core pipeline | [`nana-ui-scene`](crates/nana-ui-scene) | Backend-neutral drawable scene (`UiScene`, `FramePlan`), independent of WGPU and `nana-ui-runtime` |
+| Core pipeline | [`nana-ui-scene-ir`](crates/nana-ui-scene-ir) | Shared extraction, GPU slot and widget-visual IR contracts |
+| Core pipeline | [`nana-ui-headless`](crates/nana-ui-headless) | Backend-neutral `RuntimeDocument`, `ProgramDriver`, `HeadlessRuntime`, text/task/window contracts |
+| Core pipeline | [`nana-ui-accesskit`](crates/nana-ui-accesskit) | Backend-neutral AccessKit tree projection (`AccessibilityProjector`, `AccessTreeProjector`) |
+| Core pipeline | [`nana-ui-shell`](crates/nana-ui-shell) | Desktop shell (`AppShell`, `DesktopShell`, `Workspace`, `Dock`, `AreaLayout`, `SplitPane`, settings UI) |
+| Core pipeline | [`nana-ui-widgets`](crates/nana-ui-widgets) | Higher-level widgets & data models (`Chart`, `DiagramView`, `GraphCanvas`, `ReorderList`, `ToastStack`, virtualizers) |
+| Core pipeline | [`nana-ui-code-editor`](crates/nana-ui-code-editor) | Code editor, syntax highlighting, find/replace bar, snippets & `RichTextEditor` |
+| Core pipeline | [`nana-ui-runtime`](crates/nana-ui-runtime) | Retained UI tree (`UiWorld`), core primitives, iterative layout, input routing, focus, IME, accessibility IR |
+| Core pipeline | [`nana-ui-core`](crates/nana-ui-core) | Slimmed shared contracts: Style Model, OKLCH/Color 4, themes, geometry, Motion IR |
 | Engines & platform | [`nana-text`](crates/nana-text) | In-house text shaping, layout & glyph rasterization engine |
-| Engines & platform | [`nana-ui-css`](crates/nana-ui-css) | Build-time CSS parser, selector matching & cascade engine |
+| Engines & platform | [`nana-ui-css`](crates/nana-ui-css) | CSS parser, selector matching & cascade engine |
 | Engines & platform | [`nana-ui-input`](crates/nana-ui-input) | Canonical input events, sequencer & `HostServices` contract |
 | Engines & platform | [`nana-gpu`](crates/nana-gpu) | Backend-neutral GPU contract (`GpuContext`, `FrameContext`, `GpuTexture`) |
 | Engines & platform | [`nana-frame-exchange`](crates/nana-frame-exchange) | Bounded lock-free GPU frame exchange across threads |
 | Engines & platform | [`nana-window`](crates/nana-window) | Native windows, system materials, client chrome, `ColorSampler` & `WebSurface` |
-| Engines & platform | [`nana-ui-platform`](crates/nana-ui-platform) | Platform-neutral window, clipboard, fetch & path contracts |
+| Engines & platform | [`nana-ui-platform`](crates/nana-ui-platform) | Platform-neutral window, clipboard, fetch, persistence & material/splash contracts |
+| Engines & platform | [`nana-path`](crates/nana-path) | Pure `std`-only path canonicalization, lexical normalization & display formatting |
 | Engines & platform | [`nana-diagnostics`](crates/nana-diagnostics) | Zero-I/O structured diagnostics & `.nlog` flight recorder |
 | Authoring toolchain | [`nana-ui-sfc`](crates/nana-ui-sfc) | `.vue` single-file component compiler (Rust scripts) |
+| Authoring toolchain | [`nana-ui-template`](crates/nana-ui-template) | Code-free `.vue` templates loaded at run time, limited to what the host allows |
 | Authoring toolchain | [`nana-ui-view-macros`](crates/nana-ui-view-macros) | `view!`, `css!` and `stylesheet!` proc macros |
 | Authoring toolchain | [`nana-ui-view-codegen`](crates/nana-ui-view-codegen) | Shared template code generator (internal) |
 | Authoring toolchain | [`nana-ui-view-schema`](crates/nana-ui-view-schema) | Single built-in control schema table (internal) |
 | Rich content & assets | [`nana-ui-charts`](crates/nana-ui-charts) | ECharts-shaped chart model & GPU mark arrays |
 | Rich content & assets | [`nana-ui-diagram`](crates/nana-ui-diagram) | Native Mermaid diagram engine (all 34 diagram families) |
-| Rich content & assets | [`nana-ui-viewport3d`](crates/nana-ui-viewport3d) | Optional lightweight 3D preview viewport (orbit camera, glTF, lighting, `HostTexture` output) |
+| Rich content & assets | [`nana-ui-viewport3d`](crates/nana-ui-viewport3d) | Optional lightweight 3D preview viewport (orbit camera, glTF, lighting, `GpuTextureView` output) |
 | Rich content & assets | [`nana-svg-raster`](crates/nana-svg-raster) | CPU-side SVG image rasterization (`resvg`) |
 | Rich content & assets | [`nana-icons-tabler`](crates/nana-icons-tabler) | Generated Tabler vector icon catalog (standalone, linker-GC'd) |
 | Rich content & assets | [`nana-app-icon`](crates/nana-app-icon) | Default mark, PNG/ICO/ICNS encoding & Windows PE icon embedding |

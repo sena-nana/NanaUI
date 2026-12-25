@@ -32,9 +32,13 @@ fn gpu_context() -> GpuContext {
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .expect("actual GPU adapter required");
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("actual GPU required");
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        // Lets the painter load its precompiled stages; a DX12 device
+        // compiles every one of them otherwise.
+        required_features: adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS,
+        ..Default::default()
+    }))
+    .expect("actual GPU required");
     GpuContext::from_wgpu(adapter, device, queue)
 }
 
@@ -389,6 +393,10 @@ impl Paint {
             },
         );
         let submission = frame.submit();
+        // A software adapter translates a shader inside the first draw that
+        // uses it, and the playfield's own has no precompiled stage.
+        let software = gpu.wgpu().adapter().get_info().device_type == wgpu::DeviceType::Cpu;
+        let draw_wait = Duration::from_secs(if software { 90 } else { 10 });
         let slice = buffer.slice(..);
         let (done, mapped) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -397,7 +405,7 @@ impl Paint {
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission.wgpu_index().clone()),
-                timeout: Some(Duration::from_secs(10)),
+                timeout: Some(draw_wait),
             })
             .expect("poll readback");
         mapped

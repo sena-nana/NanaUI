@@ -132,6 +132,39 @@ fn action_menu_hint_is_as_wide_as_its_measured_text() {
 }
 
 #[test]
+fn action_menu_tag_hint_is_a_pill_around_its_text_at_the_row_end() {
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let item = cx
+        .create_component(
+            doc,
+            ActionMenuItem::new("虚拟摄像头")
+                .hint("虚拟")
+                .hint_fill(nana_ui_runtime::SemanticColorRole::BorderSoft),
+        )
+        .unwrap();
+    let mut shaper = NanaTextShaper::default();
+    frame(&mut cx, doc, &mut shaper);
+    let Some(ActionMenuItemGeometry {
+        label,
+        hint: Some(hint),
+        hint_fill: Some((pill, _)),
+        ..
+    }) = cx.world().action_menu_item_geometry(item.stable_id())
+    else {
+        panic!("action menu item geometry with a tag");
+    };
+    let text = measured(&cx, &mut shaper, item.stable_id(), &hint);
+    assert_eq!(hint.bounds.width, text);
+    assert!(pill.x < hint.bounds.x);
+    assert_eq!(
+        pill.x + pill.width - (hint.bounds.x + hint.bounds.width),
+        hint.bounds.x - pill.x
+    );
+    assert!(label.bounds.x + label.bounds.width <= pill.x);
+}
+
+#[test]
 fn labeled_value_columns_take_their_measured_widths() {
     let mut cx = AppContext::new();
     let doc = DocumentId::new(1).unwrap();
@@ -202,9 +235,7 @@ fn command_palette_shortcut_is_as_wide_as_its_measured_text() {
         .unwrap();
     let mut shaper = NanaTextShaper::default();
     frame(&mut cx, doc, &mut shaper);
-    let rows = cx
-        .world()
-        .command_palette_layout(palette.stable_id())
+    let rows = CommandPalette::layout(cx.world(), palette.stable_id())
         .expect("command palette geometry")
         .rows;
     let shortcut = rows[0].shortcut.as_ref().expect("shortcut region");
@@ -237,10 +268,7 @@ fn chart_labels_take_their_measured_widths() {
         .unwrap();
     let mut shaper = NanaTextShaper::default();
     frame(&mut cx, doc, &mut shaper);
-    let layout = cx
-        .world()
-        .chart_layout(chart.stable_id())
-        .expect("chart geometry");
+    let layout = Chart::layout(cx.world(), chart.stable_id()).expect("chart geometry");
     for name in ["Revenue", "成本", "一月", "February"] {
         let label = layout
             .texts
@@ -279,9 +307,7 @@ fn calendar_axis_labels_take_their_measured_widths() {
         .unwrap();
     let mut shaper = NanaTextShaper::default();
     frame(&mut cx, doc, &mut shaper);
-    let labels = cx
-        .world()
-        .calendar_heatmap_layout(heatmap.stable_id())
+    let labels = CalendarHeatmap::layout(cx.world(), heatmap.stable_id())
         .expect("calendar geometry")
         .labels;
     assert!(!labels.is_empty());
@@ -479,4 +505,124 @@ fn signature_help_splits_at_measured_widths() {
         active.bounds.x,
         popup.prefix.bounds.x + popup.prefix.bounds.width
     );
+}
+
+#[test]
+#[cfg(feature = "bundled-fonts")]
+fn breadcrumb_segments_fit_wide_center_and_ellipsis_in_narrow_center() {
+    for center_width in [440.0, 90.0] {
+        let mut context = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let breadcrumb = context
+            .create_component(document, Breadcrumb::new())
+            .unwrap();
+        Breadcrumb::set_items(
+            &mut context,
+            breadcrumb,
+            vec![
+                BreadcrumbItem::new("未命名 1").tone(BreadcrumbTone::Parent),
+                BreadcrumbItem::new("shade")
+                    .tone(BreadcrumbTone::Current)
+                    .interactive(true),
+            ],
+        )
+        .unwrap();
+        let bar = context
+            .create_component(
+                document,
+                AppTitleBar::new("Nana")
+                    .center(breadcrumb.stable_id())
+                    .center_width(center_width),
+            )
+            .unwrap();
+        AppTitleBar::assemble(&mut context, bar).unwrap();
+
+        let mut shaper = NanaTextShaper::default();
+        let order = context.world().document_order(document);
+        context.shape_text(&order, &mut shaper).unwrap();
+        context
+            .layout_document(document, LayoutViewport::new(800.0, 400.0))
+            .unwrap();
+        let reshaped = context
+            .shape_text_for_layout(document, &mut shaper)
+            .unwrap();
+        if reshaped {
+            context
+                .layout_document(document, LayoutViewport::new(800.0, 400.0))
+                .unwrap();
+        }
+
+        let segments = context
+            .read(breadcrumb, |bar| bar.segment_nodes().to_vec())
+            .unwrap();
+        assert_eq!(segments.len(), 2);
+        let mut truncated = false;
+        for segment in segments {
+            let label = context
+                .world()
+                .text(segment)
+                .expect("segment text")
+                .to_owned();
+            let style = context
+                .world()
+                .computed_style(segment)
+                .expect("segment style")
+                .clone();
+            let metrics = context
+                .world()
+                .text_metrics(segment)
+                .expect("segment metrics");
+            let natural = shaper.shape(
+                segment,
+                &TextContent {
+                    value: label.clone().into(),
+                },
+                &style,
+                TextShapeConstraints {
+                    wrap: false,
+                    shaping: TextShaping::Advanced,
+                    ..TextShapeConstraints::default()
+                },
+            );
+            let bounds = context.world().layout_box(segment).expect("segment layout");
+            if center_width == 440.0 {
+                assert!(
+                    (metrics.width - natural.width).abs() < 0.5,
+                    "short breadcrumb {label:?} must keep natural width: metrics={} natural={}",
+                    metrics.width,
+                    natural.width
+                );
+            } else {
+                // A cut single line asks layout for its whole line
+                // (docs/reference/text-engine.md); what it paints is the retained
+                // layout, cut to the box.
+                assert!(
+                    (metrics.width - natural.width).abs() < 0.5,
+                    "narrow segment {label:?} must still ask for its whole line: metrics={} natural={}",
+                    metrics.width,
+                    natural.width
+                );
+                let (_, painted) = context
+                    .world()
+                    .text_layout(segment)
+                    .expect("segment retains its layout");
+                assert!(
+                    painted.bounds.width <= bounds.width + 0.5,
+                    "narrow segment {label:?} must paint inside its box: painted={} box={}",
+                    painted.bounds.width,
+                    bounds.width
+                );
+                truncated |= painted
+                    .overflow
+                    .contains(nana_ui::nana_text::OverflowFlags::ELLIPSIZED)
+                    && painted.bounds.width + 0.5 < natural.width;
+            }
+        }
+        if center_width < 440.0 {
+            assert!(
+                truncated,
+                "narrow breadcrumb center must shrink overflowing text"
+            );
+        }
+    }
 }

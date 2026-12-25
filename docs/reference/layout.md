@@ -1,14 +1,14 @@
 # 布局（CSS 子集）
 
-Rust 的第一路径用控件自己的布局。你不写 CSS。排行、列和边框见 [布局与样式（Rust）](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md)。
+Rust 的第一路径用控件自己的布局。你不写 CSS。排行、列和边框见 [布局与样式（Rust）](/reference/rust-layout)。
 
 这篇只描述 `nana-ui-css` 能映射的那一部分网页 CSS。`.vue` 方言的 `<style>`、`view!`、`stylesheet!` 与 `css!` 在构建期用它。你用它排界面骨架。
 
-构建期编译覆盖类与复合类选择器（`.card`、`.card.active`）、静态子代（`>`）与后代（` `）组合器、主体及祖先交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`、`.card:hover .icon`）、绘制级伪元素（`::placeholder`、`::selection`、`::-webkit-scrollbar*`）、元素级静态 `--*` 自定义属性、内联 `style="..."` 与 `css!`，以及 `@layer`、`@media`、`@container`、`@supports`、`@keyframes`/`animation`/`transition` 与 `@font-face`。诊断按严重级别分层：语法错误、非法属性值、未知属性与不支持的选择器或 `@` 规则直接报编译错误；已知可安全忽略的厂商前缀属性（如 `-moz-*`、`-ms-*`）报编译警告；非法声明绝不覆盖先前级联出的值。`tools/css-parity` 用 156 组夹具对照浏览器校验盒模型。
+构建期编译覆盖类与复合类选择器（`.card`、`.card.active`）、静态子代（`>`）与后代（` `）组合器、主体及祖先交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`、`.card:hover .icon`）、绘制级伪元素（`::placeholder`、`::selection`、`::-webkit-scrollbar*`）、元素级静态 `--*` 自定义属性、内联 `style="..."` 与 `css!`，以及 `@layer`、`@media`、`@container`、`@supports`、`@keyframes`/`animation`/`transition` 与 `@font-face`。诊断按严重级别分层：语法错误、非法属性值、未知属性与不支持的选择器或 `@` 规则直接报编译错误；已知可安全忽略的厂商前缀属性（如 `-moz-*`、`-ms-*`）报编译警告；非法声明绝不覆盖先前级联出的值。`tools/css-parity` 用 162 组夹具对照浏览器校验盒模型。
 
 它不是浏览器里的 CSS 引擎。没有完整的选择器世界。对不上，就改布局。不靠容差假装一致。
 
-对话框、抽屉、菜单用 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) 里的浮层。
+对话框、抽屉、菜单用 [控件](/reference/components) 里的浮层。
 
 ## Layout intent authority
 
@@ -178,7 +178,7 @@ track 与间隔，Range 的间隔与 unit 字号，Progress 的标题行与间�
 已迁移：Button、Chip、ActionMenuItem、Checkbox、Switch、Range（label、value 槽、unit，#384）、Progress（label、cancel，#384）、ModalFrame（标题、说明、正文文字，#384）、StatusBadge、ValidationMessage、SelectionOption（竖排圆环、分段项、标签页）、EmptyState、Toast（裸提示的记号、标题、说明、关闭目标，装配后的记号）、MenuSurface 触发器（Popover / ActionMenu / HoverCard 的标签与图标）、ListItem/SidebarRow/FileTab 的文字部件、
 LabeledValue、FormField、Card 标题、Select 触发器。交互、数据行、文本编辑几何（菜单行、
 树行、编辑器）与图表、路径、画布不进部件。逐组件的分类和待迁移项见
-[组件内容布局与迁移审计](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/component-layout.md)。
+[组件内容布局与迁移审计](/reference/component-layout)。
 
 有子节点的组件把排在子节点前面的部件声明为前置部件（`parts::LeadingParts`，#385）：
 `UiWorld::leading_parts` 给出一条沿组件自己的轴（`Column` 在子节点上方，`Row` 在行内起点：
@@ -186,7 +186,8 @@ LTR 在左边，RTL 在右边，`LeadingParts::end`，#388）的带子，长 `ex
 里面：测量把 `extent` 加在子节点前面、把 `breadth` 当作 content box 交叉方向的下限，并在交给
 子节点的可用空间里扣掉 `extent`；placement 让子节点从带子之后开始；组件在 content box 起点
 解出自己的部件。padding 只是盒子声明的那份（作者写的，或组件的默认值），发布的 used padding
-不含部件，作者的 padding 与部件空间既不叠加也不互相顶替。前置部件随 `VisualContent` 进测量
+不含部件，作者的 padding 与部件空间既不叠加也不互相顶替。没有子节点、也没有自身文字的盒子至少有一行高，
+纵向带子的 `extent` 算在这一行里，不在标题下面再留一行。前置部件随 `VisualContent` 进测量
 计划的输入比较；grid 增量不重解带前置部件的盒子。已用：EmptyState 的图标、标题、说明（操作
 按钮之前）、带标题 Card 的标题带（正文之前）、装配后 Toast 的记号与间隔（文案之前）。门禁是
 `world/tests/component_parts.rs`：三者在作者 padding、主题切换、部件显隐下逐步与冷布局对照，并核对
@@ -198,6 +199,86 @@ content box 等于 padding box 减去声明的 padding、部件从 content box �
 `issue205_a_cleared_label_lays_out_as_a_cold_unlabelled_control`。
 
 ## Incremental reflow frontier
+
+### 布局回放的工作上界
+
+一次变更会影响若干节点。`AffectedChildren` 按父节点记录直接受影响的子项，通向受影响后代的直接子项由 `AffectedIndex` 单独记录。检查一个保留的容器计划时只读该父节点的受影响子项，避免为每个容器重新遍历整轮变更而依次检查无关兄弟。链式布局可能因此在查表工作上产生额外增长。之后才按当前计划取布局槽位。
+
+顺序回放只计算受影响位置及其后面的子项。设 T 为这一段子项数，P 为需要反向平移的前缀子项数。既要保留仍在使用的旧计划，又要给出可提交的补丁和待放置子树，改动后的写入量仍是 O(T + P)。只移动了的前缀可以复用已测尺寸，不进入测量前沿。回放迭代器直接写入最终补丁，反向平移直接更新其中的前缀原点。需要保存的补丁为 T + P 行，不再另外保存同等规模的运行列表、回放结果和前缀列表。受影响子项仍逐项测量，待放置子树最多 T + P 项。新增或删除子项还可能调整子项索引，反向主轴为保持子项逻辑位置也可能移动前缀。这些操作不改变上述界。
+
+这些改进不把 T + P 变成只与修改节点数有关的量。首行改高会让后续 T 个子项变大且每行位置都变，布局仍需发布这些盒子。虚拟列表只维护有界窗口。末行改高可以不必重放所有后继位置，但它仍可能改变自动高度容器，使外层走另一条回放路径。
+
+### 仅移动证据与消费端批量更新
+
+顺序回放只有在这些条件同时成立时才把子项记为 `MovedOnly`：自身尺寸逐位不变，样式没有改变，
+不在本轮指标变化集合中，没有受影响后代，不启用 dynamic adaptation，不属于远程 overlay 或由本体重排的
+overlay slots，不触发菜单，也没有以独立布局帧悬挂的直接子项。满足条件后，补丁携带
+`LayoutPlacement { origin_only: true }` 与新的父相对原点，局部布局结果和已发布代际保持不变。
+页面位置仍从最新布局盒逐级解析，所以跳过结果重建不冻结最终坐标。
+
+布局提交只有在尺寸不变且几何写入确为仅移动时，才让节点带上
+`INPUT | RENDER | ACCESSIBILITY | MOVED | RESHAPED` 这组脏位并留下 `origin_only_hit` 证据。
+同一轮排空前出现的非 origin-only 尺寸写入或相关语义写入会阻断该节点，写入顺序不影响结果，
+因为尺寸变化同样带有 `RESHAPED`，而一次纯无障碍写入只增加 `ACCESSIBILITY`，仅比较最终脏位
+无法区分它们。阻断随后续纯移动仍保持，直到该节点本轮工作被消费。语义写入还会直接撤销无障碍投影缓存，
+避免失败恢复或跨轮累积重新使用旧语义。
+
+命中索引只为满足全部条件的普通条目更新原点：条目未被裁剪或固定，没有透视、旋转、缩放、局部子项、
+滚动、自裁剪、子裁剪、路径裁剪、菜单或自定义 painter，层级为零，命中父级等于树父级。同一稳定区间
+在本帧多趟布局里的位移按顺序合并为逐轴 `f32` 加法，首次建立时校验每个成员的当前局部原点与
+“旧原点加顺序位移”逐位相同，随后边界只批量刷新一次；作用域重建完成后再次验证成员仍满足普通平移
+条件，否则移除区间缓存并走原命中补丁。兄弟条目的边界批量写入叶子后统一重建内部节点。设同父脏条目为
+m，当前边界树叶子为 k。密集批次在 m ≥ k/8 时用 O(m + k) 写入并重建，稀疏批次保留逐项 O(m log k)
+路径，避免小改动的全树扫描。父级边界只沿不同父节点刷新，因此单一父级下不再对每个兄弟重复走完整祖先链。
+其余条目仍按原作用域补丁或完整重建处理。
+
+无障碍增量可以复用上一次投影中的节点，但缓存条件较窄：节点没有 transform 或 clip，滚动为零，
+没有 widget visual，也没有 `labelled_by` 外部名称来源，父级存在，子项非空，布局帧为 `Parent`。
+这些条件排除了由控制视觉附加的虚拟子项和会在同轮从另一节点读取名称的节点。缓存命中时原地刷新
+`bounds`，再只克隆一次交给宿主。任何可能改变语义的写入都会立即逐出缓存，所以最终脏位集合、
+工作恢复或后续纯移动都不能重新证明旧语义。一次命中的期望时间是 O(1) 加上克隆输出节点的成本，
+缓存空间只覆盖启用了无障碍投影且满足条件的节点。
+
+### 跨层共享平移区间
+
+顺序回放把同父、同 `f32` 位移、逐位可逆且至少四个成员的连续 `MovedOnly` 子项输出为
+`OriginRun`。保留布局缓存为成员集合分配稳定句柄，后续帧复用同一成员 `Arc` 和句柄，只携带新位移。
+成员集合变化时分配新句柄并退役旧句柄。同一帧多次布局产生的更新保持顺序，互相重叠的不同区间令双方
+退回普通逐节点路径。Scene 已存在的活动区间允许 Runtime 跳过成员的 `ExtractedMove` 提取，只发送一次区间更新。
+
+Scene 成员保存进入区间前的局部盒，区间共享按时间排列的位移。有效局部坐标从基准开始按运行时相同的
+顺序逐轴执行 `f32` 加法。位移达到八项时按同序折入所有成员基准并解除区间；位移追加本身为 O(1)，
+每八次含一次 O(m) 折叠，均摊 O(m/8 + 1)。为使裁剪范围基于真实页面原点，若本帧容器及其祖先的布局
+原点都未改变且容器页面原点为零，则 `fl(0 + local) = local` 让已认证的精确 `f32` 增量直接给出共同
+`f64` 位移，跳过逐成员原点计算；否则按成员计算旧、新页面参照系原点（Θ(m) 校验），只有全部成员
+得到相同 `f64` 位移时才共用一次范围平移。任何替换、普通移动、删除或参照系变化只物化真正重叠的区间。裁剪索引首次为区间合并成员的图元
+范围，并按“区间句柄、成员快照、帧计划”校验缓存；成员换代、物化或计划重建会丢弃对应范围。图元边界保留现有的页面投影
+ULP 容差，不再假设仅由坐标上界即可认证 f32 结合律。损坏区在写入前从缓存范围求平移前边界；同一趟
+全部区间（含嵌套区间）平移并刷新图元后，再统一求平移后边界，因此不会保存中间态或失效帧的旧边界。
+
+稳定路径仍需为宿主输出逐节点的无障碍节点，更新 `SceneDeltaStats` 的成员计数和命中条目，布局回放本身也仍是 O(m)。
+
+Runtime 的布局写回把两样东西作为同一批提交：逐盒的 `LayoutPlacement`，以及本轮布局回放产生的共享
+`OriginRun`。交付前先整批校验——每个盒子和区间成员都必须是活节点、合法盒子、同一父级、`LayoutFrame::Parent`，
+同一批次内不得重复写入同一节点（区间内、区间之间、区间与逐盒记录之间都算冲突），任一失败这一批盒子与
+区间写入都不落盘。
+每个区间还要逐成员验证：直接写在节点上的局部盒加上区间位移逐位等于本轮布局盒、尺寸与
+padding/far-start/格式上下文记录未变、局部结果已发布且带着 move-only 证据；任一成员不满足就只降级
+这一个区间，它的成员退回逐盒写回，仍是同一次原子提交。
+
+用上的区间按成员直接加同一个 `f32` 位移，副作用与 `write_local_layout` 对仅移动盒子的处理一致：
+`INPUT|RENDER|ACCESSIBILITY|MOVED|RESHAPED` 脏位、命中重建入队、无障碍 move-only 证据、render moved epoch、
+滚动内容延后、父级 `paint_depends_on_child` 标记与焦点导航代数。它不再为每个成员构造临时
+`UiMutation::PlaceLayout`（也就没有每盒一次 `Box<LayoutFrame>` 分配），也不把成员放进结果发布和
+inline 同步的逐节点范围；这两个消费者改用剔除区间成员后的 `publish_scope`，被区间搬过的结果在原处复用。
+`take_last_layout_scope` 仍是完整的布局范围。共享区间写回后成员仍要各写一次局部盒、脏位和命中/无障碍入队，
+这些逐成员写入仍为 Θ(m)；本次消除的是逐盒临时 mutation、逐盒写回分支重算、结果过滤与 inline 扫描，
+没有把布局算法本身变成仅依赖区间数。
+
+帧驱动累积同一帧各趟布局的 `SystemWork` 时，不再把每个 id 插入 `BTreeSet`。`SystemWork` 的每个列表都是升序且无重复，
+headless 因而把命中、无障碍、渲染与 move-only 证据累积为升序 `Vec`：一趟的结果直接按顺序合并，
+交集、差集与并集用双指针线性求，命中/无障碍的 origin-only 证据以二分查找校验有序切片。逐成员写入的语义不变，
+省下的是把它们装进平衡树时每 id 的对数比较与再平衡；`SystemWork`、命中区间与无障碍投影的结果与之前逐个相同。
 
 Runtime 的增量布局把一次布局失效表示为 `LayoutInvalidation`：它同时记录
 `InvalidationKind`、变更字段和 `LayoutDependencyFootprint`。保留布局可以把同一帧
@@ -309,8 +390,8 @@ measure 计划沿用的前提是节点自己的输入都没变：约束、样式
 - 书写方向：LTR、RTL、vertical-rl。
 
 场景有九种：只改绘制、固定边界内的内容、顺序尺寸变化、父约束、flex 重新分配、grid 贡献、
-行内重排、语言作用域（#260，见 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md) 的「语言作用域与外部度量」）、
-字号缩放作用域（#266，见 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md) 的「字号缩放作用域」）。
+行内重排、语言作用域（#260，见 [文本引擎](/reference/text-engine) 的「语言作用域与外部度量」）、
+字号缩放作用域（#266，见 [文本引擎](/reference/text-engine) 的「字号缩放作用域」）。
 有 2000 段文字的作用域放在 100k 节点文档里的规模门禁，在 `world/tests/localization.rs`。
 
 门禁只读计数，不看时间：
@@ -325,7 +406,7 @@ measure 计划沿用的前提是节点自己的输入都没变：约束、样式
   移动的组要把子项重新写一遍，但带着计划平移（见下文「只移动了的容器」）；记不下计划的行内
   格式化上下文移动时仍要遍历自己的子项。编辑之前的部分一份也不重建。
 - 页头一列 1200 px 宽，里面只包住自己文字的标签换成更长、仍放得下一行的文字：一帧只排一次布局，
-  开销和不能换行的标签相同，标签下面的盒子都不动，1k 和 10k 相同（文本侧见 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md)
+  开销和不能换行的标签相同，标签下面的盒子都不动，1k 和 10k 相同（文本侧见 [文本引擎](/reference/text-engine)
   的「省略号」一节）。
 - 同样的标签，页面的卡片组直接跟在它那一列后面，是这一列的兄弟：放得下一行的更长文字（能不能
   换行都一样）不改列高，一帧建的图、走的边、放下的盒子在 1k 和 10k 下完全相同，只有标签移动；
@@ -527,7 +608,7 @@ fit 只有一份数学：`ContentFit::fitted_size`（`nana-ui-core`）。fit 是
 - H：行盒都在后代里的 `inline-flex` 原子以首个后代行盒的基线落在行的基线上：标签在空子容器下面的固定盒子、容器里折成多行的标签（取首行，不取第二行）、两个各占一行的行内标签（取第一个）、固定尺寸子容器里的标签。后代字号变大、上方的子容器变高、固定尺寸子容器里的字号变大都重新摆放这一行；不移动首行的文字改动不移动任何盒子。每一步与冷布局逐项相同。
 - I：行内流的行盒从容器的 strut 起算：`line-height` 等于字号时空行内原子下面留出字体的 descent，默认行高再加半个 leading；很矮的原子顶不高于 strut 的 ascent；非行内容器子项（`Flex` / `Grid` / `Layers`）独占的行没有 strut；原生段落的行同样在原子下面留出空隙。
 
-`nana-ui` 的 `scene_paint/replaced_context_tests.rs` 另有两项：host texture 跨 context 移动不重新绑定纹理；五种 fit 下 `url()` 路径与 host-texture 路径给出相同的目标矩形。
+`nana-ui-renderer` 的 `scene_paint/replaced_context_tests.rs` 另有两项：host texture 跨 context 移动不重新绑定纹理；五种 fit 下 `url()` 路径与 host-texture 路径给出相同的目标矩形。
 
 基线：替换内容（含 `IconVisual`）按底边对齐（`aligns_by_bottom_edge`），由布局决定，不由画家修正 y。行内格式化上下文（原生段落 `InlineFlow` 的行盒，和 `Inline` 上下文里与行内原子同行的行盒）支持 CSS `vertical-align`（`baseline`、`sub`、`super`、`text-top`、`text-bottom`、`middle`、`top`、`bottom` 与带符号的 `<length>` / `<percentage>`，其中 `%` 相对元素自身 `line-height`，并按 `sub`/`super`/`text-top`/`text-bottom`/`middle` 读取父级 strut 字体上升/下降与 x-height），两者读同一个函数 `LayoutInputMap::atom_line_metrics` -> `resolve_atom_vertical_align`：
 - 仅 `uses_own_baseline()` 为真的取向（`baseline`、`sub`、`super` 及显式偏移 `<length>` / `<percentage>`）读取节点自身基线；`top`、`bottom`、`text-top`、`text-bottom` 与 `middle` 仅看盒子边界，不触发后代基线推导（`atom_sits_on_line_box` / `atom_baseline_reads_content`）。带流内行盒或流内项目的 `inline-flex` / `inline-grid` 原子以**首个**基线落在行的基线上（Flexbox §9.8、Grid §11.8：flex / grid 容器的末基线也取首基线），基线值取 `baseline_metrics` 的首基线；`overflow` 非 visible 不抑制这条基线。首个项目没有行盒时，按它的边框盒底边合成基线（见下文 flex、grid 容器的基线）。不是 flex / grid 容器的原子（`display: inline` 原子）仍按 CSS 2.1 §10.8.1 取末行基线。行盒都在后代里的原子（`UiWorld::line_boxes_are_descendants_in`：没有自己的文字、控件或段落，只在流里有）从后代推导首末两条基线，flex / grid 原子取首个行盒所在的位置：`inline::descendant_baselines` 从子项在它内容盒里量出的尺寸，读 placement 会把它们放在哪里：placement 排行、分配主轴空余、交叉轴对齐并转到页面上的那一段是 `placement::arrange_flow`，placement 自己和推导都调它（#394），推导不另排一遍。首（末）个行盒要么是原子所在的一行（`ArrangedLine` 的 `atom_baseline`），要么是独占一行的子容器，后者再取它自己的首（末）基线（行盒也在后代里就递归）。同一趟推导正着找首个行盒、倒着找末个行盒（#382）。找首末行盒的顺序是流的顺序。每趟按节点和所用尺寸记在 `LayoutInputMap::derived_baselines`，读原子 ascent 的每一处（`Inline` 测量与 placement、measure plan 的比对与增量、原生段落）先 `prime_atom_baselines`，`baseline_metrics` 再读它，所以只有这一份推导。`justify-content`、反向、换行成列、自动 margin 和等宽分行都按 placement 的结果，不再有退回近似的情形。竖排模式（`vertical-rl` / `vertical-lr`）同样按 CSS Writing Modes 基线模型（默认 `central` 对齐列中心，或随 `text-orientation` / `dominant-baseline` 取 `alphabetic` / `ideographic`）执行原子行内对齐与后代基线推导（#395）；flex、grid 容器的基线见下文，仅 `subgrid` 仍是自身字体首行的近似；
@@ -542,7 +623,7 @@ fit 只有一份数学：`ContentFit::fitted_size`（`nana-ui-core`）。fit 是
 
 flex 容器的基线（CSS Flexbox §8.5，按 Chrome 152 实测，#394）从 `arrange_flow` 给出的项目位置读（`inline::flex_first_baseline`）：取画面上最上面的一行——`wrap-reverse` 把首行排到交叉轴末端，所以取的是交叉坐标最小的那一行，它的基线从项目远侧量——行里有按 `align-self: baseline` 对齐的项目时取它们共享的基线，否则取这一行里最靠行内起点的项目的首个基线；纵向的 flex 取最靠行内起点的一列里最上面的项目。所以 `row-reverse` 取最左边的项目、`column-reverse` 取最上面的，不是流里的第一个。项目没有行盒时取它的边框盒底边。flex 容器的末基线就是首基线：以 flex 容器结尾的行内原子也按它的首基线对齐。一个盒子自己没有文字、流里也没有任何行盒时没有基线，按 CSS Align §9.1 取边框盒底边（`baseline_metrics`），不再用字体的近似 ascent。flex 容器的任何流内项目都可能是它取基线的那一个，所以这些项目也读内容（`atom_baseline_reads_content`），固定尺寸的项目里换字号也会让外面的行重新对齐。
 grid 容器的基线（CSS Grid 2 §11.8，按 Chrome 实测）同样从项目的位置读（`grid::arrange_grid_2d`、`inline::grid_first_baseline`）：取有项目起始的第一行，行里有按基线对齐的项目时取它们共享的基线，否则取这一行里 grid 顺序的第一个项目（列号最小的，RTL 下在最右边，不看 DOM 顺序；跨行的项目算在它起始的那一行），没有行盒时取它的边框盒底边；末基线也就是首基线。grid 项目同样读内容。
-门禁在 `world/tests/layout_foundations.rs`（含竖排基线 #395 与基线扩展/跨度门禁 #409），Chrome 与对照测例是 css-parity `T-FX01`–`T-FX04`、`T-GB01`–`T-GB03`、`T-G37`、`T-WM01`。按基线对齐的 flex 行交叉尺寸按 `max_ascent + max_descent` 合并非基线项扩展（`inline::flex_baseline_line_metrics`），grid 轨道按 CSS Grid 2 §12.5 baseline shim 扩展单个 `auto` 行（`grid::apply_grid_row_baseline_shim`），跨行/跨列 `auto` 轨道按差额均分（`grid::distribute_spanned_auto_tracks`），且定宽 `inline-flex`（column）/`inline-grid` 内的自动宽度 `display: grid` 拉伸铺满容器内宽（`measure::parent_stretches_inline_auto_width`）。
+门禁在 `world/tests/layout_foundations.rs`（含竖排基线 #395 与基线扩展/跨度门禁 #409），Chrome 与对照测例是 css-parity `T-FX01`–`T-FX04`、`T-GB01`–`T-GB03`、`T-G37`、`T-WM01`–`T-WM03`。按基线对齐的 flex 行交叉尺寸按 `max_ascent + max_descent` 合并非基线项扩展（`inline::flex_baseline_line_metrics`），grid 轨道按 CSS Grid 2 §12.5 baseline shim 扩展单个 `auto` 行（`grid::apply_grid_row_baseline_shim`），跨行/跨列 `auto` 轨道按差额均分（`grid::distribute_spanned_auto_tracks`），且定宽 `inline-flex`（column）/`inline-grid` 内的自动宽度 `display: grid` 拉伸铺满容器内宽（`measure::parent_stretches_inline_auto_width`）。
 
 原子的基线随内容移动，失效也跟着走：固定尺寸的 `inline-flex` / `inline-grid` 原子（不论 `overflow`）和 `overflow` 为 visible 的其他行内原子在 `Inline` 上下文里不再是度量边界（`UiWorld::atom_baseline_reads_content`），它里面的变化会让这一行重新对齐；这样的原子流里的流内子项（再往下也一样）是找基线所在行盒的地方，固定尺寸也不是边界，frontier 也不在它那里停（`has_definite_size` 读同一个函数）。`overflow` 非 visible 的非 flex / grid 原子和替换内容的位置只看自己的盒子，仍然是边界，里面的变化不重排这一行。IFC 的 measure plan 记下每个原子在行上的 ascent，盒子尺寸没变但 ascent 变了时重新测量该容器；ascent 没变（后代文字改了但基线所在的行没动）时沿用计划，盒子都不动。
 
@@ -562,7 +643,7 @@ grid 容器的基线（CSS Grid 2 §11.8，按 Chrome 实测）同样从项目�
 - 远程图片按文档的 fetch host 分桶加载，尺寸只交给画它的那个目标的文档，一个文档的策略放行的
   图片不会把尺寸透给另一个文档。窗口隐藏、只有输出在画时，取输出目标的记录。
 
-宿主侧的门禁在 `nana-ui` 的 `scene_paint/natural_size_tests.rs`：data URL 和本地 HTTP 图片各一例。
+宿主侧的门禁在 `nana-ui-renderer` 的 `scene_paint/natural_size_tests.rs`：data URL 和本地 HTTP 图片各一例。
 没写尺寸的盒子先没有面积；图片就绪、宿主提交后按解码尺寸布局并画出；之后不再上报。
 
 `GpuTextureView` 的 HostTexture 不上报。这种纹理默认按 `painted_extent` 准备，那是布局定下的绘制
@@ -668,7 +749,7 @@ ResponsiveRule)`。
 各层都投影到同一种规则：
 - Rust：`MutationQueue::set_responsive`；
 - `.vue` 的 `<style>`、`view!`、`stylesheet!`：构建期把 `@container` 编进样式表，元素挂载时装上规则
-  （见 [响应式视图](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md)；`css!` 只写声明，里面的 `@container` 给出警告）。
+  （见 [响应式视图](/reference/reactive-view)；`css!` 只写声明，里面的 `@container` 给出警告）。
 
 CSS 路径只产出数据，不量容器（见下文「`@container`」）。
 
@@ -679,7 +760,7 @@ CSS 路径只产出数据，不量容器（见下文「`@container`」）。
 
 ## 布局递归与栈
 
-栈的总合同（运行环境、树深上限、哪些遍历可以递归、门禁与同类对照）见 [资源预算](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/resource-budgets.md)。这里只讲布局的两条递归。
+栈的总合同（运行环境、树深上限、哪些遍历可以递归、门禁与同类对照）见 [资源预算](/reference/resource-budgets)。这里只讲布局的两条递归。
 
 测量（`measure_node`）已改为在 `layout_engine/measure.rs` 中使用堆上显式 `Vec` 工作栈迭代执行：函数调用栈深度对树深为 O(1)，不使用 `stacker`（`stack_budget` 中每层测量栈消耗固定为 `0 B`）。`layout_engine::recursion::level` 现在专用于为放置递归定价：
 
@@ -835,7 +916,7 @@ HTML 的 `dir="rtl"` 或 `dir="ltr"` 是 presentational hint。它写入同一�
 
 `text-orientation: mixed | upright | sideways` 会继承。它决定竖排里的字是直立还是侧卧。`upright` 按 CSS 把使用值 `direction` 变成 `ltr`。所以 `vertical-rl; direction: rtl; text-orientation: upright` 的行首回到顶端。逻辑边也跟着落。
 
-文本节点按列排。CJK 直立。那用字体的竖排度量，以及 `vert` 标点字形。拉丁字母和数字侧卧。按盒子高度折列。见 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md#writing-mode-与-59)。
+文本节点按列排。CJK 直立。那用字体的竖排度量，以及 `vert` 标点字形。拉丁字母和数字侧卧。按盒子高度折列。见 [文本引擎](/reference/text-engine#writing-mode-与-59)。
 
 TextInput 和 TextArea 也在列里编辑。光标横跨一列。上下键沿列。左右键跨列。点击命中列里的字。
 
@@ -881,7 +962,7 @@ grid 的列是 inline 轴上的轨道。行是 block 轴上的轨道。这是 CS
 
 整值 `subgrid`（可跟可选 `[line-name]` 线名分组）继承父网格在该项跨越范围内已经解析的轨道尺寸和 gap，并按 subgrid 自身的 `border` / `padding` / `margin` 缩进首尾边界轨道及补偿子网格自定义 `gap` 的差值。父级没有轨道时，计算为 `none`。不臆造 auto 轨。
 
-把 `subgrid` 当作轨道列表里的混合 token 来写（例如 `subgrid 80px`）会在构建期 CSS 编译器触发迁移告警，并在运行期记 [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout.rs)。
+把 `subgrid` 当作轨道列表里的混合 token 来写（例如 `subgrid 80px`）会在构建期 CSS 编译器触发迁移告警，并在运行期记 [`GridTrackListUnsupported::Subgrid`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-core/src/box_layout/mod.rs)。
 
 直接构造 `LayoutStyle { display: Grid }`、不经 `nana-ui-css` 属性解析时，`align-items` 默认 `start`。手写测试依赖此项。Default 无法按 display 区分「未写」和显式 `start`。经 `display:grid` 解析，会写成 `stretch`。
 
@@ -895,7 +976,7 @@ NanaUI 采用纯 `Flex + Grid + Inline + Layers`（及模态槽位 `Overlay`）�
 
 竖排时，盒子的物理宽高仍是 width 和 height。但 IFC 和 `flex-direction: row` 的主轴跟着 writing-mode 的 inline 轴走。`vertical-rl` 的行从右边起排。
 
-你可以用 `text-align`。`start` 和 `end` 随 `direction`，仅横排。`left` 和 `right` 保持物理边。还有 `center`。`justify` 在行内盒的摆放上按 `start` 处理，同时像 CSS 一样继承给下面的文字，让段落两端对齐（见 [文本引擎](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md#cjk-行决策211)）。
+你可以用 `text-align`。`start` 和 `end` 随 `direction`，仅横排。`left` 和 `right` 保持物理边。还有 `center`。`justify` 在行内盒的摆放上按 `start` 处理，同时像 CSS 一样继承给下面的文字，让段落两端对齐（见 [文本引擎](/reference/text-engine#cjk-行决策211)）。
 
 `white-space: pre` 在量测里保留换行和空格。
 
@@ -948,7 +1029,15 @@ Scene 抽取、命中索引、无障碍和 Select 菜单的可用空间都按 `c
 
 窗口改变大小时，布局直接重放这些表面，不用重新投影组件。命中和无障碍读的都是布局给出的盒子。这个字段没有 CSS 写法，由控件写。门禁在 `world/tests/layout_foundations.rs`。
 
-Select、Dropdown、SearchDropdown 的菜单不是布局盒子，是字段的组件几何：按字段的盒子和「菜单看得见的空间」（`SelectMenuRoom`：窗口，再扣掉字段 clip 链上的裁剪，按此刻的滚动位置）用同一个解析器摆放。Scene 画的、`select_option_at` 选的、命中索引里字段那一项带的菜单表面，都从这一份几何来。空间由字段投影时记下；每一趟布局结束后（滚动保留之后），引擎再为文档里开着的菜单按刚发布的布局算一次空间，变了才写回，所以窗口改变大小、字段或外层容器被挪动时，菜单不用等字段重新投影就重新翻面、截高，命中索引随之重建字段那一项。只有滚动不跑布局：页面滚动时菜单跟着字段走，到下一次变化再重新摆放，画和命中仍是同一份。门禁 `issue200_a_select_menu_follows_the_viewport_and_hits_where_it_paints`：窗口变矮再变高，菜单翻上翻下，每一步画在某点的那一行就是指针选中的一行、命中给字段的一点，旧位置不再命中，与冷布局得到的菜单相同。字段（`ComboBox`）的范围是它的布局盒子；菜单打开时，字段下有一个列表框，每个露出来的行一个选项节点，范围同样取自这份几何（行与菜单视口、此刻的「看得见的空间」相交，再经字段的变换），所以读屏读到的、画出来的和指针选中的是同一行，见 [Select 的读屏](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#读屏)。门禁在同一个文件：`issue200_a_select_listbox_*`、`issue200_an_open_select_menu_reads_as_a_listbox_of_its_rows` 等。
+Select、Dropdown、SearchDropdown 的菜单不是布局盒子，是字段的组件几何：按字段的盒子和「菜单看得见的空间」（`SelectMenuRoom`：窗口，再扣掉字段 clip 链上的裁剪，按此刻的滚动位置）用同一个解析器摆放。Scene 画的、`select_option_at` 选的、命中索引里字段那一项带的菜单表面，都从这一份几何来。空间由字段投影时记下；每一趟布局结束后（滚动保留之后），引擎再为文档里开着的菜单按刚发布的布局算一次空间，变了才写回，所以窗口改变大小、字段或外层容器被挪动时，菜单不用等字段重新投影就重新翻面、截高，命中索引随之重建字段那一项。只有滚动不跑布局：页面滚动时菜单跟着字段走，到下一次变化再重新摆放，画和命中仍是同一份。门禁 `issue200_a_select_menu_follows_the_viewport_and_hits_where_it_paints`：窗口变矮再变高，菜单翻上翻下，每一步画在某点的那一行就是指针选中的一行、命中给字段的一点，旧位置不再命中，与冷布局得到的菜单相同。字段（`ComboBox`）的范围是它的布局盒子；菜单打开时，字段下有一个列表框，每个露出来的行一个选项节点，范围同样取自这份几何（行与菜单视口、此刻的「看得见的空间」相交，再经字段的变换），所以读屏读到的、画出来的和指针选中的是同一行，见 [Select 的读屏](/components/select#读屏)。门禁在同一个文件：`issue200_a_select_listbox_*`、`issue200_an_open_select_menu_reads_as_a_listbox_of_its_rows` 等。
+
+脱流盒子（`absolute` 和 `fixed`）沿每条轴的尺寸和位置按 CSS 2.1 §10.3.7、§10.6.4 算：
+
+- **宽度按内容收缩。** 宽度没写，也没同时写 `left` 和 `right` 时，取内容的宽度，最多到包含块里剩下的那一段。同时写了 `left` 和 `right` 就在两个 inset 之间拉开。控件默认的 `LengthSpec::Shrink` 也一样：两个 inset 之间照样拉开。要铺满包含块，写 `inset: 0`、`width: 100%`，或者同时写 `left` 和 `right`。
+- **margin 照算。** `right: 0; margin-right: 10px` 的盒子离右边 10px；没写 inset 的盒子从它的静态位置再让出 margin；在两个 inset 之间拉开的盒子要减去 margin。两个 inset 和尺寸都写了时，`auto` margin 分掉剩下的空间，所以 `left: 0; right: 0; width: 40px; margin: 0 auto` 居中。负 margin 可用，百分比按包含块的行内尺寸算。
+- **`vw` / `vh` 照算。** inset、margin、padding 和 `gap` 里的 `vw`、`vh`、`vmin`、`vmax` 都按文档的视口算，`relative` 的偏移和 `sticky` 的贴边距离也一样。窗口变了只重放读到那一侧的盒子。
+
+门禁在 `world/tests/layout_foundations.rs` 的 `out_of_flow_sizing` 模块：内容变大、只改 margin、包含块变宽、窗口变窄，每一步都和冷布局逐项相同。css-parity `T-P22`–`T-P25` 按浏览器实测值对照。`sticky` 的一条在 `scene_contracts/sticky_scroll.rs`，绘制、命中范围和无障碍一起随窗口移动。
 
 脱流盒子的高度没写，也没同时写 `top` 和 `bottom` 时，按内容算。它里面按高度填满的子项（`Fill`、百分比高度）没有确定的高度可依，按内容处理。不再取包含块的高度。包含块的高度由这些盒子撑出来时（按内容量高的虚拟列表行），那样会每一趟布局都长高一截，帧永远稳定不下来。
 
@@ -974,7 +1063,7 @@ CSS 里 `z-index` 作用于定位盒子，也作用于不论是否定位的 flex
 
 重叠处的命中排序用同一条前缀切断。否则后面的兄弟卡会抢走菜单点击。卡面本身也在这一层接指针。落在条目之间或内边距上的按下，留在菜单里。不穿到底下的页面。也不当成按触发器去开合菜单。
 
-Select、Dropdown、SearchDropdown 打开的菜单也排在根层叠上下文。层级是 `MENU_OVERLAY_Z_INDEX`，字段自己的 `z-index` 更高时取它，同层按字段的文档顺序排。所以它画在后出现的兄弟组之上，重叠处命中也归它。和弹出层不同，它不是 viewport-fixed：它带着字段的变换，仍受字段外层的裁剪。菜单摆放时只用看得见的那一块，见 [Select 的菜单](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单)。
+Select、Dropdown、SearchDropdown 打开的菜单也排在根层叠上下文。层级是 `MENU_OVERLAY_Z_INDEX`，字段自己的 `z-index` 更高时取它，同层按字段的文档顺序排。所以它画在后出现的兄弟组之上，重叠处命中也归它。和弹出层不同，它不是 viewport-fixed：它带着字段的变换，仍受字段外层的裁剪。菜单摆放时只用看得见的那一块，见 [Select 的菜单](/components/select#菜单)。
 
 不要靠你的应用给整张卡抬 `z_index`。
 
@@ -990,7 +1079,7 @@ Select、Dropdown、SearchDropdown 打开的菜单也排在根层叠上下文。
 
 `text-decoration: underline | line-through` 由 Scene 在文本盒上描线。
 
-`text-emphasis`、`text-emphasis-style`、`text-emphasis-position`、`text-emphasis-color`（以及 `-webkit-` 前缀）给每个字加着重号：`dot`、`circle`、`double-circle`、`triangle`、`sesame` 加 `filled` / `open`，或一个字符串（只取第一个字）。位置是 `over` 或 `under`（中文常用 `under`），默认 `over right`。三者都继承；简写设样式和颜色，不碰位置。记号是半字号的普通字形，标点和空白不加；行盒按记号实际高度长高。改样式或位置只重新布局，改颜色只重画。见 [text-engine.md](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/text-engine.md) 的「着重号」。
+`text-emphasis`、`text-emphasis-style`、`text-emphasis-position`、`text-emphasis-color`（以及 `-webkit-` 前缀）给每个字加着重号：`dot`、`circle`、`double-circle`、`triangle`、`sesame` 加 `filled` / `open`，或一个字符串（只取第一个字）。位置是 `over` 或 `under`（中文常用 `under`），默认 `over right`。三者都继承；简写设样式和颜色，不碰位置。记号是半字号的普通字形，标点和空白不加；行盒按记号实际高度长高。改样式或位置只重新布局，改颜色只重画。见 [text-engine.md](/reference/text-engine) 的「着重号」。
 
 `font-feature-settings` 和 `font-kerning` 写入 `nana-text` 的 OpenType features。
 
@@ -1018,6 +1107,22 @@ Select、Dropdown、SearchDropdown 打开的菜单也排在根层叠上下文。
 
 2D 子集是仿射：`matrix()`、`rotate()`、`rotateZ()`、`translate()`、`scale()`、`skew()`。
 
+`translate()`、`translateX()`、`translateY()` 和 `translate3d()` 的 x、y 可以写相对长度：
+
+- 百分比相对盒子自己（`transform-box` 选的那个盒）的宽和高。`left: 50%; top: 50%; transform: translate(-50%, -50%)` 因此能把不知道尺寸的盒子居中。
+- `vw`、`vh`、`vmin`、`vmax` 按文档的视口算。
+- `calc()`、`min()`、`max()`、`clamp()` 可以混用上面几种和像素，例如 `calc(-50% + 10px)`、`min(50%, 10vw)`。
+
+样式里留着这些长度（`TransformStyle::relative_translation`），抽取、命中和无障碍按当前的盒子和视口折成像素，Scene 和 GPU 拿到的始终是像素。盒子或窗口变了才重新折算；窗口变化时只更新用到视口单位的节点，不为它们跑布局。`transition`、弹簧和 `@keyframes` 同样跟随：播到一半盒子或窗口变了尺寸，或者中途被打断，都继续按相对长度算。Rust 里写 `SizedTransform::translate_percent(-50.0, -50.0)`。
+
+例外和限制：
+
+- 两端含不同的 `min()`、`max()`、`clamp()`、`vmin` 或 `vmax` 时，动画照常播，也跟随尺寸；但播到一半被打断，新的起点是当时呈现的像素位置，不再随盒子和窗口变。
+- 相对长度和把盒子转出平面的 3D 函数（如 `rotateY`）写在一起，仍报「不支持」。
+- `translateZ` 的百分比不合法，和 CSS 一致。
+
+端到端门禁 `scene_contracts/percent_transform.rs`。
+
 `translate3d` 和 `translateZ` 的 z，在没有透视时，不改变 z=0 的投影。
 
 `perspective()` 加上 `rotateY`、`rotateX`、`rotate3d`，或带透视残差的 `matrix3d`，走同一条 Scene 平面单应。那是 4 顶点透视除法。**Quad、Text、Icon、HostTexture 共用这份 `(g,h)`。** 同一节点不会出现梯形底加上仿射字。
@@ -1028,7 +1133,7 @@ Spinner、stroke mesh，以及非 HostTexture 的 Custom，在透视下画 **ide
 
 `transform-origin` 是独立的 2D 字段。默认是盒中心。它对 2×3 和 4×4 都生效。`transition` 和 `@keyframes` 会插值它的 `%` 和 `px`。仍不算布局。
 
-`transform` 本身的动画走 compositor overlay。不是每帧改逻辑样式。见 [架构](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/architecture.md)。
+`transform` 本身的动画走 compositor overlay。不是每帧改逻辑样式。见 [架构](/reference/architecture)。
 
 `transform-box` 里，`border-box` 和 `view-box` 相对边框盒。HTML 下 `view-box` 就是边框盒。没有 SVG viewport。`content-box` 和 `fill-box` 相对内容盒。内容盒是边框盒减去 border 和 padding。padding 的 `%` 没有包含块时按 0。这和其它绘制期的 padding 解析一致。`stroke-box` 不解析。
 
@@ -1083,11 +1188,11 @@ mask 在节点的布局盒上求值，只作用于节点自己画的东西，不
 
 正文上限取 8MB 与 `FetchPolicy.max_response_bytes` 的较小值。
 
-相对路径优先相对文档或宿主设置的 base。见 [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/scene_paint/image_url.rs)。未设置时，安装版和便携版相对 `ApplicationPaths::runtime_resources()`。开发布局，以及没有应用路径的嵌入宿主，相对进程 cwd。
+相对路径优先相对文档或宿主设置的 base。见 [`set_background_image_url_base`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/scene_paint/image_url.rs)。未设置时，安装版和便携版相对 `ApplicationPaths::runtime_resources()`。开发布局，以及没有应用路径的嵌入宿主，相对进程 cwd。
 
 绝对路径和 `file:` 的 jail 不变。有宿主 base 就用宿主 base，否则用 cwd。
 
-`nana://res/<逻辑路径>` 从打包资源读取。见 [打包与分发](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/packaging.md)。打包样式表里的相对 `url()`，在加载时改写成同一包内的绝对 `nana://res/` 地址。
+`nana://res/<逻辑路径>` 从打包资源读取。见 [打包与分发](/reference/packaging)。打包样式表里的相对 `url()`，在加载时改写成同一包内的绝对 `nana://res/` 地址。
 
 SVG 的 `<image href>` 不读本地文件。
 
@@ -1121,7 +1226,7 @@ CSS `url()` 的帧仍走 4× MSAA。它和 HostTexture、backdrop 的 interleave
 
 `overflow: auto|scroll` 的滚动权威是 Runtime 的 `ScrollOffset`。滚轮走这条路径。滚动不写回 `LayoutBox`。
 
-偏移保留小数。画面按设备像素吸附。见 [Runtime 与 Scene](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/runtime-scene.md)。
+偏移保留小数。画面按设备像素吸附。见 [Runtime 与 Scene](/reference/runtime-scene)。
 
 滚动起点在 start 边。这是 CSSOM View 的 scrolling area。`direction: rtl` 的行、`vertical-rl` 的块轴、`row-reverse` 和 `column-reverse` 从右或下开始排。初始视图就是右或下边。向左或向上溢出的内容，用负偏移滚到。和 CSSOM 一样，偏移从 0 往负走。越过 start 边另一侧的内容，滚不到。
 
@@ -1141,7 +1246,7 @@ CSS `url()` 的帧仍走 4× MSAA。它和 HostTexture、backdrop 的 interleave
 - 视口从 600 改成 500：只有跟着视口走的页面计一次视口变化，范围重算 1 次（只有页面自己的条目），clip 是 0。存进相同的度量不计。列表里一行变高，范围变了，视口不计。
 - 虚拟列表滚到窗口之外：滚动帧三项都是 0。同步后，新建行数等于新窗口的行数；下一帧新建的实体是新窗口的，删掉的是旧窗口的。范围重算不超过发布批次数乘以实体数，一万行和一百万行的集合相同。
 
-自定义滚动条铬是 [`ScrollView`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)。`overflow` 不另做一套 thumb 绘制。
+自定义滚动条铬是 [`ScrollView`](/reference/components)。`overflow` 不另做一套 thumb 绘制。
 
 **选择器与伪元素。** 视图构建期支持类与复合类选择器（`.card`、`.card.active`）、同一模板 `<style>` 内的静态子代（`>`）与后代（` `）类组合器、主体交互伪类（`:hover`、`:focus`、`:focus-visible`、`:active`、`:selected`）以及祖先交互选择器（如 `.card:hover .icon`、`.row:active .label`）。其中 `:focus-visible` 独立于 `:focus` 区分键盘可见焦点，祖先交互选择器在构建期降维为祖先的 `El::track_interactive_state` 与后代的 `El::ancestor_pseudo`，运行时不做 DOM 选择器遍历。
 
@@ -1165,7 +1270,7 @@ CSS `url()` 的帧仍走 4× MSAA。它和 HostTexture、backdrop 的 interleave
 
 `font-variation-settings` 的过渡不支持通过 CSS `transition` 声明；要按轴动画，用 Rust 的 `TransitionBuilder::font_axis`：每个轴一条 Layout-class track。
 
-各属性走哪一类动画（Compositor、Paint、Layout）、fallback 和性能含义见 [架构](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/architecture.md)。
+各属性走哪一类动画（Compositor、Paint、Layout）、fallback 和性能含义见 [架构](/reference/architecture)。
 
 **增删节点时重算什么。** 什么都不重算。视图运行时不匹配选择器，增删一个子节点不会让兄弟、父节点或祖先重新级联。
 
@@ -1222,9 +1327,9 @@ CSS `url()` 的帧仍走 4× MSAA。它和 HostTexture、backdrop 的 interleave
 
 构建期由 `nana-ui-css` 降维为后端中立的 `nana_ui_core::MediaQueryList`，按 CSS Media Queries Level 4 强 Kleene 三值逻辑（`Some(true)` / `Some(false)` / `None`）求值，并通过 `Sheet::with_media` 与 `SheetMediaQuery` 挂入样式表；运行时通过 `media_env_signal()` 对当前 `MediaEnv`（视口宽高、缩放/分辨率、深浅色方案、减少动效、对比度、悬停与指针能力）响应式求值，换视口或切主题不重扫 CSS 文本。
 
-**`@font-face`。** 支持 `font-family`、`src`（`url(...)`、`local(...)` 及可选 `format(...)`）、`font-weight`（单值或 `200 700` 范围）与 `font-style`。构建期降维为 `nana_ui_core::FontFaceRule` 并经 `Sheet::with_font_faces`（附于根元素 `El::sheet(&SHEET)`）带入视图；宿主通过 [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs) / `drain_world_font_faces` 从 jail 内本机文件、`nana://res/` 资源包或 `data:` 解码并注册进共享 `FontSystem`。
+**`@font-face`。** 支持 `font-family`、`src`（`url(...)`、`local(...)` 及可选 `format(...)`）、`font-weight`（单值或 `200 700` 范围）与 `font-style`。构建期降维为 `nana_ui_core::FontFaceRule` 并经 `Sheet::with_font_faces`（附于根元素 `El::sheet(&SHEET)`）带入视图；宿主通过 [`ingest_font_face_rules`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs) / `drain_world_font_faces` 从 jail 内本机文件、`nana://res/` 资源包或 `data:` 解码并注册进共享 `FontSystem`。
 
-手动注册字体仍可直接在宿主中调用 [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/nana_text.rs)（支持 `HostFontScope` 成组替换）或 [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui/src/font_face_ingest.rs)。单个字体文件的读取上限为 8 MiB（`MAX_FONT_FACE_BYTES`），所有注册字体的累计上限为 16 MiB（`MAX_REGISTERED_FONT_BYTES`）。
+手动注册字体仍可直接在宿主中调用 [`register_host_font_face`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-headless/src/nana_text.rs)（支持 `HostFontScope` 成组替换）或 [`ingest_host_font_faces`](https://github.com/sena-nana/NanaUI/blob/main/crates/nana-ui-renderer/src/font_face_ingest.rs)。单个字体文件的读取上限为 8 MiB（`MAX_FONT_FACE_BYTES`），所有注册字体的累计上限为 16 MiB（`MAX_REGISTERED_FONT_BYTES`）。
 
 **`@supports`。** 在解析期依据引擎的 `is_supported_declaration` 求值。匹配，就把内部规则并进同一份 cascade，所以视图里块内的规则照样编译；未知或不支持的谓词 fail-closed，按三值逻辑不命中。
 
@@ -1273,7 +1378,7 @@ prelude 是 `[名字] 条件`：
 - 未知的 `@supports` 谓词。
 - `@import … layer()` 和 `supports()`。
 - `display: block` / `flow-root` / `inline-block` / `contents`，以及 CSS `float` / `clear`（核心模型为 `Flex + Grid + Inline + Layers`；需要流内并排容器时请用 `inline-flex` / `inline-grid`）。
-- 完整 IFC。行内原子现已支持 `vertical-align` 细分（`baseline`/`sub`/`super`/`text-top`/`text-bottom`/`middle`/`top`/`bottom` 及 `<length>`/`<percentage>`）与 `dominant-baseline`（`auto`/`central`/`alphabetic`/`ideographic`）竖排基线及后代推导（#395），但仍没有跨节点 inline 拆箱。`subgrid` 仍不推导后代首末行位置，继续按自身字体近似。
+- 完整 IFC。行内原子现已支持 `vertical-align` 细分（`baseline`/`sub`/`super`/`text-top`/`text-bottom`/`middle`/`top`/`bottom` 及 `<length>`/`<percentage>`）与 `dominant-baseline`（`auto`/`central`/`alphabetic`/`ideographic`；Chrome 在 HTML 行内布局里不读这个属性，只按 `text-orientation` 选基线，所以显式取值没有浏览器对照）竖排基线及后代推导（#395），但仍没有跨节点 inline 拆箱。`subgrid` 仍不推导后代首末行位置，继续按自身字体近似。
 - 轨道列表 token 形式的 `subgrid`。
 - 用 `position: fixed` 当 Dialog 或 Drawer。走 Nana 的浮层。
 - 自定义 `url()` 光标图。
@@ -1282,14 +1387,14 @@ prelude 是 `[名字] 条件`：
 - `::before`、`::after` 生成盒，`content`、`attr()`、计数器、`quotes`。
 - `-webkit-app-region` 和 `app-region`。任意盒不能当标题栏。拖窗只走 `AppTitleBar`，再到 `nana-window`。你写了也不会拖窗。
 - `overflow:auto` 的自定义滚动条铬。走 `ScrollView`。
-- `<iframe>` 加载。见 [应用内浏览器](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#应用内浏览器)。这一条未实现。
-- 浏览器式 `<video>` 的解码和播放。宿主推帧和 poster 规则见 [实时画面](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md)。
-- 把 `<canvas>` 当成 2D 位图，或当成浏览器的 2D / WebGPU 上下文。GPU 画面走 [实时画面](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md) 的 `GpuTextureView`（`"nana.host-texture"`）。那不是 Chromium 2D。
+- `<iframe>` 加载。见 [应用内浏览器](/reference/gpu#应用内浏览器)。这一条未实现。
+- 浏览器式 `<video>` 的解码和播放。宿主推帧和 poster 规则见 [实时画面](/reference/gpu)。
+- 把 `<canvas>` 当成 2D 位图，或当成浏览器的 2D / WebGPU 上下文。GPU 画面走 [实时画面](/reference/gpu) 的 `GpuTextureView`（`"nana.host-texture"`）。那不是 Chromium 2D。
 - 父级 CSS `perspective` 属性，以及 `preserve-3d`。元素自身的 `perspective()` 加 `rotateY` 已经会画。
 
 畸形的 `font-variation-settings` 仍 fail-closed。字体没有的轴，在 shaping 时跳过，不改写成 `wght`。
 
-Android 和 iOS **不是**产品布局目标。两个实验宿主（[移动宿主](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/mobile-host.md)）仍用同一份 `LayoutStyle`、Runtime 和 UiScene，没有第二套移动端布局引擎。见 [Android](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/android.md)、[iOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ios.md)。 HarmonyOS / OpenHarmony 同样共用这份布局，只是编译档，见 [OHOS](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/ohos.md)。
+Android 和 iOS **不是**产品布局目标。两个实验宿主（[移动宿主](/reference/mobile-host)）仍用同一份 `LayoutStyle`、Runtime 和 UiScene，没有第二套移动端布局引擎。见 [Android](/reference/android)、[iOS](/reference/ios)。 HarmonyOS / OpenHarmony 同样共用这份布局，只是编译档，见 [OHOS](/reference/ohos)。
 
 `::placeholder`、`::selection` 与 `::-webkit-scrollbar*` 已直接编译进 Style Model 字段；`:has()` 与 `::before` / `::after` 生成盒不在视图支持集合内，构建期直接报错。
 
@@ -1303,13 +1408,13 @@ Android 和 iOS **不是**产品布局目标。两个实验宿主（[移动宿�
 
 CSS 解析出来的，是同一份 `LayoutStyle`。
 
-L3 用 [`Stack`](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md) 表达这份合同。用 `from_layout`，或用字段 builder。
+L3 用 [`Stack`](/reference/rust-layout) 表达这份合同。用 `from_layout`，或用字段 builder。
 
 真正算盒子的，是 Runtime 的 `RuntimeLayoutEngine`。产品帧走 `RuntimeDocument::flush`。
 
 ## 页面与卡片的留白
 
-NanaUI 的容器边距归属见 [Rust 布局合同](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md#浮层定位与容器内边距归属)。
+NanaUI 的容器边距归属见 [Rust 布局合同](/reference/rust-layout#浮层定位与容器内边距归属)。
 
 CSS 只覆盖你声明的边。`padding: 0` 明确清零。
 

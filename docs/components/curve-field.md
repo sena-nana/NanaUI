@@ -2,6 +2,19 @@
 
 单位方格里的一条折线，线上的点横向位置固定，只能上下拖动改高度。用来编辑映射曲线、响应曲线这类“输入 0–1 对应输出 0–1”的形状。模板里的标签是 `<Curve>`，函数是 `curve(step)`，类型是 `CurveField`。`step` 是 `f64`，高度落在它的格子上。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["CurveField"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 :::api
@@ -43,11 +56,11 @@ curve(0.001)
 
 ## 外观
 
-方格有一圈 `Border` 细框和四等分的 `BorderSoft` 网格线，曲线是一条强调色（`Accent`）折线，拐角圆接。点与 [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md) 的滑块同样，直径小一档（`curve_point_extent(size)`）。禁用时曲线转 `Faint`，点转禁用色。点动了只换方格节点的绘制键和那个点的位置。
+方格有一圈 `Border` 细框和四等分的 `BorderSoft` 网格线，曲线是一条强调色（`Accent`）折线，拐角圆接。点与 [RangeField](/components/range-field) 的滑块同样，直径小一档（`curve_point_extent(size)`）。禁用时曲线转 `Faint`，点转禁用色。点动了只换方格节点的绘制键和那个点的位置。
 
 ## 可见取值和提交
 
-`CurveInput { point, values }` 是每一次可见取值，含拖拽中的预览。`CurveChanged { point, values }` 是提交：指针抬起且点动了、键盘步进、无障碍的增减或设值，或 `set_curve_point` / `set_curve_values`。`point` 是动的那个点；整组替换时是 `None`。取消的拖拽不提交，并恢复按下前的高度。拖动起止另有 `CurveDragging { dragging }`，键盘和无障碍步进不算拖动。三者与 [RangeSpanField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-span-field.md) 的 `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` 一一对应。
+`CurveInput { point, values }` 是每一次可见取值，含拖拽中的预览。`CurveChanged { point, values }` 是提交：指针抬起且点动了、键盘步进、无障碍的增减或设值，或 `set_curve_point` / `set_curve_values`。`point` 是动的那个点；整组替换时是 `None`。取消的拖拽不提交，并恢复按下前的高度。拖动起止另有 `CurveDragging { dragging }`，键盘和无障碍步进不算拖动。三者与 [RangeSpanField](/components/range-span-field) 的 `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` 一一对应。
 
 ## 指针
 
@@ -102,4 +115,4 @@ curve(0.001)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [RangeSpanField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-span-field.md) · [RangeField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/range-field.md) · [TimelineEditor](https://github.com/sena-nana/NanaUI/blob/main/docs/components/timeline-editor.md)
+[总览](/components/) · [RangeSpanField](/components/range-span-field) · [RangeField](/components/range-field) · [TimelineEditor](/components/timeline-editor)

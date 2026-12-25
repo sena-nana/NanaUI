@@ -34,7 +34,7 @@ FAMILIES = {
     "area-layout": missing_type("AreaLayout"),
     "calendar": missing_type("CalendarHeatmap"),
     "charts": missing_type("Chart", ("nana-ui-charts",)),
-    "controls": missing_type("ReorderList"),
+    "diagram": missing_type("DiagramView", ("nana-ui-diagram",)),
     "diff-view": missing_type("DiffView"),
     # The host adapters (`nana_ui::dock`, `runtime_dock_window_update`) go with it.
     "dock": missing_type("DockWorkspace"),
@@ -49,17 +49,23 @@ FAMILIES = {
         "E0599",
         ("qrcode",),
     ),
+    "reorder-list": missing_type("ReorderList"),
     "rich-text": missing_type("NativeMarkdown", ("pulldown-cmark", "nana-ui-diagram")),
     "terminal": missing_type("TerminalView"),
     "timeline": missing_type("TimelineEditor"),
 }
 # Optional dependencies of features outside `components` that a bare
 # `nana-ui` must not link either.
-OTHER_OPTIONAL = ("two-face", "mermaid-svg", "icu_properties", "ureq", "swash", "yazi")
+OTHER_OPTIONAL = ("two-face", "icu_properties", "ureq")
 PACKAGES = (
     ("nana-ui-runtime", "declarations_match_installed_component_registry"),
+    ("nana-ui-code-editor", "builtin_component_resolves_code_editor_tags_and_type_ids"),
+    ("nana-ui-shell", "component_descriptors::tests::area_layout_descriptor_matches_feature_gate"),
     ("nana-ui", "component_support::"),
 )
+FORBIDDEN_FEATURE_ALIASES = {
+    "controls": "reorder-list",
+}
 
 
 def table_problems(components):
@@ -68,6 +74,15 @@ def table_problems(components):
     problems = [f"`{family}` is in nana-ui's `components` but has no row in FAMILIES" for family in sorted(listed - FAMILIES.keys())]
     problems += [f"FAMILIES row `{family}` is not in nana-ui's `components`" for family in sorted(FAMILIES.keys() - listed)]
     return problems
+
+
+def alias_problems(nana_ui_features):
+    """Deprecated feature aliases that must stay removed from nana-ui."""
+    return [
+        f"deprecated feature alias `{alias}` in nana-ui must stay removed (use `{replacement}`)"
+        for alias, replacement in sorted(FORBIDDEN_FEATURE_ALIASES.items())
+        if alias in nana_ui_features
+    ]
 
 
 def tree_crates(output):
@@ -97,7 +112,7 @@ def main():
     cargo = ["cargo"]
     offline = ["--offline"] if args.offline else []
     features = package_features(offline)
-    problems = table_problems(features["nana-ui"]["components"])
+    problems = table_problems(features["nana-ui"]["components"]) + alias_problems(features["nana-ui"])
     if problems:
         raise SystemExit("\n".join(problems))
     for family in [None, *FAMILIES, "components"]:

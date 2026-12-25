@@ -5,7 +5,7 @@
 //! path geometry — fills, strokes, shadows, and rounded rectangles cut by a
 //! path clip — goes through the same route: flatten, let `i_overlay` resolve
 //! the fill rule, stroke outline and clip intersection into clean polygons,
-//! then tessellate those with `lyon` and add an anti-aliasing fringe. Clipping
+//! then triangulate those with `i_triangle` and add an anti-aliasing fringe. Clipping
 //! before tessellation is what keeps clipped edges anti-aliased.
 //!
 //! Building that geometry is the expensive part, and it depends on nothing but
@@ -23,10 +23,9 @@
 use std::cell::OnceCell;
 use std::sync::OnceLock;
 
-use nana_ui_runtime::{
+use nana_ui_scene_ir::{
     AFFINE_IDENTITY, Affine, BlendMode, FillRule, ImageFit, LineCap, LineJoin, PaintOp, PaintPath,
-    PaintPhase, PaintRecording, PathVerb, ResolvedGradient, ResolvedPaint, ResolvedPattern,
-    StrokeStyle,
+    PaintRecording, PathVerb, ResolvedGradient, ResolvedPaint, ResolvedPattern, StrokeStyle,
 };
 
 use super::*;
@@ -42,12 +41,13 @@ mod tests;
 
 use effects::*;
 use stroke::*;
+pub use stroke::{DashPattern, dash_phase_at, normalize_dash_pattern, walk_dashed_segment};
 use tessellate::*;
 pub(super) type Shapes = Vec<Vec<Contour>>;
 
 /// Curve flattening tolerance in logical px. A 2x display sees 0.1 physical
 /// px of error at most.
-pub(super) const TOLERANCE: f32 = nana_ui_runtime::PATH_FLATTEN_TOLERANCE;
+pub(super) const TOLERANCE: f32 = nana_ui_scene_ir::PATH_FLATTEN_TOLERANCE;
 /// Longest a miter extrusion may get, in units of the offset. Keeps the AA
 /// fringe and shadow band of a spike from shooting across the node.
 pub(super) const MITER_LIMIT: f32 = 4.0;
@@ -120,6 +120,7 @@ pub(super) enum BuiltOp {
         border_color_space: Option<nana_ui_core::PaintColor>,
         shadow: Option<ComponentElevation>,
         shadow_solid: bool,
+        subpixel_position: bool,
         transform: Affine,
     },
     Stroke {
@@ -258,9 +259,9 @@ pub(super) const PAINT_BEHIND_PRE: u32 = 0xFFFF_FFF0;
 pub(super) const PAINT_BEHIND_POST: u32 = 0xFFFF_FFF1;
 pub(super) const PAINT_OVER_PRE: u32 = 0xFFFF_FFF2;
 pub(super) const PAINT_OVER_POST: u32 = 0xFFFF_FFF3;
-/// Namespace for vector recordings emitted through [`nana_ui_runtime::scene_contract::WidgetPaintOp::Vector`].
-pub(super) const WIDGET_VECTOR_PAINT: u32 = 19;
-pub(super) const WIDGET_VECTOR_BLOCK: usize = 1 << 18;
+/// Namespace for vector recordings emitted through [`nana_ui_scene_ir::WidgetPaintOp::Vector`].
+pub const WIDGET_VECTOR_PAINT: u32 = 19;
+pub const WIDGET_VECTOR_BLOCK: usize = 1 << 18;
 
 /// The stacking entry a painted node's primitive sorts under, after the
 /// node's own prefix (a painted node is always a stacking group).
@@ -271,19 +272,14 @@ pub(super) const WIDGET_VECTOR_BLOCK: usize = 1 << 18;
 /// its z-index, because a child's document order is at least one. Over-children
 /// ops sit past every child at `i32::MAX`. Within one entry the slot orders
 /// them: every namespace here is above every built-in slot.
-pub(super) fn custom_paint_stack(recording: &PaintRecording, slot: u64) -> Option<(i32, usize)> {
+pub(super) fn custom_paint_stack(default_over_children: bool, slot: u64) -> Option<(i32, usize)> {
     let namespace = (slot >> 32) as u32;
     match namespace {
         PAINT_BEHIND_PRE => None,
         PAINT_BEHIND_POST => Some((i32::MIN, 0)),
         PAINT_OVER_PRE => Some((i32::MAX, usize::MAX - 1)),
         PAINT_OVER_POST => Some((i32::MAX, usize::MAX)),
-        // The node's built-in primitives: wherever `draw_default()` put them.
-        // Asked only for these — every painted primitive orders through here,
-        // and finding the call scans the whole recording.
-        _ if recording.default_phase() == Some(PaintPhase::OverChildren) => {
-            Some((i32::MAX, usize::MAX))
-        }
+        _ if default_over_children => Some((i32::MAX, usize::MAX)),
         _ => Some((i32::MIN, 0)),
     }
 }
@@ -343,9 +339,11 @@ impl UiScene {
     /// Emit a painted node's own primitives. The built-in ones, if the
     /// recording asked for them, are already in; they get the path clips,
     /// local transform and opacity active at `draw_default()`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_custom_paint(
         &mut self,
-        node: &KeptNode,
+        node: &SceneNodeMeta,
+        extracted: &ExtractedNode,
         built: &BuiltPaint,
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
@@ -354,6 +352,7 @@ impl UiScene {
     ) {
         self.emit_built_ops(
             node,
+            extracted,
             built,
             PaintPlacement {
                 origin: {
@@ -375,13 +374,14 @@ impl UiScene {
         );
     }
 
-    /// Emit vector recordings emitted through [`nana_ui_runtime::scene_contract::WidgetPaintOp::Vector`],
+    /// Emit vector recordings emitted through [`nana_ui_scene_ir::WidgetPaintOp::Vector`],
     /// reusing built meshes across frames while the recording `Arc` is unchanged.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_widget_vector_paint(
         &mut self,
-        node: &KeptNode,
-        vectors: &[(u64, nana_ui_runtime::LayoutBox, Arc<PaintRecording>)],
+        node: &SceneNodeMeta,
+        extracted: &ExtractedNode,
+        vectors: &[(u64, nana_ui_scene_ir::LayoutBox, Arc<PaintRecording>)],
         clips: &Arc<[ClipRegion]>,
         opacity: f32,
         node_order: usize,
@@ -412,12 +412,13 @@ impl UiScene {
         self.widget_vector_paint.insert(node.id, Arc::clone(&built));
         for (index, (paint, (slot, origin, size))) in built.iter().zip(places).enumerate() {
             let namespace = if (1..=255).contains(&slot) {
-                nana_ui_runtime::scene_contract::WIDGET_VECTOR_LAYER_BASE | (slot as u32)
+                nana_ui_scene_ir::WIDGET_VECTOR_LAYER_BASE | (slot as u32)
             } else {
                 WIDGET_VECTOR_PAINT
             };
             self.emit_built_ops(
                 node,
+                extracted,
                 paint,
                 PaintPlacement {
                     origin,
@@ -441,7 +442,8 @@ impl UiScene {
     #[allow(clippy::too_many_arguments)]
     fn emit_built_ops(
         &mut self,
-        node: &KeptNode,
+        node: &SceneNodeMeta,
+        extracted: &ExtractedNode,
         built: &BuiltPaint,
         placement: PaintPlacement,
         clips: &Arc<[ClipRegion]>,
@@ -455,7 +457,7 @@ impl UiScene {
         // the page, where the node's geometry is drawn: one that turns
         // anything is built again when the node moves.
         let pivot = {
-            let [x, y] = self.paint_origin(node);
+            let [x, y] = self.rebuild_paint_origin(node);
             [origin[0] + x, origin[1] + y]
         };
         let mut bound = false;
@@ -510,7 +512,13 @@ impl UiScene {
                             .then(|| about_origin(*local_transform, pivot));
                         bound |= moved.is_some();
                         if !extra.is_empty() || moved.is_some() || *op_opacity != 1.0 {
-                            self.adjust_default_paint(node.id, &extra, moved, *op_opacity);
+                            self.adjust_default_paint(
+                                node.id,
+                                &extra,
+                                moved,
+                                moved.map(|_| (*local_transform, origin)),
+                                *op_opacity,
+                            );
                         }
                         continue;
                     }
@@ -580,6 +588,7 @@ impl UiScene {
                         border_color_space,
                         shadow,
                         shadow_solid,
+                        subpixel_position,
                         transform: local_transform,
                     } => (
                         offset_rect(*rect, origin),
@@ -591,9 +600,10 @@ impl UiScene {
                             border_width: border.map_or(0.0, |(_, width)| width),
                             corner_radius: *radii,
                             shadow: *shadow,
-                            surface: if *shadow_solid {
+                            surface: if *shadow_solid || *subpixel_position {
                                 Box::new(QuadSurfacePaint {
-                                    shadow_solid: true,
+                                    shadow_solid: *shadow_solid,
+                                    subpixel_position: *subpixel_position,
                                     ..QuadSurfacePaint::default()
                                 })
                             } else {
@@ -703,7 +713,7 @@ impl UiScene {
                         transform: local_transform,
                     } => (
                         offset_rect(*rect, origin),
-                        custom_text(node, text, *color, *paint_color),
+                        custom_text(extracted, text, *color, *paint_color),
                         local_clips(local),
                         under(local_transform),
                     ),
@@ -726,8 +736,24 @@ impl UiScene {
                         under(local_transform),
                     ),
                 };
+                let local_affine = match op {
+                    BuiltOp::Quad { transform, .. }
+                    | BuiltOp::Stroke { transform, .. }
+                    | BuiltOp::Image { transform, .. }
+                    | BuiltOp::Text { transform, .. }
+                    | BuiltOp::Icon { transform, .. }
+                        if *transform != AFFINE_IDENTITY =>
+                    {
+                        Some((*transform, origin))
+                    }
+                    _ => None,
+                };
+                let op_scale = match op {
+                    BuiltOp::Image { opacity: op_op, .. } => *op_op,
+                    _ => 1.0,
+                };
                 bound |= primitive_transform != AffineTransform::IDENTITY;
-                self.insert_primitive(
+                self.insert_primitive_with_reproject(
                     ScenePrimitive {
                         id: PrimitiveId {
                             node: node.id,
@@ -742,6 +768,24 @@ impl UiScene {
                         document_order: node_order,
                         outside_own_layer: false,
                         kind,
+                    },
+                    PrimitiveReproject {
+                        clip_mode: ClipMode::Parent,
+                        opacity_mode: OpacityMode::Node { scale: op_scale },
+                        z_mode: ZMode::Node {
+                            offset: 0,
+                            min: None,
+                        },
+                        is_surface_quad: false,
+                        is_glyph_object: false,
+                        extra: local_affine.map(|aff| {
+                            Box::new(PrimitiveExtraReproject {
+                                snap_hairline: None,
+                                align_text_geometric_extent: None,
+                                custom_local_affine: Some(aff),
+                                custom_default_affine: None,
+                            })
+                        }),
                     },
                     changes,
                 );
@@ -783,17 +827,46 @@ impl UiScene {
         id: StableNodeId,
         extra: &[ClipRegion],
         local: Option<AffineTransform>,
+        local_raw: Option<(Affine, [f32; 2])>,
         opacity: f32,
     ) {
         let build = self.build;
-        let range = PrimitiveId { node: id, slot: 0 }..=PrimitiveId {
-            node: id,
-            slot: u64::MAX,
-        };
-        for (slot, held) in self.primitives.range_mut(range) {
-            let namespace = (slot.slot >> 32) as u32;
+        if let Some(suppressed) = self.suppressed_primitives.get_mut(&id) {
+            for held in &mut suppressed.primitives {
+                let namespace = (held.primitive.id.slot >> 32) as u32;
+                if held.build != build || namespace >= PAINT_BEHIND_PRE {
+                    continue;
+                }
+                if !extra.is_empty() {
+                    let mut chain = held.primitive.clips.to_vec();
+                    chain.extend_from_slice(extra);
+                    held.primitive.clips = chain.into();
+                }
+                if let Some(local) = local {
+                    held.primitive.transform = held.primitive.transform.then(local);
+                }
+                if let Some(raw) = local_raw {
+                    let slot = held.reproject.extra.get_or_insert_with(|| {
+                        Box::new(PrimitiveExtraReproject {
+                            snap_hairline: None,
+                            align_text_geometric_extent: None,
+                            custom_local_affine: None,
+                            custom_default_affine: None,
+                        })
+                    });
+                    slot.custom_default_affine = Some(raw);
+                }
+                if let OpacityMode::Node { scale } = &mut held.reproject.opacity_mode {
+                    *scale *= opacity;
+                }
+                held.primitive.opacity *= opacity;
+            }
+            return;
+        }
+        self.primitives.update_node(id, |held| {
+            let namespace = (held.primitive.id.slot >> 32) as u32;
             if held.build != build || namespace >= PAINT_BEHIND_PRE {
-                continue;
+                return;
             }
             if !extra.is_empty() {
                 let mut chain = held.primitive.clips.to_vec();
@@ -803,8 +876,22 @@ impl UiScene {
             if let Some(local) = local {
                 held.primitive.transform = held.primitive.transform.then(local);
             }
+            if let Some(raw) = local_raw {
+                let extra_slot = held.reproject.extra.get_or_insert_with(|| {
+                    Box::new(PrimitiveExtraReproject {
+                        snap_hairline: None,
+                        align_text_geometric_extent: None,
+                        custom_local_affine: None,
+                        custom_default_affine: None,
+                    })
+                });
+                extra_slot.custom_default_affine = Some(raw);
+            }
+            if let OpacityMode::Node { scale } = &mut held.reproject.opacity_mode {
+                *scale *= opacity;
+            }
             held.primitive.opacity *= opacity;
-        }
+        });
     }
 }
 
@@ -876,30 +963,27 @@ pub(super) fn custom_text(
     ScenePrimitiveKind::Text {
         content: text.content.to_string().into(),
         color: Some(paint_color.unwrap_or(nana_ui_core::PaintColor::srgb(color))),
-        size: text.size,
-        weight: text.weight,
-        family: text
-            .family
-            .as_deref()
-            .or(node.style.font_family.as_deref())
-            .map(str::to_owned),
-        line_height: text.line_height.map(nana_ui_core::LineHeightSpec::Absolute),
-        letter_spacing: text.letter_spacing,
-        wrap: text.wrap,
-        ellipsis: true,
-        max_lines: if text.wrap { text.max_lines } else { Some(1) },
-        shaping: TextShaping::Auto,
-        horizontal_alignment: text.horizontal,
         vertical_alignment: text.vertical,
         spans: Vec::new(),
-        text_shadow: None,
-        underline: false,
-        line_through: false,
-        font_features: Vec::new(),
-        italic: text.italic,
-        wrap_break: nana_ui_core::TextWrapBreak::default(),
-        opentype: SceneTextOpenType::from_computed(&node.style),
         layout: None,
+        fallback: Some(Box::new(FallbackTextSpec {
+            size: text.size,
+            weight: text.weight,
+            family: text
+                .family
+                .as_deref()
+                .or(node.style.font_family.as_deref())
+                .map(str::to_owned),
+            line_height: text.line_height.map(nana_ui_core::LineHeightSpec::Absolute),
+            letter_spacing: text.letter_spacing,
+            wrap: text.wrap,
+            ellipsis: true,
+            max_lines: if text.wrap { text.max_lines } else { Some(1) },
+            horizontal_alignment: text.horizontal,
+            italic: text.italic,
+            wrap_break: nana_ui_core::TextWrapBreak::default(),
+            opentype: SceneTextOpenType::from_computed(&node.style),
+        })),
         rich: text.effects.clone(),
         presentation: None,
     }
@@ -983,6 +1067,7 @@ pub(super) fn run_quads(built: Vec<BuiltOp>) -> Vec<BuiltOp> {
                 fill_color_space: None,
                 border: None,
                 shadow: None,
+                subpixel_position: false,
                 transform,
                 ..
             } => Some((*rect, *fill, *radii, *transform)),

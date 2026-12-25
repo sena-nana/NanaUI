@@ -52,12 +52,6 @@ impl UiWorld {
         // again -- unless layout left the box where and as big as it was (a
         // scroller whose content grew), so it cuts them as before.
         let reshaped = |id: &StableNodeId| work.layout_reshaped.binary_search(id).is_ok();
-        let carries = |id: &StableNodeId| {
-            moved(id)
-                && (tree_plain
-                    || (self.invalidation.clip_visuals == 0
-                        && (!self.clips_overflow(*id) || !reshaped(id))))
-        };
         // A box whose transform changed and gave what it holds the same
         // space: it projects again, and of what it holds only the boxes
         // placed from the viewport (found from the pins), where it holds
@@ -76,8 +70,33 @@ impl UiWorld {
                 && !work.transform.contains(id)
         };
         let (mut moved_seeds, mut scroll_seeds, mut pending) = (Vec::new(), Vec::new(), Vec::new());
-        for &id in &work.input_hit_test {
-            if carries(&id) && !kept_turn(&id) {
+        // `input_hit_test` and `accessibility_moved` are both ascending: one
+        // cursor walks the moved list instead of a binary search per input.
+        // A drained list is ascending; a host or oracle that hands over a
+        // concatenation of passes may not be, so that case is sorted once
+        // into a copy rather than paying a search per id.
+        let sorted_input;
+        let input_ids: &[StableNodeId] = if work.input_hit_test.is_sorted() {
+            &work.input_hit_test
+        } else {
+            let mut ids = work.input_hit_test.clone();
+            ids.sort_unstable();
+            sorted_input = ids;
+            &sorted_input
+        };
+        let mut moved_cursor = 0usize;
+        for &id in input_ids {
+            while moved_cursor < work.accessibility_moved.len()
+                && work.accessibility_moved[moved_cursor] < id
+            {
+                moved_cursor += 1;
+            }
+            let is_moved = work.accessibility_moved.get(moved_cursor) == Some(&id);
+            let carried = is_moved
+                && (tree_plain
+                    || (self.invalidation.clip_visuals == 0
+                        && (!self.clips_overflow(id) || !reshaped(&id))));
+            if carried && !kept_turn(&id) {
                 moved_seeds.push(id);
             } else if scrolled(&id) {
                 scroll_seeds.push(id);
@@ -272,11 +291,18 @@ impl UiWorld {
         // A moved box keeps the bounds it was handed only where they are its
         // layout box, and its parent's are too: what a transform or a scroll
         // above makes of a box is not moved with it to the bit.
-        let kept = moved_seeds
-            .iter()
-            .copied()
-            .filter(|id| affected.binary_search(id).is_err())
-            .collect::<Vec<_>>();
+        // Both lists are ascending: one cursor over `affected` answers the
+        // membership instead of a binary search per moved seed.
+        let mut kept = Vec::with_capacity(moved_seeds.len());
+        let mut affected_cursor = 0usize;
+        for &id in &moved_seeds {
+            while affected_cursor < affected.len() && affected[affected_cursor] < id {
+                affected_cursor += 1;
+            }
+            if affected.get(affected_cursor) != Some(&id) {
+                kept.push(id);
+            }
+        }
         if !tree_plain && !kept.is_empty() {
             let reprojected = kept
                 .iter()
@@ -304,18 +330,64 @@ impl UiWorld {
             memo.reserve(affected.len());
         }
         let mut updated = Vec::with_capacity(affected.len());
+        let mut recache = Vec::with_capacity(affected.len());
+        // `affected` and `hit_origin_only` are both ascending: one cursor
+        // answers the membership instead of a binary search per projected
+        // node.
+        let mut hit_origin_cursor = 0usize;
         for id in affected {
+            while hit_origin_cursor < work.hit_origin_only.len()
+                && work.hit_origin_only[hit_origin_cursor] < id
+            {
+                hit_origin_cursor += 1;
+            }
+            if work.hit_origin_only.get(hit_origin_cursor) == Some(&id) {
+                let mut cache = self.invalidation.accessibility_cache.borrow_mut();
+                if let Some(cached) = cache.get_mut(&id)
+                    && self.reuse_moved_accessibility_node(id, cached)
+                {
+                    updated.push(cached.clone());
+                    continue;
+                }
+            }
             let entries = self.project_accessibility_entries(id, plain, true, &mut memo);
             if entries.is_empty() {
                 if self.nodes.contains(id) {
                     removed.push(id);
                 }
             } else {
-                updated.extend(entries);
+                let mut evict = Vec::new();
+                for entry in entries {
+                    if self.cacheable_accessibility_node(&entry) {
+                        // The cold projection owns the node; remember its
+                        // final index and clone it into the cache once at
+                        // the end. Cache hits already updated in place.
+                        recache.push(updated.len());
+                    } else {
+                        evict.push(entry.id);
+                    }
+                    updated.push(entry);
+                }
+                if !evict.is_empty() {
+                    let mut cache = self.invalidation.accessibility_cache.borrow_mut();
+                    for id in evict {
+                        cache.remove(&id);
+                    }
+                }
             }
         }
         removed.sort_unstable();
         removed.dedup();
+        {
+            let mut cache = self.invalidation.accessibility_cache.borrow_mut();
+            for &index in &recache {
+                let node = &updated[index];
+                cache.insert(node.id, node.clone());
+            }
+            for id in &removed {
+                cache.remove(id);
+            }
+        }
         #[cfg(any(test, feature = "layout-verify"))]
         self.overlays_a11y
             .accessibility_shipped
@@ -325,6 +397,59 @@ impl UiWorld {
             updated,
             removed,
         }
+    }
+
+    fn cacheable_accessibility_node(&self, node: &AccessibilityNode) -> bool {
+        node.transform.is_none()
+            && node.clip.is_none()
+            && node.scroll == [0.0, 0.0]
+            // These nodes stamp semantics onto an otherwise ordinary node:
+            // a visual can add virtual children or adjust fields, and
+            // `labelled_by` reads the name from another node. Neither source
+            // is part of this node's own move-only dirty mask, so caching the
+            // stamped result would keep stale semantics when the source
+            // changes in the same pass as the move.
+            && self.widget_visual_ref(node.id).is_none()
+            && self.labelled_by(node.id).is_none()
+            && node.parent.is_some_and(|parent| {
+                self.nodes.get(node.id).is_some_and(|record| {
+                    record.hierarchy.parent == Some(parent)
+                        && !record.hierarchy.children.is_empty()
+                        && self.nodes.layout_frame(node.id) == crate::LayoutFrame::Parent
+                })
+            })
+    }
+
+    fn reuse_moved_accessibility_node(
+        &self,
+        id: StableNodeId,
+        cached: &mut AccessibilityNode,
+    ) -> bool {
+        if cached.id != id {
+            return false;
+        }
+        if cached.transform.is_some()
+            || cached.clip.is_some()
+            || cached.scroll != [0.0, 0.0]
+            || cached.parent.is_none()
+            || self.widget_visual_ref(id).is_some()
+            || self.labelled_by(id).is_some()
+        {
+            return false;
+        }
+        let Some(record) = self.nodes.get(id) else {
+            return false;
+        };
+        if !record.resolved.0.visible
+            || !record.resolved.0.box_visible
+            || record.hierarchy.parent != cached.parent
+            || record.hierarchy.children.as_slice() != cached.children.as_slice()
+            || self.nodes.layout_frame(id) != crate::LayoutFrame::Parent
+        {
+            return false;
+        }
+        cached.bounds = self.nodes.local_layout(id);
+        true
     }
 
     /// Whether `root`, a box layout moved, holds its own box upright in its

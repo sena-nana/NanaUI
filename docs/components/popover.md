@@ -4,6 +4,20 @@
 
 控件表里没有 `<Popover>`。
 
+## 工作逻辑
+
+浮层的定位、层叠、关闭和焦点归还统一走 OverlayHost；应用只持有打开状态与业务内容。
+
+```mermaid
+flowchart LR
+  App["应用 open 状态"] --> Widget["Popover"]
+  Widget --> Host["OverlayHost"]
+  Trigger["触发器 / 关闭请求"] --> Widget
+  Host --> Focus["模态栈与焦点归还"]
+  Host --> Scene["UiScene 文档顺序"]
+  Widget -->|"选择 / 关闭 / 动作"| App
+```
+
 ## 基本用法
 
 `Popover::new()` 的触发文字是空的，位置在下方，对齐居中。
@@ -38,6 +52,8 @@ widget(Popover::new().trigger("更多")).children(widget(ActionMenuItem::new("�
 
 `.bare_trigger(true)` 去掉静止时的底色和描边。悬停、按下和打开时仍有一层洗色。不传则保持浅底加描边。`ActionMenu` 同样转发。
 
+`.bare_surface(true)` 去掉弹出面板自身的外卡底、描边与阴影，只保留条目和跨触发器缝隙的悬停桥；子项可以各自作为胶囊直接浮在场景上。触发器外观不受影响。
+
 裸符号不要塞进文本触发器。
 
 要「图标 + 文字 + 计数」，用视图的 `.trigger(view)`，对应 `Popover::trigger_content`。
@@ -65,7 +81,9 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 `.alignment` 用 `PopoverAlignment`。
 
-放不下首选一侧、对侧放得下时翻到对侧，再收进视口。
+放不下首选一侧、对侧放得下时翻到对侧，再收进视口；若两侧仍超出视口，选空间较大的一侧并将高度限制在可用视口内，框架自动以内部纵向滚动区承接内容（滚轮不会穿透到底层页面滚动，关后重开或整层替换会回到顶部）。
+
+`.viewport_inset(px)` 在收进视口后仍给浮层留出距各边的安全距离；负值和非有限值按 0，默认 0。`ActionMenu` 同样转发。
 
 打开之后页面滚动，弹出层留在原处，直到下一次布局。
 
@@ -77,7 +95,9 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 `.close_on_escape` 和 `.close_on_outside` 默认都开着。
 
-面板开着时，触发器（包括 `.trigger(view)` 里带提示的按钮）不显示自己的 Tooltip；别处正在显示的悬停提示也不会先吃掉 Escape，一次按键就关上面板。见 [Tooltip](https://github.com/sena-nana/NanaUI/blob/main/docs/components/tooltip.md#指针和键盘)。
+`.toggle_on_activate(false)` 不让触发器激活去切换 `open`：悬停子菜单触发器的点击可以执行主动作，并收起当前打开的悬停菜单，而不会在指针仍停着时立刻重开。默认 `true`。
+
+面板开着时，触发器（包括 `.trigger(view)` 里带提示的按钮）不显示自己的 Tooltip；别处正在显示的悬停提示也不会先吃掉 Escape，一次按键就关上面板。见 [Tooltip](/components/tooltip#指针和键盘)。
 
 ## 尺寸
 
@@ -89,7 +109,7 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 ## 越出窗口
 
-`Popover` 的面板画在触发器所在窗口的客户区里，放不下时翻转并收进视口，不会越过窗口边界。窗口本身比面板小（一条输入栏、贴边小窗）时，改用[锚定弹出窗口](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/window.md#锚定弹出窗口)：面板是一扇辅助顶层窗口，由宿主按显示器工作区翻转、夹取并跟随 owner。
+`Popover` 的面板画在触发器所在窗口的客户区里，放不下时翻转并收进视口，不会越过窗口边界。窗口本身比面板小（一条输入栏、贴边小窗）时，改用[锚定弹出窗口](/reference/window#锚定弹出窗口)：面板是一扇辅助顶层窗口，由宿主按显示器工作区翻转、夹取并跟随 owner。
 
 | | `Popover` | 锚定弹出窗口 |
 | --- | --- | --- |
@@ -116,6 +136,9 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `open` | — | 它自己切换。写成 `false` 会关上 |
 | `.close_on_escape` | — | 默认开着 |
 | `.close_on_outside` | — | 默认开着 |
+| `.toggle_on_activate` | `bool` | 触发器激活是否切换 `open`，默认 `true`；`false` 用于点击执行主动作的悬停子菜单触发器 |
+| `.bare_surface` | `bool` | `true` 去掉弹出面板自身的外卡底、描边和阴影，保留条目与悬停桥；默认 `false` |
+| `.viewport_inset` | `f32` | 浮层收进视口后距视口各边的最小距离；负值、NaN 和无穷按 0，默认 0。`ActionMenu` 同样转发 |
 | `.width` | — | 有最小宽度 |
 | `.gap` | — | 小于 0 时收成 0 |
 | `.padding` | — | 小于 0 时收成 0 |
@@ -123,6 +146,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `.hover_open_delay` | `Option<Duration>` | 可选悬停意图延迟（默认 `None`，仅点击打开）；设为 `Some(delay)` 时悬停到达延迟自动打开，并沿用 `HoverCard` 跨缝隙悬停保活，同时保留点击切换与 Escape / 点外面关闭 |
 | `.hover_close_delay` | `Duration` | 悬停打开后，指针离开触发器与面板表面的关闭容差时长 |
 | `.hover_suppressed` | `bool` | 暂时抑制悬停自动打开（例如拖拽或快速甩鼠期间），不影响点击打开；视图层可用 `.hover_suppressed(..)` 绑定 |
+| `.hover_flick_velocity` | `Option<f32>` | 悬停速度阈值（`px/s`）；指针瞬时移动速度超过该阈值时抑制悬停自动打开，避免快速扫过触发误弹 |
+| `bare_surface` / `bare_trigger` / `toggle_on_activate` | `bool` | 可选去底面表面、去静息触发器底框以及点击触发器是否切换开关；同样暴露在 `view::popover()` 与 `fields::popover::*` |
 
 ## 事件
 
@@ -142,6 +167,8 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `.children` | 面板里的条目 |
 | `.trigger(view)` | 对应 `Popover::trigger_content`。触发器自己的子节点，面板关着也显示，不算面板条目。里面只做显示，不要放可按的控件 |
 
+也可以直接使用声明式入口 `nana_ui::runtime::view::popover()` 与 `fields::popover::*` 属性写入器。
+
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

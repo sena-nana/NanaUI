@@ -2,6 +2,20 @@
 
 `StatusBar` 是内容下方的一条横条。它把状态念成 live status：辅助技术在焦点还没移过来时也能听到变化。普通布局盒表达不了这个角色。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["StatusBar"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 `StatusBar::new()` 默认画表面，顶边一条发丝边框，朝向内容。控件表里没有 `<StatusBar>`。没有装配函数，分支、光标位置、编码这一类读数由你放进子节点。
@@ -65,4 +79,4 @@ widget(StatusBar::new().label("状态")).children(text("第 1 行"))
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

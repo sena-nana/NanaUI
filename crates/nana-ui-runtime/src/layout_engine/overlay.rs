@@ -3,12 +3,80 @@
 
 use super::*;
 
+struct LayoutOverlaySlotPlacer<'a, 'b> {
+    viewport: LayoutViewport,
+    parent_font_px: f32,
+    nodes: &'a mut LayoutInputMap<'b>,
+    intrinsic: &'a mut PassIntrinsicCache,
+    output: &'a mut PassOutput,
+    scope: Option<&'a ScopeContext<'a>>,
+}
+
+impl crate::widget_visual::OverlaySlotPlacer for LayoutOverlaySlotPlacer<'_, '_> {
+    fn world(&self) -> &crate::UiWorld {
+        self.nodes.world
+    }
+
+    fn has_slot(&mut self, id: StableNodeId) -> Result<bool, UiWorldError> {
+        Ok(self.nodes.get(id)?.is_some())
+    }
+
+    fn omits_box(&mut self, id: StableNodeId) -> Result<bool, UiWorldError> {
+        Ok(self
+            .nodes
+            .get(id)?
+            .is_some_and(|node| node.style.omits_box()))
+    }
+
+    fn measure_slot(
+        &mut self,
+        id: StableNodeId,
+        available: [f32; 2],
+        direction: Option<FlexDirection>,
+    ) -> Result<[f32; 2], UiWorldError> {
+        let size = intrinsic_size_scoped(
+            id,
+            Size::new(available[0], available[1]),
+            direction,
+            self.viewport,
+            self.parent_font_px,
+            self.nodes,
+            self.intrinsic,
+            self.scope,
+        )?;
+        Ok([size.width, size.height])
+    }
+
+    fn place_slot(
+        &mut self,
+        id: StableNodeId,
+        origin: [f32; 2],
+        size: [f32; 2],
+        containing: [f32; 2],
+    ) -> Result<(), UiWorldError> {
+        place_modal_slot(
+            id,
+            Point {
+                x: origin[0],
+                y: origin[1],
+            },
+            Size::new(size[0], size[1]),
+            Size::new(containing[0], containing[1]),
+            self.viewport,
+            self.parent_font_px,
+            self.nodes,
+            self.intrinsic,
+            self.output,
+            self.scope,
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn place_modal_children(
+pub(super) fn place_overlay_slots(
     id: StableNodeId,
     origin: Point,
     size: Size,
-    modal: &crate::ModalLayoutInput,
     viewport: LayoutViewport,
     parent_font_px: f32,
     nodes: &mut LayoutInputMap<'_>,
@@ -16,238 +84,23 @@ pub(super) fn place_modal_children(
     output: &mut PassOutput,
     scope: Option<&ScopeContext<'_>>,
 ) -> Result<(), UiWorldError> {
-    let world = nodes.world;
-    let node_theme = world.node_theme(id);
-    let recipe = *node_theme.recipes().dialog();
-    let measure = |title: crate::TextMetrics| {
-        crate::overlay_surfaces::ModalChrome::measure_in(
-            modal.kind,
-            title,
-            modal.description,
-            &modal.slots,
-            &recipe,
-            node_theme.border().hairline,
-            node_theme,
-        )
+    let Some(visual) = nodes.world.widget_visual_ref(id).cloned() else {
+        return Ok(());
     };
-    let root = LayoutBox {
-        x: origin.x,
-        y: origin.y,
-        width: size.width,
-        height: size.height,
+    let mut placer = LayoutOverlaySlotPlacer {
+        viewport,
+        parent_font_px,
+        nodes,
+        intrinsic,
+        output,
+        scope,
     };
-    // A title content slot stands in the title's place: the row measures
-    // it as it would the title text, as wide as the title may run. How
-    // wide that is reads only the card's width, which its height does not
-    // move.
-    let title_content = match modal.slots.title_content {
-        Some(id) if nodes.get(id)?.is_some_and(|node| !node.style.omits_box()) => {
-            let provisional =
-                crate::overlay_surfaces::modal_surface_bounds(root, modal.kind, None, &recipe);
-            let width = measure(modal.title).text_width(provisional, root);
-            let measured = intrinsic_size_scoped(
-                id,
-                Size::new(width, provisional.height),
-                Some(FlexDirection::Row),
-                viewport,
-                parent_font_px,
-                nodes,
-                intrinsic,
-                scope,
-            )?;
-            Some((id, measured.height.min(provisional.height)))
-        }
-        _ => None,
-    };
-    let chrome = measure(
-        title_content.map_or(modal.title, |(_, height)| crate::TextMetrics {
-            width: 0.0,
-            height,
-            ascent: None,
-        }),
-    );
-    let body_copy = modal.body_text.map_or(0.0, |metrics| metrics.height);
-    let body_gap = if body_copy > 0.0 && modal.slots.body.is_some() {
-        node_theme.spacing().md
-    } else {
-        0.0
-    };
-    let surface = match modal.kind {
-        crate::ModalSurfaceKind::Dialog(_) | crate::ModalSurfaceKind::Confirm(_) => {
-            let provisional =
-                crate::overlay_surfaces::modal_surface_bounds(root, modal.kind, None, &recipe);
-            let body_available = Size::new(
-                (provisional.width - chrome.body_x * 2.0).max(0.0),
-                (provisional.height
-                    - chrome.header_height
-                    - chrome.body_pad_top
-                    - chrome.body_pad_bottom
-                    - chrome.footer_height
-                    - body_copy
-                    - body_gap)
-                    .max(0.0),
-            );
-            let body_slot = if let Some(id) = modal.slots.body {
-                if nodes.get(id)?.is_some() {
-                    intrinsic_size_scoped(
-                        id,
-                        body_available,
-                        Some(FlexDirection::Column),
-                        viewport,
-                        parent_font_px,
-                        nodes,
-                        intrinsic,
-                        scope,
-                    )?
-                    .height
-                    .min(body_available.height)
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            };
-            crate::overlay_surfaces::modal_surface_bounds(
-                root,
-                modal.kind,
-                Some(chrome.chrome_height(body_copy + body_gap + body_slot)),
-                &recipe,
-            )
-        }
-        _ => crate::overlay_surfaces::modal_surface_bounds(root, modal.kind, None, &recipe),
-    };
-    let body = chrome.body_box(surface);
-    let slot_y = body.y
-        + if body_copy > 0.0 {
-            body_copy + body_gap
-        } else {
-            0.0
-        };
-    let slot_height = (body.y + body.height - slot_y).max(0.0);
-    if let Some(id) = modal.slots.body
-        && nodes.get(id)?.is_some()
-    {
-        place_modal_slot(
-            id,
-            Point {
-                x: body.x,
-                y: slot_y,
-            },
-            Size::new(body.width, slot_height),
-            Size::new(body.width, slot_height),
-            viewport,
-            parent_font_px,
-            nodes,
-            intrinsic,
-            output,
-            scope,
-        )?;
-    }
-    if let Some((id, height)) = title_content {
-        let (x, y) = chrome.title_origin(surface);
-        let width = chrome.text_width(surface, root);
-        place_modal_slot(
-            id,
-            Point { x, y },
-            Size::new(width, height),
-            Size::new(width, height),
-            viewport,
-            parent_font_px,
-            nodes,
-            intrinsic,
-            output,
-            scope,
-        )?;
-    }
-    for (id, square) in [
-        (modal.slots.title_icon, chrome.icon_box(surface)),
-        (modal.slots.close_action, chrome.close_box(surface)),
-    ] {
-        let (Some(id), Some(square)) = (id, square) else {
-            continue;
-        };
-        if nodes.get(id)?.is_none() {
-            continue;
-        }
-        place_modal_slot(
-            id,
-            Point {
-                x: square.x,
-                y: square.y,
-            },
-            Size::new(square.width, square.height),
-            Size::new(square.width, square.height),
-            viewport,
-            parent_font_px,
-            nodes,
-            intrinsic,
-            output,
-            scope,
-        )?;
-    }
-    let footer = chrome.footer_box(surface);
-    let action_y = chrome.action_y(surface);
-    let mut action_right = footer.x + footer.width;
-    let mut actions = Vec::new();
-    for id in modal.slots.actions.iter().rev().copied() {
-        if nodes.get(id)?.is_some() {
-            actions.push(id);
-        }
-    }
-    let action_height = nana_ui_core::ControlSize::Medium.height_in(node_theme.metrics());
-    for id in actions {
-        let measured = intrinsic_size_scoped(
-            id,
-            Size::new(footer.width, action_height),
-            Some(FlexDirection::Row),
-            viewport,
-            parent_font_px,
-            nodes,
-            intrinsic,
-            scope,
-        )?;
-        let action_size = Size::new(
-            measured.width.min(footer.width),
-            measured.height.min(action_height),
-        );
-        action_right -= action_size.width;
-        place_modal_slot(
-            id,
-            Point {
-                x: action_right,
-                y: action_y,
-            },
-            action_size,
-            Size::new(footer.width, chrome.footer_height),
-            viewport,
-            parent_font_px,
-            nodes,
-            intrinsic,
-            output,
-            scope,
-        )?;
-        action_right -= chrome.action_gap;
-    }
-    if let Some(id) = modal.slots.footer
-        && nodes.get(id)?.is_some()
-    {
-        let width = (action_right - footer.x).max(0.0);
-        place_modal_slot(
-            id,
-            Point {
-                x: footer.x,
-                y: footer.y,
-            },
-            Size::new(width, footer.height),
-            Size::new(width, footer.height),
-            viewport,
-            parent_font_px,
-            nodes,
-            intrinsic,
-            output,
-            scope,
-        )?;
-    }
+    let _ = visual.place_overlay_slots(
+        id,
+        [origin.x, origin.y],
+        [size.width, size.height],
+        &mut placer,
+    )?;
     Ok(())
 }
 

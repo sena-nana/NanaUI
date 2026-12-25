@@ -2,6 +2,20 @@
 
 `Toolbar` 是内容上方的一条横条。里面的按钮由你放。相对 `Stack::bar`，它多了壳层表面，以及无障碍角色 `Toolbar`：读屏把里面的控件念成一组。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["Toolbar"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 `Toolbar::new()` 默认画表面，底边一条发丝边框。`.label` 是可访问名，一个窗口里有多条工具栏时靠它区分。`.chrome(false)` 关掉表面和边框，用在父级已经有表面的时候。
@@ -33,7 +47,7 @@ widget(Toolbar::new().label("主工具栏")).children((button("保存"), button(
 
 保存、运行这类动作是你放进去的按钮。条不解释按钮的含义，只把它们放在同一条可访问的工具栏里。
 
-要像原生工具栏那样用 ArrowLeft / ArrowRight 在按钮之间走，给条加上 `.roving_focus(RovingFocusGroup::horizontal())`。Home / End 去第一枚、最后一枚，按钮仍都在 Tab 顺序里。见 [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) 的方向键焦点组。
+要像原生工具栏那样用 ArrowLeft / ArrowRight 在按钮之间走，给条加上 `.roving_focus(RovingFocusGroup::horizontal())`。Home / End 去第一枚、最后一枚，按钮仍都在 Tab 顺序里。见 [控件](/reference/components) 的方向键焦点组。
 
 ## 表面和排列
 
@@ -62,4 +76,4 @@ widget(Toolbar::new().label("主工具栏")).children((button("保存"), button(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

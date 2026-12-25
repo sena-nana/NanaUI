@@ -22,21 +22,7 @@ const HANDLE_PROBE_INTERVAL: Duration = Duration::from_millis(8);
 /// these tells whether the host must hear about a change.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum TextInputKey {
-    HostSurface {
-        node: StableNodeId,
-        bounds: Option<LayoutBox>,
-    },
-    Terminal {
-        node: Option<StableNodeId>,
-        caret: Option<LayoutBox>,
-    },
-    RichEditor {
-        node: Option<StableNodeId>,
-        caret: Option<LayoutBox>,
-        /// The editor's caret or document changed, even where the caret
-        /// box did not (a forward delete, a layout not yet redone).
-        caret_revision: u64,
-    },
+    Custom(crate::framework::CustomTextInputKey),
     Editor {
         node: StableNodeId,
         revisions: nana_text::EditRevisions,
@@ -65,8 +51,7 @@ impl SourceEffects {
     pub(super) fn caret_node(&self) -> Option<StableNodeId> {
         match self.text_input.flatten()? {
             TextInputKey::Editor { node, .. } => Some(node),
-            TextInputKey::RichEditor { node, .. } => node,
-            TextInputKey::HostSurface { .. } | TextInputKey::Terminal { .. } => None,
+            TextInputKey::Custom(key) => key.blinks_caret.then_some(key.node).flatten(),
         }
     }
 
@@ -193,7 +178,9 @@ impl AppContext {
             .world
             .pointer_layout_position(node, x, y)
             .unwrap_or((x, y));
-        self.on_number_stepper(node, x, y)
+        self.capabilities
+            .get::<crate::framework::hooks::NumericStepOps>()
+            .is_some_and(|ops| (ops.on_stepper)(self, node, x, y))
     }
 
     /// Send the text-input state if it changed, or unconditionally when
@@ -223,31 +210,15 @@ impl AppContext {
     }
 
     fn text_input_key(&self, document: DocumentId) -> Option<TextInputKey> {
-        if let Some(surface) = self.capabilities.host_surface
-            && (surface.accepts_text_input)(self, document)
-            && let Some(node) = (surface.focused_node)(self, document)
-        {
-            return Some(TextInputKey::HostSurface {
-                node,
-                bounds: self.projected_host_surface_bounds(document),
-            });
-        }
-        if self
+        for surface in self
             .capabilities
-            .terminal
-            .is_some_and(|term| (term.accepts_input)(self, document))
+            .handlers::<&'static crate::framework::CustomInputSurfaceOps>()
         {
-            return Some(TextInputKey::Terminal {
-                node: self.world.focused(document),
-                caret: self.projected_terminal_caret(document),
-            });
-        }
-        if self.rich_editor_accepts_input(document) {
-            return Some(TextInputKey::RichEditor {
-                node: self.world.focused(document),
-                caret: self.rich_editor_caret_bounds(document),
-                caret_revision: self.rich_editor_caret_revision(document),
-            });
+            if let Some(key_fn) = surface.text_input_key
+                && let Some(key) = key_fn(self, document)
+            {
+                return Some(TextInputKey::Custom(key));
+            }
         }
         let (node, view) = self.editable_focused_text_input(document)?;
         Some(TextInputKey::Editor {
@@ -258,49 +229,19 @@ impl AppContext {
         })
     }
 
-    /// The text-input state of `document`'s focused editor or terminal:
+    /// The text-input state of `document`'s focused editor or custom surface:
     /// purpose, where the IME anchors its candidates, and at most
     /// [`SurroundingText::MAX_BYTES`] of the text around the selection.
-    pub(super) fn text_input_context(&self, document: DocumentId) -> Option<TextInputContext> {
-        if let Some(surface) = self.capabilities.host_surface
-            && (surface.accepts_text_input)(self, document)
-            && let Some(node) = (surface.focused_node)(self, document)
-        {
-            return Some(TextInputContext {
-                owner: node.get(),
-                purpose: TextInputPurpose::Normal,
-                cursor_area: self
-                    .projected_host_surface_bounds(document)
-                    .map(logical_rect),
-                surrounding: None,
-            });
-        }
-        if self
+    pub(crate) fn text_input_context(&self, document: DocumentId) -> Option<TextInputContext> {
+        for surface in self
             .capabilities
-            .terminal
-            .is_some_and(|term| (term.accepts_input)(self, document))
+            .handlers::<&'static crate::framework::CustomInputSurfaceOps>()
         {
-            return Some(TextInputContext {
-                owner: self.world.focused(document).map_or(0, StableNodeId::get),
-                purpose: TextInputPurpose::Terminal,
-                cursor_area: self.projected_terminal_caret(document).map(logical_rect),
-                surrounding: None,
-            });
-        }
-        if self.rich_editor_accepts_input(document) {
-            return Some(TextInputContext {
-                owner: self.world.focused(document).map_or(0, StableNodeId::get),
-                purpose: TextInputPurpose::Normal,
-                cursor_area: self.rich_editor_caret_bounds(document).map(logical_rect),
-                surrounding: self.focused_rich_editor(document).and_then(|entity| {
-                    self.read(entity, |view: &crate::RichTextEditor| {
-                        let (anchor, focus) = view.selection();
-                        surrounding_window(view.value.text(), focus, anchor)
-                    })
-                    .ok()
-                    .flatten()
-                }),
-            });
+            if let Some(ctx_fn) = surface.text_input_context
+                && let Some(ctx) = ctx_fn(self, document)
+            {
+                return Some(ctx);
+            }
         }
         let (node, view) = self.editable_focused_text_input(document)?;
         let purpose = self.text_input_purpose(node);
@@ -312,6 +253,25 @@ impl AppContext {
             purpose,
             cursor_area: self.text_input_caret(node).map(logical_rect),
             surrounding,
+        })
+    }
+
+    /// Where the caret of `document`'s focused editor shows in the window,
+    /// in document coordinates: the box the platform IME anchors its
+    /// candidates to, so an application can hang its own popup (a mention
+    /// or completion menu) on the same spot. It answers for every kind of
+    /// editor, custom input surfaces included, from the last layout, with
+    /// the scrolls and transforms above the editor applied.
+    ///
+    /// `None` without a focused editor that takes text. An editor without a
+    /// placed caret answers with its own box.
+    pub fn focused_text_cursor_area(&self, document: DocumentId) -> Option<LayoutBox> {
+        let area = self.text_input_context(document)?.cursor_area?;
+        Some(LayoutBox {
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: area.height,
         })
     }
 
@@ -344,30 +304,6 @@ impl AppContext {
         )
     }
 
-    /// The focused host surface's bounds where it shows in the window.
-    fn projected_host_surface_bounds(&self, document: DocumentId) -> Option<LayoutBox> {
-        let surface = self.capabilities.host_surface?;
-        let node = (surface.focused_node)(self, document)?;
-        let bounds = (surface.bounds)(self, document)?;
-        Some(
-            self.world
-                .project_input_bounds(node, bounds)
-                .unwrap_or(bounds),
-        )
-    }
-
-    /// The focused terminal's caret cell where it shows in the window.
-    fn projected_terminal_caret(&self, document: DocumentId) -> Option<LayoutBox> {
-        let term = self.capabilities.terminal?;
-        let caret = (term.caret_bounds)(self, document)?;
-        let terminal = (term.focused_node)(self, document)?;
-        Some(
-            self.world
-                .project_input_bounds(terminal, caret)
-                .unwrap_or(caret),
-        )
-    }
-
     fn text_input_purpose(&self, node: StableNodeId) -> TextInputPurpose {
         if self.world.text_input_is_secure(node) {
             TextInputPurpose::Password
@@ -377,7 +313,7 @@ impl AppContext {
     }
 }
 
-fn logical_rect(bounds: LayoutBox) -> LogicalRect {
+pub fn logical_rect(bounds: LayoutBox) -> LogicalRect {
     LogicalRect::new(bounds.x, bounds.y, bounds.width, bounds.height)
 }
 
@@ -411,7 +347,7 @@ fn cursor_icon_for(spec: &CursorSpec) -> CursorIcon {
 /// around it (unused space on one side goes to the other); only a selection
 /// longer than the budget is cut, around its cursor. The window never splits
 /// a character: [`nana_text::editable::ime::surrounding_window`].
-fn surrounding_window(text: &str, cursor: usize, anchor: usize) -> Option<SurroundingText> {
+pub fn surrounding_window(text: &str, cursor: usize, anchor: usize) -> Option<SurroundingText> {
     const MAX: usize = SurroundingText::MAX_BYTES;
     if !text.is_char_boundary(cursor) || !text.is_char_boundary(anchor) {
         return None;
@@ -465,6 +401,27 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_area_an_application_reads_is_the_one_the_ime_is_told() {
+        let mut context = AppContext::new();
+        let input = context
+            .create_component(document(), TextInput::new("text"))
+            .unwrap();
+        assert_eq!(context.focused_text_cursor_area(document()), None);
+        assert!(context.focus_node(document(), input.stable_id()).unwrap());
+        let told = context.text_input_context(document()).unwrap().cursor_area;
+        assert_eq!(
+            context
+                .focused_text_cursor_area(document())
+                .map(logical_rect),
+            told
+        );
+        context
+            .update_component(input, |input, _cx| input.read_only = true)
+            .unwrap();
+        assert_eq!(context.focused_text_cursor_area(document()), None);
+    }
+
+    #[test]
     fn a_text_area_takes_text_while_focused_and_enabled() {
         let mut context = AppContext::new();
         let area = context
@@ -480,46 +437,6 @@ mod tests {
         );
         context
             .update_component(area, |area, _cx| area.disabled = true)
-            .unwrap();
-        assert_eq!(context.text_input_context(document()), None);
-    }
-
-    #[cfg(feature = "terminal")]
-    #[test]
-    fn a_terminal_anchors_the_ime_at_its_grid_cursor() {
-        let mut context = AppContext::new();
-        let mut screen = crate::TerminalScreen::blank(10, 4);
-        screen.cursor = Some(crate::TerminalCursor {
-            position: crate::TerminalPosition { row: 2, column: 3 },
-            shape: crate::TerminalCursorShape::Bar,
-            visible: true,
-        });
-        let terminal = context
-            .create_component(document(), crate::TerminalView::new(screen))
-            .unwrap();
-        let mut layout = crate::MutationQueue::new();
-        layout.write_layout(
-            terminal.stable_id(),
-            crate::LayoutBox {
-                x: 10.0,
-                y: 20.0,
-                width: 80.0,
-                height: 72.0,
-            },
-        );
-        context.commit_mutations(layout).unwrap();
-        context
-            .focus_node(document(), terminal.stable_id())
-            .unwrap();
-        let state = context.text_input_context(document()).unwrap();
-        assert_eq!(state.purpose, TextInputPurpose::Terminal);
-        assert_eq!(
-            state.cursor_area,
-            Some(LogicalRect::new(34.0, 56.0, 8.0, 18.0))
-        );
-        assert_eq!(state.surrounding, None);
-        context
-            .update_component(terminal, |view, _| view.read_only = true)
             .unwrap();
         assert_eq!(context.text_input_context(document()), None);
     }

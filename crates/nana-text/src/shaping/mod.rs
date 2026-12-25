@@ -36,6 +36,7 @@ use crate::shape::ShapedRun;
 use crate::source::TextSource;
 use crate::style::TextStyle;
 use nana_ui_core::{DirSpec, TextOrientationSpec};
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -88,7 +89,8 @@ impl<'a> ShapeRequest<'a> {
 }
 
 /// One BiDi paragraph of the shaped text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ShapedParagraph {
     /// Byte range, including the trailing paragraph separator if any.
     pub range: Range<usize>,
@@ -100,7 +102,8 @@ pub struct ShapedParagraph {
 ///
 /// Shared behind an `Arc`: layout reads it and copies runs out when it needs
 /// to assign origins, and never mutates the cached value.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ShapedText {
     /// In **logical** order. Each run carries its own `bidi_level`, which is
     /// what Phase 3 reorders lines with. Paragraph separators produce no run,
@@ -111,7 +114,7 @@ pub struct ShapedText {
     /// Shaped for a vertical line. Layout takes the writing mode from here,
     /// not from its own constraints, so it can never lay horizontally shaped
     /// runs out as a column or the other way round.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub vertical: bool,
 }
 
@@ -138,7 +141,8 @@ impl ShapedText {
 
 /// Work counts for shaping. Accumulate until [`Shaper::reset_counters`];
 /// `shape_cache_bytes` is a gauge read when [`Shaper::counters`] is called.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ShapeCounters {
     pub shape_requests: usize,
     pub shape_runs_created: usize,

@@ -4,6 +4,18 @@
 
 The template tag is `<ListItem>`. Single string children and `label` both write to `label`. When children include `<Icon>`, `<Span>`, or multiple inline pieces, templates lower to `El::inline_children` / `ListItem::content` (`InlineContent`): plain text stays on the zero-wrapper-entity fast path, slotless styled or mixed content projects directly on the row, and mixed content alongside `.leading` / `.trailing` or `.after_label` projects via the assembled `label_slot` (`El<ListItem>::content` stays the custom body slot helper, while structured inline binding uses `inline_content`).
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["ListItem"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 :::api
@@ -56,7 +68,7 @@ The application writes `selected`. Activation only reports that the row was clic
 
 Rows that are not in a list (Dock entries, a row of pills) use `role` to say what they are, with no change in appearance: `ListItemRole::Button` reports as a button (still reported as selected when drawn selected); `ListItemRole::ToggleButton` reports as a toggle button, and `selected` is reported as "pressed" rather than "selected", for example the entry of an open task card. A pressed toggle button is still drawn as selected.
 
-A row that pops up a column of items when clicked (a Dock entry that raises a column of pills) also sets `has_popup(true)`: screen readers announce it as a menu button. While the row has focus, ArrowUp / ArrowDown, the `ContextMenu` key, and Shift+F10 all emit `SecondaryPress` with `keyboard: true` (`focus` is `Some(RovingEdge::Start)` for ArrowDown, `Some(RovingEdge::End)` for ArrowUp, and `None` for the menu key). Open the column in your handler, then move focus into it with `AppContext::focus_roving_edge`. The column uses `.roving_focus(RovingFocusGroup::vertical())` so the arrow keys move between items, and receives `RovingFocusEdge` when moving past either end. See menu buttons and arrow-key focus groups in [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md).
+A row that pops up a column of items when clicked (a Dock entry that raises a column of pills) also sets `has_popup(true)`: screen readers announce it as a menu button. While the row has focus, ArrowUp / ArrowDown, the `ContextMenu` key, and Shift+F10 all emit `SecondaryPress` with `keyboard: true` (`focus` is `Some(RovingEdge::Start)` for ArrowDown, `Some(RovingEdge::End)` for ArrowUp, and `None` for the menu key). Open the column in your handler, then move focus into it with `AppContext::focus_roving_edge`. The column uses `.roving_focus(RovingFocusGroup::vertical())` so the arrow keys move between items, and receives `RovingFocusEdge` when moving past either end. See menu buttons and arrow-key focus groups in [Controls](/reference/components).
 
 ## Inline tools
 
@@ -76,17 +88,18 @@ widget(ListItem::new("Models").tools_rest(RowToolsRest::Reserve))
 
 ## Following data
 
-For a whole column that follows data, use `each`; see [View authoring](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/essentials/view.md). A fixed number of rows goes into `column().children((…))`. Row height, spacing, `auto_height`, `trailing_align`, `pill_bleed`, and `tools_rest` are on the `ListItem` component, not in the field table.
+For a whole column that follows data, use `each`; see [View authoring](/guide/essentials/view). A fixed number of rows goes into `column().children((…))`. Row height, spacing, `auto_height`, `trailing_align`, `pill_bleed`, and `tools_rest` are on the `ListItem` component, not in the field table.
 
 Slots are the row's own child nodes. Those with a `key` on their root can be found again through the assembly path. Those without a key are named by position.
 
 ## Properties
 
-The fields are `label: String`, `note: String`, `detail: String`, `selected: bool`, `disabled: bool`, `read_only: bool`, `tooltip: Option<IconButtonTooltip>`, `role: ListItemRole`, `has_popup: bool`, and `keep_tools: bool`. There is no `model`. Selection is not toggled by the control itself.
+The fields are `label: String`, `accessible_name: String`, `note: String`, `detail: String`, `selected: bool`, `disabled: bool`, `read_only: bool`, `tooltip: Option<IconButtonTooltip>`, `role: ListItemRole`, `has_popup: bool`, and `keep_tools: bool`. There is no `model`. Selection is not toggled by the control itself.
 
 | Property | Type | Description |
 | --- | --- | --- |
 | `label` | `String` | Constructor argument and also the readable main text. Child text writes to the same field |
+| `accessible_name` | `String` | Spoken by screen readers in place of `label`; the drawing does not change. An empty string speaks `label`. `note` and `detail` still follow it. For rows with the same name that only position or indentation tells apart |
 | `note` | `String` | An empty string means none. When non-empty and there is no content slot, it is drawn right after the main text as secondary text; truncated or not drawn when it does not fit, and still included in the accessible name |
 | `detail` | `String` | An empty string means nothing is drawn at the row end; adds no row height. When non-empty and there is no content slot, it is drawn at the row end |
 | `selected` | `bool` | Written by the application. Selection is not toggled by the control itself. Maps to selected in accessibility |
@@ -140,8 +153,8 @@ The band is the row's own node: with `FirstLine`, each row-start and row-end slo
 
 ## Three states
 
-Rows that can be clicked to do something use the default; rows that only display information and are never clickable use `.read_only(true)` (no response to hover or click, normal text color); rows that could normally act but cannot right now use `.disabled(true)` (grayed out, with the reason explained). Do not write read-only as disabled. See [Layout and composition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md#列表行).
+Rows that can be clicked to do something use the default; rows that only display information and are never clickable use `.read_only(true)` (no response to hover or click, normal text color); rows that could normally act but cannot right now use `.disabled(true)` (grayed out, with the reason explained). Do not write read-only as disabled. See [Layout and composition](/guide/composition#列表行).
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -56,10 +56,14 @@ Package names are prefixed with `nana-` (`nana-wgpu`, `nana-wgpu-core`, `nana-wg
     Apple) Metal;
   - `vulkan_buffer_from_raw` checks `wgpu_hal::vulkan::Device::buffer_from_raw`
     with both `BufferMemory::Dedicated` (compute write + readback + HAL counter
-    accounting) and `BufferMemory::External` (`drop_callback` invocation).
+    accounting) and `BufferMemory::External` (`drop_callback` invocation);
+  - `encoding_overhead` checks that the cheaper Metal encoding below does not
+    show: empty command buffers, rebinding between dispatches and reused
+    staging buffers, on every backend the machine has.
 
-  A GPU test without an adapter skips; `NANA_REQUIRE_WGPU_FORK_TESTS=1`
-  makes it fail instead, as the Windows CI job does for DX12.
+  A GPU test without an adapter skips; `NANA_REQUIRE_WGPU_FORK_TESTS`
+  names the backends whose tests fail instead (`dx12,vulkan`; `1` for every
+  one). The Windows CI job asks for `dx12`, all its runner has.
   Keep any GPU load in these tests small and bounded.
 
 ## Moving to a new upstream version
@@ -285,13 +289,13 @@ runtime Naga WGSL/IR translation from default Apple builds.
   is enabled at `debug` level alongside `naga-translation`, `load_shader` logs
   the translated entry-point name, workgroup size, sized bindings and MSL
   source per stage for offline capture. To keep checked-in precompiled shaders
-  pinned to NanaUI's Metal 3.1 minimum floor (macOS 14.0+ / iOS 17.0+) even
+  pinned to NanaUI's Metal 3.0 minimum floor (macOS 13.0+ / iOS 16.0+) even
   when regenerated on newer Apple OS releases (macOS 15/26+), `wgpu_hal::metal::Device`
   adds two internal HAL helpers without touching the public `wgpu::` API:
   `Device::msl_version(&self) -> (u8, u8)` (used at runtime to refuse precompiled
-  MSL 3.1 stages cleanly on older OS runtimes) and
+  MSL 3.0 stages cleanly on older OS runtimes) and
   `Device::set_precompile_msl_lang_version(Option<(u8, u8)>)` (plus optional
-  `NANA_WGPU_MSL_LANG_VERSION="3.1"` env hook during `naga-translation` in
+  `NANA_WGPU_MSL_LANG_VERSION="3.0"` env hook during `naga-translation` in
   `load_shader` to pin `naga::back::msl::Options::lang_version` and
   `MTLCompileOptions::setLanguageVersion`).
 - **`wgpu-core`**: `Device::create_shader_module_passthrough` allows Metal
@@ -351,6 +355,37 @@ byte-oriented shared slots such as NDI UYVA export).
   where destroying a `BufferMemoryBacking::VulkanMemory` raw buffer subtracted
   its size from `counters.buffer_memory` even though `add_raw_buffer` never
   added it (matching `destroy_texture` for `TextureMemory::Dedicated`).
+
+### Cheaper per-frame encoding on Metal
+
+An application that draws every frame pays for wgpu's bookkeeping every frame.
+No public API changes and none of this is visible in results.
+
+- **`wgpu-hal` Metal, command buffers on first use**: `begin_encoding` no
+  longer creates an `MTLCommandBuffer`; the first encoder or debug group does.
+  `wgpu-core` opens command buffers around every pass, submission and present
+  for barriers, and Metal has none to record, so most stayed empty while still
+  being created, committed and completed. A finished command buffer nothing was
+  encoded into is skipped by `submit`, whose fence goes on the last one with
+  work (or on an extra one if there is none, as for an empty submission). The
+  queue's budget (`MAX_COMMAND_BUFFERS`) is still checked in `begin_encoding`;
+  an empty command buffer gives its place back when it is finished.
+  `CommandEncoder::raw_command_buffer` creates the command buffer if it is
+  recording, so `as_hal_mut` users see no difference.
+- **`wgpu-hal` Metal, repeated bindings**: each pass remembers the buffer and
+  offset, texture and sampler in every slot. Binding the same resource again
+  makes no driver call, and a buffer whose offset alone changed only gets the
+  new offset.
+- **`wgpu-core`, staging buffers reused on Metal**: the staging buffer behind
+  `Queue::write_buffer`, `write_buffer_with`, `write_texture` and
+  `mapped_at_creation` goes back to a pool on the `Device` once the GPU is done
+  with it, instead of being destroyed. Sizes round up to a power of two between
+  256 bytes and 1 MiB; larger ones are not kept, and the pool holds at most
+  8 MiB. Other backends allocate staging buffers out of larger blocks and do
+  not use the pool.
+- **`wgpu-core`, `write_buffer_with` views start zeroed**, on every backend.
+  Neither a pooled buffer nor a new one carved out of recycled memory is zero
+  by itself, so the parts a caller left unwritten could upload old data.
 
 #### Deferred fork audit notes (dynamic cull mode & Metal Framebuffer Fetch)
 

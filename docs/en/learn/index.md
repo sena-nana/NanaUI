@@ -1,114 +1,123 @@
-# Architecture Deep Dive
+---
+title: Modules
+---
 
-This section is for readers who **want to understand how the NanaUI framework is implemented and why its design choices were made**. It takes the repository apart by module (all 25 crates: 24 workspace members plus standalone `nana-icons-tabler`) and by core subsystem (retained tree, layout, style, text, Scene extraction, GPU and frames, input, windows, toolchain), and drills down to source-level data structures and line-number anchors.
+# Modules
 
-![NanaUI Architecture Pipeline](../../assets/diagrams/architecture-pipeline.en.svg)
+This is the module map for NanaUI. It answers three questions: **which crate owns a capability**, **where it sits on the single product path**, and **who is affected when it changes**. To use controls in an application, start with the [Guide](/guide/introduction); for signatures and formal constraints, use the [Reference](/reference/how-it-works).
 
-It divides the work with the other sections of the docs site as follows:
+## Overall structure
 
-| Section | Perspective and audience |
-| --- | --- |
-| [Guide](/guide/introduction) | Getting started and going further as an application developer: building a window from scratch, reactivity, component composition, hot reload, packaging, and accessibility |
-| [Components](/components/) | Catalog of the 89 built-in controls, usage examples (switchable between `view!` and functions), property tables, and event tables |
-| [Architecture](/architecture/) | The mental model an application author needs (a frame, live GPU content, text, windows) |
-| **Architecture Deep Dive (this section)** | For architecture learners and framework contributors: coverage of all 25 crates + subsystem internals + end-to-end data flow + verification checklists |
-| [Reference](/reference/how-it-works) | Complete technical contracts for lookup (application API, declarative views, CSS/Rust layout, window/GPU/windowless output, maintainer notes) |
-
-## The main path in one picture
-
-```text
-Rust / `.vue` dialect input
-    -> nana-ui-core        shared contracts: Style Model, theme, geometry, Workspace, Motion IR
-    -> nana-ui-runtime     UiWorld: retained tree, controls, layout, input, focus, Shell, Dock, AreaLayout
-    -> nana-ui-scene       extracted retained drawing graph (no WGPU dependency)
-    -> nana-ui             host adapter + SceneWgpuPainter
+```mermaid
+flowchart TB
+  Core["nana-ui-core<br/>shared data contracts"] --> Runtime["nana-ui-runtime<br/>UiWorld"]
+  Runtime --> IR["nana-ui-scene-ir<br/>shared extraction and paint IR"]
+  IR --> Scene["nana-ui-scene<br/>UiScene / FramePlan"]
+  Scene --> Renderer["nana-ui-renderer<br/>SceneWgpuPainter / output"]
+  Renderer --> Host["nana-ui-host-desktop<br/>desktop window host"]
+  Host --> Facade["nana-ui<br/>thin facade"]
+  Host --> Frame["Host FrameContext → Surface"]
 ```
 
-There is exactly one product rendering path: `UiWorld → ExtractedNode → UiScene → SceneWgpuPainter`. Each supporting engine (CSS engine, text engine, input contract, platform and window, GPU contract) has exactly one authoritative implementation in the repository. See [Modules and Layers](/learn/modules-and-layers) and [Contracts and Invariants](/learn/contracts-and-invariants).
+Build-time Rust, `view!`, `css!`, and `.vue` authoring produce Style Model patches and view functions that enter `nana-ui-runtime` at runtime. `UiWorld`, shared IR, `UiScene`, `SceneWgpuPainter`, and desktop hosting are owned by `nana-ui-runtime`, `nana-ui-scene-ir`, `nana-ui-scene`, `nana-ui-renderer`, and `nana-ui-host-desktop`; `nana-ui` is only a thin facade, while `nana-gpu` defines the host device and frame lifecycle. `nana-text` is the single text engine, `nana-ui-input` owns canonical input, Widgets/Shell/Editor compose upper controls, and CSS, text, input, charts, and platform integration each have one implementation.
 
-## Chapter map
+## Start from a task
 
-### The big picture
+| Goal | Start here | Continue with |
+| --- | --- | --- |
+| Run an application for the first time | [Quick start](/guide/quick-start) | [How the framework works](/reference/how-it-works) |
+| Build a UI and reactive state | [Guide](/guide/introduction) | [Component catalog](/components/) |
+| Follow state to pixels | [End-to-end flows](/learn/flows) | [The life of a frame](/architecture/frame) |
+| Change the retained tree, layout, or input | [Retained tree](/learn/runtime-tree) | [Layout](/learn/runtime-layout) · [Input](/learn/runtime-input) |
+| Integrate live GPU content | [Runtime walkthrough: GPU](/architecture/gpu) | [GPU and frame lifecycle](/learn/gpu-frame) |
+| Change CSS, text, or authoring tools | [Modules and layers](/learn/modules-and-layers) | [CSS](/learn/css-engine) · [Text](/learn/text-engine) · [Authoring toolchain](/learn/toolchain) |
+| Check the formal boundaries | [Contracts and invariants](/learn/contracts-and-invariants) | [Architecture contracts](/reference/architecture) |
 
-| Chapter | Core content |
-| --- | --- |
-| [Modules and Layers](/learn/modules-and-layers) | Layer grouping of the 25 crates, the list of 58 normal dependency edges (plus `nana-icons-tabler → nana-ui-core`), layering rules, and verification commands |
-| [Contracts and Invariants](/learn/contracts-and-invariants) | Nine non-negotiable architecture contracts, each with "why it is designed this way" and the consequences of violating it |
-| [End-to-End Data Flow](/learn/flows) | Four core flows: state change → pixels, click → callback, text → pixels, live GPU content attached to the tree |
-| [Reading the Code](/learn/reading-the-code) | Repository map, recommended reading routes, minimal runnable examples, and debugging techniques |
+## Module categories
 
-### Foundation contract layer
+### Product path
 
-| Chapter | Core content |
-| --- | --- |
-| [Core Contracts: nana-ui-core](/learn/core-contracts) | Style Model (Tokens + Semantics + Layout), theme tokens, geometry, WorkspaceModel, Motion IR |
-| [CSS Engine: nana-ui-css](/learn/css-engine) | Zero-dependency W3C CSS Syntax Level 3 parsing, CSS Cascade 5, direct `StyleOp` lowering, and pure-Rust `StylePatch` codegen |
-| [Text Engine: nana-text](/learn/text-engine) | The three-stage decoupled pipeline of font selection → OpenType shaping → retained text layout, and generational caches |
+```mermaid
+flowchart LR
+  Core["nana-ui-core"] --> Runtime["nana-ui-runtime"] --> IR["nana-ui-scene-ir"] --> Scene["nana-ui-scene"] --> Renderer["nana-ui-renderer"] --> Host["nana-ui-host-desktop"] --> Facade["nana-ui"]
+```
 
-### Runtime internals
+| Module | Owns | Does not own | Deep dive |
+| --- | --- | --- | --- |
+| `nana-ui-core` | Style Model, themes, geometry, Motion IR | CSS parsing, layout solving, node state, Workspace | [Core models](/learn/core-contracts) |
+| `nana-ui-scene-ir` | Shared extraction, GPU-node, paint-recording, and widget-visual IR | Runtime, Scene, or WGPU ownership | [Scene extraction](/learn/scene-extraction) |
+| `nana-ui-runtime` | `UiWorld`, core primitives, layout, hit testing, focus, IME, accessibility semantics | Widgets, shell, editors, GPU, windows | [Runtime chapters](/learn/runtime-tree) |
+| `nana-ui-scene` | Turns IR deltas into `UiScene` and `FramePlan` | Runtime, WGPU, windows, business state | [Scene extraction](/learn/scene-extraction) |
+| `nana-ui-renderer` | `SceneWgpuPainter`, Surface bootstrap, and windowless output | `winit`, `nana-window`, a second tree | [GPU and frames](/learn/gpu-frame) |
+| `nana-ui-host-desktop` / `nana-ui` | Desktop window and AccessKit host / thin facade and feature forwarding | A second UI tree or device | [GPU and frames](/learn/gpu-frame) |
 
-| Chapter | Core content |
-| --- | --- |
-| [Retained Tree: UiWorld](/learn/runtime-tree) | Dense node table and sparse side tables, atomic batched commit, `ComponentRegistry`, three generation counters |
-| [Layout Engine: RuntimeLayoutEngine](/learn/runtime-layout) | Formatting contexts, intrinsic measurement and plan replay, the `LayoutFrontier` dependency graph, scroll extents |
-| [Input Path](/learn/runtime-input) | `nana-ui-input` canonical events, endpoint coalescing, the single `route_input` router, focus, IME, and accessibility projection |
-| [Workspace: Shell, Workspace, Dock, and Overlay](/learn/workspace-shell-dock) | Desktop shell, region scaling, the recursive Dock tree, AreaLayout, same-transaction focus migration for overlays, and state persistence |
+### Single-authority engines and contracts
 
-### Rendering and the host side
+| Module | Single authority | Consumer | Deep dive |
+| --- | --- | --- | --- |
+| `nana-text` | Font matching, OpenType shaping, line layout, glyph placement | Runtime measurement, painter drawing | [Text engine](/learn/text-engine) |
+| `nana-ui-css` | CSS syntax, selectors, cascade, Style Model mapping | Build-time `view-codegen`, and `nana-ui-template` at run time | [CSS engine](/learn/css-engine) |
+| `nana-ui-input` | Canonical events, sequencing, endpoints, `HostServices` | Runtime's single input router | [Input pipeline](/learn/runtime-input) |
+| `nana-gpu` | `GpuContext`, `FrameContext`, `GpuTexture` | Host, painter, frame exchange | [GPU and frames](/learn/gpu-frame) |
+| `nana-frame-exchange` | Bounded latest-frame pool, cross-thread leases and payloads | GPU producers, window bindings | [GPU and frames](/learn/gpu-frame) |
+| `nana-ui-charts` | ECharts-shaped chart model, layout, hit data, GPU marks | `nana-ui-widgets`' `Chart`, Renderer pipelines | [Supporting crates](/learn/supporting-crates) |
+| `nana-ui-diagram` | Mermaid parsing, layout, theme-neutral vector display lists | Markdown / `DiagramView` in `nana-ui-widgets`, Scene custom paint | [Supporting crates](/learn/supporting-crates) |
+| `nana-diagnostics` | Zero-I/O static diagnostic descriptors | Every framework layer | [Supporting crates](/learn/supporting-crates) |
 
-| Chapter | Core content |
-| --- | --- |
-| [Scene Extraction](/learn/scene-extraction) | `UiScene` drawing graph structure, `apply_delta` incremental invalidation, `FramePlan` compilation, why it does not depend on WGPU |
-| [GPU and Frame Lifecycle](/learn/gpu-frame) | The `nana-gpu` contract, submission order, frame slots, upload ring, `SceneWgpuPainter`, the 35-step total order of a frame |
-| [Window and Platform](/learn/window-platform) | The neutral `nana-ui-platform` contract, native execution in `nana-window`, material fallback semantics, headless `WebSurface` |
+### Authoring toolchain
 
-### Authoring paths and toolchain
+```mermaid
+flowchart LR
+  Schema["nana-ui-view-schema<br/>single control table"] --> Codegen["nana-ui-view-codegen"]
+  CSS["nana-ui-css"] --> Codegen
+  Codegen --> Macros["nana-ui-view-macros<br/>view! / css! / stylesheet!"]
+  Codegen --> SFC["nana-ui-sfc<br/>.vue compiler"]
+  Macros --> Runtime["nana-ui-runtime"]
+  SFC --> Runtime
+```
 
-| Chapter | Core content |
-| --- | --- |
-| [Authoring Paths](/learn/authoring-paths) | How the Rust `view!` macro chain and the `.vue` dialect converge into the same `UiWorld` |
-| [Authoring Toolchain](/learn/toolchain) | `view-macros` / `view-schema` / `view-codegen`, the `.vue` SFC compiler |
-| [Supporting Crates at a Glance](/learn/supporting-crates) | Charts, diagnostics, SVG rasterization, icons, the read and write sides of packaging, hot reload, devtools, and the surrounding ecosystem |
+- [Authoring paths](/learn/authoring-paths): where Rust and `.vue` authoring meet.
+- [Compiler toolchain](/learn/toolchain): the separate jobs of schema, codegen, macros, and the SFC compiler.
+- `nana-ui-view-schema`, `nana-ui-view-codegen`, `nana-ui-view-macros`, and `nana-ui-sfc` exist at build time and do not become runtime authorities.
+- `nana-ui-template` is the exception: it loads code-free `.vue` files at run time, and only hosts that need it link it.
 
-### Appendix
+### Platform, windows, and host integration
 
-| Chapter | Core content |
-| --- | --- |
-| [25-Crate Coverage Matrix](/learn/coverage-matrix) | Quick reference for each crate's responsibility, dependency direction, key entry types, and owning chapter |
-| [Evidence Checklist](/learn/evidence-checklist) | Read-only verification commands for key architecture claims, readings from actual runs in the current workspace, and source line-number anchors |
+- `nana-ui-platform` defines platform-neutral window, path, clipboard, and service contracts and re-exports the input contract.
+- `nana-window` encapsulates native windows, materials, client chrome, auxiliary windows, IME, and `WebSurface`; raw handles never reach ordinary controls.
+- `nana-app-icon` encodes and embeds application icons.
+- See [Window and platform](/learn/window-platform) and the [Window reference](/reference/window).
 
-## Owning chapter for each of the 25 crates
+### Assets, packaging, and developer tools
 
-| Crate | Owning chapter |
-| --- | --- |
-| `nana-ui-core` | [Core Contracts](/learn/core-contracts) |
-| `nana-ui-css` | [CSS Engine](/learn/css-engine) |
-| `nana-text` | [Text Engine](/learn/text-engine) |
-| `nana-ui-runtime` | [Retained Tree](/learn/runtime-tree) · [Layout Engine](/learn/runtime-layout) · [Input Path](/learn/runtime-input) · [Workspace layer](/learn/workspace-shell-dock) |
-| `nana-ui-input` | [Input Path](/learn/runtime-input) |
-| `nana-ui-scene` | [Scene Extraction](/learn/scene-extraction) |
-| `nana-gpu` | [GPU and Frame Lifecycle](/learn/gpu-frame) |
-| `nana-frame-exchange` | [GPU and Frame Lifecycle](/learn/gpu-frame) |
-| `nana-ui` | [GPU and Frame Lifecycle](/learn/gpu-frame) · [Authoring Paths](/learn/authoring-paths) |
-| `nana-ui-platform` | [Window and Platform](/learn/window-platform) |
-| `nana-window` | [Window and Platform](/learn/window-platform) |
-| `nana-ui-sfc` | [Authoring Toolchain](/learn/toolchain) |
-| `nana-ui-view-macros` | [Authoring Toolchain](/learn/toolchain) |
-| `nana-ui-view-schema` | [Authoring Toolchain](/learn/toolchain) |
-| `nana-ui-view-codegen` | [Authoring Toolchain](/learn/toolchain) |
-| `nana-ui-charts` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-ui-diagram` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-diagnostics` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-svg-raster` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-app-icon` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-icons-tabler` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-package` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-packager` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-ui-dev` | [Supporting Crates at a Glance](/learn/supporting-crates) |
-| `nana-ui-devtools` | [Supporting Crates at a Glance](/learn/supporting-crates) |
+- `nana-svg-raster`, `nana-icons-tabler`, and `nana-ui-viewport3d` provide optional asset and 3D capabilities.
+- `nana-package` is the runtime read side of resource packages; `nana-packager` is the build-time writer and validation CLI.
+- `nana-ui-dev` and `nana-ui-devtools` serve development hot reload, headless verification, and diagnostics; they are not a product shell.
+- See [Supporting crates](/learn/supporting-crates) and the [36-crate coverage matrix](/learn/coverage-matrix).
 
-## Three recommended reading routes
+## Documentation layers
 
-- **Start from the bird's-eye view**: [Modules and Layers](/learn/modules-and-layers) → [Contracts and Invariants](/learn/contracts-and-invariants) → pick the subsystem chapters that interest you → [End-to-End Data Flow](/learn/flows).
-- **Start from rendering one frame**: [End-to-End Data Flow](/learn/flows) (Flow 1: state → pixels) → [Retained Tree](/learn/runtime-tree) → [Scene Extraction](/learn/scene-extraction) → [GPU and Frame Lifecycle](/learn/gpu-frame).
-- **Start from a specific crate**: look up its responsibility and key entry types in the [25-Crate Coverage Matrix](/learn/coverage-matrix), jump to its owning chapter, then follow the data flow to see how it works with upstream and downstream crates.
+| Section | Primary reader | Question it answers |
+| --- | --- | --- |
+| [Guide](/guide/introduction) | Application developers | How to write views, state, styles, and packaging configuration |
+| [Components](/components/) | Application developers | What each built-in control accepts, emits, and who owns its state |
+| **Modules (this section)** | Framework contributors and advanced readers | Boundaries, internal processes, and cross-layer flows across 36 crates |
+| [Runtime walkthrough](/architecture/) | Application developers | A shorter explanation of a frame, GPU content, text, and windows |
+| [Reference](/reference/how-it-works) | Everyone | Exact APIs, contracts, budgets, and validation requirements |
+
+## Continue reading
+
+<div class="next-steps">
+  <a class="next-step" href="/learn/modules-and-layers">
+    <p class="next-step-link">Modules and layers</p>
+    <p class="next-step-caption">See the 36 crates, their layers, and all 146 normal dependency edges.</p>
+  </a>
+  <a class="next-step" href="/learn/flows">
+    <p class="next-step-link">End-to-end flows</p>
+    <p class="next-step-caption">Four diagrams covering changes, input, text, and live GPU content.</p>
+  </a>
+  <a class="next-step" href="/learn/contracts-and-invariants">
+    <p class="next-step-link">Contracts and invariants</p>
+    <p class="next-step-caption">Learn which boundaries cannot move and how they are enforced.</p>
+  </a>
+</div>

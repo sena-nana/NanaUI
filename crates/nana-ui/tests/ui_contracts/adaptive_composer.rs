@@ -1,5 +1,6 @@
+use nana_ui::icons::Icons;
 use nana_ui::{NanaTextShaper, runtime::*};
-use nana_ui_core::{Icon, SemanticPalette, ThemeAppearance, UI_METRICS};
+use nana_ui_core::{SemanticPalette, ThemeAppearance, UI_METRICS};
 
 struct Composer {
     cx: AppContext,
@@ -14,7 +15,7 @@ impl Composer {
         let mut cx = AppContext::new();
         let document = DocumentId::new(1).unwrap();
         let action = cx
-            .create_detached_component(document, IconButton::new(Icon::Close, "Send"))
+            .create_detached_component(document, IconButton::new(Icons::Close, "Send"))
             .unwrap();
         let area = cx
             .create_component(
@@ -179,7 +180,7 @@ fn shaped_compact_boundary_is_stable_through_expansion_resize_and_deletion() {
     composer
         .cx
         .update_component(composer.area, |area, _| {
-            area.style.control_padding_x = None;
+            area.style.set_control_padding_x(None);
             let layout = std::sync::Arc::make_mut(&mut area.style.layout);
             layout.padding_left = Some(nana_ui_core::LengthSpec::Px(4.0));
             layout.padding_right = Some(nana_ui_core::LengthSpec::Px(18.0));

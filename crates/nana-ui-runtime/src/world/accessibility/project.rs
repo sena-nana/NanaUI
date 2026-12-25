@@ -76,8 +76,9 @@ impl UiWorld {
         if self.has_transform_overlays()
             || self.invalidation.z_index_nodes != 0
             || self.nodes.has_widget_visuals()
-            || self.invalidation.modal_frames != 0
-            || self.invalidation.menu_surfaces != 0
+            || self.has_visual_role(
+                crate::VisualRole::MODAL_FRAME.union(crate::VisualRole::MENU_SURFACE),
+            )
             || !self.overlays_a11y.select_menus.is_empty()
             || !self.overlays_a11y.triggered_overlays.is_empty()
             || !self.overlays_a11y.overlay_host_nodes.is_empty()
@@ -169,13 +170,15 @@ impl UiWorld {
         // geometry says it can actually move; this keeps ordinary containers
         // from advertising meaningless scroll actions.
         let scroll_metrics = (visible
-            && (scrolls || self.nodes.has_widget_visuals() || self.invalidation.modal_frames != 0))
-            .then(|| {
-                self.is_scroll_container(id)
-                    .then(|| self.scroll_metrics(id))
-            })
-            .flatten()
-            .flatten();
+            && (scrolls
+                || self.nodes.has_widget_visuals()
+                || self.has_visual_role(crate::VisualRole::MODAL_FRAME)))
+        .then(|| {
+            self.is_scroll_container(id)
+                .then(|| self.scroll_metrics(id))
+        })
+        .flatten()
+        .flatten();
         let scroll_offset = scroll_metrics.and_then(|_| self.scroll_offset(id));
         // A node another one names (a settings row's label beside its
         // switch) keeps a label of its own first, as `aria-label` wins over
@@ -287,25 +290,10 @@ impl UiWorld {
             }
             kept
         };
-        if self.invalidation.menu_surfaces != 0
-            && let Some(menu) = self.widget_visual_as::<crate::MenuSurfaceVisual>(id)
-            && menu.kind == crate::MenuSurfaceKind::ContextMenu
-            && menu.open
-        {
-            children.extend(
-                crate::menu_row_slots(&menu.rows)
-                    .into_iter()
-                    .filter_map(|slot| crate::virtual_menu_item_id(id, slot)),
-            );
-        }
         if self.nodes.has_widget_visuals()
-            && let Some(tree) = self.widget_visual_as::<crate::TreeViewVisual>(id)
+            && let Some(visual) = self.widget_visual_ref(id)
         {
-            children.extend(
-                (0..tree.rows.len())
-                    .map_while(|index| u16::try_from(index + 1).ok())
-                    .filter_map(|slot| crate::virtual_tree_item_id(id, slot)),
-            );
+            visual.extend_virtual_accessibility_children(id, &mut children);
         }
         Some(AccessibilityNode {
             id,
@@ -437,31 +425,19 @@ impl UiWorld {
             return Vec::new();
         };
         if self.nodes.has_widget_visuals()
-            && self.widget_visual_as::<crate::SelectVisual>(id).is_some()
+            && let Some(visual) = self.widget_visual_ref(id)
         {
-            let menu = self.project_select_menu(&mut node, pages, memo);
-            let mut entries = vec![node];
-            entries.extend(menu);
-            return entries;
+            visual.adjust_accessibility_node(&mut node);
+            if visual.is(crate::VisualRole::VIRTUAL_NODES) {
+                let virtual_nodes =
+                    visual.project_virtual_accessibility(self, &mut node, pages, &mut |local| {
+                        self.accessibility_viewport_bounds(id, local, memo)
+                    });
+                let mut entries = vec![node];
+                entries.extend(virtual_nodes);
+                return entries;
+            }
         }
-        if self.nodes.has_widget_visuals()
-            && self.widget_visual_as::<crate::TreeViewVisual>(id).is_some()
-        {
-            let rows = self.project_virtual_tree_items(&node, pages, memo);
-            let mut entries = vec![node];
-            entries.extend(rows);
-            return entries;
-        }
-        let open_context_menu = self.invalidation.menu_surfaces != 0
-            && self
-                .widget_visual_as::<crate::MenuSurfaceVisual>(id)
-                .is_some_and(|menu| menu.kind == crate::MenuSurfaceKind::ContextMenu && menu.open);
-        if !open_context_menu {
-            return vec![node];
-        }
-        let items = self.project_virtual_menu_items(&node, pages, memo);
-        let mut entries = vec![node];
-        entries.extend(items);
-        entries
+        vec![node]
     }
 }

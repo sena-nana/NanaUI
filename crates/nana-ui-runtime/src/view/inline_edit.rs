@@ -63,7 +63,7 @@ struct InlineEditDisplay {
 impl InlineEditDisplay {
     fn new(label: Arc<str>, disabled: bool, size: ControlSize) -> Self {
         let mut style = NodeStyle::default();
-        style.foreground = Some(SemanticColorRole::Text);
+        style.set_foreground(Some(SemanticColorRole::Text));
         style.interaction.hovered.background = Some(SemanticColorRole::Hover);
         style.interaction.pressed.background = Some(SemanticColorRole::Active);
         let layout = Arc::make_mut(&mut style.layout);

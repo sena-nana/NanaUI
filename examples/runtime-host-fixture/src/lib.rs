@@ -56,6 +56,7 @@ impl Fixture {
         let pending_float = Arc::new(AtomicBool::new(false));
         let document_id = DocumentId::new(1).expect("fixture document id");
         let mut document = RuntimeDocument::new(document_id);
+        nana_ui::runtime::register_builtins(document.context_mut());
 
         let pending_open_handler = Arc::clone(&pending_open);
         let pending_float_handler = Arc::clone(&pending_float);
@@ -205,9 +206,8 @@ impl Fixture {
         let Some(primary) = self.documents.get_mut(&WindowId::PRIMARY) else {
             return Ok(RuntimeProgramUpdate::default());
         };
-        let Some(DockWorkspaceEvent::OpenFloating(surface)) = primary
-            .context_mut()
-            .float_dock_item(self.dock, PREVIEW_PANE)?
+        let Some(DockWorkspaceEvent::OpenFloating(surface)) =
+            Dock::float_dock_item(primary.context_mut(), self.dock, PREVIEW_PANE)?
         else {
             return Ok(RuntimeProgramUpdate::default());
         };
@@ -374,6 +374,7 @@ impl RuntimeProgram for Fixture {
 
 fn tool_document(document_id: DocumentId) -> Result<RuntimeDocument, FrameworkError> {
     let mut document = RuntimeDocument::new(document_id);
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().mount_view_root(document_id, || {
         widget(List::new().label("Notes")).children((
             widget(Text::new("Scratch pad")),
@@ -385,6 +386,7 @@ fn tool_document(document_id: DocumentId) -> Result<RuntimeDocument, FrameworkEr
 
 fn floating_preview_document(document_id: DocumentId) -> Result<RuntimeDocument, FrameworkError> {
     let mut document = RuntimeDocument::new(document_id);
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().mount_view_root(document_id, || {
         widget(
             Dock::new(DockNode::item(PREVIEW_PANE, None))
@@ -493,7 +495,13 @@ mod tests {
             .world()
             .custom_render(preview)
             .expect("GpuTextureView projects a host-texture node");
-        assert_eq!(node.resource.as_ref(), PREVIEW_SLOT);
+        assert_eq!(
+            node.as_host_texture()
+                .expect("host texture node")
+                .slot
+                .as_ref(),
+            PREVIEW_SLOT
+        );
         assert!(fixture.textures.get(PREVIEW_SLOT).is_none());
 
         let nodes = ax(fixture.documents.get(&WindowId::PRIMARY).expect("primary"));

@@ -12,6 +12,23 @@ const EN: Record<string, string> = {
   "GPU 与帧": "GPU and frames",
   "L3 建树": "L3 tree building",
   "Markdown 绘制": "Markdown rendering",
+  "运行原理": "Runtime walkthrough",
+  "模块": "Modules",
+  "模块地图": "Module map",
+  "基础合同": "Foundation contracts",
+  "Scene 与宿主": "Scene and host",
+  "作者与工具链": "Authoring and toolchain",
+  "应用入口": "Application entry",
+  "Runtime、布局与控件": "Runtime, layout and controls",
+  "文本、输入与诊断": "Text, input and diagnostics",
+  "Scene、GPU 与输出": "Scene, GPU and output",
+  "平台与移动": "Platform and mobile",
+  "内容与分发": "Content and distribution",
+  "审计与性能记录": "Audits and performance records",
+  "核心模型": "Core models",
+  "GPU 与帧生命周期": "GPU and frame lifecycle",
+  "编译工具链": "Compiler toolchain",
+  "检索与证据": "Reference and evidence",
   "从哪里开始": "Where to start",
   "组件内容布局与迁移审计": "Component content layout and migration audit",
   "原生图表引擎": "Native diagram engine",
@@ -84,7 +101,6 @@ const EN: Record<string, string> = {
   "条件": "Conditionals",
   "架构": "Architecture",
   "架构合同": "Architecture contracts",
-  "架构学习": "Learn",
   "核心合同": "Core contracts",
   "框架如何运行": "How it works",
   "框架文案": "Framework strings",
@@ -131,18 +147,9 @@ type Lang = "en" | "zh";
 const zhNav = [
   { text: "指南", link: "/guide/introduction", activeMatch: "/guide/" },
   { text: "组件", link: "/components/", activeMatch: "/components/" },
-  { text: "架构", link: "/architecture/", activeMatch: "/architecture/" },
-  { text: "架构学习", link: "/learn/", activeMatch: "/learn/" },
-  {
-    text: "参考",
-    link: "/reference/how-it-works",
-    activeMatch: "/reference/(?!theme|text-engine|input-conformance|input-cost|third-party|testing)",
-  },
-  {
-    text: "维护者",
-    link: "/reference/theme",
-    activeMatch: "/reference/(theme|text-engine|input-conformance|input-cost|third-party|testing)",
-  },
+  { text: "模块", link: "/learn/", activeMatch: "/learn/" },
+  { text: "运行原理", link: "/architecture/", activeMatch: "/architecture/" },
+  { text: "参考", link: "/reference/how-it-works", activeMatch: "/reference/" },
 ];
 
 const zhSidebar = {
@@ -339,7 +346,7 @@ const zhSidebar = {
   ],
   "/architecture/": [
     {
-      text: "架构",
+      text: "运行原理",
       items: [
         { text: "总览", link: "/architecture/" },
         { text: "一帧", link: "/architecture/frame" },
@@ -351,16 +358,18 @@ const zhSidebar = {
   ],
   "/learn/": [
     {
-      text: "开始",
+      text: "模块地图",
       items: [
         { text: "总览", link: "/learn/" },
         { text: "模块与分层", link: "/learn/modules-and-layers" },
+        { text: "端到端数据流", link: "/learn/flows" },
+        { text: "合同与不变量", link: "/learn/contracts-and-invariants" },
       ],
     },
     {
-      text: "基础合同层",
+      text: "基础合同",
       items: [
-        { text: "核心合同", link: "/learn/core-contracts" },
+        { text: "核心模型", link: "/learn/core-contracts" },
         { text: "CSS 引擎", link: "/learn/css-engine" },
         { text: "文本引擎", link: "/learn/text-engine" },
       ],
@@ -375,32 +384,25 @@ const zhSidebar = {
       ],
     },
     {
-      text: "渲染与宿主",
+      text: "Scene 与宿主",
       items: [
         { text: "Scene 提取", link: "/learn/scene-extraction" },
-        { text: "GPU 与帧", link: "/learn/gpu-frame" },
+        { text: "GPU 与帧生命周期", link: "/learn/gpu-frame" },
         { text: "窗口与平台", link: "/learn/window-platform" },
       ],
     },
     {
-      text: "作者与工具",
+      text: "作者与工具链",
       items: [
         { text: "作者入口", link: "/learn/authoring-paths" },
-        { text: "工具链", link: "/learn/toolchain" },
+        { text: "编译工具链", link: "/learn/toolchain" },
         { text: "外围 crate", link: "/learn/supporting-crates" },
       ],
     },
     {
-      text: "贯穿视角",
+      text: "检索与证据",
       items: [
-        { text: "合同与不变量", link: "/learn/contracts-and-invariants" },
-        { text: "端到端数据流", link: "/learn/flows" },
         { text: "代码阅读指南", link: "/learn/reading-the-code" },
-      ],
-    },
-    {
-      text: "附录",
-      items: [
         { text: "覆盖矩阵", link: "/learn/coverage-matrix" },
         { text: "证据清单", link: "/learn/evidence-checklist" },
       ],
@@ -408,7 +410,7 @@ const zhSidebar = {
   ],
   "/reference/": [
     {
-      text: "应用与作者面",
+      text: "应用入口",
       items: [
         { text: "从哪里开始", link: "/reference/start" },
         { text: "框架如何运行", link: "/reference/how-it-works" },
@@ -417,58 +419,72 @@ const zhSidebar = {
         { text: "L3 建树", link: "/reference/l3-authoring" },
         { text: "框架文案", link: "/reference/framework-strings" },
         { text: "诊断码", link: "/reference/errors" },
-      ],
-    },
-    {
-      text: "布局与界面合同",
-      items: [
-        { text: "布局（CSS 子集）", link: "/reference/layout" },
-        { text: "布局（Rust）", link: "/reference/rust-layout" },
-        { text: "布局结果合同", link: "/reference/layout-result" },
-        { text: "相对几何", link: "/reference/relative-geometry" },
-        { text: "控件", link: "/reference/components" },
-        { text: "InlineContent", link: "/reference/inline-content" },
-        { text: "工作区", link: "/reference/workspace" },
-        { text: "视觉", link: "/reference/look" },
-        { text: "窗口", link: "/reference/window" },
         { text: "两阶段启动", link: "/reference/startup" },
       ],
     },
     {
-      text: "宿主、绘制与分发",
+      text: "Runtime、布局与控件",
       items: [
+        { text: "控件", link: "/reference/components" },
+        { text: "工作区", link: "/reference/workspace" },
+        { text: "布局（CSS 子集）", link: "/reference/layout" },
+        { text: "布局（Rust）", link: "/reference/rust-layout" },
+        { text: "布局结果合同", link: "/reference/layout-result" },
+        { text: "相对几何", link: "/reference/relative-geometry" },
+        { text: "InlineContent", link: "/reference/inline-content" },
+        { text: "视觉", link: "/reference/look" },
+      ],
+    },
+    {
+      text: "文本、输入与诊断",
+      items: [
+        { text: "文本引擎", link: "/reference/text-engine" },
+        { text: "诊断与应用路径", link: "/reference/diagnostics" },
+        { text: "开发期热重载", link: "/reference/hot-reload" },
+      ],
+    },
+    {
+      text: "Scene、GPU 与输出",
+      items: [
+        { text: "Runtime 与 Scene", link: "/reference/runtime-scene" },
         { text: "实时画面", link: "/reference/gpu" },
         { text: "通用片元材质", link: "/reference/materials" },
         { text: "局部呈现", link: "/reference/partial-present" },
         { text: "窗口外输出（ExternalSurface）", link: "/reference/output" },
-        { text: "Runtime 与 Scene", link: "/reference/runtime-scene" },
         { text: "架构合同", link: "/reference/architecture" },
-        { text: "资源预算", link: "/reference/resource-budgets" },
-        { text: "Taffy 对照基准", link: "/reference/taffy-reference" },
-        { text: "Markdown 绘制", link: "/reference/markdown-rendering" },
-        { text: "图表模型与渲染", link: "/reference/charts" },
-        { text: "原生图表引擎", link: "/reference/diagram-engine" },
-        { text: "诊断与应用路径", link: "/reference/diagnostics" },
-        { text: "打包与分发", link: "/reference/packaging" },
-        { text: "开发期热重载", link: "/reference/hot-reload" },
-        { text: "Android", link: "/reference/android" },
-        { text: "HarmonyOS / OpenHarmony", link: "/reference/ohos" },
-        { text: "iOS 实验宿主", link: "/reference/ios" },
-        { text: "移动宿主", link: "/reference/mobile-host" },
         { text: "Windows GPU 共享纹理输入", link: "/reference/native-input" },
       ],
     },
     {
-      text: "维护者笔记",
-      collapsed: true,
+      text: "平台与移动",
+      items: [
+        { text: "窗口", link: "/reference/window" },
+        { text: "Android", link: "/reference/android" },
+        { text: "HarmonyOS / OpenHarmony", link: "/reference/ohos" },
+        { text: "iOS 实验宿主", link: "/reference/ios" },
+        { text: "移动宿主", link: "/reference/mobile-host" },
+      ],
+    },
+    {
+      text: "内容与分发",
+      items: [
+        { text: "Markdown 绘制", link: "/reference/markdown-rendering" },
+        { text: "图表模型与渲染", link: "/reference/charts" },
+        { text: "原生图表引擎", link: "/reference/diagram-engine" },
+        { text: "打包与分发", link: "/reference/packaging" },
+        { text: "第三方代码与许可证", link: "/reference/third-party" },
+        { text: "测试与门禁", link: "/reference/testing" },
+      ],
+    },
+    {
+      text: "审计与性能记录",
       items: [
         { text: "主题审计记录", link: "/reference/theme" },
         { text: "组件内容布局与迁移审计", link: "/reference/component-layout" },
-        { text: "文本引擎", link: "/reference/text-engine" },
+        { text: "资源预算", link: "/reference/resource-budgets" },
+        { text: "Taffy 对照基准", link: "/reference/taffy-reference" },
         { text: "输入验收矩阵", link: "/reference/input-conformance" },
         { text: "输入成本", link: "/reference/input-cost" },
-        { text: "第三方代码与许可证", link: "/reference/third-party" },
-        { text: "测试与门禁", link: "/reference/testing" },
       ],
     },
   ],
@@ -539,6 +555,18 @@ export default defineConfig({
     config(md) {
       apiStylePlugin(md);
       zhAbsoluteLinks(md);
+      const defaultFence = md.renderer.rules.fence;
+      md.renderer.rules.fence = (tokens, index, options, env, self) => {
+        const token = tokens[index];
+        const language = token.info.trim().split(/\s+/)[0];
+        if (language === "mermaid") {
+          const encoded = encodeURIComponent(token.content.trim());
+          return `<Mermaid code="${encoded}" encoded />\n`;
+        }
+        return defaultFence
+          ? defaultFence(tokens, index, options, env, self)
+          : self.renderToken(tokens, index, options);
+      };
     },
   },
   locales: {

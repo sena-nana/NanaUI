@@ -1,8 +1,8 @@
 //! Gantt drawing: a section column, one row per task (or packed rows in
-//! compact mode), a calendar axis from the chart crate's time ticks and
+//! compact mode), a calendar axis from the layout scale time ticks and
 //! status-coloured bars.
 
-use nana_ui_charts::scale::time_ticks;
+use crate::layout::scale::time_ticks;
 use nana_ui_core::{RadiusTier, SemanticColorMix, SemanticColorRole as R};
 
 use super::time::{self, DAY};
@@ -414,7 +414,7 @@ fn paint(task: &Task) -> Paint {
 }
 
 /// Tick instants: the author's `tickInterval` when it fits, else calendar
-/// ticks from the chart crate; thinned until labels no longer collide.
+/// ticks from the layout scale; thinned until labels no longer collide.
 #[allow(clippy::too_many_arguments)]
 fn ticks(
     model: &Model,
@@ -438,10 +438,7 @@ fn ticks(
         // Ask for twice what fits: the calendar steps are coarse, and the
         // thinning below brings a crowded axis back down.
         let count = ((width / (sample + gap)).floor() as usize).clamp(1, 16);
-        ticks = time_ticks(t_min, t_max, 2 * count, 0)
-            .into_iter()
-            .map(|t| t.value)
-            .collect();
+        ticks = time_ticks(t_min, t_max, 2 * count, 0);
     }
     if ticks.is_empty() {
         ticks.push(t_min);

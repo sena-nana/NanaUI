@@ -11,15 +11,14 @@ NanaUI 应用的开发期热重载，只用于开发构建。
 ## Features
 
 - `templates`：引入 `nana-ui-sfc`，提供 `watch_templates`、`watch_template_events`、`TemplateText` 与 `TemplateStyle`，用于 `.vue` 静态文字与静态 `<style>` 补丁热替换。
-- `headless`：引入 `nana-ui-devtools`，让 dev 二进制响应 `--stdio`、`--screenshot`、`--a11y`，不开窗也能验证重建结果。
 
 ## 示例
 
-完整的 dev 入口在 `examples/l3-dev-entry.rs`：
+完整的 dev 入口在 [`examples/l3-dev-entry.rs`](examples/l3-dev-entry.rs)（dev-dependencies 已包含 `nana-ui-devtools`，因此该示例可直接接受 `--stdio`、`--screenshot`、`--a11y`，不开窗即可验证重建结果）：
 
 ```bash
 cargo run -p nana-ui-dev --example l3-dev-entry
-cargo run -p nana-ui-dev --example l3-dev-entry --features headless -- --a11y
+cargo run -p nana-ui-dev --example l3-dev-entry -- --a11y
 ```
 
 ## 测试

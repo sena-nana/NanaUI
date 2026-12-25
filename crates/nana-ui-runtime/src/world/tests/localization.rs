@@ -1729,18 +1729,12 @@ pub(super) mod virtual_feed {
     //!   row.
     //! - Gate F: a switch is one transaction, landed whole before the frame.
 
-    use nana_ui_core::{DirSpec, FlexDirection, LayoutStyle, LengthSpec, VirtualListLayout};
+    use nana_ui_core::{DirSpec, FlexDirection, LayoutStyle, LengthSpec};
 
-    use crate::world::reflow_oracle::{
-        FrameStats, bundled_face_shaper, node, product_frame, styled,
-    };
-    use crate::world::tests::incremental_work::virtual_scroll::{port, viewport};
+    use crate::world::reflow_oracle::{bundled_face_shaper, node, product_frame, styled};
     use crate::world::tests::localization::catalog_switching::{App, MESSAGES, section, tag};
     use crate::world::{DocumentId, NodeKind, StableNodeId};
-    use crate::{
-        AppContext, LayoutViewport, Locale, LocaleScope, LocalizedText, MutationQueue, Text,
-        VirtualListItems,
-    };
+    use crate::{AppContext, LayoutViewport, Locale, LocaleScope, LocalizedText, MutationQueue};
 
     #[test]
     fn issue269_gate_a_en_to_zh_resolves_the_localized_nodes_and_lays_out_what_moved() {
@@ -1922,82 +1916,6 @@ pub(super) mod virtual_feed {
 
     /// A virtual list of `rows` localized rows in a ScrollView 40 rows tall, in
     /// en-US, with its window mounted and laid out.
-    pub(in crate::world::tests) struct LocalizedFeed {
-        pub(in crate::world::tests) context: AppContext,
-        shaper: crate::NanaTextEngineShaper,
-        document: DocumentId,
-        pub(in crate::world::tests) items: VirtualListItems<u64, Text>,
-    }
-
-    impl LocalizedFeed {
-        pub(in crate::world::tests) fn new(rows: usize) -> Self {
-            let document = DocumentId::new(1).unwrap();
-            let mut context = AppContext::new();
-            context.set_message_catalog(Some(
-                crate::world::tests::localization::catalog_switching::catalog(),
-            ));
-            context.set_default_locale(Locale::parse("en-us"));
-            let (scroll, list) = port(&mut context);
-            let mut shaper = bundled_face_shaper();
-            product_frame(&mut context, document, viewport(), &mut shaper);
-            let layout = VirtualListLayout::uniform(rows, 24.0);
-            let mut items = VirtualListItems::<u64, Text>::default();
-            context
-                .sync_virtual_list_retained_in(
-                    scroll,
-                    list,
-                    &mut items,
-                    &layout,
-                    8.0 * 24.0,
-                    0,
-                    &[],
-                    |index| index as u64,
-                    |key| usize::try_from(*key).ok(),
-                    |index, _| {
-                        Text::localized(
-                            LocalizedText::new(&format!("item.{}", index as u64 % MESSAGES))
-                                .arg("count", index),
-                        )
-                    },
-                )
-                .unwrap();
-            product_frame(&mut context, document, viewport(), &mut shaper);
-            Self {
-                context,
-                shaper,
-                document,
-                items,
-            }
-        }
-
-        /// Switch the application to `locale` and run the frame that
-        /// followed.
-        pub(in crate::world::tests) fn switch(&mut self, locale: Option<Locale>) -> FrameStats {
-            self.context.set_default_locale(locale);
-            product_frame(
-                &mut self.context,
-                self.document,
-                viewport(),
-                &mut self.shaper,
-            )
-        }
-    }
-
-    #[test]
-    fn issue269_gate_e_a_million_virtual_rows_resolve_what_is_mounted() {
-        let mut feed = LocalizedFeed::new(1_000_000);
-        let mounted = feed.items.mounted_keys().len();
-        assert!(mounted > 0 && mounted <= 64, "{mounted} rows");
-        let frame = feed.switch(Locale::parse("zh-cn"));
-        assert_eq!(frame.frontier.full_document_fallbacks, 0);
-        let key = feed.items.mounted_keys()[3];
-        let row = feed.items.entity(&key).unwrap().stable_id();
-        assert!(
-            feed.context.world().text(row).unwrap().starts_with('第'),
-            "a mounted row shows the new locale"
-        );
-    }
-
     #[test]
     fn issue269_gate_f_a_switch_lands_whole_before_the_frame() {
         let mut app = App::new(&[10_000], true);

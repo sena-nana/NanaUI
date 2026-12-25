@@ -33,7 +33,7 @@ fn record(gpu: &GpuContext, usage: GpuTextureUsages) {
 ## Features
 
 - `wgpu-interop`: access the `wgpu` device, encoder, and textures behind `GpuContext`. Needed only when you record your own render pipelines or integrate an existing WGPU device.
-- `native-export` (Windows only): export a texture as a DX12 shared texture for other D3D devices to read.
+- `native-export`: on Windows, provides DX12 shared-texture and fence export (`NativeExportPool`) for another D3D device; on Apple targets it also compiles WGPU's Metal backend so a host using `wgpu-interop` can reach raw Metal handles (for example Syphon).
 - `native-import` (Windows only): receive DX12 shared textures written by an external GPU producer.
 
 ## Tests

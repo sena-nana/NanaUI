@@ -6,9 +6,209 @@ use crate::{
     retarget_track,
 };
 use nana_ui_core::motion::MotionTargetId;
+use nana_ui_core::sort::CompactSort as _;
 use std::collections::HashSet;
 
+/// A run on `transform` as authored, relative lengths kept. The installed
+/// track has it in pixels for the target's box and viewport, and is given it
+/// again when either changes size, so sampling, hit testing, the Scene and
+/// the GPU only ever read pixels.
+#[derive(Debug, Clone)]
+pub(in crate::world) struct SizedRun {
+    target: StableNodeId,
+    from: crate::MotionValue,
+    to: crate::MotionTo,
+    velocity: crate::MotionValue,
+}
+
+impl SizedRun {
+    fn of(spec: &AnimationSpec) -> Self {
+        Self {
+            target: spec.target,
+            from: spec.from,
+            to: spec.to.clone(),
+            velocity: spec.velocity,
+        }
+    }
+
+    fn reads_viewport(&self) -> bool {
+        let reads = |value: crate::MotionValue| match value {
+            crate::MotionValue::SizedTransform(value) => value.relative.viewport_axes().any(),
+            _ => false,
+        };
+        reads(self.from)
+            || reads(self.velocity)
+            || match &self.to {
+                crate::MotionTo::Value(value) => reads(*value),
+                crate::MotionTo::Keyframes(stops) => stops.iter().any(|stop| reads(stop.value)),
+            }
+    }
+
+    /// Whether what it shows on the way has a relative form: compared
+    /// lengths mix with no others.
+    fn keeps_relative(&self) -> bool {
+        match &self.to {
+            crate::MotionTo::Value(to) => self.from.shares_compared(*to),
+            crate::MotionTo::Keyframes(stops) => stops
+                .iter()
+                .all(|stop| self.from.shares_compared(stop.value)),
+        }
+    }
+}
+
 impl UiWorld {
+    /// Take `spec`'s relative lengths for its target, keeping the authored
+    /// run while the run or its hold lives.
+    fn size_run(&mut self, mut spec: AnimationSpec) -> AnimationSpec {
+        if !spec.is_sized() {
+            if !self.motion.sized_runs.is_empty() {
+                self.motion.sized_runs.remove(&spec.id);
+            }
+            return spec;
+        }
+        let run = SizedRun::of(&spec);
+        (spec.from, spec.to, spec.velocity) = self.run_in_pixels(&run);
+        self.motion.sized_runs.insert(spec.id, run);
+        spec
+    }
+
+    /// `run`'s ends and velocity in pixels for its target's box as last laid
+    /// out.
+    fn run_in_pixels(
+        &self,
+        run: &SizedRun,
+    ) -> (crate::MotionValue, crate::MotionTo, crate::MotionValue) {
+        let bounds = self.nodes.local_layout(run.target);
+        let viewport = self
+            .document_viewport_of(run.target)
+            .and_then(crate::LayoutViewport::lengths);
+        let resolve = |transform| match self.nodes.get(run.target) {
+            Some(record) => record.resolved_layout.resolve_sized_transform(
+                transform,
+                bounds.width,
+                bounds.height,
+                viewport,
+            ),
+            None => transform.px,
+        };
+        (
+            run.from.map_sized(resolve),
+            run.to.map_sized(resolve),
+            run.velocity.map_sized(resolve),
+        )
+    }
+
+    /// The value and velocity run `id` presents at `now`, relative lengths
+    /// kept, when it has any. `None` when it is between compared lengths
+    /// (`min()`, `vmin`), which have no form for that: what it shows is then
+    /// taken as pixels.
+    pub(super) fn sized_run_value(
+        &self,
+        id: nana_ui_core::motion::MotionTrackId,
+        now: Duration,
+    ) -> Option<(crate::MotionValue, crate::MotionValue)> {
+        if self.motion.sized_runs.is_empty() {
+            return None;
+        }
+        let run = self.motion.sized_runs.get(&AnimationId::new(id.get())?)?;
+        if !run.keeps_relative() {
+            return None;
+        }
+        let mut track = self.motion.presentation.get(id)?.track.clone();
+        track.from = run.from;
+        track.to = run.to.clone();
+        track.velocity = run.velocity;
+        let sample = crate::evaluate_track(&track, now);
+        Some((sample.value, sample.velocity.without_compared()))
+    }
+
+    /// Every `transform` in `document` that reads the viewport follows its new
+    /// size. Only paint moves: no node lays out for it.
+    pub(super) fn follow_viewport_transforms(&mut self, document: DocumentId) {
+        let mut moved: Vec<_> = self
+            .viewport_basis_ids_for(document)
+            .filter(|&id| {
+                self.nodes
+                    .get(id)
+                    .is_some_and(|record| record.resolved_layout.transform_viewport_axes().any())
+            })
+            .collect();
+        moved.extend(
+            self.motion
+                .sized_runs
+                .values()
+                .filter(|run| {
+                    run.reads_viewport() && self.document_of(run.target) == Some(document)
+                })
+                .map(|run| run.target),
+        );
+        moved.compact_sort_by_key(|id| id.get());
+        moved.dedup();
+        for id in moved {
+            self.resize_sized_runs(id);
+            self.mark_transform_kept(id);
+        }
+    }
+
+    /// `id`'s box or viewport changed size: what its `transform` runs move by
+    /// follows it.
+    /// Their timing, and where they are in it, stays.
+    pub(super) fn resize_sized_runs(&mut self, id: StableNodeId) {
+        if self.motion.presentation.is_empty() {
+            return;
+        }
+        let sized_style = self.nodes.get(id).is_some_and(|record| {
+            record
+                .resolved_layout
+                .transforms
+                .relative_translation
+                .is_some()
+        });
+        if !sized_style && self.motion.sized_runs.is_empty() {
+            return;
+        }
+        let Some(target) = MotionTargetId::new(id.get()) else {
+            return;
+        };
+        let property = crate::AnimatableProperty::Transform;
+        let tracks: Vec<_> = self
+            .motion
+            .presentation
+            .track_ids(target, property)
+            .collect();
+        for track_id in tracks {
+            let animation = AnimationId::new(track_id.get()).expect("track ids are nonzero");
+            let ends = self
+                .motion
+                .sized_runs
+                .get(&animation)
+                .map(|run| self.run_in_pixels(run));
+            if ends.is_none() && !sized_style {
+                continue;
+            }
+            let logical = self.logical_motion_value(id, property);
+            let Some(overlay) = self.motion.presentation.get(track_id) else {
+                continue;
+            };
+            let (mut track, layer) = (overlay.track.clone(), overlay.layer);
+            let logical = logical.unwrap_or(overlay.logical);
+            if let Some((from, to, velocity)) = ends {
+                if let Some(active) = self.motion.animations.get_mut(&animation) {
+                    active.spec.from = from;
+                    active.spec.to = to.clone();
+                    active.spec.velocity = velocity;
+                }
+                track.from = from;
+                track.to = to;
+                track.velocity = velocity;
+                let _ = self.motion.motion_descriptors.bind(&track);
+            }
+            self.motion
+                .presentation
+                .insert_in_layer(track, logical, layer);
+        }
+    }
+
     /// Sample only due timelines. Built-in paint transitions publish their
     /// values and targeted invalidation here; other consumers receive samples.
     /// Compositor overlays are not written into UiWorld logical style.
@@ -167,7 +367,7 @@ impl UiWorld {
             .filter(|animation| animation.spec.target == node)
             .map(|animation| animation.spec.clone())
             .collect::<Vec<_>>();
-        tracks.sort_unstable_by_key(|spec| spec.id);
+        tracks.compact_sort_by_key(|spec| spec.id);
         tracks
     }
 
@@ -179,9 +379,11 @@ impl UiWorld {
     /// from 0.
     pub(super) fn replace_animation(&mut self, spec: AnimationSpec) -> bool {
         let id = spec.id;
-        let Some(previous) = self.motion.animations.get(&id) else {
+        if !self.motion.animations.contains_key(&id) {
             return false;
-        };
+        }
+        let spec = self.size_run(spec);
+        let previous = &self.motion.animations[&id];
         let previous_target = previous.spec.target;
         let previous_property = previous.spec.property;
         let previous_deadline = previous.next_deadline;
@@ -279,42 +481,18 @@ impl UiWorld {
             _ => sample.progress,
         };
         match kind {
-            crate::component_animation_kinds::SWITCH => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::SwitchVisual>(sample.target)
-                    .cloned()
-                {
-                    visual.thumb_progress = scalar_01();
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
-                    self.mark(sample.target, DirtyMask::RENDER);
-                    self.account_animation_dirty(DirtyMask::RENDER);
-                    component_updates.push(sample.target);
-                }
-            }
-            k @ (crate::component_animation_kinds::SCROLLBAR_FADE
+            crate::component_animation_kinds::SWITCH
+            | crate::component_animation_kinds::SCROLLBAR_FADE
             | crate::component_animation_kinds::SCROLLBAR_EXPAND_X
-            | crate::component_animation_kinds::SCROLLBAR_EXPAND_Y) => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::ScrollbarVisual>(sample.target)
-                    .copied()
+            | crate::component_animation_kinds::SCROLLBAR_EXPAND_Y
+            | crate::component_animation_kinds::SPINNER
+            | crate::component_animation_kinds::PROGRESS => {
+                if let Some(next) = self
+                    .nodes
+                    .widget_visual(sample.target)
+                    .and_then(|visual| visual.apply_animation_sample(kind, sample))
                 {
-                    let value = scalar_01();
-                    match k {
-                        crate::component_animation_kinds::SCROLLBAR_FADE => {
-                            visual.presence = value;
-                        }
-                        crate::component_animation_kinds::SCROLLBAR_EXPAND_X => {
-                            visual.expand[0] = value;
-                        }
-                        _ => visual.expand[1] = value,
-                    }
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
+                    self.nodes.set_widget_visual(sample.target, Some(next));
                     self.mark(sample.target, DirtyMask::RENDER);
                     self.account_animation_dirty(DirtyMask::RENDER);
                     component_updates.push(sample.target);
@@ -344,41 +522,6 @@ impl UiWorld {
                     }
                 }
                 component_updates.push(sample.target);
-            }
-            crate::component_animation_kinds::SPINNER => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::SpinnerVisual>(sample.target)
-                    .cloned()
-                {
-                    visual.phase = sample.progress;
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
-                    self.mark(sample.target, DirtyMask::RENDER);
-                    self.account_animation_dirty(DirtyMask::RENDER);
-                    component_updates.push(sample.target);
-                }
-            }
-            // An indeterminate bar's sweep moves its segment and nothing
-            // else: the bar's own projection carries the phase on.
-            crate::component_animation_kinds::PROGRESS => {
-                if let Some(mut visual) = self
-                    .widget_visual_as::<crate::ProgressVisual>(sample.target)
-                    .filter(|v| matches!(v.mode, crate::ProgressMode::Sweep { .. }))
-                    .cloned()
-                {
-                    visual.mode = crate::ProgressMode::Sweep {
-                        phase: sample.progress,
-                    };
-                    self.nodes.set_widget_visual(
-                        sample.target,
-                        Some(crate::WidgetVisualHandle::new(visual)),
-                    );
-                    self.mark(sample.target, DirtyMask::RENDER);
-                    self.account_animation_dirty(DirtyMask::RENDER);
-                    component_updates.push(sample.target);
-                }
             }
             crate::component_animation_kinds::SURFACE_SCRIM => {
                 self.update_scrim_presence(sample.target, scalar_01());
@@ -514,6 +657,7 @@ impl UiWorld {
 
     pub(super) fn install_animation(&mut self, spec: AnimationSpec) {
         let spec = self.apply_retarget(spec);
+        let spec = self.size_run(spec);
         let id = spec.id;
         let previous_layout = self
             .motion
@@ -595,8 +739,18 @@ impl UiWorld {
         let now = self.motion.animation_now;
         let mut spec = animation.spec;
         let fill_forwards = spec.playback.fill_mode.applies_forwards();
-        snap_spec_to_completion(&mut spec, now);
-        if (fill_forwards || is_layout_length(spec.property)) && spec.has_overlay() {
+        let holds = (fill_forwards || is_layout_length(spec.property)) && spec.has_overlay();
+        if holds && let Some(run) = self.motion.sized_runs.get(&id) {
+            // The hold stays the authored end, so it follows the box too.
+            let mut authored = spec.clone();
+            authored.from = run.from;
+            authored.to = run.to.clone();
+            snap_spec_to_completion(&mut authored, now);
+            spec = self.size_run(authored);
+        } else {
+            snap_spec_to_completion(&mut spec, now);
+        }
+        if holds {
             self.install_presentation_overlay(&spec);
         } else {
             self.unbind_presentation(id.track_id());
@@ -622,6 +776,9 @@ impl UiWorld {
         let next = retarget_track(&track, now, destination);
         let mut spec = animation.spec.clone();
         apply_track_to_spec(&mut spec, &next);
+        if let Some(run) = self.motion.sized_runs.get(&id) {
+            spec.to = crate::MotionTo::Value(run.from);
+        }
         spec.interrupt = MotionInterrupt::Retarget;
         self.install_animation(spec);
         true
@@ -714,8 +871,9 @@ impl UiWorld {
             // Only the starting state carries over; timing and curve stay the
             // new run's own, so a zero-length transition does not inherit the
             // old duration. An in-flight value does not freeze for the delay.
-            spec.from = sample.value;
-            spec.velocity = sample.velocity;
+            (spec.from, spec.velocity) = self
+                .sized_run_value(spec.id.track_id(), now)
+                .unwrap_or((sample.value, sample.velocity));
             spec.timing.start = now;
             spec.timing.delay = Duration::ZERO;
             return spec;
@@ -726,7 +884,10 @@ impl UiWorld {
             // An axis a keyframe leaves out is absent: no value to start from.
             && !value.is_absent()
         {
-            spec.from = value;
+            let (from, velocity) = self
+                .sized_run_value(sample.id, now)
+                .unwrap_or((value, sample.velocity));
+            spec.from = from;
             spec.timing.start = now;
             if sample.finished && !spec.timing.delay.is_zero() && fills_back_to_from(&spec) {
                 // A finished run's forwards hold: nothing is moving, so as
@@ -743,13 +904,13 @@ impl UiWorld {
                     }
                 };
             } else {
-                spec.velocity = sample.velocity;
+                spec.velocity = velocity;
                 spec.timing.delay = Duration::ZERO;
             }
             return spec;
         }
         if spec.from == rest
-            && let Some(logical) = self.logical_motion_value(spec.target, spec.property)
+            && let Some(logical) = self.authored_motion_value(spec.target, spec.property)
         {
             // Nothing is in flight here, only a start value to find, so the
             // run keeps its own delay: during it the logical value shows,
@@ -833,6 +994,11 @@ impl UiWorld {
     }
 
     pub(super) fn unbind_presentation(&mut self, id: nana_ui_core::motion::MotionTrackId) {
+        if !self.motion.sized_runs.is_empty()
+            && let Some(animation) = AnimationId::new(id.get())
+        {
+            self.motion.sized_runs.remove(&animation);
+        }
         if let Some(overlay) = self.motion.presentation.remove(id)
             && let Some(target) = StableNodeId::new(overlay.track.target.get())
         {
@@ -900,6 +1066,8 @@ impl UiWorld {
                 crate::AnimatableProperty::Transform => {
                     !previous.transforms.ptr_eq(&next.transforms)
                         && (previous.transforms.transform != next.transforms.transform
+                            || previous.transforms.relative_translation
+                                != next.transforms.relative_translation
                             || previous.transforms.transform_3d != next.transforms.transform_3d)
                 }
                 crate::AnimatableProperty::FontAxis(tag) => {
@@ -1026,6 +1194,9 @@ impl UiWorld {
             })
             .collect::<Vec<_>>();
         self.motion.settled_length_overlays.remove(&id);
+        if !self.motion.sized_runs.is_empty() {
+            self.motion.sized_runs.retain(|_, run| run.target != id);
+        }
         for (animation_id, deadline) in cancelled {
             self.motion.animations.remove(&animation_id);
             self.motion

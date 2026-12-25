@@ -4,6 +4,18 @@
 
 控件表里没有 `<InteractionRequestCard>` 模板标签。在声明式视图里用 `widget(InteractionRequestCard::new(...))` 配合 `.child_slot` / `.children_slot` 挂载，或用命令式 API 组装。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["InteractionRequestCard"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 每个 `InteractionRequestField` 具有稳定的 `key`（非空且不含 `/`）和宿主创建的控件节点 ID。组件会自动为每个字段创建并按 `key` 保留对应的 `FormField` 外壳：更新同一个 `key` 的标签、提示或错误文案时，外壳和内部控件的身份保持不变，输入焦点与编辑历史不会因为相邻字段变化而丢失。
@@ -73,4 +85,4 @@ cx.assemble_interaction_request_card(card)?;
 
 ## 参见
 
-[Card](https://github.com/sena-nana/NanaUI/blob/main/docs/components/card.md) · [FormField](https://github.com/sena-nana/NanaUI/blob/main/docs/components/form-field.md) · [DynamicForm](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dynamic-form.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md)
+[Card](/components/card) · [FormField](/components/form-field) · [DynamicForm](/components/dynamic-form) · [总览](/components/)

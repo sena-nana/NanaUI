@@ -1,0 +1,78 @@
+[package]
+name = "nana-ui-widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Higher-level retained widgets and data models for NanaUI"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["gui", "ui", "widgets", "components", "nanaui"]
+categories = ["gui"]
+
+[features]
+default = []
+calendar = []
+charts = ["dep:nana-ui-charts"]
+diagram = ["dep:nana-ui-diagram"]
+diff-view = []
+graph-canvas = []
+image-viewer = []
+layout-verify = ["nana-ui-runtime/layout-verify"]
+paint-script = []
+property-grid = []
+qr-code = ["dep:qrcode"]
+reorder-list = []
+rich-text = [
+    "dep:pulldown-cmark",
+    "diagram",
+    "dep:ratex-parser",
+    "dep:ratex-layout",
+    "dep:ratex-svg",
+    "dep:ratex-types",
+]
+terminal = []
+timeline = []
+components = [
+    "calendar",
+    "charts",
+    "diagram",
+    "diff-view",
+    "graph-canvas",
+    "image-viewer",
+    "paint-script",
+    "property-grid",
+    "qr-code",
+    "reorder-list",
+    "rich-text",
+    "terminal",
+    "timeline",
+]
+
+[dependencies]
+hashbrown = "0.17.1"
+nana-diagnostics.workspace = true
+nana-text.workspace = true
+nana-ui-charts = { workspace = true, optional = true }
+nana-ui-core.workspace = true
+nana-ui-diagram = { workspace = true, optional = true }
+nana-ui-input.workspace = true
+nana-ui-platform.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-scene-ir.workspace = true
+nana-ui-view-schema.workspace = true
+pulldown-cmark = { version = "0.13.4", default-features = false, optional = true }
+qrcode = { version = "0.14.1", default-features = false, optional = true }
+ratex-layout = { version = "=0.1.14", optional = true }
+ratex-parser = { version = "=0.1.14", optional = true }
+ratex-svg = { version = "=0.1.14", features = ["embed-fonts"], optional = true }
+ratex-types = { version = "=0.1.14", optional = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+nana-ui-code-editor.workspace = true
+nana-ui-core = { workspace = true, features = ["test-support"] }
+nana-ui-runtime = { workspace = true, features = ["test-support"] }

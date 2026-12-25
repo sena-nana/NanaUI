@@ -2,6 +2,18 @@
 
 `Tooltip` is a small piece of explanation that follows the pointer or is anchored next to its trigger. Its accessibility role is tooltip, and its label is the text it shows.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["Tooltip"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 `Tooltip::new(label)` uses the defaults of `nana_ui::TooltipConfig`: placement `FollowCursor`, a 350 ms delay, max width 280. `Tooltip::with_config(label, config)` swaps in another configuration.

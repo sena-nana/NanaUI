@@ -1,78 +1,15 @@
 use raw_window_handle::HasWindowHandle;
 
+pub use nana_ui_platform::{
+    FallbackColor, MaterialEffect, MaterialFallback, MaterialOutcome, MaterialStatus,
+};
+
 use crate::platform;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Appearance {
     Dark,
     Light,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FallbackColor {
-    pub red: u8,
-    pub green: u8,
-    pub blue: u8,
-    pub alpha: u8,
-}
-
-impl FallbackColor {
-    pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
-        Self {
-            red,
-            green,
-            blue,
-            alpha,
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    pub(crate) const fn tuple(self) -> window_vibrancy::Color {
-        (self.red, self.green, self.blue, self.alpha)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaterialEffect {
-    Solid,
-    Transparent,
-    Vibrancy,
-    Mica,
-    Acrylic,
-}
-
-impl MaterialEffect {
-    /// A stable name for logs. What a person reads is the application's to
-    /// word.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Solid => "solid",
-            Self::Transparent => "transparent",
-            Self::Vibrancy => "vibrancy",
-            Self::Mica => "mica",
-            Self::Acrylic => "acrylic",
-        }
-    }
-
-    pub const fn wants_transparent_surface(self) -> bool {
-        !matches!(self, Self::Solid)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaterialFallback {
-    PlatformDoesNotProvideNativeMaterial,
-    NativeMaterialUnavailable,
-}
-
-impl MaterialFallback {
-    /// A stable name for logs.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::PlatformDoesNotProvideNativeMaterial => "platform-has-no-native-material",
-            Self::NativeMaterialUnavailable => "native-material-unavailable",
-        }
-    }
 }
 
 /// Platform-level native material capability, without requiring a window handle.
@@ -109,81 +46,6 @@ pub const fn hosted_platform_material_support() -> PlatformMaterialSupport {
     } else {
         platform_material_support()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MaterialOutcome {
-    pub effect: MaterialEffect,
-    pub fallback: Option<MaterialFallback>,
-}
-
-impl MaterialOutcome {
-    pub const fn native(effect: MaterialEffect) -> Self {
-        Self {
-            effect,
-            fallback: None,
-        }
-    }
-
-    pub const fn solid(fallback: MaterialFallback) -> Self {
-        Self {
-            effect: MaterialEffect::Solid,
-            fallback: Some(fallback),
-        }
-    }
-
-    pub const fn transparent() -> Self {
-        Self {
-            effect: MaterialEffect::Transparent,
-            fallback: None,
-        }
-    }
-
-    /// User explicitly chose an opaque window background.
-    pub const fn chosen_solid() -> Self {
-        Self {
-            effect: MaterialEffect::Solid,
-            fallback: None,
-        }
-    }
-
-    pub const fn is_native(self) -> bool {
-        matches!(
-            self.effect,
-            MaterialEffect::Vibrancy | MaterialEffect::Mica | MaterialEffect::Acrylic
-        )
-    }
-
-    pub const fn wants_transparent_surface(self) -> bool {
-        self.effect.wants_transparent_surface()
-    }
-
-    /// What the window ended up with, for an application to put into words.
-    pub const fn status(self) -> MaterialStatus {
-        match (self.fallback, self.effect) {
-            (Some(reason), applied) => MaterialStatus::FellBack { applied, reason },
-            (None, MaterialEffect::Solid) => MaterialStatus::Solid,
-            (None, MaterialEffect::Transparent) => MaterialStatus::Transparent,
-            (None, effect) => MaterialStatus::Native(effect),
-        }
-    }
-}
-
-/// What a window's material request came to: the three ways it can have been
-/// honoured, or what was applied instead and why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaterialStatus {
-    /// A system material is showing.
-    Native(MaterialEffect),
-    /// A transparent window with no system material.
-    Transparent,
-    /// A solid background, as asked.
-    Solid,
-    /// The request could not be honoured.
-    FellBack {
-        applied: MaterialEffect,
-        reason: MaterialFallback,
-    },
 }
 
 pub fn apply_system_material<W: HasWindowHandle + ?Sized>(

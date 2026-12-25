@@ -105,7 +105,7 @@ All writes within one event handler count as one step, bounded by two flushes. S
 
 In `.vue`, `let x = store(…)`, and props whose type is `Store`, `Subfield`, `Variant` or `Item`, are treated as stores: bindings that use them are tracked at runtime and not folded into constants. Writing the bare name (`:checked="done"`, where `done` is a `Subfield` prop) binds it directly.
 
-The field tracking table and trigger rules are in [Declarative views](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md).
+The field tracking table and trigger rules are in [Declarative views](/reference/reactive-view).
 
 ## Next steps
 

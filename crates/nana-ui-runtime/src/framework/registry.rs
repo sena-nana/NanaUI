@@ -55,6 +55,10 @@ impl AppContext {
                 .pointers
                 .keys()
                 .any(|type_id| self.store.pointer_extensions.contains_key(type_id))
+            || registrar
+                .view_types
+                .keys()
+                .any(|type_id| self.store.behaviors.contains_key(type_id))
         {
             return Err(FrameworkError::DuplicateActivation);
         }
@@ -62,6 +66,12 @@ impl AppContext {
         self.lifecycle.actions.extend(registrar.actions);
         self.store.activations.extend(registrar.activations);
         self.store.pointer_extensions.extend(registrar.pointers);
+        for (_, view) in registrar.view_types {
+            self.register_view_type_erased(&view);
+        }
+        for op in registrar.capability_ops {
+            op(&mut self.capabilities);
+        }
         for presenter in registrar.presenters {
             self.world.register_presenter(presenter)?;
         }
@@ -131,6 +141,11 @@ impl AppContext {
                 .text_backend_reproject_types
                 .insert(type_id, view.reproject);
         }
+        if view.scale_reproject {
+            self.store
+                .scale_reproject_types
+                .insert(type_id, view.reproject);
+        }
         if let Some(install) = view.capabilities {
             install(&mut self.capabilities);
         }
@@ -143,15 +158,17 @@ impl AppContext {
     }
 
     /// Install the view of a node a composite created itself.
-    pub(super) fn install_view<C: ComponentView>(&mut self, id: StableNodeId, view: C) {
+    pub(crate) fn install_view<C: ComponentView>(&mut self, id: StableNodeId, view: C) {
         self.register_view_type::<C>();
-        if TypeId::of::<C>() == TypeId::of::<crate::Stack>() {
-            // SAFETY: `TypeId` matched `Stack`.
-            let stack = unsafe { &*std::ptr::from_ref(&view).cast::<crate::Stack>() };
+        if let Some(elision) = C::BEHAVIOR.inline_elision {
+            let flags = (elision.flags)(&view);
+            let erased = ViewType::of::<C>()
+                .inline_elision
+                .expect("inline elision metadata");
             self.store.views.remove(&id);
-            self.world.set_elided_stack_flags(id, stack.elided_flags());
+            self.world.set_elided_view(id, Some((erased, flags)));
         } else {
-            self.world.set_elided_stack_flags(id, 0);
+            self.world.set_elided_view(id, None);
             self.store.views.insert(id, Box::new(view));
         }
     }
@@ -182,7 +199,10 @@ impl AppContext {
             self.store.child_reproject_views.insert(id, view.reproject);
         }
         if view.hover_tracking {
-            self.component_lifecycle.hover_cards.entry(id).or_default();
+            self.component_lifecycle
+                .table_mut::<NodeSideMap<HoverCardLifecycle>>()
+                .entry(id)
+                .or_default();
         }
         self.store
             .emitters
@@ -190,7 +210,7 @@ impl AppContext {
             .or_insert(view.update);
     }
 
-    pub(super) fn allocate_id(&mut self) -> StableNodeId {
+    pub(crate) fn allocate_id(&mut self) -> StableNodeId {
         loop {
             let id = StableNodeId::new(self.store.next_id).expect("allocator never emits zero");
             self.store.next_id = self
@@ -213,7 +233,8 @@ pub(super) struct ViewType {
     update: UpdateErasedFn,
     reproject: ChildReprojectFn,
     behavior: fn() -> hooks::ErasedBehavior,
-    capabilities: Option<fn(&mut hooks::Capabilities)>,
+    capabilities: Option<fn(&mut hooks::CapabilityRegistry)>,
+    pub(super) inline_elision: Option<hooks::ErasedInlineElision>,
     activation: Option<fn() -> ActivationFn>,
     child_reproject: bool,
     metrics_reproject: bool,
@@ -221,6 +242,7 @@ pub(super) struct ViewType {
     recipe_dependency_mask: nana_ui_core::ThemeDependencyMask,
     reduced_motion_reproject: bool,
     text_backend_reproject: bool,
+    scale_reproject: bool,
     hover_tracking: bool,
 }
 
@@ -233,6 +255,26 @@ impl ViewType {
             reproject: reproject_typed::<C>,
             behavior: hooks::ErasedBehavior::of::<C>,
             capabilities: C::BEHAVIOR.capabilities,
+            inline_elision: C::BEHAVIOR
+                .inline_elision
+                .map(|_| hooks::ErasedInlineElision {
+                    type_id: TypeId::of::<C>(),
+                    flags: |view: &dyn Any| {
+                        let flags = C::BEHAVIOR
+                            .inline_elision
+                            .expect("inline elision flags")
+                            .flags;
+                        view.downcast_ref::<C>().map_or(0, flags)
+                    },
+                    reconstruct: |style, flags| {
+                        let reconstruct = C::BEHAVIOR
+                            .inline_elision
+                            .expect("inline elision reconstruct")
+                            .reconstruct;
+                        Box::new(reconstruct(style, flags))
+                    },
+                    eq: |a, b| a.downcast_ref::<C>() == b.downcast_ref::<C>(),
+                }),
             activation: C::BEHAVIOR
                 .activation
                 .map(|_| activation_of::<C> as fn() -> ActivationFn),
@@ -242,6 +284,7 @@ impl ViewType {
             recipe_dependency_mask: C::recipe_dependency_mask(),
             reduced_motion_reproject: C::wants_reduced_motion_reproject(),
             text_backend_reproject: C::wants_text_backend_reproject(),
+            scale_reproject: C::wants_scale_reproject(),
             hover_tracking: C::wants_hover_tracking(),
         }
     }

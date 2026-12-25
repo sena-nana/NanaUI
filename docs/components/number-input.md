@@ -4,6 +4,19 @@
 
 模板里的标签是 `<NumberInput>`。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["NumberInput"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 :::api
@@ -32,6 +45,10 @@ number_input().label("数量").placeholder("0").model(count)
 
 从未聚焦状态点击框内文字区（不落在步进按钮上）或按 Tab 进入时默认全选当前文本，方便直接输入替换；已经聚焦时再次点击按位置落光标，点在步进按钮上直接步进、不全选。
 
+## 横向拖动
+
+拖动改值默认开启。未聚焦时可在除步进按钮外的地方按下：移动超过 2 px 后横向拖动会按数值步长改值，未移动就松开仍只聚焦并全选文字；已聚焦时从单位处按下拖动，在文本上拖动仍保持选字。默认每像素一步，但短区间会放缓到约 150 px 走完；`drag_rate(per_pixel)` 可指定每像素变化量，Ctrl/Cmd 精细 10 倍、Shift 粗糙 10 倍。拖动期间只发 `NumberScrubbing` 预览，松手才发一次 `NumberChanged`；Escape 或丢失指针会恢复起始值且不提交，应用在拖动中回写 `assign` 也不会把字段从指针下拽走。`.scrub(false)` 关闭横向拖动。`.steppers(false)` 隐藏指针步进按钮，键盘和箭头步进不受影响。
+
 ## 写入
 
 `assign` 把应用给的数夹进范围。离散模式再对齐精度和步进。写进去的结果和当前一样时，不替换文本。
@@ -50,7 +67,7 @@ number_input().label("数量").placeholder("0").model(count)
 
 ## 对齐
 
-数字默认靠起始边。样式的 `text-align`（`layout.text_align`）决定比框短的数字放在哪：`End` 靠末端（从左往右书写时是右边），`Center` 居中，`Left` / `Right` 按物理方向。光标、选区和点击都在同一处，不必另外换算。比框长的数字不受影响，照旧从起始边显示、聚焦时跟着光标滚动，和 CSS 一样。[TextInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-input.md) 单行时同样。
+数字默认靠起始边。样式的 `text-align`（`layout.text_align`）决定比框短的数字放在哪：`End` 靠末端（从左往右书写时是右边），`Center` 居中，`Left` / `Right` 按物理方向。光标、选区和点击都在同一处，不必另外换算。比框长的数字不受影响，照旧从起始边显示、聚焦时跟着光标滚动，和 CSS 一样。[TextInput](/components/text-input) 单行时同样。
 
 ## 只读
 
@@ -94,4 +111,4 @@ number_input().label("数量").placeholder("0").model(count)
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

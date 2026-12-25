@@ -224,3 +224,41 @@ mod mask_tests {
         assert_eq!(mask.progress(std::time::Duration::from_secs(100)), 1.);
     }
 }
+
+/// Minimum cover opacity when native window material is active.
+pub const MIN_BACKDROP_OPACITY: f32 = 0.28;
+/// Maximum cover opacity when native window material is active.
+pub const MAX_BACKDROP_OPACITY: f32 = 0.92;
+/// Default cover opacity when native window material is active.
+///
+/// Matches Lilia's `--lilia-backdrop-opacity` (0.64). Do not silent-regress to older UI mix factors
+/// such as 0.78 (hover blending in widgets, not Appearance).
+pub const DEFAULT_BACKDROP_OPACITY: f32 = 0.64;
+
+pub const fn clamp_backdrop_opacity(opacity: f32) -> f32 {
+    if opacity.is_finite() {
+        opacity.clamp(MIN_BACKDROP_OPACITY, MAX_BACKDROP_OPACITY)
+    } else {
+        DEFAULT_BACKDROP_OPACITY
+    }
+}
+
+/// Region targeted by backdrop opacity tuning when native window material is active.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum BackdropTarget {
+    #[default]
+    Sidebar,
+    Main,
+}
+
+impl BackdropTarget {
+    pub fn label(self, strings: &crate::FrameworkStrings) -> &str {
+        match self {
+            Self::Sidebar => &strings.material_region_sidebar,
+            Self::Main => &strings.material_region_main,
+        }
+    }
+}

@@ -2,6 +2,19 @@
 
 `Stack` 负责把若干子节点排成一行、一列，或叠成几层。行和列是 flex，叠层是自己的排版方式。尺寸、对齐和溢出的完整字段在 `LayoutStyle` 上。
 
+## 工作逻辑
+
+控件只声明内容、尺寸和对齐约束；盒模型由 Runtime 求解，文本排版由唯一的 nana-text 完成。
+
+```mermaid
+flowchart LR
+  Content["应用内容与布局属性"] --> Widget["Stack"]
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["Runtime 布局 / 命中"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## 基本用法
 
 控件表里没有 `<Stack>`。视图函数 `column()` 是 `widget(Stack::column(0.0))`，`row()` 是 `widget(Stack::row(0.0))`。间距不为 0 时直接构造。
@@ -71,7 +84,7 @@ CSS 写作 `display: layers`，这是 NanaUI 的扩展值，对齐用 `justify-i
 
 `.painter` 可以自绘这个容器的外观。要在内建绘制上加装饰，在 `paint` 里调用 `cx.draw_default()`。
 
-容器的渐变 `mask-image`（`layout.paint.mask`）也作用在自绘内容上，和作用在背景上一样。一条阴影加一个 mask 就能画出只朝一侧的光晕；伸出容器的那部分取盒边上的 mask 值。子节点不受影响。细节见 [布局](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md) 的绘制一节。
+容器的渐变 `mask-image`（`layout.paint.mask`）也作用在自绘内容上，和作用在背景上一样。一条阴影加一个 mask 就能画出只朝一侧的光晕；伸出容器的那部分取盒边上的 mask 值。子节点不受影响。细节见 [布局](/reference/layout) 的绘制一节。
 
 ## 命中
 
@@ -119,4 +132,4 @@ CSS 写作 `display: layers`，这是 NanaUI 的扩展值，对齐用 `justify-i
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

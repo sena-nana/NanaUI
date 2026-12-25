@@ -368,6 +368,8 @@ pub struct AnchorSpec {
     /// `[x, y, width, height]` the box stays inside, within the viewport;
     /// `None` is the viewport itself.
     pub room: Option<[f32; 4]>,
+    /// Cap an overflowing box to the available room along the anchor side.
+    pub cap: bool,
 }
 
 impl AnchorSpec {
@@ -380,6 +382,7 @@ impl AnchorSpec {
             alignment,
             gap: 0.0,
             room: None,
+            cap: false,
         }
     }
 }

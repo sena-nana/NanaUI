@@ -202,24 +202,7 @@ pub(crate) enum TextBackendEpoch {
     Engine(TextEngineEpoch),
 }
 
-/// A plain text node's retained `nana-text` layout as extraction hands it to
-/// the scene: the node's generational handle, and the immutable layout it
-/// named when extracted.
-///
-/// Renderer-neutral IR, not a shaping backend's buffer. Two values are equal
-/// only when they are the same handle to the same layout, so a relayout is a
-/// scene change and an unchanged layout is not.
-#[derive(Debug, Clone)]
-pub struct RetainedTextLayout {
-    pub id: TextLayoutId,
-    pub layout: Arc<TextLayout>,
-}
-
-impl PartialEq for RetainedTextLayout {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && Arc::ptr_eq(&self.layout, &other.layout)
-    }
-}
+pub use nana_ui_scene_ir::RetainedTextLayout;
 
 /// The revisions and backend a node's current metrics (and layout) were
 /// resolved at.
@@ -488,6 +471,8 @@ impl TextNodeState {
                                     label.weight = style.weight;
                                     label.color = Some(style.text);
                                     label.icon = style.icon.is_some();
+                                    label.padding_em = style.padding_em;
+                                    label.gap_em = style.gap_em;
                                 }
                                 Some(label)
                             })

@@ -2,6 +2,20 @@
 
 `SettingsRow` 是设置页里的一行：左边标签和提示，右边你的控件。具体的设置值，例如主题、账号和路径，仍由你的状态拥有。
 
+## 工作逻辑
+
+壳层提供结构、分隔、停靠与窗口 chrome 请求；区域内容由应用挂载，几何状态保存在逻辑模型中。
+
+```mermaid
+flowchart LR
+  Model["应用导航 / 区域模型"] --> Widget["SettingsRow"]
+  App["应用区域内容"] --> Widget
+  Input["指针、键盘、时钟"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld 节点"]
+  World --> Layout["布局 / 命中 / UiScene"]
+  Widget -->|"窗口或持久化请求"| Host["宿主"]
+```
+
 ## 基本用法
 
 控件表里没有 `<SettingsRow>`。外层仍是 `settings_row`。
@@ -106,7 +120,7 @@ settings_row("水印去除")
 
 徽标、问号、附件都在同一条标签行上，彼此隔一个 `space::XS`，和标签上下居中。行变窄时标签先让：它收窄并省略，徽标与附件保持自己的宽度。横排和上下排都一样。行的无障碍名字还是标签，徽标与附件按各自的内容读。
 
-没有徽标、问号和附件的行和以前一样：标签直接在文案里，不多一层节点。只在有其中任一项时才给标签套一条行。根换成 `when(..)` 就能随状态显隐；手工建的行把 `label_mark` / `label_accessory` 写成 `None` 再 `assemble_settings_row`，标签回到文案里，那条行一起拿掉。
+没有徽标、问号和附件的行和以前一样：标签直接在文案里，不多一层节点。只在有其中任一项时才给标签套一条行。根换成 `when(..)` 就能随状态显隐；手工建的行把 `label_mark` / `label_accessory` 写成 `None` 再 `SettingsRow::assemble`，标签回到文案里，那条行一起拿掉。
 
 ## 标签列（检查器排法）
 
@@ -125,13 +139,13 @@ settings_row("不透明度")
 
 ## 闪一下
 
-用户从别处跳来看某一行时，应用把页面滚到这一行，再 `AppContext::flash_settings_row(row)` 让它闪一下：行下面出现一块强调色淡底，停一会儿再淡出，结束后什么都不留。
+用户从别处跳来看某一行时，应用把页面滚到这一行，再 `SettingsRow::flash(&mut cx, row)` 让它闪一下：行下面出现一块强调色淡底，停一会儿再淡出，结束后什么都不留。
 
 ```rust
 let row = entity_ref::<SettingsRow>();
 // 视图里：settings_row("水印去除").entity_ref(row)
 if let Some(row) = row.get() {
-    cx.flash_settings_row(row)?;
+    SettingsRow::flash(&mut cx, row)?;
 }
 ```
 
@@ -141,7 +155,7 @@ if let Some(row) = row.get() {
 
 ## 装配
 
-`assemble_settings_row` 是 `slot_assembler`。视图提交时会跑，视图里不要再调。手工放好控件槽之后要自己调一次。
+`SettingsRow::assemble` 是 `slot_assembler`。视图提交时会跑，视图里不要再调。手工放好控件槽之后要自己调一次。
 
 ## 提示
 
@@ -198,8 +212,8 @@ if let Some(row) = row.get() {
 
 | 方法 | 说明 |
 | --- | --- |
-| `AppContext::flash_settings_row(row)` | 让这一行闪一下：强调色淡底停留后淡出，结束后不留痕迹。再调一次从头开始 |
+| `SettingsRow::flash(&mut cx, row)` | 让这一行闪一下：强调色淡底停留后淡出，结束后不留痕迹。再调一次从头开始 |
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [工作区](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[总览](/components/) · [控件](/reference/components) · [工作区](/reference/workspace)

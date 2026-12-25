@@ -1,14 +1,12 @@
 use nana_ui_core::sort::CompactSort as _;
 use std::{
     collections::BTreeSet,
-    ops::{Deref, DerefMut},
     sync::{Arc, LazyLock},
 };
 
 use nana_ui_core::{
-    ControlSize, DominantBaselineSpec, FontFeatureSetting, FontKerningSpec, FontVariationSetting,
-    HyphensSpec, Icon, LayoutStyle, LineBreakSpec, LineHeightSpec, PopoverAlignment,
-    PopoverPlacement, SemanticColorRole, UI_BASE_TEXT_SIZE, WordBreakSpec,
+    ControlSize, Icon, LayoutStyle, LineHeightSpec, PopoverAlignment, PopoverPlacement,
+    SemanticColorRole,
 };
 
 /// The **default theme's** status-tone mapping.
@@ -22,7 +20,32 @@ pub(crate) fn status_tone_role(tone: nana_ui_core::StatusTone) -> SemanticColorR
     nana_ui_core::StatusRecipe::DEFAULT.role(tone)
 }
 
-use crate::{NodeKind, StableNodeId};
+use crate::StableNodeId;
+pub use crate::code_editor::{
+    LineLabel, TEXT_BRACKET_UNMATCHED_DEPTH, TEXT_COMPLETION_MAX_CONTENT_WIDTH,
+    TEXT_COMPLETION_PANEL_PAD, TEXT_COMPLETION_VISIBLE_ROWS, TEXT_HOVER_MAX_BODY_ROWS,
+    TextAtomChip, TextAtomClosed, TextAtomSpan, TextCodeFold, TextColorSwatchSpan, TextCompletion,
+    TextCompletionAccepted, TextCompletionEdit, TextCompletionPopup, TextCompletionPopupMetrics,
+    TextCompletionRow, TextCompletionSnapshot, TextDiagnosticHit, TextDiagnosticLabel,
+    TextDiagnosticMark, TextDiagnosticSeverity, TextDiagnosticSpan, TextFoldGeometry,
+    TextFoldGutter, TextFoldMark, TextFoldMarker, TextGitGutterGeometry, TextGitGutterMark,
+    TextGitMark, TextGitMarkKind, TextHover, TextHoverPopup, TextInlay, TextMatchMark,
+    TextMatchMarker, TextMatchSpan, TextMinimapGeometry, TextOverlayMetrics, TextSignatureHelp,
+    TextSignaturePopup, TextSnippet, TextSnippetSession, TextStickyLineGeometry, TextSwatchMark,
+    TextWhitespaceKind, TextWhitespaceMark,
+};
+pub(crate) use crate::code_editor::{TEXT_MINIMAP_BAR_PITCH, TEXT_MINIMAP_STRIP_WIDTH};
+pub use nana_ui_scene_ir::{
+    ComponentElevation, ComponentTextRegion, ComputedStyle, DropHoverOverlay, ExtractedCompositor,
+    ExtractedLayout, ExtractedMove, ExtractedNode, ExtractedStyle, ExtractedTextSpan, FontStrut,
+    InheritedStyle, InheritedStyleExt, LayoutBox, RichEditorMarks, ScrollMetrics, ScrollOffset,
+    TextContent, TextHorizontalAlignment, TextMetrics, TextShapeConstraints, TextShaping,
+    TextValue, TextVerticalAlignment, VisualParent, forms_stacking_context,
+};
+pub use nana_ui_scene_ir::{
+    CustomPassNode, HostTextureNode, InlineGpuNode, InlineGpuPayload, SceneGpuNode, SceneReuseInfo,
+    SceneReuseOverlay,
+};
 
 /// Which side of a byte offset a caret belongs to — see [`TextSelection`].
 ///
@@ -33,51 +56,6 @@ pub use nana_text::Affinity as TextAffinity;
 
 static DEFAULT_LAYOUT_STYLE: LazyLock<Arc<LayoutStyle>> =
     LazyLock::new(|| Arc::new(LayoutStyle::default()));
-
-/// Clears each theme expression on `merged` whose field `over` writes as a
-/// number without an expression of its own: the number is the later word.
-fn drop_expressions_over_numbers(
-    merged: &mut nana_ui_core::LayoutStyle,
-    over: &nana_ui_core::LayoutStyle,
-) {
-    macro_rules! yield_to_numbers {
-        ($($field:ident),* $(,)?) => {$(
-            if over.$field.is_some()
-                && over.theme.$field.is_none()
-                && merged.theme.$field.is_some()
-            {
-                merged.theme.$field = None;
-            }
-        )*};
-    }
-    yield_to_numbers!(
-        gap,
-        row_gap,
-        column_gap,
-        padding,
-        padding_top,
-        padding_right,
-        padding_bottom,
-        padding_left,
-        margin,
-        margin_top,
-        margin_right,
-        margin_bottom,
-        margin_left,
-        width,
-        height,
-        min_width,
-        max_width,
-        min_height,
-        max_height,
-        flex_basis,
-        font_size,
-        font_weight,
-        line_height,
-        border_width,
-        border_radius,
-    );
-}
 
 pub(crate) fn layout_style_is_default(style: &Arc<LayoutStyle>) -> bool {
     Arc::ptr_eq(style, &DEFAULT_LAYOUT_STYLE)
@@ -174,6 +152,15 @@ impl SemanticPaint {
         border: None,
     };
 
+    /// Fill with `mix`. A mix that is one role at full strength is stated as
+    /// that role.
+    pub fn set_background_mix(&mut self, mix: nana_ui_core::SemanticColorMix) {
+        (self.background, self.background_mix) = match mix.parts() {
+            (role, None, 10_000) => (Some(role), None),
+            _ => (None, Some(mix)),
+        };
+    }
+
     /// What a keyboard-focused control paints when it already reserves a
     /// border width. Colour only — growing a border would move its content.
     pub const FOCUS_BORDER: Self = Self {
@@ -228,400 +215,6 @@ pub struct TooltipVisual {
     pub open: bool,
 }
 
-/// 诊断标记的严重级别（编辑器下划线颜色随之变化）。
-///
-/// Error / Warning 画 squiggle；Information / Hint 只走行尾文案，不画
-/// 红/黄下划线。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextDiagnosticSeverity {
-    Error,
-    Warning,
-    Information,
-    Hint,
-}
-
-impl TextDiagnosticSeverity {
-    pub fn rank(self) -> u8 {
-        match self {
-            Self::Error => 3,
-            Self::Warning => 2,
-            Self::Information => 1,
-            Self::Hint => 0,
-        }
-    }
-
-    pub fn draws_underline(self) -> bool {
-        matches!(self, Self::Error | Self::Warning)
-    }
-}
-
-/// 编辑器诊断 span。`offset`/`length` 为字节偏移，宿主负责在文本变化后
-/// 更新或清除；越界部分在几何计算时被钳制。`message` 供行尾文案与悬停
-/// 浮窗使用；空串不画行尾、不产生悬停命中。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextDiagnosticSpan {
-    pub offset: usize,
-    pub length: usize,
-    pub severity: TextDiagnosticSeverity,
-    pub message: String,
-}
-
-impl TextDiagnosticSpan {
-    pub fn new(offset: usize, length: usize, severity: TextDiagnosticSeverity) -> Self {
-        Self {
-            offset,
-            length,
-            severity,
-            message: String::new(),
-        }
-    }
-
-    pub fn with_message(mut self, message: impl Into<String>) -> Self {
-        self.message = message.into();
-        self
-    }
-
-    /// Converts 0-based LSP `(line, utf16_col)` coordinates into a clamped byte
-    /// offset within `text`.
-    pub fn utf16_position_to_byte_offset(text: &str, line: u32, utf16_col: u32) -> usize {
-        let mut cur_line = 0u32;
-        let mut line_start = 0usize;
-        for (idx, ch) in text.char_indices() {
-            if cur_line == line {
-                break;
-            }
-            if ch == '\n' {
-                cur_line += 1;
-                line_start = idx + 1;
-            }
-        }
-        if cur_line < line {
-            return text.len();
-        }
-        let rest = &text[line_start..];
-        let line_end = rest.find('\n').map_or(text.len(), |rel| line_start + rel);
-        let slice = &text[line_start..line_end];
-        let mut utf16_acc = 0u32;
-        for (rel, ch) in slice.char_indices() {
-            if utf16_acc >= utf16_col {
-                return line_start + rel;
-            }
-            utf16_acc = utf16_acc.saturating_add(ch.len_utf16() as u32);
-        }
-        line_end
-    }
-
-    /// Constructs a [`TextDiagnosticSpan`] from 0-based LSP UTF-16 line/column
-    /// coordinates.
-    pub fn at_utf16_position(
-        text: &str,
-        start_line: u32,
-        start_utf16_col: u32,
-        end_line: u32,
-        end_utf16_col: u32,
-        severity: TextDiagnosticSeverity,
-        message: impl Into<String>,
-    ) -> Self {
-        let start = Self::utf16_position_to_byte_offset(text, start_line, start_utf16_col);
-        let end = Self::utf16_position_to_byte_offset(text, end_line, end_utf16_col);
-        let length = end.saturating_sub(start).max(1);
-        Self::new(start, length, severity).with_message(message)
-    }
-}
-
-/// git gutter 标记种类：新增行（绿）、修改行（黄）、删除行（红）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextGitMarkKind {
-    Added,
-    Modified,
-    Deleted,
-}
-
-/// git gutter 标记。`line` 为 1 基逻辑行号，由宿主在 git 状态变化后喂入
-/// （文本变化后同样由宿主负责更新或清除）；行号 0、超过文档逻辑行数或
-/// 所在行被折叠隐藏时静默跳过。渲染为 gutter 最左侧 2px 竖条，v1 对
-/// Deleted 也按给定行渲染（不画在前行下缘/行间）——锚定行号由宿主负责。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextGitMark {
-    pub line: u32,
-    pub kind: TextGitMarkKind,
-}
-
-impl TextGitMark {
-    pub fn new(line: u32, kind: TextGitMarkKind) -> Self {
-        Self { line, kind }
-    }
-}
-
-/// git gutter 标记条带（文本空间）：所在显示行的 2px 竖条素材，`y` 为
-/// 该显示行的行顶（软换行取逻辑行行首），颜色由世界按种类解析。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextGitGutterMark {
-    pub y: f32,
-    pub height: f32,
-    pub kind: TextGitMarkKind,
-}
-
-/// [`TextInputGeometry`] 的 git gutter 几何：按种类
-/// 分组的 2px 竖条（节点空间）与已解析颜色。空种类不产生绘制批次。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TextGitGutterGeometry {
-    pub added: Vec<LayoutBox>,
-    pub modified: Vec<LayoutBox>,
-    pub deleted: Vec<LayoutBox>,
-    pub added_color: [f32; 4],
-    pub modified_color: [f32; 4],
-    pub deleted_color: [f32; 4],
-}
-
-/// 编辑器查找匹配 span。`offset`/`length` 为字节偏移，`current` 标记"当前
-/// 匹配"（渲染强调样式）。与诊断 span 相同，宿主负责在文本变化后更新或
-/// 清除；越界部分在几何计算时被钳制。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextMatchSpan {
-    pub offset: usize,
-    pub length: usize,
-    pub current: bool,
-}
-
-impl TextMatchSpan {
-    pub fn new(offset: usize, length: usize) -> Self {
-        Self {
-            offset,
-            length,
-            current: false,
-        }
-    }
-
-    /// 标记为"当前匹配"。
-    pub fn current(mut self) -> Self {
-        self.current = true;
-        self
-    }
-}
-
-/// 编辑器颜色装饰 span（VSCode color decorator 的渲染侧）：宿主给出
-/// 字节区间与 RGBA 颜色，编辑器在该 span 末行行内画一个小色块方块。
-/// 纯装饰：不参与布局测量与指针命中；`offset`/`length` 同诊断 span，
-/// 由宿主在文本变化后更新或清除，越界部分在几何计算时被钳制。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextColorSwatchSpan {
-    pub offset: usize,
-    pub length: usize,
-    /// 线性空间 RGBA（0-1）；半透明颜色由绘制层按常规 alpha 合成到背景。
-    pub color: [f32; 4],
-}
-
-impl TextColorSwatchSpan {
-    pub fn new(offset: usize, length: usize, color: [f32; 4]) -> Self {
-        Self {
-            offset,
-            length,
-            color,
-        }
-    }
-}
-
-/// Atomic inline range in a text editor: caret, delete, insert, and pointer
-/// hits treat `[start, end)` as one unit. Hosts feed these after each value
-/// change; invalid or overlapping ranges are ignored at use time.
-///
-/// `label` / `icon` / `token` are presentation: the committed value still
-/// holds the host token text, but painters draw a chip instead of that text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TextAtomSpan {
-    pub start: usize,
-    pub end: usize,
-    pub label: Arc<str>,
-    pub icon: nana_ui_core::Icon,
-    pub token: Arc<str>,
-}
-
-impl TextAtomSpan {
-    pub fn new(start: usize, end: usize) -> Self {
-        Self {
-            start,
-            end,
-            label: Arc::from(""),
-            icon: nana_ui_core::Icon::File,
-            token: Arc::from(""),
-        }
-    }
-
-    pub fn label(mut self, label: impl Into<Arc<str>>) -> Self {
-        self.label = label.into();
-        self
-    }
-
-    pub fn icon(mut self, icon: nana_ui_core::Icon) -> Self {
-        self.icon = icon;
-        self
-    }
-
-    pub fn token(mut self, token: impl Into<Arc<str>>) -> Self {
-        self.token = token.into();
-        self
-    }
-
-    pub fn range(&self) -> std::ops::Range<usize> {
-        self.start..self.end
-    }
-}
-
-/// Chip drawn over an atomic range: body covers the token glyphs, close is a
-/// hit target. Coordinates are node space once placed on
-/// [`TextInputGeometry`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextAtomChip {
-    pub bounds: LayoutBox,
-    pub close: LayoutBox,
-    pub icon: nana_ui_core::Icon,
-    pub icon_bounds: LayoutBox,
-    pub label: ComponentTextRegion,
-    pub token: Arc<str>,
-    pub start: usize,
-    pub end: usize,
-    pub background: [f32; 4],
-    pub border: [f32; 4],
-}
-
-/// Close control on an atomic chip was activated. The editor also deletes the
-/// atom range through the normal text history.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextAtomClosed {
-    pub token: Arc<str>,
-    pub start: usize,
-    pub end: usize,
-}
-
-/// 代码折叠区间。字节偏移覆盖整个块（含首尾花括号），`start < end`。
-///
-/// 宿主在每次文本变化后重新喂 [`crate::TextArea::code_folds`]；哪些区间
-/// 处于折叠态由组件内部（Runtime 侧按节点维护）管理，宿主不感知折叠
-/// 状态的存储。折叠是纯视图状态：不改变 committed value。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextCodeFold {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl TextCodeFold {
-    pub fn new(start: usize, end: usize) -> Self {
-        Self { start, end }
-    }
-
-    /// 是否可折叠：区间内至少有一个换行（单行区间没有可隐藏的行）。
-    pub fn collapsible_in(self, value: &str) -> bool {
-        self.start < self.end
-            && self.end <= value.len()
-            && value[self.start.min(value.len())..self.end].contains('\n')
-    }
-
-    /// 折叠后第一个被隐藏的字节：`start` 所在行的行尾换行符位置
-    /// （区间无换行时等于 `end`，即无可隐藏内容）。
-    pub fn hidden_start_in(self, value: &str) -> usize {
-        value[self.start.min(value.len())..]
-            .find('\n')
-            .map_or(self.end, |index| self.start + index)
-            .min(self.end.max(self.start))
-    }
-}
-
-/// 行内提示（inlay）的一条喂入条目。`offset` 是值空间锚点（实参首
-/// 字节），`label` 是插入显示的装饰文本（如 `t:`）；纯插入型显示
-/// span——参与布局测量与软换行，但不进缓冲区：光标/选区/查找/撤销的
-/// offset 语义由显示视图映射自动免疫（插入区间内部无光标边界，点击
-/// 穿透吸附最近的缓冲字符）。世界校验：锚点必须是当前值的 char
-/// boundary 且不越界、文本非空且不含 `'\n'`（行数换算按 `\n` 计数），
-/// 按 `(offset, label)` 排序去重，非法条目钳除。IME 组合期与折叠隐藏
-/// 区间内的条目不显示（组合期整体退场，同 swatch 先例）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextInlay {
-    pub offset: usize,
-    pub label: String,
-}
-
-impl TextInlay {
-    pub fn new(offset: usize, label: impl Into<String>) -> Self {
-        Self {
-            offset,
-            label: label.into(),
-        }
-    }
-}
-
-/// 宿主触发的代码片段。`body` 中的 `$N`（N 为十进制数字）是占位标记：
-/// 插入时从文本中移除，`$1..$N` 按序号成为 Tab 跳位，`$0` 是插入后的
-/// 初始光标位置（缺省为插入文本末尾）。其余字符原样插入，`$` 后不跟
-/// 数字时保持字面量。不支持 `${N:default}` 与占位镜显。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextSnippet {
-    pub label: String,
-    pub body: String,
-}
-
-impl TextSnippet {
-    pub fn new(label: impl Into<String>, body: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            body: body.into(),
-        }
-    }
-}
-
-/// 活跃的 snippet 会话（每个编辑器节点至多一个）。`stops` 是 `$1..$N`
-/// 在 committed value 中的光标偏移，`index` 指向当前跳位。文本被外部
-/// 编辑时跳位按最小变更区间重映射，失效即结束会话。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct TextSnippetSession {
-    pub exit_on_last: bool,
-    pub placeholders: Vec<crate::SnippetPlaceholder>,
-    pub stops: Vec<usize>,
-    /// Selection ends for placeholder defaults; empty means all stops are carets.
-    pub selection_ends: Vec<usize>,
-    pub index: usize,
-}
-
-/// 文本空间内的查找匹配高亮条带（按折行拆分后可能一条 span 对应多条）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextMatchMark {
-    pub rect: LayoutBox,
-    pub current: bool,
-}
-
-/// 折叠摘要标记（文本空间）：折叠起始行尾的 ` …N` 文本框，可点击
-/// 切换该折叠。矩形由 shape 管线用真实字形度量计算。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextFoldMark {
-    pub rect: LayoutBox,
-    pub fold: TextCodeFold,
-}
-
-/// gutter 折叠箭头（节点空间）：可点击切换的命中框，`collapsed` 决定
-/// 画收起（右箭头）还是展开（下箭头）形态。颜色由世界按低对比令牌解析。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextFoldGutter {
-    pub bounds: LayoutBox,
-    pub fold: TextCodeFold,
-    pub collapsed: bool,
-    pub color: [f32; 4],
-}
-
-/// 折叠摘要标记命中框（节点空间），落在折叠起始行行尾。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextFoldMarker {
-    pub bounds: LayoutBox,
-    pub fold: TextCodeFold,
-}
-
-/// [`TextInputGeometry`] 的折叠几何集合。空集合即
-/// 默认值，零额外成本。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TextFoldGeometry {
-    pub gutters: Vec<TextFoldGutter>,
-    pub markers: Vec<TextFoldMarker>,
-}
-
 /// A multiline editor's scroll along the page's x axis, which the Scene draws
 /// as a translation so the painter snaps it to whole device pixels (#223).
 /// The geometry's boxes still include it.
@@ -633,227 +226,6 @@ pub struct TextInputScroll {
     /// The value's box's x without the scroll, exactly: glyphs are keyed on
     /// its sub-pixel phase, and `text.bounds.x - offset_x` can be an ulp off.
     pub text_x: f32,
-}
-
-/// 节点空间内的查找匹配高亮条带，颜色由世界按当前/普通匹配解析。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextMatchMarker {
-    pub rect: LayoutBox,
-    pub color: [f32; 4],
-    pub current: bool,
-}
-
-/// 一条补全候选。`label` 是接受后插入的主体；`kind_label` 是右侧类型
-/// 标注（如 `fn` / `struct` / `关键字`，宿主决定文案）；`detail` 是签名等
-/// 次要说明，可为空；`doc` 是候选的简短文档行（弹层内 label 行下方的
-/// 次要色单行，超宽省略号截断），可为空。
-///
-/// 过滤完全由宿主负责：宿主按当前词前缀过滤后喂入
-/// [`crate::TextArea::completions`]，组件只负责展示、键盘导航与接受，
-/// 不做任何候选匹配。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextCompletion {
-    pub label: String,
-    pub kind_label: String,
-    pub detail: String,
-    pub doc: String,
-    /// Atomic host-provided edit, anchored to the source and caret which produced it.
-    /// Absent for ordinary word-prefix completions.
-    pub edit: Option<TextCompletionEdit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextCompletionEdit {
-    pub snippet: Option<String>,
-    pub variables: std::collections::BTreeMap<String, String>,
-    pub source: std::sync::Arc<str>,
-    pub caret: usize,
-    pub range: std::ops::Range<usize>,
-    pub text: String,
-    /// Additional replacements use offsets in `source`, not the edited result.
-    pub additional: Vec<(std::ops::Range<usize>, String)>,
-    /// Tab stops relative to `text`, in navigation order; first is selected on acceptance.
-    pub stops: Vec<std::ops::Range<usize>>,
-}
-
-impl TextCompletion {
-    pub fn new(label: impl Into<String>, kind_label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            kind_label: kind_label.into(),
-            detail: String::new(),
-            doc: String::new(),
-            edit: None,
-        }
-    }
-
-    pub fn detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = detail.into();
-        self
-    }
-
-    pub fn edit(mut self, edit: TextCompletionEdit) -> Self {
-        self.edit = Some(edit);
-        self
-    }
-
-    /// 设置文档行（label 行下方的次要色单行说明）。
-    pub fn doc(mut self, doc: impl Into<String>) -> Self {
-        self.doc = doc.into();
-        self
-    }
-}
-
-/// A completion candidate from [`crate::TextArea::completions`] was accepted
-/// via Enter, Tab, or clicking a popup row. Emitted on the focused
-/// [`crate::TextArea`] after the edit commits, even when the editor text did
-/// not change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextCompletionAccepted {
-    pub index: usize,
-    pub item: TextCompletion,
-}
-
-/// 锚定某个偏移的 hover 文档浮窗内容。纯展示：触发与生命周期完全由
-/// 宿主决定（文本编辑时宿主负责撤掉，组件不自动隐藏）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextHover {
-    pub offset: usize,
-    pub title: String,
-    pub body: String,
-}
-
-impl TextHover {
-    pub fn new(offset: usize, title: impl Into<String>, body: impl Into<String>) -> Self {
-        Self {
-            offset,
-            title: title.into(),
-            body: body.into(),
-        }
-    }
-}
-
-/// 补全弹层可见行数上限（同时是键盘导航的滚动窗口大小）。
-pub const TEXT_COMPLETION_VISIBLE_ROWS: usize = 8;
-
-/// 补全弹层面板的水平内边距与内容宽度上限（"宽度自适应最长行"的
-/// 上限；超出后先压缩 detail 区域，label/kind 保持完整）。
-pub const TEXT_COMPLETION_PANEL_PAD: f32 = nana_ui_core::space::MD;
-pub const TEXT_COMPLETION_MAX_CONTENT_WIDTH: f32 = 344.0;
-
-/// 补全会话的只读快照（宿主查询入口；会话不存在时无值）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextCompletionSnapshot {
-    /// 当前候选总数。
-    pub count: usize,
-    /// 键盘选中的候选下标。
-    pub selected: usize,
-    /// 第一条可见候选的绝对下标。
-    pub scroll: usize,
-    /// Esc 关闭标记：弹层是否处于关闭态。
-    pub dismissed: bool,
-}
-
-/// shape 管线按候选列表缓存的行宽度量。`items` 是指针相等短路键：
-/// 列表未变时整个度量直接复用，零测量、零分配。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextCompletionPopupMetrics {
-    pub items: Arc<[TextCompletion]>,
-    /// 最宽 label（未裁剪）。
-    pub label_width: f32,
-    /// 最宽 detail（未裁剪）。
-    pub detail_width: f32,
-    /// 最宽 kind 标注（未裁剪）。
-    pub kind_width: f32,
-}
-
-/// hover 浮窗正文的最大可见行数；超出部分滚轮滚动查看。
-pub const TEXT_HOVER_MAX_BODY_ROWS: usize = 10;
-
-/// 补全弹层的一行几何（节点空间）。`bounds` 是整行（选中高亮底），
-/// 文本框带内容与颜色，由场景绘制（不换行，超宽省略号截断）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextCompletionRow {
-    pub bounds: LayoutBox,
-    pub label: ComponentTextRegion,
-    /// 次要说明；`detail` 为空的候选没有。
-    pub detail: Option<ComponentTextRegion>,
-    /// 右对齐类型标注；所有候选的 kind 都为空时整列省略。
-    pub kind: Option<ComponentTextRegion>,
-    /// 文档行：label 行下方的次要色单行（`doc` 为空的候选没有；有文档
-    /// 行的候选整行占两行高）。
-    pub doc: Option<ComponentTextRegion>,
-}
-
-/// [`TextInputGeometry`] 的补全弹层几何。仅聚焦多行
-/// 编辑器且候选会话非空时存在；绘制在编辑器所有覆盖层（折叠、诊断、
-/// 行号）之上，点击命中与键盘交互由框架命令处理。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextCompletionPopup {
-    pub panel: LayoutBox,
-    /// 当前选中项的绝对候选下标。
-    pub selected: usize,
-    /// 第一条可见候选的绝对下标（滚动位置）。
-    pub first_row: usize,
-    pub rows: Vec<TextCompletionRow>,
-    pub background: [f32; 4],
-    pub border: [f32; 4],
-    pub selected_background: [f32; 4],
-    pub label_color: [f32; 4],
-    pub detail_color: [f32; 4],
-    pub kind_color: [f32; 4],
-}
-
-/// [`TextInputGeometry`] 的 hover 文档浮窗几何。宿主
-/// 喂入 [`crate::TextArea::hover`] 时存在，纯展示；滚轮滚动由框架处理。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextHoverPopup {
-    pub panel: LayoutBox,
-    pub title: ComponentTextRegion,
-    /// 可见正文行（按逻辑行滚动切片）。多行、超长裁剪，滚轮消费。
-    pub body_rows: Vec<ComponentTextRegion>,
-    pub background: [f32; 4],
-    pub border: [f32; 4],
-    pub title_color: [f32; 4],
-    pub body_color: [f32; 4],
-}
-
-/// 宿主喂入的签名帮助。活动参数下标越界时由几何层钳到末参。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextSignatureHelp {
-    pub title: String,
-    pub fn_doc: String,
-    pub params: Vec<(String, String)>,
-    pub active_index: usize,
-}
-
-impl TextSignatureHelp {
-    pub fn new(
-        title: impl Into<String>,
-        fn_doc: impl Into<String>,
-        params: Vec<(String, String)>,
-        active_index: usize,
-    ) -> Self {
-        Self {
-            title: title.into(),
-            fn_doc: fn_doc.into(),
-            params,
-            active_index,
-        }
-    }
-}
-
-/// 签名帮助浮窗几何：签名行拆成前缀 / 活动参数 / 后缀，slot 140+。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextSignaturePopup {
-    pub panel: LayoutBox,
-    pub prefix: ComponentTextRegion,
-    pub active: Option<ComponentTextRegion>,
-    pub suffix: ComponentTextRegion,
-    pub doc: Option<ComponentTextRegion>,
-    pub background: [f32; 4],
-    pub border: [f32; 4],
-    pub active_background: [f32; 4],
 }
 
 /// Visual configuration for text-editing fields (`TextField`, `NumberInput`, `TextArea`).
@@ -971,6 +343,9 @@ pub struct SelectOptionData {
     /// that shape, decorate or embed children do not apply here.
     pub content: Option<Arc<crate::InlineContent>>,
     pub hint: Option<Arc<str>>,
+    /// Draw [`Self::hint`] as a tag: a pill of this colour role behind it, at
+    /// the row's end. `None` draws plain text.
+    pub hint_fill: Option<nana_ui_core::SemanticColorRole>,
     pub disabled: bool,
     pub checked: bool,
     pub icon: Option<Icon>,
@@ -1028,38 +403,24 @@ pub struct TriggeredMenuOverlay {
     pub bare_surface: bool,
 }
 
-/// An authored paint value a slot may carry to the scene. A theme reference
-/// is not one: style resolution replaces those with the colour of the
-/// node's scope, and one that reached a slot unresolved would be painted in
-/// the default theme, so the slot falls back to the resolved colour.
-pub(crate) fn authored_paint(
-    paint: Option<nana_ui_core::PaintColor>,
-) -> Option<nana_ui_core::PaintColor> {
-    paint.filter(|paint| !paint.is_theme_dynamic())
+impl From<&NodeStyle> for ExtractedStyle {
+    fn from(style: &NodeStyle) -> Self {
+        Self {
+            layout: Arc::clone(&style.layout),
+            text_horizontal_alignment: style.text_horizontal_alignment,
+            text_vertical_alignment: style.text_vertical_alignment,
+            escapes_parent_clip: style
+                .painter
+                .as_ref()
+                .is_some_and(|painter| painter.painter().escapes_parent_clip()),
+        }
+    }
 }
 
-/// `resolved` as a paint value: `authored` while `resolved` is still its
-/// sRGB projection, else `resolved` itself.
-fn in_authored_space(
-    resolved: Option<[f32; 4]>,
-    authored: Option<nana_ui_core::PaintColor>,
-) -> Option<nana_ui_core::PaintColor> {
-    let resolved = resolved?;
-    Some(
-        authored_paint(authored)
-            .filter(|paint| paint.to_srgb() == resolved)
-            .unwrap_or_else(|| resolved.into()),
-    )
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ComponentTextRegion {
-    pub bounds: LayoutBox,
-    pub content: TextValue,
-    /// `None` is the node's text colour.
-    pub color: Option<nana_ui_core::PaintColor>,
-    pub font_size: f32,
-    pub font_weight: Option<u16>,
+impl From<NodeStyle> for ExtractedStyle {
+    fn from(style: NodeStyle) -> Self {
+        Self::from(&style)
+    }
 }
 
 /// A range's caution zone (`RangeField::caution_from`): the stretch of the
@@ -1267,57 +628,6 @@ impl ScrollbarTargets {
                 grown(ScrollbarAxis::Horizontal),
                 grown(ScrollbarAxis::Vertical),
             ],
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ComponentElevation {
-    pub color: nana_ui_core::PaintColor,
-    pub offset_x: f32,
-    pub offset_y: f32,
-    pub blur_radius: f32,
-    pub spread_radius: f32,
-    /// CSS `box-shadow: inset`. Outset drop shadows keep this `false`.
-    pub inset: bool,
-}
-
-impl ComponentElevation {
-    /// One elevation step of a theme, as the scene consumes it.
-    pub fn from_shadow(shadow: nana_ui_core::ShadowToken) -> Self {
-        Self {
-            color: nana_ui_core::PaintColor::srgb(shadow.color.as_rgba_array()),
-            offset_x: shadow.offset_x,
-            offset_y: shadow.offset_y,
-            blur_radius: shadow.blur_radius,
-            spread_radius: shadow.spread_radius,
-            inset: shadow.inset,
-        }
-    }
-
-    /// The **default theme's** lifted-surface shadow for `theme_mode`.
-    ///
-    /// Lilia `--shadow-surface`: `0 10px 30px -24px` (dark) / `0 10px 26px
-    /// -24px` (light). The two used to be a `match theme_mode` written here,
-    /// which made this function the authority on how high a menu floats. It is
-    /// now [`ElevationRole::Surface`](nana_ui_core::ElevationRole) on the
-    /// theme; callers holding a world should ask it via
-    /// `world.theme().shadow(..)` so an installed theme can move the ramp.
-    pub fn surface_shadow(theme_mode: nana_ui_core::ThemeAppearance) -> Self {
-        Self::from_shadow(
-            nana_ui_core::EffectTokens::for_appearance(theme_mode)
-                .shadow(nana_ui_core::ElevationRole::Surface),
-        )
-    }
-
-    pub fn from_box_shadow(shadow: nana_ui_core::BoxShadowSpec) -> Self {
-        Self {
-            color: shadow.color,
-            offset_x: shadow.offset_x,
-            offset_y: shadow.offset_y,
-            blur_radius: shadow.blur_radius,
-            spread_radius: shadow.spread_radius,
-            inset: shadow.inset,
         }
     }
 }
@@ -1588,6 +898,9 @@ pub struct SelectOptionGeometry {
     /// The option's hint at the row's end, quieter than the label. A select
     /// menu's row scrolled out of sight has none: nothing draws it.
     pub hint: Option<ComponentTextRegion>,
+    /// The fill behind a hint drawn as a tag, and its colour. See
+    /// [`SelectOptionData::hint_fill`].
+    pub hint_fill: Option<(LayoutBox, [f32; 4])>,
     pub selected: bool,
     pub checked: bool,
     pub disabled: bool,
@@ -1609,22 +922,6 @@ pub struct ComponentImage {
     pub placeholder: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextHorizontalAlignment {
-    #[default]
-    Start,
-    Center,
-    End,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextVerticalAlignment {
-    #[default]
-    Top,
-    Center,
-    Bottom,
-}
-
 impl InteractionStyle {
     pub fn is_empty(self) -> bool {
         self == Self::default()
@@ -1633,109 +930,28 @@ impl InteractionStyle {
 
 nana_ui_core::shared::shared_default!(InteractionStyle);
 
+fn role_from_paint_slot(slot: Option<nana_ui_core::PaintColor>) -> Option<SemanticColorRole> {
+    match slot {
+        Some(nana_ui_core::PaintColor::ThemeRole { role }) => Some(role),
+        _ => None,
+    }
+}
+
+fn token_expr(token: nana_ui_core::ThemeToken) -> Option<nana_ui_core::ThemeExpr> {
+    Some(nana_ui_core::ThemeExpr::token(token))
+}
+
 #[derive(Debug, Clone)]
 pub struct NodeStyle {
     pub layout: Arc<LayoutStyle>,
-    pub foreground: Option<SemanticColorRole>,
-    pub background: Option<SemanticColorRole>,
-    /// Border colour by theme role. The border's width is
-    /// `layout.border_width`, and like a CSS `border` it takes layout space:
-    /// it sits between the box's edge and its padding. See [`Self::border`].
-    pub border: Option<SemanticColorRole>,
-    /// Ring colour by theme role: a stroke painted outside the border box,
-    /// the CSS `outline`. Its width is `layout.paint.outline`, and it takes
-    /// no layout space, so changing it never moves anything. See
-    /// [`Self::ring`].
-    pub ring: Option<SemanticColorRole>,
-    /// Radius step, resolved against the installed [`nana_ui_core::ThemeMetrics`].
-    ///
-    /// Same shape as [`Self::background`] one field up: the component names
-    /// the design step and the theme decides the number. Writing
-    /// `layout.border_radius = Some(UI_METRICS.radius_sm)` instead spends the
-    /// token at construction time, and no theme installed afterwards can move
-    /// it — which is why the Appearance radius setting could not reach a
-    /// control. When this is set it wins over `layout.border_radius`.
-    pub radius: Option<nana_ui_core::RadiusTier>,
-    /// Per-corner radius steps — top-left, top-right, bottom-right,
-    /// bottom-left — resolved against the installed
-    /// [`nana_ui_core::ThemeMetrics`] into `layout.paint.border_radii`.
-    ///
-    /// The four-corner form of [`Self::radius`], for shapes whose corners are
-    /// not all the same step. `None` is a square corner: two blocks joined
-    /// edge to edge round their outer corners and meet flush, and any radius
-    /// at the join — even the smallest step — leaves a notch where the two
-    /// curves part. Spending `paint.border_radii` directly
-    /// fixes those numbers at construction, so an Appearance radius change
-    /// would move every uniform corner in the window and leave these behind.
-    /// When set it wins over [`Self::radius`], as `border_radii` already wins
-    /// over `border_radius` when the box is painted.
-    pub corner_radii: Option<[Option<nana_ui_core::RadiusTier>; 4]>,
-    /// Which component's corner this is, so the installed theme's
-    /// [`nana_ui_core::ShapeRecipe`] picks the radius step and its
-    /// [`nana_ui_core::ThemeMetrics`] the pixels — both at style resolution,
-    /// so a theme installed later reaches a node already on screen.
-    ///
-    /// Built-in buttons, icon buttons and tags name their role here instead
-    /// of a step in [`Self::radius`]. It answers only for corners nobody
-    /// else decided: a step in [`Self::radius`] or [`Self::corner_radii`]
-    /// wins over it, and a number a caller's style writes over a component's
-    /// drops it ([`Self::overlaid`]). Clearing [`Self::radius`] does not
-    /// clear this; set it to `None` too for a square corner.
-    pub shape: Option<nana_ui_core::ShapeRole>,
-    /// Control-size step for this node's own box, resolved against the
-    /// installed [`nana_ui_core::ThemeMetrics`]. Sibling of [`Self::radius`].
-    ///
-    /// `ControlSize::height()` resolves against the compile-time constant, so
-    /// a control that called it had already fixed its height before any theme
-    /// was installed. Naming the step here keeps the decision open.
-    pub control_height: Option<nana_ui_core::ControlHeight>,
-    /// Control-size step for this node's horizontal inset, resolved against
-    /// the installed [`nana_ui_core::ThemeMetrics`]. Sibling of
-    /// [`Self::control_height`] on the other axis, and separate from it
-    /// because a node picks the two independently. When set it writes both
-    /// `layout.padding_left` and `layout.padding_right`.
-    pub control_padding_x: Option<nana_ui_core::ControlPadding>,
-    /// Vertical counterpart of [`Self::control_padding_x`]. A multiline field
-    /// names `Field` here so the same token can inset the block axis without
-    /// also changing a single-line field's line box.
-    pub control_padding_y: Option<nana_ui_core::ControlPadding>,
-    /// Panel / card inset. Fills unset padding edges from
-    /// [`nana_ui_core::ThemeMetrics::panel_padding_x`] / `panel_padding_y`.
-    pub surface_padding: Option<nana_ui_core::SurfacePadding>,
-    /// Square min box (`min_width` and `min_height`), resolved against the
-    /// installed metrics. Icon buttons name [`nana_ui_core::SquareSize::IconButton`]
-    /// so a density setting can move them. It is the box when nothing else
-    /// says: an axis whose `width` / `height` the layout writes keeps that.
-    pub square: Option<nana_ui_core::SquareSize>,
-    /// Type step, resolved against the installed
-    /// [`nana_ui_core::TypographyTokens`] into `layout.font_size`. Sibling of
-    /// [`Self::radius`]: a node that wrote `font_size = type_scale::BODY`
-    /// spent the token at construction, and a theme that moves the scale
-    /// could not reach it. When set it wins over `layout.font_size`.
-    pub type_role: Option<nana_ui_core::TypeRole>,
-    /// Weight step, resolved into `layout.font_weight` the same way.
-    pub type_weight: Option<nana_ui_core::TextWeight>,
-    /// Gap step between children, resolved against the installed
-    /// [`nana_ui_core::SpacingTokens`] into `layout.gap`.
-    pub gap_step: Option<nana_ui_core::SpacingStep>,
-    /// Inset steps, horizontal then vertical, resolved against the installed
-    /// [`nana_ui_core::SpacingTokens`] into the four padding edges.
-    pub padding_step: Option<[nana_ui_core::SpacingStep; 2]>,
     pub interaction: nana_ui_core::shared::Shared<InteractionStyle>,
     pub text_horizontal_alignment: TextHorizontalAlignment,
     pub text_vertical_alignment: TextVerticalAlignment,
     /// 节点自绘（Issue #217）。挂上后由 painter 决定这个节点自己的外观，
     /// 子节点照常绘制；见 [`crate::Painter`]。
     pub painter: Option<crate::NodePainter>,
-    /// This node's own values for some theme colour roles, for it and its
-    /// whole subtree (Issue #104, colours only). Every role this node and its
-    /// descendants resolve -- their fills, text, borders, interaction states
-    /// and the parts a component draws (a switch's track, a badge's tone) --
-    /// reads these first; a nested scope wins role by role. `None` leaves the
-    /// installed theme's colours. See [`nana_ui_core::ColorOverrides`].
-    pub color_overrides: Option<Arc<nana_ui_core::ColorOverrides>>,
     /// Sparse typed theme patch scoping this node and its descendants
-    /// (`ThemeScope`, Issue #104).
+    /// (`ThemeScope`, Issue #104), including subtree colour overrides (`colors`).
     pub theme_patch: Option<Arc<nana_ui_core::ThemePatch>>,
 }
 
@@ -1748,7 +964,7 @@ impl NodeStyle {
     /// edge, a placeholder colour) it writes afterwards.
     pub(crate) fn apply_field_states(&mut self, field: &nana_ui_core::FieldChrome, invalid: bool) {
         let edge = |role| Some(if invalid { field.invalid_border } else { role });
-        self.border = edge(field.border);
+        self.set_border(edge(field.border));
         self.interaction.hovered.border = edge(field.hover_border);
         self.interaction.focused.border = edge(field.focus_border);
         self.interaction.focused.background_mix = Some(field.focus_background_mix);
@@ -1760,27 +976,34 @@ impl NodeStyle {
         };
     }
 
-    /// Paint the frame of a field whose focus belongs to the parts inside
-    /// it: the frame cannot be focused or disabled itself, so it wears those
-    /// states of the [`FieldChrome`](nana_ui_core::FieldChrome) as its
-    /// resting paint.
-    pub(crate) fn apply_field_frame(
+    /// Paint the states of a select's trigger: its field's, then what the
+    /// select recipe says beyond a text field. `focus_border` is the focused
+    /// edge the component itself takes.
+    pub(crate) fn apply_select_states(
         &mut self,
-        field: &nana_ui_core::FieldChrome,
-        disabled: bool,
-        focus_within: bool,
+        recipe: &nana_ui_core::SelectRecipe,
         invalid: bool,
+        opened: bool,
+        focus_border: SemanticColorRole,
     ) {
-        if disabled {
-            self.background = Some(field.disabled_background);
-            self.border = Some(field.disabled_border);
-            self.interaction.base.background_mix = None;
-        } else if focus_within {
-            self.border = Some(field.focus_border);
-            self.interaction.base.background_mix = Some(field.focus_background_mix);
+        self.apply_field_states(&recipe.field, invalid);
+        if !invalid {
+            if opened {
+                self.set_border(Some(recipe.open_border));
+            }
+            self.interaction.focused.border = Some(focus_border);
         }
-        if invalid {
-            self.border = Some(field.invalid_border);
+        if let Some(mix) = recipe.hover_background {
+            self.interaction.hovered.set_background_mix(mix);
+        }
+        if recipe.focus == nana_ui_core::FocusMark::Ring {
+            self.interaction.focused = SemanticPaint::default();
+        }
+        if !recipe.bordered && !invalid {
+            self.set_border(None);
+            self.interaction.hovered.border = None;
+            self.interaction.focused.border = None;
+            self.interaction.disabled.border = None;
         }
     }
 }
@@ -1799,50 +1022,16 @@ impl PartialEq for NodeStyle {
     fn eq(&self, other: &Self) -> bool {
         let Self {
             layout,
-            foreground,
-            background,
-            border,
-            ring,
-            radius,
-            corner_radii,
-            shape,
-            control_height,
-            control_padding_x,
-            control_padding_y,
-            surface_padding,
-            square,
-            type_role,
-            type_weight,
-            gap_step,
-            padding_step,
             interaction,
             text_horizontal_alignment,
             text_vertical_alignment,
             painter,
-            color_overrides,
             theme_patch,
         } = self;
-        foreground == &other.foreground
-            && background == &other.background
-            && border == &other.border
-            && ring == &other.ring
-            && radius == &other.radius
-            && corner_radii == &other.corner_radii
-            && shape == &other.shape
-            && control_height == &other.control_height
-            && control_padding_x == &other.control_padding_x
-            && control_padding_y == &other.control_padding_y
-            && surface_padding == &other.surface_padding
-            && square == &other.square
-            && type_role == &other.type_role
-            && type_weight == &other.type_weight
-            && gap_step == &other.gap_step
-            && padding_step == &other.padding_step
-            && text_horizontal_alignment == &other.text_horizontal_alignment
+        text_horizontal_alignment == &other.text_horizontal_alignment
             && text_vertical_alignment == &other.text_vertical_alignment
             && interaction == &other.interaction
             && painter == &other.painter
-            && color_overrides == &other.color_overrides
             && theme_patch == &other.theme_patch
             && (Arc::ptr_eq(layout, &other.layout) || **layout == *other.layout)
     }
@@ -1856,14 +1045,7 @@ impl NodeStyle {
     /// check. A node that passes it resolves to its parent's computed style.
     pub(crate) fn computed_style_is_inherited(&self) -> bool {
         (layout_style_is_default(&self.layout) || !self.layout.overrides_computed_style())
-            && self.foreground.is_none()
-            && self.background.is_none()
-            && self.border.is_none()
-            && self.ring.is_none()
-            && self.type_role.is_none()
-            && self.type_weight.is_none()
             && self.interaction.is_shared_default()
-            && self.color_overrides.is_none()
             && self.theme_patch.is_none()
     }
 
@@ -1902,35 +1084,11 @@ impl NodeStyle {
     ///
     /// A step yields to a number `over` writes for what it decides: a
     /// corner radius (`layout.border_radius`, `layout.paint.border_radii`)
-    /// drops this style's [`Self::radius`], [`Self::corner_radii`] and
-    /// [`Self::shape`], a
-    /// `layout.height` its [`Self::control_height`], and a horizontal or
-    /// vertical padding its [`Self::control_padding_x`] or
-    /// [`Self::control_padding_y`]; a step resolves over the number
-    /// otherwise. A theme expression on this style's layout yields the same
-    /// way to a number `over` writes for that field without one of its own,
-    /// as a literal CSS declaration clears its expression.
+    /// drops this style's theme radius / shape expressions, a `layout.height`
+    /// drops its control height expression, and a literal CSS declaration
+    /// clears its matching theme expression.
     pub(crate) fn overlaid(self, over: &NodeStyle) -> NodeStyle {
         let layout = &over.layout;
-        let writes_radius = layout.border_radius.is_some() || layout.paint.border_radii.is_some();
-        let writes_padding_x = layout.padding.is_some()
-            || layout.padding_left.is_some()
-            || layout.padding_right.is_some();
-        let writes_padding_y = layout.padding.is_some()
-            || layout.padding_top.is_some()
-            || layout.padding_bottom.is_some();
-        let (radius, corner_radii, shape) = if writes_radius {
-            (over.radius, over.corner_radii, over.shape)
-        } else {
-            (
-                over.radius.or(self.radius),
-                over.corner_radii.or(self.corner_radii),
-                over.shape.or(self.shape),
-            )
-        };
-        fn unless<T>(written: bool, base: Option<T>) -> Option<T> {
-            base.filter(|_| !written)
-        }
         let interaction = if self.interaction.is_shared_default() {
             over.interaction.clone()
         } else if over.interaction.is_shared_default() {
@@ -1960,31 +1118,20 @@ impl NodeStyle {
                 self.layout
             } else {
                 let mut merged = self.layout.overlaid(layout);
-                drop_expressions_over_numbers(&mut merged, layout);
+                merged.theme.clear_over_numbers(layout);
+                if layout.height.is_some()
+                    && layout.theme.min_height.is_none()
+                    && merged
+                        .theme
+                        .min_height
+                        .as_ref()
+                        .and_then(|e| e.single_token())
+                        .is_some_and(|t| matches!(t, nana_ui_core::ThemeToken::Control(_)))
+                {
+                    merged.theme.min_height = None;
+                }
                 Arc::new(merged)
             },
-            foreground: over.foreground.or(self.foreground),
-            background: over.background.or(self.background),
-            border: over.border.or(self.border),
-            ring: over.ring.or(self.ring),
-            radius,
-            corner_radii,
-            shape,
-            control_height: over
-                .control_height
-                .or(unless(layout.height.is_some(), self.control_height)),
-            control_padding_x: over
-                .control_padding_x
-                .or(unless(writes_padding_x, self.control_padding_x)),
-            control_padding_y: over
-                .control_padding_y
-                .or(unless(writes_padding_y, self.control_padding_y)),
-            surface_padding: over.surface_padding.or(self.surface_padding),
-            square: over.square.or(self.square),
-            type_role: over.type_role.or(self.type_role),
-            type_weight: over.type_weight.or(self.type_weight),
-            gap_step: over.gap_step.or(self.gap_step),
-            padding_step: over.padding_step.or(self.padding_step),
             interaction,
             text_horizontal_alignment: if over.text_horizontal_alignment
                 == unset.text_horizontal_alignment
@@ -2001,35 +1148,21 @@ impl NodeStyle {
                 over.text_vertical_alignment
             },
             painter: over.painter.clone().or(self.painter),
-            color_overrides: over.color_overrides.clone().or(self.color_overrides),
-            theme_patch: over.theme_patch.clone().or(self.theme_patch),
+            theme_patch: match (&over.theme_patch, &self.theme_patch) {
+                (Some(over_patch), Some(base_patch)) => Some(Arc::new(over_patch.over(base_patch))),
+                (Some(over_patch), None) => Some(Arc::clone(over_patch)),
+                (None, base) => base.clone(),
+            },
         }
     }
 
     pub fn visible() -> Self {
         Self {
             layout: Arc::clone(&DEFAULT_LAYOUT_STYLE),
-            foreground: None,
-            background: None,
-            border: None,
-            ring: None,
-            radius: None,
-            corner_radii: None,
-            shape: None,
-            control_height: None,
-            control_padding_x: None,
-            control_padding_y: None,
-            surface_padding: None,
-            square: None,
-            type_role: None,
-            type_weight: None,
-            gap_step: None,
-            padding_step: None,
             interaction: Default::default(),
             text_horizontal_alignment: TextHorizontalAlignment::Start,
             text_vertical_alignment: TextVerticalAlignment::Top,
             painter: None,
-            color_overrides: None,
             theme_patch: None,
         }
     }
@@ -2054,6 +1187,49 @@ impl NodeStyle {
         self
     }
 
+    /// Subtree color overrides stored in `self.theme_patch`, if any.
+    pub fn theme_colors(&self) -> Option<&nana_ui_core::ColorOverrides> {
+        self.theme_patch.as_ref().and_then(|p| p.colors.as_ref())
+    }
+
+    /// Replace or clear subtree color overrides inside `self.theme_patch`.
+    pub fn set_theme_colors(&mut self, overrides: Option<nana_ui_core::ColorOverrides>) {
+        match overrides.filter(|o| !o.is_empty()) {
+            Some(colors) => {
+                let mut next = self
+                    .theme_patch
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_else(nana_ui_core::ThemePatch::new);
+                next.colors = Some(colors);
+                self.theme_patch = Some(Arc::new(next));
+            }
+            None => {
+                if let Some(prev) = &self.theme_patch
+                    && prev.colors.is_some()
+                {
+                    let mut next = (**prev).clone();
+                    next.colors = None;
+                    self.theme_patch = (!next.is_empty()).then(|| Arc::new(next));
+                }
+            }
+        }
+    }
+
+    /// Merge `overrides` on top of any existing `self.theme_patch` colors.
+    pub fn merge_theme_colors(&mut self, overrides: nana_ui_core::ColorOverrides) {
+        if overrides.is_empty() {
+            return;
+        }
+        let next = self
+            .theme_patch
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(nana_ui_core::ThemePatch::new)
+            .with_colors(overrides);
+        self.theme_patch = (!next.is_empty()).then(|| Arc::new(next));
+    }
+
     /// Bind a layout field to an expression resolved against the installed theme.
     pub fn theme(
         mut self,
@@ -2066,92 +1242,628 @@ impl NodeStyle {
         self
     }
 
-    /// Name the type step instead of spending it. See [`Self::type_role`].
+    pub fn foreground_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.color)
+    }
+
+    pub fn set_foreground(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.color != color {
+            Arc::make_mut(&mut self.layout).paint_colors.color = color;
+        }
+    }
+
+    pub fn background_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.background)
+    }
+
+    pub fn set_background(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.background != color {
+            Arc::make_mut(&mut self.layout).paint_colors.background = color;
+        }
+    }
+
+    pub fn border_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.border)
+    }
+
+    pub fn set_border(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.border != color {
+            Arc::make_mut(&mut self.layout).paint_colors.border = color;
+        }
+    }
+
+    pub fn ring_role(&self) -> Option<SemanticColorRole> {
+        role_from_paint_slot(self.layout.paint_colors.outline)
+    }
+
+    pub fn set_ring(&mut self, role: Option<SemanticColorRole>) {
+        let color = role.map(nana_ui_core::PaintColor::theme_role);
+        if self.layout.paint_colors.outline != color {
+            Arc::make_mut(&mut self.layout).paint_colors.outline = color;
+        }
+    }
+
+    pub fn type_role_step(&self) -> Option<nana_ui_core::TypeRole> {
+        match self
+            .layout
+            .theme
+            .font_size
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Type(role)) => Some(role),
+            _ => None,
+        }
+    }
+
+    pub fn set_type_role(&mut self, role: Option<nana_ui_core::TypeRole>) {
+        let expr = role.and_then(|r| token_expr(nana_ui_core::ThemeToken::Type(r)));
+        if self.layout.theme.font_size != expr {
+            Arc::make_mut(&mut self.layout).theme.font_size = expr;
+        }
+    }
+
+    /// Name the type step instead of spending it.
     pub fn type_role(mut self, role: nana_ui_core::TypeRole) -> Self {
-        self.type_role = Some(role);
+        self.set_type_role(Some(role));
         self
     }
 
-    /// Name the weight step. See [`Self::type_weight`].
+    pub fn type_weight_step(&self) -> Option<nana_ui_core::TextWeight> {
+        match self
+            .layout
+            .theme
+            .font_weight
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Weight(w)) => Some(w),
+            _ => None,
+        }
+    }
+
+    pub fn set_type_weight(&mut self, weight: Option<nana_ui_core::TextWeight>) {
+        let expr = weight.and_then(|w| token_expr(nana_ui_core::ThemeToken::Weight(w)));
+        if self.layout.theme.font_weight != expr {
+            Arc::make_mut(&mut self.layout).theme.font_weight = expr;
+        }
+    }
+
+    /// Name the weight step.
     pub fn type_weight(mut self, weight: nana_ui_core::TextWeight) -> Self {
-        self.type_weight = Some(weight);
+        self.set_type_weight(Some(weight));
         self
+    }
+
+    pub fn gap_step_value(&self) -> Option<nana_ui_core::SpacingStep> {
+        match self
+            .layout
+            .theme
+            .gap
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Space(step)) => Some(step),
+            _ => None,
+        }
+    }
+
+    pub fn set_gap_step(&mut self, step: Option<nana_ui_core::SpacingStep>) {
+        let expr = step.and_then(|s| token_expr(nana_ui_core::ThemeToken::Space(s)));
+        if self.layout.theme.gap != expr {
+            Arc::make_mut(&mut self.layout).theme.gap = expr;
+        }
     }
 
     /// Name the gap step between children, or the [`nana_ui_core::SpacingRole`]
-    /// that stands for it. See [`Self::gap_step`].
+    /// that stands for it.
     pub fn gap_step(mut self, step: impl Into<nana_ui_core::SpacingStep>) -> Self {
-        self.gap_step = Some(step.into());
+        self.set_gap_step(Some(step.into()));
         self
     }
 
-    /// Name the inset steps, horizontal then vertical. See
-    /// [`Self::padding_step`].
+    pub fn padding_step_value(&self) -> Option<[nana_ui_core::SpacingStep; 2]> {
+        let x = match self
+            .layout
+            .theme
+            .padding_left
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Space(step)) => step,
+            _ => return None,
+        };
+        let y = match self
+            .layout
+            .theme
+            .padding_top
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Space(step)) => step,
+            _ => return None,
+        };
+        Some([x, y])
+    }
+
+    pub fn set_padding_step(&mut self, steps: Option<[nana_ui_core::SpacingStep; 2]>) {
+        let layout = Arc::make_mut(&mut self.layout);
+        match steps {
+            Some([x, y]) => {
+                let x_expr = token_expr(nana_ui_core::ThemeToken::Space(x));
+                let y_expr = token_expr(nana_ui_core::ThemeToken::Space(y));
+                layout.padding = None;
+                layout.theme.padding = None;
+                layout.theme.padding_left = x_expr.clone();
+                layout.theme.padding_right = x_expr;
+                layout.theme.padding_top = y_expr.clone();
+                layout.theme.padding_bottom = y_expr;
+            }
+            None => {
+                layout.theme.padding_left = None;
+                layout.theme.padding_right = None;
+                layout.theme.padding_top = None;
+                layout.theme.padding_bottom = None;
+            }
+        }
+    }
+
+    /// Name the inset steps, horizontal then vertical.
     pub fn padding_step(
         mut self,
         x: nana_ui_core::SpacingStep,
         y: nana_ui_core::SpacingStep,
     ) -> Self {
-        self.padding_step = Some([x, y]);
+        self.set_padding_step(Some([x, y]));
         self
     }
 
-    /// Name the radius step instead of spending it. See [`Self::radius`].
+    pub fn radius_tier(&self) -> Option<nana_ui_core::RadiusTier> {
+        match self
+            .layout
+            .theme
+            .border_radius
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Radius(tier)) => Some(tier),
+            _ => None,
+        }
+    }
+
+    pub fn set_radius(&mut self, tier: Option<nana_ui_core::RadiusTier>) {
+        match tier {
+            Some(tier) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::Radius(tier));
+                if self.layout.theme.border_radius != expr {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = expr;
+                }
+            }
+            None => {
+                if self.radius_tier().is_some() {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = None;
+                }
+            }
+        }
+    }
+
+    /// Name the radius step instead of spending it.
     pub fn radius(mut self, tier: nana_ui_core::RadiusTier) -> Self {
-        self.radius = Some(tier);
+        self.set_radius(Some(tier));
         self
+    }
+
+    pub fn shape_role(&self) -> Option<nana_ui_core::ShapeRole> {
+        match self
+            .layout
+            .theme
+            .border_radius
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Shape(role)) => Some(role),
+            _ => None,
+        }
+    }
+
+    pub fn set_shape(&mut self, role: Option<nana_ui_core::ShapeRole>) {
+        match role {
+            Some(role) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::Shape(role));
+                if self.layout.theme.border_radius != expr {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = expr;
+                }
+            }
+            None => {
+                if self.shape_role().is_some() {
+                    Arc::make_mut(&mut self.layout).theme.border_radius = None;
+                }
+            }
+        }
     }
 
     /// Name the component whose corner this is, so the installed theme's
-    /// [`nana_ui_core::ShapeRecipe`] picks the step. See [`Self::shape`].
+    /// [`nana_ui_core::ShapeRecipe`] picks the step.
     pub fn shape(mut self, role: nana_ui_core::ShapeRole) -> Self {
-        self.shape = Some(role);
+        self.set_shape(Some(role));
         self
     }
 
-    /// Drop every corner intent — [`Self::radius`], [`Self::corner_radii`]
-    /// and [`Self::shape`] — so the box is square unless its layout writes a
-    /// radius. Clearing `radius` alone leaves a component's shape role
-    /// rounding it.
+    /// Drop every corner intent — radius, corner radii and shape — so the box
+    /// is square unless its layout writes a literal radius.
     pub fn clear_corners(&mut self) {
-        self.radius = None;
-        self.corner_radii = None;
-        self.shape = None;
+        let theme = &self.layout.theme;
+        if theme.has_radius() {
+            let layout = Arc::make_mut(&mut self.layout);
+            layout.theme.border_radius = None;
+            layout.theme.border_top_left_radius = None;
+            layout.theme.border_top_right_radius = None;
+            layout.theme.border_bottom_right_radius = None;
+            layout.theme.border_bottom_left_radius = None;
+        }
     }
 
-    /// Name a radius step per corner. See [`Self::corner_radii`].
+    pub fn corner_radii_tiers(&self) -> Option<[Option<nana_ui_core::RadiusTier>; 4]> {
+        fn corner(
+            expr: Option<&nana_ui_core::ThemeExpr>,
+        ) -> Option<Option<nana_ui_core::RadiusTier>> {
+            let expr = expr?;
+            match expr.single_token() {
+                Some(nana_ui_core::ThemeToken::Radius(tier)) => Some(Some(tier)),
+                None if expr.terms.is_empty() && expr.constant == 0.0 => Some(None),
+                _ => None,
+            }
+        }
+        let t = &self.layout.theme;
+        Some([
+            corner(t.border_top_left_radius.as_ref())?,
+            corner(t.border_top_right_radius.as_ref())?,
+            corner(t.border_bottom_right_radius.as_ref())?,
+            corner(t.border_bottom_left_radius.as_ref())?,
+        ])
+    }
+
+    pub fn set_corner_radii(&mut self, tiers: Option<[Option<nana_ui_core::RadiusTier>; 4]>) {
+        let layout = Arc::make_mut(&mut self.layout);
+        match tiers {
+            Some([tl, tr, br, bl]) => {
+                let encode = |tier: Option<nana_ui_core::RadiusTier>| match tier {
+                    Some(t) => token_expr(nana_ui_core::ThemeToken::Radius(t)),
+                    None => Some(nana_ui_core::ThemeExpr::px(0.0)),
+                };
+                layout.theme.border_top_left_radius = encode(tl);
+                layout.theme.border_top_right_radius = encode(tr);
+                layout.theme.border_bottom_right_radius = encode(br);
+                layout.theme.border_bottom_left_radius = encode(bl);
+            }
+            None => {
+                layout.theme.border_top_left_radius = None;
+                layout.theme.border_top_right_radius = None;
+                layout.theme.border_bottom_right_radius = None;
+                layout.theme.border_bottom_left_radius = None;
+            }
+        }
+    }
+
+    /// Name a radius step per corner.
     pub fn corner_radii(mut self, tiers: [Option<nana_ui_core::RadiusTier>; 4]) -> Self {
-        self.corner_radii = Some(tiers);
+        self.set_corner_radii(Some(tiers));
         self
     }
 
-    /// Name the control-height step. See [`Self::control_height`].
+    pub fn control_height_step(&self) -> Option<nana_ui_core::ControlHeight> {
+        if let Some(nana_ui_core::ThemeToken::Control(size)) = self
+            .layout
+            .theme
+            .height
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            return Some(nana_ui_core::ControlHeight::Exact(size));
+        }
+        if let Some(nana_ui_core::ThemeToken::Control(size)) = self
+            .layout
+            .theme
+            .min_height
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            return Some(nana_ui_core::ControlHeight::Min(size));
+        }
+        None
+    }
+
+    pub fn set_control_height(&mut self, height: Option<nana_ui_core::ControlHeight>) {
+        let layout = Arc::make_mut(&mut self.layout);
+        if matches!(
+            layout
+                .theme
+                .height
+                .as_ref()
+                .and_then(nana_ui_core::ThemeExpr::single_token),
+            Some(nana_ui_core::ThemeToken::Control(_))
+        ) {
+            layout.theme.height = None;
+        }
+        if matches!(
+            layout
+                .theme
+                .min_height
+                .as_ref()
+                .and_then(nana_ui_core::ThemeExpr::single_token),
+            Some(nana_ui_core::ThemeToken::Control(_))
+        ) {
+            layout.theme.min_height = None;
+        }
+        match height {
+            Some(nana_ui_core::ControlHeight::Exact(size)) => {
+                layout.theme.height = token_expr(nana_ui_core::ThemeToken::Control(size));
+            }
+            Some(nana_ui_core::ControlHeight::Min(size)) => {
+                layout.theme.min_height = token_expr(nana_ui_core::ThemeToken::Control(size));
+            }
+            None => {}
+        }
+    }
+
+    /// Name the control-height step.
     pub fn control_height(mut self, height: nana_ui_core::ControlHeight) -> Self {
-        self.control_height = Some(height);
+        self.set_control_height(Some(height));
         self
     }
 
-    /// Name the horizontal-inset step. See [`Self::control_padding_x`].
+    pub fn control_padding_x_step(&self) -> Option<nana_ui_core::ControlPadding> {
+        match self
+            .layout
+            .theme
+            .padding_left
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::ControlPadding(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn set_control_padding_x(&mut self, padding: Option<nana_ui_core::ControlPadding>) {
+        match padding {
+            Some(p) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::ControlPadding(p));
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.padding_left = expr.clone();
+                layout.theme.padding_right = expr;
+            }
+            None => {
+                let layout = &self.layout;
+                let clear_l = matches!(
+                    layout
+                        .theme
+                        .padding_left
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                let clear_r = matches!(
+                    layout
+                        .theme
+                        .padding_right
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                if clear_l || clear_r {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if clear_l {
+                        layout.theme.padding_left = None;
+                    }
+                    if clear_r {
+                        layout.theme.padding_right = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the horizontal-inset step.
     pub fn control_padding_x(mut self, padding: nana_ui_core::ControlPadding) -> Self {
-        self.control_padding_x = Some(padding);
+        self.set_control_padding_x(Some(padding));
         self
     }
 
-    /// Name the vertical-inset step. See [`Self::control_padding_y`].
+    pub fn control_padding_y_step(&self) -> Option<nana_ui_core::ControlPadding> {
+        match self
+            .layout
+            .theme
+            .padding_top
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::ControlPadding(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn set_control_padding_y(&mut self, padding: Option<nana_ui_core::ControlPadding>) {
+        match padding {
+            Some(p) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::ControlPadding(p));
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.padding_top = expr.clone();
+                layout.theme.padding_bottom = expr;
+            }
+            None => {
+                let layout = &self.layout;
+                let clear_t = matches!(
+                    layout
+                        .theme
+                        .padding_top
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                let clear_b = matches!(
+                    layout
+                        .theme
+                        .padding_bottom
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::ControlPadding(_))
+                );
+                if clear_t || clear_b {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if clear_t {
+                        layout.theme.padding_top = None;
+                    }
+                    if clear_b {
+                        layout.theme.padding_bottom = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the vertical-inset step.
     pub fn control_padding_y(mut self, padding: nana_ui_core::ControlPadding) -> Self {
-        self.control_padding_y = Some(padding);
+        self.set_control_padding_y(Some(padding));
         self
     }
 
-    /// Name the panel inset. See [`Self::surface_padding`].
+    pub fn surface_padding_step(&self) -> Option<nana_ui_core::SurfacePadding> {
+        match self
+            .layout
+            .theme
+            .padding_left
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::SurfacePaddingX(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn set_surface_padding(&mut self, padding: Option<nana_ui_core::SurfacePadding>) {
+        match padding {
+            Some(p) => {
+                let x = token_expr(nana_ui_core::ThemeToken::SurfacePaddingX(p));
+                let y = match p {
+                    nana_ui_core::SurfacePadding::Panel => {
+                        token_expr(nana_ui_core::ThemeToken::SurfacePaddingY(p))
+                    }
+                    nana_ui_core::SurfacePadding::PanelX => None,
+                };
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.padding_left = x.clone();
+                layout.theme.padding_right = x;
+                if y.is_some()
+                    || matches!(
+                        layout
+                            .theme
+                            .padding_top
+                            .as_ref()
+                            .and_then(nana_ui_core::ThemeExpr::single_token),
+                        Some(nana_ui_core::ThemeToken::SurfacePaddingY(_))
+                    )
+                {
+                    layout.theme.padding_top = y.clone();
+                    layout.theme.padding_bottom = y;
+                }
+            }
+            None => {
+                let layout = &self.layout;
+                let has_x = matches!(
+                    layout
+                        .theme
+                        .padding_left
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::SurfacePaddingX(_))
+                );
+                let has_y = matches!(
+                    layout
+                        .theme
+                        .padding_top
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::SurfacePaddingY(_))
+                );
+                if has_x || has_y {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if has_x {
+                        layout.theme.padding_left = None;
+                        layout.theme.padding_right = None;
+                    }
+                    if has_y {
+                        layout.theme.padding_top = None;
+                        layout.theme.padding_bottom = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the panel inset.
     pub fn surface_padding(mut self, padding: nana_ui_core::SurfacePadding) -> Self {
-        self.surface_padding = Some(padding);
+        self.set_surface_padding(Some(padding));
         self
     }
 
-    /// Name the square min box. See [`Self::square`].
+    pub fn square_size(&self) -> Option<nana_ui_core::SquareSize> {
+        match self
+            .layout
+            .theme
+            .min_width
+            .as_ref()
+            .and_then(nana_ui_core::ThemeExpr::single_token)
+        {
+            Some(nana_ui_core::ThemeToken::Square(size)) => Some(size),
+            _ => None,
+        }
+    }
+
+    pub fn set_square(&mut self, size: Option<nana_ui_core::SquareSize>) {
+        match size {
+            Some(s) => {
+                let expr = token_expr(nana_ui_core::ThemeToken::Square(s));
+                let layout = Arc::make_mut(&mut self.layout);
+                layout.theme.min_width = expr.clone();
+                layout.theme.min_height = expr;
+            }
+            None => {
+                let clear_w = matches!(
+                    self.layout
+                        .theme
+                        .min_width
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::Square(_))
+                );
+                let clear_h = matches!(
+                    self.layout
+                        .theme
+                        .min_height
+                        .as_ref()
+                        .and_then(nana_ui_core::ThemeExpr::single_token),
+                    Some(nana_ui_core::ThemeToken::Square(_))
+                );
+                if clear_w || clear_h {
+                    let layout = Arc::make_mut(&mut self.layout);
+                    if clear_w {
+                        layout.theme.min_width = None;
+                    }
+                    if clear_h {
+                        layout.theme.min_height = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Name the square min box.
     pub fn square(mut self, size: nana_ui_core::SquareSize) -> Self {
-        self.square = Some(size);
+        self.set_square(Some(size));
         self
     }
 
@@ -2171,9 +1883,98 @@ impl NodeStyle {
         self
     }
 
+    /// Set semantic foreground color role (builder).
+    pub fn foreground(mut self, role: SemanticColorRole) -> Self {
+        self.set_foreground(Some(role));
+        self
+    }
+
+    pub fn with_foreground(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_foreground(role);
+        self
+    }
+
+    pub fn with_background(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_background(role);
+        self
+    }
+
+    pub fn with_border_role(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_border(role);
+        self
+    }
+
+    pub fn with_ring_role(mut self, role: Option<SemanticColorRole>) -> Self {
+        self.set_ring(role);
+        self
+    }
+
+    pub fn with_radius(mut self, tier: Option<nana_ui_core::RadiusTier>) -> Self {
+        self.set_radius(tier);
+        self
+    }
+
+    pub fn with_shape(mut self, role: Option<nana_ui_core::ShapeRole>) -> Self {
+        self.set_shape(role);
+        self
+    }
+
+    pub fn with_corner_radii(
+        mut self,
+        tiers: Option<[Option<nana_ui_core::RadiusTier>; 4]>,
+    ) -> Self {
+        self.set_corner_radii(tiers);
+        self
+    }
+
+    pub fn with_control_height(mut self, height: Option<nana_ui_core::ControlHeight>) -> Self {
+        self.set_control_height(height);
+        self
+    }
+
+    pub fn with_control_padding_x(mut self, padding: Option<nana_ui_core::ControlPadding>) -> Self {
+        self.set_control_padding_x(padding);
+        self
+    }
+
+    pub fn with_control_padding_y(mut self, padding: Option<nana_ui_core::ControlPadding>) -> Self {
+        self.set_control_padding_y(padding);
+        self
+    }
+
+    pub fn with_surface_padding(mut self, padding: Option<nana_ui_core::SurfacePadding>) -> Self {
+        self.set_surface_padding(padding);
+        self
+    }
+
+    pub fn with_square(mut self, size: Option<nana_ui_core::SquareSize>) -> Self {
+        self.set_square(size);
+        self
+    }
+
+    pub fn with_type_role(mut self, role: Option<nana_ui_core::TypeRole>) -> Self {
+        self.set_type_role(role);
+        self
+    }
+
+    pub fn with_type_weight(mut self, weight: Option<nana_ui_core::TextWeight>) -> Self {
+        self.set_type_weight(weight);
+        self
+    }
+
+    pub fn with_gap_step(mut self, step: Option<nana_ui_core::SpacingStep>) -> Self {
+        self.set_gap_step(step);
+        self
+    }
+
+    pub fn with_padding_step(mut self, steps: Option<[nana_ui_core::SpacingStep; 2]>) -> Self {
+        self.set_padding_step(steps);
+        self
+    }
+
     /// 设置语义背景色角色。
     pub fn surface(mut self, role: SemanticColorRole) -> Self {
-        self.background = Some(role);
+        self.set_background(Some(role));
         self.interaction.base.background = None;
         self.interaction.base.background_mix = None;
         self
@@ -2266,7 +2067,7 @@ impl NodeStyle {
     /// state stroke that moves nothing, change only the colour, or use
     /// [`Self::ring`].
     pub fn border(mut self, role: SemanticColorRole, width: f32) -> Self {
-        self.border = Some(role);
+        self.set_border(Some(role));
         self.interaction.base.border = None;
         self.interaction.base.border_mix = None;
         let layout = Arc::make_mut(&mut self.layout);
@@ -2280,7 +2081,7 @@ impl NodeStyle {
     /// without moving anything. A width of `0` removes it.
     pub fn ring(mut self, role: SemanticColorRole, width: f32) -> Self {
         let width = width.max(0.0);
-        self.ring = (width > 0.0).then_some(role);
+        self.set_ring((width > 0.0).then_some(role));
         Arc::make_mut(&mut self.layout).paint.outline = nana_ui_core::OutlineSpec {
             width,
             style: if width > 0.0 {
@@ -2298,118 +2099,6 @@ impl NodeStyle {
     pub fn radius_px(mut self, radius: f32) -> Self {
         Arc::make_mut(&mut self.layout).border_radius = Some(radius.max(0.0));
         self
-    }
-}
-
-/// Cold inherited text/selection/scope attributes stored behind [`nana_ui_core::shared::Shared`]
-/// so nodes leaving them default pay zero inline bytes and zero heap allocations.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct InheritedStyleExt {
-    /// Author `::selection` background after inheritance. `None` uses theme accent.
-    pub selection_background: Option<[f32; 4]>,
-    /// Author `::selection` foreground after inheritance. `None` keeps text color.
-    pub selection_color: Option<[f32; 4]>,
-    pub font_features: Vec<FontFeatureSetting>,
-    pub font_variations: Vec<FontVariationSetting>,
-    /// CSS `text-spacing-trim`, `text-autospace`, `text-justify`,
-    /// `text-wrap-style` and whether `text-align` is `justify`, after
-    /// inherit; unset ones stay `None` (Issue #211). Read through
-    /// [`InheritedStyle::used_text_typography`].
-    pub text_typography: nana_ui_core::TextTypography,
-    /// CSS `text-emphasis-style`, `-position` and `-color` after inherit.
-    pub text_emphasis: nana_ui_core::TextEmphasis,
-    /// The language text under this node is shaped in: the node's own
-    /// (`lang`), else its parent's, else the application's default, else the
-    /// text engine's fallback. `None` when none of them names one.
-    pub language: Option<nana_text::font::LanguageTag>,
-    /// The colour scope this node resolves in: its own
-    /// [`NodeStyle::color_overrides`] written over its parent's scope.
-    /// Inherited; `None` is the installed theme.
-    pub color_scope: Option<Arc<nana_ui_core::ColorOverrides>>,
-    /// Effective [`nana_ui_core::ThemeScopeId`] inherited by this node and its
-    /// descendants (`ThemeScopeId::ROOT` when no ancestor has a `theme_patch`).
-    pub theme_scope: nana_ui_core::ThemeScopeId,
-}
-
-nana_ui_core::shared::shared_default!(InheritedStyleExt);
-
-/// Inherited portion of a node's resolved computed style, shared via `Arc`
-/// across subtrees (including through painted containers whose own background,
-/// border, or ring differs from their children).
-#[derive(Debug, Clone, PartialEq)]
-pub struct InheritedStyle {
-    pub foreground: SemanticColorRole,
-    pub color: Option<[f32; 4]>,
-    pub opacity: f32,
-    /// CSS `visibility` after inheritance (`visible` / `hidden`).
-    pub visibility: nana_ui_core::VisibilitySpec,
-    /// Self and every ancestor generate a layout box (`hidden` /
-    /// `display: none` or an inactive overlay/menu branch anywhere up the chain
-    /// makes this `false`). Unlike CSS
-    /// `visibility`, a descendant cannot override it back to `true`.
-    pub box_visible: bool,
-    pub visible: bool,
-    /// CSS `pointer-events` after inheritance (`auto` / `none`). `none` on
-    /// every [`Self::inert`] node, whatever it specifies.
-    pub pointer_events: nana_ui_core::PointerEventsSpec,
-    /// This node or an ancestor is [`nana_ui_core::LayoutStyle::inert`]: it
-    /// paints and animates but takes no pointer, focus or accessibility
-    /// action. A descendant cannot turn it back off.
-    pub inert: bool,
-    /// CSS `cursor` after inheritance: the value declared by this node or its
-    /// nearest ancestor that declares one, `None` when none does (the initial
-    /// `default`, which editable controls replace with their own cursor).
-    /// Shared so the custom-cursor payload stays out of this struct; keyword
-    /// cursors come from [`shared_cursor`]'s interned set and never allocate.
-    pub cursor: Option<Arc<nana_ui_core::CursorSpec>>,
-    /// CSS `user-select` after inheritance (initial `auto`).
-    pub user_select: nana_ui_core::UserSelectSpec,
-    /// The size text is set at: [`Self::font_size_base`] times
-    /// [`Self::text_scale`].
-    pub font_size: f32,
-    pub font_weight: Option<u16>,
-    pub italic: bool,
-    pub font_family: Option<Arc<str>>,
-    /// The line height text is set at. An absolute one is
-    /// [`Self::line_height_base`]'s times [`Self::text_scale`]; a relative
-    /// one follows [`Self::font_size`].
-    pub line_height: Option<LineHeightSpec>,
-    pub letter_spacing: f32,
-    pub font_kerning: FontKerningSpec,
-    pub word_break: WordBreakSpec,
-    pub line_break: LineBreakSpec,
-    pub hyphens: HyphensSpec,
-    /// CSS `direction` after inherit (initial LTR).
-    pub direction: nana_ui_core::DirSpec,
-    /// CSS `writing-mode` after inherit (initial `horizontal-tb`).
-    pub writing_mode: nana_ui_core::WritingModeSpec,
-    /// CSS `text-orientation` after inherit (initial `mixed`).
-    pub text_orientation: nana_ui_core::TextOrientationSpec,
-    /// CSS `dominant-baseline` after inherit (initial `auto`).
-    pub dominant_baseline: DominantBaselineSpec,
-    /// The typography scale text under this node is set at: the node's own
-    /// ([`crate::MutationQueue::set_text_scale`]), else its parent's, else
-    /// its window's, else the application's. 1 unless one of them sets one.
-    pub text_scale: f32,
-    /// The font size before [`Self::text_scale`]: the node's own, else its
-    /// parent's. Children inherit this one, so a scope scales its text once.
-    pub font_size_base: f32,
-    /// The line height before [`Self::text_scale`]; children inherit it.
-    pub line_height_base: Option<LineHeightSpec>,
-    pub ext: nana_ui_core::shared::Shared<InheritedStyleExt>,
-}
-
-impl InheritedStyle {
-    /// The cursor this node shows: the inherited declaration, else `default`.
-    pub fn used_cursor(&self) -> &nana_ui_core::CursorSpec {
-        static DEFAULT: nana_ui_core::CursorSpec = nana_ui_core::CursorSpec::Default;
-        self.cursor.as_deref().unwrap_or(&DEFAULT)
-    }
-
-    /// Whether this node or an ancestor declares a `cursor` (distinguishes an
-    /// explicit `default` from the initial value used by editable controls).
-    pub fn cursor_specified(&self) -> bool {
-        self.cursor.is_some()
     }
 }
 
@@ -2449,282 +2138,6 @@ pub(crate) fn shared_cursor(spec: &nana_ui_core::CursorSpec) -> Arc<nana_ui_core
     }
 }
 
-static INTERNED_DEFAULT_INHERITED: LazyLock<Arc<InheritedStyle>> =
-    LazyLock::new(|| Arc::new(InheritedStyle::default()));
-
-pub(crate) fn interned_default_inherited_style() -> Arc<InheritedStyle> {
-    Arc::clone(&INTERNED_DEFAULT_INHERITED)
-}
-
-impl Default for InheritedStyle {
-    fn default() -> Self {
-        Self {
-            foreground: SemanticColorRole::Text,
-            color: None,
-            opacity: 1.0,
-            visibility: nana_ui_core::VisibilitySpec::Visible,
-            box_visible: true,
-            visible: true,
-            pointer_events: nana_ui_core::PointerEventsSpec::Auto,
-            inert: false,
-            cursor: None,
-            user_select: nana_ui_core::UserSelectSpec::Auto,
-            font_size: UI_BASE_TEXT_SIZE,
-            font_weight: None,
-            italic: false,
-            font_family: None,
-            line_height: None,
-            letter_spacing: 0.0,
-            font_kerning: FontKerningSpec::Auto,
-            word_break: WordBreakSpec::Normal,
-            line_break: LineBreakSpec::Auto,
-            hyphens: HyphensSpec::Manual,
-            direction: nana_ui_core::DirSpec::Ltr,
-            writing_mode: nana_ui_core::WritingModeSpec::HorizontalTb,
-            text_orientation: nana_ui_core::TextOrientationSpec::Mixed,
-            dominant_baseline: DominantBaselineSpec::Auto,
-            text_scale: 1.0,
-            font_size_base: UI_BASE_TEXT_SIZE,
-            line_height_base: None,
-            ext: Default::default(),
-        }
-    }
-}
-
-impl Deref for InheritedStyle {
-    type Target = InheritedStyleExt;
-
-    fn deref(&self) -> &Self::Target {
-        &self.ext
-    }
-}
-
-impl DerefMut for InheritedStyle {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.ext
-    }
-}
-
-impl InheritedStyle {
-    /// The writing mode and direction this node lays out in, after
-    /// inheritance. See [`nana_ui_core::WritingContext`].
-    pub fn writing_context(&self) -> nana_ui_core::WritingContext {
-        nana_ui_core::WritingContext::used(self.writing_mode, self.direction, self.text_orientation)
-    }
-
-    /// The typography text under this node is laid out with: Chinese and
-    /// Japanese close their punctuation up at fixed amounts unless
-    /// `text-spacing-trim` says otherwise; every other language, and every
-    /// other property, starts off.
-    pub fn used_text_typography(&self) -> nana_ui_core::UsedTextTypography {
-        let cjk =
-            self.ext.language.as_ref().is_some_and(|language| {
-                language.matches_prefix("zh") || language.matches_prefix("ja")
-            });
-        self.ext.text_typography.used(cjk)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ComputedStyle {
-    pub inherited: Arc<InheritedStyle>,
-    pub paint_colors: nana_ui_core::shared::Shared<nana_ui_core::PaintColorSlots>,
-    pub background: Option<[f32; 4]>,
-    pub border_color: Option<[f32; 4]>,
-    /// [`NodeStyle::ring`] resolved against the installed palette.
-    pub ring_color: Option<[f32; 4]>,
-}
-
-impl ComputedStyle {
-    /// Construct a `ComputedStyle` from the default by mutating fields in a closure.
-    pub fn with(configure: impl FnOnce(&mut Self)) -> Self {
-        let mut style = Self::default();
-        configure(&mut style);
-        style
-    }
-
-    /// The writing mode and direction this node lays out in, after
-    /// inheritance. See [`nana_ui_core::WritingContext`].
-    pub fn writing_context(&self) -> nana_ui_core::WritingContext {
-        self.inherited.writing_context()
-    }
-
-    /// The typography text under this node is laid out with: Chinese and
-    /// Japanese close their punctuation up at fixed amounts unless
-    /// `text-spacing-trim` says otherwise; every other language, and every
-    /// other property, starts off.
-    pub fn used_text_typography(&self) -> nana_ui_core::UsedTextTypography {
-        self.inherited.used_text_typography()
-    }
-
-    /// The background a slot paints: what the author wrote, in the space
-    /// they wrote it, else the resolved [`Self::background`].
-    ///
-    /// `background` and `paint_colors.background` are two records of one
-    /// slot. These accessors are where a painter reads them as one value:
-    /// a slot carries a [`nana_ui_core::PaintColor`] and nothing downstream
-    /// compares the two again.
-    pub fn background_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.background).or(self.background.map(Into::into))
-    }
-
-    /// The text colour a slot paints: what the author wrote (or the node
-    /// inherited), in the space it was written, else the resolved
-    /// [`Self::color`]. `None` leaves the colour to the component's recipe.
-    pub fn text_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.color).or(self.color.map(Into::into))
-    }
-
-    /// The selection fill a slot paints: what the author wrote (or the node
-    /// inherited), in the space it was written, else the resolved
-    /// [`Self::selection_background`].
-    pub fn selection_background_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.selection_background)
-            .or(self.selection_background.map(Into::into))
-    }
-
-    /// The border colour a slot paints: what the author wrote, in the space
-    /// they wrote it, else the resolved [`Self::border_color`].
-    pub fn border_paint(&self) -> Option<nana_ui_core::PaintColor> {
-        authored_paint(self.paint_colors.border).or(self.border_color.map(Into::into))
-    }
-
-    /// The resolved [`Self::color`] in the space the author wrote it. A
-    /// state laid over the resolved colour (a busy action's muting, a
-    /// transition's sample) is not what the author wrote, and is painted as
-    /// resolved.
-    pub fn color_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
-        in_authored_space(self.color, self.paint_colors.color)
-    }
-
-    /// The resolved [`Self::background`] in the space the author wrote it;
-    /// see [`Self::color_in_authored_space`].
-    pub fn background_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
-        in_authored_space(self.background, self.paint_colors.background)
-    }
-
-    /// The resolved [`Self::border_color`] in the space the author wrote
-    /// it; see [`Self::color_in_authored_space`].
-    pub fn border_color_in_authored_space(&self) -> Option<nana_ui_core::PaintColor> {
-        in_authored_space(self.border_color, self.paint_colors.border)
-    }
-
-    pub(crate) fn has_local_paint(&self) -> bool {
-        self.background.is_some()
-            || self.border_color.is_some()
-            || self.ring_color.is_some()
-            || (!self.paint_colors.is_shared_default() && {
-                let slots = &self.paint_colors;
-                slots.background.is_some()
-                    || slots.border.is_some()
-                    || slots.border_top.is_some()
-                    || slots.border_right.is_some()
-                    || slots.border_bottom.is_some()
-                    || slots.border_left.is_some()
-                    || slots.outline.is_some()
-            })
-    }
-
-    pub(crate) fn without_local_paint(&self) -> Self {
-        let paint_colors = if self.paint_colors.is_shared_default() {
-            Default::default()
-        } else {
-            let src = &*self.paint_colors;
-            nana_ui_core::PaintColorSlots {
-                color: src.color,
-                selection_background: src.selection_background,
-                selection_color: src.selection_color,
-                ..Default::default()
-            }
-            .into()
-        };
-        Self {
-            inherited: Arc::clone(&self.inherited),
-            paint_colors,
-            background: None,
-            border_color: None,
-            ring_color: None,
-        }
-    }
-}
-
-impl Default for ComputedStyle {
-    fn default() -> Self {
-        Self {
-            inherited: interned_default_inherited_style(),
-            paint_colors: Default::default(),
-            background: None,
-            border_color: None,
-            ring_color: None,
-        }
-    }
-}
-
-impl PartialEq for ComputedStyle {
-    fn eq(&self, other: &Self) -> bool {
-        self.background == other.background
-            && self.border_color == other.border_color
-            && self.ring_color == other.ring_color
-            && self.paint_colors == other.paint_colors
-            && (Arc::ptr_eq(&self.inherited, &other.inherited)
-                || *self.inherited == *other.inherited)
-    }
-}
-
-impl Deref for ComputedStyle {
-    type Target = InheritedStyle;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inherited
-    }
-}
-
-impl DerefMut for ComputedStyle {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.inherited)
-    }
-}
-
-/// Text a node shows or a shaper measures.
-///
-/// The value is a [`TextValue`]: cloning it is a reference count, and one
-/// taken from an editor's session carries the stamp that names its bytes, so
-/// a host that retained geometry for it recognises it without comparing
-/// (Issue #182).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TextContent {
-    pub value: TextValue,
-}
-
-/// Shared, cheaply cloned text; see [`nana_text::SharedText`].
-pub type TextValue = nana_text::SharedText;
-
-impl TextContent {
-    pub fn new(value: impl Into<TextValue>) -> Self {
-        Self {
-            value: value.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct TextMetrics {
-    pub width: f32,
-    pub height: f32,
-    /// First-line ascent in CSS px (line box top to alphabetic baseline).
-    /// `None` = layout falls back to [`nana_ui_core::TEXT_APPROX_ASCENT_EM`].
-    pub ascent: Option<f32>,
-}
-
-/// The ascent and descent of a style's own face, in CSS px at the style's font
-/// size: what the strut of an ordinary block's line boxes starts from (CSS 2.1
-/// §10.8.1). See [`TextShaper::strut_metrics`].
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FontStrut {
-    pub ascent: f32,
-    pub descent: f32,
-}
-
 /// Shaped intrinsic text owned by an EmptyState rather than application child
 /// nodes. Runtime layout and every renderer consume the same measured runs.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -2738,25 +2151,6 @@ pub(crate) struct ModalTextPresentation {
     pub title: TextMetrics,
     pub description: Option<TextMetrics>,
     pub body: Option<TextMetrics>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct TextShapeConstraints {
-    pub max_width: Option<f32>,
-    pub max_height: Option<f32>,
-    pub wrap: bool,
-    pub ellipsis: bool,
-    pub max_lines: Option<u16>,
-    pub shaping: TextShaping,
-    pub preserve_lines: bool,
-    pub wrap_break: nana_ui_core::TextWrapBreak,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextShaping {
-    #[default]
-    Auto,
-    Advanced,
 }
 
 /// A pointer hit resolved onto a caret: the UTF-8 boundary, plus which side of
@@ -3122,37 +2516,6 @@ pub(crate) fn resolved_text_line_height(style: &ComputedStyle) -> f32 {
     }
 }
 
-/// 诊断标记的可视矩形（文本空间坐标，随行折叠切分）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextDiagnosticMark {
-    pub rect: LayoutBox,
-    pub severity: TextDiagnosticSeverity,
-}
-
-/// 行尾诊断文案（文本空间，overlay，不进缓冲区、不参与光标/换行）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextDiagnosticLabel {
-    pub rect: LayoutBox,
-    pub text: String,
-    pub severity: TextDiagnosticSeverity,
-}
-
-/// 诊断悬停命中框（文本空间，整行高的 span 像素 + 行尾文案）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextDiagnosticHit {
-    pub rect: LayoutBox,
-    pub offset: usize,
-    pub message: String,
-}
-
-/// 颜色装饰 swatch（文本空间）：锚定在 span 末显示行的行内覆盖方块，
-/// 尺寸随行高缩放、垂直居中；颜色按宿主给定的 RGBA 直传。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextSwatchMark {
-    pub rect: LayoutBox,
-    pub color: [f32; 4],
-}
-
 /// 多行编辑器的内部派生渲染选项（[`TextInputVisual`] 携带，
 /// 世界侧派生几何）。除括号配对着色默认开启外全部默认关闭；关闭项派生
 /// 路径零分配短路。
@@ -3212,90 +2575,6 @@ impl Default for TextEditorRenderOptions {
             bracket_pair_colors: true,
         }
     }
-}
-
-/// [`TextInputPresentation::bracket_color_spans`] 中未配对括号的深度哨兵：
-/// 渲染层据此使用淡化前景色而非深度色阶。
-pub const TEXT_BRACKET_UNMATCHED_DEPTH: usize = usize::MAX;
-
-/// 代码编辑器 sticky scroll 的钉住行几何（节点空间）。纯装饰只读渲染：
-/// 不产生命中框，不参与文本编辑。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextStickyLineGeometry {
-    /// 钉住行背景条（内容区顶部一整行高，接近不透明的编辑器底色，
-    /// 覆盖滚动内容之上）。
-    pub panel: LayoutBox,
-    /// 背景条底缘的 1px 分割线。
-    pub divider: LayoutBox,
-    /// 钉住行的头行文本（区间头行首个视觉行的全文，超宽由内容区裁剪）。
-    pub text: ComponentTextRegion,
-    pub background: [f32; 4],
-    pub divider_color: [f32; 4],
-}
-
-/// minimap 行条的每行纵向节距（2px 一行，条与条相接）。
-pub(crate) const TEXT_MINIMAP_BAR_PITCH: f32 = nana_ui_core::space::XXS;
-/// minimap 竖条宽度（内容区右缘覆盖条）。
-pub(crate) const TEXT_MINIMAP_STRIP_WIDTH: f32 = 64.0;
-
-/// 代码编辑器 minimap 竖条几何（节点空间）。绘制与指针导航共用同一
-/// 投影：条内行换算按 `stride` 采样步长与逻辑行数推导。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextMinimapGeometry {
-    /// 竖条背景（内容区右缘 64px 覆盖条，全内容区高）。
-    pub panel: LayoutBox,
-    /// 竖条与内容区之间的 1px 分隔线（与行条同色）。
-    pub separator: LayoutBox,
-    /// 行条（按采样步长抽稀；空白行不产生条）。
-    pub bars: Vec<LayoutBox>,
-    /// 视口指示器（跟随滚动换算；文档在视口内放得下时 `None`）。
-    pub indicator: Option<LayoutBox>,
-    pub panel_color: [f32; 4],
-    pub bar_color: [f32; 4],
-    pub indicator_color: [f32; 4],
-    /// 采样步长（行数超出条高容纳量时 >1，步长取整）。
-    pub stride: usize,
-    /// 逻辑行数（含折叠隐藏行：折叠只影响主视图）。
-    pub line_count: usize,
-}
-
-impl TextMinimapGeometry {
-    /// 条内纵向节距（采样后每逻辑行占用的条高）。
-    pub(crate) fn bar_pitch(&self) -> f32 {
-        TEXT_MINIMAP_BAR_PITCH / self.stride.max(1) as f32
-    }
-
-    /// 条内 y 坐标 → 逻辑行（0 起，钳到文档范围）。不在条内时 `None`。
-    pub(crate) fn line_at(&self, y: f32) -> Option<usize> {
-        if self.line_count == 0 || y < self.panel.y || y > self.panel.y + self.panel.height {
-            return None;
-        }
-        let offset = (y - self.panel.y).max(0.0);
-        let line = (offset / self.bar_pitch()).floor() as usize;
-        Some(line.min(self.line_count - 1))
-    }
-}
-
-/// [`TextWhitespaceMark`] 的种类：空格与 Tab。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextWhitespaceKind {
-    Space,
-    Tab,
-}
-
-/// 空白字符显示标记（文本空间字符单元矩形，随滚动平移）。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextWhitespaceMark {
-    pub rect: LayoutBox,
-    pub kind: TextWhitespaceKind,
-}
-
-/// 行号标签（文本空间 y 坐标，逻辑行序号从 1 起）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct LineLabel {
-    pub y: f32,
-    pub height: f32,
-    pub number: u32,
 }
 
 /// Shaped editing presentation. The committed value remains in
@@ -3371,15 +2650,6 @@ pub struct TextInputPresentation {
     pub minimap_line_lengths: Vec<u32>,
 }
 
-/// [`TextInputPresentation`] 的浮层度量集合。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TextOverlayMetrics {
-    /// 补全弹层行宽度量；候选会话不存在时为 `None`。
-    pub completion: Option<TextCompletionPopupMetrics>,
-    /// hover 锚点（文本空间 `(x, y)`，`offset` 所在行的字形位置）。
-    pub hover_anchor: Option<(f32, f32)>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutInput {
     pub id: StableNodeId,
@@ -3405,184 +2675,12 @@ pub struct ModalLayoutInput {
     pub body_text: Option<TextMetrics>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct LayoutBox {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct ScrollOffset {
-    pub x: f32,
-    pub y: f32,
-}
-
-/// Derived scrollport and content extents in logical pixels. Absence means
-/// the layout backend has not measured this scroll container yet.
-///
-/// A [`ScrollOffset`] is physical: the content is drawn translated by
-/// `-offset`, and `0` shows the scrollport's own box. An axis whose start edge
-/// is the right or the bottom (`direction: rtl`, `vertical-rl`'s block axis,
-/// `*-reverse` flex) overflows toward the left or the top, so its offsets run
-/// negative, from `origin_x` / `origin_y` up to `0` — CSSOM's negative
-/// `scrollLeft` / `scrollTop`. Every other axis has an origin of `0`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScrollMetrics {
-    pub viewport_width: f32,
-    pub viewport_height: f32,
-    pub content_width: f32,
-    pub content_height: f32,
-    /// Smallest reachable offset on each axis; never positive.
-    pub origin_x: f32,
-    pub origin_y: f32,
-}
-
 /// Exclusive overlay state attached to an overlay host. `active` must be a
 /// direct child of the host; `restore_focus` remains in the same document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OverlayHostState {
     pub active: Option<StableNodeId>,
     pub restore_focus: Option<StableNodeId>,
-}
-
-impl ScrollMetrics {
-    /// The scrolling area (CSSOM View) of a scrollport `viewport` whose
-    /// descendant boxes span `content` (`[left, top, right, bottom]`, in the
-    /// same space; an empty span has `left > right`). Each axis is the
-    /// scrollport stretched to the content overflowing past its end edge and
-    /// nothing past its start edge — the left / top, or the right / bottom
-    /// where `far_start` says the axis starts there. Content on the start
-    /// side is unreachable, as in CSS.
-    pub fn scrolling_area(viewport: LayoutBox, content: [f32; 4], far_start: [bool; 2]) -> Self {
-        let axis = |start: f32, length: f32, low: f32, high: f32, far: bool| {
-            if far {
-                let extent = length.max(start + length - low);
-                (extent, length - extent)
-            } else {
-                (length.max(high - start).max(0.0), 0.0)
-            }
-        };
-        let (content_width, origin_x) = axis(
-            viewport.x,
-            viewport.width,
-            content[0],
-            content[2],
-            far_start[0],
-        );
-        let (content_height, origin_y) = axis(
-            viewport.y,
-            viewport.height,
-            content[1],
-            content[3],
-            far_start[1],
-        );
-        Self {
-            viewport_width: viewport.width,
-            viewport_height: viewport.height,
-            content_width,
-            content_height,
-            origin_x,
-            origin_y,
-        }
-    }
-
-    /// The scroll origin: the offset showing each axis's start edge after
-    /// the content overflowing past it. `0` unless the axis starts at the
-    /// right / bottom.
-    pub fn min_offset(self) -> ScrollOffset {
-        ScrollOffset {
-            x: self.origin_x,
-            y: self.origin_y,
-        }
-    }
-
-    pub fn max_offset(self) -> ScrollOffset {
-        ScrollOffset {
-            x: self.origin_x + (self.content_width - self.viewport_width).max(0.0),
-            y: self.origin_y + (self.content_height - self.viewport_height).max(0.0),
-        }
-    }
-
-    pub fn clamp(self, offset: ScrollOffset) -> ScrollOffset {
-        let (min, max) = (self.min_offset(), self.max_offset());
-        ScrollOffset {
-            x: offset.x.clamp(min.x, max.x),
-            y: offset.y.clamp(min.y, max.y),
-        }
-    }
-}
-
-impl LayoutBox {
-    /// An empty box at `(x, y)`: a point to anchor to.
-    pub(crate) fn point(x: f32, y: f32) -> Self {
-        Self {
-            x,
-            y,
-            ..Self::default()
-        }
-    }
-
-    /// The x of the right edge.
-    pub fn right(self) -> f32 {
-        self.x + self.width
-    }
-
-    /// The y of the bottom edge.
-    pub fn bottom(self) -> f32 {
-        self.y + self.height
-    }
-
-    /// The smallest box that covers both.
-    #[must_use]
-    pub fn union(self, other: Self) -> Self {
-        let x = self.x.min(other.x);
-        let y = self.y.min(other.y);
-        Self {
-            x,
-            y,
-            width: self.right().max(other.right()) - x,
-            height: self.bottom().max(other.bottom()) - y,
-        }
-    }
-
-    /// The overlap of both, `None` where they do not share an area.
-    pub fn intersection(self, other: Self) -> Option<Self> {
-        let x = self.x.max(other.x);
-        let y = self.y.max(other.y);
-        let width = self.right().min(other.right()) - x;
-        let height = self.bottom().min(other.bottom()) - y;
-        (width > 0.0 && height > 0.0).then_some(Self {
-            x,
-            y,
-            width,
-            height,
-        })
-    }
-
-    /// Every edge moved `amount` inward (outward when negative); a side
-    /// that would cross its opposite collapses to zero at the box's middle.
-    #[must_use]
-    pub fn inset(self, amount: f32) -> Self {
-        let width = (self.width - 2.0 * amount).max(0.0);
-        let height = (self.height - 2.0 * amount).max(0.0);
-        Self {
-            x: self.x + (self.width - width) * 0.5,
-            y: self.y + (self.height - height) * 0.5,
-            width,
-            height,
-        }
-    }
-
-    pub fn contains(self, x: f32, y: f32) -> bool {
-        self.width > 0.0
-            && self.height > 0.0
-            && x >= self.x
-            && y >= self.y
-            && x < self.x + self.width
-            && y < self.y + self.height
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4818,147 +3916,6 @@ impl TextInputState {
 /// can reach its own painter without Runtime learning a shading model.
 /// [`Self::dedicated_pass`] asks the painter to open a pass for this node
 /// instead of joining the current one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CustomRenderNode {
-    pub renderer: Arc<str>,
-    pub resource: Arc<str>,
-    pub revision: u64,
-    pub fit: nana_ui_core::ContentFit,
-    pub params: Option<Arc<[f32]>>,
-    pub dedicated_pass: bool,
-    /// 在纹理下方绘制 alpha 棋盘底（host texture 渲染器契约）。
-    pub checkerboard: bool,
-    /// 纹理缩放系数，1.0 为适配原始大小（host texture 渲染器契约）。
-    pub zoom: f32,
-    /// 采样方式（host texture 渲染器契约）：默认单层双线性，宿主按
-    /// `painted_extent` 准备尺寸；[`nana_ui_core::ImageSampling::Mipmap`]
-    /// 对宿主提供的 mip 链做三线性采样。
-    pub sampling: nana_ui_core::ImageSampling,
-    /// Type-erased payload for inline custom GPU renderers (for example charts),
-    /// keeping `nana-ui-scene` decoupled from component model crates.
-    pub payload: Option<crate::CustomGpuPayload>,
-    /// Animation deadline for an inline GPU payload's active transition or hover.
-    pub transition_until: Option<std::time::Duration>,
-    /// Node-local ink bounds extending beyond `LayoutBox` when specified.
-    pub ink_bounds: Option<nana_ui_core::LogicalRect>,
-    /// The texture already holds what the node's subtree would draw (a
-    /// vector rasterized whole), so nothing below the node paints.
-    pub covers_subtree: bool,
-}
-
-impl CustomRenderNode {
-    pub fn new(
-        renderer: impl Into<Arc<str>>,
-        resource: impl Into<Arc<str>>,
-        revision: u64,
-    ) -> Self {
-        Self {
-            renderer: renderer.into(),
-            resource: resource.into(),
-            revision,
-            fit: nana_ui_core::ContentFit::Fill,
-            params: None,
-            dedicated_pass: false,
-            checkerboard: false,
-            zoom: 1.0,
-            sampling: nana_ui_core::ImageSampling::Resample,
-            payload: None,
-            transition_until: None,
-            ink_bounds: None,
-            covers_subtree: false,
-        }
-    }
-
-    /// Whether `renderer` draws this node. Renderer names are an open
-    /// namespace (an extension registers its own); this is the one place a
-    /// name is compared.
-    pub fn renders(&self, renderer: &str) -> bool {
-        self.renderer.as_ref() == renderer
-    }
-
-    /// Whether the node samples a host texture ([`crate::HOST_TEXTURE_RENDERER`]).
-    pub fn is_host_texture(&self) -> bool {
-        self.renders(crate::HOST_TEXTURE_RENDERER)
-    }
-
-    /// Declare that the texture holds the whole subtree
-    /// ([`Self::covers_subtree`]).
-    pub const fn with_covers_subtree(mut self, covers_subtree: bool) -> Self {
-        self.covers_subtree = covers_subtree;
-        self
-    }
-
-    pub const fn with_fit(mut self, fit: nana_ui_core::ContentFit) -> Self {
-        self.fit = fit;
-        self
-    }
-
-    /// 选择采样方式，见 [`nana_ui_core::ImageSampling`]。
-    pub const fn with_sampling(mut self, sampling: nana_ui_core::ImageSampling) -> Self {
-        self.sampling = sampling;
-        self
-    }
-
-    /// 在纹理下方绘制 alpha 棋盘底。
-    pub const fn with_checkerboard(mut self, checkerboard: bool) -> Self {
-        self.checkerboard = checkerboard;
-        self
-    }
-
-    /// 设置纹理缩放系数（非有限值忽略，保持原值语义为 1.0 由调用方保证）。
-    pub const fn with_zoom(mut self, zoom: f32) -> Self {
-        self.zoom = zoom;
-        self
-    }
-
-    /// Attaches renderer-defined presentation values. Non-finite entries become
-    /// zero so a painter never uploads NaN into a uniform.
-    pub fn with_params(mut self, params: impl IntoIterator<Item = f32>) -> Self {
-        self.params = Some(
-            params
-                .into_iter()
-                .map(|value| if value.is_finite() { value } else { 0.0 })
-                .collect(),
-        );
-        self
-    }
-
-    /// Requests a dedicated render pass for this node.
-    pub const fn with_dedicated_pass(mut self, dedicated_pass: bool) -> Self {
-        self.dedicated_pass = dedicated_pass;
-        self
-    }
-
-    /// Attaches an opaque component payload for inline GPU rendering.
-    pub fn with_payload(mut self, payload: crate::CustomGpuPayload) -> Self {
-        self.payload = Some(payload);
-        self
-    }
-
-    /// Records the animation deadline when an inline GPU payload is in motion.
-    pub const fn with_transition_until(
-        mut self,
-        transition_until: Option<std::time::Duration>,
-    ) -> Self {
-        self.transition_until = transition_until;
-        self
-    }
-
-    /// Sets node-local ink bounds for culling and dirty-region accounting.
-    pub const fn with_ink_bounds(mut self, ink_bounds: Option<nana_ui_core::LogicalRect>) -> Self {
-        self.ink_bounds = ink_bounds;
-        self
-    }
-
-    /// Renderer-defined parameter at `index`, or `None` when absent.
-    pub fn param(&self, index: usize) -> Option<f32> {
-        self.params
-            .as_ref()
-            .and_then(|params| params.get(index))
-            .copied()
-    }
-}
-
 /// One document-level text selection. Not a second TextInput.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentTextSelection {
@@ -4980,356 +3937,6 @@ impl DocumentTextSelection {
             (self.end, self.start)
         }
     }
-}
-
-/// What a [`crate::RichTextEditor`] draws over its text, in byte offsets of
-/// the text the node shows (the document with any IME preedit spliced in).
-/// The scene turns them into rectangles from the very layout the text is
-/// drawn from, so the caret never lags a frame behind the glyphs.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct RichEditorMarks {
-    /// Selected bytes; empty for a caret alone.
-    pub selection: std::ops::Range<usize>,
-    /// The caret's byte, when one is drawn (focused and editable).
-    pub caret: Option<usize>,
-    /// Draw editor-only objects (marker chips).
-    pub show_editor_objects: bool,
-}
-
-/// Where a node or floating overlay surface mounts visually in the scene tree.
-///
-/// Logical ownership, events, focus, and theme tokens always remain with the
-/// declared [`ExtractedNode::parent`]; only visual inheritance and paint/hit
-/// stacking follow the resolved visual parent.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum VisualParent {
-    /// Document root overlay scope (`OverlayMount::NearestModal` outside any modal).
-    #[default]
-    Root,
-    /// Top-layer overlay scope (`OverlayMount::TopLayer`), escaping and stacking above all modals.
-    TopLayer,
-    /// Scoped to an enclosing `ModalFrame` (`OverlayMount::NearestModal` inside a modal):
-    /// inherits the modal's visual groups/opacity, skips everything inside the modal body,
-    /// and stacks above the modal's body/footer while staying below higher or later modals.
-    Modal(StableNodeId),
-    /// Normal visual child of `Node(id)` (`OverlayMount::Inline` or ordinary tree hierarchy).
-    Node(StableNodeId),
-    /// Child of `id`'s floating overlay surface (`VisualNode::Overlay(id)`).
-    Overlay(StableNodeId),
-}
-
-/// Compact per-node layout facts exported at the extract boundary instead
-/// of retaining/cloning a full `Arc<LayoutResult>` per extracted node.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ExtractedLayout {
-    pub generation: u64,
-    pub clip_parent: Option<StableNodeId>,
-    pub scroll_metrics: Option<crate::ScrollMetrics>,
-    pub atomic_inline: bool,
-    pub sticky_boxes: crate::StickyBoxes,
-}
-
-/// Whether a box with `layout` and its own `z_index` (as
-/// [`ExtractedNode::z_index`] carries it) is a paint stacking context: what
-/// it holds sorts inside it, and it sorts as one among the boxes of the
-/// context around it. Scene paint order and Runtime hit order both ask this,
-/// so the pointer goes where the paint is.
-///
-/// `isolation` and any style `z-index` open one
-/// ([`nana_ui_core::LayoutStyle::creates_paint_stacking_context`]), and so
-/// does a `z-index` the Runtime gives (an open menu's content, a reorder
-/// preview).
-pub fn forms_stacking_context(layout: &nana_ui_core::LayoutStyle, z_index: i32) -> bool {
-    layout.creates_paint_stacking_context() || z_index != 0
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExtractedNode {
-    /// Canonical geometry facts exported at extraction time in the node's own
-    /// coordinates (border box at the origin), so a node that only moved keeps
-    /// them and scrolling keeps the logical layout generation intact.
-    pub extracted_layout: Option<ExtractedLayout>,
-    pub id: StableNodeId,
-    /// Shared with `UiWorld` so idle extract is an Arc bump, not a `NodeKind` clone.
-    pub kind: Arc<NodeKind>,
-    pub parent: Option<StableNodeId>,
-    /// Visual parent for `VisualNode::Node(self.id)` when it differs from
-    /// [`Self::parent`] (e.g., an item inside a triggered menu or a standalone
-    /// floating overlay with `OverlayMount`). `None` derives from `parent`.
-    pub visual_parent: Option<VisualParent>,
-    /// Visual parent for `VisualNode::Overlay(self.id)` (triggered overlay
-    /// surfaces and open `Select` menus). `None` mounts at `Root`.
-    pub overlay_visual_parent: Option<VisualParent>,
-    /// Shared with retained hierarchy. Idle extract does not clone the child list.
-    pub children: Arc<Vec<StableNodeId>>,
-    /// Where the box stood on the page when this record was extracted. A
-    /// renderer that keeps the record of a node only moved since
-    /// ([`ExtractedMove`]) places it from [`Self::local_layout`] instead:
-    /// everything else the record holds is measured from the box's own
-    /// origin, or (a visual that reads the page) extracted again.
-    pub layout: LayoutBox,
-    /// The box measured from the origin of [`Self::layout_frame`], as
-    /// [`crate::UiWorld::local_layout_box`] keeps it: what stays put when a
-    /// box above this one moves. The frame's page origin plus this, summed
-    /// down from the top one axis at a time, is [`Self::layout`] of a fresh
-    /// extraction to the bit.
-    pub local_layout: LayoutBox,
-    /// What [`Self::local_layout`] is measured from.
-    pub layout_frame: crate::LayoutFrame,
-    pub scroll_offset: ScrollOffset,
-    /// The node's style, its layout the resolved one.
-    ///
-    /// A renderer that keeps its records
-    /// ([`crate::UiWorld::extract_nodes_reusing`]) may read here, of the
-    /// fields only layout resolves, exactly these: `position`,
-    /// `overflow_x` / `overflow_y`, whether `display` is `Inline`, the
-    /// physical padding (`padding` and its four sides), and of a sticky box
-    /// its insets (`offset_*`), its margins (`margin` and its four sides)
-    /// and its `logical_edges`. A write of any other such field (sizes and
-    /// their limits, gaps, alignment, flow, grid, writing, `anchor`, the
-    /// insets and margins of a box that is not sticky) does not hand the
-    /// node back unless its box changes size, so a kept record holds that
-    /// field as it was before the write. Reading one of them off a record
-    /// is a stale read until `record_style_read_differs` (`world.rs`) and
-    /// the check beside it (`record_style_read`, `world/extraction.rs`)
-    /// name it. The cursor and `inert` are not handed back either.
-    pub source_style: NodeStyle,
-    /// Shared with `UiWorld` resolved style. Copy-on-write when a dirty node mutates.
-    pub style: Arc<ComputedStyle>,
-    pub text: Option<TextContent>,
-    pub text_metrics: Option<TextMetrics>,
-    /// The `nana-text` layout `text_metrics` were read from, when a plain text
-    /// node resolved through an engine (Issue #95). `None` for text measured by
-    /// the host shaper, which a renderer still lays out itself.
-    pub text_layout: Option<crate::RetainedTextLayout>,
-    /// Whether an authored newline in [`Self::text`] is a line break rather
-    /// than a space, as the constraints this node was measured with say.
-    ///
-    /// Carried rather than re-derived: a renderer that lays this text out
-    /// again has to reach the same answer, and `white-space` plus "is this a
-    /// multiline editor" is not something the scene can see.
-    pub text_preserve_lines: bool,
-    /// The node's own `z-index` (0 for `auto`): its level in the stacking
-    /// context it sits in, never an ancestor's. See [`forms_stacking_context`].
-    pub z_index: i32,
-    pub focused: bool,
-    /// Whether the node is a text editor: its text is shaped as one and
-    /// drawn from the editor presentation, not as plain text.
-    pub editable: bool,
-    pub text_spans: Vec<ExtractedTextSpan>,
-    /// The application's rich text for this node (`SetRichText`), when its
-    /// text is still that value's. The scene reads its paint tier; the
-    /// shaping tier is already in [`Self::text_layout`].
-    pub rich_text: Option<nana_ui_core::RichText>,
-    /// What a rich text editor draws over its own text: the selection, the
-    /// caret, and whether its editor-only objects show.
-    pub rich_editor: Option<RichEditorMarks>,
-    /// The node's per-glyph presentation (effects table and reveal).
-    pub glyph_presentation: Option<nana_ui_core::GlyphPresentation>,
-    /// Radius steps resolved against the installed theme, for the framework
-    /// chrome the Scene paints around this node's visual.
-    ///
-    /// A value the theme decided, carried to the renderer so the renderer
-    /// does not go looking for it (`UI_METRICS`).
-    pub chrome_radii: nana_ui_core::ChromeRadii,
-    pub custom_render: Option<CustomRenderNode>,
-    /// File-drop hover overlay resolved from the theme. Scene paints this as a
-    /// fill + border on the target box; it is not the node's own background.
-    pub drop_hover: Option<DropHoverOverlay>,
-    /// Document-level text selection highlights in paragraph-local coordinates.
-    pub document_text_selection: Vec<LayoutBox>,
-    /// Fill for [`Self::document_text_selection`]: author `::selection` background,
-    /// else theme `accent_soft`.
-    pub document_text_selection_color: [f32; 4],
-    /// Compositor-class overlay bindings and optional advanced layer request.
-    /// Logical style stays on [`Self::source_style`]; presentation is not baked in.
-    pub compositor: ExtractedCompositor,
-    /// What the node's [`crate::Painter`] recorded, resolved against the
-    /// installed theme (Issue #217). `None` for every node without a painter,
-    /// which keeps the built-in paint path.
-    pub custom_paint: Option<Arc<crate::PaintRecording>>,
-    /// Node-local paint output projected from [`crate::WidgetVisual`] (open widget visual path).
-    pub widget_paint: Option<Arc<crate::WidgetPaintOutput>>,
-}
-
-impl ExtractedNode {
-    /// Compare every field except [`Self::children`] without cloning `self`.
-    pub fn eq_ignoring_children(&self, other: &Self) -> bool {
-        let Self {
-            extracted_layout,
-            id,
-            kind,
-            parent,
-            visual_parent,
-            overlay_visual_parent,
-            children: _,
-            layout,
-            local_layout,
-            layout_frame,
-            scroll_offset,
-            source_style,
-            style,
-            text,
-            text_metrics,
-            text_layout,
-            text_preserve_lines,
-            z_index,
-            focused,
-            editable,
-            text_spans,
-            rich_text,
-            rich_editor,
-            glyph_presentation,
-            chrome_radii,
-            custom_render,
-            drop_hover,
-            document_text_selection,
-            document_text_selection_color,
-            compositor,
-            custom_paint,
-            widget_paint,
-        } = self;
-        *extracted_layout == other.extracted_layout
-            && *id == other.id
-            && *kind == other.kind
-            && *parent == other.parent
-            && *visual_parent == other.visual_parent
-            && *overlay_visual_parent == other.overlay_visual_parent
-            && *layout == other.layout
-            && *local_layout == other.local_layout
-            && *layout_frame == other.layout_frame
-            && *scroll_offset == other.scroll_offset
-            && *source_style == other.source_style
-            && *style == other.style
-            && *text == other.text
-            && *text_metrics == other.text_metrics
-            && *text_layout == other.text_layout
-            && *text_preserve_lines == other.text_preserve_lines
-            && *z_index == other.z_index
-            && *focused == other.focused
-            && *editable == other.editable
-            && *text_spans == other.text_spans
-            && *rich_text == other.rich_text
-            && *rich_editor == other.rich_editor
-            && *glyph_presentation == other.glyph_presentation
-            && *chrome_radii == other.chrome_radii
-            && *custom_render == other.custom_render
-            && *drop_hover == other.drop_hover
-            && *document_text_selection == other.document_text_selection
-            && *document_text_selection_color == other.document_text_selection_color
-            && *compositor == other.compositor
-            && *custom_paint == other.custom_paint
-            && *widget_paint == other.widget_paint
-    }
-
-    /// Compare every field except [`Self::layout`], [`Self::local_layout`],
-    /// [`Self::layout_frame`], and [`Self::extracted_layout`] without cloning `self`.
-    pub fn eq_ignoring_placement(&self, other: &Self) -> bool {
-        let Self {
-            extracted_layout: _,
-            id,
-            kind,
-            parent,
-            visual_parent,
-            overlay_visual_parent,
-            children,
-            layout: _,
-            local_layout: _,
-            layout_frame: _,
-            scroll_offset,
-            source_style,
-            style,
-            text,
-            text_metrics,
-            text_layout,
-            text_preserve_lines,
-            z_index,
-            focused,
-            editable,
-            text_spans,
-            rich_text,
-            rich_editor,
-            glyph_presentation,
-            chrome_radii,
-            custom_render,
-            drop_hover,
-            document_text_selection,
-            document_text_selection_color,
-            compositor,
-            custom_paint,
-            widget_paint,
-        } = self;
-        *id == other.id
-            && *kind == other.kind
-            && *parent == other.parent
-            && *visual_parent == other.visual_parent
-            && *overlay_visual_parent == other.overlay_visual_parent
-            && *children == other.children
-            && *scroll_offset == other.scroll_offset
-            && *source_style == other.source_style
-            && *style == other.style
-            && *text == other.text
-            && *text_metrics == other.text_metrics
-            && *text_layout == other.text_layout
-            && *text_preserve_lines == other.text_preserve_lines
-            && *z_index == other.z_index
-            && *focused == other.focused
-            && *editable == other.editable
-            && *text_spans == other.text_spans
-            && *rich_text == other.rich_text
-            && *rich_editor == other.rich_editor
-            && *glyph_presentation == other.glyph_presentation
-            && *chrome_radii == other.chrome_radii
-            && *custom_render == other.custom_render
-            && *drop_hover == other.drop_hover
-            && *document_text_selection == other.document_text_selection
-            && *document_text_selection_color == other.document_text_selection_color
-            && *compositor == other.compositor
-            && *custom_paint == other.custom_paint
-            && *widget_paint == other.widget_paint
-    }
-}
-
-/// A node layout only moved since the renderer's last extraction: its
-/// record is the one the renderer holds, but for where it is measured from
-/// (see [`crate::UiWorld::extract_nodes_reusing`]). Only the root of a moved
-/// subtree comes as one; what it holds moves with it and is not listed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExtractedMove {
-    pub id: StableNodeId,
-    /// Where the box now stands on the page. The renderer's record keeps
-    /// the [`ExtractedNode::layout`] it was extracted with: its rectangles
-    /// are in that space.
-    pub layout: LayoutBox,
-    pub local_layout: LayoutBox,
-    pub layout_frame: crate::LayoutFrame,
-    pub extracted_layout: Option<ExtractedLayout>,
-}
-
-/// Scene layer promotion hint produced at extract. Empty for layout/paint tracks.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ExtractedCompositor {
-    /// Winning compositor-class overlay tracks at extract time.
-    pub bindings: Vec<nana_ui_core::motion::MotionTrackId>,
-    /// Advanced API: request a layer even without an overlay.
-    pub request_layer: bool,
-}
-
-/// Theme-resolved drop-target hover overlay.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DropHoverOverlay {
-    pub fill: [f32; 4],
-    pub border: [f32; 4],
-}
-
-/// Theme-resolved committed-text span ready for Scene paint.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExtractedTextSpan {
-    pub start: usize,
-    pub end: usize,
-    /// The run's colour, in the space it was written in: a syntax or
-    /// bracket colour is sRGB, CSS `::selection` may be wider.
-    pub color: nana_ui_core::PaintColor,
 }
 
 #[cfg(test)]

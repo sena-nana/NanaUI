@@ -4,7 +4,7 @@
 //! identical in a PNG. The Scene already distinguishes them; this module reads
 //! that out instead of leaving the caller to guess from pixels.
 
-use nana_ui::runtime::{LayoutBox, StableNodeId};
+use nana_ui_runtime::{LayoutBox, StableNodeId};
 use nana_ui_scene::{ScenePrimitive, SceneRect, UiScene};
 
 use super::AccessibilityDumpNode;

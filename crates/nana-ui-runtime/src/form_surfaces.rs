@@ -126,9 +126,9 @@ impl FormField {
     fn effective_style(&self) -> NodeStyle {
         let (label_size, gap, label_color, label_weight) = form_field_density(self.size);
         let mut style = self.style.clone();
-        style.foreground = Some(label_color);
-        style.background = None;
-        style.border = None;
+        style.set_foreground(Some(label_color));
+        style.set_background(None);
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Percent(100.0));
         layout.direction = Some(FlexDirection::Column);
@@ -230,6 +230,69 @@ pub struct FormFieldVisual {
     pub control: Option<StableNodeId>,
 }
 
+/// The label and support bands belong to the field's own visual surface.  They
+/// are retained parts rather than synthetic child nodes; the application-owned
+/// control remains an ordinary child placement in the same result.
+fn form_field_parts(
+    bounds: crate::LayoutBox,
+    size: ControlSize,
+    support: Option<&str>,
+    error: bool,
+    support_measure: Option<f32>,
+    reverse: bool,
+    theme: &nana_ui_core::CompiledTheme,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use crate::{LayoutBox, LayoutPart, LayoutPartKind};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let label_height = form_field_label_line_in(size, theme).min(bounds.height);
+    let label = LayoutPart::new(
+        LayoutPartKind::Label,
+        LayoutBox {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: label_height,
+        },
+    );
+    if support.is_none() && !error {
+        return content_parts([Some(label)]);
+    }
+    let support_height = theme.typography().meta.min(bounds.height);
+    let support_y = (bounds.y + bounds.height - support_height).max(bounds.y);
+    let row = LayoutBox {
+        x: bounds.x,
+        y: support_y,
+        width: bounds.width,
+        height: support_height,
+    };
+    let indicator = error.then(|| {
+        let slot = theme.spacing().xl;
+        let mut part = FlexPart::new(
+            LayoutPartKind::LeadingContent,
+            Size::new(slot, support_height),
+        );
+        part.align = AlignSpec::Stretch;
+        part.gap_after = theme.spacing().xs;
+        part
+    });
+    let mut hint = FlexPart::new(
+        LayoutPartKind::Hint,
+        Size::new(support_measure.unwrap_or(0.0), support_height),
+    );
+    hint.align = AlignSpec::Stretch;
+    hint.shrink = 1.0;
+    let solved = flex_parts(
+        row,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [indicator, Some(hint), None],
+    );
+    content_parts([Some(label), solved[1], solved[0]])
+}
+
 impl crate::WidgetVisual for FormFieldVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -269,7 +332,6 @@ impl crate::WidgetVisual for FormFieldVisual {
         bounds: crate::LayoutBox,
         _content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let support = self.error.as_ref().or(self.hint.as_ref());
         let support_measure = support.map(|support| {
@@ -281,7 +343,7 @@ impl crate::WidgetVisual for FormFieldVisual {
         });
         let theme = world.node_theme(id);
         let reverse = world.right_to_left(id);
-        Some(crate::layout_engine::parts::form_field_parts(
+        Some(form_field_parts(
             bounds,
             self.size,
             support.map(|text| &**text),
@@ -414,13 +476,13 @@ impl InteractiveCard {
 
     fn effective_style(&self) -> NodeStyle {
         let mut style = self.style.clone();
-        style.foreground = Some(SemanticColorRole::Text);
-        style.background = Some(if self.selected {
+        style.set_foreground(Some(SemanticColorRole::Text));
+        style.set_background(Some(if self.selected {
             SemanticColorRole::Selected
         } else {
             SemanticColorRole::Surface
-        });
-        style.border = self.selected.then_some(SemanticColorRole::BorderSoft);
+        }));
+        style.set_border(self.selected.then_some(SemanticColorRole::BorderSoft));
         style.interaction = InteractionStyle {
             selected: SemanticPaint {
                 background: Some(SemanticColorRole::Selected),
@@ -477,8 +539,8 @@ impl InteractiveCard {
                 0.0
             });
         }
-        style.surface_padding = Some(nana_ui_core::SurfacePadding::Panel);
-        style.radius = Some(nana_ui_core::RadiusTier::Md);
+        style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
+        style.set_radius(Some(nana_ui_core::RadiusTier::Md));
         style
     }
 }
@@ -633,7 +695,7 @@ mod tests {
                 .world()
                 .node_style(medium.stable_id())
                 .unwrap()
-                .foreground,
+                .foreground_role(),
             Some(SemanticColorRole::Text)
         );
         assert!(
@@ -641,7 +703,7 @@ mod tests {
                 .world()
                 .node_style(medium.stable_id())
                 .unwrap()
-                .border
+                .border_role()
                 .is_none()
         );
 
@@ -655,7 +717,7 @@ mod tests {
             )
             .unwrap();
         let style = context.world().node_style(small.stable_id()).unwrap();
-        assert_eq!(style.foreground, Some(SemanticColorRole::Muted));
+        assert_eq!(style.foreground_role(), Some(SemanticColorRole::Muted));
         assert_eq!(style.layout.font_size, Some(nana_ui_core::type_scale::HINT));
         assert_eq!(
             style.layout.font_weight,
@@ -693,7 +755,7 @@ mod tests {
             })
         ));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background, Some(SemanticColorRole::Selected));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Selected));
         assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
         assert_eq!(
             context.world().interaction(id),

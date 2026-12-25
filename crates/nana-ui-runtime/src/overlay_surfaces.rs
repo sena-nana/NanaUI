@@ -5,9 +5,51 @@ use nana_ui_core::{
 };
 
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, InteractionState, MutationQueue,
-    NodeKind, NodeStyle, StableNodeId, UiWorld, view_components::project_common,
+    AccessibilityRole, AccessibilityState, ComponentView, InteractionState, LayoutBox,
+    MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld, view_components::project_common,
 };
+
+/// Logical pixels reserved by the application for window chrome and tools.
+/// Shared by every surface the application pins into that reserved space.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PanelInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl PanelInsets {
+    /// Clamp reserved chrome into `viewport` in start/end order, including when
+    /// chrome consumes the entire viewport. Non-finite values read as zero.
+    #[doc(hidden)]
+    pub fn clamp_into(self, viewport: LayoutBox) -> Self {
+        let vw = positive(viewport.width);
+        let vh = positive(viewport.height);
+        let left = positive(self.left).min(vw);
+        let top = positive(self.top).min(vh);
+        Self {
+            top,
+            right: positive(self.right).min(vw - left),
+            bottom: positive(self.bottom).min(vh - top),
+            left,
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn positive(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+#[doc(hidden)]
+pub fn origin(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
 
 /// Open visual contract attached to a modal frame (`Dialog`, `ConfirmDialog`, `Drawer`).
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +75,9 @@ pub struct ModalFrameGeometry {
     pub title: crate::ComponentTextRegion,
     pub description: Option<crate::ComponentTextRegion>,
     pub body_text: Option<crate::ComponentTextRegion>,
+    /// The line box [`Self::body_text`] was measured with; `None` is the
+    /// engine's `normal`.
+    pub body_line_height: Option<nana_ui_core::LineHeightSpec>,
     pub background: [f32; 4],
     pub border: [f32; 4],
     pub elevation: crate::ComponentElevation,
@@ -68,14 +113,28 @@ impl ModalFrameGeometry {
     }
 }
 
-impl ModalFrameVisual {
-    /// Whether `visual` is the frame of a confirmation.
-    pub(crate) fn is_confirm(visual: &crate::WidgetVisualHandle) -> bool {
-        visual
-            .downcast_ref::<Self>()
-            .is_some_and(|frame| matches!(frame.kind, ModalSurfaceKind::Confirm(_)))
+/// The line box of a modal frame's own body text. A drawer keeps the
+/// engine's: it does not read the dialog recipe.
+fn modal_body_line_height(
+    kind: ModalSurfaceKind,
+    recipe: &nana_ui_core::DialogRecipe,
+) -> Option<nana_ui_core::LineHeightSpec> {
+    match kind {
+        ModalSurfaceKind::Drawer(_) => None,
+        _ => recipe.body_line_height,
     }
+}
 
+/// The space between a modal frame's own body text and its body slot.
+fn modal_body_gap(kind: ModalSurfaceKind, theme: &nana_ui_core::CompiledTheme) -> f32 {
+    match kind {
+        ModalSurfaceKind::Drawer(_) => None,
+        _ => theme.recipes().dialog().body_gap,
+    }
+    .unwrap_or(theme.spacing().md)
+}
+
+impl ModalFrameVisual {
     /// What the frame's slots lay out from: its kind, its slots and the
     /// metrics of its texts on `id`.
     pub(crate) fn layout_input(
@@ -103,7 +162,7 @@ impl ModalFrameVisual {
         style_model: nana_ui_core::StyleModelRef,
         theme: &nana_ui_core::CompiledTheme,
     ) -> Option<ModalFrameGeometry> {
-        let crate::world::content_parts::ModalFrameLayout {
+        let ModalFrameLayout {
             chrome,
             surface,
             title_content,
@@ -265,6 +324,7 @@ impl ModalFrameVisual {
                         None,
                     )
                 }),
+            body_line_height: modal_body_line_height(self.kind, recipe),
             background: style_model
                 .color(nana_ui_core::SemanticColorRole::Surface)
                 .as_rgba_array(),
@@ -388,35 +448,38 @@ impl ModalFrameVisual {
                 );
             }
         }
-        let mut emit_text = |slot: u64, region: &crate::ComponentTextRegion| {
-            output.push_tagged(
-                crate::WidgetNodeText {
-                    bounds: crate::NodeTextBounds::At(region.bounds),
-                    clip: crate::NodeTextClip::None,
-                    adopt: crate::NodeTextAdopt::WhenRich,
-                    style: Some(Box::new(crate::WidgetTextStyleOverride {
-                        color: region.color,
-                        font_size: region.font_size,
-                        font_weight: region.font_weight,
-                        horizontal_alignment: crate::TextHorizontalAlignment::Start,
-                        vertical_alignment: crate::TextVerticalAlignment::Top,
-                        ellipsis: true,
-                        wrap: true,
-                        line_height: Some(None),
-                        ..Default::default()
-                    })),
-                }
-                .or_own(slot, region.content.clone(), node_text),
-            );
-        };
+        let mut emit_text =
+            |slot: u64,
+             region: &crate::ComponentTextRegion,
+             line_height: Option<nana_ui_core::LineHeightSpec>| {
+                output.push_tagged(
+                    crate::WidgetNodeText {
+                        bounds: crate::NodeTextBounds::At(region.bounds),
+                        clip: crate::NodeTextClip::None,
+                        adopt: crate::NodeTextAdopt::WhenRich,
+                        style: Some(Box::new(crate::WidgetTextStyleOverride {
+                            color: region.color,
+                            font_size: region.font_size,
+                            font_weight: region.font_weight,
+                            horizontal_alignment: crate::TextHorizontalAlignment::Start,
+                            vertical_alignment: crate::TextVerticalAlignment::Top,
+                            ellipsis: true,
+                            wrap: true,
+                            line_height: Some(line_height),
+                            ..Default::default()
+                        })),
+                    }
+                    .or_own(slot, region.content.clone(), node_text),
+                );
+            };
         if !geometry.title.content.is_empty() {
-            emit_text(12, &geometry.title);
+            emit_text(12, &geometry.title, None);
         }
         if let Some(description) = &geometry.description {
-            emit_text(13, description);
+            emit_text(13, description, None);
         }
         if let Some(body_text) = &geometry.body_text {
-            emit_text(14, body_text);
+            emit_text(14, body_text, geometry.body_line_height);
         }
         output
     }
@@ -479,7 +542,367 @@ impl crate::WidgetVisual for ModalFrameVisual {
     }
 
     fn role(&self) -> crate::VisualRole {
-        crate::VisualRole::MODAL_FRAME.union(crate::VisualRole::OWNS_INTRINSIC_TEXT)
+        crate::VisualRole::MODAL_FRAME
+            .union(crate::VisualRole::OWNS_INTRINSIC_TEXT)
+            .union(crate::VisualRole::HAS_OVERLAY_SLOTS)
+            .union(
+                crate::VisualRole::DESCENDANT_ACTION_EFFECT
+                    .when(matches!(self.kind, ModalSurfaceKind::Confirm(_))),
+            )
+    }
+
+    fn layout_theme_invalidation_mask(&self) -> nana_ui_core::ThemeDependencyMask {
+        nana_ui_core::ThemeDependencyMask::RECIPE_DIALOG
+    }
+
+    fn modal_layout_input(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<crate::ModalLayoutInput> {
+        Some(self.layout_input(id, world))
+    }
+
+    fn modal_motion(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<(nana_ui_core::DialogMotion, bool)> {
+        match self.kind {
+            ModalSurfaceKind::Drawer(_) => Some((nana_ui_core::DialogMotion::DEFAULT, false)),
+            _ => Some((world.node_theme(id).recipes().dialog().motion, true)),
+        }
+    }
+
+    fn surface_bounds_override(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> Option<crate::LayoutBox> {
+        world
+            .modal_frame_geometry(id)
+            .map(|geometry| geometry.surface)
+    }
+
+    fn descendant_clip_rects(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        child: StableNodeId,
+    ) -> Option<(Option<crate::LayoutBox>, Option<crate::LayoutBox>)> {
+        let geometry = world.modal_frame_geometry(id)?;
+        let child_clip = (self.slots.body == Some(child)).then_some(geometry.body);
+        Some((Some(geometry.surface), child_clip))
+    }
+
+    fn descendant_action_effect(
+        &self,
+        world: &UiWorld,
+        descendant: StableNodeId,
+    ) -> Option<(bool, bool, bool)> {
+        if !matches!(self.kind, ModalSurfaceKind::Confirm(_)) {
+            return None;
+        }
+        let close = self
+            .slots
+            .close_action
+            .is_some_and(|root| world.is_descendant_or_self(descendant, root));
+        let action = self
+            .slots
+            .actions
+            .iter()
+            .copied()
+            .find(|root| world.is_descendant_or_self(descendant, *root));
+        (close || action.is_some()).then_some((
+            self.busy,
+            self.danger,
+            action == self.slots.actions.last().copied(),
+        ))
+    }
+
+    fn place_overlay_slots(
+        &self,
+        id: StableNodeId,
+        origin: [f32; 2],
+        size: [f32; 2],
+        placer: &mut dyn crate::widget_visual::OverlaySlotPlacer,
+    ) -> Result<bool, crate::UiWorldError> {
+        let modal = self.layout_input(id, placer.world());
+        let (recipe, hairline, body_gap_spacing, action_height) = {
+            let node_theme = placer.world().node_theme(id);
+            (
+                *node_theme.recipes().dialog(),
+                node_theme.border().hairline,
+                modal_body_gap(modal.kind, node_theme),
+                ControlSize::Medium.height_in(node_theme.metrics()),
+            )
+        };
+        let measure = |title: crate::TextMetrics, node_theme: &nana_ui_core::CompiledTheme| {
+            ModalChrome::measure_in(
+                modal.kind,
+                title,
+                modal.description,
+                &modal.slots,
+                &recipe,
+                hairline,
+                node_theme,
+            )
+        };
+        let root = crate::LayoutBox {
+            x: origin[0],
+            y: origin[1],
+            width: size[0],
+            height: size[1],
+        };
+        let title_content = match modal.slots.title_content {
+            Some(slot_id) if !placer.omits_box(slot_id)? => {
+                let provisional = modal_surface_bounds(root, modal.kind, None, &recipe);
+                let width = measure(modal.title, placer.world().node_theme(id))
+                    .text_width(provisional, root);
+                let measured = placer.measure_slot(
+                    slot_id,
+                    [width, provisional.height],
+                    Some(nana_ui_core::FlexDirection::Row),
+                )?;
+                Some((slot_id, measured[1].min(provisional.height)))
+            }
+            _ => None,
+        };
+        let chrome = measure(
+            title_content.map_or(modal.title, |(_, height)| crate::TextMetrics {
+                width: 0.0,
+                height,
+                ascent: None,
+            }),
+            placer.world().node_theme(id),
+        );
+        let body_copy = modal.body_text.map_or(0.0, |metrics| metrics.height);
+        let body_slot_id = match modal.slots.body {
+            Some(slot_id) if placer.has_slot(slot_id)? && !placer.omits_box(slot_id)? => {
+                Some(slot_id)
+            }
+            _ => None,
+        };
+        let mut body_gap = if body_copy > 0.0 && body_slot_id.is_some() {
+            body_gap_spacing
+        } else {
+            0.0
+        };
+        let surface = match modal.kind {
+            ModalSurfaceKind::Dialog(_) | ModalSurfaceKind::Confirm(_) => {
+                let provisional = modal_surface_bounds(root, modal.kind, None, &recipe);
+                let body_available = [
+                    (provisional.width - chrome.body_x * 2.0).max(0.0),
+                    (provisional.height
+                        - chrome.header_height
+                        - chrome.body_pad_top
+                        - chrome.body_pad_bottom
+                        - chrome.footer_height
+                        - body_copy
+                        - body_gap)
+                        .max(0.0),
+                ];
+                let body_slot = match body_slot_id {
+                    Some(slot_id) => placer.measure_slot(
+                        slot_id,
+                        body_available,
+                        Some(nana_ui_core::FlexDirection::Column),
+                    )?[1]
+                        .min(body_available[1]),
+                    None => 0.0,
+                };
+                if body_slot <= 0.0 {
+                    body_gap = 0.0;
+                }
+                modal_surface_bounds(
+                    root,
+                    modal.kind,
+                    Some(chrome.chrome_height(body_copy + body_gap + body_slot)),
+                    &recipe,
+                )
+            }
+            _ => modal_surface_bounds(root, modal.kind, None, &recipe),
+        };
+        let body = chrome.body_box(surface);
+        let slot_y = body.y
+            + if body_copy > 0.0 {
+                body_copy + body_gap
+            } else {
+                0.0
+            };
+        let slot_height = (body.y + body.height - slot_y).max(0.0);
+        if let Some(slot_id) = modal.slots.body
+            && placer.has_slot(slot_id)?
+        {
+            placer.place_slot(
+                slot_id,
+                [body.x, slot_y],
+                [body.width, slot_height],
+                [body.width, slot_height],
+            )?;
+        }
+        if let Some((slot_id, height)) = title_content {
+            let (x, y) = chrome.title_origin(surface);
+            let width = chrome.text_width(surface, root);
+            placer.place_slot(slot_id, [x, y], [width, height], [width, height])?;
+        }
+        for (slot_id, square) in [
+            (modal.slots.title_icon, chrome.icon_box(surface)),
+            (modal.slots.close_action, chrome.close_box(surface)),
+        ] {
+            let (Some(slot_id), Some(square)) = (slot_id, square) else {
+                continue;
+            };
+            if !placer.has_slot(slot_id)? {
+                continue;
+            }
+            placer.place_slot(
+                slot_id,
+                [square.x, square.y],
+                [square.width, square.height],
+                [square.width, square.height],
+            )?;
+        }
+        let footer = chrome.footer_box(surface);
+        let action_y = chrome.action_y(surface);
+        let mut action_right = footer.x + footer.width;
+        let mut actions = Vec::new();
+        for slot_id in modal.slots.actions.iter().rev().copied() {
+            if placer.has_slot(slot_id)? {
+                actions.push(slot_id);
+            }
+        }
+        for slot_id in actions {
+            let measured = placer.measure_slot(
+                slot_id,
+                [footer.width, action_height],
+                Some(nana_ui_core::FlexDirection::Row),
+            )?;
+            let action_size = [
+                measured[0].min(footer.width),
+                measured[1].min(action_height),
+            ];
+            action_right -= action_size[0];
+            placer.place_slot(
+                slot_id,
+                [action_right, action_y],
+                action_size,
+                [footer.width, chrome.footer_height],
+            )?;
+            action_right -= chrome.action_gap;
+        }
+        if let Some(slot_id) = modal.slots.footer
+            && placer.has_slot(slot_id)?
+        {
+            let width = (action_right - footer.x).max(0.0);
+            placer.place_slot(
+                slot_id,
+                [footer.x, footer.y],
+                [width, footer.height],
+                [width, footer.height],
+            )?;
+        }
+        Ok(true)
+    }
+
+    fn shape_intrinsic_text(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+        style: &crate::ComputedStyle,
+        layout_pass: bool,
+        shaper: &mut dyn FnMut(
+            &crate::TextContent,
+            &crate::ComputedStyle,
+            crate::TextShapeConstraints,
+        ) -> Result<crate::TextMetrics, crate::UiWorldError>,
+    ) -> Result<Option<Box<dyn FnOnce(&mut UiWorld, bool) -> bool>>, crate::UiWorldError> {
+        let (max_width, body_width) = if layout_pass {
+            let Some(root) = world.component_layout_box(id) else {
+                return Ok(None);
+            };
+            let parts = world.modal_text_parts(id, root);
+            let width = |kind| {
+                crate::layout_engine::parts::part_bounds(&parts, kind).map(|part| part.width)
+            };
+            let Some(wrap_width) = width(crate::LayoutPartKind::Header) else {
+                return Ok(None);
+            };
+            let body_width = width(crate::LayoutPartKind::Note).unwrap_or(wrap_width);
+            (Some(wrap_width), Some(body_width))
+        } else {
+            (None, None)
+        };
+        let node_theme = world.node_theme(id);
+        let recipe = node_theme.recipes().dialog();
+        let typography = node_theme.typography();
+        let constraints = crate::TextShapeConstraints {
+            max_width,
+            wrap: max_width.is_some(),
+            shaping: crate::TextShaping::Auto,
+            ..Default::default()
+        };
+        let body_constraints = crate::TextShapeConstraints {
+            max_width: body_width,
+            wrap: body_width.is_some(),
+            ..constraints
+        };
+        let title_type = modal_title_type(self.kind, recipe, typography);
+        let mut title_style = style.clone();
+        title_style.font_size = title_type.size;
+        if let Some(weight) = title_type.weight {
+            title_style.font_weight = Some(weight);
+        }
+        title_style.line_height = None;
+        let mut description_style = style.clone();
+        description_style.font_size = typography.meta;
+        description_style.font_weight = None;
+        description_style.line_height = None;
+        let mut body_style = style.clone();
+        body_style.font_size = typography.body;
+        body_style.font_weight = None;
+        body_style.line_height = modal_body_line_height(self.kind, recipe);
+        let title = shaper(
+            &crate::TextContent {
+                value: self.title.to_string().into(),
+            },
+            &title_style,
+            constraints,
+        )?;
+        let description = match self.description.as_ref() {
+            Some(value) => Some(shaper(
+                &crate::TextContent {
+                    value: value.to_string().into(),
+                },
+                &description_style,
+                constraints,
+            )?),
+            None => None,
+        };
+        let body = match self.body_text.as_ref() {
+            Some(value) => Some(shaper(
+                &crate::TextContent {
+                    value: value.to_string().into(),
+                },
+                &body_style,
+                body_constraints,
+            )?),
+            None => None,
+        };
+        let intrinsic = crate::components::ModalTextPresentation {
+            title,
+            description,
+            body,
+        };
+        if world.nodes().modal_text(id) == Some(&intrinsic) {
+            return Ok(None);
+        }
+        Ok(Some(Box::new(
+            move |world: &mut UiWorld, is_layout_pass| {
+                world.apply_modal_text_presentation(id, intrinsic, is_layout_pass);
+                is_layout_pass
+            },
+        )))
     }
 
     fn text_visual_key(&self) -> Option<(std::any::TypeId, u64)> {
@@ -510,7 +933,6 @@ impl crate::WidgetVisual for ModalFrameVisual {
         bounds: crate::LayoutBox,
         _content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         Some(world.modal_text_parts(id, bounds))
     }
@@ -1344,7 +1766,7 @@ pub(crate) fn project_modal(
     );
 }
 
-pub(crate) fn modal_root_style() -> NodeStyle {
+pub fn modal_root_style() -> NodeStyle {
     NodeStyle {
         layout: Arc::new(LayoutStyle {
             position: PositionSpec::Fixed,
@@ -1362,7 +1784,7 @@ pub(crate) fn modal_root_style() -> NodeStyle {
 }
 
 pub(crate) const DRAWER_WIDTH: f32 = 360.0;
-pub(crate) const MODAL_PAD_X: f32 = nana_ui_core::space::XXXL;
+pub const MODAL_PAD_X: f32 = nana_ui_core::space::XXXL;
 #[cfg(test)]
 pub(crate) const MODAL_ACTION_HEIGHT: f32 = ControlSize::Medium.height_in(nana_ui_core::UI_METRICS);
 
@@ -1679,7 +2101,7 @@ pub(crate) fn drawer_width(viewport_width: f32) -> f32 {
 /// card stays inside it.
 ///
 /// [`DialogRecipe`]: nana_ui_core::DialogRecipe
-pub(crate) fn modal_surface_bounds(
+pub fn modal_surface_bounds(
     bounds: crate::LayoutBox,
     kind: ModalSurfaceKind,
     intrinsic_height: Option<f32>,
@@ -1740,6 +2162,154 @@ pub(crate) fn modal_surface_bounds(
     }
 }
 
+/// Where a modal frame's chrome puts things in its box: the chrome measured
+/// from its shaped title (or the title content slot standing in for it),
+/// description and body, and the card it sizes (#384).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModalFrameLayout {
+    pub chrome: ModalChrome,
+    pub surface: crate::LayoutBox,
+    pub presentation: crate::components::ModalTextPresentation,
+    /// The title content slot's box, when one lays out in the title's place.
+    pub title_content: Option<crate::LayoutBox>,
+}
+
+impl UiWorld {
+    /// [`ModalFrameLayout`] for modal frame `id` laid out in `bounds`.
+    pub(crate) fn modal_frame_layout(
+        &self,
+        id: StableNodeId,
+        bounds: crate::LayoutBox,
+    ) -> Option<ModalFrameLayout> {
+        let visual = self.widget_visual_as::<ModalFrameVisual>(id)?;
+        let kind = visual.kind;
+        let slots = &visual.slots;
+        let mut presentation = self.nodes().modal_text(id).copied().unwrap_or_default();
+        let title_content = slots
+            .title_content
+            .filter(|slot| {
+                !self
+                    .node_style(*slot)
+                    .is_some_and(|style| style.layout.omits_box())
+            })
+            .and_then(|slot| self.component_layout_box(slot));
+        if let Some(content) = title_content {
+            presentation.title = crate::TextMetrics {
+                width: content.width,
+                height: content.height,
+                ascent: None,
+            };
+        }
+        let node_theme = self.node_theme(id);
+        let recipe = node_theme.recipes().dialog();
+        let chrome = ModalChrome::measure_in(
+            kind,
+            presentation.title,
+            presentation.description,
+            slots,
+            recipe,
+            node_theme.border().hairline,
+            node_theme,
+        );
+        let body_copy = presentation.body.map_or(0.0, |metrics| metrics.height);
+        let body_slot = slots
+            .body
+            .and_then(|id| self.component_layout_box(id))
+            .map_or(0.0, |region| region.height);
+        let body_gap = if body_copy > 0.0 && body_slot > 0.0 {
+            modal_body_gap(kind, node_theme)
+        } else {
+            0.0
+        };
+        let surface = modal_surface_bounds(
+            bounds,
+            kind,
+            Some(chrome.chrome_height(body_copy + body_gap + body_slot)),
+            recipe,
+        );
+        Some(ModalFrameLayout {
+            chrome,
+            surface,
+            presentation,
+            title_content,
+        })
+    }
+
+    pub(crate) fn modal_text_metrics(
+        &self,
+        id: StableNodeId,
+    ) -> crate::components::ModalTextPresentation {
+        self.nodes().modal_text(id).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn modal_text_parts(
+        &self,
+        id: StableNodeId,
+        bounds: crate::LayoutBox,
+    ) -> crate::layout_engine::parts::ContentParts {
+        let Some(visual) = self.widget_visual_as::<ModalFrameVisual>(id) else {
+            return crate::layout_engine::parts::NO_CONTENT_PARTS;
+        };
+        let description = &visual.description;
+        let body_text = &visual.body_text;
+        let Some(frame) = self.modal_frame_layout(id, bounds) else {
+            return crate::layout_engine::parts::NO_CONTENT_PARTS;
+        };
+        let width = frame.chrome.text_width(frame.surface, bounds);
+        let (x, y) = frame.chrome.title_origin(frame.surface);
+        let title = frame.presentation.title.height;
+        let body = frame.chrome.body_box(frame.surface);
+        let part = |kind, bounds| Some(crate::LayoutPart::new(kind, bounds));
+        crate::layout_engine::parts::content_parts([
+            part(
+                crate::LayoutPartKind::Header,
+                crate::LayoutBox {
+                    x,
+                    y,
+                    width,
+                    height: title,
+                },
+            ),
+            description.as_ref().and_then(|_| {
+                part(
+                    crate::LayoutPartKind::Detail,
+                    crate::LayoutBox {
+                        x,
+                        y: y + title + self.node_theme(id).spacing().xs,
+                        width,
+                        height: frame.presentation.description.unwrap_or_default().height,
+                    },
+                )
+            }),
+            body_text.as_ref().and_then(|_| {
+                part(
+                    crate::LayoutPartKind::Note,
+                    crate::LayoutBox {
+                        height: frame.presentation.body.map_or(0.0, |copy| {
+                            if copy.height > body.height + 0.5 {
+                                body.height
+                            } else {
+                                copy.height
+                            }
+                        }),
+                        ..body
+                    },
+                )
+            }),
+        ])
+    }
+
+    /// Page-space geometry of a [`ModalFrameVisual`] node, matching extraction.
+    pub fn modal_frame_geometry(&self, id: StableNodeId) -> Option<ModalFrameGeometry> {
+        self.query_visual_geometry::<ModalFrameVisual, _>(id, true, None, false, |visual, style| {
+            let style = style?;
+            let bounds = self.component_layout_box(id)?;
+            let style_model = self.node_style_model(id);
+            visual.geometry_for(id, self, bounds, style, style_model, self.node_theme(id))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1779,7 +2349,8 @@ mod tests {
                 width: constraints
                     .max_width
                     .map_or(natural_width, |width| natural_width.min(width)),
-                height: count.div_ceil(columns) as f32 * style.font_size * 1.2,
+                height: count.div_ceil(columns) as f32
+                    * nana_ui_core::text_line_box_height_px(style.font_size, style.line_height),
                 ascent: None,
             }
         }
@@ -2333,7 +2904,7 @@ mod tests {
         let close = cx
             .create_detached_component(
                 document,
-                crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+                crate::IconButton::new(crate::Icons::Close, "Close"),
             )
             .unwrap();
         cx.set_modal_slots(
@@ -2414,6 +2985,61 @@ mod tests {
         assert_eq!(title.color, Some(danger.into()));
     }
 
+    /// A registered but hidden body slot contributes no gap while the card is
+    /// measured, matching the drawn geometry. Otherwise the centred card is
+    /// sized taller in placement than in paint and its lead icon rides high.
+    #[test]
+    fn a_hidden_body_slot_keeps_the_title_icon_centred_on_the_header_row() {
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        cx.set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_dialog(
+            nana_ui_core::DialogRecipe {
+                align: nana_ui_core::DialogAlign::Center,
+                ..nana_ui_core::DialogRecipe::DEFAULT
+            },
+        ))
+        .unwrap();
+        let dialog = cx
+            .create_component(document, ConfirmDialog::new("", ""))
+            .unwrap();
+        let icon = cx
+            .create_detached_component(document, crate::Stack::column(0.0))
+            .unwrap()
+            .stable_id();
+        let body = cx
+            .create_detached_component(
+                document,
+                crate::Stack::column(0.0).height(LengthSpec::Px(40.0)),
+            )
+            .unwrap();
+        cx.update_component(body, |stack, _| stack.layout_mut().hidden = true)
+            .unwrap();
+        cx.set_modal_slots(
+            dialog,
+            ModalSlots {
+                title_icon: Some(icon),
+                body: Some(body.stable_id()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        shaped_layout(&mut cx, document, 800.0, 600.0);
+        cx.update_component(dialog, |dialog, _| {
+            dialog.title = Arc::from("Skip the guide?");
+            dialog.message = Arc::from("Reopen it later from Settings.");
+        })
+        .unwrap();
+        shaped_layout(&mut cx, document, 800.0, 600.0);
+
+        let ModalFrameGeometry { title, .. } = modal_geometry(&cx, dialog.stable_id());
+        let icon_box = cx.world().canonical_layout_box(icon).unwrap();
+        let title_middle = title.bounds.y + title.bounds.height / 2.0;
+        assert!(
+            (icon_box.y + icon_box.height / 2.0 - title_middle).abs() < 0.01,
+            "hidden body slot moved the title icon: {icon_box:?} against {title:?}"
+        );
+    }
+
     /// A title content slot takes the title text's place in the header
     /// row: after the icon and before the close button, as wide as the
     /// title may run, centred in the row and as tall as it lays out. The
@@ -2434,7 +3060,7 @@ mod tests {
         let close = cx
             .create_detached_component(
                 document,
-                crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+                crate::IconButton::new(crate::Icons::Close, "Close"),
             )
             .unwrap()
             .stable_id();
@@ -2888,6 +3514,57 @@ mod tests {
 
         let ModalFrameGeometry { surface_paint, .. } = modal_geometry(&cx, plain.stable_id());
         assert!(surface_paint.is_none(), "the theme's card");
+    }
+
+    /// The recipe's body line height sizes the message's lines and its body
+    /// gap stands between the message and the slot, and the card grows by
+    /// exactly what they add. Left out, both are what dialogs always had.
+    #[test]
+    fn the_recipe_spaces_a_confirmations_message() {
+        use nana_ui_core::{DialogRecipe, LineHeightSpec};
+        let measure = |body_line_height, body_gap| {
+            let mut cx = AppContext::new();
+            let document = DocumentId::new(1).unwrap();
+            cx.set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_dialog(
+                DialogRecipe {
+                    body_line_height,
+                    body_gap,
+                    ..DialogRecipe::DEFAULT
+                },
+            ))
+            .unwrap();
+            let slot = cx
+                .create_detached_component(document, Button::new("slot"))
+                .unwrap();
+            let confirm = cx
+                .create_component(
+                    document,
+                    ConfirmDialog::new("Delete take", "This cannot be undone.")
+                        .body(slot.stable_id()),
+                )
+                .unwrap();
+            cx.assemble_confirm_dialog(confirm).unwrap();
+            shaped_layout(&mut cx, document, 800.0, 600.0);
+            let geometry = modal_geometry(&cx, confirm.stable_id());
+            let message = geometry.body_text.expect("message").bounds;
+            let slot = cx.world().layout_box(slot.stable_id()).unwrap();
+            (
+                message.height,
+                slot.y - (message.y + message.height),
+                geometry.surface.height,
+                geometry.body_line_height,
+            )
+        };
+        let (line, gap, card, height) = measure(None, None);
+        assert_eq!(height, None);
+        assert!((gap - nana_ui_core::theme::space::MD).abs() < 0.01, "{gap}");
+        let spec = Some(LineHeightSpec::Absolute(24.0));
+        let (tall_line, wide_gap, tall_card, height) = measure(spec, Some(12.0));
+        assert_eq!(height, spec, "painted as measured");
+        assert!((tall_line - 24.0).abs() < 0.01, "{tall_line}");
+        assert!((wide_gap - 12.0).abs() < 0.01, "{wide_gap}");
+        let grown = tall_line - line + wide_gap - gap;
+        assert!((tall_card - card - grown).abs() < 0.01);
     }
 
     /// A title held to the tab wraps at the tab, but the message still runs
@@ -3548,7 +4225,7 @@ mod tests {
             let close = has_close.then(|| {
                 cx.create_detached_component(
                     document,
-                    crate::IconButton::new(nana_ui_core::Icon::Close, "Close"),
+                    crate::IconButton::new(crate::Icons::Close, "Close"),
                 )
                 .unwrap()
             });

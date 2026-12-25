@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -46,6 +46,10 @@ impl ListItemAssembled {
 pub struct ListItem {
     pub label: String,
     pub content: Option<Arc<crate::InlineContent>>,
+    /// Spoken in place of [`Self::label`] when the two must differ, such as
+    /// rows that only their place on screen tells apart. Empty keeps the
+    /// visible label. [`Self::note`] and [`Self::detail`] still follow it.
+    pub accessible_name: String,
     /// 紧跟主文本的次要文字（如译名后的原文）：非空且未挂 content 槽时，
     /// 在主文本之后渲染为与 detail 同字号、同取色的文本区，不改变行高。
     /// 放不下时先让给主文本与 detail，宽度不够就不画；无障碍名照样带上。
@@ -90,7 +94,8 @@ pub struct ListItem {
     pub tools_presence: RowToolsPresence,
     /// Extra hidden tools child owned by a wrapper (e.g. `SidebarRow`) so a
     /// yielded tools node is not mistaken for a custom body child.
-    pub(crate) ignored_trailing_tool: Option<StableNodeId>,
+    #[doc(hidden)]
+    pub ignored_trailing_tool: Option<StableNodeId>,
     /// Shown after the pointer rests on the row (not on its slots), like an
     /// [`IconButton`]'s. A [`Self::read_only`] row with one still takes the
     /// pointer for it, without a hover look, focus or activation; a disabled
@@ -211,6 +216,99 @@ impl ListItemVisual {
     }
 }
 
+#[cfg(test)]
+impl ListItemVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
+    }
+}
+
+struct RowTextMetrics {
+    label_width: f32,
+    note: Option<crate::layout_engine::Size>,
+    detail: Option<crate::layout_engine::Size>,
+    note_gap: f32,
+    detail_gap: f32,
+    min_secondary_width: f32,
+}
+
+/// A row gives the label priority, reserves readable detail, then admits a
+/// note if it fits. The common Flex solve owns allocation and placement.
+fn list_text_parts(
+    bounds: crate::LayoutBox,
+    metrics: RowTextMetrics,
+    reverse: bool,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::Size;
+    use crate::layout_engine::parts::{
+        FlexPart, content_parts, flex_parts, priority_secondary_width,
+    };
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let detail = metrics.detail.map(|size| {
+        Size::new(
+            priority_secondary_width(
+                bounds.width,
+                metrics.label_width,
+                size.width,
+                metrics.detail_gap,
+                metrics.min_secondary_width,
+            ),
+            size.height,
+        )
+    });
+    let detail_gap = detail.map_or(0.0, |size| {
+        metrics.detail_gap.min((bounds.width - size.width).max(0.0))
+    });
+    let label_room = (bounds.width - detail.map_or(0.0, |size| size.width) - detail_gap).max(0.0);
+    let note = metrics.note.filter(|size| {
+        label_room - metrics.label_width.min(label_room) - metrics.note_gap
+            >= size.width.min(metrics.min_secondary_width)
+    });
+    let mut label = FlexPart::new(
+        LayoutPartKind::TextContent,
+        Size::new(
+            if note.is_some() {
+                metrics.label_width.min(label_room)
+            } else {
+                0.0
+            },
+            bounds.height,
+        ),
+    );
+    label.align = AlignSpec::Stretch;
+    label.grow = if note.is_some() { 0.0 } else { 1.0 };
+    label.gap_after = if note.is_some() {
+        metrics.note_gap
+    } else {
+        detail_gap
+    };
+    let note = note.map(|size| {
+        let mut part = FlexPart::new(LayoutPartKind::Note, size);
+        part.shrink = 1.0;
+        part
+    });
+    let spacer = note.map(|_| {
+        let mut part = FlexPart::new(LayoutPartKind::ComponentContent, Size::default());
+        part.grow = 1.0;
+        part.gap_after = detail_gap;
+        part
+    });
+    let solved = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        reverse,
+        [
+            Some(label),
+            note,
+            spacer,
+            detail.map(|size| FlexPart::new(LayoutPartKind::Detail, size)),
+        ],
+    );
+    content_parts([solved[0], solved[1], solved[3]])
+}
+
 impl crate::WidgetVisual for ListItemVisual {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -222,6 +320,10 @@ impl crate::WidgetVisual for ListItemVisual {
 
     fn role(&self) -> crate::VisualRole {
         crate::VisualRole::TEXT_HOST
+    }
+
+    fn lone_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {
+        Self::lone_trailing_slots(self)
     }
 
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
@@ -277,7 +379,6 @@ impl crate::WidgetVisual for ListItemVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         if self.content.is_some() {
             return Some(crate::layout_engine::parts::NO_CONTENT_PARTS);
@@ -285,13 +386,6 @@ impl crate::WidgetVisual for ListItemVisual {
         let style = world.computed_style(id)?;
         let reverse = style.direction == nana_ui_core::DirSpec::Rtl;
         let gap = world.flex_row_main_gap(id, content.width, content.height);
-        let slot_box = |slot: StableNodeId| {
-            if own_frame {
-                world.layout_box_from(id, slot)
-            } else {
-                world.component_layout_box(slot)
-            }
-        };
         let mut left = content.x;
         let mut right = content.x + content.width;
         for (slot, start) in [(self.leading, true), (self.trailing, false)] {
@@ -302,7 +396,7 @@ impl crate::WidgetVisual for ListItemVisual {
             }) else {
                 continue;
             };
-            let Some(bounds) = slot_box(slot) else {
+            let Some(bounds) = world.layout_box_from(id, slot) else {
                 continue;
             };
             if start != reverse {
@@ -337,9 +431,9 @@ impl crate::WidgetVisual for ListItemVisual {
                 )
             })
         };
-        Some(crate::layout_engine::parts::list_text_parts(
+        Some(list_text_parts(
             bounds,
-            crate::layout_engine::parts::RowTextMetrics {
+            RowTextMetrics {
                 label_width: measure.width(
                     world.text(id).unwrap_or_default(),
                     style.font_size,
@@ -371,7 +465,16 @@ impl crate::WidgetVisual for ListItemVisual {
             .and_then(|slot| ctx.slot_box(slot))
             .or_else(|| part(crate::LayoutPartKind::TextContent))
             .unwrap_or(ctx.content);
-        let mut out = crate::WidgetPaintOutput::default();
+        let mut out = crate::WidgetPaintOutput {
+            root_surface: ctx
+                .contrast_edge()
+                .map(|(color, width)| crate::WidgetRootSurface {
+                    border_color: Some(Some(color)),
+                    border_width: Some(width),
+                    ..Default::default()
+                }),
+            ..Default::default()
+        };
         out.push(
             crate::NODE_TEXT_SLOT,
             crate::WidgetPaintOp::NodeText(crate::WidgetNodeText::at(text_box)),
@@ -456,12 +559,6 @@ static LIST_ITEM_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::Lazy
     layout.text_overflow_ellipsis = true;
     NodeStyle {
         layout: Arc::new(layout),
-        background: None,
-        shape: Some(nana_ui_core::ShapeRole::ListItem),
-        control_height: Some(nana_ui_core::ControlHeight::Min(
-            nana_ui_core::ControlSize::Large,
-        )),
-        control_padding_x: Some(nana_ui_core::ControlPadding::ListItem),
         interaction: crate::InteractionStyle {
             selected: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Selected),
@@ -497,6 +594,11 @@ static LIST_ITEM_DEFAULT_STYLE: std::sync::LazyLock<NodeStyle> = std::sync::Lazy
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_shape(Some(nana_ui_core::ShapeRole::ListItem))
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(
+        nana_ui_core::ControlSize::Large,
+    )))
+    .with_control_padding_x(Some(nana_ui_core::ControlPadding::ListItem))
 });
 
 impl ListItem {
@@ -536,6 +638,7 @@ impl ListItem {
         Self {
             label: label.into(),
             content: None,
+            accessible_name: String::new(),
             note: String::new(),
             detail: String::new(),
             selected: false,
@@ -574,6 +677,12 @@ impl ListItem {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// See [`Self::accessible_name`](field@Self::accessible_name).
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        self.accessible_name = name.into();
         self
     }
 
@@ -658,8 +767,9 @@ impl ListItem {
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
         // The step, not the pixels: the installed metrics decide the box.
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         let layout = Arc::make_mut(&mut self.style.layout);
         layout.font_size = Some(size.text_size());
         layout.theme.control_typography(size);
@@ -696,7 +806,7 @@ impl ListItem {
     pub(crate) fn first_line_band(&self) -> nana_ui_core::ThemeExpr {
         let size = self
             .style
-            .control_height
+            .control_height_step()
             .map_or(self.size, nana_ui_core::ControlHeight::size);
         nana_ui_core::ThemeToken::Control(size).into()
     }
@@ -906,9 +1016,9 @@ impl ListItem {
             interaction.selected_pressed = interaction.selected;
         }
         let inset = style
-            .control_padding_x
+            .control_padding_x_step()
             .map(|padding| padding.resolve(metrics));
-        let padded_y = style.control_padding_y.is_some();
+        let padded_y = style.control_padding_y_step().is_some();
         let layout = Arc::make_mut(&mut style.layout);
         layout.justify_content = if self.visible_trailing().is_some() && !has_body {
             if self.slots.leading.is_some() {
@@ -1036,7 +1146,7 @@ fn assemble_list_item(
 }
 
 /// The key a row hears the pointer and keyboard focus under for its tools.
-pub(crate) const ROW_TOOLS_LISTENER: &str = "nana::row-tools";
+pub const ROW_TOOLS_LISTENER: &str = "nana::row-tools";
 
 /// [`ListItem`]'s upkeep: a row whose trailing slot holds tools hears the
 /// pointer and keyboard focus inside it, and shows the tools while either
@@ -1085,7 +1195,6 @@ impl ComponentView for ListItem {
         tooltip: Some(|item| item.shown_tooltip().cloned()),
         lifecycle: Some(reveal_list_item_tools),
         activation: Some(crate::AppContext::activate_list_item),
-        pointer: Some(&crate::list_selection::LIST_ITEM_POINTER),
         slot_assembler: Some(assemble_list_item),
         assembler: Some(assemble_list_item),
         slot_projector: Some(Self::project_with_slots),
@@ -1179,10 +1288,11 @@ impl ListItem {
             && !has_detail_part
         {
             if world.widget_visual_as::<ListItemVisual>(id) != Some(&ListItemVisual::default()) {
-                mutations.set_widget_visual_handle(
-                    id,
-                    Some(crate::store::EMPTY_LIST_ITEM_VISUAL.clone()),
-                );
+                static EMPTY_LIST_ITEM_VISUAL: std::sync::LazyLock<crate::WidgetVisualHandle> =
+                    std::sync::LazyLock::new(|| {
+                        crate::WidgetVisualHandle::new(ListItemVisual::default())
+                    });
+                mutations.set_widget_visual_handle(id, Some(EMPTY_LIST_ITEM_VISUAL.clone()));
             }
         } else {
             let visual = ListItemVisual {
@@ -1197,17 +1307,25 @@ impl ListItem {
             }
         }
         // A note that does not fit is not drawn, but it is still said.
-        let inline_a11y =
-            draws_parts && self.content.is_some() && self.note.is_empty() && self.detail.is_empty();
+        let named = !self.accessible_name.is_empty();
+        let inline_a11y = !named
+            && draws_parts
+            && self.content.is_some()
+            && self.note.is_empty()
+            && self.detail.is_empty();
         let label_arc = if inline_a11y {
             None
-        } else if shares_plain_label {
+        } else if shares_plain_label && !named {
             Some(match world.accessible_label_arc(id) {
                 Some(current) if *current == *self.label => current,
                 _ => shared_label(&mut shared, self.label.as_str()),
             })
         } else {
-            let mut accessible = self.label.clone();
+            let mut accessible = if named {
+                self.accessible_name.clone()
+            } else {
+                self.label.clone()
+            };
             if exposes_secondary && !self.note.is_empty() {
                 accessible.push(' ');
                 accessible.push_str(&self.note);

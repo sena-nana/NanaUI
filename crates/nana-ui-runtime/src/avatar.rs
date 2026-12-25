@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use nana_ui_core::{ContentFit, ImageSampling, LengthSpec, OverflowSpec, SemanticColorRole};
 
-use crate::gpu_slots::{HOST_TEXTURE_RENDERER, TextureSlotName};
+use crate::gpu_slots::TextureSlotName;
 use crate::view_components::project_common;
 use crate::{
-    AccessibilityRole, AccessibilityState, ComponentView, CustomRenderNode, InteractionState,
-    MutationQueue, NodeKind, NodeStyle, StableNodeId, UiWorld,
+    AccessibilityRole, AccessibilityState, ComponentView, HostTextureNode, InteractionState,
+    MutationQueue, NodeKind, NodeStyle, SceneGpuNode, StableNodeId, UiWorld,
 };
 
 /// Default edge length when the host does not declare a size.
@@ -84,26 +84,26 @@ impl Avatar {
         self
     }
 
-    pub fn custom_render(&self) -> Option<CustomRenderNode> {
+    pub fn custom_render(&self) -> Option<SceneGpuNode> {
         if self.resource.is_empty() {
             return None;
         }
-        Some(
-            CustomRenderNode::new(HOST_TEXTURE_RENDERER, self.resource.to_resource(), 0)
+        Some(SceneGpuNode::HostTexture(
+            HostTextureNode::new(self.resource.to_resource())
                 .with_fit(ContentFit::Cover)
                 .with_sampling(self.sampling),
-        )
+        ))
     }
 
     fn effective_style(&self) -> NodeStyle {
         let size = sanitize_size(self.size);
         let mut style = self.style.clone();
         if self.resource.is_empty() {
-            style.background = Some(SemanticColorRole::Subtle);
+            style.set_background(Some(SemanticColorRole::Subtle));
         } else {
-            style.background = None;
+            style.set_background(None);
         }
-        style.border = None;
+        style.set_border(None);
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Px(size));
         layout.height = Some(LengthSpec::Px(size));
@@ -263,7 +263,7 @@ mod tests {
             .unwrap();
         let style = context.world().node_style(avatar.stable_id()).unwrap();
         assert_eq!(style.layout.border_radius, Some(20.0));
-        assert_eq!(style.background, Some(SemanticColorRole::Subtle));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Subtle));
         assert!(context.world().custom_render(avatar.stable_id()).is_none());
         let box_ = context
             .world()
@@ -306,7 +306,7 @@ mod tests {
                 .world()
                 .node_style(avatar.stable_id())
                 .unwrap()
-                .background,
+                .background_role(),
             Some(SemanticColorRole::Subtle)
         );
     }
@@ -315,9 +315,9 @@ mod tests {
     fn ready_samples_host_texture_cover() {
         let avatar = Avatar::new("user.avatar");
         let render = avatar.custom_render().unwrap();
-        assert_eq!(render.renderer.as_ref(), HOST_TEXTURE_RENDERER);
-        assert_eq!(render.resource.as_ref(), "user.avatar");
-        assert_eq!(render.fit, ContentFit::Cover);
+        let host = render.as_host_texture().expect("host texture node");
+        assert_eq!(host.slot.as_ref(), "user.avatar");
+        assert_eq!(host.fit, ContentFit::Cover);
     }
 
     #[test]
@@ -327,12 +327,17 @@ mod tests {
         }
     }
 
-    /// Every view of one slot shares revision 0, so this control can share a
+    /// Every view of one slot is unversioned, so this control can share a
     /// slot with any other view; which texture it is lives in the registry.
     /// Pixel evidence is in `nana-ui-devtools/tests/host_texture_paint.rs`.
     #[test]
     fn host_texture_node_carries_no_revision() {
         let control = Avatar::new("cover:a");
-        assert_eq!(control.custom_render().expect("ready slot").revision, 0);
+        assert!(
+            control
+                .custom_render()
+                .expect("ready slot")
+                .is_host_texture()
+        );
     }
 }

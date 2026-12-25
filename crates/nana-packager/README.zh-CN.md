@@ -16,7 +16,7 @@ nana-packager package --config nana-package.toml --exe target/dist/my-app --out 
 nana-packager validate out/app/<应用根> --trust-key ed25519:HEX --run
 ```
 
-`nana-packager inspect` 和 `nana-packager delta` 用来查看资源包和估算两版之间的差异；`sign` 给应用或外部构建的产物签名，`update-manifest` 生成已签名的更新清单，`android-assets` 把资源包摆成 APK 的 assets 布局。完整参数见 `src/main.rs` 的 `USAGE`。
+`keygen` 生成内容密钥；`inspect` 和 `delta` 查看资源包并估算两版之间的差异；`macos-app` 组装 macOS 应用包；`sign` 给应用或外部构建的产物签名；`update-manifest` 生成已签名的更新清单；`android-assets` 把资源包摆成 APK 的 assets 布局。完整参数见 `src/main.rs` 的 `USAGE`。
 
 ## 测试
 

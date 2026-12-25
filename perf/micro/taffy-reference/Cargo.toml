@@ -9,9 +9,9 @@ description = "NanaUI layout beside its performance reference, Taffy 0.11: flex 
 # of this benchmark only and never of a product crate.
 [dependencies]
 nana-text = { path = "../../../crates/nana-text" }
+nana-ui = { path = "../../../crates/nana-ui", default-features = false }
 nana-ui-core = { path = "../../../crates/nana-ui-core" }
 nana-ui-runtime = { path = "../../../crates/nana-ui-runtime" }
-nana-ui-scene = { path = "../../../crates/nana-ui-scene" }
 taffy = { version = "=0.11.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout", "grid"] }
 
 [profile.release]

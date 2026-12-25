@@ -34,7 +34,7 @@ A slot's root does not change while the view is alive. When the content inside n
 
 ## Dialogs have no `<Dialog>`
 
-`Dialog` and `Drawer` are not in the control table. Both authoring styles are `widget(Dialog::new(title))` followed by `.body`, `.footer`, and `.close_action`. Toggling swaps the UI inside these slots, not the outer line. `Drawer::new(title)` has the same three methods. The title row also has `.title_icon` and `.title_content`: the latter is a piece of view that replaces the title text; see [Dialog](https://github.com/sena-nana/NanaUI/blob/main/docs/components/dialog.md#标题内容).
+`Dialog` and `Drawer` are not in the control table. Both authoring styles are `widget(Dialog::new(title))` followed by `.body`, `.footer`, and `.close_action`. Toggling swaps the UI inside these slots, not the outer line. `Drawer::new(title)` has the same three methods. The title row also has `.title_icon` and `.title_content`: the latter is a piece of view that replaces the title text; see [Dialog](/components/dialog#标题内容).
 
 :::api
 
@@ -120,7 +120,7 @@ widget(FormField::new("Name")).control(text_input().label("Name"))
 
 :::
 
-Shell regions (`DesktopShell`, `Workspace`, and so on) are also named slots; for the method names see the slot section of [Declarative views](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/reactive-view.md).
+Shell regions (`DesktopShell`, `Workspace`, and so on) are also named slots; for the method names see the slot section of [Declarative views](/reference/reactive-view).
 
 ## Next steps
 

@@ -2,6 +2,18 @@
 
 `Tooltip` 是一小块跟随指针或锚在触发器旁的说明。无障碍角色是 tooltip，标签就是它显示的文字。
 
+## 工作逻辑
+
+控件投影应用数据、宿主纹理或主题；领域状态仍由应用持有，交互事件只表达用户意图。
+
+```mermaid
+flowchart LR
+  Data["应用数据 / 宿主纹理"] --> Widget["Tooltip"]
+  Theme["主题令牌"] --> Widget
+  Widget --> Node["UiWorld 节点"] --> Scene["UiScene"]
+  Widget -->|"动作或请求"| App["应用决定是否处理"]
+```
+
 ## 基本用法
 
 `Tooltip::new(label)` 使用 `nana_ui::TooltipConfig` 的默认值：位置 `FollowCursor`，延迟 350 毫秒，最大宽度 280。`Tooltip::with_config(label, config)` 换一套配置。
@@ -90,4 +102,4 @@ Escape 收起正在显示的提示。跟随悬停出现的提示不留下这次�
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

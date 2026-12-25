@@ -4,11 +4,11 @@
 
 NanaUI 的保留式运行时，与渲染后端无关。
 
-`UiWorld` 是界面树的唯一权威：节点身份、拓扑和逻辑状态都在这里，对外只暴露 `StableNodeId`。修改以 `UiMutation` 排进 `MutationQueue`，在帧边界整批校验、原子提交。在这棵树上，本 crate 实现了布局、输入路由、焦点、IME、无障碍、动效，以及全部内置控件和 Shell、Workspace、Dock、浮层等桌面组件。`CustomRenderNode`、`GpuView` 这类 GPU 内容节点也在这里声明，和其他节点一样参与布局和命中测试。
+`UiWorld` 是界面树的唯一权威：节点身份、拓扑和逻辑状态都在这里，对外只暴露 `StableNodeId`。修改以 `UiMutation` 排进 `MutationQueue`，在帧边界整批校验、原子提交。在这棵树上，本 crate 实现了布局、输入路由、焦点、IME、无障碍语义、动效、浮层基建与核心内置原语（`Stack`、`Button`、`TextInput`、`TextArea`、`Table`、`ScrollView` 等）。`GpuTextureView`、`GpuView`、`CustomRenderNode` 这类 GPU 内容节点也在这里声明，和其他节点一样参与布局和命中测试。
 
 `view` 模块提供声明式写法：信号直接更新它绑定的节点字段，不重新渲染，也不做 diff。
 
-本 crate 不持有窗口、Surface 或 GPU 设备，也不解析 CSS。场景抽取在 [`nana-ui-scene`](../nana-ui-scene)，绘制和宿主在 [`nana-ui`](../nana-ui)，应用通常经 `nana_ui::runtime` 使用这里的类型。
+本 crate 不持有窗口、Surface 或 GPU 设备，也不解析 CSS。高级控件、工作台壳层与代码编辑器位于 [`nana-ui-widgets`](../nana-ui-widgets)、[`nana-ui-shell`](../nana-ui-shell) 与 [`nana-ui-code-editor`](../nana-ui-code-editor)；`RuntimeDocument` 位于 [`nana-ui-headless`](../nana-ui-headless)；场景保留在 [`nana-ui-scene`](../nana-ui-scene)；绘制在 [`nana-ui-renderer`](../nana-ui-renderer)；桌面宿主在 [`nana-ui-host-desktop`](../nana-ui-host-desktop)（经 `nana_ui` 统一重导出）。
 
 ## 示例
 
@@ -34,13 +34,10 @@ let view = cx.mount_view_root(document, counter).unwrap();
 默认不开启任何 feature（`default = []`）。
 
 - `icu`（可选）：用 ICU4X 和编译进来的 CLDR 数据格式化数字、日期和复数；关闭后用 `PlainFormatter`。
-- `area-layout`、`calendar`、`charts`、`controls`、`diff-view`、`dock`、`graph-canvas`、`image-viewer`、`paint-script`、`property-grid`、`qr-code`、`rich-text`、`terminal`、`timeline`：可选的控件族，`components` 一次打开全部。`dock` 是 `Dock` / `DockPanel` / `DockWorkspace`；`Workspace` 与 `SplitPane` 属于 Shell，始终编入。`rich-text` 包含 Markdown、Mermaid 图和数学公式。
-- `snippet-transforms`（可选）：snippet 里的正则变换；关闭后变换原样返回、不链接 `fancy-regex`，并在首次触发时发出 `runtime.snippet.transform_unavailable`。
-- `syntax-highlighting`：代码块语法高亮。
 - `view-macro`：`view!` 模板宏。
 - `reactive-trace`：记录响应式更新的因果链，回答“为什么更新”。
 
-`layout-verify` 和 `benchmark` 只用于测试与基准。
+可选控件与壳层组件族（`calendar`、`charts`、`reorder-list`、`rich-text`、`area-layout`、`dock` 等）位于 [`nana-ui-widgets`](../nana-ui-widgets) 与 [`nana-ui-shell`](../nana-ui-shell)，代码语法高亮位于 [`nana-ui-code-editor`](../nana-ui-code-editor)。`snippet-transforms`（正则 snippet 变换，`fancy-regex`）由该 crate 的同名 feature 打开。`layout-verify` 和 `benchmark` 只用于测试与基准。
 
 ## 测试
 

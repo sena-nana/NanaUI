@@ -2,6 +2,18 @@
 
 `callout(icon, tone, text)` is a notice strip colored by `StatusTone`: one icon, a piece of text, and an optional trailing action. It is a view in `view::marks`, not a registered control.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["callout"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 ```rust
@@ -22,7 +34,7 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "The model is not optimized ye
 | `callout(..)` | Light tone background, its own padding, body text size | Needs attention but does not interrupt work: incomplete configuration, limited functionality |
 | `callout(..).quiet()` | No background, no horizontal padding, text one size smaller and muted, icon aligned to the first line | A line of explanation inside a block already on the content line |
 
-`.quiet()` has no horizontal padding because the block it goes into already has a content line (see [Layout and composition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md#内容线)). Put it in a container without padding and it hugs the edge.
+`.quiet()` has no horizontal padding because the block it goes into already has a content line (see [Layout and composition](/guide/composition#内容线)). Put it in a container without padding and it hugs the edge.
 
 ## Trailing action and bottom actions
 
@@ -46,4 +58,4 @@ Inline explanation (`.quiet()`) → notice strip (`callout`) → notification (`
 
 ## See also
 
-[Layout and composition](https://github.com/sena-nana/NanaUI/blob/main/docs/guide/composition.md) · [Toast](https://github.com/sena-nana/NanaUI/blob/main/docs/components/toast.md) · [EmptyState](https://github.com/sena-nana/NanaUI/blob/main/docs/components/empty-state.md) · [StatusBadge](https://github.com/sena-nana/NanaUI/blob/main/docs/components/status-badge.md)
+[Layout and composition](/guide/composition) · [Toast](/components/toast) · [EmptyState](/components/empty-state) · [StatusBadge](/components/status-badge)

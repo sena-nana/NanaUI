@@ -2,8 +2,8 @@
 //!
 //! Renders a 3D [`Scene3d`] from an [`OrbitCamera`] into an offscreen
 //! 4x MSAA + `Depth32Float` target (outputting premultiplied linear scRGB)
-//! and publishes it to a NanaUI [`nana_ui::TextureSlot`] for display inside a
-//! [`nana_ui::runtime::GpuTextureView`] node.
+//! and publishes it to a NanaUI [`nana_ui_renderer::TextureSlot`] for display inside a
+//! [`nana_ui_runtime::GpuTextureView`] node.
 
 #![forbid(unsafe_code)]
 

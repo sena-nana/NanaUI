@@ -8,6 +8,7 @@ use crate::metrics::LineMetrics;
 use crate::shape::{RunDirection, ShapedRun};
 use crate::style::TextKind;
 use nana_ui_core::{WritingContext, WritingModeSpec};
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -16,7 +17,8 @@ use std::ops::Range;
 /// Not `nana_ui_core::LogicalRect`: that type does not serialize, and its
 /// constructor clamps negative extents to zero, which would quietly erase the
 /// degenerate-bounds regressions this IR is meant to expose.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextRect {
     pub x: f32,
     pub y: f32,
@@ -58,7 +60,8 @@ impl TextRect {
 
 /// Where an inline object landed: its box on its line, in the layout's line
 /// space (physical px), the object's baseline on the line's.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct PlacedObject {
     /// [`crate::InlineObject::id`].
     pub id: u64,
@@ -69,7 +72,8 @@ pub struct PlacedObject {
 }
 
 /// An object's label as laid out: its runs, placed inside the object.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct PlacedLabel {
     /// Byte offset of the object's U+FFFC.
     pub offset: usize,
@@ -80,17 +84,47 @@ pub struct PlacedLabel {
     /// side of it), in line space.
     pub rect: TextRect,
     /// The square kept for the label's picture, in line space.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub icon: Option<TextRect>,
     /// [`crate::ObjectLabel::color`].
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub color: Option<[f32; 4]>,
     /// Shaped label runs with `origin_x_px` set where they are drawn.
     pub runs: Vec<crate::shape::ShapedRun>,
 }
 
+impl PlacedLabel {
+    /// Where a line under the label's text goes, in line space: from its
+    /// first run to the end of its last, at the offset and thickness the
+    /// faces ask for. `None` for a label without text.
+    pub fn underline(&self) -> Option<TextRect> {
+        let (first, last) = (self.runs.first()?, self.runs.last()?);
+        let (offset, thickness) = self
+            .runs
+            .iter()
+            .map(|run| {
+                let metrics = &run.metrics;
+                if metrics.has_decorations() {
+                    (metrics.underline_offset_px, metrics.underline_thickness_px)
+                } else {
+                    (run.font_size_px * 0.1, run.font_size_px / 14.0)
+                }
+            })
+            .fold((0.0f32, 1.0f32), |(offset, thickness), (o, t)| {
+                (offset.max(o), thickness.max(t))
+            });
+        Some(TextRect::new(
+            first.origin_x_px,
+            self.baseline_y_px + offset,
+            last.origin_x_px + last.advance_px - first.origin_x_px,
+            thickness,
+        ))
+    }
+}
+
 /// A ruby annotation as laid out: its runs, placed centred above its base.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct PlacedRuby {
     /// The base's byte range in the source.
     pub range: std::ops::Range<usize>,
@@ -105,7 +139,8 @@ pub struct PlacedRuby {
 }
 
 /// One emphasis mark as laid out, beside the character it stands on.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct PlacedEmphasis {
     /// Byte offset of the grapheme the mark stands on.
     pub offset: usize,
@@ -122,8 +157,9 @@ pub struct PlacedEmphasis {
 }
 
 /// Why a line ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum LineBreakCause {
     /// A `\n` in the source.
     Explicit,
@@ -138,7 +174,8 @@ pub enum LineBreakCause {
 }
 
 /// What a layout could not fit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct OverflowFlags(pub u8);
 
 impl OverflowFlags {
@@ -169,7 +206,8 @@ impl OverflowFlags {
 }
 
 /// One laid-out line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct LineBox {
     pub index: u32,
     /// Byte range of the line in the source text.
@@ -195,9 +233,10 @@ pub struct LineBox {
 /// It carries the [`TextRevision`] and [`FontGeneration`] it was produced
 /// under, so checking whether it is stale is an O(1) comparison instead of
 /// re-fingerprinting the text.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct TextLayout {
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub id: TextLayoutId,
     pub kind: TextKind,
     pub revision: TextRevision,
@@ -208,39 +247,39 @@ pub struct TextLayout {
     /// Union of the line bounds. The superset of today's
     /// `TextMetrics { width, height, ascent }`.
     pub bounds: TextRect,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub overflow: OverflowFlags,
     /// Set when the constraints asked for a vertical writing mode but the
     /// runs were shaped horizontally (#59) — a caller that shaped through
     /// [`Shaper`](crate::shaping::Shaper) itself with a request that did not
     /// say vertical. The engine never does that; the flag is what keeps a
     /// mismatch from passing horizontal metrics off as vertical ones.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub unsupported_writing_mode: bool,
     /// Every inline object that made it onto a line, in logical order. An
     /// object an ellipsis cut off is not here.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub objects: Vec<PlacedObject>,
     /// Every ruby annotation placed above its base, in source order.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub rubies: Vec<PlacedRuby>,
     /// The source asked for annotations this layout could not place: they
     /// are horizontal only, and this layout is vertical.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub rubies_dropped: bool,
     /// Every object label placed inside its object, in source order.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub labels: Vec<PlacedLabel>,
     /// Every emphasis mark placed beside its character, in source order.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub emphasis: Vec<PlacedEmphasis>,
     /// The shaped runs of each distinct mark the layout places, with
     /// `origin_x_px` relative to the start of the mark.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub emphasis_marks: Vec<Vec<crate::shape::ShapedRun>>,
     /// The source asked for emphasis this layout could not place: marks are
     /// horizontal only, and this layout is vertical.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub emphasis_dropped: bool,
 }
 

@@ -66,10 +66,7 @@ mod probe {
     }
 
     fn sized(width: f32, height: f32, background: SemanticColorRole) -> NodeStyle {
-        let mut style = NodeStyle {
-            background: Some(background),
-            ..NodeStyle::default()
-        };
+        let mut style = NodeStyle::default().with_background(Some(background));
         let layout = Arc::make_mut(&mut style.layout);
         layout.width = Some(LengthSpec::Px(width));
         layout.height = Some(LengthSpec::Px(height));

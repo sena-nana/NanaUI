@@ -30,6 +30,7 @@ fn hover(x: f32, y: f32) -> InputPayload {
         twist: 0,
         is_primary: true,
         activation_click: false,
+        click_count: 0,
         modifiers: InputModifiers::default(),
     })
 }

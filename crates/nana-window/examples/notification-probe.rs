@@ -8,8 +8,11 @@
 
 use std::time::Duration;
 
+use nana_ui_platform::{ApplicationIdentity, ApplicationPaths};
 use nana_window::{NotificationHost, NotificationRequest};
 
+/// Who the toasts are from; registered with Windows on the first one.
+const APPLICATION: &str = "dev.nana.notification-probe";
 const TAG: &str = "nana-notification-probe";
 
 #[cfg(target_os = "windows")]
@@ -20,10 +23,9 @@ fn history_tags() -> Result<Vec<String>, String> {
 
     // SAFETY: a repeated initialisation on this thread is harmless.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    // The host's default AppUserModelID when the process sets none.
     let history = ToastNotificationManager::History().map_err(|e| e.to_string())?;
     let toasts = history
-        .GetHistoryWithId(&HSTRING::from("NanaUI.DesktopApp"))
+        .GetHistoryWithId(&HSTRING::from(APPLICATION))
         .map_err(|e| e.to_string())?;
     let mut tags = Vec::new();
     for toast in toasts {
@@ -46,6 +48,13 @@ fn hold_seconds() -> u64 {
 }
 
 fn main() -> std::process::ExitCode {
+    let identity = ApplicationIdentity::new(APPLICATION, "NanaUI Notification Probe", "1.0");
+    match ApplicationPaths::resolve(&identity) {
+        Ok(paths) => {
+            nana_ui_platform::publish_application_paths(paths);
+        }
+        Err(error) => println!("no application paths, notifying as NanaUI: {error}"),
+    }
     let host = NotificationHost::new();
     let support = host.support();
     println!("support: {support:?}");

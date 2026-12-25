@@ -8,12 +8,14 @@
 use crate::font::FontInstanceKey;
 use crate::id::{FontId, ShapeRunId};
 use crate::metrics::RunMetrics;
+#[cfg(any(test, feature = "parity"))]
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// Resolved direction of one run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum RunDirection {
     #[default]
     Ltr,
@@ -46,8 +48,9 @@ impl RunDirection {
 /// read one number whatever the writing mode. What differs is how a glyph's
 /// offsets and the line's baseline turn into a physical position, which is the
 /// painter's job and is spelled out on each variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
+#[cfg_attr(any(test, feature = "parity"), serde(rename_all = "kebab-case"))]
 pub enum RunOrientation {
     /// Shaped left-to-right or right-to-left along a horizontal line. The
     /// glyph's origin is `(pen + offset_x, baseline − offset_y)`.
@@ -73,7 +76,8 @@ impl RunOrientation {
 /// An ISO 15924 script tag, e.g. `*b"Latn"`.
 ///
 /// Four bytes rather than a string: it is an id, and run keys need it `Copy`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ScriptTag(pub [u8; 4]);
 
 impl std::fmt::Debug for ScriptTag {
@@ -104,7 +108,8 @@ impl Default for ScriptTag {
 /// [`MISSING`](Self::MISSING) and [`FALLBACK_FONT`](Self::FALLBACK_FONT) are
 /// load-bearing: they let the missing-glyph and fallback corpus rows assert
 /// semantics rather than "the glyph id happened to be 0".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct GlyphFlags(pub u8);
 
 impl GlyphFlags {
@@ -146,7 +151,8 @@ impl GlyphFlags {
 }
 
 /// One positioned glyph.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ShapedGlyph {
     /// `u32` rather than `u16`. OpenType ids fit in 16 bits today, but this is
     /// a long-term cross-layer id and widening it later would be an ABI break.
@@ -156,14 +162,14 @@ pub struct ShapedGlyph {
     pub cluster: u32,
     pub cluster_end: u32,
     pub advance_px: f32,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub advance_y_px: f32,
     /// In physical px, not EM units.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub offset_x_px: f32,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub offset_y_px: f32,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub flags: GlyphFlags,
 }
 
@@ -172,9 +178,10 @@ pub struct ShapedGlyph {
 /// `glyphs` are in **visual** (left-to-right) order, the HarfBuzz convention,
 /// so `cluster` decreases across an RTL run and a glyph's x is always the run
 /// origin plus the prefix sum of the advances before it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(any(test, feature = "parity"), derive(Serialize, Deserialize))]
 pub struct ShapedRun {
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub id: ShapeRunId,
     /// Byte range in the source text. Logical order, not visual order.
     pub source: Range<usize>,
@@ -184,9 +191,9 @@ pub struct ShapedRun {
     /// `direction` is derivable from it, but carrying both lets a diff say
     /// which of the two drifted.
     pub bidi_level: u8,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub script: ScriptTag,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub orientation: RunOrientation,
     pub font: FontId,
     pub font_size_px: f32,
@@ -201,9 +208,9 @@ pub struct ShapedRun {
     /// field across a relayout and layout rewrites this one. It is stored
     /// rather than derived because alignment and trailing whitespace mean runs
     /// are not always laid end to end.
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub origin_x_px: f32,
-    #[serde(default)]
+    #[cfg_attr(any(test, feature = "parity"), serde(default))]
     pub metrics: RunMetrics,
     /// The face at the axis coordinates and synthesis the glyphs were shaped
     /// with. A rasterizer needs exactly this to draw the same outlines the
@@ -212,13 +219,19 @@ pub struct ShapedRun {
     /// could not instantiate the face (it has no record of that id); the
     /// painter then draws nothing for the run, whose advances still hold its
     /// place in the line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub instance: Option<FontInstanceKey>,
     /// Axes the style asked for that the face does not have, sorted
     /// ([`crate::font::FontInstance::ignored_axes`]). They change nothing about
     /// these glyphs; kept so a caller animating one can say so rather than
     /// reshape for nothing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        any(test, feature = "parity"),
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub ignored_axes: Vec<[u8; 4]>,
 }
 

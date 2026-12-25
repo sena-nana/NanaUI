@@ -228,10 +228,10 @@ mod platform {
     use std::rc::{Rc, Weak};
 
     use raw_window_handle::HasWindowHandle;
-    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{
         GW_HWNDNEXT, GWL_EXSTYLE, GetClientRect, GetWindow, GetWindowLongPtrW, GetWindowRect,
         IsIconic, IsWindowVisible, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetWindowLongPtrW,
         SetWindowPos,
@@ -249,7 +249,9 @@ mod platform {
     impl Placement {
         fn sync_placement(&self) {
             // SAFETY: both windows are live while `Underlay` retains this.
-            let hidden = unsafe { IsIconic(self.parent) != 0 || IsWindowVisible(self.parent) == 0 };
+            let hidden = unsafe {
+                IsIconic(self.parent).as_bool() || !IsWindowVisible(self.parent).as_bool()
+            };
             // Hidden by cloaking, not by `WS_VISIBLE`: winit owns that flag
             // for the underlay and would write it back on its next style
             // change. A cloaked window is also out of capture lists, as a
@@ -257,9 +259,9 @@ mod platform {
             if hidden != self.cloaked.get() {
                 let cloak: i32 = hidden.into();
                 unsafe {
-                    DwmSetWindowAttribute(
+                    let _ = DwmSetWindowAttribute(
                         self.underlay,
-                        DWMWA_CLOAK as u32,
+                        DWMWA_CLOAK,
                         std::ptr::from_ref(&cloak).cast(),
                         std::mem::size_of::<i32>() as u32,
                     );
@@ -270,17 +272,12 @@ mod platform {
                 return;
             }
             let mut origin = POINT { x: 0, y: 0 };
-            let mut client = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
+            let mut client = RECT::default();
             let mut current = client;
             unsafe {
-                ClientToScreen(self.parent, &mut origin);
-                GetClientRect(self.parent, &mut client);
-                GetWindowRect(self.underlay, &mut current);
+                let _ = ClientToScreen(self.parent, &mut origin);
+                let _ = GetClientRect(self.parent, &mut client);
+                let _ = GetWindowRect(self.underlay, &mut current);
             }
             let target = RECT {
                 left: origin.x,
@@ -288,7 +285,7 @@ mod platform {
                 right: origin.x + client.right,
                 bottom: origin.y + client.bottom,
             };
-            let below = unsafe { GetWindow(self.parent, GW_HWNDNEXT) } == self.underlay;
+            let below = unsafe { GetWindow(self.parent, GW_HWNDNEXT) }.ok() == Some(self.underlay);
             let placed = current.left == target.left
                 && current.top == target.top
                 && current.right == target.right
@@ -300,9 +297,9 @@ mod platform {
             }
             // Inserted right after the parent: directly below it, in its band.
             unsafe {
-                SetWindowPos(
+                let _ = SetWindowPos(
                     self.underlay,
-                    self.parent,
+                    Some(self.parent),
                     target.left,
                     target.top,
                     target.right - target.left,

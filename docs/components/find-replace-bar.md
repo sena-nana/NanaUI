@@ -4,6 +4,19 @@
 
 控件表里没有 `<FindReplaceBar>` 模板标签，两种写法都用 `widget(FindReplaceBar::new())` 挂载。
 
+## 工作逻辑
+
+控件把输入翻译成稳定的值或动作事件；是否接受、保存和回写绑定值由应用决定。
+
+```mermaid
+flowchart LR
+  App["应用状态"] -->|"value / model / enabled"| Widget["FindReplaceBar"]
+  Input["指针 / 键盘 / IME"] -->|"命中后输入"| Widget
+  Widget -->|"类型化事件"| Handler["应用处理器"]
+  Handler -->|"写回状态"| App
+  Widget -->|"节点与绘制"| Frame["UiWorld → 布局 / 命中 / UiScene"]
+```
+
 ## 基本用法
 
 :::api
@@ -48,7 +61,7 @@ widget(
 - **折叠与展开**：默认折叠（只显示切换按钮）；点击切换按钮或设 `.expanded(true)` 展开查询行与替换行，并发出 `FindReplaceEvent::Expanded(bool)`。
 - **只读模式（`read_only`）**：保持查询输入和「上一个 / 下一个」导航可用，同时禁用替换输入框以及「替换 / 全部替换」按钮。
 - **整体禁用（`disabled`）**：禁用全部输入框和按钮，激活不再发出事件。
-- **默认文案**：占位符、按钮文字和无障碍名称默认读取 `FrameworkStrings` 的 `find.*` 条目（见 [框架文案](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/framework-strings.md)），也可通过 `.query_placeholder(...)`、`.replacement_placeholder(...)`、`.label(...)` 单独覆盖。
+- **默认文案**：占位符、按钮文字和无障碍名称默认读取 `FrameworkStrings` 的 `find.*` 条目（见 [框架文案](/reference/framework-strings)），也可通过 `.query_placeholder(...)`、`.replacement_placeholder(...)`、`.label(...)` 单独覆盖。
 
 ## 属性
 
@@ -89,4 +102,4 @@ widget(
 
 ## 参见
 
-[TextInput](https://github.com/sena-nana/NanaUI/blob/main/docs/components/text-input.md) · [SearchDropdown](https://github.com/sena-nana/NanaUI/blob/main/docs/components/search-dropdown.md) · [总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[TextInput](/components/text-input) · [SearchDropdown](/components/search-dropdown) · [总览](/components/) · [控件](/reference/components)

@@ -1,38 +1,30 @@
-# Theme audit baseline
+# Repository baselines
 
-`theme-hardcoding.json` is the maintained inventory used by the repository gate.
-The reports under `archive/docs-notes/performance-data/` (tag `docs-archive`) are historical phase
-evidence and keep their original source population.
+This directory holds the checked-in baselines consumed by repository gates:
 
-The 2026-10-17 baseline records the source at
-`891edf1d985f0bf20867117e28762d5030a851dc`. The September Phase 1 report scanned
-131 components; the current tree has 146, including AreaLayout, PropertyGrid,
-ScrubField, TimelineEditor and newer feedback controls. Their constructor
-defaults, shared geometry, animation helpers and constants changed the inventory:
+- [`theme-hardcoding.json`](theme-hardcoding.json) is the current theme/style inventory;
+- [`dist-size.json`](dist-size.json) is the current distribution-size record per platform.
 
-| Category | September phase report | Current inventory |
-| --- | ---: | ---: |
-| Component design numbers | 21 | 25 |
-| Component motion values | 2 | 3 |
-| Shared design numbers | 73 | 78 |
-| Shared motion values | 19 | 27 |
-| Module constants | 87 | 111 |
-| Color literals, component and shared | 0 | 0 |
+The JSON files are authoritative. The dated sections below are review records:
+their commit hashes, component populations, and counts describe the point in
+time named by each heading and must not be read as current totals. Reports under
+`archive/docs-notes/performance-data/` (tag `docs-archive`) remain historical
+evidence and preserve their original source population.
 
-This records existing debt; it does not remove hardcoding or change product
-appearance. The test still rejects growth in component/shared color literals,
-design numbers, motion values, and module constants. Prefer moving a value to
-the Theme. A population change requiring a new baseline must include a reviewed
-inventory diff and its reason; do not rewrite a historical report or update the
-baseline merely to hide an unexplained failure.
-
-Regenerate and verify from the repository root:
+Regenerate and verify the theme inventory from the repository root:
 
 ```sh
 python3 scripts/audit-theme-hardcoding.py --output scripts/baselines/theme-hardcoding.json
 python3 scripts/audit-theme-hardcoding.py --check scripts/baselines/theme-hardcoding.json
 python3 -m unittest discover -s scripts/tests -v
 ```
+
+## Theme hardcoding history
+
+The initial 2026-10-17 record captured source
+`891edf1d985f0bf20867117e28762d5030a851dc` and documented the inventory delta
+from the earlier September Phase 1 report. Later sections record each reviewed
+baseline change in order.
 
 ## 2026-10-20 re-record
 
@@ -199,7 +191,7 @@ that landed on `main` after `28661985c` (`760f04b22`, `ac9f4bace`, `68d008414`):
   `ReorderList`, `SegmentedOption`, `StatusBadge`, `form_surfaces.rs`,
   `popover.rs`, `select.rs`, `view/marks.rs`, and `workspace.rs`).
 
-# Dist size baseline
+## Dist size history
 
 `dist-size.json` records the byte size of each `[profile.dist]` artifact per
 platform (`<sys.platform>-<machine>`); `scripts/check-dist-size.py` fails when
@@ -212,7 +204,7 @@ python3 scripts/check-dist-size.py
 python3 scripts/check-dist-size.py --update   # intentional change: re-record, then add a section below
 ```
 
-## 2026-11-23 first record
+### 2026-11-23 first record
 
 `darwin-arm64` `target/dist/reactive-sfc`: 6,067,856 B at `a97929839`, rustc
 1.99.0. The Phase 5 figure in `docs/reference/resource-budgets.md` (5,835,088 B,
@@ -220,7 +212,7 @@ measured at `6a80e848e`) is 4.0% lower. Rebuilt with the same toolchain, `6a80e8
 the toolchain accounts for 16 KB and code for the rest; the per-commit
 attribution is in `docs/reference/resource-budgets.md`.
 
-## 2026-11-23 re-record: `PAIR_PAGES` zero-initialized
+### 2026-11-23 re-record: `PAIR_PAGES` zero-initialized
 
 `darwin-arm64` `target/dist/reactive-sfc`: 6,067,856 → 6,034,928 B. The theme
 color pair page table in `nana-ui-core` (`style_model::PAIR_PAGES`) was an
@@ -228,7 +220,7 @@ array of 1024 `OnceLock`s whose initial value is not all zeros, so it shipped
 24,576 B in `__DATA,__data`; it is now an all-zero `AtomicPtr` directory. On
 the same HEAD the binary went from 6,067,968 to 6,034,928 B.
 
-## 2026-12-05 re-record: two weeks of features, and the vector engine in every program
+### 2026-12-05 re-record: two weeks of features, and the vector engine in every program
 
 `darwin-arm64` `target/dist/reactive-sfc`: 6,034,928 → 6,402,176 B (+6.1%),
 rustc 1.99.0. The gate first failed at `841776b4b` (2026-11-25) and has

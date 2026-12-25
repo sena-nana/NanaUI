@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use nana_ui_core::TableNavigation;
 use nana_ui_input::{
     CompositionInput, HostServices, InputDisposition, InputModifiers, KeyInput, PointerInput,
     PointerPhase, PointerType, WheelInput, WheelUnit,
@@ -95,6 +94,11 @@ impl AppContext {
         // A finger past the slop scrolls; until then the press is ordinary.
         let touch = pointer.pointer_type == PointerType::Touch;
         if touch
+            && let Some(disposition) = self.touch_pinch_pointer(document, pointer, now, landed)?
+        {
+            return Ok(disposition);
+        }
+        if touch
             && let Some(disposition) = self.touch_scroll_pointer(document, pointer, now, landed)?
         {
             return Ok(disposition);
@@ -161,31 +165,58 @@ impl AppContext {
             .world()
             .pointer_capture(document, *pointer_id)
             .is_some();
-        let lane = if captured || touch || matches!(phase, PointerPhase::Cancel) {
-            None
-        } else {
-            self.capabilities
-                .scrollbar
-                .and_then(|s| (s.near_hit)(self, *x, *y, overlay.target))
-        };
-        let target = lane.map_or(overlay.target, |(view, _)| Some(view));
+        let mut chrome_lane: Option<(
+            &'static crate::framework::ChromeLaneOps,
+            StableNodeId,
+            nana_ui_core::ScrollbarAxis,
+        )> = None;
+        if !(captured || touch || matches!(phase, PointerPhase::Cancel)) {
+            let mut i = 0;
+            while let Some(lane_ops) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::ChromeLaneOps>(i)
+            {
+                i += 1;
+                if let Some((view, axis)) = (lane_ops.near_hit)(self, *x, *y, overlay.target) {
+                    chrome_lane = Some((lane_ops, view, axis));
+                    break;
+                }
+            }
+        }
+        let target = chrome_lane.map_or(overlay.target, |(_, view, _)| Some(view));
         *landed = target;
         if touch && *phase == PointerPhase::Down {
             self.note_touch_target(document, *pointer_id, target);
         }
+        self.component_lifecycle.now = now;
+        self.world.observe_host_time(now);
         self.set_pointer_location(document, *pointer_id, Some((*x, *y)));
         self.set_pointer_hover_at(document, *pointer_id, target, now)?;
         if *phase == PointerPhase::Down {
             self.release_pinned_tooltips_outside(target)?;
         }
-        if !captured && let Some(scrollbar) = self.capabilities.scrollbar {
-            (scrollbar.hot_sync)(self, document, *pointer_id, lane)?;
+        if !captured {
+            let lane_hit = chrome_lane.map(|(_, view, axis)| (view, axis));
+            let mut i = 0;
+            while let Some(lane_ops) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::ChromeLaneOps>(i)
+            {
+                i += 1;
+                (lane_ops.hot_sync)(self, document, *pointer_id, lane_hit)?;
+            }
         }
-        self.update_text_diagnostic_hover_hit(document, *x, *y, target)?;
+        if let Some(ops) = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied()
+        {
+            (ops.update_diagnostic_hover_hit)(self, document, *x, *y, target)?;
+        }
         if *phase == PointerPhase::Move {
             self.emit_pointer_moved(target, *x, *y)?;
         }
-        let terminal_phase = match phase {
+        let pre_capture_phase = match phase {
             PointerPhase::Down if *is_primary && *button == 0 => Some(0),
             PointerPhase::Move => Some(1),
             PointerPhase::Up if *is_primary && *button == 0 => Some(2),
@@ -193,29 +224,31 @@ impl AppContext {
             _ => None,
         };
         if !overlay.prevent_default
-            && let Some(phase) = terminal_phase
-            && let Some(term) = self.capabilities.terminal
-            && (term.pointer)(self, document, target, *pointer_id, phase, *x, *y)?
+            && let Some(phase) = pre_capture_phase
         {
-            return Ok(CONSUMED);
-        }
-        if !overlay.prevent_default
-            && !activation_click
-            && let Some(phase) = terminal_phase
-            && let Some(rich_editor) = self.capabilities.rich_editor
-            && (rich_editor.pointer)(
-                self,
-                document,
-                target,
-                *pointer_id,
-                phase,
-                *x,
-                *y,
-                modifiers.shift,
-                now,
-            )?
-        {
-            return Ok(CONSUMED);
+            let mut i = 0;
+            while let Some(hook) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::PreCapturePointerHook>(i)
+            {
+                i += 1;
+                if hook.skip_activation_click && *activation_click {
+                    continue;
+                }
+                if (hook.handle)(
+                    self,
+                    document,
+                    target,
+                    *pointer_id,
+                    phase,
+                    *x,
+                    *y,
+                    modifiers.shift,
+                    now,
+                )? {
+                    return Ok(CONSUMED);
+                }
+            }
         }
 
         let mut number_selected_all = false;
@@ -241,39 +274,44 @@ impl AppContext {
                 } else if self.update_active_drag(document, *pointer_id, false, *x, *y, now)? {
                     true
                 } else {
-                    if let Some(target) = target
-                        && let Some(surface) = self.capabilities.host_surface
-                    {
-                        let _ = (surface.pointer_move)(
-                            self,
-                            document,
-                            target,
-                            *pointer_id,
-                            *x,
-                            *y,
-                            *modifiers,
-                        )?;
+                    if let Some(target) = target {
+                        let mut i = 0;
+                        while let Some(surface) =
+                            self.capabilities
+                                .handler_at::<&'static crate::framework::CustomInputSurfaceOps>(i)
+                        {
+                            i += 1;
+                            if let Some(pointer_move) = surface.pointer_move {
+                                let _ = pointer_move(
+                                    self,
+                                    document,
+                                    target,
+                                    *pointer_id,
+                                    *x,
+                                    *y,
+                                    *modifiers,
+                                )?;
+                            }
+                        }
                     }
                     let mut hovered = false;
-                    for i in 0..self.capabilities.hover_moves.len() {
-                        hovered |= (self.capabilities.hover_moves[i])(
-                            self, document, target, *x, *y, now,
-                        )?;
+                    let mut i = 0;
+                    while let Some(hook) = self
+                        .capabilities
+                        .handler_at::<crate::framework::HoverMoveHook>(i)
+                    {
+                        i += 1;
+                        hovered |= (hook.0)(self, document, target, *x, *y, now)?;
                     }
                     hovered || target.is_some()
                 }
             }
             PointerPhase::Down if *button == 2 => {
-                // A secondary press outside an open popover dismisses
+                // A secondary press outside a dismissing floating overlay closes
                 // it and goes no further, matching the primary press.
-                if let Some(popover) = self.capabilities.popover
-                    && (popover.dismiss_outside)(self, target)?
-                {
+                if self.dispatch_outside_press(target)? {
                     *landed = None;
                     return Ok(CONSUMED);
-                }
-                if let Some(menu_bar) = self.capabilities.menu_bar {
-                    (menu_bar.cancel_alt)(self);
                 }
                 self.dismiss_detached_menus(target)?;
                 if let Some(target) = target
@@ -351,18 +389,13 @@ impl AppContext {
                 self.release_pointer_hook(document, *pointer_id, *x, *y, modifiers.shift, 2)?
             }
             PointerPhase::Down if (*is_primary && *button == 0) || *button == 1 => {
-                if let Some(popover) = self.capabilities.popover
-                    && (popover.dismiss_outside)(self, target)?
-                {
-                    // Consume the press that dismissed the popover.
+                if self.dispatch_outside_press(target)? {
+                    // Consume the press that dismissed the floating overlay.
                     // Activation needs a press recorded here to match
                     // on release, so skipping it also stops this click
                     // from reaching the control underneath.
                     *landed = None;
                     return Ok(CONSUMED);
-                }
-                if let Some(menu_bar) = self.capabilities.menu_bar {
-                    (menu_bar.cancel_alt)(self);
                 }
                 self.dismiss_detached_menus(target)?;
                 // Scrollbars overlay content, so they claim the press
@@ -379,9 +412,8 @@ impl AppContext {
                     return Ok(CONSUMED);
                 }
                 if *button == 0
-                    && let Some((view, axis)) = lane
-                    && let Some(scrollbar) = self.capabilities.scrollbar
-                    && (scrollbar.begin_drag)(self, *pointer_id, view, axis, *x, *y)?
+                    && let Some((lane_ops, view, axis)) = chrome_lane
+                    && (lane_ops.begin_drag)(self, *pointer_id, view, axis, *x, *y)?
                 {
                     return Ok(CONSUMED);
                 }
@@ -391,15 +423,23 @@ impl AppContext {
                 let near_handle = reachable
                     .then(|| self.reachable_handle_near(document, *x, *y, target))
                     .flatten();
-                let dock_source = self.capabilities.dock.and_then(|dock| {
-                    target
-                        .filter(|id| (dock.is_item_source)(self, *id))
-                        .or_else(|| {
-                            reachable
-                                .then(|| (dock.tab_strip_near_hit)(self, document, *x, *y, target))
-                                .flatten()
-                        })
-                });
+                let mut drag_source: Option<(
+                    &'static crate::framework::PressDragSourceOps,
+                    StableNodeId,
+                )> = None;
+                let mut i = 0;
+                while let Some(ops) = self
+                    .capabilities
+                    .handler_at::<&'static crate::framework::PressDragSourceOps>(i)
+                {
+                    i += 1;
+                    if let Some(source) =
+                        (ops.near_source)(self, document, *x, *y, target, reachable)
+                    {
+                        drag_source = Some((ops, source));
+                        break;
+                    }
+                }
                 let hit = near_handle.or(target);
                 // A press that may become a drag across a numeric field
                 // settles the focus and the caret on its release.
@@ -430,7 +470,10 @@ impl AppContext {
                     && !hit.is_some_and(|id| {
                         self.preserves_hover_card_editor_focus(id)
                             || self.press_keeps_modal_focus(document, id)
-                            || self.is_menu_bar_node(id)
+                            || self
+                                .capabilities
+                                .get::<crate::framework::hooks::MenuBarOps>()
+                                .is_some_and(|ops| (ops.is_menu_bar_node)(self, id))
                     })
                 {
                     if let Some(focus) = focus_target {
@@ -525,21 +568,24 @@ impl AppContext {
                     } else if *button == 0
                         && let Some(handles) = self
                             .capabilities
-                            .resize_handles
+                            .handlers::<&'static crate::framework::ResizeHandleOps>()
                             .iter()
                             .copied()
                             .find(|ops| (ops.is_handle)(self, target))
                     {
                         (handles.begin)(self, document, *pointer_id, target, *x, *y, now)?;
                     } else if *button == 0 {
-                        if let Some(source) = dock_source
-                            && let Some(dock) = self.capabilities.dock
-                        {
-                            (dock.begin_item)(self, document, *pointer_id, source, *x, *y)?;
+                        if let Some((drag_ops, source)) = drag_source {
+                            (drag_ops.begin_drag)(self, document, *pointer_id, source, *x, *y)?;
                         } else {
                             self.press_pointer(document, *pointer_id, target)?;
-                            if let Some(list) = self.capabilities.list {
-                                (list.pointer_press)(self, target, *modifiers)?;
+                            let mut i = 0;
+                            while let Some(listener) =
+                                self.capabilities
+                                    .handler_at::<crate::framework::PressListenerHook>(i)
+                            {
+                                i += 1;
+                                (listener.0)(self, target, *modifiers)?;
                             }
                             if let Some(hook) = pointer_ops.and_then(|ops| ops.press) {
                                 hook(self, &press)?;
@@ -628,8 +674,13 @@ impl AppContext {
                 let hooked = self.cancel_pointer_hook(document, *pointer_id)?;
                 self.set_pointer_hover_at(document, *pointer_id, None, now)?;
                 let mut hover_cleared = false;
-                for i in 0..self.capabilities.hover_clears.len() {
-                    hover_cleared |= (self.capabilities.hover_clears[i])(self, document)?;
+                let mut i = 0;
+                while let Some(hook) = self
+                    .capabilities
+                    .handler_at::<crate::framework::HoverClearHook>(i)
+                {
+                    i += 1;
+                    hover_cleared |= (hook.0)(self, document)?;
                 }
                 internal_drag
                     || pre_gesture_drag
@@ -743,7 +794,16 @@ impl AppContext {
         } else {
             0
         };
-        if overlay_rows != 0 && self.scroll_text_overlay_at(document, *x, *y, overlay_rows)? {
+        if overlay_rows != 0
+            && self
+                .capabilities
+                .get::<crate::framework::hooks::CodeEditorOps>()
+                .copied()
+                .is_some_and(|ops| {
+                    (ops.scroll_text_overlay_at)(self, document, *x, *y, overlay_rows)
+                        .unwrap_or(false)
+                })
+        {
             return Ok(CONSUMED);
         }
         let scrolled = if overlay.prevent_default {
@@ -763,8 +823,11 @@ impl AppContext {
         {
             wheel(self, document, target, *x, *y, dy, *line_delta)?
         } else {
-            self.wheel_scroll_from(document, overlay.target, delta, *line_delta, false)?
+            let (wheel_hit, isolated_menu) =
+                self.triggered_menu_wheel_context(overlay.target, *x, *y);
+            self.wheel_scroll_from(document, wheel_hit, delta, *line_delta, false)?
                 .is_some()
+                || isolated_menu
         };
         let handled = overlay.prevent_default || scrolled;
         Ok(InputDisposition {
@@ -810,22 +873,24 @@ impl AppContext {
             && !modifiers.control
             && !modifiers.meta
             && (self.cancel_internal_drag_on_escape(document)?
-                || self.cancel_number_scrub_on_escape(document)?
-                || self
-                    .capabilities
-                    .reorder_list
-                    .is_some_and(|rl| (rl.cancel_drag)(self, document).unwrap_or(false)))
+                || self.cancel_focused_text_selection_drag(document)
+                || self.dispatch_pre_barrier_escape(document)?)
         {
             return Ok(CONSUMED);
         }
         let keyboard_barrier = self.has_blocking_runtime_overlay(document);
         // An open menu bar, or one the keyboard holds, takes its keys first.
-        if !keyboard_barrier
-            && !stroke.is_text()
-            && let Some(menu_bar) = self.capabilities.menu_bar
-            && (menu_bar.route_key)(self, document, key, pressed, repeat, modifiers)?
-        {
-            return Ok(CONSUMED);
+        if !keyboard_barrier && !stroke.is_text() {
+            let mut i = 0;
+            while let Some(ops) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::PreBarrierKeyOps>(i)
+            {
+                i += 1;
+                if (ops.route_key)(self, document, key, pressed, repeat, modifiers)? {
+                    return Ok(CONSUMED);
+                }
+            }
         }
         if pressed && !modifiers.alt && !modifiers.control && !modifiers.meta {
             let overlay_key = match key {
@@ -846,11 +911,17 @@ impl AppContext {
             {
                 return Ok(CONSUMED);
             }
-            if matches!(overlay_key, Some(OverlayKey::Escape))
-                && let Some(popover) = self.capabilities.popover
-                && (popover.dismiss_on_escape)(self)?
-            {
-                return Ok(CONSUMED);
+            if matches!(overlay_key, Some(OverlayKey::Escape)) {
+                let mut i = 0;
+                while let Some(hook) = self
+                    .capabilities
+                    .handler_at::<crate::framework::OverlayEscapeHook>(i)
+                {
+                    i += 1;
+                    if (hook.0)(self)? {
+                        return Ok(CONSUMED);
+                    }
+                }
             }
             // overlay 未消费的 Esc：先取消拖拽移动选中，再结束 snippet 会
             // 话，签名帮助在场时消费但不关补全（两段式：宿主随后撤签名），
@@ -859,26 +930,35 @@ impl AppContext {
             // 效，repeat 不消费）。
             if matches!(overlay_key, Some(OverlayKey::Escape))
                 && !repeat
-                && (self.cancel_focused_text_selection_drag(document)
-                    || self.cancel_focused_text_snippet(document)?
-                    || self.focused_text_signature_showing(document)
-                    || self.dismiss_focused_text_completion(document)?
-                    || self.collapse_focused_text_selections(document)?)
+                && let Some(ops) = self
+                    .capabilities
+                    .get::<crate::framework::hooks::CodeEditorOps>()
+                    .copied()
+                && ((ops.cancel_focused_selection_drag)(self, document)
+                    || (ops.cancel_focused_snippet)(self, document)?
+                    || (ops.focused_signature_showing)(self, document)
+                    || (ops.dismiss_focused_completion)(self, document)?
+                    || (ops.collapse_focused_selections)(self, document)?)
             {
                 return Ok(CONSUMED);
             }
             // Open menus (context menu, action menu, anchored menu) claim
             // arrows and confirmation before a text field or focused control.
-            for i in 0..self.capabilities.open_menu_navigators.len() {
-                let nav = self.capabilities.open_menu_navigators[i];
-                if nav(self, document, key, repeat)? {
+            let mut i = 0;
+            while let Some(nav) = self
+                .capabilities
+                .handler_at::<crate::framework::OpenMenuKeyHook>(i)
+            {
+                i += 1;
+                if (nav.0)(self, document, key, repeat)? {
                     return Ok(CONSUMED);
                 }
             }
         }
+        let focus_covered = self.focus_covered_by_overlay(document);
         // The application's key policy sees keys, not text.
         if !stroke.is_text()
-            && !keyboard_barrier
+            && !focus_covered
             && self.dispatch_focused_key(
                 document,
                 canonical.expect("a key transition keeps its canonical key"),
@@ -886,24 +966,27 @@ impl AppContext {
         {
             return Ok(CONSUMED);
         }
-        // A focused interactive HostSurface receives key presses, key releases,
+        // Focused interactive custom surfaces receive key presses, key releases,
         // and committed text through NanaUI's canonical key chain.
-        if !keyboard_barrier
-            && let Some(surface) = self.capabilities.host_surface
-            && (surface.focused_node)(self, document).is_some()
-        {
-            if let Some(text) = text {
-                let handled = (surface.text)(self, document, text)?;
-                return Ok(InputDisposition {
-                    handled,
-                    prevent_default: handled,
-                    claimed: false,
-                });
-            }
-            if let Some(canonical) = canonical
-                && let Some(disposition) = (surface.key)(self, document, canonical)?
+        if !focus_covered {
+            let mut i = 0;
+            while let Some(surface) =
+                self.capabilities
+                    .handler_at::<&'static crate::framework::CustomInputSurfaceOps>(i)
             {
-                return Ok(disposition);
+                i += 1;
+                if let Some(text) = text
+                    && let Some(handle_text) = surface.pre_press_text
+                    && handle_text(self, document, text)?
+                {
+                    return Ok(CONSUMED);
+                }
+                if let Some(canonical) = canonical
+                    && let Some(handle_key) = surface.pre_press_canonical_key
+                    && let Some(disposition) = handle_key(self, document, canonical)?
+                {
+                    return Ok(disposition);
+                }
             }
         }
         // Past the application's policy, only presses act.
@@ -914,32 +997,38 @@ impl AppContext {
                 claimed: false,
             });
         }
-        if !keyboard_barrier
-            && self
-                .capabilities
-                .terminal
-                .is_some_and(|term| (term.focused_node)(self, document).is_some())
-        {
-            return self.terminal_keystroke(document, stroke, services);
+        if !focus_covered {
+            let mut i = 0;
+            while let Some(surface) =
+                self.capabilities
+                    .handler_at::<&'static crate::framework::CustomInputSurfaceOps>(i)
+            {
+                i += 1;
+                if let Some(press_key) = surface.press_keystroke
+                    && let Some(disposition) =
+                        press_key(self, document, key, text, modifiers, services)?
+                {
+                    return Ok(disposition);
+                }
+            }
         }
-        if !keyboard_barrier
-            && let Some(rich_editor) = self.capabilities.rich_editor
-            && let Some(handled) =
-                (rich_editor.key)(self, document, key, text, modifiers, services)?
-            && handled
-        {
-            return Ok(CONSUMED);
-        }
-        // A tree's in-place rename ends with Enter (committed) or Escape
+        // An active inline edit (e.g. tree rename) ends with Enter or Escape
         // before the input sees either.
         if matches!(key, "Enter" | "Escape")
             && !modifiers.alt
             && !modifiers.control
             && !modifiers.meta
-            && let Some(tree) = self.capabilities.tree
-            && (tree.end_rename)(self, document, key == "Enter")?
         {
-            return Ok(CONSUMED);
+            let mut i = 0;
+            while let Some(hook) = self
+                .capabilities
+                .handler_at::<crate::framework::InlineEditKeyHook>(i)
+            {
+                i += 1;
+                if (hook.0)(self, document, key == "Enter")? {
+                    return Ok(CONSUMED);
+                }
+            }
         }
         // Focused plain text editors own their editing keys (caret moves,
         // selection, deletion, indent, pairing) before any generic routing.
@@ -968,11 +1057,17 @@ impl AppContext {
                 "End" => Some(RovingFocusIntent::Last),
                 _ => None,
             };
-            if let Some(intent) = segmented_navigation
-                && let Some(nav) = self.capabilities.segmented_navigate
-                && nav(self, document, intent)?
-            {
-                return Ok(CONSUMED);
+            if let Some(intent) = segmented_navigation {
+                let mut i = 0;
+                while let Some(nav) = self
+                    .capabilities
+                    .handler_at::<crate::framework::RovingNavHook>(i)
+                {
+                    i += 1;
+                    if (nav.0)(self, document, intent)? {
+                        return Ok(CONSUMED);
+                    }
+                }
             }
             if matches!(key, " " | "Space" | "Enter")
                 && let Some(target) = self.world().focused(document)
@@ -1006,69 +1101,48 @@ impl AppContext {
             if self.focused_control_key(document, key, primary)? {
                 return Ok(CONSUMED);
             }
-            let navigation = match (key, primary) {
-                ("ArrowUp", false) => Some(TableNavigation::PreviousRow),
-                ("ArrowDown", false) => Some(TableNavigation::NextRow),
-                ("ArrowLeft", false) => Some(TableNavigation::PreviousColumn),
-                ("ArrowRight", false) => Some(TableNavigation::NextColumn),
-                ("Home", false) => Some(TableNavigation::RowStart),
-                ("End", false) => Some(TableNavigation::RowEnd),
-                ("Home", true) => Some(TableNavigation::FirstRow),
-                ("End", true) => Some(TableNavigation::LastRow),
-                ("PageUp", false) => Some(TableNavigation::PageUp),
-                ("PageDown", false) => Some(TableNavigation::PageDown),
-                _ => None,
-            };
-            if let Some(navigation) = navigation {
-                let table_handled = match self.capabilities.data_table {
-                    Some(t) => (t.navigate)(self, document, navigation, TABLE_PAGE_ROWS)?,
-                    None => false,
-                };
-                table_handled
-                    || match self.capabilities.list {
-                        Some(list) => (list.selection_key)(
-                            self,
-                            document,
-                            key,
-                            if primary {
-                                nana_ui_core::SelectionModifiers::TOGGLE
-                            } else {
-                                nana_ui_core::SelectionModifiers::NONE
-                            },
-                        )?,
-                        None => false,
+            if matches!(
+                (key, primary),
+                ("ArrowUp", false)
+                    | ("ArrowDown", false)
+                    | ("ArrowLeft", false)
+                    | ("ArrowRight", false)
+                    | ("Home", false | true)
+                    | ("End", false | true)
+                    | ("PageUp", false)
+                    | ("PageDown", false)
+            ) {
+                let mut nav_handled = false;
+                let mut i = 0;
+                while let Some(ops) = self
+                    .capabilities
+                    .handler_at::<&'static crate::framework::CollectionNavOps>(i)
+                {
+                    i += 1;
+                    if let Some(nav) = ops.navigate
+                        && nav(self, document, key, primary, TABLE_PAGE_ROWS)?
+                    {
+                        nav_handled = true;
+                        break;
                     }
-            } else if primary {
-                // Ctrl with ArrowUp / ArrowDown, Space or A in a tree, table, or list
-                let tree_handled = match self.capabilities.tree {
-                    Some(tree) => (tree.focused_key)(
-                        self,
-                        document,
-                        key,
-                        nana_ui_core::SelectionModifiers::TOGGLE,
-                    )?,
-                    None => false,
-                };
-                let table_handled = tree_handled
-                    || match self.capabilities.data_table {
-                        Some(t) => (t.selection_key)(
-                            self,
-                            document,
-                            key,
-                            nana_ui_core::SelectionModifiers::TOGGLE,
-                        )?,
-                        None => false,
+                }
+                if nav_handled {
+                    true
+                } else {
+                    let mods = if primary {
+                        nana_ui_core::SelectionModifiers::TOGGLE
+                    } else {
+                        nana_ui_core::SelectionModifiers::NONE
                     };
-                table_handled
-                    || match self.capabilities.list {
-                        Some(list) => (list.selection_key)(
-                            self,
-                            document,
-                            key,
-                            nana_ui_core::SelectionModifiers::TOGGLE,
-                        )?,
-                        None => false,
-                    }
+                    self.dispatch_selection_key(document, key, mods, false)?
+                }
+            } else if primary {
+                self.dispatch_selection_key(
+                    document,
+                    key,
+                    nana_ui_core::SelectionModifiers::TOGGLE,
+                    true,
+                )?
             } else {
                 match key {
                     "Backspace" => self.delete_focused_text_backward(document)?,
@@ -1079,62 +1153,36 @@ impl AppContext {
                 }
             }
         } else if modifiers.shift && !modifiers.alt && !modifiers.control && !modifiers.meta {
-            // Shift with an arrow extends a tree's, table's, or list's selection
-            let tree_handled = match self.capabilities.tree {
-                Some(tree) => (tree.focused_key)(
-                    self,
-                    document,
-                    key,
-                    nana_ui_core::SelectionModifiers::EXTEND,
-                )?,
-                None => false,
-            };
-            let table_handled = tree_handled
-                || match self.capabilities.data_table {
-                    Some(t) => (t.selection_key)(
-                        self,
-                        document,
-                        key,
-                        nana_ui_core::SelectionModifiers::EXTEND,
-                    )?,
-                    None => false,
-                };
-            table_handled
-                || match self.capabilities.list {
-                    Some(list) => (list.selection_key)(
-                        self,
-                        document,
-                        key,
-                        nana_ui_core::SelectionModifiers::EXTEND,
-                    )?,
-                    None => false,
-                }
+            self.dispatch_selection_key(
+                document,
+                key,
+                nana_ui_core::SelectionModifiers::EXTEND,
+                true,
+            )?
         } else if modifiers.shift && !modifiers.alt && (modifiers.control || modifiers.meta) {
-            // Ctrl+Shift with an arrow/Home/End/Page extends a tree's, table's, or list's selection additively
-            let mods = nana_ui_core::SelectionModifiers {
-                toggle: true,
-                extend: true,
-            };
-            let tree_handled = match self.capabilities.tree {
-                Some(tree) => (tree.focused_key)(self, document, key, mods)?,
-                None => false,
-            };
-            let table_handled = tree_handled
-                || match self.capabilities.data_table {
-                    Some(t) => (t.selection_key)(self, document, key, mods)?,
-                    None => false,
-                };
-            table_handled
-                || match self.capabilities.list {
-                    Some(list) => (list.selection_key)(self, document, key, mods)?,
-                    None => false,
-                }
+            self.dispatch_selection_key(
+                document,
+                key,
+                nana_ui_core::SelectionModifiers {
+                    toggle: true,
+                    extend: true,
+                },
+                true,
+            )?
         } else if modifiers.alt && !modifiers.shift && !modifiers.control && !modifiers.meta {
-            // Alt with an arrow moves a reorder list's row
-            match self.capabilities.reorder_list {
-                Some(rl) => (rl.focused_key)(self, document, key)?,
-                None => false,
+            let mut moved = false;
+            let mut i = 0;
+            while let Some(hook) = self
+                .capabilities
+                .handler_at::<crate::framework::ModifierReorderKeyHook>(i)
+            {
+                i += 1;
+                if (hook.0)(self, document, key)? {
+                    moved = true;
+                    break;
+                }
             }
+            moved
         } else {
             false
         };
@@ -1173,11 +1221,19 @@ impl AppContext {
         if primary {
             return Ok(false);
         }
-        if key == "F2"
-            && let Some(tree) = self.capabilities.tree
-            && (tree.focused_key)(self, document, key, nana_ui_core::SelectionModifiers::NONE)?
-        {
-            return Ok(true);
+        if key == "F2" {
+            let mut i = 0;
+            while let Some(ops) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::HierarchyKeyOps>(i)
+            {
+                i += 1;
+                if let Some(f2) = ops.f2_action
+                    && f2(self, document, key, nana_ui_core::SelectionModifiers::NONE)?
+                {
+                    return Ok(true);
+                }
+            }
         }
         // The focused control's own keys, then those of what it sits in: a
         // slider's arrows, a viewer's, a canvas's.
@@ -1192,7 +1248,7 @@ impl AppContext {
         if let Some(direction) = split_direction {
             let adjusters: Vec<_> = self
                 .capabilities
-                .resize_handles
+                .handlers::<&'static crate::framework::ResizeHandleOps>()
                 .iter()
                 .filter_map(|ops| ops.adjust_focused)
                 .collect();
@@ -1207,17 +1263,25 @@ impl AppContext {
         // reverts the draft here.
         if key == "Escape" {
             let mut cancelled = false;
-            for i in 0..self.capabilities.edit_cancellers.len() {
-                let cancel = self.capabilities.edit_cancellers[i];
-                if cancel(self, document)? {
+            let mut i = 0;
+            while let Some(cancel) = self
+                .capabilities
+                .handler_at::<crate::framework::EditCancellerHook>(i)
+            {
+                i += 1;
+                if (cancel.0)(self, document)? {
                     cancelled = true;
                     break;
                 }
             }
             let mut ended = false;
-            for i in 0..self.capabilities.edit_enders.len() {
-                let end = self.capabilities.edit_enders[i];
-                ended |= end(self, document)?;
+            let mut i = 0;
+            while let Some(end) = self
+                .capabilities
+                .handler_at::<crate::framework::EditEnderHook>(i)
+            {
+                i += 1;
+                ended |= (end.0)(self, document)?;
             }
             if cancelled || ended {
                 return Ok(true);
@@ -1229,8 +1293,12 @@ impl AppContext {
             _ => None,
         };
         if let Some(delta) = select_delta {
-            for i in 0..self.capabilities.choice_hooks.len() {
-                let hook = self.capabilities.choice_hooks[i];
+            let mut i = 0;
+            while let Some(hook) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::ChoiceKeyHooks>(i)
+            {
+                i += 1;
                 if (hook.adjust)(self, document, delta)? {
                     return Ok(true);
                 }
@@ -1239,8 +1307,12 @@ impl AppContext {
         let is_enter = key == "Enter";
         let is_space = matches!(key, " " | "Space");
         if is_enter || is_space {
-            for i in 0..self.capabilities.choice_hooks.len() {
-                let hook = self.capabilities.choice_hooks[i];
+            let mut i = 0;
+            while let Some(hook) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::ChoiceKeyHooks>(i)
+            {
+                i += 1;
                 if (is_enter || hook.commit_on_space) && (hook.commit)(self, document)? {
                     return Ok(true);
                 }
@@ -1257,11 +1329,19 @@ impl AppContext {
             " " | "Space" => Some(crate::TreeNavigation::Toggle),
             _ => None,
         };
-        if let Some(navigation) = tree_nav
-            && let Some(tree) = self.capabilities.tree
-            && (tree.navigate)(self, document, navigation)?
-        {
-            return Ok(true);
+        if let Some(navigation) = tree_nav {
+            let mut i = 0;
+            while let Some(ops) = self
+                .capabilities
+                .handler_at::<&'static crate::framework::HierarchyKeyOps>(i)
+            {
+                i += 1;
+                if let Some(navigate) = ops.navigate
+                    && navigate(self, document, navigation)?
+                {
+                    return Ok(true);
+                }
+            }
         }
         if matches!(key, " " | "Space" | "Enter")
             && let Some(target) = self.world().focused(document)
@@ -1272,54 +1352,64 @@ impl AppContext {
         Ok(false)
     }
 
-    /// A key or text for the focused terminal. Copy and paste go through
-    /// the host clipboard; everything else becomes terminal input. The event
-    /// is consumed either way, but counts as handled only when it sent
-    /// something, so a printable key leaves its text to arrive on its own.
-    fn terminal_keystroke(
+    fn dispatch_outside_press(
+        &mut self,
+        target: Option<StableNodeId>,
+    ) -> Result<bool, FrameworkError> {
+        let mut i = 0;
+        while let Some(hook) = self
+            .capabilities
+            .handler_at::<&'static crate::framework::OutsidePressHook>(i)
+        {
+            i += 1;
+            let dismissed = (hook.handle)(self, target)?;
+            if hook.consume_on_dismiss && dismissed {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn dispatch_pre_barrier_escape(
         &mut self,
         document: DocumentId,
-        stroke: KeyStroke<'_>,
-        services: &mut dyn HostServices,
-    ) -> Result<InputDisposition, FrameworkError> {
-        let Some(term) = self.capabilities.terminal else {
-            return Ok(InputDisposition {
-                handled: false,
-                prevent_default: true,
-                claimed: false,
-            });
-        };
-        let KeyStroke {
-            key,
-            text,
-            modifiers,
-            ..
-        } = stroke;
-        let clipboard_chord = modifiers.control && modifiers.shift || modifiers.meta;
-        let handled = if clipboard_chord && key.eq_ignore_ascii_case("c") {
-            let copied = (term.selected_text)(self, document).filter(|text| !text.is_empty());
-            copied.is_some_and(|text| services.write_clipboard(&text).is_ok())
-        } else if clipboard_chord && key.eq_ignore_ascii_case("v") {
-            match services.read_clipboard() {
-                Ok(Some(text)) if !text.is_empty() => (term.paste)(self, document, &text)?,
-                _ => false,
+    ) -> Result<bool, FrameworkError> {
+        let mut i = 0;
+        while let Some(hook) = self
+            .capabilities
+            .handler_at::<crate::framework::PreBarrierEscapeHook>(i)
+        {
+            i += 1;
+            if (hook.0)(self, document)? {
+                return Ok(true);
             }
-        } else {
-            (term.key)(
-                self,
-                document,
-                key,
-                text,
-                modifiers.control,
-                modifiers.alt,
-                modifiers.shift,
-            )?
-        };
-        Ok(InputDisposition {
-            handled,
-            prevent_default: true,
-            claimed: false,
-        })
+        }
+        Ok(false)
+    }
+
+    fn dispatch_selection_key(
+        &mut self,
+        document: DocumentId,
+        key: &str,
+        mods: nana_ui_core::SelectionModifiers,
+        all_collections: bool,
+    ) -> Result<bool, FrameworkError> {
+        let mut i = 0;
+        while let Some(ops) = self
+            .capabilities
+            .handler_at::<&'static crate::framework::CollectionNavOps>(i)
+        {
+            i += 1;
+            if !all_collections && !ops.fallback_on_plain_navigation {
+                continue;
+            }
+            if let Some(handler) = ops.selection_key
+                && handler(self, document, key, mods)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Ctrl/Cmd + A / C / X / V on the focused editor, or a copy of the
@@ -1381,49 +1471,21 @@ impl AppContext {
         document: DocumentId,
         composition: &CompositionInput,
     ) -> Result<InputDisposition, FrameworkError> {
-        let overlay_blocks = self.has_blocking_runtime_overlay(document);
-        if !overlay_blocks
-            && let Some(surface) = self.capabilities.host_surface
-            && let Some(handled) = (surface.composition)(self, document, composition)?
-        {
-            return Ok(InputDisposition {
-                handled,
-                prevent_default: true,
-                claimed: false,
-            });
-        }
-        if !overlay_blocks
-            && let Some(term) = self.capabilities.terminal
-            && (term.focused_node)(self, document).is_some()
-        {
-            match composition {
-                CompositionInput::Start => {
-                    (term.set_preedit)(self, document, "")?;
+        if !self.focus_covered_by_overlay(document) {
+            let mut i = 0;
+            while let Some(surface) =
+                self.capabilities
+                    .handler_at::<&'static crate::framework::CustomInputSurfaceOps>(i)
+            {
+                i += 1;
+                if let Some(comp) = surface.composition
+                    && let Some(disposition) = comp(self, document, composition)?
+                {
+                    return Ok(disposition);
                 }
-                CompositionInput::Update { text, .. } => {
-                    (term.set_preedit)(self, document, text)?;
-                }
-                CompositionInput::Commit(text) => {
-                    (term.set_preedit)(self, document, "")?;
-                    (term.input_bytes)(self, document, text.as_bytes().to_vec())?;
-                }
-                CompositionInput::Disabled | CompositionInput::End => {
-                    (term.set_preedit)(self, document, "")?;
-                }
-                CompositionInput::Enabled | CompositionInput::DeleteSurrounding { .. } => {}
             }
-            return Ok(CONSUMED);
         }
-        if !overlay_blocks
-            && let Some(rich_editor) = self.capabilities.rich_editor
-            && let Some(handled) = (rich_editor.composition)(self, document, composition)?
-        {
-            return Ok(InputDisposition {
-                handled,
-                prevent_default: true,
-                claimed: false,
-            });
-        }
+        let overlay_blocks = self.has_blocking_runtime_overlay(document);
         let owns_ime = self.editable_focused_text_input(document).is_some();
         let handled = match composition {
             CompositionInput::Enabled => false,
@@ -1491,8 +1553,12 @@ impl AppContext {
             match key {
                 "ArrowUp" | "ArrowDown" if !modifiers.shift && !modifiers.alt => {
                     let steps = if key == "ArrowUp" { 1 } else { -1 };
-                    if let Some(step) = self.capabilities.number_step {
-                        step(self, document, steps)?;
+                    if let Some(ops) = self
+                        .capabilities
+                        .get::<crate::framework::NumericStepOps>()
+                        .copied()
+                    {
+                        (ops.step)(self, document, steps)?;
                     }
                     return Ok(true);
                 }
@@ -1500,15 +1566,23 @@ impl AppContext {
                     if self.world().ime(focused.node).is_some() {
                         return Ok(true);
                     }
-                    let submitted = match self.capabilities.number_submit {
-                        Some(submit) => submit(self, document)?,
+                    let submitted = match self
+                        .capabilities
+                        .get::<crate::framework::NumericStepOps>()
+                        .copied()
+                    {
+                        Some(ops) => (ops.submit)(self, document)?,
                         None => false,
                     };
                     // a scrub field's typing ends with Enter, committed or not
                     let mut ended = false;
-                    for i in 0..self.capabilities.edit_enders.len() {
-                        let end = self.capabilities.edit_enders[i];
-                        ended |= end(self, document)?;
+                    let mut i = 0;
+                    while let Some(end) = self
+                        .capabilities
+                        .handler_at::<crate::framework::EditEnderHook>(i)
+                    {
+                        i += 1;
+                        ended |= (end.0)(self, document)?;
                     }
                     return Ok(submitted || ended);
                 }
@@ -1519,12 +1593,18 @@ impl AppContext {
         // Up/Down walk its column and Left/Right cross columns, with every
         // modifier below carried along by translating the key itself.
         let key = self.focused_text_line_space_key(document, key);
+        let code_ops = self
+            .capabilities
+            .get::<crate::framework::hooks::CodeEditorOps>()
+            .copied();
         if key == "Tab"
             && focused.multiline
             && !modifiers.control
             && !modifiers.meta
             && !modifiers.alt
-            && self.advance_focused_text_snippet(document, modifiers.shift)?
+            && code_ops.is_some_and(|ops| {
+                (ops.advance_focused_snippet)(self, document, modifiers.shift).unwrap_or(false)
+            })
         {
             return Ok(true);
         } // 补全弹层激活时，无修饰的 Up/Down/Enter/Tab 由弹层消费：Up/Down
@@ -1536,12 +1616,13 @@ impl AppContext {
             && !modifiers.alt
             && !modifiers.shift
             && matches!(key, "ArrowUp" | "ArrowDown" | "Enter" | "Tab")
-            && self.focused_text_completion_active(document)
+            && code_ops.is_some_and(|ops| (ops.focused_completion_active)(self, document))
         {
+            let ops = code_ops.expect("checked above");
             if matches!(key, "ArrowUp" | "ArrowDown") {
-                self.move_focused_text_completion(document, key == "ArrowDown")?;
+                (ops.move_focused_completion)(self, document, key == "ArrowDown")?;
             } else {
-                self.accept_focused_text_completion(document, None)?;
+                (ops.accept_focused_completion)(self, document, None)?;
             }
             // 弹层激活期间整键消费（边界上导航无可做也不移动选区）。
             return Ok(true);
@@ -1557,11 +1638,14 @@ impl AppContext {
             && focused.multiline
             && matches!(key, "ArrowUp" | "ArrowDown")
         {
-            self.add_focused_text_cursor(
-                document,
-                key == "ArrowUp",
-                reborrow_text_shaper(&mut shaper),
-            )?;
+            if let Some(ops) = code_ops {
+                (ops.add_focused_text_cursor)(
+                    self,
+                    document,
+                    key == "ArrowUp",
+                    reborrow_text_shaper(&mut shaper),
+                )?;
+            }
             return Ok(true);
         }
         // Alt+Up/Down moves the caret's line block; Alt+Shift+Up/Down
@@ -1578,10 +1662,12 @@ impl AppContext {
             } else {
                 TextLineDirection::Down
             };
-            if modifiers.shift {
-                self.duplicate_focused_text_lines(document)?;
-            } else {
-                self.move_focused_text_lines(document, direction)?;
+            if let Some(ops) = code_ops {
+                if modifiers.shift {
+                    (ops.duplicate_focused_text_lines)(self, document)?;
+                } else {
+                    (ops.move_focused_text_lines)(self, document, direction)?;
+                }
             }
             return Ok(true);
         }
@@ -1607,23 +1693,35 @@ impl AppContext {
             // call `select_focused_text_occurrence(document, true)` for the
             // reverse direction.
             if key.eq_ignore_ascii_case("d") && focused.multiline && !modifiers.shift {
-                return self.select_focused_text_occurrence(document, false);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.select_focused_text_occurrence)(self, document, false)
+                });
             }
             // Comment toggle is the only code-editing modified key.
             if key == "/" && focused.code_editing.is_some() {
-                return self.code_edit_toggle_comment(document);
+                return code_ops.map_or(Ok(false), |ops| (ops.toggle_comment)(self, document));
             }
             // Cmd/Ctrl+Shift+K deletes the caret line.
             if modifiers.shift && key.eq_ignore_ascii_case("k") {
-                return self.delete_focused_text_lines(document);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.delete_focused_text_lines)(self, document)
+                });
             }
             // Ctrl/Cmd+J joins the touched selection lines.
             if !modifiers.shift && key.eq_ignore_ascii_case("j") {
-                return self.join_focused_text_lines(document);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.join_focused_text_lines)(self, document)
+                });
             }
             // Ctrl/Cmd+Shift+U uppercases, Ctrl/Cmd+U lowercases.
             if key.eq_ignore_ascii_case("u") {
-                return self.transform_focused_text_case(document, modifiers.shift);
+                // Single-line fields take this one too, so it does not wait
+                // for the operations a `TextArea` brings.
+                return crate::editor_commands::caret::transform_focused_text_case(
+                    self,
+                    document,
+                    modifiers.shift,
+                );
             }
             return Ok(false);
         }
@@ -1647,11 +1745,16 @@ impl AppContext {
         if key == "Tab" && !meta {
             // snippet 会话内 Tab 跳位优先于缩进；无会话时 `Ok(false)`，
             // 代码编辑器的缩进行为接手。
-            if focused.multiline && self.advance_focused_text_snippet(document, modifiers.shift)? {
+            if focused.multiline
+                && let Some(ops) = code_ops
+                && (ops.advance_focused_snippet)(self, document, modifiers.shift)?
+            {
                 return Ok(true);
             }
             if focused.code_editing.is_some() {
-                return self.code_edit_indent(document, modifiers.shift);
+                return code_ops.map_or(Ok(false), |ops| {
+                    (ops.indent)(self, document, modifiers.shift)
+                });
             }
             return Ok(false);
         }
@@ -1661,7 +1764,8 @@ impl AppContext {
         let mut typed = text.chars();
         if let (Some(single), None) = (typed.next(), typed.next())
             && focused.code_editing.is_some()
-            && self.code_edit_typed(document, single)?
+            && let Some(ops) = code_ops
+            && (ops.code_edit_typed)(self, document, single)?
         {
             return Ok(true);
         }

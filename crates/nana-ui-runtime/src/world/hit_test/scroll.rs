@@ -42,6 +42,7 @@ impl UiWorld {
         let Some(index) = self.hit_index.hit_test_index.get_mut(&document) else {
             return;
         };
+        index.origin_runs.clear();
         let Some(node) = index.entries.get_mut(&scroller) else {
             return;
         };

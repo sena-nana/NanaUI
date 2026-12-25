@@ -1,7 +1,9 @@
-use nana_ui::runtime::{
-    Button, DocumentId, InlineContent, InlineFlow, LengthSpec, RuntimeDocument, Stack, Text,
-};
 use nana_ui_devtools::{agent::RuntimeAgentSession, offscreen};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{
+    Button, DocumentId, InlineContent, InlineFlow, LayoutPartKind, LengthSpec, MutationQueue,
+    Stack, Text,
+};
 
 #[test]
 fn native_mixed_paragraph_and_control_content_paint_live_children() {
@@ -71,7 +73,7 @@ fn native_mixed_paragraph_and_control_content_paint_live_children() {
         .unwrap()
         .parts
         .iter()
-        .find(|part| part.kind == nana_ui::runtime::LayoutPartKind::TextContent)
+        .find(|part| part.kind == LayoutPartKind::TextContent)
         .unwrap()
         .bounds;
     assert!(
@@ -91,7 +93,7 @@ fn native_mixed_paragraph_and_control_content_paint_live_children() {
 
     let mut faded = world.node_style(label.stable_id()).unwrap().clone();
     std::sync::Arc::make_mut(&mut faded.layout).opacity = Some(0.0);
-    let mut queue = nana_ui::runtime::MutationQueue::new();
+    let mut queue = MutationQueue::new();
     queue.set_style(label.stable_id(), faded.clone());
     session
         .document_mut()
@@ -104,7 +106,7 @@ fn native_mixed_paragraph_and_control_content_paint_live_children() {
         "atomic child must contribute pixels independently of the parent's label"
     );
     std::sync::Arc::make_mut(&mut faded.layout).opacity = Some(1.0);
-    let mut queue = nana_ui::runtime::MutationQueue::new();
+    let mut queue = MutationQueue::new();
     queue.set_style(label.stable_id(), faded);
     session
         .document_mut()

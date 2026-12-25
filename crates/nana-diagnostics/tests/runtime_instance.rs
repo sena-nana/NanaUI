@@ -677,7 +677,8 @@ fn repeated_snapshots_respect_the_crash_file_limit() {
     let (diagnostics, dir) = start("snapshots", config);
     for n in 0..8u64 {
         diagnostics
-            .snapshot_blocking(&format!("s{n}"), Duration::from_secs(5))
+            // Each is synced to disk, which a busy runner's takes seconds over.
+            .snapshot_blocking(&format!("s{n}"), Duration::from_secs(15))
             .unwrap();
     }
     diagnostics.shutdown();

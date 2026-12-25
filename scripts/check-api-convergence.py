@@ -57,15 +57,15 @@ REMOVED_ROOT_NAMES = frozenset(
     WorkspaceResizeHandle XYPad XYPadEvent XYPadValue keyed_order
     """.split()
 )
-SCANNED_ROOTS = ("crates", "examples", "platform", "packages", "tools", "docs")
-SCANNED_SUFFIXES = {".rs", ".md", ".vue", ".ts", ".js"}
+SCANNED_ROOTS = ("crates", "examples", "platform", "tools", "docs")
+SCANNED_SUFFIXES = {".rs", ".md", ".vue"}
 SKIPPED_PARTS = {"target", "node_modules", "dist", ".git"}
 LEGACY_MATERIALIZE = re.compile(
     r"\bmaterialize_virtual_(?:list|table|tree)(?:_in)?(?!_retained)\b"
 )
 LEGACY_SUBSCRIPTION = re.compile(r"\bSubscription::new\b")
 LEGACY_COMPAT_WORLD_MUT = re.compile(r"\bcompat_world_mut\b")
-RUST_SCAN_ROOTS = ("crates", "examples", "platform", "packages", "tools")
+RUST_SCAN_ROOTS = ("crates", "examples", "platform", "tools")
 
 
 def stale_root_paths() -> list[str]:
@@ -114,6 +114,85 @@ def legacy_compat_calls(root: Path) -> list[str]:
     return hits
 
 
+EXTRACTED_RUNTIME_CRATES = (
+    "crates/nana-ui-code-editor",
+    "crates/nana-ui-widgets",
+    "crates/nana-ui-shell",
+)
+INHERENT_RUNTIME_IMPL = re.compile(
+    r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[\w:]+::)*(?:AppContext|UiWorld)\b"
+)
+TRAIT_FOR_RUNTIME_IMPL = re.compile(
+    r"\bimpl\b([^{;]*)\bfor\s+(?:[\w:]+::)*(?:AppContext|UiWorld)\b"
+)
+EXT_TRAIT_FOR_RUNTIME_IMPL = re.compile(
+    r"\bimpl\b[^{;]*\b\w+Ext\b[^{;]*\bfor\s+(?:[\w:]+::)*(?:AppContext|UiWorld)\b"
+)
+
+
+def _strip_rust_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end == -1 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            out.append("\n" * (text[i : n if end == -1 else end + 2].count("\n")))
+            i = n if end == -1 else end + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def runtime_extension_impls(root: Path) -> list[str]:
+    """Forbid inherent AppContext/UiWorld impls in extracted crates and any
+    widget/shell Extension Traits on AppContext/UiWorld across the workspace."""
+    hits: list[str] = []
+    for top in RUST_SCAN_ROOTS:
+        base = root / top
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.rs"):
+            if not path.is_file() or SKIPPED_PARTS.intersection(path.parts):
+                continue
+            rel = path.relative_to(root).as_posix()
+            stripped = _strip_rust_comments(path.read_text(encoding="utf-8", errors="ignore"))
+            in_extracted = any(rel.startswith(f"{crate}/") for crate in EXTRACTED_RUNTIME_CRATES)
+            in_runtime = rel.startswith("crates/nana-ui-runtime/")
+            for number, line in enumerate(stripped.splitlines(), 1):
+                if in_extracted and INHERENT_RUNTIME_IMPL.search(line):
+                    hits.append(f"{rel}:{number}: forbidden inherent AppContext/UiWorld impl")
+                if not in_runtime and TRAIT_FOR_RUNTIME_IMPL.search(line):
+                    hits.append(f"{rel}:{number}: forbidden extension trait impl on AppContext/UiWorld")
+                elif in_runtime and EXT_TRAIT_FOR_RUNTIME_IMPL.search(line):
+                    hits.append(f"{rel}:{number}: forbidden *Ext trait impl on AppContext/UiWorld")
+    return hits
+
+
+PRUNED_LEGACY_FILES = (
+    ("crates/nana-ui/src/selection.rs", "deprecated nana-ui selection.rs shim must stay removed"),
+    ("crates/nana-ui/src/virtual_list.rs", "deprecated nana-ui virtual_list.rs shim must stay removed"),
+    (
+        "crates/nana-ui-core/src/settings.rs",
+        "removed nana-ui-core/src/settings.rs must stay pruned (moved to nana-ui-shell::settings_model)",
+    ),
+)
+
+
+def pruned_legacy_files(root: Path) -> list[str]:
+    hits = [message for rel, message in PRUNED_LEGACY_FILES if (root / rel).exists()]
+    core_lib = root / "crates/nana-ui-core/src/lib.rs"
+    if core_lib.is_file():
+        stripped = _strip_rust_comments(core_lib.read_text(encoding="utf-8", errors="ignore"))
+        if re.search(r"\bmod\s+settings\s*;", stripped):
+            hits.append("crates/nana-ui-core/src/lib.rs must not declare `mod settings;`")
+    return hits
+
+
 def fail(message: str) -> None:
     print(f"API convergence: {message}", file=sys.stderr)
     raise SystemExit(1)
@@ -131,9 +210,11 @@ def main() -> int:
         ROOT / "crates/nana-ui-runtime/src/framework/hooks.rs"
     ).read_text(encoding="utf-8")
     runtime_document = (
-        ROOT / "crates/nana-ui-scene/src/runtime_document.rs"
+        ROOT / "crates/nana-ui-headless/src/runtime_document.rs"
     ).read_text(encoding="utf-8")
-    application = (ROOT / "crates/nana-ui/src/application.rs").read_text(encoding="utf-8")
+    application = (ROOT / "crates/nana-ui-host-desktop/src/application.rs").read_text(
+        encoding="utf-8"
+    )
     wgpu_interop = (ROOT / "crates/nana-gpu/src/wgpu_interop.rs").read_text(
         encoding="utf-8"
     )
@@ -156,10 +237,8 @@ def main() -> int:
         fail("removed AppContext::compat_world_mut must stay removed")
     if "TypeHooks" in framework or "TypeHooks" in runtime_lib or "TypeHooks" in runtime_hooks:
         fail("removed TypeHooks placeholder must stay removed")
-    if (ROOT / "crates/nana-ui/src/selection.rs").exists() or (
-        ROOT / "crates/nana-ui/src/virtual_list.rs"
-    ).exists():
-        fail("deprecated nana-ui selection.rs / virtual_list.rs shims must stay removed")
+    for pruned_error in pruned_legacy_files(ROOT):
+        fail(pruned_error)
     if "pub struct Subscription" in framework:
         fail("removed Subscription wrapper must stay removed")
     if "pub fn typed" in framework:
@@ -204,6 +283,13 @@ def main() -> int:
         fail(
             "removed legacy virtual materializers and Subscription::new must stay absent:\n  "
             + "\n  ".join(legacy)
+        )
+
+    ext_impls = runtime_extension_impls(ROOT)
+    if ext_impls:
+        fail(
+            "AppContext/UiWorld must not acquire extracted impls or extension traits:\n  "
+            + "\n  ".join(ext_impls)
         )
 
     print("API convergence: OK")

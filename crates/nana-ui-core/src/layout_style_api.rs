@@ -5,13 +5,12 @@
 
 use crate::box_layout::{
     AlignSpec, BackdropFilter, BackfaceVisibility, BackgroundImage, BackgroundImageFit,
-    BackgroundPosition, BackgroundRepeat, BorderImageSpec, BorderStyle, BoxShadowSpec, BoxSizing,
-    ClipPath, ColorFilter, DirSpec, DisplaySpec, FlexDirection, FlexWrap, FontFeatureSetting,
-    GridAutoFlow, GridPlacement, GridRepeatAuto, GridTemplateAreas, GridTrack,
-    GridTrackListUnsupported, HitTestBehavior, JustifySpec, LayoutStyle, LengthSpec,
-    LineHeightSpec, LogicalEdges, MaskImage, MixBlendMode, OutlineSpec, OverflowSpec,
-    OverflowWrapSpec, PaintMat4, PaintStyle, PaintTransform, PointerEventsSpec, PositionSpec,
-    TextAlignSpec, TextDecorationLine, TextShadowSpec, TransformBox, TransformOrigin,
+    BackgroundPosition, BorderImageSpec, BorderStyle, BoxShadowSpec, BoxSizing, ClipPath,
+    ColorFilter, DirSpec, DisplaySpec, FlexDirection, FlexWrap, FontFeatureSetting, GridAutoFlow,
+    GridPlacement, GridRepeatAuto, GridTemplateAreas, GridTrack, HitTestBehavior, JustifySpec,
+    LayoutStyle, LengthSpec, LineHeightSpec, LogicalEdges, MaskImage, MixBlendMode, OutlineSpec,
+    OverflowSpec, OverflowWrapSpec, PaintMat4, PaintStyle, PaintTransform, PointerEventsSpec,
+    PositionSpec, TextAlignSpec, TextDecorationLine, TextShadowSpec, TransformBox, TransformOrigin,
     UserSelectSpec, VerticalAlignSpec, VisibilitySpec, WhiteSpaceSpec, WordBreakSpec,
 };
 
@@ -101,12 +100,7 @@ impl PaintStyle {
         mix_blend: MixBlendMode,
         wide_filter_blur: bool,
         motion_shutter: f32,
-        unsupported_border_image: bool,
         background_layers: Vec<BackgroundImage>,
-        background_size_list: Vec<BackgroundImageFit>,
-        background_size_lengths: Vec<(Option<LengthSpec>, Option<LengthSpec>)>,
-        background_position_list: Vec<BackgroundPosition>,
-        background_repeat_list: Vec<BackgroundRepeat>,
     }
 }
 
@@ -161,6 +155,7 @@ impl LayoutStyle {
 
     set_opt!(@in transforms {
         transform => transform: PaintTransform,
+        relative_translation => relative_translation: crate::RelativeTranslation,
         transform_3d => transform_3d: PaintMat4,
         transform_origin => origin: TransformOrigin,
         css_perspective => css_perspective: f32,
@@ -180,15 +175,12 @@ impl LayoutStyle {
         text_emphasis_position => text_emphasis_position: crate::typography::TextEmphasisPosition,
         text_emphasis_color => text_emphasis_color: crate::typography::TextEmphasisColor,
         font_features => font_features: Vec<FontFeatureSetting>,
-        placeholder_color => placeholder_color: [f32; 4],
         placeholder_opacity => placeholder_opacity: f32,
     });
 
     set_opt!(@in grid {
         grid_columns => columns: Vec<GridTrack>,
         grid_rows => rows: Vec<GridTrack>,
-        grid_columns_unsupported => columns_unsupported: GridTrackListUnsupported,
-        grid_rows_unsupported => rows_unsupported: GridTrackListUnsupported,
         grid_auto_columns => auto_columns: Vec<GridTrack>,
         grid_auto_rows => auto_rows: Vec<GridTrack>,
         grid_auto_flow => auto_flow: GridAutoFlow,
@@ -221,6 +213,7 @@ impl LayoutStyle {
         outline_color => outline,
         selection_background => selection_background,
         selection_color => selection_color,
+        placeholder_color => placeholder_color,
     }
 
     set_val! {
@@ -552,7 +545,6 @@ mod tests {
                 inset: false,
             }])
             .mix_blend(MixBlendMode::Screen)
-            .unsupported_border_image(true)
             .border_image(BorderImageSpec {
                 source: BackgroundImage::url("frame.png"),
                 slice: [BorderImageSlice::Number(10.0); 4],
@@ -570,6 +562,6 @@ mod tests {
             }));
         assert_ne!(paint, PaintStyle::default());
         assert_eq!(paint.visibility, Some(VisibilitySpec::Hidden));
-        assert!(paint.unsupported_border_image);
+        assert!(paint.border_image.is_some());
     }
 }

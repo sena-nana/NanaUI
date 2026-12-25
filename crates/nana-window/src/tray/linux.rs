@@ -1,11 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
-use async_channel::{Receiver, Sender};
-use futures_lite::future;
+use futures_lite::stream::StreamExt;
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Str, Structure, Value};
@@ -14,20 +11,14 @@ use super::{
     Tray, TrayAttention, decode_png_rgba, rgba_to_sni_argb32, select_tray_icon_bytes,
     summarize_menu_entries,
 };
+use crate::session_bus;
 
-const DBUS_TIMEOUT: Duration = Duration::from_millis(500);
 const SNI_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
 const WATCHER_SERVICE: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
 static ITEM_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-enum Command {
-    Update(Tray, mpsc::Sender<Result<(), String>>),
-    SetAttention(TrayAttention, mpsc::Sender<bool>),
-    Stop,
-}
 
 #[derive(Clone)]
 struct SniSnapshot {
@@ -49,98 +40,72 @@ struct DbusMenuItem {
     children: Vec<DbusMenuItem>,
 }
 
-struct LinuxTrayRuntime {
-    tx: Sender<Command>,
-    thread: Option<JoinHandle<()>>,
+/// The item as it is served on the shared session bus.
+struct Installed {
+    connection: zbus::Connection,
+    /// The well-known name the watcher and panels know the item by.
+    name: String,
     shared: Arc<Mutex<SniSnapshot>>,
+    /// Registers the item again when a panel's watcher (re)starts.
+    _watcher: zbus::Task<()>,
 }
 
-static STATE: Mutex<Option<LinuxTrayRuntime>> = Mutex::new(None);
+static STATE: Mutex<Option<Installed>> = Mutex::new(None);
+
+const TIMED_OUT: &str = "the session D-Bus did not answer in time";
 
 pub(super) fn install(tray: &Tray) -> Result<(), String> {
-    let mut guard = STATE
+    let mut state = STATE
         .lock()
         .map_err(|_| "tray state lock poisoned".to_string())?;
-    if let Some(runtime) = guard.as_ref() {
-        let (reply_tx, reply_rx) = mpsc::channel();
-        if runtime
-            .tx
-            .try_send(Command::Update(tray.clone(), reply_tx))
-            .is_ok()
-            && let Ok(res) = reply_rx.recv_timeout(DBUS_TIMEOUT)
-        {
-            return res;
-        }
-        // Existing background worker died; replace it below.
+    if let Some(installed) = state
+        .as_ref()
+        .filter(|installed| !installed.connection.is_closed())
+    {
+        return session_bus::block(update_snapshot(installed, tray.clone()))
+            .unwrap_or_else(|| Err(TIMED_OUT.into()));
     }
-    if let Some(mut stale) = guard.take() {
-        let _ = stale.tx.try_send(Command::Stop);
-        if let Some(handle) = stale.thread.take() {
-            let _ = handle.join();
-        }
-    }
+    *state = None;
 
-    let snapshot = build_snapshot(
-        format!(
-            "nana-tray-{}-{}",
-            std::process::id(),
-            ITEM_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ),
-        tray.clone(),
-        1,
-    )?;
-    let shared = Arc::new(Mutex::new(snapshot));
-    let (tx, rx) = async_channel::bounded::<Command>(32);
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-    let thread_shared = Arc::clone(&shared);
-    let handle = std::thread::Builder::new()
-        .name("nana-linux-tray".into())
-        .spawn(move || run_tray_service(rx, thread_shared, ready_tx))
-        .map_err(|error| format!("failed to spawn Linux tray thread: {error}"))?;
-
-    match ready_rx.recv_timeout(DBUS_TIMEOUT.saturating_mul(2)) {
-        Ok(Ok(())) => {
-            *guard = Some(LinuxTrayRuntime {
-                tx,
-                thread: Some(handle),
-                shared,
-            });
+    let id = format!(
+        "nana-tray-{}-{}",
+        std::process::id(),
+        ITEM_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let name = format!("org.kde.StatusNotifierItem-{id}");
+    let shared = Arc::new(Mutex::new(build_snapshot(id, tray.clone(), 1)?));
+    let result =
+        session_bus::block(serve(name.clone(), shared)).unwrap_or_else(|| Err(TIMED_OUT.into()));
+    match result {
+        Ok(installed) => {
+            *state = Some(installed);
             Ok(())
         }
-        Ok(Err(reason)) => {
-            let _ = tx.try_send(Command::Stop);
-            let _ = handle.join();
+        Err(reason) => {
+            // Whatever step it stopped at, leave nothing served.
+            session_bus::block(async {
+                if let Ok(connection) = session_bus::connection().await {
+                    withdraw(&connection, &name).await;
+                }
+            });
             Err(reason)
-        }
-        Err(_) => {
-            let _ = tx.try_send(Command::Stop);
-            Err("timed out starting StatusNotifierItem on session D-Bus".into())
         }
     }
 }
 
 pub(super) fn set_attention(attention: TrayAttention) -> bool {
-    let Ok(guard) = STATE.lock() else {
+    let Ok(state) = STATE.lock() else {
         return false;
     };
-    let Some(runtime) = guard.as_ref() else {
+    let Some(installed) = state.as_ref() else {
         return false;
     };
-    let (tx, rx) = mpsc::channel();
-    if runtime
-        .tx
-        .try_send(Command::SetAttention(attention, tx))
-        .is_err()
-    {
-        return false;
-    }
-    rx.recv_timeout(DBUS_TIMEOUT).unwrap_or(false)
+    session_bus::block(update_attention(installed, attention)).unwrap_or(false)
 }
 
 pub(super) fn installed() -> Option<(String, Vec<String>)> {
-    let guard = STATE.lock().ok()?;
-    let runtime = guard.as_ref()?;
-    let snap = runtime.shared.lock().ok()?;
+    let state = STATE.lock().ok()?;
+    let snap = state.as_ref()?.shared.lock().ok()?;
     Some((
         snap.tray.tooltip.clone(),
         summarize_menu_entries(&snap.tray.menu),
@@ -148,14 +113,11 @@ pub(super) fn installed() -> Option<(String, Vec<String>)> {
 }
 
 pub(super) fn remove() {
-    let Ok(mut guard) = STATE.lock() else {
+    let Ok(mut state) = STATE.lock() else {
         return;
     };
-    if let Some(mut runtime) = guard.take() {
-        let _ = runtime.tx.try_send(Command::Stop);
-        if let Some(handle) = runtime.thread.take() {
-            let _ = handle.join();
-        }
+    if let Some(installed) = state.take() {
+        session_bus::block(withdraw(&installed.connection, &installed.name));
     }
 }
 
@@ -571,131 +533,103 @@ impl DbusMenuIface {
     ) -> zbus::Result<()>;
 }
 
-async fn with_timeout<T>(
-    fut: impl std::future::Future<Output = T>,
-    label: &str,
-) -> Result<T, String> {
-    crate::system_settings::linux::dbus_timeout(DBUS_TIMEOUT, fut)
+/// Serve the item and its menu, take its name and register it.
+async fn serve(name: String, shared: Arc<Mutex<SniSnapshot>>) -> Result<Installed, String> {
+    let failed = |step: &'static str| move |error: zbus::Error| format!("{step} failed: {error}");
+    let connection = session_bus::connection()
         .await
-        .ok_or_else(|| format!("{label} timed out"))
-}
-
-async fn setup_dbus(shared: &Arc<Mutex<SniSnapshot>>) -> Result<zbus::Connection, String> {
-    let bus_name = shared
-        .lock()
-        .map(|s| format!("org.kde.StatusNotifierItem-{}", s.id))
-        .unwrap_or_else(|_| format!("org.kde.StatusNotifierItem-nana-{}", std::process::id()));
-
-    let probe = with_timeout(zbus::Connection::session(), "session D-Bus connect")
-        .await?
-        .map_err(|e| format!("session D-Bus unavailable: {e}"))?;
-
-    let dbus_proxy = with_timeout(
-        zbus::fdo::DBusProxy::new(&probe),
-        "org.freedesktop.DBus proxy",
-    )
-    .await?
-    .map_err(|e| format!("org.freedesktop.DBus proxy failed: {e}"))?;
-
-    let watcher_present = with_timeout(
-        dbus_proxy.name_has_owner(
+        .map_err(|error| format!("session D-Bus unavailable: {error}"))?;
+    // Followed from before the question, so a watcher that restarts in between
+    // is seen.
+    let mut watchers = session_bus::owner_changes(&connection, WATCHER_SERVICE)
+        .await
+        .map_err(failed("following StatusNotifierWatcher"))?;
+    let present = zbus::fdo::DBusProxy::new(&connection)
+        .await
+        .map_err(failed("org.freedesktop.DBus proxy"))?
+        .name_has_owner(
             WATCHER_SERVICE
                 .try_into()
-                .map_err(|e| format!("invalid watcher bus name: {e}"))?,
-        ),
-        "StatusNotifierWatcher check",
-    )
-    .await?
-    .map_err(|e| format!("StatusNotifierWatcher lookup failed: {e}"))?;
-
-    if !watcher_present {
+                .map_err(|error| format!("invalid watcher bus name: {error}"))?,
+        )
+        .await
+        .map_err(|error| format!("StatusNotifierWatcher lookup failed: {error}"))?;
+    if !present {
         return Err("StatusNotifierWatcher is unavailable on session D-Bus".into());
     }
-    drop(probe);
+    let objects = connection.object_server();
+    objects
+        .at(
+            SNI_PATH,
+            StatusNotifierItemIface {
+                shared: Arc::clone(&shared),
+            },
+        )
+        .await
+        .map_err(failed("serving the tray item"))?;
+    objects
+        .at(
+            MENU_PATH,
+            DbusMenuIface {
+                shared: Arc::clone(&shared),
+            },
+        )
+        .await
+        .map_err(failed("serving the tray menu"))?;
+    connection
+        .request_name(name.as_str())
+        .await
+        .map_err(failed("taking the tray item's name"))?;
+    register(&connection, &name)
+        .await
+        .map_err(failed("RegisterStatusNotifierItem"))?;
+    let watcher = session_bus::spawn(
+        &connection,
+        {
+            let (connection, name) = (connection.clone(), name.clone());
+            async move {
+                while let Some(change) = watchers.next().await {
+                    if change.present {
+                        // A watcher that refuses is not worth stopping for: the next one may accept.
+                        let _ = register(&connection, &name).await;
+                    }
+                }
+            }
+        },
+        "nana tray watcher",
+    );
+    Ok(Installed {
+        connection,
+        name,
+        shared,
+        _watcher: watcher,
+    })
+}
 
-    let sni = StatusNotifierItemIface {
-        shared: Arc::clone(shared),
-    };
-    let menu = DbusMenuIface {
-        shared: Arc::clone(shared),
-    };
-
-    let conn = with_timeout(
-        zbus::connection::Builder::session()
-            .map_err(|e| format!("session bus builder failed: {e}"))?
-            .name(bus_name.as_str())
-            .map_err(|e| format!("SNI well-known name failed: {e}"))?
-            .serve_at(SNI_PATH, sni)
-            .map_err(|e| format!("serve SNI object failed: {e}"))?
-            .serve_at(MENU_PATH, menu)
-            .map_err(|e| format!("serve DBusMenu object failed: {e}"))?
-            .build(),
-        "SNI connection build",
-    )
-    .await?
-    .map_err(|e| format!("SNI connection failed: {e}"))?;
-
-    let watcher = with_timeout(
-        zbus::Proxy::new(
-            &conn,
-            WATCHER_SERVICE,
+async fn register(connection: &zbus::Connection, name: &str) -> zbus::Result<()> {
+    connection
+        .call_method(
+            Some(WATCHER_SERVICE),
             WATCHER_PATH,
-            "org.kde.StatusNotifierWatcher",
-        ),
-        "StatusNotifierWatcher proxy",
-    )
-    .await?
-    .map_err(|e| format!("StatusNotifierWatcher proxy failed: {e}"))?;
-
-    with_timeout(
-        watcher.call_method("RegisterStatusNotifierItem", &(bus_name.as_str(),)),
-        "RegisterStatusNotifierItem",
-    )
-    .await?
-    .map_err(|e| format!("RegisterStatusNotifierItem failed: {e}"))?;
-
-    Ok(conn)
+            Some(WATCHER_SERVICE),
+            "RegisterStatusNotifierItem",
+            &(name,),
+        )
+        .await
+        .map(|_| ())
 }
 
-fn run_tray_service(
-    rx: Receiver<Command>,
-    shared: Arc<Mutex<SniSnapshot>>,
-    ready_tx: mpsc::Sender<Result<(), String>>,
-) {
-    future::block_on(async move {
-        let conn = match setup_dbus(&shared).await {
-            Ok(conn) => {
-                let _ = ready_tx.send(Ok(()));
-                conn
-            }
-            Err(reason) => {
-                let _ = ready_tx.send(Err(reason));
-                return;
-            }
-        };
-
-        while let Ok(cmd) = rx.recv().await {
-            match cmd {
-                Command::Stop => break,
-                Command::Update(tray, reply) => {
-                    let result = update_snapshot(&shared, &conn, tray).await;
-                    let _ = reply.send(result);
-                }
-                Command::SetAttention(attention, reply) => {
-                    let updated = update_attention(&shared, &conn, attention).await;
-                    let _ = reply.send(updated);
-                }
-            }
-        }
-        let _ = conn.close().await;
-    });
+/// Give up the item's name, which is how a watcher learns the item is gone,
+/// and stop serving it.
+async fn withdraw(connection: &zbus::Connection, name: &str) {
+    let _ = connection.release_name(name).await;
+    let objects = connection.object_server();
+    let _ = objects.remove::<StatusNotifierItemIface, _>(SNI_PATH).await;
+    let _ = objects.remove::<DbusMenuIface, _>(MENU_PATH).await;
 }
 
-async fn update_snapshot(
-    shared: &Arc<Mutex<SniSnapshot>>,
-    conn: &zbus::Connection,
-    tray: Tray,
-) -> Result<(), String> {
+async fn update_snapshot(installed: &Installed, tray: Tray) -> Result<(), String> {
+    let (shared, conn) = (&installed.shared, &installed.connection);
     let (id, next_rev, status_str) = {
         let guard = shared
             .lock()
@@ -731,11 +665,8 @@ async fn update_snapshot(
     Ok(())
 }
 
-async fn update_attention(
-    shared: &Arc<Mutex<SniSnapshot>>,
-    conn: &zbus::Connection,
-    attention: TrayAttention,
-) -> bool {
+async fn update_attention(installed: &Installed, attention: TrayAttention) -> bool {
+    let (shared, conn) = (&installed.shared, &installed.connection);
     if let Ok(mut guard) = shared.lock() {
         guard.tray.attention = attention;
     } else {

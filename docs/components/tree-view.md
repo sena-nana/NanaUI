@@ -2,6 +2,19 @@
 
 `TreeView` 把你给出的稳定节点、展开事实和层级画成 disclosure 行。它不读路径，也不监视文件系统。折叠起来的子节点不投影。
 
+## 工作逻辑
+
+控件读取应用提供的模型并报告用户意图，不在内部修改数据、读取路径或持久化状态。
+
+```mermaid
+flowchart LR
+  Model["应用数据模型"] --> Widget["TreeView"]
+  Widget --> View["可见行与布局"] --> Scene["UiScene"]
+  Input["选择 / 展开 / 排序 / 尺寸"] --> Widget
+  Widget -->|"行键或索引事件"| App["应用更新模型"]
+  App --> Model
+```
+
 ## 基本用法
 
 `TreeView::new(nodes)` 接收 `TreeNode<Arc<str>>`。叶子用 `TreeNode::leaf(id, label)`，分支用 `TreeNode::branch(id, label, expanded, children)`。`.icon`、`.disabled` 写在节点上。选中哪些行不写在节点上，由 `.selection(选择)` 给出，见下文“选择”。
@@ -66,7 +79,7 @@ widget(
 
 ## 选择
 
-选中哪些行是你的状态：一份 `SelectionState<Arc<str>>`，和表格、列表用的是同一个类型（见 [Table 的 SelectionState](https://github.com/sena-nana/NanaUI/blob/main/docs/components/table.md#selectionstate)）。用 `.selection(选择)` 交给树，树只读它来画选中底色、报告给读屏；`SelectionState::multiple()` 时树对读屏报告可以多选。
+选中哪些行是你的状态：一份 `SelectionState<Arc<str>>`，和表格、列表用的是同一个类型（见 [Table 的 SelectionState](/components/table#selectionstate)）。用 `.selection(选择)` 交给树，树只读它来画选中底色、报告给读屏；`SelectionState::multiple()` 时树对读屏报告可以多选。
 
 树不改选择，只在 `TreeView` 上发 `TreeSelectionRequested { id, gesture }`：
 
@@ -182,4 +195,4 @@ widget(
 
 ## 参见
 
-[总览](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [控件](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[总览](/components/) · [控件](/reference/components)

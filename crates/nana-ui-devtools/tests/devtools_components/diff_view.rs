@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use nana_ui::runtime::{
-    DiffHunk, DiffLayout, DiffLine, DiffReviewActions, DiffView, DocumentId, LengthSpec,
-    RuntimeDocument, Stack,
-};
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen::{self, Size};
+use nana_ui_headless::RuntimeDocument;
+use nana_ui_runtime::{DocumentId, LengthSpec, Stack};
 use nana_ui_scene::ScenePrimitiveKind;
+use nana_ui_widgets::{DiffHunk, DiffLayout, DiffLine, DiffReviewActions, DiffView};
 
 fn export_stage0_png(name: &str, size: Size<u32>, pixels: &[u8]) {
     let Some(dir) = std::env::var_os("NANA_STAGE0_SNAPSHOT_DIR") else {
@@ -70,7 +69,7 @@ fn diff_view_hunk_only_reject_label_renders_unified_and_split() {
                 )
                 .unwrap();
             cx.append_child(root, diff).unwrap();
-            assert!(cx.assemble_diff_view(diff).unwrap());
+            assert!(DiffView::assemble(cx, diff).unwrap());
         }
 
         let mut session = RuntimeAgentSession::new(doc, 520, 260).unwrap();

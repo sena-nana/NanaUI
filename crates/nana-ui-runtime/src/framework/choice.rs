@@ -381,62 +381,6 @@ impl AppContext {
         )
     }
 
-    pub fn activate_command_palette_at(
-        &mut self,
-        entity: Entity<CommandPalette>,
-        x: f32,
-        y: f32,
-    ) -> Result<bool, FrameworkError> {
-        let Some(crate::CommandPaletteLayout {
-            surface,
-            input_box,
-            rows,
-            ..
-        }) = self.world.command_palette_layout(entity.id)
-        else {
-            return Ok(false);
-        };
-        self.update_component(entity, |palette, cx| {
-            if let Some(event) = crate::command_palette::activate_command_palette_at(
-                palette, surface, input_box, &rows, x, y,
-            ) {
-                cx.emit(event);
-                true
-            } else {
-                false
-            }
-        })
-    }
-
-    pub fn navigate_focused_command_palette(
-        &mut self,
-        document: DocumentId,
-        navigation: ActionPickerNavigation,
-    ) -> Result<bool, FrameworkError> {
-        let Some(target) = self.world().focused(document) else {
-            return Ok(false);
-        };
-        if !self
-            .store
-            .views
-            .get(&target)
-            .is_some_and(|view| view.is::<CommandPalette>())
-        {
-            return Ok(false);
-        }
-        self.update_component(
-            Entity::<CommandPalette>::from_stable_id(target),
-            |palette, cx| {
-                if let Some(event) = palette.navigate(navigation) {
-                    cx.emit(event);
-                    true
-                } else {
-                    false
-                }
-            },
-        )
-    }
-
     /// Activation at a window point, as [`Self::activate_select_at`].
     pub fn activate_dropdown_at(
         &mut self,
@@ -461,65 +405,6 @@ impl AppContext {
             } else {
                 false
             }
-        })
-    }
-
-    pub fn activate_tree_at(
-        &mut self,
-        entity: Entity<TreeView>,
-        x: f32,
-        y: f32,
-    ) -> Result<bool, FrameworkError> {
-        let Some((_, row)) = self.world.tree_view_row_at(entity.id, x, y) else {
-            return Ok(false);
-        };
-        if row
-            .disclosure
-            .is_some_and(|disclosure| disclosure.contains(x, y))
-        {
-            let id = Arc::clone(&row.id);
-            return self.update_component(entity, |tree, cx| {
-                crate::tree_view::apply_tree_event(tree, cx, crate::TreeViewEvent::Toggle(id))
-            });
-        }
-        if row.disabled {
-            return Ok(false);
-        }
-        let id = Arc::clone(&row.id);
-        self.update_component(entity, |tree, cx| {
-            crate::tree_view::request_tree_selection(
-                tree,
-                cx,
-                &id,
-                nana_ui_core::SelectionGesture::Press(nana_ui_core::SelectionModifiers::NONE),
-            );
-            true
-        })
-    }
-
-    pub fn navigate_focused_tree(
-        &mut self,
-        document: DocumentId,
-        navigation: crate::TreeNavigation,
-    ) -> Result<bool, FrameworkError> {
-        let Some(target) = self.world().focused(document) else {
-            return Ok(false);
-        };
-        if !self
-            .store
-            .views
-            .get(&target)
-            .is_some_and(|view| view.is::<TreeView>())
-        {
-            return Ok(false);
-        }
-        self.update_component(Entity::<TreeView>::from_stable_id(target), |tree, cx| {
-            crate::tree_view::navigate_tree(
-                tree,
-                cx,
-                navigation,
-                nana_ui_core::SelectionModifiers::NONE,
-            )
         })
     }
 
@@ -627,8 +512,9 @@ impl AppContext {
             // Reorder-list row bodies are hit-tested at the list shell (row
             // surfaces are pointer-transparent), so a secondary press there
             // never reaches a row handler; resolve the row on the list itself.
-            #[cfg(feature = "controls")]
-            if self.emit_reorder_row_secondary(id, press.x, press.y)? {
+            if let Some(secondary) = self.behavior(id).and_then(|b| b.secondary_press_at)
+                && secondary(self, id, press.x, press.y)?
+            {
                 return Ok(Some(id));
             }
             current = self.world.parent_id(id);
@@ -673,10 +559,14 @@ impl AppContext {
     pub(super) fn close_open_popovers(
         &mut self,
         inside: Option<StableNodeId>,
-        allows: fn(&Popover) -> bool,
+        policy: super::hooks::OverlayDismissPolicy,
     ) -> Result<bool, FrameworkError> {
-        match self.capabilities.popover {
-            Some(p) => (p.close_within)(self, None, inside, allows),
+        match self
+            .capabilities
+            .get::<super::hooks::OverlayScopeDismissOps>()
+            .copied()
+        {
+            Some(scope) => (scope.0)(self, None, inside, policy),
             None => Ok(false),
         }
     }
@@ -685,8 +575,15 @@ impl AppContext {
         &mut self,
         root: Option<StableNodeId>,
         inside: Option<StableNodeId>,
-        allows: fn(&Popover) -> bool,
+        policy: super::hooks::OverlayDismissPolicy,
     ) -> Result<bool, FrameworkError> {
+        let allows: fn(&Popover) -> bool = match policy {
+            super::hooks::OverlayDismissPolicy::OnEscape => |popover| popover.close_on_escape,
+            super::hooks::OverlayDismissPolicy::OnOutsidePress => {
+                |popover| popover.close_on_outside
+            }
+            super::hooks::OverlayDismissPolicy::Any => |_| true,
+        };
         let ids = self.store.views.keys().copied().collect::<Vec<_>>();
         let mut dismissed = false;
         for id in ids {
@@ -720,19 +617,24 @@ impl AppContext {
         &mut self,
         inside: Option<StableNodeId>,
     ) -> Result<bool, FrameworkError> {
-        self.close_open_popovers(inside, |popover| popover.close_on_outside)
+        self.close_open_popovers(inside, super::hooks::OverlayDismissPolicy::OnOutsidePress)
     }
 
     /// Escape closes every open popover and hover card that allows it.
     pub fn dismiss_popovers_on_escape(&mut self) -> Result<bool, FrameworkError> {
-        let mut dismissed = self.close_open_popovers(None, |popover| popover.close_on_escape)?;
+        let mut dismissed =
+            self.close_open_popovers(None, super::hooks::OverlayDismissPolicy::OnEscape)?;
         let targets = self
             .component_lifecycle
-            .hover_cards
-            .iter()
-            .filter(|(_, lifecycle)| lifecycle.open)
-            .map(|(&target, _)| target)
-            .collect::<Vec<_>>();
+            .table::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .map(|hover_cards| {
+                hover_cards
+                    .iter()
+                    .filter(|(_, lifecycle)| lifecycle.open)
+                    .map(|(&target, _)| target)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         for target in targets {
             let allows_escape = self
                 .view_entity::<crate::HoverCard>(target)
@@ -741,8 +643,9 @@ impl AppContext {
             if allows_escape
                 && self
                     .capabilities
-                    .close_hover_card
-                    .is_some_and(|close| close(self, target).unwrap_or(false))
+                    .get::<super::hooks::HoverCardCloser>()
+                    .copied()
+                    .is_some_and(|closer| (closer.0)(self, target).unwrap_or(false))
             {
                 dismissed = true;
             }
@@ -759,7 +662,11 @@ impl AppContext {
             }
             popover.open
         })?;
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&entity.id)
+        {
             lifecycle.open = open;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -785,7 +692,11 @@ impl AppContext {
                 cx.emit(PopoverClosed);
             })?;
         }
-        if let Some(lifecycle) = self.component_lifecycle.hover_cards.get_mut(&entity.id) {
+        if let Some(lifecycle) = self
+            .component_lifecycle
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
+            .get_mut(&entity.id)
+        {
             lifecycle.open = false;
             lifecycle.hover_opened = false;
             lifecycle.show_at = None;
@@ -876,7 +787,7 @@ impl AppContext {
         })?;
         let lifecycle = self
             .component_lifecycle
-            .hover_cards
+            .table_mut::<super::NodeSideMap<super::HoverCardLifecycle>>()
             .entry(entity.id)
             .or_default();
         let suppression_cleared = lifecycle.hover_suppressed && !hover_suppressed;
@@ -978,6 +889,7 @@ impl AppContext {
         entity: Entity<ContextMenu>,
         index: usize,
     ) -> Result<bool, FrameworkError> {
+        let geometry = self.world.menu_surface_geometry(entity.id);
         self.update_component(entity, |menu, _cx| {
             if !menu.open
                 || menu
@@ -987,11 +899,25 @@ impl AppContext {
             {
                 return false;
             }
-            if menu.highlighted == Some(index) {
-                return false;
-            }
+            let mut changed = menu.highlighted != Some(index);
             menu.highlighted = Some(index);
-            true
+            if let Some(geometry) = geometry.as_ref()
+                && geometry.max_scroll > 0.0
+                && let Some(row) = geometry.options.get(index)
+            {
+                let next_scroll = crate::select::reveal_row_bounds_offset(
+                    row.bounds,
+                    geometry.viewport.y,
+                    geometry.viewport.y + geometry.viewport.height,
+                    geometry.scroll,
+                    geometry.max_scroll,
+                );
+                if menu.scroll.offset != Some(next_scroll) {
+                    menu.scroll.offset = Some(next_scroll);
+                    changed = true;
+                }
+            }
+            changed
         })
     }
 
@@ -1199,7 +1125,7 @@ impl AppContext {
             return Ok(false);
         };
         if let Some(next) = crate::wrap_step::wrap_step(items.len(), current, step, |_| true) {
-            self.focus_node(document, items[next])?;
+            self.focus_menu_stop(document, items[next])?;
         }
         Ok(true)
     }
@@ -1259,9 +1185,20 @@ impl AppContext {
             return Ok(false);
         };
         if let Some(next) = crate::wrap_step::wrap_step(stops.len(), current, step, |_| true) {
-            self.focus_node(document, stops[next])?;
+            self.focus_menu_stop(document, stops[next])?;
         }
         Ok(true)
+    }
+
+    fn focus_menu_stop(
+        &mut self,
+        document: DocumentId,
+        target: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        if !self.focus_node(document, target)? && self.world.focused(document) == Some(target) {
+            self.reveal_focused_target(target)?;
+        }
+        Ok(())
     }
 
     /// Before a commit that removes the focused node: where focus is in an

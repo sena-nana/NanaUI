@@ -1,6 +1,6 @@
 # Classes and styles
 
-To arrange a row or a column, start with the `gap` of `column()` / `row()`. When you need to write CSS, the stylesheet is compiled at build time and is no longer parsed at runtime. `view!`, `css!` and `stylesheet!` all sit behind `view-macro`. The full set of properties is not listed here; see [Layout (CSS subset)](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md) and [Layout (Rust)](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md).
+To arrange a row or a column, start with the `gap` of `column()` / `row()`. When you need to write CSS, the stylesheet is compiled at build time and is no longer parsed at runtime. `view!`, `css!` and `stylesheet!` all sit behind `view-macro`. The full set of properties is not listed here; see [Layout (CSS subset)](/reference/layout) and [Layout (Rust)](/reference/rust-layout).
 
 A misspelled class name is a compile error on both sides.
 
@@ -74,7 +74,7 @@ Class rules inside `@container` blocks are compiled in too and apply by containe
 @container card (max-width: 300px) { .row { height: 40px; } }
 ```
 
-When `card` is no wider than 300px, the `.row` inside it is 40px high. Runtime measures the size, and crossing a breakpoint relays out only the affected nodes. A plain rule written later still overrides a container rule. One element follows one axis of one container at a time, with at most 16 breakpoints; beyond that a warning is raised on the element. `@container` cannot be written in `css!`. For the conditions you can write and the parts that are not supported, see [Layout (CSS subset)](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md).
+When `card` is no wider than 300px, the `.row` inside it is 40px high. Runtime measures the size, and crossing a breakpoint relays out only the affected nodes. A plain rule written later still overrides a container rule. One element follows one axis of one container at a time, with at most 16 breakpoints; beyond that a warning is raised on the element. `@container` cannot be written in `css!`. For the conditions you can write and the parts that are not supported, see [Layout (CSS subset)](/reference/layout).
 
 The containers of `each` and `when` accept `.class`, `.class_when` and `.css` as well. In templates, wrap a `v-for` or a `v-if` chain in `<Block class="strip">`; the class goes to the container, not to each row. A row's or branch's own `class` stays on the row.
 
@@ -108,7 +108,7 @@ column()
 
 :::
 
-`.border` writes only the border color. The width is in layout. With one of the two missing, no border is drawn. To write both at once on a component, use `NodeStyle::outline(role, width)` or `Stack::outline(role, width)`, see [Layout (Rust)](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/rust-layout.md).
+`.border` writes only the border color. The width is in layout. With one of the two missing, no border is drawn. To write both at once on a component, use `NodeStyle::outline(role, width)` or `Stack::outline(role, width)`, see [Layout (Rust)](/reference/rust-layout).
 
 The built-in `nana.light` and `nana.dark` themes provide two sets of preset tokens; an application can also register custom themes through `ThemeDefinition + ThemeRegistry`. The current choice is persisted as a `ThemeId`, and components depend only on semantic roles, never on theme names or appearance hints.
 

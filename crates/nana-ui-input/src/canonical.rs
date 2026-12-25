@@ -52,6 +52,7 @@ impl CanonicalInputEvent {
         match &self.payload {
             InputPayload::Pointer(pointer) => Some(pointer.pointer_id),
             InputPayload::Wheel(wheel) => Some(wheel.pointer_id),
+            InputPayload::Pinch(pinch) => Some(pinch.pointer_id),
             InputPayload::PointerEnter { pointer_id, .. }
             | InputPayload::PointerLeave { pointer_id } => Some(*pointer_id),
             _ => None,
@@ -64,6 +65,7 @@ impl CanonicalInputEvent {
         match &mut self.payload {
             InputPayload::Pointer(pointer) => pointer.pointer_id = id,
             InputPayload::Wheel(wheel) => wheel.pointer_id = id,
+            InputPayload::Pinch(pinch) => pinch.pointer_id = id,
             InputPayload::PointerEnter { pointer_id, .. }
             | InputPayload::PointerLeave { pointer_id } => *pointer_id = id,
             _ => {}
@@ -90,6 +92,9 @@ pub struct PointerInput {
     pub twist: u16,
     pub is_primary: bool,
     pub activation_click: bool,
+    /// Multi-click streak count for pointer presses (`1` single, `2` double,
+    /// `3` triple, etc.; `0` for non-click moves/cancellations).
+    pub click_count: u8,
     pub modifiers: InputModifiers,
 }
 
@@ -107,6 +112,22 @@ pub struct WheelInput {
     pub delta_x: f32,
     pub delta_y: f32,
     pub unit: WheelUnit,
+    pub modifiers: InputModifiers,
+}
+
+/// A pinch the platform recognized itself, on a touchpad. Fingers on a touch
+/// screen are pointers; the router finds their pinch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PinchInput {
+    /// The pointer the pinch happens under: the mouse's.
+    pub pointer_id: PointerId,
+    /// `Down` begins the pinch and `Up` ends it.
+    pub phase: PointerPhase,
+    pub x: f32,
+    pub y: f32,
+    /// How much larger than at the previous event: 1 for no change. Finite
+    /// and positive.
+    pub scale: f32,
     pub modifiers: InputModifiers,
 }
 
@@ -170,10 +191,23 @@ impl NavigationInput {
 }
 
 /// Hardware position, e.g. `KeyQ`; independent of the active keyboard layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PhysicalKey(pub Cow<'static, str>);
+
+impl PhysicalKey {
+    /// Creates a [`PhysicalKey`] from a static W3C key code string.
+    pub const fn new(code: &'static str) -> Self {
+        Self(Cow::Borrowed(code))
+    }
+
+    /// Key code string slice.
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
 /// Layout-resolved key, e.g. `q` or `Enter`. This is never committed text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LogicalKey(pub Cow<'static, str>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +246,7 @@ impl PointerInput {
             twist: 0,
             is_primary: true,
             activation_click: false,
+            click_count: u8::from(pressed),
             modifiers: InputModifiers::default(),
         }
     }
@@ -271,6 +306,7 @@ pub enum InputPayload {
         pointer_id: PointerId,
     },
     Wheel(WheelInput),
+    Pinch(PinchInput),
     Key(KeyInput),
     /// Unified directional/sequential/confirm/cancel navigation intent
     /// (keyboard or gamepad D-pad).
@@ -473,7 +509,7 @@ pub struct InputEndpoint {
 impl InputEndpoint {
     pub fn new(max_events: usize, max_payload_bytes: usize) -> Self {
         Self {
-            queue: VecDeque::with_capacity(max_events),
+            queue: VecDeque::with_capacity(max_events.min(32)),
             max_events,
             max_payload_bytes,
             payload_bytes: 0,
@@ -519,6 +555,9 @@ impl InputEndpoint {
     pub fn pop(&mut self) -> Option<CanonicalInputEvent> {
         let event = self.queue.pop_front()?;
         self.payload_bytes -= event.payload.allocation_bytes();
+        if self.queue.is_empty() && self.queue.capacity() > 128 {
+            self.queue.shrink_to(32);
+        }
         Some(event)
     }
 }
@@ -562,6 +601,18 @@ fn coalesce(previous: &mut CanonicalInputEvent, next: &CanonicalInputEvent) -> b
             a.delta_y += b.delta_y;
             a.x = b.x;
             a.y = b.y;
+        }
+        (InputPayload::Pinch(a), InputPayload::Pinch(b))
+            if a.phase == PointerPhase::Move
+                && b.phase == PointerPhase::Move
+                && a.pointer_id == b.pointer_id
+                && a.modifiers == b.modifiers
+                && (a.scale * b.scale).is_normal() =>
+        {
+            *a = PinchInput {
+                scale: a.scale * b.scale,
+                ..*b
+            };
         }
         _ => return false,
     }

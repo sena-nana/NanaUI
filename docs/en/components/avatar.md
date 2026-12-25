@@ -2,6 +2,18 @@
 
 `avatar(size)` creates a round avatar. `size` is an `f32` side length in logical pixels. The template tag is `<Avatar>`.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["Avatar"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 Internally it is `Avatar::new("").size(size)`, and the resource starts out empty.
@@ -76,4 +88,4 @@ The fields are `resource: TextureSlotName`, `size: f32` and `label: Arc<str>`. T
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -66,7 +66,9 @@ fn reconfigure_under_submission(backend: wgpu::Backends, window: HWND) -> bool {
         backends: backend,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let surface = surface(&instance, window);
+    let Some(surface) = surface(&instance, window) else {
+        return false;
+    };
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: Some(&surface),
         ..Default::default()

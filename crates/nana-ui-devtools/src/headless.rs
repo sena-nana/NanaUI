@@ -1,4 +1,4 @@
-//! A whole [`RuntimeProgram`] offscreen: [`nana_ui::headless::HeadlessRuntime`]
+//! A whole [`RuntimeProgram`] offscreen: [`nana_ui_renderer::headless::HeadlessRuntime`]
 //! drives its hooks, this paints and reads back its windows.
 //!
 //! The program keeps its documents; nothing is moved into a session and back.
@@ -6,25 +6,29 @@
 //! [`HeadlessRuntime::program_mut`] (via `Deref`).
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nana_gpu::{GpuContext, GpuTextureDescriptor, GpuTextureUsages};
-use nana_ui::runtime::{AccessibilityAction, AccessibilityActionRequest, StableNodeId};
-use nana_ui::{
-    HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, RuntimeProgram,
-    ScenePaintViewport, SceneWgpuPainter, TextureSlotName, WindowDescriptor,
-    commit_image_natural_sizes,
-};
+use nana_ui_headless::WindowDescriptor;
 use nana_ui_platform::{
     InputModifiers, InputPayload, KeyInput, KeyState, LogicalKey, PhysicalKey, PointerInput,
     PointerPhase, WindowGeometry, WindowId,
 };
+pub use nana_ui_renderer::headless::HeadlessRuntime;
+use nana_ui_renderer::{
+    HostTextureBinding, HostTextureRegistry, HostTextureRgba8Format, PaintRequest, RuntimeProgram,
+    ScenePaintViewport, SceneWgpuPainter, commit_image_natural_sizes,
+};
+use nana_ui_runtime::{
+    AccessibilityAction, AccessibilityActionRequest, StableNodeId, TextureSlotName,
+};
 
-pub use nana_ui::headless::{
+pub use nana_ui_headless::headless::{
     HeadlessColorSampler, HeadlessFileDialog, HeadlessOptions, HeadlessQuiesce, HeadlessReport,
-    HeadlessRuntime, HeadlessTurn, HeadlessWindow, headless_geometry,
+    HeadlessTurn, HeadlessWindow, headless_geometry,
 };
 
 use crate::agent::pixels::{pixel_diff, pixel_stats};
@@ -133,6 +137,7 @@ pub struct HeadlessHost<P: RuntimeProgram> {
     painter: GpuOwned<SceneWgpuPainter>,
     theme_registry: nana_ui_core::ThemeRegistry,
     clock_bridge: MonotonicClockBridge,
+    registered_windows: BTreeSet<WindowId>,
 }
 
 impl<P: RuntimeProgram> Deref for HeadlessHost<P> {
@@ -165,12 +170,37 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         };
         let runtime = HeadlessRuntime::new(gpu, primary, geometry, options).map_err(AgentError)?;
         let initial_now = runtime.now_instant();
-        Ok(Self {
+        let mut host = Self {
             runtime,
             painter,
             theme_registry: nana_ui_core::ThemeRegistry::default(),
             clock_bridge: MonotonicClockBridge::new(initial_now),
-        })
+            registered_windows: BTreeSet::new(),
+        };
+        host.ensure_windows_registered();
+        Ok(host)
+    }
+
+    fn ensure_windows_registered(&mut self) {
+        let missing: Vec<WindowId> = self
+            .runtime
+            .windows()
+            .map(|(id, _)| id)
+            .filter(|id| !self.registered_windows.contains(id))
+            .collect();
+        for id in missing {
+            if self
+                .runtime
+                .with_document_mut(id, |document| {
+                    crate::register_document_capabilities(document.context_mut());
+                })
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                self.registered_windows.insert(id);
+            }
+        }
     }
 
     pub fn runtime(&mut self) -> &mut HeadlessRuntime<P> {
@@ -273,9 +303,11 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
 
     /// Execute one host turn while keeping the clock monotonic.
     pub fn turn(&mut self) -> HeadlessTurn {
+        self.ensure_windows_registered();
         self.sync_clock();
         let turn = self.runtime.turn();
         self.clock_bridge.record_floor(self.runtime.now_instant());
+        self.ensure_windows_registered();
         turn
     }
 
@@ -289,6 +321,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
     /// settle, preserving the caller's system-clock mode and monotonic floor
     /// even when `step` temporarily advances simulated time ahead of wall time.
     pub fn turn_until_quiescent(&mut self, step: Duration, max_steps: usize) -> HeadlessQuiesce {
+        self.ensure_windows_registered();
         self.sync_clock();
         let was_manual = self.clock_bridge.manual_requested;
         let report = self.runtime.turn_until_quiescent(step, max_steps);
@@ -296,6 +329,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         if !was_manual {
             self.use_system_clock();
         }
+        self.ensure_windows_registered();
         report
     }
 
@@ -432,6 +466,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
 
     /// Present `id` once more, keeping the host clock monotonic.
     pub fn present(&mut self, id: WindowId) {
+        self.ensure_windows_registered();
         self.sync_clock();
         self.runtime.present(id);
         self.clock_bridge.record_floor(self.runtime.now_instant());
@@ -495,7 +530,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
             let mut frame = gpu.begin_frame("nana-ui headless screenshot");
             self.painter
                 .paint(
-                    nana_ui::PaintRequest::new(&scene, &mut frame, target, viewport)
+                    PaintRequest::new(&scene, &mut frame, target, viewport)
                         .maybe_host_textures(textures.as_ref())
                         .maybe_gpu_renderers(renderers.as_ref()),
                 )
@@ -631,6 +666,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         field: &str,
         value: &str,
     ) -> Result<u64, AgentError> {
+        self.ensure_windows_registered();
         let node = self.resolve_target(id, target)?;
         let result = self
             .runtime
@@ -724,6 +760,7 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
         payload: InputPayload,
         text: Option<&str>,
     ) -> Result<(), AgentError> {
+        self.ensure_windows_registered();
         self.sync_clock();
         self.runtime
             .input(id, payload, text)
@@ -735,51 +772,193 @@ impl<P: RuntimeProgram> HeadlessHost<P> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use nana_ui::{
-        ApplicationState, ApplicationWindow, GpuTextureDescriptor, GpuTextureFormat,
-        GpuTextureUsages, RuntimeApplication, RuntimeProgramContext, RuntimeProgramUpdate,
-        WindowDescriptor,
+    use super::{
+        ClockSyncAction, HeadlessHost, HeadlessOptions, MonotonicClockBridge, headless_geometry,
     };
-    use nana_ui_platform::WindowId;
-
-    use super::{ClockSyncAction, HeadlessHost, HeadlessOptions, MonotonicClockBridge};
+    use crate::agent::Target;
     use crate::offscreen::{gpu_serial_lock, optional};
+    use nana_gpu::{GpuContext, GpuTextureDescriptor, GpuTextureFormat, GpuTextureUsages};
+    use nana_ui_headless::{DocumentAccessError, RuntimeDocument, WindowDescriptor};
+    use nana_ui_platform::WindowId;
+    use nana_ui_renderer::{RuntimeProgram, RuntimeProgramContext, RuntimeProgramUpdate};
+    use nana_ui_runtime::view::{entity_ref, widget, with_refs};
+    use nana_ui_runtime::{DocumentId, Entity};
+    use nana_ui_widgets::RangeField;
 
-    struct Empty;
+    #[test]
+    fn use_system_clock_never_moves_backward_after_manual_advance() {
+        let t0 = Instant::now();
+        let mut bridge = MonotonicClockBridge::new(t0);
 
-    impl ApplicationState for Empty {
+        // Pin manual clock at t0 and advance simulated time 10s ahead of wall time.
+        let pinned = bridge.request_manual(t0, t0);
+        assert_eq!(pinned, t0);
+        let simulated = t0 + Duration::from_secs(10);
+        bridge.record_floor(simulated);
+
+        // Switch back to system clock 50ms later in wall time: must stay pinned
+        // at simulated (t0 + 10s) instead of jumping back to t0 + 0.05s.
+        let wall1 = t0 + Duration::from_millis(50);
+        let action1 = bridge.request_system(wall1, simulated);
+        assert_eq!(action1, ClockSyncAction::PinAt(simulated));
+        assert!(!bridge.manual_requested);
+        assert!(bridge.effective_now(wall1) >= simulated);
+
+        // Another 25ms of wall time elapses: advances smoothly without going backward.
+        let wall2 = wall1 + Duration::from_millis(25);
+        let action2 = bridge.sync(wall2);
+        assert_eq!(
+            action2,
+            ClockSyncAction::PinAt(t0 + Duration::from_millis(10_025))
+        );
+
+        // Re-entering manual clock starts at least at the bridged timestamp.
+        let wall3 = wall2 + Duration::from_millis(25);
+        let re_pinned = bridge.request_manual(wall3, t0 + Duration::from_millis(10_025));
+        assert_eq!(re_pinned, t0 + Duration::from_millis(10_050));
+        assert!(bridge.manual_requested);
+    }
+
+    #[test]
+    fn system_clock_restores_once_wall_time_reaches_floor() {
+        let t0 = Instant::now();
+        let mut bridge = MonotonicClockBridge::new(t0);
+        let _ = bridge.request_manual(t0, t0);
+        // Small simulated advance (10ms) already overtaken by wall time (50ms).
+        let simulated = t0 + Duration::from_millis(10);
+        bridge.record_floor(simulated);
+        let wall1 = t0 + Duration::from_millis(50);
+        assert_eq!(
+            bridge.request_system(wall1, simulated),
+            ClockSyncAction::RestoreSystem
+        );
+        assert_eq!(bridge.clock_floor, None);
+        assert_eq!(
+            bridge.sync(wall1 + Duration::from_millis(5)),
+            ClockSyncAction::Keep
+        );
+    }
+
+    struct CapabilityProbeProgram {
+        document: RuntimeDocument,
+        range: Entity<RangeField>,
+    }
+
+    impl RuntimeProgram for CapabilityProbeProgram {
         type Message = ();
         type Error = String;
 
-        fn initialize(_context: &RuntimeProgramContext<()>) -> Result<Self, String> {
-            Ok(Self)
+        fn initialize(
+            _context: &RuntimeProgramContext<Self::Message>,
+        ) -> Result<(Self, Vec<Self::Message>), Self::Error> {
+            let doc_id = DocumentId::new(1).expect("document 1");
+            let mut document = RuntimeDocument::new(doc_id);
+            let (_, range) = document
+                .context_mut()
+                .mount_view_root(doc_id, || {
+                    let range = entity_ref::<RangeField>();
+                    let root = widget(RangeField::new(20.0, 0.0, 100.0, 5.0))
+                        .key("range")
+                        .entity_ref(range);
+                    with_refs(root, range)
+                })
+                .map_err(|error| error.to_string())?;
+            Ok((Self { document, range }, Vec::new()))
         }
 
-        fn build(
+        fn with_document<R>(
+            &self,
+            id: WindowId,
+            f: impl FnOnce(&RuntimeDocument) -> R,
+        ) -> Result<Option<R>, DocumentAccessError> {
+            Ok((id == WindowId::PRIMARY).then(|| f(&self.document)))
+        }
+
+        fn with_document_mut<R>(
             &mut self,
-            _window: &mut ApplicationWindow,
-            _context: &RuntimeProgramContext<()>,
-        ) -> Result<(), String> {
-            Ok(())
+            id: WindowId,
+            f: impl FnOnce(&mut RuntimeDocument) -> R,
+        ) -> Result<Option<R>, DocumentAccessError> {
+            Ok((id == WindowId::PRIMARY).then(|| f(&mut self.document)))
         }
 
         fn update(
             &mut self,
-            _message: (),
-            _windows: &mut std::collections::HashMap<WindowId, ApplicationWindow>,
-            _context: &RuntimeProgramContext<()>,
+            _message: Self::Message,
+            _context: &RuntimeProgramContext<Self::Message>,
         ) -> RuntimeProgramUpdate {
             RuntimeProgramUpdate::default()
         }
     }
 
-    type Host = HeadlessHost<RuntimeApplication<Empty>>;
+    #[test]
+    fn headless_host_registers_enabled_component_descriptors_and_hooks() {
+        let Some(snapshots) = crate::offscreen::optional() else {
+            return;
+        };
+        let mut host = HeadlessHost::<CapabilityProbeProgram>::new(
+            snapshots.gpu,
+            WindowDescriptor::new("CapabilityProbe").initial_size(240.0, 120.0),
+            headless_geometry((240.0, 120.0), 1.0),
+            HeadlessOptions::default(),
+        )
+        .expect("headless host");
+        host.present(WindowId::PRIMARY);
 
-    fn host(gpu: nana_gpu::GpuContext) -> Host {
+        let range_tag = host
+            .with_document(WindowId::PRIMARY, |doc| {
+                doc.context()
+                    .resolve_component_tag("range-field")
+                    .map(|id| id.as_str().to_owned())
+            })
+            .expect("document access")
+            .expect("primary document");
+        assert_eq!(range_tag.as_deref(), Some("nana.range-field"));
+
+        let range = host.program().range;
+        let target = Target {
+            node: Some(range.stable_id().get()),
+            ..Target::default()
+        };
+        let inspected = host
+            .inspect(WindowId::PRIMARY, &target)
+            .expect("inspect range-field");
+        assert_eq!(inspected.control.as_deref(), Some("Slider"));
+        assert!(inspected.fields.iter().any(|field| field.name == "value"));
+
+        host.set_field(WindowId::PRIMARY, &target, "value", "65")
+            .expect("edit range-field value");
+        let after = host
+            .inspect(WindowId::PRIMARY, &target)
+            .expect("inspect updated range-field");
+        let value_field = after
+            .fields
+            .iter()
+            .find(|field| field.name == "value")
+            .expect("value field");
+        assert_eq!(value_field.value, "65.0");
+
+        #[cfg(feature = "components")]
+        {
+            let workspace_tag = host
+                .with_document(WindowId::PRIMARY, |doc| {
+                    doc.context()
+                        .resolve_component_tag("workspace")
+                        .map(|id| id.as_str().to_owned())
+                })
+                .expect("document access")
+                .expect("primary document");
+            assert_eq!(workspace_tag.as_deref(), Some("nana.workspace"));
+        }
+    }
+
+    type Host = HeadlessHost<CapabilityProbeProgram>;
+
+    fn host(gpu: GpuContext) -> Host {
         Host::new(
             gpu,
-            WindowDescriptor::new("Empty"),
-            super::headless_geometry((64.0, 64.0), 1.0),
+            WindowDescriptor::new("Serial"),
+            headless_geometry((64.0, 64.0), 1.0),
             HeadlessOptions::default(),
         )
         .expect("headless host")
@@ -857,59 +1036,5 @@ mod tests {
         drop(busy);
         two.screenshot(WindowId::PRIMARY, [0.0, 0.0, 0.0, 1.0])
             .unwrap();
-    }
-
-    #[test]
-    fn use_system_clock_never_moves_backward_after_manual_advance() {
-        let t0 = Instant::now();
-        let mut bridge = MonotonicClockBridge::new(t0);
-
-        // Pin manual clock at t0 and advance simulated time 10s ahead of wall time.
-        let pinned = bridge.request_manual(t0, t0);
-        assert_eq!(pinned, t0);
-        let simulated = t0 + Duration::from_secs(10);
-        bridge.record_floor(simulated);
-
-        // Switch back to system clock 50ms later in wall time: must stay pinned
-        // at simulated (t0 + 10s) instead of jumping back to t0 + 0.05s.
-        let wall1 = t0 + Duration::from_millis(50);
-        let action1 = bridge.request_system(wall1, simulated);
-        assert_eq!(action1, ClockSyncAction::PinAt(simulated));
-        assert!(!bridge.manual_requested);
-        assert!(bridge.effective_now(wall1) >= simulated);
-
-        // Another 25ms of wall time elapses: advances smoothly without going backward.
-        let wall2 = wall1 + Duration::from_millis(25);
-        let action2 = bridge.sync(wall2);
-        assert_eq!(
-            action2,
-            ClockSyncAction::PinAt(t0 + Duration::from_millis(10_025))
-        );
-
-        // Re-entering manual clock starts at least at the bridged timestamp.
-        let wall3 = wall2 + Duration::from_millis(25);
-        let re_pinned = bridge.request_manual(wall3, t0 + Duration::from_millis(10_025));
-        assert_eq!(re_pinned, t0 + Duration::from_millis(10_050));
-        assert!(bridge.manual_requested);
-    }
-
-    #[test]
-    fn system_clock_restores_once_wall_time_reaches_floor() {
-        let t0 = Instant::now();
-        let mut bridge = MonotonicClockBridge::new(t0);
-        let _ = bridge.request_manual(t0, t0);
-        // Small simulated advance (10ms) already overtaken by wall time (50ms).
-        let simulated = t0 + Duration::from_millis(10);
-        bridge.record_floor(simulated);
-        let wall1 = t0 + Duration::from_millis(50);
-        assert_eq!(
-            bridge.request_system(wall1, simulated),
-            ClockSyncAction::RestoreSystem
-        );
-        assert_eq!(bridge.clock_floor, None);
-        assert_eq!(
-            bridge.sync(wall1 + Duration::from_millis(5)),
-            ClockSyncAction::Keep
-        );
     }
 }

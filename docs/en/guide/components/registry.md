@@ -76,7 +76,7 @@ mutations.set_custom_render(
 );
 ```
 
-Ordinary live GPU content still uses `GpuTextureView` with the same string slot. Slots on that path also land on Runtime's `CustomRenderNode`. See [Live GPU content](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md).
+Ordinary live GPU content still uses `GpuTextureView` with the same string slot. Slots on that path also land on Runtime's `CustomRenderNode`. See [Live GPU content](/reference/gpu).
 
 ## Limitations
 

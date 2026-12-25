@@ -44,8 +44,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::view::{
-        IntoView, NodeRef, column, node_ref, select, settings_row, signal, slider, switch, text,
-        when,
+        IntoView, NodeRef, column, node_ref, select, signal, switch, text, text_input, when,
     };
     use crate::{AppContext, DocumentId, LayoutViewport, SelectOption, StableNodeId};
 
@@ -98,7 +97,7 @@ mod tests {
                         .value(Some(Arc::from("asc")))
                         .labelled_by(caption)
                         .node_ref(direction),
-                    slider(0.0, 1.0, 0.1).labelled_by(late).node_ref(volume),
+                    text_input().labelled_by(late).node_ref(volume),
                     switch("").labelled_by(late).node_ref(mute),
                     // Declared after the controls it names.
                     text("音量").node_ref(late),
@@ -183,7 +182,7 @@ mod tests {
                         .value(Some(Arc::from("desc")))
                         .label("排序方向")
                         .node_ref(bare),
-                    settings_row("字号").control(
+                    column().children(
                         select()
                             .options(directions())
                             .label("排序方向")

@@ -31,6 +31,7 @@ fn pointer(phase: PointerPhase, x: f32, y: f32) -> InputPayload {
         twist: 0,
         is_primary: true,
         activation_click: false,
+        click_count: u8::from(phase == PointerPhase::Down),
         modifiers: InputModifiers::default(),
     })
 }
@@ -125,9 +126,7 @@ fn wrapped_rich_text_box_is_as_tall_as_its_measured_lines_and_hits_them() {
 
     // The highlight covers the selected glyphs line by line, not the box.
     settle(&mut cx, doc, &[root.stable_id(), id]);
-    let selection = cx
-        .world()
-        .selectable_rich_text_paint_layout(id)
+    let selection = SelectableRichText::paint_layout(cx.world(), id)
         .expect("selectable rich text geometry")
         .selection;
     assert_eq!(
@@ -186,7 +185,8 @@ fn empty_text_is_held_open_at_one_line() {
 /// (or estimating unseen ones) put the next span where the drawn text is not.
 #[test]
 fn a_markdown_span_is_as_wide_as_the_run_the_painter_shapes() {
-    use nana_ui_runtime::{MarkdownDrawingCommand, TextShapeConstraints, TextShaper};
+    use nana_ui_runtime::{TextShapeConstraints, TextShaper};
+    use nana_ui_widgets::markdown_drawing::MarkdownDrawingCommand;
     // Kerning pairs, a ligature and a joining script. No trailing space: a
     // measured width leaves hanging whitespace out, a span's geometry does not.
     let first = "AVATAR office WAVY";
@@ -199,8 +199,7 @@ fn a_markdown_span_is_as_wide_as_the_run_the_painter_shapes() {
     settle(&mut cx, doc, &[id]);
 
     let world = cx.world();
-    let drawing = world
-        .native_markdown_layout(id)
+    let drawing = NativeMarkdown::layout_in(world, id)
         .expect("a markdown node has markdown geometry")
         .drawing;
     let runs = drawing

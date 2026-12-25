@@ -3,9 +3,10 @@
 //! The settings 「主题」 row is what caught the disagreement: `暗色` measured one
 //! inset short of its own label and rendered as `暗…`.
 
+use nana_ui::icons::Icons;
 use nana_ui::runtime::scene_contract::WidgetPaintOp;
 use nana_ui::{NanaTextShaper, runtime::*};
-use nana_ui_core::{AlignSpec, ControlSize, Icon, UI_METRICS, space};
+use nana_ui_core::{AlignSpec, ControlSize, UI_METRICS, space};
 
 fn layout(cx: &mut AppContext, doc: DocumentId, ids: &[StableNodeId]) {
     cx.resolve_styles(ids).unwrap();
@@ -41,7 +42,7 @@ fn segmented_icon_option_pays_for_its_icon_and_keeps_the_whole_label() {
         .create_detached_component(doc, SegmentedOption::new("暗色"))
         .unwrap();
     let with_icon = cx
-        .create_detached_component(doc, SegmentedOption::new("暗色").icon(Icon::Moon))
+        .create_detached_component(doc, SegmentedOption::new("暗色").icon(Icons::Moon))
         .unwrap();
     cx.append_child(root, control).unwrap();
     cx.set_segmented_options(control, vec![plain, with_icon], Some(with_icon))

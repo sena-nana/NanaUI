@@ -2,6 +2,19 @@
 
 `XYPad` is a two-axis pad. Pointer press and move emit `XYPadEvent::Input`; release and arrow keys under focus emit `XYPadEvent::Change`. The value is `XYPadValue { x, y }`, constructed with `XYPadValue::new(x, y)`.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["XYPad"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 `XYPad::new(value)` defaults both axes to `0.0..=1.0`, with step `0` meaning no quantization. `.x_range` and `.y_range` change the ranges; an invalid range is narrowed to a valid interval and the current value is clamped into the new range. `.step` accepts only finite numbers greater than 0; anything else means no quantization. `.size` changes the height: small 40, medium 48, large 64, taller than single-line controls. `.label` is the accessible name. `.disabled`, `.loading`, and `.invalid` work like other fields.

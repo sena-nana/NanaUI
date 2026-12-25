@@ -2,6 +2,18 @@
 
 `spinner()` creates an indeterminate spinner. The template tag is `<Spinner>`. It takes no constructor arguments; internally it is `Spinner::new("")`.
 
+## How it works
+
+The control projects application data, host textures, or theme tokens. The application still owns domain state; interaction events express user intent.
+
+```mermaid
+flowchart LR
+  Data["Application data / host texture"] --> Widget["Spinner"]
+  Theme["Theme tokens"] --> Widget
+  Widget --> Node["UiWorld node"] --> Scene["UiScene"]
+  Widget -->|"action or request"| App["Application decides whether to act"]
+```
+
 ## Basic usage
 
 :::api
@@ -70,4 +82,4 @@ The loading spinner used on covers is drawn by `Thumbnail` itself, centered, wit
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

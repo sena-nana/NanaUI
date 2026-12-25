@@ -1,72 +1,92 @@
 ---
-title: The 25-crate coverage matrix
+title: The 36-crate coverage matrix
 ---
 
-# 25-crate coverage matrix: which chapter covers each crate, and what to look up
+# 36-crate coverage matrix: which chapter covers each crate
 
-This page is the **complete reference ledger** for the [Architecture learning](/learn/) section: for all **25** crates under `crates/` (24 workspace members plus standalone `nana-icons-tabler`), each crate gets a four-part description — **responsibility boundary**, **dependency direction**, **key entry types (with `file:line` anchors)**, and **primary chapter** — plus a read-only verification command you can rerun.
+This page is the complete lookup ledger for the [Modules](/learn/) section: for all **36** crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`), it records responsibility, dependency direction, primary chapter, and key entry points. The dependency map matches [Modules and layers](/learn/modules-and-layers).
 
-```powershell
-# Count the directories under crates/ (should print 25)
-(Get-ChildItem crates -Directory).Count
+```mermaid
+flowchart LR
+  Entry["Locate a crate by task"] --> Spine["Product spine 12"]
+  Entry --> Engine["Engines & platform 9"]
+  Entry --> Author["Authoring 4"]
+  Entry --> Asset["Rich content & assets 8"]
+  Entry --> Dev["Development & testing 2"]
+  Spine --> Read["Jump to table and chapter"]
+  Engine --> Read
+  Author --> Read
+  Asset --> Read
+  Dev --> Read
 ```
 
-## 1. Mainline crates (4 on the product path + 1 text engine)
+## 1. Product spine (12)
 
-| Crate | Role in one line | Primary chapter | Dependency direction | Key entry points and source anchors | Read-only verification command |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-core`** | Framework-wide shared vocabulary: Style Model, geometry, themes, Motion IR, WorkspaceModel, `WorkCounters` | [Core contracts](/learn/core-contracts) | In: `nana-diagnostics`; Out: nearly every upper-layer crate | `LayoutStyle` (`box_layout.rs:3292`), `SemanticColorRole` (`style_model.rs:257`), `WorkCounters` (`work.rs:83`) | `cargo tree -p nana-ui-core --depth 1` |
-| **`nana-ui-runtime`** | The single authoritative retained tree `UiWorld`: paged storage, 5-context layout, input routing, focus, IME, accessibility, Shell/Dock/AreaLayout | [Retained tree](/learn/runtime-tree) · [Layout engine](/learn/runtime-layout) · [Input path](/learn/runtime-input) · [Workspace](/learn/workspace-shell-dock) | In: `view-schema`, `core`, `text`, `input`, `diagnostics`, optional `charts` / `diagram` / `view-macros`; Out: `nana-ui`, `scene`, `devtools` | `UiWorld` (`world.rs:628`), `UiMutation` (`mutation.rs:15`), `AppContext` (`framework.rs:1072`) | `rg "pub struct UiWorld" crates/nana-ui-runtime/src/world.rs` |
-| **`nana-ui-scene`** | Backend-neutral drawable scene `UiScene` and frame program `FramePlan`, with no GPU or charts dependency | [Scene extraction](/learn/scene-extraction) | In: `runtime`, `core`, `diagnostics`, optional `text` (benchmark); **no** `gpu` / `css` / `charts` dependency | `UiScene` (`scene.rs:1357`), `apply_delta` (`scene.rs:1672`), `RuntimeDocument::flush` (`runtime_document.rs:109`) | `cargo tree -p nana-ui-scene --depth 1` |
-| **`nana-ui`** | Host adapter: `SceneWgpuPainter`, host frame scheduling, window services, accessibility backend, headless output (`default = []`) | [GPU and frames](/learn/gpu-frame) · [Windows and platforms](/learn/window-platform) | In: required `core`, `text`, `platform`, `runtime`, `scene`, `diagnostics`; optional `gpu`, `window`, `frame-exchange`, `svg-raster`, `package`, `charts`, `icons` | `SceneWgpuPainter` (`scene_paint/mod.rs:381`), `run_runtime_with` (`scene_host.rs:99`) | `rg "pub struct SceneWgpuPainter" crates/nana-ui/src/scene_paint/mod.rs` |
-| **`nana-text`** | The product's only text engine: font matching, OpenType shaping, UAX #14 line breaking, retained layout handles | [Text engine](/learn/text-engine) | In: `nana-ui-core`, `fontdb`, `skrifa`, `harfrust`, `unicode-*`; Out: `runtime`, `nana-ui`, `scene` (benchmark) | `TextEngine` (`engine.rs:25`), `Shaper` (`shaping/shaper.rs:27`), `Layouter` (`layout/engine.rs:157`) | `cargo test -p nana-text` |
+| Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
+| --- | --- | --- | --- |
+| `nana-ui` | Thin application facade that forwards features and re-exports every layer | Out: host, renderer, runtime, scene, widgets, shell, editor, etc. | [Application API](/reference/application-api) · `NanaApplication`, `nana_ui::runtime`, `nana_ui::view!` |
+| `nana-ui-host-desktop` | Desktop `winit` loop, native-window hosting, and platform AccessKit integration | In: renderer, runtime, shell, window, accesskit; never depends back on the facade | [Windows and platforms](/learn/window-platform) · `run_runtime`, `HostedAccessibility`, `ApplicationState` |
+| `nana-ui-renderer` | WGPU scene painting, device/surface bootstrap, and windowless presentation | In: scene, headless, runtime, gpu, frame-exchange; zero `winit` / `nana-window` | [GPU and frames](/learn/gpu-frame) · `SceneWgpuPainter`, `SurfaceBootstrap`, `PresentationDriver` |
+| `nana-ui-scene` | Turns Scene IR deltas into drawable `UiScene` and frame plans | In: core, scene-ir, diagnostics; zero runtime or WGPU dependency | [Scene extraction](/learn/scene-extraction) · `UiScene`, `FramePlan` |
+| `nana-ui-scene-ir` | Shared extraction, GPU-slot, and widget-visual IR for Runtime, Scene, and Renderer | In: core, text; no Runtime, WGPU, or CSS dependency | [Scene extraction](/learn/scene-extraction) · `ExtractedNode`, `SceneGpuNode`, `WidgetPaintOutput` |
+| `nana-ui-headless` | Host-free `RuntimeDocument`, program driver, and text/task/window services | In: runtime, scene, scene-ir, platform | [Output and frames](/reference/output) · `RuntimeDocument`, `ProgramDriver`, `HeadlessRuntime` |
+| `nana-ui-accesskit` | Projects the retained tree into AccessKit `TreeUpdate` data | In: runtime, core; no platform adapter or window | [Accessibility](/guide/scaling/accessibility) · `AccessibilityProjector`, `AccessTreeProjector` |
+| `nana-ui-shell` | Application shell, workspace, Dock, area layout, and settings UI | In: widgets, runtime, scene-ir; shell may depend on widgets, never the reverse | [Workspace, shell, Dock](/learn/workspace-shell-dock) · `AppShell`, `DesktopShell`, `Workspace`, `Dock` |
+| `nana-ui-widgets` | Composite controls, virtualized containers, and feature-gated widget families | In: runtime, scene-ir, schema, platform; optional charts/diagram | [Component reference](/reference/components) · `Chart`, `DiagramView`, `ReorderList`, `ToastStack` |
+| `nana-ui-code-editor` | Code editor, rich-text editor, find/replace, and syntax highlighting | In: runtime, text, input, scene-ir | [Component reference](/reference/components) · `CodeEditor`, `RichTextEditor`, `FindReplaceBar` |
+| `nana-ui-runtime` | The one retained tree `UiWorld`, core primitives, layout, input, focus, and IME | In: core, scene-ir, text, input, schema; never depends back on widgets/shell/editor | [Retained tree](/learn/runtime-tree) · [Layout](/learn/runtime-layout) · [Input](/learn/runtime-input) |
+| `nana-ui-core` | Shared style, theme, geometry, motion, and foundational semantics | In: diagnostics; out to nearly every upper crate | [Core contracts](/learn/core-contracts) · `LayoutStyle`, `ThemeDefinition`, `MotionTrack` |
 
-## 2. Engine and contract crates (CSS / input / GPU / frame exchange, 4)
+## 2. Engines and platform contracts (9)
 
-| Crate | Role in one line | Primary chapter | Dependency direction | Key entry points and source anchors | Read-only verification command |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-css`** | The only CSS lexer/parser/cascade and `StyleOp` codegen engine (zero external dependencies) | [CSS engine](/learn/css-engine) | In: `core` only; Out: `view-codegen` (build time) | `parse_stylesheet` (`cascade.rs`), `compile_declarations` (`properties/mod.rs`), `emit_style_ops_rust` (`codegen.rs`) | `cargo tree -p nana-ui-css --depth 1` |
-| **`nana-ui-input`** | Canonical input events, bounded endpoints, the sequencer and the `HostServices` contract | [Input path](/learn/runtime-input) | In: `core`, `diagnostics`; Out: `runtime` (the only routing consumer), `platform` (re-export) | `CanonicalInputEvent` (`canonical.rs:44`), `InputEndpoint` (`:410`), `HostServices` (`host_services.rs:97`) | `cargo tree --workspace -i nana-ui-input --edges normal` |
-| **`nana-gpu`** | GPU backend contract: `GpuContext` / `FrameContext` / `GpuTexture`, generations and submission order | [GPU and frames](/learn/gpu-frame) | In: `diagnostics`; Out: `nana-ui`, `devtools`, `frame-exchange` (through `__framework`) | `GpuContext` (`context.rs:358`), `FrameContext` (`frame.rs:38`) | `rg "pub struct GpuContext" crates/nana-gpu/src/context.rs` |
-| **`nana-frame-exchange`** | Cross-thread bounded latest-frame exchange that owns neither the UI device nor submission rights | [GPU and frames](/learn/gpu-frame) | In: `gpu` (through `__framework`); Out: `nana-ui` (`FrameBinding`) | `FrameExchange` (`lib.rs:493`), `FrameLease` (`:370`) | `rg "copy_texture_to_texture" crates/nana-frame-exchange/src/lib.rs` |
+| Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
+| --- | --- | --- | --- |
+| `nana-text` | The only text measurement, OpenType shaping, line breaking, glyph placement, and rasterization engine | In: core; optional svg-raster | [Text engine](/learn/text-engine) · `TextEngine`, `TextLayout`, `nana_text::raster` |
+| `nana-ui-css` | The only CSS parser, selector matcher, cascade, and Style Op generator | In: core; out to build-time view-codegen, and template | [CSS engine](/learn/css-engine) · `parse_stylesheet`, `compile_declarations` |
+| `nana-ui-input` | Canonical input events, sequencing, bounded endpoints, and host-service contracts | In: core, diagnostics | [Input path](/learn/runtime-input) · `CanonicalInputEvent`, `HostServices` |
+| `nana-gpu` | Backend-neutral `GpuContext`, `FrameContext`, texture, generation, and submission contracts | In: diagnostics; out to renderer, hosts, frame-exchange | [GPU and frames](/learn/gpu-frame) · `GpuContext`, `FrameContext`, `GpuTexture` |
+| `nana-frame-exchange` | Bounded latest-frame exchange and leases across threads; owns neither device nor submission | In: gpu | [GPU and frames](/learn/gpu-frame) · `FrameExchange`, `FrameLease` |
+| `nana-window` | Native window handles, system materials, chrome, scaling, fullscreen, and WebSurface | In: core, platform, diagnostics | [Windows and platforms](/learn/window-platform) · native materials, `WebSurface`, parented-window ordering |
+| `nana-ui-platform` | Handle-free window, clipboard, fetch, persistence, material, and startup contracts | In: core, input, path, diagnostics | [Windows and platforms](/learn/window-platform) · `WindowDescriptor`, `ApplicationPaths` |
+| `nana-path` | Pure `std` path normalization, lexical cleanup, and read-only display-text contracts | In: no workspace dependency | [Windows and platforms](/learn/window-platform) · path cleanup, `PathText` display contract |
+| `nana-diagnostics` | Low-overhead structured events, metrics, faults, flight recorder, and `.nlog` | In: no workspace dependency; consumed by every layer | [Diagnostics](/reference/diagnostics) · `event!`, `metric!`, `fault!`, `span!` |
 
-## 3. Window and platform crates (2)
+## 3. Authoring toolchain (5)
 
-| Crate | Role in one line | Primary chapter | Dependency direction | Key entry points and source anchors | Read-only verification command |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-platform`** | Platform-neutral contracts: window descriptors/events/commands, input re-export, `fetch`/WebSocket/clipboard/paths | [Windows and platforms](/learn/window-platform) | In: `core`, `input`, `diagnostics`, `ureq`, `url`, `arboard`; Out: each host layer | `WindowDescriptor` (`window.rs:429`), `WindowEvent` (`:114`), `WindowCommand` (`:684`) | `cargo tree -p nana-ui-platform --depth 1` |
-| **`nana-window`** | Native window execution: handles, system materials, frameless chrome, scaling, fullscreen, Underlay, headless `WebSurface`, `WindowDescriptor::parent` | [Windows and platforms](/learn/window-platform) | In: `nana-ui-core`, `nana-ui-platform`, `window-vibrancy`, `url`; Out: `nana-ui` | `apply_system_material` (`material.rs:176`), `prepare_client_chrome` (`chrome.rs:32`) | `rg "pub fn apply_system_material" crates/nana-window/src/material.rs` |
+| Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
+| --- | --- | --- | --- |
+| `nana-ui-view-schema` | The single schema table for built-in controls, attributes, and tags | In: no workspace dependency; out to codegen, runtime, widgets | [Authoring toolchain](/learn/toolchain) · `for_each_control!` |
+| `nana-ui-view-codegen` | Expands template element trees into view calls and compiles styles at build time | In: core, css, view-schema | [Authoring toolchain](/learn/toolchain) · `expand`, `compile_styles` |
+| `nana-ui-view-macros` | `view!`, `css!`, `stylesheet!`, `#[component]`, and `#[derive(Store)]` | In: view-codegen | [Reactive view](/reference/reactive-view) · proc-macro entry points |
+| `nana-ui-sfc` | Compiles `.vue` single-file components with Rust scripts into view functions | In: view-codegen | [Authoring toolchain](/learn/toolchain) · `Compiler`, `component()` |
+| `nana-ui-template` | Loads code-free `.vue` templates at run time and shows them as controls, within the host's allow list | In: core, css, runtime, widgets; linked only by hosts that need it | [Reactive view](/reference/reactive-view#templates-loaded-at-run-time) · `Template`, `AllowList`, `Instance` |
 
-## 4. Authoring toolchain crates (4)
+## 4. Rich content and assets (8)
 
-| Crate | Role in one line | Primary chapter | Dependency direction | Key entry points and source anchors | Read-only verification command |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-view-schema`** | The single description table for built-in controls, `for_each_control!` | [Authoring toolchain](/learn/toolchain) | In: zero dependencies; Out: consumed by both `runtime` and `view-codegen` | `for_each_control!` (`lib.rs:49`) | Read `crates/nana-ui-view-schema/src/lib.rs` |
-| **`nana-ui-view-macros`** | `view!` / `css!` / `stylesheet!` proc-macro entry points | [Authoring toolchain](/learn/toolchain) | In: `view-codegen`; Out: `runtime` (`view-macro` feature) | `view!` (`lib.rs:16`), `css!` (`:41`), `stylesheet!` (`:76`) | `rg "^pub fn" crates/nana-ui-view-macros/src/lib.rs` |
-| **`nana-ui-view-codegen`** | Expands templates into declarative view functions, and calls the CSS engine at build time to compile styles | [Authoring toolchain](/learn/toolchain) | In: `core`, `css`, `view-schema` | `expand` (`lib.rs:287`), `compile_styles` (`style.rs:986`) | `rg "use nana_ui_css" crates/nana-ui-view-codegen/src/style.rs` |
-| **`nana-ui-sfc`** | `.vue` single-file component (Rust script) build-time compiler | [Authoring toolchain](/learn/toolchain) | In: `view-codegen` (generated code points at `runtime` through paths) | `Compiler` (`lib.rs:115`), `component()` (`lib.rs:413`) | `rg "pub struct Compiler" crates/nana-ui-sfc/src/lib.rs` |
+| Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
+| --- | --- | --- | --- |
+| `nana-ui-charts` | ECharts-shaped chart options, scales, layout, hit data, and GPU mark arrays | In: core; out to widgets and renderer | [Chart](/components/chart) · `ChartOption`, `ChartMarks` |
+| `nana-ui-diagram` | Native Mermaid parse, layout, and theme-neutral vector display list for 34 families | In: core; out to optional widget features | [Diagram engine](/reference/diagram-engine) · `DiagramKind`, `DiagramScene` |
+| `nana-ui-viewport3d` | Optional lightweight 3D preview with orbit camera, picking, and offscreen texture output | In: renderer, runtime, gpu, core; not re-exported by the facade | [Texture component](/components/texture) · `Scene3d`, `OrbitCamera` |
+| `nana-svg-raster` | CPU SVG rasterization into RGBA8 bitmaps | In: no workspace dependency; optional consumer in text/renderer | [Application API](/reference/application-api) · `rasterize_document` |
+| `nana-icons-tabler` | Generated Tabler vector icon constants | In: core; standalone workspace, unreferenced constants are linker-GC'd | [Icon glyph](/components/icon-glyph) · `IconData` constants |
+| `nana-app-icon` | Default application icon, PNG/ICO/ICNS encoding, and platform icon embedding | In: optional platform; out to host and packager | [Packaging](/reference/packaging) · icon encoding and embedding |
+| `nana-package` | Runtime read side for package manifests, `.nrpack`, content keys, and publisher signatures | In: no workspace dependency | [Packaging](/reference/packaging) · `PackReader`, resource classes |
+| `nana-packager` | Build-side packaging, validation, signing, delta, and platform artifact CLI | In: package, app-icon; not shipped with applications | [Packaging](/reference/packaging) · `package` / `validate` / `keygen` commands |
 
-## 5. Supporting crates (10)
+## 5. Development and testing (2)
 
-| Crate | Role in one line | Primary chapter | Dependency direction | Key entry points and source anchors | Read-only verification command |
-| --- | --- | --- | --- | --- | --- |
-| **`nana-ui-charts`** | Chart model: `ChartOption`, scales, layout, hit testing and GPU mark arrays | [Supporting crates](/learn/supporting-crates) | In: only `core` + `bytemuck`; Out: `runtime`, `diagram`, `nana-ui` | `ChartOption` (`option.rs:105`), `ChartMarks` (`marks.rs:203`) | Read `crates/nana-ui-charts/Cargo.toml` |
-| **`nana-ui-diagram`** | Native Mermaid diagram engine: 34 diagram families (`DiagramKind::ALL`) parsing, layout, and theme-neutral vector display lists | [Supporting crates](/learn/supporting-crates) | In: `core`, `charts`; Out: `runtime` (`rich-text` feature) | `DiagramKind` (`lib.rs:32`), `DiagramScene` (`ir/mod.rs`), `families/` | Read `crates/nana-ui-diagram/src/lib.rs` |
-| **`nana-diagnostics`** | `event!` / `metric!` / `fault!` / `span!` macros and static descriptors | [Supporting crates](/learn/supporting-crates) | In: zero ordinary dependencies; Out: the whole product line, starting at `core` | `event!` (`lib.rs:83`), the descriptor table in `framework.rs` | `rg "never renumber" crates/nana-diagnostics/src/framework.rs` |
-| **`nana-svg-raster`** | CPU-side SVG rasterization (`resvg → pixmap`) | [Supporting crates](/learn/supporting-crates) | In: `resvg 0.48.1`; Out: `nana-ui` | `rasterize_document` (`lib.rs:58`) | `rg "pub fn rasterize" crates/nana-svg-raster/src/lib.rs` |
-| **`nana-app-icon`** | Default application icon, PNG/ICO/ICNS encoding and Windows PE resource embedding | [Supporting crates](/learn/supporting-crates) | In: `platform` (optional), `image`, `flate2`, `embed-resource` | `rasterize` (`mark.rs:8`) | `rg "feature" crates/nana-app-icon/Cargo.toml` |
-| **`nana-icons-tabler`** | Auto-generated Tabler vector icon constant table (about 323k lines) | [Supporting crates](/learn/supporting-crates) | In: the icon types from `core`; not a workspace member, trimmed by the linker on reference | the `*_ICON: IconData` constant family | Read the header comment of `crates/nana-icons-tabler/src/lib.rs` |
-| **`nana-package`** | Runtime read-only side of the packaging contract (parses `package.json` and `.nrpack`) | [Supporting crates](/learn/supporting-crates) | In: pure Rust (`blake3`, `ruzstd` and so on); Out: `nana-ui` | `PackReader` (`pack/reader.rs:47`), `ResourceClass` (`pack/mod.rs:30`) | Read `crates/nana-package/src/lib.rs` |
-| **`nana-packager`** | Build-side packaging CLI (6 subcommands) | [Supporting crates](/learn/supporting-crates) | In: `nana-package`, `nana-app-icon`, the C `zstd` encoder; not shipped with the application | the `Command` enum (`main.rs:32-38`) | `rg "enum Command" crates/nana-packager/src/main.rs` |
-| **`nana-ui-dev`** | Shared development-time hot-reload foundation (release/dist builds hit `compile_error!` outright) | [Supporting crates](/learn/supporting-crates) | In: `ui`, `core`, optional `devtools` / `sfc` | `ReloadRequest` (`lib.rs:46`), the compile-time gate (`lib.rs:22`) | `rg "compile_error" crates/nana-ui-dev/src/lib.rs` |
-| **`nana-ui-devtools`** | Development-time headless Agent automation sessions and offscreen snapshots | [Supporting crates](/learn/supporting-crates) | In: `core`, `platform`, `ui`, `scene`, `gpu` | `AgentSession` (`agent/session.rs:37`), `RuntimeAgentSession` (`agent/runtime.rs:26`) | `rg "product-facing UI" crates/nana-ui-devtools/src/lib.rs` |
+| Crate | Responsibility | Dependency direction | Primary chapter and key entry points |
+| --- | --- | --- | --- |
+| `nana-ui-dev` | Debug-only file watching and incremental rebuild foundation | In: ui, core; optional sfc | [Hot reload](/reference/hot-reload) · `ReloadRequest`, template hot swap |
+| `nana-ui-devtools` | Headless Agent sessions, offscreen snapshots, capture protocols, and inspection overlays | In: runtime; optional renderer/headless/widgets/shell | [Testing](/reference/testing) · `RuntimeAgentSession`, `HeadlessHost`, `InspectOverlay` |
 
-## Coverage statistics
+## Coverage totals
 
-The five groups above total `5 + 4 + 2 + 4 + 10 = 25`, covering all 25 crates under `crates/` (24 workspace members plus standalone `nana-icons-tabler`), 100%.
+The five groups contain `12 + 9 + 5 + 8 + 2 = 36` crates, covering all 36 crates under `crates/` (35 workspace members plus standalone `nana-icons-tabler`) at 100%.
 
-## Further reading
+## Continue reading
 
-- [Modules and layers](/learn/modules-and-layers): the full dependency-depth table for the 25 crates and the list of 58 workspace-member ordinary dependency edges
-- [Evidence checklist](/learn/evidence-checklist): read-only verification commands and measured readings for the key architecture claims
-- [Architecture learning overview](/learn/): the map of all chapters, organized by learning path
+- [Modules and layers](/learn/modules-and-layers): the full normal-dependency list and mainline Mermaid diagram.
+- [Contracts and invariants](/learn/contracts-and-invariants): boundaries shared by these modules.
+- [Evidence checklist](/learn/evidence-checklist): read-only checks against the current source tree.

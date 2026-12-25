@@ -27,7 +27,7 @@ fn dx12_reserve_frame_latency_never_waits() {
         backends: wgpu::Backends::DX12,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let surface = surface(&instance, window);
+    let surface = surface(&instance, window).expect("DXGI makes a surface for any window");
     let device = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: Some(&surface),
         ..Default::default()

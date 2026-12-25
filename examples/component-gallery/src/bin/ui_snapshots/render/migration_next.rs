@@ -23,7 +23,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nana_ui::runtime::view::{IntoView, entity_ref, settings_row, widget, with_refs};
+use nana_ui::runtime::view::{
+    IntoView, SettingsCollapsibleCardElExt, SettingsRowElExt, SidebarRowSlotsElExt, entity_ref,
+    settings_row, widget, with_refs,
+};
 use nana_ui::runtime::{
     AboutMetadata as RuntimeAboutMetadata, AboutSection as RuntimeAboutSection,
     AccessibilityAction, AccessibilityActionRequest, ActionId, ActionMenu as RuntimeActionMenu,
@@ -42,9 +45,8 @@ use nana_ui::runtime::{
     EmptyState as RuntimeEmptyState, Entity, FormField as RuntimeFormField,
     GpuTextureView as RuntimeGpuTextureView, GpuView as RuntimeGpuView,
     GpuViewPalette as RuntimeGpuViewPalette, GraphCanvas as RuntimeGraphCanvas,
-    HOST_TEXTURE_RENDERER, HostSurface as RuntimeHostSurface,
-    HostedTextarea as RuntimeHostedTextarea, IconButton as RuntimeIconButton,
-    ImageViewer as RuntimeImageViewer, ImageViewerContent,
+    HostSurface as RuntimeHostSurface, HostedTextarea as RuntimeHostedTextarea,
+    IconButton as RuntimeIconButton, ImageViewer as RuntimeImageViewer, ImageViewerContent,
     InteractiveCard as RuntimeInteractiveCard, KeyCaptureLayer as RuntimeKeyCaptureLayer,
     KeymapLayer as RuntimeKeymapLayer, LabeledValue as RuntimeLabeledValue, LayoutViewport,
     LevelMeter as RuntimeLevelMeter, List as RuntimeList, ListItem as RuntimeListItem,
@@ -64,26 +66,27 @@ use nana_ui::runtime::{
     SidebarFooterButton as RuntimeSidebarFooterButton, SidebarFrame as RuntimeSidebarFrame,
     SidebarRow as RuntimeSidebarRow, SidebarSection as RuntimeSidebarSection,
     Skeleton as RuntimeSkeleton, Spinner as RuntimeSpinner, SplitPane as RuntimeSplitPane,
-    StableNodeId, StatusBadge as RuntimeStatusBadge, Switch as RuntimeSwitch,
+    SplitPaneModel, StableNodeId, StatusBadge as RuntimeStatusBadge, Switch as RuntimeSwitch,
     TabOption as RuntimeTabOption, Tabs as RuntimeTabs, Text as RuntimeText,
     TextArea as RuntimeTextArea, TextDiagnosticSeverity, TextDiagnosticSpan,
     TextHorizontalAlignment, TextInput as RuntimeTextInput, TextSelection, TextSignatureHelp,
     TextVerticalAlignment, Thumbnail as RuntimeThumbnail, TimelineEditor as RuntimeTimelineEditor,
     Toast as RuntimeToast, ToastProgress as RuntimeToastProgress, ToastStack as RuntimeToastStack,
     TreeNode, TreeView as RuntimeTreeView, ValidationMessage as RuntimeValidationMessage,
-    ValueEmphasis, Workspace as RuntimeWorkspace, XYPad as RuntimeXYPad, XYPadValue,
+    ValueEmphasis, Workspace as RuntimeWorkspace, WorkspaceModel, XYPad as RuntimeXYPad,
+    XYPadValue,
 };
 use nana_ui::{
     AppearanceSettings, CardKind, ComponentId, GraphEdge, GraphEndpoint, GraphModel, GraphNode,
-    GraphPoint, GraphPort, GraphPortKind, GraphPortSide, GraphSize, Icon, NanaTextShaper, RegionId,
-    RegionRole, RegionState, SettingsModel, SettingsState, SettingsTab, SettingsTabId, SplitAxis,
-    ThemeAppearance, TooltipConfig, TooltipPlacement, WindowMaterialMode, WorkspaceLayout,
-    component_catalog, component_ids,
+    GraphPoint, GraphPort, GraphPortKind, GraphPortSide, GraphSize, Icon, Icons, NanaTextShaper,
+    RegionId, RegionRole, RegionState, SettingsModel, SettingsState, SettingsTab, SettingsTabId,
+    SplitAxis, ThemeAppearance, TooltipConfig, TooltipPlacement, WindowMaterialMode,
+    WorkspaceLayout, component_catalog, component_ids,
 };
 use nana_ui_core::{
     ContentFit, DialogSize, DrawerSide, LengthSpec, PaintColor, RichSpanStyle, RichText,
-    SemanticColorRole, SplitPaneModel, StatusTone, SwitchControlPosition, TextEmphasisPosition,
-    TextEmphasisShape, TextEmphasisStyle, ToastTone, UI_METRICS, ValidationIntent, WorkspaceModel,
+    SemanticColorRole, StatusTone, SwitchControlPosition, TextEmphasisPosition, TextEmphasisShape,
+    TextEmphasisStyle, ToastTone, UI_METRICS, ValidationIntent,
 };
 
 /// Emphasis marks under Chinese and over Japanese, on one line.
@@ -187,6 +190,11 @@ enum Component {
     GpuView,
     HostSurface,
     Thumbnail,
+    Terminal,
+    DiffView,
+    PaintScript,
+    StatusDot,
+    DiagramView,
 }
 
 impl Component {
@@ -275,6 +283,11 @@ impl Component {
             Self::GpuView => component_ids::GPU_VIEW,
             Self::HostSurface => component_ids::HOST_SURFACE,
             Self::Thumbnail => component_ids::THUMBNAIL,
+            Self::Terminal => component_ids::TERMINAL,
+            Self::DiffView => component_ids::DIFF_VIEW,
+            Self::PaintScript => component_ids::PAINT_SCRIPT,
+            Self::StatusDot => component_ids::STATUS_DOT,
+            Self::DiagramView => component_ids::DIAGRAM_VIEW,
         }
     }
 }
@@ -507,6 +520,11 @@ fn fixture_size(fixture: Fixture) -> Size<u32> {
         (Component::Avatar, _) => Size::new(56, 56),
         (Component::Thumbnail, "wide") => Size::new(80, 40),
         (Component::Thumbnail, _) => Size::new(40, 40),
+        (Component::Terminal, _) => Size::new(420, 140),
+        (Component::DiffView, _) => Size::new(420, 200),
+        (Component::PaintScript, _) => Size::new(240, 80),
+        (Component::StatusDot, _) => Size::new(48, 48),
+        (Component::DiagramView, _) => Size::new(320, 260),
         _ => SIZE,
     }
 }
@@ -563,6 +581,8 @@ fn runtime_fixture(
 ) -> Result<RuntimeEvidence, Box<dyn std::error::Error>> {
     let document_id = DocumentId::new(9).expect("migration fixture document id");
     let mut document = RuntimeDocument::new(document_id);
+    // What a real host does with a document it takes.
+    nana_ui::runtime::register_builtins(document.context_mut());
     document.context_mut().set_preset_theme(theme)?;
     if matches!(
         (fixture.component, fixture.state),
@@ -668,11 +688,6 @@ fn runtime_fixture(
     let target = match fixture.component {
         Component::Text => {
             let mut style = NodeStyle {
-                foreground: Some(if fixture.state == "muted" {
-                    SemanticColorRole::Muted
-                } else {
-                    SemanticColorRole::Text
-                }),
                 text_horizontal_alignment: if fixture.state == "centered" {
                     TextHorizontalAlignment::Center
                 } else {
@@ -680,7 +695,12 @@ fn runtime_fixture(
                 },
                 text_vertical_alignment: TextVerticalAlignment::Center,
                 ..NodeStyle::default()
-            };
+            }
+            .foreground(if fixture.state == "muted" {
+                SemanticColorRole::Muted
+            } else {
+                SemanticColorRole::Text
+            });
             let layout = Arc::make_mut(&mut style.layout);
             layout.width = Some(if matches!(fixture.state, "wrap" | "ellipsis") {
                 LengthSpec::Px(180.0)
@@ -905,7 +925,7 @@ fn runtime_fixture(
                 document_id,
                 RuntimeImageViewer::new(ImageViewerContent::None).name("Preview"),
             )?;
-            document.context_mut().assemble_image_viewer(viewer)?;
+            RuntimeImageViewer::assemble(document.context_mut(), viewer)?;
             viewer.stable_id()
         }
         Component::GraphMinimap => document
@@ -913,7 +933,7 @@ fn runtime_fixture(
             .create_component(
                 document_id,
                 nana_ui::runtime::GraphMinimap::new(snapshot_graph())
-                    .canvas_size(nana_ui_core::GraphSize::new(200.0, 100.0))
+                    .canvas_size(GraphSize::new(200.0, 100.0))
                     .style({
                         let mut style = NodeStyle::default();
                         let layout = Arc::make_mut(&mut style.layout);
@@ -973,7 +993,7 @@ fn runtime_fixture(
                 },
                 ..TooltipConfig::default()
             };
-            let component = RuntimeIconButton::new(Icon::Add, "Add source")
+            let component = RuntimeIconButton::new(Icons::Add, "Add source")
                 .selected(matches!(
                     fixture.state,
                     "selected" | "selected-hover" | "selected-pressed"
@@ -1078,9 +1098,9 @@ fn runtime_fixture(
             set_full_width(&mut component.style);
             let context = document.context_mut();
             let field = context.create_component(document_id, component)?;
-            context.assemble_scrub_field(field)?;
+            RuntimeScrubField::assemble(context, field)?;
             if fixture.state == "editing" {
-                context.begin_scrub_edit(field)?;
+                RuntimeScrubField::begin_edit(context, field)?;
             }
             field.stable_id()
         }
@@ -1165,7 +1185,7 @@ fn runtime_fixture(
             set_full_width(&mut component.style);
             let context = document.context_mut();
             let form = context.create_component(document_id, component)?;
-            context.assemble_dynamic_form(form)?;
+            DynamicForm::assemble(context, form)?;
             form.stable_id()
         }
         Component::DynamicForm => {
@@ -1204,7 +1224,7 @@ fn runtime_fixture(
             set_full_width(&mut component.style);
             let context = document.context_mut();
             let form = context.create_component(document_id, component)?;
-            context.assemble_dynamic_form(form)?;
+            DynamicForm::assemble(context, form)?;
             form.stable_id()
         }
         Component::TimelineEditor => {
@@ -1364,7 +1384,7 @@ fn runtime_fixture(
                 RuntimeAppMenuBar::new(app_menu_bar_model())
                     .shortcut_notation(nana_ui::runtime::ShortcutNotation::Symbols),
             )?;
-            context.assemble_app_menu_bar(bar)?;
+            RuntimeAppMenuBar::assemble(context, bar)?;
             bar.stable_id()
         }
         Component::SegmentedControl => {
@@ -1391,7 +1411,7 @@ fn runtime_fixture(
                     .disabled(fixture.state == "disabled")
                     .dismissible(matches!(fixture.state, "dismissible" | "disabled")),
             )?;
-            document.context_mut().assemble_chip(chip)?;
+            RuntimeChip::assemble(document.context_mut(), chip)?;
             chip.stable_id()
         }
         Component::Avatar => document
@@ -1419,7 +1439,7 @@ fn runtime_fixture(
             let mut empty = RuntimeEmptyState::new(empty_title(fixture.state));
             if fixture.state != "title-only" {
                 empty = empty
-                    .icon(Icon::Folder)
+                    .icon(Icons::Folder)
                     .message(empty_message(fixture.state));
             }
             if fixture.state == "compact" {
@@ -1504,7 +1524,7 @@ fn runtime_fixture(
             .children(widget(RuntimeText::new("Interactive surface")))
         })?,
         Component::Tooltip => {
-            let component = RuntimeIconButton::new(Icon::Add, "Add source")
+            let component = RuntimeIconButton::new(Icons::Add, "Add source")
                 .tooltip("Add source", tooltip_fixture_config(fixture.state));
             document
                 .context_mut()
@@ -1518,7 +1538,7 @@ fn runtime_fixture(
                     .size(DialogSize::Default),
             )
             .body(widget(RuntimeText::new("Camera A")))
-            .close_action(widget(RuntimeIconButton::new(Icon::Close, "Close")))
+            .close_action(widget(RuntimeIconButton::new(Icons::Close, "Close")))
         })?,
         Component::ConfirmDialog => {
             let mut confirm = RuntimeConfirmDialog::new("Delete take", "This cannot be undone.");
@@ -1544,7 +1564,7 @@ fn runtime_fixture(
                     dialog.into_any()
                 } else {
                     dialog
-                        .close_action(widget(RuntimeIconButton::new(Icon::Close, "Close")))
+                        .close_action(widget(RuntimeIconButton::new(Icons::Close, "Close")))
                         .into_any()
                 }
             })?
@@ -1558,7 +1578,7 @@ fn runtime_fixture(
                 }),
             )
             .body(widget(RuntimeText::new("Properties")))
-            .close_action(widget(RuntimeIconButton::new(Icon::Close, "Close")))
+            .close_action(widget(RuntimeIconButton::new(Icons::Close, "Close")))
         })?,
         Component::Toast => document
             .context_mut()
@@ -1656,8 +1676,8 @@ fn runtime_fixture(
         )?,
         Component::SidebarFooter => mount_root(&mut document, || {
             widget(RuntimeSidebarFooter::new()).children((
-                widget(RuntimeSidebarFooterButton::new("设置", Icon::Settings).selected(true)),
-                widget(RuntimeSidebarFooterButton::new("搜索", Icon::Search)),
+                widget(RuntimeSidebarFooterButton::new("设置", Icons::Settings).selected(true)),
+                widget(RuntimeSidebarFooterButton::new("搜索", Icons::Search)),
             ))
         })?,
         Component::AppearanceSection => {
@@ -1669,9 +1689,7 @@ fn runtime_fixture(
                 document_id,
                 RuntimeAppearanceSection::new(theme, appearance),
             )?;
-            document
-                .context_mut()
-                .assemble_appearance_section(section)?;
+            RuntimeAppearanceSection::assemble(document.context_mut(), section)?;
             section.stable_id()
         }
         Component::AboutSection => {
@@ -1682,7 +1700,7 @@ fn runtime_fixture(
                         .description("Injected product metadata for the about card."),
                 ),
             )?;
-            document.context_mut().assemble_about_section(section)?;
+            RuntimeAboutSection::assemble(document.context_mut(), section)?;
             section.stable_id()
         }
         Component::SettingsCollapsibleCard => mount_root(&mut document, || {
@@ -1811,7 +1829,7 @@ fn runtime_fixture(
         Component::SidebarRow => mount_root(&mut document, || {
             widget(RuntimeSidebarRow::new("工作区").state(sidebar_row_state(fixture.state)))
                 .leading(widget(nana_ui::runtime::SidebarRowIcon::new(
-                    Icon::Workspace,
+                    Icons::Workspace,
                 )))
         })?,
         Component::Settings => mount_root(&mut document, || {
@@ -1829,10 +1847,7 @@ fn runtime_fixture(
         Component::Dock => mount_runtime_dock(&mut document)?,
         Component::DockPanel => {
             let hint = RuntimeText::new("Selection").style({
-                let mut style = NodeStyle {
-                    foreground: Some(SemanticColorRole::Muted),
-                    ..NodeStyle::default()
-                };
+                let mut style = NodeStyle::default().foreground(SemanticColorRole::Muted);
                 Arc::make_mut(&mut style.layout).font_size = Some(10.0);
                 style
             });
@@ -1887,6 +1902,89 @@ fn runtime_fixture(
                 .create_component(document_id, thumb)?
                 .stable_id()
         }
+        Component::Terminal => {
+            let mut screen = nana_ui::runtime::TerminalScreen::blank(24, 3);
+            let cells = std::sync::Arc::make_mut(&mut screen.cells);
+            for (cell, ch) in cells.iter_mut().zip("$ nana --version".chars()) {
+                cell.text = std::sync::Arc::from(ch.to_string());
+            }
+            screen.cursor = Some(nana_ui::runtime::TerminalCursor {
+                position: nana_ui::runtime::TerminalPosition { row: 1, column: 0 },
+                shape: nana_ui::runtime::TerminalCursorShape::Block,
+                visible: true,
+            });
+            document
+                .context_mut()
+                .create_component(
+                    document_id,
+                    nana_ui::runtime::TerminalView::new(screen)
+                        .disabled(fixture.state == "disabled"),
+                )?
+                .stable_id()
+        }
+        Component::DiffView => {
+            use nana_ui::runtime::{DiffHunk, DiffLayout, DiffLine, DiffView};
+            let hunk = DiffHunk::new(
+                "@@ -1,2 +1,2 @@",
+                vec![
+                    DiffLine::context(1, 1, "fn main() {"),
+                    DiffLine::removed(2, "    println!(\"a\");"),
+                    DiffLine::added(2, "    println!(\"b\");"),
+                ],
+            );
+            let layout = if fixture.state == "split" {
+                DiffLayout::Split
+            } else {
+                DiffLayout::Unified
+            };
+            let diff = document
+                .context_mut()
+                .create_component(document_id, DiffView::new([hunk]).layout(layout))?;
+            DiffView::assemble(document.context_mut(), diff)?;
+            diff.stable_id()
+        }
+        Component::PaintScript => {
+            let script = nana_ui::runtime::PaintScript::from_json_str(
+                r#"[
+                    {"op": "roundedRect", "rect": [0, 0, "100%", "100%"], "radii": 8, "fill": "surface"},
+                    {"op": "fill", "path": [["rect", 8, 8, "50%", "100% - 16"]], "paint": "accent"},
+                    {"op": "stroke", "path": "M8 8 L40 40", "paint": "text", "width": 2}
+                ]"#,
+            )
+            .expect("fixture script parses");
+            let mut style = NodeStyle::default();
+            let layout = std::sync::Arc::make_mut(&mut style.layout);
+            layout.width = Some(LengthSpec::Px(160.0));
+            layout.height = Some(LengthSpec::Px(48.0));
+            document
+                .context_mut()
+                .create_component(
+                    document_id,
+                    nana_ui::runtime::Stack::column(0.0)
+                        .style(style)
+                        .painter(script),
+                )?
+                .stable_id()
+        }
+        Component::StatusDot => document
+            .context_mut()
+            .create_component(
+                document_id,
+                nana_ui::runtime::StatusDot::new(status_tone(fixture.state))
+                    .label(Some(fixture.state.into())),
+            )?
+            .stable_id(),
+        Component::DiagramView => document
+            .context_mut()
+            .create_component(
+                document_id,
+                nana_ui::runtime::DiagramView::mermaid(
+                    "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running\n    Running --> [*]\n",
+                )
+                .expect("fixture diagram parses")
+                .label("Run states"),
+            )?
+            .stable_id(),
         Component::GpuView => {
             let colors = theme.palette();
             document
@@ -2053,7 +2151,7 @@ fn toast_stack_fixture(
         ],
     };
     for toast in toasts {
-        context.push_toast(stack, toast)?;
+        RuntimeToastStack::push(context, stack, toast)?;
     }
     Ok(stack.stable_id())
 }
@@ -2098,7 +2196,7 @@ fn outliner_tree_fixture() -> RuntimeTreeView {
     ])
     .selection(nana_ui::runtime::SelectionState::multiple())
     .columns([nana_ui::runtime::TreeToggleColumn::new(
-        nana_ui_core::Icon::Eye,
+        nana_ui::Icons::Eye,
         "Visible",
     )])
     .reorderable(true)
@@ -2117,7 +2215,7 @@ fn exercise_outliner_tree(
     let tree = nana_ui::runtime::Entity::<RuntimeTreeView>::from_stable_id(target);
     let mut adapter = SnapshotInput::default();
     let Some(nana_ui::runtime::TreeViewLayout { rows, .. }) =
-        document.context().world().tree_view_layout(target)
+        RuntimeTreeView::layout(document.context().world(), target)
     else {
         return Ok(false);
     };
@@ -2182,7 +2280,7 @@ fn exercise_outliner_tree(
                 document_id,
                 &pointer(PointerPhase::Up, eye.0, eye.1),
             )?;
-            context.begin_tree_rename(tree, &std::sync::Arc::from("eye"))?;
+            RuntimeTreeView::begin_rename(context, tree, &std::sync::Arc::from("eye"))?;
             document.flush(viewport, shaper)?;
             Ok(document
                 .context()
@@ -2215,10 +2313,7 @@ fn area_layout_style() -> NodeStyle {
 }
 
 fn area_pane_style() -> NodeStyle {
-    let mut style = NodeStyle {
-        foreground: Some(SemanticColorRole::Text),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(SemanticColorRole::Text);
     let layout = Arc::make_mut(&mut style.layout);
     layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));
     layout.padding_top = Some(LengthSpec::Px(nana_ui_core::space::XS));
@@ -2226,10 +2321,7 @@ fn area_pane_style() -> NodeStyle {
 }
 
 fn area_floating_header_style() -> NodeStyle {
-    let mut style = NodeStyle {
-        foreground: Some(SemanticColorRole::Text),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default().foreground(SemanticColorRole::Text);
     Arc::make_mut(&mut style.layout).font_weight = Some(600);
     style
 }
@@ -2250,12 +2342,10 @@ fn area_floating_pane_style() -> NodeStyle {
 }
 
 fn area_raised_card_style() -> NodeStyle {
-    let mut style = NodeStyle {
-        background: Some(SemanticColorRole::Raised),
-        foreground: Some(SemanticColorRole::Text),
-        radius: Some(nana_ui_core::RadiusTier::Md),
-        ..NodeStyle::default()
-    };
+    let mut style = NodeStyle::default()
+        .with_background(Some(SemanticColorRole::Raised))
+        .foreground(SemanticColorRole::Text)
+        .with_radius(Some(nana_ui_core::RadiusTier::Md));
     let layout = Arc::make_mut(&mut style.layout);
     layout.width = Some(LengthSpec::Fill);
     layout.padding_left = Some(LengthSpec::Px(nana_ui_core::space::SM));
@@ -2277,7 +2367,7 @@ fn exercise_area_layout(
     let document_id = document.document();
     let layout = nana_ui::runtime::Entity::<RuntimeAreaLayout>::from_stable_id(target);
     let mut adapter = SnapshotInput::default();
-    let boxes = document.context().area_layout_boxes(layout)?;
+    let boxes = RuntimeAreaLayout::boxes(document.context(), layout)?;
     let area = |id: &str| {
         boxes
             .iter()
@@ -2326,9 +2416,7 @@ fn exercise_area_layout(
             Ok(true)
         }
         "maximized" => {
-            document
-                .context_mut()
-                .toggle_area_maximized(layout, Some("viewport"))?;
+            RuntimeAreaLayout::toggle_maximized(document.context_mut(), layout, Some("viewport"))?;
             Ok(document
                 .context()
                 .read(layout, |layout| layout.model.maximized.is_some())?)
@@ -2540,12 +2628,13 @@ fn apply_runtime_state(
     let bounds = context.world().layout_box(target).expect("target layout");
     let center_x = bounds.x + bounds.width / 2.0;
     let center_y = bounds.y + bounds.height / 2.0;
-    let (drag_x, drag_width, drag_y) = match context.world().range_geometry(target) {
-        Some(nana_ui::runtime::RangeGeometry { track, .. }) => {
-            (track.x, track.width, track.y + track.height / 2.0)
-        }
-        _ => (bounds.x, bounds.width, center_y),
-    };
+    let (drag_x, drag_width, drag_y) =
+        match nana_ui::runtime::RangeField::geometry(context.world(), target) {
+            Some(nana_ui::runtime::RangeGeometry { track, .. }) => {
+                (track.x, track.width, track.y + track.height / 2.0)
+            }
+            _ => (bounds.x, bounds.width, center_y),
+        };
     match fixture.state {
         "hover" | "selected-hover" => {
             let handled = adapter

@@ -693,10 +693,19 @@ fn script(src: &Source, start: usize, end: usize) -> Result<(Vec<PatType>, Vec<S
         if let Stmt::Macro(mac) = &stmt
             && mac.mac.path.is_ident("defineProps")
         {
-            let declared = Punctuated::<PatType, Token![,]>::parse_terminated
+            struct PropParam(PatType);
+            impl syn::parse::Parse for PropParam {
+                fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+                    let attrs = input.call(syn::Attribute::parse_outer)?;
+                    let mut pat_type: PatType = input.parse()?;
+                    pat_type.attrs = attrs;
+                    Ok(Self(pat_type))
+                }
+            }
+            let declared = Punctuated::<PropParam, Token![,]>::parse_terminated
                 .parse2(mac.mac.tokens.clone())
                 .map_err(|error| syn_error(src.file, error))?;
-            props.extend(declared);
+            props.extend(declared.into_iter().map(|PropParam(p)| p));
             continue;
         }
         stmts.push(stmt);

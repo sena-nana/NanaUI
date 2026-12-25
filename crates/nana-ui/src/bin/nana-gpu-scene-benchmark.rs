@@ -19,7 +19,7 @@ use nana_ui::runtime::{
 };
 use nana_ui::{
     ButtonKind, GpuContext, GpuStageTimings, GpuWorkObservation, HostTexture, HostTextureAlphaMode,
-    HostTextureRegistry, Icon, NanaTextShaper, SceneGpuRendererRegistry, ScenePaintViewport,
+    HostTextureRegistry, Icons, NanaTextShaper, SceneGpuRendererRegistry, ScenePaintViewport,
     SceneWgpuPainter, default_scene_gpu_renderers,
 };
 use nana_ui_core::{PaintTransform, TransformOrigin};
@@ -959,7 +959,7 @@ struct DocumentHandles {
 enum PathNode {
     Canvas(Entity<List>),
     #[cfg(feature = "rich-text")]
-    Mermaid(Entity<nana_ui_runtime::NativeMarkdown>),
+    Mermaid(Entity<nana_ui::runtime::NativeMarkdown>),
 }
 
 /// Change what `animation` names about the vector content, for this frame.
@@ -1148,7 +1148,7 @@ fn ui_document(params: &ScenarioParams) -> Result<(RuntimeDocument, DocumentHand
                 "icon" => {
                     let child = document
                         .context_mut()
-                        .create_component(document_id, IconGlyph::new(Icon::File))
+                        .create_component(document_id, IconGlyph::new(Icons::File))
                         .expect("icon");
                     document
                         .context_mut()
@@ -1377,7 +1377,7 @@ fn primitive_kind_name(kind: &ScenePrimitiveKind, _slot: &str) -> &'static str {
         ScenePrimitiveKind::Stroke { .. } => "stroke",
         ScenePrimitiveKind::Path { .. } => "path",
         ScenePrimitiveKind::LayerBegin { .. } | ScenePrimitiveKind::LayerEnd { .. } => "layer",
-        ScenePrimitiveKind::Chart { .. } => "chart",
+        ScenePrimitiveKind::InlineGpu { .. } => "inline-gpu",
         ScenePrimitiveKind::HostTexture { .. } => "host-texture",
         ScenePrimitiveKind::Custom { .. } => "custom",
     }
@@ -1492,7 +1492,7 @@ impl HostSlotContent {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nana-gpu-scene-benchmark slot"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                "../scene_paint/shader/benchmark_slot.wgsl"
+                "gpu_scene_benchmark/benchmark_slot.wgsl"
             ))),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

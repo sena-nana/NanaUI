@@ -43,6 +43,19 @@ fn greeting() -> impl IntoView {
 
 :::
 
+## 提供给整个文档
+
+程序分几次挂载视图时，每次挂载都是单独的一棵作用域树，在一处 `provide` 的值到不了另一处。主题偏好、当前用户这类处处要用的值，用 `AppContext::provide` 提供一次，之后在这个上下文里挂载的视图都能读到，不管由谁、在什么时候挂载：
+
+```rust
+let mut document = RuntimeDocument::new(id);
+document.context_mut().provide(user);
+```
+
+在第一次挂载之前调用：更早挂载的视图读不到。视图自己 `provide` 同一个类型时，它下面以自己的为准。每个 `RuntimeDocument` 有自己的上下文，多个窗口各提供一次。
+
+## 什么时候能读
+
 只能在构建视图时读。事件处理器运行时不在任何作用域里，`use_context` 得到 `None`。
 
 ::: warning

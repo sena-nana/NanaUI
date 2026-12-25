@@ -18,10 +18,7 @@ impl UiWorld {
     /// [`crate::popover::MENU_OVERLAY_Z_INDEX`] and a live reorder preview at
     /// its drag level.
     pub(in crate::world) fn own_z_index(&self, id: StableNodeId) -> i32 {
-        #[cfg(feature = "controls")]
-        let previews = !self.motion.reorder_previews.is_empty();
-        #[cfg(not(feature = "controls"))]
-        let previews = false;
+        let previews = self.motion.attachments.values().any(|att| !att.is_empty());
         if self.invalidation.z_index_nodes == 0 && !previews {
             return 0;
         }
@@ -33,7 +30,6 @@ impl UiWorld {
                 self.parent_triggered_overlay(id)
                     .map(|_| crate::popover::MENU_OVERLAY_Z_INDEX)
             });
-        #[cfg(feature = "controls")]
         let z = z.or_else(|| self.reorder_preview_z_index(id));
         z.unwrap_or(0)
     }
@@ -49,7 +45,7 @@ impl UiWorld {
         style: &mut Arc<ComputedStyle>,
         inherited_color: Option<[f32; 4]>,
     ) -> Option<[f32; 4]> {
-        let model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let model = self.node_style_model(id);
         let (foreground, color, background, border_color) =
             self.palette_paint_colors(id, inherited_color, model);
         let ring_color = self.palette_ring_color(id, model);
@@ -174,7 +170,7 @@ impl UiWorld {
         }
         // The colours this node paints in: the active scope theme under its
         // colour scope.
-        let model = self.node_style_model_with(id, style.color_scope.as_deref());
+        let model = self.node_style_model(id);
         if !self.inline_presentation_visible_memo(id, memo) {
             let style = Arc::make_mut(&mut style);
             style.visible = false;
@@ -184,7 +180,12 @@ impl UiWorld {
             && busy
             && !is_confirm
         {
-            Arc::make_mut(&mut style).color = Some(model.palette.muted.as_rgba_array());
+            // Both forms of the colour: a painter handed the slot draws in it
+            // before the resolved one.
+            let muted = model.palette.muted.as_rgba_array();
+            let style = Arc::make_mut(&mut style);
+            style.color = Some(muted);
+            style.paint_colors.color = Some(nana_ui_core::PaintColor::srgb(muted));
         }
         let widget_paint = if self.nodes.has_widget_visuals() {
             self.nodes
@@ -203,14 +204,28 @@ impl UiWorld {
                 .get(&id)
                 .or(source_style.painter.as_ref())
         };
+        let escapes_parent_clip =
+            painter.is_some_and(|painter| painter.painter().escapes_parent_clip());
         let custom_paint = painter.map(|painter| self.custom_paint(id, painter, layout));
-        let mut source_style = NodeStyle::clone(&source_style);
-        // The node's design intent is already resolved into `resolved_layout`,
-        // on write. Resolving it here instead meant an `Arc::make_mut` copy of
-        // a 4.8 KB `LayoutStyle` per control per frame.
-        source_style.layout = self.motion_layout(id, &resolved_layout);
+        let mut source_style = ExtractedStyle {
+            layout: self.motion_layout(id, &resolved_layout),
+            text_horizontal_alignment: source_style.text_horizontal_alignment,
+            text_vertical_alignment: source_style.text_vertical_alignment,
+            escapes_parent_clip,
+        };
         let overlay_bg = self.presentation_color_overlay(id, crate::AnimatableProperty::Background);
         let overlay_fg = self.presentation_color_overlay(id, crate::AnimatableProperty::Color);
+        // A role in a colour slot is what the component's own painting reads; a
+        // widget that paints its own surface must not have it laid over its
+        // whole box as well. A colour the author wrote is no role, and stays.
+        let own_role = |slot: Option<nana_ui_core::PaintColor>| {
+            matches!(slot, Some(nana_ui_core::PaintColor::ThemeRole { .. }))
+                && widget_paint
+                    .as_deref()
+                    .is_some_and(|paint| paint.root_paint == crate::RootSurfacePaint::CssOnly)
+        };
+        let own_background = own_role(source_style.layout.paint_colors.background);
+        let own_border = own_role(source_style.layout.paint_colors.border);
         if source_style.layout.has_dynamic_paint_colors()
             || overlay_bg.is_some()
             || overlay_fg.is_some()
@@ -223,6 +238,12 @@ impl UiWorld {
                 }
             } else if layout_mut.has_dynamic_paint_colors() {
                 layout_mut.resolve_theme_colors(model);
+            }
+            if own_background {
+                layout_mut.paint_colors.background = None;
+            }
+            if own_border {
+                layout_mut.paint_colors.border = None;
             }
             // A background paint colour is CSS surface paint to the Scene: it
             // draws the root quad even under `RootSurfacePaint::CssOnly`. A widget
@@ -270,6 +291,23 @@ impl UiWorld {
             layout.padding_right = Some(nana_ui_core::LengthSpec::Px(padding.right));
             layout.padding_bottom = Some(nana_ui_core::LengthSpec::Px(padding.bottom));
             layout.padding_left = Some(nana_ui_core::LengthSpec::Px(padding.left));
+        }
+        // The Scene gets the transform in pixels too, its lengths of the box
+        // and the viewport taken here.
+        if source_style
+            .layout
+            .transforms
+            .relative_translation
+            .is_some()
+        {
+            let transform = source_style.layout.resolved_transform(
+                layout.width,
+                layout.height,
+                self.transform_viewport_for(id, &source_style.layout),
+            );
+            let transforms = &mut Arc::make_mut(&mut source_style.layout).transforms;
+            transforms.transform = transform;
+            transforms.relative_translation = None;
         }
         let editable = self.nodes.has_text_inputs() && self.nodes.text_input(id).is_some();
         let document_selection = self
@@ -485,12 +523,22 @@ impl UiWorld {
     ) -> Arc<crate::PaintRecording> {
         let size = [surface.width.max(0.0), surface.height.max(0.0)];
         let key = painter.surface_cache_key(size, self.palette_epoch, &sections);
+        struct ModalSurfacePaintTag;
         let base = self
             .nodes
             .get(id)
             .map(|node| Arc::clone(&node.resolved.0))
             .unwrap_or_default();
-        if let Some(held) = self.invalidation.modal_surface_recordings.borrow().get(&id)
+        if let Some(held) = self
+            .invalidation
+            .widget_paint_recordings
+            .borrow()
+            .get(&id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|(ty, _)| *ty == std::any::TypeId::of::<ModalSurfacePaintTag>())
+                    .map(|(_, entry)| entry)
+            })
             && held.key == key
             && held.measured_text.as_ref().is_none_or(|(style, backend)| {
                 *backend == self.text.text_backend
@@ -519,22 +567,26 @@ impl UiWorld {
             sections,
             &text_host,
         ));
-        let mut recordings = self.invalidation.modal_surface_recordings.borrow_mut();
+        let mut all_recordings = self.invalidation.widget_paint_recordings.borrow_mut();
+        let entries = all_recordings.entry(id).or_default();
+        let tag = std::any::TypeId::of::<ModalSurfacePaintTag>();
         // The same ops keep the same `Arc`, so the scene reuses the card's
         // triangles by identity.
-        let recording = match recordings.get(&id) {
-            Some(held) if *held.recording == *recording => Arc::clone(&held.recording),
+        let recording = match entries.iter().find(|(ty, _)| *ty == tag) {
+            Some((_, held)) if *held.recording == *recording => Arc::clone(&held.recording),
             _ => recording,
         };
-        recordings.insert(
-            id,
-            super::PaintCacheEntry {
-                key,
-                recording: Arc::clone(&recording),
-                latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
-                measured_text: measured.get().then_some((base, self.text.text_backend)),
-            },
-        );
+        let entry = super::PaintCacheEntry {
+            key,
+            recording: Arc::clone(&recording),
+            latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
+            measured_text: measured.get().then_some((base, self.text.text_backend)),
+        };
+        if let Some((_, slot)) = entries.iter_mut().find(|(ty, _)| *ty == tag) {
+            *slot = entry;
+        } else {
+            entries.push((tag, entry));
+        }
         recording
     }
 
@@ -546,6 +598,7 @@ impl UiWorld {
         painter: &crate::NodePainter,
         plot_bounds: LayoutBox,
     ) -> Arc<crate::PaintRecording> {
+        struct XyPadBackdropPaintTag;
         let size = [plot_bounds.width.max(0.0), plot_bounds.height.max(0.0)];
         let state = self.paint_state(id);
         let key = painter.cache_key(size, self.palette_epoch, state);
@@ -554,11 +607,17 @@ impl UiWorld {
             .get(id)
             .map(|node| Arc::clone(&node.resolved.0))
             .unwrap_or_default();
+        let tag = std::any::TypeId::of::<XyPadBackdropPaintTag>();
         if let Some(held) = self
             .invalidation
-            .xy_pad_backdrop_recordings
+            .widget_paint_recordings
             .borrow()
             .get(&id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|(ty, _)| *ty == tag)
+                    .map(|(_, entry)| entry)
+            })
             && held.key == key
             && held.measured_text.as_ref().is_none_or(|(style, backend)| {
                 *backend == self.text.text_backend
@@ -587,32 +646,35 @@ impl UiWorld {
             state,
             &text_host,
         ));
-        let mut recordings = self.invalidation.xy_pad_backdrop_recordings.borrow_mut();
-        let recording = match recordings.get(&id) {
-            Some(held) if *held.recording == *recording => Arc::clone(&held.recording),
+        let mut all_recordings = self.invalidation.widget_paint_recordings.borrow_mut();
+        let entries = all_recordings.entry(id).or_default();
+        let recording = match entries.iter().find(|(ty, _)| *ty == tag) {
+            Some((_, held)) if *held.recording == *recording => Arc::clone(&held.recording),
             _ => recording,
         };
-        recordings.insert(
-            id,
-            super::PaintCacheEntry {
-                key,
-                recording: Arc::clone(&recording),
-                latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
-                measured_text: measured.get().then_some((base, self.text.text_backend)),
-            },
-        );
+        let entry = super::PaintCacheEntry {
+            key,
+            recording: Arc::clone(&recording),
+            latest: Arc::new(std::sync::RwLock::new(Arc::clone(&recording))),
+            measured_text: measured.get().then_some((base, self.text.text_backend)),
+        };
+        if let Some((_, slot)) = entries.iter_mut().find(|(ty, _)| *ty == tag) {
+            *slot = entry;
+        } else {
+            entries.push((tag, entry));
+        }
         recording
     }
 
     pub(crate) fn clear_xy_pad_backdrop_paint(&self, id: StableNodeId) {
         if !self
             .invalidation
-            .xy_pad_backdrop_recordings
+            .widget_paint_recordings
             .borrow()
             .is_empty()
         {
             self.invalidation
-                .xy_pad_backdrop_recordings
+                .widget_paint_recordings
                 .borrow_mut()
                 .remove(&id);
         }
@@ -927,33 +989,33 @@ impl UiWorld {
     }
 
     /// [`Self::extract_nodes`] for a renderer that keeps what it extracted.
-    ///
-    /// `previous` answers the record the renderer holds for a node: the one
-    /// the last call gave it. A node that layout only moved since the last
-    /// call -- its local box changed, its result did not, and no other
-    /// render mark -- comes back as a move, where it is now measured from,
-    /// and the renderer keeps the rest of its record: what it holds is in
-    /// its own coordinates. What the node holds moved with it and is not
-    /// marked at all: only the root of a moved subtree comes back. Anything else, or a
-    /// node `previous` does not know, is extracted in full. The record is
-    /// not read: it is cold, and reading it costs what extracting it does.
     pub fn extract_nodes_reusing<'a>(
         &self,
         ids: &[StableNodeId],
-        previous: impl Fn(StableNodeId) -> Option<&'a ExtractedNode>,
+        previous: impl Fn(StableNodeId) -> Option<crate::SceneReuseInfo<'a>>,
+    ) -> (Vec<ExtractedNode>, Vec<ExtractedMove>) {
+        self.extract_nodes_reusing_skipping(ids, &[], previous)
+    }
+
+    /// [`Self::extract_nodes_reusing`] while a scene-owned movement run
+    /// already accounts for `skip` nodes. Their records stay in place and
+    /// their positions are represented by the run's bounded translation.
+    #[doc(hidden)]
+    pub fn extract_nodes_reusing_skipping<'a>(
+        &self,
+        ids: &[StableNodeId],
+        skip: &[StableNodeId],
+        previous: impl Fn(StableNodeId) -> Option<crate::SceneReuseInfo<'a>>,
     ) -> (Vec<ExtractedNode>, Vec<ExtractedMove>) {
         let epoch = self.invalidation.render_epoch.get();
-        // A subtree mounted deep in the page sums its depth once.
         let _origins = self.remember_page_origins();
         let mut memo = AncestorMemo::default();
         let mut extracted = Vec::with_capacity(ids.len());
         let mut moved = Vec::new();
         for &id in ids {
-            // A component's geometry (a button's label region, a field's
-            // caret, a Markdown document) is in its own coordinates and moves
-            // with it. Only one that reads the page (an open menu surface's
-            // items) is extracted again rather than kept, and an open select
-            // whose menu no longer lands where its record has it.
+            if skip.binary_search(&id).is_ok() {
+                continue;
+            }
             if self.only_moved_since(id, epoch)
                 && let Some(held) = previous(id)
                 && (!self.nodes.has_widget_visuals()
@@ -961,32 +1023,30 @@ impl UiWorld {
                         .nodes
                         .widget_visual(id)
                         .is_some_and(|w| w.is(crate::VisualRole::READS_PAGE)))
-                && self.keeps_select_menu(id, held)
+                && self.keeps_select_menu(id, held.overlay)
             {
-                moved.extend(self.extract_move_memo(id, held, &mut memo));
+                moved.extend(self.extract_move_memo(id, held.audit_record, &mut memo));
             } else if self.only_room_asked_since(id, epoch)
                 && let Some(held) = previous(id)
-                && self.keeps_select_menu(id, held)
+                && self.keeps_select_menu(id, held.overlay)
             {
-                // Moved with a box above it, and its menu is where it was in
-                // its own coordinates: the record it holds is what a cold
-                // extraction gives.
+                // Kept unchanged.
             } else {
                 extracted.extend(self.extract_node_memo(id, &mut memo));
             }
         }
         #[cfg(any(test, feature = "layout-verify"))]
-        self.check_records_kept_under_moves(ids, &previous);
+        self.check_records_kept_under_moves(ids, &|id| previous(id).and_then(|i| i.audit_record));
         #[cfg(any(test, feature = "layout-verify"))]
         self.check_records_kept_unmarked(
             &extracted
                 .iter()
                 .map(|record| record.id)
                 .chain(moved.iter().map(|moved| moved.id))
+                .chain(skip.iter().copied())
                 .collect(),
-            &previous,
+            &|id| previous(id).and_then(|i| i.audit_record),
         );
-        // Marks from here on say why the next call's nodes are dirty.
         let next_epoch = epoch.wrapping_add(1);
         self.invalidation
             .render_epoch
@@ -1041,7 +1101,10 @@ impl UiWorld {
                 };
                 cold.layout.x = held.layout.x;
                 cold.layout.y = held.layout.y;
-                let differs = extracted_fields_differ(held, &cold);
+                let mut differs = extracted_fields_differ(held, &cold);
+                // A row kept under a move while it presents keeps the compositor
+                // bindings it was extracted with (`KEPT_RECORD_UNCHECKED`).
+                differs.retain(|field| *field != "compositor");
                 assert!(
                     differs.is_empty(),
                     "{id:?}: kept under {root:?}, which moved, its record differs from a \
@@ -1116,39 +1179,16 @@ impl UiWorld {
     /// ([`crate::WidgetPaintOutput::attached_popup_surface`],
     /// [`crate::WidgetPaintOutput::editor_popup_panels`]): which slot a
     /// component paints a surface in is the component's.
-    fn keeps_select_menu(&self, id: StableNodeId, held: &ExtractedNode) -> bool {
-        let Some(paint) = held.widget_paint.as_deref() else {
+    fn keeps_select_menu(
+        &self,
+        id: StableNodeId,
+        overlay: Option<crate::SceneReuseOverlay>,
+    ) -> bool {
+        let Some(overlay) = overlay else {
             return true;
         };
-        let Some(overlay) = paint.floating_overlay.as_ref() else {
-            return true;
-        };
-        match overlay.kind {
-            crate::WidgetFloatingOverlayKind::TriggeredSurface => true,
-            crate::WidgetFloatingOverlayKind::AttachedPopup => {
-                let Some(surface) = paint.attached_popup_surface() else {
-                    return false;
-                };
-                self.local_select_menu_surface(id)
-                    .is_some_and(|current| same_box(current, surface))
-            }
-            crate::WidgetFloatingOverlayKind::EditorPopup => {
-                let Some(held_panels) = paint.editor_popup_panels() else {
-                    return false;
-                };
-                let Some(current_panels) = self.local_text_overlay_panels(id) else {
-                    return false;
-                };
-                held_panels
-                    .into_iter()
-                    .zip(current_panels)
-                    .all(|(a, b)| match (a, b) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => same_box(a, b),
-                        _ => false,
-                    })
-            }
-        }
+        self.widget_visual_ref(id)
+            .is_some_and(|visual| visual.keeps_floating_overlay(id, self, Some(overlay)))
     }
 
     fn only_moved_since(&self, id: StableNodeId, epoch: u32) -> bool {
@@ -1163,7 +1203,7 @@ impl UiWorld {
         &self,
         id: StableNodeId,
         #[cfg_attr(not(any(test, feature = "layout-verify")), allow(unused_variables))]
-        held: &ExtractedNode,
+        audit_record: Option<&ExtractedNode>,
         memo: &mut AncestorMemo,
     ) -> Option<ExtractedMove> {
         if !self.presence_live_memo(id, memo) {
@@ -1178,7 +1218,7 @@ impl UiWorld {
             extracted_layout: self.extracted_layout(id),
         };
         #[cfg(any(test, feature = "layout-verify"))]
-        {
+        if let Some(held) = audit_record {
             let mut reused = held.clone();
             reused.local_layout = moved.local_layout;
             reused.layout_frame = moved.layout_frame;
@@ -1186,10 +1226,6 @@ impl UiWorld {
             let mut full = self
                 .extract_node_memo(id, &mut AncestorMemo::default())
                 .expect("a live node extracts");
-            // The kept record keeps the page box it was extracted with, which
-            // differs from a fresh one's by where the box moved, at the same
-            // size. Everything else -- its component geometry among it -- is
-            // in its own coordinates, and the same.
             full.layout.x = held.layout.x;
             full.layout.y = held.layout.y;
             let differs = extracted_fields_differ(&reused, &full);
@@ -1288,7 +1324,7 @@ fn record_style_read(layout: &LayoutStyle) -> RecordStyleRead {
 }
 
 #[cfg(any(test, feature = "layout-verify"))]
-fn same_source_style(a: &crate::NodeStyle, b: &crate::NodeStyle) -> bool {
+fn same_source_style(a: &crate::ExtractedStyle, b: &crate::ExtractedStyle) -> bool {
     if a == b {
         return true;
     }
@@ -1300,10 +1336,9 @@ fn same_source_style(a: &crate::NodeStyle, b: &crate::NodeStyle) -> bool {
             .changed_fields(&b.layout)
             .difference(LayoutStyleChange::GEOMETRY)
             .is_empty()
-        && crate::NodeStyle {
-            layout: Arc::clone(&b.layout),
-            ..a.clone()
-        } == *b
+        && a.text_horizontal_alignment == b.text_horizontal_alignment
+        && a.text_vertical_alignment == b.text_vertical_alignment
+        && a.escapes_parent_clip == b.escapes_parent_clip
 }
 
 /// The fields of two records that are not equal, by name. Layout boxes
@@ -1422,7 +1457,7 @@ impl UiWorld {
 
 /// The same box to the bit: a menu's surface kept only when where it lands
 /// is exactly what a cold extraction gives.
-fn same_box(a: LayoutBox, b: LayoutBox) -> bool {
+pub fn same_box(a: LayoutBox, b: LayoutBox) -> bool {
     a.x.to_bits() == b.x.to_bits()
         && a.y.to_bits() == b.y.to_bits()
         && a.width.to_bits() == b.width.to_bits()

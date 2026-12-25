@@ -486,7 +486,14 @@ impl UiWorld {
         style.transforms.transform?;
         let local = self.nodes.local_layout(id);
         style
-            .world_scene_transform(0.0, 0.0, local.width, local.height)
+            .world_scene_transform_with_perspective(
+                0.0,
+                0.0,
+                local.width,
+                local.height,
+                None,
+                self.transform_viewport_for(id, style),
+            )
             .map(|(matrix, _)| matrix)
     }
 

@@ -2,6 +2,19 @@
 
 `Stack` arranges child nodes in one row, one column, or a stack of layers. Rows and columns are flex; stacking has its own layout. The full set of size, alignment and overflow fields is on `LayoutStyle`.
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["Stack"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 There is no `<Stack>` in the control table. The view function `column()` is `widget(Stack::column(0.0))`, and `row()` is `widget(Stack::row(0.0))`. With a non-zero gap, construct it directly.
@@ -71,7 +84,7 @@ CSS writes `display: layers`, a NanaUI extension value; align with `justify-item
 
 `.painter` can draw the container's look itself. To add decoration on top of the built-in painting, call `cx.draw_default()` inside `paint`.
 
-The container's gradient `mask-image` (`layout.paint.mask`) also applies to self-drawn content, just as it applies to the background. One shadow plus one mask draws a glow that only faces one side; the part extending outside the container takes the mask value at the box edge. Children are unaffected. For details, see the painting section of [Layout](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/layout.md).
+The container's gradient `mask-image` (`layout.paint.mask`) also applies to self-drawn content, just as it applies to the background. One shadow plus one mask draws a glow that only faces one side; the part extending outside the container takes the mask value at the box edge. Children are unaffected. For details, see the painting section of [Layout](/reference/layout).
 
 ## Hitting
 
@@ -119,4 +132,4 @@ When the empty area of a QR-code card must also receive the pointer, use `Stack:
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

@@ -16,7 +16,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nana_ui::runtime::CustomRenderNode;
+use nana_ui::runtime::CustomPassNode;
 use nana_ui::wgpu;
 use nana_ui::{
     DeviceGeneration, GpuContext, GpuError, GpuTexture, GpuTextureDescriptor, GpuTextureFormat,
@@ -217,7 +217,7 @@ impl PlayfieldRenderer {
         }
     }
 
-    fn ours(node: &CustomRenderNode) -> bool {
+    fn ours(node: &CustomPassNode) -> bool {
         node.resource.as_ref() == PLAYFIELD_SLOT.to_string()
     }
 
@@ -406,12 +406,12 @@ impl PlayfieldRenderer {
 const PREPARATION: u64 = 1;
 
 impl SceneGpuRenderer for PlayfieldRenderer {
-    fn preparation_version(&self, _node: &CustomRenderNode) -> Option<u64> {
+    fn preparation_version(&self, _node: &CustomPassNode) -> Option<u64> {
         Some(PREPARATION)
     }
 
     /// The pixels follow the application's published state, not the node.
-    fn content_version(&self, _node: &CustomRenderNode) -> Option<u64> {
+    fn content_version(&self, _node: &CustomPassNode) -> Option<u64> {
         None
     }
 

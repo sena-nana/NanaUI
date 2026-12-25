@@ -44,7 +44,7 @@ use objc2::{
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,
 };
-use objc2_foundation::ns_string;
+use objc2_foundation::{ns_string, NSString};
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
     MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue,
@@ -735,6 +735,12 @@ impl crate::Queue for Queue {
                 }
             }
 
+            // Command buffers nothing was encoded into have no `MTLCommandBuffer`.
+            let last_command_buffer = command_buffers
+                .iter()
+                .rev()
+                .find_map(|cmd_buf| cmd_buf.raw.as_ref());
+
             let extra_command_buffer = {
                 let fence_sync = Arc::clone(&signal_fence.sync);
                 let block = block2::RcBlock::new(move |_cmd_buf| {
@@ -742,8 +748,8 @@ impl crate::Queue for Queue {
                     fence_sync.1.notify_all();
                 });
 
-                let raw = match command_buffers.last() {
-                    Some(&cmd_buf) => cmd_buf.raw.clone(),
+                let raw = match last_command_buffer {
+                    Some(cmd_buf) => cmd_buf.clone(),
                     None => {
                         // We do not bother adjusting `command_buffer_created_not_submitted`
                         // because we immediately commit this buffer.
@@ -776,15 +782,18 @@ impl crate::Queue for Queue {
                 }
 
                 // only return an extra one if it's extra
-                match command_buffers.last() {
+                match last_command_buffer {
                     Some(_) => None,
                     None => Some(raw),
                 }
             };
 
-            for cmd_buffer in command_buffers {
-                cmd_buffer.raw.commit();
-                // One command buffer per `end_encoding` call moves from the
+            for raw in command_buffers
+                .iter()
+                .filter_map(|cmd_buf| cmd_buf.raw.as_ref())
+            {
+                raw.commit();
+                // One command buffer per non-empty `end_encoding` call moves from the
                 // "created but not yet submitted" bucket into the submitted
                 // set, so update the counter.
                 let previous = self
@@ -966,6 +975,22 @@ impl<T> ops::Index<naga::ShaderStage> for MultiStageData<T> {
             naga::ShaderStage::Compute => &self.cs,
             naga::ShaderStage::Task => &self.ts,
             naga::ShaderStage::Mesh => &self.ms,
+            naga::ShaderStage::RayGeneration
+            | naga::ShaderStage::AnyHit
+            | naga::ShaderStage::ClosestHit
+            | naga::ShaderStage::Miss => unimplemented!(),
+        }
+    }
+}
+
+impl<T> ops::IndexMut<naga::ShaderStage> for MultiStageData<T> {
+    fn index_mut(&mut self, stage: naga::ShaderStage) -> &mut T {
+        match stage {
+            naga::ShaderStage::Vertex => &mut self.vs,
+            naga::ShaderStage::Fragment => &mut self.fs,
+            naga::ShaderStage::Compute => &mut self.cs,
+            naga::ShaderStage::Task => &mut self.ts,
+            naga::ShaderStage::Mesh => &mut self.ms,
             naga::ShaderStage::RayGeneration
             | naga::ShaderStage::AnyHit
             | naga::ShaderStage::ClosestHit
@@ -1304,6 +1329,54 @@ struct IndexState {
     raw_type: MTLIndexType,
 }
 
+/// NanaUI fork: the resource last bound to each slot of one kind.
+///
+/// Compared by address only. An entry never outlives its pass, and a resource
+/// used by a pass has to stay alive until that pass has executed, so an address
+/// cannot come to mean another object while it is recorded here.
+struct Slots<T>(Vec<Option<T>>);
+
+impl<T> Default for Slots<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Copy> Slots<T> {
+    /// Records `value` at `index`, returning what was recorded there.
+    fn replace(&mut self, index: usize, value: T) -> Option<T> {
+        if index >= self.0.len() {
+            self.0.resize(index + 1, None);
+        }
+        self.0[index].replace(value)
+    }
+
+    /// Forgets `index`, which now holds something not tracked here.
+    fn clear_slot(&mut self, index: usize) {
+        if let Some(slot) = self.0.get_mut(index) {
+            *slot = None;
+        }
+    }
+}
+
+/// NanaUI fork: what one shader stage of an encoder has bound, so that binding
+/// it again can skip the driver call. Consecutive draws usually change one bind
+/// group, or only a dynamic offset, and keep the rest.
+#[derive(Default)]
+struct BoundSlots {
+    buffers: Slots<(NonNull<ProtocolObject<dyn MTLBuffer>>, usize)>,
+    textures: Slots<NonNull<ProtocolObject<dyn MTLTexture>>>,
+    samplers: Slots<NonNull<ProtocolObject<dyn MTLSamplerState>>>,
+}
+
+impl BoundSlots {
+    fn clear(&mut self) {
+        self.buffers.0.clear();
+        self.textures.0.clear();
+        self.samplers.0.clear();
+    }
+}
+
 #[derive(Default)]
 struct Temp {
     binding_sizes: Vec<u32>,
@@ -1320,6 +1393,8 @@ struct CommandState {
     raw_primitive_type: MTLPrimitiveType,
     index: Option<IndexState>,
     stage_infos: MultiStageData<PipelineStageInfo>,
+    /// What the current pass's encoder has bound for each stage.
+    bound: MultiStageData<BoundSlots>,
 
     /// Sizes of currently bound [`wgt::BufferBindingType::Storage`] buffers.
     ///
@@ -1350,12 +1425,55 @@ struct CommandState {
     pending_timer_queries: Vec<(QuerySet, u32)>,
 }
 
+/// NanaUI fork: a command buffer being recorded, created on first use.
+///
+/// `wgpu-core` brackets each pass and each submission with command buffers that
+/// hold the barriers it needs. Metal tracks hazards itself, so most of those
+/// stay empty, and creating, committing and completing an empty
+/// `MTLCommandBuffer` costs as much CPU time as one with work in it.
+#[derive(Debug)]
+struct Recording {
+    label: Option<String>,
+    raw: OnceLock<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+}
+
+impl Recording {
+    fn command_buffer(
+        &self,
+        shared: &AdapterShared,
+        queue_shared: &QueueShared,
+    ) -> &Retained<ProtocolObject<dyn MTLCommandBuffer>> {
+        self.raw.get_or_init(|| {
+            autoreleasepool(|_| {
+                let raw = if shared.settings.retain_command_buffer_references {
+                    queue_shared.raw.commandBuffer()
+                } else {
+                    queue_shared.raw.commandBufferWithUnretainedReferences()
+                }
+                .unwrap();
+                if let Some(ref label) = self.label {
+                    raw.setLabel(Some(&NSString::from_str(label)));
+                }
+                // If strict event sync is enabled on this queue, gate the
+                // CB on the relay event at the value the next submit will
+                // signal. The CB pauses at the start until the relay fires.
+                if let Some(relay) = queue_shared.relay.get() {
+                    let expected = relay.next_release_value.load(atomic::Ordering::Acquire);
+                    raw.encodeWaitForEvent_value(relay.event.as_ref(), expected);
+                }
+                raw
+            })
+        })
+    }
+}
+
 // Any state in this struct that may be dirty after an abandoned encoding must
 // be reset in `discard_encoding` for possible encoder reuse.
 pub struct CommandEncoder {
     shared: Arc<AdapterShared>,
     queue_shared: Arc<QueueShared>,
-    raw_cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    /// Present between `begin_encoding` and `end_encoding`/`discard_encoding`.
+    recording: Option<Recording>,
     state: CommandState,
     temp: Temp,
     counters: Arc<wgt::HalCounters>,
@@ -1364,7 +1482,7 @@ pub struct CommandEncoder {
 impl fmt::Debug for CommandEncoder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CommandEncoder")
-            .field("raw_cmd_buf", &self.raw_cmd_buf)
+            .field("recording", &self.recording)
             .finish()
     }
 }
@@ -1374,7 +1492,8 @@ unsafe impl Sync for CommandEncoder {}
 
 #[derive(Debug)]
 pub struct CommandBuffer {
-    raw: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    /// `None` if nothing was encoded, in which case `submit` skips it.
+    raw: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     queue_shared: Arc<QueueShared>,
 }
 

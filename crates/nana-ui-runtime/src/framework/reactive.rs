@@ -85,6 +85,9 @@ struct RunningKeyframeTrack {
 
 pub(crate) struct ReactiveHost {
     tag: u64,
+    /// The scope holding what [`AppContext::provide`] made available; mounts
+    /// made outside any scope hang under it. None until something is provided.
+    root: Option<ScopeKey>,
     nodes: HashMap<StableNodeId, NodeEntry, crate::BuildIdHasher>,
     structural: HashMap<StableNodeId, StructuralEntry, crate::BuildIdHasher>,
     fragments: HashMap<FragmentId, FragmentEntry>,
@@ -132,6 +135,7 @@ impl Default for ReactiveHost {
     fn default() -> Self {
         Self {
             tag: rx::next_context_tag(),
+            root: None,
             nodes: HashMap::default(),
             structural: HashMap::default(),
             fragments: HashMap::default(),
@@ -176,6 +180,7 @@ impl Drop for ReactiveHost {
                     .values()
                     .filter_map(|entry| entry.mount_scope),
             )
+            .chain(self.root)
             .collect();
         rx::release_on_drop(effects, scopes);
     }
@@ -243,15 +248,11 @@ pub(crate) fn bound_view<C: ComponentView>(
             .map(std::borrow::Cow::Borrowed)
             .ok_or(FrameworkError::ViewType(id));
     }
-    if TypeId::of::<C>() == TypeId::of::<crate::Stack>()
-        && let Some(stack) = cx.world.elided_stack(id)
-    {
-        // SAFETY: `TypeId` matched `Stack`.
-        let cloned = unsafe { &*std::ptr::from_ref(&stack).cast::<C>() }.clone();
-        return Ok(std::borrow::Cow::Owned(cloned));
-    }
-    if cx.world.is_elided_stack(id) {
-        return Err(FrameworkError::ViewType(id));
+    if let Some(elided) = cx.world.elided_view(id) {
+        return elided
+            .downcast::<C>()
+            .map(|boxed| std::borrow::Cow::Owned(*boxed))
+            .map_err(|_| FrameworkError::ViewType(id));
     }
     Err(FrameworkError::MissingView(id))
 }
@@ -285,6 +286,25 @@ pub(crate) fn stage_bound_node<C: ComponentView>(
 }
 
 impl AppContext {
+    /// Make `value` available to [`use_context`] in every view mounted on
+    /// this context, whichever call mounts it and wherever it is made from
+    /// (Vue `app.provide`). A view's own [`provide`] of the same type wins
+    /// below it, and a second call with the same type replaces the first.
+    ///
+    /// Call it before mounting, on the thread that mounts: a view reads its
+    /// context while it is built, and one mounted before the first call sees
+    /// none of it. Provide a signal for a value that changes.
+    ///
+    /// [`provide`]: crate::view::provide
+    /// [`use_context`]: crate::view::use_context
+    pub fn provide<T: 'static>(&mut self, value: T) {
+        let root = *self
+            .reactive
+            .root
+            .get_or_insert_with(|| rx::create_scope(None));
+        rx::with_scope(root, || rx::provide(value));
+    }
+
     /// Build `view` under `parent` in one commit and keep its bindings live.
     ///
     /// `view` runs inside the mount's scope, so the signals it and the
@@ -350,7 +370,7 @@ impl AppContext {
         park: bool,
     ) -> Result<M::Output, FrameworkError> {
         let tag = self.reactive.tag;
-        let scope = rx::create_scope(rx::current_scope());
+        let scope = rx::create_scope(rx::current_scope().or(self.reactive.root));
         let mut refs = None;
         let build = |ui: &mut UiBuilder<'_>| {
             let mut st = ViewState::new_in(tag, parent, None);
@@ -638,7 +658,11 @@ impl AppContext {
     pub fn flush_reactive(&mut self) -> Result<(), FrameworkError> {
         self.sync_interactive_style_states();
         rx::advance_epoch();
-        if self.reactive.flushing || !rx::has_pending(self.reactive.tag) {
+        if self.reactive.flushing {
+            return Ok(());
+        }
+        if !rx::has_pending(self.reactive.tag) {
+            self.lifecycle.pending_keep_open_menu_scroll_reset = None;
             return Ok(());
         }
         self.reactive.flushing = true;
@@ -646,6 +670,7 @@ impl AppContext {
         let outcome = self.flush_reactive_rounds();
         self.reactive.flushing = false;
         let outcome = outcome.and(self.run_post_flush_hooks());
+        self.lifecycle.pending_keep_open_menu_scroll_reset = None;
         nana_diagnostics::metric!(nana_diagnostics::framework::runtime::REACTIVE_FLUSHES);
         nana_diagnostics::metric!(
             nana_diagnostics::framework::runtime::REACTIVE_FLUSH_NS,
@@ -694,7 +719,7 @@ impl AppContext {
                 _ => None,
             }));
             if structural.len() > 1 {
-                structural.sort_by_key(|&(depth, _, _)| depth);
+                structural.compact_sort_by_key(|&(depth, _, _)| depth);
             }
             for &(_, effect, work) in &structural {
                 if rx::confirm(effect) {
@@ -1488,7 +1513,7 @@ impl AppContext {
             for implicit in transitions {
                 let Some(logical) = self
                     .world
-                    .logical_motion_value(*node, implicit.property)
+                    .authored_motion_value(*node, implicit.property)
                     .or_else(|| {
                         (implicit.property == AnimatableProperty::Background)
                             .then_some(MotionValue::Color([0.0, 0.0, 0.0, 0.0]))
@@ -1498,7 +1523,7 @@ impl AppContext {
                 };
                 let shown = self
                     .world
-                    .presentation_motion_value(*node, implicit.property, now)
+                    .presented_authored_value(*node, implicit.property, now)
                     .unwrap_or(logical);
                 before.push((*node, implicit, logical, shown));
             }
@@ -1615,7 +1640,7 @@ impl AppContext {
     }
 
     pub(crate) fn view_is<C: 'static>(&self, node: StableNodeId) -> bool {
-        (TypeId::of::<C>() == TypeId::of::<crate::Stack>() && self.world.is_elided_stack(node))
+        self.world.elided_view_type_id(node) == Some(TypeId::of::<C>())
             || self
                 .store
                 .views
@@ -1647,15 +1672,20 @@ impl AppContext {
                     .map(|(_, at)| *at)
             })
         };
+        let of_type = self.behavior(node).and_then(|behavior| behavior.control);
+        let inspect = |view: &dyn std::any::Any| {
+            crate::view::inspect_control(view)
+                .or_else(|| of_type.and_then(|control| (control.inspect)(view)))
+        };
         let (control, fields) = self
             .store
             .views
             .get(&node)
-            .and_then(|view| crate::view::inspect_control(&**view))
+            .and_then(|view| inspect(&**view))
             .or_else(|| {
                 self.world
-                    .elided_stack(node)
-                    .and_then(|stack| crate::view::inspect_control(&stack))
+                    .elided_view(node)
+                    .and_then(|view| inspect(&*view))
             })
             .map_or((None, Vec::new()), |(tag, fields)| (Some(tag), fields));
         Some(crate::view::Inspection {
@@ -1776,7 +1806,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         for &root in roots {
             for (property, from) in presence_values(enter) {
-                let Some(to) = self.world.logical_motion_value(root, property) else {
+                let Some(to) = self.world.authored_motion_value(root, property) else {
                     continue;
                 };
                 mutations.start_animation(crate::motion_api::presence_spec(
@@ -1819,7 +1849,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         let mut last = None;
         for (property, to) in presence_values(leave) {
-            let Some(from) = self.world.logical_motion_value(root, property) else {
+            let Some(from) = self.world.authored_motion_value(root, property) else {
                 continue;
             };
             let spec = crate::motion_api::presence_spec(
@@ -1913,7 +1943,7 @@ impl AppContext {
         for (node, implicit, logical, shown) in before {
             let Some(next) = self
                 .world
-                .logical_motion_value(node, implicit.property)
+                .authored_motion_value(node, implicit.property)
                 .or_else(|| {
                     (implicit.property == AnimatableProperty::Background)
                         .then_some(MotionValue::Color([0.0, 0.0, 0.0, 0.0]))
@@ -2198,6 +2228,7 @@ impl AppContext {
                                 MotionValue::Color(color_fn().resolve_srgb(model))
                             }
                             CompiledMotionValue::Transform(t) => MotionValue::Transform(t),
+                            CompiledMotionValue::SizedTransform(t) => t().into(),
                             CompiledMotionValue::Filter(filter_fn) => {
                                 let mut filter = filter_fn();
                                 if let Some(shadow) = filter.drop_shadow.as_mut() {
@@ -2217,7 +2248,7 @@ impl AppContext {
                 }
                 let fallback_logical = || {
                     self.world
-                        .logical_motion_value(node, anim.property)
+                        .authored_motion_value(node, anim.property)
                         .or_else(|| {
                             (anim.property == AnimatableProperty::Background)
                                 .then_some(MotionValue::Color([0.0, 0.0, 0.0, 0.0]))
@@ -2627,12 +2658,11 @@ fn presence_values(
         .opacity
         .map(|opacity| (AnimatableProperty::Opacity, MotionValue::Scalar(opacity)))
         .into_iter()
-        .chain(presence.transform.map(|transform| {
-            (
-                AnimatableProperty::Transform,
-                MotionValue::Transform(transform),
-            )
-        }))
+        .chain(
+            presence
+                .transform
+                .map(|transform| (AnimatableProperty::Transform, MotionValue::from(transform))),
+        )
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # HarmonyOS / OpenHarmony (OHOS) Compile Tier
 
-OHOS is a support tier **one level below** the [Android experimental host](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/android.md): the repository promises only that the core crates compile for OHOS and that platform branches behave correctly on OHOS. There is no OHOS host in the repository; the window, XComponent, IME, and clipboard integration are all done by the application. Do not include it in user-facing cross-platform promises.
+OHOS is a support tier **one level below** the [Android experimental host](/reference/android): the repository promises only that the core crates compile for OHOS and that platform branches behave correctly on OHOS. There is no OHOS host in the repository; the window, XComponent, IME, and clipboard integration are all done by the application. Do not include it in user-facing cross-platform promises.
 
 UI on OHOS goes through the same `UiWorld` → `UiScene` → `SceneWgpuPainter` path, with no separate tree, no separate painter, and no WebView shell.
 
@@ -21,7 +21,6 @@ Branches already isolated under this rule:
 
 | Location | Behavior on OHOS |
 | --- | --- |
-| `nana-ui-platform`'s `arboard` dependency, `OsClipboard` | Not compiled |
 | `default_shared_clipboard()` | Returns `UnsupportedClipboard`; see Clipboard below |
 | `app_data_dir()` | Returns `None`; does not fall back to `~/.local/share` |
 | `PathPlatform::current()` | Returns `None`; `PathEnvironment::current()` reports `UnsupportedPlatform("ohos")` |

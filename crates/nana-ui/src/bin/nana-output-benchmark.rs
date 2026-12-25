@@ -173,7 +173,9 @@ fn request_gpu() -> Option<(GpuContext, String)> {
     let info = adapter.get_info();
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("output benchmark"),
-        required_features: wgpu::Features::empty(),
+        // The hosted device's: compiled with FXC instead, the first frame a
+        // software adapter draws outlasts the completion wait.
+        required_features: __framework::precompiled_stage_features(&adapter),
         required_limits: wgpu::Limits::default(),
         memory_hints: wgpu::MemoryHints::MemoryUsage,
         trace: wgpu::Trace::Off,

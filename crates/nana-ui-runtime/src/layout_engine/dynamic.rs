@@ -257,7 +257,11 @@ impl DynamicPass {
         let style = nodes.style(id)?;
         let profile = *style.adaptation.as_deref()?;
         let fonts = fonts_of(style.as_ref(), parent_font_px);
-        let padding = style.resolved_padding_against_fonts(Some(containing_inline), fonts);
+        let padding = style.resolved_padding_against_fonts(
+            Some(containing_inline),
+            nodes.viewport.lengths(),
+            fonts,
+        );
         let (start, end) = if inline {
             (padding.left, padding.right)
         } else {
@@ -274,6 +278,7 @@ impl DynamicPass {
             style.main_gap_against_fonts(
                 direction,
                 gap_containing_block(style.as_ref(), Size::new(containing_inline, 0.0)),
+                nodes.viewport.lengths(),
                 fonts,
             )
         } else {

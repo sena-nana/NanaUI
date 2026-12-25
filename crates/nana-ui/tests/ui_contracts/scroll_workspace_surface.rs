@@ -1,11 +1,10 @@
 use nana_ui::runtime::scene_contract::ScrollbarBars;
 use nana_ui::{HeadlessInput, runtime::*};
-use nana_ui_core::{
-    RadiusTier, RegionId, RegionRole, RegionState, WorkspaceLayout, WorkspaceModel,
-};
+use nana_ui_core::RadiusTier;
 use nana_ui_platform::{
     InputModifiers, InputPayload, PointerId, PointerInput, PointerPhase, PointerType,
 };
+use nana_ui_shell::{RegionId, RegionRole, RegionState, WorkspaceLayout, WorkspaceModel};
 fn pointer(phase: PointerPhase, x: f32, y: f32) -> InputPayload {
     InputPayload::Pointer(PointerInput {
         phase,
@@ -24,6 +23,7 @@ fn pointer(phase: PointerPhase, x: f32, y: f32) -> InputPayload {
         twist: 0,
         is_primary: true,
         activation_click: false,
+        click_count: u8::from(phase == PointerPhase::Down),
         modifiers: InputModifiers::default(),
     })
 }
@@ -67,7 +67,7 @@ fn borrowed_workspace_scrollport_preserves_region_surface_through_hover_and_drag
             ),
         )
         .unwrap();
-    cx.assemble_workspace(workspace).unwrap();
+    Workspace::assemble(&mut cx, workspace).unwrap();
     cx.layout_document(doc, LayoutViewport::new(500.0, 400.0))
         .unwrap();
     cx.rebuild_hit_test(doc);
@@ -98,10 +98,10 @@ fn borrowed_workspace_scrollport_preserves_region_surface_through_hover_and_drag
         .into_owned();
     let interaction = cx.world().interaction(scroll.stable_id()).unwrap();
     let bounds = cx.world().layout_box(scroll.stable_id()).unwrap();
-    assert_eq!(style.background, Some(SemanticColorRole::Background));
+    assert_eq!(style.background_role(), Some(SemanticColorRole::Background));
     // Workspace corners name the tier and let the installed theme pick the
     // number; the radius no longer lands in `layout.border_radius`.
-    assert_eq!(style.radius, Some(RadiusTier::Lg));
+    assert_eq!(style.radius_tier(), Some(RadiusTier::Lg));
     assert_eq!(
         accessibility.label.as_deref(),
         Some("renamed project content")

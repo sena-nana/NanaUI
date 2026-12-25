@@ -99,7 +99,7 @@ startup.cancel_takeover(ticket)?;    // 撤回接管请求并使旧 ticket 作�
 独立宿主（`run_runtime`）在窗口线程创建窗口与 Surface 后，立即将 GPU 适配器选择、设备请求与 `SceneWgpuPainter` 的管线编译放到后台的 `nana-startup-gpu` 线程执行，同时在主线程挂载原生 Splash——因此 **Splash 的显示与 GPU 初始化完全并行重叠**。
 
 在 `nana-startup-gpu` 线程内部：
-1. 枚举一次适配器（合成目标只枚举 DX12），建窗前不再为合成单独探测、也不重复枚举。在这份列表上按 `StartupOptions::adapter` 选卡，规则见 [GPU · 适配器选择](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#适配器选择)；
+1. 枚举一次适配器（合成目标只枚举 DX12），建窗前不再为合成单独探测、也不重复枚举。在这份列表上按 `StartupOptions::adapter` 选卡，规则见 [GPU · 适配器选择](/reference/gpu#适配器选择)；
 2. `SceneWgpuPainter` 的各大管线家族（quad、mesh/path、icon、text、HostTexture、backdrop）在 scoped 线程上并行编译，总构建耗时取决于最慢的单个家族（quad）而非全部累加；仅用于测试回读的 motion 求值管线不在产品启动路径中编译。
 3. macOS 上唯一较慢的 Dock 图标重采样与 PNG 编码放在独立的 `nana-startup-icons` 线程异步完成，不阻塞 `UiReady`。
 
@@ -123,7 +123,7 @@ startup.cancel_takeover(ticket)?;    // 撤回接管请求并使旧 ticket 作�
 
 ### 跨启动的着色器与管线缓存
 
-painter（以及设备上任何别的东西）建的每条管线都经过设备的默认管线缓存（[GPU · 跨启动的着色器与管线缓存](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#5-跨启动的着色器与管线缓存)）。用 `NanaApplicationBuilder::pipeline_cache(store)` 交出存储后，`nana-startup-gpu` 线程在 painter 编译前恢复缓存、建完后保存；此后编译的管线由后台的 `PipelineCacheSaver` 在缓存增长时保存（编译停下后、最多每 10 s 一次，退出时再一次），设备丢失后的新设备在重建前从同一存储恢复；DX12 上热启动时缓存里有的阶段都不再经过 DXC/FXC。用 `startup-splash --probe --no-splash --app-ms=100 [--pipeline-cache=DIR]` 实测（RTX 5060 Ti，release，可执行文件旁放 DXC `10.0.26100`，`painter_build_ms`；构建后第一次运行偏慢，未计入）：
+painter（以及设备上任何别的东西）建的每条管线都经过设备的默认管线缓存（[GPU · 跨启动的着色器与管线缓存](/reference/gpu#5-跨启动的着色器与管线缓存)）。用 `NanaApplicationBuilder::pipeline_cache(store)` 交出存储后，`nana-startup-gpu` 线程在 painter 编译前恢复缓存、建完后保存；此后编译的管线由后台的 `PipelineCacheSaver` 在缓存增长时保存（编译停下后、最多每 10 s 一次，退出时再一次），设备丢失后的新设备在重建前从同一存储恢复；DX12 上热启动时缓存里有的阶段都不再经过 DXC/FXC。用 `startup-splash --probe --no-splash --app-ms=100 [--pipeline-cache=DIR]` 实测（RTX 5060 Ti，release，可执行文件旁放 DXC `10.0.26100`，`painter_build_ms`；构建后第一次运行偏慢，未计入）：
 
 | 后端与路径 | 不用缓存 | 冷（空缓存，随后保存） | 热 |
 | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ painter（以及设备上任何别的东西）建的每条管线都经过设备�
 
 热启动时间包含恢复与保存：读写文件都在计时的构建之内。DXC 保存的字节在 FXC 下（`WGPU_DX12_COMPILER=fxc`）载入时被校验键丢弃：那次启动全部重新编译（FXC、无预编译 DXIL 时 `3.1 s`），并以 FXC 字节码覆盖保存。
 
-**随包附带的种子缓存能否取代 `scene_paint::precompiled`？** 性能上可以：全部 WGSL 的 painter 在热缓存下（`31–33 ms`）与预编译 DXIL 加缓存（`23–38 ms`）只差几毫秒，剩下的是 naga 为各阶段写 HLSL，缓存键要用它。覆盖面上不行：条目只对生成它的编译器构建与 shader model 命中。固定 shader model、随包附带 `dxcompiler.dll`（约 17.2 MiB）与 FXC 回退的取舍见 [GPU · 种子缓存取代预编译 DXIL 的设计说明](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/gpu.md#种子缓存取代预编译-dxil-的设计说明)；结论是保留预编译路径。
+**随包附带的种子缓存能否取代 `scene_paint::precompiled`？** 性能上可以：全部 WGSL 的 painter 在热缓存下（`31–33 ms`）与预编译 DXIL 加缓存（`23–38 ms`）只差几毫秒，剩下的是 naga 为各阶段写 HLSL，缓存键要用它。覆盖面上不行：条目只对生成它的编译器构建与 shader model 命中。固定 shader model、随包附带 `dxcompiler.dll`（约 17.2 MiB）与 FXC 回退的取舍见 [GPU · 种子缓存取代预编译 DXIL 的设计说明](/reference/gpu#种子缓存取代预编译-dxil-的设计说明)；结论是保留预编译路径。
 
 ### 按入口点裁剪的着色器 IR
 

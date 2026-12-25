@@ -267,13 +267,13 @@ impl UiScene {
 
     /// How many times the scene has recorded any reason, for the tests of
     /// this crate that say a pass publishes once.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-counters"))]
     pub(crate) fn change_revision(&self) -> u64 {
         self.changes.revision
     }
 
     /// Every reason recorded after the scene stood at `revision`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-counters"))]
     pub(super) fn changes_recorded_since(&self, revision: u64) -> ChangeSet {
         self.changes.since(revision)
     }
@@ -285,8 +285,9 @@ impl UiScene {
         self.changes.record(reasons);
     }
 
-    /// The revision the reasons of `row` last happened at, for the
-    /// accessors kept from before the reasons crossed the boundary.
+    /// The revision the reasons of `row` last happened at, for test checks
+    /// that read a single row revision.
+    #[cfg(test)]
     pub(super) const fn last_change_of(&self, row: ChangeSet) -> u64 {
         self.changes.last_of(row)
     }

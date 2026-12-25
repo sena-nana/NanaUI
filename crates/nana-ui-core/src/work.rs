@@ -130,6 +130,13 @@ pub struct WorkCounters {
     pub layout_result_changed: usize,
     /// Placement writes that moved the origin and kept the measured size.
     pub layout_origin_only_updates: usize,
+    /// Shared origin runs committed as one movement unit.
+    pub layout_origin_runs_committed: usize,
+    /// Members covered by those committed origin runs.
+    pub layout_origin_run_members: usize,
+    /// Per-box writeback records the layout pass emitted after origin runs
+    /// took their members out.
+    pub layout_placement_records_emitted: usize,
     /// Subtrees that only moved, handed on as one translation each instead
     /// of being placed box by box.
     pub layout_translations: usize,
@@ -682,6 +689,8 @@ accumulate_counters! {
             layout_local_subtree_fallbacks, layout_full_document_fallbacks, layout_measure_nodes,
             layout_measure_cache_hits, layout_measure_cache_misses, layout_placement_nodes,
             layout_result_reused, layout_result_changed, layout_origin_only_updates,
+            layout_origin_runs_committed, layout_origin_run_members,
+            layout_placement_records_emitted,
             layout_translations, layout_translated_nodes,
             layout_delta_commits, layout_result_children_visited, layout_context_transitions,
             layout_placement_boundaries, layout_placement_slices, layout_deferrals_cancelled,
@@ -981,6 +990,16 @@ impl WorkCounters {
         self.layout_translated_nodes = self
             .layout_translated_nodes
             .saturating_add(translated_nodes);
+    }
+
+    /// One layout pass's writeback shape: shared origin runs, the members
+    /// they moved, and the per-box records that remained.
+    pub fn record_layout_writeback(&mut self, runs: usize, members: usize, placements: usize) {
+        self.layout_origin_runs_committed = self.layout_origin_runs_committed.saturating_add(runs);
+        self.layout_origin_run_members = self.layout_origin_run_members.saturating_add(members);
+        self.layout_placement_records_emitted = self
+            .layout_placement_records_emitted
+            .saturating_add(placements);
     }
 
     /// Keep the most stack one level of each layout recursion took.

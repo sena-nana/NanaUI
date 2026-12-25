@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::super::ComponentView;
 use super::super::component_view::{
     TextFieldProjection, apply_input_recipe, compact_icon_style, control_layout,
-    format_range_value, project_common, project_text_field, range_field_style, shared_label,
-    text_area_footer_extent, text_field_style, tool_box, with_unit,
+    format_range_value, project_common, project_text_field, shared_label, text_area_footer_extent,
+    text_field_style, tool_box, with_unit,
 };
 use super::super::events::*;
 use crate::layout_edits::{LayoutEdit, LengthBits, StackPreset, edit_layout};
@@ -17,6 +17,7 @@ use crate::{
     TextSignatureHelp, TextVerticalAlignment, UiWorld,
 };
 use crate::{AppContext, Entity};
+use nana_ui_core::{SemanticColorMix, SemanticColorRole};
 
 fn checkbox_style() -> NodeStyle {
     checkbox_style_for(nana_ui_core::ControlSize::Medium)
@@ -28,10 +29,6 @@ fn checkbox_style_for(size: nana_ui_core::ControlSize) -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Regular);
     NodeStyle {
         layout: Arc::new(layout),
-        control_height: Some(nana_ui_core::ControlHeight::Min(size)),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        background: Some(nana_ui_core::SemanticColorRole::Background),
-        border: Some(nana_ui_core::SemanticColorRole::BorderStrong),
         interaction: crate::InteractionStyle {
             selected: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Accent),
@@ -75,6 +72,10 @@ fn checkbox_style_for(size: nana_ui_core::ControlSize) -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_control_height(Some(nana_ui_core::ControlHeight::Min(size)))
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_background(Some(nana_ui_core::SemanticColorRole::Background))
+    .with_border_role(Some(nana_ui_core::SemanticColorRole::BorderStrong))
 }
 
 fn switch_style() -> NodeStyle {
@@ -85,8 +86,6 @@ fn switch_style() -> NodeStyle {
     crate::theme_intent::weight(&mut layout, nana_ui_core::TextWeight::Medium);
     NodeStyle {
         layout: Arc::new(layout),
-        foreground: Some(nana_ui_core::SemanticColorRole::Text),
-        radius: Some(nana_ui_core::RadiusTier::Sm),
         interaction: crate::InteractionStyle {
             hovered: SemanticPaint {
                 background: Some(nana_ui_core::SemanticColorRole::Hover),
@@ -107,11 +106,17 @@ fn switch_style() -> NodeStyle {
         text_vertical_alignment: TextVerticalAlignment::Center,
         ..NodeStyle::default()
     }
+    .with_foreground(Some(nana_ui_core::SemanticColorRole::Text))
+    .with_radius(Some(nana_ui_core::RadiusTier::Sm))
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkbox {
     pub label: String,
+    /// Spoken name in place of the visible one (`aria-label`): for a box
+    /// drawn without text beside the content it marks. `None` keeps the
+    /// visible label.
+    pub accessible_name: Option<Arc<str>>,
     pub checked: bool,
     /// Mixed state, for a parent checkbox over partially checked children.
     /// Wins over `checked` when painting and in accessibility.
@@ -126,6 +131,7 @@ impl Checkbox {
     pub fn new(label: impl Into<String>, checked: bool) -> Self {
         Self {
             label: label.into(),
+            accessible_name: None,
             checked,
             indeterminate: false,
             size: nana_ui_core::ControlSize::Medium,
@@ -133,6 +139,14 @@ impl Checkbox {
             invalid: false,
             style: checkbox_style(),
         }
+    }
+
+    /// See [`Self::accessible_name`](field@Self::accessible_name); an empty
+    /// name is none.
+    pub fn accessible_name(mut self, name: impl Into<Arc<str>>) -> Self {
+        let name = name.into();
+        self.accessible_name = (!name.is_empty()).then_some(name);
+        self
     }
 
     pub fn indeterminate(mut self, indeterminate: bool) -> Self {
@@ -202,7 +216,7 @@ impl ComponentView for Checkbox {
         }
         let mut effective_style = self.style.clone();
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
             effective_style.interaction.hovered.border =
                 Some(nana_ui_core::SemanticColorRole::Danger);
             effective_style.interaction.pressed.border =
@@ -227,7 +241,11 @@ impl ComponentView for Checkbox {
             },
             AccessibilityState {
                 role: AccessibilityRole::Checkbox,
-                label: Some(Arc::from(self.label.as_str())),
+                label: Some(
+                    self.accessible_name
+                        .clone()
+                        .unwrap_or_else(|| Arc::from(self.label.as_str())),
+                ),
                 disabled: self.disabled,
                 checked: Some(self.checked),
                 mixed: self.indeterminate,
@@ -254,13 +272,20 @@ impl CheckboxVisual {
         text: crate::layout_engine::Size,
     ) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
         let node_theme = world.node_theme(id);
-        crate::layout_engine::parts::checkbox_parts(
+        checkbox_parts(
             self.size
                 .indicator_size_in(node_theme.typography(), node_theme.spacing()),
             self.size.indicator_gap_in(node_theme.spacing()),
             world.text(id).is_some_and(|label| !label.is_empty()),
             text,
         )
+    }
+}
+
+#[cfg(test)]
+impl CheckboxVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
     }
 }
 
@@ -315,7 +340,6 @@ impl crate::WidgetVisual for CheckboxVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
         let text = world.text_metrics(id).unwrap_or_default();
         let inputs = self.parts(
@@ -362,8 +386,19 @@ impl crate::WidgetVisual for CheckboxVisual {
             self.checked || self.indeterminate,
         );
         let fg = ctx.style_model.color(fg_role).as_rgba_array();
+        // The style's background, border and their hover/press states are
+        // the indicator's colours, painted on the indicator below. The Scene
+        // paints a CSS background over the whole row even under `CssOnly`,
+        // so the row keeps none of them: it would lay the page colour as a
+        // strip across a card or dialog of another surface.
         let mut out = crate::WidgetPaintOutput {
             root_paint: crate::RootSurfacePaint::CssOnly,
+            root_surface: Some(crate::WidgetRootSurface {
+                background: Some(None),
+                border_color: Some(None),
+                border_width: Some(0.0),
+                ..Default::default()
+            }),
             ..crate::WidgetPaintOutput::new()
         };
         // The label sits where layout published the `TextContent` part,
@@ -500,8 +535,9 @@ impl Switch {
     }
     pub fn size(mut self, size: nana_ui_core::ControlSize) -> Self {
         self.size = size;
-        self.style.control_height = Some(nana_ui_core::ControlHeight::Min(size));
-        self.style.control_padding_x = Some(size.into());
+        self.style
+            .set_control_height(Some(nana_ui_core::ControlHeight::Min(size)));
+        self.style.set_control_padding_x(Some(size.into()));
         Arc::make_mut(&mut self.style.layout)
             .theme
             .control_typography(size);
@@ -619,9 +655,9 @@ impl ComponentView for Switch {
         // intent write the control height back over it.
         if effective_style.layout.height.is_some() || effective_style.layout.theme.height.is_some()
         {
-            effective_style.control_height = None;
-        } else if effective_style.control_height.is_none() {
-            effective_style.control_height = Some(nana_ui_core::ControlHeight::Min(self.size));
+            effective_style.set_control_height(None);
+        } else if effective_style.control_height_step().is_none() {
+            effective_style.set_control_height(Some(nana_ui_core::ControlHeight::Min(self.size)));
         }
         // Only when the caller spent no inset of its own, the way the control
         // height right above is guarded.
@@ -642,11 +678,11 @@ impl ComponentView for Switch {
         let authored_inset = effective_style.layout.padding.is_some()
             || effective_style.layout.padding_left.is_some()
             || effective_style.layout.padding_right.is_some();
-        if effective_style.control_padding_x.is_none() && !authored_inset && !bare {
-            effective_style.control_padding_x = Some(self.size.into());
+        if effective_style.control_padding_x_step().is_none() && !authored_inset && !bare {
+            effective_style.set_control_padding_x(Some(self.size.into()));
         }
         if self.invalid {
-            effective_style.border = Some(nana_ui_core::SemanticColorRole::Danger);
+            effective_style.set_border(Some(nana_ui_core::SemanticColorRole::Danger));
         }
         // A bare switch is its track, and the track already answers hover and
         // press (geometry tints its fill and border). The box wash a labelled
@@ -699,12 +735,142 @@ pub struct SwitchVisual {
     pub invalid: bool,
 }
 
+/// A checkbox's row: its `indicator` square, then its label, which takes
+/// the rest of the row so the label's own alignment has the room the old
+/// hand-placed label box gave it. The gap stands only before a label.
+fn checkbox_parts(
+    indicator: f32,
+    gap: f32,
+    labelled: bool,
+    text: crate::layout_engine::Size,
+) -> [Option<crate::layout_engine::parts::FlexPart>; 3] {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::FlexPart;
+    let mut mark = FlexPart::new(
+        LayoutPartKind::Indicator,
+        crate::layout_engine::Size::new(indicator, indicator),
+    );
+    mark.gap_after = if labelled { gap } else { 0.0 };
+    let mut label = FlexPart::new(LayoutPartKind::TextContent, text);
+    label.grow = 1.0;
+    label.shrink = 1.0;
+    label.align = nana_ui_core::AlignSpec::Stretch;
+    [Some(mark), Some(label), None]
+}
+
+/// A switch's content before placement: its track and, beside it, a column
+/// of its label over its hint. Intrinsic measure ([`Self::extent`]) and
+/// placement ([`switch_parts`]) both read this one declaration.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SwitchInputs {
+    pub track: crate::layout_engine::Size,
+    /// Between the track and the text column, when there is one.
+    pub gap: f32,
+    /// The track ends the row (`SwitchControlPosition::End`).
+    pub end: bool,
+    /// The row runs right to left (`direction: rtl`), so its start, and the
+    /// track's "on" end, are on the right (#388).
+    pub reverse: bool,
+    /// The switch says something beside its track: a label or a hint.
+    pub labelled: bool,
+    /// The text column's natural width: the wider of the label's and the
+    /// hint's single lines.
+    pub text: f32,
+    pub label_line: f32,
+    /// The gap above the hint and the hint's line, when it has one.
+    pub hint: Option<(f32, f32)>,
+}
+
+impl SwitchInputs {
+    fn column_height(&self) -> f32 {
+        if !self.labelled {
+            return 0.0;
+        }
+        self.label_line + self.hint.map_or(0.0, |(gap, line)| gap + line)
+    }
+
+    /// What the switch holds beside its text: the track and its gap, and the
+    /// taller of the track and the text column.
+    pub fn extent(&self) -> crate::layout_engine::Size {
+        crate::layout_engine::Size::new(
+            self.track.width.max(0.0)
+                + if self.labelled {
+                    self.gap.max(0.0)
+                } else {
+                    0.0
+                },
+            self.track.height.max(0.0).max(self.column_height()),
+        )
+    }
+}
+
+/// A switch's track, label and hint in `bounds`. The row is the track and a
+/// text column that takes the rest; a track at the end is the same row
+/// reversed, so it keeps the end edge when the box is too narrow for both.
+/// A right-to-left switch mirrors the row. The column stacks the label line
+/// over the hint, or is all label.
+fn switch_parts(
+    bounds: crate::LayoutBox,
+    inputs: SwitchInputs,
+) -> crate::layout_engine::parts::ContentParts {
+    use crate::LayoutPartKind;
+    use crate::layout_engine::parts::{FlexPart, content_parts, flex_parts};
+    use nana_ui_core::{AlignSpec, FlexDirection, JustifySpec};
+    let mut track = FlexPart::new(
+        if inputs.end {
+            LayoutPartKind::TrailingContent
+        } else {
+            LayoutPartKind::LeadingContent
+        },
+        inputs.track,
+    );
+    track.gap_after = if inputs.labelled { inputs.gap } else { 0.0 };
+    let column = inputs.labelled.then(|| {
+        let mut part = FlexPart::new(
+            LayoutPartKind::Label,
+            crate::layout_engine::Size::new(0.0, inputs.column_height()),
+        );
+        part.grow = 1.0;
+        part.shrink = 1.0;
+        part.align = AlignSpec::Stretch;
+        part
+    });
+    let [track, column] = flex_parts(
+        bounds,
+        FlexDirection::Row,
+        JustifySpec::Start,
+        inputs.end != inputs.reverse,
+        [Some(track), column],
+    );
+    let Some(column) = column else {
+        return content_parts([track]);
+    };
+    let Some((gap, line)) = inputs.hint else {
+        return content_parts([track, Some(column)]);
+    };
+    let mut label = FlexPart::new(
+        LayoutPartKind::Label,
+        crate::layout_engine::Size::new(0.0, inputs.label_line),
+    );
+    label.align = AlignSpec::Stretch;
+    label.gap_after = gap;
+    let mut hint = FlexPart::new(
+        LayoutPartKind::Hint,
+        crate::layout_engine::Size::new(0.0, line),
+    );
+    hint.align = AlignSpec::Stretch;
+    let [label, hint] = flex_parts(
+        column.bounds,
+        FlexDirection::Column,
+        JustifySpec::Start,
+        false,
+        [Some(label), Some(hint)],
+    );
+    content_parts([track, label, hint])
+}
+
 impl SwitchVisual {
-    pub(crate) fn inputs(
-        &self,
-        id: StableNodeId,
-        world: &UiWorld,
-    ) -> crate::layout_engine::parts::SwitchInputs {
+    pub(crate) fn inputs(&self, id: StableNodeId, world: &UiWorld) -> SwitchInputs {
         let node_theme = world.node_theme(id);
         let track = node_theme.metrics().switch;
         let typography = node_theme.typography();
@@ -726,7 +892,7 @@ impl SwitchVisual {
                 Some(typography.regular),
             )
         });
-        crate::layout_engine::parts::SwitchInputs {
+        SwitchInputs {
             track: crate::layout_engine::Size::new(track.track_width, track.track_height),
             gap: track.label_gap,
             end: self.control_position == nana_ui_core::SwitchControlPosition::End,
@@ -741,6 +907,13 @@ impl SwitchVisual {
                 )
             }),
         }
+    }
+}
+
+#[cfg(test)]
+impl SwitchVisual {
+    pub(crate) fn in_world(world: &UiWorld, id: StableNodeId) -> Option<&Self> {
+        world.widget_visual_as::<Self>(id)
     }
 }
 
@@ -785,11 +958,29 @@ impl crate::WidgetVisual for SwitchVisual {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)
             .union(nana_ui_core::ThemeDependencyMask::TYPOGRAPHY_ANY)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_FAMILY)
+            .union(nana_ui_core::ThemeDependencyMask::RECIPE_SWITCH)
             .union(nana_ui_core::ThemeDependencyMask::EFFECT)
     }
 
     fn visual_parts_read_theme(&self) -> bool {
         true
+    }
+
+    fn apply_animation_sample(
+        &self,
+        kind: u64,
+        sample: &crate::AnimationSample,
+    ) -> Option<crate::WidgetVisualHandle> {
+        if kind != crate::component_animation_kinds::SWITCH {
+            return None;
+        }
+        let mut next = self.clone();
+        next.thumb_progress = match sample.value {
+            crate::MotionValue::Scalar(value) => value.clamp(0.0, 1.0),
+            _ => sample.progress,
+        };
+        Some(crate::WidgetVisualHandle::new(next))
     }
 
     fn is_document_select_target(&self) -> bool {
@@ -835,12 +1026,8 @@ impl crate::WidgetVisual for SwitchVisual {
         _bounds: crate::LayoutBox,
         content: crate::LayoutBox,
         _writing: nana_ui_core::WritingContext,
-        _own_frame: bool,
     ) -> Option<crate::layout_engine::parts::ContentParts> {
-        Some(crate::layout_engine::parts::switch_parts(
-            content,
-            self.inputs(id, world),
-        ))
+        Some(switch_parts(content, self.inputs(id, world)))
     }
 
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
@@ -867,95 +1054,50 @@ impl crate::WidgetVisual for SwitchVisual {
         let hint_bounds = ctx.content_part(LayoutPartKind::Hint);
         let palette = ctx.style_model;
         let (hovered, pressed, disabled) = ctx.world.widget_interaction_state(ctx.id);
-        let mix = |foreground: [f32; 4], background: [f32; 4], amount: f32| {
-            let amount = amount.clamp(0.0, 1.0);
-            std::array::from_fn(|channel| {
-                foreground[channel] * amount + background[channel] * (1.0 - amount)
-            })
+        let recipe = ctx.theme.recipes().switch();
+        let chrome = if self.checked { recipe.on } else { recipe.off };
+        let (track, edge, thumb) = if pressed {
+            (
+                chrome.pressed_track,
+                chrome.pressed_border,
+                chrome.pressed_thumb,
+            )
+        } else if hovered {
+            (chrome.hover_track, chrome.hover_border, chrome.hover_thumb)
+        } else {
+            (chrome.track, chrome.border, chrome.thumb)
         };
-        let fade = |mut color: [f32; 4]| {
+        let edge = if self.invalid {
+            Some(SemanticColorMix::role(SemanticColorRole::Danger))
+        } else if edge.is_none() && ctx.world.high_contrast() {
+            Some(SemanticColorMix::role(SemanticColorRole::Border))
+        } else {
+            edge
+        };
+        let paint = |mix: SemanticColorMix| {
+            let mut color = mix.resolve(palette).as_rgba_array();
             if disabled {
-                color[3] *= 0.55;
+                color[3] *= recipe.disabled_opacity;
             }
             color
         };
-        let track_background = fade(if self.checked {
-            if pressed {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::AccentStrong)
-                    .as_rgba_array()
-            } else {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Accent)
-                    .as_rgba_array()
-            }
-        } else {
-            mix(
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Hover)
-                    .as_rgba_array(),
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Background)
-                    .as_rgba_array(),
-                0.78,
-            )
-        });
-        let track_border = fade(if self.invalid {
-            palette
-                .color(nana_ui_core::SemanticColorRole::Danger)
-                .as_rgba_array()
-        } else if self.checked {
-            if hovered || pressed {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::AccentStrong)
-                    .as_rgba_array()
-            } else {
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Accent)
-                    .as_rgba_array()
-            }
-        } else if hovered || pressed {
-            mix(
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Accent)
-                    .as_rgba_array(),
-                palette
-                    .color(nana_ui_core::SemanticColorRole::BorderStrong)
-                    .as_rgba_array(),
-                if pressed { 0.70 } else { 0.42 },
-            )
-        } else {
-            palette
-                .color(nana_ui_core::SemanticColorRole::BorderStrong)
-                .as_rgba_array()
-        });
-        let thumb_background = fade(if self.checked {
-            palette
-                .color(nana_ui_core::SemanticColorRole::AccentText)
-                .as_rgba_array()
-        } else {
-            mix(
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Faint)
-                    .as_rgba_array(),
-                palette
-                    .color(nana_ui_core::SemanticColorRole::Background)
-                    .as_rgba_array(),
-                0.70,
-            )
-        });
+        let track_background = paint(track);
+        let track_border = edge.map(paint);
+        let thumb_background = paint(thumb);
         let border_width = ctx.theme.border().hairline;
         let inset = control.height * (3.0 / 16.0);
         let thumb_extent =
             (control.height * (10.0 / 16.0)).min((control.width - 2.0 * inset).max(0.0));
-        let travel = (control.width - 2.0 * inset - thumb_extent).max(0.0);
+        let thumb_width =
+            (thumb_extent * recipe.thumb_aspect).min((control.width - 2.0 * inset).max(0.0));
+        let travel = (control.width - 2.0 * inset - thumb_width).max(0.0);
         let rtl = ctx.style.direction == nana_ui_core::DirSpec::Rtl;
         let progress = self.thumb_progress.clamp(0.0, 1.0);
         let progress = if rtl { 1.0 - progress } else { progress };
         let thumb = crate::LayoutBox {
             x: control.x + inset + travel * progress,
             y: control.y + (control.height - thumb_extent) / 2.0,
-            width: thumb_extent,
+            width: thumb_width,
             height: thumb_extent,
         };
         let label_color = ctx.text_paint();
@@ -1023,7 +1165,7 @@ impl crate::WidgetVisual for SwitchVisual {
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: control,
                 fill: Some(track_background.into()),
-                border: Some((track_border.into(), border_width)),
+                border: track_border.map(|color| (color.into(), border_width)),
                 corner_radius: [control.height / 2.0; 4],
                 ..crate::WidgetQuad::default()
             }),
@@ -1033,7 +1175,7 @@ impl crate::WidgetVisual for SwitchVisual {
             crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                 rect: thumb,
                 fill: Some(thumb_background.into()),
-                corner_radius: [thumb_extent / 2.0; 4],
+                corner_radius: [thumb_extent.min(thumb_width) / 2.0; 4],
                 ..crate::WidgetQuad::default()
             }),
         );
@@ -1084,5 +1226,109 @@ impl crate::WidgetVisual for SwitchVisual {
             );
         }
         out
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn switch_thumb_progress(world: &UiWorld, id: StableNodeId) -> f32 {
+    world
+        .widget_visual_as::<SwitchVisual>(id)
+        .unwrap()
+        .thumb_progress
+}
+
+#[cfg(test)]
+mod switch_recipe_tests {
+    use super::*;
+    use crate::{DocumentId, LayoutViewport, Switch};
+    use nana_ui_core::{SwitchPaint, SwitchRecipe, ThemeDefinition};
+
+    fn recipe_quads(context: &AppContext, id: StableNodeId) -> Vec<(u64, crate::WidgetQuad)> {
+        context
+            .world()
+            .widget_paint(id)
+            .unwrap()
+            .ops
+            .iter()
+            .filter_map(|op| match &op.op {
+                crate::WidgetPaintOp::Quad(quad) => Some((op.slot, quad.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_switch_recipe_drives_track_edge_and_thumb() {
+        let document = DocumentId::new(1).unwrap();
+        let mut context = AppContext::new();
+        let switch = context
+            .create_component(document, Switch::new("Auto", false))
+            .unwrap();
+        let id = switch.stable_id();
+        let layout = |context: &mut AppContext| {
+            context
+                .layout_document(document, LayoutViewport::new(200.0, 60.0))
+                .unwrap();
+        };
+        layout(&mut context);
+        let quads = recipe_quads(&context, id);
+        assert!(quads[0].1.border.is_some());
+        assert_eq!(quads[1].1.rect.width, quads[1].1.rect.height);
+
+        let role = SemanticColorMix::role;
+        let recipe = SwitchRecipe {
+            off: SwitchPaint {
+                track: role(SemanticColorRole::Hover),
+                border: None,
+                thumb: role(SemanticColorRole::Faint),
+                hover_thumb: role(SemanticColorRole::Muted),
+                pressed_thumb: role(SemanticColorRole::Text),
+                ..SwitchRecipe::DEFAULT.off
+            },
+            thumb_aspect: 1.4,
+            disabled_opacity: 0.45,
+            ..SwitchRecipe::DEFAULT
+        };
+        context
+            .set_theme_definition(&ThemeDefinition::NANA_LIGHT.with_switch(recipe))
+            .unwrap();
+        layout(&mut context);
+        let palette = nana_ui_core::SemanticPalette::light();
+        let fill = |quads: &[(u64, crate::WidgetQuad)], index: usize| {
+            quads[index]
+                .1
+                .fill
+                .map(nana_ui_core::PaintColor::to_srgb)
+                .unwrap()
+        };
+        let quads = recipe_quads(&context, id);
+        assert!(quads[0].1.border.is_none());
+        assert_eq!(fill(&quads, 0), palette.hover.as_rgba_array());
+        assert_eq!(fill(&quads, 1), palette.faint.as_rgba_array());
+        let thumb = quads[1].1.rect;
+        assert!((thumb.width / thumb.height - 1.4).abs() < 0.001);
+
+        context.set_pointer_hover(document, 1, Some(id)).unwrap();
+        assert_eq!(
+            fill(&recipe_quads(&context, id), 1),
+            palette.muted.as_rgba_array()
+        );
+        context.press_pointer(document, 1, id).unwrap();
+        assert_eq!(
+            fill(&recipe_quads(&context, id), 1),
+            palette.text.as_rgba_array()
+        );
+        context.release_pointer(document, 1).unwrap();
+        context.set_pointer_hover(document, 1, None).unwrap();
+
+        context
+            .update_component(switch, |switch, _| switch.disabled = true)
+            .unwrap();
+        let quads = recipe_quads(&context, id);
+        assert!((fill(&quads, 1)[3] - palette.faint.a * 0.45).abs() < 0.001);
+
+        // Without a fill to tell them apart, system high contrast outlines it.
+        context.set_high_contrast(true);
+        assert!(recipe_quads(&context, id)[0].1.border.is_some());
     }
 }

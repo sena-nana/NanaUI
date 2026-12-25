@@ -83,8 +83,8 @@ impl UiWorld {
         let clamped = if card_title {
             Some(1)
         } else {
-            self.widget_visual_as::<crate::ToastVisual>(id)
-                .and_then(crate::ToastVisual::clamped_title_lines)
+            self.widget_visual_ref(id)
+                .and_then(crate::WidgetVisualHandle::clamped_title_lines)
         };
         let wrap = if let Some(lines) = clamped {
             lines > 1
@@ -538,35 +538,13 @@ impl UiWorld {
         constraints: crate::TextShapeConstraints,
         shaper: &mut CountingShaper<'_, S>,
     ) -> Option<f32> {
-        let Some(crate::SelectVisual {
-            fit_options: true,
-            options,
-            ..
-        }) = self.widget_visual_as::<crate::SelectVisual>(id)
-        else {
-            return None;
+        let visual = self.widget_visual_ref(id)?;
+        let mut shape = |content: &TextContent,
+                         text_style: &ComputedStyle,
+                         text_constraints: crate::TextShapeConstraints| {
+            shaper.shape(id, content, text_style, text_constraints)
         };
-        let line = crate::TextShapeConstraints {
-            max_width: None,
-            wrap: false,
-            ellipsis: false,
-            max_lines: None,
-            ..constraints
-        };
-        options
-            .iter()
-            .map(|option| {
-                let label = TextContent::new(Arc::clone(&option.label));
-                let width = shaper.shape(id, &label, style, line).width;
-                match option.hint.as_ref().filter(|hint| !hint.is_empty()) {
-                    Some(hint) => {
-                        let hint = TextContent::new(Arc::clone(hint));
-                        width + crate::select::HINT_GAP + shaper.shape(id, &hint, style, line).width
-                    }
-                    None => width,
-                }
-            })
-            .reduce(f32::max)
+        visual.fitted_options_width(id, style, constraints, &mut shape)
     }
 
     /// Whether `id` shapes anew (new content, font, shaping style or

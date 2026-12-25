@@ -77,7 +77,6 @@ impl UiWorld {
                 }
             };
         }
-        let center = line.metrics.baseline_y_px;
         let ascent = if font_ascent > 0.0 {
             font_ascent
         } else {
@@ -88,24 +87,7 @@ impl UiWorld {
         } else {
             line.metrics.descent_px
         };
-        let half_leading = (height - (ascent + descent)) * 0.5;
-        match kind {
-            nana_ui_core::UsedBaselineKind::Central => center,
-            nana_ui_core::UsedBaselineKind::Alphabetic => {
-                if writing.block_reversed() {
-                    top + half_leading + ascent
-                } else {
-                    top + half_leading + descent
-                }
-            }
-            nana_ui_core::UsedBaselineKind::Ideographic => {
-                if writing.block_reversed() {
-                    (center + 0.5 * (ascent + descent)).min(top + height)
-                } else {
-                    (center - 0.5 * (ascent + descent)).max(top)
-                }
-            }
-        }
+        top + writing.line_baseline(kind, ascent, descent, height)
     }
 
     pub(super) fn native_text_fragments(
@@ -211,6 +193,7 @@ impl UiWorld {
             .map_or_else(Default::default, |style| {
                 style.resolved_margin_against_fonts(
                     Some(inline_size),
+                    self.edge_viewport_for(child, &style),
                     nana_ui_core::FontSizeContext::new(
                         nana_ui_core::FontSizeContext::DEFAULT_ROOT_PX,
                         self.computed_style(child)
@@ -296,25 +279,74 @@ impl UiWorld {
     /// bottom margin edge, whatever they hold. Native paragraph atoms are
     /// not counted: the paragraph reads their metrics after layout.
     pub(crate) fn atom_baseline_reads_content(&self, id: StableNodeId) -> bool {
+        let Some(style) = self.layout_style(id) else {
+            return false;
+        };
+        self.atom_baseline_reads_content_from(id, style, &mut |parent| self.layout_style(parent))
+    }
+
+    /// [`Self::atom_baseline_reads_content`] sharing ancestor styles for one
+    /// read-only layout pass.
+    pub(super) fn atom_baseline_reads_content_cached(
+        &self,
+        id: StableNodeId,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        let Some(style) = self.layout_style_cached(id, cache) else {
+            return false;
+        };
+        self.atom_baseline_reads_content_cached_from(id, style, cache)
+    }
+
+    /// Read the starting node through existing cache entries without adding
+    /// it on a miss; its ancestors still fill the pass cache.
+    pub(super) fn atom_baseline_reads_content_reusing_cache(
+        &self,
+        id: StableNodeId,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        let Some(style) = self.layout_style_reusing_cache(id, cache) else {
+            return false;
+        };
+        self.atom_baseline_reads_content_cached_from(id, style, cache)
+    }
+
+    fn atom_baseline_reads_content_cached_from(
+        &self,
+        id: StableNodeId,
+        style: Arc<nana_ui_core::LayoutStyle>,
+        cache: &mut NodeMap<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
+        self.atom_baseline_reads_content_from(id, style, &mut |parent| {
+            self.layout_style_cached(parent, cache)
+        })
+    }
+
+    fn atom_baseline_reads_content_from(
+        &self,
+        mut id: StableNodeId,
+        mut style: Arc<nana_ui_core::LayoutStyle>,
+        parent_style_of: &mut impl FnMut(StableNodeId) -> Option<Arc<nana_ui_core::LayoutStyle>>,
+    ) -> bool {
         // Up the ancestors, one at a time: each step either answers or asks
         // the same of the parent.
-        let mut id = id;
         loop {
-            let Some(style) = self.layout_style(id) else {
-                return false;
-            };
             if self.inline_parent(id).is_some() || self.aligns_by_bottom_edge(id, &style) {
                 return false;
-            }
-            if self.aligns_by_first_baseline(id) {
-                return true;
             }
             let Some(parent) = self.parent_id(id) else {
                 return false;
             };
-            let Some(parent_style) = self.layout_style(parent) else {
+            let Some(parent_style) = parent_style_of(parent) else {
                 return false;
             };
+            if parent_style
+                .display
+                .is_some_and(|display| display.is_flex_container() || display.is_grid_container())
+                && Self::aligns_by_first_baseline_in(&style, &parent_style)
+            {
+                return true;
+            }
             // Any in-flow item of a flex or grid container can be the one it
             // takes its baseline from (#394).
             let reads_parent = if parent_style
@@ -337,6 +369,7 @@ impl UiWorld {
                 return false;
             }
             id = parent;
+            style = parent_style;
         }
     }
 
@@ -354,12 +387,18 @@ impl UiWorld {
         parent
             .display
             .is_some_and(|display| display.is_flex_container() || display.is_grid_container())
-            && self.layout_style(id).is_some_and(|style| {
-                !style.position.is_out_of_flow()
-                    && !style.omits_box()
-                    && style.resolved_align_self(parent.align_items)
-                        == nana_ui_core::AlignSpec::Baseline
-            })
+            && self
+                .layout_style(id)
+                .is_some_and(|style| Self::aligns_by_first_baseline_in(&style, &parent))
+    }
+
+    fn aligns_by_first_baseline_in(
+        style: &nana_ui_core::LayoutStyle,
+        parent: &nana_ui_core::LayoutStyle,
+    ) -> bool {
+        !style.position.is_out_of_flow()
+            && !style.omits_box()
+            && style.resolved_align_self(parent.align_items) == nana_ui_core::AlignSpec::Baseline
     }
 
     /// Whether `id` lays out a line box of its own: text of its own, or a
@@ -648,12 +687,16 @@ impl UiWorld {
     pub(crate) fn sync_inline_metrics(
         &mut self,
         scope: &[StableNodeId],
+        origin_only: Option<&crate::NodeSet>,
         baseline_of: impl Fn(StableNodeId, bool) -> Option<f32>,
         mut solved: hashbrown::HashMap<StableNodeId, Arc<[nana_text::InlineObject]>>,
         viewport: crate::LayoutViewport,
     ) {
         let mut parents = NodeSet::default();
         for &id in scope {
+            if origin_only.is_some_and(|origin_only| origin_only.contains(&id)) {
+                continue;
+            }
             if self.inline_record(id).is_some() {
                 parents.insert(id);
             }
@@ -824,23 +867,7 @@ impl UiWorld {
     }
 }
 
-/// Shared physical text anchor. Layout parts and the painter consume the same
-/// vertical alignment; they do not independently adjust labels or atomic nodes.
-pub fn text_layout_origin(
-    bounds: LayoutBox,
-    vertical: crate::TextVerticalAlignment,
-    height: f32,
-) -> [f32; 2] {
-    use crate::TextVerticalAlignment::*;
-    [
-        bounds.x,
-        match vertical {
-            Top => bounds.y,
-            Center => bounds.y + (bounds.height - height) * 0.5,
-            Bottom => bounds.y + bounds.height - height,
-        },
-    ]
-}
+pub use nana_ui_scene_ir::text_layout_origin;
 
 pub(crate) fn project_inline_content(
     id: StableNodeId,
@@ -1044,7 +1071,7 @@ impl crate::AppContext {
 
 /// Plain controls stay on their existing fast path; only styled/mixed content
 /// or a transition out of it needs reconciliation.
-pub(crate) fn project_control_content(
+pub fn project_control_content(
     id: StableNodeId,
     world: &UiWorld,
     label: &str,

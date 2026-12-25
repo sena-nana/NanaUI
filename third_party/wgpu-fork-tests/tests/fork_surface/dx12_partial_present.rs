@@ -21,7 +21,7 @@ fn dx12_flip_sequential_preserves_backbuffers_and_presents_with_damage() {
         backends: wgpu::Backends::DX12,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let surface = surface(&instance, window);
+    let surface = surface(&instance, window).expect("DXGI makes a surface for any window");
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: Some(&surface),
         ..Default::default()

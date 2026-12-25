@@ -1,10 +1,11 @@
 use raw_window_handle::HasWindowHandle;
-use windows_sys::Win32::Foundation::{HWND, POINT};
-use windows_sys::Win32::Graphics::Dwm::{
-    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetCursorPos, GetWindowLongPtrW, HTCAPTION, MINMAXINFO, PostMessageW,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
     SetWindowLongPtrW, SetWindowPos, WM_GETMINMAXINFO, WM_NCLBUTTONDOWN,
@@ -17,11 +18,9 @@ use super::{
 use crate::win32::WindowProp;
 use crate::win32_hooks::Win32WindowHooks;
 
-pub(super) const DWMWA_BORDER_COLOR: u32 = 34;
 pub(super) const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 pub(super) const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
 
-const DWMWA_NCRENDERING_POLICY: u32 = 2;
 /// `DWMNCRP_ENABLED`.
 const DWMNCRP_ENABLED: u32 = 2;
 /// `DWMNCRP_DISABLED`.
@@ -50,8 +49,8 @@ pub(crate) fn win32_min_track_size(hwnd: HWND) -> (f64, f64) {
         SendMessageW(
             hwnd,
             WM_GETMINMAXINFO,
-            0,
-            std::ptr::from_mut(&mut info) as isize,
+            Some(WPARAM(0)),
+            Some(LPARAM(std::ptr::from_mut(&mut info) as isize)),
         );
     }
     // The pinned winit proc fills only `ptMinTrackSize` (from the window's
@@ -79,9 +78,9 @@ fn send_nc_lbutton_down<W: HasWindowHandle + ?Sized>(window: &W, hit: usize) -> 
         return false;
     };
     unsafe {
-        ReleaseCapture();
+        let _ = ReleaseCapture();
         let mut point = POINT { x: 0, y: 0 };
-        let lparam = if GetCursorPos(&mut point) != 0 {
+        let lparam = if GetCursorPos(&mut point).is_ok() {
             ((point.y as u32) << 16 | (point.x as u32 & 0xFFFF)) as isize
         } else {
             0
@@ -89,7 +88,7 @@ fn send_nc_lbutton_down<W: HasWindowHandle + ?Sized>(window: &W, hit: usize) -> 
         // Start the native loop after the host's input callback returns. A
         // synchronous send holds winit's application handler for the entire
         // drag, so all other windows' input and redraws can only be buffered.
-        PostMessageW(hwnd, WM_NCLBUTTONDOWN, hit, lparam) != 0
+        PostMessageW(Some(hwnd), WM_NCLBUTTONDOWN, WPARAM(hit), LPARAM(lparam)).is_ok()
     }
 }
 
@@ -123,15 +122,16 @@ pub(crate) fn reapply_window_shape(hwnd: HWND) {
 }
 
 fn set_dwm_shape(hwnd: HWND, rounded_corners: bool) -> bool {
-    let preference: DWM_WINDOW_CORNER_PREFERENCE = dwm_corner_preference(rounded_corners);
+    let preference = DWM_WINDOW_CORNER_PREFERENCE(dwm_corner_preference(rounded_corners));
     let corner_ok = unsafe {
         DwmSetWindowAttribute(
             hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
             std::ptr::from_ref(&preference).cast(),
             std::mem::size_of_val(&preference) as u32,
         )
-    } >= 0;
+    }
+    .is_ok();
     // Both branches write the attribute: a window that flips material at
     // runtime would otherwise keep whichever stroke it was last given.
     let color = dwm_border_color(rounded_corners);
@@ -142,7 +142,8 @@ fn set_dwm_shape(hwnd: HWND, rounded_corners: bool) -> bool {
             std::ptr::from_ref(&color).cast(),
             std::mem::size_of_val(&color) as u32,
         )
-    } >= 0;
+    }
+    .is_ok();
     corner_ok && border_ok
 }
 
@@ -156,15 +157,15 @@ pub(super) fn set_nc_rendering_policy<W: HasWindowHandle + ?Sized>(
     let policy = nc_rendering_policy(enabled);
     // SAFETY: `hwnd` belongs to the live window this call was handed, and the
     // attribute is read from a `u32` this frame owns.
-    let applied = unsafe {
+    unsafe {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_NCRENDERING_POLICY,
             std::ptr::from_ref(&policy).cast(),
             std::mem::size_of_val(&policy) as u32,
         )
-    };
-    applied >= 0
+    }
+    .is_ok()
 }
 
 pub(super) fn arm_frameless_guard<W: HasWindowHandle + ?Sized>(
@@ -194,9 +195,9 @@ pub(super) fn set_frameless_style<W: HasWindowHandle + ?Sized>(
         let next = client_chrome_style(current, frameless, resizable);
         if next != current {
             SetWindowLongPtrW(hwnd, GWL_STYLE, next);
-            SetWindowPos(
+            let _ = SetWindowPos(
                 hwnd,
-                std::ptr::null_mut(),
+                None,
                 0,
                 0,
                 0,
@@ -227,12 +228,13 @@ mod tests {
     use super::super::{FRAMELESS_STYLES, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME};
     use super::install_style_guard;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, RegisterClassW, STYLESTRUCT,
-        SendMessageW, WM_STYLECHANGING, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWL_STYLE, RegisterClassW, STYLESTRUCT, SendMessageW,
+        WINDOW_EX_STYLE, WM_STYLECHANGING, WNDCLASSW, WS_OVERLAPPEDWINDOW,
     };
+    use windows::core::PCWSTR;
 
     use crate::win32::wide;
 
@@ -259,15 +261,15 @@ mod tests {
         unsafe extern "system" fn other_subclass(
             hwnd: HWND,
             message: u32,
-            wparam: usize,
-            lparam: isize,
+            wparam: WPARAM,
+            lparam: LPARAM,
             _id: usize,
             _data: usize,
-        ) -> isize {
-            if message == WM_STYLECHANGING && lparam != 0 {
+        ) -> LRESULT {
+            if message == WM_STYLECHANGING && lparam.0 != 0 {
                 OBSERVED.fetch_add(1, Ordering::Relaxed);
                 // SAFETY: the sender owns this STYLESTRUCT for the call.
-                let style = unsafe { &*(lparam as *const STYLESTRUCT) };
+                let style = unsafe { &*(lparam.0 as *const STYLESTRUCT) };
                 OBSERVED_STYLE.store(style.styleNew as usize, Ordering::Relaxed);
             }
             // SAFETY: forwarding the message unchanged, as a subclass must.
@@ -276,12 +278,12 @@ mod tests {
 
         let class_name = wide("NanaStyleGuardFixture");
         let class = WNDCLASSW {
-            lpfnWndProc: Some(DefWindowProcW),
-            lpszClassName: class_name.as_ptr(),
+            lpfnWndProc: Some(crate::win32::def_window_proc),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
             // SAFETY: `WNDCLASSW` is a plain C struct of integers and pointers
             // whose all-zero state is the documented "unset" one; the fields
             // this fixture cares about are set above.
-            ..unsafe { std::mem::zeroed() }
+            ..Default::default()
         };
         // SAFETY: a plain class registration with a static name and DefWindowProcW.
         unsafe {
@@ -290,26 +292,26 @@ mod tests {
         // SAFETY: creating a hidden top-level window of the class just registered.
         let hwnd = unsafe {
             CreateWindowExW(
-                0,
-                class_name.as_ptr(),
-                wide("fixture").as_ptr(),
+                WINDOW_EX_STYLE(0),
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR(wide("fixture").as_ptr()),
                 WS_OVERLAPPEDWINDOW,
                 0,
                 0,
                 64,
                 64,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                None,
+                None,
+                None,
+                None,
             )
-        };
-        assert!(!hwnd.is_null(), "fixture window");
+        }
+        .expect("fixture window");
 
         // The other subclass is installed first, so the unified hook sits above
         // it and its `DefSubclassProc` is what has to reach it.
         // SAFETY: `hwnd` is the live fixture window.
-        assert!(unsafe { SetWindowSubclass(hwnd, Some(other_subclass), 1, 0) } != 0);
+        assert!(unsafe { SetWindowSubclass(hwnd, Some(other_subclass), 1, 0) }.as_bool());
         assert!(install_style_guard(hwnd, FRAMELESS_STYLES));
 
         let mut style = STYLESTRUCT {
@@ -321,8 +323,8 @@ mod tests {
             SendMessageW(
                 hwnd,
                 WM_STYLECHANGING,
-                GWL_STYLE as usize,
-                std::ptr::from_mut(&mut style) as isize,
+                Some(WPARAM(GWL_STYLE.0 as usize)),
+                Some(LPARAM(std::ptr::from_mut(&mut style) as isize)),
             );
         }
 
@@ -361,8 +363,8 @@ mod tests {
             SendMessageW(
                 hwnd,
                 WM_STYLECHANGING,
-                GWL_STYLE as usize,
-                std::ptr::from_mut(&mut opaque) as isize,
+                Some(WPARAM(GWL_STYLE.0 as usize)),
+                Some(LPARAM(std::ptr::from_mut(&mut opaque) as isize)),
             );
         }
         assert_eq!(OBSERVED.load(Ordering::Relaxed), 1);
@@ -375,7 +377,7 @@ mod tests {
         // SAFETY: destroying the window this test created; the unified hook
         // detaches itself on WM_NCDESTROY.
         unsafe {
-            DestroyWindow(hwnd);
+            let _ = DestroyWindow(hwnd);
         }
     }
 }

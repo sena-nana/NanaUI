@@ -4,6 +4,20 @@
 
 `DockedCallout` 是无头的策略：选哪个角、什么时候换角、什么时候缩成胶囊、遮罩什么时候不再出现、换步时卡片和信标从哪里滑过来。卡片的内容、节点、步骤与前进条件、每一步偏好哪个角、禁区从哪里来，以及滑动用的动效，都由应用提供。
 
+## 工作逻辑
+
+浮层的定位、层叠、关闭和焦点归还统一走 OverlayHost；应用只持有打开状态与业务内容。
+
+```mermaid
+flowchart LR
+  App["应用 open 状态"] --> Widget["DockedCallout"]
+  Widget --> Host["OverlayHost"]
+  Trigger["触发器 / 关闭请求"] --> Widget
+  Host --> Focus["模态栈与焦点归还"]
+  Host --> Scene["UiScene 文档顺序"]
+  Widget -->|"选择 / 关闭 / 动作"| App
+```
+
 ## 选角
 
 ```rust

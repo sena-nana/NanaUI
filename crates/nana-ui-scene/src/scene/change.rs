@@ -42,10 +42,9 @@
 //! delta's classification may depend on; a judgement that needs another
 //! field of a record's style needs a read added there first.
 //!
-//! Four of the reads are wider than a field, each because the comparison it
-//! stands for in `apply_delta` was: [`Read::same_style_but_opacity`] and
-//! [`Read::same_but_placement`] compare a whole style and a whole record,
-//! and [`Read::sticky_writing`] reads `dir` and `writing_mode` as the style
+//! Two of the reads are wider than a field, each because the comparison it
+//! stands for in `apply_delta` was: [`Read::same_but_placement`] compares a
+//! whole record, and [`Read::sticky_writing`] reads `dir` and `writing_mode` as the style
 //! writes them, where what a sticky box is placed by is the resolved writing
 //! context ([`Read::sticky_context`]). A value they see that no consumer
 //! reads sets a bit once more than it had to; none of them can leave a bit
@@ -73,7 +72,8 @@ bits! {
     PLACEMENT = 0;
     /// What places and projects the record's own primitives.
     OWN_PROJECTION = 1;
-    /// What the record hands whatever it holds, whether or not it holds
+    /// What the record hands whatever it holds (its box, its clip, the
+    /// branch its children hang from), whether or not it holds
     /// anything. In no row: it is read through [`Self::HANDS_DOWN`].
     HANDED = 2;
     /// The record holds something, and what that inherits changed: its own
@@ -193,6 +193,11 @@ impl ChangeSet {
         self.0 == 0
     }
 
+    /// Whether every bit of `other` is one of these.
+    pub(super) const fn covers(self, other: Self) -> bool {
+        other.0 & !self.0 == 0
+    }
+
     /// The bits a stage of the delta reports, rather than a pair of records.
     pub(super) const STAGES: Self = Self::PRIMITIVE_STRUCTURE
         .or(Self::SCROLL_PROJECTIVE)
@@ -301,7 +306,7 @@ mod read {
     /// else of the record's style.
     #[derive(Clone, Copy)]
     pub(in super::super) struct Read<'a> {
-        node: &'a KeptNode,
+        node: &'a SceneNodeMeta,
     }
 
     /// What the scene holds beside the two records, as a fact group may ask
@@ -380,15 +385,11 @@ mod read {
         }
     }
 
-    type Visual = Option<nana_ui_runtime::scene_contract::VisualParent>;
+    type Visual = Option<nana_ui_scene_ir::VisualParent>;
 
     impl<'a> Read<'a> {
-        pub(in super::super) fn of(node: &'a KeptNode) -> Self {
+        pub(in super::super) fn of(node: &'a SceneNodeMeta) -> Self {
             Self { node }
-        }
-
-        fn style(self) -> &'a nana_ui_core::LayoutStyle {
-            &self.node.source_style.layout
         }
 
         // The record beside its style.
@@ -439,7 +440,7 @@ mod read {
         }
 
         pub(in super::super) fn visual_parents(self) -> (Visual, Visual) {
-            (self.node.visual_parent, self.node.overlay_visual_parent)
+            (self.node.visual_parent(), self.node.overlay_visual_parent())
         }
 
         pub(in super::super) fn z_index(self) -> i32 {
@@ -447,22 +448,19 @@ mod read {
         }
 
         pub(in super::super) fn focused(self) -> bool {
-            self.node.focused
+            self.node.flags.contains(NodeMetaFlags::FOCUSED)
         }
 
         pub(in super::super) fn has_painter(self) -> bool {
-            self.node.custom_paint.is_some()
+            self.node.has_custom_paint()
         }
 
         /// Which kinds of primitive the record owns, beside a painter's.
         pub(in super::super) fn owns(self) -> [bool; 3] {
             [
-                self.node.custom_render.is_some(),
-                self.node.widget_paint.is_some(),
-                self.node
-                    .text
-                    .as_ref()
-                    .is_some_and(|text| !text.value.is_empty()),
+                self.node.flags.contains(NodeMetaFlags::HAS_CUSTOM_RENDER),
+                self.node.flags.contains(NodeMetaFlags::HAS_WIDGET_PAINT),
+                self.node.flags.contains(NodeMetaFlags::HAS_TEXT),
             ]
         }
 
@@ -486,10 +484,7 @@ mod read {
 
         /// What a sticky box resolves its edges against, to the bit.
         pub(in super::super) fn sticky_context(self) -> impl PartialEq + 'a {
-            (
-                self.node.style.font_size.to_bits(),
-                self.node.style.writing_context(),
-            )
+            (self.node.font_size.to_bits(), self.node.writing)
         }
 
         /// Whether the record stands where the runtime says it moved to,
@@ -520,48 +515,51 @@ mod read {
         /// Whether `self` is `other` in everything but where its box
         /// stands: the whole record, as `moved_in_place` compares it.
         pub(in super::super) fn same_but_placement(self, other: Self) -> bool {
-            self.node.eq_ignoring_placement(other.node)
+            self.node.children == other.node.children
+                && self.node.non_placement_hash == other.node.non_placement_hash
         }
 
         // The record's style.
 
         pub(in super::super) fn position(self) -> nana_ui_core::PositionSpec {
-            self.style().position
+            self.node.position
         }
 
         pub(in super::super) fn is_sticky(self) -> bool {
-            self.style().position == nana_ui_core::PositionSpec::Sticky
+            self.node.position == nana_ui_core::PositionSpec::Sticky
         }
 
         pub(in super::super) fn overflow(self) -> impl PartialEq + 'a {
-            (self.style().overflow_x, self.style().overflow_y)
+            self.node.overflow
         }
 
         /// Whether the record's own style clips: an overflow or a path.
         pub(in super::super) fn own_clip(self) -> bool {
-            let style = self.style();
-            style.overflow_x.clips() || style.overflow_y.clips() || style.paint.clip_path.is_some()
+            self.node.flags.contains(NodeMetaFlags::OWN_CLIP)
         }
 
         /// The transform as it is written, whole.
-        pub(in super::super) fn transforms(self) -> impl PartialEq + 'a {
-            &self.style().transforms
+        pub(in super::super) fn transforms(self) -> u128 {
+            self.node.transforms().map_or(0, |t| t.transforms_hash)
         }
 
         /// What of the written transform opens or closes a 3D context for
         /// what the record holds.
         pub(in super::super) fn perspective(self) -> impl PartialEq + 'a {
-            let transforms = &self.style().transforms;
-            (
-                self.style().fails_closed_3d_context(),
-                &transforms.css_perspective,
-                &transforms.perspective_origin,
-                &transforms.backface_visibility,
-            )
+            self.node.transforms().map(|t| {
+                (
+                    t.fails_closed_3d_context(),
+                    t.transforms.css_perspective.map(f32::to_bits),
+                    t.transforms.perspective_origin,
+                    t.transforms.backface_visibility,
+                )
+            })
         }
 
         pub(in super::super) fn has_perspective(self) -> bool {
-            self.style().transforms.css_perspective.is_some()
+            self.node
+                .transforms()
+                .is_some_and(|t| t.transforms.css_perspective.is_some())
         }
 
         /// The scene transform the record's style and box give, read either
@@ -570,21 +568,22 @@ mod read {
         /// border and padding a content-box pivot is inset by, the font size
         /// its lengths resolve against) is in here and nowhere else.
         pub(in super::super) fn scene_transforms(self) -> [AffineTransform; 2] {
-            [false, true].map(|blocks_3d| {
-                node_scene_transform(self.style(), self.node.layout, blocks_3d, None)
-            })
+            self.node
+                .transforms()
+                .map_or([AffineTransform::IDENTITY; 2], |t| t.scene_transforms)
         }
 
         /// [`Self::scene_transforms`] of a box turned about its content box,
         /// which is the box whose pivot its box does not say.
         pub(in super::super) fn content_box_turn(self) -> Option<[AffineTransform; 2]> {
-            let transforms = &self.style().transforms;
-            (!transforms.is_shared_default() && transforms.transform_box.uses_content_box())
+            self.node
+                .flags
+                .contains(NodeMetaFlags::CONTENT_BOX_TURN)
                 .then(|| self.scene_transforms())
         }
 
         pub(in super::super) fn opacity_bits(self) -> Option<u32> {
-            self.style().opacity.map(f32::to_bits)
+            self.node.source_opacity.map(f32::to_bits)
         }
 
         pub(in super::super) fn translucent(self) -> bool {
@@ -627,76 +626,50 @@ mod read {
 
         /// What of the record's paint style is in a paint-order key.
         pub(in super::super) fn paint_order(self) -> impl PartialEq + 'a {
-            let paint = &self.style().paint;
             (
-                paint.filter.filter(|filter| !filter.is_identity()),
-                paint.mix_blend,
-                nana_ui_runtime::scene_contract::forms_stacking_context(
-                    self.style(),
-                    self.node.z_index,
-                ),
+                self.node.group_meta().and_then(|g| g.own_surface_filter),
+                self.node.mix_blend,
+                self.node
+                    .flags
+                    .contains(NodeMetaFlags::FORMS_STACKING_CONTEXT),
             )
         }
 
         /// What a group draws its edge with.
-        pub(in super::super) fn group_style(self) -> impl PartialEq + 'a {
-            let style = self.style();
-            let paint = &style.paint;
-            (
-                (style.overflow_x, style.overflow_y),
-                style.border_radius.map(f32::to_bits),
-                style.border_width.map(f32::to_bits),
-                &style.border_sides,
-                &paint.border_radii,
-                &paint.filter,
-                &paint.wide_filter_blur,
-                &paint.mix_blend,
-                &paint.clip_path,
-                &paint.box_shadows,
-                &paint.scroll_edge_fade,
-            )
+        pub(in super::super) fn group_style(self) -> u128 {
+            self.node.group_style_hash
         }
 
         /// What places a sticky box that its box does not say.
-        pub(in super::super) fn sticky_edges(self) -> impl PartialEq + 'a {
-            let style = self.style();
-            (
-                (
-                    &style.offset_top,
-                    &style.offset_right,
-                    &style.offset_bottom,
-                    &style.offset_left,
-                ),
-                (
-                    &style.margin,
-                    &style.margin_top,
-                    &style.margin_right,
-                    &style.margin_bottom,
-                    &style.margin_left,
-                ),
-                &style.logical_edges,
-            )
+        pub(in super::super) fn sticky_edges(self) -> Option<u128> {
+            self.node.sticky_meta().map(|s| s.sticky_edges_hash)
         }
 
         /// What a sticky box's edges are resolved in, as its style writes
         /// it: wider than [`Self::sticky_context`], which is what resolving
         /// them reads.
         pub(in super::super) fn sticky_writing(self) -> impl PartialEq + 'a {
-            (
-                self.style().dir,
-                self.style().writing_mode,
-                self.node.style.font_size,
-            )
+            (self.node.writing, self.node.font_size.to_bits())
         }
 
-        /// Whether the two styles are the same but for their opacity: the
-        /// whole style, as `inherited_layout_changed` compares it.
-        pub(in super::super) fn same_style_but_opacity(self, other: Self) -> bool {
-            let (a, b) = (
-                &self.node.source_style.layout,
-                &other.node.source_style.layout,
-            );
-            Arc::ptr_eq(a, b) || a.eq_ignoring_opacity(b)
+        /// The clip the record's own style cuts what it holds to, beside
+        /// the box it is resolved in: which axes clip, the path, and the
+        /// corners a clip on both axes rounds. `None` if it cuts nothing,
+        /// whatever its corners are: a colour, a shadow or a radius of a box
+        /// that does not clip reaches nothing it holds.
+        pub(in super::super) fn handed_clip(self) -> impl PartialEq + 'a {
+            self.own_clip().then(|| {
+                (
+                    self.node.overflow,
+                    self.node.clip_meta().map(|clip| {
+                        (
+                            &clip.clip_path,
+                            clip.uniform_border_radius,
+                            clip.paint_border_radii,
+                        )
+                    }),
+                )
+            })
         }
     }
 }
@@ -819,7 +792,7 @@ impl ChangeSet {
         let focused = old.focused() != new.focused();
         let z_index = old.z_index() != new.z_index();
         let painter = old.has_painter() != new.has_painter();
-        let style = !old.same_style_but_opacity(new);
+        let clip = old.handed_clip() != new.handed_clip();
         let component_clip = old.component_clip() != new.component_clip();
         let fades = (old.edge_fade(), new.edge_fade());
         let sticky_dependents = context.sticky_dependents();
@@ -859,7 +832,7 @@ impl ChangeSet {
             || old.content_box_turn() != new.content_box_turn();
         set.when(Self::OWN_PROJECTION, own_projection);
 
-        let handed = layout || style || component_clip || visual || splits;
+        let handed = layout || clip || component_clip || visual || splits;
         set.when(Self::HANDED, handed);
         let hands_down = (old.holds() || new.holds()) && (own_projection || handed);
         set.when(Self::HANDS_DOWN, hands_down);
@@ -867,9 +840,8 @@ impl ChangeSet {
         // the only way one record's change reaches another's culling
         // bounds: where the chain starts, whether it closes a 3D context,
         // the box under a perspective, where a sticky box is put, and the
-        // transform itself. Everything else a style carries still hands
-        // down, because the clip chain paint reads is wider than this; it
-        // does not move a bound. Where the record stands is not part of it
+        // transform itself. A clip hands down too, because the clip chain
+        // paint reads is wider than this; it does not move a bound. Where the record stands is not part of it
         // either: what it holds is drawn at its own origin, and a box that
         // moved carries the bounds under it along.
         set.when(

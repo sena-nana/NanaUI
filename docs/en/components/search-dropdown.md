@@ -2,6 +2,19 @@
 
 `SearchDropdown` is a single-value field with a query. The query uses committed `TextInput` state, not a separate input field. You still supply the options; the control matches them against the query by substring.
 
+## How it works
+
+The control translates input into a stable value or action event. Whether to accept, persist, and write back a bound value is the application's decision.
+
+```mermaid
+flowchart LR
+  App["Application state"] -->|"value / model / enabled"| Widget["SearchDropdown"]
+  Input["Pointer / keyboard / IME"] -->|"input after hit testing"| Widget
+  Widget -->|"typed event"| Handler["Application handler"]
+  Handler -->|"write back state"| App
+  Widget -->|"node and drawing"| Frame["UiWorld → layout / hit testing / UiScene"]
+```
+
 ## Basic usage
 
 There is no `<SearchDropdown>` in the control table.
@@ -44,13 +57,17 @@ While the menu is open and the query is empty, the surface shows the placeholder
 
 ## Options
 
-An option is `SearchDropdownOption::new(value, label)`; `.hint` adds a line of supplementary text: in the menu it is drawn at the end of the row in the secondary color, and in the collapsed field it runs on the same line as the label. The value in the select event is the option's `value`.
+An option is `SearchDropdownOption::new(value, label)`. `.hint` adds supplementary text (drawn at the end of the menu row in the secondary color and inline in the collapsed field), `.icon(icon)` attaches a leading icon, `.disabled(true)` marks non-selectable rows, and `.keywords("alias1 alias2")` (`impl Into<Arc<str>>`) adds hidden search terms. The value in the select event is the option's `value`.
+
+`.hint_fill(role)` draws the hint as a tag: a filled pill of that color role at the end of the row, for a short word saying what the row is, such as "virtual" or "beta". Choosing a `.keep_open(true)` row leaves the menu open and `value` unchanged and only emits the select event, for switching list levels such as "More" and "Back"; the application changes `options` in response.
+
+The menu is as wide as the field by default. `.fit_options(true)` widens it to the widest row; with a custom trigger the button stays sized by its own content and only the menu grows.
 
 ## Query
 
 `.query(...)` initializes the query; `set_query` changes both the input state and highlights the first item. The query string follows the committed input; read the current value with `query_text()`.
 
-Matching is case-insensitive and looks at the label, the value, and `hint`. With an empty query all options are visible. `visible_indices` are the indices still visible under the current query.
+Matching is case-insensitive and looks at the label, the value, `hint`, and `keywords`. With an empty query all options are visible. `visible_indices` are the indices still visible under the current query, and `min_search_items(n)` hides the search box when there are fewer than `n` options.
 
 The filtering rule lives in the control. To use a different ordering or remote results, change `options`.
 
@@ -62,7 +79,7 @@ After a selection, the control writes `value` itself and closes the menu. While 
 
 ## Screen reader
 
-The open menu is a list box under the field, like [Select's screen reader support](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#读屏), but lists only options matched by the query: position and total count are computed over matching items, and options hidden by the query have no node. Options are identified by value, so option nodes that remain when the query changes stay the same. Activating an item from the screen reader selects the option that row shows.
+The open menu is a list box under the field, like [Select's screen reader support](/components/select#读屏), but lists only options matched by the query: position and total count are computed over matching items, and options hidden by the query have no node. Options are identified by value, so option nodes that remain when the query changes stay the same. Activating an item from the screen reader selects the option that row shows.
 
 ## Properties
 
@@ -71,7 +88,9 @@ The `value` of `SearchDropdown::new(value)` is the currently selected value and 
 | Property | Type | Description |
 | --- | --- | --- |
 | `value` | — | `SearchDropdown::new(value)`. Currently selected value, can be `None`. The control writes it after a selection |
-| Options | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`; `.hint` adds a line of supplementary text |
+| Options | `SearchDropdownOption` | `SearchDropdownOption::new(value, label)`, with optional `.hint`, `.hint_fill`, `.icon`, `.disabled`, `.keywords`, `.keep_open` |
+| `.min_search_items` | `usize` | Hides the built-in search input when fewer than `n` options are present (`search_enabled()` reports whether search is active) |
+| `.trigger(view)` / `trigger_content` | slot | Custom trigger display content when the menu is closed |
 | `.query(...)` | — | Initializes the query; `query_text()` reads the current value, which follows the committed `TextInput` |
 | `placeholder` | — | Field. While the menu is open and the query is empty, the surface shows the placeholder |
 | `size` | — | Field |
@@ -80,7 +99,7 @@ The `value` of `SearchDropdown::new(value)` is the currently selected value and 
 | `invalid` | — | Field |
 | `menu.opened` | — | Field |
 | `menu.highlighted` | — | Field. `set_query` moves the highlight to the first item; `close` clears the highlight when open |
-| `menu.scroll` | — | Field. The menu's scroll position; `set_query` returns the menu to the first match. For menu placement, scrolling, and scrollbar, see [Select's menu](https://github.com/sena-nana/NanaUI/blob/main/docs/components/select.md#菜单) |
+| `menu.scroll` | — | Field. The menu's scroll position; `set_query` returns the menu to the first match. For menu placement, scrolling, and scrollbar, see [Select's menu](/components/select#菜单) |
 
 ## Events
 
@@ -101,4 +120,4 @@ The event is `SearchDropdownEvent`: typing a query emits `Search`, selecting emi
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md)
+[Overview](/components/) · [Controls](/reference/components)

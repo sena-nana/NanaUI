@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use nana_mobile_host::{FrameDemand, MobileRenderer, MobileRuntime};
 use nana_mobile_probe::{PreviewUploader, Probe, ProbeState};
-use nana_ui::runtime::FrameworkError;
+use nana_ui_runtime::FrameworkError;
 
 use crate::host::{AndroidHostApp, Shell};
 

@@ -2,6 +2,19 @@
 
 `row()` is a horizontal `Stack`. Its template tag is `<Row>`. For vertical layout use `column()`; see [Column](column.md).
 
+## How it works
+
+The control declares content, size, and alignment constraints. Runtime solves boxes, and the single nana-text authority performs text layout.
+
+```mermaid
+flowchart LR
+  Content["Application content and layout properties"] --> Widget["Row"]
+  Widget --> World["UiWorld node"]
+  World --> Layout["Runtime layout / hit testing"]
+  Text["nana-text"] --> Layout
+  Layout --> Scene["UiScene"]
+```
+
 ## Basic usage
 
 It has no properties in the field table. Spacing is `.gap(…)`, in logical pixels, and accepts any `Px`: an integer or an `f32`.

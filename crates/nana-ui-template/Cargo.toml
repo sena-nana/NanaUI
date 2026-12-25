@@ -1,0 +1,33 @@
+[package]
+name = "nana-ui-template"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Runtime loader for code-free .vue templates: a checked template and style sheet rendered as NanaUI controls"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["template", "plugin", "vue", "gui", "nanaui"]
+categories = ["gui"]
+
+[lib]
+name = "nana_ui_template"
+path = "src/lib.rs"
+
+[dependencies]
+nana-ui-core.workspace = true
+nana-ui-css.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-widgets.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+nana-ui-core = { workspace = true, features = ["bundled-font-regular", "test-support"] }
+nana-ui-headless.workspace = true
+nana-ui-input.workspace = true
+nana-ui-runtime = { workspace = true, features = ["view-macro"] }
+
+[[example]]
+name = "template-benchmark"
+test = false

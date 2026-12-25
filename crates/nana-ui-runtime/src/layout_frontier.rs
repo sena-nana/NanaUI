@@ -34,40 +34,71 @@ struct DependencyLink {
 /// One node's links in insertion order. A repeated edge merges into the one
 /// held: past [`Adjacency::SCANNED`] links they are indexed by target, since
 /// scanning the list made a parent whose children all carry a link quadratic
-/// in its child count. Most nodes hold a link or two, and an index each cost
-/// a pass that moves a long run of siblings an allocation per sibling.
+/// in its child count. Most nodes hold a link or two — a parent edge and the
+/// next sibling — so those two live inline and only a longer list spills to
+/// the heap; the by-target index is built only when the list passes the
+/// scanned bound, keeping a small node free of both an allocation and a map.
 #[derive(Debug, Clone, Default)]
 struct Adjacency {
-    links: Vec<DependencyLink>,
-    by_target: NodeMap<usize>,
+    first: Option<DependencyLink>,
+    second: Option<DependencyLink>,
+    rest: Vec<DependencyLink>,
+    by_target: Option<Box<NodeMap<usize>>>,
 }
 
 impl Adjacency {
     /// Links looked through one by one before they are indexed.
     const SCANNED: usize = 8;
 
+    fn len(&self) -> usize {
+        usize::from(self.first.is_some()) + usize::from(self.second.is_some()) + self.rest.len()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &DependencyLink> {
+        self.first
+            .iter()
+            .chain(self.second.iter())
+            .chain(self.rest.iter())
+    }
+
+    fn get_mut(&mut self, index: usize) -> &mut DependencyLink {
+        match index {
+            0 => self.first.as_mut().expect("link 0 is present"),
+            1 => self.second.as_mut().expect("link 1 is present"),
+            _ => &mut self.rest[index - 2],
+        }
+    }
+
     fn add(&mut self, target: StableNodeId, footprint: LayoutDependencyFootprint) {
-        let held = if self.links.len() <= Self::SCANNED {
-            self.links.iter().position(|link| link.target == target)
+        let len = self.len();
+        let held = if let Some(by_target) = self.by_target.as_ref().filter(|_| len > Self::SCANNED)
+        {
+            by_target.get(&target).copied()
         } else {
-            self.by_target.get(&target).copied()
+            self.iter().position(|link| link.target == target)
         };
         if let Some(index) = held {
-            self.links[index].footprint = self.links[index].footprint.union(footprint);
+            let link = self.get_mut(index);
+            link.footprint = link.footprint.union(footprint);
             return;
         }
-        if self.links.len() == Self::SCANNED {
-            self.by_target = self
-                .links
+        if len == Self::SCANNED {
+            let by_target: NodeMap<usize> = self
                 .iter()
                 .enumerate()
                 .map(|(index, link)| (link.target, index))
                 .collect();
+            self.by_target = Some(Box::new(by_target));
         }
-        if self.links.len() >= Self::SCANNED {
-            self.by_target.insert(target, self.links.len());
+        if let Some(by_target) = self.by_target.as_mut().filter(|_| len >= Self::SCANNED) {
+            by_target.insert(target, len);
         }
-        self.links.push(DependencyLink { target, footprint });
+        let link = DependencyLink { target, footprint };
+        match len {
+            0 => self.first = Some(link),
+            1 => self.second = Some(link),
+            _ => self.rest.push(link),
+        }
     }
 }
 
@@ -161,23 +192,23 @@ impl LayoutDependencyGraph {
         self.isolated.insert(node);
     }
 
-    fn parents(&self, node: StableNodeId) -> &[DependencyLink] {
+    fn parents(&self, node: StableNodeId) -> impl Iterator<Item = &DependencyLink> {
         Self::links(&self.parents, node)
     }
 
-    fn children(&self, node: StableNodeId) -> &[DependencyLink] {
+    fn children(&self, node: StableNodeId) -> impl Iterator<Item = &DependencyLink> {
         Self::links(&self.children, node)
     }
 
-    fn contexts(&self, node: StableNodeId) -> &[DependencyLink] {
+    fn contexts(&self, node: StableNodeId) -> impl Iterator<Item = &DependencyLink> {
         Self::links(&self.contexts, node)
     }
 
-    fn links(adjacency: &NodeMap<Adjacency>, node: StableNodeId) -> &[DependencyLink] {
-        adjacency
-            .get(&node)
-            .map(|adjacency| adjacency.links.as_slice())
-            .unwrap_or(&[])
+    fn links(
+        adjacency: &NodeMap<Adjacency>,
+        node: StableNodeId,
+    ) -> impl Iterator<Item = &DependencyLink> {
+        adjacency.get(&node).into_iter().flat_map(Adjacency::iter)
     }
 
     fn is_isolated(&self, node: StableNodeId) -> bool {
@@ -203,10 +234,7 @@ impl LayoutDependencyGraph {
     }
 
     fn link_count(adjacency: &NodeMap<Adjacency>) -> usize {
-        adjacency
-            .values()
-            .map(|adjacency| adjacency.links.len())
-            .sum()
+        adjacency.values().map(Adjacency::len).sum()
     }
 
     fn add_link(
@@ -428,14 +456,23 @@ impl LayoutFrontier {
     where
         I: IntoIterator<Item = LayoutFrontierSeed>,
     {
+        let graph_edges = graph.edges();
         let mut frontier = Self {
-            graph_edges: graph.edges(),
+            graph_edges,
             scratch_entries: graph.scratch_entries(),
             constraint: graph.constraint,
             ..Self::default()
         };
         let mut pending = VecDeque::new();
         let seeds = seeds.into_iter().collect::<Vec<_>>();
+        // Every entry is a seed or the target of one graph link. A component
+        // with links has at most one more node than its edges, and every
+        // component the walk reaches contains a seed; isolated seeds count
+        // directly. This bounds the entries without reserving the flag sets,
+        // which can be sparse.
+        frontier
+            .entries
+            .reserve(graph_edges.saturating_add(seeds.len()));
         // An isolation boundary stops metrics exported by descendants, but a
         // seed on the isolated box itself (for example, a fixed island whose
         // own size changed) still has to reach its parent's placement. Keep
@@ -456,12 +493,7 @@ impl LayoutFrontier {
                 frontier.local_subtree_fallbacks =
                     frontier.local_subtree_fallbacks.saturating_add(1);
             }
-            let existed = frontier.entries.contains_key(&seed.node);
-            let changed = frontier.insert_entry(seed.node, seed.invalidation);
-            if let Some(entry) = frontier.entries.get_mut(&seed.node) {
-                entry.seed = true;
-            }
-            frontier.refresh_sets(seed.node);
+            let (existed, changed) = frontier.insert_and_merge(seed.node, seed.invalidation, true);
             if existed {
                 frontier.seed_merges = frontier.seed_merges.saturating_add(1);
             }
@@ -569,12 +601,11 @@ impl LayoutFrontier {
                     {
                         parent_invalidation.kind = InvalidationKind::PLACEMENT;
                     }
-                    let existed = frontier.entries.contains_key(&link.target);
-                    let changed = frontier.insert_entry(link.target, parent_invalidation);
+                    let (existed, changed) =
+                        frontier.insert_and_merge(link.target, parent_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
-                    frontier.refresh_sets(link.target);
                     if changed && !graph.is_isolated(link.target) {
                         pending.push_back((link.target, parent_invalidation));
                     } else {
@@ -617,12 +648,11 @@ impl LayoutFrontier {
                             .kind
                             .union(InvalidationKind::WRITING_CONTEXT);
                     }
-                    let existed = frontier.entries.contains_key(&link.target);
-                    let changed = frontier.insert_entry(link.target, child_invalidation);
+                    let (existed, changed) =
+                        frontier.insert_and_merge(link.target, child_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
-                    frontier.refresh_sets(link.target);
                     if changed {
                         pending.push_back((link.target, child_invalidation));
                     } else {
@@ -655,12 +685,11 @@ impl LayoutFrontier {
                     if !follow_all {
                         context_invalidation.affected_axes = carried;
                     }
-                    let existed = frontier.entries.contains_key(&link.target);
-                    let changed = frontier.insert_entry(link.target, context_invalidation);
+                    let (existed, changed) =
+                        frontier.insert_and_merge(link.target, context_invalidation, false);
                     if existed {
                         frontier.seed_merges = frontier.seed_merges.saturating_add(1);
                     }
-                    frontier.refresh_sets(link.target);
                     if changed {
                         pending.push_back((link.target, context_invalidation));
                     } else {
@@ -670,32 +699,80 @@ impl LayoutFrontier {
                 }
             }
         }
+        frontier.rebuild_sets();
         frontier
     }
 
-    fn insert_entry(&mut self, node: StableNodeId, invalidation: LayoutInvalidation) -> bool {
-        self.entries.entry(node).or_default().merge(invalidation)
+    /// Merge `invalidation` into `node`'s entry, mark whether a mutation
+    /// queued it, and answer whether its merged flags changed. The flag sets
+    /// are projections of `entries`, built once after the walk.
+    fn insert_and_merge(
+        &mut self,
+        node: StableNodeId,
+        invalidation: LayoutInvalidation,
+        seed: bool,
+    ) -> (bool, bool) {
+        match self.entries.entry(node) {
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let entry = slot.get_mut();
+                let changed = entry.merge(invalidation);
+                entry.seed |= seed;
+                (true, changed)
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let mut entry = FrontierEntry::default();
+                let changed = entry.merge(invalidation);
+                entry.seed = seed;
+                slot.insert(entry);
+                (false, changed)
+            }
+        }
     }
 
-    fn refresh_sets(&mut self, node: StableNodeId) {
-        let Some(entry) = self.entries.get(&node).copied() else {
-            return;
-        };
-        self.all.insert(node);
-        if entry.measure {
-            self.measure.insert(node);
+    /// Materialize the read-side flag sets once from the completed entry
+    /// table. Counting first gives each set its exact capacity, avoiding
+    /// provisional growth and repeated inserts when edges merge on one node.
+    fn rebuild_sets(&mut self) {
+        let mut measure = 0;
+        let mut placement = 0;
+        let mut contexts = 0;
+        let mut writing = 0;
+        let mut scroll = 0;
+        for entry in self.entries.values() {
+            measure += usize::from(entry.measure);
+            placement += usize::from(entry.placement);
+            contexts += usize::from(entry.context);
+            writing += usize::from(entry.writing);
+            scroll += usize::from(entry.scroll);
         }
-        if entry.placement {
-            self.placement.insert(node);
-        }
-        if entry.context {
-            self.contexts.insert(node);
-        }
-        if entry.writing {
-            self.writing.insert(node);
-        }
-        if entry.scroll {
-            self.scroll.insert(node);
+
+        self.all =
+            NodeSet::with_capacity_and_hasher(self.entries.len(), crate::BuildIdHasher::default());
+        self.measure = NodeSet::with_capacity_and_hasher(measure, crate::BuildIdHasher::default());
+        self.placement =
+            NodeSet::with_capacity_and_hasher(placement, crate::BuildIdHasher::default());
+        self.contexts =
+            NodeSet::with_capacity_and_hasher(contexts, crate::BuildIdHasher::default());
+        self.writing = NodeSet::with_capacity_and_hasher(writing, crate::BuildIdHasher::default());
+        self.scroll = NodeSet::with_capacity_and_hasher(scroll, crate::BuildIdHasher::default());
+
+        for (&node, entry) in &self.entries {
+            self.all.insert(node);
+            if entry.measure {
+                self.measure.insert(node);
+            }
+            if entry.placement {
+                self.placement.insert(node);
+            }
+            if entry.context {
+                self.contexts.insert(node);
+            }
+            if entry.writing {
+                self.writing.insert(node);
+            }
+            if entry.scroll {
+                self.scroll.insert(node);
+            }
         }
     }
 
@@ -802,13 +879,13 @@ mod tests {
                 for target in 0..count {
                     links.add(node(target), footprint);
                 }
-                assert_eq!(links.links.len(), count, "{count} links");
+                assert_eq!(links.len(), count, "{count} links");
             }
             for target in (0..count).rev() {
                 links.add(node(target), inline);
             }
-            assert_eq!(links.links.len(), count, "{count} links");
-            for (index, link) in links.links.iter().enumerate() {
+            assert_eq!(links.len(), count, "{count} links");
+            for (index, link) in links.iter().enumerate() {
                 assert_eq!(link.target, node(index), "{count} links");
                 assert_eq!(link.footprint, inline.union(block), "{count} links");
             }

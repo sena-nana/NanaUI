@@ -2,6 +2,20 @@
 
 `StatusBar` is a horizontal bar below the content. It announces status as a live status, so assistive technology hears changes before focus moves there. An ordinary layout box cannot express this role.
 
+## How it works
+
+The shell provides structure, splitters, docking, and window-chrome requests. The application mounts region content, and a logical model owns geometry.
+
+```mermaid
+flowchart LR
+  Model["Application navigation / region model"] --> Widget["StatusBar"]
+  App["Application region content"] --> Widget
+  Input["Pointer, keyboard, clock"] --> Controller["Controller → mutation"] --> Model
+  Widget --> World["UiWorld node"]
+  World --> Layout["Layout / hit testing / UiScene"]
+  Widget -->|"window or persistence request"| Host["Host"]
+```
+
 ## Basic usage
 
 `StatusBar::new()` paints a surface by default, with a hairline border along the top edge facing the content. There is no `<StatusBar>` in the control table. There is no assembly function; you put readings such as branch, caret position and encoding into child nodes.
@@ -65,4 +79,4 @@ The role is `Status`; when the text changes, assistive technology can hear it wh
 
 ## See also
 
-[Overview](https://github.com/sena-nana/NanaUI/blob/main/docs/components/index.md) · [Controls](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/components.md) · [Workspace](https://github.com/sena-nana/NanaUI/blob/main/docs/reference/workspace.md)
+[Overview](/components/) · [Controls](/reference/components) · [Workspace](/reference/workspace)

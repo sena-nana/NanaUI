@@ -78,7 +78,12 @@ fn placements(world: &UiWorld) -> Vec<LayoutPlacement> {
             layout.height += 9.0;
             down += 9.0;
         }
-        placements.push(LayoutPlacement { id, layout, frame });
+        placements.push(LayoutPlacement {
+            id,
+            layout,
+            frame,
+            origin_only: false,
+        });
     }
     let id = node(PARENT);
     let mut layout = world.local_layout_box(id).unwrap();
@@ -87,6 +92,7 @@ fn placements(world: &UiWorld) -> Vec<LayoutPlacement> {
         id,
         layout,
         frame: world.layout_frame(id).unwrap(),
+        origin_only: false,
     });
     placements
 }
