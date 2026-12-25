@@ -892,6 +892,35 @@ fn focus_first_in_focuses_the_first_stop_of_a_view_as_it_mounts() {
 }
 
 #[test]
+fn a_checkbox_without_text_still_says_what_it_marks() {
+    let (mut cx, _, parent) = setup();
+    let named = signal(None::<std::sync::Arc<str>>);
+    let view = cx
+        .mount_view(parent, move || {
+            column().children((
+                checkbox("可见文字").accessible_name(named).key("both"),
+                checkbox("")
+                    .accessible_name(Some(std::sync::Arc::from("选中「塞拉」")))
+                    .key("bare"),
+            ))
+        })
+        .unwrap();
+    let root = view.roots()[0];
+    let spoken = |cx: &AppContext, key| {
+        let id = node::<Checkbox>(cx, root, key).stable_id();
+        cx.world().accessible_label_arc(id)
+    };
+    assert_eq!(spoken(&cx, "both").as_deref(), Some("可见文字"));
+    assert_eq!(spoken(&cx, "bare").as_deref(), Some("选中「塞拉」"));
+    let bare = node::<Checkbox>(&cx, root, "bare").stable_id();
+    assert_eq!(cx.world().text(bare), Some(""), "the name is never drawn");
+
+    named.set(Some("另一个名称".into()));
+    cx.flush_reactive().unwrap();
+    assert_eq!(spoken(&cx, "both").as_deref(), Some("另一个名称"));
+}
+
+#[test]
 fn table_controls_bind_their_fields_and_model_both_ways() {
     use crate::{Select, SelectChanged, SelectOption, Switch, ToggleChanged};
     let (mut cx, _, parent) = setup();

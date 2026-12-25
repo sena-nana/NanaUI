@@ -1,6 +1,6 @@
 # Checkbox
 
-`checkbox(label)` 创建一个复选框。`label` 既是构造参数，也是可访问名称。模板里的标签是 `<Checkbox>`。
+`checkbox(label)` 创建一个复选框。`label` 是构造参数，没有另写 `accessible_name` 时也是可访问名称。模板里的标签是 `<Checkbox>`。
 
 ## 工作逻辑
 
@@ -61,9 +61,9 @@ checkbox("完成").disabled(locked).model(done)
 
 ## 无障碍
 
-无障碍角色是 Checkbox，名字是 `label`。
+无障碍角色是 Checkbox，名字默认是 `label`。
 
-可见文字和可访问名是同一个 `label`。
+勾选框旁边已经有内容、不该再画一遍文字时，`label` 留空，用 `accessible_name` 说明它勾选的是什么。它只读给辅助技术，不绘制，也不占宽度；`None` 或空字符串时仍读 `label`。
 
 ## 布局
 
@@ -77,11 +77,12 @@ checkbox("完成").disabled(locked).model(done)
 
 ## 属性
 
-字段是 `label: String`、`checked: bool`、`disabled: bool`。事件是 `on_change`，类型为 `ToggleChanged`。处理器接收 `&ToggleChanged`。`model` 绑定 `checked`。
+字段是 `label: String`、`accessible_name: Option<Arc<str>>`、`checked: bool`、`disabled: bool`。事件是 `on_change`，类型为 `ToggleChanged`。处理器接收 `&ToggleChanged`。`model` 绑定 `checked`。
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
-| `label` | `String` | 构造参数，也是可访问名称。子文本写入同一字段。可见文字和可访问名是同一个 `label` |
+| `label` | `String` | 构造参数，默认也是可访问名称。子文本写入同一字段 |
+| `accessible_name` | `Option<Arc<str>>` | 代替 `label` 读出的名称，不绘制。用于没有可见文字的勾选框 |
 | `checked` | `bool` | `model` 绑定这一字段。可以是常量、信号或闭包。只绑 `.checked(done)` 时，信号负责显示，用户拨动不改信号 |
 | `disabled` | `bool` | 为真时不接收指针，也不可聚焦。可以是常量、信号或闭包 |
 | `indeterminate` | — | 在组件 `Checkbox` 上，不在字段表里。绘制和无障碍都优先于 `checked`。父级下面只选中了一部分时用它，不要用 `checked` 假装半选 |
