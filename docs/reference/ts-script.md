@@ -2,7 +2,7 @@
 
 让 `.vue` 文件可以写 `<script setup lang="ts">`，改完立即看到结果，同时不让这层接口成为以后更新框架的负担。
 
-**状态。** 已有原型：`nana-ui-script`、`nana-ui-script-build` 和示例 `examples/ts-script`。它不发布，API 可能变化。[验收结果](#验收结果)是 2026-12-25 的实测，[尚缺的部分](#尚缺的部分)列出还不能用的写法。
+**状态。** 已有原型：`nana-ui-script`、`nana-ui-script-build` 和示例 `examples/ts-script`。它不发布，API 可能变化。[验收结果](#验收结果)是 2026-12-25 的实测，[能写什么](/reference/ts-script-templates)列出可用的模板写法、属性和 Web API。
 
 ## 目标与硬约束
 
@@ -52,8 +52,9 @@ Foo.vue
 
 - `v-if` 和 `v-for` 由 Rust 决定何时建分支或行，再向 JS `open`。虚拟列表因此只为建出来的行执行 JS。
 - JS 从不直接调用 Rust。`commit`、`call`、计时器和 `console` 都先放进发件箱，Rust 在每次调用后排空微任务，再一并取走，然后走现有的 `flush_reactive`。
-- 原型另有几个与控件无关的入口：`mounted`（组件已进树，触发 `onMounted`）、`timer`，以及热重载用的 `detach`、`snapshot` 和 `resume`。
-- 模板 `ref` 给 JS 的是不透明句柄（原型未实现），能调用的命令（如 `focus()`）登记在控件表里，不逐个手写。
+- 原型另有几个操作，都与控件无关。Rust 会调用 `mounted`（触发 `onMounted`）、`ticked`（改动已进树，对应 `nextTick`）、`timer`，以及热重载用的 `detach`、`snapshot`、`resume` 和 `structure`。发件箱还接受计时器、日志、`fetch` 及其取消，和对模板 `ref` 的命令。
+- 模板 `ref` 给 JS 的是不透明句柄，即两个编号。它的五个命令（如 `focus()`）对任何元素都一样。
+- Vue 的内置组件也这样分工：等不等、留不留、接不接住错误由 JS 决定（`js/builtin`）；放置、播放和隐藏用框架自己的 `suspense`、`teleport`、`dynamic` 和 `Transition`。发布版只链接模板用到的。
 - 滚动、动画、布局和绘制不调用 JS。
 
 协议里没有控件、样式或布局的概念，所以框架这些部分的改动不会到达这里。
@@ -68,105 +69,13 @@ Foo.vue
 | 新的属性类型 | 写一次值转换，或标记为不对脚本开放 |
 | 布局、绘制、动画、GPU | 无 |
 | 控件改名或删除属性 | 无；使用处在模板编译时报错 |
-| 表外的能力（Dock、Workspace 等） | 默认不开放；需要时由应用用 Rust [包成组件](#在模板里用-rust-组件)再登记 |
+| 表外的能力（Dock、Workspace 等） | 默认不开放；需要时由应用用 Rust [包成组件](/reference/ts-script-templates#在模板里用-rust-组件)再登记 |
 
-原型里，`kind="ghost"` 这类枚举在 `bind.rs` 列一行可选值；新增枚举成员时，漏改会编译失败。
+枚举的可选值、对象的字段和事件的数据，都只在 `nana-ui-view-schema` 声明一次，转换代码和 `.d.ts` 由它生成；枚举成员或字段漏写会编译失败。
 
-负担不是零：表里约有 65 种属性类型，其中布尔、字符串和数字占属性总数的约四分之三，图标、`SelectOption`、树节点这类要各写一次转换（树节点还没写）。
+负担不是零：表里约有 65 种属性类型，其中布尔、字符串和数字占属性总数的约四分之三，图标、`SelectOption`、树节点这类要各声明一次。
 
 事件名也按规则生成：`Activate` 在 TS 方言里统一叫 `click`，不逐个控件写别名。
-
-### 图标按名字写
-
-```vue
-<Icon icon="search" />
-<IconButton :icon="open ? 'chevron-down' : 'chevron-right'" label="展开" @click="open = !open" />
-```
-
-```rust
-use nana_ui::icons_tabler;
-
-Script::builder(ui::BUNDLE, ui::CONTROLS).icon("heart", icons_tabler::HEART)
-```
-
-- 框架自带的界面图标（`search`、`settings`、`chevron-right` 等）直接写名字，规则与 `Icon::parse_name` 相同。它们的名字表本来就在每个应用里，不增加体积。
-- 其他图标由应用用 `icon(名字, 图标)` 登记。上例的 `icons_tabler` 需要打开 `nana-ui` 的 `icons-tabler`。只有登记过的会被链接，不会带入整个 Tabler 目录。同一线程的脚本共用这些名字。
-- 名字可以由脚本算出来，所以**写错名字要到运行时才报错**：消息带文件、行列和写错的名字，图标保持原样。
-
-### 在模板里用 Rust 组件
-
-带 `#[component]` 的函数可以直接当标签用。`build.rs` 里写明文件和它的模块路径即可，不需要逐个登记：
-
-```rust
-// src/widgets.rs
-#[component]
-pub fn score_card(
-    player: impl IntoProp<Player>,
-    #[prop(default = "分".to_owned())] unit: String,
-    on_pick: impl Fn(Player) + Send + 'static,
-    header: impl IntoView,
-    children: impl IntoView,
-) -> impl IntoView { /* … */ }
-```
-
-```rust
-// build.rs
-nana_ui_script_build::Bindings::new("dist")
-    .components("src/widgets.rs", "crate::widgets")
-    .build()
-```
-
-```vue
-<ScoreCard :player="player" @pick="picked = $event.name">
-  <template #header><Text>本局</Text></template>
-  <Text>{{ picked }}</Text>
-</ScoreCard>
-```
-
-生成器读函数签名，规则与 [`view!` 的组件](/reference/reactive-view#组件属性)一致：
-
-| 参数 | 模板里的写法 |
-| --- | --- |
-| `impl IntoProp<T>` | 属性。值变了，组件原地更新 |
-| 普通类型 `T`、`impl Into<String>` | 属性。值变了，**组件重建**，内部状态丢失 |
-| `on_pick: impl Fn()`、`impl Fn(T)` | `@pick`，`$event` 是那个值 |
-| `impl IntoView`、`AnyView` | `children` 是默认插槽，其他是具名插槽；不写就是空 |
-| `model_value` 加 `on_update_model_value` | `v-model` |
-
-- 有 `#[prop(default)]` 的参数和 `Option<T>` 可以不写。`undefined` 和 `null` 都算没写。
-- 必填属性漏写、名字写错、没有的事件或插槽，都在编译时报错并给出行列。`controls.d.ts` 里也有这些组件，供 Volar 检查；应用自己的类型在那里是 `any`。
-- 应用自己的类型实现 `FromScript` 就能作属性，实现 `Into<Value>` 就能作事件的值。运行时的值不符合类型时会报错；已经显示的 `impl IntoProp<T>` 属性保持上一个有效值。
-- 脚本给不了的参数（`Signal`、`&'static str`、有返回值的闭包）会在使用处报错，并说明改法。
-- 只读取文件顶层的非私有函数。组件不能与内置控件重名。
-- 发布版只绑定模板用到的组件。debug 版绑定整个文件，所以里面每个组件的类型都要有转换；新写的 Rust 组件要重新编译才能用。
-- Rust 组件的标签上不能写 `class`、`style` 和 `v-show`，插槽也不能向模板传值。
-
-`examples/ts-script/src/widgets.rs` 和 `tests/ui/Widgets.vue` 是可以运行的例子。
-
-### `:style` 与事件修饰符
-
-```vue
-<Row class="bar" style="height: 8px" :style="{ width: percent + '%', opacity: dim ? 0.4 : 1 }" />
-<Text :style="[base, wide && { maxWidth: `calc(100% - ${gap}px)` }]">标题</Text>
-<Button @click.ctrl="openInNewTab" @click.exact="open">打开</Button>
-```
-
-对象、数组、字符串和脚本里的 `computed` 都可以，属性名用驼峰或连字符。
-
-- 层叠与 CSS 相同：`:style` 盖过类和 `style="…"`，`undefined`、`null`、`false` 和空串表示不设，回到类里的值。类里的 `transition` 对它同样有效。
-- 算出来的值可以是数字、长度（`px`、`%`、`em`、`rem`、视口单位、`calc(50% + 4px)`）、`#rgb` / `rgb()` / `hsl()` 颜色和 2D `transform`。长度属性给纯数字时按 `px` 算，这一点比浏览器宽松。
-- 其他值要**整个**写成字符串字面量，在模板或应用自己的脚本里都行，如 `'flex-end'`、`'1px solid red'`、`'var(--nana-accent)'`。运行时拼出来的 `` `1px solid ${color}` `` 不行，改用 `borderColor`。
-- 模板里写明的属性名和字面量有错，构建时报错并给出行列。算出来的值有错要到运行时才报，该属性退回类里的值。来自服务器的属性名或关键字也属于这种情况，应先在脚本里写成对照表。
-- `transition`、`animation` 和自定义属性 `--x` 只能写在 `<style>` 里。
-
-| 修饰符 | 行为 |
-| --- | --- |
-| `.once` | 同 Vue。也能用在组件自己发出的事件上 |
-| `.ctrl`、`.shift`、`.alt`、`.meta`、`.exact` | 看事件发生时按住的键，对所有控件事件有效 |
-| `.stop`、`.self` | 可以写，没有作用：事件只到最里层接收它的控件，本来就不冒泡 |
-| `.prevent`、`.capture`、`.passive`、鼠标键、`.enter` 等按键名 | 编译错误，并说明原因。输入框里的回车是 `@submit` |
-
-脚本层没有写 CSS 属性表。构建时用探测值让 CSS 引擎编译每个用到的属性，再把结果里的探测值换成变量；换第二个值验证不一致就不生成。所以引擎新增的属性不用在这里登记，发布版也只有用到的属性。运行时合成用的 `El::css_with` 是普通的公开接口，与 JS 无关。
 
 ## 约束 1：裁剪
 
@@ -183,6 +92,7 @@ match tag {
 }
 ```
 
+- 经 `v-bind="对象"` 或父组件到达控件的属性，按脚本和模板里出现的名字收集；debug 版遇到发布版不会有的名字会警告。
 - 没写到的控件和属性不被引用，链接器照常裁掉。
 - `<component :is>` 可以在 import 进来的组件之间切换。用运行时字符串指定内置控件是编译错误，因为它会迫使所有控件都被链接。
 - 全量表只存在于 debug 构建，由 `nana-ui-script-build` 按 `PROFILE` 决定。
@@ -192,8 +102,8 @@ match tag {
 ## 约束 2：不影响原本能力
 
 - 叶子 crate `nana-ui-script` 和它的构建期部分 `nana-ui-script-build`，任何框架 crate 都不能依赖。删掉它，其余代码照常编译。
-- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口（[`:style`](#style-与事件修饰符) 用的 `El::css_with` 也是），唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
-- Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图，TS 模板里也可以[用 Rust 组件](#在模板里用-rust-组件)。后者依赖 `#[component]` 生成的隐藏名字，由示例的测试守住。
+- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口（[`:style`](/reference/ts-script-templates#style-与事件修饰符) 用的 `El::css_with` 也是），唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
+- Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图，TS 模板里也可以[用 Rust 组件](/reference/ts-script-templates#在模板里用-rust-组件)。后者依赖 `#[component]` 生成的隐藏名字，由示例的测试守住。
 - 脚本抛错只影响对应组件；超过执行时限会被引擎中断，Rust 界面继续运行。
 - 发布版不运行 CSS 引擎：样式在构建时编译成数据。「只有 `nana-ui-template` 在发布的应用里运行 `nana-ui-css`」这条合同不变。
 
@@ -230,9 +140,9 @@ onMounted(() => todos.load(props.userId))
 | `import … from 'vue'` | 就是上面这个包，只有 `createApp().mount()` 换成交给 Rust 挂载 |
 | `<script setup>` 宏 | 官方 `@vue/compiler-sfc`，不仿写 |
 | 类型 | 构建时去掉类型；检查交给 `vue-tsc` 和 Volar，控件类型来自生成的 `.d.ts` |
-| 异步与 Web API | `Promise`、`setTimeout`、`setInterval`、`console` 已有；`fetch`、`AbortController`、`URL` 未实现。计划让 `fetch` 走宿主的 [`FetchPolicy`](/guide/scaling/fetch) |
+| 异步与 Web API | 计时器、`console`、`URL`、`AbortController`，以及走宿主 `FetchPolicy` 的 `fetch`；见 [Web API](/reference/ts-script-templates#web-api) |
 | 生态 | 不碰 DOM 的 npm 包可用，Pinia 是必须通过的用例 |
-| 报错 | 模板错误带 `.vue` 的行列。脚本的 source map 未实现 |
+| 报错 | 模板错误带 `.vue` 的行列。脚本错误经 source map 也带行列 |
 
 原先担心要手写一层 `vue`，原型证明不需要：组件实例通过 Vue 自己导出的 `ssrUtils` 创建。它不是稳定 API，升级 Vue 时由示例的测试把关。
 
@@ -369,16 +279,3 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 - 热重载分两段。只算重载到布局完成，改模板 13.6 ms，改脚本 54.0 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，改样式约 0.1 秒，含编译和 50 ms 轮询，不含随后的一帧。
 
 **结论：继续用 QuickJS。** 表里的交互都在 60 Hz 的一帧（16.7 ms）以内。最重的是过滤 1,000 项，约为 Rust 的 2.8 倍；这类列表更大时应改用 `shallowRef`，或在 Rust 里过滤。
-
-### 尚缺的部分
-
-遇到不支持的模板写法，编译时会报错并给出行列，表中注明的除外。
-
-| 类别 | 不支持的写法 |
-| --- | --- |
-| 控件 | 值是树节点、面包屑等 Rust 类型的属性 |
-| 模板 | 控件上的 `ref`、`v-model` 的修饰符、写在组件标签上的 `class` / `style`、自定义指令 |
-| 内置组件 | `KeepAlive`、`Teleport`、`Transition`、`Suspense` |
-| 组件 | 用 `app.component()` 全局注册的组件；Rust 组件的作用域插槽 |
-| Web API | `fetch`、`URL`、`AbortController`（运行时才报错） |
-| 开发 | 脚本的 source map |

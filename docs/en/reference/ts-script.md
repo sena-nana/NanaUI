@@ -2,7 +2,7 @@
 
 Let a `.vue` file hold `<script setup lang="ts">` and show an edit at once, without the interface between the two becoming a cost for every later change to the framework.
 
-**Status.** There is a prototype: `nana-ui-script`, `nana-ui-script-build` and the example `examples/ts-script`. It is not published and its API may change. The [results](#results) were measured on 2026-12-25; [what is missing](#what-is-missing) lists what cannot be written yet.
+**Status.** There is a prototype: `nana-ui-script`, `nana-ui-script-build` and the example `examples/ts-script`. It is not published and its API may change. The [results](#results) were measured on 2026-12-25; [what can be written](/reference/ts-script-templates) lists the template forms, attributes and web APIs.
 
 ## Goals and hard constraints
 
@@ -52,8 +52,9 @@ Every binding in a template has a numbered slot, which is a `Signal` in Rust. Th
 
 - Rust decides when `v-if` and `v-for` build a branch or row, and then calls `open`. A virtual list therefore runs JavaScript only for the rows it builds.
 - JavaScript never calls Rust directly. `commit`, `call`, timers and `console` go into an outbox. After each call Rust drains the microtasks, takes the outbox, and then runs the existing `flush_reactive`.
-- The prototype has a few more entries, none about controls: `mounted` (the component is in the tree; runs `onMounted`), `timer`, and `detach`, `snapshot` and `resume` for hot reload.
-- A template `ref` gives JavaScript an opaque handle (not in the prototype). The commands it takes, such as `focus()`, are listed in the control table rather than written per control.
+- The prototype has a few more operations, none about controls. Rust calls `mounted` (runs `onMounted`), `ticked` (what changed is in the tree; `nextTick`) and `timer`, and for hot reload `detach`, `snapshot`, `resume` and `structure`. The outbox also takes timers, log lines, `fetch` and its cancellation, and commands for a template `ref`.
+- A template `ref` gives JavaScript an opaque handle: two numbers. The five commands it takes, such as `focus()`, act on any element.
+- Vue's built-in components are split the same way: whether to wait, keep or catch is JavaScript (`js/builtin`), and placing, playing and hiding use the framework's own `suspense`, `teleport`, `dynamic` and `Transition`. A release links those its templates use.
 - Scrolling, animation, layout and painting never call JavaScript.
 
 The protocol has no notion of a control, a style or a layout, so changes to those parts of the framework do not reach it.
@@ -68,105 +69,13 @@ The protocol has no notion of a control, a style or a layout, so changes to thos
 | A new attribute type | One value conversion, or a mark that scripts cannot use it |
 | Layout, painting, animation, GPU | None |
 | A control renamed or an attribute removed | None; each use fails when its template is compiled |
-| Things outside the table (Dock, Workspace, …) | Closed by default; an application wraps what it needs in a [Rust component](#rust-components-in-templates) and registers that |
+| Things outside the table (Dock, Workspace, …) | Closed by default; an application wraps what it needs in a [Rust component](/reference/ts-script-templates#rust-components-in-templates) and registers that |
 
-In the prototype, an enum such as `kind="ghost"` has one line of words in `bind.rs`; a new variant that is left out there fails to compile.
+The words of enums, the fields of objects and the payloads of events are each declared once, in `nana-ui-view-schema`. The conversion and the `.d.ts` are made from that; a variant or field that is left out fails to compile.
 
-The cost is not zero. The table has about 65 attribute types. Booleans, text and numbers make up about three quarters of all attributes; icons, `SelectOption`, tree nodes and the like need one conversion each (tree nodes have none yet).
+The cost is not zero. The table has about 65 attribute types. Booleans, text and numbers make up about three quarters of all attributes; icons, `SelectOption`, tree nodes and the like need one declaration each.
 
 Event names follow a rule too: `Activate` is `click` in the TS dialect everywhere, with no alias written per control.
-
-### Icons go by name
-
-```vue
-<Icon icon="search" />
-<IconButton :icon="open ? 'chevron-down' : 'chevron-right'" label="Expand" @click="open = !open" />
-```
-
-```rust
-use nana_ui::icons_tabler;
-
-Script::builder(ui::BUNDLE, ui::CONTROLS).icon("heart", icons_tabler::HEART)
-```
-
-- The framework's own interface icons (`search`, `settings`, `chevron-right` and so on) are written by name, by the rules of `Icon::parse_name`. Every application already holds that table, so they add nothing.
-- The application names any other icon with `icon(name, icon)`. `icons_tabler` above is the `icons-tabler` feature of `nana-ui`. Only named ones are linked, not the whole Tabler catalogue. Scripts on one thread share the names.
-- A script may work a name out, so **a wrong name is reported only at run time**: the message has the file, line, column and the name, and the icon stays as it was.
-
-### Rust components in templates
-
-A function marked `#[component]` is a tag. `build.rs` names the file and its module path; nothing is registered one by one:
-
-```rust
-// src/widgets.rs
-#[component]
-pub fn score_card(
-    player: impl IntoProp<Player>,
-    #[prop(default = "pts".to_owned())] unit: String,
-    on_pick: impl Fn(Player) + Send + 'static,
-    header: impl IntoView,
-    children: impl IntoView,
-) -> impl IntoView { /* … */ }
-```
-
-```rust
-// build.rs
-nana_ui_script_build::Bindings::new("dist")
-    .components("src/widgets.rs", "crate::widgets")
-    .build()
-```
-
-```vue
-<ScoreCard :player="player" @pick="picked = $event.name">
-  <template #header><Text>This round</Text></template>
-  <Text>{{ picked }}</Text>
-</ScoreCard>
-```
-
-The generator reads the signature, by the same rules as [components in `view!`](/reference/reactive-view#component-props):
-
-| Parameter | In a template |
-| --- | --- |
-| `impl IntoProp<T>` | A property. A new value updates the component in place |
-| A plain type `T`, `impl Into<String>` | A property. A new value **builds the component again**, and its own state is lost |
-| `on_pick: impl Fn()`, `impl Fn(T)` | `@pick`; `$event` is the value |
-| `impl IntoView`, `AnyView` | `children` is the default slot, any other a named slot; empty when left out |
-| `model_value` with `on_update_model_value` | `v-model` |
-
-- A parameter with `#[prop(default)]` and an `Option<T>` may be left out. `undefined` and `null` both count as left out.
-- A missing property, a misspelt name, and an event or slot that does not exist fail to compile, with line and column. The components are in `controls.d.ts` too, for Volar; the application's own types are `any` there.
-- A type of the application's own works as a property once it implements `FromScript`, and as an event's value once it implements `Into<Value>`. A value of the wrong shape at run time is reported; an `impl IntoProp<T>` property already on screen keeps its last good value.
-- What a script cannot give (`Signal`, `&'static str`, a closure that returns something) is an error where it is used, which says what to write instead.
-- Only functions at the top level of the file that are not private are read. A component cannot have the name of a built-in control.
-- A release binds only the components its templates use. A debug build binds the whole file, so every component in it needs types with a conversion; a newly written Rust component needs a build before a template can use it.
-- `class`, `style` and `v-show` cannot go on a Rust component's tag, and its slots pass nothing to the template.
-
-`examples/ts-script/src/widgets.rs` and `tests/ui/Widgets.vue` are a running example.
-
-### `:style` and event modifiers
-
-```vue
-<Row class="bar" style="height: 8px" :style="{ width: percent + '%', opacity: dim ? 0.4 : 1 }" />
-<Text :style="[base, wide && { maxWidth: `calc(100% - ${gap}px)` }]">Title</Text>
-<Button @click.ctrl="openInNewTab" @click.exact="open">Open</Button>
-```
-
-Objects, arrays, strings and a `computed` from the script all work, with names in camel case or with hyphens.
-
-- It cascades as in CSS: `:style` wins over classes and `style="…"`. `undefined`, `null`, `false` and an empty string leave the property out, so it goes back to what the classes say. A `transition` in a class applies to it too.
-- A computed value can be a number, a length (`px`, `%`, `em`, `rem`, viewport units, `calc(50% + 4px)`), a `#rgb` / `rgb()` / `hsl()` colour or a 2D `transform`. A plain number for a length means `px`, which is more lenient than a browser.
-- Any other value must be a **whole** string literal, in the template or in the application's own scripts: `'flex-end'`, `'1px solid red'`, `'var(--nana-accent)'`. One put together at run time, such as `` `1px solid ${color}` ``, is refused; use `borderColor`.
-- A mistake in a name or a literal written in the template fails the build with its line and column. A wrong computed value is reported at run time, and the property falls back to the classes. That includes names and keywords that come from a server: map them in a script first.
-- `transition`, `animation` and custom properties (`--x`) belong in `<style>` only.
-
-| Modifier | What it does |
-| --- | --- |
-| `.once` | As in Vue. Also on the events a component emits |
-| `.ctrl`, `.shift`, `.alt`, `.meta`, `.exact` | Look at the keys held when the event happened; they work on every control event |
-| `.stop`, `.self` | Allowed, without effect: an event reaches the innermost control that takes it and does not bubble |
-| `.prevent`, `.capture`, `.passive`, mouse buttons, key names such as `.enter` | A compile error that says why. Enter in a field is `@submit` |
-
-The script layer has no table of CSS properties. The build has the CSS engine compile each property in use with a probe value, and puts a variable where the probe's value stands; if a second value does not give what the engine gives, no code is made. A property the engine gains therefore needs no entry here, and a release holds only the properties in use. `El::css_with`, which composes the result at run time, is an ordinary public method that knows nothing of JavaScript.
 
 ## Constraint 1: tree shaking
 
@@ -183,6 +92,7 @@ match tag {
 }
 ```
 
+- What reaches a control through `v-bind="object"` or from a parent component is found by name in the scripts and templates; a debug build warns about a name that a release would lack.
 - Controls and attributes nobody wrote are not referenced, and the linker drops them as before.
 - `<component :is>` can switch between imported components. Naming a built-in control with a run-time string is a compile error, because it would force every control to be linked.
 - The full table exists only in debug builds; `nana-ui-script-build` decides by `PROFILE`.
@@ -192,8 +102,8 @@ match tag {
 ## Constraint 2: existing abilities are untouched
 
 - The leaf crate `nana-ui-script` and its build-time half `nana-ui-script-build`, which no framework crate may depend on. Delete them and the rest still compiles.
-- `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface, `El::css_with` for [`:style`](#style-and-event-modifiers) included. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
-- The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view, and a TS template can [use Rust components](#rust-components-in-templates). The latter relies on hidden names `#[component]` generates, which the example's tests guard.
+- `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface, `El::css_with` for [`:style`](/reference/ts-script-templates#style-and-event-modifiers) included. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
+- The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view, and a TS template can [use Rust components](/reference/ts-script-templates#rust-components-in-templates). The latter relies on hidden names `#[component]` generates, which the example's tests guard.
 - A script that throws affects its own component only. One that runs past its time limit is interrupted by the engine, and the Rust UI keeps going.
 - A release runs no CSS engine: styles are compiled to data at build time. The contract that only `nana-ui-template` runs `nana-ui-css` in a shipped application still holds.
 
@@ -230,9 +140,9 @@ onMounted(() => todos.load(props.userId))
 | `import … from 'vue'` | The same package; only `createApp().mount()` is replaced, to hand mounting to Rust |
 | `<script setup>` macros | The official `@vue/compiler-sfc`, not an imitation |
 | Types | Stripped at build time; checked by `vue-tsc` and Volar, with control types from the generated `.d.ts` |
-| Async and web APIs | `Promise`, `setTimeout`, `setInterval` and `console` are there; `fetch`, `AbortController` and `URL` are not. `fetch` is to go through the host's [`FetchPolicy`](/guide/scaling/fetch) |
+| Async and web APIs | Timers, `console`, `URL`, `AbortController`, and `fetch` through the host's `FetchPolicy`; see [Web APIs](/reference/ts-script-templates#web-apis) |
 | Ecosystem | npm packages that do not touch the DOM work; Pinia is a case that must pass |
-| Errors | Template errors carry the line and column in the `.vue` file. Source maps for scripts are not built |
+| Errors | Template errors carry the line and column in the `.vue` file. So do script errors, through source maps |
 
 The first plan was a hand-written `vue` layer. The prototype shows none is needed: component instances are made through the `ssrUtils` Vue itself exports. That is not a stable API, so the example's tests guard it when Vue is upgraded.
 
@@ -369,16 +279,3 @@ From an action to a laid-out frame, without GPU painting, 1,000 items in the lis
 - Hot reload has two parts. From reload to a laid-out frame alone: 13.6 ms for a template, 54.0 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
 
 **Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.8 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.
-
-### What is missing
-
-A template that uses something unsupported fails to compile, with its line and column, unless the table says otherwise.
-
-| Area | Not supported |
-| --- | --- |
-| Controls | Attributes whose values are Rust types such as tree nodes and breadcrumbs |
-| Templates | `ref` on a control, modifiers of `v-model`, `class` / `style` on a component's tag, custom directives |
-| Built-in components | `KeepAlive`, `Teleport`, `Transition`, `Suspense` |
-| Components | Components registered globally with `app.component()`; scoped slots of a Rust component |
-| Web APIs | `fetch`, `URL`, `AbortController` (these fail at run time) |
-| Development | Source maps for scripts |

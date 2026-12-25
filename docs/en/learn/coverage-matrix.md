@@ -60,7 +60,7 @@ flowchart LR
 | `nana-ui-view-macros` | `view!`, `css!`, `stylesheet!`, `#[component]`, and `#[derive(Store)]` | In: view-codegen | [Reactive view](/reference/reactive-view) · proc-macro entry points |
 | `nana-ui-sfc` | Compiles `.vue` single-file components with Rust scripts into view functions | In: view-codegen | [Authoring toolchain](/learn/toolchain) · `Compiler`, `component()` |
 | `nana-ui-template` | Loads code-free `.vue` templates at run time and shows them as controls, within the host's allow list | In: core, css, runtime, widgets; linked only by hosts that need it | [Reactive view](/reference/reactive-view#templates-loaded-at-run-time) · `Template`, `AllowList`, `Instance` |
-| `nana-ui-script` | Prototype: runs the TypeScript scripts of `.vue` files in QuickJS; Rust keeps structure, controls and layout | In: core, runtime, widgets, and view-codegen with `dev`; linked only by applications that use it | [TypeScript scripts](/reference/ts-script) · `Script`, `Bundle`, `watch` |
+| `nana-ui-script` | Prototype: runs the TypeScript scripts of `.vue` files in QuickJS; Rust keeps structure, controls and layout | In: core, platform, runtime, shell, view-schema, widgets, and view-codegen with `dev`; linked only by applications that use it | [TypeScript scripts](/reference/ts-script) · [what can be written](/reference/ts-script-templates) · `Script`, `Bundle`, `watch` |
 | `nana-ui-script-build` | Prototype: generates the bindings of the controls TypeScript pages use, in `build.rs` | In: view-codegen, view-schema; build time only | [TypeScript scripts](/reference/ts-script) · `Bindings` |
 
 ## 4. Rich content and assets (8)

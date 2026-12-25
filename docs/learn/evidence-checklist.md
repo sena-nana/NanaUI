@@ -27,7 +27,7 @@ cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
 # 读法：遍历每个成员包的 dependencies[]，凡 path 落在 crates/ 内且 kind 为空（normal）的即一条普通依赖边
 ```
 
-**当前读数**：`crates/` 下 37 个工作区 crate 之间声明 **152 条普通路径依赖边**（含可选依赖），独立工作区 `nana-icons-tabler → nana-ui-core` 再加 1 条，共 **153 条**，全部严格前向且无环。核心主线：`nana-ui-core` 只依赖 `nana-diagnostics`；`nana-ui-runtime` 依赖 `{core, text, input, scene-ir, view-schema, diagnostics}` 与可选 `view-macros`；`nana-ui-scene` 只依赖 `{core, scene-ir, diagnostics}`，不再依赖 Runtime、图表模型或 WGPU；`nana-ui-renderer` 位于 Scene 之上，`nana-ui-host-desktop` 再集成窗口与 AccessKit；`nana-ui` 只做门面转发。测试专用 `dev-dependencies` 不计入产品边，完整清单见 [模块与分层](/learn/modules-and-layers)。
+**当前读数**：`crates/` 下 37 个工作区 crate 之间声明 **155 条普通路径依赖边**（含可选依赖），独立工作区 `nana-icons-tabler → nana-ui-core` 再加 1 条，共 **156 条**，全部严格前向且无环。核心主线：`nana-ui-core` 只依赖 `nana-diagnostics`；`nana-ui-runtime` 依赖 `{core, text, input, scene-ir, view-schema, diagnostics}` 与可选 `view-macros`；`nana-ui-scene` 只依赖 `{core, scene-ir, diagnostics}`，不再依赖 Runtime、图表模型或 WGPU；`nana-ui-renderer` 位于 Scene 之上，`nana-ui-host-desktop` 再集成窗口与 AccessKit；`nana-ui` 只做门面转发。测试专用 `dev-dependencies` 不计入产品边，完整清单见 [模块与分层](/learn/modules-and-layers)。
 
 ### A2. 产品主线 crate 均不依赖 CSS 引擎
 
@@ -90,5 +90,5 @@ rg "fn redraw" crates/nana-ui-host-desktop/src/scene_host/present.rs      # 定�
 ## 接着读
 
 - [合同与不变量](/learn/contracts-and-invariants)：九条核心合同的设计缘由与违反后果
-- [模块与分层](/learn/modules-and-layers)：153 条普通依赖边全量清单与分层图
+- [模块与分层](/learn/modules-and-layers)：156 条普通依赖边全量清单与分层图
 - [38 crate 覆盖矩阵](/learn/coverage-matrix)：每个 crate 的四要素速查表
