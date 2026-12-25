@@ -13,14 +13,16 @@ use std::sync::Arc;
 use nana_ui_core::{CompiledTheme, PaintColor, StyleModelRef};
 
 pub use nana_ui_scene_ir::{
-    CONTEXT_MENU_HINTS, CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, CONTEXT_MENU_SCROLLBAR,
-    DOCUMENT_TEXT_SELECTION_NS, EDITOR_COMPLETION_PANEL_SLOT, EDITOR_HOVER_PANEL_SLOT,
-    EDITOR_SIGNATURE_PANEL_SLOT, MODAL_SCRIM_SLOT, NODE_TEXT_SLOT, NodeTextAdopt, NodeTextBounds,
-    NodeTextClip, RootSurfacePaint, SCROLLBAR_CHROME_SLOT_BASE, SELECT_MENU_BACKGROUNDS,
-    SELECT_MENU_HINTS, SELECT_MENU_IMAGE_BACKDROPS, SELECT_MENU_IMAGES, SELECT_MENU_LABELS,
-    SELECT_MENU_MARKS, SELECT_MENU_SCROLLBAR, SELECT_MENU_SURFACE_SLOT, SLOT_NAMESPACE_LAYERS,
-    TEXT_ATOM_ICONS_NS, TEXT_ATOM_LABELS_NS, TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS,
-    TEXT_EDITOR_CARET_NS, TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS,
+    CONTEXT_MENU_BACKGROUNDS, CONTEXT_MENU_HINTS, CONTEXT_MENU_ICONS, CONTEXT_MENU_IMAGE_BACKDROPS,
+    CONTEXT_MENU_IMAGES, CONTEXT_MENU_LABELS, CONTEXT_MENU_SCROLLBAR, DOCUMENT_TEXT_SELECTION_NS,
+    EDITOR_COMPLETION_PANEL_SLOT, EDITOR_HOVER_PANEL_SLOT, EDITOR_SIGNATURE_PANEL_SLOT,
+    MODAL_SCRIM_SLOT, NODE_TEXT_SLOT, NodeTextAdopt, NodeTextBounds, NodeTextClip,
+    RootSurfacePaint, SCROLLBAR_CHROME_SLOT_BASE, SELECT_MENU_BACKGROUNDS, SELECT_MENU_HINTS,
+    SELECT_MENU_IMAGE_BACKDROPS, SELECT_MENU_IMAGES, SELECT_MENU_LABELS, SELECT_MENU_MARKS,
+    SELECT_MENU_SCROLLBAR, SELECT_MENU_SURFACE_SLOT, SLOT_NAMESPACE_LAYERS, TEXT_ATOM_ICONS_NS,
+    TEXT_ATOM_LABELS_NS, TEXT_DIAGNOSTIC_LABELS_NS, TEXT_DIAGNOSTIC_MARKERS_NS,
+    TEXT_EDITOR_CARET_NS, TEXT_INLINE_OBJECTS_NS, TEXT_LINE_LABELS_NS, TREE_DISCLOSURES_NS,
+    TREE_ICONS_NS, TREE_LABELS_NS, TREE_ROW_BACKGROUNDS_NS, TREE_TOGGLES_NS,
     TRIGGERED_OVERLAY_SURFACE_SLOT, VisualRole, WIDGET_VECTOR_LAYER_BASE, WidgetBatchColors,
     WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetImage,
     WidgetModalFrame, WidgetNodeText, WidgetPaintOp, WidgetPaintOutput, WidgetQuad,
@@ -1093,6 +1095,15 @@ impl WidgetVisualHandle {
     /// Projects paint operations in node-local coordinates.
     pub fn paint(&self, ctx: &WidgetPaintCtx<'_>) -> WidgetPaintOutput {
         let mut out = self.0.paint(ctx);
+        #[cfg(debug_assertions)]
+        if let Some(slot) = out.first_duplicate_slot() {
+            let visual = format!("{:?}", self.0);
+            let name = visual.split([' ', '{', '(']).next().unwrap_or_default();
+            panic!(
+                "{name} painted slot {slot:#x} twice: the scene keeps one primitive per slot, \
+                 so the later op silently replaces the earlier one"
+            );
+        }
         out.role = self.0.role();
         out
     }

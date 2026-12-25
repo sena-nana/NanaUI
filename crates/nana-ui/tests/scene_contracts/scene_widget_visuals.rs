@@ -4630,7 +4630,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
             &scene
                 .primitive(PrimitiveId {
                     node: id(3),
-                    slot: 80
+                    slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                        nana_ui_runtime::scene_contract::CONTEXT_MENU_ICONS,
+                        0
+                    )
                 })
                 .unwrap()
                 .kind
@@ -4641,7 +4644,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 40
+                slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                    nana_ui_runtime::scene_contract::CONTEXT_MENU_LABELS,
+                    0
+                )
             })
             .unwrap()
             .kind,
@@ -4651,7 +4657,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 41
+                slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                    nana_ui_runtime::scene_contract::CONTEXT_MENU_LABELS,
+                    1
+                )
             })
             .unwrap()
             .kind,
@@ -4661,7 +4670,10 @@ fn menu_surface_paints_row_icon_and_iconless_labels() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 81
+                slot: nana_ui_runtime::scene_contract::widget_collection_slot(
+                    nana_ui_runtime::scene_contract::CONTEXT_MENU_ICONS,
+                    1
+                )
             })
             .is_none()
     );
@@ -5207,7 +5219,7 @@ fn a_picture_xy_pad_strokes_its_frame_over_the_paint_and_rings_the_value() {
     assert!(surface.background_image.is_some());
     assert_eq!(surface.background_layers.len(), 1);
     let (frame, frame_fill, frame_color, frame_width, _) =
-        quad_parts(&scene, 1, 1).expect("the frame over the paint");
+        quad_parts(&scene, 1, 6).expect("the frame over the paint");
     assert_eq!((frame.width, frame.height), (200.0, 120.0));
     assert_eq!(frame_fill, None);
     assert_eq!(
@@ -5215,15 +5227,18 @@ fn a_picture_xy_pad_strokes_its_frame_over_the_paint_and_rings_the_value() {
         Some(nana_ui_core::PaintColor::srgb([0.4, 0.4, 0.4, 1.0]))
     );
     assert_eq!(frame_width, 1.0);
-    assert!(quad_parts(&scene, 1, 2).is_none(), "no axes");
-    let (ring, ring_fill, ring_edge, _, _) = quad_parts(&scene, 1, 3).expect("ring");
+    assert!(
+        quad_parts(&scene, 1, 3).is_none() && quad_parts(&scene, 1, 4).is_none(),
+        "no axes"
+    );
+    let (ring, ring_fill, ring_edge, _, _) = quad_parts(&scene, 1, 7).expect("ring");
     assert_eq!((ring.x, ring.y, ring.width), (93.0, 53.0, 14.0));
     assert_eq!(ring_fill, None);
     assert_eq!(
         ring_edge,
         Some(nana_ui_core::PaintColor::srgb(TEST_RING.edge))
     );
-    assert!(quad_parts(&scene, 1, 4).is_some() && quad_parts(&scene, 1, 5).is_some());
+    assert!(quad_parts(&scene, 1, 8).is_some() && quad_parts(&scene, 1, 9).is_some());
 }
 
 #[test]
@@ -5906,7 +5921,7 @@ fn migrated_components_consume_runtime_subregion_geometry() {
         scene
             .primitive(PrimitiveId {
                 node: id(3),
-                slot: 6,
+                slot: nana_ui_widgets::RANGE_VALUE_TEXT_SLOT,
             })
             .unwrap()
             .kind,

@@ -11,15 +11,15 @@ use nana_ui_core::{
 use crate::view_components::project_common;
 use crate::widget_visual::push_component_image;
 use crate::{
-    AccessibilityRole, AccessibilityState, AppContext, CONTEXT_MENU_HINTS,
-    CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES, CONTEXT_MENU_SCROLLBAR, ComponentElevation,
-    ComponentTextRegion, ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox,
-    MenuSurfaceKind, MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData,
-    SelectOptionGeometry, StableNodeId, TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment,
-    TextVerticalAlignment, TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay,
-    WidgetFloatingOverlayKind, WidgetGlyph, WidgetIcon, WidgetPaintCtx, WidgetPaintOp,
-    WidgetPaintOutput, WidgetQuad, WidgetTaggedOp, WidgetText, WidgetVisual,
-    widget_collection_slot,
+    AccessibilityRole, AccessibilityState, AppContext, CONTEXT_MENU_BACKGROUNDS,
+    CONTEXT_MENU_HINTS, CONTEXT_MENU_ICONS, CONTEXT_MENU_IMAGE_BACKDROPS, CONTEXT_MENU_IMAGES,
+    CONTEXT_MENU_LABELS, CONTEXT_MENU_SCROLLBAR, ComponentElevation, ComponentTextRegion,
+    ComponentTriggerSurface, ComputedStyle, InteractionState, LayoutBox, MenuSurfaceKind,
+    MutationQueue, NodeKind, NodeStyle, SelectMenuScroll, SelectOptionData, SelectOptionGeometry,
+    StableNodeId, TRIGGERED_OVERLAY_SURFACE_SLOT, TextHorizontalAlignment, TextVerticalAlignment,
+    TriggeredMenuOverlay, UiWorld, WidgetFloatingOverlay, WidgetFloatingOverlayKind, WidgetGlyph,
+    WidgetIcon, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetTaggedOp,
+    WidgetText, WidgetVisual, widget_collection_slot,
 };
 
 pub const POPOVER_WIDTH: f32 = 240.0;
@@ -1974,7 +1974,7 @@ impl MenuSurfaceVisual {
             }
             if let Some(background) = option.background {
                 out.push_tagged(clip_op(WidgetTaggedOp::new(
-                    10u64.saturating_add(index as u64),
+                    widget_collection_slot(CONTEXT_MENU_BACKGROUNDS, index),
                     WidgetPaintOp::Quad(WidgetQuad {
                         rect: option.bounds,
                         fill: Some(background.into()),
@@ -1994,7 +1994,7 @@ impl MenuSurfaceVisual {
             }
             if let Some((icon, icon_bounds, color)) = option.icon {
                 out.push_tagged(clip_op(WidgetTaggedOp::new(
-                    80u64.saturating_add(index as u64),
+                    widget_collection_slot(CONTEXT_MENU_ICONS, index),
                     WidgetPaintOp::Icon(WidgetIcon {
                         bounds: icon_bounds,
                         glyph: WidgetGlyph::Icon(icon),
@@ -2004,7 +2004,7 @@ impl MenuSurfaceVisual {
                 )));
             }
             out.push_tagged(clip_op(WidgetTaggedOp::new(
-                40u64.saturating_add(index as u64),
+                widget_collection_slot(CONTEXT_MENU_LABELS, index),
                 WidgetPaintOp::Text(WidgetText {
                     bounds: option.label.bounds,
                     content: option.label.content.clone(),
