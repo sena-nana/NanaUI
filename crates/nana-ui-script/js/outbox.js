@@ -1,7 +1,7 @@
 // The way out of the engine. JS never calls into Rust: what it wants done
 // (new slot values, capability calls, timers, console lines) waits in
 // `outbox`, which Rust takes after each call, once the microtasks have run.
-import { isRef, normalizeStyle } from "@vue/runtime-core";
+import { handleError, isRef, normalizeStyle } from "@vue/runtime-core";
 
 const COMMIT = 0;
 const CALL = 1;
@@ -42,6 +42,16 @@ globalThis.console = {
   warn: log("warn"),
   error: log("error"),
 };
+
+/** Tell Vue of an error of what `inst` shows. A development build of Vue
+ * throws one that nobody takes; here it ends with a line, as in a release. */
+export function report(error, inst, type) {
+  try {
+    handleError(error, inst, type, false);
+  } catch (again) {
+    console.error(again);
+  }
+}
 
 // Of everything Rust answers later, so that one CANCEL drops any of it.
 let nextAnswer = 1;

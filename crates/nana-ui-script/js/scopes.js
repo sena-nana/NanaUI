@@ -1,11 +1,11 @@
 // Scopes: a scope is one open block of a template (see `Template` in
 // compile.mjs). Each expression of the block is an effect of its scope, and
 // its value is a slot that Rust holds.
-import { ReactiveEffect, handleError, queuePostFlushCb, toRaw } from "@vue/runtime-core";
+import { ReactiveEffect, queuePostFlushCb, toRaw } from "@vue/runtime-core";
 import { given, leave } from "./components.js";
 import { handle, setRef, typed } from "./events.js";
 import { alive } from "./keep-alive.js";
-import { afterApply, commit, plain } from "./outbox.js";
+import { afterApply, commit, plain, report } from "./outbox.js";
 
 // A slot that picks what shows holds `1 + site` (0 for none) plus this times
 // the drops.
@@ -19,7 +19,16 @@ export const setTemplates = (next) => void (templates = next);
 export const templateOf = (id) => templates[id];
 export const eachTemplate = () => Object.entries(templates);
 
-export const hooks = (list) => list?.forEach((hook) => hook());
+/** Call lifecycle hooks. Vue told whom it may of an error in one; where it
+ * throws it again, the others run all the same. */
+export const hooks = (list) =>
+  list?.forEach((hook) => {
+    try {
+      hook();
+    } catch (error) {
+      console.error(error);
+    }
+  });
 
 // ---- Bindings ----
 
@@ -36,17 +45,24 @@ function flush() {
       dirty.clear();
       for (const job of batch) {
         const { scope } = job;
-        if (scope.dead || !job.effect.dirty) continue;
+        if (scope.dead) continue;
         if (scope.asleep) {
           (scope.missed ??= new Set()).add(job);
           continue;
         }
         const { inst } = scope;
-        if ((inst.bu || inst.u) && inst.isMounted && !updated.has(inst)) {
-          updated.add(inst);
-          hooks(inst.bu);
+        // Nothing may leave this loop: Vue would never call `flush` again.
+        try {
+          // Asks the `computed` it reads, which may throw.
+          if (!job.effect.dirty) continue;
+          if ((inst.bu || inst.u) && inst.isMounted && !updated.has(inst)) {
+            updated.add(inst);
+            hooks(inst.bu);
+          }
+          job.update();
+        } catch (error) {
+          report(error, scope.host, 1);
         }
-        job.update();
       }
     }
   } finally {
@@ -76,13 +92,7 @@ export function bind(scope, read, apply) {
     scope,
     effect,
     update() {
-      let value;
-      try {
-        value = effect.run();
-      } catch (error) {
-        handleError(error, scope.inst, 1);
-        return;
-      }
+      const value = effect.run();
       if (Object.is(value, last) && (typeof value !== "object" || value === null)) return;
       last = value;
       apply(value);
@@ -240,7 +250,7 @@ export function openScope(scope) {
       const first = bind(scope, get, (value) => commit(scope.id, slot, kind.take(scope, slot, value, extra)));
       return kind.take(scope, slot, first, extra);
     } catch (error) {
-      handleError(error, inst, 1);
+      report(error, scope.host, 1);
       return null;
     }
   });

@@ -2,9 +2,9 @@
 import {
   camelize,
   createVNode,
-  handleError,
   mergeProps,
   normalizeClass,
+  onUnmounted,
   proxyRefs,
   shallowReactive,
   shallowRef,
@@ -14,7 +14,7 @@ import {
 } from "@vue/runtime-core";
 import { holds, setRef } from "./events.js";
 import { activate } from "./keep-alive.js";
-import { hyphenate, isOn, nextTick, plain, snake, styleOf } from "./outbox.js";
+import { hyphenate, isOn, nextTick, plain, report, snake, styleOf } from "./outbox.js";
 import { reopened, restore } from "./reload.js";
 import { args, bind, hooks, newScope, openScope, owned, refill, scopes, templateOf, waiting } from "./scopes.js";
 
@@ -233,7 +233,7 @@ function awaited(inst) {
       begin(inst);
       ready.value = true;
     })
-    .catch((error) => handleError(error, inst, 0))
+    .catch((error) => report(error, inst, 0))
     .then(() => release?.());
 }
 
@@ -245,9 +245,18 @@ function stray(inst) {
   console.warn(`${nameOf(inst)} has no single root element to take ${names.join(", ")}; bind $attrs where they belong`);
 }
 
-/** Keep the `<Suspense>` above `inst` waiting; what it returns ends that.
- * `null` without one. */
-export const hold = (inst) => inst.parent?.provides["nana:suspense"]?.() ?? null;
+/** Keep the `<Suspense>` above `inst` waiting. What it returns ends that, and
+ * so does the end of `inst`. `null` without one. */
+export function hold(inst) {
+  let release = inst.parent?.provides["nana:suspense"]?.();
+  if (!release) return null;
+  const once = () => {
+    release?.();
+    release = null;
+  };
+  onUnmounted(once, inst);
+  return once;
+}
 
 /** What a site gives its component; read again when it changes. */
 function passed(scope, at, listeners) {
@@ -313,10 +322,10 @@ export function openSite(scope, at, type, path, parent = scope) {
   let v;
   try {
     v = bind(scope, read, (next) => {
-    if (!inst) return;
-    passProps(inst, next.props);
-    if (inst.looks && JSON.stringify(inst.looks.value) !== JSON.stringify(next.looks)) inst.looks.value = next.looks;
-    if (inst.shown) inst.shown.value = next.shown;
+      if (!inst) return;
+      passProps(inst, next.props);
+      if (inst.looks && JSON.stringify(inst.looks.value) !== JSON.stringify(next.looks)) inst.looks.value = next.looks;
+      if (inst.shown) inst.shown.value = next.shown;
     });
   } catch {
     // It opens once there is something to give it. The scope that waits for
@@ -341,7 +350,7 @@ export function openSite(scope, at, type, path, parent = scope) {
       });
       become(now, first);
     } catch (error) {
-      handleError(error, scope.inst, 1);
+      report(error, scope.host, 1);
     }
     contents.now = now;
   } else contents.now ??= filled(scope, at, null);

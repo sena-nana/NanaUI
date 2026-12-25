@@ -1,9 +1,9 @@
 // `import … from "vue"`: Vue's own runtime without its DOM layer. Only
 // `createApp().mount()` is ours, as it is `@vue/runtime-dom`'s in a browser.
 export * from "@vue/runtime-core";
-import { createRenderer, getCurrentInstance, handleError, onUnmounted, shallowRef } from "@vue/runtime-core";
+import { createRenderer, getCurrentInstance, onUnmounted, shallowRef } from "@vue/runtime-core";
 import { ASYNC, hold } from "./components.js";
-import { nextTick } from "./outbox.js";
+import { nextTick, report } from "./outbox.js";
 import { mountRoot } from "./runtime.js";
 
 export { nextTick };
@@ -45,28 +45,35 @@ export function defineAsyncComponent(source) {
       if (loaded) return { shown };
       const inst = getCurrentInstance();
       const release = suspensible ? hold(inst) : null;
-      let over = false;
+      let [settled, gone] = [false, false];
       const waits = [];
-      const wait = (ms, then) => waits.push(setTimeout(() => over || then(), ms));
-      const done = (next) => {
-        if (over) return;
-        over = true;
+      const wait = (ms, then) => waits.push(setTimeout(then, ms));
+      const settle = () => {
+        settled = true;
         waits.forEach(clearTimeout);
-        if (next) shown.value = next;
         release?.();
       };
       const failed = (error) => {
-        if (over) return;
-        done(errorComponent && show(errorComponent, { error }));
-        handleError(error, inst, 13, !errorComponent);
+        if (settled) return;
+        settle();
+        if (errorComponent) shown.value = show(errorComponent, { error });
+        report(error, inst, 13);
       };
       if (loadingComponent && !release) {
         if (delay) wait(delay, () => (shown.value = show(loadingComponent, {})));
         else shown.value = show(loadingComponent, {});
       }
       if (timeout !== undefined) wait(timeout, () => failed(new Error(`no async component after ${timeout} ms`)));
-      load().then((type) => done(show(type)), failed);
-      onUnmounted(() => done(null));
+      // Also when it comes too late, as in Vue.
+      load().then((type) => {
+        if (gone) return;
+        settle();
+        shown.value = show(type);
+      }, failed);
+      onUnmounted(() => {
+        gone = true;
+        settle();
+      });
       return { shown };
     },
   };

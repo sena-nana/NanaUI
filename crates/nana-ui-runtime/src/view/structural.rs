@@ -1118,8 +1118,9 @@ impl<K: 'static> Dynamic<K> {
     }
 
     /// [`Self::keep_alive`] for the keys `keeps` holds for (Vue
-    /// `<KeepAlive :include>`). It is asked at every change of the key, also
-    /// about the views kept by then.
+    /// `<KeepAlive :include>`). It is asked whenever the key is read
+    /// again, also about the views kept by then; a key that reads what
+    /// `keeps` depends on drops them as soon as that changes.
     pub fn keep_alive_if(mut self, keeps: impl Fn(&K) -> bool + Send + 'static) -> Self {
         self.render = Box::new(KeptIf {
             render: self.render,
@@ -1369,7 +1370,7 @@ impl<K: Clone + PartialEq + Send + 'static> FragmentBinding for SwitchBinding<K>
         };
         let shown = reactive::run_tracked(effect, &self.key);
         if shown == self.shown {
-            return Ok(());
+            return self.drop_unkept(cx);
         }
         let previous = std::mem::replace(&mut self.shown, shown.clone());
         let transition = self.transition;

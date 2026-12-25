@@ -39,6 +39,8 @@ pub(crate) struct Motion {
     pub enter: Option<f64>,
     pub leave: Option<f64>,
     pub moves: Option<f64>,
+    /// Without classes of its name: how far it comes from, and how large.
+    pub from: Option<[f32; 3]>,
     /// Where it is, for what is wrong with it.
     pub at: Arc<str>,
 }
@@ -187,6 +189,10 @@ fn motion(value: &Value) -> Option<Arc<Motion>> {
         enter: ms("enter"),
         leave: ms("leave"),
         moves: ms("move"),
+        from: match value.get("from").items() {
+            [x, y, scale] => Some([x, y, scale].map(|one| one.as_f64().unwrap_or(0.0) as f32)),
+            _ => None,
+        },
         at: text(value.get("at")).unwrap_or_default(),
     }))
 }

@@ -124,7 +124,7 @@ pub use reactive::{
     focus_first_in, on_cleanup, on_mount, provide, reactive_stats, signal, untrack, use_context,
     watch_effect,
 };
-pub use resource::{Resource, Suspense, resource, suspend_until, suspense};
+pub use resource::{Resource, Suspense, resource, suspend_while, suspense};
 pub use reveal::{RevealState, reveal_within};
 pub use scroll_context::{
     NearestScrollContext, ScrollContextScope, nearest_scroll_context, provide_scroll_context,

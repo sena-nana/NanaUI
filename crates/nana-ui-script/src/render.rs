@@ -200,8 +200,8 @@ pub(crate) fn slotted(scope: &Scope, nodes: &[Node], given: Value) -> Vec<AnyVie
     }
 }
 
-/// `classes` of the template's own style, as Vue's transitions name them,
-/// else one of the framework's.
+/// The classes of the template's own style, as Vue's transitions name them,
+/// or one that the compiler knows.
 fn transition(scope: &Scope, motion: &Motion) -> Transition {
     let ms = |ms: f64| Duration::from_secs_f64(ms.clamp(0.0, 1e9) / 1000.0);
     let known = scope.script.get().map(|inner| {
@@ -221,22 +221,17 @@ fn transition(scope: &Scope, motion: &Motion) -> Transition {
     });
     let (found, moving) = known.unwrap_or_default();
     let mut made = Transition::new();
-    let [enter, leave] = match found {
-        [None, None] => {
-            let time = Duration::from_millis(150);
-            let far = 12.0;
-            let half = Presence::new(time).opacity(0.0);
-            let half = match &*motion.name {
-                "slide-up" => half.translate(0.0, far),
-                "slide-down" => half.translate(0.0, -far),
-                "slide-left" => half.translate(far, 0.0),
-                "slide-right" => half.translate(-far, 0.0),
-                "scale" => half.scale(0.95),
-                _ => half,
-            };
-            [Some(half), Some(half)]
+    let [enter, leave] = match motion.from {
+        Some([x, y, scale]) => {
+            let half = Presence::new(Duration::from_millis(150)).opacity(0.0);
+            let half = half.translate(x, y);
+            [Some(if scale == 1.0 {
+                half
+            } else {
+                half.scale(scale)
+            }); 2]
         }
-        found => found,
+        None => found,
     };
     let timed = |half: Option<Presence>, own: Option<f64>| {
         half.map(|half| own.map_or(half, |own| half.lasting(ms(own))))

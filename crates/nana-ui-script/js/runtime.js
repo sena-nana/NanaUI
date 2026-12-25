@@ -1,7 +1,6 @@
 // The JS half of nana-ui-script: the functions of `__nana`, which Rust calls.
 import {
   camelize,
-  handleError,
   isRef,
   mergeProps,
   normalizeClass,
@@ -15,7 +14,7 @@ import {
 import { ASYNC, ASYNC_TEMPLATE, component, gone, openComponent, openSite } from "./components.js";
 import { heard, withKeys } from "./events.js";
 import { activate, forget, isKept } from "./keep-alive.js";
-import { due, settle, styleOf, take, ticked } from "./outbox.js";
+import { due, report, settle, styleOf, take, ticked } from "./outbox.js";
 import { detach, reloaded, resume, snapshot } from "./reload.js";
 import { OWN, args, bind, eachTemplate, hooks, kill, newScope, openScope, owned, remove, rowKey, scopes, setTemplates } from "./scopes.js";
 
@@ -37,7 +36,7 @@ function openOutlet(scope, at, once) {
     const read = () => at.p?.(...args(scope)) ?? [];
     props.value = taken(bind(scope, read, (next) => (props.value = taken(next))));
   } catch (error) {
-    handleError(error, scope.inst, 1);
+    report(error, scope.host, 1);
   }
   const locals = content.row ? [...from.locals, content.row, props] : [...from.locals, props];
   const path = `${from.path}/${content.block}`;

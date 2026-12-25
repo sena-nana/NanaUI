@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use nana_ui_runtime::InputModifiers;
 use nana_ui_runtime::view::{
-    AnyView, IntoView, dynamic, error_boundary, suspend_until, suspense, teleport as teleported,
+    AnyView, IntoView, dynamic, error_boundary, suspend_while, suspense, teleport as teleported,
 };
 
 use crate::bind::{Element, sender};
@@ -61,7 +61,7 @@ pub fn suspense_of(e: &Element<'_>) -> AnyView {
     suspense(e.part("fallback"), move || {
         let content = render::build(&scope, &control.children);
         if let Some(pending) = pending {
-            suspend_until(move || !pending.with(Value::truthy));
+            suspend_while(move || pending.with(Value::truthy));
         }
         content
     })

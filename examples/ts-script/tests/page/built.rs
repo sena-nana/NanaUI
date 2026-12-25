@@ -3,7 +3,7 @@
 
 use nana_ui::core::LengthSpec;
 use nana_ui::runtime::view::StyledComponent;
-use nana_ui::runtime::{Button, StableNodeId, Stack, Text};
+use nana_ui::runtime::{Button, ScrollView, StableNodeId, Stack, Text};
 use nana_ui_script::Script;
 
 use crate::Stage;
@@ -85,7 +85,9 @@ fn kept_components_keep_their_state_and_hear_of_it() {
             "tab 3 on"
         ]
     );
+    // Not wanted any more: who waits goes at once, who shows when it leaves.
     page.click("none");
+    assert_eq!(page.news(&mut seen), ["tab 1 leaves", "tab 1 gone"]);
     page.click("tab 1");
     let news = page.news(&mut seen);
     assert!(news.contains(&"tab 3 gone".to_owned()), "{news:?}");
@@ -95,6 +97,95 @@ fn kept_components_keep_their_state_and_hear_of_it() {
     let news = page.news(&mut seen);
     for name in ["renamed", "inner"] {
         assert!(news.contains(&format!("{name} gone")), "{news:?}");
+    }
+    assert_eq!(page.errors(), [""; 0]);
+}
+
+#[test]
+fn keep_alive_knows_an_async_component_and_what_comes_while_it_waits() {
+    let mut page = page("Shelf");
+    let mut seen = 0;
+    assert_eq!(page.news(&mut seen), ["async mounted", "async on"]);
+    page.click("async 0");
+    page.click("switch");
+    page.news(&mut seen);
+    page.click("switch");
+    assert!(page.labels().contains(&"async 1".to_owned()));
+    page.news(&mut seen);
+    page.click("outer");
+    page.wait(200);
+    assert_eq!(page.news(&mut seen), ["late mounted"]);
+    page.click("outer");
+    assert_eq!(page.news(&mut seen), ["late on"]);
+    // Where a `<Teleport>` cannot go, it stays.
+    assert!(page.has("lost"));
+    let errors = page.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("<Teleport>"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn an_error_stops_nothing_else() {
+    let mut page = page("Broken");
+    page.click("null");
+    assert!(page.has("ANN") && page.has("3") && page.has("other 1"));
+    assert_eq!(page.errors().len(), 2, "{:?}", page.errors());
+    page.click("bob");
+    assert!(page.has("BOB") && page.has("other 2"));
+    page.click("hook");
+    page.click("bob");
+    assert!(page.has("other 4"));
+
+    let view = page.all(|_: &ScrollView| String::new())[0].0.stable_id();
+    let at = |page: &Stage| {
+        let offset = page.document.context().world().scroll_offset(view);
+        offset.unwrap().y
+    };
+    page.click("down");
+    assert_eq!(at(&page), 140.0);
+    page.click("thirty");
+    assert_eq!(at(&page), 30.0);
+}
+
+#[test]
+fn a_suspense_waits_for_its_content_wherever_that_is() {
+    let mut page = page("Suspended");
+    let mut seen = 0;
+    assert!(page.has("is waits") && page.has("if waits") && page.has("never waits"));
+    assert!(page.has("nothing to wait for") && page.has("still"));
+    assert_eq!(page.news(&mut seen), ["own"]);
+    page.click("leave");
+    assert!(page.has("steady") && !page.has("never waits"));
+    let news = page.news(&mut seen);
+    assert!(news.contains(&"left".to_owned()), "{news:?}");
+    page.wait(300);
+    assert!(!page.has("is waits") && !page.has("still"));
+    let news = page.news(&mut seen);
+    assert!(news.contains(&"under is".to_owned()), "{news:?}");
+    assert!(news.contains(&"fallback loads".to_owned()), "{news:?}");
+    page.click("close");
+    assert_eq!(page.news(&mut seen), [""; 0]);
+    assert_eq!(page.errors(), [""; 0]);
+}
+
+#[test]
+fn a_boundary_catches_what_shows_in_it_and_not_its_own_fallback() {
+    let mut page = page("Caught");
+    assert!(page.has("direct fine") && page.has("slot fine"));
+    page.click("break");
+    page.click("handler");
+    page.click("more");
+    page.click("more");
+    for text in [
+        "1 direct broke",
+        "2 slot broke",
+        "3 handler broke",
+        "4 script broke",
+        "5 1",
+    ] {
+        assert!(page.has(text), "{text}: {:?}", page.texts());
     }
     assert_eq!(page.errors(), [""; 0]);
 }

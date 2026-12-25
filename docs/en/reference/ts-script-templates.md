@@ -153,13 +153,14 @@ The script layer has no table of CSS properties. The build has the CSS engine co
 - The classes are Vue's: `-enter-from`, `-enter-active`, `-leave-to`, `-leave-active` and `-move`. Of `-from` and `-to`, only `opacity` and `transform` play.
 - Without such classes these names work: `fade` (also when there is no name), `slide-up`, `slide-down`, `slide-left`, `slide-right` and `scale`.
 - `duration` sets the time: a number, or `{ enter, leave }`. `move` is the time a moved row takes. The framework plays all of it; no JavaScript runs per frame.
+- The rows of a `<TransitionGroup>` need a `:key`.
 - `<Transition>` holds one element with `v-if`, or `:key`, or a `<component :is>`, or a `<KeepAlive>`.
 - `name`, `duration`, `move` and `tag` are written out in the template, not computed.
 - Compile errors: `mode` (the old element always leaves in its place while the new one enters), `appear`, `css`, the hook events such as `@enter`, and `v-show` as the condition.
 
 ### `<KeepAlive>`
 
-`include`, `exclude` and `max` work as in Vue, and `onActivated` / `onDeactivated` are called. A hidden view keeps its elements, its scroll position and its state. As in Vue, its own effects go on running in the background. `max` is a number in the template.
+`include`, `exclude` and `max` work as in Vue, and `onActivated` / `onDeactivated` are called. A hidden view keeps its elements, its scroll position and its state. As in Vue, its own effects go on running in the background. `max` is a number in the template. Around a `<KeepAlive>`, a `<Transition>` plays only the entering: a kept view goes aside at once.
 
 ### `<Teleport>`
 
@@ -168,7 +169,9 @@ The script layer has no table of CSS properties. The build has the CSS engine co
 ### `<Suspense>`, async `setup` and `defineAsyncComponent`
 
 - `await` in `<script setup>` works, inside a `<Suspense>` or without one. A component shows once its setup is through.
-- `<Suspense>` shows `#fallback` until everything inside has loaded, then emits `resolve`. What starts to load later does not bring the fallback back.
+- `<Suspense>` shows `#fallback` until everything inside has loaded, then emits `resolve`. What starts to load later does not bring the fallback back, and **the old content does not wait for the new**: when `:is` changes to another async component, its place is empty until that has loaded. Vue keeps the old one there.
+- Anything inside counts, however deep. A component that goes away no longer counts, and nobody waits for what is in `#fallback`.
+- There is no `timeout`.
 - The content is built while the fallback shows. **`onMounted` of a component that is ready runs at once**, not when the content appears.
 - `defineAsyncComponent` takes `loader`, `loadingComponent`, `errorComponent`, `delay`, `timeout`, `suspensible` and `onError`. All scripts ship in one bundle, so it delays running a component, not downloading it.
 - An async `setup` beside `data`, `computed`, `methods` or `watch` options is an error.
@@ -187,7 +190,9 @@ Vue leaves this one to applications; here it is built in, because a Rust compone
 </ErrorBoundary>
 ```
 
-It catches what `onErrorCaptured` does, and the errors of Rust components inside it. `reset()` builds the content again. Without a `#fallback`, errors go on to the next boundary.
+It catches every error of what shows inside it: expressions and handlers, `setup`, hooks and watchers of components, and Rust components. An error in the fallback goes to the next boundary. The content that failed stays, hidden, until `reset()`; the same message counts once.
+
+ `reset()` builds the content again. Without a `#fallback`, errors go on to the next boundary, and at the end to the log; the rest of the page goes on.
 
 ## Attributes that are objects
 

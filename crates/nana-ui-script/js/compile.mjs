@@ -225,8 +225,16 @@ const WINDOW = ["row_height", "height", "width", "overscan", "measured", "grow"]
 // Components that come with this compiler, in `builtin/`.
 const BUILTIN = ["Teleport", "Suspense", "ErrorBoundary"];
 
-// The framework's own transitions (`transition` in src/render.rs).
-const MOTIONS = ["fade", "slide-up", "slide-down", "slide-left", "slide-right", "scale"];
+// The transitions that need no classes: how far they come from (x, y) and how
+// large, faded out.
+const MOTIONS = {
+  fade: [0, 0, 1],
+  "slide-up": [0, 12, 1],
+  "slide-down": [0, -12, 1],
+  "slide-left": [12, 0, 1],
+  "slide-right": [-12, 0, 1],
+  scale: [0, 0, 0.95],
+};
 
 const isStatic = (arg) => !arg || (arg.type === 4 && arg.isStatic);
 
@@ -649,18 +657,23 @@ class Template {
     return one;
   }
 
-  /** A number, or an object of numbers, that is written out. */
-  constant(prop) {
+  /** A number, or an object of numbers with these `names`, that is written out. */
+  constant(prop, names = []) {
     const text = prop.type === 6 ? prop.value?.content : prop.exp?.content;
     const value = prop.type === 6 ? Number(text) : literal(prop.exp?.ast);
-    if (Number.isFinite(value) || typeof value === "object") return value;
+    if (Number.isFinite(value)) return value;
+    if (names.length && value && typeof value === "object") {
+      const wrong = Object.entries(value).find(([name, one]) => !names.includes(name) || !Number.isFinite(one));
+      if (wrong) this.fail(`${wrong[0]}: it takes a number, or numbers for ${names.join(" and ")}`, prop.loc);
+      return value;
+    }
     return this.fail(`${text}: it is read when the page is built: write the number out`, prop.loc);
   }
 
   /** The name and times of a `<Transition>`, with the props that are not. */
   motion(node) {
     const read = this.read(node);
-    const wrong = [...read.on, ...read.models, read.ref, read.show].find(Boolean);
+    const wrong = [...read.on, ...read.models, read.ref, read.show, read.slot, read.text].find(Boolean);
     if (wrong) this.fail(`<${node.tag}> tells nothing and takes no more than name, duration and move`, wrong.loc);
     const motion = { at: this.at(node.loc) };
     let name;
@@ -670,7 +683,7 @@ class Template {
         name = prop.type === 6 ? prop.value.content : literal(prop.exp?.ast);
         if (typeof name !== "string") this.fail("the name of a transition is written out", prop.loc);
       } else if (own === "duration") {
-        const time = this.constant(prop);
+        const time = this.constant(prop, ["enter", "leave"]);
         [motion.enter, motion.leave] = typeof time === "number" ? [time, time] : [time.enter, time.leave];
       } else if (own === "move") motion.move = this.constant(prop);
       else others.push(prop);
@@ -678,8 +691,9 @@ class Template {
     const { classes } = this.scripts;
     const styled = (one) => classes.some((c) => c === `${one}-enter-from` || c === `${one}-leave-to`);
     motion.n = name ?? (styled("v") ? "v" : "fade");
-    if (!styled(motion.n) && !MOTIONS.includes(motion.n)) {
-      const known = MOTIONS.join(", ");
+    if (!styled(motion.n)) motion.from = Object.hasOwn(MOTIONS, motion.n) ? MOTIONS[motion.n] : undefined;
+    if (!styled(motion.n) && !motion.from) {
+      const known = Object.keys(MOTIONS).join(", ");
       this.fail(`no transition is named ${motion.n}: give it .${motion.n}-enter-from and .${motion.n}-enter-active, or use one of ${known}`, node.loc);
     }
     this.motions.add(motion.n);
@@ -697,6 +711,9 @@ class Template {
   }
 
   group(node, block, root) {
+    const row = node.children.find((child) => child.type === 1 && this.directive(child, "for"));
+    // By its place, the last row would leave for whichever goes.
+    if (row && !this.keyHolder(row)) this.fail(`<${node.tag}>: its rows need a :key`, row.loc);
     const tag = this.attribute(node, "tag");
     const [motion, others] = this.motion({ ...node, props: node.props.filter((prop) => prop !== tag) });
     if (!tag) {
@@ -752,6 +769,12 @@ class Template {
     return { ...this.list(rows[0], inner, block), w: Object.fromEntries(window) };
   }
 
+  /** What of a `v-for` has the `:key` of its rows. */
+  keyHolder(node) {
+    const holders = [node, ...(node.tag === "template" ? node.children : [])].filter((c) => c.type === 1);
+    return holders.find((c) => this.attribute(c, "key"));
+  }
+
   list(node, loop, block) {
     this.without(node, loop);
     const { source, value, key, index } = loop.forParseResult;
@@ -760,8 +783,7 @@ class Template {
     const names = params.map((param) => (param ? this.text(param) : "")).join(",");
     this.loops += 1;
     const made = this.within(params, names, () => {
-      const holders = [node, ...(node.tag === "template" ? node.children : [])].filter((c) => c.type === 1);
-      const holder = holders.find((c) => this.attribute(c, "key"));
+      const holder = this.keyHolder(node);
       const keyed = holder && this.without(holder, this.attribute(holder, "key"));
       const by = keyed ? (keyed.type === 6 ? JSON.stringify(keyed.value.content) : this.bound(keyed)) : null;
       const outer = this.locals;
@@ -811,6 +833,8 @@ class Template {
   component(node, type, block, root) {
     const read = this.read(node);
     if (read.text) this.fail("v-text is not supported on a component", read.text.loc);
+    const builtin = BUILTIN.find((name) => this.isOurs(node.tag, name));
+    if (builtin) this.known(builtin, node, read);
     const on = read.on.map((prop) => {
       this.given.events.add(snake(prop.arg.content));
       const [name, handler, modifiers] = this.handler(prop, node);
@@ -855,6 +879,41 @@ class Template {
       d: slots.some((slot) => slot.n instanceof Code || slot.i || slot.l) || undefined,
     };
     return { t: "$open", s: this.site(block, site) };
+  }
+
+  /** Check what `<name>`, a component of this compiler, is given. */
+  known(name, node, read) {
+    const { props, emits, slots } = declared(name);
+    const list = (all) => (all.length ? all.join(", ") : "none");
+    for (const prop of [...read.classes, ...read.styles, ...read.models, read.show].filter(Boolean)) {
+      this.fail(`<${name}> has no element for it`, prop.loc);
+    }
+    for (const [own, prop] of read.attrs) {
+      if (own !== null && !props.has(camelize(own))) {
+        this.fail(`<${name}> has no ${own}; attributes: ${list([...props.keys()])}`, prop.loc);
+      }
+    }
+    for (const prop of read.on) {
+      const event = prop.arg.content;
+      if (!emits.includes(camelize(event))) this.fail(`<${name}> has no @${event}; events: ${list(emits)}`, prop.loc);
+    }
+    for (const child of this.slotted(node)) {
+      const slot = this.directive(child, "slot");
+      const own = slot.arg?.content ?? "default";
+      if (isStatic(slot.arg) && !slots.includes(own)) {
+        this.fail(`<${name}> has no #${own}; slots: ${list(slots)}`, slot.loc);
+      }
+    }
+    if (read.spreads) return;
+    for (const [own, required] of props) {
+      if (required && !read.attrs.some(([one]) => one !== null && camelize(one) === own)) {
+        this.fail(`<${name}> needs ${own}`, node.loc);
+      }
+    }
+    const to = name === "Teleport" && read.attrs.find(([own, prop]) => own === "to" && prop.type === 6)?.[1];
+    if (to && to.value?.content !== "body") {
+      this.fail(`<Teleport> goes to "body" or to the template ref of an element: there are no selectors`, to.loc);
+    }
   }
 
   /** The children of an element that are not in a `<template #name>`. */
@@ -1242,6 +1301,34 @@ function component(path) {
   const wanted = (name) => new RegExp(`<(${name}|${hyphenate(name)})[\\s/>]`).test(template?.content ?? "");
   const builtin = BUILTIN.filter((name) => wanted(name) && !isOwn(name));
   return { id, template, styles, scripts, compiled, isOwn, builtin };
+}
+
+/** The props (and whether each is required), events and slots that the
+ * component `name` of `builtin/` declares. */
+const declarations = new Map();
+function declared(name) {
+  if (declarations.has(name)) return declarations.get(name);
+  const { descriptor } = sfc.parse(readFileSync(join(here, "builtin", `${name}.vue`), "utf8"));
+  // Only a development build says what is required.
+  const { content } = sfc.compileScript(descriptor, { id: name, isProd: false });
+  const { program } = sfc.babelParse(content, { sourceType: "module", plugins: ["typescript"] });
+  const made = program.body.find(({ type }) => type === "ExportDefaultDeclaration").declaration;
+  const options = made.arguments[0].properties;
+  const option = (wanted) => options.find((one) => one.key && nameOf(one) === wanted)?.value;
+  const required = ({ value }) => value.properties.some((one) => nameOf(one) === "required" && one.value.value);
+  const slots = [];
+  const walk = (node) => {
+    if (node.tag === "slot") slots.push(node.props.find((prop) => prop.name === "name")?.value.content ?? "default");
+    node.children?.forEach?.(walk);
+  };
+  walk(descriptor.template.ast);
+  const found = {
+    props: new Map(option("props")?.properties.map((prop) => [nameOf(prop), required(prop)])),
+    emits: option("emits")?.elements.map(({ value }) => value) ?? [],
+    slots,
+  };
+  declarations.set(name, found);
+  return found;
 }
 
 const classesIn = (css) => [...new Set([...css.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1]))];

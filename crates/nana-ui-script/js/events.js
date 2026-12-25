@@ -50,13 +50,13 @@ export function typed(scope, slot, value) {
 }
 
 export function heard(scope, handler, payload) {
-  const { block, inst } = scope;
+  const { block, host } = scope;
   const own = block.h.length;
   if (handler >= own) {
     const [slot, name] = scope.listeners[handler - own];
     if (name.endsWith("Once") && !passes(scope, handler, ["once"])) return;
     const fn = scope.handlers?.get(slot)?.[name];
-    if (fn) callWithAsyncErrorHandling(fn, inst, 5, [payload]);
+    if (fn) callWithAsyncErrorHandling(fn, host, 5, [payload]);
     return;
   }
   const wanted = block.m?.[handler];
@@ -68,7 +68,7 @@ export function heard(scope, handler, payload) {
     payload = value;
   }
   const fn = block.h[handler](...args(scope));
-  if (typeof fn === "function") callWithAsyncErrorHandling(fn, inst, 5, [payload]);
+  if (typeof fn === "function") callWithAsyncErrorHandling(fn, host, 5, [payload]);
 }
 
 // ---- Template refs ----

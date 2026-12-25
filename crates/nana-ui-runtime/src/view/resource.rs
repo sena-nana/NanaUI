@@ -86,41 +86,52 @@ struct SuspenseContext {
     pending: Signal<usize>,
 }
 
-/// Keeps the suspense it was made in from showing its content, once, until
-/// it is released or the scope it was made in is gone.
+/// Keeps the suspense it was made in from showing its content, from `take`
+/// until `release` or until the scope it was made in is gone.
 #[derive(Clone)]
-struct Hold(Rc<Cell<Option<SuspenseContext>>>);
+struct Hold {
+    suspense: Option<SuspenseContext>,
+    holds: Rc<Cell<bool>>,
+}
 
 impl Hold {
     fn new() -> Self {
-        let suspense = use_context::<SuspenseContext>();
-        if let Some(suspense) = suspense {
-            suspense.pending.update(|pending| *pending += 1);
-        }
-        let hold = Self(Rc::new(Cell::new(suspense)));
-        if suspense.is_some() {
+        let hold = Self {
+            suspense: use_context::<SuspenseContext>(),
+            holds: Rc::default(),
+        };
+        if hold.suspense.is_some() {
             let hold = hold.clone();
             reactive::on_cleanup(move || hold.release());
         }
         hold
     }
 
+    fn take(&self) {
+        if let Some(suspense) = self.suspense.filter(|_| !self.holds.replace(true)) {
+            suspense.pending.update(|pending| *pending += 1);
+        }
+    }
+
     fn release(&self) {
-        if let Some(suspense) = self.0.take() {
+        if let Some(suspense) = self.suspense.filter(|_| self.holds.replace(false)) {
             // The suspense's scope may be gone first.
             suspense.pending.try_update(|pending| *pending -= 1);
         }
     }
 }
 
-/// Have the nearest [`suspense`] above show its fallback until `ready()`
-/// holds for the first time: for what loads by other means than a
-/// [`resource`]. `ready` is tracked like an effect.
+/// Have the nearest [`suspense`] above show its fallback while `loads()`: for
+/// what loads by other means than a [`resource`]. `loads` is tracked like an
+/// effect. A resource counts only until its first load; whether a later one
+/// brings the fallback back is for `loads` to say.
 #[track_caller]
-pub fn suspend_until(ready: impl Fn() -> bool + 'static) {
+pub fn suspend_while(loads: impl Fn() -> bool + 'static) {
     let hold = Hold::new();
     watch_effect(move || {
-        if ready() {
+        if loads() {
+            hold.take();
+        } else {
             hold.release();
         }
     });
@@ -144,6 +155,7 @@ where
     };
     // Held by the suspense until the first value lands, once.
     let hold = Hold::new();
+    hold.take();
     let running: Rc<Cell<Option<Task>>> = Rc::new(Cell::new(None));
     let cancel = Rc::clone(&running);
     reactive::on_cleanup(move || {

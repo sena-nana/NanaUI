@@ -1784,7 +1784,7 @@ fn a_suspense_waits_for_what_loads_by_other_means() {
             suspense(
                 || text("加载中"),
                 move || {
-                    suspend_until(move || ready.get());
+                    suspend_while(move || !ready.get());
                     text("内容")
                 },
             )
@@ -1803,10 +1803,9 @@ fn a_suspense_waits_for_what_loads_by_other_means() {
     ready.set(true);
     cx.flush_reactive().unwrap();
     assert_eq!(shows(&cx), "内容");
-    // Once: what loads again does not hide what is there.
     ready.set(false);
     cx.flush_reactive().unwrap();
-    assert_eq!(shows(&cx), "内容");
+    assert_eq!(shows(&cx), "加载中", "as often as it loads");
 }
 
 #[test]
@@ -1948,7 +1947,11 @@ fn dynamic_keeps_alive_only_the_keys_that_are_wanted() {
         .mount_view(parent, || {
             let (current, wanted) = (signal(1u32), signal(1u32));
             made.set(Some((current, wanted)));
-            dynamic(current, |tab: &u32| text(format!("页 {tab}")))
+            let shown = move || {
+                wanted.get();
+                current.get()
+            };
+            dynamic(shown, |tab: &u32| text(format!("页 {tab}")))
                 .keep_alive_if(move |tab| wanted.get_untracked() == *tab)
         })
         .unwrap();
@@ -1963,10 +1966,11 @@ fn dynamic_keeps_alive_only_the_keys_that_are_wanted() {
     assert!(cx.world().contains(first));
     assert_eq!(show(&mut cx, 1), first, "the one that was kept");
     assert!(!cx.world().contains(second), "not one to keep");
-    // It waits, and is not wanted any more at the next change.
+    // It waits, and is dropped as soon as it is not wanted any more.
     show(&mut cx, 2);
+    assert!(cx.world().contains(first));
     wanted.set(3);
-    show(&mut cx, 3);
+    cx.flush_reactive().unwrap();
     assert!(!cx.world().contains(first));
 }
 

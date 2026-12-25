@@ -153,13 +153,14 @@ nana_ui_script_build::Bindings::new("dist")
 - 类名与 Vue 相同：`-enter-from`、`-enter-active`、`-leave-to`、`-leave-active` 和 `-move`。`-from` 和 `-to` 里只有 `opacity` 和 `transform` 会播放。
 - 没写这些类时，可以用这几个名字：`fade`（不写 name 也是它）、`slide-up`、`slide-down`、`slide-left`、`slide-right`、`scale`。
 - `duration` 设定时长：一个数字，或 `{ enter, leave }`。`move` 是行移动到新位置的时长。动画全由框架播放，不会每帧执行 JS。
+- `<TransitionGroup>` 的行必须有 `:key`。
 - `<Transition>` 里放一个带 `v-if` 或 `:key` 的元素，或 `<component :is>`，或 `<KeepAlive>`。
 - `name`、`duration`、`move` 和 `tag` 要在模板里写明，不能是算出来的。
 - 编译错误：`mode`（旧元素总是在原位离开，同时新元素进入）、`appear`、`css`、`@enter` 等钩子事件，以及用 `v-show` 作条件。
 
 ### `<KeepAlive>`
 
-`include`、`exclude`、`max` 与 Vue 相同，`onActivated` / `onDeactivated` 会被调用。隐藏的视图保留元素、滚动位置和状态。与 Vue 一样，它自己的副作用在后台照常运行。`max` 要在模板里写成数字。
+`include`、`exclude`、`max` 与 Vue 相同，`onActivated` / `onDeactivated` 会被调用。隐藏的视图保留元素、滚动位置和状态。与 Vue 一样，它自己的副作用在后台照常运行。`max` 要在模板里写成数字。外面套 `<Transition>` 时只播进场：被保留的视图会立刻收起。
 
 ### `<Teleport>`
 
@@ -168,7 +169,9 @@ nana_ui_script_build::Bindings::new("dist")
 ### `<Suspense>`、异步 `setup` 与 `defineAsyncComponent`
 
 - `<script setup>` 里可以直接 `await`，外面有没有 `<Suspense>` 都行。setup 完成后组件才显示。
-- `<Suspense>` 在内部全部加载完之前显示 `#fallback`，之后发出 `resolve`。后来才开始的加载不会让后备内容再出现。
+- `<Suspense>` 在内部全部加载完之前显示 `#fallback`，之后发出 `resolve`。后来才开始的加载不会让后备内容再出现，**旧内容也不会等新内容**：`:is` 换成另一个异步组件时，加载完之前那个位置是空的。Vue 会留着旧内容。
+- 内部无论多深都算。被移除的组件不再算，`#fallback` 里的加载没有人等。
+- 没有 `timeout`。
 - 显示后备内容时，正文已经在建了。所以**已就绪的组件会立刻触发 `onMounted`**，而不是等正文出现。
 - `defineAsyncComponent` 接受 `loader`、`loadingComponent`、`errorComponent`、`delay`、`timeout`、`suspensible` 和 `onError`。所有脚本在同一个包里，所以它推迟的是执行，不是下载。
 - 异步 `setup` 与 `data`、`computed`、`methods`、`watch` 选项并用会报错。
@@ -187,7 +190,9 @@ Vue 把它留给应用自己写；这里内置，因为 Rust 组件也会失败�
 </ErrorBoundary>
 ```
 
-它捕获 `onErrorCaptured` 能捕获的错误，以及内部 Rust 组件的错误。`reset()` 重建内容。没有 `#fallback` 时，错误交给更外层。
+它捕获内部显示的一切错误：表达式和事件处理，组件的 `setup`、钩子和侦听器，以及 Rust 组件。后备内容自己的错误交给更外层。出错的内容隐藏保留到 `reset()`；同样的消息只算一次。
+
+`reset()` 重建内容。没有 `#fallback` 时，错误交给更外层，最后记入日志；页面其余部分照常运行。
 
 ## 值是对象的属性
 
