@@ -1897,7 +1897,6 @@ impl GraphCanvas {
         else {
             return Ok(false);
         };
-        nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         cx.update_component(entity, |canvas, vcx| {
             if let Some(event) =
                 canvas.pointer_move(pointer_id, local_point(bounds, x, y), GraphPoint::new(x, y))
@@ -1924,6 +1923,7 @@ impl GraphCanvas {
         let Some(entity) = Self::entity(cx, target) else {
             return Ok(false);
         };
+        nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         let bounds = nana_ui_runtime::__framework::world_component_layout_box(cx.world(), target);
         let local = bounds
             .map(|bounds| local_point(bounds, x, y))
