@@ -220,7 +220,7 @@ Bytecode is not a format that crosses versions. QuickJS bytecode is tied to the 
 | JavaScript takes time on the UI thread | `v-model` and input methods need synchronous answers, so JavaScript runs on the UI thread. It has a time limit, and heavy work goes to async capabilities in Rust |
 | Large lists | Filtering 1,000 items through deep reactive proxies takes the engine about 3 ms, and about 8 ms to a laid-out frame. Use `shallowRef` for large data, or filter in Rust |
 | Fixed size | The example with scripts is 1.22 MiB larger, which covers the engine, Vue, Pinia and the template executor. The engine, Vue and the executor do not grow with the number of controls |
-| Cross-compilation | See item 6 of the [results](#results); Android, iOS and OHOS are not checked yet |
+| Cross-compilation | See item 6 of the [results](#results); iOS and OHOS are not checked yet |
 | `Intl` | The engine has none. When needed, wrap the framework's ICU support as a host capability instead of linking a second ICU |
 | Existing documentation | [Coming from Vue](/guide/from-vue) says there is no JavaScript runtime; change it when this is built |
 
@@ -260,7 +260,7 @@ On a 4-core x86_64 Linux cloud container, with the `dist` profile.
 | 3 | A new attribute or control needs no change in the script layer | **Met.** With `read_only` listed on `TextInput` for a trial, it could be bound with the script layer untouched. With `Switch` taken out of the table, the template failed to compile with its line and column; put back, it worked at once |
 | 4 | The example runs as it is, with Pinia unchanged | **Met.** Pinia 4.1.1 and Vue 3.5.48 are the packages from npm |
 | 5 | Times are measured | See the next table |
-| 6 | QuickJS compiles for every platform | **In part.** The engine's C sources compile with the clang that comes with Zig for Windows (x86_64 and aarch64, GNU ABI), macOS (x86_64 and aarch64) and Linux aarch64. Nothing was linked or run on those systems, and MSVC was not tried. Android, iOS and OHOS are unchecked for lack of their SDKs |
+| 6 | QuickJS compiles for every platform | **In part.** The engine's C sources compile with the clang that comes with Zig for Windows (x86_64 and aarch64, GNU ABI), macOS (x86_64 and aarch64) and Linux aarch64. Nothing was linked or run on those systems, and MSVC was not tried. On Android arm64, with NDK r27c, the script layer compiles and the engine links into a shared library; it was not run on a device. iOS and OHOS are unchecked for lack of their SDKs. `rquickjs` ships no bindings for these three, so the build machine needs libclang |
 
 From an action to a laid-out frame, without GPU painting, 1,000 items in the list, medians in milliseconds:
 

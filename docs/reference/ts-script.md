@@ -220,7 +220,7 @@ Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波
 | JS 占用 UI 线程 | `v-model` 和输入法需要同步，所以 JS 跑在 UI 线程。设执行时限，重活交给 Rust 异步能力 |
 | 大列表 | 深层响应式代理过滤 1,000 项要约 3 ms。大数据集用 `shallowRef`，或在 Rust 里过滤 |
 | 固定体积 | 使用脚本的示例多 1.22 MiB，含引擎、Vue、Pinia 和模板执行层；引擎、Vue 和执行层不随控件数量增长 |
-| 交叉编译 | 见[验收结果](#验收结果)第 6 条；Android、iOS 和 OHOS 还没验证 |
+| 交叉编译 | 见[验收结果](#验收结果)第 6 条；iOS 和 OHOS 还没验证 |
 | `Intl` | 引擎不带。需要时把框架现有的 ICU 能力包成宿主能力，不链接第二份 ICU |
 | 与现有文档冲突 | [从 Vue 过来](/guide/from-vue)写明没有 JS 运行时，实现时一并改 |
 
@@ -260,7 +260,7 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script
 | 3 | 新属性、新控件不改脚本层 | **通过。** 临时给 `TextInput` 登记 `read_only`，脚本层未改就能绑定；从表里去掉 `Switch`，模板在编译时报出行列，加回后直接可用 |
 | 4 | 示例原样运行，Pinia 不改 | **通过。** Pinia 4.1.1 与 Vue 3.5.48 都是 npm 上的原包 |
 | 5 | 测出耗时 | 见下表 |
-| 6 | QuickJS 在所有平台编译 | **部分。** 引擎的 C 源码用 Zig 自带的 clang 编译通过：Windows（x86_64、aarch64，GNU ABI）、macOS（x86_64、aarch64）、Linux aarch64。没有在这些系统上链接或运行过，也没有试 MSVC。Android、iOS、OHOS 缺 SDK，未验证 |
+| 6 | QuickJS 在所有平台编译 | **部分。** 引擎的 C 源码用 Zig 自带的 clang 编译通过：Windows（x86_64、aarch64，GNU ABI）、macOS（x86_64、aarch64）、Linux aarch64。没有在这些系统上链接或运行过，也没有试 MSVC。Android arm64 用 NDK r27c 编译脚本层通过，并能把引擎链接成动态库，没有在设备上运行。iOS、OHOS 缺 SDK，未验证。`rquickjs` 没有自带这三个平台的绑定，构建机器要装 libclang |
 
 从操作到布局完成的一帧，不含 GPU 绘制，列表有 1,000 项，取中位数，单位毫秒：
 
