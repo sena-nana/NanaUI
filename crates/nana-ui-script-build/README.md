@@ -12,4 +12,6 @@ fn main() {
 }
 ```
 
+`.components("src/widgets.rs", "crate::widgets")` lets templates use the `#[component]` functions of a source file as tags.
+
 A debug build binds every control, so a template edit needs no Rust build; a release build binds only what is used, so linking still drops the rest.

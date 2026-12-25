@@ -38,6 +38,7 @@ pub(crate) struct Window {
     pub grow: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Control {
     pub tag: Arc<str>,
     pub at: Arc<str>,
@@ -52,6 +53,8 @@ pub(crate) struct Control {
     pub css: Option<Arc<str>>,
     pub show: Option<u32>,
     pub children: Arc<[Node]>,
+    /// `<template #name>` of a Rust component.
+    pub slots: Vec<(Arc<str>, Arc<[Node]>)>,
 }
 
 pub(crate) struct Attr {
@@ -173,5 +176,12 @@ fn control(tag: Arc<str>, value: &Value) -> Control {
         css: text(value.get("y")),
         show: value.get("v").index(),
         children: nodes(value.get("c")),
+        slots: match value.get("sl") {
+            Value::Object(slots) => slots
+                .iter()
+                .map(|(name, content)| (Arc::clone(name), nodes(content)))
+                .collect(),
+            _ => Vec::new(),
+        },
     }
 }

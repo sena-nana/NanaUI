@@ -4,12 +4,14 @@ import { invoke } from "@nanaui/script";
 import Panel from "./Panel.vue";
 import Stepper from "./Stepper.vue";
 import Badge from "./Badge.vue";
+import Widgets from "./Widgets.vue";
 
 const log = ref<string[]>([]);
 const say = (line: string) => log.value.push(line);
 provide("say", say);
 
 const count = ref(1);
+const widgets = ref(false);
 const user = ref<{ name: string } | null>({ name: "Nana" });
 const items = reactive([{ id: "a" }, { id: "b" }]);
 const picked = shallowRef(Badge);
@@ -59,6 +61,8 @@ function crash() {
     <Button key="later" @click="later">稍后</Button>
     <Button key="spin" @click="spin">死循环</Button>
     <Button key="crash" @click="crash">抛错</Button>
+    <Widgets v-if="widgets" />
+    <Button key="open" @click="widgets = true">组件</Button>
     <Text key="log">{{ log.join("|") }}</Text>
   </Column>
 </template>

@@ -2,14 +2,18 @@
 //! control and attribute; this module knows types only.
 
 use std::any::Any;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use nana_ui_core::{Icon, icon::IconData};
 use nana_ui_runtime::__framework::FieldText;
 use nana_ui_runtime::view::{
     AnyView, Class, El, FieldWrite, InlineStyle, PropSource, StyledComponent,
 };
 use nana_ui_runtime::{ComponentView, LengthSpec, SelectOption};
+use nana_ui_widgets::MediaTransportIcons;
 
 use crate::engine::Entry;
 use crate::ir::{Attr, Control, Source};
@@ -29,7 +33,7 @@ pub struct Controls {
 /// An element of a template, being built.
 pub struct Element<'a> {
     pub(crate) scope: &'a Scope,
-    pub(crate) control: &'a Control,
+    pub(crate) control: &'a Arc<Control>,
 }
 
 impl<'a> Element<'a> {
@@ -99,6 +103,24 @@ impl<'a> Element<'a> {
         self.argument(name, convert::<f64>, f64::default).get()
     }
 
+    /// A length the control is made with. Read once.
+    pub fn length(&self, name: &str) -> LengthSpec {
+        let otherwise = || LengthSpec::Px(0.0);
+        self.argument(name, LengthSpec::from_script, otherwise)
+            .get()
+    }
+
+    /// What a control that needs an icon is made with before its `icon` is
+    /// bound.
+    pub fn no_icon(&self) -> Icon {
+        static NONE: IconData = IconData {
+            name: "",
+            shapes: &[],
+            svg: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>"#,
+        };
+        Icon::from_data(&NONE)
+    }
+
     pub fn children(&self) -> Vec<AnyView> {
         render::build(self.scope, &self.control.children)
     }
@@ -151,7 +173,7 @@ impl<'a> Element<'a> {
     }
 }
 
-fn say(scope: &Scope, control: &Control, what: &str) {
+pub(crate) fn say(scope: &Scope, control: &Control, what: &str) {
     if let Some(inner) = scope.script.get() {
         inner.say(
             Level::Error,
@@ -163,7 +185,7 @@ fn say(scope: &Scope, control: &Control, what: &str) {
 /// One attribute of an element.
 pub struct AttrOf<'a> {
     scope: &'a Scope,
-    control: &'a Control,
+    control: &'a Arc<Control>,
     attr: &'a Attr,
 }
 
@@ -199,13 +221,7 @@ impl AttrOf<'_> {
         T: Clone + Send + 'static,
         W: FieldWrite<C, T> + 'static,
     {
-        if let Source::Const(value) = &self.attr.value
-            && convert(value).is_none()
-        {
-            let what = format!("does not take {value:?} as `{}`", self.attr.name);
-            say(self.scope, self.control, &what);
-        }
-        bind::<C, T, W>(self.scope, el, &self.attr.value, convert)
+        bind::<C, T, W>(self.scope, self.control, el, &self.attr.value, convert)
     }
 
     /// An attribute the bindings do not have.
@@ -219,8 +235,18 @@ impl AttrOf<'_> {
     }
 }
 
+/// Say that `value` is not a `name`.
+pub(crate) fn refuse(scope: &Scope, control: &Control, name: &str, value: &Value) {
+    let what = match value {
+        Value::Text(text) => format!("does not take \"{text}\" as `{name}`"),
+        value => format!("does not take {value:?} as `{name}`"),
+    };
+    say(scope, control, &what);
+}
+
 fn bind<C, T, W>(
     scope: &Scope,
+    control: &Arc<Control>,
     el: El<C>,
     source: &Source,
     convert: fn(&Value) -> Option<T>,
@@ -230,10 +256,22 @@ where
     T: Clone + Send + 'static,
     W: FieldWrite<C, T> + 'static,
 {
+    let read = {
+        let (scope, control) = (scope.clone(), Arc::clone(control));
+        move |value: &Value| {
+            let read = convert(value);
+            if read.is_none() && *value != Value::Null {
+                // `Icon.icon`: the field, without its component.
+                let field = W::FIELD.rsplit('.').next().unwrap_or(W::FIELD);
+                refuse(&scope, &control, field, value);
+            }
+            read
+        }
+    };
     let source = match source {
-        Source::Const(value) => PropSource::Const(convert(value)),
+        Source::Const(value) => PropSource::Const(read(value)),
         Source::Slot(slot) => match scope.slot(*slot) {
-            Some(slot) => PropSource::Dyn(Box::new(move || slot.with(convert))),
+            Some(slot) => PropSource::Dyn(Box::new(move || slot.with(&read))),
             None => return el,
         },
     };
@@ -263,9 +301,19 @@ impl<C, T, W: FieldWrite<C, T>> FieldWrite<C, Option<T>> for Given<W> {
 /// One event of an element.
 pub struct EventOf<'a> {
     scope: &'a Scope,
-    control: &'a Control,
+    control: &'a Arc<Control>,
     name: &'a str,
     handler: u32,
+}
+
+/// Calls `handler` of the block `scope` with a payload.
+pub(crate) fn sender(scope: &Scope, handler: u32) -> impl Fn(Value) + Copy + Send + Sync + 'static {
+    let (script, epoch, id) = (scope.script, scope.epoch, scope.id);
+    move |payload| {
+        if let Some(inner) = script.get().filter(|inner| inner.epoch() == epoch) {
+            inner.call(Entry::Event, &[id.into(), handler.into(), payload]);
+        }
+    }
 }
 
 impl EventOf<'_> {
@@ -274,13 +322,7 @@ impl EventOf<'_> {
     }
 
     fn sender(&self) -> impl Fn(Value) + Send + 'static {
-        let (script, epoch, id) = (self.scope.script, self.scope.epoch, self.scope.id);
-        let handler = self.handler;
-        move |payload| {
-            if let Some(inner) = script.get().filter(|inner| inner.epoch() == epoch) {
-                inner.call(Entry::Event, &[id.into(), handler.into(), payload]);
-            }
-        }
+        sender(self.scope, self.handler)
     }
 
     pub fn plain(&self) -> impl FnMut() + Send + 'static {
@@ -314,7 +356,13 @@ impl ModelOf<'_> {
         T: FieldText + Clone + Send + 'static,
         W: FieldWrite<C, T> + 'static,
     {
-        bind::<C, T, W>(self.event.scope, el, &self.slot, convert::<T>)
+        bind::<C, T, W>(
+            self.event.scope,
+            self.event.control,
+            el,
+            &self.slot,
+            convert::<T>,
+        )
     }
 
     pub fn write<E, T: Into<Value>>(
@@ -328,33 +376,152 @@ impl ModelOf<'_> {
 
 // ---- Values into fields ----
 
-/// A field type whose value is structured.
+/// A Rust type read from a JS value: attributes that are not plain text, and
+/// the properties of Rust components. Implement it for a type of your own to
+/// take it as an object:
+///
+/// ```ignore
+/// impl FromScript for Point {
+///     fn from_script(value: &Value) -> Option<Self> {
+///         let field = |name| f64::from_script(value.get(name));
+///         Some(Self { x: field("x")?, y: field("y")? })
+///     }
+/// }
+/// ```
+///
+/// `None` says that the value is none of the type's.
+#[diagnostic::on_unimplemented(
+    message = "a script cannot give a `{Self}`",
+    label = "implement `nana_ui_script::bind::FromScript` for it"
+)]
 pub trait FromScript: Sized {
     fn from_script(value: &Value) -> Option<Self>;
 }
 
 impl FromScript for LengthSpec {
-    /// Logical pixels.
+    /// Logical pixels, or a percentage such as `"50%"`.
     fn from_script(value: &Value) -> Option<Self> {
-        convert::<f32>(value).map(Self::Px)
+        let percent = value
+            .as_str()
+            .and_then(|text| text.trim().strip_suffix('%'));
+        match percent {
+            Some(percent) => percent.trim().parse().ok().map(Self::Percent),
+            None => f32::from_script(value).map(Self::Px),
+        }
     }
 }
 
-impl FromScript for Vec<SelectOption> {
-    /// `[{ value, label?, disabled? }]`, or strings.
+impl FromScript for SelectOption {
+    /// `{ value, label?, disabled? }`, or a string.
+    fn from_script(item: &Value) -> Option<Self> {
+        if let Some(text) = item.as_str() {
+            return Some(Self::new(text, text));
+        }
+        let value: Arc<str> = convert(item.get("value"))?;
+        let label: Option<Arc<str>> = convert(item.get("label"))?;
+        let label = label.unwrap_or_else(|| Arc::clone(&value));
+        let mut option = Self::new(value, label);
+        option.disabled = item.get("disabled").truthy();
+        Some(option)
+    }
+}
+
+impl FromScript for Value {
     fn from_script(value: &Value) -> Option<Self> {
-        let option = |item: &Value| {
-            if let Some(text) = item.as_str() {
-                return Some(SelectOption::new(text, text));
+        Some(value.clone())
+    }
+}
+
+impl FromScript for bool {
+    fn from_script(value: &Value) -> Option<Self> {
+        convert(value)
+    }
+}
+
+macro_rules! plain {
+    ($($ty:ty),*) => {$(
+        impl FromScript for $ty {
+            fn from_script(value: &Value) -> Option<Self> {
+                (*value != Value::Null).then(|| convert(value)).flatten()
             }
-            let value: Arc<str> = convert(item.get("value"))?;
-            let label: Option<Arc<str>> = convert(item.get("label"))?;
-            let label = label.unwrap_or_else(|| Arc::clone(&value));
-            let mut option = SelectOption::new(value, label);
-            option.disabled = item.get("disabled").truthy();
-            Some(option)
+        }
+    )*};
+}
+
+plain!(String, Arc<str>, f32, f64);
+
+macro_rules! integers {
+    ($($ty:ty),*) => {$(
+        impl FromScript for $ty {
+            fn from_script(value: &Value) -> Option<Self> {
+                let number = f64::from_script(value)?;
+                let whole = number as $ty;
+                (whole as f64 == number).then_some(whole)
+            }
+        }
+    )*};
+}
+
+integers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+impl<T: FromScript> FromScript for Option<T> {
+    /// `undefined` and `null` are `None`.
+    fn from_script(value: &Value) -> Option<Self> {
+        match value {
+            Value::Null => Some(None),
+            value => T::from_script(value).map(Some),
+        }
+    }
+}
+
+impl<T: FromScript> FromScript for Vec<T> {
+    fn from_script(value: &Value) -> Option<Self> {
+        match value {
+            Value::List(items) => items.iter().map(T::from_script).collect(),
+            _ => None,
+        }
+    }
+}
+
+thread_local! {
+    /// What [`ScriptBuilder::icon`](crate::ScriptBuilder::icon) named.
+    static ICONS: RefCell<HashMap<String, Icon>> = RefCell::default();
+}
+
+pub(crate) fn name_icon(name: &str, icon: Icon) {
+    ICONS.with(|icons| icons.borrow_mut().insert(name.to_owned(), icon));
+}
+
+impl FromScript for MediaTransportIcons {
+    /// The icons to replace: `{ play, volumeMuted, … }`.
+    fn from_script(value: &Value) -> Option<Self> {
+        let Value::Object(_) = value else {
+            return None;
         };
-        value.items().iter().map(option).collect()
+        let mut icons = Self::default();
+        for (name, icon) in [
+            ("play", &mut icons.play),
+            ("pause", &mut icons.pause),
+            ("volume", &mut icons.volume),
+            ("volumeMuted", &mut icons.volume_muted),
+            ("fullscreen", &mut icons.fullscreen),
+            ("fullscreenExit", &mut icons.fullscreen_exit),
+            ("settings", &mut icons.settings),
+        ] {
+            if let Some(given) = Option::<Icon>::from_script(value.get(name))? {
+                *icon = given;
+            }
+        }
+        Some(icons)
+    }
+}
+
+impl FromScript for Icon {
+    /// A name of the application's, then of the framework's.
+    fn from_script(value: &Value) -> Option<Self> {
+        let name = value.as_str()?;
+        let named = ICONS.with(|icons| icons.borrow().get(name).copied());
+        named.or_else(|| Self::parse_name(name))
     }
 }
 
@@ -399,15 +566,6 @@ words! {
     nana_ui_widgets::MediaTransportDensity { Regular, Compact, Stacked, Mini }
     nana_ui_widgets::MediaTransportPlacement { Overlay, Inline }
     nana_ui_widgets::RangeSpanOrientation { Horizontal, Vertical }
-}
-
-impl FromScript for Option<nana_ui_core::ScrollbarVisibility> {
-    fn from_script(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            value => FromScript::from_script(value).map(Some),
-        }
-    }
 }
 
 impl FromScript for nana_ui_core::DialogSize {

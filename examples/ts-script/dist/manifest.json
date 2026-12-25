@@ -15,6 +15,12 @@
      "attrs": [],
      "events": [],
      "loc": "App.vue:22:3",
+     "outer": [
+      [
+       "class",
+       "App.vue:22:11"
+      ]
+     ],
      "children": true
     },
     {
@@ -22,6 +28,12 @@
      "attrs": [],
      "events": [],
      "loc": "App.vue:23:5",
+     "outer": [
+      [
+       "class",
+       "App.vue:23:10"
+      ]
+     ],
      "children": true
     },
     {
@@ -43,7 +55,13 @@
       ]
      ],
      "loc": "App.vue:24:7",
-     "model": "App.vue:24:18"
+     "model": "App.vue:24:18",
+     "outer": [
+      [
+       "class",
+       "App.vue:24:46"
+      ]
+     ]
     },
     {
      "tag": "Button",
@@ -115,6 +133,16 @@
      "attrs": [],
      "events": [],
      "loc": "TodoItem.vue:9:3",
+     "outer": [
+      [
+       "class",
+       "TodoItem.vue:9:8"
+      ],
+      [
+       "class",
+       "TodoItem.vue:9:21"
+      ]
+     ],
      "children": true
     },
     {

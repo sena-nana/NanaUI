@@ -22,6 +22,7 @@
 
 pub mod bind;
 mod clock;
+pub mod component;
 mod dev;
 mod engine;
 mod ir;

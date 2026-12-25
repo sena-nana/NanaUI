@@ -68,6 +68,21 @@ impl Deadline {
     }
 }
 
+/// Stack one call into JS may use.
+const STACK: usize = 512 << 10;
+
+/// Count [`STACK`] from here. The engine counts from where it was created,
+/// so the Rust frames of a deeply nested page would use up what JS has;
+/// rquickjs corrects that only with its `parallel` feature.
+fn from_here(ctx: &Ctx<'_>) {
+    // SAFETY: the context is alive and locked by this thread, on whose stack
+    // the engine runs next.
+    unsafe {
+        let runtime = rquickjs::qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
+        rquickjs::qjs::JS_UpdateStackTop(runtime);
+    }
+}
+
 impl Engine {
     /// A fresh engine with `sources` (name, code) run in it.
     pub fn start(
@@ -78,6 +93,7 @@ impl Engine {
         let error = |error: rquickjs::Error| error.to_string();
         let runtime = Runtime::new().map_err(error)?;
         runtime.set_memory_limit(memory);
+        runtime.set_max_stack_size(STACK);
         let clock = Arc::new(Deadline {
             start: Instant::now(),
             at: AtomicU64::new(0),
@@ -117,7 +133,10 @@ impl Engine {
 
     pub fn eval(&self, name: &str, code: &str) -> Result<(), String> {
         self.clock.set(self.budget);
-        self.context.with(|ctx| eval(&ctx, name, code))
+        self.context.with(|ctx| {
+            from_here(&ctx);
+            eval(&ctx, name, code)
+        })
     }
 
     /// Call `entry`, run the microtasks it queued, and return its value with
@@ -125,6 +144,7 @@ impl Engine {
     pub fn call(&self, entry: Entry, args: &[Value]) -> (Result<Value, String>, Vec<Value>) {
         self.clock.set(self.budget);
         self.context.with(|ctx| {
+            from_here(&ctx);
             let result = self.invoke(&ctx, entry, args);
             let jobs = ctx.drain_jobs().map_err(|e| e.to_string());
             // What was said before a call ran out of time still arrives.

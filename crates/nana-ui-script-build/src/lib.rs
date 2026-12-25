@@ -24,6 +24,10 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use serde::Deserialize;
 
+mod component;
+
+use component::RustComponent;
+
 /// One control of the table.
 struct Control {
     tag: &'static str,
@@ -95,10 +99,7 @@ const LAYOUT: [(&str, &str); 2] = [("Column", "column"), ("Row", "row")];
 const NOT_FROM_JS: &[&str] = &[
     "Arc<[RangeMarker]>",
     "Arc<[RangeTick]>",
-    "Icon",
-    "MediaTransportIcons",
     "Option<HintPlacement>",
-    "Option<Icon>",
     "Option<MediaTimeMapping>",
     "Option<NodePainter>",
     "PanelEdge",
@@ -120,9 +121,12 @@ const NOT_FROM_JS: &[&str] = &[
     "TooltipConfig",
 ];
 
+fn bare(ty: &str) -> String {
+    ty.split_whitespace().collect()
+}
+
 /// `stringify!` spaces a type as it was written or passed on.
 fn is_one_of(types: &[&str], ty: &str) -> bool {
-    let bare = |ty: &str| ty.split_whitespace().collect::<String>();
     types.iter().any(|known| bare(known) == bare(ty))
 }
 
@@ -135,9 +139,12 @@ const DATA: &[&str] = &[
     "ControlSize",
     "DialogSize",
     "DrawerSide",
+    "Icon",
     "ListItemRole",
     "MediaTransportDensity",
+    "MediaTransportIcons",
     "MediaTransportPlacement",
+    "Option<Icon>",
     "Option<ScrollbarVisibility>",
     "RangeSpanOrientation",
     "RowToolsRest",
@@ -167,11 +174,25 @@ impl Control {
 
     /// Why no template can create it from a script yet.
     fn unsupported(&self) -> Option<String> {
-        let made_of = self.arguments.iter().find(|(_, kind)| *kind == "expr")?;
+        let made_of = self
+            .arguments
+            .iter()
+            .find(|(name, kind)| *kind == "expr" && self.made_with(name).is_none())?;
         Some(format!(
             "<{}> is made with a Rust value (`{}`), which has no JS form yet",
             self.tag, made_of.0
         ))
+    }
+
+    /// How a Rust value the control is made with is read: an icon is bound
+    /// afterwards like any field, a width is read once.
+    fn made_with(&self, argument: &str) -> Option<TokenStream> {
+        let field = self.fields.iter().find(|(name, _)| *name == argument);
+        match field {
+            Some((_, ty)) if is_one_of(&["Icon"], ty) => Some(quote!(e.no_icon())),
+            None if argument == "width" => Some(quote!(e.length(#argument))),
+            _ => None,
+        }
     }
 
     fn has_text(&self) -> bool {
@@ -221,6 +242,12 @@ struct Used {
     #[serde(default)]
     children: bool,
     model: Option<String>,
+    /// `<template #name>` inside it.
+    #[serde(default)]
+    slots: Vec<(String, String)>,
+    /// `class`, `style` and `v-show`.
+    #[serde(default)]
+    outer: Vec<(String, String)>,
 }
 
 /// What one control needs bound.
@@ -249,6 +276,8 @@ pub struct Bindings {
     dir: PathBuf,
     all: Option<bool>,
     output: String,
+    /// A source file and the path of its module.
+    components: Vec<(PathBuf, String)>,
 }
 
 impl Bindings {
@@ -257,6 +286,7 @@ impl Bindings {
             dir: dir.into(),
             all: None,
             output: "nana_script.rs".into(),
+            components: Vec::new(),
         }
     }
 
@@ -264,6 +294,18 @@ impl Bindings {
     /// to do so in debug builds.
     pub fn all(mut self, all: bool) -> Self {
         self.all = Some(all);
+        self
+    }
+
+    /// Let templates use the public `#[component]` functions of a source
+    /// file as tags: `fn user_card` is `<UserCard>`. `module` is the path of
+    /// that file's module where the bindings are included.
+    ///
+    /// ```ignore
+    /// Bindings::new("dist").components("src/widgets.rs", "crate::widgets")
+    /// ```
+    pub fn components(mut self, file: impl Into<PathBuf>, module: &str) -> Self {
+        self.components.push((file.into(), module.into()));
         self
     }
 
@@ -277,7 +319,19 @@ impl Bindings {
     pub fn build(self) -> Result<(), BuildError> {
         let fail = |error: String| BuildError(vec![error]);
         let root = std::env::var("CARGO_MANIFEST_DIR").map_err(|e| fail(e.to_string()))?;
-        let dir = PathBuf::from(root).join(&self.dir);
+        let root = PathBuf::from(root);
+        let dir = root.join(&self.dir);
+        let mut components = Vec::new();
+        for (file, module) in &self.components {
+            println!("cargo:rerun-if-changed={}", root.join(file).display());
+            let source = std::fs::read_to_string(root.join(file))
+                .map_err(|e| fail(format!("{}: {e}", file.display())))?;
+            let read = component::read(&source, module).map_err(|e| {
+                let at = e.span().start();
+                fail(format!("{}:{}: {e}", file.display(), at.line))
+            })?;
+            components.extend(read);
+        }
         for name in ["manifest.json", "scripts.js", "templates.js"] {
             println!("cargo:rerun-if-changed={}", dir.join(name).display());
         }
@@ -286,13 +340,13 @@ impl Bindings {
         let all = self
             .all
             .unwrap_or_else(|| std::env::var("PROFILE").as_deref() == Ok("debug"));
-        let (bindings, warnings) = generate(&manifest, all)?;
+        let (bindings, warnings) = generate(&manifest, all, &components)?;
         for warning in warnings {
             println!("cargo:warning={warning}");
         }
         // Beside the bundle, where a tsconfig can name it.
         let types = dir.join("controls.d.ts");
-        let declared = declarations();
+        let declared = declarations(&components);
         if std::fs::read_to_string(&types).ok().as_deref() != Some(&declared) {
             std::fs::write(&types, declared)
                 .map_err(|e| fail(format!("{}: {e}", types.display())))?;
@@ -326,6 +380,7 @@ impl Bindings {
 fn needs(
     components: &BTreeMap<String, Component>,
     all: bool,
+    rust: &[RustComponent],
 ) -> Result<BTreeMap<String, Needs>, BuildError> {
     let mut needs: BTreeMap<String, Needs> = BTreeMap::new();
     let mut wrong = Vec::new();
@@ -333,11 +388,15 @@ fn needs(
         .values()
         .flat_map(|component| &component.controls)
     {
+        if let Some(component) = rust.iter().find(|component| component.tag == used.tag) {
+            component.check(used, &mut wrong);
+            continue;
+        }
         let layout = LAYOUT.iter().any(|(tag, _)| *tag == used.tag);
         let control = Control::named(&used.tag);
         if control.is_none() && !layout {
             wrong.push(format!(
-                "{}: no control or imported component is named <{}>",
+                "{}: no control or component is named <{}>",
                 used.loc, used.tag
             ));
             continue;
@@ -361,6 +420,15 @@ fn needs(
                 None if layout && name == "gap" => _ = entry.fields.insert(name.clone()),
                 None => wrong.push(format!("{at}: <{}> has no attribute `{name}`", used.tag)),
             }
+        }
+        let made_of = control.map_or(&[][..], |c| c.arguments).iter();
+        for (name, _) in made_of.filter(|(_, kind)| *kind == "expr") {
+            if !used.attrs.iter().any(|(given, _)| given == name) {
+                wrong.push(format!("{}: <{}> needs `{name}`", used.loc, used.tag));
+            }
+        }
+        for (name, at) in &used.slots {
+            wrong.push(format!("{at}: <{}> has no slot `{name}`", used.tag));
         }
         for (name, at) in &used.events {
             let event = control.and_then(|c| c.events().find(|(on, ..)| event_name(on) == name));
@@ -441,8 +509,16 @@ fn spelled(ty: &str) -> TokenStream {
     quote!(#ty)
 }
 
+/// What the code of an arm names.
+fn imports(runtime: &TokenStream) -> TokenStream {
+    quote! {
+        use ::std::sync::Arc;
+        use #runtime::{self as runtime, view::{self, IntoView as _, __ext::*}};
+    }
+}
+
 /// The arm that builds `tag`.
-fn arm(tag: &str, needs: &Needs) -> TokenStream {
+fn arm(tag: &str, needs: &Needs, runtime: &TokenStream) -> TokenStream {
     let ident = |name: &str| {
         syn::parse_str::<syn::Ident>(name)
             .unwrap_or_else(|_| syn::Ident::new_raw(name, Span::call_site()))
@@ -463,6 +539,9 @@ fn arm(tag: &str, needs: &Needs) -> TokenStream {
             .iter()
             .map(|(name, kind)| match *kind {
                 "text" => quote!(e.text(#name)),
+                "expr" => control
+                    .and_then(|control| control.made_with(name))
+                    .unwrap_or_else(|| quote!(compile_error!("no JS form"))),
                 kind => {
                     let kind = ident(kind);
                     quote!(e.number(#name) as #kind)
@@ -486,6 +565,11 @@ fn arm(tag: &str, needs: &Needs) -> TokenStream {
         let ty = ty.map_or_else(|| quote!(_), |(_, ty)| spelled(ty));
         quote!(#name => a.#method::<_, #ty, #writer>(x),)
     });
+    // Read above, once.
+    let read = control.map_or(&[][..], |c| c.arguments).iter();
+    let read = read
+        .filter(|(name, _)| !control.is_some_and(|c| c.fields.iter().any(|(f, _)| f == name)))
+        .map(|(name, _)| quote!(#name => x,));
     let events = needs.events.iter().filter_map(|name| {
         let (on, _, with) = control?.events().find(|(on, ..)| event_name(on) == name)?;
         let on = ident(on);
@@ -509,28 +593,49 @@ fn arm(tag: &str, needs: &Needs) -> TokenStream {
             }
         }
     });
+    let imports = imports(runtime);
     let children = needs.children.then(|| quote!(.children(e.children())));
     quote! {
         #tag => {
+            fn build(e: &::nana_ui_script::bind::Element<'_>) -> view::AnyView {
+                #imports
             let mut x = #path(#(#arguments),*);
             for a in e.attrs() {
-                x = match a.name() { #(#fields)* _ => a.unknown(x) };
+                x = match a.name() { #(#fields)* #(#read)* _ => a.unknown(x) };
             }
             for o in e.events() {
                 x = match o.name() { #(#events)* _ => o.unknown(x) };
             }
             #model
             e.style(x) #children.into_any()
+            }
+            build(e)
         }
     }
 }
 
-fn generate(manifest: &str, all: bool) -> Result<(TokenStream, Vec<String>), BuildError> {
+fn generate(
+    manifest: &str,
+    all: bool,
+    rust: &[RustComponent],
+) -> Result<(TokenStream, Vec<String>), BuildError> {
     let manifest: Manifest =
         serde_json::from_str(manifest).map_err(|e| BuildError(vec![format!("manifest: {e}")]))?;
     let runtime = quote!(::nana_ui::runtime);
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
+    for (at, component) in rust.iter().enumerate() {
+        let tag = &component.tag;
+        let layout = LAYOUT.iter().any(|(layout, _)| layout == tag);
+        if Control::named(tag).is_some() || layout || tag == "Virtual" {
+            errors.push(format!(
+                "the component `{tag}` has the name of a control: rename it"
+            ));
+        }
+        if rust[..at].iter().any(|other| other.tag == *tag) {
+            errors.push(format!("two components are named `{tag}`"));
+        }
+    }
     let (mut sheets, mut classes) = (Vec::new(), Vec::new());
     for (at, (id, component)) in manifest.components.iter().enumerate() {
         if component.css.trim().is_empty() {
@@ -605,7 +710,7 @@ fn generate(manifest: &str, all: bool) -> Result<(TokenStream, Vec<String>), Bui
             ));
         }
     }
-    let needs = needs(&manifest.components, all);
+    let needs = needs(&manifest.components, all, rust);
     match &needs {
         Err(BuildError(more)) => errors.extend(more.iter().cloned()),
         Ok(_) if errors.is_empty() => {}
@@ -615,7 +720,15 @@ fn generate(manifest: &str, all: bool) -> Result<(TokenStream, Vec<String>), Bui
         return Err(BuildError(errors));
     }
     let needs = needs?;
-    let arms = needs.iter().map(|(tag, needs)| arm(tag, needs));
+    let arms = needs.iter().map(|(tag, needs)| arm(tag, needs, &runtime));
+    let used = |tag: &str| {
+        let mut components = manifest.components.values();
+        components.any(|component| component.controls.iter().any(|used| used.tag == tag))
+    };
+    let components = rust
+        .iter()
+        .filter(|component| component.unsupported().is_none() && (all || used(&component.tag)))
+        .map(|component| component.arm(&runtime));
     let code = quote! {
         #(#sheets)*
 
@@ -628,10 +741,12 @@ fn generate(manifest: &str, all: bool) -> Result<(TokenStream, Vec<String>), Bui
 
         #[allow(unused_mut, unused_variables, unused_imports, clippy::all)]
         fn build(e: &::nana_ui_script::bind::Element<'_>) -> Option<#runtime::view::AnyView> {
-            use ::std::sync::Arc;
-            use #runtime::{self as runtime, view::{self, IntoView as _, __ext::*}};
+            use #runtime::view;
+            // One function each: a page inside a page nests these calls, and
+            // the locals of all the arms together would fill the stack.
             Some(match e.tag() {
                 #(#arms)*
+                #(#components)*
                 _ => return None,
             })
         }
@@ -656,30 +771,37 @@ fn generate(manifest: &str, all: bool) -> Result<(TokenStream, Vec<String>), Bui
     Ok((code, warnings))
 }
 
+/// `read_only` → `readOnly`.
+fn camel(name: &str) -> String {
+    let mut parts = name.split('_');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts.filter(|part| !part.is_empty()) {
+        out.push_str(&part[..1].to_uppercase());
+        out.push_str(&part[1..]);
+    }
+    out
+}
+
 /// `controls.d.ts`: the tags, attributes and events for Volar and `vue-tsc`.
-pub fn declarations() -> String {
+fn declarations(rust: &[RustComponent]) -> String {
     let ts = |ty: &str| match ty.split_whitespace().collect::<String>().as_str() {
         "bool" | "Option<bool>" => "boolean",
         "f32" | "f64" | "u16" | "u64" | "Option<f32>" | "Option<f64>" | "Option<usize>" => "number",
         "Vec<f64>" => "number[]",
         "(f64,f64)" | "Option<(f64,f64)>" | "Option<(f32,f32)>" => "[number, number]",
         "Vec<Arc<str>>" => "string[]",
+        "MediaTransportIcons" => {
+            "{ play?: string; pause?: string; volume?: string; volumeMuted?: string; \
+             fullscreen?: string; fullscreenExit?: string; settings?: string }"
+        }
         "Vec<SelectOption>" => "(string | { value: string; label?: string; disabled?: boolean })[]",
         _ => "string",
-    };
-    let camel = |name: &str| {
-        let mut parts = name.split('_');
-        let mut out = parts.next().unwrap_or_default().to_owned();
-        for part in parts.filter(|part| !part.is_empty()) {
-            out.push_str(&part[..1].to_uppercase());
-            out.push_str(&part[1..]);
-        }
-        out
     };
     let mut out = String::from(
         "// Generated by nana-ui-script-build from the control table.\n\
          import type { DefineComponent } from \"vue\";\n\n\
-         type Control<P> = DefineComponent<P & { class?: unknown; style?: string }>;\n\n\
+         type Control<P> = DefineComponent<P & { class?: unknown; style?: string }>;\n\
+         type Component<P, S> = new () => { $props: P & { key?: PropertyKey }; $slots: S };\n\n\
          declare module \"vue\" {\n  export interface GlobalComponents {\n",
     );
     for (tag, _) in LAYOUT {
@@ -693,7 +815,11 @@ pub fn declarations() -> String {
     for control in CONTROLS.iter().filter(|c| c.unsupported().is_none()) {
         let mut props = BTreeMap::new();
         for (name, kind) in control.arguments {
-            let ty = if *kind == "text" { "string" } else { "number" };
+            let ty = match *kind {
+                "text" => "string",
+                "expr" => "number | string",
+                _ => "number",
+            };
             props.insert(camel(name), ty.to_owned());
         }
         for (name, ty) in control
@@ -731,6 +857,9 @@ pub fn declarations() -> String {
             props.join("; ")
         );
     }
+    for component in rust.iter().filter(|c| c.unsupported().is_none()) {
+        out.push_str(&component.declaration());
+    }
     out.push_str("  }\n}\n\nexport {};\n");
     out
 }
@@ -746,7 +875,9 @@ mod tests {
     }
 
     fn errors(control: &str) -> String {
-        generate(&manifest(control), false).unwrap_err().to_string()
+        generate(&manifest(control), false, &[])
+            .unwrap_err()
+            .to_string()
     }
 
     const BUTTON: &str = r#"{"tag":"Button","attrs":[["disabled","A.vue:2:9"]],
@@ -754,13 +885,13 @@ mod tests {
 
     #[test]
     fn a_release_build_binds_only_what_templates_use() {
-        let (code, _) = generate(&manifest(BUTTON), false).unwrap();
+        let (code, _) = generate(&manifest(BUTTON), false, &[]).unwrap();
         let code = code.to_string();
         assert!(code.contains("\"Button\"") && code.contains("\"disabled\""));
         for absent in ["\"loading\"", "\"Checkbox\"", "\"Select\""] {
             assert!(!code.contains(absent), "{absent} was bound");
         }
-        let (code, _) = generate(&manifest(BUTTON), true).unwrap();
+        let (code, _) = generate(&manifest(BUTTON), true, &[]).unwrap();
         let code = code.to_string();
         for control in CONTROLS.iter().filter(|c| c.unsupported().is_none()) {
             assert!(
@@ -780,13 +911,87 @@ mod tests {
         };
         assert_eq!(
             errors(&used("Buton", "disabled", "click")),
-            "A.vue:2:1: no control or imported component is named <Buton>"
+            "A.vue:2:1: no control or component is named <Buton>"
         );
         assert_eq!(
             errors(&used("Button", "knd", "hover")),
             "A.vue:2:9: <Button> has no attribute `knd`\n\
              A.vue:2:20: <Button> has no event `@hover`"
         );
+    }
+
+    const WIDGETS: &str = r#"
+        #[component]
+        pub fn user_card<V>(
+            user: impl IntoProp<User>,
+            age: u32,
+            #[prop(default = "x")] unit: &'static str,
+            note: Option<Arc<str>>,
+            on_pick: impl Fn(User) + Send + 'static,
+            header: impl IntoView,
+            children: V,
+        ) -> impl IntoView where V: IntoView {}
+
+        #[nana_ui::runtime::view::component]
+        pub(crate) fn needs_signal(open: Signal<bool>) -> impl IntoView {}
+
+        #[component]
+        fn private() -> impl IntoView {}
+        pub fn no_component() {}
+    "#;
+
+    #[test]
+    fn a_component_is_its_signature() {
+        let rust = component::read(WIDGETS, "crate::widgets").unwrap();
+        let tags: Vec<_> = rust.iter().map(|component| &*component.tag).collect();
+        assert_eq!(tags, ["UserCard", "NeedsSignal"]);
+        assert_eq!(
+            rust[0].declaration().trim(),
+            "UserCard: Component<{ user: any; age: number; note?: string | null; \
+             onPick?: (value: any) => void; }, \
+             { header?: () => unknown; default?: () => unknown; }>;"
+        );
+        let errors = |control: &str| {
+            let made = generate(&manifest(control), false, &rust);
+            made.unwrap_err().to_string()
+        };
+        let wrong = r#"{"tag":"UserCard","loc":"A.vue:2:1","children":true,"model":"A.vue:2:3",
+            "attrs":[["age","A.vue:2:9"],["agee","A.vue:2:10"],["unit","A.vue:2:11"]],
+            "events":[["pick","A.vue:2:12"],["pik","A.vue:2:13"]],
+            "slots":[["header","A.vue:3:1"],["footer","A.vue:4:1"]],
+            "outer":[["class","A.vue:2:14"]]}"#;
+        assert_eq!(
+            errors(wrong),
+            "A.vue:2:10: <UserCard> has no property `agee`\n\
+             A.vue:2:11: a script cannot give `unit` as `&'static str`: \
+             take a `String` or an `Arc<str>`\n\
+             A.vue:2:13: <UserCard> has no event `@pik`\n\
+             A.vue:2:3: <UserCard> has no v-model: \
+             it takes `model_value` and `on_update_model_value`\n\
+             A.vue:4:1: <UserCard> has no slot `footer`\n\
+             A.vue:2:14: class is not supported on a component: put it on an element around it\n\
+             A.vue:2:1: <UserCard> needs `user`"
+        );
+        assert_eq!(
+            errors(
+                r#"{"tag":"NeedsSignal","loc":"A.vue:2:1","attrs":[],"events":[],"model":null}"#
+            ),
+            "A.vue:2:1: <NeedsSignal> needs `open`, which a script cannot give as \
+             `Signal<bool>`: take an `impl IntoProp<…>` to follow a value of a script"
+        );
+        // Only what templates use, and in a debug build all that can be.
+        let bound = |all: bool| {
+            generate(&manifest(BUTTON), all, &rust)
+                .unwrap()
+                .0
+                .to_string()
+        };
+        assert!(!bound(false).contains("UserCard"));
+        assert!(bound(true).contains("UserCard") && !bound(true).contains("NeedsSignal"));
+        // The name of a control.
+        let rust = component::read("#[component] pub fn button() {}", "crate").unwrap();
+        let error = generate(&manifest(BUTTON), false, &rust).unwrap_err();
+        assert!(error.to_string().contains("rename it"), "{error}");
     }
 
     /// The script layer follows the control table; what it cannot carry yet
@@ -798,6 +1003,6 @@ mod tests {
             .filter(|control| control.unsupported().is_some())
             .map(|control| control.tag)
             .collect();
-        assert_eq!(missing, ["Icon", "IconButton", "Skeleton"]);
+        assert_eq!(missing, [""; 0]);
     }
 }

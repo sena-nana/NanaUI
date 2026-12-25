@@ -68,13 +68,80 @@ The protocol has no notion of a control, a style or a layout, so changes to thos
 | A new attribute type | One value conversion, or a mark that scripts cannot use it |
 | Layout, painting, animation, GPU | None |
 | A control renamed or an attribute removed | None; each use fails when its template is compiled |
-| Things outside the table (Dock, Workspace, …) | Closed by default; an application wraps what it needs in a Rust component and registers that |
+| Things outside the table (Dock, Workspace, …) | Closed by default; an application wraps what it needs in a [Rust component](#rust-components-in-templates) and registers that |
 
 In the prototype, an enum such as `kind="ghost"` has one line of words in `bind.rs`; a new variant that is left out there fails to compile.
 
-The cost is not zero. The table has about 65 attribute types. Booleans, text and numbers make up about three quarters of all attributes; icons, `SelectOption`, tree nodes and the like need one conversion each.
+The cost is not zero. The table has about 65 attribute types. Booleans, text and numbers make up about three quarters of all attributes; icons, `SelectOption`, tree nodes and the like need one conversion each (tree nodes have none yet).
 
 Event names follow a rule too: `Activate` is `click` in the TS dialect everywhere, with no alias written per control.
+
+### Icons go by name
+
+```vue
+<Icon icon="search" />
+<IconButton :icon="open ? 'chevron-down' : 'chevron-right'" label="Expand" @click="open = !open" />
+```
+
+```rust
+use nana_ui::icons_tabler;
+
+Script::builder(ui::BUNDLE, ui::CONTROLS).icon("heart", icons_tabler::HEART)
+```
+
+- The framework's own interface icons (`search`, `settings`, `chevron-right` and so on) are written by name, by the rules of `Icon::parse_name`. Every application already holds that table, so they add nothing.
+- The application names any other icon with `icon(name, icon)`. `icons_tabler` above is the `icons-tabler` feature of `nana-ui`. Only named ones are linked, not the whole Tabler catalogue. Scripts on one thread share the names.
+- A script may work a name out, so **a wrong name is reported only at run time**: the message has the file, line, column and the name, and the icon stays as it was.
+
+### Rust components in templates
+
+A function marked `#[component]` is a tag. `build.rs` names the file and its module path; nothing is registered one by one:
+
+```rust
+// src/widgets.rs
+#[component]
+pub fn score_card(
+    player: impl IntoProp<Player>,
+    #[prop(default = "pts".to_owned())] unit: String,
+    on_pick: impl Fn(Player) + Send + 'static,
+    header: impl IntoView,
+    children: impl IntoView,
+) -> impl IntoView { /* … */ }
+```
+
+```rust
+// build.rs
+nana_ui_script_build::Bindings::new("dist")
+    .components("src/widgets.rs", "crate::widgets")
+    .build()
+```
+
+```vue
+<ScoreCard :player="player" @pick="picked = $event.name">
+  <template #header><Text>This round</Text></template>
+  <Text>{{ picked }}</Text>
+</ScoreCard>
+```
+
+The generator reads the signature, by the same rules as [components in `view!`](/reference/reactive-view#component-props):
+
+| Parameter | In a template |
+| --- | --- |
+| `impl IntoProp<T>` | A property. A new value updates the component in place |
+| A plain type `T`, `impl Into<String>` | A property. A new value **builds the component again**, and its own state is lost |
+| `on_pick: impl Fn()`, `impl Fn(T)` | `@pick`; `$event` is the value |
+| `impl IntoView`, `AnyView` | `children` is the default slot, any other a named slot; empty when left out |
+| `model_value` with `on_update_model_value` | `v-model` |
+
+- A parameter with `#[prop(default)]` and an `Option<T>` may be left out. `undefined` and `null` both count as left out.
+- A missing property, a misspelt name, and an event or slot that does not exist fail to compile, with line and column. The components are in `controls.d.ts` too, for Volar; the application's own types are `any` there.
+- A type of the application's own works as a property once it implements `FromScript`, and as an event's value once it implements `Into<Value>`. A value of the wrong shape at run time is reported; an `impl IntoProp<T>` property already on screen keeps its last good value.
+- What a script cannot give (`Signal`, `&'static str`, a closure that returns something) is an error where it is used, which says what to write instead.
+- Only functions at the top level of the file that are not private are read. A component cannot have the name of a built-in control.
+- A release binds only the components its templates use. A debug build binds the whole file, so every component in it needs types with a conversion; a newly written Rust component needs a build before a template can use it.
+- `class`, `style` and `v-show` cannot go on a Rust component's tag, and its slots pass nothing to the template.
+
+`examples/ts-script/src/widgets.rs` and `tests/ui/Widgets.vue` are a running example.
 
 ## Constraint 1: tree shaking
 
@@ -101,7 +168,7 @@ match tag {
 
 - The leaf crate `nana-ui-script` and its build-time half `nana-ui-script-build`, which no framework crate may depend on. Delete them and the rest still compiles.
 - `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
-- The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view. Using a Rust component inside a TS template is not in the prototype.
+- The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view, and a TS template can [use Rust components](#rust-components-in-templates). The latter relies on hidden names `#[component]` generates, which the example's tests guard.
 - A script that throws affects its own component only. One that runs past its time limit is interrupted by the engine, and the Rust UI keeps going.
 - A release runs no CSS engine: styles are compiled to data at build time. The contract that only `nana-ui-template` runs `nana-ui-css` in a shipped application still holds.
 
@@ -284,9 +351,9 @@ A template that uses something unsupported fails to compile, with its line and c
 
 | Area | Not supported |
 | --- | --- |
-| Controls | `Icon`, `IconButton`, `Skeleton`, and attributes whose values are Rust types such as icons and tree nodes |
+| Controls | Attributes whose values are Rust types such as tree nodes and breadcrumbs |
 | Templates | `:style`, `ref` on a control, event modifiers, `class` / `style` on a component's tag, custom directives |
 | Built-in components | `KeepAlive`, `Teleport`, `Transition`, `Suspense` |
-| Components | Rust components inside a TS template; components registered globally with `app.component()` |
+| Components | Components registered globally with `app.component()`; scoped slots of a Rust component |
 | Web APIs | `fetch`, `URL`, `AbortController` (these fail at run time) |
 | Development | Source maps for scripts |

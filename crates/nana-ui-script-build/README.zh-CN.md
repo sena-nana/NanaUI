@@ -12,4 +12,6 @@ fn main() {
 }
 ```
 
+加上 `.components("src/widgets.rs", "crate::widgets")`，模板就能把这个源文件里的 `#[component]` 函数当标签用。
+
 debug 构建绑定所有控件，改模板不需要重新编译 Rust；release 构建只绑定用到的，其余控件照常被链接器裁掉。

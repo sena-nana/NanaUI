@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use nana_ui::NanaTextShaper;
 use nana_ui::runtime::{
-    Button, Checkbox, DocumentId, Entity, LayoutViewport, MountedView, RuntimeDocument,
-    ScrollOffset, ScrollView, Select, StableNodeId, Stack, Text, TextChanged, TextInput,
+    Button, Checkbox, DocumentId, Entity, Icon, IconButton, IconData, IconGlyph, Icons,
+    LayoutViewport, MountedView, RuntimeDocument, ScrollOffset, ScrollView, Select, StableNodeId,
+    Stack, Text, TextChanged, TextInput,
 };
 use nana_ui_script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder};
 
@@ -133,6 +134,14 @@ fn page() -> Stage {
     Stage::new(ts_script::builder())
 }
 
+/// The part of the page with icons and Rust components.
+fn widgets() -> Stage {
+    let builder = Script::builder(parts::BUNDLE, parts::CONTROLS).icon("heart", HEART);
+    let mut stage = Stage::new(builder);
+    stage.click("组件");
+    stage
+}
+
 fn parts() -> Stage {
     let limits = Limits {
         call: Duration::from_millis(200),
@@ -243,6 +252,115 @@ fn values_reach_fields_by_their_type() {
     assert_eq!(label(&parts), (None, false));
     parts.click("提示");
     assert_eq!(label(&parts), (Some("提示".into()), true));
+}
+
+static HEART_DATA: IconData = IconData {
+    name: "heart",
+    shapes: &[],
+    svg: "<svg/>",
+};
+/// An icon of the application's own.
+const HEART: Icon = Icon::from_data(&HEART_DATA);
+
+#[test]
+fn icons_go_by_their_names() {
+    let mut page = widgets();
+    assert_eq!(page.errors(), [""; 0]);
+    let glyphs = |page: &Stage| -> Vec<_> {
+        let found = page.all(|glyph: &IconGlyph| (glyph.icon.name(), glyph.size));
+        found.into_iter().map(|(_, glyph)| glyph).collect()
+    };
+    let search = (Icons::Search.name(), 20.0);
+    let before = glyphs(&page);
+    assert!(before.contains(&search), "{before:?}");
+    assert!(before.iter().any(|(name, _)| *name == "heart"));
+
+    // A name a script works out.
+    let toggle = |page: &Stage| page.all(|b: &IconButton| b.icon)[0];
+    let (button, icon) = toggle(&page);
+    assert_eq!(icon, Icons::ChevronRight);
+    let cx = page.document.context_mut();
+    cx.activate_icon_button(button).unwrap();
+    page.settle();
+    assert_eq!(toggle(&page), (button, Icons::ChevronDown));
+    let settings = page.all(|b: &Button| (b.label.to_string(), b.icon));
+    assert!(
+        settings
+            .iter()
+            .any(|(_, b)| *b == ("设置".into(), Some(Icons::Settings)))
+    );
+
+    // One no icon has says where it is; the icon stays.
+    page.click("写错图标");
+    assert_eq!(glyphs(&page), before);
+    let errors = page.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("Widgets.vue:17:") && errors[0].contains("\"herat\" as `icon`"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn rust_components_take_values_events_models_and_slots() {
+    let mut page = widgets();
+    assert_eq!(page.errors(), [""; 0]);
+    for wanted in [
+        "第 1 局",
+        "Nana 1分",
+        "打开 0 次",
+        "未选",
+        "乙 9点！",
+        "说明",
+        "3 星",
+    ] {
+        assert!(page.has(wanted), "{wanted}: {:?}", page.texts());
+    }
+    let icons = |page: &Stage| {
+        let picks = page.all(|b: &Button| (b.label.to_string(), b.icon));
+        let picks = picks.into_iter().filter(|(_, (label, _))| label == "选择");
+        picks.map(|(_, (_, icon))| icon).collect::<Vec<_>>()
+    };
+    // The default, and a name.
+    assert_eq!(icons(&page), [Some(Icons::Sparkles), Some(Icons::Search)]);
+
+    // An event with a value of the application's.
+    page.click("选择");
+    assert!(
+        page.has("Nana 1") && page.has("打开 1 次"),
+        "{:?}",
+        page.texts()
+    );
+    // What is bound changes in place, its slots with it.
+    page.click("得分");
+    assert!(
+        page.has("Nana 2分") && page.has("第 2 局"),
+        "{:?}",
+        page.texts()
+    );
+    assert!(page.has("打开 1 次"), "it was built again");
+    // A plain parameter builds it again.
+    page.click("换单位");
+    assert!(page.has("Nana 2局"), "{:?}", page.texts());
+    assert!(!page.has("打开 1 次"));
+
+    page.click("评分 3");
+    page.click("评分 4");
+    assert!(page.has("5 星"), "{:?}", page.texts());
+    assert_eq!(page.errors(), [""; 0]);
+
+    page.click("写错分数");
+    assert!(page.has("Nana 2局"), "the last good value stays");
+    let errors = page.errors();
+    assert!(
+        !errors.is_empty()
+            && errors
+                .iter()
+                .all(|e| e.contains("Widgets.vue:21:") && e.contains("as `player`")),
+        "{errors:?}"
+    );
+    page.click("收起卡片");
+    assert!(!page.has("Nana 2局") && page.has("乙 9点！"));
 }
 
 #[test]

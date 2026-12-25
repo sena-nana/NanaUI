@@ -9,6 +9,8 @@ pub mod ui {
     include!(concat!(env!("OUT_DIR"), "/nana_script.rs"));
 }
 
+pub mod widgets;
+
 /// The page of `twin/`.
 pub mod twin {
     use crate::model::{Todo, Todos};

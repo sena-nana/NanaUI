@@ -368,8 +368,12 @@ class Template {
     const used = { tag: node.tag, attrs: [], events: [], loc: this.at(node.loc) };
     this.used.push(used);
     const ir = { t: node.tag, a: [], at: used.loc };
+    // What a control takes as an element and a Rust component does not.
+    const outer = (name, prop) => (used.outer ??= []).push([name, this.at(prop.loc)]);
+    let named = "children";
     for (const prop of node.props) {
       const name = prop.type === 6 ? prop.name : prop.name === "bind" ? prop.arg?.content : null;
+      if (name === "class" || name === "style") outer(name, prop);
       if (name === "class") {
         if (prop.type === 6) ir.k = prop.value.content.split(/\s+/).filter(Boolean);
         else ir.kd = this.slot(block, `_normalizeClass(${this.code(prop.exp)})`);
@@ -391,27 +395,56 @@ class Template {
         const [, handler] = this.handler(prop, node);
         (ir.o ??= []).push([event, block.h.push(handler) - 1]);
       } else if (prop.name === "model") {
+        if (prop.arg) this.fail("v-model takes no name here", prop.loc);
         used.model = this.at(prop.loc);
         const [, value, , update] = this.model(prop, node);
         ir.m = [this.slot(block, value), block.h.push(update) - 1];
       } else if (prop.name === "show") {
+        outer("v-show", prop);
         ir.v = this.slot(block, `!!(${this.code(prop.exp)})`);
+      } else if (prop.name === "slot") {
+        named = this.slotName(prop);
       } else {
         this.fail(`v-${prop.name} is not supported`, prop.loc);
       }
     }
-    const children = node.children.filter((c) => c.type !== 3 && !(c.type === 2 && !c.content.trim()));
+    const slots = node.children.filter((c) => c.type === 1 && c.tag === "template" && this.directive(c, "slot"));
+    const children = node.children.filter(
+      (c) => !slots.includes(c) && c.type !== 3 && !(c.type === 2 && !c.content.trim()),
+    );
+    const add = (name, content, loc) => {
+      if (name === "children") {
+        if (ir.c) this.fail(`<${node.tag}> has both #default and other children`, loc);
+        used.children = true;
+        ir.c = this.nodes(content, block);
+        return;
+      }
+      if (ir.sl?.[name]) this.fail(`the slot ${name} is given twice`, loc);
+      (used.slots ??= []).push([name, this.at(loc)]);
+      (ir.sl ??= {})[name] = this.nodes(content, block);
+    };
     // Text goes where the control's own text goes: which controls have one
     // is the control table's to say, so only layout containers wrap it.
     const layout = /^(Column|Row)$/.test(node.tag);
-    if (children.length && !layout && children.every((c) => c.type === 2 || c.type === 5)) {
+    if (children.length && named !== "children") {
+      add(named, children, node.loc);
+    } else if (children.length && !layout && children.every((c) => c.type === 2 || c.type === 5)) {
       used.text = true;
       ir.a.push(["$text", ...this.content(children, block)]);
     } else if (children.length) {
-      used.children = true;
-      ir.c = this.nodes(node.children, block);
+      add("children", children, node.loc);
+    }
+    for (const slot of slots) {
+      add(this.slotName(this.directive(slot, "slot")), slot.children, slot.loc);
     }
     return ir;
+  }
+
+  /** The parameter of a Rust component `#name` fills. */
+  slotName(prop) {
+    if (prop.exp) this.fail("a slot of a Rust component passes nothing to the template", prop.loc);
+    const name = prop.arg?.content ?? "default";
+    return name === "default" ? "children" : snake(name);
   }
 
   js() {

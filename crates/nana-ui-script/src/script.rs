@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use nana_ui_core::Icon;
 use nana_ui_runtime::view::{
     AnyView, Class, IntoView, Signal, Task, dynamic, report_error, signal, spawn_local,
 };
@@ -109,6 +110,15 @@ impl ScriptBuilder {
     {
         let run: Capability = Box::new(move |args| Box::pin(run(args)));
         self.capabilities.insert(name.to_owned(), run);
+        self
+    }
+
+    /// Let templates and data name `icon`, as in `<Icon icon="heart">`. The
+    /// framework's own icons (`search`, `settings`, …) have their names
+    /// already; what is not named here is not linked. The scripts of one
+    /// thread share the names.
+    pub fn icon(self, name: &str, icon: Icon) -> Self {
+        crate::bind::name_icon(name, icon);
         self
     }
 

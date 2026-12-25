@@ -55,26 +55,12 @@
      "attrs": [
       [
        "gap",
-       "Parts.vue:43:23"
+       "Parts.vue:45:23"
       ]
      ],
      "events": [],
-     "loc": "Parts.vue:43:3",
+     "loc": "Parts.vue:45:3",
      "children": true
-    },
-    {
-     "tag": "Text",
-     "attrs": [],
-     "events": [],
-     "loc": "Parts.vue:45:5",
-     "text": true
-    },
-    {
-     "tag": "Text",
-     "attrs": [],
-     "events": [],
-     "loc": "Parts.vue:46:5",
-     "text": true
     },
     {
      "tag": "Text",
@@ -87,14 +73,28 @@
      "tag": "Text",
      "attrs": [],
      "events": [],
-     "loc": "Parts.vue:49:37",
+     "loc": "Parts.vue:48:5",
      "text": true
     },
     {
      "tag": "Text",
      "attrs": [],
      "events": [],
-     "loc": "Parts.vue:50:7",
+     "loc": "Parts.vue:49:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Parts.vue:51:37",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Parts.vue:52:7",
      "text": true
     },
     {
@@ -102,31 +102,31 @@
      "attrs": [
       [
        "options",
-       "Parts.vue:53:26"
+       "Parts.vue:55:26"
       ],
       [
        "label",
-       "Parts.vue:53:99"
+       "Parts.vue:55:99"
       ]
      ],
      "events": [],
-     "loc": "Parts.vue:53:5",
-     "model": "Parts.vue:53:82"
+     "loc": "Parts.vue:55:5",
+     "model": "Parts.vue:55:82"
     },
     {
      "tag": "TextInput",
      "attrs": [
       [
        "label",
-       "Parts.vue:54:27"
+       "Parts.vue:56:27"
       ],
       [
        "disabled",
-       "Parts.vue:54:41"
+       "Parts.vue:56:41"
       ]
      ],
      "events": [],
-     "loc": "Parts.vue:54:5"
+     "loc": "Parts.vue:56:5"
     },
     {
      "tag": "Button",
@@ -134,31 +134,7 @@
      "events": [
       [
        "click",
-       "Parts.vue:55:25"
-      ]
-     ],
-     "loc": "Parts.vue:55:5",
-     "text": true
-    },
-    {
-     "tag": "Button",
-     "attrs": [],
-     "events": [
-      [
-       "click",
-       "Parts.vue:56:24"
-      ]
-     ],
-     "loc": "Parts.vue:56:5",
-     "text": true
-    },
-    {
-     "tag": "Button",
-     "attrs": [],
-     "events": [
-      [
-       "click",
-       "Parts.vue:57:26"
+       "Parts.vue:57:25"
       ]
      ],
      "loc": "Parts.vue:57:5",
@@ -182,7 +158,7 @@
      "events": [
       [
        "click",
-       "Parts.vue:59:25"
+       "Parts.vue:59:26"
       ]
      ],
      "loc": "Parts.vue:59:5",
@@ -213,10 +189,46 @@
      "text": true
     },
     {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Parts.vue:62:24"
+      ]
+     ],
+     "loc": "Parts.vue:62:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Parts.vue:63:25"
+      ]
+     ],
+     "loc": "Parts.vue:63:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Parts.vue:65:24"
+      ]
+     ],
+     "loc": "Parts.vue:65:5",
+     "text": true
+    },
+    {
      "tag": "Text",
      "attrs": [],
      "events": [],
-     "loc": "Parts.vue:62:5",
+     "loc": "Parts.vue:66:5",
      "text": true
     }
    ]
@@ -242,6 +254,233 @@
       ]
      ],
      "loc": "Stepper.vue:10:3",
+     "text": true
+    }
+   ]
+  },
+  "Widgets.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Column",
+     "attrs": [],
+     "events": [],
+     "loc": "Widgets.vue:15:3",
+     "children": true
+    },
+    {
+     "tag": "Icon",
+     "attrs": [
+      [
+       "icon",
+       "Widgets.vue:16:11"
+      ],
+      [
+       "size",
+       "Widgets.vue:16:25"
+      ]
+     ],
+     "events": [],
+     "loc": "Widgets.vue:16:5"
+    },
+    {
+     "tag": "Icon",
+     "attrs": [
+      [
+       "icon",
+       "Widgets.vue:17:11"
+      ]
+     ],
+     "events": [],
+     "loc": "Widgets.vue:17:5"
+    },
+    {
+     "tag": "IconButton",
+     "attrs": [
+      [
+       "icon",
+       "Widgets.vue:18:17"
+      ],
+      [
+       "label",
+       "Widgets.vue:18:31"
+      ]
+     ],
+     "events": [
+      [
+       "click",
+       "Widgets.vue:18:42"
+      ]
+     ],
+     "loc": "Widgets.vue:18:5"
+    },
+    {
+     "tag": "Button",
+     "attrs": [
+      [
+       "icon",
+       "Widgets.vue:19:13"
+      ]
+     ],
+     "events": [],
+     "loc": "Widgets.vue:19:5",
+     "text": true
+    },
+    {
+     "tag": "Skeleton",
+     "attrs": [
+      [
+       "width",
+       "Widgets.vue:20:15"
+      ],
+      [
+       "height",
+       "Widgets.vue:20:27"
+      ]
+     ],
+     "events": [],
+     "loc": "Widgets.vue:20:5"
+    },
+    {
+     "tag": "ScoreCard",
+     "attrs": [
+      [
+       "player",
+       "Widgets.vue:21:40"
+      ],
+      [
+       "unit",
+       "Widgets.vue:21:57"
+      ]
+     ],
+     "events": [
+      [
+       "pick",
+       "Widgets.vue:21:70"
+      ]
+     ],
+     "loc": "Widgets.vue:21:5",
+     "children": true,
+     "slots": [
+      [
+       "header",
+       "Widgets.vue:22:7"
+      ]
+     ]
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Widgets.vue:23:7",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Widgets.vue:22:25",
+     "text": true
+    },
+    {
+     "tag": "ScoreCard",
+     "attrs": [
+      [
+       "player",
+       "Widgets.vue:25:16"
+      ],
+      [
+       "unit",
+       "Widgets.vue:25:51"
+      ],
+      [
+       "icon",
+       "Widgets.vue:25:60"
+      ],
+      [
+       "note",
+       "Widgets.vue:25:74"
+      ]
+     ],
+     "events": [],
+     "loc": "Widgets.vue:25:5",
+     "text": true
+    },
+    {
+     "tag": "Rating",
+     "attrs": [],
+     "events": [],
+     "loc": "Widgets.vue:26:5",
+     "model": "Widgets.vue:26:13"
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Widgets.vue:27:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Widgets.vue:28:13"
+      ]
+     ],
+     "loc": "Widgets.vue:28:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Widgets.vue:29:13"
+      ]
+     ],
+     "loc": "Widgets.vue:29:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Widgets.vue:30:13"
+      ]
+     ],
+     "loc": "Widgets.vue:30:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Widgets.vue:31:13"
+      ]
+     ],
+     "loc": "Widgets.vue:31:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Widgets.vue:32:13"
+      ]
+     ],
+     "loc": "Widgets.vue:32:5",
      "text": true
     }
    ]

@@ -68,13 +68,80 @@ Foo.vue
 | 新的属性类型 | 写一次值转换，或标记为不对脚本开放 |
 | 布局、绘制、动画、GPU | 无 |
 | 控件改名或删除属性 | 无；使用处在模板编译时报错 |
-| 表外的能力（Dock、Workspace 等） | 默认不开放；需要时由应用用 Rust 包成组件再登记 |
+| 表外的能力（Dock、Workspace 等） | 默认不开放；需要时由应用用 Rust [包成组件](#在模板里用-rust-组件)再登记 |
 
 原型里，`kind="ghost"` 这类枚举在 `bind.rs` 列一行可选值；新增枚举成员时，漏改会编译失败。
 
-负担不是零：表里约有 65 种属性类型，其中布尔、字符串和数字占属性总数的约四分之三，图标、`SelectOption`、树节点这类要各写一次转换。
+负担不是零：表里约有 65 种属性类型，其中布尔、字符串和数字占属性总数的约四分之三，图标、`SelectOption`、树节点这类要各写一次转换（树节点还没写）。
 
 事件名也按规则生成：`Activate` 在 TS 方言里统一叫 `click`，不逐个控件写别名。
+
+### 图标按名字写
+
+```vue
+<Icon icon="search" />
+<IconButton :icon="open ? 'chevron-down' : 'chevron-right'" label="展开" @click="open = !open" />
+```
+
+```rust
+use nana_ui::icons_tabler;
+
+Script::builder(ui::BUNDLE, ui::CONTROLS).icon("heart", icons_tabler::HEART)
+```
+
+- 框架自带的界面图标（`search`、`settings`、`chevron-right` 等）直接写名字，规则与 `Icon::parse_name` 相同。它们的名字表本来就在每个应用里，不增加体积。
+- 其他图标由应用用 `icon(名字, 图标)` 登记。上例的 `icons_tabler` 需要打开 `nana-ui` 的 `icons-tabler`。只有登记过的会被链接，不会带入整个 Tabler 目录。同一线程的脚本共用这些名字。
+- 名字可以由脚本算出来，所以**写错名字要到运行时才报错**：消息带文件、行列和写错的名字，图标保持原样。
+
+### 在模板里用 Rust 组件
+
+带 `#[component]` 的函数可以直接当标签用。`build.rs` 里写明文件和它的模块路径即可，不需要逐个登记：
+
+```rust
+// src/widgets.rs
+#[component]
+pub fn score_card(
+    player: impl IntoProp<Player>,
+    #[prop(default = "分".to_owned())] unit: String,
+    on_pick: impl Fn(Player) + Send + 'static,
+    header: impl IntoView,
+    children: impl IntoView,
+) -> impl IntoView { /* … */ }
+```
+
+```rust
+// build.rs
+nana_ui_script_build::Bindings::new("dist")
+    .components("src/widgets.rs", "crate::widgets")
+    .build()
+```
+
+```vue
+<ScoreCard :player="player" @pick="picked = $event.name">
+  <template #header><Text>本局</Text></template>
+  <Text>{{ picked }}</Text>
+</ScoreCard>
+```
+
+生成器读函数签名，规则与 [`view!` 的组件](/reference/reactive-view#组件属性)一致：
+
+| 参数 | 模板里的写法 |
+| --- | --- |
+| `impl IntoProp<T>` | 属性。值变了，组件原地更新 |
+| 普通类型 `T`、`impl Into<String>` | 属性。值变了，**组件重建**，内部状态丢失 |
+| `on_pick: impl Fn()`、`impl Fn(T)` | `@pick`，`$event` 是那个值 |
+| `impl IntoView`、`AnyView` | `children` 是默认插槽，其他是具名插槽；不写就是空 |
+| `model_value` 加 `on_update_model_value` | `v-model` |
+
+- 有 `#[prop(default)]` 的参数和 `Option<T>` 可以不写。`undefined` 和 `null` 都算没写。
+- 必填属性漏写、名字写错、没有的事件或插槽，都在编译时报错并给出行列。`controls.d.ts` 里也有这些组件，供 Volar 检查；应用自己的类型在那里是 `any`。
+- 应用自己的类型实现 `FromScript` 就能作属性，实现 `Into<Value>` 就能作事件的值。运行时的值不符合类型时会报错；已经显示的 `impl IntoProp<T>` 属性保持上一个有效值。
+- 脚本给不了的参数（`Signal`、`&'static str`、有返回值的闭包）会在使用处报错，并说明改法。
+- 只读取文件顶层的非私有函数。组件不能与内置控件重名。
+- 发布版只绑定模板用到的组件。debug 版绑定整个文件，所以里面每个组件的类型都要有转换；新写的 Rust 组件要重新编译才能用。
+- Rust 组件的标签上不能写 `class`、`style` 和 `v-show`，插槽也不能向模板传值。
+
+`examples/ts-script/src/widgets.rs` 和 `tests/ui/Widgets.vue` 是可以运行的例子。
 
 ## 约束 1：裁剪
 
@@ -101,7 +168,7 @@ match tag {
 
 - 叶子 crate `nana-ui-script` 和它的构建期部分 `nana-ui-script-build`，任何框架 crate 都不能依赖。删掉它，其余代码照常编译。
 - `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口，唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
-- Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图；反过来在 TS 模板里用 Rust 组件，原型还不支持。
+- Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图，TS 模板里也可以[用 Rust 组件](#在模板里用-rust-组件)。后者依赖 `#[component]` 生成的隐藏名字，由示例的测试守住。
 - 脚本抛错只影响对应组件；超过执行时限会被引擎中断，Rust 界面继续运行。
 - 发布版不运行 CSS 引擎：样式在构建时编译成数据。「只有 `nana-ui-template` 在发布的应用里运行 `nana-ui-css`」这条合同不变。
 
@@ -284,9 +351,9 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 
 | 类别 | 不支持的写法 |
 | --- | --- |
-| 控件 | `Icon`、`IconButton`、`Skeleton`，以及值是图标、树节点等 Rust 类型的属性 |
+| 控件 | 值是树节点、面包屑等 Rust 类型的属性 |
 | 模板 | `:style`、控件上的 `ref`、事件修饰符、写在组件标签上的 `class` / `style`、自定义指令 |
 | 内置组件 | `KeepAlive`、`Teleport`、`Transition`、`Suspense` |
-| 组件 | 在 TS 模板里使用 Rust 组件；用 `app.component()` 全局注册的组件 |
+| 组件 | 用 `app.component()` 全局注册的组件；Rust 组件的作用域插槽 |
 | Web API | `fetch`、`URL`、`AbortController`（运行时才报错） |
 | 开发 | 脚本的 source map |

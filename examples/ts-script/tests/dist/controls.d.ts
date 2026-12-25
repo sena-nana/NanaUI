@@ -2,6 +2,7 @@
 import type { DefineComponent } from "vue";
 
 type Control<P> = DefineComponent<P & { class?: unknown; style?: string }>;
+type Component<P, S> = new () => { $props: P & { key?: PropertyKey }; $slots: S };
 
 declare module "vue" {
   export interface GlobalComponents {
@@ -9,7 +10,7 @@ declare module "vue" {
     Row: Control<{ gap?: number }>;
     Virtual: Control<{ rowHeight: number | string; height?: number | string; width?: number | string; overscan?: number | string; measured?: boolean; grow?: boolean }>;
     Text: Control<{ content?: string; decorative?: boolean; value?: string }>;
-    Button: Control<{ accessibleName?: string; content?: string; disabled?: boolean; hasPopup?: boolean; kind?: string; label?: string; loading?: boolean; onClick?: (event: any) => void }>;
+    Button: Control<{ accessibleName?: string; content?: string; disabled?: boolean; hasPopup?: boolean; icon?: string; kind?: string; label?: string; loading?: boolean; onClick?: (event: any) => void }>;
     Checkbox: Control<{ "onUpdate:modelValue"?: (value: boolean) => void; accessibleName?: string; checked?: boolean; disabled?: boolean; indeterminate?: boolean; label?: string; modelValue?: boolean; onChange?: (event: any) => void }>;
     Switch: Control<{ "onUpdate:modelValue"?: (value: boolean) => void; accessibleDescription?: string; accessibleName?: string; checked?: boolean; disabled?: boolean; label?: string; loading?: boolean; modelValue?: boolean; onChange?: (event: any) => void }>;
     TextInput: Control<{ "onUpdate:modelValue"?: (value: string) => void; accessibleDescription?: string; blurOnSubmit?: boolean; characterCounter?: number; disabled?: boolean; focusAndSelectOnMount?: boolean; invalid?: boolean; label?: string; modelValue?: string; onInput?: (event: any) => void; onSubmit?: (event: any) => void; placeholder?: string; value?: string }>;
@@ -22,9 +23,11 @@ declare module "vue" {
     Thumbnail: Control<{ aspect?: number; decorative?: boolean; intrinsicSize?: string; label?: string; pickable?: boolean; resource?: string }>;
     Avatar: Control<{ label?: string; resource?: string; size?: number }>;
     Texture: Control<{ cornerRadius?: number; opacity?: number; resource?: string }>;
+    Icon: Control<{ decorative?: boolean; icon?: string; size?: number }>;
+    IconButton: Control<{ compact?: boolean; disabled?: boolean; hasPopup?: boolean; icon?: string; label?: string; onClick?: (event: any) => void; selected?: boolean; tooltip?: string }>;
     StatusBadge: Control<{ compact?: boolean; label?: string; tone?: string }>;
     StatusDot: Control<{ label?: string; size?: number; tone?: string }>;
-    EmptyState: Control<{ compact?: boolean; message?: string; title?: string }>;
+    EmptyState: Control<{ compact?: boolean; icon?: string; message?: string; title?: string }>;
     PathText: Control<{ value?: string }>;
     LabeledValue: Control<{ compact?: boolean; label?: string; value?: string; valueIsPath?: boolean }>;
     Tabs: Control<{ label?: string; onChange?: (event: any) => void; selected?: string }>;
@@ -32,6 +35,7 @@ declare module "vue" {
     Card: Control<{ accessibleName?: string; kind?: string; loading?: boolean; title?: string }>;
     ScrollView: Control<{ axes?: string; followEnd?: boolean; label?: string; onScroll?: (event: any) => void; scrollbars?: string; wheelCrossAxis?: boolean }>;
     ValidationMessage: Control<{ compact?: boolean; intent?: string; message?: string }>;
+    Skeleton: Control<{ height?: number; width?: number | string }>;
     Tooltip: Control<{ label?: string }>;
     List: Control<{ label?: string; multiselectable?: boolean }>;
     Toolbar: Control<{ chrome?: boolean; label?: string }>;
@@ -54,12 +58,14 @@ declare module "vue" {
     ColorField: Control<{ disabled?: boolean; eyedropper?: boolean; inline?: boolean; label?: string; onChange?: (event: any) => void; onSubmit?: (event: any) => void }>;
     Breadcrumb: Control<{ onSelect?: (event: any) => void }>;
     Video: Control<{ autoplay?: boolean; cornerRadius?: number; fit?: string; loop?: boolean; muted?: boolean; opacity?: number; pointerEvents?: boolean; resource?: string }>;
-    MediaTransportBar: Control<{ autoHide?: boolean; density?: string; disabled?: boolean; duration?: number; fullscreen?: boolean; fullscreenExitLabel?: string; fullscreenLabel?: string; live?: boolean; muteLabel?: string; muted?: boolean; pauseLabel?: string; placement?: string; playLabel?: string; playing?: boolean; position?: number; seekable?: boolean; settingsLabel?: string; showFullscreen?: boolean; showPlay?: boolean; showSettings?: boolean; unmuteLabel?: string; volume?: number; volumeLabel?: string }>;
+    MediaTransportBar: Control<{ autoHide?: boolean; density?: string; disabled?: boolean; duration?: number; fullscreen?: boolean; fullscreenExitLabel?: string; fullscreenLabel?: string; icons?: { play?: string; pause?: string; volume?: string; volumeMuted?: string; fullscreen?: string; fullscreenExit?: string; settings?: string }; live?: boolean; muteLabel?: string; muted?: boolean; pauseLabel?: string; placement?: string; playLabel?: string; playing?: boolean; position?: number; seekable?: boolean; settingsLabel?: string; showFullscreen?: boolean; showPlay?: boolean; showSettings?: boolean; unmuteLabel?: string; volume?: number; volumeLabel?: string }>;
     Panel: Control<{ closeOnEscape?: boolean; focusOnOpen?: boolean; kind?: string; label?: string; resizeBounds?: [number, number] }>;
     SettingsCard: Control<{ raised?: boolean; title?: string }>;
     SettingsGroup: Control<{  }>;
     SidebarRow: Control<{ depth?: number; disclosure?: boolean; gap?: number; keepTools?: boolean; label?: string; size?: string; toolsRest?: string }>;
     AppTitleBar: Control<{ centerWidth?: number; dragEnabled?: boolean; maximized?: boolean; nativeControls?: boolean; showWindowControls?: boolean; title?: string }>;
+    ScoreCard: Component<{ player: any; unit?: string; icon?: string | null; note?: string | null; onPick?: (value: any) => void; }, { header?: () => unknown; default?: () => unknown; }>;
+    Rating: Component<{ modelValue: number; "onUpdate:modelValue"?: (value: number) => void; }, { }>;
   }
 }
 
