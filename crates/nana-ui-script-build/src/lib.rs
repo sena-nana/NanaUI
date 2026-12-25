@@ -682,7 +682,9 @@ fn generate(
                 quote!((#class, #module::#name))
             });
         classes.push(quote!(#id => &[#(#entries),*],));
-        sheets.push(sheet.tokens);
+        // Classes that no template and no script names.
+        let tokens = sheet.tokens;
+        sheets.push(quote!(#[allow(dead_code)] #tokens));
     }
     let inline: BTreeSet<&String> = manifest
         .components

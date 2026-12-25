@@ -1956,7 +1956,7 @@ fn dynamic_keeps_alive_only_the_keys_that_are_wanted() {
         })
         .unwrap();
     let (tab, wanted) = made.get().unwrap();
-    let mut show = |cx: &mut AppContext, page: u32| {
+    let show = |cx: &mut AppContext, page: u32| {
         tab.set(page);
         cx.flush_reactive().unwrap();
         children(cx, parent)[0]

@@ -103,7 +103,7 @@ fn a_root_element_takes_what_its_component_does_not_declare() {
     let look = |page: &Stage, at: usize| {
         page.button("field 0", |b| {
             let layout = &b.style.layout;
-            let sizes = (layout.width.clone(), layout.height.clone());
+            let sizes = (layout.width, layout.height);
             (
                 format!("{:?}", b.kind),
                 format!("{sizes:?}"),

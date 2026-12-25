@@ -223,8 +223,8 @@ Bytecode is not a format that crosses versions. QuickJS bytecode is tied to the 
 | Item | Handling |
 | --- | --- |
 | JavaScript takes time on the UI thread | `v-model` and input methods need synchronous answers, so JavaScript runs on the UI thread. It has a time limit, and heavy work goes to async capabilities in Rust |
-| Large lists | Filtering 1,000 items through deep reactive proxies takes the engine about 3 ms, and about 8 ms to a laid-out frame. Use `shallowRef` for large data, or filter in Rust |
-| Fixed size | The example with scripts is 1.22 MiB larger, which covers the engine, Vue, Pinia and the template executor. The engine, Vue and the executor do not grow with the number of controls |
+| Large lists | Filtering 1,000 items through deep reactive proxies takes the engine about 3 ms, and about 9 ms to a laid-out frame. Use `shallowRef` for large data, or filter in Rust |
+| Fixed size | The example with scripts is 1.36 MiB larger, which covers the engine, Vue, Pinia and the template executor. The engine, Vue and the executor do not grow with the number of controls |
 | Cross-compilation | See item 6 of the [results](#results); iOS and OHOS are not checked yet |
 | `Intl` | The engine has none. When needed, wrap the framework's ICU support as a host capability instead of linking a second ICU |
 | Existing documentation | [Coming from Vue](/guide/from-vue) says there is no JavaScript runtime; change it when this is built |
@@ -271,11 +271,11 @@ From an action to a laid-out frame, without GPU painting, 1,000 items in the lis
 
 | | Mount and load | Type a character | Filter the list | Toggle an item | Scroll 1 row | Scroll 5 rows |
 | --- | --- | --- | --- | --- | --- | --- |
-| Rust | 4.1 | 0.03 | 2.9 | 2.0 | 0.9 | 1.6 |
-| TypeScript | 30.9 | 0.04 | 8.0 | 2.5 | 1.2 | 2.4 |
+| Rust | 4.2 | 0.03 | 3.0 | 2.0 | 0.9 | 1.7 |
+| TypeScript | 33.6 | 0.04 | 8.7 | 2.4 | 1.3 | 2.6 |
 
-- Mounting in TS includes 8.6 ms to create the engine and run Vue, Pinia and the page's scripts.
-- Stripped, the TS binary has 15,597,168 bytes and the Rust one 14,281,600: **1.25 MiB** more.
-- Hot reload has two parts. From reload to a laid-out frame alone: 13.6 ms for a template, 54.0 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
+- Mounting in TS includes 10.1 ms to create the engine and run Vue, Pinia and the page's scripts.
+- Stripped, the TS binary has 15,710,848 bytes and the Rust one 14,289,920: **1.36 MiB** more.
+- Hot reload has two parts. From reload to a laid-out frame alone: about 15 ms for a template, 60 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
 
-**Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.8 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.
+**Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.9 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.

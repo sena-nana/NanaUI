@@ -286,6 +286,8 @@ const drops = (scope, at) => scope.drops?.get(at) ?? 0;
 const dropped = (scope, at) => (scope.drops ??= new Map()).set(at, drops(scope, at) + 1);
 
 const rowId = (scope, slot, key) => {
+  // Most lists have dropped nothing that is still in them.
+  if (!scope.drops?.size) return key;
   const before = drops(scope, `${slot}:${key}`);
   return before ? `${key}\0${before}` : key;
 };
