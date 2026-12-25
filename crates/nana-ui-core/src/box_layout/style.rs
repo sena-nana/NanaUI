@@ -1218,10 +1218,12 @@ impl LayoutStyle {
     ) -> PaddingSpec {
         resolve_box_edge_specs(
             self.padding,
-            self.padding_top,
-            self.padding_right,
-            self.padding_bottom,
-            self.padding_left,
+            [
+                self.padding_top,
+                self.padding_right,
+                self.padding_bottom,
+                self.padding_left,
+            ],
             percent_base,
             viewport,
             fonts,
@@ -1248,10 +1250,12 @@ impl LayoutStyle {
     ) -> PaddingSpec {
         resolve_box_edge_specs_signed(
             self.margin,
-            self.margin_top,
-            self.margin_right,
-            self.margin_bottom,
-            self.margin_left,
+            [
+                self.margin_top,
+                self.margin_right,
+                self.margin_bottom,
+                self.margin_left,
+            ],
             percent_base,
             viewport,
             fonts,
@@ -1290,10 +1294,7 @@ impl LayoutStyle {
         }
         let margin = resolve_box_edge_specs_signed(
             self.margin,
-            m_sides[0],
-            m_sides[1],
-            m_sides[2],
-            m_sides[3],
+            m_sides,
             margin_percent_base,
             viewport,
             fonts,
@@ -2404,10 +2405,7 @@ fn resolve_max_size(
 
 fn resolve_box_edge_specs(
     uniform: Option<LengthSpec>,
-    top: Option<LengthSpec>,
-    right: Option<LengthSpec>,
-    bottom: Option<LengthSpec>,
-    left: Option<LengthSpec>,
+    [top, right, bottom, left]: [Option<LengthSpec>; 4],
     percent_base: Option<f32>,
     viewport: Option<(f32, f32)>,
     fonts: FontSizeContext,
@@ -2431,10 +2429,7 @@ fn resolve_box_edge_specs(
 
 fn resolve_box_edge_specs_signed(
     uniform: Option<LengthSpec>,
-    top: Option<LengthSpec>,
-    right: Option<LengthSpec>,
-    bottom: Option<LengthSpec>,
-    left: Option<LengthSpec>,
+    [top, right, bottom, left]: [Option<LengthSpec>; 4],
     percent_base: Option<f32>,
     viewport: Option<(f32, f32)>,
     fonts: FontSizeContext,
