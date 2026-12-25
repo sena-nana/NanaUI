@@ -1743,7 +1743,7 @@ impl<C: ComponentView> El<C> {
                 &mut vb.st.parts.media_signals,
             ));
         } else if let Some(inline) = inline_styles {
-            inline.apply_direct(&mut component);
+            inline.apply_direct(&mut component, &mut bindings, site);
         }
         let mut adopt = Vec::new();
         for slot in slots {

@@ -44,7 +44,7 @@ Foo.vue
 | 方向 | 操作 | 用途 |
 | --- | --- | --- |
 | Rust → JS | `open(scope, block, key, props)` | 建一个组件、分支或行的作用域，返回各槽位初值 |
-| Rust → JS | `event(scope, handler, payload)` | 用户操作 |
+| Rust → JS | `event(scope, handler, payload, keys)` | 用户操作 |
 | Rust → JS | `close(scope)` | 回收作用域 |
 | Rust → JS | `settle(call, result)` | 异步能力返回 |
 | JS → Rust | `commit([(slot, value), …])` | 一次刷新里变化的值，合并成一批 |
@@ -143,6 +143,31 @@ nana_ui_script_build::Bindings::new("dist")
 
 `examples/ts-script/src/widgets.rs` 和 `tests/ui/Widgets.vue` 是可以运行的例子。
 
+### `:style` 与事件修饰符
+
+```vue
+<Row class="bar" style="height: 8px" :style="{ width: percent + '%', opacity: dim ? 0.4 : 1 }" />
+<Text :style="[base, wide && { maxWidth: `calc(100% - ${gap}px)` }]">标题</Text>
+<Button @click.ctrl="openInNewTab" @click.exact="open">打开</Button>
+```
+
+对象、数组、字符串和脚本里的 `computed` 都可以，属性名用驼峰或连字符。
+
+- 层叠与 CSS 相同：`:style` 盖过类和 `style="…"`，`undefined`、`null`、`false` 和空串表示不设，回到类里的值。类里的 `transition` 对它同样有效。
+- 算出来的值可以是数字、长度（`px`、`%`、`em`、`rem`、视口单位、`calc(50% + 4px)`）、`#rgb` / `rgb()` / `hsl()` 颜色和 2D `transform`。长度属性给纯数字时按 `px` 算，这一点比浏览器宽松。
+- 其他值要**整个**写成字符串字面量，在模板或应用自己的脚本里都行，如 `'flex-end'`、`'1px solid red'`、`'var(--nana-accent)'`。运行时拼出来的 `` `1px solid ${color}` `` 不行，改用 `borderColor`。
+- 模板里写明的属性名和字面量有错，构建时报错并给出行列。算出来的值有错要到运行时才报，该属性退回类里的值。来自服务器的属性名或关键字也属于这种情况，应先在脚本里写成对照表。
+- `transition`、`animation` 和自定义属性 `--x` 只能写在 `<style>` 里。
+
+| 修饰符 | 行为 |
+| --- | --- |
+| `.once` | 同 Vue。也能用在组件自己发出的事件上 |
+| `.ctrl`、`.shift`、`.alt`、`.meta`、`.exact` | 看事件发生时按住的键，对所有控件事件有效 |
+| `.stop`、`.self` | 可以写，没有作用：事件只到最里层接收它的控件，本来就不冒泡 |
+| `.prevent`、`.capture`、`.passive`、鼠标键、`.enter` 等按键名 | 编译错误，并说明原因。输入框里的回车是 `@submit` |
+
+脚本层没有写 CSS 属性表。构建时用探测值让 CSS 引擎编译每个用到的属性，再把结果里的探测值换成变量；换第二个值验证不一致就不生成。所以引擎新增的属性不用在这里登记，发布版也只有用到的属性。运行时合成用的 `El::css_with` 是普通的公开接口，与 JS 无关。
+
 ## 约束 1：裁剪
 
 现在的裁剪靠一条规则：没创建过的控件类型，代码不会被引用（见[按需注册](/reference/reactive-view#控件级摇树-按需注册)）。所以发布版不能有「所有控件的按名查找表」。
@@ -167,7 +192,7 @@ match tag {
 ## 约束 2：不影响原本能力
 
 - 叶子 crate `nana-ui-script` 和它的构建期部分 `nana-ui-script-build`，任何框架 crate 都不能依赖。删掉它，其余代码照常编译。
-- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口，唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
+- `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口（[`:style`](#style-与事件修饰符) 用的 `El::css_with` 也是），唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
 - Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图，TS 模板里也可以[用 Rust 组件](#在模板里用-rust-组件)。后者依赖 `#[component]` 生成的隐藏名字，由示例的测试守住。
 - 脚本抛错只影响对应组件；超过执行时限会被引擎中断，Rust 界面继续运行。
 - 发布版不运行 CSS 引擎：样式在构建时编译成数据。「只有 `nana-ui-template` 在发布的应用里运行 `nana-ui-css`」这条合同不变。
@@ -325,7 +350,7 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 
 | # | 要求 | 结果 |
 | --- | --- | --- |
-| 1 | 不用脚本的 `reactive-sfc` 不变 | **通过。** 它链接的框架 crate 源码没有改动，依赖图里也没有新增的包；只有构建期的 `nana-ui-view-codegen` 多了一个它不调用的函数。没有另外构建旧版本来比对 |
+| 1 | 不用脚本的 `reactive-sfc` 不变 | **通过。** 依赖图里没有新增的包。验收时它链接的框架 crate 源码没有改动；后来 `nana-ui-runtime` 为 `:style` 加了 `El::css_with`，它不调用。构建期的 `nana-ui-view-codegen` 也多了几个它不调用的函数。没有另外构建旧版本来比对 |
 | 2 | TS 版与 Rust 版链接的控件相同 | **通过。** 两个二进制里实现 `ComponentView` 的类型一致，都没有 `Select`、`Dialog` 等未用到的控件 |
 | 3 | 新属性、新控件不改脚本层 | **通过。** 临时给 `TextInput` 登记 `read_only`，脚本层未改就能绑定；从表里去掉 `Switch`，模板在编译时报出行列，加回后直接可用 |
 | 4 | 示例原样运行，Pinia 不改 | **通过。** Pinia 4.1.1 与 Vue 3.5.48 都是 npm 上的原包 |
@@ -340,7 +365,7 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 | TypeScript | 30.9 | 0.04 | 8.0 | 2.5 | 1.2 | 2.4 |
 
 - TS 的挂载时间包含创建引擎并执行 Vue、Pinia 和页面脚本的 8.6 ms。
-- 去符号后，TS 版二进制 15,564,328 字节，Rust 版 14,286,200 字节，多 **1.22 MiB**。
+- 去符号后，TS 版二进制 15,597,168 字节，Rust 版 14,281,600 字节，多 **1.25 MiB**。
 - 热重载分两段。只算重载到布局完成，改模板 13.6 ms，改脚本 54.0 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，改样式约 0.1 秒，含编译和 50 ms 轮询，不含随后的一帧。
 
 **结论：继续用 QuickJS。** 表里的交互都在 60 Hz 的一帧（16.7 ms）以内。最重的是过滤 1,000 项，约为 Rust 的 2.8 倍；这类列表更大时应改用 `shallowRef`，或在 Rust 里过滤。
@@ -352,7 +377,7 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 | 类别 | 不支持的写法 |
 | --- | --- |
 | 控件 | 值是树节点、面包屑等 Rust 类型的属性 |
-| 模板 | `:style`、控件上的 `ref`、事件修饰符、写在组件标签上的 `class` / `style`、自定义指令 |
+| 模板 | 控件上的 `ref`、`v-model` 的修饰符、写在组件标签上的 `class` / `style`、自定义指令 |
 | 内置组件 | `KeepAlive`、`Teleport`、`Transition`、`Suspense` |
 | 组件 | 用 `app.component()` 全局注册的组件；Rust 组件的作用域插槽 |
 | Web API | `fetch`、`URL`、`AbortController`（运行时才报错） |

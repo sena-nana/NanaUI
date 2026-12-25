@@ -40,9 +40,131 @@ const pascal = (name) => name.replace(/(^|-)(\w)/g, (_, __, c) => c.toUpperCase(
 
 class CompileError extends Error {}
 
+// ---- What a `:style` may hold ----
+
+/** What `:style`s get from scripts: property names, and every string. */
+class Computed {
+  constructor() {
+    this.dynamic = false;
+    this.used = false;
+    // The names in `:style`s, and those in scripts.
+    this.written = new Set();
+    this.keys = new Set();
+    this.words = new Set();
+  }
+
+  word(text) {
+    text = text.trim();
+    // Numbers with a unit and `#rrggbb` are read when they come.
+    const read = /^[-+]?[\d.]+[a-z%]*$|^#[\da-f]+$/i;
+    // What no CSS value looks like: code, a path, a part of a value.
+    const value = /^[\w#(-](?:[ !#%(),\w+*/.-]|"[^"]*")*$/;
+    if (text.split("(").length !== text.split(")").length) return;
+    if (text.length <= 160 && value.test(text) && !read.test(text)) this.words.add(text);
+  }
+
+  /** `width: ${w}px; color: red`: the names, and values that are whole. */
+  declarations(text) {
+    for (const [, name, value] of text.matchAll(/([a-z][a-z-]*)\s*:\s*([^;]*)/g)) {
+      this.keys.add(name);
+      this.word(value);
+    }
+  }
+
+  script(content) {
+    const { program } = sfc.babelParse(content, { sourceType: "module", plugins: ["typescript"] });
+    this.walk(program);
+  }
+
+  walk(root) {
+    sfc.walk(root, {
+      enter: (node) => {
+        if (node.type === "StringLiteral") this.text(node.value);
+        else if (node.type === "TemplateElement") this.text(node.value.cooked ?? "");
+        else if (node.type === "ObjectProperty" && nameOf(node)) this.keys.add(hyphenate(nameOf(node)));
+        // `style.width = …`
+        else if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression") {
+          const { property, computed } = node.left;
+          if (!computed || property.type === "StringLiteral") this.keys.add(hyphenate(property.name ?? property.value ?? ""));
+        }
+      },
+    });
+  }
+
+  text(text) {
+    this.word(text);
+    if (text.includes(":")) this.declarations(text);
+  }
+
+  /** Strings in a template: attributes, and strings in expressions. */
+  template(source) {
+    for (const quoted of [/"([^"]*)"/g, /'([^'\n]*)'/g, /`([^`]*)`/g]) {
+      for (const [, text] of source.matchAll(quoted)) this.word(text);
+    }
+  }
+
+  manifest() {
+    if (!this.used) return {};
+    const keys = new Set([...this.written, ...(this.dynamic ? this.keys : [])]);
+    return { style: { keys: [...keys].filter((name) => /^[a-z-]+$/.test(name)).sort(), words: [...this.words].sort() } };
+  }
+}
+
+const hyphenate = (name) => name.replace(/\B([A-Z])/g, "-$1").toLowerCase();
+
+const nameOf = ({ key, computed }) => (computed ? null : (key.name ?? (typeof key.value === "string" ? key.value : null)));
+
+const bareNode = (node) => {
+  while (/^(TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(node.type)) node = node.expression;
+  return node;
+};
+
+/**
+ * The properties of a `:style` whose names are all written in it, as
+ * `[key node, name, value node]`. `null` when some come from elsewhere.
+ */
+function styleObject(node) {
+  node = bareNode(node);
+  const all = (nodes) => {
+    const parts = nodes.map(styleObject);
+    return parts.includes(null) ? null : parts.flat();
+  };
+  switch (node.type) {
+    case "ObjectExpression":
+      if (!node.properties.every((p) => p.type === "ObjectProperty" && nameOf(p))) return null;
+      return node.properties.map((p) => [p.key, hyphenate(nameOf(p)), bareNode(p.value)]);
+    case "ArrayExpression":
+      return node.elements.every(Boolean) ? all(node.elements) : null;
+    case "ConditionalExpression":
+      return all([node.consequent, node.alternate]);
+    case "LogicalExpression":
+      return node.operator === "&&" ? styleObject(node.right) : all([node.left, node.right]);
+    case "NullLiteral":
+    case "BooleanLiteral":
+      return [];
+    default:
+      return node.type === "Identifier" && node.name === "undefined" ? [] : null;
+  }
+}
+
+// ---- Event modifiers ----
+
+const HELD = ["ctrl", "shift", "alt", "meta", "exact"];
+// An event goes to the innermost control that takes it and to no other, so
+// these ask for what is so already.
+const ALREADY = ["stop", "self"];
+
+function wrongModifier(name) {
+  if (name === "prevent") return ".prevent: a control's event has no default action to prevent";
+  if (name === "capture" || name === "passive") return `.${name}: an event does not pass through other elements`;
+  if (/^(left|middle|right)$/.test(name)) return `.${name}: @click is the primary button, or its key`;
+  return `.${name} is not a modifier here: controls have no key events, and Enter in a field is @submit`;
+}
+
 /** One component's template. */
 class Template {
-  constructor(id, source, start, bindings) {
+  constructor(id, source, start, bindings, computed) {
+    this.computed = computed;
     this.id = id;
     this.start = start;
     this.bindings = bindings;
@@ -55,6 +177,7 @@ class Template {
       prefixIdentifiers: true,
       isNativeTag: () => false,
       whitespace: "condense",
+      expressionPlugins: ["typescript"],
       onError: (error) => this.fail(error.message, error.loc),
     });
     this.cx = core.createTransformContext(parsed, {
@@ -113,7 +236,7 @@ class Template {
   /** Compile `nodes` as a block of its own; its index. */
   block(nodes) {
     const index = this.blocks.length;
-    const block = { e: [], h: [], s: [], f: [], c: [] };
+    const block = { e: [], h: [], s: [], f: [], c: [], m: {} };
     this.blocks.push(block);
     block.n = this.nodes(nodes, block);
     return index;
@@ -283,12 +406,17 @@ class Template {
   }
 
   handler(prop, node) {
-    if (prop.modifiers.length) this.fail(`event modifiers are not supported`, prop.loc);
+    const modifiers = prop.modifiers.map((modifier) => modifier.content);
+    for (const name of modifiers) {
+      if (name === "once" || HELD.includes(name) || ALREADY.includes(name)) continue;
+      this.fail(wrongModifier(name), prop.loc);
+    }
     const [{ key, value }] = core.transformOn(prop, node, this.cx).props;
-    return [key.content, this.fn(this.text(value))];
+    return [key.content, this.fn(this.text(value)), modifiers.filter((name) => !ALREADY.includes(name))];
   }
 
   model(prop, node) {
+    if (prop.modifiers.length) this.fail("v-model takes no modifiers", prop.loc);
     prop.exp = this.expression(prop.exp);
     const [value, update] = core.transformModel(prop, node, this.cx).props;
     if (!value) this.fail("v-model needs a ref or a property", prop.loc);
@@ -310,8 +438,12 @@ class Template {
           props.push(`${JSON.stringify(prop.arg.content)}:${this.code(exp)}`);
         }
       } else if (prop.name === "on") {
-        const [name, handler] = this.handler(prop, node);
-        on[name] = handler;
+        const [name, handler, modifiers] = this.handler(prop, node);
+        for (const { content } of prop.modifiers) {
+          if (content !== "once") this.fail(`.${content}: ${prop.arg.content} is what a component emits, not input`, prop.loc);
+        }
+        // Vue's own `emit` knows the name.
+        on[modifiers.length ? `${name}Once` : name] = handler;
       } else if (prop.name === "model") {
         const [name, value, event, update] = this.model(prop, node);
         props.push(`${JSON.stringify(name)}:${value}`);
@@ -378,9 +510,11 @@ class Template {
         if (prop.type === 6) ir.k = prop.value.content.split(/\s+/).filter(Boolean);
         else ir.kd = this.slot(block, `_normalizeClass(${this.code(prop.exp)})`);
       } else if (name === "style") {
-        if (prop.type !== 6) this.fail(":style is not supported: bind a class or an attribute", prop.loc);
-        ir.y = prop.value.content;
-        this.inline.push(ir.y);
+        if (prop.type !== 6) ir.yd = this.style(prop, used, block);
+        else {
+          ir.y = prop.value.content;
+          this.inline.push(ir.y);
+        }
       } else if (name === "key") {
         if (prop.type === 6) ir.key = prop.value.content;
       } else if (name === "ref") {
@@ -392,8 +526,12 @@ class Template {
       } else if (prop.name === "on") {
         const event = snake(prop.arg.content);
         used.events.push([event, this.at(prop.loc)]);
-        const [, handler] = this.handler(prop, node);
-        (ir.o ??= []).push([event, block.h.push(handler) - 1]);
+        const [, handler, modifiers] = this.handler(prop, node);
+        const at = block.h.push(handler) - 1;
+        if (modifiers.length) block.m[at] = modifiers;
+        const held = prop.modifiers.find(({ content }) => content !== "once");
+        if (held) (used.held ??= []).push([held.content, this.at(prop.loc)]);
+        (ir.o ??= []).push([event, at]);
       } else if (prop.name === "model") {
         if (prop.arg) this.fail("v-model takes no name here", prop.loc);
         used.model = this.at(prop.loc);
@@ -440,6 +578,25 @@ class Template {
     return ir;
   }
 
+  /** The slot of a `:style`; what it holds goes to the build. */
+  style(prop, used, block) {
+    const exp = prop.exp ?? core.createSimpleExpression("style", false, prop.loc);
+    this.computed.used = true;
+    const written = exp.ast && styleObject(exp.ast);
+    if (written) {
+      used.style = written.map(([key, name, value]) => {
+        this.computed.written.add(name);
+        // Vue parses `(…)`: positions are one past.
+        const start = core.advancePositionWithClone(exp.loc.start, exp.content, key.start - 1);
+        return [name, this.at({ start }), value.type === "StringLiteral" && value.value.trim() ? value.value : null];
+      });
+    } else {
+      this.computed.dynamic = true;
+    }
+    if (exp.ast) this.computed.walk(exp.ast);
+    return this.slot(block, `_styleOf(${this.code(exp)})`);
+  }
+
   /** The parameter of a Rust component `#name` fills. */
   slotName(prop) {
     if (prop.exp) this.fail("a slot of a Rust component passes nothing to the template", prop.loc);
@@ -462,7 +619,7 @@ class Template {
     const blocks = this.blocks.map(
       (block, at) =>
         `{e:${fns(block.e)},h:${fns(block.h)},s:${fns(sites[at])},f:${JSON.stringify(block.f)},` +
-        `c:${JSON.stringify(block.c)},n:${JSON.stringify(block.n)}}`,
+        `c:${JSON.stringify(block.c)},m:${JSON.stringify(block.m)},n:${JSON.stringify(block.n)}}`,
     );
     return `{blocks:[${blocks.join(",\n")}]}`;
   }
@@ -476,6 +633,7 @@ async function build() {
   const templates = new Map();
   const manifest = { components: {} };
   const vendored = new Set();
+  const computed = new Computed();
 
   const vue = {
     name: "nana-vue",
@@ -497,7 +655,10 @@ async function build() {
           descriptor.template?.content ?? "",
           descriptor.template?.loc.start ?? { line: 1, column: 1 },
           compiled.bindings ?? {},
+          computed,
         );
+        computed.template(descriptor.template?.content ?? "");
+        for (const { content } of [descriptor.script, descriptor.scriptSetup].filter(Boolean)) computed.script(content);
         templates.set(id, template);
         const css = descriptor.styles.map((style) => style.content).join("\n");
         const named = `${descriptor.template?.content ?? ""}\n${script?.content ?? ""}`;
@@ -516,6 +677,17 @@ async function build() {
           "export default __sfc;",
         ].join("\n");
         return { contents, loader: "ts", resolveDir: dirname(path) };
+      });
+      // The application's own modules, for what they give a `:style`.
+      build.onLoad({ filter: /\.[jt]s$/, namespace: "file" }, ({ path }) => {
+        if (!path.includes("node_modules") && !relative(root, path).startsWith("..")) {
+          try {
+            computed.script(readFileSync(path, "utf8"));
+          } catch {
+            // esbuild says it better.
+          }
+        }
+        return undefined;
       });
     },
   };
@@ -577,7 +749,7 @@ async function build() {
 
   const ids = [...templates.keys()].sort();
   const table = ids.map((id) => `${JSON.stringify(id)}:${templates.get(id).js()}`).join(",\n");
-  const helpers = ["isRef", "unref", "renderList", "toDisplayString", "normalizeClass", "camelize", "toHandlerKey"];
+  const helpers = ["isRef", "unref", "renderList", "toDisplayString", "normalizeClass", "styleOf", "camelize", "toHandlerKey"];
   const alias = helpers.map((name) => `${name}:_${name}`).join(",");
   const code = `((h)=>{const {${alias}}=h;__nana.templates({${table}})})(__nana.helpers);`;
   const { code: js } = await esbuild.transform(code, {
@@ -589,6 +761,7 @@ async function build() {
   });
   files["templates.js"] = js;
   manifest.components = Object.fromEntries(ids.map((id) => [id, manifest.components[id]]));
+  Object.assign(manifest, computed.manifest());
   files["manifest.json"] = `${JSON.stringify(manifest, null, 1)}\n`;
   return files;
 }

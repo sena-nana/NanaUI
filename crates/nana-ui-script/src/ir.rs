@@ -51,6 +51,8 @@ pub(crate) struct Control {
     pub classes: Vec<Arc<str>>,
     pub class_slot: Option<u32>,
     pub css: Option<Arc<str>>,
+    /// `:style`.
+    pub style_slot: Option<u32>,
     pub show: Option<u32>,
     pub children: Arc<[Node]>,
     /// `<template #name>` of a Rust component.
@@ -174,6 +176,7 @@ fn control(tag: Arc<str>, value: &Value) -> Control {
         classes: value.get("k").items().iter().filter_map(text).collect(),
         class_slot: value.get("kd").index(),
         css: text(value.get("y")),
+        style_slot: value.get("yd").index(),
         show: value.get("v").index(),
         children: nodes(value.get("c")),
         slots: match value.get("sl") {

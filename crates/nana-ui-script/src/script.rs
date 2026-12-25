@@ -12,13 +12,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use nana_ui_core::Icon;
+use nana_ui_core::{Icon, LayoutStyle};
 use nana_ui_runtime::view::{
     AnyView, Class, IntoView, Signal, Task, dynamic, report_error, signal, spawn_local,
 };
 
 use crate::bind::Controls;
 use crate::clock::sleep;
+use crate::css::Css;
 use crate::engine::{Engine, Entry};
 use crate::ir::{self, Templates};
 use crate::render;
@@ -330,6 +331,11 @@ impl Inner {
     /// A `style="…"`, if it is one that came with an edit.
     pub fn inline(&self, component: &str, text: &str) -> Option<Class> {
         self.styles.borrow().inline(component, text)
+    }
+
+    /// [`Controls::style`] for what an edit added to `:style`.
+    pub fn restyle(&self, name: &str, value: &Value, css: Css, layout: &mut LayoutStyle) -> bool {
+        self.styles.borrow_mut().restyle(name, value, css, layout)
     }
 
     /// Call JS and do what it asked for.

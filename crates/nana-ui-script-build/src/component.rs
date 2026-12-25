@@ -304,6 +304,12 @@ impl RustComponent {
         if (used.text || used.children) && !self.slot("children") {
             wrong.push(format!("{}: <{tag}> has no children", used.loc));
         }
+        for (name, at) in &used.held {
+            wrong.push(format!(
+                "{at}: .{name}: <{tag}> tells what happened, not the keys held: \
+                 give the component an event for it"
+            ));
+        }
         for (name, at) in &used.outer {
             wrong.push(format!(
                 "{at}: {name} is not supported on a component: put it on an element around it"

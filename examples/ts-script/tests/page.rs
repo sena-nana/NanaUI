@@ -5,10 +5,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use nana_ui::NanaTextShaper;
+use nana_ui::core::{DisplaySpec, JustifySpec, LengthSpec, PaintColor, SemanticColorRole};
+use nana_ui::platform::{InputPayload, PointerInput, PointerPhase};
 use nana_ui::runtime::{
-    Button, Checkbox, DocumentId, Entity, Icon, IconButton, IconData, IconGlyph, Icons,
-    LayoutViewport, MountedView, RuntimeDocument, ScrollOffset, ScrollView, Select, StableNodeId,
-    Stack, Text, TextChanged, TextInput,
+    Button, Checkbox, DocumentId, Entity, HeadlessInput, Icon, IconButton, IconData, IconGlyph,
+    Icons, InputModifiers, LayoutViewport, MountedView, RuntimeDocument, ScrollOffset, ScrollView,
+    Select, StableNodeId, Stack, Text, TextChanged, TextInput,
 };
 use nana_ui_script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder};
 
@@ -132,6 +134,13 @@ impl Stage {
 
 fn page() -> Stage {
     Stage::new(ts_script::builder())
+}
+
+/// The part of the page with `:style` and event modifiers.
+fn styles() -> Stage {
+    let mut stage = Stage::new(Script::builder(parts::BUNDLE, parts::CONTROLS));
+    stage.click("样式");
+    stage
 }
 
 /// The part of the page with icons and Rust components.
@@ -597,6 +606,190 @@ fn new_classes_and_motion_arrive_without_a_build() {
         *level == Level::Warn && text.contains("App.vue") && text.contains("`@media`")
     };
     assert!(said.iter().any(warned), "{said:?}");
+}
+
+impl Stage {
+    /// The style of the bar, the chip or the list of the styled part.
+    fn style(&self, at: usize) -> nana_ui::core::LayoutStyle {
+        let world = self.document.context().world();
+        let rows = self.all(|_: &Stack| ()).into_iter();
+        let styles = rows.map(|(row, ())| world.node_style(row.stable_id()).unwrap());
+        // Only the bar is 8px high.
+        let mut found = styles.skip_while(|style| style.layout.height != Some(LengthSpec::Px(8.0)));
+        found.nth(at).unwrap().layout.as_ref().clone()
+    }
+
+    fn press(&mut self, label: &str, modifiers: InputModifiers) {
+        let id = self.document.document();
+        let cx = self.document.context_mut();
+        cx.rebuild_hit_test(id);
+        let buttons = self.all(|button: &Button| button.label.to_string());
+        let button = buttons.iter().find(|(_, name)| name == label).unwrap().0;
+        let world = self.document.context().world();
+        let area = world.layout_box(button.stable_id()).unwrap();
+        let (x, y) = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+        let cx = self.document.context_mut();
+        let mut input = HeadlessInput::bind(cx, id);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let mut pointer = PointerInput::mouse(phase, x, y);
+            pointer.modifiers = modifiers;
+            input.route(cx, InputPayload::Pointer(pointer)).unwrap();
+        }
+        self.settle();
+    }
+}
+
+fn srgb(rgba: [f32; 4]) -> Option<PaintColor> {
+    Some(PaintColor::Srgb { rgba })
+}
+
+#[test]
+fn a_bound_style_goes_over_the_classes_and_back_to_them() {
+    let mut page = styles();
+    assert_eq!(page.errors(), [""; 0]);
+    let bar = page.style(0);
+    assert_eq!(bar.width, Some(LengthSpec::Percent(50.0)));
+    assert_eq!(bar.height, Some(LengthSpec::Px(8.0)), "style=\"…\" stays");
+    assert_eq!(bar.opacity, Some(0.4));
+    assert_eq!(bar.justify_content, JustifySpec::End);
+
+    // An object from a script, spread from another module.
+    let chip = page.style(1);
+    let part = |byte: u8| f32::from(byte) / 255.0;
+    let color = [part(0x10), part(0x20), part(0x30), 1.0];
+    assert_eq!(chip.paint_colors.background, srgb(color));
+    assert_eq!(chip.font_size, Some(14.0));
+    assert_eq!(chip.z_index, Some(4));
+    assert_eq!(chip.display, Some(DisplaySpec::Grid));
+    let round = Some([LengthSpec::Percent(50.0); 4]);
+    assert_eq!(chip.paint.border_radii, round);
+
+    // An array; `{ gap: 4 }` is pixels.
+    let list = page.style(2);
+    assert_eq!(list.gap, Some(LengthSpec::Px(4.0)));
+    assert_eq!(list.padding_left, Some(LengthSpec::Px(4.0)));
+    assert_eq!(list.max_width, None);
+
+    // Declarations as text.
+    let moved = {
+        let texts = page.all(|text: &Text| text.value.clone());
+        let (text, _) = texts.iter().find(|(_, value)| value == "动").unwrap();
+        let world = page.document.context().world();
+        world.node_style(text.stable_id()).unwrap().layout.clone()
+    };
+    let by = moved.transforms.transform.unwrap();
+    assert_eq!((by.a, by.d, by.e, by.f), (2.0, 2.0, 4.0, 0.0));
+    assert_eq!(moved.transforms.relative_translation.unwrap().fh, 0.5);
+    assert_eq!(moved.paint_colors.color, srgb([part(4), 0.0, 0.0, 0.5]));
+
+    page.click("四分之一");
+    assert_eq!(page.style(0).width, Some(LengthSpec::Percent(25.0)));
+    page.click("不设");
+    let of_class = Some(LengthSpec::Px(120.0));
+    assert_eq!(page.style(0).width, of_class, "the class's again");
+
+    // Classes change under it.
+    page.click("切换");
+    let bar = page.style(0);
+    assert_eq!(bar.width, Some(LengthSpec::Px(200.0)));
+    assert_eq!(bar.height, Some(LengthSpec::Px(8.0)));
+    assert_eq!(bar.opacity, Some(0.8));
+    assert_eq!(bar.justify_content, JustifySpec::Start);
+    let chip = page.style(1);
+    assert_eq!(chip.paint_colors.background, srgb([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(chip.paint.border_radii, Some([LengthSpec::Px(6.0); 4]));
+    assert_eq!(chip.display, Some(DisplaySpec::Flex), "a row's own again");
+    let list = page.style(2);
+    assert_eq!(
+        list.max_width,
+        Some(LengthSpec::percent_offset(100.0, -8.0))
+    );
+    let accent = PaintColor::ThemeRole {
+        role: SemanticColorRole::Accent,
+    };
+    assert_eq!(list.paint_colors.color, Some(accent));
+    assert_eq!(page.errors(), [""; 0]);
+
+    // A value it does not take leaves the class's, and is said once.
+    page.click("写错");
+    assert_eq!(page.style(0).width, Some(LengthSpec::Px(200.0)));
+    page.click("切换");
+    let errors = page.errors();
+    let [error] = &errors[..] else {
+        panic!("{errors:?}");
+    };
+    assert!(
+        error.starts_with("Styles.vue:24:5: <Row> does not take \"1px 2px\" as `width`"),
+        "{error}"
+    );
+}
+
+/// What `cargo build` would bind for an edit is taken while it runs, and
+/// what it would refuse is refused.
+#[test]
+fn an_edited_bound_style_needs_no_build() {
+    let mut page = styles();
+    let padding = |page: &Stage| {
+        let list = page.style(2);
+        (list.padding_top, list.padding_left)
+    };
+    let px = |n: f32| Some(LengthSpec::Px(n));
+    let new = |bundle: Bundle| edited(bundle, "2px 4px", "6px 8px", false);
+    let known = Bundle {
+        styles: include_str!("dist/manifest.json")
+            .replace("2px 4px", "6px 8px")
+            .into(),
+        ..parts::BUNDLE
+    };
+    page.script.reload(new(known)).unwrap();
+    page.settle();
+    assert_eq!(padding(&page), (px(6.0), px(8.0)));
+    assert_eq!(page.errors(), [""; 0]);
+
+    let mut page = styles();
+    let unknown = Bundle {
+        styles: include_str!("dist/manifest.json").into(),
+        ..parts::BUNDLE
+    };
+    page.script.reload(new(unknown)).unwrap();
+    page.settle();
+    assert_eq!(padding(&page), (None, None));
+    let errors = page.errors();
+    assert!(errors[0].contains("\"6px 8px\" as `padding`"), "{errors:?}");
+}
+
+#[test]
+fn event_modifiers_ask_for_the_keys_held_and_the_first_time() {
+    let mut page = styles();
+    let none = InputModifiers::empty();
+    let ctrl = InputModifiers {
+        control: true,
+        ..none
+    };
+    let both = InputModifiers {
+        shift: true,
+        ..ctrl
+    };
+    page.press("一次", none);
+    page.press("一次", none);
+    assert!(page.has("once"), "{:?}", page.texts());
+    page.press("按键", none);
+    assert!(page.has("once exact"), "{:?}", page.texts());
+    page.press("按键", ctrl);
+    assert!(page.has("once exact ctrl"), "{:?}", page.texts());
+    page.press("按键", both);
+    assert!(page.has("once exact ctrl ctrl both"), "{:?}", page.texts());
+    // The card around it never hears it, `.stop` or not.
+    page.press("里面", none);
+    page.press("里面", none);
+    assert!(page.has("once exact ctrl ctrl both inner"));
+    // A component's own event.
+    page.click("+2");
+    page.click("+2");
+    let steps = page.texts();
+    assert!(steps.contains(&"step 4".into()), "{steps:?}");
+    assert!(page.has("once exact ctrl ctrl both inner stepped"));
+    assert_eq!(page.errors(), [""; 0]);
 }
 
 #[test]

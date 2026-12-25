@@ -1217,7 +1217,7 @@ Other tree-structure selectors (`:first-child`, `:nth-child()`, sibling combinat
 At runtime, `El` / `NodeStyle` enforces a strict 4-layer precedence independent of builder call order:
 1. **Layer 0**: control default layout;
 2. **Layer 1**: stylesheet rules (`.class`, `.class_when`, interactive pseudos, `@container`, `@media`, `.ancestor_pseudo`);
-3. **Layer 2**: author inline overrides (`style="..."` via `.inline_patch` in `.vue` and `view!`, `.css(css!{...})`, static Rust layout/paint builders);
+3. **Layer 2**: author inline overrides (`style="..."` via `.inline_patch` in `.vue` and `view!`, `.css(css!{...})`, `.css_with(..)`, static Rust layout/paint builders);
 4. **Layer 3**: reactive Rust prop bindings (signals/closures).
 
 `:hover`, `:focus`, `:focus-visible`, `:active`, and `:selected` compile into the top 5 interactive pseudo bits (`PSEUDO_BIT_SHIFT = 59`, leaving 59 bits for conditional classes) and resolve against `StyleSite`'s shared `Arc<LayoutStyle>` cache.

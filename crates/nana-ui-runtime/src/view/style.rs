@@ -966,6 +966,9 @@ impl StyleSite {
         let Some(inline) = inline.filter(|inline| !inline.0.is_empty()) else {
             return self.compose_with_media(base, active, env);
         };
+        if inline.is_computed() {
+            return self.compose_computed(base, active, inline, env);
+        }
         let mut guard = self.composed.lock().unwrap_or_else(PoisonError::into_inner);
         let composed = guard.get_or_insert_with(Composed::default);
         let base = composed.canonical(base);
@@ -987,6 +990,9 @@ impl StyleSite {
         let Some(inline) = inline.filter(|inline| !inline.0.is_empty()) else {
             return self.compose_with_media(base, active, env);
         };
+        if inline.is_computed() {
+            return self.compose_computed(base, active, inline, env);
+        }
         let mut guard = self.composed.lock().unwrap_or_else(PoisonError::into_inner);
         let composed = guard.get_or_insert_with(Composed::default);
         let base = composed.canonical(base);
@@ -994,6 +1000,20 @@ impl StyleSite {
         let layout = self.compose_layered_in(composed, &base, active, &inline, env);
         composed.prune();
         layout
+    }
+
+    /// Compose with a layer that reads as it writes: outside the lock,
+    /// because it is the application's code, and not kept.
+    fn compose_computed(
+        &self,
+        base: &Arc<LayoutStyle>,
+        active: u64,
+        inline: &InlineLayer,
+        env: Option<&MediaEnv>,
+    ) -> Arc<LayoutStyle> {
+        let mut layout = (*self.compose_with_media(base, active, env)).clone();
+        inline.apply(&mut layout);
+        Arc::new(layout)
     }
 
     fn compose_layered_in(
@@ -1469,6 +1489,8 @@ macro_rules! define_inline_override {
         pub(crate) enum InlineOverride {
             Site(&'static StyleSite),
             Patch(&'static StylePatch),
+            /// [`El::css_with`].
+            Computed(ComputedStyle),
             Gap(nana_ui_core::LengthSpec),
             Padding(Option<nana_ui_core::LengthSpec>),
             Margin(Option<nana_ui_core::LengthSpec>),
@@ -1489,6 +1511,7 @@ macro_rules! define_inline_override {
                         }
                     }
                     Self::Patch(patch) => patch.apply(layout),
+                    Self::Computed(write) => write(layout),
                     Self::Gap(gap) => {
                         layout.gap = Some(*gap);
                         layout.row_gap = None;
@@ -1538,6 +1561,7 @@ macro_rules! define_inline_override {
                 match (self, other) {
                     (Self::Site(a), Self::Site(b)) => std::ptr::eq(*a, *b),
                     (Self::Patch(a), Self::Patch(b)) => std::ptr::eq(*a, *b),
+                    (Self::Computed(a), Self::Computed(b)) => Arc::ptr_eq(a, b),
                     (Self::Gap(a), Self::Gap(b)) => a == b,
                     (Self::Padding(a), Self::Padding(b)) => a == b,
                     (Self::Margin(a), Self::Margin(b)) => a == b,
@@ -1554,6 +1578,9 @@ macro_rules! define_inline_override {
 
 with_inline_layout_props!(define_inline_override);
 
+/// What [`El::css_with`] writes, reading what it follows.
+type ComputedStyle = Arc<dyn Fn(&mut LayoutStyle) + Send + Sync>;
+
 /// Ordered Layer 2 overrides attached to an element.
 #[derive(Default, Clone, PartialEq)]
 pub(crate) struct InlineLayer(Vec<InlineOverride>);
@@ -1567,6 +1594,13 @@ impl InlineLayer {
         for item in &self.0 {
             item.apply(layout);
         }
+    }
+
+    /// Whether what it writes changes, so that no composition with it may be
+    /// kept for the next one.
+    fn is_computed(&self) -> bool {
+        let computed = |item: &InlineOverride| matches!(item, InlineOverride::Computed(_));
+        self.0.iter().any(computed)
     }
 
     /// Apply this Layer 2 stack over `base`, preserving `StyleSite` `Arc`
@@ -1585,23 +1619,43 @@ impl InlineLayer {
 /// apply Layer 2 even without `C: StyledComponent` in its generic bound.
 pub(crate) struct InlineStyles<C> {
     pub(crate) layer: InlineLayer,
-    apply: fn(&mut C, InlineLayer),
+    apply: ApplyInline<C>,
 }
 
+type ApplyInline<C> = fn(&mut C, &mut NodeBindings<C>, InlineLayer, &'static Location<'static>);
+
 impl<C> InlineStyles<C> {
-    pub(crate) fn new(apply: fn(&mut C, InlineLayer)) -> Self {
+    pub(crate) fn new(apply: ApplyInline<C>) -> Self {
         Self {
             layer: InlineLayer::default(),
             apply,
         }
     }
 
-    pub(crate) fn apply_direct(self, component: &mut C) {
-        (self.apply)(component, self.layer);
+    pub(crate) fn apply_direct(
+        self,
+        component: &mut C,
+        bindings: &mut NodeBindings<C>,
+        at: &'static Location<'static>,
+    ) {
+        (self.apply)(component, bindings, self.layer, at);
     }
 }
 
-pub(crate) fn apply_inline_only<C: StyledComponent>(component: &mut C, inline: InlineLayer) {
+pub(crate) fn apply_inline_only<C: StyledComponent>(
+    component: &mut C,
+    bindings: &mut NodeBindings<C>,
+    inline: InlineLayer,
+    at: &'static Location<'static>,
+) {
+    if inline.is_computed() {
+        let base = Arc::clone(&component.node_style().layout);
+        bindings.composed_style = Some(composed_binding(
+            move |_| Some((0, inline.apply_over(&base))),
+            at,
+        ));
+        return;
+    }
     let composed = inline.apply_over(&component.node_style().layout);
     component.node_style_mut().layout = composed;
 }
@@ -1805,7 +1859,9 @@ fn apply_site<C: StyledComponent + ComponentView>(
     } else {
         None
     };
-    if conditions.is_empty() && used_pseudos == 0 && hot_styles.is_none() && !has_media {
+    let computed = inline.as_ref().is_some_and(InlineLayer::is_computed);
+    if conditions.is_empty() && used_pseudos == 0 && hot_styles.is_none() && !has_media && !computed
+    {
         if queried {
             bindings.responsive = Some(ResponsiveBinding::new(site.responsive_layered(
                 base,
@@ -1834,7 +1890,10 @@ fn apply_site<C: StyledComponent + ComponentView>(
         None
     };
     let base = site.shared_base(base);
-    let inline = inline.map(|inline| site.shared_inline(inline));
+    let inline = inline.map(|inline| match computed {
+        true => Arc::new(inline),
+        false => site.shared_inline(inline),
+    });
     // The binding computes the active classes and pseudo bits once per run, for both.
     let pending = (queried || hot_styles.is_some()).then(|| {
         let binding = ResponsiveBinding::default();
@@ -1842,9 +1901,10 @@ fn apply_site<C: StyledComponent + ComponentView>(
         bindings.responsive = Some(binding);
         pending
     });
-    // Without `@media` or a hot sheet, base and inline layer are fixed, so
-    // the layout and the responsive rule follow from the mask alone.
-    let by_mask = media_signal.is_none() && hot_styles.is_none();
+    // Without `@media`, a hot sheet or a computed style, base and inline
+    // layer are fixed, so the layout and the responsive rule follow from the
+    // mask alone.
+    let by_mask = media_signal.is_none() && hot_styles.is_none() && !computed;
     let composed = move |last: Option<u64>| {
         let mut active = conditions
             .iter()
@@ -1889,15 +1949,22 @@ fn apply_site<C: StyledComponent + ComponentView>(
         };
         Some((active, layout))
     };
-    bindings.composed_style = Some(DynBinding {
+    bindings.composed_style = Some(composed_binding(composed, at));
+}
+
+fn composed_binding<C: StyledComponent>(
+    f: impl FnMut(Option<u64>) -> Option<(u64, Arc<LayoutStyle>)> + Send + 'static,
+    at: &'static Location<'static>,
+) -> DynBinding<C> {
+    DynBinding {
         prop: Box::new(ComposedStyleProp {
-            f: composed,
+            f,
             last: None,
             pending: None,
         }),
         field: <ComposedLayout as FieldWrite<C, Arc<LayoutStyle>>>::FIELD,
         site: at,
-    });
+    }
 }
 
 /// The responsive rule an element's compiled `@container` rules give it,
@@ -2112,6 +2179,25 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
     #[track_caller]
     pub fn css(self, style: InlineStyle) -> Self {
         self.css_at(style, Location::caller())
+    }
+
+    /// An inline style worked out at run time (Vue's `:style`): `write` runs
+    /// again when something it read changes, each time over the element's
+    /// style without it, so a field it leaves alone keeps what the classes
+    /// and [`Self::css`] give it.
+    ///
+    /// ```ignore
+    /// row(()).class(styles::bar).css_with(move |layout| {
+    ///     layout.width = Some(LengthSpec::Percent(progress.get()));
+    /// })
+    /// ```
+    ///
+    /// Layer 2 like [`Self::css`], in the order they are given. `write` may
+    /// run more than once per change and should do nothing else. To bind one
+    /// field, `.width(..)` and its like cost less.
+    pub fn css_with(mut self, write: impl Fn(&mut LayoutStyle) + Send + Sync + 'static) -> Self {
+        self.push_inline_override(InlineOverride::Computed(Arc::new(write)));
+        self
     }
 
     fn css_at(mut self, style: InlineStyle, _at: &'static Location<'static>) -> Self {

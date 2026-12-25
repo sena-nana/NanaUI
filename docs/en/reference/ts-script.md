@@ -44,7 +44,7 @@ Every binding in a template has a numbered slot, which is a `Signal` in Rust. Th
 | Direction | Operation | Purpose |
 | --- | --- | --- |
 | Rust → JS | `open(scope, block, key, props)` | Make the scope of a component, branch or row; returns the initial slot values |
-| Rust → JS | `event(scope, handler, payload)` | Something the user did |
+| Rust → JS | `event(scope, handler, payload, keys)` | Something the user did |
 | Rust → JS | `close(scope)` | Release a scope |
 | Rust → JS | `settle(call, result)` | An async capability finished |
 | JS → Rust | `commit([(slot, value), …])` | The values one flush changed, as one batch |
@@ -143,6 +143,31 @@ The generator reads the signature, by the same rules as [components in `view!`](
 
 `examples/ts-script/src/widgets.rs` and `tests/ui/Widgets.vue` are a running example.
 
+### `:style` and event modifiers
+
+```vue
+<Row class="bar" style="height: 8px" :style="{ width: percent + '%', opacity: dim ? 0.4 : 1 }" />
+<Text :style="[base, wide && { maxWidth: `calc(100% - ${gap}px)` }]">Title</Text>
+<Button @click.ctrl="openInNewTab" @click.exact="open">Open</Button>
+```
+
+Objects, arrays, strings and a `computed` from the script all work, with names in camel case or with hyphens.
+
+- It cascades as in CSS: `:style` wins over classes and `style="…"`. `undefined`, `null`, `false` and an empty string leave the property out, so it goes back to what the classes say. A `transition` in a class applies to it too.
+- A computed value can be a number, a length (`px`, `%`, `em`, `rem`, viewport units, `calc(50% + 4px)`), a `#rgb` / `rgb()` / `hsl()` colour or a 2D `transform`. A plain number for a length means `px`, which is more lenient than a browser.
+- Any other value must be a **whole** string literal, in the template or in the application's own scripts: `'flex-end'`, `'1px solid red'`, `'var(--nana-accent)'`. One put together at run time, such as `` `1px solid ${color}` ``, is refused; use `borderColor`.
+- A mistake in a name or a literal written in the template fails the build with its line and column. A wrong computed value is reported at run time, and the property falls back to the classes. That includes names and keywords that come from a server: map them in a script first.
+- `transition`, `animation` and custom properties (`--x`) belong in `<style>` only.
+
+| Modifier | What it does |
+| --- | --- |
+| `.once` | As in Vue. Also on the events a component emits |
+| `.ctrl`, `.shift`, `.alt`, `.meta`, `.exact` | Look at the keys held when the event happened; they work on every control event |
+| `.stop`, `.self` | Allowed, without effect: an event reaches the innermost control that takes it and does not bubble |
+| `.prevent`, `.capture`, `.passive`, mouse buttons, key names such as `.enter` | A compile error that says why. Enter in a field is `@submit` |
+
+The script layer has no table of CSS properties. The build has the CSS engine compile each property in use with a probe value, and puts a variable where the probe's value stands; if a second value does not give what the engine gives, no code is made. A property the engine gains therefore needs no entry here, and a release holds only the properties in use. `El::css_with`, which composes the result at run time, is an ordinary public method that knows nothing of JavaScript.
+
 ## Constraint 1: tree shaking
 
 Tree shaking rests on one rule today: the code of a control type nobody creates is never referenced (see [registration on demand](/reference/reactive-view#control-level-tree-shaking-on-demand-registration)). A release therefore cannot hold a table of every control by name.
@@ -167,7 +192,7 @@ match tag {
 ## Constraint 2: existing abilities are untouched
 
 - The leaf crate `nana-ui-script` and its build-time half `nana-ui-script-build`, which no framework crate may depend on. Delete them and the rest still compiles.
-- `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
+- `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface, `El::css_with` for [`:style`](#style-and-event-modifiers) included. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
 - The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view, and a TS template can [use Rust components](#rust-components-in-templates). The latter relies on hidden names `#[component]` generates, which the example's tests guard.
 - A script that throws affects its own component only. One that runs past its time limit is interrupted by the engine, and the Rust UI keeps going.
 - A release runs no CSS engine: styles are compiled to data at build time. The contract that only `nana-ui-template` runs `nana-ui-css` in a shipped application still holds.
@@ -325,7 +350,7 @@ On a 4-core x86_64 Linux cloud container, with the `dist` profile.
 
 | # | Requirement | Result |
 | --- | --- | --- |
-| 1 | `reactive-sfc`, without scripts, does not change | **Met.** The source of the framework crates it links did not change and its dependency graph has none of the new packages; only `nana-ui-view-codegen`, which runs at build time, gained a function it does not call. The old version was not built again to compare |
+| 1 | `reactive-sfc`, without scripts, does not change | **Met.** Its dependency graph has none of the new packages. The source of the framework crates it links had not changed at acceptance; `nana-ui-runtime` later gained `El::css_with` for `:style`, which it does not call. `nana-ui-view-codegen`, which runs at build time, also gained functions it does not call. The old version was not built again to compare |
 | 2 | The TS and Rust versions link the same controls | **Met.** The types that implement `ComponentView` are the same in both binaries, and neither has unused controls such as `Select` or `Dialog` |
 | 3 | A new attribute or control needs no change in the script layer | **Met.** With `read_only` listed on `TextInput` for a trial, it could be bound with the script layer untouched. With `Switch` taken out of the table, the template failed to compile with its line and column; put back, it worked at once |
 | 4 | The example runs as it is, with Pinia unchanged | **Met.** Pinia 4.1.1 and Vue 3.5.48 are the packages from npm |
@@ -340,7 +365,7 @@ From an action to a laid-out frame, without GPU painting, 1,000 items in the lis
 | TypeScript | 30.9 | 0.04 | 8.0 | 2.5 | 1.2 | 2.4 |
 
 - Mounting in TS includes 8.6 ms to create the engine and run Vue, Pinia and the page's scripts.
-- Stripped, the TS binary has 15,564,328 bytes and the Rust one 14,286,200: **1.22 MiB** more.
+- Stripped, the TS binary has 15,597,168 bytes and the Rust one 14,281,600: **1.25 MiB** more.
 - Hot reload has two parts. From reload to a laid-out frame alone: 13.6 ms for a template, 54.0 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
 
 **Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.8 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.
@@ -352,7 +377,7 @@ A template that uses something unsupported fails to compile, with its line and c
 | Area | Not supported |
 | --- | --- |
 | Controls | Attributes whose values are Rust types such as tree nodes and breadcrumbs |
-| Templates | `:style`, `ref` on a control, event modifiers, `class` / `style` on a component's tag, custom directives |
+| Templates | `ref` on a control, modifiers of `v-model`, `class` / `style` on a component's tag, custom directives |
 | Built-in components | `KeepAlive`, `Teleport`, `Transition`, `Suspense` |
 | Components | Components registered globally with `app.component()`; scoped slots of a Rust component |
 | Web APIs | `fetch`, `URL`, `AbortController` (these fail at run time) |

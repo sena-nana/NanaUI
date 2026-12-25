@@ -5,16 +5,17 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use nana_ui_core::{Icon, icon::IconData};
+use nana_ui_core::{Icon, LayoutStyle, icon::IconData};
 use nana_ui_runtime::__framework::FieldText;
 use nana_ui_runtime::view::{
     AnyView, Class, El, FieldWrite, InlineStyle, PropSource, StyledComponent,
 };
-use nana_ui_runtime::{ComponentView, LengthSpec, SelectOption};
+use nana_ui_runtime::{ComponentView, InputModifiers, LengthSpec, SelectOption, ViewContext};
 use nana_ui_widgets::MediaTransportIcons;
 
+pub use crate::css::Css;
 use crate::engine::Entry;
 use crate::ir::{Attr, Control, Source};
 use crate::render::{self, Scope};
@@ -28,6 +29,9 @@ pub struct Controls {
     /// The classes of a component's `<style>`, by the component's file.
     pub classes: fn(&str) -> &'static [(&'static str, Class)],
     pub css: fn(&str) -> Option<InlineStyle>,
+    /// Write one property of a `:style`: its name, its value as text, and
+    /// that text read. `false`: it takes no such value.
+    pub style: fn(&str, Option<&str>, Css, &mut LayoutStyle) -> bool,
 }
 
 /// An element of a template, being built.
@@ -162,6 +166,23 @@ impl<'a> Element<'a> {
                 self.say("this `style` is newer than this build");
             }
         }
+        if let Some(slot) = self.control.style_slot.and_then(|at| self.scope.slot(at)) {
+            let (scope, control) = (self.scope.clone(), Arc::clone(self.control));
+            // The element's other bindings run this again: say it once.
+            let refused = Mutex::new(Value::Null);
+            el = el.css_with(move |layout| {
+                let wrong = slot.with(|style| restyle(&scope, style, layout));
+                let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
+                if wrong != *refused {
+                    if let Value::Object(wrong) = &wrong {
+                        for (name, value) in wrong.iter() {
+                            refuse(&scope, &control, &format!("{name}` in `:style"), value);
+                        }
+                    }
+                    *refused = wrong;
+                }
+            });
+        }
         if let Some(slot) = self.control.show.and_then(|at| self.scope.slot(at)) {
             el = el.visible(move || slot.with(Value::truthy));
         }
@@ -170,6 +191,30 @@ impl<'a> Element<'a> {
 
     fn say(&self, what: &str) {
         say(self.scope, self.control, what);
+    }
+}
+
+/// Write `style` into `layout`; what no property takes comes back.
+fn restyle(scope: &Scope, style: &Value, layout: &mut LayoutStyle) -> Value {
+    let (Value::Object(fields), Some(inner)) = (style, scope.script.get()) else {
+        return Value::Null;
+    };
+    let mut wrong = Vec::new();
+    for (name, value) in fields.iter() {
+        let text = value.as_str().map(str::trim);
+        let css = Css::read(value);
+        let mut write = |css| (inner.controls.style)(name, text, css, layout);
+        if !write(css)
+            && !css.in_px().is_some_and(write)
+            && !inner.restyle(name, value, css, layout)
+        {
+            wrong.push((Arc::clone(name), value.clone()));
+        }
+    }
+    if wrong.is_empty() {
+        Value::Null
+    } else {
+        Value::object(wrong)
     }
 }
 
@@ -306,12 +351,21 @@ pub struct EventOf<'a> {
     handler: u32,
 }
 
-/// Calls `handler` of the block `scope` with a payload.
-pub(crate) fn sender(scope: &Scope, handler: u32) -> impl Fn(Value) + Copy + Send + Sync + 'static {
+/// Calls `handler` of the block `scope` with a payload and the keys held,
+/// which event modifiers ask for.
+pub(crate) fn sender(
+    scope: &Scope,
+    handler: u32,
+) -> impl Fn(Value, InputModifiers) + Copy + Send + Sync + 'static {
     let (script, epoch, id) = (scope.script, scope.epoch, scope.id);
-    move |payload| {
+    move |payload, keys| {
+        // As `HELD` in js/runtime.js numbers them.
+        let keys = [keys.control, keys.shift, keys.alt, keys.meta];
+        let held = (0..).zip(keys).map(|(bit, held)| u32::from(held) << bit);
+        let held: u32 = held.sum();
         if let Some(inner) = script.get().filter(|inner| inner.epoch() == epoch) {
-            inner.call(Entry::Event, &[id.into(), handler.into(), payload]);
+            let sent = [id.into(), handler.into(), payload, held.into()];
+            inner.call(Entry::Event, &sent);
         }
     }
 }
@@ -321,18 +375,17 @@ impl EventOf<'_> {
         self.name
     }
 
-    fn sender(&self) -> impl Fn(Value) + Send + 'static {
-        sender(self.scope, self.handler)
+    /// An event with nothing to tell.
+    pub fn plain<C: ComponentView, E: Send + 'static>(&self, el: El<C>) -> El<C> {
+        let send = sender(self.scope, self.handler);
+        el.on_cx(move |_, _: &E, cx: &mut ViewContext<'_, C>| send(Value::Null, cx.modifiers()))
     }
 
-    pub fn plain(&self) -> impl FnMut() + Send + 'static {
-        let send = self.sender();
-        move || send(Value::Null)
-    }
-
-    pub fn with<E: Payload>(&self) -> impl FnMut(&E) + Send + 'static {
-        let send = self.sender();
-        move |event| send(event.payload())
+    pub fn with<C: ComponentView, E: Payload + Send>(&self, el: El<C>) -> El<C> {
+        let send = sender(self.scope, self.handler);
+        el.on_cx(move |_, event: &E, cx: &mut ViewContext<'_, C>| {
+            send(event.payload(), cx.modifiers());
+        })
     }
 
     /// An event the bindings do not have.
@@ -369,8 +422,8 @@ impl ModelOf<'_> {
         &self,
         value: impl Fn(&E) -> T + Send + 'static,
     ) -> impl FnMut(&E) + Send + 'static {
-        let send = self.event.sender();
-        move |event| send(value(event).into())
+        let send = sender(self.event.scope, self.event.handler);
+        move |event| send(value(event).into(), InputModifiers::default())
     }
 }
 

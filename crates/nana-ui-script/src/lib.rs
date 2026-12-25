@@ -23,6 +23,7 @@
 pub mod bind;
 mod clock;
 pub mod component;
+mod css;
 mod dev;
 mod engine;
 mod ir;
@@ -33,7 +34,11 @@ mod styles;
 /// Without `dev`, styles are what the build made of them.
 #[cfg(not(feature = "dev"))]
 mod styles {
+    use nana_ui_core::LayoutStyle;
     use nana_ui_runtime::view::Class;
+
+    use crate::css::Css;
+    use crate::value::Value;
 
     pub(crate) struct Styles;
 
@@ -55,6 +60,10 @@ mod styles {
 
         pub fn inline(&self, _: &str, _: &str) -> Option<Class> {
             None
+        }
+
+        pub fn restyle(&mut self, _: &str, _: &Value, _: Css, _: &mut LayoutStyle) -> bool {
+            false
         }
 
         pub fn change(&self, _: u32, _: &str) -> Result<Change, String> {

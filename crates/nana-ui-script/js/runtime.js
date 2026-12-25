@@ -12,6 +12,7 @@ import {
   isReadonly,
   isRef,
   normalizeClass,
+  normalizeStyle,
   queuePostFlushCb,
   renderList,
   shallowRef,
@@ -103,6 +104,26 @@ function plain(value, depth) {
   return out;
 }
 
+const hyphenate = (name) => name.replace(/\B([A-Z])/g, "-$1").toLowerCase();
+
+/** A `:style` as `{ "font-size": … }`, without what it leaves out. */
+function styleOf(value) {
+  const style = normalizeStyle(value);
+  const out = {};
+  if (typeof style === "string") {
+    // Between declarations, not in `url(data:…;…)`.
+    for (const one of style.split(/;(?![^(]*\))/)) {
+      const colon = one.indexOf(":");
+      if (colon > 0) out[one.slice(0, colon).trim()] = one.slice(colon + 1).trim();
+    }
+    return out;
+  }
+  for (const [name, set] of Object.entries(style ?? {})) {
+    if (set !== null && set !== undefined && set !== false && set !== "") out[hyphenate(name)] = set;
+  }
+  return out;
+}
+
 // ---- Scopes: one open block of a template ----
 
 const dirty = new Set();
@@ -178,6 +199,8 @@ function openBlock(inst, host, template, index, locals, parent, path) {
     // How often a branch or row was dropped: one that comes back before Rust
     // looked must not pass for the one that was there.
     drops: new Map(),
+    // Handlers of `.once` events that came.
+    heard: new Set(),
     dead: false,
     component: null,
   };
@@ -238,6 +261,22 @@ function chosen(scope, slot, branch) {
   }
   scope.drops.set(slot, drops);
   return branch + drops * BRANCHES;
+}
+
+// The bits of `held`, as `sender` in src/bind.rs sets them.
+const HELD = ["ctrl", "shift", "alt", "meta"];
+
+/** Whether an event passes its modifiers. As in a browser, `.once` is over
+ * with the first event even if the keys held were the wrong ones. */
+function passes(scope, handler, held) {
+  const wanted = scope.block.m?.[handler];
+  if (!wanted) return true;
+  if (wanted.includes("once")) {
+    if (scope.heard.has(handler)) return false;
+    scope.heard.add(handler);
+  }
+  const exact = wanted.includes("exact");
+  return HELD.every((key, bit) => ((held >> bit) & 1 ? !exact || wanted.includes(key) : !wanted.includes(key)));
 }
 
 function kill(scope) {
@@ -377,7 +416,7 @@ function snapshot() {
 
 globalThis.__nana = {
   /** What compiled templates call. */
-  helpers: { camelize, isRef, normalizeClass, renderList, toDisplayString, toHandlerKey, unref },
+  helpers: { camelize, isRef, normalizeClass, renderList, styleOf, toDisplayString, toHandlerKey, unref },
   take() {
     const taken = outbox;
     outbox = [];
@@ -480,9 +519,9 @@ globalThis.__nana = {
     scopes.delete(id);
     if (scope.component) closeComponent(scope.component);
   },
-  event(id, handler, payload) {
+  event(id, handler, payload, held) {
     const scope = scopes.get(id);
-    if (!scope || scope.dead) return;
+    if (!scope || scope.dead || !passes(scope, handler, held)) return;
     const fn = scope.block.h[handler](...args(scope));
     if (typeof fn === "function") callWithAsyncErrorHandling(fn, scope.inst, 5, [payload]);
   },

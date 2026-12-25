@@ -7,11 +7,12 @@
 //! and motion. When one of those changes there is a new sheet, and the views
 //! are built again. Sheets live as long as the process.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
+use nana_ui_core::LayoutStyle;
 use nana_ui_runtime::ResponsiveAxis;
 use nana_ui_runtime::view::__patch::AnimDirective;
 use nana_ui_runtime::view::{
@@ -20,14 +21,29 @@ use nana_ui_runtime::view::{
     SheetTransition, StylePatch, apply_hot_styles,
 };
 use nana_ui_view_codegen::{
-    AnimationTrack, StopValue, StyleAt, StyleWarning, StylesheetData, stylesheet_data,
+    AnimationTrack, HotStylePatch, StopValue, StyleAt, StyleWarning, StylesheetData,
+    declaration_patch, stylesheet_data,
 };
 use serde::Deserialize;
 
+use crate::css::Css;
+use crate::value::Value;
+
 /// The part of `manifest.json` that is styles.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Manifest {
     components: BTreeMap<String, Source>,
+    #[serde(default)]
+    style: Computed,
+}
+
+/// What `:style` may be given: see `nana-ui-script-build`.
+#[derive(Deserialize, Default, PartialEq, Eq)]
+struct Computed {
+    #[serde(default)]
+    keys: BTreeSet<String>,
+    #[serde(default)]
+    words: BTreeSet<String>,
 }
 
 #[derive(Deserialize, Clone, PartialEq, Eq)]
@@ -59,6 +75,9 @@ pub(crate) struct Styles {
     /// What was compiled last, by component.
     sources: BTreeMap<String, Source>,
     styled: HashMap<String, Styled>,
+    computed: Computed,
+    /// Declarations of `:style` compiled here, by name and value.
+    declared: HashMap<(String, String), Option<HotStylePatch>>,
 }
 
 /// Styles that compiled and wait to be shown.
@@ -88,10 +107,11 @@ fn located(id: &str, source: &Source, found: &StyleWarning) -> String {
 impl Styles {
     /// `manifest` is the `manifest.json` the running views were built from.
     pub fn built(manifest: &str) -> Self {
-        let manifest = serde_json::from_str::<Manifest>(manifest);
+        let manifest = serde_json::from_str::<Manifest>(manifest).unwrap_or_default();
         Self {
-            sources: manifest.map_or_else(|_| BTreeMap::new(), |m| m.components),
-            styled: HashMap::new(),
+            sources: manifest.components,
+            computed: manifest.style,
+            ..Self::default()
         }
     }
 
@@ -105,12 +125,55 @@ impl Styles {
         found.map(|(_, class)| *class)
     }
 
+    /// Write a `:style` property that the build did not know, if a build of
+    /// the running templates and scripts would.
+    pub fn restyle(
+        &mut self,
+        name: &str,
+        value: &Value,
+        css: Css,
+        layout: &mut LayoutStyle,
+    ) -> bool {
+        // A build has a word it finds in the sources, not one put together.
+        let word = value.as_str().map(str::trim).filter(|_| css == Css::Other);
+        if !self.computed.keys.contains(name)
+            || word.is_some_and(|word| !self.computed.words.contains(word))
+        {
+            return false;
+        }
+        let text = match value {
+            Value::Text(text) => text.trim().to_owned(),
+            Value::Number(number) => number.to_string(),
+            _ => return false,
+        };
+        // Computed values are many, and a view may live for days.
+        if self.declared.len() > 4096 {
+            self.declared.clear();
+        }
+        let known = self.declared.entry((name.to_owned(), text));
+        let patch = known.or_insert_with_key(|(name, text)| {
+            let made = declaration_patch(name, text);
+            let in_px = |_| declaration_patch(name, &format!("{text}px"));
+            match css {
+                Css::Number(_) => made.or_else(in_px).ok(),
+                _ => made.ok(),
+            }
+        });
+        patch.as_ref().is_some_and(|patch| {
+            patch.apply(layout);
+            true
+        })
+    }
+
     /// Compile what changed. Nothing is shown before [`Self::commit`].
     pub fn change(&self, script: u32, manifest: &str) -> Result<Change, String> {
         let manifest: Manifest =
             serde_json::from_str(manifest).map_err(|e| format!("manifest.json: {e}"))?;
         let mut change = Change {
-            next: Self::default(),
+            next: Self {
+                computed: manifest.style,
+                ..Self::default()
+            },
             apply: Vec::new(),
             rebuild: false,
             warnings: Vec::new(),

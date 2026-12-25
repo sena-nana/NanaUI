@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use nana_ui_runtime::InputModifiers;
 use nana_ui_runtime::view::{AnyView, IntoView, PropSource, dynamic, keyed};
 
 use crate::bind::{Element, FromScript, refuse, say, sender};
@@ -79,7 +80,8 @@ impl Component {
             say(&self.scope, control, &what);
         };
         let styled = !control.classes.is_empty() || control.class_slot.is_some();
-        if styled || control.css.is_some() || control.show.is_some() {
+        if styled || control.css.is_some() || control.style_slot.is_some() || control.show.is_some()
+        {
             let what = "takes no `class`, `style` or `v-show`";
             say(&self.scope, control, what);
         }
@@ -190,7 +192,7 @@ impl Component {
         let send = handler.map(|handler| sender(&self.scope, handler));
         move |payload| {
             if let Some(send) = send {
-                send(payload);
+                send(payload, InputModifiers::default());
             }
         }
     }

@@ -2212,6 +2212,68 @@ fn container_classes_give_a_responsive_rule_that_follows_conditional_classes() {
     assert!(rule(&cx, chain).is_none(), "and goes where none applies");
 }
 
+/// `css_with` is Layer 2: over the classes, `@container` ones included, and
+/// under reactive props. What it stops writing goes back to the classes.
+#[test]
+fn a_computed_style_sits_between_the_classes_and_the_props() {
+    let (mut cx, _, parent) = setup();
+    let set = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let dimmed = signal(false);
+            let faded = signal(None::<f32>);
+            let width = signal(10.0_f32);
+            set.set(Some((dimmed, faded, width)));
+            let write = move |layout: &mut nana_ui_core::LayoutStyle| {
+                if let Some(faded) = faded.get() {
+                    layout.opacity = Some(faded);
+                }
+                layout.width = Some(LengthSpec::Px(1.0));
+                layout.height = Some(LengthSpec::Px(2.0));
+            };
+            (
+                widget(Stack::column(0.0))
+                    .width(move || Some(LengthSpec::Px(width.get())))
+                    .css_with(write)
+                    .class(CARD_CLASS)
+                    .class_when(DIM_CLASS, dimmed),
+                widget(Stack::column(0.0))
+                    .class(QUERY_ROW_CLASS)
+                    .class_when(QUERY_DIM_CLASS, dimmed)
+                    .css_with(write),
+                widget(Stack::column(0.0)).css_with(write),
+                widget(Stack::column(0.0)).class(CARD_CLASS).css_with(write),
+            )
+        })
+        .unwrap();
+    let roots = view.roots().to_vec();
+    let (dimmed, faded, width) = set.get().unwrap();
+    let look = |cx: &AppContext, at: usize| {
+        let layout = &cx.world().node_style(roots[at]).unwrap().layout;
+        (layout.opacity, layout.width, layout.height, layout.padding)
+    };
+    let px = |n: f32| Some(LengthSpec::Px(n));
+    assert_eq!(look(&cx, 0), (Some(0.8), px(10.0), px(2.0), px(12.0)));
+    assert_eq!(look(&cx, 2), (None, px(1.0), px(2.0), None));
+    assert_eq!(look(&cx, 3), (Some(0.8), px(1.0), px(2.0), px(12.0)));
+
+    faded.set(Some(0.25));
+    dimmed.set(true);
+    cx.flush_reactive().unwrap();
+    for at in 0..4 {
+        assert_eq!(look(&cx, at).0, Some(0.25), "{at}");
+    }
+    // The dimmed `@container` rule asks for the same field and loses.
+    let rule = cx.world().responsive_rule(roots[1]).cloned();
+    faded.set(None);
+    width.set(20.0);
+    cx.flush_reactive().unwrap();
+    assert_ne!(rule, cx.world().responsive_rule(roots[1]).cloned());
+    assert_eq!(look(&cx, 0), (Some(0.4), px(20.0), px(2.0), px(12.0)));
+    assert_eq!(look(&cx, 2).0, None);
+    assert_eq!(look(&cx, 3).0, Some(0.8));
+}
+
 #[test]
 fn an_implicit_transition_plays_from_the_shown_value_to_the_new_one() {
     use std::time::Duration;
@@ -2246,6 +2308,33 @@ fn an_implicit_transition_plays_from_the_shown_value_to_the_new_one() {
         opacity_at(&cx, node, start + Duration::from_millis(300)),
         0.4
     );
+}
+
+#[test]
+fn a_transition_plays_for_a_computed_style() {
+    use std::time::Duration;
+    let (mut cx, _, parent) = setup();
+    let start = Duration::from_secs(10);
+    cx.advance_animations(start);
+    let faded = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let opacity = signal(0.8_f32);
+            faded.set(Some(opacity));
+            widget(Stack::column(0.0))
+                .css_with(move |layout| layout.opacity = Some(opacity.get()))
+                .animate([Implicit::new(
+                    crate::AnimatableProperty::Opacity,
+                    Duration::from_millis(200),
+                )])
+        })
+        .unwrap();
+    let node = view.roots()[0];
+    faded.get().unwrap().set(0.4);
+    cx.flush_reactive().unwrap();
+    assert_eq!(opacity_at(&cx, node, start), 0.8);
+    let halfway = opacity_at(&cx, node, start + Duration::from_millis(100));
+    assert!(halfway < 0.8 && halfway > 0.4, "{halfway}");
 }
 
 #[test]
