@@ -89,6 +89,10 @@ impl VisualRole {
     pub const HOVER_TRACKED_SURFACE: Self = Self(1 << 18);
     pub const OPEN_SURFACE: Self = Self(1 << 19);
     pub const LONE_TRAILING_SLOTS: Self = Self(1 << 20);
+    /// While the pointer rests on the node, or the keyboard focus shows on
+    /// it, a tooltip gives the whole of the single-line text it draws cut
+    /// short. Nothing shows while all of it fits.
+    pub const TELLS_CUT_TEXT: Self = Self(1 << 21);
 
     #[inline]
     pub const fn bits(self) -> u32 {

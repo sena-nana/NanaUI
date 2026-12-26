@@ -487,6 +487,9 @@ pub(crate) struct TooltipLifecycle {
     /// button's hint, opened by pressing the button. Anchored on its target
     /// rather than the pointer, so it holds still.
     pinned: bool,
+    /// Made to tell text its target cut short, with no tooltip of the
+    /// application's: it goes when it closes.
+    cut: bool,
 }
 
 /// Timer state for a hover-triggered surface ([`crate::HoverCard`]). The
@@ -688,6 +691,15 @@ impl<Tag: Send + 'static> DespawnTable for NodePairTable<Tag> {
 pub(crate) struct TooltipTable {
     pub(crate) tooltips: HashMap<StableNodeId, TooltipLifecycle, crate::BuildIdHasher>,
     pub(crate) parts: HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
+    /// Targets with cut text and no tooltip of the application's, waiting out
+    /// the delay: the tooltip is made when it opens, so a pointer crossing a
+    /// list makes none.
+    pub(crate) cut_waiting: HashMap<StableNodeId, Duration, crate::BuildIdHasher>,
+    /// What each pointer rests on that takes no pointer and tells its cut
+    /// text ([`UiWorld::tip_test`]).
+    pub(crate) tip_hover: HashMap<(DocumentId, u64), StableNodeId>,
+    /// The node each document's shown focus was last on.
+    pub(crate) focus_tips: HashMap<DocumentId, StableNodeId, crate::BuildIdHasher>,
 }
 
 impl TooltipTable {
@@ -715,7 +727,11 @@ impl DespawnTable for TooltipTable {
             if let Some(target) = self.parts.get(&id).copied() {
                 self.remove_tooltip(target);
             }
+            self.cut_waiting.remove(&id);
         }
+        self.tip_hover.retain(|_, target| !removed.contains(target));
+        self.focus_tips
+            .retain(|_, target| !removed.contains(target));
     }
 
     #[cfg(test)]
@@ -724,6 +740,9 @@ impl DespawnTable for TooltipTable {
             .iter()
             .any(|(target, tooltip)| gone(target) || gone(&tooltip.overlay) || gone(&tooltip.host))
             || self.parts.keys().any(gone)
+            || self.cut_waiting.keys().any(gone)
+            || self.tip_hover.values().any(gone)
+            || self.focus_tips.values().any(gone)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -3294,6 +3313,7 @@ impl AppContext {
                 .filter(|document| !self.lifecycle.focus_within.contains_key(document)),
         );
         let mut blurred = Vec::new();
+        let shown = moved.clone();
         for document in moved {
             let focused = self.world.focused(document);
             let mut entered = Vec::new();
@@ -3332,6 +3352,9 @@ impl AppContext {
                     .filter(|id| !left.contains(id))
                     .map(|&id| (id, true)),
             );
+        }
+        for document in shown {
+            self.sync_focus_tip(document)?;
         }
         // A select's menu goes with its focus, as a native one's does. One
         // out being updated is closing itself or keeps what that update says.

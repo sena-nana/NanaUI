@@ -192,6 +192,12 @@ impl AppContext {
         self.world.observe_host_time(now);
         self.set_pointer_location(document, *pointer_id, Some((*x, *y)));
         self.set_pointer_hover_at(document, *pointer_id, target, now)?;
+        if touch {
+            self.drop_waiting_cut_tooltip(target);
+        } else {
+            let over = (!captured && chrome_lane.is_none()).then_some((*x, *y));
+            self.sync_tip_hover(document, *pointer_id, over, now)?;
+        }
         if *phase == PointerPhase::Down {
             self.release_pinned_tooltips_outside(target)?;
         }

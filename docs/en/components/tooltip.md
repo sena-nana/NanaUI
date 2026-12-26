@@ -80,6 +80,18 @@ Escape hides a tooltip that is showing. One that only followed the hover does no
 
 A pinned tooltip also closes on a press anywhere outside its target and itself, and when the user scrolls a container its target is in; a press on the target is left to the target, which toggles it.
 
+## Text cut short
+
+When the single-line text of a `ListItem`, `SidebarRow`, or `Button` does not fit, the control gives the whole of it in a tooltip without the application configuring one. What is drawn decides: single-line text the control draws, or that its children taking no pointer draw, counts when it is truncated or left out entirely; when all of it fits, no tooltip shows. Another control behaves the same once its `WidgetVisual::role()` carries `VisualRole::TELLS_CUT_TEXT`.
+
+- With a tooltip from the application, its text comes first, then each full text it does not already mention, a line each, under the application's configuration. Without one, the default configuration applies, with a 350 ms delay.
+- Disabled and read-only controls that take no pointer tell their text too. Only the tooltip looks for them: clicks, scrolling, dragging, the cursor, and hover still belong to the node underneath. While a control is disabled the application's own tooltip stays hidden as before, and only the full text shows. Content with `pointer-events: none` or `inert` has no tooltip.
+- When keyboard focus shows on the control, the tooltip appears after the same delay, above the control rather than over it, and leaves when focus moves on or on Escape. With nothing cut, the application's tooltip still follows the pointer only.
+- A disabled control takes no focus; screen readers read the full text from its accessible name.
+- There is no matching touch gesture.
+
+Only one shows at a time: when the pointer moves to another control, the tooltip the focus showed is put away.
+
 ## Properties
 
 | Property | Type | Description |

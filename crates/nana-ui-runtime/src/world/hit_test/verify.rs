@@ -105,6 +105,7 @@ impl UiWorld {
                     && a.persp == b.persp
                     && a.local_children == b.local_children
                     && a.hittable == b.hittable
+                    && a.tip == b.tip
                     && a.z_index == b.z_index
                     && a.stacking == b.stacking
                     && index.raised.contains(&id) == fresh.raised.contains(&id)

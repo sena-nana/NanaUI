@@ -38,6 +38,7 @@ macro_rules! wheel_fixture {
 
 mod action_menu_items;
 mod claim;
+mod cut_text;
 mod dispatch;
 mod hover_card;
 mod menu_keys;

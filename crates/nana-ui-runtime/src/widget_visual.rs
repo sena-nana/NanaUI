@@ -476,6 +476,13 @@ pub trait WidgetVisual: Any + fmt::Debug + Send + Sync {
         None
     }
 
+    /// Text the visual has no room for at all, so that nothing it paints
+    /// stands for it. Told like text cut short
+    /// ([`VisualRole::TELLS_CUT_TEXT`]).
+    fn left_out_text(&self, _world: &UiWorld, _id: StableNodeId) -> Option<Arc<str>> {
+        None
+    }
+
     /// Code folds offered by an editor visual, if any.
     fn offered_code_folds(&self) -> Option<Arc<[crate::TextCodeFold]>> {
         None
@@ -945,6 +952,10 @@ impl WidgetVisualHandle {
 
     pub fn auto_tooltip(&self) -> Option<Arc<str>> {
         self.0.auto_tooltip()
+    }
+
+    pub fn left_out_text(&self, world: &UiWorld, id: StableNodeId) -> Option<Arc<str>> {
+        self.0.left_out_text(world, id)
     }
 
     pub fn offered_code_folds(&self) -> Option<Arc<[crate::TextCodeFold]>> {

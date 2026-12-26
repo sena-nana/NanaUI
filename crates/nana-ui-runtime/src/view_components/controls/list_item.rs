@@ -319,7 +319,16 @@ impl crate::WidgetVisual for ListItemVisual {
     }
 
     fn role(&self) -> crate::VisualRole {
-        crate::VisualRole::TEXT_HOST
+        crate::VisualRole::TEXT_HOST.union(crate::VisualRole::TELLS_CUT_TEXT)
+    }
+
+    /// The note leaves the row when the label takes its room.
+    fn left_out_text(&self, world: &UiWorld, id: StableNodeId) -> Option<Arc<str>> {
+        let note = self.note.as_ref().filter(|_| self.content.is_none())?;
+        let parts = world.component_content_parts(id);
+        crate::layout_engine::parts::part_bounds(&parts, crate::LayoutPartKind::Note)
+            .is_none()
+            .then(|| Arc::clone(note))
     }
 
     fn lone_trailing_slots(&self) -> Option<(StableNodeId, Option<StableNodeId>)> {

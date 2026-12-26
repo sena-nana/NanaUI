@@ -16,6 +16,7 @@ pub(crate) use hit_test::overlay_connector_box;
 pub use hit_test::{
     InputRegionBackground, WindowInteractionRegionBuilder, WindowInteractionRegionConfig,
 };
+mod cut_text;
 mod focus_state;
 mod hierarchy;
 mod i18n;
@@ -409,6 +410,10 @@ struct HitEntry {
     stacking: bool,
     order: usize,
     hittable: bool,
+    /// The box takes no pointer but tells its cut text
+    /// ([`crate::VisualRole::TELLS_CUT_TEXT`]): only [`UiWorld::tip_test`]
+    /// finds it, every other query passes through.
+    tip: bool,
     menu: Option<LayoutBox>,
     /// A painter that decides which points of the box hit (Issue #217).
     painter: Option<Arc<PainterHit>>,

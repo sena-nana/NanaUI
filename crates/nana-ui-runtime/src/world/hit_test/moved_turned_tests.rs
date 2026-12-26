@@ -356,12 +356,12 @@ fn agrees_with_the_layout(page: &Page, at: &impl std::fmt::Display) {
         for column in 0..36 {
             let x = column as f32 * 11.3 + 0.43;
             let mut walked = Vec::new();
-            index.visit_roots(x, y, &mut |id| {
+            index.visit_roots(x, y, false, &mut |id| {
                 walked.push(id);
                 false
             });
             let mut presented = Vec::new();
-            world.visit_presentation_roots(index, x, y, &mut |id| {
+            world.visit_presentation_roots(index, x, y, false, &mut |id| {
                 presented.push(id);
                 false
             });

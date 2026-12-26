@@ -38,6 +38,7 @@ pub(in crate::world) struct HitIndex {
     /// ([`Self::visit_roots`] says whether it did). Only while there is one
     /// does a hit query look past the first hit.
     pub(super) raised: HashSet<StableNodeId>,
+    pub(super) tips: TipEntries,
     /// The open levels and pending children of a [`Self::visit_roots`] walk,
     /// kept between queries so a pointer move allocates nothing once they
     /// have grown to the tree's depth.
@@ -94,7 +95,7 @@ impl HitEntry {
 }
 
 pub(super) fn hit_bounds(entry: &HitEntry) -> Bounds {
-    if !entry.hittable && entry.menu.is_none() {
+    if !entry.hittable && !entry.tip && entry.menu.is_none() {
         return Bounds::Inactive;
     }
     if entry.persp != [0.0, 0.0] {
@@ -195,6 +196,44 @@ pub(super) fn union_bounds(a: LayoutBox, b: LayoutBox) -> LayoutBox {
         y,
         width: (a.x + a.width).max(b.x + b.width) - x,
         height: (a.y + a.height).max(b.y + b.height) - y,
+    }
+}
+
+/// The entries only a tooltip looks for ([`HitEntry::tip`]). While none has
+/// text to tell, a pointer move is not looked up a second time.
+#[derive(Debug, Default)]
+pub(super) struct TipEntries {
+    ids: HashSet<StableNodeId>,
+    /// Whether any had text to tell, and the layout that was so in.
+    told: std::cell::Cell<Option<(u64, bool)>>,
+}
+
+impl TipEntries {
+    pub(super) fn insert(&mut self, id: StableNodeId) {
+        self.ids.insert(id);
+        self.told.set(None);
+    }
+
+    pub(super) fn remove(&mut self, id: &StableNodeId) {
+        if self.ids.remove(id) {
+            self.told.set(None);
+        }
+    }
+
+    /// Whether any entry has text to tell in the layout `generation`; asked
+    /// of the entries once per layout.
+    pub(super) fn any_told(&self, generation: u64, told: impl Fn(StableNodeId) -> bool) -> bool {
+        if self.ids.is_empty() {
+            return false;
+        }
+        if let Some((at, any)) = self.told.get()
+            && at == generation
+        {
+            return any;
+        }
+        let any = self.ids.iter().any(|&id| told(id));
+        self.told.set(Some((generation, any)));
+        any
     }
 }
 
@@ -335,6 +374,7 @@ impl HitIndex {
         let mut entries = hashbrown::HashMap::with_capacity(n);
         let mut escaped = HashSet::new();
         let mut pinned = HashSet::new();
+        let mut tips = TipEntries::default();
         let raised = built
             .iter()
             .filter(|node| {
@@ -349,6 +389,9 @@ impl HitIndex {
             }
             if node.entry.pinned {
                 pinned.insert(node.entry.id);
+            }
+            if node.entry.tip {
+                tips.insert(node.entry.id);
             }
             let id = node.entry.id;
             let parent = node.parent.map(|position| ids[position]);
@@ -381,6 +424,7 @@ impl HitIndex {
             escaped,
             pinned,
             raised,
+            tips,
             visit_scratch: Default::default(),
             shifted: false,
         }
@@ -420,6 +464,9 @@ impl HitIndex {
             }
             if entry.pinned {
                 index.pinned.insert(entry.id);
+            }
+            if entry.tip {
+                index.tips.insert(entry.id);
             }
             let children = std::mem::take(&mut entry.children);
             entry.transform[4] -= offset[0];
@@ -721,6 +768,7 @@ impl HitIndex {
             self.escaped.remove(&id);
             self.pinned.remove(&id);
             self.raised.remove(&id);
+            self.tips.remove(&id);
             let node = self.entries.remove(&id).unwrap();
             pending.extend(node.children.into_iter().flatten().map(|child| (child, id)));
         }
@@ -731,6 +779,7 @@ impl HitIndex {
         self.escaped.remove(&id);
         self.pinned.remove(&id);
         self.raised.remove(&id);
+        self.tips.remove(&id);
         let Some(node) = self.entries.remove(&id) else {
             return;
         };
@@ -775,6 +824,7 @@ impl HitIndex {
             self.escaped.remove(&root);
             self.pinned.remove(&root);
             self.raised.remove(&root);
+            self.tips.remove(&root);
             let old = self.entries.remove(&root).unwrap();
             self.remove_descendants(old.children, root);
             self.insert_tree(entry.unwrap(), parent, offset, old.sibling_slot);

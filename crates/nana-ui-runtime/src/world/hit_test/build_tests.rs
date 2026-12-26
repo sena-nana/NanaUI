@@ -721,7 +721,7 @@ fn a_raised_layer_is_ranked_only_where_something_covers_its_host() {
     let walk = |world: &UiWorld, at: f32| {
         let mut first = None;
         let index = &world.hit_index.hit_test_index[&document];
-        let ranked = index.visit_roots(at, at, &mut |node| {
+        let ranked = index.visit_roots(at, at, false, &mut |node| {
             first = Some(node);
             true
         });
