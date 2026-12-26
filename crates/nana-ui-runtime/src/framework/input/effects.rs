@@ -256,6 +256,25 @@ impl AppContext {
         })
     }
 
+    /// Where the caret of `document`'s focused editor shows in the window,
+    /// in document coordinates: the box the platform IME anchors its
+    /// candidates to, so an application can hang its own popup (a mention
+    /// or completion menu) on the same spot. It answers for every kind of
+    /// editor, custom input surfaces included, from the last layout, with
+    /// the scrolls and transforms above the editor applied.
+    ///
+    /// `None` without a focused editor that takes text. An editor without a
+    /// placed caret answers with its own box.
+    pub fn focused_text_cursor_area(&self, document: DocumentId) -> Option<LayoutBox> {
+        let area = self.text_input_context(document)?.cursor_area?;
+        Some(LayoutBox {
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: area.height,
+        })
+    }
+
     /// The focused text input when it takes typing.
     pub(crate) fn editable_focused_text_input(
         &self,
@@ -379,6 +398,27 @@ mod tests {
             .update_component(input, |input, _cx| input.read_only = true)
             .unwrap();
         assert_eq!(context.text_input_context(document()), None);
+    }
+
+    #[test]
+    fn the_cursor_area_an_application_reads_is_the_one_the_ime_is_told() {
+        let mut context = AppContext::new();
+        let input = context
+            .create_component(document(), TextInput::new("text"))
+            .unwrap();
+        assert_eq!(context.focused_text_cursor_area(document()), None);
+        assert!(context.focus_node(document(), input.stable_id()).unwrap());
+        let told = context.text_input_context(document()).unwrap().cursor_area;
+        assert_eq!(
+            context
+                .focused_text_cursor_area(document())
+                .map(logical_rect),
+            told
+        );
+        context
+            .update_component(input, |input, _cx| input.read_only = true)
+            .unwrap();
+        assert_eq!(context.focused_text_cursor_area(document()), None);
     }
 
     #[test]

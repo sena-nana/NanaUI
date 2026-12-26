@@ -1259,7 +1259,7 @@ CSS `url()` 的帧仍走 4× MSAA。它和 HostTexture、backdrop 的 interleave
 运行时 `El` / `NodeStyle` 执行严格的 4 层覆盖顺序，不受链式调用顺序影响：
 1. **Layer 0**：控件默认布局；
 2. **Layer 1**：样式表规则（`.class`、`.class_when`、交互伪类、`@container`、`@media`、`.ancestor_pseudo`）；
-3. **Layer 2**：作者内联覆盖（`.vue` 与 `view!` 的 `style="..."` 经 `.inline_patch`、`.css(css!{...})` 与静态 Rust 布局/绘制构建器）；
+3. **Layer 2**：作者内联覆盖（`.vue` 与 `view!` 的 `style="..."` 经 `.inline_patch`、`.css(css!{...})`、`.css_with(..)` 与静态 Rust 布局/绘制构建器）；
 4. **Layer 3**：响应式 Rust 属性绑定（信号/闭包）。
 
 `:hover`、`:focus`、`:focus-visible`、`:active`、`:selected` 编译为高 5 位伪类掩码（`PSEUDO_BIT_SHIFT = 59`，其余 59 位留给条件类），按状态位命中 `StyleSite` 缓存的共享 `Arc<LayoutStyle>`。

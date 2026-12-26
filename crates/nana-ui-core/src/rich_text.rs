@@ -665,6 +665,33 @@ pub struct RichLabelStyle {
     pub icon: Option<Arc<str>>,
     /// Clip the picture to a circle rather than rounding its corners a little.
     pub icon_round: bool,
+    /// Room between the pill's edge and the label, sideways and above/below,
+    /// in em of the label's own size; `None` is a pill's usual padding.
+    pub padding_em: Option<[f32; 2]>,
+    /// Room kept clear either side of the pill, in em of the label's own
+    /// size; `None` keeps neighbouring text off it.
+    pub gap_em: Option<f32>,
+    /// A line under the label's text, where the face puts one, straight sRGB
+    /// with alpha.
+    pub underline: Option<[f32; 4]>,
+}
+
+impl RichLabelStyle {
+    /// A label set like the text around it, in `text`: its size at regular
+    /// weight, no pill and no room of its own, so a name in a sentence reads
+    /// as part of it. Give it an [`Self::underline`] to look like a link, or
+    /// a [`Self::fill`] for a tint that hugs the text.
+    pub fn inline(text: [f32; 4]) -> Self {
+        Self {
+            fill: [0.0; 4],
+            text,
+            scale: 1.0,
+            weight: Some(400),
+            padding_em: Some([0.0; 2]),
+            gap_em: Some(0.0),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for RichLabelStyle {
@@ -677,6 +704,9 @@ impl Default for RichLabelStyle {
             radius_px: None,
             icon: None,
             icon_round: true,
+            padding_em: None,
+            gap_em: None,
+            underline: None,
         }
     }
 }

@@ -169,6 +169,7 @@ impl AppContext {
         let reprojected =
             self.reproject_text_backend_views()? | self.refresh_shaped_text_area_layouts()?;
         self.announce_text_clamps()?;
+        self.refresh_cut_tooltips()?;
         Ok(reprojected || reshaped)
     }
 
@@ -888,6 +889,14 @@ impl AppContext {
         for id in targets {
             self.apply_scroll_retention(Entity::<ScrollView>::from_stable_id(id))?;
         }
+        // Asked for by name, so it wins over retention.
+        for node in std::mem::take(&mut self.lifecycle.pending_reveals) {
+            match self.world.document_of(node) {
+                Some(of) if of == document => self.reveal_focused_target(node)?,
+                Some(_) => self.lifecycle.pending_reveals.push(node),
+                None => {}
+            }
+        }
         Ok(())
     }
 
@@ -1053,6 +1062,7 @@ impl AppContext {
                     merge(Some(show_at));
                 }
             }
+            merge(table.cut_waiting.values().min().copied());
         }
         if let Some(hover_cards) = self
             .component_lifecycle
@@ -1252,6 +1262,13 @@ impl AppContext {
                         tooltip.show_at.filter(|deadline| *deadline <= now)?;
                         Some(target)
                     })
+                    .chain(
+                        table
+                            .cut_waiting
+                            .iter()
+                            .filter(|(_, show_at)| **show_at <= now)
+                            .map(|(&target, _)| target),
+                    )
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();

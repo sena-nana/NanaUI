@@ -53,7 +53,7 @@ When you need a `ViewContext`, use `.on_cx(|_button, _event: &Activate, cx| …)
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `label` | `String` | Constructor argument and the visible text. When `accessible_name` is not written, it is also the accessible name. Child text writes the same field |
+| `label` | `String` | Constructor argument and the visible text. When `accessible_name` is not written, it is also the accessible name. Child text writes the same field. Truncated when it does not fit; resting the pointer or focusing by keyboard gives the full text, see [Tooltip](/components/tooltip#被截断的文字) |
 | `accessible_name` | `String` | Accessible name. An empty string falls back to `label`. The visible text stays `label`, so a "Settings" in a row can be read as "Settings, standalone capture window" |
 | `disabled` | `bool` | Constant, signal or closure |
 | `loading` | `bool` | Constant, signal or closure |

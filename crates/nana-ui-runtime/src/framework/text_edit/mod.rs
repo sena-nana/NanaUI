@@ -322,7 +322,9 @@ impl AppContext {
     /// The text an editor's geometry probes ask about: the fold / inlay
     /// view's when there is one, the committed text otherwise — as the shared,
     /// stamped values the presentation pass laid out, so the host answers a
-    /// probe without comparing the text it already holds geometry for.
+    /// probe without comparing the text it already holds geometry for. A
+    /// secure field is probed by the bullets it draws, never by its value;
+    /// map its offsets with [`crate::text_editing::masked_offset`].
     pub(crate) fn editor_probe_text(
         &self,
         node: StableNodeId,
@@ -333,7 +335,13 @@ impl AppContext {
             None => self
                 .world
                 .text_input(node)
-                .map(|input| input.value_shared())
+                .map(|input| {
+                    if self.world.text_input_is_secure(node) {
+                        crate::text_editing::mask_text(input.value).into()
+                    } else {
+                        input.value_shared()
+                    }
+                })
                 .unwrap_or_default(),
         }
     }

@@ -340,6 +340,7 @@ impl UiWorld {
             multiselectable: state.multiselectable,
             has_popup: state.has_popup,
             multiline: state.multiline,
+            secure: visible && secure,
             editable: state.editable,
             selection: if visible && self.nodes.has_text_inputs() {
                 self.nodes.text_input(id).map(|input| input.selection)

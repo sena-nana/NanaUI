@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
@@ -8,6 +8,9 @@ use windows::UI::Notifications::{
     ToastNotification, ToastNotificationManager,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+};
 use windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID;
 use windows_core::{HSTRING, IInspectable, Interface, Ref};
 
@@ -16,6 +19,7 @@ use super::{
     NotificationEvent, NotificationOutcome, NotificationPermission, NotificationRequest,
     NotificationSupport, build_windows_toast_xml, parse_windows_activation_args,
 };
+use crate::win32::wide;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const DEFAULT_AUMID: &str = "NanaUI.DesktopApp";
@@ -126,6 +130,7 @@ impl WindowsNotificationBackend {
         replaced: bool,
     ) -> Result<NotificationOutcome, NotificationError> {
         ensure_com_initialized();
+        register_application();
         let app_id = current_aumid();
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&app_id))
             .map_err(|e| {
@@ -234,17 +239,84 @@ fn ensure_com_initialized() {
     }
 }
 
+/// The process's explicit AppUserModelID, else the application's identity.
+/// The identity is only named to the toast API: made the process's own, it
+/// would part the taskbar button from a shortcut that does not carry it.
 fn current_aumid() -> String {
+    explicit_aumid()
+        .or_else(|| super::application().map(|application| application.id.clone()))
+        .unwrap_or_else(|| DEFAULT_AUMID.to_owned())
+}
+
+fn explicit_aumid() -> Option<String> {
+    // SAFETY: the returned string is read and then freed, once.
     unsafe {
         if let Ok(pwstr) = GetCurrentProcessExplicitAppUserModelID() {
             let text = pwstr.to_string().unwrap_or_default();
             CoTaskMemFree(Some(pwstr.0.cast()));
             if !text.trim().is_empty() {
-                return text;
+                return Some(text);
             }
         }
     }
-    DEFAULT_AUMID.to_owned()
+    None
+}
+
+/// Tell Windows the name and icon that belong to the identity's id. An
+/// unpackaged application is not known to it otherwise, and its toasts may not
+/// show. An application that set its own AppUserModelID registers it itself.
+fn register_application() {
+    static REGISTERED: Once = Once::new();
+    let Some(application) = super::application() else {
+        return;
+    };
+    if explicit_aumid().is_some() {
+        return;
+    }
+    REGISTERED.call_once(|| {
+        let key = HSTRING::from(format!(
+            r"Software\Classes\AppUserModelId\{}",
+            application.id
+        ));
+        set_registration(&key, "DisplayName", Some(&application.name));
+        set_registration(&key, "IconUri", write_application_icon().as_deref());
+    });
+}
+
+/// Failure leaves the toast without a name or icon, never without delivery.
+fn set_registration(key: &HSTRING, name: &str, value: Option<&str>) {
+    let name = HSTRING::from(name);
+    let _ = match value {
+        Some(value) => {
+            let value = wide(value);
+            // SAFETY: NUL-terminated strings; the size covers `value` whole.
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    key,
+                    &name,
+                    REG_SZ.0,
+                    Some(value.as_ptr().cast()),
+                    (value.len() * 2) as u32,
+                )
+            }
+        }
+        // SAFETY: NUL-terminated strings.
+        None => unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, &name) },
+    };
+}
+
+/// Windows reads the icon from a file whenever it shows a toast, also after
+/// the process ended.
+fn write_application_icon() -> Option<String> {
+    let icon = nana_ui_platform::resolve_window_icon(None)?;
+    let png = crate::tray::encode_rgba_png(icon.width, icon.height, &icon.rgba)?;
+    let path = nana_ui_platform::published_application_paths()?
+        .ensure(nana_ui_platform::ApplicationLocation::Cache)
+        .ok()?
+        .join("notification-icon.png");
+    std::fs::write(&path, png).ok()?;
+    Some(path.to_string_lossy().into_owned())
 }
 
 /// Windows `ToastNotification.Tag` has a 64-character limit (16 chars prior to

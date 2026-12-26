@@ -152,3 +152,35 @@ fn a_label_shapes_at_its_own_scale_and_weight() {
     assert!((size(&small) - 20.0 * 0.62).abs() < 0.01);
     assert!((size(&big) - 18.0).abs() < 0.01);
 }
+
+/// A name in a sentence: no padding and no clear room, so the object is as
+/// wide as its text and the line reads as if the name were typed there.
+#[test]
+fn a_label_without_room_takes_exactly_its_text() {
+    let mut engine = engine();
+    let mut bare = source(None);
+    bare.set_labels(vec![ObjectLabel {
+        scale: 1.0,
+        weight: Some(400),
+        padding_em: Some([0.0; 2]),
+        gap_em: Some(0.0),
+        ..ObjectLabel::new("前".len(), "奈奈")
+    }]);
+    let named = lay_out(&mut engine, &bare);
+    let typed = lay_out(&mut engine, &TextSource::new("前奈奈后"));
+    assert!((named.bounds.width - typed.bounds.width).abs() < 0.5);
+    assert!((named.lines[0].metrics.height_px - typed.lines[0].metrics.height_px).abs() < 0.5);
+    let label = &named.labels[0];
+    assert!((label.runs[0].origin_x_px - label.rect.x).abs() < 0.01);
+
+    // The room is a layout input of its own: the same text and offsets with
+    // other padding is another layout, and a senseless value takes none.
+    let mut roomy = source(None);
+    roomy.set_labels(vec![ObjectLabel {
+        padding_em: Some([1.0, 0.0]),
+        gap_em: Some(f32::NAN),
+        ..bare.labels()[0].clone()
+    }]);
+    let roomy = lay_out(&mut engine, &roomy);
+    assert!((roomy.bounds.width - named.bounds.width - 40.0).abs() < 0.5);
+}

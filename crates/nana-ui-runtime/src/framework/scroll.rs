@@ -302,6 +302,20 @@ impl AppContext {
         self.scroll_to(scroll, next)
     }
 
+    /// Bring `target` inside every scrollport it is in, by the smallest
+    /// distance, whatever scrolls: a `ScrollView`, or an element with
+    /// `overflow`. A node no layout pass has seen yet, such as a row added
+    /// just now, is revealed by the next one.
+    pub fn reveal_node(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
+        if self.has_empty_layout_box(target) {
+            if !self.lifecycle.pending_reveals.contains(&target) {
+                self.lifecycle.pending_reveals.push(target);
+            }
+            return Ok(());
+        }
+        self.reveal_focused_target(target)
+    }
+
     /// After focus lands on `target`, bring it inside every ancestor scrollport.
     ///
     /// A scrollport between the target and an outer one contributes its own

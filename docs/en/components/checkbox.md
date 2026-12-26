@@ -1,6 +1,6 @@
 # Checkbox
 
-`checkbox(label)` creates a checkbox. `label` is both the constructor argument and the accessible name. The template tag is `<Checkbox>`.
+`checkbox(label)` creates a checkbox. `label` is the constructor argument, and the accessible name too unless `accessible_name` gives another. The template tag is `<Checkbox>`.
 
 ## How it works
 
@@ -61,9 +61,9 @@ When `disabled` is true it does not receive the pointer and is not focusable.
 
 ## Accessibility
 
-The accessibility role is Checkbox, and the name is `label`.
+The accessibility role is Checkbox, and the name is `label` by default.
 
-The visible text and the accessible name are the same `label`.
+When the content beside the box already shows what it marks, leave `label` empty and say it with `accessible_name`. That name is only read by assistive technology: it is not drawn and takes no width. `None` or an empty string keeps `label`.
 
 ## Layout
 
@@ -77,11 +77,12 @@ When only some items under a parent are checked, use `indeterminate` on the comp
 
 ## Properties
 
-The fields are `label: String`, `checked: bool` and `disabled: bool`. The event is `on_change`, of type `ToggleChanged`. The handler receives `&ToggleChanged`. `model` binds `checked`.
+The fields are `label: String`, `accessible_name: Option<Arc<str>>`, `checked: bool` and `disabled: bool`. The event is `on_change`, of type `ToggleChanged`. The handler receives `&ToggleChanged`. `model` binds `checked`.
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `label` | `String` | Constructor argument and the accessible name. Child text writes the same field. The visible text and the accessible name are the same `label` |
+| `label` | `String` | Constructor argument, and the accessible name by default. Child text writes the same field |
+| `accessible_name` | `Option<Arc<str>>` | The name read in place of `label`, never drawn. For a box without visible text |
 | `checked` | `bool` | `model` binds this field. Can be a constant, signal or closure. When only `.checked(done)` is bound, the signal drives the display and user toggles do not change the signal |
 | `disabled` | `bool` | When true it does not receive the pointer and is not focusable. Can be a constant, signal or closure |
 | `indeterminate` | — | On the `Checkbox` component, not in the field table. Takes priority over `checked` for both painting and accessibility. Use it when only some items under a parent are checked; do not fake a partial check with `checked` |

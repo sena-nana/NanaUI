@@ -459,7 +459,8 @@ fn a_range_keeps_the_node_colours_on_its_rail_fill_thumb_and_value() {
             "3 quad fill=border border=-",
             "4 quad fill=background border=-",
             "5 quad fill=background border=border",
-            "6 text color",
+            // RANGE_VALUE_TEXT_SLOT
+            "1048579 text color",
         ],
     );
     assert_slots(

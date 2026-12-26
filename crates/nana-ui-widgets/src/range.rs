@@ -993,6 +993,11 @@ pub const RANGE_MINIMUM_SLOT: u64 = 1 << 20;
 pub const RANGE_MAXIMUM_SLOT: u64 = RANGE_MINIMUM_SLOT + 1;
 /// Slot used by [`RangeVisual`] for its value-thumb capsule label.
 pub const RANGE_THUMB_TEXT_SLOT: u64 = RANGE_MINIMUM_SLOT + 2;
+/// Slot used by [`RangeVisual`] for its value readout: past the shape slots,
+/// which count up from 5 with the markers and ticks.
+pub const RANGE_VALUE_TEXT_SLOT: u64 = RANGE_MINIMUM_SLOT + 3;
+/// Slot used by [`RangeVisual`] for its unit, after the value readout.
+pub const RANGE_UNIT_TEXT_SLOT: u64 = RANGE_MINIMUM_SLOT + 4;
 
 /// The theme's [`nana_ui_core::RangeRecipe`] resolved for one range. A piece
 /// it leaves out is painted by the node's own style.
@@ -1630,7 +1635,7 @@ impl RangeVisual {
         }
         if !geometry.value.content.is_empty() {
             out.push(
-                6,
+                RANGE_VALUE_TEXT_SLOT,
                 nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
                     nana_ui_runtime::__framework::widget_visual::widget_text_region(
                         &geometry.value,
@@ -1642,7 +1647,7 @@ impl RangeVisual {
         }
         if let Some(unit) = &geometry.unit {
             out.push(
-                7,
+                RANGE_UNIT_TEXT_SLOT,
                 nana_ui_runtime::scene_contract::WidgetPaintOp::Text(
                     nana_ui_runtime::__framework::widget_visual::widget_text_region(
                         unit,

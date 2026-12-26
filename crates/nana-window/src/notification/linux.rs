@@ -222,7 +222,10 @@ impl LinuxNotificationBackend {
         let native_id = call(async move {
             let proxy = server().await?;
 
-            let app_name = request.app_name.as_deref().unwrap_or("NanaUI").to_owned();
+            let app_name = request
+                .app_name
+                .or_else(|| super::application().map(|application| application.name.clone()))
+                .unwrap_or_else(|| "NanaUI".to_owned());
             let app_icon = String::new();
             let mut actions: Vec<String> = Vec::with_capacity(request.actions.len() * 2 + 2);
             actions.push("default".into());
@@ -246,6 +249,19 @@ impl LinuxNotificationBackend {
                 }
             }
 
+            // The body is plain text; a server that reads markup would drop or
+            // misread a `<`.
+            let capabilities: Vec<String> = proxy
+                .call_method("GetCapabilities", &())
+                .await?
+                .body()
+                .deserialize()?;
+            let body = if capabilities.iter().any(|c| c == "body-markup") {
+                super::escape_xml(&request.body)
+            } else {
+                request.body
+            };
+
             let expire_timeout = timeout_to_freedesktop_ms(request.timeout);
             let reply = proxy
                 .call_method(
@@ -255,7 +271,7 @@ impl LinuxNotificationBackend {
                         replaces_id,
                         app_icon,
                         request.title,
-                        request.body,
+                        body,
                         actions,
                         hints,
                         expire_timeout,

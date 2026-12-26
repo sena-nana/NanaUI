@@ -84,7 +84,8 @@ pub use shape::{GlyphFlags, RunDirection, RunOrientation, ScriptTag, ShapedGlyph
 pub use shared::{SharedText, TextStamp};
 pub use source::{
     CompositionSegment, EMPHASIS_SCALE, EmphasisSpan, InlineEnvelope, InlineObject,
-    InlineObjectAlign, InlineObjectMetrics, LABEL_SCALE, OBJECT_REPLACEMENT, ObjectFlow,
-    ObjectLabel, ObjectPlacement, RUBY_SCALE, RubySpan, TextSource, TextSpan,
+    InlineObjectAlign, InlineObjectMetrics, LABEL_GAP_EM, LABEL_PADDING_EM, LABEL_SCALE,
+    OBJECT_REPLACEMENT, ObjectFlow, ObjectLabel, ObjectPlacement, RUBY_SCALE, RubySpan, TextSource,
+    TextSpan,
 };
 pub use style::{TextKind, TextStyle};

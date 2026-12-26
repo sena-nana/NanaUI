@@ -199,7 +199,7 @@ pub(crate) struct LayoutKey {
     /// Each object label's offset, layout bits
     /// ([`crate::ObjectLabel::layout_bits`]) and shaped text, held like the
     /// rubies.
-    labels: Vec<(usize, [u32; 5], Arc<ShapedText>)>,
+    labels: Vec<(usize, [u32; 8], Arc<ShapedText>)>,
     /// Each emphasis stretch's range, side and shaped mark, held like the
     /// rubies.
     emphasis: Vec<(std::ops::Range<usize>, bool, Arc<ShapedText>)>,
@@ -224,7 +224,7 @@ impl LayoutKey {
         placements: &[crate::source::ObjectPlacement],
         paragraph_alignments: &[(usize, Option<TextAlignSpec>)],
         rubies: Vec<(std::ops::Range<usize>, Arc<ShapedText>)>,
-        labels: Vec<(usize, [u32; 5], Arc<ShapedText>)>,
+        labels: Vec<(usize, [u32; 8], Arc<ShapedText>)>,
         emphasis: Vec<(std::ops::Range<usize>, bool, Arc<ShapedText>)>,
     ) -> Self {
         Self {

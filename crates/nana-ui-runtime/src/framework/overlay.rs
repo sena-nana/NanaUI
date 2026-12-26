@@ -120,6 +120,17 @@ impl AppContext {
                 })
     }
 
+    /// Whether an open blocking overlay keeps the keyboard from the focused
+    /// control: the control is outside it, or nothing is focused. A modal's
+    /// own controls keep their key policies, typed text and composition.
+    pub(crate) fn focus_covered_by_overlay(&self, document: DocumentId) -> bool {
+        self.has_blocking_runtime_overlay(document)
+            && self
+                .world
+                .focused(document)
+                .is_none_or(|focused| self.covered_by_blocking_overlay(document, focused))
+    }
+
     /// Whether `node` is in a toast stack that holds toasts.
     pub(crate) fn in_toast_stack(&self, node: StableNodeId) -> bool {
         self.capabilities
@@ -508,6 +519,15 @@ impl AppContext {
         }
         let mut mutations = MutationQueue::new();
         let mut closed_tooltips = Vec::new();
+        if let Some(table) = self.component_lifecycle.tooltips()
+            && !table.cut_waiting.is_empty()
+        {
+            let world = &self.world;
+            self.component_lifecycle
+                .tooltips_mut()
+                .cut_waiting
+                .retain(|target, _| world.document_of(*target) != Some(document));
+        }
         let tooltip_targets = self
             .component_lifecycle
             .tooltips()

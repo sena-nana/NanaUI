@@ -320,6 +320,11 @@ impl UiWorld {
                     && interaction.pointer_events
                     && used_pe.hittable()
                     && computed_pointer.hittable();
+                let tip = visible
+                    && !interaction.pointer_events
+                    && used_pe.hittable()
+                    && computed_pointer.hittable()
+                    && self.tells_cut_text(id);
                 let index = built.len();
                 let (origin, pinned) = offset_from(hit_parent);
                 built.push(BuiltHit {
@@ -340,6 +345,7 @@ impl UiWorld {
                         stacking: false,
                         order: position,
                         hittable,
+                        tip,
                         menu: None,
                         painter: None,
                         escaped: false,
@@ -624,6 +630,12 @@ impl UiWorld {
                 && computed_pointer.hittable()
                 && !confirm_busy
                 && !self_backface_hidden;
+            let tip = visible
+                && !interaction.pointer_events
+                && used_pe.hittable()
+                && computed_pointer.hittable()
+                && !self_backface_hidden
+                && self.tells_cut_text(id);
             let menu = (hittable
                 && (visuals
                     || !self.overlays_a11y.select_menus.is_empty()
@@ -661,6 +673,7 @@ impl UiWorld {
                     stacking: crate::scene_contract::forms_stacking_context(node_style, z_index),
                     order: position,
                     hittable,
+                    tip,
                     menu,
                     painter: if painted {
                         let [x, y] = page_origin();

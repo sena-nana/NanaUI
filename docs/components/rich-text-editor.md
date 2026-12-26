@@ -96,6 +96,7 @@ widget(RichTextEditor::new(RichText::new("")))
 
 - 打字继承光标前那个字的样式；`SetAttrs` 给光标的样式优先。连续打字合成一步撤销。`typing_style_policy(RichTypingStylePolicy::Plain)` 让打字、预编辑和纯文本粘贴不再继承相邻的字，只用节点样式；`SetAttrs` 给光标的样式照样生效，工具栏在光标处显示的也是将要输入的样式。默认 `Inherit`。富文本粘贴在两种策略下都保留复制内容自带的样式。
 - 输入法的预编辑按将要提交的样式画出来，加下划线。它不进文档，提交时才进。候选框锚在编辑器的光标上，空文档也一样。
+- 应用要在光标处弹出自己的菜单（提及、补全），用 `AppContext::focused_text_cursor_area(document)`：它返回输入法候选框锚定的同一个框，窗口坐标，已计入祖先的滚动和变换。布局之后读取；没有可输入的编辑器持有焦点时返回 `None`。`TextInput`、`TextArea`、`CodeEditor` 和自定义输入面也走同一个查询。
 - 聚焦时光标闪烁（显示、隐藏各 500 ms）；文档、预编辑或光标位置每次变化都立即显示并重新计时（包括光标没动的向后删除），与 `TextInput` 一致；窗口失焦时常亮。
 - 方向键按字素移动，Ctrl 按词；上下按行；Home / End 到行首行尾，加 Ctrl 到文档首尾；Shift 扩展选区。
 - Ctrl+C / X 把纯文本写进系统剪贴板，同时在进程内记住最近复制的这一段富文本和写入后剪贴板的变更序号。粘贴时剪贴板仍是这次写入（序号相同、文字相同）才带着样式和对象贴回去；别的程序或别的输入框写进同样的文字，按纯文本贴。宿主没有变更序号时（Linux）退回到按文字匹配。剪贴板里没有文字时发出 `PasteRequested`，应用可以从自己的剪贴板格式插一张图。
@@ -104,7 +105,7 @@ widget(RichTextEditor::new(RichText::new("")))
 
 ## 内联对象
 
-贴纸和图片与文字一起换行。标记 chip（`RichObject::chip`）宽度为 0，只在编辑器里画成一道细标记，展示框不画，所以两边断行一致。`RichObject::label(id, "@名字", RichLabelStyle { fill, text, scale, icon, .. })` 是应用自己配色的标签（例如带头像的人名），编辑器和展示框画得一样、占一样的宽度，选区和删除都把它当一个字。点到对象发出 `ObjectActivated { id, offset }`；一次编辑删掉对象，发出 `ObjectRemoved { id, offset }`。
+贴纸和图片与文字一起换行。标记 chip（`RichObject::chip`）宽度为 0，只在编辑器里画成一道细标记，展示框不画，所以两边断行一致。`RichObject::label(id, "@名字", RichLabelStyle { fill, text, scale, icon, .. })` 是应用自己配色的标签（例如带头像的人名），底色内外的留白由 `padding_em`、`gap_em` 设置（上下留白为 0 时，标签按文字参与行高，不撑高所在行），`underline` 在文字下画线；`RichLabelStyle::inline(color)` 给出一个与正文融为一体的标签（同字号、常规字重、无底色、不占额外宽度），适合句子里的引用。编辑器和展示框画得一样、占一样的宽度，选区和删除都把它当一个字。点到对象发出 `ObjectActivated { id, offset }`；一次编辑删掉对象，发出 `ObjectRemoved { id, offset }`。
 
 ## 属性
 

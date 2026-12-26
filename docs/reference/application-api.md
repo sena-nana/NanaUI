@@ -267,13 +267,21 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 离屏验收要跑的是真实程序，不是摘出来的一份文档。`nana_ui::headless::HeadlessRuntime<P>` 用 `GpuContext` 和主窗口几何 `P::initialize`，再按 Scene 宿主的顺序驱动钩子；程序自己持有文档，宿主经 `with_document` 读写，不把文档搬进会话再搬回来。
 
 - `turn()` 是宿主的一轮（返回 `HeadlessTurn { work: WorkCounters, did_work: bool }`）：窗口请求、排队的消息（`update`）、到期的 `wake` 与动画帧，然后每个可见窗口一帧：`prepare_window_frame`、布局、`window_frame_presented`，有消息后再 `bind_window`（单窗重绘 `present(id)` 返回 `Option<WorkCounters>`）。主窗口在第一帧后 bind 一次，相当于原生宿主里装上程序的那条消息。
-- `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒。
+- `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒，消息归主窗口；别的窗口的消息用 `context_for(id).dispatch(..)` 发。
 - 窗口：`WindowService::create_window` 与 `WindowCommand::Open` 建虚拟窗口并调 `initialize_window`，`set_visible`、`set_size` 改它并发对应事件，`Close` 关掉它和子窗口；其余命令只进 `take_window_commands()`。文件对话框立即按 `set_file_dialog` 设的答案回 `FileDialogCompleted`，用一次后恢复为取消。
 - `cursor(id)` 返回该窗口最后向宿主服务请求的 `CursorIcon`（节点的 CSS/自定义光标、缩放手柄或文字光标）；输入还没到达该窗口时为 `None`，无头验收可直接核对用户会看到的光标。
 - `take_report()` 给出合并的重绘目标、是否要求退出，以及消息、wake、输入和窗口事件里要求重绘的次数（帧回调不计；`set_quiet_messages` 可排除逐帧到达的消息）。
 - 不画像素。`nana_ui_devtools::headless::HeadlessHost`（feature `headless-host`）在它之上加 painter 与回读：`screenshot(id, clear)` 先出一帧再画，等图片解码完，把学到的图片尺寸交回文档；另有 `accessibility`、`click`、`mouse`、`key`、`type_text`、`click_node`。
 
 `run_task` 的任务在宿主的工作线程上执行。任务 panic 时不交回消息：宿主记一条 `host.task_panicked` 故障，工作线程继续处理队列。等着结果的调用方要在任务里接住失败，交回一条失败消息。
+
+`dispatch` 与 `run_task` 的消息按**发出它的上下文所属的窗口**应用：`update` 收到的上下文就是那个窗口的，`window_id()` 相同。上下文的克隆放进线程、定时器或服务回调，也一样。
+
+- 顺序：所有窗口共用一条队列，按宿主收到的先后应用，不按窗口分组。
+- 窗口已关闭：消息照样交给 `update`，`window_id()` 仍是原窗口，但它不再有文档（`ApplicationState` 的 `windows` 里没有它）、`window_tag()` 为 `None`、`window()` 的操作返回 `WindowClosed`。宿主不丢弃它，因为「运行已结束」一类消息改的常是共享状态；也不改由别的窗口代收。只关心本窗口界面的消息，应用查不到窗口时忽略即可。
+- 消息之后的 `bind_window` 也只在发出它的窗口下一次 present 后运行；窗口已关闭则不运行。
+- 不属于某个窗口的钩子（`wake`、`notification_event`、`launch_requested`、`quit_requested`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
+- 窗口身份就是 `WindowId`。服务分配的 id 不重复；自选 id 并重开同一 id 的程序，会在新窗口收到旧窗口晚到的消息。
 
 `ApplicationState` 透传下列钩子。`RuntimeApplication<State>` 原样转给 `RuntimeProgram`，所以透明叠加窗口、需要合成器路径的应用不必再手写一层 `RuntimeProgram`：
 
@@ -288,6 +296,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `animation_frame(&mut self, id, frame, windows, cx)` | `animation_frame`：宿主已把这一帧的采样写进 `id` 的文档，应用读 `frame.events` 里结束或取消的动画 |
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `window_event` 的 `CloseRequested`。默认回 `WindowCommand::Close(id)`；回答里不带它，窗口就留着（先确认、收到托盘），决定后再从 `update` 关 |
+| `handles_quit(&self)` / `quit_requested(&mut self, reason, windows, cx)` / `quit_reply(&self)` | `handles_quit` / `quit_requested` / `quit_reply`：系统要应用退出时先问程序，见[系统请求退出](/reference/window#系统请求退出) |
 
 富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](/components/rich-text-view) 与 [文本引擎](/reference/text-engine#富文本-span)。编辑用 [RichTextEditor](/components/rich-text-editor)：工具栏调 `RichTextEditor::edit(&mut cx, entity, RichEditCommand)`（或 `RichTextEditor::bind(&mut cx, entity)`），文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `MutationQueue::set_glyph_presentation(node, effects, reveal)`（或 `RichTextView::presentation(...)`），只是呈现，不做文本工作，只在播放期间请求帧。
 
@@ -643,7 +652,7 @@ HostTexture 的像素归宿主：默认仍只采样第 0 层。宿主按 `painte
 
 消息有两个入口。按类型选：`dispatch_program` **按 Rust 类型只保留最后一条**。适合「后一条取代前一条」的状态消息（resize、主题变了、请求重绘）。`dispatch_program_all` 按派发顺序全部送达。业务消息通常是一个 `enum`。那就是**同一个类型**。用 `dispatch_program` 会让同一帧内的两次点击塌成一次、悄悄丢掉第一次。这种情况用 `dispatch_program_all`。两者都在下一帧进入 `update`。
 
-控件需要先于默认编辑处理按键时。用 `AppContext::on_key` 或 `on_view_key` 注册一个策略。后者读取当前保留的控件值。返回 `true` 表示消费。重复注册替换旧策略。删除视图会移除策略。输入路由在浮层处理后、终端与默认编辑前调用 `dispatch_focused_key`。只投递按键（提交的文本不经过策略）。只投递给当前文档中已挂载且未禁用的焦点节点。IME 组合期间跳过业务策略。策略消费的按键不再插入它所输入的文本。
+控件需要先于默认编辑处理按键时。用 `AppContext::on_key` 或 `on_view_key` 注册一个策略。后者读取当前保留的控件值。返回 `true` 表示消费。重复注册替换旧策略。删除视图会移除策略。输入路由在浮层处理后、终端与默认编辑前调用 `dispatch_focused_key`。只投递按键（提交的文本不经过策略）。只投递给当前文档中已挂载且未禁用的焦点节点。模态浮层打开时，浮层里的焦点控件照常收到按键、文本和输入法组字，被它盖住的控件收不到。IME 组合期间跳过业务策略。策略消费的按键不再插入它所输入的文本。
 
 应用改写编辑器文本（`update_component`、`set_component`、`mount` 或直接提交 `SetTextInput`）时。只要字节变了。该编辑器的 undo/redo 随这次提交清空（直接写 `UiWorld` 的。在下一次使用时清空）：载入另一份文档后 Ctrl+Z 不会退回上一份。写回编辑器自己报告的值、或重建出相同文本。不算改写。日志保留。从应用侧（`update_component` 等）做的发送后清空、格式化写回同样会清掉用户的撤销历史。要让它成为用户可撤销的一步（格式快捷键、补全）。改用 `edit_text_area(entity, range, text)` / `edit_text_input(…)`：把 `range` 替换成 `text`。走用户自己编辑的同一条路径。记成独立的一步。不并入前后的连续输入。编辑器只读、禁用或正在输入法组字时与用户输入一样被拒绝。`TextInput` 的长度上限照样生效。范围碰到的 atom 整体替换。包括用户自己的光标在内的每个光标都随编辑平移、不会被移到编辑处。唯一的例外是正好停在插入点上的光标会移到插入文本之后。与打字一致（在光标处补全）。它不是在 snippet 占位里打字。联动占位不跟随。进行中的 snippet 会话像任何值变化一样被重映射或结束。超出 `TextInput` 长度上限时整体拒绝、不截断。替换成相同文本不算编辑、不发变更事件。范围越界或不在字素边界上返回错误。编辑器自己的 `TextChanged` 处理器（`on` 注册）在事件投递中改写编辑器（转大写、过滤字符）。算这个编辑器接收输入的一部分：这一步记下处理器改写后的文本。照常可撤销。不改变任何文本的一步不保留。发送后清空时。已发送的草稿能否撤销回来由应用决定：不希望撤回时。在发送时调用 `clear_text_history(node)`。只有 `TextInput` 与 `TextArea` 记撤销日志：数字框、搜索下拉、命令面板、右键菜单的输入框还带着文本以外的状态（已提交的数值、筛选结果）。只还原文本会让两者对不上。所以它们不记日志。`can_undo_text` 对它们恒为假。
 

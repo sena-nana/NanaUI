@@ -130,6 +130,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// The context of a hook that belongs to no window (`wake`, a launch
+    /// request, a notification event): the lowest open window's.
     pub(super) fn context(&self) -> RuntimeProgramContext<Program::Message> {
         self.context_for(
             self.window_contexts
@@ -209,6 +211,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if !self.embedded {
                 event_loop.exit();
             }
+            self.quit.left();
             return true;
         }
         for command in update.window_commands {
@@ -459,7 +462,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     reason = "Host-owned resources form one callback context"
 )]
 pub(super) fn program_context<Message: Send + 'static>(
-    dispatch: Arc<dyn Fn(Message) + Send + Sync>,
+    dispatch: Arc<dyn Fn(WindowId, Message) + Send + Sync>,
     graphics: &crate::HostedGpuShared,
     id: WindowId,
     geometry: WindowGeometry,
@@ -796,6 +799,7 @@ pub(super) enum RoutedWindowCommand {
     SetContentZoom(WindowId),
     SetSizeLimits(WindowId),
     SetMinContentSize(WindowId),
+    SetRememberedBounds(WindowId),
     SetPopupAnchor(WindowId),
     Ignore,
 }
@@ -861,6 +865,9 @@ pub(super) fn route_window_command(
         }
         WindowCommand::SetMinContentSize { id, .. } if known(*id) => {
             RoutedWindowCommand::SetMinContentSize(*id)
+        }
+        WindowCommand::SetRememberedBounds { id, .. } if known(*id) => {
+            RoutedWindowCommand::SetRememberedBounds(*id)
         }
         WindowCommand::SetPopupAnchor { id, .. } if known(*id) => {
             RoutedWindowCommand::SetPopupAnchor(*id)

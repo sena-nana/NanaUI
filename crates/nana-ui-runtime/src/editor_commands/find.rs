@@ -307,8 +307,14 @@ pub fn expand_focused_text_selection(
         .unwrap_or(0);
     let mut next_selections = Vec::with_capacity(selections.len());
     let mut grew = false;
+    // A secure field is one word: the first step takes it all.
+    let secure = cx.world().text_input_is_secure(focused.node);
     for &selection in &selections {
-        let next = expanded_selection(&state.value, selection).unwrap_or(selection);
+        let next = if secure {
+            TextSelection::new(0, state.value.len())
+        } else {
+            expanded_selection(&state.value, selection).unwrap_or(selection)
+        };
         grew |= next != selection;
         next_selections.push(next);
     }

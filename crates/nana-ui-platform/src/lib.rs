@@ -17,6 +17,7 @@ mod launch;
 mod locale;
 mod material;
 mod notification;
+mod quit;
 pub use nana_path as path;
 mod paths;
 mod persist;
@@ -78,16 +79,17 @@ pub use persist::{
     ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore, app_data_dir, memory_store,
     persist_live_window_geometry, restore_window_geometry, shared_store,
 };
+pub use quit::{QuitReason, QuitReply};
 pub use window::{
     CONTENT_ZOOM_RANGE, DisplayBounds, DisplayId, DisplayInfo, DisplayPlace, FullscreenMode,
     FullscreenRequest, HitTestBehavior, HorizontalEdge, InputRegionOutcome, InputRegionRect,
-    InputRegionSnapshot, MousePassthroughMode, NativeHitTestClass, SidewaysResize, SpanResize,
-    SurfacePresentationPolicy, SystemAppearance, WindowChromeControlsInset, WindowDescriptor,
-    WindowEvent, WindowGeometry, WindowIcon, WindowIconError, WindowId,
-    WindowInteractionCapabilities, WindowLevel, WindowModeState, WindowResizeEdge, WindowRole,
-    WindowSurfacePreference, aspect_minimum_size, aspect_window_size, clamp_position_to_displays,
-    clear_registered_application_icon, desktop_scale, display_index_at, effective_minimum_size,
-    fit_window_to_displays, prefers_native_opaque_surface, reference_scale,
+    InputRegionSnapshot, MousePassthroughMode, NativeHitTestClass, RememberedBounds,
+    SidewaysResize, SpanResize, SurfacePresentationPolicy, SystemAppearance,
+    WindowChromeControlsInset, WindowDescriptor, WindowEvent, WindowGeometry, WindowIcon,
+    WindowIconError, WindowId, WindowInteractionCapabilities, WindowLevel, WindowModeState,
+    WindowResizeEdge, WindowRole, WindowSurfacePreference, aspect_minimum_size, aspect_window_size,
+    clamp_position_to_displays, clear_registered_application_icon, desktop_scale, display_index_at,
+    effective_minimum_size, fit_window_to_displays, prefers_native_opaque_surface, reference_scale,
     register_application_icon, resize_span, resolve_window_icon, size_within_limits,
     valid_aspect_ratio, valid_content_zoom, window_resize_edge,
 };

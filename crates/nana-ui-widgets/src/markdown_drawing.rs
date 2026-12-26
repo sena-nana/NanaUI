@@ -68,13 +68,91 @@ pub(crate) fn text_advance(grapheme: &str, size: f32) -> f32 {
     }
 }
 
-pub(crate) fn text_style(kind: MarkdownBlockKind) -> (f32, u16) {
-    match kind {
-        MarkdownBlockKind::Heading(level) => (
-            (24.0 - f32::from(level.saturating_sub(1)) * 1.5).max(16.0) * 0.85,
-            600,
-        ),
-        _ => (13.0, 400),
+/// The sizes a document sets its text in: the proportions between body,
+/// headings, formulas and line heights, scaled to one body size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MarkdownSizes {
+    body: f32,
+    /// Line height over its default proportion to the text.
+    leading: f32,
+}
+
+impl Default for MarkdownSizes {
+    fn default() -> Self {
+        Self {
+            body: crate::rich_text::BODY_SIZE,
+            leading: 1.0,
+        }
+    }
+}
+
+impl MarkdownSizes {
+    const LINE: f32 = crate::rich_text::LINE_HEIGHT;
+
+    /// Body text at `px`; unchanged for a size that sets no text.
+    pub(crate) fn with_body(mut self, px: f32) -> Self {
+        if px.is_finite() && px > 0.0 {
+            self.body = px;
+        }
+        self
+    }
+
+    /// Body lines `ratio` times the body size apart, the others in
+    /// proportion; unchanged for a ratio that is not positive.
+    pub(crate) fn with_line_height(mut self, ratio: f32) -> Self {
+        if ratio.is_finite() && ratio > 0.0 {
+            self.leading = ratio * crate::rich_text::BODY_SIZE / Self::LINE;
+        }
+        self
+    }
+
+    fn scale(self) -> f32 {
+        self.body / crate::rich_text::BODY_SIZE
+    }
+
+    /// Body text, tables, code and inline formulas.
+    pub(crate) fn body(self) -> f32 {
+        self.body
+    }
+
+    pub(crate) fn display_math(self) -> f32 {
+        19.0 * self.scale()
+    }
+
+    /// The size and weight of a text block.
+    pub(crate) fn text(self, kind: MarkdownBlockKind) -> (f32, u16) {
+        match kind {
+            MarkdownBlockKind::Heading(level) => (
+                Self::heading_line(level).max(16.0) * 0.85 * self.scale(),
+                600,
+            ),
+            _ => (self.body, 400),
+        }
+    }
+
+    /// The line height of body text, and of everything set at its size.
+    pub(crate) fn line(self) -> f32 {
+        Self::LINE * self.scale() * self.leading
+    }
+
+    /// The line height of a text block.
+    pub(crate) fn text_line(self, kind: MarkdownBlockKind) -> f32 {
+        match kind {
+            MarkdownBlockKind::Heading(level) => {
+                Self::heading_line(level).max(Self::LINE) * self.scale() * self.leading
+            }
+            _ => self.line(),
+        }
+    }
+
+    /// How far below the top of its line a text block's text starts: half
+    /// the room its line height adds to the default.
+    pub(crate) fn half_leading(self, kind: MarkdownBlockKind) -> f32 {
+        self.text_line(kind) * (1.0 - 1.0 / self.leading) * 0.5
+    }
+
+    fn heading_line(level: u8) -> f32 {
+        24.0 - f32::from(level.saturating_sub(1)) * 1.5
     }
 }
 
@@ -226,15 +304,16 @@ fn cached(
     drawing
 }
 
-pub(crate) fn math(source: &str, size: f32) -> MarkdownDrawing {
+/// A formula at `size`, in TeX's display style or its denser text style.
+pub(crate) fn math(source: &str, size: f32, display: bool) -> MarkdownDrawing {
     if source.len() > 16_384 {
         return math_fallback(source, size);
     }
-    cached(format!("math:{size}:{source}"), || {
+    cached(format!("math:{size}:{display}:{source}"), || {
         let ast = ratex_parser::parse(source).ok()?;
         let mut options = ratex_layout::LayoutOptions::default();
         options.color = ratex_types::color::Color::new(1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0, 1.0);
-        if size <= 13.0 {
+        if !display {
             options.style = ratex_types::math_style::MathStyle::Text;
         }
         let layout = ratex_layout::layout(&ast, &options);
@@ -283,9 +362,12 @@ fn math_fallback(source: &str, size: f32) -> MarkdownDrawing {
 
 /// A display formula's drawing. Diagrams are laid out by
 /// [`crate::markdown_diagram`] and arrive through the block geometry.
-pub(crate) fn block_drawing(block: &MarkdownBlock) -> Option<MarkdownDrawing> {
+pub(crate) fn block_drawing(
+    block: &MarkdownBlock,
+    sizes: MarkdownSizes,
+) -> Option<MarkdownDrawing> {
     match block {
-        MarkdownBlock::DisplayMath(source) => Some(math(source, 19.0)),
+        MarkdownBlock::DisplayMath(source) => Some(math(source, sizes.display_math(), true)),
         _ => None,
     }
 }
@@ -293,10 +375,17 @@ pub(crate) fn block_drawing(block: &MarkdownBlock) -> Option<MarkdownDrawing> {
 pub(crate) fn document_with_options(
     blocks: &[MarkdownBlock],
     bounds: LayoutBox,
+    sizes: MarkdownSizes,
     code_actions: bool,
 ) -> MarkdownDrawing {
-    let geometry =
-        crate::rich_text::layout_markdown_with_options(blocks, bounds, None, 0, code_actions);
+    let geometry = crate::rich_text::layout_markdown_with_options(
+        blocks,
+        bounds,
+        None,
+        0,
+        sizes,
+        code_actions,
+    );
     let theme = nana_ui_core::builtin_theme(nana_ui_core::ThemeAppearance::Light);
     let strings = nana_ui_core::FrameworkStrings::default();
     document_with_geometry(
@@ -342,6 +431,7 @@ pub(crate) fn document_with_geometry(
 ) -> MarkdownDrawing {
     use crate::rich_text::{BlockArt, DiagramArt};
     let metrics = paint.metrics;
+    let sizes = geometry.sizes;
     let mut output = MarkdownDrawing {
         width: bounds.width,
         height: geometry.bounds.height,
@@ -355,7 +445,7 @@ pub(crate) fn document_with_geometry(
             ..
         } = block
         {
-            alert_chrome(&mut output, paint, g.bounds, *kind, *opens, before);
+            alert_chrome(&mut output, paint, sizes, g.bounds, *kind, *opens, before);
         }
         match &g.art {
             BlockArt::Diagram(DiagramArt(scene)) => {
@@ -456,9 +546,13 @@ pub(crate) fn document_with_geometry(
             continue;
         }
         let (size, weight) = match block {
-            MarkdownBlock::Text { kind, .. } => text_style(*kind),
-            _ => (13.0, 400),
+            MarkdownBlock::Text { kind, .. } => sizes.text(*kind),
+            _ => (sizes.body(), 400),
         };
+        let lead = sizes.half_leading(match block {
+            MarkdownBlock::Text { kind, .. } => *kind,
+            _ => MarkdownBlockKind::Paragraph,
+        });
         let token_colors = code_token_colors(block, g, paint);
         let token = |index: usize| token_colors.as_ref().and_then(|colors| colors[index]);
         let mut start = 0;
@@ -501,11 +595,11 @@ pub(crate) fn document_with_geometry(
                     source: resource.source.clone(),
                 });
             } else if span.is_some_and(|span| span.inline_math) {
-                let drawing = math(&text, 13.0);
+                let drawing = math(&text, sizes.body(), false);
                 output.append(
                     &drawing,
                     first.bounds.x,
-                    first.bounds.y,
+                    first.bounds.y + lead,
                     (g.bounds.width / drawing.width.max(1.0)).min(1.0),
                 )
             } else {
@@ -518,7 +612,7 @@ pub(crate) fn document_with_geometry(
                 };
                 output.text(
                     first.bounds.x,
-                    first.bounds.y,
+                    first.bounds.y + lead,
                     text,
                     run_size,
                     if span.is_some_and(|s| s.strong) {
@@ -545,7 +639,7 @@ pub(crate) fn document_with_geometry(
                     // the block panel instead.
                     *code = is_inline_code;
                     if is_inline_code {
-                        bounds.height = first.bounds.height;
+                        bounds.height = first.bounds.height - lead * 2.0;
                     }
                     bounds.width = g.graphemes[start..end]
                         .iter()
@@ -566,6 +660,7 @@ pub(crate) fn document_with_geometry(
 fn alert_chrome(
     output: &mut MarkdownDrawing,
     paint: &MarkdownPaint<'_>,
+    sizes: MarkdownSizes,
     bounds: LayoutBox,
     kind: crate::MarkdownAlertKind,
     opens: bool,
@@ -606,11 +701,11 @@ fn alert_chrome(
         color: Some(color),
     });
     if opens {
-        let (size, _) = text_style(MarkdownBlockKind::Paragraph);
+        let (size, _) = sizes.text(MarkdownBlockKind::Paragraph);
         let indent = crate::rich_text::text_indent(MarkdownBlockKind::Alert { kind, opens });
         output.text(
             bounds.x + indent,
-            bounds.y,
+            bounds.y + sizes.half_leading(MarkdownBlockKind::Paragraph),
             Arc::clone(kind.title(paint.strings)),
             size,
             600,
@@ -671,6 +766,71 @@ mod tests {
     use super::*;
     use crate::NativeMarkdown;
     use nana_ui_runtime::{AppContext, DocumentId, LayoutViewport, Stack};
+
+    fn texts(drawing: &MarkdownDrawing) -> Vec<(String, f32, LayoutBox)> {
+        drawing
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                MarkdownDrawingCommand::Text {
+                    text, size, bounds, ..
+                } => Some((text.to_string(), *size, *bounds)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_text_size_scales_every_kind_of_text_and_its_lines() {
+        let source = "# Title\n\nbody\n\n```\ncode\n```\n\n| cell |\n| --- |\n| a |";
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 100.0,
+        };
+        let plain = NativeMarkdown::from_source(source);
+        let large = plain.clone().text_size(26.0);
+        let (before, after) = (texts(&plain.drawing(bounds)), texts(&large.drawing(bounds)));
+        assert_eq!(before.len(), after.len());
+        for ((text, size, _), (_, scaled, _)) in before.iter().zip(&after) {
+            assert!(
+                (scaled - size * 2.0).abs() < 0.01,
+                "{text}: {size} {scaled}"
+            );
+        }
+        let heights = |markdown: &NativeMarkdown| markdown.layout(bounds).blocks[1].bounds.height;
+        assert!((heights(&large) - heights(&plain) * 2.0).abs() < 0.01);
+        for ignored in [0.0, -4.0, f32::NAN] {
+            assert_eq!(
+                plain.clone().text_size(ignored).drawing(bounds),
+                plain.drawing(bounds)
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_height_spreads_lines_and_centres_text_in_them() {
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 600.0,
+            height: 100.0,
+        };
+        let plain = NativeMarkdown::from_source("one `code`\\\ntwo");
+        let airy = plain.clone().text_size(20.0).line_height(2.0);
+        let geometry = airy.layout(bounds);
+        assert!((geometry.blocks[0].bounds.height - 80.0).abs() < 0.01);
+        let drawn = texts(&airy.drawing(bounds));
+        let natural = 20.0 * crate::rich_text::LINE_HEIGHT / crate::rich_text::BODY_SIZE;
+        let lead = (40.0 - natural) * 0.5;
+        assert!((drawn[0].2.y - lead).abs() < 0.01, "{drawn:?}");
+        let two = drawn.iter().find(|(text, ..)| text == "two").unwrap();
+        assert!((two.2.y - 40.0 - lead).abs() < 0.01, "{drawn:?}");
+        // The chip hugs its text rather than filling the airy line.
+        let code = drawn.iter().find(|(text, ..)| text == "code").unwrap();
+        assert!((code.2.height - natural).abs() < 0.01);
+    }
 
     #[test]
     fn inline_styles_reach_the_drawing_commands() {
@@ -993,14 +1153,14 @@ mod tests {
             r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
             r"\int_0^\infty e^{-x}\,dx",
         ] {
-            let drawing = math(source, 19.0);
+            let drawing = math(source, 19.0, true);
             let Some(MarkdownDrawingCommand::Svg { bounds, .. }) = drawing.commands.first() else {
                 panic!("formula did not typeset: {source}")
             };
             assert!(bounds.width > 4.0 && bounds.height > 10.0);
         }
-        assert!(math(r"\frac{1}{2}", 19.0).height > math("x", 19.0).height * 1.5);
-        assert!(math("x^2", 19.0).height > math("x", 19.0).height);
+        assert!(math(r"\frac{1}{2}", 19.0, true).height > math("x", 19.0, true).height * 1.5);
+        assert!(math("x^2", 19.0, true).height > math("x", 19.0, true).height);
     }
 
     #[test]
@@ -1017,6 +1177,7 @@ mod tests {
             let measurer = crate::markdown_diagram::Measurer {
                 advances: None,
                 key: 0,
+                font_size: MarkdownSizes::default().body(),
             };
             let crate::markdown_diagram::Outcome::Native(scene) =
                 crate::markdown_diagram::layout(&source, &measurer)

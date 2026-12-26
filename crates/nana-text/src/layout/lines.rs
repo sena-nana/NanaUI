@@ -170,6 +170,10 @@ pub(super) struct LineInput<'a> {
     pub object_alignments: Vec<(usize, crate::InlineObjectAlign, f32)>,
     /// Source offsets of the objects that take a line of their own, sorted.
     pub blocks: Vec<usize>,
+    /// Source offsets of the objects whose label has no room above or below
+    /// it, sorted. Such a label stands on its line as text of its size does,
+    /// so it does not grow a line its text fits.
+    pub text_labels: Vec<usize>,
 }
 
 /// Work the line builder did, for the counters.
@@ -1396,6 +1400,17 @@ impl<'a> Builder<'a> {
             })
     }
 
+    /// Whether `run` is a box on its line rather than text, or a label that
+    /// reads as text.
+    fn is_boxed(&self, run: &ShapedRun) -> bool {
+        run.is_object()
+            && self
+                .input
+                .text_labels
+                .binary_search(&run.source.start)
+                .is_err()
+    }
+
     fn line_box(&self, pieces: &[Piece]) -> (f32, f32, f32, f32, f32, f32, f32) {
         let mut ascent_px: f32 = 0.0;
         let mut descent_px: f32 = 0.0;
@@ -1444,7 +1459,7 @@ impl<'a> Builder<'a> {
             let run = &self.input.runs[piece.run];
             ascent_px = ascent_px.max(run.metrics.ascent_px);
             descent_px = descent_px.max(run.metrics.descent_px);
-            if run.is_object() {
+            if self.is_boxed(run) {
                 let (align, shift) = self.object_alignment(run.source.start);
                 match align {
                     crate::InlineObjectAlign::Baseline => {
@@ -1479,7 +1494,7 @@ impl<'a> Builder<'a> {
                 let text = pieces
                     .iter()
                     .map(|piece| &self.input.runs[piece.run])
-                    .filter(|run| !run.is_object());
+                    .filter(|run| !self.is_boxed(run));
                 text.fold((0.0f32, 0.0f32), |(a, d), run| {
                     (a.max(run.metrics.ascent_px), d.max(run.metrics.descent_px))
                 })

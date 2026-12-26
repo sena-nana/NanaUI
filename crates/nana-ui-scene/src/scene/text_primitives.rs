@@ -250,14 +250,26 @@ pub(super) fn inline_object_primitives(
                     }
                     _ => unreachable!("matched above"),
                 };
-                let mut style = VisualQuadStyle::solid(fill);
-                style.corner_radius = corner_radii(radius);
-                out.push(visual_quad(
-                    context,
-                    collection_slot(DOCUMENT_TEXT_SELECTION, RICH_TAG_BASE + index),
-                    pill,
-                    style,
-                ));
+                if fill[3] > 0.0 {
+                    let mut style = VisualQuadStyle::solid(fill);
+                    style.corner_radius = corner_radii(radius);
+                    out.push(visual_quad(
+                        context,
+                        collection_slot(DOCUMENT_TEXT_SELECTION, RICH_TAG_BASE + index),
+                        pill,
+                        style,
+                    ));
+                }
+                if let Some(color) = object.label_style().and_then(|style| style.underline)
+                    && let Some(line) = label.underline()
+                {
+                    out.push(visual_quad(
+                        context,
+                        collection_slot(DOCUMENT_TEXT_SELECTION, RICH_TAG_UNDERLINE_BASE + index),
+                        page(line),
+                        VisualQuadStyle::solid(color),
+                    ));
+                }
                 // A label's picture sits in the square its layout kept.
                 if let (Some(style), Some(icon)) = (object.label_style(), label.icon)
                     && let Some(source) = &style.icon

@@ -783,9 +783,6 @@ impl XYPadLayout {
         source_style: &NodeStyle,
     ) -> WidgetPaintOutput {
         let mut out = WidgetPaintOutput::with_node_text();
-        let layered = self.backdrop_paint.is_some()
-            || self.domain == XYPadDomain::Ellipse
-            || !self.markers.is_empty();
         if self.domain == XYPadDomain::Ellipse {
             out.root_surface = Some(WidgetRootSurface {
                 border_width: Some(0.0),
@@ -803,11 +800,8 @@ impl XYPadLayout {
             );
         }
 
-        let (h_slot, v_slot, marker_slot, frame_slot, thumb_slot) = if layered {
-            (2, 3, 4, 5, 6)
-        } else {
-            (1, 2, 2, 1, 3)
-        };
+        // Past the backdrop and the node text's own slot, in paint order.
+        let (h_slot, v_slot, marker_slot, frame_slot, thumb_slot) = (3, 4, 5, 6, 7);
 
         for (slot, axis) in [(h_slot, self.h_axis), (v_slot, self.v_axis)] {
             if let Some(axis) = axis {
@@ -1018,13 +1012,13 @@ impl XYPadVisual {
                 width: thumb,
                 height: thumb,
             },
-            h_axis: (!self.picture).then(|| LayoutBox {
+            h_axis: (!self.picture).then_some(LayoutBox {
                 x: pad.x,
                 y: pad.y + pad.height / 2.0 - nana_ui_core::HAIRLINE / 2.0,
                 width: pad.width,
                 height: nana_ui_core::HAIRLINE,
             }),
-            v_axis: (!self.picture).then(|| LayoutBox {
+            v_axis: (!self.picture).then_some(LayoutBox {
                 x: pad.x + pad.width / 2.0 - nana_ui_core::HAIRLINE / 2.0,
                 y: pad.y,
                 width: nana_ui_core::HAIRLINE,
@@ -1996,11 +1990,11 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let paint_1 = extracted_1[0].widget_paint.as_ref().unwrap();
         // After the node's own text, slot 1 must be the backdrop Vector op,
-        // before axes (2, 3), markers (4), frame (5), thumb (6).
+        // before axes (3, 4), markers (5), frame (6), thumb (7).
         assert!(matches!(paint_1.ops[0].op, WidgetPaintOp::NodeText(_)));
         assert_eq!(paint_1.ops[1].slot, 1);
         assert!(matches!(paint_1.ops[1].op, WidgetPaintOp::Vector { .. }));
-        assert_eq!(paint_1.ops.last().unwrap().slot, 6);
+        assert_eq!(paint_1.ops.last().unwrap().slot, 7);
 
         // Changing XYPad.value (drag) while keeping the same paint_key must NOT re-invoke backdrop paint.
         context

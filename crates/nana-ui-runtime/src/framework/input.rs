@@ -868,11 +868,14 @@ impl AppContext {
                         let now = self.world.presentation_host_now();
                         let _ = self.set_pointer_hover_at(document, local, under, now);
                     }
+                    let now = self.world.presentation_host_now();
+                    let _ = self.sync_tip_hover(document, local, Some((x, y)), now);
                     under
                 }
             };
             self.sync_cursor(source, document, x, y, target, None, services);
         }
+        let _ = self.sync_focus_tip(document);
         self.sync_text_input(source, document, false, services);
     }
 
@@ -1126,6 +1129,7 @@ impl AppContext {
                 let target = self.world.hit_test(document, *x, *y);
                 self.set_pointer_location(document, local, Some((*x, *y)));
                 self.set_pointer_hover_at(document, local, target, now)?;
+                self.sync_tip_hover(document, local, Some((*x, *y)), now)?;
                 self.emit_pointer_moved(target, *x, *y)?;
                 if let Some(state) = self.input.source(source) {
                     state.pointer = Some((local, *x, *y));
@@ -1137,6 +1141,7 @@ impl AppContext {
                 let local = local.expect("pointer resolved above");
                 self.set_pointer_location(document, local, None);
                 self.set_pointer_hover_at(document, local, None, now)?;
+                self.sync_tip_hover(document, local, None, now)?;
                 // The host restores its own cursor once the pointer is gone;
                 // the next enter derives it afresh.
                 if let Some(state) = self.input.source(source) {
@@ -1160,6 +1165,7 @@ impl AppContext {
                     services,
                     text_shaper,
                 )?;
+                self.sync_focus_tip(document)?;
                 // Platforms can attach literal text to a command chord,
                 // even when its operation is a no-op (Cmd+A on an existing
                 // full selection). It is never a text insertion. Ctrl+Alt
@@ -1358,6 +1364,7 @@ impl AppContext {
             // touch is a new pointer: leave no hover or position behind.
             self.set_pointer_location(document, local, None);
             self.set_pointer_hover_at(document, local, None, now)?;
+            self.sync_tip_hover(document, local, None, now)?;
             self.input.drags.remove(&(document, local));
             if let Some(state) = self.input.source(source) {
                 state.pointers.retain(|_, identity| identity.local != local);

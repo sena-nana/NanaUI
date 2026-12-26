@@ -68,6 +68,10 @@ mermaid 围栏和公式围栏由控件自己画：公式用 RaTeX，图用原生
 
 图比正文栏宽时等比缩小，永不放大。点一下图（按下再松开，落在同一图内且位移在点击容差内、没有拖出选区）发 `RichTextEvent::DiagramActivated`，载荷 `MarkdownDiagram` 带块序号和图的源码；悬停在被缩小的图上时鼠标显示放大镜（`ZoomIn`），未缩放的图和链接显示手形（`Pointer`）。要不要放大、怎么放大由应用决定，比如开一个对话框，里面放一个够宽的 `NativeMarkdown::from_blocks([MarkdownBlock::Mermaid(source)])`，图就按自然尺寸画。`UiWorld::markdown_diagram_placement(id, block_index)` 回答图画在哪个框里、自然尺寸多大、缩放比多少；`scale < 1` 说明图被缩小过。
 
+## 字号与行高
+
+`.text_size(px)` 设置正文字号，默认 13 px。标题、代码、表格、公式、图表标签和所有行高按比例缩放；块间距、面板内边距和代码标题条不变。`.line_height(ratio)` 设置正文行高，是正文字号的倍数，默认 16 / 13，标题、代码和表格同比例变化，多出来的行距平分到文字上下。长文阅读可以从 `.text_size(15.0).line_height(1.75)` 开始。不是正数的值会被忽略。
+
 ## 代码块着色
 
 带语言的代码围栏交给一个已登记的 `TextPresenter` 着色，默认找 `HIGHLIGHT_PRESENTER`（`"highlight"`）。`code_presenter(name)` 换成别的名字。presenter 拿到围栏正文和带语言的 `HighlightRequest`，返回字节区间的 `TextSpan`，每段按主题角色上色，换主题跟着变。越界、重叠或不在字符边界上的区间会被裁掉。没有登记对应 presenter 时，围栏保持单色；之后再登记，下一次绘制就上色。需要替换已登记的名字（例如全局接管 `"highlight"`）时，用 `AppContext::replace_presenter`（或 `UiWorld::replace_presenter`）。
@@ -101,6 +105,8 @@ GFM 提示块 `> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> 
 | `source` | — | `from_source(source)` 和 `parse(source)` 是同一条解析。源码保存在控件里。`new()` 是空文档 |
 | `blocks` | `MarkdownBlock` | `from_blocks` 直接接收已经分好的块。`blocks()` 读解析结果 |
 | `code_presenter` | `Arc<str>` | 给代码围栏着色的 presenter 名，默认 `"highlight"` |
+| `.text_size` | `f32` | 正文字号，px，默认 13；其余文字按比例缩放 |
+| `.line_height` | `f32` | 正文行高，正文字号的倍数，默认 16 / 13 |
 | `.code_actions` | `bool` | 给代码围栏显示 Copy / Preview 标题条，默认 `false` |
 | `.copy_label` | `Arc<str>` | Copy 按钮文案，默认 `"Copy"` |
 | `.preview_label` | `Arc<str>` | Preview 按钮文案，默认 `"Preview"` |

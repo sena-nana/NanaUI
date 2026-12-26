@@ -22,6 +22,12 @@ pub use nana_ui_platform::{
     NotificationRequest, NotificationSupport, NotificationTimeout,
 };
 
+/// Who notifications are from: the identity the application started with.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn application() -> Option<&'static nana_ui_platform::ApplicationIdentity> {
+    nana_ui_platform::published_application_paths().map(|paths| paths.identity())
+}
+
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct EventHub {

@@ -50,6 +50,7 @@ BACKEND_NEUTRAL_PACKAGES = {
     "nana-ui-runtime",
     "nana-ui-scene",
     "nana-ui-scene-ir",
+    "nana-ui-script",
     "nana-ui-shell",
     "nana-ui-template",
     "nana-ui-widgets",
@@ -190,6 +191,22 @@ CSS_FREE_PACKAGES = {
 CSS_ENGINE_PACKAGES = {"nana-ui-css"}
 HEADLESS_ISOLATION_PACKAGES = {"nana-ui-headless", "nana-ui-accesskit"}
 HEADLESS_FORBIDDEN_PACKAGES = {"wgpu", "nana-wgpu", "nana-gpu", "winit", "nana-window"}
+# The JS engine and the script layer over it. Only an application links them:
+# no other workspace crate may reach one, so a framework change never waits
+# for the script layer (docs/reference/ts-script.md).
+SCRIPT_PACKAGES = {
+    "nana-ui-script",
+    "nana-ui-script-build",
+    "nana-ui-script-engine",
+    "rquickjs",
+    "rquickjs-sys",
+}
+SCRIPT_CONSUMERS = {
+    "nana-ui-script",
+    "nana-ui-script-build",
+    "nana-ui-script-engine",
+    "ts-script",
+}
 LAYER_FORBIDDEN_EDGES = {
     "nana-ui-scene": {"nana-ui-runtime"},
     "nana-ui-runtime": {"nana-ui-code-editor", "nana-ui-widgets", "nana-ui-shell"},
@@ -253,6 +270,8 @@ def check_dependency_graph(data: dict) -> list[str]:
             forbidden |= GPU_BACKEND_PACKAGES
         if name in CSS_FREE_PACKAGES:
             forbidden |= CSS_ENGINE_PACKAGES
+        if name not in SCRIPT_CONSUMERS:
+            forbidden |= SCRIPT_PACKAGES
         if name in HEADLESS_ISOLATION_PACKAGES:
             forbidden |= HEADLESS_FORBIDDEN_PACKAGES
         forbid_legacy_text = name not in REFERENCE_ONLY_PACKAGES
@@ -376,9 +395,12 @@ GPU_FRAMEWORK_PACKAGES = {
 }
 GPU_FRAMEWORK_OWNER = "nana-gpu"
 # Sibling crates extracted from `nana-ui-runtime` may use `nana_ui_runtime::__framework`.
+# `nana-ui-script` reads one trait there, `FieldText`: a field's value from
+# text, so that a new field type needs no conversion of its own.
 RUNTIME_FRAMEWORK_PACKAGES = {
     "nana-ui-code-editor",
     "nana-ui-headless",
+    "nana-ui-script",
     "nana-ui-shell",
     "nana-ui-widgets",
 }
@@ -633,6 +655,27 @@ def check_devtools_headless_host_tree() -> list[str]:
     return check_headless_host_tree_output(result.stdout)
 
 
+def check_script_tree_output(output: str) -> list[str]:
+    """Only its `dev` feature may bring the CSS engine into nana-ui-script."""
+    return [
+        f"nana-ui-script without `dev` must not link the CSS engine: {line.strip()}"
+        for line in output.splitlines()
+        if line.split(" ")[0] in CSS_ENGINE_PACKAGES | {"nana-ui-view-codegen"}
+    ]
+
+
+def check_script_tree() -> list[str]:
+    result = subprocess.run(
+        "cargo tree -p nana-ui-script -e normal --locked --prefix none".split(),
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return check_script_tree_output(result.stdout)
+
+
 def check_cargo_commands(source: str, packages: dict, origin: str) -> list[str]:
     failures = []
     source = source.replace("\\\n", " ")
@@ -690,6 +733,7 @@ def main() -> int:
     failures.extend(check_dependency_graph(root_metadata))
     failures.extend(check_reference_only_packages(root_metadata))
     failures.extend(check_devtools_headless_host_tree())
+    failures.extend(check_script_tree())
     packages = {p["name"]: p for p in root_metadata["packages"] if p["id"] in root_metadata["workspace_members"]}
     for package in packages.values():
         crate_root = Path(package["manifest_path"]).parent

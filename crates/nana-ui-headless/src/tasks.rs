@@ -13,7 +13,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Sender, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use nana_ui_platform::WindowId;
 use nana_ui_runtime::Task;
+
+/// A task and the window whose context queued it.
+type WindowTask<Message> = (WindowId, Task<Message>);
 
 pub const TASK_QUEUE_CAPACITY: usize = 256;
 pub const TASK_WORKERS: usize = 4;
@@ -22,8 +26,8 @@ pub struct TaskPool<Message: Send + 'static>(Arc<TaskPoolInner<Message>>);
 
 struct TaskPoolInner<Message: Send + 'static> {
     workers: usize,
-    deliver: Arc<dyn Fn(Message) -> bool + Send + Sync>,
-    sender: OnceLock<SyncSender<Task<Message>>>,
+    deliver: Arc<dyn Fn(WindowId, Message) -> bool + Send + Sync>,
+    sender: OnceLock<SyncSender<WindowTask<Message>>>,
 }
 
 impl<Message: Send + 'static> Clone for TaskPool<Message> {
@@ -33,7 +37,10 @@ impl<Message: Send + 'static> Clone for TaskPool<Message> {
 }
 
 impl<Message: Send + 'static> TaskPool<Message> {
-    fn new(workers: usize, deliver: impl Fn(Message) -> bool + Send + Sync + 'static) -> Self {
+    fn new(
+        workers: usize,
+        deliver: impl Fn(WindowId, Message) -> bool + Send + Sync + 'static,
+    ) -> Self {
         Self(Arc::new(TaskPoolInner {
             workers,
             deliver: Arc::new(deliver),
@@ -41,12 +48,16 @@ impl<Message: Send + 'static> TaskPool<Message> {
         }))
     }
 
-    pub fn try_send(&self, task: Task<Message>) -> Result<(), TrySendError<Task<Message>>> {
+    pub fn try_send(
+        &self,
+        window: WindowId,
+        task: Task<Message>,
+    ) -> Result<(), TrySendError<WindowTask<Message>>> {
         let sender = self
             .0
             .sender
             .get_or_init(|| spawn_task_pool(self.0.workers, Arc::clone(&self.0.deliver)));
-        sender.try_send(task)
+        sender.try_send((window, task))
     }
 
     #[doc(hidden)]
@@ -55,7 +66,7 @@ impl<Message: Send + 'static> TaskPool<Message> {
         let _ = sender.set(sync_channel(1).0);
         Self(Arc::new(TaskPoolInner {
             workers: 0,
-            deliver: Arc::new(|_| false),
+            deliver: Arc::new(|_, _| false),
             sender,
         }))
     }
@@ -67,11 +78,11 @@ impl<Message: Send + 'static> TaskPool<Message> {
 }
 
 pub fn spawn_task_workers<Message: Send + 'static>(
-    message_tx: Sender<Message>,
+    message_tx: Sender<(WindowId, Message)>,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> TaskPool<Message> {
-    TaskPool::new(TASK_WORKERS, move |message| {
-        if message_tx.send(message).is_err() {
+    TaskPool::new(TASK_WORKERS, move |window, message| {
+        if message_tx.send((window, message)).is_err() {
             return false;
         }
         wake();
@@ -82,29 +93,29 @@ pub fn spawn_task_workers<Message: Send + 'static>(
 /// Task workers for a host with no event loop to wake: results wait in
 /// `message_tx` until the host next drains it.
 pub fn spawn_detached_task_workers<Message: Send + 'static>(
-    message_tx: Sender<Message>,
+    message_tx: Sender<(WindowId, Message)>,
 ) -> TaskPool<Message> {
-    TaskPool::new(TASK_WORKERS, move |message| {
-        message_tx.send(message).is_ok()
+    TaskPool::new(TASK_WORKERS, move |window, message| {
+        message_tx.send((window, message)).is_ok()
     })
 }
 
 /// Start `workers` threads that run queued tasks and hand each result to
-/// `deliver`. A worker stops when the queue closes or `deliver` returns
-/// `false` (the host is gone); a panicking task only records
-/// `host.task_panicked` and is never delivered.
+/// `deliver` with the window that queued it. A worker stops when the queue
+/// closes or `deliver` returns `false` (the host is gone); a panicking task
+/// only records `host.task_panicked` and is never delivered.
 fn spawn_task_pool<Message: Send + 'static>(
     workers: usize,
-    deliver: Arc<dyn Fn(Message) -> bool + Send + Sync>,
-) -> SyncSender<Task<Message>> {
-    let (sender, receiver) = sync_channel::<Task<Message>>(TASK_QUEUE_CAPACITY);
+    deliver: Arc<dyn Fn(WindowId, Message) -> bool + Send + Sync>,
+) -> SyncSender<WindowTask<Message>> {
+    let (sender, receiver) = sync_channel::<WindowTask<Message>>(TASK_QUEUE_CAPACITY);
     let receiver = Arc::new(Mutex::new(receiver));
     for _ in 0..workers {
         let receiver = Arc::clone(&receiver);
         let deliver = Arc::clone(&deliver);
         std::thread::spawn(move || {
             loop {
-                let task = {
+                let (window, task) = {
                     let Ok(receiver) = receiver.lock() else {
                         return;
                     };
@@ -117,7 +128,7 @@ fn spawn_task_pool<Message: Send + 'static>(
                 // is observed again; the worker only reuses the queue.
                 match catch_unwind(AssertUnwindSafe(|| pollster::block_on(task.into_future()))) {
                     Ok(message) => {
-                        if !deliver(message) {
+                        if !deliver(window, message) {
                             return;
                         }
                     }
@@ -148,6 +159,7 @@ fn panic_reason(payload: &(dyn Any + Send)) -> &str {
 #[cfg(test)]
 mod tests {
     use super::TaskPool;
+    use nana_ui_platform::WindowId;
     use nana_ui_runtime::Task;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -155,9 +167,11 @@ mod tests {
     #[test]
     fn lazy_pool_does_not_spawn_until_first_task() {
         let (results, received) = mpsc::channel();
-        let tasks = TaskPool::new(2, move |value: u32| results.send(value).is_ok());
+        let tasks = TaskPool::new(2, move |_, value: u32| results.send(value).is_ok());
         assert!(!tasks.is_spawned());
-        tasks.try_send(Task::ready(42)).expect("queue accepts task");
+        tasks
+            .try_send(WindowId::PRIMARY, Task::ready(42))
+            .expect("queue accepts task");
         assert!(tasks.is_spawned());
         assert_eq!(
             received
@@ -170,14 +184,21 @@ mod tests {
     #[test]
     fn panicking_tasks_do_not_retire_workers() {
         let (results, received) = mpsc::channel();
-        let tasks = TaskPool::new(2, move |value: u32| results.send(value).is_ok());
+        let tasks = TaskPool::new(2, move |_, value: u32| results.send(value).is_ok());
         for _ in 0..3 {
             tasks
-                .try_send(Task::new(async { panic!("task failed on purpose") }))
+                .try_send(
+                    WindowId::PRIMARY,
+                    Task::new(async { panic!("task failed on purpose") }),
+                )
                 .expect("queue accepts the panicking task");
         }
-        tasks.try_send(Task::ready(7)).expect("queue stays open");
-        tasks.try_send(Task::ready(8)).expect("queue stays open");
+        tasks
+            .try_send(WindowId::PRIMARY, Task::ready(7))
+            .expect("queue stays open");
+        tasks
+            .try_send(WindowId::PRIMARY, Task::ready(8))
+            .expect("queue stays open");
 
         let mut delivered = [
             received

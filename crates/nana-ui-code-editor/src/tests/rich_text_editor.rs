@@ -859,3 +859,71 @@ fn rich_editor_line_wheel_retains_its_sample_until_selection_changes() {
     RichTextEditor::edit(&mut cx, editor, crate::RichEditCommand::Select(10..10)).unwrap();
     assert!(!wheel_scrolling(&cx));
 }
+
+#[test]
+fn a_rich_editor_in_a_dialog_takes_keys_text_and_composition() {
+    use nana_ui_runtime::{Dialog, ModalSlots, OverlayHost};
+
+    let (mut cx, doc, covered, _) = fixture("behind");
+    cx.on_key(covered, |_| panic!("a covered control sees no key"))
+        .unwrap();
+    let host = cx.create_component(doc, OverlayHost::new()).unwrap();
+    let dialog = cx.create_component(doc, Dialog::new("Note")).unwrap();
+    let editor = cx
+        .create_detached_component(doc, RichTextEditor::new(""))
+        .unwrap();
+    cx.set_modal_slots(
+        dialog,
+        ModalSlots {
+            body: Some(editor.stable_id()),
+            ..ModalSlots::default()
+        },
+    )
+    .unwrap();
+    cx.append_child(host, dialog).unwrap();
+    let keys = Arc::new(Mutex::new(0));
+    let seen = Arc::clone(&keys);
+    cx.on_key(editor, move |key| {
+        *seen.lock().unwrap() += 1;
+        key.logical.0.as_ref() == "Enter"
+    })
+    .unwrap();
+    cx.activate_overlay(host, dialog).unwrap();
+    cx.focus_node(doc, editor.stable_id()).unwrap();
+
+    let mut input = HeadlessInput::bind(&mut cx, doc);
+    let enter = KeyInput::named(
+        "Enter",
+        "Enter",
+        KeyState::Pressed,
+        InputModifiers::default(),
+    );
+    assert!(
+        input
+            .route(&mut cx, InputPayload::Key(enter))
+            .unwrap()
+            .handled
+    );
+    assert_eq!(*keys.lock().unwrap(), 1);
+    input.text(&mut cx, "a").unwrap();
+    for composition in [
+        CompositionInput::Start,
+        CompositionInput::Commit("你".into()),
+    ] {
+        assert!(input.composition(&mut cx, composition).unwrap().handled);
+    }
+    let text = |cx: &AppContext, editor| {
+        cx.read(editor, |view: &RichTextEditor| {
+            view.value.text().to_string()
+        })
+        .unwrap()
+    };
+    assert_eq!(text(&cx, editor), "a你");
+
+    let mut unfocused = MutationQueue::new();
+    unfocused.request_focus(doc, None);
+    cx.commit_mutations(unfocused).unwrap();
+    input.text(&mut cx, "b").unwrap();
+    assert_eq!(text(&cx, editor), "a你");
+    assert_eq!(text(&cx, covered), "behind");
+}

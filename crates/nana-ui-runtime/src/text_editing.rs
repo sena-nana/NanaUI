@@ -24,6 +24,33 @@ pub fn prev_grapheme(value: &str, offset: usize) -> Option<usize> {
     navigation::prev_grapheme(value, offset)
 }
 
+/// What a secure field draws for each grapheme of its value.
+const MASK: &str = "\u{2022}";
+
+/// The text a secure field draws for `value`: one bullet per grapheme.
+pub(crate) fn mask_text(value: &str) -> String {
+    MASK.repeat(value.graphemes(true).count())
+}
+
+/// Where byte `offset` of `value` falls in [`mask_text`]; an offset inside a
+/// grapheme falls after its bullet.
+pub(crate) fn masked_offset(value: &str, offset: usize) -> usize {
+    value
+        .grapheme_indices(true)
+        .take_while(|(start, _)| *start < offset)
+        .count()
+        * MASK.len()
+}
+
+/// The byte offset of `value` that `masked`, an offset into [`mask_text`],
+/// stands for: the inverse of [`masked_offset`] on grapheme boundaries.
+pub(crate) fn unmasked_offset(value: &str, masked: usize) -> usize {
+    value
+        .grapheme_indices(true)
+        .nth(masked / MASK.len())
+        .map_or(value.len(), |(start, _)| start)
+}
+
 /// Byte range of the word containing `offset`.
 ///
 /// Word boundaries come from Unicode word segmentation, matching editor

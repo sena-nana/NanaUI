@@ -386,6 +386,28 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
         }
     }
 
+    /// A launch has nothing to save: the system quits it as usual.
+    fn handles_quit(&self) -> bool {
+        self.program().is_some_and(RuntimeProgram::handles_quit)
+    }
+
+    fn quit_requested(
+        &mut self,
+        reason: nana_ui_platform::QuitReason,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        self.program_mut()
+            .map(|program| program.quit_requested(reason, context))
+            .unwrap_or_default()
+    }
+
+    fn quit_reply(&self) -> nana_ui_platform::QuitReply {
+        self.program()
+            .map_or(nana_ui_platform::QuitReply::Proceed, |program| {
+                program.quit_reply()
+            })
+    }
+
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,
     ) -> Result<(Self, Vec<Self::Message>), Self::Error> {
@@ -749,6 +771,7 @@ mod tests {
         updates: usize,
         window_events: Vec<WindowEvent>,
         launch_requests: Vec<LaunchRequest>,
+        quits: Vec<nana_ui_platform::QuitReason>,
     }
 
     impl RuntimeProgram for Built {
@@ -787,6 +810,25 @@ mod tests {
         ) -> RuntimeProgramUpdate {
             self.launch_requests.push(request);
             RuntimeProgramUpdate::present(WindowId::PRIMARY)
+        }
+
+        fn handles_quit(&self) -> bool {
+            true
+        }
+
+        fn quit_requested(
+            &mut self,
+            reason: nana_ui_platform::QuitReason,
+            _: &RuntimeProgramContext<u8>,
+        ) -> RuntimeProgramUpdate {
+            self.quits.push(reason);
+            RuntimeProgramUpdate::default()
+        }
+
+        fn quit_reply(&self) -> nana_ui_platform::QuitReply {
+            nana_ui_platform::QuitReply::Cancel {
+                reason: String::new(),
+            }
         }
 
         fn theme(&self) -> Arc<CompiledTheme> {
@@ -858,6 +900,7 @@ mod tests {
                     updates: 0,
                     window_events: Vec::new(),
                     launch_requests: Vec::new(),
+                    quits: Vec::new(),
                 },
                 RuntimeProgramUpdate::redraw_all(),
             )
@@ -887,7 +930,7 @@ mod tests {
             crate::test_gpu::context(),
             ResolvedWindowPresentation::closed(),
             CompositionWork::default(),
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             crate::scene_host::TaskPool::disconnected(),
             None,
             crate::startup::StartupHandle::detached(),
@@ -981,6 +1024,25 @@ mod tests {
             .filter(|name| !forwarded.contains(name))
             .collect();
         assert!(missing.is_empty(), "Staged does not forward {missing:?}");
+    }
+
+    #[test]
+    fn a_quit_is_the_systems_until_the_program_is_built() {
+        let context = context();
+        let (mut staged, _) = Staged::<Booting>::initialize(&context).unwrap();
+        assert!(!staged.handles_quit());
+        staged.update(0, &context);
+        staged.update(0, &context);
+        assert!(staged.handles_quit());
+        staged.quit_requested(nana_ui_platform::QuitReason::SessionEnd, &context);
+        assert_eq!(
+            staged.program().unwrap().quits,
+            [nana_ui_platform::QuitReason::SessionEnd]
+        );
+        assert!(matches!(
+            staged.quit_reply(),
+            nana_ui_platform::QuitReply::Cancel { .. }
+        ));
     }
 
     /// A file the user opened while the application was still starting is

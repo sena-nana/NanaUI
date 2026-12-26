@@ -53,7 +53,7 @@ button("保存").disabled(pending).on_activate(save)
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
-| `label` | `String` | 构造参数，也是可见文字。未写 `accessible_name` 时，它同时是可访问名称。子文本写入同一字段 |
+| `label` | `String` | 构造参数，也是可见文字。未写 `accessible_name` 时，它同时是可访问名称。子文本写入同一字段。放不下时省略，指针停留或键盘聚焦给出全文，见 [Tooltip](/components/tooltip#被截断的文字) |
 | `accessible_name` | `String` | 可访问名称。空字符串沿用 `label`。可见文字保持 `label`，所以一行里的「设置」可以读成「设置 独立捕获窗口」 |
 | `disabled` | `bool` | 常量、信号或闭包 |
 | `loading` | `bool` | 常量、信号或闭包 |

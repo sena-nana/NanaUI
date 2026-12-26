@@ -62,16 +62,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.turn_dirty = true;
         self.drain_host_work(event_loop);
-        // Windows' native move/resize loop dispatches proxy messages but never
-        // reaches winit's outer AboutToWait. Serve all windows and hidden GPU
+        // Windows' native move/resize loop, and the one that waits for the
+        // answer to an ending session, dispatch proxy messages but never
+        // reach winit's outer AboutToWait. Serve all windows and hidden GPU
         // outputs with the same demand/deadline policy during that loop.
         #[cfg(target_os = "windows")]
         if !self.shutting_down
             && !event_loop.exiting()
-            && self
-                .window_contexts
-                .values()
-                .any(|host| host.size_move.is_active())
+            && (self.quit.runs_nested()
+                || self
+                    .window_contexts
+                    .values()
+                    .any(|host| host.size_move.is_active()))
         {
             self.about_to_wait(event_loop);
         }
@@ -106,15 +108,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 }
                 // Startup messages go first: they were returned before
                 // anything else could be sent.
-                let Some(message) = self
+                let Some((window, message)) = self
                     .startup_messages
                     .pop_front()
+                    .map(|message| (WindowId::PRIMARY, message))
                     .or_else(|| self.driver.pending_messages.pop_front())
                     .or_else(|| self.driver.messages.try_recv().ok())
                 else {
                     return false;
                 };
-                self.process_message(event_loop, message);
+                self.process_message(event_loop, window, message);
                 !self.shutting_down && !event_loop.exiting()
             },
             Instant::now,
@@ -173,15 +176,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// Apply `message` in the context of `id`, the window whose context sent
+    /// it. A window that has closed since keeps its identity there and has no
+    /// document; another window never answers for it.
     pub(super) fn process_message(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
         message: Program::Message,
     ) {
-        if let Some(id) = self.window_contexts.keys().copied().min() {
+        if self.window_contexts.contains_key(&id) {
             self.driver.bind_after_present.insert(id);
         }
-        let update = self.program.update(message, &self.context());
+        let update = self.program.update(message, &self.context_for(id));
         self.sync_appearance();
         self.apply_update(event_loop, update, None);
     }
@@ -398,6 +405,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if woke || presented {
             wakeup = self.next_wakeup();
         }
+        // After everything in this turn that can change the program's answer.
+        self.serve_quit(event_loop);
         // Last: routing and the frames above recorded what the IME should
         // show (a frame moves the caret it anchors to).
         self.apply_window_ime();

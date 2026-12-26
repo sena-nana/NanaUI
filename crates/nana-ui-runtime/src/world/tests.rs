@@ -2704,9 +2704,9 @@ fn text_input_presentation_masks_graphemes_and_replaces_selection_with_preedit()
         None,
         None,
     );
-    assert_eq!(preedit.text.value, "•输入•");
-    assert_eq!(preedit.preedit, Some(("•".len(), "•输入".len())));
-    assert_eq!(preedit.caret, "•输".len());
+    assert_eq!(preedit.text.value, "••••");
+    assert_eq!(preedit.preedit, Some(("•".len(), "•••".len())));
+    assert_eq!(preedit.caret, "••".len());
 }
 
 #[test]

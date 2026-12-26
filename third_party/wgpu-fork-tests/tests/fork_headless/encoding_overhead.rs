@@ -174,8 +174,10 @@ fn rebinding_reaches_the_shader() {
             );
             let from_immediates = pipeline(
                 "@group(0) @binding(0) var<storage, read_write> output: u32;
-                 var<immediate> value: u32;
-                 @compute @workgroup_size(1) fn main() { output = value; }",
+                 // naga's HLSL backend takes immediates only as a struct.
+                 struct Immediates { value: u32 }
+                 var<immediate> immediates: Immediates;
+                 @compute @workgroup_size(1) fn main() { output = immediates.value; }",
                 &[Some(&output)],
                 4,
             );

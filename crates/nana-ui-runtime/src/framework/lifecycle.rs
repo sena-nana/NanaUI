@@ -1192,6 +1192,262 @@ impl AppContext {
         Ok(owned_current)
     }
 
+    /// Hang a closed tooltip under `id`.
+    fn mount_tooltip(
+        &mut self,
+        id: StableNodeId,
+        configured: crate::IconButtonTooltip,
+        cut: bool,
+    ) -> Result<(), FrameworkError> {
+        let document = self
+            .world
+            .node(id)
+            .ok_or(FrameworkError::MissingView(id))?
+            .document;
+        let overlay = self.allocate_id();
+        let tooltip = Tooltip::with_config(configured.label, configured.config);
+        let mut mutations = MutationQueue::new();
+        // A host shows only its active child: a row hangs the tooltip under
+        // an anchor of its own, so its slots stay. So does any target the
+        // application gave no tooltip: it may hold children of its own.
+        let host = if cut
+            || self
+                .store
+                .views
+                .get(&id)
+                .is_some_and(|view| view.is::<ListItem>())
+        {
+            let anchor = self.allocate_id();
+            mutations.create(
+                anchor,
+                document,
+                crate::NodeKind::Element {
+                    tag: TOOLTIP_ANCHOR_TAG.into(),
+                },
+            );
+            mutations.set_style(anchor, tooltip_anchor_style());
+            mutations.set_interaction(
+                anchor,
+                crate::InteractionState {
+                    pointer_events: false,
+                    focusable: false,
+                },
+            );
+            mutations.insert(id, anchor, None);
+            anchor
+        } else {
+            id
+        };
+        mutations.create(overlay, document, tooltip.node_kind());
+        tooltip.project(overlay, &self.world, &mut mutations);
+        mutations.insert(host, overlay, None);
+        mutations.set_overlay_host(host, crate::OverlayHostState::default());
+        self.world.commit(mutations)?;
+        self.install_view(overlay, tooltip);
+        self.component_lifecycle.insert_tooltip(
+            id,
+            TooltipLifecycle {
+                host,
+                overlay,
+                show_at: None,
+                open: false,
+                pinned: false,
+                cut,
+            },
+        );
+        Ok(())
+    }
+
+    fn unmount_tooltip(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
+        let Some(existing) = self.component_lifecycle.remove_tooltip(id) else {
+            return Ok(());
+        };
+        let mut mutations = MutationQueue::new();
+        if existing.host == id {
+            mutations.set_overlay_host(id, crate::OverlayHostState::default());
+            mutations.despawn_subtree(existing.overlay);
+        } else {
+            mutations.despawn_subtree(existing.host);
+        }
+        self.world.commit(mutations)?;
+        self.store.views.remove(&existing.overlay);
+        Ok(())
+    }
+
+    /// What `id`'s tooltip says while it shows: `configured`, then each text
+    /// the node cut short that it does not already say, a line each. `None`
+    /// with neither.
+    fn with_cut_text(
+        &self,
+        id: StableNodeId,
+        configured: Option<crate::IconButtonTooltip>,
+    ) -> Option<crate::IconButtonTooltip> {
+        if !self.world.tells_cut_text(id) {
+            return configured;
+        }
+        let mut told = configured
+            .as_ref()
+            .map_or_else(String::new, |tooltip| tooltip.label.to_string());
+        for text in self.world.cut_text(id) {
+            if told.contains(&*text) {
+                continue;
+            }
+            if !told.is_empty() {
+                told.push('\n');
+            }
+            told.push_str(&text);
+        }
+        (!told.is_empty()).then(|| crate::IconButtonTooltip {
+            label: told.into(),
+            config: configured.map_or_else(unasked_tooltip_config, |tooltip| tooltip.config),
+        })
+    }
+
+    /// Text can fit, change or be cut short while its tooltip shows: say what
+    /// the layout that was just made leaves out.
+    pub(super) fn refresh_cut_tooltips(&mut self) -> Result<(), FrameworkError> {
+        let open = self
+            .component_lifecycle
+            .tooltips()
+            .map_or_else(Vec::new, |table| {
+                table
+                    .tooltips
+                    .iter()
+                    .filter(|(target, tooltip)| tooltip.open && self.world.tells_cut_text(**target))
+                    .map(|(&target, tooltip)| (target, tooltip.overlay))
+                    .collect()
+            });
+        for (target, overlay) in open {
+            match self.with_cut_text(target, self.tooltip_configuration(target)) {
+                Some(told) => self.say_in_tooltip(overlay, told)?,
+                None => self.leave_tooltip(target)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn say_in_tooltip(
+        &mut self,
+        overlay: StableNodeId,
+        told: crate::IconButtonTooltip,
+    ) -> Result<(), FrameworkError> {
+        let entity = Entity::<Tooltip>::from_stable_id(overlay);
+        if self.read(entity, |tooltip| tooltip.label == told.label)? {
+            return Ok(());
+        }
+        self.update_component(entity, |tooltip, _| {
+            *tooltip = Tooltip::with_config(told.label, told.config);
+        })
+    }
+
+    /// Point `pointer`'s tooltip at what lies under `at` and takes no
+    /// pointer: a disabled row that cut its text. Only tooltips follow this;
+    /// the hover stays with what [`Self::set_pointer_hover_at`] was given.
+    pub(super) fn sync_tip_hover(
+        &mut self,
+        document: DocumentId,
+        pointer: u64,
+        at: Option<(f32, f32)>,
+        now: Duration,
+    ) -> Result<(), FrameworkError> {
+        let tip = at.and_then(|(x, y)| self.world.tip_test(document, x, y));
+        let key = (document, pointer);
+        let previous = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tip_hover.get(&key))
+            .copied();
+        if tip == previous {
+            return tip.map_or(Ok(()), |tip| self.reposition_follow_cursor_tooltip(tip));
+        }
+        // With nothing cut, what the pointer hovers underneath goes on.
+        let hovered = self.world.pointer_hover(document, pointer);
+        let table = self.component_lifecycle.tooltips_mut();
+        match tip {
+            Some(tip) => table.tip_hover.insert(key, tip),
+            None => table.tip_hover.remove(&key),
+        };
+        if let Some(previous) = previous.filter(|previous| hovered != Some(*previous)) {
+            self.leave_tooltip(previous)?;
+        }
+        let told = tip.filter(|tip| !self.world.cut_text(*tip).is_empty());
+        match (told, hovered) {
+            (Some(tip), hovered) => {
+                if let Some(hovered) = hovered {
+                    self.leave_tooltip(hovered)?;
+                }
+                self.enter_tooltip(tip, now)
+            }
+            // Back from over the tip onto what it lay on.
+            (None, Some(hovered)) if previous.is_some() && previous != Some(hovered) => {
+                self.enter_tooltip(hovered, now)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Show the cut text of the node the keyboard focus shows on, and put it
+    /// away when the focus moves on. A tooltip with no cut text to add stays
+    /// the pointer's.
+    pub(super) fn sync_focus_tip(&mut self, document: DocumentId) -> Result<(), FrameworkError> {
+        let focused = self
+            .world
+            .focus_visible(document)
+            .filter(|id| self.world.tells_cut_text(*id));
+        let previous = self
+            .component_lifecycle
+            .tooltips()
+            .and_then(|table| table.focus_tips.get(&document))
+            .copied();
+        if focused == previous {
+            return Ok(());
+        }
+        if let Some(previous) = previous
+            && !self.tip_under_pointer(previous)
+        {
+            self.leave_tooltip(previous)?;
+        }
+        let table = self.component_lifecycle.tooltips_mut();
+        let Some(focused) = focused else {
+            table.focus_tips.remove(&document);
+            return Ok(());
+        };
+        table.focus_tips.insert(document, focused);
+        if self.world.cut_text(focused).is_empty() {
+            return Ok(());
+        }
+        for shown in self.showing_tooltips(document) {
+            if shown != focused {
+                self.leave_tooltip(shown)?;
+            }
+        }
+        self.enter_tooltip(focused, self.component_lifecycle.now)
+    }
+
+    /// Whether a pointer rests on `target`, hovering it or only for its tip.
+    fn tip_under_pointer(&self, target: StableNodeId) -> bool {
+        self.world.hovered_nodes().any(|hovered| hovered == target)
+            || self
+                .component_lifecycle
+                .tooltips()
+                .is_some_and(|table| table.tip_hover.values().any(|tip| *tip == target))
+    }
+
+    /// The targets in `document` whose tooltip shows or waits out its delay.
+    fn showing_tooltips(&self, document: DocumentId) -> Vec<StableNodeId> {
+        let Some(table) = self.component_lifecycle.tooltips() else {
+            return Vec::new();
+        };
+        table
+            .tooltips
+            .iter()
+            .filter(|(_, tooltip)| tooltip.open || tooltip.show_at.is_some())
+            .map(|(&target, _)| target)
+            .chain(table.cut_waiting.keys().copied())
+            .filter(|target| self.world.document_of(*target) == Some(document))
+            .collect()
+    }
+
     pub(super) fn sync_component_lifecycle(
         &mut self,
         id: StableNodeId,
@@ -1215,55 +1471,24 @@ impl AppContext {
             .copied();
         match (tooltip, existing_tooltip) {
             (Some(configured), None) => {
-                let document = self
-                    .world
-                    .node(id)
-                    .ok_or(FrameworkError::MissingView(id))?
-                    .document;
-                let overlay = self.allocate_id();
-                let tooltip =
-                    Tooltip::with_config(Arc::clone(&configured.label), configured.config);
-                let mut mutations = MutationQueue::new();
-                // A host shows only its active child: a row hangs the
-                // tooltip under an anchor of its own, so its slots stay.
-                let host = if self
-                    .store
-                    .views
-                    .get(&id)
-                    .is_some_and(|view| view.is::<ListItem>())
-                {
-                    let anchor = self.allocate_id();
-                    mutations.create(
-                        anchor,
-                        document,
-                        crate::NodeKind::Element {
-                            tag: TOOLTIP_ANCHOR_TAG.into(),
-                        },
-                    );
-                    mutations.set_style(anchor, tooltip_anchor_style());
-                    mutations.insert(id, anchor, None);
-                    anchor
-                } else {
-                    id
-                };
-                mutations.create(overlay, document, tooltip.node_kind());
-                tooltip.project(overlay, &self.world, &mut mutations);
-                mutations.insert(host, overlay, None);
-                mutations.set_overlay_host(host, crate::OverlayHostState::default());
-                self.world.commit(mutations)?;
-                self.install_view(overlay, tooltip);
-                self.component_lifecycle.insert_tooltip(
-                    id,
-                    TooltipLifecycle {
-                        host,
-                        overlay,
-                        show_at: None,
-                        open: false,
-                        pinned: false,
-                    },
-                );
+                self.mount_tooltip(id, configured, false)?;
             }
             (Some(configured), Some(existing)) => {
+                if existing.cut
+                    && let Some(lifecycle) = self
+                        .component_lifecycle
+                        .tooltips_mut()
+                        .tooltips
+                        .get_mut(&id)
+                {
+                    lifecycle.cut = false;
+                }
+                let configured = if existing.open {
+                    self.with_cut_text(id, Some(configured.clone()))
+                        .unwrap_or(configured)
+                } else {
+                    configured
+                };
                 self.update_component(
                     Entity::<Tooltip>::from_stable_id(existing.overlay),
                     |tooltip, _| {
@@ -1277,18 +1502,9 @@ impl AppContext {
                     },
                 )?;
             }
-            (None, Some(existing)) => {
-                let mut mutations = MutationQueue::new();
-                if existing.host == id {
-                    mutations.set_overlay_host(id, crate::OverlayHostState::default());
-                    mutations.despawn_subtree(existing.overlay);
-                } else {
-                    mutations.despawn_subtree(existing.host);
-                }
-                self.world.commit(mutations)?;
-                self.store.views.remove(&existing.overlay);
-                self.component_lifecycle.remove_tooltip(id);
-            }
+            // One telling cut text follows the text after the next layout.
+            (None, Some(existing)) if existing.cut => {}
+            (None, Some(_)) => self.unmount_tooltip(id)?,
             (None, None) => {}
         }
 
@@ -1505,10 +1721,7 @@ impl AppContext {
             .and_then(crate::WidgetVisualHandle::auto_tooltip)?;
         Some(crate::IconButtonTooltip {
             label: value,
-            config: TooltipConfig {
-                delay_ms: 350,
-                ..TooltipConfig::default()
-            },
+            config: unasked_tooltip_config(),
         })
     }
 
@@ -1558,10 +1771,35 @@ impl AppContext {
         target: StableNodeId,
         now: Duration,
     ) -> Result<(), FrameworkError> {
-        let Some(configured) = self.tooltip_configuration(target) else {
+        let Some(configured) = self.with_cut_text(target, self.tooltip_configuration(target))
+        else {
             return Ok(());
         };
         if self.triggers_open_surface(target) {
+            return Ok(());
+        }
+        // One tooltip at a time: the pointer's takes over from the focus's.
+        if let Some(document) = self.world.document_of(target) {
+            let focus_tip = self
+                .component_lifecycle
+                .tooltips()
+                .and_then(|table| table.focus_tips.get(&document))
+                .copied();
+            if let Some(focus_tip) = focus_tip.filter(|tip| *tip != target) {
+                self.leave_tooltip(focus_tip)?;
+            }
+        }
+        let show_at = now.checked_add(Duration::from_millis(configured.config.delay_ms));
+        if let Some(show_at) = show_at
+            && !self
+                .component_lifecycle
+                .tooltips()
+                .is_some_and(|table| table.tooltips.contains_key(&target))
+        {
+            self.component_lifecycle
+                .tooltips_mut()
+                .cut_waiting
+                .insert(target, show_at);
             return Ok(());
         }
         let Some(lifecycle) = self
@@ -1572,7 +1810,7 @@ impl AppContext {
         else {
             return Ok(());
         };
-        lifecycle.show_at = now.checked_add(Duration::from_millis(configured.config.delay_ms));
+        lifecycle.show_at = show_at;
         if lifecycle.show_at == Some(now) {
             self.open_tooltip(target)?;
         }
@@ -1594,21 +1832,37 @@ impl AppContext {
     }
 
     pub(super) fn leave_tooltip(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
-        let Some(lifecycle) = self
-            .component_lifecycle
-            .tooltips_mut()
-            .tooltips
-            .get_mut(&target)
-        else {
+        let table = self.component_lifecycle.tooltips_mut();
+        table.cut_waiting.remove(&target);
+        let Some(lifecycle) = table.tooltips.get_mut(&target) else {
             return Ok(());
         };
         lifecycle.show_at = None;
+        if lifecycle.cut {
+            return self.unmount_tooltip(target);
+        }
         if !lifecycle.open || lifecycle.pinned {
             return Ok(());
         }
         lifecycle.open = false;
         self.set_tooltip_visible(target, None)?;
         Ok(())
+    }
+
+    /// A finger that rests on a control asks for nothing it cut short: that
+    /// is no gesture of its own.
+    pub(super) fn drop_waiting_cut_tooltip(&mut self, target: Option<StableNodeId>) {
+        if let Some(target) = target
+            && self
+                .component_lifecycle
+                .tooltips()
+                .is_some_and(|table| table.cut_waiting.contains_key(&target))
+        {
+            self.component_lifecycle
+                .tooltips_mut()
+                .cut_waiting
+                .remove(&target);
+        }
     }
 
     /// The hovered nodes whose tooltip shows or waits out its delay.
@@ -1619,10 +1873,11 @@ impl AppContext {
         self.world
             .hovered_nodes()
             .filter(|target| {
-                table
-                    .tooltips
-                    .get(target)
-                    .is_some_and(|tooltip| tooltip.open || tooltip.show_at.is_some())
+                table.cut_waiting.contains_key(target)
+                    || table
+                        .tooltips
+                        .get(target)
+                        .is_some_and(|tooltip| tooltip.open || tooltip.show_at.is_some())
             })
             .collect()
     }
@@ -1796,6 +2051,21 @@ impl AppContext {
     }
 
     pub(super) fn open_tooltip(&mut self, target: StableNodeId) -> Result<bool, FrameworkError> {
+        if self
+            .component_lifecycle
+            .tooltips_mut()
+            .cut_waiting
+            .remove(&target)
+            .is_some()
+        {
+            let Some(told) = self.with_cut_text(target, None) else {
+                return Ok(false);
+            };
+            if !self.world.is_overlay_reachable(target) || self.triggers_open_surface(target) {
+                return Ok(false);
+            }
+            self.mount_tooltip(target, told, true)?;
+        }
         let Some(lifecycle) = self
             .component_lifecycle
             .tooltips()
@@ -1819,6 +2089,11 @@ impl AppContext {
         // opened does not take that back.
         if !lifecycle.pinned && self.triggers_open_surface(target) {
             return Ok(false);
+        }
+        if self.world.tells_cut_text(target)
+            && let Some(told) = self.with_cut_text(target, self.tooltip_configuration(target))
+        {
+            self.say_in_tooltip(lifecycle.overlay, told)?;
         }
         self.position_tooltip(target, lifecycle.overlay)?;
         if let Some(lifecycle) = self
@@ -2353,8 +2628,11 @@ impl AppContext {
         let document = self.world.document_of(target)?;
         self.component_lifecycle.pointer_positions.iter().find_map(
             |(&(owner, pointer_id), &position)| {
-                (owner == document && self.world.pointer_hover(owner, pointer_id) == Some(target))
-                    .then_some(position)
+                let on = self.world.pointer_hover(owner, pointer_id) == Some(target)
+                    || self.component_lifecycle.tooltips().is_some_and(|table| {
+                        table.tip_hover.get(&(owner, pointer_id)) == Some(&target)
+                    });
+                (owner == document && on).then_some(position)
             },
         )
     }
@@ -2417,19 +2695,26 @@ impl AppContext {
         let height = (metrics.height + padding_y * 2.0 + 2.0).max(0.0);
         let padding = config.viewport_padding.max(0.0);
         // A pinned tooltip holds still by its target as the pointer moves on.
-        let cursor = (!self.tooltip_pinned(target))
+        let pinned = self.tooltip_pinned(target);
+        let pointer = (!pinned)
             .then(|| self.pointer_location_on(target))
-            .flatten()
-            .unwrap_or((
-                anchor.x + anchor.width / 2.0,
-                anchor.y + anchor.height / 2.0,
-            ));
+            .flatten();
+        // One the focus asked for has no pointer to follow: it stands over
+        // its target, off the text it repeats.
+        let placement = match config.placement {
+            TooltipPlacement::FollowCursor if pointer.is_none() && !pinned => TooltipPlacement::Top,
+            placement => placement,
+        };
+        let cursor = pointer.unwrap_or((
+            anchor.x + anchor.width / 2.0,
+            anchor.y + anchor.height / 2.0,
+        ));
         // The shared anchored placement, in the viewport less its padding. A
         // tip that follows the pointer hangs from the pointer as a point; one
         // beside its target narrows to the side it takes, as a list does.
         use crate::popover::AnchorOverflow;
         use nana_ui_core::{PopoverAlignment, PopoverPlacement};
-        let (anchor, side, alignment, overflow) = match config.placement {
+        let (anchor, side, alignment, overflow) = match placement {
             TooltipPlacement::FollowCursor => (
                 crate::LayoutBox::point(cursor.0, cursor.1),
                 PopoverPlacement::Top,
@@ -2481,7 +2766,7 @@ impl AppContext {
         // A viewport too short to hold the tip above or below the pointer
         // (a toolbar-high window) clamps it onto the pointer. Stand it beside
         // the pointer instead, on the side with room.
-        if config.placement == TooltipPlacement::FollowCursor
+        if placement == TooltipPlacement::FollowCursor
             && (x..=x + width).contains(&cursor.0)
             && (y..=y + height).contains(&cursor.1)
         {
@@ -2506,6 +2791,14 @@ impl AppContext {
 
 /// The tag of the node a [`ListItem`] hangs its tooltip under.
 pub(crate) const TOOLTIP_ANCHOR_TAG: &str = "tooltip-anchor";
+
+/// How a tooltip the application did not ask for shows.
+fn unasked_tooltip_config() -> TooltipConfig {
+    TooltipConfig {
+        delay_ms: 350,
+        ..TooltipConfig::default()
+    }
+}
 
 /// Out of the row's flow and boxless: the tooltip places itself in the
 /// viewport.

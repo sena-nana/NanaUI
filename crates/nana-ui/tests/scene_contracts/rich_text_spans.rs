@@ -674,6 +674,53 @@ fn a_styled_label_takes_room_and_paints_its_pill_and_picture() {
     );
 }
 
+/// A reference set as the text around it: no pill, a line under exactly its
+/// text, and the same width the words would take typed.
+#[test]
+fn an_inline_label_reads_as_text_and_draws_its_underline() {
+    let ink = [0.1, 0.3, 0.8, 1.0];
+    let line = |style| {
+        RichText::builder()
+            .plain("hi ")
+            .object(nana_ui_core::RichObject::label(6, "奈奈", style))
+            .plain(" ok")
+            .build()
+    };
+    let plain = nana_ui_core::RichLabelStyle::inline(ink);
+    let mut runtime = document(label_layout(), RichText::new("hi 奈奈 ok"));
+    let mut shaper = NanaTextEngineShaper::new(engine());
+    settle(&mut runtime, &mut shaper);
+    let typed = runtime.context().world().text_metrics(id(LABEL)).unwrap();
+
+    set_rich(&mut runtime, line(plain.clone()));
+    settle(&mut runtime, &mut shaper);
+    let named = runtime.context().world().text_metrics(id(LABEL)).unwrap();
+    assert!((named.width - typed.width).abs() < 1.0);
+    assert!((named.height - typed.height).abs() < 1.0);
+    assert!(object_quads(&runtime).is_empty(), "no pill to draw");
+
+    set_rich(
+        &mut runtime,
+        line(nana_ui_core::RichLabelStyle {
+            underline: Some(ink),
+            ..plain
+        }),
+    );
+    settle(&mut runtime, &mut shaper);
+    let lines: Vec<_> = runtime
+        .scene()
+        .primitives()
+        .filter(|primitive| primitive.node == id(LABEL))
+        .filter(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Quad { .. }))
+        .map(|primitive| primitive.bounds)
+        .collect();
+    let [underline] = lines.as_slice() else {
+        panic!("one line: {lines:?}");
+    };
+    assert!(underline.height >= 1.0 && underline.height < 4.0);
+    assert!((underline.width - 32.0).abs() < 1.0, "{underline:?}");
+}
+
 const YELLOW: PaintColor = PaintColor::srgb([1.0, 0.9, 0.2, 1.0]);
 const MARKED: &str = "a highlighted run long enough to cross onto the next line of this label";
 const BEFORE_MARKED: &str = "Plain words before ";

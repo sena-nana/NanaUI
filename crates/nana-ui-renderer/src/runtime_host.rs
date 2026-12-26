@@ -75,7 +75,7 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
         gpu: GpuContext,
         presentation: crate::ResolvedWindowPresentation,
         composition_work: crate::CompositionWork,
-        dispatch: Arc<dyn Fn(Message) + Send + Sync>,
+        dispatch: Arc<dyn Fn(WindowId, Message) + Send + Sync>,
         tasks: TaskPool<Message>,
         system_appearance: Option<SystemAppearance>,
         startup: crate::StartupHandle,
@@ -294,10 +294,14 @@ impl<Message: Send + 'static> RuntimeProgramContext<Message> {
         self.presentation.alpha_mode()
     }
 
+    /// Queue `message` for the program's `update` in the context of this
+    /// window, as [`HeadlessProgramContext::dispatch`] documents.
     pub fn dispatch(&self, message: Message) {
         self.base.dispatch(message);
     }
 
+    /// Run `task` on the host's workers and deliver its message to this
+    /// window, as [`HeadlessProgramContext::run_task`] documents.
     pub fn run_task(&self, task: Task<Message>) -> Result<(), RuntimeTaskError> {
         self.base.run_task(task)
     }
@@ -391,6 +395,31 @@ pub trait RuntimeProgram: Sized + 'static {
         _context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
         RuntimeProgramUpdate::present(WindowId::PRIMARY)
+    }
+
+    /// Whether the program takes part when the system asks the application
+    /// to quit. While it does not, the system quits the application as it
+    /// would without NanaUI, and the two hooks below are never called.
+    fn handles_quit(&self) -> bool {
+        false
+    }
+
+    /// The system asks the application to quit. Start whatever has to happen
+    /// first; [`Self::quit_reply`] is read right after. A second request can
+    /// come before the first is settled, with another reason.
+    fn quit_requested(
+        &mut self,
+        _reason: nana_ui_platform::QuitReason,
+        _context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        RuntimeProgramUpdate::default()
+    }
+
+    /// Where the program stands on the open request. Read after
+    /// [`Self::quit_requested`] and after every host turn until the program
+    /// exits or answers something other than `Later`.
+    fn quit_reply(&self) -> nana_ui_platform::QuitReply {
+        nana_ui_platform::QuitReply::Proceed
     }
 
     fn initialize(

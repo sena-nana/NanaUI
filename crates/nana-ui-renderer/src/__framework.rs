@@ -445,7 +445,7 @@ pub fn new_program_context<Message: Send + 'static>(
     gpu: GpuContext,
     presentation: crate::ResolvedWindowPresentation,
     composition_work: crate::CompositionWork,
-    dispatch: Arc<dyn Fn(Message) + Send + Sync>,
+    dispatch: Arc<dyn Fn(WindowId, Message) + Send + Sync>,
     tasks: TaskPool<Message>,
     system_appearance: Option<SystemAppearance>,
     startup: crate::StartupHandle,

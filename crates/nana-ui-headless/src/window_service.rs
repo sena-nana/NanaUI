@@ -685,6 +685,19 @@ impl WindowHandle {
         }))
     }
 
+    /// Have this window opened at `bounds` next time, not where it stands,
+    /// while it takes another frame for a while; `None` ends that. See
+    /// `WindowCommand::SetRememberedBounds`.
+    pub fn set_remembered_bounds(
+        &self,
+        bounds: Option<nana_ui_platform::RememberedBounds>,
+    ) -> WindowRequest<()> {
+        self.control(Control::Command(WindowCommand::SetRememberedBounds {
+            id: self.id,
+            bounds,
+        }))
+    }
+
     /// Re-anchor this popup window, or release it with `None`; see
     /// `WindowDescriptor::popup`. The host places it at once and reports the
     /// outcome as `WindowEvent::PopupPlaced`. To change the size an anchored

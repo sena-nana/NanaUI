@@ -41,6 +41,10 @@ pub(super) const RICH_EDITOR_SELECTION_BASE: usize = 1 << 16;
 /// over a selection), from this index on.
 pub(crate) const RICH_TAG_BASE: usize = 1 << 17;
 
+/// The lines under rich text labels, over their tag backgrounds. The bits
+/// below [`RICH_TAG_BASE`] are the object's index in both.
+pub(crate) const RICH_TAG_UNDERLINE_BASE: usize = 1 << 18;
+
 /// The surface of an open triggered menu (Popover, ActionMenu, HoverCard).
 /// It is the trigger's primitive, but it wraps content Runtime lays out
 /// viewport-fixed above the page, so it paints the way that content does: in

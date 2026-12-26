@@ -179,8 +179,8 @@ impl StartupCoordinator {
 /// What `run_runtime_with` hands the event loop before it has a window.
 pub(super) struct LoadingStartup<Message> {
     pub(super) proxy: EventLoopProxy,
-    pub(super) message_tx: std::sync::mpsc::Sender<Message>,
-    pub(super) message_rx: Receiver<Message>,
+    pub(super) message_tx: std::sync::mpsc::Sender<(WindowId, Message)>,
+    pub(super) message_rx: Receiver<(WindowId, Message)>,
     pub(super) settings: WindowDescriptor,
     pub(super) startup_failure: Arc<Mutex<Option<String>>>,
     pub(super) options: StartupOptions,

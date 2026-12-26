@@ -504,15 +504,23 @@ mod tests {
         settings.persist_key = Some("main".into());
         let store = ViewStateStore::new(lane.clone(), RestorationPath::root());
 
-        persist_live_window_geometry(&store, &settings, &storm_geometry(0), false, false).unwrap();
+        persist_live_window_geometry(&store, &settings, &storm_geometry(0), None, false, false)
+            .unwrap();
         let flushing = Arc::clone(&lane);
         let waiter = std::thread::spawn(move || flushing.flush_timeout(Duration::from_secs(2)));
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
         let started = Instant::now();
         for step in 1..=64 {
-            persist_live_window_geometry(&store, &settings, &storm_geometry(step), false, false)
-                .unwrap();
+            persist_live_window_geometry(
+                &store,
+                &settings,
+                &storm_geometry(step),
+                None,
+                false,
+                false,
+            )
+            .unwrap();
         }
         assert!(
             started.elapsed() < Duration::from_millis(200),

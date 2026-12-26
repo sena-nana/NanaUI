@@ -804,6 +804,15 @@ fn size_limit_commands_route_to_open_windows_only() {
         route_window_command(&content_min(WindowId::PRIMARY), &[WindowId::PRIMARY]),
         RoutedWindowCommand::SetMinContentSize(WindowId::PRIMARY)
     );
+    let remembered = |id| WindowCommand::SetRememberedBounds { id, bounds: None };
+    assert_eq!(
+        route_window_command(&remembered(WindowId::PRIMARY), &[WindowId::PRIMARY]),
+        RoutedWindowCommand::SetRememberedBounds(WindowId::PRIMARY)
+    );
+    assert_eq!(
+        route_window_command(&remembered(WindowId(4)), &[WindowId::PRIMARY]),
+        RoutedWindowCommand::Ignore
+    );
     assert_eq!(
         route_window_command(&content_min(WindowId(4)), &[WindowId::PRIMARY]),
         RoutedWindowCommand::Ignore

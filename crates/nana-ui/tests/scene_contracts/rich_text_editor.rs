@@ -390,6 +390,55 @@ fn an_empty_focused_editor_draws_its_caret_and_anchors_the_ime() {
     assert_eq!(editor_value(&runtime, editor).text(), "");
 }
 
+/// An application hangs a mention menu on the caret: what it reads is where
+/// the caret is drawn, on whichever line that is.
+#[test]
+fn the_cursor_area_is_the_drawn_caret() {
+    let (mut runtime, _, editor) = document(dialogue());
+    let mut shaper = NanaTextEngineShaper::new(engine());
+    settle(&mut runtime, &mut shaper);
+    let mut input = HeadlessInput::bind(runtime.context_mut(), document_id());
+    focus(&mut runtime, &mut input, editor);
+    // The scene draws a node's own quads from its corner.
+    let origin = runtime
+        .context()
+        .world()
+        .layout_box(editor.stable_id())
+        .unwrap();
+    assert!(origin.y > 0.0, "below the display");
+    let mut tops = Vec::new();
+    for offset in [0, dialogue().text().len()] {
+        RichTextEditor::edit(
+            runtime.context_mut(),
+            editor,
+            RichEditCommand::Select(offset..offset),
+        )
+        .unwrap();
+        settle(&mut runtime, &mut shaper);
+        let area = runtime
+            .context()
+            .focused_text_cursor_area(document_id())
+            .expect("a focused editor has a caret");
+        let quads: Vec<_> = runtime
+            .scene()
+            .primitives()
+            .filter(|primitive| primitive.node == editor.stable_id())
+            .filter(|primitive| matches!(primitive.kind, ScenePrimitiveKind::Quad { .. }))
+            .map(|primitive| primitive.bounds)
+            .collect();
+        assert!(
+            quads
+                .iter()
+                .any(|quad| (origin.x + quad.x - area.x).abs() < 1.0
+                    && (origin.y + quad.y - area.y).abs() < 1.0
+                    && (quad.height - area.height).abs() < 1.0),
+            "no caret at {area:?}: {quads:?}"
+        );
+        tops.push(area.y);
+    }
+    assert!(tops[1] > tops[0], "the end is on a later line: {tops:?}");
+}
+
 #[test]
 fn the_caret_blinks_in_the_scene_without_text_work() {
     let (mut runtime, _, editor) = document(RichText::new("blink"));

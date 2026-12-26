@@ -326,6 +326,7 @@ impl UiWorld {
             .and_then(|index| index.entries.get_mut(&id))
         {
             indexed.entry.hittable = false;
+            indexed.entry.tip = false;
             indexed.entry.menu = None;
         }
     }

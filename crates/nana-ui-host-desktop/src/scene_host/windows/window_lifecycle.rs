@@ -536,6 +536,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if self.window_contexts.is_empty() && !self.embedded {
             self.close_launches();
             event_loop.exit();
+            self.quit.left();
         }
     }
     pub(in crate::scene_host) fn focus_window(&self, mut id: WindowId) {

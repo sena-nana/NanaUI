@@ -979,10 +979,10 @@ impl crate::WidgetVisual for crate::TextInputVisual {
         next: Option<&crate::WidgetVisualHandle>,
     ) -> crate::VisualReplace {
         let _ = (world, id);
-        let folds_changed = next
-            .and_then(|next| next.downcast_ref::<Self>())
-            .is_none_or(|next| self.folds != next.folds);
+        let next = next.and_then(|next| next.downcast_ref::<Self>());
+        let folds_changed = next.is_none_or(|next| self.folds != next.folds);
         crate::VisualReplace {
+            accessibility: next.is_some_and(|next| self.secure != next.secure),
             after: folds_changed.then_some(crate::UiWorld::reconcile_text_folds_from_visual),
             ..crate::VisualReplace::NONE
         }

@@ -233,7 +233,7 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
             geometry,
         });
         for message in startup_messages {
-            host.process_message(message);
+            host.process_message(WindowId::PRIMARY, message);
         }
         Ok(host)
     }
@@ -387,12 +387,13 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
         report
     }
 
-    /// The context the program sees for `id`, for calling a hook directly.
+    /// The context the program sees for `id`, for calling a hook directly or
+    /// dispatching a message from that window. A window that is not open has a
+    /// default geometry and no tag, as natively.
     pub fn context_for(&self, id: WindowId) -> HeadlessProgramContext<P::Message> {
         let window = self
             .windows
             .get(&id)
-            .or_else(|| self.windows.get(&WindowId::PRIMARY))
             .map(|state| state.window.clone())
             .unwrap_or(HeadlessWindow {
                 geometry: WindowGeometry::default(),
@@ -490,14 +491,18 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
         std::mem::take(&mut self.report)
     }
 
-    /// Deliver `message` as if a task or another thread had dispatched it.
+    /// Deliver `message` as if a task or another thread had dispatched it
+    /// from the primary window's context. It is applied on the next
+    /// [`Self::turn`]. For another window, dispatch from
+    /// [`Self::context_for`] it.
     pub fn dispatch(&self, message: P::Message) {
-        (self.driver.dispatch)(message);
+        (self.driver.dispatch)(WindowId::PRIMARY, message);
     }
 
-    /// Apply `message` now, as the host applies a dispatched one.
+    /// Apply `message` now, as the host applies one dispatched from the
+    /// primary window's context.
     pub fn update(&mut self, message: P::Message) {
-        self.process_message(message);
+        self.process_message(WindowId::PRIMARY, message);
     }
 
     fn update_did_work(update: &RuntimeProgramUpdate) -> bool {
@@ -760,17 +765,21 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
         self.counted(update)
     }
 
-    fn process_message(&mut self, message: P::Message) {
-        self.driver.bind_after_present.insert(WindowId::PRIMARY);
-        let update = self.apply_message(WindowId::PRIMARY, message);
+    /// Apply `message` in the context of `id`, the window whose context sent
+    /// it, open or closed since, as the Scene host does.
+    fn process_message(&mut self, id: WindowId, message: P::Message) {
+        if self.windows.contains_key(&id) {
+            self.driver.bind_after_present.insert(id);
+        }
+        let update = self.apply_message(id, message);
         self.apply_update(update);
     }
 
     fn drain_messages(&mut self) -> bool {
         let messages = self.driver.drain_messages();
         let drained = !messages.is_empty();
-        for message in messages {
-            self.process_message(message);
+        for (window, message) in messages {
+            self.process_message(window, message);
         }
         drained
     }
@@ -1199,7 +1208,7 @@ pub fn headless_geometry(logical_size: (f32, f32), scale_factor: f32) -> WindowG
 fn build_context<M: Send + 'static>(
     id: WindowId,
     window: &HeadlessWindow,
-    dispatch: &Arc<dyn Fn(M) + Send + Sync>,
+    dispatch: &Arc<dyn Fn(WindowId, M) + Send + Sync>,
     tasks: &TaskPool<M>,
     startup: &StartupHandle,
     store: &SharedStore,

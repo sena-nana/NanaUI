@@ -557,10 +557,10 @@ impl crate::WidgetVisual for SegmentedControlVisual {
                 ..Default::default()
             });
         }
-        // Slots paint in order: a track drawn here goes under its dividers.
-        let mut slot = 1;
+        // Slots paint in order: a track drawn here goes under its dividers,
+        // which count up from past the node text's own slot.
+        const FIRST_DIVIDER_SLOT: u64 = crate::NODE_TEXT_SLOT + 1;
         if redrawn || border.is_some() {
-            slot = 2;
             out.push(
                 1,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
@@ -606,7 +606,7 @@ impl crate::WidgetVisual for SegmentedControlVisual {
             let height = (a.height.min(b.height) * recipe.divider_extent).max(1.0);
             let y = a.y + (a.height - height) * 0.5;
             out.push(
-                index as u64 + slot,
+                FIRST_DIVIDER_SLOT + index as u64,
                 crate::WidgetPaintOp::Quad(crate::WidgetQuad {
                     rect: crate::LayoutBox {
                         x,

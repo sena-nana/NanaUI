@@ -190,6 +190,15 @@ pub mod runtime {
         Severity::Warn,
         &[F::u64("breakpoints")],
     );
+    /// An element was given more conditional classes than one can have; the
+    /// one that came last never applies. The message names where it was given.
+    pub static VIEW_CONDITIONAL_CLASS_DROPPED: EventDescriptor = EventDescriptor::new(
+        D,
+        9,
+        "runtime.view.conditional_class_dropped",
+        Severity::Error,
+        &[F::u64("limit")],
+    );
     /// A snippet regex transform was invoked without the `snippet-transforms`
     /// feature enabled; placeholder value passed through unchanged.
     pub static SNIPPET_TRANSFORM_UNAVAILABLE: EventDescriptor = EventDescriptor::new(
@@ -902,6 +911,11 @@ pub mod host {
         Severity::Warn,
         &[],
     );
+    /// Fault: the program handles quit requests and the system cannot hand
+    /// them to it, so it ends the application without asking. The message
+    /// carries the reason.
+    pub static QUIT_REQUESTS_UNAVAILABLE: EventDescriptor =
+        EventDescriptor::new(D, 10, "host.quit_requests_unavailable", Severity::Warn, &[]);
 }
 
 pub mod persistence {
@@ -1112,6 +1126,7 @@ mod tests {
             &runtime::REACTIVE_STATIC_DEPS_MISMATCH,
             &runtime::VIEW_ERROR_UNHANDLED,
             &runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
+            &runtime::VIEW_CONDITIONAL_CLASS_DROPPED,
             &runtime::SNIPPET_TRANSFORM_UNAVAILABLE,
             &text::ATLAS_PAGE_OPENED,
             &text::ATLAS_BUDGET_EXHAUSTED,
@@ -1156,6 +1171,7 @@ mod tests {
             &host::STARTUP_FAILED,
             &host::SPLASH_LOGO_FAILED,
             &host::TASK_PANICKED,
+            &host::QUIT_REQUESTS_UNAVAILABLE,
             &persistence::FAILURE,
             &persistence::FLUSH_TIMED_OUT,
             &diagnostics::PANIC,

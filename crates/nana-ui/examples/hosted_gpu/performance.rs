@@ -118,7 +118,7 @@ impl StartupProbe {
         let p99 = percentile(0.99);
         let budget = 1000.0 / 120.0;
         let overdue = sorted.iter().filter(|interval| **interval > budget).count();
-        let ratio = (!sorted.is_empty()).then(|| overdue as f64 / sorted.len() as f64);
+        let ratio = (!sorted.is_empty()).then_some(overdue as f64 / sorted.len() as f64);
         let cadence_hz = if sample_seconds > 0.0 {
             sorted.len() as f64 / sample_seconds
         } else {

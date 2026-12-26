@@ -3441,6 +3441,34 @@ fn scroll_into_view_reports_a_missing_target() {
     ));
 }
 
+/// Of a node that layout has not seen yet, once it has.
+#[test]
+fn revealing_a_node_scrolls_whatever_it_is_in_and_waits_for_its_layout() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let scroll = overflowing_scroll_view(
+        &mut context,
+        document,
+        nana_ui_core::ScrollbarVisibility::Always,
+    );
+    let mut style = NodeStyle::default();
+    Arc::make_mut(&mut style.layout).height = Some(LengthSpec::Px(40.0));
+    let added = Text::new("Row 5").style(style);
+    let added = context.create_component(document, added).unwrap();
+    context.append_child(scroll, added).unwrap();
+    let rows = context.world.node(scroll.id).unwrap().children;
+    let at = |context: &AppContext| context.world.scroll_offset(scroll.id).unwrap().y;
+    context.reveal_node(rows[5]).unwrap();
+    assert_eq!(at(&context), 0.0);
+    let viewport = crate::LayoutViewport::new(200.0, 120.0);
+    context.layout_document(document, viewport).unwrap();
+    assert_eq!(at(&context), 120.0);
+    context.reveal_node(rows[0]).unwrap();
+    assert_eq!(at(&context), 0.0);
+    context.reveal_node(rows[1]).unwrap();
+    assert_eq!(at(&context), 0.0, "it shows already");
+}
+
 #[test]
 fn assemble_confirm_dialog_builds_both_actions_and_routes_confirm_intent() {
     let mut context = AppContext::new();

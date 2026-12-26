@@ -1934,6 +1934,9 @@ impl BinHash for RichLabelStyle {
         self.radius_px.bin_hash(h);
         self.icon.bin_hash(h);
         self.icon_round.bin_hash(h);
+        self.padding_em.bin_hash(h);
+        self.gap_em.bin_hash(h);
+        self.underline.bin_hash(h);
     }
 }
 
