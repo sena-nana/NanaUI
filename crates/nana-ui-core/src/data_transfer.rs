@@ -885,7 +885,10 @@ pub fn path_to_file_uri(path: &Path) -> String {
     out
 }
 
-/// Parse a `file://` URI into a [`PathBuf`] without touching disk.
+/// Parse a `file://` URI into a [`PathBuf`] without touching disk or network.
+///
+/// A URI that names another host is a path on Windows only, where
+/// `file://host/share/a.png` becomes `\\host\share\a.png`; elsewhere it is `None`.
 pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let path_part = if let Some(after_local) = rest.strip_prefix("localhost/") {
@@ -893,6 +896,9 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     } else if rest.starts_with('/') {
         rest.to_owned()
     } else {
+        #[cfg(windows)]
+        return unc_path(rest).map(PathBuf::from);
+        #[cfg(not(windows))]
         return None;
     };
     let decoded = percent_decode_utf8(&path_part)?;
@@ -910,6 +916,24 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
         }
     };
     Some(PathBuf::from(decoded))
+}
+
+/// The Win32 spelling of `host/share/...`, the part of a `file://` URI after
+/// the slashes. Only names a server and its share can have are taken, so no
+/// URI spells a device path such as `\\.\pipe`.
+#[cfg(any(windows, test))]
+fn unc_path(rest: &str) -> Option<String> {
+    let (host, path) = rest.split_once('/')?;
+    let host = percent_decode_utf8(host)?;
+    let path = percent_decode_utf8(path)?.replace('/', "\\");
+    let is_host = host.contains(char::is_alphanumeric)
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let share = path.split('\\').next()?;
+    let is_share = !matches!(share, "" | "." | "..")
+        && !share.contains(|c: char| c.is_control() || r#"<>:"|?*"#.contains(c));
+    (is_host && is_share).then(|| format!(r"\\{host}\{path}"))
 }
 
 fn hex_upper(nibble: u8) -> char {
@@ -955,6 +979,49 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+
+    #[test]
+    fn a_file_uri_naming_a_host_is_a_share_in_win32_spelling() {
+        for (rest, path) in [
+            ("nas/share/a%20b/c.png", r"\\nas\share\a b\c.png"),
+            (
+                "nas-1.home/%E7%B4%A0%E6%9D%90/%E5%9B%BE.png",
+                r"\\nas-1.home\素材\图.png",
+            ),
+            ("%E4%B8%BB%E6%9C%BA/share", r"\\主机\share"),
+        ] {
+            assert_eq!(unc_path(rest).as_deref(), Some(path));
+        }
+        for rest in [
+            "nas",
+            "nas/",
+            "nas//a.png",
+            "nas/../a.png",
+            "nas/C:/a.png",
+            "./pipe/a",
+            "%3F/C:/a",
+            "me@nas/share/a.png",
+            "nas:80/share/a.png",
+            "a%5Cb/share/a.png",
+            "nas/%FF/a.png",
+        ] {
+            assert_eq!(unc_path(rest), None, "{rest}");
+        }
+
+        let shared = file_uri_to_path("file://nas/share/a.png");
+        let expected = cfg!(windows).then(|| PathBuf::from(r"\\nas\share\a.png"));
+        assert_eq!(shared, expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_path_survives_its_uri() {
+        let path = Path::new(r"\\nas\素材\a b.png");
+        assert_eq!(
+            file_uri_to_path(&path_to_file_uri(path)).as_deref(),
+            Some(path)
+        );
+    }
 
     #[test]
     fn mime_parsing_canonicalizes_well_known_and_rejects_invalid_or_handles() {

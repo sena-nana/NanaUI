@@ -252,6 +252,14 @@ impl WinitInputAdapter {
                     if paths.is_empty() && (!uris.is_empty() || has_other_content) {
                         self.continue_as_data(id, serial, &uris)
                     } else {
+                        let skipped = uris.len() - paths.len();
+                        if skipped > 0 {
+                            nana_diagnostics::event!(
+                                nana_diagnostics::framework::window::DRAG_URIS_SKIPPED,
+                                skipped = skipped as u64,
+                                files = paths.len() as u64
+                            );
+                        }
                         self.data_drag.reset();
                         let modifiers = self.drag_modifiers();
                         payloads(
@@ -582,6 +590,26 @@ mod tests {
         let drop = window.release();
         assert_eq!(file_kinds(&drop), [FileDragKind::Drop]);
         assert_eq!(source.requests(), [URIS], "nothing else is asked for");
+    }
+
+    #[test]
+    fn files_on_a_share_drop_with_the_local_ones_where_they_have_a_path() {
+        let source = Source::offering(&[URIS]);
+        let mut window = Window::new(&source, Some(&[]));
+        window.enter();
+        window.send(source.answer(
+            URIS,
+            Ok("file:///tmp/a.png\nfile://nas/%E7%B4%A0%E6%9D%90/b.png"),
+        ));
+        let drop = window.release();
+        let [InputPayload::FileDrag(drop)] = &drop[..] else {
+            panic!("files, not links: {drop:?}");
+        };
+        let mut expected = vec![std::path::PathBuf::from("/tmp/a.png")];
+        if cfg!(windows) {
+            expected.push(r"\\nas\素材\b.png".into());
+        }
+        assert_eq!(drop.paths, expected);
     }
 
     #[test]

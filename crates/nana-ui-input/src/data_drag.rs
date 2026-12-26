@@ -112,14 +112,21 @@ impl<T: Copy + Eq, S: Copy + Eq> DataDragTracker<T, S> {
             .map(|(_, format, _)| format)
     }
 
-    /// Store content the host has without a request of its own.
+    /// Store content the host has without a request of its own. Over the
+    /// transfer's limit, the drop goes on without this format.
     pub fn store(&mut self, format: DataFormat, bytes: Vec<u8>) {
         if !self.offered.contains(&format) {
             self.offered.push(format.clone());
             self.offer = offer_of(&self.offered);
         }
-        // Over the transfer's limit: the drop goes on without this format.
-        let _ = self.arrived.set_bytes(format, bytes);
+        let size = bytes.len();
+        if self.arrived.set_bytes(format, bytes).is_err() {
+            nana_diagnostics::event!(
+                nana_diagnostics::framework::runtime::DRAG_CONTENT_TOO_LARGE,
+                bytes = size as u64,
+                max_bytes = self.arrived.max_bytes() as u64
+            );
+        }
     }
 
     /// `format` turned out to hold nothing.

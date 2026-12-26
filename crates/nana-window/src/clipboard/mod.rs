@@ -485,6 +485,21 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn hdrop_paths_include_files_on_a_share() {
+        let uris = [
+            "file:///C:/a.png",
+            "file://nas/share/%E5%9B%BE.png",
+            "file://nas/",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            win32_paths_from_uris(&uris),
+            [r"C:\a.png", r"\\nas\share\图.png"]
+        );
+    }
+
     #[test]
     fn hdrop_is_a_wide_dropfiles_ending_in_two_nuls() {
         let paths = [r"C:\a.png".to_owned(), r"D:\图".to_owned()];
