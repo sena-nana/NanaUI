@@ -164,6 +164,7 @@ struct WindowContext {
     drawable_geometry: WindowGeometry,
     content_zoom: f32,
     maximum_size: Option<(f64, f64)>,
+    remembered_bounds: Option<nana_ui_platform::RememberedBounds>,
     input: WinitInputAdapter,
     input_source: WindowInputSource,
     presentation: ResolvedWindowPresentation,

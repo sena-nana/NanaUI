@@ -176,6 +176,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             ),
             &host.settings,
             &host.geometry,
+            host.remembered_bounds,
             fullscreen,
             minimized,
         );

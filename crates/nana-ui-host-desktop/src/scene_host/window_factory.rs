@@ -219,6 +219,7 @@ impl WindowSessionBuilder {
             drawable_geometry: self.geometry,
             content_zoom: 1.0,
             maximum_size: None,
+            remembered_bounds: None,
             input: WinitInputAdapter::default(),
             input_source: WindowInputSource::new(
                 nana_ui_platform::InputSourceId(self.id.0),

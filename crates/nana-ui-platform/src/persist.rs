@@ -1032,12 +1032,14 @@ fn looks_iconic(geometry: &crate::WindowGeometry) -> bool {
     }
 }
 
-/// Record live geometry. Fullscreen and minimized frames are skipped so a
-/// later restore does not reopen covering a display or at a minimized origin.
+/// Record live geometry, or `remembered` in its place for a window that
+/// stands elsewhere for a while. Fullscreen and minimized frames are skipped so
+/// a later restore does not reopen covering a display or at a minimized origin.
 pub fn persist_live_window_geometry(
     store: &ViewStateStore,
     settings: &crate::WindowDescriptor,
     geometry: &crate::WindowGeometry,
+    remembered: Option<crate::RememberedBounds>,
     fullscreen: bool,
     minimized: bool,
 ) -> Result<(), StoreError> {
@@ -1049,13 +1051,15 @@ pub fn persist_live_window_geometry(
     }
     let mut persisted = PersistedWindowGeometry::load(store, key)?
         .unwrap_or_else(|| PersistedWindowGeometry::from_descriptor(settings));
-    if !geometry.maximized {
-        if let Some((x, y)) = geometry.logical_position {
+    // A maximized window keeps the frame it goes back to.
+    let live = (!geometry.maximized).then(|| crate::RememberedBounds::of(geometry));
+    if let Some(bounds) = remembered.or(live) {
+        if let Some((x, y)) = bounds.position {
             persisted.x = f64::from(x);
             persisted.y = f64::from(y);
         }
-        persisted.width = f64::from(geometry.logical_size.0);
-        persisted.height = f64::from(geometry.logical_size.1);
+        persisted.width = f64::from(bounds.size.0);
+        persisted.height = f64::from(bounds.size.1);
     }
     persisted.maximized = geometry.maximized;
     persisted.save(store, key)
@@ -1338,6 +1342,32 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_stands_elsewhere_for_a_while_is_remembered_where_it_was() {
+        let store = ViewStateStore::new(memory_store(), RestorationPath::root());
+        let mut settings = crate::WindowDescriptor::new("nana");
+        settings.persist_key = Some("tool".into());
+        let own = geometry(900.0, 50.0, 300.0, 600.0, false);
+        let widened = geometry(700.0, 50.0, 620.0, 600.0, false);
+        let kept = Some(crate::RememberedBounds::of(&own));
+        let stored = |live: &crate::WindowGeometry, remembered, minimized| {
+            persist_live_window_geometry(&store, &settings, live, remembered, false, minimized)
+                .unwrap();
+            let mut restored = crate::WindowDescriptor::new("nana");
+            restored.persist_key = Some("tool".into());
+            restore_window_geometry(&mut restored, &store);
+            (restored.initial_position, restored.initial_size)
+        };
+        let at_own = (Some((900.0, 50.0)), (300.0, 600.0));
+        assert_eq!(stored(&own, None, false), at_own);
+        assert_eq!(stored(&widened, kept, false), at_own);
+        assert_eq!(stored(&widened, kept, true), at_own);
+        assert_eq!(
+            stored(&widened, None, false),
+            (Some((700.0, 50.0)), (620.0, 600.0))
+        );
+    }
+
+    #[test]
     fn file_store_overwrites_existing_file() {
         let dir = unique_dir();
         {
@@ -1391,6 +1421,7 @@ mod tests {
             &store,
             &settings,
             &geometry(40.0, 50.0, 640.0, 480.0, false),
+            None,
             false,
             false,
         )
@@ -1412,6 +1443,7 @@ mod tests {
             &store,
             &settings,
             &geometry(10.0, 20.0, 800.0, 600.0, false),
+            None,
             false,
             false,
         )
@@ -1420,6 +1452,7 @@ mod tests {
             &store,
             &settings,
             &geometry(0.0, 0.0, 1920.0, 1080.0, false),
+            None,
             true,
             false,
         )
@@ -1441,6 +1474,7 @@ mod tests {
             &store,
             &settings,
             &geometry(10.0, 20.0, 800.0, 600.0, false),
+            None,
             false,
             false,
         )
@@ -1449,6 +1483,7 @@ mod tests {
             &store,
             &settings,
             &geometry(0.0, 0.0, 1920.0, 1080.0, true),
+            None,
             false,
             false,
         )
@@ -1491,6 +1526,7 @@ mod tests {
             &store,
             &settings,
             &geometry(10.0, 20.0, 800.0, 600.0, false),
+            None,
             false,
             false,
         )
@@ -1499,6 +1535,7 @@ mod tests {
             &store,
             &settings,
             &geometry(-32000.0, -32000.0, 160.0, 28.0, false),
+            None,
             false,
             true,
         )
@@ -1520,6 +1557,7 @@ mod tests {
             &store,
             &settings,
             &geometry(10.0, 20.0, 800.0, 600.0, false),
+            None,
             false,
             false,
         )
@@ -1528,6 +1566,7 @@ mod tests {
             &store,
             &settings,
             &geometry(-32000.0, -32000.0, 160.0, 28.0, false),
+            None,
             false,
             false,
         )

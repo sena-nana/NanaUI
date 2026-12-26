@@ -340,10 +340,10 @@ pub use nana_ui_platform::{
 pub use nana_ui_platform::{
     DisplayBounds, DisplayId, DisplayInfo, DisplayPlace, FullscreenMode, FullscreenRequest,
     HorizontalEdge, MousePassthroughMode, PopupAnchor, PopupAnchorRect, PopupDismissReason,
-    PopupLightDismiss, PopupPlacement, SidewaysResize, SpanResize, WindowChromeControlsInset,
-    WindowIcon, WindowIconError, WindowModeState, clear_registered_application_icon, desktop_scale,
-    effective_minimum_size, prefers_native_opaque_surface, reference_scale,
-    register_application_icon, resize_span,
+    PopupLightDismiss, PopupPlacement, RememberedBounds, SidewaysResize, SpanResize,
+    WindowChromeControlsInset, WindowIcon, WindowIconError, WindowModeState,
+    clear_registered_application_icon, desktop_scale, effective_minimum_size,
+    prefers_native_opaque_surface, reference_scale, register_application_icon, resize_span,
 };
 pub use nana_ui_platform::{
     HitTestBehavior, InputRegionOutcome, InputRegionRect, InputRegionSnapshot, NativeHitTestClass,

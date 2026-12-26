@@ -760,6 +760,17 @@ pub struct FloatingPaneGeometryMemory {
     /// The edge [`Self::enter_edit_width`] kept, which
     /// [`Self::exit_edit_width`] keeps too.
     pub edit_kept_edge: Option<HorizontalEdge>,
+    /// Where [`Self::enter_edit_width`] found the pane across the stage and
+    /// where it put it: widening is held inside the bounds, so the kept edge
+    /// alone does not tell where the pane stood.
+    pub edit_moved: Option<EditMove>,
+}
+
+/// A pane's `x` before it was widened, and its rect after.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditMove {
+    pub from: f32,
+    pub to: FloatingPaneRect,
 }
 
 impl FloatingPaneGeometryMemory {
@@ -790,7 +801,9 @@ impl FloatingPaneGeometryMemory {
     ) -> FloatingPaneRect {
         if self.pre_edit_width.is_none() {
             self.pre_edit_width = Some(current.width);
+            self.edit_moved = None;
         }
+        let from = self.unmoved_from().unwrap_or(current.x);
         let target = current.width.max(edit_width);
         let (next, kept) = resize_keeping_edge(
             current,
@@ -802,13 +815,46 @@ impl FloatingPaneGeometryMemory {
             insets,
         );
         self.edit_kept_edge = Some(kept);
+        self.edit_moved = Some(EditMove { from, to: next });
         self.rect = Some(next);
         next
     }
 
-    /// Restores the saved pre-edit width if active, never wider than
-    /// `current`, keeping the edge [`Self::enter_edit_width`] kept, so the
-    /// pane returns where it was even if widening took it across the center.
+    /// Where the pane stood across the stage before it was widened, while it
+    /// still stands where widening put it.
+    fn unmoved_from(&self) -> Option<f32> {
+        let (moved, rect) = self.edit_moved.zip(self.rect)?;
+        let same = |of: fn(FloatingPaneRect) -> f32| (of(rect) - of(moved.to)).abs() <= 0.5;
+        (same(|it| it.x) && same(|it| it.y) && same(|it| it.width)).then_some(moved.from)
+    }
+
+    /// `current` as narrow as it was before [`Self::enter_edit_width`], never
+    /// wider than it is: where it stood then, or, moved or resized since, along
+    /// the edge that was kept. `None` when it is not widened.
+    pub fn before_edit(&self, current: FloatingPaneRect) -> Option<FloatingPaneRect> {
+        let before = self.pre_edit_width?;
+        let width = before.min(current.width);
+        let x = match (self.unmoved_from(), self.edit_kept_edge) {
+            (Some(x), _) if width == before => x,
+            (_, Some(HorizontalEdge::Right)) => current.x + current.width - width,
+            _ => current.x,
+        };
+        Some(FloatingPaneRect {
+            x,
+            width,
+            ..current
+        })
+    }
+
+    /// Forgets the widening, leaving `rect` as it is.
+    pub fn end_edit(&mut self) {
+        self.pre_edit_width = None;
+        self.edit_kept_edge = None;
+        self.edit_moved = None;
+    }
+
+    /// Ends the widening: the pane takes [`Self::before_edit`]'s place, held
+    /// inside `bounds`.
     pub fn exit_edit_width(
         &mut self,
         current: FloatingPaneRect,
@@ -817,16 +863,17 @@ impl FloatingPaneGeometryMemory {
         max_size: Option<(f32, f32)>,
         insets: EnvelopeInsets,
     ) -> Option<FloatingPaneRect> {
-        let prev_width = self.pre_edit_width.take()?;
+        let before = self.before_edit(current)?;
         let (next, _) = resize_keeping_edge(
-            current,
-            prev_width.min(current.width),
+            before,
+            before.width,
             bounds,
-            self.edit_kept_edge.take(),
+            self.edit_kept_edge,
             min_size,
             max_size,
             insets,
         );
+        self.end_edit();
         self.rect = Some(next);
         Some(next)
     }
@@ -4518,5 +4565,41 @@ mod tests {
             .exit_edit_width(narrowed, bounds, (0.0, 0.0), None, insets)
             .unwrap();
         assert_eq!(restored.width, 250.0);
+    }
+
+    /// Too wide for the side it grows to, a pane is pushed back over its kept
+    /// edge; narrowed, it stands where it stood, unless it was moved since.
+    #[test]
+    fn a_pane_pushed_back_as_it_widened_returns_where_it_stood() {
+        let bounds = LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 700.0,
+        };
+        let (none, insets) = ((0.0, 0.0), EnvelopeInsets::default());
+        let initial = FloatingPaneRect::new(300.0, 80.0, 300.0, 420.0);
+        let mut mem = FloatingPaneGeometryMemory::default();
+        let widened = mem.enter_edit_width(initial, 800.0, bounds, none, None, insets);
+        assert_eq!((widened.x, widened.width), (200.0, 800.0));
+        // Wider still, it remembers the first place.
+        let widened = mem.enter_edit_width(widened, 900.0, bounds, none, None, insets);
+        assert_eq!((widened.x, widened.width), (100.0, 900.0));
+        assert_eq!(mem.before_edit(widened), Some(initial));
+        let restored = mem.exit_edit_width(widened, bounds, none, None, insets);
+        assert_eq!(restored, Some(initial));
+        assert_eq!((mem.edit_moved, mem.before_edit(initial)), (None, None));
+
+        let widened = mem.enter_edit_width(initial, 800.0, bounds, none, None, insets);
+        let moved = FloatingPaneRect {
+            x: 150.0,
+            ..widened
+        };
+        mem.record_drag(moved);
+        let restored = mem.exit_edit_width(moved, bounds, none, None, insets);
+        assert_eq!(
+            restored.map(|rect| (rect.x, rect.width)),
+            Some((150.0, 300.0))
+        );
     }
 }
