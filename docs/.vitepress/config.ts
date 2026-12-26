@@ -83,6 +83,8 @@ const EN: Record<string, string> = {
   "应用 API": "Application API",
   "应用与作者面": "Application and authoring",
   "开发期热重载": "Hot reload in development",
+  "TypeScript 脚本（原型）": "TypeScript scripts (prototype)",
+  "TypeScript 脚本：能写什么": "TypeScript scripts: what can be written",
   "开始": "Getting started",
   "异步": "Async",
   "快速开始": "Quick start",
@@ -441,6 +443,8 @@ const zhSidebar = {
         { text: "文本引擎", link: "/reference/text-engine" },
         { text: "诊断与应用路径", link: "/reference/diagnostics" },
         { text: "开发期热重载", link: "/reference/hot-reload" },
+        { text: "TypeScript 脚本（原型）", link: "/reference/ts-script" },
+        { text: "TypeScript 脚本：能写什么", link: "/reference/ts-script-templates" },
       ],
     },
     {

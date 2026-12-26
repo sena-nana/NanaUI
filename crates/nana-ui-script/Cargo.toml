@@ -1,0 +1,34 @@
+[package]
+name = "nana-ui-script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Prototype: .vue files with TypeScript scripts, run by QuickJS and shown as NanaUI controls"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+
+[lib]
+name = "nana_ui_script"
+path = "src/lib.rs"
+doctest = false
+
+[features]
+# Development only: apply edited styles while the application runs. It links
+# the CSS engine, which no shipped application may.
+dev = ["dep:nana-ui-view-codegen", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+nana-ui-core.workspace = true
+# The contract of `fetch`; the network stack is its `fetch` feature.
+nana-ui-platform.workspace = true
+nana-ui-runtime.workspace = true
+nana-ui-script-engine.workspace = true
+nana-ui-shell.workspace = true
+nana-ui-view-codegen = { workspace = true, optional = true }
+nana-ui-view-schema.workspace = true
+nana-ui-widgets.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }

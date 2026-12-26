@@ -1045,6 +1045,10 @@ pub struct Dynamic<K: 'static> {
 trait Branches<K>: Send {
     fn exists(&self, key: &K) -> bool;
     fn make(&self, key: &K) -> AnyView;
+    /// Whether a view shown before may be kept alive.
+    fn keeps(&self, _: &K) -> bool {
+        true
+    }
 }
 
 type Render<K> = Box<dyn Branches<K>>;
@@ -1058,6 +1062,26 @@ impl<K, V: IntoView, F: Fn(&K) -> V + Send> Branches<K> for DynamicRender<F> {
 
     fn make(&self, key: &K) -> AnyView {
         (self.0)(key).into_any()
+    }
+}
+
+/// See [`Dynamic::keep_alive_if`].
+struct KeptIf<K, P> {
+    render: Render<K>,
+    keeps: P,
+}
+
+impl<K, P: Fn(&K) -> bool + Send> Branches<K> for KeptIf<K, P> {
+    fn exists(&self, key: &K) -> bool {
+        self.render.exists(key)
+    }
+
+    fn make(&self, key: &K) -> AnyView {
+        self.render.make(key)
+    }
+
+    fn keeps(&self, key: &K) -> bool {
+        (self.keeps)(key)
     }
 }
 
@@ -1078,7 +1102,7 @@ where
     }
 }
 
-impl<K> Dynamic<K> {
+impl<K: 'static> Dynamic<K> {
     /// Keep the views of the keys shown before alive (Vue `<KeepAlive>`),
     /// at most [`Self::max`] of them.
     pub fn keep_alive(mut self) -> Self {
@@ -1091,6 +1115,18 @@ impl<K> Dynamic<K> {
     pub fn max(mut self, max: usize) -> Self {
         self.options.keep_alive = Some(max);
         self
+    }
+
+    /// [`Self::keep_alive`] for the keys `keeps` holds for (Vue
+    /// `<KeepAlive :include>`). It is asked whenever the key is read
+    /// again, also about the views kept by then; a key that reads what
+    /// `keeps` depends on drops them as soon as that changes.
+    pub fn keep_alive_if(mut self, keeps: impl Fn(&K) -> bool + Send + 'static) -> Self {
+        self.render = Box::new(KeptIf {
+            render: self.render,
+            keeps,
+        });
+        self.keep_alive()
     }
 
     /// Animate the view entering and leaving.
@@ -1289,14 +1325,34 @@ impl<K: Clone + PartialEq + Send + 'static> SwitchBinding<K> {
         self.kept.push((key, branch, keys));
         while self.kept.len() > limit {
             let (_, evicted, _) = self.kept.remove(0);
-            let mut evict_vis = Vec::new();
-            let mut evict_imm = Vec::new();
-            teardown_built(cx, evicted, &mut evict_vis, &mut evict_imm);
-            for root in evict_vis.into_iter().chain(evict_imm) {
-                if cx.world().contains(root) {
-                    mutations.despawn_subtree(root);
-                }
+            Self::evict(cx, evicted, &mut mutations);
+        }
+        cx.commit_mutations(mutations).map(|_| ())
+    }
+
+    /// Drop a branch that waits in the holder.
+    fn evict(cx: &mut AppContext, evicted: Built, mutations: &mut MutationQueue) {
+        let mut visible = Vec::new();
+        let mut immediate = Vec::new();
+        teardown_built(cx, evicted, &mut visible, &mut immediate);
+        for root in visible.into_iter().chain(immediate) {
+            if cx.world().contains(root) {
+                mutations.despawn_subtree(root);
             }
+        }
+    }
+
+    /// Drop the kept branches that are not to be kept any more.
+    fn drop_unkept(&mut self, cx: &mut AppContext) -> Result<(), FrameworkError> {
+        let render = &self.render;
+        let unkept = self.kept.extract_if(.., |(key, ..)| !render.keeps(key));
+        let unkept: Vec<_> = unkept.collect();
+        if unkept.is_empty() {
+            return Ok(());
+        }
+        let mut mutations = MutationQueue::new();
+        for (_, branch, _) in unkept {
+            Self::evict(cx, branch, &mut mutations);
         }
         cx.commit_mutations(mutations).map(|_| ())
     }
@@ -1314,7 +1370,7 @@ impl<K: Clone + PartialEq + Send + 'static> FragmentBinding for SwitchBinding<K>
         };
         let shown = reactive::run_tracked(effect, &self.key);
         if shown == self.shown {
-            return Ok(());
+            return self.drop_unkept(cx);
         }
         let previous = std::mem::replace(&mut self.shown, shown.clone());
         let transition = self.transition;
@@ -1327,10 +1383,13 @@ impl<K: Clone + PartialEq + Send + 'static> FragmentBinding for SwitchBinding<K>
             .map(|at| self.kept.remove(at));
         if let Some(branch) = self.branch.take() {
             match self.keep_alive {
-                Some(limit) => self.stash(cx, frag, host, previous, branch, limit)?,
-                None => remove(cx, vec![branch], transition.as_ref(), &mut self.leaving)?,
+                Some(limit) if self.render.keeps(&previous) => {
+                    self.stash(cx, frag, host, previous, branch, limit)?;
+                }
+                _ => remove(cx, vec![branch], transition.as_ref(), &mut self.leaving)?,
             }
         }
+        self.drop_unkept(cx)?;
         let branch = match kept {
             Some((_, branch, keys)) => {
                 for key in keys {

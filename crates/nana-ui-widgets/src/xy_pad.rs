@@ -1012,13 +1012,13 @@ impl XYPadVisual {
                 width: thumb,
                 height: thumb,
             },
-            h_axis: (!self.picture).then(|| LayoutBox {
+            h_axis: (!self.picture).then_some(LayoutBox {
                 x: pad.x,
                 y: pad.y + pad.height / 2.0 - nana_ui_core::HAIRLINE / 2.0,
                 width: pad.width,
                 height: nana_ui_core::HAIRLINE,
             }),
-            v_axis: (!self.picture).then(|| LayoutBox {
+            v_axis: (!self.picture).then_some(LayoutBox {
                 x: pad.x + pad.width / 2.0 - nana_ui_core::HAIRLINE / 2.0,
                 y: pad.y,
                 width: nana_ui_core::HAIRLINE,

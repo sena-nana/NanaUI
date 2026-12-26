@@ -1,0 +1,138 @@
+{
+ "format": "9f6472e30641ba76",
+ "components": {
+  "Broken.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Broken.vue:10:3",
+     "open": "parent",
+     "text": true
+    }
+   ]
+  },
+  "Web.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Column",
+     "attrs": [],
+     "events": [],
+     "loc": "Web.vue:2:3",
+     "open": "parent",
+     "children": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:3:13"
+      ]
+     ],
+     "loc": "Web.vue:3:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:4:13"
+      ]
+     ],
+     "loc": "Web.vue:4:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:5:13"
+      ]
+     ],
+     "loc": "Web.vue:5:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:6:13"
+      ]
+     ],
+     "loc": "Web.vue:6:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:7:13"
+      ]
+     ],
+     "loc": "Web.vue:7:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:8:13"
+      ]
+     ],
+     "loc": "Web.vue:8:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Web.vue:9:13"
+      ]
+     ],
+     "loc": "Web.vue:9:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Web.vue:10:5",
+     "text": true
+    }
+   ]
+  }
+ },
+ "given": {
+  "parent": {
+   "attrs": [],
+   "events": []
+  },
+  "object": {
+   "attrs": [],
+   "events": []
+  }
+ }
+}

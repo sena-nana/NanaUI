@@ -308,6 +308,11 @@ class EngineBoundaryTests(unittest.TestCase):
             boundary.check_dependency_graph(self.graph({"nana-ui-accesskit": ["accesskit"]}, root="nana-ui-accesskit")),
             [],
         )
+    def test_a_script_application_without_dev_has_no_css_engine(self):
+        tree = "nana-ui-script v0.1.0\nnana-ui-core v0.1.0\n"
+        self.assertEqual(boundary.check_script_tree_output(tree), [])
+        self.assertEqual(len(boundary.check_script_tree_output(tree + "nana-ui-css v0.1.0\n")), 1)
+
     def test_devtools_headless_host_tree_rejects_winit_and_nana_window(self):
         self.assertEqual(boundary.check_headless_host_tree_output("nana-ui-devtools v0.1.0\nnana-ui-headless v0.1.0\n"), [])
         failures = boundary.check_headless_host_tree_output("nana-ui-devtools v0.1.0\nwinit v0.31.0\nnana-window v0.1.0\n")

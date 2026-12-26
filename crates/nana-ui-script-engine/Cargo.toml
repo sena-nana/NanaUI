@@ -1,0 +1,26 @@
+[package]
+name = "nana-ui-script-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Prototype: the JS engine of nana-ui-script, and what its two sides agree on"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+
+[lib]
+name = "nana_ui_script_engine"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+# Exact pin: only `src/engine.rs` may name it, its API moves between minor
+# versions, and code compiled by one version runs in no other.
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
+
+# rquickjs ships no bindings for these; bindgen makes them, which needs
+# libclang on the machine that builds.
+[target.'cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))'.dependencies]
+rquickjs = { version = "=0.15.0", default-features = false, features = ["bindgen"] }

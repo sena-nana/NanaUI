@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": { "@vue/runtime-core": ["./node_modules/@vue/runtime-core"], "@nanaui/script": ["../../crates/nana-ui-script/js/host.d.ts"] }
+  },
+  "vueCompilerOptions": { "strictTemplates": true },
+  "include": ["ui/**/*", "tests/ui/**/*", "dist/controls.d.ts", "tests/dist/built/controls.d.ts", "../../crates/nana-ui-script/js/env.d.ts"]
+}

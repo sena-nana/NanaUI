@@ -888,6 +888,14 @@ impl AppContext {
         for id in targets {
             self.apply_scroll_retention(Entity::<ScrollView>::from_stable_id(id))?;
         }
+        // Asked for by name, so it wins over retention.
+        for node in std::mem::take(&mut self.lifecycle.pending_reveals) {
+            match self.world.document_of(node) {
+                Some(of) if of == document => self.reveal_focused_target(node)?,
+                Some(_) => self.lifecycle.pending_reveals.push(node),
+                None => {}
+            }
+        }
         Ok(())
     }
 

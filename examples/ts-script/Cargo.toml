@@ -1,0 +1,44 @@
+[package]
+name = "ts-script"
+default-run = "ts-script"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+description = "A page written as .vue files with TypeScript scripts, beside the same page with Rust scripts"
+
+[lib]
+name = "ts_script"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "ts-script"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "ts-script-twin"
+path = "src/bin/twin.rs"
+test = false
+
+[[bin]]
+name = "ts-script-benchmark"
+path = "src/bin/benchmark.rs"
+test = false
+
+[features]
+# Follow edited templates, scripts and styles (`npm run dev`).
+dev = ["nana-ui-script/dev"]
+
+[dependencies]
+nana-ui = { path = "../../crates/nana-ui", default-features = false, features = ["hosted", "view-macro"] }
+nana-ui-script = { path = "../../crates/nana-ui-script" }
+
+[build-dependencies]
+nana-ui-script-build = { path = "../../crates/nana-ui-script-build" }
+nana-ui-sfc.workspace = true
+
+[dev-dependencies]
+# The tests edit styles too.
+nana-ui-script = { path = "../../crates/nana-ui-script", features = ["dev"] }

@@ -50,6 +50,15 @@
 //! one text child), `f32` / `f64` (a number attribute, literals typed) or
 //! `expr` (any Rust expression, such as an icon). A `text` argument is also
 //! the field of the same name.
+//!
+//! [`for_each_word_type!`] is the list of field types a script writes as words,
+//! [`for_each_data_type!`] of those it writes otherwise, and
+//! [`for_each_event_type!`] of the events it hears.
+
+mod data;
+mod words;
+
+pub use data::camel;
 
 #[doc(hidden)]
 #[macro_export]

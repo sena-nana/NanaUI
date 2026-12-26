@@ -164,6 +164,7 @@ impl Default for ReactiveHost {
 
 impl Drop for ReactiveHost {
     fn drop(&mut self) {
+        rx::drop_after_flush(self.tag);
         let effects = self
             .nodes
             .values()
@@ -650,6 +651,12 @@ impl AppContext {
         rx::has_pending(self.reactive.tag)
     }
 
+    /// What runs a callback after this context's next flush, for code that
+    /// is not given the context then (a DOM framework's `nextTick`).
+    pub fn after_flush(&self) -> rx::AfterFlush {
+        rx::AfterFlush::of(self.reactive.tag)
+    }
+
     /// Apply every binding whose signals changed: rebuild keyed lists and
     /// conditional blocks (outermost scopes first), run watchers, then stage
     /// each changed node once and commit them together. Input routing and
@@ -692,12 +699,29 @@ impl AppContext {
         let mut structural: Vec<(u32, EffectKey, StructuralWork)> = Vec::new();
         let mut outcome = Ok(());
         let (mut patched, mut commits) = (0, 0);
-        for _ in 0..MAX_ROUNDS {
+        // `after_flush` callbacks run on a graph that has settled, so what
+        // they write starts another count. Those past the limit stay for the
+        // next flush: one that asks again and again must not hold the frame.
+        let (mut rounds, mut batches) = (0, 0);
+        loop {
             queue.clear();
             rx::take_pending(tag, &mut queue);
             if queue.is_empty() {
+                if batches == MAX_ROUNDS || !rx::run_after_flush(tag, self) {
+                    break;
+                }
+                batches += 1;
+                rounds = 0;
+                continue;
+            }
+            if rounds == MAX_ROUNDS {
+                nana_diagnostics::fault!(
+                    nana_diagnostics::framework::runtime::REACTIVE_DID_NOT_SETTLE,
+                    rounds = MAX_ROUNDS as u64
+                );
                 break;
             }
+            rounds += 1;
             #[cfg(feature = "reactive-trace")]
             let round = rx::with_trace(|trace| trace.begin_round());
             #[cfg(not(feature = "reactive-trace"))]
@@ -751,13 +775,6 @@ impl AppContext {
                     Err(error) => outcome = outcome.and(Err(error)),
                 }
             }
-        }
-        if rx::has_pending(tag) {
-            nana_diagnostics::fault!(
-                nana_diagnostics::framework::runtime::REACTIVE_DID_NOT_SETTLE,
-                rounds = MAX_ROUNDS as u64
-            );
-            rx::drop_pending(tag);
         }
         rx::record_flush(patched, commits);
         self.reactive.queue = queue;

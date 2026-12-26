@@ -88,11 +88,11 @@ flowchart TD
 
 ## 仓库周边生态全景
 
-除 `crates/` 下的 36 个 crate（35 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
+除 `crates/` 下的 39 个 crate（38 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
 
 | 目录路径 | 包含内容与定位说明 |
 | --- | --- |
-| `examples/`（7 个工作区成员） | `component-gallery`（全控件画廊，附带 `ui-benchmark` / `ui-snapshots` / `ui-migration-ab` / `ui-host-ab` 四个二进制）、`reactive-sfc`（`.vue` Rust 脚本示例）、`native-rhi-probe`、`runtime-host-fixture`、`realtime-fixture`（应用自有的 60 Hz 固定步更新经通用机制呈现，Issue #177）、`task-workbench`、`package-fixture`（打包与防篡改校验被试程序） |
+| `examples/`（8 个工作区成员） | `component-gallery`（全控件画廊，附带 `ui-benchmark` / `ui-snapshots` / `ui-migration-ab` / `ui-host-ab` 四个二进制）、`reactive-sfc`（`.vue` Rust 脚本示例）、`ts-script`（`.vue` TypeScript 脚本原型与 Rust 对照页）、`native-rhi-probe`、`runtime-host-fixture`、`realtime-fixture`（应用自有的 60 Hz 固定步更新经通用机制呈现，Issue #177）、`task-workbench`、`package-fixture`（打包与防篡改校验被试程序） |
 | `platform/` | 实验性 Android ARM64、移动宿主公共层与 iOS 宿主；它们共享 `UiWorld` → `UiScene` → `SceneWgpuPainter`，详见 [Android](/reference/android)、[移动宿主](/reference/mobile-host) 与 [iOS](/reference/ios) |
 | `tools/css-parity/` | 162 组 CSS 盒模型一致性夹具与比对工具（另有 workspace 外的 `tools/css-parity-webview` 用于本机 WKWebView 对照） |
 | `perf/` | 性能回归基准套件（涵盖 `compositor-steady`、`windows-composition-steady`、`nana_text_ids` 与 `nana_gpu_scale_ids`） |
@@ -101,4 +101,4 @@ flowchart TD
 
 - [GPU 与帧生命周期](/learn/gpu-frame)：`nana-ui-charts` 生成的 GPU 标记数组如何被 `chart.wgsl` 消费
 - [作者工具链](/learn/toolchain)：`nana-ui-dev` 的 `watch_templates` 如何驱动 `nana-ui-sfc` 的静态文本热替换
-- [36 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)
+- [39 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)
