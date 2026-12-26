@@ -1,6 +1,6 @@
 // Hot reload: what stays when templates or scripts change.
 import { isReactive, isReadonly, isRef, toRaw } from "@vue/runtime-core";
-import { gone, leave } from "./components.js";
+import { gone, leave } from "./lifecycle.js";
 import { scopes, stop } from "./scopes.js";
 
 /** Instances whose templates changed, by path, until they are shown again. */
@@ -62,9 +62,16 @@ export function restore(inst) {
   });
 }
 
+/** `value` as JSON if that is all of it: a component in a `ref`, a `Date` or
+ * a `Map` would come back as something else. */
 const json = (value) => {
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(value, function (key, _text) {
+      const own = this[key];
+      const made = typeof own === "object" && own !== null && !Array.isArray(own) && Object.getPrototypeOf(own);
+      if (typeof own === "function" || (made && made !== Object.prototype)) throw new TypeError("not data");
+      return own;
+    });
   } catch {
     return undefined;
   }

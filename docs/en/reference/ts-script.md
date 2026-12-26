@@ -2,7 +2,7 @@
 
 Let a `.vue` file hold `<script setup lang="ts">` and show an edit at once, without the interface between the two becoming a cost for every later change to the framework.
 
-**Status.** There is a prototype: `nana-ui-script`, `nana-ui-script-build` and the example `examples/ts-script`. It is not published and its API may change. The [results](#results) were measured on 2026-12-25; [what can be written](/reference/ts-script-templates) lists the template forms, attributes and web APIs.
+**Status.** There is a prototype: `nana-ui-script`, `nana-ui-script-build`, `nana-ui-script-engine` and the example `examples/ts-script`. It is not published and its API may change. The [results](#results) were measured on 2026-12-26; [what can be written](/reference/ts-script-templates) lists the template forms, attributes and web APIs.
 
 ## Goals and hard constraints
 
@@ -59,6 +59,8 @@ Every binding in a template has a numbered slot, which is a `Signal` in Rust. Th
 
 The protocol has no notion of a control, a style or a layout, so changes to those parts of the framework do not reach it.
 
+The numbers it uses are in `js/protocol.js` and in `protocol` of `nana-ui-script-engine`; a test compares the two. `FORMAT` among them goes into `manifest.json`: a `dist` that another version of the compiler wrote stops the build, or the hot reload, with a message to compile it again.
+
 ## Control bindings come from the existing table
 
 `nana-ui-view-schema` already lists the built-in controls with their tags, attributes, events and `v-model`. `runtime`, `widgets`, `shell` and the template compiler all expand it. The script layer expands it once more, into binding code, template checks and `.d.ts` files.
@@ -101,7 +103,7 @@ match tag {
 
 ## Constraint 2: existing abilities are untouched
 
-- The leaf crate `nana-ui-script` and its build-time half `nana-ui-script-build`, which no framework crate may depend on. Delete them and the rest still compiles.
+- The leaf crate `nana-ui-script`, its build-time half `nana-ui-script-build` and the engine both use, `nana-ui-script-engine`: no framework crate may depend on them. Delete them and the rest still compiles.
 - `nana-ui-runtime` gains no JavaScript branch, callback or feature. The script layer uses the public view interface, `El::css_with` for [`:style`](/reference/ts-script-templates#style-and-event-modifiers) included. The one exception is `FieldText` from `__framework`, which turns text into an attribute's value; `widgets` and `shell` use it too.
 - The Rust compiler still rejects `lang="ts"`; TS files go through their own compiler, so this is purely an addition. A Rust view can hold a TS view, and a TS template can [use Rust components](/reference/ts-script-templates#rust-components-in-templates). The latter relies on hidden names `#[component]` generates, which the example's tests guard.
 - A script that throws affects its own component only. One that runs past its time limit is interrupted by the engine, and the Rust UI keeps going.
@@ -154,7 +156,7 @@ The first plan was a hand-written `vue` layer. The prototype shows none is neede
 | --- | --- |
 | Values in styles | JavaScript state and the mounted elements stay; they are updated in place |
 | Template, or in styles a class, a pseudo-class, a `transition`, `@keyframes`, an `@container` condition or a `style="…"` | JavaScript state stays; the view is rebuilt, without its focus and scroll position |
-| Script | The component instance is rebuilt; each `ref` that can be serialized is restored by variable name, the rest reset |
+| Script | The component instance is rebuilt; each `ref` that holds only data is restored by variable name, the rest reset |
 | Rust | As today, see [hot reload in development](/reference/hot-reload) |
 
 None of the three runs `cargo`. When scripts reload, the old engine's `onUnmounted` hooks do not run.
@@ -214,17 +216,23 @@ What pure Rust really offers is easy cross-compilation and memory safety. The pr
 
 ### Keeping the engine replaceable
 
-Engine code stays in one private module of `nana-ui-script`, which implements the six operations above, microtasks, interruption and a memory limit. There is no public engine interface and no support for two engines at once. If Boa matures, replacing that module is enough; neither applications nor the framework notice.
+Engine code stays in one file, `engine.rs` of `nana-ui-script-engine`, which implements the six operations above, microtasks, interruption, a memory limit and compiling to bytecode. It is a crate of its own because the build compiles with the same engine that later runs the code. There is no public engine interface and no support for two engines at once. If Boa matures, replacing that file is enough; neither applications nor the framework notice.
 
-Bytecode is not a format that crosses versions. QuickJS bytecode is tied to the engine version and is not validated when loaded, so it may only come from the same build and ship with the application.
+### Bytecode
+
+Nearly all of the time to start a script went into parsing it. `nana-ui-script-build` therefore compiles `scripts.js` and `templates.js` to QuickJS bytecode in `build.rs`, and the application holds that instead of the text. Hot reload keeps reading text.
+
+- Bytecode is not a format that crosses versions: it is tied to the engine version and is not validated when loaded. It is written to `OUT_DIR` in the same build and never committed or shipped apart.
+- It keeps the line and column of errors, but not the source: `toString()` of a function does not show its code.
+- The build machine compiles QuickJS too. When cross-compiling, that is once more than before.
 
 ## Risks and costs
 
 | Item | Handling |
 | --- | --- |
 | JavaScript takes time on the UI thread | `v-model` and input methods need synchronous answers, so JavaScript runs on the UI thread. It has a time limit, and heavy work goes to async capabilities in Rust |
-| Large lists | Filtering 1,000 items through deep reactive proxies takes the engine about 3 ms, and about 9 ms to a laid-out frame. Use `shallowRef` for large data, or filter in Rust |
-| Fixed size | The example with scripts is 1.36 MiB larger, which covers the engine, Vue, Pinia and the template executor. The engine, Vue and the executor do not grow with the number of controls |
+| Large lists | Filtering 1,000 items through deep reactive proxies takes the engine about 3 ms, and about 11 ms to a laid-out frame. Use `shallowRef` for large data, or filter in Rust |
+| Fixed size | The example with scripts is 1.42 MiB larger, which covers the engine, Vue, Pinia and the template executor. The engine, Vue and the executor do not grow with the number of controls |
 | Cross-compilation | See item 6 of the [results](#results); iOS and OHOS are not checked yet |
 | `Intl` | The engine has none. When needed, wrap the framework's ICU support as a host capability instead of linking a second ICU |
 | Existing documentation | [Coming from Vue](/guide/from-vue) says there is no JavaScript runtime; change it when this is built |
@@ -232,6 +240,7 @@ Bytecode is not a format that crosses versions. QuickJS bytecode is tied to the 
 ## CI constraints
 
 - `check-engine-boundary.py`: no workspace crate but the example depends on `nana-ui-script` or `rquickjs`, and without `dev` `nana-ui-script` does not link the CSS engine. **In place.**
+- Tests in `nana-ui-script`: JS and Rust have the same protocol numbers, and neither the modules of the JS runtime nor those of the compiler import each other in a circle. **In place.**
 - `check-dist-size.py`: the size baseline of `reactive-sfc` does not move; a TS example gets its own baseline (not added yet).
 - The Rust and TS versions of one page link the same set of controls (checked by hand for now).
 - No control name appears in the source of `nana-ui-script`; the generated `controls.d.ts` is committed with the example, so a change to it shows up in review.
@@ -271,11 +280,11 @@ From an action to a laid-out frame, without GPU painting, 1,000 items in the lis
 
 | | Mount and load | Type a character | Filter the list | Toggle an item | Scroll 1 row | Scroll 5 rows |
 | --- | --- | --- | --- | --- | --- | --- |
-| Rust | 4.2 | 0.03 | 3.0 | 2.0 | 0.9 | 1.7 |
-| TypeScript | 33.6 | 0.04 | 8.7 | 2.4 | 1.3 | 2.6 |
+| Rust | 5.1 | 0.04 | 3.6 | 2.2 | 1.1 | 2.0 |
+| TypeScript | 29.2 | 0.05 | 11.2 | 2.9 | 1.6 | 3.3 |
 
-- Mounting in TS includes 10.1 ms to create the engine and run Vue, Pinia and the page's scripts.
-- Stripped, the TS binary has 15,710,848 bytes and the Rust one 14,289,920: **1.36 MiB** more.
-- Hot reload has two parts. From reload to a laid-out frame alone: about 15 ms for a template, 60 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
+- Mounting in TS includes 1.8 ms to create the engine and run Vue, Pinia and the page's scripts. From source instead of bytecode that takes 12.1 ms, and the mount 44 ms.
+- Stripped, the TS binary has 15,779,968 bytes and the Rust one 14,287,232: **1.42 MiB** more.
+- Hot reload has two parts. From reload to a laid-out frame alone: about 19 ms for a template, 67 ms for a script. From saving the file until the new code is in effect, measured in a debug window: about 0.1 s for a template, 0.15–0.18 s for a script and 0.1 s for a style. That includes compiling and a 50 ms poll, but not the frame that follows.
 
-**Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 2.9 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.
+**Conclusion: stay with QuickJS.** Every interaction in the table fits in one 60 Hz frame (16.7 ms). The heaviest, filtering 1,000 items, takes about 3.1 times as long as in Rust. For larger lists of that kind, use `shallowRef` or filter in Rust.

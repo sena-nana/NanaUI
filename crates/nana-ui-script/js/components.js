@@ -2,8 +2,6 @@
 import {
   camelize,
   createVNode,
-  mergeProps,
-  normalizeClass,
   onUnmounted,
   proxyRefs,
   shallowReactive,
@@ -12,78 +10,13 @@ import {
   toHandlerKey,
   toRaw,
 } from "@vue/runtime-core";
+import { openScope, refill, waiting } from "./blocks.js";
 import { holds, setRef } from "./events.js";
-import { activate } from "./keep-alive.js";
-import { hyphenate, isOn, nextTick, plain, report, snake, styleOf } from "./outbox.js";
+import { hooks } from "./lifecycle.js";
+import { hyphenate, isOn, nextTick, report } from "./outbox.js";
 import { reopened, restore } from "./reload.js";
-import { args, bind, hooks, newScope, openScope, owned, refill, scopes, templateOf, waiting } from "./scopes.js";
-
-// ---- What an element is given besides its own bindings ----
-
-const isAttrs = (inst, part) => toRaw(part) === toRaw(inst.attrs);
-
-/**
- * `parts` in order as one object, and after them, for a component's root,
- * what the component was given and does not declare. A class is of the
- * template it is written in, so those stay apart: of each `[template, text,
- * names]`, where `names` are those the text may have. `true`: it is always
- * the same; `null`: any. `names`: those of a class in the last of `parts`.
- */
-function merged(scope, parts, root, names = null) {
-  const { inst } = scope;
-  const all = parts ? [...parts] : [];
-  if (root && inst.inheritAttrs !== false && !all.some((part) => isAttrs(inst, part))) all.push(inst.attrs);
-  const looks = [];
-  for (const part of all) {
-    if (isAttrs(inst, part)) looks.push(...(inst.looks?.value ?? []));
-    else if (part?.class !== undefined) looks.push([scope.template, normalizeClass(part.class), names]);
-  }
-  return { props: mergeProps(...all), looks };
-}
-
-/** All of `looks` as one text and its names, for the template it is read in. */
-function together(looks) {
-  const text = looks.map(([, one]) => one).join(" ");
-  if (looks.every(([, , names]) => names === true)) return [text, true];
-  if (looks.some(([, , names]) => names === null)) return [text, null];
-  return [text, looks.flatMap(([, one, names]) => (names === true ? one.split(" ") : names))];
-}
-
-/** The value of a `spread` slot, and the listeners it stands for. */
-export function given(scope, parts, slot, [, root]) {
-  const { inst } = scope;
-  const { props, looks } = merged(scope, parts, root);
-  const [attrs, on, events] = [{}, {}, []];
-  let style = null;
-  for (const [name, value] of Object.entries(props)) {
-    if (name === "class" || name === "key" || name === "ref" || name.startsWith("$")) continue;
-    if (name === "style") style = styleOf(value);
-    else if (!isOn(name)) attrs[snake(name)] = plain(value, 0);
-    else if (value) {
-      on[name] = value;
-      const listeners = (scope.listeners ??= []);
-      let at = listeners.findIndex(([of, other]) => of === slot && other === name);
-      if (at < 0) at = listeners.push([slot, name]) - 1;
-      const event = name.slice(2).replace(/(.)Once$/, "$1");
-      events.push([snake(event[0].toLowerCase() + event.slice(1)), scope.block.h.length + at]);
-    }
-  }
-  const out = { a: attrs, o: events };
-  if (looks.length) {
-    // In its own template a class given from outside means something too.
-    out.k = [[scope.template, ...together(looks)], ...looks.filter(([of]) => of !== scope.template)];
-  }
-  if (style) out.y = style;
-  if (root && inst.shown) out.v = inst.shown.value;
-  // What it is made of can change, and then the element is built again.
-  if (parts || inst.varies) {
-    const names = [...Object.keys(attrs), "", ...events.map(([name]) => name), "", ...(out.k ?? []).map(([of, text, only]) => `${of} ${only === true ? text : only}`)];
-    out.s = [...names, style ? "style" : "", "v" in out].join("\n");
-  }
-  return { out, on };
-}
-
-// ---- Components: Vue's own instances ----
+import { args, bind, newScope, owned, scopes, templateOf } from "./scopes.js";
+import { merged } from "./spread.js";
 
 /** What Vue's `resolvePropValue` does to a prop its parent passes again. */
 function propValue(option, name, value, passed) {
@@ -365,20 +298,6 @@ export function openSite(scope, at, type, path, parent = scope) {
   }
   if (at.through && scope.inst.give) give(scope.inst.give, inst);
   return opened;
-}
-
-/** `inst` goes: it is told while all of it is still there. */
-export function leave(inst) {
-  hooks(inst.bum);
-  inst.scope.stop();
-}
-
-/** And is gone, its children before it. */
-export function gone(inst) {
-  if (inst.isUnmounted) return;
-  if (inst.active) activate(inst, false);
-  hooks(inst.um);
-  inst.isUnmounted = true;
 }
 
 export const ASYNC = "nana:async";

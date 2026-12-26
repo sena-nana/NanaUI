@@ -29,6 +29,7 @@ mod style;
 mod types;
 
 use component::RustComponent;
+use nana_ui_script_engine::protocol::check_format;
 use nana_ui_view_schema::camel;
 use types::{NOT_FROM_JS, NOT_TO_JS, declarations, is_data, is_one_of, spelled};
 
@@ -347,11 +348,24 @@ impl Bindings {
             std::fs::write(&types, declared)
                 .map_err(|e| fail(format!("{}: {e}", types.display())))?;
         }
+        let out = std::env::var("OUT_DIR").map_err(|e| fail(e.to_string()))?;
+        let out = PathBuf::from(out);
+        let code = |name: &str| {
+            let path = dir.join(name);
+            let failed = |e: String| fail(format!("{}: {e}", path.display()));
+            let text = std::fs::read_to_string(&path).map_err(|e| failed(e.to_string()))?;
+            let code = nana_ui_script_engine::compile(name, &text).map_err(failed)?;
+            let file = format!("{}.{name}.compiled", self.output);
+            std::fs::write(out.join(&file), code).map_err(|e| failed(e.to_string()))?;
+            Ok(quote!(::nana_ui_script::Code::Compiled(include_bytes!(
+                concat!(env!("OUT_DIR"), "/", #file)
+            ))))
+        };
+        let (scripts, templates) = (code("scripts.js")?, code("templates.js")?);
         let text = |name: &str| {
             let path = dir.join(name).display().to_string();
             quote!(::std::borrow::Cow::Borrowed(include_str!(#path)))
         };
-        let (scripts, templates) = (text("scripts.js"), text("templates.js"));
         // What a running application compares edited styles with.
         let styles = if all {
             text("manifest.json")
@@ -360,7 +374,7 @@ impl Bindings {
         };
         let code = quote! {
             pub const BUNDLE: ::nana_ui_script::Bundle = ::nana_ui_script::Bundle {
-                vendor: ::std::borrow::Cow::Borrowed(""),
+                vendor: ::nana_ui_script::Code::Text(::std::borrow::Cow::Borrowed("")),
                 scripts: #scripts,
                 templates: #templates,
                 styles: #styles,
@@ -369,9 +383,7 @@ impl Bindings {
             };
             #bindings
         };
-        let out = std::env::var("OUT_DIR").map_err(|e| fail(e.to_string()))?;
-        std::fs::write(PathBuf::from(out).join(&self.output), code.to_string())
-            .map_err(|e| fail(e.to_string()))
+        std::fs::write(out.join(&self.output), code.to_string()).map_err(|e| fail(e.to_string()))
     }
 }
 
@@ -626,13 +638,23 @@ fn arm(tag: &str, needs: &Needs, runtime: &TokenStream) -> TokenStream {
     }
 }
 
+fn read(manifest: &str) -> Result<Manifest, String> {
+    #[derive(Deserialize)]
+    struct Made {
+        format: Option<f64>,
+    }
+    // First: a manifest of another format may read as anything.
+    let made: Made = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
+    check_format(made.format)?;
+    serde_json::from_str(manifest).map_err(|e| e.to_string())
+}
+
 fn generate(
     manifest: &str,
     all: bool,
     rust: &[RustComponent],
 ) -> Result<(TokenStream, Vec<String>), BuildError> {
-    let manifest: Manifest =
-        serde_json::from_str(manifest).map_err(|e| BuildError(vec![format!("manifest: {e}")]))?;
+    let manifest = read(manifest).map_err(|e| BuildError(vec![format!("manifest.json: {e}")]))?;
     let runtime = quote!(::nana_ui::runtime);
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
@@ -810,7 +832,7 @@ mod tests {
 
     fn manifest(control: &str) -> String {
         format!(
-            r#"{{"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[{control}]}}}}}}"#
+            r#"{{"format":1,"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[{control}]}}}}}}"#
         )
     }
 
@@ -822,6 +844,15 @@ mod tests {
 
     const BUTTON: &str = r#"{"tag":"Button","attrs":[["disabled","A.vue:2:9"]],
         "events":[["click","A.vue:2:20"]],"loc":"A.vue:2:1","text":true,"model":null}"#;
+
+    #[test]
+    fn what_another_version_compiled_is_refused() {
+        let other = manifest(BUTTON).replace(r#""format":1"#, r#""format":0"#);
+        for (made, found) in [(&*other, "format 0"), (r#"{"scripts":[]}"#, "no format")] {
+            let error = generate(made, false, &[]).unwrap_err().to_string();
+            assert!(error.contains(found) && error.contains("again"), "{error}");
+        }
+    }
 
     #[test]
     fn a_release_build_binds_only_what_templates_use() {
@@ -865,7 +896,7 @@ mod tests {
     fn a_bound_style_is_what_the_engine_makes_of_it() {
         let row = |style: &str| {
             format!(
-                r#"{{"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[
+                r#"{{"format":1,"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[
                 {{"tag":"Row","attrs":[],"events":[],"loc":"A.vue:2:1","model":null,
                 "style":[{style}]}}]}}}},
                 "style":{{"keys":["max","width","count"],"words":["auto","row-reverse","1px solid red"]}}}}"#

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nana_ui_runtime::view::{Task, spawn_local};
+use nana_ui_script_engine as engine;
 
 use crate::clock::sleep;
 use crate::script::{Bundle, Level, Reloaded, Script, ScriptError};
@@ -16,11 +17,15 @@ impl Bundle {
             std::fs::read_to_string(dir.join(name))
                 .map_err(|error| ScriptError(format!("{}: {error}", dir.join(name).display())))
         };
+        let styles = read("manifest.json")?;
+        let format = engine::json(&styles).and_then(|manifest| manifest.get("format").as_f64());
+        engine::protocol::check_format(format)
+            .map_err(|error| ScriptError(format!("{}: {error}", dir.display())))?;
         Ok(Self {
             vendor: read("vendor.js").unwrap_or_default().into(),
             scripts: read("scripts.js")?.into(),
             templates: read("templates.js")?.into(),
-            styles: read("manifest.json")?.into(),
+            styles: styles.into(),
             scripts_map: read("scripts.js.map").unwrap_or_default().into(),
             templates_map: read("templates.js.map").unwrap_or_default().into(),
         })

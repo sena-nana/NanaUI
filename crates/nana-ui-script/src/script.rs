@@ -23,21 +23,21 @@ use crate::after::Due;
 use crate::bind::Controls;
 use crate::clock::sleep;
 use crate::css::Css;
-use crate::engine::{Engine, Entry};
 use crate::ir::{self, Templates};
 use crate::render;
 use crate::sourcemap::{Origins, SCRIPTS as SCRIPTS_JS, TEMPLATES as TEMPLATES_JS};
 use crate::styles::{Change, Styles};
-use crate::value::Value;
 use crate::web::{self, Fetch};
+use nana_ui_script_engine::Value;
+use nana_ui_script_engine::{Code, Engine, Entry, protocol};
 
 /// What `js/compile.mjs` wrote.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Bundle {
     /// `vue` and other packages, when they are apart (development).
-    pub vendor: Cow<'static, str>,
-    pub scripts: Cow<'static, str>,
-    pub templates: Cow<'static, str>,
+    pub vendor: Code,
+    pub scripts: Code,
+    pub templates: Code,
     /// `manifest.json`, for `Script::reload` to see edited styles in. Empty
     /// in a release build.
     pub styles: Cow<'static, str>,
@@ -372,10 +372,10 @@ fn run(
 ) -> Result<(Engine, Templates, Vec<Value>), String> {
     let mut sources = Vec::with_capacity(3);
     if !bundle.vendor.is_empty() {
-        sources.push(("vendor.js", &*bundle.vendor));
+        sources.push(("vendor.js", &bundle.vendor));
     }
-    sources.push((SCRIPTS_JS, &*bundle.scripts));
-    sources.push((TEMPLATES_JS, &*bundle.templates));
+    sources.push((SCRIPTS_JS, &bundle.scripts));
+    sources.push((TEMPLATES_JS, &bundle.templates));
     let engine = Engine::start(&sources, limits.memory, limits.call)?;
     let mut said = Vec::new();
     if let Some(state) = resume {
@@ -451,11 +451,12 @@ impl Inner {
         }
     }
 
-    /// The outbox of `js/outbox.js`: entries of a kind and three parts.
+    /// The outbox of `js/outbox.js`: entries of a kind
+    /// ([`protocol`]) and three parts.
     pub fn apply(&self, said: Vec<Value>) {
         for [kind, first, second, third] in said.as_chunks::<4>().0 {
             match kind.index() {
-                Some(0) => {
+                Some(protocol::COMMIT) => {
                     let slot = first.index().zip(second.index()).and_then(|(scope, slot)| {
                         self.slots.borrow().get(&scope)?.get(slot as usize).copied()
                     });
@@ -463,11 +464,11 @@ impl Inner {
                         slot.try_update(|value| *value = third.clone());
                     }
                 }
-                Some(1) => {
+                Some(protocol::CALL) => {
                     let answer = self.start_call(second, third.clone());
                     self.pend(first, async move { Done::Call(answer.await) });
                 }
-                Some(2) => {
+                Some(protocol::TIMER) => {
                     let wait = Duration::from_secs_f64(
                         second.as_f64().unwrap_or(0.0).clamp(0.0, 1e12) / 1000.0,
                     );
@@ -477,7 +478,7 @@ impl Inner {
                         Done::Timer(due)
                     });
                 }
-                Some(3) => {
+                Some(protocol::LOG) => {
                     let level = match first.as_str() {
                         Some("debug") => Level::Debug,
                         Some("warn") => Level::Warn,
@@ -486,25 +487,25 @@ impl Inner {
                     };
                     self.say(level, second.as_str().unwrap_or_default());
                 }
-                Some(4) => {
+                Some(protocol::FETCH) => {
                     let answer = match &self.fetch {
                         Some(fetch) => fetch(second.clone()),
                         None => refuse("fetch: the host gave this script no `FetchHost`".into()),
                     };
                     self.pend(first, async move { Done::Call(answer.await) });
                 }
-                Some(5) => {
+                Some(protocol::CANCEL) => {
                     let dropped = first
                         .index()
                         .and_then(|id| self.pending.borrow_mut().remove(&id));
                     drop(dropped);
                 }
-                Some(6) => {
+                Some(protocol::COMMAND) => {
                     if let Some((block, at)) = first.index().zip(second.index()) {
                         self.later(Due::Command(block, at, third.clone()));
                     }
                 }
-                Some(7) => self.later(Due::Tick),
+                Some(protocol::TICK) => self.later(Due::Tick),
                 _ => {}
             }
         }

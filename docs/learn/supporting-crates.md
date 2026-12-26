@@ -88,7 +88,7 @@ flowchart TD
 
 ## 仓库周边生态全景
 
-除 `crates/` 下的 38 个 crate（37 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
+除 `crates/` 下的 39 个 crate（38 个工作区成员 + 独立 `nana-icons-tabler`）外，工作区还包含以下目录：
 
 | 目录路径 | 包含内容与定位说明 |
 | --- | --- |
@@ -101,4 +101,4 @@ flowchart TD
 
 - [GPU 与帧生命周期](/learn/gpu-frame)：`nana-ui-charts` 生成的 GPU 标记数组如何被 `chart.wgsl` 消费
 - [作者工具链](/learn/toolchain)：`nana-ui-dev` 的 `watch_templates` 如何驱动 `nana-ui-sfc` 的静态文本热替换
-- [38 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)
+- [39 crate 覆盖矩阵](/learn/coverage-matrix) · [证据清单](/learn/evidence-checklist)

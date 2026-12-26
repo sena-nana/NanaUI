@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[`nana-ui-script`](../nana-ui-script) 的构建期部分，**同为原型**，不发布。它在 `build.rs` 里读取 `js/compile.mjs` 的输出，按 `nana-ui-view-schema` 的控件表，为页面用到的控件、属性和事件生成 Rust 绑定；同时编译页面样式，并写出供编辑器和 `vue-tsc` 使用的 `controls.d.ts`。
+[`nana-ui-script`](../nana-ui-script) 的构建期部分，**同为原型**，不发布。它在 `build.rs` 里读取 `js/compile.mjs` 的输出，按 `nana-ui-view-schema` 的控件表，为页面用到的控件、属性和事件生成 Rust 绑定；同时编译页面样式，并写出供编辑器和 `vue-tsc` 使用的 `controls.d.ts`，再把脚本编译成 QuickJS 字节码，启动比源码快数倍。其他版本编译器产生的 `dist` 会被拒绝。
 
 ```rust
 fn main() {

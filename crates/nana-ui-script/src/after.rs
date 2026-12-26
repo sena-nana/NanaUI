@@ -6,9 +6,9 @@ use std::rc::Rc;
 use nana_ui_runtime::view::{NodeRef, on_cleanup};
 use nana_ui_runtime::{AppContext, Entity, FrameworkError, ScrollOffset, ScrollView, StableNodeId};
 
-use crate::engine::Entry;
 use crate::script::{Inner, Level, ScriptId};
-use crate::value::Value;
+use nana_ui_script_engine::Entry;
+use nana_ui_script_engine::Value;
 
 /// `COMMAND` and `TICK` of `js/outbox.js`, in the order they were asked.
 pub(crate) enum Due {

@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
-use crate::engine;
 use crate::script::Bundle;
+use nana_ui_script_engine as engine;
 
 /// The names the engine runs the bundle's parts by.
 pub(crate) const SCRIPTS: &str = "scripts.js";
@@ -18,31 +18,23 @@ pub(crate) struct Origins {
 }
 
 impl Origins {
-    /// `message` with every `scripts.js:1:2` as its origin, or without a map
-    /// counted as other tools do.
+    /// `message` with every `scripts.js:1:2` as its origin, where there is a
+    /// map. The engine counts columns in bytes and a map in UTF-16 units, but
+    /// a bundle is all ASCII.
     pub fn name<'a>(&self, bundle: &Bundle, message: &'a str) -> Cow<'a, str> {
         let mut message = Cow::Borrowed(message);
-        for (name, code, text, map) in [
-            (SCRIPTS, &bundle.scripts, &bundle.scripts_map, &self.scripts),
-            (
-                TEMPLATES,
-                &bundle.templates,
-                &bundle.templates_map,
-                &self.templates,
-            ),
+        for (name, text, map) in [
+            (SCRIPTS, &bundle.scripts_map, &self.scripts),
+            (TEMPLATES, &bundle.templates_map, &self.templates),
         ] {
             if !message.contains(name) {
                 continue;
             }
             let map = map.get_or_init(|| (!text.is_empty()).then(|| Map::read(text)).flatten());
-            message = Cow::Owned(rename(&message, name, |line, column| {
-                let column = utf16(code.lines().nth(line)?, column)?;
-                match map {
-                    Some(map) => map.origin(line, column),
-                    // As a tool reads it that has the map.
-                    None => Some(format!("{name}:{}:{}", line + 1, column + 1)),
-                }
-            }));
+            if let Some(map) = map {
+                let origin = |line, column| map.origin(line, column);
+                message = Cow::Owned(rename(&message, name, origin));
+            }
         }
         message
     }
@@ -78,12 +70,6 @@ fn rename(message: &str, name: &str, origin: impl Fn(usize, usize) -> Option<Str
         }
     }
     out + rest
-}
-
-/// The engine counts columns in bytes, a map in UTF-16 units.
-fn utf16(line: &str, column: usize) -> Option<usize> {
-    let before = line.get(..column)?;
-    Some(before.encode_utf16().count())
 }
 
 struct Map {
@@ -161,26 +147,17 @@ mod tests {
 
     #[test]
     fn an_error_names_the_file_it_comes_from() {
-        // `中x();\ny()`: `x` is from a.vue:1:1, `y` from b.ts:3:5.
+        // `$x();\ny()`: `x` is from a.vue:1:1, `y` from b.ts:3:5.
         let map = r#"{"version":3,"sources":["a.vue","b.ts"],"mappings":"CAAA,G;ACEI"}"#;
         let bundle = Bundle {
-            scripts: "中x(); z\ny()".into(),
             scripts_map: map.into(),
             ..Bundle::default()
         };
         let named = |text| Origins::default().name(&bundle, text).into_owned();
         assert_eq!(
-            named("Error: no\n    at f (scripts.js:1:4)\n    at scripts.js:2:1"),
+            named("Error: no\n    at f (scripts.js:1:2)\n    at scripts.js:2:1"),
             "Error: no\n    at f (a.vue:1:1)\n    at b.ts:3:5"
         );
-        let released = Bundle {
-            scripts_map: "".into(),
-            ..bundle.clone()
-        };
-        let place = Origins::default()
-            .name(&released, "(scripts.js:1:5)")
-            .into_owned();
-        assert_eq!(place, "(scripts.js:1:3)");
         for same in [
             "scripts.js",
             "scripts.js:9:1",

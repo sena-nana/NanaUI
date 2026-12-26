@@ -194,8 +194,19 @@ HEADLESS_FORBIDDEN_PACKAGES = {"wgpu", "nana-wgpu", "nana-gpu", "winit", "nana-w
 # The JS engine and the script layer over it. Only an application links them:
 # no other workspace crate may reach one, so a framework change never waits
 # for the script layer (docs/reference/ts-script.md).
-SCRIPT_PACKAGES = {"nana-ui-script", "nana-ui-script-build", "rquickjs", "rquickjs-sys"}
-SCRIPT_CONSUMERS = {"nana-ui-script", "nana-ui-script-build", "ts-script"}
+SCRIPT_PACKAGES = {
+    "nana-ui-script",
+    "nana-ui-script-build",
+    "nana-ui-script-engine",
+    "rquickjs",
+    "rquickjs-sys",
+}
+SCRIPT_CONSUMERS = {
+    "nana-ui-script",
+    "nana-ui-script-build",
+    "nana-ui-script-engine",
+    "ts-script",
+}
 LAYER_FORBIDDEN_EDGES = {
     "nana-ui-scene": {"nana-ui-runtime"},
     "nana-ui-runtime": {"nana-ui-code-editor", "nana-ui-widgets", "nana-ui-shell"},

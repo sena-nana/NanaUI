@@ -2,15 +2,7 @@
 // (new slot values, capability calls, timers, console lines) waits in
 // `outbox`, which Rust takes after each call, once the microtasks have run.
 import { handleError, isRef, normalizeStyle } from "@vue/runtime-core";
-
-const COMMIT = 0;
-const CALL = 1;
-const TIMER = 2;
-const LOG = 3;
-export const FETCH = 4;
-const CANCEL = 5;
-const COMMAND = 6;
-const TICK = 7;
+import { CALL, CANCEL, COMMAND, COMMIT, LOG, TICK, TIMER } from "./protocol.js";
 
 let outbox = [];
 export function take() {

@@ -226,3 +226,4 @@ Script::builder(ui::BUNDLE, ui::CONTROLS).fetch(host)
 - A response arrives whole: there is no `response.body` stream, `Blob` or `FormData`. axios and ky work; ofetch needs streams and does not.
 - `redirect: "error"` and `"manual"` throw.
 - A rejection nobody handles is logged, with the place in the `.vue` or `.ts` file. Messages of a release build name places in the bundle; its source maps are written beside it, are not shipped, and `npx source-map-cli resolve` reads them.
+- In a release, `toString()` of a function does not show its source.

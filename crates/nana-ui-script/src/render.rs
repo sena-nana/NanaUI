@@ -11,13 +11,12 @@ use nana_ui_runtime::view::{
 use nana_ui_widgets::view::each_virtual;
 
 use crate::bind::Element;
-use crate::engine::Entry;
 use crate::ir::{Control, Motion, Node, Source, Window, WindowOf};
 use crate::script::{Level, ScriptId};
-use crate::value::Value;
+use nana_ui_script_engine::Value;
+use nana_ui_script_engine::{Entry, protocol};
 
-/// `v-if` slots count drops above this (`BRANCHES` in `js/scopes.js`).
-const BRANCHES: u64 = 4096;
+const BRANCHES: u64 = protocol::BRANCHES as u64;
 
 /// One open block: what its nodes read their slots from.
 #[derive(Clone)]

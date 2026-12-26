@@ -75,7 +75,8 @@ impl Value {
         }
     }
 
-    pub(crate) fn index(&self) -> Option<u32> {
+    /// A whole number that is not negative.
+    pub fn index(&self) -> Option<u32> {
         self.as_f64()
             .filter(|at| *at >= 0.0 && *at <= f64::from(u32::MAX))
             .map(|at| at as u32)

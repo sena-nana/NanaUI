@@ -16,6 +16,8 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+# To compile the scripts with, for the engine that runs them.
+nana-ui-script-engine.workspace = true
 nana-ui-view-codegen.workspace = true
 nana-ui-view-schema.workspace = true
 proc-macro2 = "1"

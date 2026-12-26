@@ -14,11 +14,11 @@ use nana_ui_runtime::{ComponentView, InputModifiers, LengthSpec, ViewContext};
 pub use crate::css::Css;
 pub(crate) use crate::data::convert;
 pub use crate::data::{FromScript, Payload};
-use crate::engine::Entry;
 use crate::ir::{Attr, Control, Source};
 use crate::render::{self, Scope};
 use crate::script::{Inner, Level};
-use crate::value::Value;
+use nana_ui_script_engine::Entry;
+use nana_ui_script_engine::Value;
 
 /// The controls and styles an application's templates use.
 #[derive(Clone, Copy)]

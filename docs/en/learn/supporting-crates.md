@@ -88,7 +88,7 @@ The packaging system (Issue #226, detailed in [Packaging and distribution contra
 
 ## The repository ecosystem at a glance
 
-Beyond the 38 crates under `crates/` (37 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
+Beyond the 39 crates under `crates/` (38 workspace members plus standalone `nana-icons-tabler`), the workspace also contains these directories:
 
 | Directory path | Contents and purpose |
 | --- | --- |
@@ -101,4 +101,4 @@ Beyond the 38 crates under `crates/` (37 workspace members plus standalone `nana
 
 - [GPU and frame lifecycle](/learn/gpu-frame): how the GPU mark arrays `nana-ui-charts` produces are consumed by `chart.wgsl`
 - [Authoring toolchain](/learn/toolchain): how `nana-ui-dev`'s `watch_templates` drives `nana-ui-sfc`'s static text hot replacement
-- [The 38-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)
+- [The 39-crate coverage matrix](/learn/coverage-matrix) · [Evidence checklist](/learn/evidence-checklist)

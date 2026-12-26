@@ -25,17 +25,10 @@ nana-ui-core.workspace = true
 # The contract of `fetch`; the network stack is its `fetch` feature.
 nana-ui-platform.workspace = true
 nana-ui-runtime.workspace = true
+nana-ui-script-engine.workspace = true
 nana-ui-shell.workspace = true
 nana-ui-view-codegen = { workspace = true, optional = true }
 nana-ui-view-schema.workspace = true
 nana-ui-widgets.workspace = true
-# Exact pin: only `src/engine.rs` may name it, and its API moves between
-# minor versions.
-rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-
-# rquickjs ships no bindings for these; bindgen makes them, which needs
-# libclang on the machine that builds.
-[target.'cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))'.dependencies]
-rquickjs = { version = "=0.15.0", default-features = false, features = ["bindgen"] }

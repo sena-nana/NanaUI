@@ -226,3 +226,4 @@ Script::builder(ui::BUNDLE, ui::CONTROLS).fetch(host)
 - 响应整体到达：没有 `response.body` 流、`Blob` 和 `FormData`。axios 和 ky 可用；ofetch 依赖流，不能用。
 - `redirect: "error"` 和 `"manual"` 会抛错。
 - 没人处理的 Promise 拒绝会记入日志，并带 `.vue` 或 `.ts` 里的位置。发布版的消息只有包里的位置；source map 写在包旁边，不随应用发布，用 `npx source-map-cli resolve` 查询。
+- 发布版里，函数的 `toString()` 不显示源码。

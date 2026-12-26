@@ -11,7 +11,7 @@ use nana_ui_runtime::view::{
 
 use crate::bind::{Element, sender};
 use crate::render::{self, Bound};
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 impl Element<'_> {
     fn bound(&self, name: &str) -> Option<Bound> {

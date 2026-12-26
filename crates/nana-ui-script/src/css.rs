@@ -3,7 +3,7 @@
 
 use nana_ui_core::{LengthSpec, PaintColor, SizedTransform, ViewportAxis};
 
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 /// One value of a `:style`.
 #[derive(Debug, Clone, Copy, PartialEq)]

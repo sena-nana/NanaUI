@@ -12,7 +12,7 @@ use nana_ui::runtime::{
     Checkbox, ComponentView, DocumentId, Entity, LayoutViewport, MountedView, RuntimeDocument,
     ScrollOffset, ScrollView, StableNodeId, TextChanged, TextInput,
 };
-use nana_ui_script::Bundle;
+use nana_ui_script::{Bundle, Code};
 
 struct Stage {
     document: RuntimeDocument,
@@ -147,9 +147,16 @@ fn main() {
         script.as_ref().unwrap().view()
     });
     let script = script.take().unwrap();
+    // Development reloads text, not what the build compiled.
+    let read = Bundle::read(concat!(env!("CARGO_MANIFEST_DIR"), "/dist")).unwrap();
+    script.reload(read.clone()).unwrap();
+    stage.settle();
     let edit = |round: usize, scripts: bool| {
-        let bundle = ts_script::ui::BUNDLE;
-        let more = |text: &str| format!("{text}\n// {round}").into();
+        let bundle = read.clone();
+        let more = |code: &Code| match code {
+            Code::Text(text) => format!("{text}\n// {round}").into(),
+            Code::Compiled(_) => unreachable!("it was read as text"),
+        };
         if scripts {
             let scripts = more(&bundle.scripts);
             Bundle { scripts, ..bundle }

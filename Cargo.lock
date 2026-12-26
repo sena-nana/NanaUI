@@ -2807,11 +2807,11 @@ dependencies = [
  "nana-ui-core",
  "nana-ui-platform",
  "nana-ui-runtime",
+ "nana-ui-script-engine",
  "nana-ui-shell",
  "nana-ui-view-codegen",
  "nana-ui-view-schema",
  "nana-ui-widgets",
- "rquickjs",
  "serde",
  "serde_json",
 ]
@@ -2820,6 +2820,7 @@ dependencies = [
 name = "nana-ui-script-build"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "nana-ui-script-engine",
  "nana-ui-view-codegen",
  "nana-ui-view-schema",
  "proc-macro2",
@@ -2827,6 +2828,13 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "nana-ui-script-engine"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "rquickjs",
 ]
 
 [[package]]

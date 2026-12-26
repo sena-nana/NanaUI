@@ -2,7 +2,7 @@
 
 让 `.vue` 文件可以写 `<script setup lang="ts">`，改完立即看到结果，同时不让这层接口成为以后更新框架的负担。
 
-**状态。** 已有原型：`nana-ui-script`、`nana-ui-script-build` 和示例 `examples/ts-script`。它不发布，API 可能变化。[验收结果](#验收结果)是 2026-12-25 的实测，[能写什么](/reference/ts-script-templates)列出可用的模板写法、属性和 Web API。
+**状态。** 已有原型：`nana-ui-script`、`nana-ui-script-build`、`nana-ui-script-engine` 和示例 `examples/ts-script`。它不发布，API 可能变化。[验收结果](#验收结果)是 2026-12-26 的实测，[能写什么](/reference/ts-script-templates)列出可用的模板写法、属性和 Web API。
 
 ## 目标与硬约束
 
@@ -59,6 +59,8 @@ Foo.vue
 
 协议里没有控件、样式或布局的概念，所以框架这些部分的改动不会到达这里。
 
+协议用到的编号写在 `js/protocol.js` 和 `nana-ui-script-engine` 的 `protocol` 里，由一项测试比对。其中的 `FORMAT` 会写进 `manifest.json`：`dist` 若由其他版本的编译器产生，构建或热重载会停下，并提示重新编译。
+
 ## 控件绑定从现有的表生成
 
 `nana-ui-view-schema` 已经登记了内置控件的标签、属性、事件和 `v-model`，`runtime`、`widgets`、`shell` 和模板编译器都从它展开。脚本层再展开一次，得到绑定代码、模板检查和 `.d.ts`。
@@ -101,7 +103,7 @@ match tag {
 
 ## 约束 2：不影响原本能力
 
-- 叶子 crate `nana-ui-script` 和它的构建期部分 `nana-ui-script-build`，任何框架 crate 都不能依赖。删掉它，其余代码照常编译。
+- 叶子 crate `nana-ui-script`、它的构建期部分 `nana-ui-script-build` 和两者共用的引擎 `nana-ui-script-engine`，任何框架 crate 都不能依赖。删掉它们，其余代码照常编译。
 - `nana-ui-runtime` 不加 JS 分支、回调或 feature。脚本层只用公开的视图接口（[`:style`](/reference/ts-script-templates#style-与事件修饰符) 用的 `El::css_with` 也是），唯一的例外是 `__framework` 里的 `FieldText`（把文本转成属性值），`widgets` 和 `shell` 也用它。
 - Rust 编译器遇到 `lang="ts"` 仍会报错，TS 文件走自己的编译入口，所以是纯新增。Rust 视图里可以放 TS 视图，TS 模板里也可以[用 Rust 组件](/reference/ts-script-templates#在模板里用-rust-组件)。后者依赖 `#[component]` 生成的隐藏名字，由示例的测试守住。
 - 脚本抛错只影响对应组件；超过执行时限会被引擎中断，Rust 界面继续运行。
@@ -154,7 +156,7 @@ onMounted(() => todos.load(props.userId))
 | --- | --- |
 | 样式里的取值 | 保留 JS 状态和已挂载的元素，原地更新 |
 | 模板，或样式里的类、伪类、`transition`、`@keyframes`、`@container` 条件和 `style="…"` | 保留 JS 状态，重建视图；焦点和滚动位置不保留 |
-| 脚本 | 重建组件实例，按变量名恢复能序列化的 `ref`，其余重置 |
+| 脚本 | 重建组件实例，按变量名恢复只含数据的 `ref`，其余重置 |
 | Rust | 与现在相同，见[开发期热重载](/reference/hot-reload) |
 
 三种改动都不运行 `cargo`。脚本重载时，旧引擎里的 `onUnmounted` 不会执行。
@@ -214,9 +216,15 @@ Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波
 
 ### 保留更换的余地
 
-引擎相关代码集中在 `nana-ui-script` 的一个私有模块里，只实现上面六个操作和微任务、中断、内存上限。不做公开的「引擎接口」，也不同时支持两个引擎。以后 Boa 成熟了，换掉这个模块即可，应用代码和框架都不受影响。
+引擎相关代码集中在 `nana-ui-script-engine` 的 `engine.rs` 一个文件里，只实现上面六个操作和微任务、中断、内存上限、编译字节码。它单独成为 crate，是因为构建时要用运行时的同一个引擎来编译。不做公开的「引擎接口」，也不同时支持两个引擎。以后 Boa 成熟了，换掉这个文件即可，应用代码和框架都不受影响。
 
-字节码不作为跨版本格式。QuickJS 的字节码绑定引擎版本，且加载时不校验，只能由同一次构建产生、随应用发布。
+### 字节码
+
+启动脚本的时间几乎全花在解析上。因此 `nana-ui-script-build` 在 `build.rs` 里把 `scripts.js` 和 `templates.js` 编译成 QuickJS 字节码，应用里放的是字节码而不是源码。热重载仍读源码。
+
+- 字节码不跨版本：它绑定引擎版本，加载时也不校验。它在同一次构建中写入 `OUT_DIR`，不提交，也不单独分发。
+- 报错的行列都在，源码不在：函数的 `toString()` 不显示代码。
+- 构建机也要编译 QuickJS。交叉编译时，比以前多编译一次。
 
 ## 风险与代价
 
@@ -224,7 +232,7 @@ Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波
 | --- | --- |
 | JS 占用 UI 线程 | `v-model` 和输入法需要同步，所以 JS 跑在 UI 线程。设执行时限，重活交给 Rust 异步能力 |
 | 大列表 | 深层响应式代理过滤 1,000 项要约 3 ms。大数据集用 `shallowRef`，或在 Rust 里过滤 |
-| 固定体积 | 使用脚本的示例多 1.36 MiB，含引擎、Vue、Pinia 和模板执行层；引擎、Vue 和执行层不随控件数量增长 |
+| 固定体积 | 使用脚本的示例多 1.42 MiB，含引擎、Vue、Pinia 和模板执行层；引擎、Vue 和执行层不随控件数量增长 |
 | 交叉编译 | 见[验收结果](#验收结果)第 6 条；iOS 和 OHOS 还没验证 |
 | `Intl` | 引擎不带。需要时把框架现有的 ICU 能力包成宿主能力，不链接第二份 ICU |
 | 与现有文档冲突 | [从 Vue 过来](/guide/from-vue)写明没有 JS 运行时，实现时一并改 |
@@ -232,6 +240,7 @@ Hermes 用的是 `rusty_hermes` 发布的预编译优化版，几次运行的波
 ## CI 约束
 
 - `check-engine-boundary.py`：除示例外，工作区里的 crate 不得依赖 `nana-ui-script` 或 `rquickjs`；不开 `dev` 的 `nana-ui-script` 不得链接 CSS 引擎。**已加。**
+- `nana-ui-script` 的测试：JS 与 Rust 的协议编号一致；JS 运行时的模块之间、编译器的模块之间都没有循环引用。**已加。**
 - `check-dist-size.py`：`reactive-sfc` 的体积基线不变；新增一个 TS 示例的基线（未加）。
 - 同一页面的 Rust 版和 TS 版，链接的控件集合相同（目前手动核对）。
 - `nana-ui-script` 的源码里不得出现具体控件名；生成的 `controls.d.ts` 随示例提交，变化会出现在评审里。
@@ -271,11 +280,11 @@ NANA_UI_DEV=examples/ts-script/target/ui cargo run -p ts-script --features dev
 
 | | 挂载并加载 | 输入一个字 | 过滤列表 | 勾选一项 | 滚动 1 行 | 滚动 5 行 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Rust | 4.2 | 0.03 | 3.0 | 2.0 | 0.9 | 1.7 |
-| TypeScript | 33.6 | 0.04 | 8.7 | 2.4 | 1.3 | 2.6 |
+| Rust | 5.1 | 0.04 | 3.6 | 2.2 | 1.1 | 2.0 |
+| TypeScript | 29.2 | 0.05 | 11.2 | 2.9 | 1.6 | 3.3 |
 
-- TS 的挂载时间包含创建引擎并执行 Vue、Pinia 和页面脚本的 10.1 ms。
-- 去符号后，TS 版二进制 15,710,848 字节，Rust 版 14,289,920 字节，多 **1.36 MiB**。
-- 热重载分两段。只算重载到布局完成，改模板约 15 ms，改脚本约 60 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，改样式约 0.1 秒，含编译和 50 ms 轮询，不含随后的一帧。
+- TS 的挂载时间包含创建引擎并执行 Vue、Pinia 和页面脚本的 1.8 ms。若从源码而不是字节码启动，这部分要 12.1 ms，挂载要 44 ms。
+- 去符号后，TS 版二进制 15,779,968 字节，Rust 版 14,287,232 字节，多 **1.42 MiB**。
+- 热重载分两段。只算重载到布局完成，改模板约 19 ms，改脚本约 67 ms。从存盘到新脚本生效，在 debug 窗口程序里实测改模板约 0.1 秒，改脚本约 0.15–0.18 秒，改样式约 0.1 秒，含编译和 50 ms 轮询，不含随后的一帧。
 
-**结论：继续用 QuickJS。** 表里的交互都在 60 Hz 的一帧（16.7 ms）以内。最重的是过滤 1,000 项，约为 Rust 的 2.9 倍；这类列表更大时应改用 `shallowRef`，或在 Rust 里过滤。
+**结论：继续用 QuickJS。** 表里的交互都在 60 Hz 的一帧（16.7 ms）以内。最重的是过滤 1,000 项，约为 Rust 的 3.1 倍；这类列表更大时应改用 `shallowRef`，或在 Rust 里过滤。

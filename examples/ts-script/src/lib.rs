@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use nana_ui_script::{Script, ScriptBuilder, ScriptError, Value};
+use nana_ui_script::{Bundle, Script, ScriptBuilder, ScriptError, Value};
 
 /// The bindings and the bundle of `ui/`.
 pub mod ui {
@@ -29,7 +29,12 @@ pub fn stored_title(id: u32) -> String {
 
 /// The script of `ui/` with what it may ask the host for.
 pub fn builder() -> ScriptBuilder {
-    Script::builder(ui::BUNDLE, ui::CONTROLS).capability("todos.load", |args| async move {
+    with(ui::BUNDLE)
+}
+
+/// The same with another build of it.
+pub fn with(bundle: Bundle) -> ScriptBuilder {
+    Script::builder(bundle, ui::CONTROLS).capability("todos.load", |args| async move {
         if args.get("userId").as_str().is_none() {
             return Err("todos.load needs a userId".into());
         }

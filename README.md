@@ -71,7 +71,7 @@ flowchart LR
 - **Build-time CSS:** `nana-ui-css` runs at build time inside `view!`, `css!`, `stylesheet!` and `.vue` compilation to emit static Style Model patches; the runtime crates contain zero CSS parsing. Only [`nana-ui-template`](crates/nana-ui-template), which loads code-free `.vue` files a plugin or a user supplies, parses CSS in a running application.
 - **Strict host ownership:** Your application holds `Window`, `Surface`, `GpuContext` and `FrameContext`; ordinary controls never see raw window handles (`nana-window` isolates materials, chrome and screen sampling).
 
-See [Runtime Overview](https://sena-nana.github.io/NanaUI/architecture/) for the application author mental model, or [Modules](https://sena-nana.github.io/NanaUI/learn/) for the 38-crate map, dependency layers, and end-to-end flows.
+See [Runtime Overview](https://sena-nana.github.io/NanaUI/architecture/) for the application author mental model, or [Modules](https://sena-nana.github.io/NanaUI/learn/) for the 39-crate map, dependency layers, and end-to-end flows.
 
 ## Features
 
@@ -338,10 +338,10 @@ Performance figures depend on the revision, toolchain, hardware, build profile, 
 
 ## Project layout
 
-Applications usually depend on `nana-ui` only. All 38 crates under `crates/` (37 workspace members + standalone `nana-icons-tabler`) plus the vendored `third_party/wgpu` fork are documented in [Architecture contracts](https://sena-nana.github.io/NanaUI/reference/architecture) and [Modules and layers](https://sena-nana.github.io/NanaUI/learn/modules-and-layers).
+Applications usually depend on `nana-ui` only. All 39 crates under `crates/` (38 workspace members + standalone `nana-icons-tabler`) plus the vendored `third_party/wgpu` fork are documented in [Architecture contracts](https://sena-nana.github.io/NanaUI/reference/architecture) and [Modules and layers](https://sena-nana.github.io/NanaUI/learn/modules-and-layers).
 
 <details>
-<summary><b>All 38 crates by architectural layer</b></summary>
+<summary><b>All 39 crates by architectural layer</b></summary>
 <br>
 
 | Layer | Crate | Description |
@@ -370,7 +370,8 @@ Applications usually depend on `nana-ui` only. All 38 crates under `crates/` (37
 | Authoring toolchain | [`nana-ui-sfc`](crates/nana-ui-sfc) | `.vue` single-file component compiler (Rust scripts) |
 | Authoring toolchain | [`nana-ui-template`](crates/nana-ui-template) | Code-free `.vue` templates loaded at run time, limited to what the host allows |
 | Authoring toolchain | [`nana-ui-script`](crates/nana-ui-script) | Prototype: TypeScript scripts in `.vue` files, run by QuickJS |
-| Authoring toolchain | [`nana-ui-script-build`](crates/nana-ui-script-build) | Prototype: build-time control bindings for those scripts |
+| Authoring toolchain | [`nana-ui-script-build`](crates/nana-ui-script-build) | Prototype: build-time control bindings and bytecode for those scripts |
+| Authoring toolchain | [`nana-ui-script-engine`](crates/nana-ui-script-engine) | Prototype: the JS engine both of them use |
 | Authoring toolchain | [`nana-ui-view-macros`](crates/nana-ui-view-macros) | `view!`, `css!` and `stylesheet!` proc macros |
 | Authoring toolchain | [`nana-ui-view-codegen`](crates/nana-ui-view-codegen) | Shared template code generator (internal) |
 | Authoring toolchain | [`nana-ui-view-schema`](crates/nana-ui-view-schema) | Single built-in control schema table (internal) |

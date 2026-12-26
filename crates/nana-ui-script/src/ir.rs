@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 /// Every component's blocks, by its file.
 pub(crate) type Templates = HashMap<Arc<str>, Vec<Arc<[Node]>>>;

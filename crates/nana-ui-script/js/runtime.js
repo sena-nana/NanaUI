@@ -11,12 +11,14 @@ import {
   toHandlers,
   unref,
 } from "@vue/runtime-core";
-import { ASYNC, ASYNC_TEMPLATE, component, gone, openComponent, openSite } from "./components.js";
+import { OWN, openScope, remove, rowKey } from "./blocks.js";
+import { ASYNC, ASYNC_TEMPLATE, component, openComponent, openSite } from "./components.js";
 import { heard, withKeys } from "./events.js";
-import { activate, forget, isKept } from "./keep-alive.js";
+import { forget, isKept } from "./keep-alive.js";
+import { activate, gone, hooks } from "./lifecycle.js";
 import { due, report, settle, styleOf, take, ticked } from "./outbox.js";
 import { detach, reloaded, resume, snapshot } from "./reload.js";
-import { OWN, args, bind, eachTemplate, hooks, kill, newScope, openScope, owned, remove, rowKey, scopes, setTemplates } from "./scopes.js";
+import { args, bind, eachTemplate, kill, newScope, owned, scopes, setTemplates } from "./scopes.js";
 
 let root = null;
 export function mountRoot(app, type, props) {

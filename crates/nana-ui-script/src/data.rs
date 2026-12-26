@@ -26,7 +26,7 @@ use nana_ui_widgets::{
 };
 
 use crate::css::Css;
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 /// A Rust type read from a JS value: attributes that are not plain text, and
 /// the properties of Rust components. Implement it for a type of your own to

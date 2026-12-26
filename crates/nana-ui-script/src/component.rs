@@ -9,7 +9,7 @@ use nana_ui_runtime::view::{AnyView, IntoView, PropSource, dynamic, keyed};
 use crate::bind::{Element, FromScript, refuse, say, sender};
 use crate::ir::{Attr, Control, Node, Source};
 use crate::render::{self, Scope};
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 /// The names a component's function has.
 pub struct Shape {

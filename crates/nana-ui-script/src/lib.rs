@@ -28,8 +28,9 @@ pub mod component;
 mod css;
 mod data;
 mod dev;
-mod engine;
 mod ir;
+#[cfg(test)]
+mod js;
 mod render;
 mod script;
 mod sourcemap;
@@ -42,7 +43,7 @@ mod styles {
     use nana_ui_runtime::view::Class;
 
     use crate::css::Css;
-    use crate::value::Value;
+    use nana_ui_script_engine::Value;
 
     pub(crate) struct Styles;
 
@@ -79,9 +80,8 @@ mod styles {
         }
     }
 }
-mod value;
 mod web;
 
 pub use dev::watch;
+pub use nana_ui_script_engine::{Code, Value};
 pub use script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder, ScriptError};
-pub use value::Value;

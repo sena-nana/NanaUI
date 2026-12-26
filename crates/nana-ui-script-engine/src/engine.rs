@@ -1,7 +1,9 @@
 //! The JS engine. Nothing outside this file names it: replacing it means
 //! rewriting this file.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ffi::CString;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,13 +11,50 @@ use std::time::{Duration, Instant};
 
 use rquickjs::context::EvalOptions;
 use rquickjs::{
-    Array, CatchResultExt, CaughtError, Context, Ctx, Function, Object, Persistent, Runtime,
-    TypedArray,
+    Array, CaughtError, Context, Ctx, Function, Object, Persistent, Runtime, TypedArray, qjs,
 };
 
+use crate::protocol;
 use crate::value::Value;
 
-pub(crate) struct Engine {
+/// A script for [`Engine::start`].
+#[derive(Clone, PartialEq, Eq)]
+pub enum Code {
+    Text(Cow<'static, str>),
+    /// What [`compile`] made of a text, which starts several times as fast.
+    /// The engine trusts it: anything else, or that of another version of
+    /// this crate, can do whatever native code can.
+    Compiled(&'static [u8]),
+}
+
+impl Code {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Text(text) => text.is_empty(),
+            Self::Compiled(code) => code.is_empty(),
+        }
+    }
+}
+
+impl Default for Code {
+    fn default() -> Self {
+        Self::Text(Cow::Borrowed(""))
+    }
+}
+
+impl From<String> for Code {
+    fn from(text: String) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl From<&'static str> for Code {
+    fn from(text: &'static str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+pub struct Engine {
     // Fields drop in order, and a kept function must go before its runtime.
     functions: [Persistent<Function<'static>>; Entry::ALL.len()],
     context: Context,
@@ -26,14 +65,11 @@ pub(crate) struct Engine {
 }
 
 /// Promises that failed with nobody listening yet, and what with.
-type Rejected = Rc<RefCell<Vec<(rquickjs::qjs::JSValue, String)>>>;
-
-/// A console line in the outbox, as in `js/outbox.js`.
-const LOG: u32 = 3;
+type Rejected = Rc<RefCell<Vec<(qjs::JSValue, String)>>>;
 
 /// The functions of `__nana` in `js/runtime.js`.
 #[derive(Clone, Copy)]
-pub(crate) enum Entry {
+pub enum Entry {
     Take,
     Open,
     Mounted,
@@ -82,6 +118,10 @@ impl Deadline {
     }
 }
 
+/// The heap that is there before the engine first looks for garbage. By itself
+/// it would do so many times while a page starts, when next to nothing is.
+const FIRST_COLLECTION: usize = 8 << 20;
+
 /// Stack one call into JS may use.
 const STACK: usize = 512 << 10;
 
@@ -92,21 +132,22 @@ fn from_here(ctx: &Ctx<'_>) {
     // SAFETY: the context is alive and locked by this thread, on whose stack
     // the engine runs next.
     unsafe {
-        let runtime = rquickjs::qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
-        rquickjs::qjs::JS_UpdateStackTop(runtime);
+        let runtime = qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
+        qjs::JS_UpdateStackTop(runtime);
     }
 }
 
 impl Engine {
     /// A fresh engine with `sources` (name, code) run in it.
     pub fn start(
-        sources: &[(&str, &str)],
+        sources: &[(&str, &Code)],
         memory: usize,
         budget: Duration,
     ) -> Result<Self, String> {
         let error = |error: rquickjs::Error| error.to_string();
         let runtime = Runtime::new().map_err(error)?;
         runtime.set_memory_limit(memory);
+        runtime.set_gc_threshold(FIRST_COLLECTION.min(memory / 32));
         runtime.set_max_stack_size(STACK);
         let clock = Arc::new(Deadline {
             start: Instant::now(),
@@ -160,7 +201,7 @@ impl Engine {
         })
     }
 
-    pub fn eval(&self, name: &str, code: &str) -> Result<(), String> {
+    pub fn eval(&self, name: &str, code: &Code) -> Result<(), String> {
         self.clock.set(self.budget);
         self.context.with(|ctx| {
             from_here(&ctx);
@@ -184,7 +225,12 @@ impl Engine {
             };
             for (_, reason) in self.rejected.take() {
                 let text = format!("Uncaught (in promise) {reason}");
-                taken.extend([LOG.into(), "error".into(), text.into(), Value::Null]);
+                taken.extend([
+                    protocol::LOG.into(),
+                    "error".into(),
+                    text.into(),
+                    Value::Null,
+                ]);
             }
             (result.and_then(|value| jobs.map(|()| value)), taken)
         })
@@ -199,24 +245,24 @@ impl Engine {
             }
             from_js(&function.call_arg::<rquickjs::Value>(list)?, 0)
         };
-        run().catch(ctx).map_err(caught)
+        run().map_err(|error| caught(error, ctx))
     }
 }
 
 /// `text` as JSON, in an engine of its own. For what is read once.
-pub(crate) fn json(text: &str) -> Option<Value> {
+pub fn json(text: &str) -> Option<Value> {
     let runtime = Runtime::new().ok()?;
     let context = Context::custom::<rquickjs::context::intrinsic::Json>(&runtime).ok()?;
     context.with(|ctx| from_js(&ctx.json_parse(text).ok()?, 0).ok())
 }
 
-fn same(one: rquickjs::qjs::JSValue, other: rquickjs::qjs::JSValue) -> bool {
+fn same(one: qjs::JSValue, other: qjs::JSValue) -> bool {
     // SAFETY: both are objects, whose pointer is read and not followed.
-    unsafe { rquickjs::qjs::JS_VALUE_GET_PTR(one) == rquickjs::qjs::JS_VALUE_GET_PTR(other) }
+    unsafe { qjs::JS_VALUE_GET_PTR(one) == qjs::JS_VALUE_GET_PTR(other) }
 }
 
-fn caught(error: CaughtError<'_>) -> String {
-    match error {
+fn caught<'js>(error: rquickjs::Error, ctx: &Ctx<'js>) -> String {
+    match CaughtError::from_error(ctx, error) {
         CaughtError::Error(error) => error.to_string(),
         CaughtError::Exception(error) => describe(error.as_value()),
         CaughtError::Value(value) => describe(&value),
@@ -239,13 +285,75 @@ fn describe(value: &rquickjs::Value<'_>) -> String {
     }
 }
 
-fn eval(ctx: &Ctx<'_>, name: &str, code: &str) -> Result<(), String> {
+/// `text` as [`Code::Compiled`]. It keeps the places of errors and leaves out
+/// the text itself, so `toString` of a function does not show it.
+pub fn compile(name: &str, text: &str) -> Result<Vec<u8>, String> {
+    let runtime = Runtime::new().map_err(|e| e.to_string())?;
+    let context = Context::full(&runtime).map_err(|e| e.to_string())?;
+    let text = CString::new(text).map_err(|e| format!("{name}: {e}"))?;
+    let file = CString::new(name).map_err(|e| e.to_string())?;
+    context.with(|ctx| {
+        let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY;
+        let raw = ctx.as_raw().as_ptr();
+        // SAFETY: the context is alive and locked, `text` ends with a zero
+        // that its length leaves out, and `function` frees what it is given.
+        let function = unsafe {
+            let length = text.as_bytes().len();
+            let made = qjs::JS_Eval(raw, text.as_ptr(), length as _, file.as_ptr(), flags as _);
+            owned(&ctx, made)?
+        };
+        let flags = qjs::JS_WRITE_OBJ_BYTECODE | qjs::JS_WRITE_OBJ_STRIP_SOURCE;
+        let mut length = 0;
+        // SAFETY: as above; what comes back is `length` bytes, or null, and
+        // is ours to free.
+        unsafe {
+            let bytes = qjs::JS_WriteObject(raw, &mut length, function.as_raw(), flags as _);
+            if bytes.is_null() {
+                return Err(caught(rquickjs::Error::Exception, &ctx));
+            }
+            let code = std::slice::from_raw_parts(bytes, length as usize).to_vec();
+            qjs::js_free(raw, bytes.cast());
+            Ok(code)
+        }
+    })
+}
+
+/// A value the engine returned, or the exception that says there is none.
+///
+/// # Safety
+/// `value` is of `ctx`, and the caller's to free.
+unsafe fn owned<'js>(ctx: &Ctx<'js>, value: qjs::JSValue) -> Result<rquickjs::Value<'js>, String> {
+    // SAFETY: an exception is a mark and holds nothing; for the rest see above.
+    unsafe {
+        if qjs::JS_IsException(value) {
+            return Err(caught(rquickjs::Error::Exception, ctx));
+        }
+        Ok(rquickjs::Value::from_raw(ctx.clone(), value))
+    }
+}
+
+fn eval(ctx: &Ctx<'_>, name: &str, code: &Code) -> Result<(), String> {
+    let text = match code {
+        Code::Text(text) => &**text,
+        Code::Compiled(code) => {
+            let raw = ctx.as_raw().as_ptr();
+            // SAFETY: the context is alive and locked, and `Code::Compiled`
+            // is what `compile` made. Running it frees the function.
+            return unsafe {
+                let flags = qjs::JS_READ_OBJ_BYTECODE as _;
+                let read = qjs::JS_ReadObject(raw, code.as_ptr(), code.len() as _, flags);
+                if qjs::JS_IsException(read) {
+                    return Err(caught(rquickjs::Error::Exception, ctx));
+                }
+                owned(ctx, qjs::JS_EvalFunction(raw, read)).map(drop)
+            };
+        }
+    };
     let mut options = EvalOptions::default();
     options.strict = false;
     options.filename = Some(name.to_owned());
-    ctx.eval_with_options::<(), _>(code, options)
-        .catch(ctx)
-        .map_err(caught)
+    ctx.eval_with_options::<(), _>(text, options)
+        .map_err(|error| caught(error, ctx))
 }
 
 fn to_js<'js>(ctx: &Ctx<'js>, value: &Value) -> rquickjs::Result<rquickjs::Value<'js>> {
@@ -315,4 +423,53 @@ fn from_js(value: &rquickjs::Value<'_>, depth: usize) -> rquickjs::Result<Value>
         return Ok(Value::Object(fields?.into()));
     }
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENTRIES: &str = "globalThis.__nana = Object.fromEntries(
+        ['take', 'open', 'mounted', 'close', 'event', 'ticked', 'settle', 'timer', 'detach',
+         'resume', 'snapshot', 'structure'].map((name) => [name, () => name]));
+        __nana.open = (text) => { throw new Error(`中${text}`) };";
+
+    fn engine(code: &Code) -> Result<Engine, String> {
+        Engine::start(&[("a.js", code)], 64 << 20, Duration::from_secs(2))
+    }
+
+    fn compiled(text: &str) -> Code {
+        Code::Compiled(compile("a.js", text).unwrap().leak())
+    }
+
+    #[test]
+    fn compiled_code_runs_and_fails_as_its_text_does() {
+        let [text, code] =
+            [Code::from(ENTRIES), compiled(ENTRIES)].map(|code| engine(&code).unwrap());
+        for (entry, args) in [(Entry::Close, vec![]), (Entry::Open, vec!["文".into()])] {
+            let (one, other) = (text.call(entry, &args).0, code.call(entry, &args).0);
+            assert_eq!(one, other);
+        }
+        let error = code.call(Entry::Open, &["文".into()]).0.unwrap_err();
+        assert!(
+            error.contains("中文") && error.contains("a.js:4:"),
+            "{error}"
+        );
+
+        let [text, code] = ["x.y", "\n\n  null.y"]
+            .map(|text| [text.into(), compiled(text)].map(|code| engine(&code).err().unwrap()));
+        assert_eq!(text[0], text[1]);
+        assert_eq!(code[0], code[1]);
+        assert!(code[1].contains("a.js:3:"), "{}", code[1]);
+    }
+
+    #[test]
+    fn what_does_not_parse_is_said_when_it_is_compiled() {
+        let error = compile("a.js", "let a;\nlet a = {").unwrap_err();
+        assert!(
+            error.contains("SyntaxError") && error.contains("a.js:2"),
+            "{error}"
+        );
+        assert!(engine(&Code::Compiled(b"\x01nothing of ours")).is_err());
+    }
 }

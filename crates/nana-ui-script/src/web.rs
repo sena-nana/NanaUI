@@ -9,7 +9,7 @@ use nana_ui_platform::{FetchCancellation, FetchRequest, FetchResponse, SharedFet
 use nana_ui_runtime::view::spawn_blocking;
 
 use crate::script::Answer;
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 pub(crate) type Fetch = Box<dyn Fn(Value) -> Answer>;
 

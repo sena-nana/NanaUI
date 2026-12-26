@@ -8,7 +8,7 @@ use nana_ui::platform::{
     FetchCancellation, FetchError, FetchErrorKind, FetchHost, FetchPolicy, FetchRequest,
     FetchResponse, shared_fetch_host,
 };
-use nana_ui_script::{Bundle, Level, Reloaded, Script, ScriptBuilder};
+use nana_ui_script::{Bundle, Code, Level, Reloaded, Script, ScriptBuilder};
 
 use super::{Stage, parts};
 
@@ -210,7 +210,10 @@ fn a_reload_brings_its_own_map() {
 
     stage.said.borrow_mut().clear();
     let mut next = bundle();
-    next.scripts = format!("{}\n", next.scripts).into();
+    let Code::Text(text) = next.scripts else {
+        panic!("compiled")
+    };
+    next.scripts = format!("{text}\n").into();
     next.scripts_map = next.scripts_map.replace("faults.ts", "again.ts").into();
     assert_eq!(stage.script.reload(next).unwrap(), Reloaded::Scripts);
     stage.settle();

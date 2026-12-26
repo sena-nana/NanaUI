@@ -27,7 +27,7 @@ use nana_ui_view_codegen::{
 use serde::Deserialize;
 
 use crate::css::Css;
-use crate::value::Value;
+use nana_ui_script_engine::Value;
 
 /// The part of `manifest.json` that is styles.
 #[derive(Deserialize, Default)]

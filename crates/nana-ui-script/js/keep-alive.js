@@ -1,7 +1,9 @@
 // `<KeepAlive>`: views that stay while others show.
 import { unref } from "@vue/runtime-core";
+import { activate } from "./lifecycle.js";
 import { afterApply, commit } from "./outbox.js";
-import { BRANCHES, args, bind, hooks, kill, sleep } from "./scopes.js";
+import { BRANCHES } from "./protocol.js";
+import { args, bind, kill, sleep } from "./scopes.js";
 
 /** The name `include` and `exclude` know the component below `scope` by. */
 function nameBelow(scope) {
@@ -89,13 +91,6 @@ function rest(scope, asleep) {
   // What it is told of showing, it hears when it does.
   if (asleep) tell(scope);
   else afterApply(() => scope.dead || scope.asleep || tell(scope));
-}
-
-/** Tell `inst` that it shows (`onActivated`) or does not any more. */
-export function activate(inst, active) {
-  if (Boolean(inst.active) === active) return;
-  inst.active = active;
-  hooks(active ? inst.a : inst.da);
 }
 
 /** Rust let go of `scope`, which `<KeepAlive>` kept or did not want. */

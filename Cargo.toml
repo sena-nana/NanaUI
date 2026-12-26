@@ -16,6 +16,7 @@ members = [
     "crates/nana-ui-template",
     "crates/nana-ui-script",
     "crates/nana-ui-script-build",
+    "crates/nana-ui-script-engine",
     "crates/nana-ui-view-macros",
     "crates/nana-ui-charts",
     "crates/nana-ui-diagram",
@@ -101,6 +102,7 @@ nana-ui-css = { version = "0.1.0-alpha.1", path = "crates/nana-ui-css" }
 nana-ui-template = { version = "0.1.0-alpha.1", path = "crates/nana-ui-template" }
 nana-ui-script = { version = "0.1.0-alpha.1", path = "crates/nana-ui-script" }
 nana-ui-script-build = { version = "0.1.0-alpha.1", path = "crates/nana-ui-script-build" }
+nana-ui-script-engine = { version = "0.1.0-alpha.1", path = "crates/nana-ui-script-engine" }
 nana-ui-view-schema = { version = "0.1.0-alpha.1", path = "crates/nana-ui-view-schema" }
 nana-ui-view-codegen = { version = "0.1.0-alpha.1", path = "crates/nana-ui-view-codegen" }
 nana-ui-view-macros = { version = "0.1.0-alpha.1", path = "crates/nana-ui-view-macros" }

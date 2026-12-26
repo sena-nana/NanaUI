@@ -12,7 +12,7 @@ use nana_ui::runtime::{
     Icons, InputModifiers, LayoutViewport, MountedView, RuntimeDocument, ScrollOffset, ScrollView,
     Select, StableNodeId, Stack, Text, TextChanged, TextInput,
 };
-use nana_ui_script::{Bundle, Level, Limits, Reloaded, Script, ScriptBuilder};
+use nana_ui_script::{Bundle, Code, Level, Limits, Reloaded, Script, ScriptBuilder};
 
 #[path = "page/built.rs"]
 mod built;
@@ -422,9 +422,21 @@ fn timers_failed_calls_errors_and_endless_loops_leave_the_page_running() {
 }
 
 fn edited(bundle: Bundle, from: &str, to: &str, scripts: bool) -> Bundle {
-    let edit = |text: &str| {
-        assert!(text.contains(from), "{from}");
-        text.replace(from, to).into()
+    // A bundle is all ASCII.
+    let escaped = |text: &str| -> String {
+        let one = |c: char| match c.is_ascii() {
+            true => c.to_string(),
+            false => format!("\\u{:X}", u32::from(c)),
+        };
+        text.chars().map(one).collect()
+    };
+    let (from, to) = (escaped(from), escaped(to));
+    let edit = |code: &Code| -> Code {
+        let Code::Text(text) = code else {
+            panic!("only what was read from its files can be edited")
+        };
+        assert!(text.contains(&from), "{from}");
+        text.replace(&from, &to).into()
     };
     if scripts {
         let scripts = edit(&bundle.scripts);
@@ -438,14 +450,20 @@ fn edited(bundle: Bundle, from: &str, to: &str, scripts: bool) -> Bundle {
     }
 }
 
+/// The bundle in `dir` as text, as an application in development has it.
+fn read(dir: &str) -> Bundle {
+    Bundle::read(format!("{}/{dir}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
 #[test]
 fn a_template_edit_keeps_every_instance_and_a_script_edit_its_data() {
-    let mut page = page();
+    let shipped = read("dist");
+    let mut page = Stage::new(ts_script::with(shipped.clone()));
     page.type_into(0, "草稿");
     page.click("查看");
     page.type_into(1, "99");
 
-    let bundle = edited(ts_script::ui::BUNDLE, "选中第 ", "正在看第 ", false);
+    let bundle = edited(shipped, "选中第 ", "正在看第 ", false);
     assert_eq!(
         page.script.reload(bundle.clone()).unwrap(),
         Reloaded::Templates
@@ -500,7 +518,7 @@ fn styled(edits: &[(&str, &str)]) -> Bundle {
     }
     Bundle {
         styles: styles.into(),
-        ..ts_script::ui::BUNDLE
+        ..read("dist")
     }
 }
 
@@ -581,7 +599,7 @@ fn a_style_edit_keeps_elements_and_an_error_the_styles_before() {
 
 #[test]
 fn new_classes_and_motion_arrive_without_a_build() {
-    let mut page = page();
+    let mut page = Stage::new(ts_script::with(read("dist")));
     page.script.reload(styled(&[])).unwrap();
     page.settle();
     page.type_into(0, "草稿");
@@ -762,7 +780,7 @@ fn an_edited_bound_style_needs_no_build() {
         styles: include_str!("dist/manifest.json")
             .replace("2px 4px", "6px 8px")
             .into(),
-        ..parts::BUNDLE
+        ..read("tests/dist")
     };
     page.script.reload(new(known)).unwrap();
     page.settle();
@@ -772,7 +790,7 @@ fn an_edited_bound_style_needs_no_build() {
     let mut page = styles();
     let unknown = Bundle {
         styles: include_str!("dist/manifest.json").into(),
-        ..parts::BUNDLE
+        ..read("tests/dist")
     };
     page.script.reload(new(unknown)).unwrap();
     page.settle();
@@ -842,4 +860,23 @@ fn unmounting_and_dropping_a_script_leaves_nothing_behind() {
     let page = page();
     drop(page);
     assert_eq!(nana_ui::runtime::view::task_count(), before);
+}
+/// `:is` of the page has a component in a `ref`, which is not data.
+#[test]
+fn a_script_edit_puts_back_only_what_is_data() {
+    let mut page = Stage::new(Script::builder(read("tests/dist"), parts::CONTROLS));
+    let Code::Text(scripts) = read("tests/dist").scripts else {
+        panic!("compiled")
+    };
+    let next = Bundle {
+        scripts: format!("{scripts}\n").into(),
+        ..read("tests/dist")
+    };
+    // But for the log at the end, where the badge is mounted once more.
+    let shown = |page: &Stage| page.texts().split_last().unwrap().1.to_vec();
+    let before = shown(&page);
+    assert_eq!(page.script.reload(next).unwrap(), Reloaded::Scripts);
+    page.settle();
+    assert_eq!(page.errors(), [""; 0]);
+    assert_eq!(shown(&page), before);
 }
