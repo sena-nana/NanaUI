@@ -9,8 +9,8 @@ use super::*;
 use crate::view::{column, widget};
 use crate::world::product_frame::{bundled_face_shaper, product_frame};
 use crate::{
-    Button, Entity, LayoutViewport, LengthSpec, ListItem, NanaTextEngineShaper, ScrollAxes,
-    ScrollView, StableNodeId, Text, Tooltip,
+    Button, Entity, IconButton, LayoutViewport, LengthSpec, ListItem, NanaTextEngineShaper,
+    ScrollAxes, ScrollView, StableNodeId, Text, Tooltip,
 };
 use nana_ui_core::TooltipConfig;
 
@@ -441,6 +441,34 @@ fn the_nearest_reason_counts_and_cut_text_follows_it() {
     for (path, why) in [("card's", WHY), ("its_own", "Its own"), ("none", WHY)] {
         let node = page.node(path);
         assert_eq!(page.hover_told(node), Some(format!("{why}\n{LONG}")));
+    }
+}
+
+#[test]
+fn an_icon_buttons_own_tip_gives_way_to_its_reason() {
+    let icon = || IconButton::new(crate::Icons::Add, "Add").with_tooltip("Add");
+    let mut page = Page::with(move || {
+        column().children((
+            widget(icon().disabled(true))
+                .disabled_reason(WHY)
+                .key("off"),
+            widget(icon()).disabled_reason(WHY).key("on"),
+        ))
+    });
+    let (off, on) = (page.node("off"), page.node("on"));
+    assert_eq!(page.hover_told(off).as_deref(), Some(WHY));
+    assert_eq!(page.hover_told(on).as_deref(), Some("Add"));
+
+    // It stops being usable, and can be used again, once its own was mounted.
+    for (disabled, told) in [(true, WHY), (false, "Add"), (true, WHY)] {
+        page.cx
+            .update_component(Entity::<IconButton>::from_stable_id(on), |button, _| {
+                button.disabled = disabled;
+            })
+            .unwrap();
+        page.frame();
+        page.move_to((500.0, 500.0));
+        assert_eq!(page.hover_told(on).as_deref(), Some(told));
     }
 }
 
