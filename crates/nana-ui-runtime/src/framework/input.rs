@@ -1458,7 +1458,6 @@ impl AppContext {
         Ok(())
     }
 
-    /// End the file drag `source` has hovering, as its leaving would.
     /// Resolve one step of a platform drag and remember whether `source`
     /// still has one hovering, so a blur or a disconnect can end it.
     fn route_external_drag(
@@ -1478,6 +1477,7 @@ impl AppContext {
         Ok(routed)
     }
 
+    /// End the platform drag `source` has hovering, as its leaving would.
     fn cancel_source_external_drag(
         &mut self,
         source: InputSourceId,
