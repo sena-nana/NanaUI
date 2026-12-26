@@ -2450,6 +2450,35 @@ mod tests {
     }
 
     #[test]
+    fn a_show_password_signal_switches_secure_without_losing_the_draft() {
+        let mut cx = AppContext::new();
+        let doc = DocumentId::new(1).unwrap();
+        let input_ref = node_ref();
+        let shown = crate::view::signal(false);
+        let draft = crate::view::signal(String::new());
+        cx.mount_view_root(doc, move || {
+            text_input()
+                .secure(move || !shown.get())
+                .model(draft)
+                .node_ref(input_ref)
+        })
+        .unwrap();
+        let id = input_ref.get_untracked().unwrap();
+        cx.focus_node(doc, id).unwrap();
+        cx.replace_focused_text(doc, "密码").unwrap();
+        cx.select_all_focused_text(doc).unwrap();
+        assert_eq!(draft.get_untracked(), "密码");
+        assert!(cx.world().text_input_is_secure(id));
+
+        shown.set(true);
+        cx.flush_reactive().unwrap();
+        assert!(!cx.world().text_input_is_secure(id));
+        let state = cx.world().text_input(id).unwrap();
+        assert_eq!((state.value, state.selection.range()), ("密码", 0..6));
+        assert_eq!(cx.world().focused(doc), Some(id));
+    }
+
+    #[test]
     fn non_semantic_rgba_setters_survive_theme_switch_and_preserve_style_sharing() {
         let bg = [0.12, 0.34, 0.56, 1.0];
         let fg = [0.88, 0.77, 0.11, 1.0];

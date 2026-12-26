@@ -498,10 +498,14 @@ impl AppContext {
     /// rich-text block.
     ///
     /// An empty selection reports `None` so a host copy request never replaces
-    /// the pasteboard with an empty string. The Runtime does not touch the OS
+    /// the pasteboard with an empty string, and so does a secure field, whose
+    /// text never leaves it: copy and cut do nothing there. The Runtime does not touch the OS
     /// pasteboard; the host writes what this returns.
     pub fn focused_selected_text(&self, document: DocumentId) -> Option<String> {
         if let Some((node, hooks)) = self.focused_editable(document) {
+            if self.world.text_input_is_secure(node) {
+                return None;
+            }
             return (hooks.selected_text)(self, node);
         }
         if let Some(ops) = self
