@@ -1274,21 +1274,22 @@ impl AppContext {
         Ok(())
     }
 
-    /// What `id`'s tooltip says while it shows: `configured`, then each text
-    /// the node cut short that it does not already say, a line each. `None`
-    /// with neither.
-    fn with_cut_text(
+    /// What `id`'s tooltip says while it shows: `configured`, then what the
+    /// node tells of its own accord ([`crate::UiWorld::tip_text`]) and it
+    /// does not already say, a line each. `None` with neither.
+    fn with_own_tip(
         &self,
         id: StableNodeId,
         configured: Option<crate::IconButtonTooltip>,
     ) -> Option<crate::IconButtonTooltip> {
-        if !self.world.tells_cut_text(id) {
+        let own = self.world.tip_text(id);
+        if own.is_empty() {
             return configured;
         }
         let mut told = configured
             .as_ref()
             .map_or_else(String::new, |tooltip| tooltip.label.to_string());
-        for text in self.world.cut_text(id) {
+        for text in own {
             if told.contains(&*text) {
                 continue;
             }
@@ -1303,8 +1304,16 @@ impl AppContext {
         })
     }
 
-    /// Text can fit, change or be cut short while its tooltip shows: say what
-    /// the layout that was just made leaves out.
+    /// Whether `id`'s tooltip shows for what `id` tells of its own accord.
+    pub(super) fn shows_own_tip(&self, id: StableNodeId) -> bool {
+        self.component_lifecycle
+            .tooltips()
+            .and_then(|table| table.tooltips.get(&id))
+            .is_some_and(|tooltip| tooltip.open && tooltip.cut)
+    }
+
+    /// Text can fit, change or be cut short while its tooltip shows, and a
+    /// control become usable: say what is so now.
     pub(super) fn refresh_cut_tooltips(&mut self) -> Result<(), FrameworkError> {
         let open = self
             .component_lifecycle
@@ -1313,12 +1322,14 @@ impl AppContext {
                 table
                     .tooltips
                     .iter()
-                    .filter(|(target, tooltip)| tooltip.open && self.world.tells_cut_text(**target))
+                    .filter(|(target, tooltip)| {
+                        tooltip.open && (tooltip.cut || self.world.tells_tip(**target))
+                    })
                     .map(|(&target, tooltip)| (target, tooltip.overlay))
                     .collect()
             });
         for (target, overlay) in open {
-            match self.with_cut_text(target, self.tooltip_configuration(target)) {
+            match self.with_own_tip(target, self.tooltip_configuration(target)) {
                 Some(told) => self.say_in_tooltip(overlay, told)?,
                 None => self.leave_tooltip(target)?,
             }
@@ -1341,8 +1352,8 @@ impl AppContext {
     }
 
     /// Point `pointer`'s tooltip at what lies under `at` and takes no
-    /// pointer: a disabled row that cut its text. Only tooltips follow this;
-    /// the hover stays with what [`Self::set_pointer_hover_at`] was given.
+    /// pointer: a disabled row that cut its text or says why it is disabled.
+    /// Only tooltips follow this; the hover stays with what [`Self::set_pointer_hover_at`] was given.
     pub(super) fn sync_tip_hover(
         &mut self,
         document: DocumentId,
@@ -1370,7 +1381,7 @@ impl AppContext {
         if let Some(previous) = previous.filter(|previous| hovered != Some(*previous)) {
             self.leave_tooltip(previous)?;
         }
-        let told = tip.filter(|tip| !self.world.cut_text(*tip).is_empty());
+        let told = tip.filter(|tip| !self.world.tip_text(*tip).is_empty());
         match (told, hovered) {
             (Some(tip), hovered) => {
                 if let Some(hovered) = hovered {
@@ -1484,7 +1495,7 @@ impl AppContext {
                     lifecycle.cut = false;
                 }
                 let configured = if existing.open {
-                    self.with_cut_text(id, Some(configured.clone()))
+                    self.with_own_tip(id, Some(configured.clone()))
                         .unwrap_or(configured)
                 } else {
                     configured
@@ -1771,8 +1782,7 @@ impl AppContext {
         target: StableNodeId,
         now: Duration,
     ) -> Result<(), FrameworkError> {
-        let Some(configured) = self.with_cut_text(target, self.tooltip_configuration(target))
-        else {
+        let Some(configured) = self.with_own_tip(target, self.tooltip_configuration(target)) else {
             return Ok(());
         };
         if self.triggers_open_surface(target) {
@@ -2058,7 +2068,7 @@ impl AppContext {
             .remove(&target)
             .is_some()
         {
-            let Some(told) = self.with_cut_text(target, None) else {
+            let Some(told) = self.with_own_tip(target, None) else {
                 return Ok(false);
             };
             if !self.world.is_overlay_reachable(target) || self.triggers_open_surface(target) {
@@ -2090,8 +2100,8 @@ impl AppContext {
         if !lifecycle.pinned && self.triggers_open_surface(target) {
             return Ok(false);
         }
-        if self.world.tells_cut_text(target)
-            && let Some(told) = self.with_cut_text(target, self.tooltip_configuration(target))
+        if self.world.tells_tip(target)
+            && let Some(told) = self.with_own_tip(target, self.tooltip_configuration(target))
         {
             self.say_in_tooltip(lifecycle.overlay, told)?;
         }

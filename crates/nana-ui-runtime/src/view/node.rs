@@ -4,6 +4,7 @@
 use std::any::{Any, TypeId};
 use std::borrow::Cow;
 use std::panic::Location;
+use std::sync::Arc;
 
 use super::prop::{FieldWrite, IntoProp};
 use super::reactive::{self, EffectKey, EffectTarget, FragmentId, ScopeKey, Signal, SignalKey};
@@ -1172,6 +1173,9 @@ pub struct El<C: ComponentView, K = ()> {
     /// Explicit `aria-selected` override ([`Self::aria_selected`]); boxed, as
     /// most elements have none.
     aria_selected: Option<Box<super::prop::PropSource<Option<bool>>>>,
+    /// Why it cannot be used ([`Self::disabled_reason`]); boxed, as few
+    /// elements say.
+    disabled_reason: Option<Box<super::prop::PropSource<Arc<str>>>>,
     /// Explicit native hit-test behavior ([`Self::hit_test`]); boxed, as
     /// most elements use `HitTestBehavior::Auto`.
     hit_test: Option<Box<super::prop::PropSource<nana_ui_core::HitTestBehavior>>>,
@@ -1211,6 +1215,7 @@ pub fn widget<C: ComponentView>(component: C) -> El<C> {
         labelled_by: None,
         locale: None,
         aria_selected: None,
+        disabled_reason: None,
         hit_test: None,
         bindings: NodeBindings::default(),
         events: Vec::new(),
@@ -1481,6 +1486,17 @@ impl<C: ComponentView, K> El<C, K> {
         self
     }
 
+    /// Say why this control, or the controls in this container, cannot be
+    /// used now. Where the pointer rests on nothing usable, a tooltip tells
+    /// it; a press, a wheel and the hover still go to what is underneath.
+    /// Assistive technology hears it with each disabled control. The nearest
+    /// reason above a control counts, and empty text says nothing: bind it
+    /// beside what disables the controls.
+    pub fn disabled_reason(mut self, reason: impl IntoProp<Arc<str>>) -> Self {
+        self.disabled_reason = Some(Box::new(reason.into_source()));
+        self
+    }
+
     /// Set or bind the semantic native window hit-test behavior on this element
     /// (`Auto`, `Client`, `PassThrough`, `Drag`, `Resize(edge)`).
     pub fn hit_test(mut self, behavior: impl IntoProp<nana_ui_core::HitTestBehavior>) -> Self {
@@ -1518,6 +1534,7 @@ impl<C: ComponentView, K> El<C, K> {
             labelled_by: self.labelled_by,
             locale: self.locale,
             aria_selected: self.aria_selected,
+            disabled_reason: self.disabled_reason,
             hit_test: self.hit_test,
             bindings: self.bindings,
             events: self.events,
@@ -1641,6 +1658,7 @@ impl<C: ComponentView, K> El<C, K> {
             labelled_by,
             locale,
             aria_selected,
+            disabled_reason,
             hit_test,
             bindings,
             events,
@@ -1662,6 +1680,7 @@ impl<C: ComponentView, K> El<C, K> {
             labelled_by,
             locale,
             aria_selected,
+            disabled_reason,
             hit_test,
             bindings,
             events,
@@ -1696,6 +1715,7 @@ impl<C: ComponentView> El<C> {
             labelled_by,
             locale,
             aria_selected,
+            disabled_reason,
             hit_test,
             mut bindings,
             events,
@@ -1791,6 +1811,7 @@ impl<C: ComponentView> El<C> {
         if labelled_by.is_some()
             || locale.is_some()
             || aria_selected.is_some()
+            || disabled_reason.is_some()
             || hit_test.is_some()
         {
             super::relations::bind(
@@ -1799,6 +1820,7 @@ impl<C: ComponentView> El<C> {
                 labelled_by.map(|label| *label),
                 locale.map(|locale| *locale),
                 aria_selected.map(|selected| *selected),
+                disabled_reason.map(|reason| *reason),
                 hit_test.map(|behavior| *behavior),
                 site,
             );

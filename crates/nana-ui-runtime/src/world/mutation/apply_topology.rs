@@ -248,6 +248,7 @@ impl UiWorld {
                     self.forget_labelled_by(id);
                     self.set_live(id, None);
                     self.set_selected_override(id, None);
+                    self.set_disabled_reason(id, None);
                     self.set_hit_test_behavior_override(id, None);
                     let _removed = self.nodes.remove(id);
                     self.invalidation.theme_state.pending_theme_eval.remove(&id);
@@ -812,6 +813,13 @@ impl UiWorld {
                     if self.node_painter(*id).is_some() {
                         self.mark_repaint(*id);
                     }
+                }
+            }
+            UiMutation::SetDisabledReason { id, reason } => {
+                if self.set_disabled_reason(*id, reason.clone()) {
+                    self.mark(*id, DirtyMask::INPUT);
+                    // Any disabled control in it may say it.
+                    self.mark_subtree(*id, DirtyMask::ACCESSIBILITY);
                 }
             }
             UiMutation::SetOverlayMount { id, mount } => {

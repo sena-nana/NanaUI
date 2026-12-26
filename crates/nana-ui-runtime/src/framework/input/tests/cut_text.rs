@@ -1,6 +1,9 @@
 //! A control that cuts its text short tells the whole of it in a tooltip,
 //! whether it takes the pointer or not, and changes nothing else about who
-//! the pointer is with.
+//! the pointer is with. One that cannot be used tells why in the same way
+//! (`El::disabled_reason`).
+
+use std::sync::Arc;
 
 use super::*;
 use crate::view::{column, widget};
@@ -377,4 +380,106 @@ fn an_open_tip_follows_its_text() {
         .unwrap();
     page.frame();
     assert_eq!(page.told(), None, "nothing is cut any more");
+}
+
+const WHY: &str = "Kept as it came";
+
+/// A card saying why its controls cannot be used: one that is disabled, one
+/// that is not, and a caption.
+fn locked_card(why: impl crate::view::IntoProp<Arc<str>>) -> impl crate::view::IntoView {
+    column()
+        .children((
+            widget(Button::new("Reset").disabled(true)).key("off"),
+            widget(Button::new("Play")).key("on"),
+            widget(Text::new("Made elsewhere")).key("caption"),
+        ))
+        .disabled_reason(why)
+        .key("card")
+}
+
+#[test]
+fn a_reason_is_told_on_all_that_cannot_be_used_and_on_nothing_that_can() {
+    let mut page = Page::with(|| {
+        column().children((
+            locked_card(WHY),
+            widget(Button::new("Outside").disabled(true)).key("outside"),
+        ))
+    });
+    for (path, told) in [
+        ("card/off", Some(WHY)),
+        ("card/caption", Some(WHY)),
+        ("card/on", None),
+        ("outside", None),
+    ] {
+        let node = page.node(path);
+        assert_eq!(page.hover_told(node).as_deref(), told, "{path}");
+    }
+
+    // Only the tooltip is with the disabled control.
+    let off = page.node("card/off");
+    let at = page.center(off);
+    assert_eq!(page.hover_told(off).as_deref(), Some(WHY));
+    let world = page.cx.world();
+    assert_eq!(world.pointer_hover(page.doc, 1), Some(page.scroll));
+    page.pointer(PointerType::Mouse, PointerPhase::Down, at);
+    assert_ne!(page.cx.world().pointer_press(page.doc, 1), Some(off));
+    page.pointer(PointerType::Mouse, PointerPhase::Up, at);
+}
+
+#[test]
+fn the_nearest_reason_counts_and_cut_text_follows_it() {
+    let row = || widget(ListItem::new(LONG).disabled(true));
+    let mut page = Page::with(move || {
+        column()
+            .children((
+                row().key("card's"),
+                row().disabled_reason("Its own").key("its_own"),
+                row().disabled_reason("").key("none"),
+            ))
+            .disabled_reason(WHY)
+    });
+    for (path, why) in [("card's", WHY), ("its_own", "Its own"), ("none", WHY)] {
+        let node = page.node(path);
+        assert_eq!(page.hover_told(node), Some(format!("{why}\n{LONG}")));
+    }
+}
+
+#[test]
+fn a_reason_follows_its_value_while_it_shows() {
+    let why = crate::view::signal(Arc::<str>::from(WHY));
+    let mut page = Page::with(move || locked_card(move || why.get()));
+    let off = page.node("off");
+    assert_eq!(page.hover_told(off).as_deref(), Some(WHY));
+    let described = |page: &Page| {
+        page.cx
+            .world()
+            .project_accessibility(page.doc)
+            .into_iter()
+            .find(|node| node.id == off)
+            .unwrap()
+            .description
+    };
+    assert_eq!(described(&page).as_deref(), Some(WHY));
+
+    for (value, told) in [("Another", Some("Another")), ("", None)] {
+        why.set(value.into());
+        page.frame();
+        page.wait();
+        assert_eq!(page.told().as_deref(), told);
+        assert_eq!(described(&page).as_deref(), told);
+    }
+
+    // It can be used again, with the pointer still on it.
+    why.set(WHY.into());
+    page.hover(page.node("on"));
+    assert_eq!(page.hover_told(off).as_deref(), Some(WHY));
+    page.cx
+        .update_component(Entity::<Button>::from_stable_id(off), |button, _| {
+            button.disabled = false;
+        })
+        .unwrap();
+    page.frame();
+    page.wait();
+    assert_eq!(page.told(), None);
+    assert_eq!(described(&page), None);
 }

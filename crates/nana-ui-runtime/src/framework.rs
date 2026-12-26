@@ -2511,6 +2511,11 @@ impl AppContext {
             .collect();
         let captures_before = self.world.pointer_capture_change_count();
         let hovered_tooltips = self.hovered_tooltips();
+        let own_tip_changed = mutations.as_slice().iter().any(|mutation| match mutation {
+            crate::UiMutation::SetDisabledReason { .. } => true,
+            crate::UiMutation::SetInteraction { id, .. } => self.shows_own_tip(*id),
+            _ => false,
+        });
         let (report, parked, inserted) = self
             .world
             .commit_writeback_with_mount_lifecycle(mutations, placements, origin_runs)
@@ -2621,6 +2626,9 @@ impl AppContext {
             }
         }
         self.leave_tooltips_that_lost_their_hover(&hovered_tooltips)?;
+        if own_tip_changed {
+            self.refresh_cut_tooltips()?;
+        }
         if !selected_style_targets.is_empty() {
             self.sync_interactive_style_nodes(&selected_style_targets);
         }

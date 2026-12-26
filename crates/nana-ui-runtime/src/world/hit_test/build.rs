@@ -324,7 +324,7 @@ impl UiWorld {
                     && !interaction.pointer_events
                     && used_pe.hittable()
                     && computed_pointer.hittable()
-                    && self.tells_cut_text(id);
+                    && self.tells_tip(id);
                 let index = built.len();
                 let (origin, pinned) = offset_from(hit_parent);
                 built.push(BuiltHit {
@@ -635,7 +635,7 @@ impl UiWorld {
                 && used_pe.hittable()
                 && computed_pointer.hittable()
                 && !self_backface_hidden
-                && self.tells_cut_text(id);
+                && self.tells_tip(id);
             let menu = (hittable
                 && (visuals
                     || !self.overlays_a11y.select_menus.is_empty()

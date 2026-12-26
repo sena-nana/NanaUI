@@ -301,7 +301,18 @@ impl UiWorld {
             children,
             role,
             label,
-            description: state.description.clone(),
+            description: match (visible && state.disabled)
+                .then(|| self.effective_disabled_reason(id))
+                .flatten()
+            {
+                Some(reason) => Some(
+                    match state.description.as_ref().filter(|text| !text.is_empty()) {
+                        Some(description) => format!("{description}\n{reason}").into(),
+                        None => Arc::clone(reason),
+                    },
+                ),
+                None => state.description.clone(),
+            },
             role_description: state.role_description.clone(),
             value: if !visible || secure {
                 None

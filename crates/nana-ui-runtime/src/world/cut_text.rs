@@ -1,7 +1,8 @@
-//! The single-line text a node could not show in full: what a tooltip has to
-//! say for it (`AppContext::sync_pointer_tip`).
+//! What a tooltip has to say for a node of its own accord
+//! (`AppContext::sync_tip_hover`): why it cannot be used, and the single-line
+//! text it could not show in full.
 //!
-//! Read from what the node paints, so a control needs no list of its texts:
+//! The text is read from what the node paints, so a control needs no list of its texts:
 //! it only says it wants this ([`crate::VisualRole::TELLS_CUT_TEXT`]).
 
 use std::sync::Arc;
@@ -13,6 +14,25 @@ use super::*;
 const SLACK: f32 = 0.5;
 
 impl UiWorld {
+    /// Whether `id` may have something of its own to tell; what it has right
+    /// now is [`Self::tip_text`].
+    pub(crate) fn tells_tip(&self, id: StableNodeId) -> bool {
+        self.tells_cut_text(id) || self.disabled_reason(id).is_some()
+    }
+
+    /// What `id` has to tell: why it cannot be used, unless it takes the
+    /// pointer and so can, then the text it cut short.
+    pub(crate) fn tip_text(&self, id: StableNodeId) -> Vec<Arc<str>> {
+        let mut told = Vec::new();
+        if !self.record(id).interaction.pointer_events {
+            told.extend(self.effective_disabled_reason(id).cloned());
+        }
+        if self.tells_cut_text(id) {
+            told.extend(self.cut_text(id));
+        }
+        told
+    }
+
     /// Whether `id` tells what it could not show in full.
     pub(crate) fn tells_cut_text(&self, id: StableNodeId) -> bool {
         self.widget_visual_ref(id)

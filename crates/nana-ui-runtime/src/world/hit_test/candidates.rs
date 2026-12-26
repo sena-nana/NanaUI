@@ -685,8 +685,8 @@ impl UiWorld {
         self.topmost_hit(document, x, y, false)
     }
 
-    /// The box at `(x, y)` that takes no pointer but tells its cut text
-    /// ([`crate::VisualRole::TELLS_CUT_TEXT`]), when nothing that takes the
+    /// The box at `(x, y)` that takes no pointer but tells something of its
+    /// own accord ([`Self::tells_tip`]), when nothing that takes the
     /// pointer or tells of its own lies over it. For a tooltip alone: who
     /// gets a press, a wheel, a drag or the cursor is [`Self::hit_test`]'s
     /// to say. A document where no such box has text to tell is not searched.
@@ -694,7 +694,7 @@ impl UiWorld {
         let index = self.hit_index.hit_test_index.get(&document)?;
         if !index
             .tips
-            .any_told(self.layout_generation(), |id| !self.cut_text(id).is_empty())
+            .any_told(self.layout_generation(), |id| !self.tip_text(id).is_empty())
         {
             return None;
         }
