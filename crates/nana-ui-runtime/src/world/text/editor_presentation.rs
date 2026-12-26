@@ -591,7 +591,7 @@ pub(in crate::world) fn build_text_input_presentation_source(
     hover: Option<crate::TextHover>,
     composed_display: Option<crate::TextValue>,
 ) -> TextInputPresentationSource {
-    use unicode_segmentation::UnicodeSegmentation;
+    use crate::text_editing::{mask_text, masked_offset};
 
     // 浮层是打字态的编辑辅助：占位符与 IME 组合期间一律不弹出。
     let (completions, hover) = if (state.value.is_empty() && !placeholder.is_empty())
@@ -614,16 +614,9 @@ pub(in crate::world) fn build_text_input_presentation_source(
         expanded_footer: extras.editor.expanded_footer,
         ..TextEditorRenderOptions::default()
     };
-    let mask = |value: &str| {
-        if secure {
-            "•".repeat(value.graphemes(true).count())
-        } else {
-            value.to_owned()
-        }
-    };
     let display_offset = |value: &str, offset: usize| {
         if secure {
-            value[..offset].graphemes(true).count() * "•".len()
+            masked_offset(value, offset)
         } else {
             offset
         }
@@ -669,7 +662,7 @@ pub(in crate::world) fn build_text_input_presentation_source(
             let value = view.value.clone();
             (Some(view), value)
         }
-        _ if secure => (None, mask(state.value).into()),
+        _ if secure => (None, mask_text(state.value).into()),
         _ => (None, state.value_shared()),
     };
     let map_offset = |offset: usize| -> usize {
@@ -706,8 +699,13 @@ pub(in crate::world) fn build_text_input_presentation_source(
             let composed = format!("{}{}{}", &base_value[..start], ime.text, &base_value[end..]);
             (composed.into(), start)
         } else if secure {
-            let prefix = mask(&state.value[..replaced.start]);
-            let composed = format!("{prefix}{}{}", ime.text, mask(&state.value[replaced.end..]));
+            // The preedit is part of the secret being typed: masked too.
+            let prefix = mask_text(&state.value[..replaced.start]);
+            let composed = format!(
+                "{prefix}{}{}",
+                mask_text(ime.text),
+                mask_text(&state.value[replaced.end..])
+            );
             (composed.into(), prefix.len())
         } else {
             let composed = composed_display.unwrap_or_else(|| {
@@ -720,7 +718,7 @@ pub(in crate::world) fn build_text_input_presentation_source(
             });
             (composed, replaced.start)
         };
-        let preedit_end = preedit_start + ime.text.len();
+        let preedit_end = preedit_start + display_offset(ime.text, ime.text.len());
         let ime_focus = ime
             .selection
             .map(|(_, focus)| focus)
@@ -733,7 +731,7 @@ pub(in crate::world) fn build_text_input_presentation_source(
             },
             placeholder: false,
             selection: None,
-            caret: preedit_start + ime_focus,
+            caret: preedit_start + display_offset(ime.text, ime_focus),
             caret_affinity: crate::TextAffinity::Downstream,
             additional: Vec::new(),
             preedit: Some((preedit_start, preedit_end)),

@@ -114,6 +114,7 @@ macro_rules! for_each_runtime_core_control {
                 accessible_description: Option<Arc<str>> = set,
                 placeholder: Arc<str> = set,
                 disabled: bool = set,
+                secure: bool = set,
                 invalid: bool = set,
                 blur_on_submit: bool = set,
                 focus_and_select_on_mount: bool = set,

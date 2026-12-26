@@ -2816,6 +2816,9 @@ pub struct AccessibilityNode {
     pub parent: Option<StableNodeId>,
     pub children: Vec<StableNodeId>,
     pub role: AccessibilityRole,
+    /// A [`AccessibilityRole::TextInput`] that masks what is typed: assistive
+    /// technology calls it a password field. `value` is `None` then.
+    pub secure: bool,
     pub label: Option<Arc<str>>,
     pub value: Option<TextValue>,
     pub description: Option<Arc<str>>,

@@ -4353,3 +4353,30 @@ fn builtin_component_resolves_extracted_code_editor_and_shell_descriptors() {
         cfg!(feature = "area-layout").then_some("nana.area-layout")
     );
 }
+
+/// `secure` follows a signal, as the "show password" example in
+/// `docs/components/text-input.md` writes it.
+#[test]
+fn a_show_password_button_switches_the_masked_field() {
+    use nana_ui::runtime::TextInput;
+
+    let shown = signal(false);
+    let password = signal(String::from("密码"));
+    let mut cx = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let view = cx
+        .mount_view_root(document, move || {
+            view! {
+                <TextInput label="密码" secure={!shown.get()} v-model={password} />
+                <Button @activate={shown.update(|on| *on = !*on)}>"显示密码"</Button>
+            }
+        })
+        .unwrap();
+    let input: Entity<TextInput> = Entity::from_stable_id(view.roots()[0]);
+    let button = Entity::<nana_ui::runtime::Button>::from_stable_id(view.roots()[1]);
+    assert!(cx.read(input, |input| input.secure).unwrap());
+    cx.activate_button(button).unwrap();
+    cx.flush_reactive().unwrap();
+    assert!(!cx.read(input, |input| input.secure).unwrap());
+    assert_eq!(password.get_untracked(), "密码");
+}

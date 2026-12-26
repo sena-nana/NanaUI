@@ -140,7 +140,17 @@ impl UiWorld {
                 node.hierarchy.parent,
                 Arc::clone(&node.hierarchy.children),
                 self.nodes.scroll_offset(id),
-                has_text.then(|| self.nodes.text_content(id).clone()),
+                has_text.then(|| {
+                    let content = self.nodes.text_content(id);
+                    // The scene, and whatever dumps it, never holds a secret.
+                    if self.nodes.has_text_inputs() && self.text_input_is_secure(id) {
+                        TextContent {
+                            value: crate::text_editing::mask_text(&content.value).into(),
+                        }
+                    } else {
+                        content.clone()
+                    }
+                }),
                 has_text.then(|| self.nodes.text_metrics(id)),
                 node.document,
                 self.nodes.layout_padding(id),
@@ -915,8 +925,7 @@ impl UiWorld {
             .map(|p| p.display_value.len())
             .unwrap_or_else(|| {
                 if secure {
-                    use unicode_segmentation::UnicodeSegmentation;
-                    state.value.graphemes(true).count() * "•".len()
+                    crate::text_editing::masked_offset(state.value, state.value.len())
                 } else if let Some(view) = display_view.as_ref() {
                     view.value.len()
                 } else {
@@ -925,8 +934,7 @@ impl UiWorld {
             });
         let map_offset = |offset: usize| -> usize {
             let mapped = if secure {
-                use unicode_segmentation::UnicodeSegmentation;
-                state.value[..offset].graphemes(true).count() * "•".len()
+                crate::text_editing::masked_offset(state.value, offset)
             } else if let Some(view) = display_view.as_ref() {
                 view.display_of(offset)
             } else {

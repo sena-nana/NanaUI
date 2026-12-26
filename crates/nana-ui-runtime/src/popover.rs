@@ -1494,6 +1494,7 @@ impl WidgetVisual for MenuSurfaceVisual {
                     parent: Some(node.id),
                     children: Vec::new(),
                     role: row.mark.role(),
+                    secure: false,
                     label: Some(
                         row.accessible_name
                             .clone()

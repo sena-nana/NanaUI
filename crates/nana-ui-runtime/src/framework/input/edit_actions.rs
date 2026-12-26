@@ -69,11 +69,13 @@ impl AppContext {
         if accessibility.disabled || self.world().ime(node).is_some() {
             return false;
         }
+        let copies =
+            !state.selection.range().is_empty() && !self.world().text_input_is_secure(node);
         match action {
             TextEditAction::Undo => accessibility.editable && self.can_undo_text(node),
             TextEditAction::Redo => accessibility.editable && self.can_redo_text(node),
-            TextEditAction::Copy => !state.selection.range().is_empty(),
-            TextEditAction::Cut => accessibility.editable && !state.selection.range().is_empty(),
+            TextEditAction::Copy => copies,
+            TextEditAction::Cut => accessibility.editable && copies,
             TextEditAction::Paste => accessibility.editable,
             TextEditAction::SelectAll => !state.value.is_empty(),
         }

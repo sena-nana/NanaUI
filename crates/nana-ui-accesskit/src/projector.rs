@@ -1624,6 +1624,9 @@ const fn node_id(id: StableNodeId) -> NodeId {
 /// tree as `ScrollView`. A role that already names a control keeps that role,
 /// and a generic box with no positive range stays generic.
 fn projected_role(node: &AccessibilityNode) -> Role {
+    if node.secure && node.role == AccessibilityRole::TextInput {
+        return Role::PasswordInput;
+    }
     let role = project_role(node.role, node.multiline);
     if role == Role::GenericContainer && (node.scroll_x.is_some() || node.scroll_y.is_some()) {
         Role::ScrollView
@@ -1745,6 +1748,7 @@ mod tests {
                 .filter_map(StableNodeId::new)
                 .collect(),
             role: AccessibilityRole::Generic,
+            secure: false,
             label: None,
             description: None,
             role_description: None,
@@ -1927,6 +1931,38 @@ mod tests {
             assert!(!supports_click(role));
             assert!(!supports_focus(role));
         }
+    }
+
+    #[test]
+    fn a_secure_input_is_a_password_field_and_showing_it_updates_the_role() {
+        let root = node(1, None, &[2]);
+        let mut input = node(2, Some(1), &[]);
+        input.role = AccessibilityRole::TextInput;
+        input.editable = true;
+        input.secure = true;
+        input.label = Some("Password".into());
+        input.selection = Some(nana_ui_runtime::TextSelection::caret(3));
+        let role = |update: &TreeUpdate| {
+            let (_, node) = update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == NodeId(2))
+                .unwrap();
+            (node.role(), node.value().map(str::to_owned))
+        };
+
+        let (mut projector, update) =
+            AccessibilityProjector::new(vec![root, input.clone()], true, 1.0);
+        assert_eq!(role(&update), (Role::PasswordInput, None));
+
+        input.secure = false;
+        input.value = Some("hunter2".into());
+        let update = projector.apply(AccessibilityDelta {
+            generation: 1,
+            updated: vec![input],
+            removed: Vec::new(),
+        });
+        assert_eq!(role(&update), (Role::TextInput, Some("hunter2".to_owned())));
     }
 
     #[test]

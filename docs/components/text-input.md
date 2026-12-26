@@ -53,12 +53,50 @@ text_input().placeholder("新任务").model(draft)
 | `label` | `Option<Arc<str>>` | 可访问名称 |
 | `placeholder` | `Arc<str>` | 空着时的提示 |
 | `disabled` | `bool` | 不能编辑 |
+| `secure` | `bool` | 密码遮挡，默认关闭，见[密码遮挡](#密码遮挡) |
 | `invalid` | `bool` | 值不对，描 Danger 框；在设置行里，原因写在行的 `error` |
 | `character_counter` | `Option<usize>` | 在框内右侧显示已提交字数与上限，默认关闭 |
 
 ## 对齐
 
 单行时，比框短的文字按样式的 `text-align` 放：默认靠起始边，`End` 靠末端，`Center` 居中，`Left` / `Right` 按物理方向；光标、选区与点击随之一致。比框长的文字不受影响，照旧滚动。多行编辑器不看它。
+
+## 密码遮挡
+
+`secure` 相当于 `<input type="password">`：每个字素簇（一个汉字、一个组合 emoji）画成一个圆点 `•`，输入法预编辑也一样。
+它可以跟着信号随时切换，配「显示密码」的按钮；切换不改变值、选区和焦点。
+
+:::api
+
+```rust view
+use nana_ui::runtime::view;
+
+let shown = signal(false);
+view! {
+    <TextInput label="密码" secure={!shown.get()} v-model={password} />
+    <Button @activate={shown.update(|on| *on = !*on)}>"显示密码"</Button>
+}
+```
+
+```rust rust
+use nana_ui::runtime::view::{button, text_input};
+
+let shown = signal(false);
+(
+    text_input().label("密码").secure(move || !shown.get()).model(password),
+    button("显示密码").on_activate(move || shown.update(|on| *on = !*on)),
+)
+```
+
+:::
+
+组件写法是 `TextInput::new("").secure(true)`。打开时：
+
+- `value`、`TextChanged`、`TextSubmitted` 和撤销照旧是真实文本；光标、选区、点击和拖选按圆点计算，再对应回真实文本。
+- 复制和剪切什么也不做，剪贴板保持原样；粘贴照常。
+- 整段当作一个词：按词移动、按词删除和双击不会停在词边界上。
+- 无障碍树报告为密码框，不带文本；输入法收到密码用途，也拿不到光标周围的文字。
+- 场景数据和 `TextInput` 的 `Debug` 输出里没有原文。`TextChanged` 等事件带着真实文本，应用不要把它们写进日志。
 
 ## 字数计数
 

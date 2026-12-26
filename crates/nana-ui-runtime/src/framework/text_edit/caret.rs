@@ -422,6 +422,17 @@ impl AppContext {
         if !focused.accepts_selection {
             return Ok(false);
         }
+        // A secure field is one word: stopping at the value's word boundaries
+        // would show where they are.
+        let intent = match intent {
+            TextCaretIntent::WordLeft if self.world.text_input_is_secure(focused.node) => {
+                TextCaretIntent::DocStart
+            }
+            TextCaretIntent::WordRight if self.world.text_input_is_secure(focused.node) => {
+                TextCaretIntent::DocEnd
+            }
+            intent => intent,
+        };
         let state = self.editor_state(focused.node)?;
         // 折叠视图：无折叠态区间时为 None，全部按原始值解析（零成本）。
         let fold_view = self.world.text_display_view(focused.node);
@@ -770,6 +781,16 @@ impl AppContext {
         }
         self.text_edit.caret_goal_x = None;
         let atoms = self.editor_text_atoms(focused.node, focused.kind);
+        // As for the caret: a secure field is one word.
+        let kind = match kind {
+            TextDeleteKind::WordBackward if self.world.text_input_is_secure(focused.node) => {
+                TextDeleteKind::LineStart
+            }
+            TextDeleteKind::WordForward if self.world.text_input_is_secure(focused.node) => {
+                TextDeleteKind::LineEnd
+            }
+            kind => kind,
+        };
         self.edit_editor_multi(
             focused.node,
             crate::TextEditOrigin::Delete,
@@ -1010,12 +1031,13 @@ impl AppContext {
         }
         let atoms = atoms_in(&state.value, &self.editor_text_atoms(node, focused.kind));
         let (selection, additional) = match count {
-            2 => {
+            // A secure field is one word: a double click takes it all.
+            2 if !self.world.text_input_is_secure(node) => {
                 let (start, end) = word_range_at(&state.value, offset);
                 let range = expand_range_over_atoms(start..end, &atoms);
                 (TextSelection::new(range.start, range.end), Vec::new())
             }
-            3 => {
+            2 | 3 => {
                 let (start, end) = logical_line_range(&state.value, offset);
                 let range = expand_range_over_atoms(start..end, &atoms);
                 (TextSelection::new(range.start, range.end), Vec::new())
@@ -1525,12 +1547,12 @@ impl AppContext {
         };
         let state = self.editor_state(node)?;
         let fold_view = self.world.text_display_view(node);
-        let probe_value: &str = fold_view.as_ref().map_or(&state.value, |view| &view.value);
+        let probe_text = self.editor_probe_text(node, fold_view.as_ref());
         let mut geometry = EditorGeometry {
             shaper,
             node,
             text: TextContent {
-                value: self.editor_probe_text(node, fold_view.as_ref()),
+                value: probe_text.clone(),
             },
             style,
             constraints,
@@ -1549,7 +1571,7 @@ impl AppContext {
         ) {
             Some(hit) => hit,
             None => crate::TextHit::downstream(caret_offset_at_point(
-                probe_value,
+                &probe_text,
                 local_x,
                 local_y,
                 geometry.probe(),
@@ -1557,6 +1579,9 @@ impl AppContext {
         };
         let offset = match &fold_view {
             Some(view) => view.value_of(hit.offset),
+            None if self.world.text_input_is_secure(node) => {
+                crate::text_editing::unmasked_offset(&state.value, hit.offset)
+            }
             None => hit.offset,
         };
         let atoms = atoms_in(&state.value, &self.editor_text_atoms(node, kind));
@@ -1640,7 +1665,12 @@ impl AppContext {
         ) else {
             return Ok(None);
         };
-        let offset = offset.min(self.editor_state(node)?.value.len());
+        let state = self.editor_state(node)?;
+        let offset = if self.world.text_input_is_secure(node) {
+            crate::text_editing::masked_offset(&state.value, offset)
+        } else {
+            offset.min(state.value.len())
+        };
         let mut geometry = EditorGeometry {
             shaper,
             node,
