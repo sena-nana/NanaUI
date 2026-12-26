@@ -277,6 +277,26 @@ pub trait ApplicationState: Sized + 'static {
     ) -> RuntimeProgramUpdate {
         RuntimeProgramUpdate::present(WindowId::PRIMARY)
     }
+    /// Whether the state takes part when the system asks the application to
+    /// quit. See [`RuntimeProgram::handles_quit`].
+    fn handles_quit(&self) -> bool {
+        false
+    }
+    /// The system asks the application to quit. See
+    /// [`RuntimeProgram::quit_requested`].
+    fn quit_requested(
+        &mut self,
+        _reason: nana_ui_platform::QuitReason,
+        _windows: &mut HashMap<WindowId, ApplicationWindow>,
+        _context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        RuntimeProgramUpdate::default()
+    }
+    /// Where the state stands on the open quit request. See
+    /// [`RuntimeProgram::quit_reply`].
+    fn quit_reply(&self) -> nana_ui_platform::QuitReply {
+        nana_ui_platform::QuitReply::Proceed
+    }
     /// The startup moved to a later phase. See
     /// [`RuntimeProgram::startup_changed`].
     fn startup_changed(
@@ -398,6 +418,20 @@ impl<State: ApplicationState> RuntimeProgram for RuntimeApplication<State> {
     ) -> RuntimeProgramUpdate {
         self.state
             .launch_requested(&request, &mut self.windows, context)
+    }
+    fn handles_quit(&self) -> bool {
+        self.state.handles_quit()
+    }
+    fn quit_requested(
+        &mut self,
+        reason: nana_ui_platform::QuitReason,
+        context: &RuntimeProgramContext<Self::Message>,
+    ) -> RuntimeProgramUpdate {
+        self.state
+            .quit_requested(reason, &mut self.windows, context)
+    }
+    fn quit_reply(&self) -> nana_ui_platform::QuitReply {
+        self.state.quit_reply()
     }
     fn initialize(
         context: &RuntimeProgramContext<Self::Message>,

@@ -18,6 +18,7 @@ mod popup;
 mod presence;
 pub(crate) mod present;
 mod production;
+mod quit;
 mod runner;
 mod schedule;
 mod startup;
@@ -240,6 +241,7 @@ struct WindowManager<Program: RuntimeProgram> {
     host_work: Arc<schedule::HostWorkWake>,
     host_work_deadline: Option<Instant>,
     launches: Option<nana_window::LaunchInbox>,
+    quit: quit::QuitFlow,
     windows: WindowService,
     window_requests: Option<WindowRequestReceiver>,
     next_window_id: u64,

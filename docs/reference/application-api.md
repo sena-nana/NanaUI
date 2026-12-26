@@ -280,7 +280,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 - 顺序：所有窗口共用一条队列，按宿主收到的先后应用，不按窗口分组。
 - 窗口已关闭：消息照样交给 `update`，`window_id()` 仍是原窗口，但它不再有文档（`ApplicationState` 的 `windows` 里没有它）、`window_tag()` 为 `None`、`window()` 的操作返回 `WindowClosed`。宿主不丢弃它，因为「运行已结束」一类消息改的常是共享状态；也不改由别的窗口代收。只关心本窗口界面的消息，应用查不到窗口时忽略即可。
 - 消息之后的 `bind_window` 也只在发出它的窗口下一次 present 后运行；窗口已关闭则不运行。
-- 不属于某个窗口的钩子（`wake`、`notification_event`、`launch_requested`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
+- 不属于某个窗口的钩子（`wake`、`notification_event`、`launch_requested`、`quit_requested`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
 - 窗口身份就是 `WindowId`。服务分配的 id 不重复；自选 id 并重开同一 id 的程序，会在新窗口收到旧窗口晚到的消息。
 
 `ApplicationState` 透传下列钩子。`RuntimeApplication<State>` 原样转给 `RuntimeProgram`，所以透明叠加窗口、需要合成器路径的应用不必再手写一层 `RuntimeProgram`：
@@ -296,6 +296,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `animation_frame(&mut self, id, frame, windows, cx)` | `animation_frame`：宿主已把这一帧的采样写进 `id` 的文档，应用读 `frame.events` 里结束或取消的动画 |
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `window_event` 的 `CloseRequested`。默认回 `WindowCommand::Close(id)`；回答里不带它，窗口就留着（先确认、收到托盘），决定后再从 `update` 关 |
+| `handles_quit(&self)` / `quit_requested(&mut self, reason, windows, cx)` / `quit_reply(&self)` | `handles_quit` / `quit_requested` / `quit_reply`：系统要应用退出时先问程序，见[系统请求退出](/reference/window#系统请求退出) |
 
 富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](/components/rich-text-view) 与 [文本引擎](/reference/text-engine#富文本-span)。编辑用 [RichTextEditor](/components/rich-text-editor)：工具栏调 `RichTextEditor::edit(&mut cx, entity, RichEditCommand)`（或 `RichTextEditor::bind(&mut cx, entity)`），文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `MutationQueue::set_glyph_presentation(node, effects, reveal)`（或 `RichTextView::presentation(...)`），只是呈现，不做文本工作，只在播放期间请求帧。
 

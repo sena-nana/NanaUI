@@ -17,6 +17,7 @@ mod launch;
 mod locale;
 mod material;
 mod notification;
+mod quit;
 pub use nana_path as path;
 mod paths;
 mod persist;
@@ -78,6 +79,7 @@ pub use persist::{
     ViewStateEnvelope, ViewStateSchemaVersion, ViewStateStore, app_data_dir, memory_store,
     persist_live_window_geometry, restore_window_geometry, shared_store,
 };
+pub use quit::{QuitReason, QuitReply};
 pub use window::{
     CONTENT_ZOOM_RANGE, DisplayBounds, DisplayId, DisplayInfo, DisplayPlace, FullscreenMode,
     FullscreenRequest, HitTestBehavior, HorizontalEdge, InputRegionOutcome, InputRegionRect,

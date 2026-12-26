@@ -211,6 +211,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if !self.embedded {
                 event_loop.exit();
             }
+            self.quit.left();
             return true;
         }
         for command in update.window_commands {

@@ -37,6 +37,7 @@ pub mod native_layer;
 mod notification;
 mod pen;
 mod platform;
+mod quit;
 mod reveal;
 #[cfg(target_os = "linux")]
 mod session_bus;
@@ -117,6 +118,7 @@ pub use notification::{
 };
 pub use pen::{PenFrame, PenInput};
 pub use pointer::pointer_in_client_area;
+pub use quit::{QuitRequests, QuitUnavailable};
 pub use reveal::{RevealError, reveal_in_file_manager};
 pub use single_instance::{
     InstanceClaim, LaunchInbox, LaunchRequest, SingleInstance, SingleInstanceError,

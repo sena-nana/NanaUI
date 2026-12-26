@@ -388,6 +388,32 @@ The running instance receives it through `launch_requested(LaunchRequest)`, on b
 
 A host assembled by hand calls `SingleInstance::claim(directory, &request)`, passes `inbox()` to `StartupOptions::with_launches`, and holds the `SingleInstance` until after its last write. See `crates/nana-ui/examples/single-instance.rs`.
 
+## The system asking to quit
+
+⌘Q, the application menu and the Dock, and logging out, restarting or shutting down, are the system asking the application to quit. Once the program's `handles_quit()` returns `true`, the host hands these requests to the program instead of letting the system end the process. The default is `false` and leaves the system's behavior alone: the application ends at once and the program is not told. A `Staged` program that is not built yet gets the default too.
+
+`ApplicationState` and `RuntimeProgram` both have the three hooks:
+
+- `handles_quit()`: whether the program handles quitting itself.
+- `quit_requested(QuitReason, …)`: called once per request. Start quitting here, or ask the user. `QuitReason::User` is the user quitting the application; `QuitReason::SessionEnd` is the session ending, with little time and possibly nobody there.
+- `quit_reply()`: the answer. Read right after the request is delivered and, while it is `Later`, after every host turn until the program exits or answers otherwise.
+
+| `QuitReply` | Meaning |
+| --- | --- |
+| `Proceed` | Quit now, as with `RuntimeProgramUpdate::exit()` |
+| `Later { reason }` | Still finishing; the system waits. When done, the program returns `RuntimeProgramUpdate::exit()` or answers `Proceed` |
+| `Cancel { reason }` | Do not quit. When the session was ending, this also calls off the logout or shutdown where the system allows it. Later requests are still delivered |
+
+Use `Later` only for work that finishes by itself. To wait for the user, answer `Cancel`, and exit from the program once the user has decided. Write `reason` in the application's language: Windows shows it to the user.
+
+| Platform | The user quits | The session ends |
+| --- | --- | --- |
+| macOS | The host takes the request over; the application exits by its own steps and `run` returns as usual. Whoever asked sees the request as cancelled | `Later` keeps the logout or shutdown waiting and `Cancel` calls it off. Once the application has exited, the system ends the process: code after `run` does not execute. If the user asks to quit again during the wait, the system ends the application without asking |
+| Windows | No such request; closing a window goes through `window_close_requested` | `WM_QUERYENDSESSION`. The host waits up to 4 seconds, because the system shows its "preventing shutdown" screen after about 5. If the answer is still `Later`, or is `Cancel`, the application is listed there with `reason`, and the user calls the shutdown off or forces it. When it is forced, or the session is certain to end, little time is left and unwritten work can be lost |
+| Others | Not provided | Not provided |
+
+When the application has set its own `NSApplicationDelegate`, the host neither replaces it nor delivers requests, and records a `host.quit_requests_unavailable` fault.
+
 ## Path normalization and display
 
 The public path interface is `nana_ui::path` (backed by `nana_ui_platform::path`):

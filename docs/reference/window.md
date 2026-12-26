@@ -387,6 +387,32 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 
 自己组装宿主时用 `SingleInstance::claim(directory, &request)`，把 `inbox()` 交给 `StartupOptions::with_launches`，并持有 `SingleInstance` 到最后一次写入之后。示例见 `crates/nana-ui/examples/single-instance.rs`。
 
+## 系统请求退出
+
+用户按 ⌘Q、用应用菜单或 Dock 退出，以及注销、重启、关机时，是系统要应用退出。程序的 `handles_quit()` 返回 `true` 后，宿主把这类请求交给程序，不再由系统直接结束进程。默认是 `false`，行为与系统一致：应用立即结束，程序收不到通知。`Staged` 的程序建好之前也按默认处理。
+
+三个钩子在 `ApplicationState` 与 `RuntimeProgram` 上都有：
+
+- `handles_quit()`：程序是否自己处理。
+- `quit_requested(QuitReason, …)`：每次请求调用一次，在这里开始退出或询问用户。`QuitReason::User` 是用户要退出应用；`QuitReason::SessionEnd` 是会话要结束，时间有限，也可能没有人在场。
+- `quit_reply()`：对请求的答复。请求交付后立即读一次；答 `Later` 时，之后每个宿主回合重读，直到程序退出或改答别的。
+
+| `QuitReply` | 含义 |
+| --- | --- |
+| `Proceed` | 现在退出，与 `RuntimeProgramUpdate::exit()` 相同 |
+| `Later { reason }` | 还在收尾，系统先等着。做完后程序返回 `RuntimeProgramUpdate::exit()`，或改答 `Proceed` |
+| `Cancel { reason }` | 不退出。会话要结束时，同时取消这次注销或关机（系统允许时）。以后仍会再次收到请求 |
+
+`Later` 只用于自己会做完的工作。要等用户回答时答 `Cancel`，用户决定后程序自己退出。`reason` 用应用的界面语言写，Windows 会把它显示给用户。
+
+| 平台 | 用户退出 | 会话结束 |
+| --- | --- | --- |
+| macOS | 宿主接管请求，应用按自己的步骤退出，`run` 照常返回。对发起退出的一方，这次请求显示为已取消 | `Later` 让注销或关机等待应用，`Cancel` 取消它。应用退出后由系统结束进程，`run` 之后的代码不执行。等待期间用户再次要求退出时，系统不再询问，直接结束应用 |
+| Windows | 没有这种请求，关闭窗口走 `window_close_requested` | `WM_QUERYENDSESSION`。宿主最多等 4 秒，系统超过约 5 秒会显示「正在阻止关机」。仍是 `Later` 或答 `Cancel` 时，应用连同 `reason` 列在那里，由用户决定取消关机还是强制继续；用户选强制，或会话已确定结束时，剩下的时间很短，未写完的内容可能丢失 |
+| 其它 | 不提供 | 不提供 |
+
+应用自己设过 `NSApplicationDelegate` 时，宿主不替换它，也不交付请求，并记一条 `host.quit_requests_unavailable` 故障。
+
 ## 路径规范化与显示
 
 公共路径接口位于 `nana_ui::path`（底层为 `nana_ui_platform::path`）：
