@@ -5,9 +5,12 @@
 //!   the Dock, other applications and the end of the session all reach. A quit
 //!   the user asked for is refused there and taken over: the application then
 //!   leaves through its own event loop, as when its window is closed. While
-//!   AppKit waits for a later reply it runs a loop of its own and quits
-//!   without asking on the next ⌘Q, so only the end of the session, which has
-//!   to hear the outcome, is answered `NSTerminateLater`.
+//!   AppKit waits for a later reply it runs a loop of its own in which the
+//!   application does not respond to the user: ⌘Q does nothing and another
+//!   quit event does not interrupt the wait, though code that calls
+//!   `terminate:` ends the process at once, without asking. So only the end
+//!   of the session, which has to hear the outcome, is answered
+//!   `NSTerminateLater`.
 //! - Windows: `WM_QUERYENDSESSION` and `WM_ENDSESSION`. The window procedure
 //!   has to return the answer, so it dispatches messages until there is one,
 //!   for less time than the system waits before it calls a window hung.
