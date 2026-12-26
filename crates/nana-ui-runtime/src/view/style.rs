@@ -253,13 +253,6 @@ impl SheetQuery {
             intervals,
         }
     }
-
-    /// Whether the query holds for a container measuring `extent` on its
-    /// axis.
-    #[cfg(test)]
-    fn holds_at(&self, extent: f32) -> bool {
-        Query::from(self).holds_at(extent)
-    }
 }
 
 /// One compiled rule of a site: the conditional classes it needs (bit `i`
