@@ -9,8 +9,8 @@ use super::*;
 use crate::view::{column, widget};
 use crate::world::product_frame::{bundled_face_shaper, product_frame};
 use crate::{
-    Button, Entity, IconButton, LayoutViewport, LengthSpec, ListItem, NanaTextEngineShaper,
-    ScrollAxes, ScrollView, StableNodeId, Text, Tooltip,
+    ActionMenu, Button, Entity, IconButton, LayoutViewport, LengthSpec, ListItem,
+    NanaTextEngineShaper, ScrollAxes, ScrollView, StableNodeId, Stack, Text, Tooltip,
 };
 use nana_ui_core::TooltipConfig;
 
@@ -469,6 +469,26 @@ fn an_icon_buttons_own_tip_gives_way_to_its_reason() {
         page.frame();
         page.move_to((500.0, 500.0));
         assert_eq!(page.hover_told(on).as_deref(), Some(told));
+    }
+}
+
+#[test]
+fn a_disabled_menu_tells_its_reason_over_what_its_trigger_draws() {
+    let mut page = Page::with(|| {
+        let menu = || {
+            let menu = ActionMenu::new().compact_trigger(true).disabled(true);
+            widget(menu).disabled_reason(WHY)
+        };
+        column().children((
+            menu().trigger(widget(Text::new("Add"))).key("text"),
+            menu()
+                .trigger(widget(Stack::row(4.0)).children(widget(Text::new("Add").decorative())))
+                .key("row"),
+        ))
+    });
+    for path in ["text", "row"] {
+        let node = page.node(path);
+        assert_eq!(page.hover_told(node).as_deref(), Some(WHY), "{path}");
     }
 }
 

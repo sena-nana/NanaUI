@@ -529,6 +529,14 @@ impl UiWorld {
         };
         self.overlay_host(parent)
             .is_none_or(|state| state.active == Some(id))
+            || self.is_tooltip_anchor(id)
+    }
+
+    /// Whether `id` is what the framework hangs a tooltip under. It is there
+    /// for the target itself: neither one of the overlays an overlay host
+    /// shows one of, nor among what a closed menu keeps out of the frame.
+    pub(in crate::world) fn is_tooltip_anchor(&self, id: StableNodeId) -> bool {
+        self.element_tag(id) == Some(crate::framework::TOOLTIP_ANCHOR_TAG)
     }
 
     /// A closed menu keeps its items in the tree but out of the frame. They
@@ -546,7 +554,7 @@ impl UiWorld {
                 return true;
             }
             if let Some(visual) = self.widget_visual_ref(parent) {
-                if visual.closed_hides(child) {
+                if visual.closed_hides(child) && !self.is_tooltip_anchor(child) {
                     return false;
                 }
                 if self.record(parent).resolved_layout.overflow_y.scrolls() {

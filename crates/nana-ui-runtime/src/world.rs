@@ -1161,6 +1161,7 @@ impl UiWorld {
                 if self
                     .overlay_host(parent)
                     .is_some_and(|state| state.active != Some(child))
+                    && !self.is_tooltip_anchor(child)
                 {
                     return false;
                 }

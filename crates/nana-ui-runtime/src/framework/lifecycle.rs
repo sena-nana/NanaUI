@@ -1209,15 +1209,8 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         // A host shows only its active child: a row hangs the tooltip under
         // an anchor of its own, so its slots stay. So does any target the
-        // application gave no tooltip: it may hold children of its own. Under
-        // an icon button that is its tooltip's host already, an anchor would
-        // itself be an inactive child, and never show.
-        let hosts_its_own = self.world.overlay_host(id).is_some()
-            && self
-                .behavior(id)
-                .and_then(|behavior| behavior.overlay)
-                .is_some_and(|overlay| overlay.note_tooltip.is_some());
-        let host = if (cut && !hosts_its_own)
+        // application gave no tooltip: it may hold children of its own.
+        let host = if cut
             || self
                 .store
                 .views
