@@ -34,6 +34,7 @@ use nana_ui_input::{
 };
 
 use super::OverlayActivity;
+use super::selection::ExternalDrag;
 use crate::{AppContext, DocumentId, FrameworkError, StableNodeId, TextShaper};
 
 pub(crate) use dispatch::LINE_SCROLL_EXTENT;
@@ -49,7 +50,7 @@ pub struct InputRouteOutcome {
     pub prevent_default: bool,
     /// For pointer and wheel events: the node holding the pointer's capture,
     /// else the topmost node under it that the event could reach. For a
-    /// file drag: the drop target it is over or landed on.
+    /// platform drag: the drop target it is over or landed on.
     pub pointer_hit: Option<StableNodeId>,
     /// The event scheduled Runtime work: something must be drawn again.
     pub invalidated_work: bool,
@@ -230,8 +231,8 @@ struct SourceState {
     effects: effects::SourceEffects,
     /// The last handled press or command chord; text naming it is dropped.
     handled_key: Option<InputSequence>,
-    /// A file drag from this source is hovering the document.
-    file_drag: bool,
+    /// The platform drag from this source hovering the document.
+    external_drag: Option<nana_ui_core::DropKind>,
     /// Losing focus cancelled this source's preedit. Until focus returns,
     /// composition text the platform still delivers for the old session
     /// (Microsoft Pinyin commits the reading on deactivation) is dropped.
@@ -255,7 +256,7 @@ impl SourceState {
             pointer: None,
             effects: effects::SourceEffects::default(),
             handled_key: None,
-            file_drag: false,
+            external_drag: None,
             composition_cancelled: false,
             claimed_presses: Vec::new(),
         }
@@ -344,8 +345,8 @@ pub(crate) struct InputState {
     pub(crate) armed_internal_drags: HashMap<(DocumentId, u64), drag_session::ArmedInternalDrag>,
     /// Active typed internal drag session (`DragSource` -> `DropTarget`).
     pub(crate) active_internal_drag: Option<drag_session::InternalDragState>,
-    /// Active external file-drag session id for unified `DragDropEvent` emission.
-    pub(crate) active_file_drag_session: Option<nana_ui_core::DragSessionId>,
+    /// Active platform drag session id for unified `DragDropEvent` emission.
+    pub(crate) active_external_drag_session: Option<nana_ui_core::DragSessionId>,
     /// Monotonic counter for `DragSessionId`.
     pub(crate) next_drag_session: u64,
     /// Shared lifetimes of transfers emitted by a source, invalidated if source despawns.
@@ -374,7 +375,7 @@ impl Default for InputState {
             drag_sources: HashMap::new(),
             armed_internal_drags: HashMap::new(),
             active_internal_drag: None,
-            active_file_drag_session: None,
+            active_external_drag_session: None,
             next_drag_session: 1,
             source_transfer_lifetimes: HashMap::new(),
         }
@@ -642,7 +643,7 @@ impl AppContext {
             nana_ui_core::DragCancelReason::WindowClosed,
         )?;
         self.cancel_source_pointers(source, document, None, now)?;
-        self.cancel_source_file_drag(source, document)?;
+        self.cancel_source_external_drag(source, document)?;
         if should_cancel_composition {
             // Unbinding can happen without a preceding Focus(false) (window
             // close, host takeover, or a document replacement). Clear the
@@ -1230,13 +1231,29 @@ impl AppContext {
                 }
             }
             InputPayload::FileDrag(drag) => {
-                let (changed, target) =
-                    self.file_drag(document, drag.kind, &drag.paths, drag.position)?;
+                let (changed, target) = self.route_external_drag(
+                    source,
+                    document,
+                    ExternalDrag::files(&drag.paths),
+                    drag.kind,
+                    drag.position,
+                )?;
                 landed = target;
-                if let Some(state) = self.input.source(source) {
-                    state.file_drag =
-                        drag.kind == nana_ui_core::FileDragKind::Hover && drag.position.is_some();
+                InputDisposition {
+                    handled: changed,
+                    prevent_default: false,
+                    claimed: false,
                 }
+            }
+            InputPayload::DataDrag(drag) => {
+                let (changed, target) = self.route_external_drag(
+                    source,
+                    document,
+                    ExternalDrag::data(&drag.transfer, drag.modifiers),
+                    drag.kind,
+                    drag.position,
+                )?;
+                landed = target;
                 InputDisposition {
                     handled: changed,
                     prevent_default: false,
@@ -1423,7 +1440,7 @@ impl AppContext {
                 nana_ui_core::DragCancelReason::WindowBlur,
             )?;
             self.cancel_source_pointers(source, document, None, now)?;
-            self.cancel_source_file_drag(source, document)?;
+            self.cancel_source_external_drag(source, document)?;
             // Losing the host window cancels an in-progress IME preedit. A
             // later commit must never land after focus moved away; the page
             // observes the corresponding composition end through the Focus
@@ -1442,7 +1459,26 @@ impl AppContext {
     }
 
     /// End the file drag `source` has hovering, as its leaving would.
-    fn cancel_source_file_drag(
+    /// Resolve one step of a platform drag and remember whether `source`
+    /// still has one hovering, so a blur or a disconnect can end it.
+    fn route_external_drag(
+        &mut self,
+        source: InputSourceId,
+        document: DocumentId,
+        drag: ExternalDrag<'_>,
+        phase: nana_ui_core::FileDragKind,
+        position: Option<(f32, f32)>,
+    ) -> Result<(bool, Option<StableNodeId>), FrameworkError> {
+        let hovering = (phase == nana_ui_core::FileDragKind::Hover && position.is_some())
+            .then(|| drag.kind.clone());
+        let routed = self.external_drag(document, drag, phase, position)?;
+        if let Some(state) = self.input.source(source) {
+            state.external_drag = hovering;
+        }
+        Ok(routed)
+    }
+
+    fn cancel_source_external_drag(
         &mut self,
         source: InputSourceId,
         document: DocumentId,
@@ -1450,8 +1486,13 @@ impl AppContext {
         let Some(state) = self.input.source(source) else {
             return Ok(());
         };
-        if std::mem::replace(&mut state.file_drag, false) {
-            self.file_drag(document, nana_ui_core::FileDragKind::Cancel, &[], None)?;
+        if let Some(kind) = state.external_drag.take() {
+            self.external_drag(
+                document,
+                ExternalDrag::ended(kind),
+                nana_ui_core::FileDragKind::Cancel,
+                None,
+            )?;
         }
         Ok(())
     }
@@ -1471,7 +1512,7 @@ impl AppContext {
             nana_ui_core::DragCancelReason::WindowClosed,
         )?;
         self.cancel_source_pointers(source, document, None, now)?;
-        self.cancel_source_file_drag(source, document)?;
+        self.cancel_source_external_drag(source, document)?;
         let Some(state) = self.input.source(source) else {
             return Ok(());
         };

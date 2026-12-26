@@ -50,7 +50,8 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
   emitting `FileDropEvent` as well as `DragDropEvent` carrying an external reference-only `DataTransfer` (`text/uri-list`,
   without eagerly reading file contents).
   `RoutedInput::pointer_hit` is the target it is over or dropped on. A program that wants to accept files on the whole window
-  reads the paths of `FileDragKind::Drop` in `input_event`.
+  reads the paths of `FileDragKind::Drop` in `input_event`. `DataDrag(DataDragInput)` is other content dragged in from outside
+  (HTML, PNG, links, text), routed the same way to targets that list its formats, as `DragDropEvent` with `DropKind::Data`.
 - **Internal typed drag sessions (`DragSource` -> `DropTarget`)**: nodes declare an internal drag source via
   `AppContext::set_drag_source` / `El::drag_source` (supporting `DropKind::Custom` and `DropEffects` for `Copy` / `Move` / `Link`),
   and drop targets declare accepted `DropKind`, `DataFormat`, and actions via `set_drop_target` / `El::drop_target`. Once pointer travel

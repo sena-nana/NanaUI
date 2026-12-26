@@ -464,11 +464,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             | WinitWindowEvent::DragDropped { .. }
             | WinitWindowEvent::DragLeft { .. }
             | WinitWindowEvent::DataTransferReceived { .. } => {
-                // A file drag is input: it reaches drop targets through the
-                // router and the program through `input_event`.
-                if let Some(drag) = self.handle_file_dnd(event_loop, id, &event) {
-                    self.deliver_host_input(event_loop, id, InputPayload::FileDrag(drag));
-                }
+                // A drag is input: it reaches drop targets through the router
+                // and the program through `input_event`.
+                self.handle_external_drag(event_loop, id, &event);
             }
             _ => {}
         }
@@ -488,19 +486,80 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             false
         }
     }
-    pub(super) fn handle_file_dnd(
+    fn handle_external_drag(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
         id: WindowId,
         event: &WinitWindowEvent,
-    ) -> Option<FileDragInput> {
+    ) {
         let scale = self.scale_factor(id);
-        self.input_mut(id).handle_file_dnd(event_loop, scale, event)
+        let inputs =
+            self.input_mut(id)
+                .handle_external_drag(&event_loop, scale, event, Instant::now());
+        self.deliver_drag_inputs(event_loop, id, inputs);
+        if !self
+            .window_contexts
+            .get(&id)
+            .is_some_and(|host| host.input.data_drag.is_active())
+        {
+            return;
+        }
+        let wanted = self
+            .program
+            .read_document(id, |document| {
+                document
+                    .context()
+                    .drop_hover_accepts()
+                    .map(|accepts| accepts.accepted_formats().to_vec())
+            })
+            .flatten();
+        if self.window_contexts.contains_key(&id) {
+            self.input_mut(id)
+                .follow_data_drag_target(&event_loop, event, wanted);
+        }
     }
+
+    /// Handling one may close the window; the rest then have nowhere to go.
+    fn deliver_drag_inputs(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        inputs: Vec<InputPayload>,
+    ) {
+        for input in inputs {
+            if self.window_contexts.contains_key(&id) {
+                self.deliver_host_input(event_loop, id, input);
+            }
+        }
+    }
+
+    /// The first moment a released drag stops waiting for its content.
+    pub(super) fn drop_deadline(&self) -> Option<Instant> {
+        self.window_contexts
+            .values()
+            .filter_map(|host| host.input.drop_deadline())
+            .min()
+    }
+
+    /// End releases whose source did not send its content in time.
+    pub(super) fn expire_drops(&mut self, event_loop: &dyn ActiveEventLoop, now: Instant) {
+        if self.drop_deadline().is_none_or(|deadline| now < deadline) {
+            return;
+        }
+        let expired: Vec<_> = self
+            .window_contexts
+            .iter_mut()
+            .map(|(id, host)| (*id, host.input.expire_drop(now)))
+            .collect();
+        for (id, inputs) in expired {
+            self.deliver_drag_inputs(event_loop, id, inputs);
+        }
+    }
+
     /// Stamp `lowered` into the window's endpoint. A transition drains at
     /// once, with everything queued before it; a move or wheel waits for the
     /// end of the event-loop turn, merging with the ones after it.
-    /// Deliver input the host makes itself (focus, a file drag, a pointer
+    /// Deliver input the host makes itself (focus, a drag, a pointer
     /// it ends), on the device the window last heard from.
     pub(super) fn deliver_host_input(
         &mut self,

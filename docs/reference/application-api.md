@@ -48,7 +48,8 @@ flowchart LR
   存储用的 `KeyModifiers`。公开的键盘事件只有这一份。`FileDrag(FileDragInput)`
   是从窗口外拖入的文件（悬停、放下、取消）。由路由交给登记的放置目标，发出 `FileDropEvent` 与携带外部只读引用 `DataTransfer`（`text/uri-list`，不自动读取文件内容）的 `DragDropEvent`。
   `RoutedInput::pointer_hit` 是它所在或落下的目标。程序想在整个窗口接收文件。就在
-  `input_event` 里读 `FileDragKind::Drop` 的路径。
+  `input_event` 里读 `FileDragKind::Drop` 的路径。`DataDrag(DataDragInput)` 是从窗口外拖入的其他内容
+  （HTML、PNG、链接、文字）。同样由路由交给列出其格式的目标，以 `DropKind::Data` 的 `DragDropEvent` 到达。
 - **内部类型化拖拽（`DragSource` -> `DropTarget`）**：节点通过 `AppContext::set_drag_source` / `El::drag_source`
   声明内部拖拽源（支持 `DropKind::Custom` 与 `DropEffects` 的 `Copy` / `Move` / `Link`），通过
   `set_drop_target` / `El::drop_target` 声明接受的 `DropKind`、`DataFormat` 与动作集。拖拽超过阈值后由

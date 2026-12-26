@@ -167,8 +167,11 @@ pub enum FileDropEvent {
 }
 
 /// Typed drag-and-drop lifecycle event emitted on a registered drop target for
-/// both internal (`DragSource` / `DropKind::Custom`) and external (`FileDrag`)
-/// sessions.
+/// both internal (`DragSource` / `DropKind::Custom`) and external sessions
+/// (`FileDrag` / `DropKind::Files`, `DataDrag` / `DropKind::Data`).
+///
+/// A data drag's `transfer` only lists the offered formats until `Dropped`,
+/// whose `transfer` holds the bytes of those that arrived.
 #[derive(Debug, Clone)]
 pub enum DragDropEvent {
     Entered {

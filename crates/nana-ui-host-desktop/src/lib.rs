@@ -10,6 +10,7 @@ compile_error!(
 #[cfg(not(target_os = "android"))]
 mod accessibility;
 pub mod application;
+mod external_drag;
 mod host_diagnostics;
 pub mod hosted_context;
 pub mod native_browser;

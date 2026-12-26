@@ -370,6 +370,20 @@ pub enum TransferEntry {
     },
 }
 
+/// Eager entries are equal by content. A lazy entry is only equal to a clone
+/// of itself: comparing must not run a provider.
+impl PartialEq for TransferEntry {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Eager(left), Self::Eager(right)) => left == right,
+            (Self::Lazy { cached: left, .. }, Self::Lazy { cached: right, .. }) => {
+                Arc::ptr_eq(left, right)
+            }
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Debug for TransferEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -455,6 +469,17 @@ pub struct DataTransfer {
     max_bytes: usize,
     entries: Vec<(DataFormat, TransferEntry)>,
     internal: Option<InternalPayloadEntry>,
+}
+
+/// Same origin, limit, formats in the same order with the same content, and
+/// the same internal payload. Lifetimes are not compared.
+impl PartialEq for DataTransfer {
+    fn eq(&self, other: &Self) -> bool {
+        self.origin == other.origin
+            && self.max_bytes == other.max_bytes
+            && self.entries == other.entries
+            && self.internal_token() == other.internal_token()
+    }
 }
 
 impl Default for DataTransfer {
