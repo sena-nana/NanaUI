@@ -59,7 +59,7 @@ Foo.vue
 
 协议里没有控件、样式或布局的概念，所以框架这些部分的改动不会到达这里。
 
-协议用到的编号写在 `js/protocol.js` 和 `nana-ui-script-engine` 的 `protocol` 里，由一项测试比对。其中的 `FORMAT` 会写进 `manifest.json`：`dist` 若由其他版本的编译器产生，构建或热重载会停下，并提示重新编译。
+协议用到的编号写在 `js/protocol.js` 和 `nana-ui-script-engine` 的 `protocol` 里，由一项测试比对。`manifest.json` 记着它由哪个版本的脚本层产生：值是 `js/` 内容的指纹，两端各自算出，不用手动加版本号。`dist` 若来自其他版本，构建或热重载会停下，并提示重新编译。
 
 ## 控件绑定从现有的表生成
 

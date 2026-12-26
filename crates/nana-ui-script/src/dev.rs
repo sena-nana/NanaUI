@@ -18,8 +18,8 @@ impl Bundle {
                 .map_err(|error| ScriptError(format!("{}: {error}", dir.join(name).display())))
         };
         let styles = read("manifest.json")?;
-        let format = engine::json(&styles).and_then(|manifest| manifest.get("format").as_f64());
-        engine::protocol::check_format(format)
+        let manifest = engine::json(&styles).unwrap_or_default();
+        engine::protocol::check_format(manifest.get("format").as_str())
             .map_err(|error| ScriptError(format!("{}: {error}", dir.display())))?;
         Ok(Self {
             vendor: read("vendor.js").unwrap_or_default().into(),

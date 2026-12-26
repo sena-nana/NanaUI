@@ -1,12 +1,12 @@
 // All files of a build, by name.
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { FORMAT } from "../protocol.js";
 import { dev, entry, esbuild, modules, root, runtime, sfc } from "./app.mjs";
 import { component, moduleOf } from "./component.mjs";
 import { Computed } from "./computed.mjs";
 import { nameOf } from "./expressions.mjs";
 import { givenBy, looks } from "./manifest.mjs";
+import { FORMAT } from "./format.mjs";
 import { inline, unmark } from "./maps.mjs";
 import { classesIn, pascal } from "./names.mjs";
 import { Template } from "./template.mjs";

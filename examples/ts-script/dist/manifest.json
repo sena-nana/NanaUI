@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": "9f6472e30641ba76",
  "components": {
   "App.vue": {
    "css": "\n.page {\n  gap: 12px;\n  padding: 48px 16px 16px;\n}\n.bar {\n  width: 100%;\n  gap: 8px;\n}\n.draft {\n  flex-grow: 1;\n  width: 0;\n}\n",

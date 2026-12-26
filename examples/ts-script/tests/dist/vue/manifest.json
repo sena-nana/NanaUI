@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": "9f6472e30641ba76",
  "components": {
   "Card.vue": {
    "css": "\n.card { padding: 4px; }\n.loud { padding: 9px; }\n",

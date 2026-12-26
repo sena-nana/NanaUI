@@ -11,9 +11,6 @@ macro_rules! numbers {
 }
 
 numbers! {
-    /// Of what `js/compile.mjs` writes: a build of another format is refused.
-    FORMAT = 1;
-
     /// A slot of an open block has another value.
     COMMIT = 0;
     /// Call a capability.
@@ -34,14 +31,18 @@ numbers! {
     BRANCHES = 4096;
 }
 
+/// The `js/` of `nana-ui-script` that this version goes with, by its content
+/// (`build.rs`). What `js/compile.mjs` writes names the one that made it.
+pub const FORMAT: &str = env!("NANA_SCRIPT_FORMAT");
+
 /// Whether a build of `format` (its `manifest.json` has it) can run here.
-pub fn check_format(format: Option<f64>) -> Result<(), String> {
-    if format == Some(f64::from(FORMAT)) {
+pub fn check_format(format: Option<&str>) -> Result<(), String> {
+    if format == Some(FORMAT) {
         return Ok(());
     }
-    let found = format.map_or("no format".into(), |format| format!("format {format}"));
+    let found = format.unwrap_or("none");
     Err(format!(
-        "the script build has {found} and this version of nana-ui-script reads format {FORMAT}: \
-         run `nana-script` again, with the compile.mjs of the same version"
+        "the script build is of another version of nana-ui-script (format {found}, not {FORMAT}): \
+         run `nana-script` again, with the compile.mjs of this version"
     ))
 }

@@ -641,11 +641,13 @@ fn arm(tag: &str, needs: &Needs, runtime: &TokenStream) -> TokenStream {
 fn read(manifest: &str) -> Result<Manifest, String> {
     #[derive(Deserialize)]
     struct Made {
-        format: Option<f64>,
+        // Any type: it was a number once.
+        #[serde(default)]
+        format: serde_json::Value,
     }
     // First: a manifest of another format may read as anything.
     let made: Made = serde_json::from_str(manifest).map_err(|e| e.to_string())?;
-    check_format(made.format)?;
+    check_format(made.format.as_str())?;
     serde_json::from_str(manifest).map_err(|e| e.to_string())
 }
 
@@ -828,11 +830,13 @@ fn generate(
 
 #[cfg(test)]
 mod tests {
+    use nana_ui_script_engine::protocol::FORMAT;
+
     use super::*;
 
     fn manifest(control: &str) -> String {
         format!(
-            r#"{{"format":1,"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[{control}]}}}}}}"#
+            r#"{{"format":"{FORMAT}","components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[{control}]}}}}}}"#
         )
     }
 
@@ -847,8 +851,9 @@ mod tests {
 
     #[test]
     fn what_another_version_compiled_is_refused() {
-        let other = manifest(BUTTON).replace(r#""format":1"#, r#""format":0"#);
-        for (made, found) in [(&*other, "format 0"), (r#"{"scripts":[]}"#, "no format")] {
+        let other = manifest(BUTTON).replace(FORMAT, "another");
+        let old = r#"{"format":1,"scripts":[]}"#;
+        for (made, found) in [(&*other, "format another"), (old, "format none")] {
             let error = generate(made, false, &[]).unwrap_err().to_string();
             assert!(error.contains(found) && error.contains("again"), "{error}");
         }
@@ -896,7 +901,7 @@ mod tests {
     fn a_bound_style_is_what_the_engine_makes_of_it() {
         let row = |style: &str| {
             format!(
-                r#"{{"format":1,"components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[
+                r#"{{"format":"{FORMAT}","components":{{"A.vue":{{"css":"","line":1,"classes":[],"controls":[
                 {{"tag":"Row","attrs":[],"events":[],"loc":"A.vue:2:1","model":null,
                 "style":[{style}]}}]}}}},
                 "style":{{"keys":["max","width","count"],"words":["auto","row-reverse","1px solid red"]}}}}"#

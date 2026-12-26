@@ -59,7 +59,7 @@ Every binding in a template has a numbered slot, which is a `Signal` in Rust. Th
 
 The protocol has no notion of a control, a style or a layout, so changes to those parts of the framework do not reach it.
 
-The numbers it uses are in `js/protocol.js` and in `protocol` of `nana-ui-script-engine`; a test compares the two. `FORMAT` among them goes into `manifest.json`: a `dist` that another version of the compiler wrote stops the build, or the hot reload, with a message to compile it again.
+The numbers it uses are in `js/protocol.js` and in `protocol` of `nana-ui-script-engine`; a test compares the two. `manifest.json` names the version of the script layer that wrote it: a fingerprint of the content of `js/`, computed on both sides, with no number to raise by hand. A `dist` of another version stops the build, or the hot reload, with a message to compile it again.
 
 ## Control bindings come from the existing table
 
