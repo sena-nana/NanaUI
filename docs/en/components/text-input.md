@@ -53,12 +53,50 @@ Submit on Enter with `on:TextSubmitted={|event: &TextSubmitted| …}`. The funct
 | `label` | `Option<Arc<str>>` | Accessible name |
 | `placeholder` | `Arc<str>` | The hint shown while it is empty |
 | `disabled` | `bool` | Cannot be edited |
+| `secure` | `bool` | Password masking, off by default; see [Password masking](#password-masking) |
 | `invalid` | `bool` | The value is wrong and a Danger frame is drawn; on a settings row the reason is written in the row's `error` |
 | `character_counter` | `Option<usize>` | Shows the committed character count and the limit inside the box on the right; off by default |
 
 ## Alignment
 
 On a single line, text shorter than the box is placed per the style's `text-align`: start edge by default, `End` at the end edge, `Center` centered, `Left` / `Right` by physical direction; the caret, selection and clicks follow. Text longer than the box is unaffected and scrolls as before. The multi-line editor ignores it.
+
+## Password masking
+
+`secure` is `<input type="password">`: every grapheme cluster (one Han character, one composed emoji) is drawn as one bullet `•`, and so is the input method's pre-edit text.
+It can follow a signal and switch at any time, for a "show password" button; switching changes neither the value, the selection nor the focus.
+
+:::api
+
+```rust view
+use nana_ui::runtime::view;
+
+let shown = signal(false);
+view! {
+    <TextInput label="Password" secure={!shown.get()} v-model={password} />
+    <Button @activate={shown.update(|on| *on = !*on)}>"Show password"</Button>
+}
+```
+
+```rust rust
+use nana_ui::runtime::view::{button, text_input};
+
+let shown = signal(false);
+(
+    text_input().label("Password").secure(move || !shown.get()).model(password),
+    button("Show password").on_activate(move || shown.update(|on| *on = !*on)),
+)
+```
+
+:::
+
+The component form is `TextInput::new("").secure(true)`. While it is on:
+
+- `value`, `TextChanged`, `TextSubmitted` and undo still hold the real text; the caret, selection, clicks and drags are computed on the bullets and mapped back to it.
+- Copy and cut do nothing and leave the clipboard as it was; paste works.
+- The whole value is one word: word moves, word deletes and double clicks do not stop at its word boundaries.
+- The accessibility tree reports a password field without its text; the input method is told the purpose is a password and gets no text around the caret.
+- Neither the scene data nor the `Debug` output of `TextInput` holds the text. Events such as `TextChanged` carry the real text; applications must not log them.
 
 ## Character count
 

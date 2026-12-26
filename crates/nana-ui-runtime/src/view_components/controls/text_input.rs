@@ -18,7 +18,7 @@ use crate::{
 };
 use crate::{AppContext, Entity};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct TextInput {
     pub state: TextInputState,
     pub max_length: Option<usize>,
@@ -33,6 +33,8 @@ pub struct TextInput {
     pub disabled: bool,
     pub loading: bool,
     pub read_only: bool,
+    /// Draw a bullet for each grapheme and keep the value out of copy, cut,
+    /// the accessibility tree and `Debug` output; see the builder of the same name.
     pub secure: bool,
     pub invalid: bool,
     /// Clear focus from this field when Enter submits (`TextSubmitted`).
@@ -44,6 +46,55 @@ pub struct TextInput {
     pub highlight: Option<HighlightRequest>,
     #[doc(hidden)]
     pub style_override: bool,
+}
+
+/// As derived, except that a secure field's text is left out: a logged
+/// component must not print a password.
+impl std::fmt::Debug for TextInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            state,
+            max_length,
+            character_counter,
+            label,
+            accessible_description,
+            placeholder,
+            size,
+            disabled,
+            loading,
+            read_only,
+            secure,
+            invalid,
+            blur_on_submit,
+            focus_and_select_on_mount,
+            style,
+            highlight,
+            style_override,
+        } = self;
+        let mut out = f.debug_struct("TextInput");
+        if *secure {
+            out.field("state", &format_args!("<secure>"));
+        } else {
+            out.field("state", state);
+        }
+        out.field("max_length", max_length)
+            .field("character_counter", character_counter)
+            .field("label", label)
+            .field("accessible_description", accessible_description)
+            .field("placeholder", placeholder)
+            .field("size", size)
+            .field("disabled", disabled)
+            .field("loading", loading)
+            .field("read_only", read_only)
+            .field("secure", secure)
+            .field("invalid", invalid)
+            .field("blur_on_submit", blur_on_submit)
+            .field("focus_and_select_on_mount", focus_and_select_on_mount)
+            .field("style", style)
+            .field("highlight", highlight)
+            .field("style_override", style_override)
+            .finish()
+    }
 }
 
 impl TextInput {
@@ -149,6 +200,12 @@ impl TextInput {
         self
     }
 
+    /// Mask the field, as `<input type="password">` does: every grapheme,
+    /// preedit included, is drawn as a bullet, copy and cut do nothing, word
+    /// moves and double clicks take the whole value, and assistive technology
+    /// hears a password field without its text. The value, its events and
+    /// undo are unchanged. Switching it back and forth, for a "show password"
+    /// button, keeps the value, the selection and the focus.
     pub fn secure(mut self, secure: bool) -> Self {
         self.secure = secure;
         self
