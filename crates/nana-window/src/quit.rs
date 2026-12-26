@@ -26,6 +26,13 @@ use nana_ui_platform::{QuitReason, QuitReply};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuitUnavailable(&'static str);
 
+impl QuitUnavailable {
+    #[doc(hidden)]
+    pub const fn new(reason: &'static str) -> Self {
+        Self(reason)
+    }
+}
+
 impl std::fmt::Display for QuitUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "quit requests unavailable: {}", self.0)
@@ -120,12 +127,15 @@ struct Shared {
 pub struct QuitRequests {
     shared: Rc<Shared>,
     #[cfg(target_os = "macos")]
-    _delegate: macos::Installed,
+    delegate: macos::Installed,
 }
 
 impl QuitRequests {
-    /// Starts receiving. `wake` runs on this thread when a request arrives
-    /// and must bring the event loop round to [`Self::take`].
+    /// Starts watching. Requests are left to the system until
+    /// [`Self::set_handled`]; either way the installed diagnostics session is
+    /// closed when the system ends the process. `wake` runs on this thread
+    /// when a request arrives and must bring the event loop round to
+    /// [`Self::take`].
     pub fn observe(wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, QuitUnavailable> {
         let shared = Rc::new(Shared {
             gate: Gate::default(),
@@ -133,11 +143,10 @@ impl QuitRequests {
             #[cfg(target_os = "windows")]
             session: windows::Session::default(),
         });
-        shared.gate.handled.set(true);
         #[cfg(target_os = "macos")]
         {
             Ok(Self {
-                _delegate: macos::install(&shared)?,
+                delegate: macos::install(&shared)?,
                 shared,
             })
         }
@@ -155,10 +164,23 @@ impl QuitRequests {
         }
     }
 
-    /// Whether requests wait for an answer (the default) or are left to the
-    /// system.
+    /// Whether requests wait for an answer or are left to the system (the
+    /// default).
     pub fn set_handled(&self, handled: bool) {
         self.shared.gate.handled.set(handled);
+    }
+
+    /// Why requests no longer arrive: the application put its own delegate in
+    /// place after [`Self::observe`].
+    pub fn unavailable(&self) -> Option<QuitUnavailable> {
+        #[cfg(target_os = "macos")]
+        {
+            (!self.delegate.in_place()).then_some(macos::OWN_DELEGATE)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
     }
 
     /// The request that arrived since the last call.
@@ -264,19 +286,26 @@ mod macos {
     /// The application's delegate, which it only refers to weakly.
     pub(super) struct Installed(Retained<Delegate>);
 
-    impl Drop for Installed {
-        fn drop(&mut self) {
-            let app = NSApplication::sharedApplication(self.0.mtm());
+    impl Installed {
+        pub(super) fn in_place(&self) -> bool {
             let ours: &ProtocolObject<dyn NSApplicationDelegate> =
                 ProtocolObject::from_ref(&*self.0);
-            if app
+            NSApplication::sharedApplication(self.0.mtm())
                 .delegate()
                 .is_some_and(|current| std::ptr::eq(&*current, ours))
-            {
-                app.setDelegate(None);
+        }
+    }
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            if self.in_place() {
+                NSApplication::sharedApplication(self.0.mtm()).setDelegate(None);
             }
         }
     }
+
+    pub(super) const OWN_DELEGATE: QuitUnavailable =
+        QuitUnavailable("the application has its own delegate");
 
     pub(super) fn install(shared: &Rc<Shared>) -> Result<Installed, QuitUnavailable> {
         let Some(mtm) = MainThreadMarker::new() else {
@@ -285,7 +314,7 @@ mod macos {
         let app = NSApplication::sharedApplication(mtm);
         // One delegate per application: one the consumer set answers itself.
         if app.delegate().is_some() {
-            return Err(QuitUnavailable("the application has its own delegate"));
+            return Err(OWN_DELEGATE);
         }
         let delegate = Delegate::alloc(mtm).set_ivars(Rc::downgrade(shared));
         // SAFETY: `NSObject`'s designated initializer.
@@ -419,6 +448,7 @@ mod windows {
                 if !shared.gate.waiting.get()
                     && shared.gate.ask(QuitReason::SessionEnd) != Ask::Held
                 {
+                    super::close_diagnostics();
                     return None;
                 }
                 (shared.wake)();

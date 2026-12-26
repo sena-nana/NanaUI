@@ -20,6 +20,11 @@ window-vibrancy = "0.8.1"
 url.workspace = true
 png.workspace = true
 
+# Needs the main thread.
+[[test]]
+name = "system_quit"
+harness = false
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 block2 = "0.6.2"

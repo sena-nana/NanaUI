@@ -390,7 +390,7 @@ A host assembled by hand calls `SingleInstance::claim(directory, &request)`, pas
 
 ## The system asking to quit
 
-⌘Q, the application menu and the Dock, and logging out, restarting or shutting down, are the system asking the application to quit. Once the program's `handles_quit()` returns `true`, the host hands these requests to the program instead of letting the system end the process. The default is `false` and leaves the system's behavior alone: the application ends at once and the program is not told. A `Staged` program that is not built yet gets the default too.
+⌘Q, the application menu and the Dock, and logging out, restarting or shutting down, are the system asking the application to quit. Once the program's `handles_quit()` returns `true`, the host hands these requests to the program instead of letting the system end the process. The default is `false` and leaves the system's behavior alone: the application ends at once and the program is not told. Before the program is built (during the splash, or while a `Staged` program is not there yet) the default applies too. In both cases the host closes the diagnostics session before the system ends the process, so the next start does not report an unclean exit.
 
 `ApplicationState` and `RuntimeProgram` both have the three hooks:
 
@@ -412,7 +412,7 @@ Use `Later` only for work that finishes by itself. To wait for the user, answer 
 | Windows | No such request; closing a window goes through `window_close_requested` | `WM_QUERYENDSESSION`. The host waits up to 4 seconds, because the system shows its "preventing shutdown" screen after about 5. If the answer is still `Later`, or is `Cancel`, the application is listed there with `reason`, and the user calls the shutdown off or forces it. An application that answers `Proceed` exits right away and does not come back if the user then calls the shutdown off. When it is forced, or the session is certain to end, little time is left and unwritten work can be lost |
 | Others | Not provided | Not provided |
 
-When the application has set its own `NSApplicationDelegate`, the host neither replaces it nor delivers requests, and records a `host.quit_requests_unavailable` fault.
+When the application has set its own `NSApplicationDelegate`, the host neither replaces it nor delivers requests, and records a `host.quit_requests_unavailable` fault once the program's `handles_quit()` returns `true`. Closing the diagnostics session before the system ends the process is then up to the application.
 
 ## Path normalization and display
 

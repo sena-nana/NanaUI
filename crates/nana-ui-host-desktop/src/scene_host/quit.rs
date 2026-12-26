@@ -2,15 +2,22 @@
 
 use super::*;
 use nana_ui_platform::{QuitReason, QuitReply};
-use nana_window::QuitRequests;
+use nana_window::{QuitRequests, QuitUnavailable};
 
 /// Where requests come from and answers go.
 pub(super) trait QuitSource {
+    /// Whether requests are the program's to answer. Says why none would
+    /// reach it.
+    fn set_handled(&self, handled: bool) -> Option<QuitUnavailable>;
     fn take(&self) -> Option<QuitReason>;
     fn answer(&self, reply: &QuitReply);
 }
 
 impl QuitSource for QuitRequests {
+    fn set_handled(&self, handled: bool) -> Option<QuitUnavailable> {
+        QuitRequests::set_handled(self, handled);
+        self.unavailable()
+    }
     fn take(&self) -> Option<QuitReason> {
         QuitRequests::take(self)
     }
@@ -21,8 +28,10 @@ impl QuitSource for QuitRequests {
 
 pub(super) struct QuitFlow<Source = QuitRequests> {
     source: Option<Source>,
-    /// The platform was asked once; its refusal does not change.
-    observed: bool,
+    /// Why there is no source.
+    refused: Option<QuitUnavailable>,
+    /// A program that takes part was told once whether it can.
+    checked: bool,
     /// A request the program has not settled yet, with the answer the system
     /// has so far.
     open: Option<Option<QuitReply>>,
@@ -32,35 +41,27 @@ impl<Source> Default for QuitFlow<Source> {
     fn default() -> Self {
         Self {
             source: None,
-            observed: false,
+            refused: None,
+            checked: false,
             open: None,
         }
     }
 }
 
 impl QuitFlow {
-    /// Follows whether the program takes part. Nothing is installed for one
-    /// that never does.
-    fn sync_handled(&mut self, handled: bool, proxy: &EventLoopProxy) {
-        if handled && !self.observed {
-            self.observed = true;
-            let proxy = proxy.clone();
-            self.source = match QuitRequests::observe(Arc::new(move || proxy.wake_up())) {
-                Ok(source) => Some(source),
-                Err(reason) => {
-                    // Elsewhere no system asks, which is no failure.
-                    if cfg!(target_os = "macos") {
-                        nana_diagnostics::fault!(
-                            nana_diagnostics::framework::host::QUIT_REQUESTS_UNAVAILABLE;
-                            "{reason}"
-                        );
-                    }
-                    None
-                }
-            };
-        }
-        if let Some(source) = &self.source {
-            source.set_handled(handled);
+    /// Watches from the start of the event loop, before there is a program:
+    /// the system then ends the process as usual, but the diagnostics session
+    /// is closed first, so the next start does not take it for a crash.
+    pub(super) fn observe(proxy: &EventLoopProxy) -> Self {
+        let proxy = proxy.clone();
+        let (source, refused) = match QuitRequests::observe(Arc::new(move || proxy.wake_up())) {
+            Ok(source) => (Some(source), None),
+            Err(reason) => (None, Some(reason)),
+        };
+        Self {
+            source,
+            refused,
+            ..Self::default()
         }
     }
 
@@ -72,6 +73,19 @@ impl QuitFlow {
 }
 
 impl<Source: QuitSource> QuitFlow<Source> {
+    /// Follows whether the program takes part. Returns why it cannot, the
+    /// first time it wants to.
+    fn sync_handled(&mut self, handled: bool) -> Option<QuitUnavailable> {
+        let unavailable = match &self.source {
+            Some(source) => source.set_handled(handled),
+            None => self.refused.clone(),
+        };
+        if !handled || std::mem::replace(&mut self.checked, true) {
+            return None;
+        }
+        unavailable
+    }
+
     /// A request that arrived, for the program's `quit_requested`.
     fn take(&mut self) -> Option<QuitReason> {
         let reason = self.source.as_ref()?.take()?;
@@ -113,8 +127,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if self.embedded || self.shutting_down || event_loop.exiting() {
             return;
         }
-        self.quit
-            .sync_handled(self.program.handles_quit(), &self.proxy);
+        if let Some(reason) = self.quit.sync_handled(self.program.handles_quit())
+            // Elsewhere no system asks, which is no failure.
+            && cfg!(target_os = "macos")
+        {
+            nana_diagnostics::fault!(
+                nana_diagnostics::framework::host::QUIT_REQUESTS_UNAVAILABLE;
+                "{reason}"
+            );
+        }
         if let Some(reason) = self.quit.take() {
             let context = self.context();
             let update = self.program.quit_requested(reason, &context);
@@ -131,15 +152,22 @@ mod tests {
     use super::*;
     use nana_ui_headless::RuntimeDocument;
     use nana_ui_headless::document_access::DocumentAccessError;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     #[derive(Default)]
     struct System {
         asks: RefCell<VecDeque<QuitReason>>,
         told: RefCell<Vec<QuitReply>>,
+        handled: Cell<bool>,
+        replaced: bool,
     }
 
     impl QuitSource for System {
+        fn set_handled(&self, handled: bool) -> Option<QuitUnavailable> {
+            self.handled.set(handled);
+            self.replaced
+                .then(|| QuitUnavailable::new("the application has its own delegate"))
+        }
         fn take(&self) -> Option<QuitReason> {
             self.asks.borrow_mut().pop_front()
         }
@@ -274,6 +302,37 @@ mod tests {
         ask(&mut flow, QuitReason::SessionEnd);
         flow.settle(&program);
         assert_eq!(told(&flow).len(), 2);
+    }
+
+    /// Watching from the start asks nothing of a program that takes no part,
+    /// and one that does hears once why it cannot.
+    #[test]
+    fn a_program_is_followed_into_taking_part() {
+        let mut flow = QuitFlow {
+            source: Some(System::default()),
+            ..QuitFlow::default()
+        };
+        assert_eq!(flow.sync_handled(false), None);
+        assert!(!flow.source.as_ref().unwrap().handled.get());
+        assert_eq!(flow.sync_handled(true), None);
+        assert!(flow.source.as_ref().unwrap().handled.get());
+
+        let mut replaced = QuitFlow {
+            source: Some(System {
+                replaced: true,
+                ..System::default()
+            }),
+            ..QuitFlow::default()
+        };
+        let mut refused = QuitFlow::<System> {
+            refused: Some(QuitUnavailable::new("not on the main thread")),
+            ..QuitFlow::default()
+        };
+        for flow in [&mut replaced, &mut refused] {
+            assert_eq!(flow.sync_handled(false), None);
+            assert!(flow.sync_handled(true).is_some());
+            assert_eq!(flow.sync_handled(true), None);
+        }
     }
 
     #[test]

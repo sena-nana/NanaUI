@@ -389,7 +389,7 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 
 ## 系统请求退出
 
-用户按 ⌘Q、用应用菜单或 Dock 退出，以及注销、重启、关机时，是系统要应用退出。程序的 `handles_quit()` 返回 `true` 后，宿主把这类请求交给程序，不再由系统直接结束进程。默认是 `false`，行为与系统一致：应用立即结束，程序收不到通知。`Staged` 的程序建好之前也按默认处理。
+用户按 ⌘Q、用应用菜单或 Dock 退出，以及注销、重启、关机时，是系统要应用退出。程序的 `handles_quit()` 返回 `true` 后，宿主把这类请求交给程序，不再由系统直接结束进程。默认是 `false`，行为与系统一致：应用立即结束，程序收不到通知。程序建好之前（启动画面期间、`Staged` 的程序还没建好）也按默认处理。两种情况下宿主都会先正常关闭诊断会话再让系统结束进程，下次启动不会当成异常退出。
 
 三个钩子在 `ApplicationState` 与 `RuntimeProgram` 上都有：
 
@@ -411,7 +411,7 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 | Windows | 没有这种请求，关闭窗口走 `window_close_requested` | `WM_QUERYENDSESSION`。宿主最多等 4 秒，系统超过约 5 秒会显示「正在阻止关机」。仍是 `Later` 或答 `Cancel` 时，应用连同 `reason` 列在那里，由用户决定取消关机还是强制继续；答 `Proceed` 时应用随即退出，之后用户取消这次关机，它也不会自己回来；用户选强制，或会话已确定结束时，剩下的时间很短，未写完的内容可能丢失 |
 | 其它 | 不提供 | 不提供 |
 
-应用自己设过 `NSApplicationDelegate` 时，宿主不替换它，也不交付请求，并记一条 `host.quit_requests_unavailable` 故障。
+应用自己设过 `NSApplicationDelegate` 时，宿主不替换它，也不交付请求，程序的 `handles_quit()` 返回 `true` 时记一条 `host.quit_requests_unavailable` 故障。这时由系统结束进程前关闭诊断会话，是应用自己的事。
 
 ## 路径规范化与显示
 
