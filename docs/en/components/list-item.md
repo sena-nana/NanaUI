@@ -50,6 +50,8 @@ An empty `detail` string means nothing is drawn at the row end. It does not add 
 
 For a hover tooltip, use `ListItem::with_tooltip` on the component (`tooltip: Option<IconButtonTooltip>`, configured the same way as `IconButton`). It appears when the pointer rests on the row itself (not in the leading or trailing slots) past the delay, and suits supplementary information beyond the main text. An empty label or `None` gives no tooltip; disabled rows do not show it. A read-only row with a tooltip still takes the pointer to show it, but does not highlight on hover, is not a Tab stop, and does not emit `Activate`. The tooltip hangs on a zero-size anchor under the row (queried with `AppContext::component_tooltip`), so a row with a tooltip still draws its leading, content, and trailing slots.
 
+When the main text, `note`, or `detail` is cut short (or `note` is not drawn), resting the pointer on the row or focusing it by keyboard gives the full text in a tooltip, on disabled and read-only rows too, with nothing to configure; after a tooltip from the application, the full text follows it. See [Tooltip](/components/tooltip#被截断的文字) for the rules.
+
 Width goes first to the main text and the row-end `detail`; `note` only uses what is left between them and is truncated when it does not fit; when not even a short piece fits, it is not drawn. Like `detail`, it is not drawn when a content slot is attached.
 
 The accessible name is `label`, `note`, and `detail` in that order; a `note` that could not be drawn is still read.
@@ -105,7 +107,7 @@ The fields are `label: String`, `accessible_name: String`, `note: String`, `deta
 | `selected` | `bool` | Written by the application. Selection is not toggled by the control itself. Maps to selected in accessibility |
 | `disabled` | `bool` | When true, `Activate` is not emitted. Maps to disabled in accessibility |
 | `read_only` | `bool` | Display only: takes no pointer input or focus, no hover highlight, no `Activate`, normal text color. Accessibility does not report disabled and offers no `Click` / `Focus` actions |
-| `tooltip` | `Option<IconButtonTooltip>` | Hover tooltip; none for `None` or an empty label. Not shown when disabled; when read-only, the row takes the pointer only for it |
+| `tooltip` | `Option<IconButtonTooltip>` | Hover tooltip; none for `None` or an empty label. Not shown when disabled; when read-only, the row takes the pointer only for it. Text cut short is added after it, and still shows when disabled |
 | `role` | `ListItemRole` | Defaults to `ListItem`; `Button`, `ToggleButton` (`selected` reported as pressed). Changes accessibility only, not appearance |
 | `has_popup` | `bool` | The row pops up a menu. Screen readers announce it as a menu button; ArrowUp / ArrowDown emit `SecondaryPress` with `keyboard: true` |
 | `keep_tools` | `bool` | The `.tools` tools also show at rest |

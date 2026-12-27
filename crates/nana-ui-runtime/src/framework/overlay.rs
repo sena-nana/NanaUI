@@ -519,6 +519,15 @@ impl AppContext {
         }
         let mut mutations = MutationQueue::new();
         let mut closed_tooltips = Vec::new();
+        if let Some(table) = self.component_lifecycle.tooltips()
+            && !table.cut_waiting.is_empty()
+        {
+            let world = &self.world;
+            self.component_lifecycle
+                .tooltips_mut()
+                .cut_waiting
+                .retain(|target, _| world.document_of(*target) != Some(document));
+        }
         let tooltip_targets = self
             .component_lifecycle
             .tooltips()

@@ -4,6 +4,7 @@ use crate::{NativeMarkdown, RichTextEvent, SelectableRichText};
 static RICH_TEXT_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::ActiveDragOps {
     pre_gesture: true,
     cancel_on_touch_scroll: false,
+    cancel_on_escape: false,
     update: |cx, doc, _, ptr, x, y, _| cx.update_rich_text_pointer(doc, ptr, x, y),
     end: |cx, doc, _, ptr, x, y, _, cancel| cx.end_rich_text_pointer(doc, ptr, x, y, cancel),
 };

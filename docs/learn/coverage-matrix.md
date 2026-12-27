@@ -1,10 +1,10 @@
 ---
-title: 36 crate 覆盖矩阵
+title: 39 crate 覆盖矩阵
 ---
 
-# 36 Crate 覆盖矩阵：每个 Crate 在哪一章、查什么
+# 39 Crate 覆盖矩阵：每个 Crate 在哪一章、查什么
 
-本页是 [模块](/learn/) 板块的全量检索底账：`crates/` 下全部 **36** 个 crate（35 个工作区成员 + 独立图标包 `nana-icons-tabler`）逐一给出职责、依赖方向、归属章节和关键入口。依赖关系与 [模块与分层](/learn/modules-and-layers) 一致。
+本页是 [模块](/learn/) 板块的全量检索底账：`crates/` 下全部 **39** 个 crate（38 个工作区成员 + 独立图标包 `nana-icons-tabler`）逐一给出职责、依赖方向、归属章节和关键入口。依赖关系与 [模块与分层](/learn/modules-and-layers) 一致。
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,7 @@ flowchart LR
 | `nana-path` | 纯 `std` 路径规范化、词法清理与只读展示文本合同 | 入：零工作区依赖 | [窗口与平台](/learn/window-platform) · 路径清理、`PathText` 展示合同 |
 | `nana-diagnostics` | 低开销结构化事件、指标、故障、飞行记录与 `.nlog` | 入：零工作区依赖；被各层消费 | [诊断](/reference/diagnostics) · `event!`、`metric!`、`fault!`、`span!` |
 
-## 3. 作者工具链（5）
+## 3. 作者工具链（8）
 
 | Crate | 一句话职责 | 依赖方向 | 归属主章与关键入口 |
 | --- | --- | --- | --- |
@@ -60,6 +60,9 @@ flowchart LR
 | `nana-ui-view-macros` | `view!`、`css!`、`stylesheet!`、`#[component]` 与 `#[derive(Store)]` | 入：view-codegen | [响应式视图](/reference/reactive-view) · 过程宏入口 |
 | `nana-ui-sfc` | 把 Rust 脚本 `.vue` 单文件组件编译成视图函数 | 入：view-codegen | [作者工具链](/learn/toolchain) · `Compiler`、`component()` |
 | `nana-ui-template` | 运行时装载不含代码的 `.vue` 模板，按宿主的允许清单显示成控件 | 入：core、css、runtime、widgets；只由需要它的宿主链接 | [声明式视图](/reference/reactive-view#运行时装载的模板) · `Template`、`AllowList`、`Instance` |
+| `nana-ui-script` | 原型：用 QuickJS 执行 `.vue` 里的 TypeScript 脚本，结构、控件和布局仍在 Rust | 入：core、platform、runtime、script-engine、shell、view-schema、widgets，`dev` 再加 view-codegen；只由使用它的应用链接 | [TypeScript 脚本](/reference/ts-script) · [能写什么](/reference/ts-script-templates) · `Script`、`Bundle`、`watch` |
+| `nana-ui-script-build` | 原型：在 `build.rs` 里为 TS 页面用到的控件生成绑定，并把脚本编译成字节码 | 入：script-engine、view-codegen、view-schema；仅构建期 | [TypeScript 脚本](/reference/ts-script) · `Bindings` |
+| `nana-ui-script-engine` | 原型：封装 QuickJS，定义 JS 与 Rust 共用的编号和构建格式 | 无工作区依赖；只由 `nana-ui-script` 与 `nana-ui-script-build` 链接 | [TypeScript 脚本](/reference/ts-script#保留更换的余地) · `Engine`、`protocol` |
 
 ## 4. 富内容与资源（8）
 
@@ -83,7 +86,7 @@ flowchart LR
 
 ## 覆盖统计
 
-五组分别为 `12 + 9 + 5 + 8 + 2 = 36`，100% 覆盖 `crates/` 下的全部 36 个 crate，即 35 个工作区成员与独立 `nana-icons-tabler`。
+五组分别为 `12 + 9 + 8 + 8 + 2 = 39`，100% 覆盖 `crates/` 下的全部 39 个 crate，即 38 个工作区成员与独立 `nana-icons-tabler`。
 
 ## 延伸阅读
 

@@ -388,6 +388,32 @@ The running instance receives it through `launch_requested(LaunchRequest)`, on b
 
 A host assembled by hand calls `SingleInstance::claim(directory, &request)`, passes `inbox()` to `StartupOptions::with_launches`, and holds the `SingleInstance` until after its last write. See `crates/nana-ui/examples/single-instance.rs`.
 
+## The system asking to quit
+
+⌘Q, the application menu and the Dock, and logging out, restarting or shutting down, are the system asking the application to quit. Once the program's `handles_quit()` returns `true`, the host hands these requests to the program instead of letting the system end the process. The default is `false` and leaves the system's behavior alone: the application ends at once and the program is not told. Before the program is built (during the splash, or while a `Staged` program is not there yet) the default applies too. In both cases the host closes the diagnostics session before the system ends the process, so the next start does not report an unclean exit.
+
+`ApplicationState` and `RuntimeProgram` both have the three hooks:
+
+- `handles_quit()`: whether the program handles quitting itself.
+- `quit_requested(QuitReason, …)`: called once per request. Start quitting here, or ask the user. `QuitReason::User` is the user quitting the application; `QuitReason::SessionEnd` is the session ending, with little time and possibly nobody there.
+- `quit_reply()`: the answer. Read right after the request is delivered and, while it is `Later`, after every host turn until the program exits or answers otherwise.
+
+| `QuitReply` | Meaning |
+| --- | --- |
+| `Proceed` | Quit now, as with `RuntimeProgramUpdate::exit()` |
+| `Later { reason }` | Still finishing; the system waits. When done, the program returns `RuntimeProgramUpdate::exit()` or answers `Proceed` |
+| `Cancel { reason }` | Do not quit. When the session was ending, this also calls off the logout or shutdown where the system allows it. Later requests are still delivered |
+
+Use `Later` only for work that finishes by itself. To wait for the user, answer `Cancel`, and exit from the program once the user has decided. Write `reason` in the application's language: Windows shows it to the user.
+
+| Platform | The user quits | The session ends |
+| --- | --- | --- |
+| macOS | The host takes the request over; the application exits by its own steps and `run` returns as usual. Whoever asked sees the request as cancelled | `Later` keeps the logout or shutdown waiting and `Cancel` calls it off. Once the application has exited, the system ends the process: code after `run` does not execute. During the wait the application does not respond to the user: ⌘Q does nothing, and another quit request does not interrupt it. Only code that calls `terminate:` directly ends the process at once, without asking |
+| Windows | No such request; closing a window goes through `window_close_requested` | `WM_QUERYENDSESSION`. The host waits up to 4 seconds, because the system shows its "preventing shutdown" screen after about 5. If the answer is still `Later`, or is `Cancel`, the application is listed there with `reason`, and the user calls the shutdown off or forces it. An application that answers `Proceed` exits right away and does not come back if the user then calls the shutdown off. When it is forced, or the session is certain to end, little time is left and unwritten work can be lost |
+| Others | Not provided | Not provided |
+
+When the application has set its own `NSApplicationDelegate`, the host neither replaces it nor delivers requests, and records a `host.quit_requests_unavailable` fault once the program's `handles_quit()` returns `true`. Closing the diagnostics session before the system ends the process is then up to the application.
+
 ## Path normalization and display
 
 The public path interface is `nana_ui::path` (backed by `nana_ui_platform::path`):
@@ -713,7 +739,7 @@ Full examples: `window-service-lifecycle` needs no winit import. `embedded-windo
 - `WindowLevel` moved down from `nana_ui::window_service` to `nana_ui_platform`, and `nana_ui` re-exports it. Effective fullscreen and always-on-top values arrive through `WindowEvent::ModeChanged`; do not keep your own mirror of the request.
 - LiliaBilibili's `app/presentation.rs` still compiles against `SetFullscreen { fullscreen: bool }`. On the next pin upgrade change it to `fullscreen: on.then(FullscreenRequest::default)` and handle `ModeChanged` in the `WindowEvent` match.
 
-Window geometry can be left to the framework: `WindowDescriptor::persist_key("main")` restores position / size / maximized from a versioned `ViewStateStore` before creation and merges changes back asynchronously after moves and resizes. Fullscreen, minimized and the `-32000` origin that Win32 minimized windows commonly report are not written. The host chooses the directory: `app_data_dir("YourApp")` gives the platform data directory, then `FileStore::open` goes in `StartupOptions::store` for `run_runtime_with` (landing as `local-storage.bin`); without it everything stays in memory and is lost when the process exits. Dock layout goes into `ViewStateStore`; Appearance goes into its own Settings namespace. The old `nana.dock.*` and `nana.appearance.*` are migrated once.
+Window geometry can be left to the framework: `WindowDescriptor::persist_key("main")` restores position / size / maximized from a versioned `ViewStateStore` before creation and merges changes back asynchronously after moves and resizes. Fullscreen, minimized and the `-32000` origin that Win32 minimized windows commonly report are not written. When a window takes another frame for a while (it widens for a pane, say), `WindowHandle::set_remembered_bounds(Some(..))` states where it should open next time; `None` records it as it stands again. The host chooses the directory: `app_data_dir("YourApp")` gives the platform data directory, then `FileStore::open` goes in `StartupOptions::store` for `run_runtime_with` (landing as `local-storage.bin`); without it everything stays in memory and is lost when the process exits. Dock layout goes into `ViewStateStore`; Appearance goes into its own Settings namespace. The old `nana.dock.*` and `nana.appearance.*` are migrated once.
 
 ### Standalone transparent tool windows
 

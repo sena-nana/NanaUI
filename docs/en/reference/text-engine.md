@@ -1495,6 +1495,7 @@ text visual order equals logical order, so only BiDi and line breaks change). Tw
 The probe is asked only when **what is painted is the value itself**: a secure field paints dots and an empty field paints the placeholder.
 These two step by grapheme (in a row of identical dots "left" can only mean that anyway). Otherwise it would answer from a layout
 that was never painted, and would also lay out the value — passwords included — into the host's retained geometry and the text-keyed shape cache.
+Clicks and drags follow the same rule: a secure field is probed with its dots, and the dot that was hit is mapped back to that grapheme's byte offset in the value.
 No caret move happens during composition (`focused_text_editor` returns None while composing), but the empty preedit left behind when composition
 **ends** does not count as composing.
 

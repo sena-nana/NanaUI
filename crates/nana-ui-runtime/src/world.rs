@@ -16,6 +16,7 @@ pub(crate) use hit_test::overlay_connector_box;
 pub use hit_test::{
     InputRegionBackground, WindowInteractionRegionBuilder, WindowInteractionRegionConfig,
 };
+mod cut_text;
 mod focus_state;
 mod hierarchy;
 mod i18n;
@@ -409,6 +410,10 @@ struct HitEntry {
     stacking: bool,
     order: usize,
     hittable: bool,
+    /// The box takes no pointer but tells its cut text
+    /// ([`crate::VisualRole::TELLS_CUT_TEXT`]): only [`UiWorld::tip_test`]
+    /// finds it, every other query passes through.
+    tip: bool,
     menu: Option<LayoutBox>,
     /// A painter that decides which points of the box hit (Issue #217).
     painter: Option<Arc<PainterHit>>,
@@ -1156,6 +1161,7 @@ impl UiWorld {
                 if self
                     .overlay_host(parent)
                     .is_some_and(|state| state.active != Some(child))
+                    && !self.is_tooltip_anchor(child)
                 {
                     return false;
                 }
@@ -1732,6 +1738,41 @@ impl UiWorld {
             .get(&id)
             .copied()
             .or_else(|| self.nodes.accessibility(id).selected)
+    }
+
+    /// Why `id`, or a control inside it, cannot be used, when `id` itself
+    /// says so (`El::disabled_reason`).
+    pub fn disabled_reason(&self, id: StableNodeId) -> Option<&Arc<str>> {
+        self.overlays_a11y.disabled_reasons.get(&id)
+    }
+
+    /// The reason that counts for `id`: its own or the nearest above it.
+    pub fn effective_disabled_reason(&self, id: StableNodeId) -> Option<&Arc<str>> {
+        if self.overlays_a11y.disabled_reasons.is_empty() {
+            return None;
+        }
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if let Some(reason) = self.disabled_reason(node) {
+                return Some(reason);
+            }
+            current = self.parent_id(node);
+        }
+        None
+    }
+
+    /// Returns whether it changed.
+    fn set_disabled_reason(&mut self, id: StableNodeId, reason: Option<Arc<str>>) -> bool {
+        let reasons = &mut self.overlays_a11y.disabled_reasons;
+        match reason.filter(|reason| !reason.trim().is_empty()) {
+            Some(reason) => {
+                reasons.get(&id) != Some(&reason) && {
+                    reasons.insert(id, reason);
+                    true
+                }
+            }
+            None => reasons.remove(&id).is_some(),
+        }
     }
 
     fn set_selected_override(&mut self, id: StableNodeId, selected: Option<bool>) {

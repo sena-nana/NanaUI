@@ -219,6 +219,7 @@ impl WindowSessionBuilder {
             drawable_geometry: self.geometry,
             content_zoom: 1.0,
             maximum_size: None,
+            remembered_bounds: None,
             input: WinitInputAdapter::default(),
             input_source: WindowInputSource::new(
                 nana_ui_platform::InputSourceId(self.id.0),
@@ -776,6 +777,7 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         host_work: Arc::clone(&host_work),
         host_work_deadline: None,
         launches: None,
+        quit: quit::QuitFlow::default(),
         windows,
         window_requests: Some(startup_requests),
         next_window_id: 1 << 63,

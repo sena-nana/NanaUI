@@ -632,6 +632,7 @@ static XY_PAD_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: false,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: true,
         update: |cx, doc, _, ptr, x, y, _| {
             let shift = nana_ui_runtime::__framework::cx_pointer_modifiers(cx, doc, ptr).shift;
             XYPad::update_drag(cx, doc, ptr, x, y, shift)
@@ -1012,13 +1013,13 @@ impl XYPadVisual {
                 width: thumb,
                 height: thumb,
             },
-            h_axis: (!self.picture).then(|| LayoutBox {
+            h_axis: (!self.picture).then_some(LayoutBox {
                 x: pad.x,
                 y: pad.y + pad.height / 2.0 - nana_ui_core::HAIRLINE / 2.0,
                 width: pad.width,
                 height: nana_ui_core::HAIRLINE,
             }),
-            v_axis: (!self.picture).then(|| LayoutBox {
+            v_axis: (!self.picture).then_some(LayoutBox {
                 x: pad.x + pad.width / 2.0 - nana_ui_core::HAIRLINE / 2.0,
                 y: pad.y,
                 width: nana_ui_core::HAIRLINE,
@@ -1263,8 +1264,11 @@ impl XYPad {
             nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
             |pad, cx| {
                 if cancel {
-                    if let Some(value) = initial {
+                    if let Some(value) = initial
+                        && pad.value != value
+                    {
                         pad.value = value;
+                        cx.emit(XYPadEvent::Input(value));
                     }
                 } else if initial.is_some() {
                     cx.emit(XYPadEvent::Change(pad.value));
@@ -1562,6 +1566,24 @@ mod tests {
             pad.keyboard_value(XYPadValue::new(0.5, 0.5), XYPadAdjustment::Up),
             XYPadValue::new(0.5, 0.75)
         );
+    }
+
+    #[test]
+    fn a_cancelled_drag_previews_the_value_it_goes_back_to() {
+        let mut context = AppContext::new();
+        let start = XYPadValue::new(0.25, 0.25);
+        let pad = context
+            .create_component(document(), XYPad::new(start))
+            .unwrap();
+        layout(&mut context, pad.stable_id());
+        let events = collect_events(&mut context, pad);
+        assert!(
+            XYPad::begin_drag(&mut context, document(), 1, pad.stable_id(), 75.0, 25.0).unwrap()
+        );
+        events.lock().unwrap().clear();
+        assert!(XYPad::end_drag(&mut context, document(), 1, true).unwrap());
+        assert_eq!(context.read(pad, |pad| pad.value).unwrap(), start);
+        assert_eq!(*events.lock().unwrap(), [XYPadEvent::Input(start)]);
     }
 
     #[test]

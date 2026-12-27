@@ -72,7 +72,7 @@ widget(
 
 `inactive` 在禁用或加载时为真。纵轴向上增大：垫子顶部是 `y_max`，底部是 `y_min`。按住 Shift 拖动时，先出现的那一轴锁定（`|dx| >= |dy|` 锁横轴），另一轴保持按下时的值。键盘步进是 `XYPadAdjustment` 的 `Left`、`Right`、`Up`、`Down`，步进之后直接提交 `Change`。
 
-拖动中的预览读 `Input`。只有抬起，或方向键，才是 `Change`。取消的拖动不提交。`XYPad::plot_rect(bounds)`、`value_to_point(value, bounds)`、`point_to_value(point, bounds)` 和 `value_at` 共用同一套坐标与域转换。两轴的范围各自夹紧。你把范围收窄之后，当前值会跟着进新区间。`step` 为 `0` 或非有限、非正数时，垫子按连续值处理。Shift 锁定的是拖动里先占优的那一轴，另一轴停在按下时的数。高度由 `.size` 决定：小 40、中 48、大 64；`.height` 可以另给。
+拖动中的预览读 `Input`。只有抬起，或方向键，才是 `Change`。拖动中按 Escape，或指针被系统取消，值回到按下前并补发一次 `Input`，不提交；这一次 Escape 不会传给浮层或应用。`XYPad::plot_rect(bounds)`、`value_to_point(value, bounds)`、`point_to_value(point, bounds)` 和 `value_at` 共用同一套坐标与域转换。两轴的范围各自夹紧。你把范围收窄之后，当前值会跟着进新区间。`step` 为 `0` 或非有限、非正数时，垫子按连续值处理。Shift 锁定的是拖动里先占优的那一轴，另一轴停在按下时的数。高度由 `.size` 决定：小 40、中 48、大 64；`.height` 可以另给。
 
 ## 2D 域、背景绘制与只读标记
 

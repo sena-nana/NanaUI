@@ -1,6 +1,6 @@
 # 模块与分层
 
-本章回答三个基础问题：**`crates/` 下 36 个 crate 各自负责什么**、**依赖为什么只能单向流动**，以及**如何用一条命令核对当前图谱**。其中 35 个是根工作区成员，`nana-icons-tabler` 是独立工作区。
+本章回答三个基础问题：**`crates/` 下 39 个 crate 各自负责什么**、**依赖为什么只能单向流动**，以及**如何用一条命令核对当前图谱**。其中 37 个是根工作区成员，`nana-icons-tabler` 是独立工作区。
 
 ```mermaid
 flowchart TB
@@ -53,11 +53,11 @@ flowchart TB
 
 它们分别守住文本、CSS、输入、GPU、帧交换、原生窗口、平台服务、路径拼写和诊断合同。上层只调用这些能力，不在自己的模块里复制实现。
 
-### 3. 作者工具链（5）
+### 3. 作者工具链（7）
 
-`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` / `nana-ui-sfc`；`nana-ui-template`。
+`nana-ui-view-schema` → `nana-ui-view-codegen` → `nana-ui-view-macros` / `nana-ui-sfc` / `nana-ui-script-build`；`nana-ui-template`、`nana-ui-script`、`nana-ui-script-engine`。
 
-`view!` 与 `.vue` 共用同一张控件表和代码生成器；CSS 引擎在构建期编译样式，产物仍是普通的 Style Model 数据和视图函数调用。`nana-ui-template` 不走这条链：它在应用运行时装载插件或用户提供的、不含代码的 `.vue` 文件，只能使用宿主允许的内容，结果同样是 Runtime 视图函数和 Style Model 数据。
+`view!` 与 `.vue` 共用同一张控件表和代码生成器；CSS 引擎在构建期编译样式，产物仍是普通的 Style Model 数据和视图函数调用。`nana-ui-template` 不走这条链：它在应用运行时装载插件或用户提供的、不含代码的 `.vue` 文件，只能使用宿主允许的内容，结果同样是 Runtime 视图函数和 Style Model 数据。`nana-ui-script` 与 `nana-ui-script-build` 是 [TypeScript 脚本](/reference/ts-script)的原型，用 QuickJS 执行 `.vue` 里的 TS；只有写了这种脚本的应用才链接它，框架 crate 不得依赖。
 
 ### 4. 富内容与资源（8）
 
@@ -71,7 +71,7 @@ flowchart TB
 
 ## 依赖怎样流动
 
-根工作区 35 个 crate 之间共有 **145 条普通路径依赖边**（含可选依赖），独立的 `nana-icons-tabler → nana-ui-core` 再加 1 条，合计 **146 条**。全部沿上层到下层流动，无环；`dev-dependencies` 不计入产品边。
+根工作区 38 个 crate 之间共有 **157 条普通路径依赖边**（含可选依赖），独立的 `nana-icons-tabler → nana-ui-core` 再加 1 条，合计 **158 条**。全部沿上层到下层流动，无环；`dev-dependencies` 不计入产品边。
 
 核对命令：
 
@@ -129,6 +129,11 @@ nana-ui-runtime        → nana-diagnostics, nana-text, nana-ui-core, nana-ui-in
                          nana-ui-scene-ir, nana-ui-view-macros [optional], nana-ui-view-schema
 nana-ui-scene          → nana-diagnostics, nana-ui-core, nana-ui-scene-ir
 nana-ui-scene-ir       → nana-text, nana-ui-core
+nana-ui-script         → nana-ui-core, nana-ui-platform, nana-ui-runtime, nana-ui-script-engine,
+                         nana-ui-shell, nana-ui-view-codegen [optional], nana-ui-view-schema,
+                         nana-ui-widgets
+nana-ui-script-build   → nana-ui-script-engine, nana-ui-view-codegen, nana-ui-view-schema
+nana-ui-script-engine  → （零工作区依赖）
 nana-ui-sfc            → nana-ui-view-codegen
 nana-ui-shell          → nana-diagnostics, nana-ui-core, nana-ui-input, nana-ui-platform,
                          nana-ui-runtime, nana-ui-scene-ir, nana-ui-view-schema, nana-ui-widgets
@@ -154,7 +159,7 @@ nana-window            → nana-diagnostics, nana-ui-core, nana-ui-platform
 
 ## 接着读
 
-- [36 crate 覆盖矩阵](/learn/coverage-matrix)：逐个 crate 的职责、主章与关键入口。
+- [39 crate 覆盖矩阵](/learn/coverage-matrix)：逐个 crate 的职责、主章与关键入口。
 - [合同与不变量](/learn/contracts-and-invariants)：分层守护的架构合同。
 - [运行原理](/architecture/)：从输入到像素的端到端流程。
 - [架构合同](/reference/architecture)：面向维护者的边界全文。

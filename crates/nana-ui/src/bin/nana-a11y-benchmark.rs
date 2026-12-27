@@ -12,6 +12,7 @@ fn node(value: u64) -> AccessibilityNode {
         parent: (value != 1).then(|| StableNodeId::new(1).unwrap()),
         children: Vec::new(),
         role: AccessibilityRole::Generic,
+        secure: false,
         label: None,
         value: None,
         description: None,

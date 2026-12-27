@@ -425,6 +425,11 @@ impl UiWorld {
                 if entry.pinned {
                     index.pinned.insert(id);
                 }
+                if entry.tip {
+                    index.tips.insert(id);
+                } else {
+                    index.tips.remove(&id);
+                }
                 if let Some(run) = hit.origin_run.take() {
                     invalidated_runs.push(run);
                 }

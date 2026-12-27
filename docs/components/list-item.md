@@ -50,6 +50,8 @@ list_item("设置").detail("外观").selected(current).on_activate(open)
 
 悬停气泡用组件上的 `ListItem::with_tooltip`（`tooltip: Option<IconButtonTooltip>`，配置同 `IconButton`），指针停在行本身（不在前导、尾随槽里）超过延迟就出现，适合放主文本以外的补充说明。空标签或 `None` 没有气泡；禁用的行不显示。只读行有气泡时仍接指针来显示它，但不悬停高亮、不进 Tab、不发 `Activate`。气泡挂在行下一个零尺寸的锚点上（`AppContext::component_tooltip` 查询），所以有气泡的行照样画出前导、内容与尾随槽。
 
+主文本、`note` 或 `detail` 被截断（或 `note` 没画出来）时，指针停留或键盘聚焦会用气泡给出全文，禁用和只读的行也一样，不用应用配置；应用给了气泡时全文补在它后面。规则见 [Tooltip](/components/tooltip#被截断的文字)。
+
 宽度先给主文本和行尾的 `detail`，`note` 只用两者之间剩下的地方，放不下时省略；剩下的连一小段都不够时不画。挂了 content 槽时和 `detail` 一样不画。
 
 无障碍名依次是 `label`、`note`、`detail`，画不下的 `note` 也照样读出。
@@ -105,7 +107,7 @@ widget(ListItem::new("模型").tools_rest(RowToolsRest::Reserve))
 | `selected` | `bool` | 由应用写。选中不由控件自己翻。无障碍映射选中 |
 | `disabled` | `bool` | 为真时不发 `Activate`。无障碍映射禁用 |
 | `read_only` | `bool` | 只显示：不接指针与焦点、不悬停高亮、不发 `Activate`，正常文字色。无障碍不报禁用，也没有 `Click` / `Focus` 动作 |
-| `tooltip` | `Option<IconButtonTooltip>` | 悬停气泡；`None` 或空标签没有。禁用时不显示，只读时只为它接指针 |
+| `tooltip` | `Option<IconButtonTooltip>` | 悬停气泡；`None` 或空标签没有。禁用时不显示，只读时只为它接指针。文字被截断时全文补在后面，禁用时也给出全文 |
 | `role` | `ListItemRole` | 默认 `ListItem`；`Button`、`ToggleButton`（`selected` 报成按下）。只改无障碍，不改外观 |
 | `has_popup` | `bool` | 这一行会弹出菜单。读屏报成菜单按钮，ArrowUp / ArrowDown 发 `keyboard: true` 的 `SecondaryPress` |
 | `keep_tools` | `bool` | `.tools` 的工具平时也显示 |

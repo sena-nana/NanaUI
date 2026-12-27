@@ -9,7 +9,7 @@
 
 use crate::{InputModifiers, PointerPhase, PointerType};
 use nana_diagnostics::metric;
-use nana_ui_core::FileDragKind;
+use nana_ui_core::{DataTransfer, FileDragKind};
 use std::{borrow::Cow, collections::VecDeque, path::PathBuf, time::Duration};
 
 macro_rules! identity {
@@ -316,6 +316,9 @@ pub enum InputPayload {
     Composition(CompositionInput),
     /// Files dragged over the window from outside it.
     FileDrag(FileDragInput),
+    /// Content that is not files dragged over the window from another
+    /// application.
+    DataDrag(DataDragInput),
     Focus {
         focused: bool,
     },
@@ -347,6 +350,33 @@ impl FileDragInput {
         Self {
             kind: FileDragKind::Cancel,
             paths: Vec::new(),
+            position: None,
+            modifiers: InputModifiers::default(),
+        }
+    }
+}
+
+/// A platform drag of content that is not files over the window. A drag that
+/// carries files is always a [`FileDragInput`] and never one of these.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataDragInput {
+    pub kind: FileDragKind,
+    /// While hovering: the formats the source offers, whose bytes cannot be
+    /// read yet. On a drop: the formats that arrived, all readable at once.
+    /// Empty for `Cancel`.
+    pub transfer: DataTransfer,
+    /// Window position in logical pixels; `None` for `Cancel`.
+    pub position: Option<(f32, f32)>,
+    /// Modifier keys held at this moment, sampled as for a file drag.
+    pub modifiers: InputModifiers,
+}
+
+impl DataDragInput {
+    /// The drag left the window, or nothing of it could be fetched.
+    pub fn cancel() -> Self {
+        Self {
+            kind: FileDragKind::Cancel,
+            transfer: DataTransfer::external(),
             position: None,
             modifiers: InputModifiers::default(),
         }
@@ -413,6 +443,12 @@ impl InputPayload {
                 drag.paths.capacity() * std::mem::size_of::<PathBuf>(),
                 |bytes, path| bytes.saturating_add(path.capacity()),
             ),
+            Self::DataDrag(drag) => drag
+                .transfer
+                .formats()
+                .iter()
+                .filter_map(|format| drag.transfer.entry_meta(format)?.size_hint)
+                .fold(0, usize::saturating_add),
             _ => 0,
         }
     }

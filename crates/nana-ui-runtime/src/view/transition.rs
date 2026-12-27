@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use nana_ui_core::{PaintTransform, SizedTransform};
 
+use super::style::Class;
 use crate::Easing;
 
 /// One half of a transition: where an entering node starts, or where a
@@ -47,6 +48,45 @@ impl Presence {
             easing: None,
             transform_easing: None,
         }
+    }
+
+    /// What two classes of a stylesheet say, as Vue's `<Transition>` reads
+    /// them: `state` (`fade-enter-from`, `fade-leave-to`) has the opacity and
+    /// the transform, and the `transition` of `active` (`fade-enter-active`)
+    /// the duration and the easing. Read once, for the classes alone.
+    pub fn of_classes(state: Class, active: Option<Class>) -> Self {
+        let (layout, _) = state.alone();
+        let mut presence = Self::new(Duration::ZERO);
+        presence.opacity = layout.opacity;
+        let (px, relative) = (
+            layout.transforms.transform,
+            layout.transforms.relative_translation,
+        );
+        if px.is_some() || relative.is_some() {
+            presence.transform = Some(SizedTransform {
+                px: px.unwrap_or(PaintTransform::IDENTITY),
+                relative: relative.unwrap_or_default(),
+            });
+        }
+        for item in active.map_or(&[][..], |active| active.alone().1) {
+            match item.property {
+                crate::AnimatableProperty::Opacity => presence.easing = item.easing,
+                crate::AnimatableProperty::Transform => presence.transform_easing = item.easing,
+                _ => continue,
+            }
+            presence.duration = presence.duration.max(item.duration);
+        }
+        presence
+    }
+
+    /// Take another time than [`Self::new`] or the classes gave.
+    pub fn lasting(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    pub fn duration(&self) -> Duration {
+        self.duration
     }
 
     pub fn opacity(mut self, opacity: f32) -> Self {
@@ -98,7 +138,8 @@ impl Presence {
         self
     }
 
-    pub(crate) fn plays(&self) -> bool {
+    /// Whether there is something to see and time to see it.
+    pub fn plays(&self) -> bool {
         !self.duration.is_zero() && (self.opacity.is_some() || self.transform.is_some())
     }
 }

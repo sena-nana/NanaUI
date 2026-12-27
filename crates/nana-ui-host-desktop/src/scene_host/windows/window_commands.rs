@@ -146,6 +146,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.apply_effective_size_limits(id);
                 }
             }
+            RoutedWindowCommand::SetRememberedBounds(id) => {
+                let WindowCommand::SetRememberedBounds { bounds, .. } = command else {
+                    return;
+                };
+                if bounds.is_none_or(|bounds| bounds.is_valid()) {
+                    if let Some(host) = self.window_contexts.get_mut(&id) {
+                        host.remembered_bounds = bounds;
+                    }
+                    self.persist_geometry(id);
+                }
+            }
             RoutedWindowCommand::SetContentZoom(id) => {
                 let WindowCommand::SetContentZoom { zoom, .. } = command else {
                     return;

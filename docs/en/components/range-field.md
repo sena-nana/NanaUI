@@ -41,7 +41,7 @@ slider(0.0, 100.0, 1.0).label("Volume").model(volume)
 
 ## Visible values and commit
 
-`RangeInput` is every visible value, including the preview while dragging, so it suits live preview. `RangeChanged` is a commit: the pointer lifts and the value changed, keyboard stepping, accessibility `SetValue`, `set_range_value`, or typing and restoring the default on a value-thumb slider. A cancelled drag does not commit. Every keyboard and accessibility step is a commit.
+`RangeInput` is every visible value, including the preview while dragging, so it suits live preview. `RangeChanged` is a commit: the pointer lifts and the value changed, keyboard stepping, accessibility `SetValue`, `set_range_value`, or typing and restoring the default on a value-thumb slider. Pressing Escape during a drag, or the system cancelling the pointer, ends the drag: the slider returns to the value from before the press and emits one more `RangeInput`, nothing is committed, and the release does nothing. That Escape reaches neither overlays nor the application. Every keyboard and accessibility step is a commit.
 
 ## Listening
 

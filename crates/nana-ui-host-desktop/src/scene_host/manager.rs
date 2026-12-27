@@ -211,6 +211,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if !self.embedded {
                 event_loop.exit();
             }
+            self.quit.left();
             return true;
         }
         for command in update.window_commands {
@@ -798,6 +799,7 @@ pub(super) enum RoutedWindowCommand {
     SetContentZoom(WindowId),
     SetSizeLimits(WindowId),
     SetMinContentSize(WindowId),
+    SetRememberedBounds(WindowId),
     SetPopupAnchor(WindowId),
     Ignore,
 }
@@ -863,6 +865,9 @@ pub(super) fn route_window_command(
         }
         WindowCommand::SetMinContentSize { id, .. } if known(*id) => {
             RoutedWindowCommand::SetMinContentSize(*id)
+        }
+        WindowCommand::SetRememberedBounds { id, .. } if known(*id) => {
+            RoutedWindowCommand::SetRememberedBounds(*id)
         }
         WindowCommand::SetPopupAnchor { id, .. } if known(*id) => {
             RoutedWindowCommand::SetPopupAnchor(*id)

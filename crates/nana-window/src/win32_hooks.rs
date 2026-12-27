@@ -301,6 +301,10 @@ unsafe extern "system" fn window_hooks_proc(
         return result;
     }
 
+    if let Some(result) = crate::quit::session_message(hwnd, message, wparam, lparam) {
+        return result;
+    }
+
     // Pre-forward hooks (hit-testing / activation / underlay constraints / menu commands).
     let underlay_self = hooks
         .underlay_self

@@ -50,7 +50,8 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
   emitting `FileDropEvent` as well as `DragDropEvent` carrying an external reference-only `DataTransfer` (`text/uri-list`,
   without eagerly reading file contents).
   `RoutedInput::pointer_hit` is the target it is over or dropped on. A program that wants to accept files on the whole window
-  reads the paths of `FileDragKind::Drop` in `input_event`.
+  reads the paths of `FileDragKind::Drop` in `input_event`. `DataDrag(DataDragInput)` is other content dragged in from outside
+  (HTML, PNG, links, text), routed the same way to targets that list its formats, as `DragDropEvent` with `DropKind::Data`.
 - **Internal typed drag sessions (`DragSource` -> `DropTarget`)**: nodes declare an internal drag source via
   `AppContext::set_drag_source` / `El::drag_source` (supporting `DropKind::Custom` and `DropEffects` for `Copy` / `Move` / `Link`),
   and drop targets declare accepted `DropKind`, `DataFormat`, and actions via `set_drop_target` / `El::drop_target`. Once pointer travel
@@ -114,7 +115,8 @@ Host capabilities go through `HostServices` (also in `nana-ui-input`):
   `CF_HTML` / `CF_HDROP`), and Linux (Wayland `wl-paste`/`wl-copy` or X11 `xclip`, reporting `Unsupported` when unavailable),
   opening the system clipboard only once per process. On Windows, when the clipboard holds only a bitmap (`CF_DIB`, `CF_DIBV5` or
   `CF_BITMAP`, as Print Screen produces) and no `PNG` format, a read converts the uncompressed 24/32-bit bitmap into `image/png` and
-  `image/rgba8` entries. It happens synchronously at the point in the key chain where the copy/cut/paste
+  `image/rgba8` entries. A written `text/uri-list` that names local files also goes out as `CF_HDROP` with a copy
+  `Preferred DropEffect`, so Explorer can paste them; links stay in `text/uri-list` only. It happens synchronously at the point in the key chain where the copy/cut/paste
   shortcut originally sat: the application's key policy (`on_key`) and the terminal see the key first. The host does not wait on a busy backend. It returns `HostServiceError::Busy`.
   When the clipboard refuses a write, cut does not delete text.
   `clipboard_change_count()` reports the clipboard's change sequence number: every write from any process advances it; reads do not.
@@ -285,7 +287,7 @@ Messages from `dispatch` and `run_task` are applied for **the window whose conte
 - Order: all windows share one queue. Messages are applied in the order the host received them, not grouped by window.
 - The window has closed: the message still reaches `update` and `window_id()` is still the sender's, but the window has no document (it is not in `ApplicationState`'s `windows`), `window_tag()` is `None`, and operations on `window()` return `WindowClosed`. The host does not drop it, because a message such as "the run finished" often changes shared state, and no other window receives it instead. A message that only concerns its own window's UI can be ignored when the window is not found.
 - The `bind_window` that follows a message also runs only for the window that sent it, after that window's next present. It does not run once the window has closed.
-- Hooks that belong to no window (`wake`, `notification_event`, `launch_requested`, `web_surface_event`, `startup_changed`) get the context of the open window with the lowest id, and the messages `initialize` returns belong to the primary window. Messages sent from those contexts belong to that window too. To have another window handle a message, send it from that window's own context; to tell every window, change the shared state in one `update` and go through `windows`.
+- Hooks that belong to no window (`wake`, `notification_event`, `launch_requested`, `quit_requested`, `web_surface_event`, `startup_changed`) get the context of the open window with the lowest id, and the messages `initialize` returns belong to the primary window. Messages sent from those contexts belong to that window too. To have another window handle a message, send it from that window's own context; to tell every window, change the shared state in one `update` and go through `windows`.
 - A window's identity is its `WindowId`. Ids assigned by the service are never repeated. A program that picks its own ids and reopens one receives late messages of the old window in the new one.
 
 `ApplicationState` passes through the following hooks. `RuntimeApplication<State>` forwards them unchanged to `RuntimeProgram`, so applications with transparent overlay windows or that need the compositor path do not have to hand-write another `RuntimeProgram` layer:
@@ -301,6 +303,7 @@ Messages from `dispatch` and `run_task` are applied for **the window whose conte
 | `animation_frame(&mut self, id, frame, windows, cx)` | `animation_frame`: the host has already written this frame's samples into the document of `id`; the application reads finished or canceled animations from `frame.events` |
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `CloseRequested` from `window_event`. Returns `WindowCommand::Close(id)` by default; if the answer does not contain it, the window stays (confirm first, minimize to tray) and can be closed later from `update` once decided |
+| `handles_quit(&self)` / `quit_requested(&mut self, reason, windows, cx)` / `quit_reply(&self)` | `handles_quit` / `quit_requested` / `quit_reply`: the system asks the program before ending the application; see [the system asking to quit](/reference/window#the-system-asking-to-quit) |
 
 Rich text: `nana_ui::runtime::rich` is the value vocabulary (`RichText`, `RichSpanStyle`, `RichTextStroke`, `RichTextShadow`, and the Style Model's `PaintColor`). The `RichTextView` component or `MutationQueue::set_rich_text(id, rich)` attaches it to a text node, and the cost depends on which layer changed: the shaping layer relays out text, the paint layer only repaints, and `effect` does no text work. See [RichTextView](../components/rich-text-view.md) and [Text engine](text-engine.md#rich-text-spans). For editing use [RichTextEditor](../components/rich-text-editor.md): the toolbar calls `RichTextEditor::edit(&mut cx, entity, RichEditCommand)` (or `RichTextEditor::bind(&mut cx, entity)`), and the document is handed back to the application through `RichTextEditorEvent::Changed`. Per-glyph effects and typewriter reveals use `MutationQueue::set_glyph_presentation(node, effects, reveal)` (or `RichTextView::presentation(...)`); it is presentation only, does no text work, and requests frames only while playing.
 

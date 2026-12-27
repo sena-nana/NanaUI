@@ -1,0 +1,1003 @@
+{
+ "format": "9f6472e30641ba76",
+ "components": {
+  "Card.vue": {
+   "css": "\n.card { padding: 4px; }\n.loud { padding: 9px; }\n",
+   "line": 14,
+   "classes": [
+    "card"
+   ],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Column",
+     "attrs": [
+      [
+       "gap",
+       "Card.vue:7:24"
+      ]
+     ],
+     "events": [],
+     "loc": "Card.vue:7:3",
+     "outer": [
+      [
+       "class",
+       "Card.vue:7:11"
+      ]
+     ],
+     "open": "parent",
+     "children": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Card.vue:8:23",
+     "text": true
+    }
+   ]
+  },
+  "Field.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Field.vue:10:11"
+      ]
+     ],
+     "loc": "Field.vue:10:3",
+     "open": "parent",
+     "text": true
+    }
+   ]
+  },
+  "Life.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Life.vue:9:11",
+     "open": "parent",
+     "text": true
+    }
+   ]
+  },
+  "Model.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Model.vue:8:11"
+      ]
+     ],
+     "loc": "Model.vue:8:3",
+     "open": "parent",
+     "text": true
+    }
+   ]
+  },
+  "Page.vue": {
+   "css": "\n.wide { width: 222px; }\n.loud { margin: 7px; }\n\n.red { width: 33px; }\n",
+   "line": 122,
+   "classes": [
+    "wide",
+    "loud",
+    "red"
+   ],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "ScrollView",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:62:3",
+     "open": "parent",
+     "children": true
+    },
+    {
+     "tag": "Column",
+     "attrs": [
+      [
+       "gap",
+       "Page.vue:63:11"
+      ]
+     ],
+     "events": [],
+     "loc": "Page.vue:63:3",
+     "children": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:65:35",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:66:42",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:69:66",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:71:24"
+      ]
+     ],
+     "loc": "Page.vue:71:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:72:24"
+      ]
+     ],
+     "loc": "Page.vue:72:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:73:24"
+      ]
+     ],
+     "loc": "Page.vue:73:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:75:58"
+      ]
+     ],
+     "loc": "Page.vue:75:5",
+     "open": "object",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:76:26"
+      ]
+     ],
+     "loc": "Page.vue:76:5",
+     "text": true
+    },
+    {
+     "tag": "TextInput",
+     "attrs": [
+      [
+       "label",
+       "Page.vue:77:28"
+      ]
+     ],
+     "events": [],
+     "loc": "Page.vue:77:5",
+     "open": "object"
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:78:26"
+      ]
+     ],
+     "loc": "Page.vue:78:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:79:5",
+     "open": "object",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:80:24"
+      ]
+     ],
+     "loc": "Page.vue:80:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:89:24"
+      ]
+     ],
+     "loc": "Page.vue:89:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:90:25"
+      ]
+     ],
+     "loc": "Page.vue:90:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:93:24"
+      ]
+     ],
+     "loc": "Page.vue:93:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:95:25"
+      ]
+     ],
+     "loc": "Page.vue:95:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:99:25"
+      ]
+     ],
+     "loc": "Page.vue:99:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:100:24"
+      ]
+     ],
+     "loc": "Page.vue:100:5",
+     "text": true
+    },
+    {
+     "tag": "TextInput",
+     "attrs": [
+      [
+       "label",
+       "Page.vue:101:52"
+      ],
+      [
+       "value",
+       "Page.vue:101:67"
+      ]
+     ],
+     "events": [],
+     "loc": "Page.vue:101:5",
+     "outer": [
+      [
+       "ref",
+       "Page.vue:101:40"
+      ]
+     ]
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:102:25"
+      ]
+     ],
+     "loc": "Page.vue:102:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:103:5",
+     "outer": [
+      [
+       "ref",
+       "Page.vue:103:42"
+      ]
+     ],
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:104:24"
+      ]
+     ],
+     "loc": "Page.vue:104:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:105:5",
+     "outer": [
+      [
+       "ref",
+       "Page.vue:105:11"
+      ]
+     ],
+     "text": true
+    },
+    {
+     "tag": "TextInput",
+     "attrs": [
+      [
+       "label",
+       "Page.vue:107:27"
+      ]
+     ],
+     "events": [],
+     "loc": "Page.vue:107:5",
+     "model": "Page.vue:107:40"
+    },
+    {
+     "tag": "TextInput",
+     "attrs": [
+      [
+       "label",
+       "Page.vue:108:29"
+      ]
+     ],
+     "events": [],
+     "loc": "Page.vue:108:5",
+     "model": "Page.vue:108:44"
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:110:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:112:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:113:5",
+     "text": true
+    },
+    {
+     "tag": "Button",
+     "attrs": [],
+     "events": [
+      [
+       "click",
+       "Page.vue:114:24"
+      ]
+     ],
+     "loc": "Page.vue:114:5",
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:116:5",
+     "outer": [
+      [
+       "class",
+       "Page.vue:116:24"
+      ]
+     ],
+     "text": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Page.vue:117:5",
+     "text": true
+    }
+   ]
+  },
+  "Pass.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": []
+  },
+  "Tree.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Column",
+     "attrs": [
+      [
+       "gap",
+       "Tree.vue:6:11"
+      ]
+     ],
+     "events": [],
+     "loc": "Tree.vue:6:3",
+     "open": "parent",
+     "children": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Tree.vue:7:5",
+     "text": true
+    }
+   ]
+  },
+  "Wrap.vue": {
+   "css": "",
+   "line": 0,
+   "classes": [],
+   "inline": [],
+   "controls": [
+    {
+     "tag": "Column",
+     "attrs": [
+      [
+       "gap",
+       "Wrap.vue:8:11"
+      ]
+     ],
+     "events": [],
+     "loc": "Wrap.vue:8:3",
+     "open": "parent",
+     "children": true
+    },
+    {
+     "tag": "Text",
+     "attrs": [],
+     "events": [],
+     "loc": "Wrap.vue:9:5",
+     "text": true
+    }
+   ]
+  }
+ },
+ "given": {
+  "parent": {
+   "attrs": [
+    "_global_field",
+    "a",
+    "accessible_description",
+    "amount",
+    "b",
+    "before",
+    "both",
+    "card",
+    "click",
+    "close",
+    "components",
+    "danger",
+    "depth",
+    "disabled",
+    "drop",
+    "dynamic",
+    "edit",
+    "edited",
+    "enable",
+    "event",
+    "extra",
+    "fall",
+    "fell",
+    "field",
+    "frozen",
+    "ghost",
+    "global",
+    "head",
+    "height",
+    "hide",
+    "hint",
+    "id",
+    "inherit_attrs",
+    "input",
+    "is",
+    "kind",
+    "label",
+    "left",
+    "life",
+    "listeners",
+    "local_tree",
+    "loop",
+    "loud",
+    "melt",
+    "memo",
+    "model",
+    "models",
+    "module",
+    "move",
+    "n",
+    "name",
+    "named",
+    "next",
+    "none",
+    "number",
+    "object",
+    "once",
+    "one",
+    "open",
+    "other",
+    "own",
+    "page",
+    "pass",
+    "placeholder",
+    "plain",
+    "primary",
+    "rename",
+    "reset",
+    "right",
+    "rows",
+    "said",
+    "say",
+    "set",
+    "shown",
+    "size",
+    "slots",
+    "subtle",
+    "text",
+    "through",
+    "tree",
+    "trim",
+    "typed",
+    "updated",
+    "upper",
+    "value",
+    "vue",
+    "which",
+    "wide",
+    "wrap"
+   ],
+   "events": [
+    "_global_field",
+    "a",
+    "accessible_description",
+    "amount",
+    "b",
+    "before",
+    "both",
+    "card",
+    "ce",
+    "click",
+    "close",
+    "components",
+    "danger",
+    "disabled",
+    "drop",
+    "dynamic",
+    "e",
+    "edit",
+    "edited",
+    "enable",
+    "event",
+    "extra",
+    "fall",
+    "fell",
+    "field",
+    "frozen",
+    "ghost",
+    "global",
+    "head",
+    "height",
+    "hide",
+    "hint",
+    "id",
+    "inherit_attrs",
+    "input",
+    "is",
+    "label",
+    "left",
+    "life",
+    "listeners",
+    "local_tree",
+    "loop",
+    "loud",
+    "melt",
+    "memo",
+    "model",
+    "models",
+    "module",
+    "move",
+    "n",
+    "name",
+    "named",
+    "next",
+    "none",
+    "number",
+    "object",
+    "once",
+    "one",
+    "open",
+    "other",
+    "own",
+    "page",
+    "pass",
+    "placeholder",
+    "plain",
+    "primary",
+    "rename",
+    "reset",
+    "right",
+    "rows",
+    "said",
+    "say",
+    "set",
+    "shown",
+    "size",
+    "slots",
+    "subtle",
+    "text",
+    "through",
+    "tree",
+    "trim",
+    "typed",
+    "updated",
+    "upper",
+    "value",
+    "vue",
+    "which",
+    "wide",
+    "wrap"
+   ]
+  },
+  "object": {
+   "attrs": [
+    "_global_field",
+    "a",
+    "accessible_description",
+    "amount",
+    "b",
+    "before",
+    "both",
+    "card",
+    "click",
+    "close",
+    "components",
+    "danger",
+    "depth",
+    "disabled",
+    "drop",
+    "dynamic",
+    "edit",
+    "edited",
+    "enable",
+    "event",
+    "extra",
+    "fall",
+    "fell",
+    "field",
+    "frozen",
+    "ghost",
+    "global",
+    "head",
+    "height",
+    "hide",
+    "hint",
+    "id",
+    "inherit_attrs",
+    "input",
+    "is",
+    "kind",
+    "label",
+    "left",
+    "life",
+    "listeners",
+    "local_tree",
+    "loop",
+    "loud",
+    "melt",
+    "memo",
+    "model",
+    "models",
+    "module",
+    "move",
+    "n",
+    "name",
+    "named",
+    "next",
+    "none",
+    "number",
+    "object",
+    "once",
+    "one",
+    "open",
+    "other",
+    "own",
+    "page",
+    "pass",
+    "placeholder",
+    "plain",
+    "primary",
+    "rename",
+    "reset",
+    "right",
+    "rows",
+    "said",
+    "say",
+    "set",
+    "shown",
+    "size",
+    "slots",
+    "subtle",
+    "text",
+    "through",
+    "tree",
+    "trim",
+    "typed",
+    "updated",
+    "upper",
+    "value",
+    "vue",
+    "which",
+    "wide",
+    "wrap"
+   ],
+   "events": [
+    "_global_field",
+    "a",
+    "accessible_description",
+    "amount",
+    "b",
+    "before",
+    "both",
+    "card",
+    "ce",
+    "click",
+    "close",
+    "components",
+    "danger",
+    "disabled",
+    "drop",
+    "dynamic",
+    "e",
+    "edit",
+    "edited",
+    "enable",
+    "event",
+    "extra",
+    "fall",
+    "fell",
+    "field",
+    "frozen",
+    "ghost",
+    "global",
+    "head",
+    "height",
+    "hide",
+    "hint",
+    "id",
+    "inherit_attrs",
+    "input",
+    "is",
+    "label",
+    "left",
+    "life",
+    "listeners",
+    "local_tree",
+    "loop",
+    "loud",
+    "melt",
+    "memo",
+    "model",
+    "models",
+    "module",
+    "move",
+    "n",
+    "name",
+    "named",
+    "next",
+    "none",
+    "number",
+    "object",
+    "once",
+    "one",
+    "open",
+    "other",
+    "own",
+    "page",
+    "pass",
+    "placeholder",
+    "plain",
+    "primary",
+    "rename",
+    "reset",
+    "right",
+    "rows",
+    "said",
+    "say",
+    "set",
+    "shown",
+    "size",
+    "slots",
+    "subtle",
+    "text",
+    "through",
+    "tree",
+    "trim",
+    "typed",
+    "updated",
+    "upper",
+    "value",
+    "vue",
+    "which",
+    "wide",
+    "wrap"
+   ]
+  }
+ },
+ "style": {
+  "keys": [
+   "height"
+  ],
+  "words": [
+   "(name, index) in given",
+   "GlobalField",
+   "a",
+   "accessible_description",
+   "amount",
+   "b",
+   "before",
+   "both",
+   "card",
+   "click",
+   "close",
+   "danger",
+   "delete extra.disabled",
+   "depth - 1",
+   "drop",
+   "dynamic",
+   "edit",
+   "edited",
+   "enable",
+   "event",
+   "extra",
+   "fall",
+   "fell",
+   "field",
+   "frozen",
+   "frozen++",
+   "ghost",
+   "global",
+   "head",
+   "hide",
+   "hint",
+   "id",
+   "id++",
+   "input",
+   "is",
+   "label",
+   "left",
+   "life",
+   "listeners",
+   "loop",
+   "loud",
+   "melt",
+   "memo",
+   "model",
+   "models",
+   "module",
+   "move",
+   "n",
+   "name",
+   "name in names",
+   "named",
+   "next",
+   "none",
+   "number",
+   "object",
+   "once",
+   "one",
+   "one in list",
+   "open",
+   "other",
+   "own",
+   "page",
+   "pass",
+   "placeholder",
+   "plain",
+   "primary",
+   "rename",
+   "reset",
+   "right",
+   "rows",
+   "said",
+   "say",
+   "shown",
+   "slots",
+   "subtle",
+   "text",
+   "through",
+   "tree",
+   "trim",
+   "typed++",
+   "updated",
+   "upper",
+   "vue",
+   "which",
+   "wide",
+   "wrap"
+  ]
+ }
+}

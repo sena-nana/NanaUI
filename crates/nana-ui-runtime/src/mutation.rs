@@ -267,6 +267,12 @@ pub enum UiMutation {
         id: StableNodeId,
         selected: Option<bool>,
     },
+    /// Say why what is in `id` cannot be used; `None` removes it. See
+    /// [`MutationQueue::set_disabled_reason`].
+    SetDisabledReason {
+        id: StableNodeId,
+        reason: Option<Arc<str>>,
+    },
     SetSurfaceOpen {
         id: StableNodeId,
         open: bool,
@@ -470,6 +476,7 @@ impl BatchCapabilities {
             | UiMutation::SetLabelledBy { .. }
             | UiMutation::SetLive { .. }
             | UiMutation::SetSelected { .. }
+            | UiMutation::SetDisabledReason { .. }
             | UiMutation::SetSurfaceOpen { .. }
             | UiMutation::SetOverlayHost { .. }
             | UiMutation::SetOverlayMount { .. }
@@ -1069,6 +1076,19 @@ impl MutationQueue {
         self.record(
             BatchCapabilities::VISUAL_OR_INTERACTION,
             UiMutation::SetSelected { id, selected },
+        );
+    }
+
+    /// Say why `id`, or a control inside it, cannot be used: a tooltip tells
+    /// it where the pointer rests on nothing usable, and assistive
+    /// technology hears it after the description of each disabled control.
+    /// The nearest reason above a control counts. `None` or empty text says
+    /// nothing. Like [`Self::set_labelled_by`] it is kept beside the node's
+    /// own state, so the node re-projecting that keeps it.
+    pub fn set_disabled_reason(&mut self, id: StableNodeId, reason: Option<Arc<str>>) {
+        self.record(
+            BatchCapabilities::VISUAL_OR_INTERACTION,
+            UiMutation::SetDisabledReason { id, reason },
         );
     }
 

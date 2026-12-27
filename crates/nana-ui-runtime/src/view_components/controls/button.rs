@@ -806,6 +806,10 @@ impl crate::WidgetVisual for ButtonVisual {
         ))
     }
 
+    fn role(&self) -> crate::VisualRole {
+        crate::VisualRole::TELLS_CUT_TEXT
+    }
+
     fn paint(&self, ctx: &crate::WidgetPaintCtx<'_>) -> crate::WidgetPaintOutput {
         let leading = ctx.content_part(crate::LayoutPartKind::LeadingContent);
         let trailing = ctx.content_part(crate::LayoutPartKind::TrailingContent);

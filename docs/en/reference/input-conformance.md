@@ -9,7 +9,7 @@ The window host and the Android control slot both lower platform-native events t
 | Acceptance contract | Verification command |
 | --- | --- |
 | Bounded queue capacity, coalescing of adjacent `PointerMove` / `Wheel` events, endpoint `generation` advance and recount | `cargo test -p nana-ui-input --lib --locked` |
-| Source binding, disconnect cleanup, focus loss, pointer capture, clipboard, file drag and drop (`InputPayload::FileDrag`), an empty endpoint drains to 0; key policy observes the physical key, logical key, repeat, and unified modifiers together | `cargo test -p nana-ui-runtime --all-features --lib framework::input --locked` |
+| Source binding, disconnect cleanup, focus loss, pointer capture, clipboard, file drag and drop (`InputPayload::FileDrag` / `DataDrag`), an empty endpoint drains to 0; key policy observes the physical key, logical key, repeat, and unified modifiers together | `cargo test -p nana-ui-runtime --all-features --lib framework::input --locked` |
 | `Keymap` matches on the logical key (the four modifier bits match `InputModifiers` exactly; key release does not trigger by mistake) | `cargo test -p nana-ui-runtime --all-features --lib key_layers --locked` |
 | An uncaptured pointer move does exactly 1 hit query, 0 queries while captured, and zero heap allocations in steady-state moves; over 1,000 consecutive `PointerMove` events at the same position or across rows, the layout frontier and scene extract are both empty | `cargo test -p nana-ui-runtime --all-features --test perf_contracts input_alloc --locked` |
 | Single-document hit testing follows the presentation layer's translation, scale, 3D projection, and clip chain | `cargo test -p nana-ui-runtime --all-features --lib world::hit_test --locked` |

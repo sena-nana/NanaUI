@@ -192,6 +192,12 @@ impl AppContext {
         self.world.observe_host_time(now);
         self.set_pointer_location(document, *pointer_id, Some((*x, *y)));
         self.set_pointer_hover_at(document, *pointer_id, target, now)?;
+        if touch {
+            self.drop_waiting_cut_tooltip(target);
+        } else {
+            let over = (!captured && chrome_lane.is_none()).then_some((*x, *y));
+            self.sync_tip_hover(document, *pointer_id, over, now)?;
+        }
         if *phase == PointerPhase::Down {
             self.release_pinned_tooltips_outside(target)?;
         }
@@ -864,7 +870,7 @@ impl AppContext {
         if !stroke.is_text() && self.editor_composing(document) {
             return Ok(CONSUMED);
         }
-        // A list drag holding the pointer takes the first Escape press: the
+        // A drag holding the pointer takes the first Escape press: the
         // gesture is the innermost thing the key can cancel.
         if pressed
             && key == "Escape"
@@ -874,6 +880,7 @@ impl AppContext {
             && !modifiers.meta
             && (self.cancel_internal_drag_on_escape(document)?
                 || self.cancel_focused_text_selection_drag(document)
+                || self.cancel_drags_on_escape(document)?
                 || self.dispatch_pre_barrier_escape(document)?)
         {
             return Ok(CONSUMED);

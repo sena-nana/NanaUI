@@ -1,12 +1,14 @@
 use crate::graph_canvas::{CURVE_FLATNESS, graph_edge_stroke_color, sample_curve};
 use crate::graph_model::cubic_point;
 use crate::{
-    GraphMinimap, GraphMinimapEvent, GraphModel, GraphNode, GraphPoint, GraphSize, GraphViewport,
+    GraphCanvas, GraphCanvasEvent, GraphEndpoint, GraphInteraction, GraphMinimap,
+    GraphMinimapEvent, GraphModel, GraphNode, GraphPoint, GraphPort, GraphPortKind, GraphPortSide,
+    GraphSelection, GraphSize, GraphViewport,
 };
 use nana_ui_core::SemanticPalette;
 use nana_ui_input::{PointerPhase, PointerType};
 use nana_ui_runtime::__framework::test_input::{Gesture, PointerFixture, TestInput};
-use nana_ui_runtime::{DocumentId, InputModifiers, LayoutBox, MutationQueue};
+use nana_ui_runtime::{AppContext, DocumentId, Entity, InputModifiers, LayoutBox, MutationQueue};
 use std::sync::{Arc, Mutex};
 
 fn pointer(phase: PointerPhase, x: f32, y: f32) -> Gesture {
@@ -102,6 +104,202 @@ fn pointer_drag_on_a_graph_minimap_requests_viewport_navigation() {
                 1.0
             )),
         ]
+    );
+    assert!(context.world().pointer_capture(document, 1).is_none());
+}
+
+/// A canvas over an unconnected `source.out` (130, 60) and `target.in`
+/// (250, 60), laid out at the window origin, and the events it emits.
+#[cfg(feature = "graph-canvas")]
+fn routed_graph_canvas(
+    context: &mut AppContext,
+    document: DocumentId,
+) -> (Entity<GraphCanvas>, Arc<Mutex<Vec<GraphCanvasEvent>>>) {
+    let node = |id: &str, x: f32, port: GraphPort| {
+        GraphNode::new(
+            id,
+            id,
+            GraphPoint::new(x, 20.0),
+            GraphSize::new(120.0, 80.0),
+        )
+        .with_port(port)
+    };
+    let model = GraphModel::new(
+        vec![
+            node(
+                "source",
+                10.0,
+                GraphPort::new("out", "Out", GraphPortKind::Output, GraphPortSide::Right),
+            ),
+            node(
+                "target",
+                250.0,
+                GraphPort::new("in", "In", GraphPortKind::Input, GraphPortSide::Left),
+            ),
+        ],
+        Vec::new(),
+    )
+    .expect("valid graph");
+    let canvas = context
+        .create_component(document, GraphCanvas::new("canvas", model))
+        .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&events);
+    context
+        .on(canvas, move |_canvas, event: &GraphCanvasEvent, _cx| {
+            observed.lock().unwrap().push(event.clone());
+        })
+        .unwrap();
+    let mut layout = MutationQueue::new();
+    layout.write_layout(
+        canvas.stable_id(),
+        LayoutBox {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 300.0,
+        },
+    );
+    context.commit_mutations(layout).unwrap();
+    context.take_system_work();
+    context.rebuild_hit_test(document);
+    (canvas, events)
+}
+
+/// Routes one press, several moves and a final phase the way a host does.
+#[cfg(feature = "graph-canvas")]
+fn route_drag(
+    context: &mut AppContext,
+    document: DocumentId,
+    points: &[(f32, f32)],
+    last: PointerPhase,
+) {
+    let mut adapter = TestInput::default();
+    let end = points.len() - 1;
+    for (index, &(x, y)) in points.iter().enumerate() {
+        let phase = match index {
+            0 => PointerPhase::Down,
+            _ if index == end => last,
+            _ => PointerPhase::Move,
+        };
+        assert!(
+            adapter
+                .dispatch(context, document, &pointer(phase, x, y))
+                .unwrap()
+                .prevent_default,
+            "{phase:?} at step {index} must reach the canvas"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "graph-canvas")]
+fn routed_node_drag_follows_every_move_and_commits_on_release() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let (canvas, events) = routed_graph_canvas(&mut context, document);
+
+    route_drag(
+        &mut context,
+        document,
+        &[
+            (70.0, 60.0),
+            (75.0, 62.0),
+            (85.0, 66.0),
+            (100.0, 80.0),
+            (100.0, 80.0),
+        ],
+        PointerPhase::Up,
+    );
+
+    let input = |x, y| GraphCanvasEvent::NodePositionInput {
+        node: "source".into(),
+        position: GraphPoint::new(x, y),
+    };
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            GraphCanvasEvent::SelectionChanged(Some(GraphSelection::Node("source".into()))),
+            input(15.0, 22.0),
+            input(25.0, 26.0),
+            input(40.0, 40.0),
+            GraphCanvasEvent::NodePositionChanged {
+                node: "source".into(),
+                position: GraphPoint::new(40.0, 40.0),
+            },
+        ]
+    );
+    assert_eq!(
+        context
+            .read(canvas, |canvas| canvas.interaction.clone())
+            .unwrap(),
+        GraphInteraction::None
+    );
+    assert!(context.world().pointer_capture(document, 1).is_none());
+}
+
+#[test]
+#[cfg(feature = "graph-canvas")]
+fn routed_port_drag_connects_after_several_moves() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let (_canvas, events) = routed_graph_canvas(&mut context, document);
+
+    route_drag(
+        &mut context,
+        document,
+        &[
+            (130.0, 60.0),
+            (150.0, 70.0),
+            (200.0, 70.0),
+            (250.0, 60.0),
+            (250.0, 60.0),
+        ],
+        PointerPhase::Up,
+    );
+
+    assert_eq!(
+        events.lock().unwrap().last(),
+        Some(&GraphCanvasEvent::ConnectionRequested {
+            source: GraphEndpoint::new("source", "out"),
+            target: GraphEndpoint::new("target", "in"),
+        })
+    );
+    assert!(context.world().pointer_capture(document, 1).is_none());
+}
+
+#[test]
+#[cfg(feature = "graph-canvas")]
+fn routed_pan_cancel_restores_the_viewport_after_several_moves() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let (canvas, events) = routed_graph_canvas(&mut context, document);
+
+    route_drag(
+        &mut context,
+        document,
+        &[
+            (190.0, 200.0),
+            (200.0, 205.0),
+            (220.0, 215.0),
+            (220.0, 215.0),
+        ],
+        PointerPhase::Cancel,
+    );
+
+    let panned =
+        |x, y| GraphCanvasEvent::ViewportInput(GraphViewport::new(GraphPoint::new(x, y), 1.0));
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            GraphCanvasEvent::SelectionChanged(None),
+            panned(10.0, 5.0),
+            panned(30.0, 15.0),
+        ]
+    );
+    assert_eq!(
+        context.read(canvas, |canvas| canvas.viewport).unwrap(),
+        GraphViewport::default()
     );
     assert!(context.world().pointer_capture(document, 1).is_none());
 }

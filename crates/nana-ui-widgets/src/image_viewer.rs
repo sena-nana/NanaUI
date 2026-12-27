@@ -757,6 +757,7 @@ static IMAGE_VIEWER_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: true,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: false,
         update: |cx, _, node, ptr, x, y, _| {
             ImageViewer::handle_pointer_move(
                 cx,

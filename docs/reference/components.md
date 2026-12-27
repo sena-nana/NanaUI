@@ -331,7 +331,34 @@ Dock 那种从入口上方升起的一列胶囊就是两者合用：入口 `has_
 
 **焦点策略与 2D 方向导航。** `FocusPolicy`（`None` / `Click` / `Tab` / `Strong` / `Programmatic`）通过 `El::focus_policy` 或 `AppContext::set_focus_policy` 区分不可聚焦、仅指针点击、仅键盘可达、强聚焦（指针+键盘）与仅编程触发；未显式设置时沿用 `InteractionState::focusable`（`Strong` 或 `None`），禁用节点始终解析为 `None`。容器声明 `.directional_focus(DirectionalFocusScope::new())`（`.contain(true)` 限定不越出子树）后，或节点通过 `.neighbor_up/down/left/right`（及 `AppContext::set_focus_neighbors`）声明显式四向邻居时，方向键在焦点控件与 roving 组未消费时按显式邻居优先、未配置或不可达时按惰性空间网格 2D 几何回退选优（自动跳过禁用、隐藏、`inert` 与非滚动裁剪节点，对同滚动容器内的离屏目标按最近边界滚入视口，并受当前模态焦点陷阱约束）。手柄 D-pad 与键盘导航意图可统一降低为 `InputPayload::Navigation`（`NavigationInput` / `NavigationIntent`），在路由层与键盘共用同一套方向与焦点策略解析，不进入具体控件。
 
-平台文件拖放由宿主降级为 `InputPayload::FileDrag`（`FileDragKind::{Hover, Drop, Cancel}`）。经输入路由交给放置目标。命中目标发 `FileDropEvent::{Hovered, Dropped, Left}`，并画 hover chrome。未登记节点不接收文件拖放。悬停与放下都带 `modifiers`。拖动期间键盘仍归拖动源。宿主在 Windows（`GetAsyncKeyState`）和 macOS（`NSEvent.modifierFlags`）上每次映射都采样系统状态。Linux 退回最近一次跟踪到的修饰键。Windows 的 OLE 循环在按键变化时也会补发位置。所以只按下 Ctrl 不动鼠标也会收到新的悬停。宿主接受 Copy。macOS 另接受 Link（Copy 优先）。因为 AppKit 会把按住 Control 的 Finder 拖动收窄为 Link。只接受 Copy 时系统会拒绝这次松手。松手后取路径失败时发 `Cancel`。拖动不会悬而不决。窗口失焦或关闭也会结束悬停。
+平台文件拖放由宿主降级为 `InputPayload::FileDrag`（`FileDragKind::{Hover, Drop, Cancel}`）。经输入路由交给放置目标。命中目标发 `FileDropEvent::{Hovered, Dropped, Left}`，并画 hover chrome。未登记节点不接收文件拖放。悬停与放下都带 `modifiers`。拖动期间键盘仍归拖动源。宿主在 Windows（`GetAsyncKeyState`）和 macOS（`NSEvent.modifierFlags`）上每次映射都采样系统状态。Linux 退回最近一次跟踪到的修饰键。Windows 的 OLE 循环在按键变化时也会补发位置。所以只按下 Ctrl 不动鼠标也会收到新的悬停。宿主接受 Copy。macOS 另接受 Link（Copy 优先）。因为 AppKit 会把按住 Control 的 Finder 拖动收窄为 Link。只接受 Copy 时系统会拒绝这次松手。松手后取路径失败时发 `Cancel`。松手后五秒内来源什么都没给，按失败算。拖动不会悬而不决。窗口失焦或关闭也会结束悬停。
+
+不是文件的内容（例如从浏览器拖来的图片或链接）以 `InputPayload::DataDrag`（`DataDragInput`）和 `DropKind::Data` 到达。目标在 `DropAccepts::formats` / `with_formats` 里列出对方提供的任一格式就会接收；`DropAccepts::new([DropKind::Data])` 不列格式则来者不拒。目标只收到 `DragDropEvent`，不会收到 `FileDropEvent`。放下之前 `transfer` 只列出对方提供的格式，读取会失败；`Dropped` 的 `transfer` 装着已经取到的内容。宿主只取悬停目标列出的格式。某种格式取不到、超过 `DataTransfer::DEFAULT_MAX_BYTES`（64 MiB）或五秒内没有到，就不在其中；一种都没有时以 `Left` 结束。文件优先：带本机文件的拖动就是文件拖放，不再取别的。来源列出链接时，读到这些链接之前按文件悬停。宿主提供 `text/uri-list`、`text/html`、`image/png` 与 `text/plain`，前提是来源和 winit 都有：Windows 上 winit 只读文字、PNG 和文件，所以那里收不到 HTML，也没有单独的链接格式，浏览器的链接以 `text/plain` 到达。
+
+```rust
+let accepts = DropAccepts::new([DropKind::Files, DropKind::Data]).with_formats([
+    DataFormat::ImagePng,
+    DataFormat::TextHtml,
+    DataFormat::TextUriList,
+    DataFormat::TextPlain,
+]);
+let zone = widget(gallery).drop_target(accepts).on_cx(|_, event: &DragDropEvent, cx| {
+    let DragDropEvent::Dropped { kind, transfer, .. } = event else {
+        return;
+    };
+    if *kind == DropKind::Files {
+        let paths = transfer.read_file_paths().ok().flatten().unwrap_or_default();
+        cx.dispatch_program_all(Message::Files(paths));
+        return;
+    }
+    cx.dispatch_program_all(Message::Content {
+        png: transfer.read_png().ok().flatten(),
+        html: transfer.read_html().ok().flatten(),
+        links: transfer.read_uri_list().ok().flatten(),
+        text: transfer.read_text().ok().flatten(),
+    });
+});
+```
 
 `TextArea` 的行号、诊断沟、minimap、git gutter 是视图属性：`line_numbers` / `diagnostics` / `minimap` / `git_gutter`。buffer revision、LSP、git 状态仍由应用喂入。通过 `TextArea::completions` 喂入补全候选后，用户按 Enter/Tab 或点击候选行接受补全时会在编辑提交后向该 `TextArea` 发出 `TextCompletionAccepted { index, item }`（包括文本内容未发生变化时的确认接受）。
 
@@ -392,7 +419,7 @@ IME 预编辑存在 world 的 `ime` 槽里，不在编辑器的 `value` 里。�
 
 `undo_focused_text` / `redo_focused_text` 作用于焦点编辑器。恢复编辑**开始时**的选区（含多光标）。`can_undo_text` / `can_redo_text` 供菜单置灰。输入路由已接 Ctrl/Cmd+Z 与 Ctrl/Cmd+Shift+Z。每个编辑器 200 步上限。节点销毁即释放。
 
-剪贴板：Ctrl/Cmd + C / X / V / A 由输入路由接到焦点编辑器。位置在应用按键策略与终端之后。Runtime 只回答「选中的是什么」和「这次编辑做什么」（`focused_selected_text`、`cut_focused_text`、`select_all_focused_text`、`replace_focused_text`）。系统剪贴板由宿主持有。经 `HostServices::read_clipboard` / `write_clipboard` 访问。原生宿主使用 `nana-window` 提供的多格式原生剪贴板后端。headless 会话用 `HeadlessHostServices` 的私有剪贴板。后端忙时回答 `Busy`。不等待。没选中时 Ctrl+C 不清空剪贴板。剪贴板写失败时 Ctrl+X 不删文本。只读字段能复制。不能剪切粘贴。焦点在 `NativeMarkdown` / `SelectableRichText` 上时，Ctrl+C 取的是它的选区快照。普通 `Text` 在 `user-select: text | all | contain` 下可复制（文档级选区，不是第二套 TextInput）。`text` 拖选。`all` 单击即选中该节点全文。`contain` 选区不延伸到邻居。空选区同样不清剪贴板。Cut 不删这段只读文本。`user-select: auto` 默认不可选。`none` 不进选区。作者 `::selection` / `::-moz-selection` 的 `background` / `color` 画到选区高亮。未写时选中底用主题 `accent_soft`。Android 由 slot 的 `HostServices` 接 `AndroidClipboard`。
+剪贴板：Ctrl/Cmd + C / X / V / A 由输入路由接到焦点编辑器。位置在应用按键策略与终端之后。Runtime 只回答「选中的是什么」和「这次编辑做什么」（`focused_selected_text`、`cut_focused_text`、`select_all_focused_text`、`replace_focused_text`）。系统剪贴板由宿主持有。经 `HostServices::read_clipboard` / `write_clipboard` 访问。原生宿主使用 `nana-window` 提供的多格式原生剪贴板后端。headless 会话用 `HeadlessHostServices` 的私有剪贴板。后端忙时回答 `Busy`。不等待。没选中时 Ctrl+C 不清空剪贴板。剪贴板写失败时 Ctrl+X 不删文本。只读字段能复制。不能剪切粘贴。`secure` 字段不能复制剪切。只能粘贴。焦点在 `NativeMarkdown` / `SelectableRichText` 上时，Ctrl+C 取的是它的选区快照。普通 `Text` 在 `user-select: text | all | contain` 下可复制（文档级选区，不是第二套 TextInput）。`text` 拖选。`all` 单击即选中该节点全文。`contain` 选区不延伸到邻居。空选区同样不清剪贴板。Cut 不删这段只读文本。`user-select: auto` 默认不可选。`none` 不进选区。作者 `::selection` / `::-moz-selection` 的 `background` / `color` 画到选区高亮。未写时选中底用主题 `accent_soft`。Android 由 slot 的 `HostServices` 接 `AndroidClipboard`。
 
 大列表、表格、树用 `nana-ui-widgets` 的 `VirtualList::materialize_retained_in` / `VirtualTable::materialize_retained_in` / `VirtualTree::materialize_retained_in`。窗口几何是 `VirtualListLayout::window`。可见窗口外不建 live 节点。滚动不重排整棵布局。GPU 节点走同一张 `ComponentRegistry`（`nana.gpu`、`nana.gpu-view`）。每个控件只保留一个 tag。等于 `ComponentTypeId` 去掉 `nana.` 前缀。
 

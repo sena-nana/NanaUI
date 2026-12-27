@@ -190,6 +190,15 @@ pub mod runtime {
         Severity::Warn,
         &[F::u64("breakpoints")],
     );
+    /// An element was given more conditional classes than one can have; the
+    /// one that came last never applies. The message names where it was given.
+    pub static VIEW_CONDITIONAL_CLASS_DROPPED: EventDescriptor = EventDescriptor::new(
+        D,
+        9,
+        "runtime.view.conditional_class_dropped",
+        Severity::Error,
+        &[F::u64("limit")],
+    );
     /// A snippet regex transform was invoked without the `snippet-transforms`
     /// feature enabled; placeholder value passed through unchanged.
     pub static SNIPPET_TRANSFORM_UNAVAILABLE: EventDescriptor = EventDescriptor::new(
@@ -209,6 +218,15 @@ pub mod runtime {
         "runtime.paint.filter_depth_exceeded",
         Severity::Warn,
         &[F::u64("node"), F::u64("depth")],
+    );
+    /// Content of a drag was over the transfer's limit (`max_bytes`): the drop
+    /// goes on without that format.
+    pub static DRAG_CONTENT_TOO_LARGE: EventDescriptor = EventDescriptor::new(
+        D,
+        10,
+        "runtime.input.drag_content_too_large",
+        Severity::Warn,
+        &[F::u64("bytes"), F::u64("max_bytes")],
     );
 }
 
@@ -773,6 +791,15 @@ pub mod window {
         Severity::Warn,
         &[F::u64("window"), F::bool("unsupported")],
     );
+    /// A drag of files also carried URIs that name no file here, such as links
+    /// or files on a host this platform has no path for. They are left out.
+    pub static DRAG_URIS_SKIPPED: EventDescriptor = EventDescriptor::new(
+        D,
+        6,
+        "window.drag.uris_skipped",
+        Severity::Warn,
+        &[F::u64("skipped"), F::u64("files")],
+    );
 }
 
 pub mod host {
@@ -902,6 +929,11 @@ pub mod host {
         Severity::Warn,
         &[],
     );
+    /// Fault: the program handles quit requests and the system cannot hand
+    /// them to it, so it ends the application without asking. The message
+    /// carries the reason.
+    pub static QUIT_REQUESTS_UNAVAILABLE: EventDescriptor =
+        EventDescriptor::new(D, 10, "host.quit_requests_unavailable", Severity::Warn, &[]);
 }
 
 pub mod persistence {
@@ -1112,7 +1144,9 @@ mod tests {
             &runtime::REACTIVE_STATIC_DEPS_MISMATCH,
             &runtime::VIEW_ERROR_UNHANDLED,
             &runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
+            &runtime::VIEW_CONDITIONAL_CLASS_DROPPED,
             &runtime::SNIPPET_TRANSFORM_UNAVAILABLE,
+            &runtime::DRAG_CONTENT_TOO_LARGE,
             &text::ATLAS_PAGE_OPENED,
             &text::ATLAS_BUDGET_EXHAUSTED,
             &text::ATLAS_COMPACTED,
@@ -1148,6 +1182,7 @@ mod tests {
             &window::SCALE_FACTOR_CHANGED,
             &window::OCCLUDED,
             &window::COLOR_SAMPLER_FAILED,
+            &window::DRAG_URIS_SKIPPED,
             &host::FAILURE,
             &host::RUN_FAILED,
             &host::EVENT_LOOP_EXITED,
@@ -1156,6 +1191,7 @@ mod tests {
             &host::STARTUP_FAILED,
             &host::SPLASH_LOGO_FAILED,
             &host::TASK_PANICKED,
+            &host::QUIT_REQUESTS_UNAVAILABLE,
             &persistence::FAILURE,
             &persistence::FLUSH_TIMED_OUT,
             &diagnostics::PANIC,

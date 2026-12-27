@@ -2182,6 +2182,7 @@ static RICH_TEXT_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: true,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: false,
         update: |cx, doc, _, ptr, x, y, _| update_rich_text_pointer(cx, doc, ptr, x, y),
         end: |cx, doc, _, ptr, x, y, _, cancel| end_rich_text_pointer(cx, doc, ptr, x, y, cancel),
     };

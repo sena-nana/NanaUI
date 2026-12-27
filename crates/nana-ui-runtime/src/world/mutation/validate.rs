@@ -463,6 +463,7 @@ impl<'a> ValidationPlan<'a> {
                 }
                 UiMutation::SetLive { id, .. }
                 | UiMutation::SetSelected { id, .. }
+                | UiMutation::SetDisabledReason { id, .. }
                 | UiMutation::SetOverlayMount { id, .. } => {
                     self.require_exists(*id)?;
                 }
@@ -1501,6 +1502,9 @@ impl UiWorld {
             }
             UiMutation::SetSelected { id, selected } => {
                 self.nodes.contains(*id) && self.selected_override(*id) == *selected
+            }
+            UiMutation::SetDisabledReason { id, reason } => {
+                self.nodes.contains(*id) && self.disabled_reason(*id) == reason.as_ref()
             }
             UiMutation::SetHitTestBehavior { id, behavior } => {
                 self.nodes.contains(*id) && self.hit_test_behavior_override(*id) == *behavior

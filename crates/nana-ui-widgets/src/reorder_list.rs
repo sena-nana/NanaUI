@@ -2299,6 +2299,7 @@ static REORDER_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: false,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: false,
         update: |cx, doc, _, ptr, x, y, _| ReorderList::update_pointer(cx, doc, ptr, x, y),
         end: |cx, doc, _, ptr, x, y, _, cancel| {
             ReorderList::end_pointer(cx, doc, ptr, x, y, cancel)

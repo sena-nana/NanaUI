@@ -438,7 +438,11 @@ impl SettingsRow {
                 edges.left + edges.right
             })
             .unwrap_or_default();
-        let available = (row_width - padding_x).max(f32::default());
+        let available = row_width - padding_x;
+        // Not laid out yet: there is no line to be too narrow.
+        if available <= f32::default() {
+            return false;
+        }
         let label_width = if let Some(col) = self.label_column {
             col
         } else if self.label.is_empty() {
@@ -450,62 +454,40 @@ impl SettingsRow {
                 Some(typography.medium),
             )
         };
-        let slot_width = |slot: Option<StableNodeId>| {
-            slot.and_then(|node| world_component_layout_box(world, node))
-                .map_or(f32::default(), |b| b.width)
+        let beside = |slot: Option<StableNodeId>, gap: f32| {
+            slot.map_or(f32::default(), |node| slot_line_width(world, node, gap))
         };
-        let mut copy_width = label_width;
-        if let Some(mark_w) = self
-            .label_mark
-            .and_then(|node| world_component_layout_box(world, node))
-            .map(|b| b.width)
-            .filter(|w| *w > f32::default())
-        {
-            copy_width += spacing.xs + mark_w;
-        }
-        if let Some(acc_w) = self
-            .label_accessory
-            .and_then(|node| world_component_layout_box(world, node))
-            .map(|b| b.width)
-            .filter(|w| *w > f32::default())
-        {
-            copy_width += spacing.xs + acc_w;
-        }
-        if let Some(help_w) = assembled
-            .and_then(|s| s.help_slot)
-            .and_then(|node| world_component_layout_box(world, node))
-            .map(|b| b.width)
-            .filter(|w| *w > f32::default())
-        {
-            copy_width += spacing.xs + help_w;
-        }
-        let control_width = self
-            .control
-            .and_then(|node| {
-                world
-                    .node_style(node)
-                    .and_then(|style| match style.layout.width {
-                        Some(LengthSpec::Px(w)) if w > f32::default() => Some(w),
-                        _ => match style.layout.min_width {
-                            Some(LengthSpec::Px(w)) if w > f32::default() => Some(w),
+        let copy_width = label_width
+            + beside(self.label_mark, spacing.xs)
+            + beside(self.label_accessory, spacing.xs)
+            + beside(assembled.and_then(|s| s.help_slot), spacing.xs);
+        let control_width = match self.control {
+            None => f32::default(),
+            Some(node) => {
+                let named = world.node_style(node).and_then(|style| {
+                    [&style.layout.width, &style.layout.min_width]
+                        .into_iter()
+                        .find_map(|length| match length {
+                            Some(LengthSpec::Px(w)) if *w > f32::default() => Some(*w),
                             _ => None,
-                        },
-                    })
-            })
-            .or_else(|| assembled.and_then(|s| s.inline_control_width))
-            .unwrap_or_else(|| slot_width(self.control));
-        let trailing_width = slot_width(self.trailing);
+                        })
+                });
+                // Under the name the control is as wide as the row, which
+                // says nothing of the width it takes beside it: until it
+                // has been on the line once, it goes there.
+                match named.or_else(|| assembled.and_then(|s| s.inline_control_width)) {
+                    Some(width) => width,
+                    None => return false,
+                }
+            }
+        };
+        let trailing_width = beside(self.trailing, spacing.xxs);
         let gap = if control_width > f32::default() && copy_width > f32::default() {
             self.gap(false)
         } else {
             f32::default()
         };
-        let trailing_gap = if trailing_width > f32::default() {
-            spacing.xxs
-        } else {
-            f32::default()
-        };
-        let required = copy_width + gap + control_width + trailing_gap + trailing_width;
+        let required = copy_width + gap + control_width + trailing_width;
         let hysteresis = if assembled.is_some_and(|s| s.last_auto_stacked) {
             spacing.md
         } else {
@@ -1821,6 +1803,30 @@ fn arm_attention(cx: &mut AppContext, target: StableNodeId) -> Result<(), Framew
     mutations.start_animation(spec);
     cx.commit_mutations(mutations)?;
     Ok(())
+}
+
+/// What a node standing `gap` after another on the row's line takes of it,
+/// margins included (a help glyph's reach over its neighbours). One that
+/// grows takes whatever the line leaves, so only its minimum counts; one
+/// that does not show takes nothing.
+fn slot_line_width(world: &UiWorld, node: StableNodeId, gap: f32) -> f32 {
+    let bounds = world_component_layout_box(world, node);
+    let Some((bounds, style)) = bounds.zip(world.node_style(node)) else {
+        return f32::default();
+    };
+    let layout = &style.layout;
+    let width = if layout.flex_grow.is_some_and(|grow| grow > f32::default()) {
+        match layout.min_width {
+            Some(LengthSpec::Px(min)) => min,
+            _ => f32::default(),
+        }
+    } else if bounds.width > f32::default() {
+        bounds.width
+    } else {
+        return f32::default();
+    };
+    let margin = layout.resolved_margin();
+    (gap + width + margin.left + margin.right).max(f32::default())
 }
 
 impl SettingsRow {

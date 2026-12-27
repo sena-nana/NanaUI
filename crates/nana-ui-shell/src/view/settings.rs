@@ -1562,5 +1562,79 @@ mod tests {
         );
     }
 
+    /// What stands after a row's name counts for the room it takes on the
+    /// line and no more: the help glyph without its reach over the gaps, an
+    /// accessory that grows to the line's end not as wide as it grew. A pass
+    /// before the row has a width does not send its control under the name.
+    #[test]
+    fn auto_stack_counts_what_the_line_needs() {
+        use nana_ui_runtime::view::IntoView;
+        let row_at = |width: f32, help: bool, grows: bool| {
+            let document = DocumentId::new(1).unwrap();
+            let mut cx = new_context();
+            let view = cx
+                .mount_view_root(document, move || {
+                    let row = settings_row("A name long enough to matter")
+                        .hint_placement(HintPlacement::Help)
+                        .auto_stack(true)
+                        .control(widget(nana_ui_runtime::Stack::row(0.0).with_layout(
+                            |layout| {
+                                layout.width = Some(nana_ui_core::LengthSpec::Px(80.0));
+                                layout.height = Some(nana_ui_core::LengthSpec::Px(24.0));
+                            },
+                        )));
+                    let row = if help {
+                        row.hint("How deep it goes")
+                    } else {
+                        row
+                    };
+                    if grows {
+                        let anchor =
+                            nana_ui_runtime::Stack::row(0.0)
+                                .grow(1.0)
+                                .with_layout(|layout| {
+                                    layout.height = Some(nana_ui_core::LengthSpec::Px(4.0));
+                                });
+                        row.label_accessory(widget(anchor)).into_any()
+                    } else {
+                        row.into_any()
+                    }
+                })
+                .unwrap();
+            cx.flush_reactive().unwrap();
+            let row = view.roots()[0];
+            for width in [0.0, width, width, width] {
+                lay_out(&mut cx, document, width);
+                SettingsRow::refresh_layout(&mut cx, row).unwrap();
+            }
+            (cx, row)
+        };
+        // The narrowest row that is still one line.
+        let least = |help: bool, grows: bool| {
+            (280..800)
+                .map(|width| width as f32)
+                .find(|width| {
+                    let (cx, row) = row_at(*width, help, grows);
+                    cx.world().node_style(row).unwrap().layout.direction
+                        == Some(nana_ui_runtime::FlexDirection::Row)
+                })
+                .unwrap()
+        };
+        let plain = least(false, false);
+        let grows = least(false, true);
+        assert!((grows - plain - ROW_GAP).abs() <= 1.0, "{plain} {grows}");
+
+        let (cx, row) = row_at(799.0, true, false);
+        let (_, label, _, _) = row_parts(&cx, row);
+        let help = cx_assembled_slot::<crate::settings::SettingsRowAssembled>(&cx, row)
+            .and_then(|assembled| assembled.help_slot)
+            .unwrap();
+        let (label, help) = (bounds(&cx, label), bounds(&cx, help));
+        let reach = ROW_GAP - (help.x - label.x - label.width);
+        assert!(reach > 0.0, "the glyph's button reaches over its gap");
+        let takes = ROW_GAP + help.width - 2.0 * reach;
+        assert!((least(true, false) - plain - takes).abs() <= 1.0);
+    }
+
     const ROW_GAP: f32 = nana_ui_core::space::XS;
 }

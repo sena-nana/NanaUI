@@ -1546,6 +1546,15 @@ pub enum WindowCommand {
         id: WindowId,
         minimum: Option<(f64, f64)>,
     },
+    /// Have an open window remembered at `bounds` instead of where it stands,
+    /// for one that takes another frame for a while; `None` remembers it as it
+    /// stands again. Only a window with [`WindowDescriptor::persist_key`] is
+    /// remembered at all. Bounds that are not finite, or of no size, change
+    /// nothing.
+    SetRememberedBounds {
+        id: WindowId,
+        bounds: Option<RememberedBounds>,
+    },
     /// Re-anchor an open popup window, or release it with `None`; see
     /// [`WindowDescriptor::popup`]. The window is placed again at once and
     /// the outcome arrives as [`WindowEvent::PopupPlaced`].
@@ -1553,6 +1562,37 @@ pub enum WindowCommand {
         id: WindowId,
         anchor: Option<crate::PopupAnchor>,
     },
+}
+
+/// The frame a window opens at next time, in the units of
+/// [`WindowGeometry::logical_position`] and [`WindowGeometry::logical_size`];
+/// see [`WindowCommand::SetRememberedBounds`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RememberedBounds {
+    /// `None` keeps the position that is remembered already.
+    pub position: Option<(f32, f32)>,
+    pub size: (f32, f32),
+}
+
+impl RememberedBounds {
+    /// Those of a window that stands as `geometry` says.
+    pub fn of(geometry: &WindowGeometry) -> Self {
+        Self {
+            position: geometry.logical_position,
+            size: geometry.logical_size,
+        }
+    }
+
+    /// Whether a window can stand there.
+    pub fn is_valid(&self) -> bool {
+        let (width, height) = self.size;
+        self.position
+            .is_none_or(|(x, y)| x.is_finite() && y.is_finite())
+            && width.is_finite()
+            && height.is_finite()
+            && width > 0.0
+            && height > 0.0
+    }
 }
 
 /// Effective minimum client size in display logical units for a window at

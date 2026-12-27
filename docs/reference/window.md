@@ -387,6 +387,32 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 
 自己组装宿主时用 `SingleInstance::claim(directory, &request)`，把 `inbox()` 交给 `StartupOptions::with_launches`，并持有 `SingleInstance` 到最后一次写入之后。示例见 `crates/nana-ui/examples/single-instance.rs`。
 
+## 系统请求退出
+
+用户按 ⌘Q、用应用菜单或 Dock 退出，以及注销、重启、关机时，是系统要应用退出。程序的 `handles_quit()` 返回 `true` 后，宿主把这类请求交给程序，不再由系统直接结束进程。默认是 `false`，行为与系统一致：应用立即结束，程序收不到通知。程序建好之前（启动画面期间、`Staged` 的程序还没建好）也按默认处理。两种情况下宿主都会先正常关闭诊断会话再让系统结束进程，下次启动不会当成异常退出。
+
+三个钩子在 `ApplicationState` 与 `RuntimeProgram` 上都有：
+
+- `handles_quit()`：程序是否自己处理。
+- `quit_requested(QuitReason, …)`：每次请求调用一次，在这里开始退出或询问用户。`QuitReason::User` 是用户要退出应用；`QuitReason::SessionEnd` 是会话要结束，时间有限，也可能没有人在场。
+- `quit_reply()`：对请求的答复。请求交付后立即读一次；答 `Later` 时，之后每个宿主回合重读，直到程序退出或改答别的。
+
+| `QuitReply` | 含义 |
+| --- | --- |
+| `Proceed` | 现在退出，与 `RuntimeProgramUpdate::exit()` 相同 |
+| `Later { reason }` | 还在收尾，系统先等着。做完后程序返回 `RuntimeProgramUpdate::exit()`，或改答 `Proceed` |
+| `Cancel { reason }` | 不退出。会话要结束时，同时取消这次注销或关机（系统允许时）。以后仍会再次收到请求 |
+
+`Later` 只用于自己会做完的工作。要等用户回答时答 `Cancel`，用户决定后程序自己退出。`reason` 用应用的界面语言写，Windows 会把它显示给用户。
+
+| 平台 | 用户退出 | 会话结束 |
+| --- | --- | --- |
+| macOS | 宿主接管请求，应用按自己的步骤退出，`run` 照常返回。对发起退出的一方，这次请求显示为已取消 | `Later` 让注销或关机等待应用，`Cancel` 取消它。应用退出后由系统结束进程，`run` 之后的代码不执行。等待期间应用不响应用户操作：⌘Q 没有反应，再来一个退出请求也不打断等待；只有代码直接调用 `terminate:` 才会不经询问立即结束进程 |
+| Windows | 没有这种请求，关闭窗口走 `window_close_requested` | `WM_QUERYENDSESSION`。宿主最多等 4 秒，系统超过约 5 秒会显示「正在阻止关机」。仍是 `Later` 或答 `Cancel` 时，应用连同 `reason` 列在那里，由用户决定取消关机还是强制继续；答 `Proceed` 时应用随即退出，之后用户取消这次关机，它也不会自己回来；用户选强制，或会话已确定结束时，剩下的时间很短，未写完的内容可能丢失 |
+| 其它 | 不提供 | 不提供 |
+
+应用自己设过 `NSApplicationDelegate` 时，宿主不替换它，也不交付请求，程序的 `handles_quit()` 返回 `true` 时记一条 `host.quit_requests_unavailable` 故障。这时由系统结束进程前关闭诊断会话，是应用自己的事。
+
 ## 路径规范化与显示
 
 公共路径接口位于 `nana_ui::path`（底层为 `nana_ui_platform::path`）：
@@ -712,7 +738,7 @@ let _ = cx.window().set_content_zoom(zoom);
 - `WindowLevel` 从 `nana_ui::window_service` 下沉到 `nana_ui_platform`。`nana_ui` 再导出。全屏和置顶的有效值走 `WindowEvent::ModeChanged`。不要自己记一份请求镜像。
 - LiliaBilibili `app/presentation.rs` 仍按 `SetFullscreen { fullscreen: bool }` 编译。下次升级 pin 时改为 `fullscreen: on.then(FullscreenRequest::default)`。并在 `WindowEvent` match 中处理 `ModeChanged`。
 
-窗口几何可以交给框架：`WindowDescriptor::persist_key("main")` 会在创建前从版本化 `ViewStateStore` 恢复位置 / 尺寸 / 最大化。并在移动、缩放后异步合并写回。全屏、最小化。以及 Win32 最小化常见的 `-32000` 原点都不写。目录由宿主选择：`app_data_dir("YourApp")` 得到平台数据目录。再 `FileStore::open` 放进 `StartupOptions::store` 交给 `run_runtime_with`（落成 `local-storage.bin`）。不注入则全程内存。进程退出即丢。Dock 布局进入 `ViewStateStore`。Appearance 进入独立 Settings namespace。旧 `nana.dock.*`、`nana.appearance.*` 只做一次迁移。
+窗口几何可以交给框架：`WindowDescriptor::persist_key("main")` 会在创建前从版本化 `ViewStateStore` 恢复位置 / 尺寸 / 最大化。并在移动、缩放后异步合并写回。全屏、最小化。以及 Win32 最小化常见的 `-32000` 原点都不写。窗口暂时换成别的位置或尺寸时（如打开一栏而加宽），用 `WindowHandle::set_remembered_bounds(Some(..))` 指明下次应回到哪里。`None` 恢复为按实际位置记录。目录由宿主选择：`app_data_dir("YourApp")` 得到平台数据目录。再 `FileStore::open` 放进 `StartupOptions::store` 交给 `run_runtime_with`（落成 `local-storage.bin`）。不注入则全程内存。进程退出即丢。Dock 布局进入 `ViewStateStore`。Appearance 进入独立 Settings namespace。旧 `nana.dock.*`、`nana.appearance.*` 只做一次迁移。
 
 ### 独立透明工具窗
 

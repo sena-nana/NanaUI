@@ -60,7 +60,7 @@ The square has a thin `Border` frame and `BorderSoft` grid lines dividing it int
 
 ## Visible values and commits
 
-`CurveInput { point, values }` is every visible value, including the preview during a drag. `CurveChanged { point, values }` is a commit: the pointer released with a point moved, a keyboard step, an accessibility increment, decrement or set value, or `set_curve_point` / `set_curve_values`. `point` is the point that moved; it is `None` when the whole group was replaced. A canceled drag does not commit and restores the height from before the press. Drag start and end have their own `CurveDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` on [RangeSpanField](/components/range-span-field).
+`CurveInput { point, values }` is every visible value, including the preview during a drag. `CurveChanged { point, values }` is a commit: the pointer released with a point moved, a keyboard step, an accessibility increment, decrement or set value, or `set_curve_point` / `set_curve_values`. `point` is the point that moved; it is `None` when the whole group was replaced. Pressing Escape during a drag, or the system canceling the pointer, commits nothing and restores the height from before the press; that Escape reaches neither overlays nor the application. Drag start and end have their own `CurveDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` on [RangeSpanField](/components/range-span-field).
 
 ## Pointer
 

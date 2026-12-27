@@ -24,6 +24,89 @@ impl FormValidity {
     }
 }
 
+/// What a platform drag carries, for one step of resolving it onto a target.
+pub(super) struct ExternalDrag<'a> {
+    pub(super) kind: nana_ui_core::DropKind,
+    /// Empty unless `kind` is files.
+    paths: &'a [std::path::PathBuf],
+    transfer: nana_ui_core::DataTransfer,
+    modifiers: nana_ui_input::InputModifiers,
+}
+
+impl<'a> ExternalDrag<'a> {
+    pub(super) fn files(paths: &'a [std::path::PathBuf]) -> Self {
+        Self {
+            kind: nana_ui_core::DropKind::Files,
+            paths,
+            transfer: nana_ui_core::DataTransfer::from_files(
+                nana_ui_core::TransferOrigin::External,
+                paths,
+            ),
+            modifiers: nana_ui_input::InputModifiers::default(),
+        }
+    }
+
+    pub(super) fn data(
+        transfer: &nana_ui_core::DataTransfer,
+        modifiers: nana_ui_input::InputModifiers,
+    ) -> Self {
+        Self {
+            kind: nana_ui_core::DropKind::Data,
+            paths: &[],
+            transfer: transfer.clone(),
+            modifiers,
+        }
+    }
+
+    /// The end of a drag of `kind`, which carries nothing.
+    pub(super) fn ended(kind: nana_ui_core::DropKind) -> Self {
+        Self {
+            kind,
+            paths: &[],
+            transfer: nana_ui_core::DataTransfer::external(),
+            modifiers: nana_ui_input::InputModifiers::default(),
+        }
+    }
+
+    fn is_files(&self) -> bool {
+        self.kind == nana_ui_core::DropKind::Files
+    }
+
+    fn entered(
+        &self,
+        session: nana_ui_core::DragSessionId,
+        effect: nana_ui_core::DropEffect,
+        (x, y): (f32, f32),
+    ) -> crate::DragDropEvent {
+        crate::DragDropEvent::Entered {
+            session,
+            kind: self.kind.clone(),
+            transfer: self.transfer.clone(),
+            effect,
+            x,
+            y,
+            modifiers: self.modifiers,
+        }
+    }
+
+    fn moved(
+        &self,
+        session: nana_ui_core::DragSessionId,
+        effect: nana_ui_core::DropEffect,
+        (x, y): (f32, f32),
+    ) -> crate::DragDropEvent {
+        crate::DragDropEvent::Moved {
+            session,
+            kind: self.kind.clone(),
+            transfer: self.transfer.clone(),
+            effect,
+            x,
+            y,
+            modifiers: self.modifiers,
+        }
+    }
+}
+
 impl AppContext {
     /// Declares that a node accepts drops of the listed kinds.
     ///
@@ -114,9 +197,16 @@ impl AppContext {
             })
     }
 
-    /// Current file-drop hover target, if any.
+    /// The drop target a platform or internal drag is over, if any.
     pub fn drop_hover(&self) -> Option<(StableNodeId, nana_ui_core::DropEffect)> {
         self.world.drop_hover()
+    }
+
+    /// What the [`Self::drop_hover`] target declared it accepts, so a host can
+    /// fetch the formats it wants before the drop.
+    pub fn drop_hover_accepts(&self) -> Option<&nana_ui_core::DropAccepts> {
+        let (id, _) = self.world.drop_hover()?;
+        self.world.drop_target(id)
     }
 
     /// 给节点挂上 painter（Issue #217），不论它的样式由哪个组件写；优先于
@@ -148,48 +238,48 @@ impl AppContext {
         Ok(())
     }
 
-    /// Resolve a platform file drag onto the registered drop target under the
-    /// point, update hover chrome, and emit [`crate::FileDropEvent`]: the
-    /// router's step for [`nana_ui_input::InputPayload::FileDrag`]. Returns whether
-    /// anything changed, and the target the drag is over or landed on.
-    pub(super) fn file_drag(
+    /// Resolve a platform drag onto the registered drop target under the
+    /// point, update hover chrome, and emit [`crate::DragDropEvent`] (and, for
+    /// files, [`crate::FileDropEvent`]): the router's step for
+    /// [`nana_ui_input::InputPayload::FileDrag`] and
+    /// [`nana_ui_input::InputPayload::DataDrag`]. Returns whether anything
+    /// changed, and the target the drag is over or landed on.
+    pub(super) fn external_drag(
         &mut self,
         document: DocumentId,
-        kind: nana_ui_core::FileDragKind,
-        paths: &[std::path::PathBuf],
+        drag: ExternalDrag<'_>,
+        phase: nana_ui_core::FileDragKind,
         position: Option<(f32, f32)>,
     ) -> Result<(bool, Option<StableNodeId>), FrameworkError> {
-        let position = match kind {
+        let position = match phase {
             nana_ui_core::FileDragKind::Cancel => None,
             nana_ui_core::FileDragKind::Hover | nana_ui_core::FileDragKind::Drop => position,
         };
         let Some((x, y)) = position else {
-            return Ok((self.clear_file_drag(document)?, None));
+            return Ok((self.clear_external_drag(&drag)?, None));
         };
         if !x.is_finite() || !y.is_finite() {
             return Err(FrameworkError::InvalidInput);
         }
-        let transfer =
-            nana_ui_core::DataTransfer::from_files(nana_ui_core::TransferOrigin::External, paths);
-        let target = self
-            .drop_target_at(document, x, y, &nana_ui_core::DropKind::Files)
+        // A target that names files takes them whatever formats it lists too.
+        let target = drag
+            .is_files()
+            .then(|| self.drop_target_at(document, x, y, &drag.kind))
+            .flatten()
             .or_else(|| {
                 self.drop_target_for_transfer(
                     document,
                     x,
                     y,
-                    &nana_ui_core::DropKind::Files,
-                    &transfer,
+                    &drag.kind,
+                    &drag.transfer,
                     nana_ui_core::DropEffects::ALL,
                     None,
                 )
             });
         let landed = target.map(|(id, _)| id);
-        if kind == nana_ui_core::FileDragKind::Hover {
-            return Ok((
-                self.set_file_drag_hover(document, target, paths, &transfer, x, y)?,
-                landed,
-            ));
+        if phase == nana_ui_core::FileDragKind::Hover {
+            return Ok((self.set_external_drag_hover(target, &drag, (x, y))?, landed));
         }
         // A node that was told `Hovered` is owed a terminal event. Releasing
         // over some *other* target — or over nothing — used to clear the
@@ -198,132 +288,110 @@ impl AppContext {
         // already emits `Left`; the two terminal paths agree now.
         let session = self
             .input
-            .active_file_drag_session
+            .active_external_drag_session
             .take()
             .unwrap_or_else(|| self.next_drag_session_id());
         let previous = self.world.drop_hover();
         if let Some((id, _)) = previous.filter(|(id, _)| landed != Some(*id)) {
-            self.emit_file_drop(id, crate::FileDropEvent::Left)?;
-            self.emit_drag_drop_event(id, crate::DragDropEvent::Left { session })?;
+            self.emit_external_left(id, &drag, Some(session))?;
         }
         let cleared = self.world.set_drop_hover(None);
         let Some((id, effect)) = target else {
             return Ok((cleared, None));
         };
-        self.emit_file_drop(
-            id,
-            crate::FileDropEvent::Dropped {
-                paths: paths.iter().cloned().collect(),
-                effect,
-            },
-        )?;
+        if drag.is_files() {
+            self.emit_file_drop(
+                id,
+                crate::FileDropEvent::Dropped {
+                    paths: drag.paths.iter().cloned().collect(),
+                    effect,
+                },
+            )?;
+        }
         self.emit_drag_drop_event(
             id,
             crate::DragDropEvent::Dropped {
                 session,
-                kind: nana_ui_core::DropKind::Files,
-                transfer,
+                kind: drag.kind,
+                transfer: drag.transfer,
                 effect,
                 x,
                 y,
-                modifiers: nana_ui_input::InputModifiers::default(),
+                modifiers: drag.modifiers,
             },
         )?;
         Ok((true, landed))
     }
 
-    fn set_file_drag_hover(
+    fn set_external_drag_hover(
         &mut self,
-        _document: DocumentId,
         target: Option<(StableNodeId, nana_ui_core::DropEffect)>,
-        paths: &[std::path::PathBuf],
-        transfer: &nana_ui_core::DataTransfer,
-        x: f32,
-        y: f32,
+        drag: &ExternalDrag<'_>,
+        point: (f32, f32),
     ) -> Result<bool, FrameworkError> {
-        let session = match self.input.active_file_drag_session {
+        let session = match self.input.active_external_drag_session {
             Some(session) => session,
             None => {
                 let session = self.next_drag_session_id();
-                self.input.active_file_drag_session = Some(session);
+                self.input.active_external_drag_session = Some(session);
                 session
             }
         };
         let previous = self.world.drop_hover();
         if previous == target {
             if let Some((id, effect)) = target {
-                self.emit_drag_drop_event(
-                    id,
-                    crate::DragDropEvent::Moved {
-                        session,
-                        kind: nana_ui_core::DropKind::Files,
-                        transfer: transfer.clone(),
-                        effect,
-                        x,
-                        y,
-                        modifiers: nana_ui_input::InputModifiers::default(),
-                    },
-                )?;
+                self.emit_drag_drop_event(id, drag.moved(session, effect, point))?;
             }
             return Ok(false);
         }
         if let Some((id, _)) =
             previous.filter(|_| previous.map(|(id, _)| id) != target.map(|(id, _)| id))
         {
-            self.emit_file_drop(id, crate::FileDropEvent::Left)?;
-            self.emit_drag_drop_event(id, crate::DragDropEvent::Left { session })?;
+            self.emit_external_left(id, drag, Some(session))?;
         }
         self.world.set_drop_hover(target);
         if let Some((id, effect)) = target {
             if previous.map(|(id, _)| id) != target.map(|(id, _)| id) {
-                self.emit_file_drop(
-                    id,
-                    crate::FileDropEvent::Hovered {
-                        paths: paths.iter().cloned().collect(),
-                        effect,
-                    },
-                )?;
-                self.emit_drag_drop_event(
-                    id,
-                    crate::DragDropEvent::Entered {
-                        session,
-                        kind: nana_ui_core::DropKind::Files,
-                        transfer: transfer.clone(),
-                        effect,
-                        x,
-                        y,
-                        modifiers: nana_ui_input::InputModifiers::default(),
-                    },
-                )?;
+                if drag.is_files() {
+                    self.emit_file_drop(
+                        id,
+                        crate::FileDropEvent::Hovered {
+                            paths: drag.paths.iter().cloned().collect(),
+                            effect,
+                        },
+                    )?;
+                }
+                self.emit_drag_drop_event(id, drag.entered(session, effect, point))?;
             } else {
-                self.emit_drag_drop_event(
-                    id,
-                    crate::DragDropEvent::Moved {
-                        session,
-                        kind: nana_ui_core::DropKind::Files,
-                        transfer: transfer.clone(),
-                        effect,
-                        x,
-                        y,
-                        modifiers: nana_ui_input::InputModifiers::default(),
-                    },
-                )?;
+                self.emit_drag_drop_event(id, drag.moved(session, effect, point))?;
             }
         }
         Ok(true)
     }
 
-    fn clear_file_drag(&mut self, _document: DocumentId) -> Result<bool, FrameworkError> {
-        let session = self.input.active_file_drag_session.take();
+    fn clear_external_drag(&mut self, drag: &ExternalDrag<'_>) -> Result<bool, FrameworkError> {
+        let session = self.input.active_external_drag_session.take();
         let Some((id, _)) = self.world.drop_hover() else {
             return Ok(false);
         };
-        self.emit_file_drop(id, crate::FileDropEvent::Left)?;
+        self.emit_external_left(id, drag, session)?;
+        self.world.set_drop_hover(None);
+        Ok(true)
+    }
+
+    fn emit_external_left(
+        &mut self,
+        id: StableNodeId,
+        drag: &ExternalDrag<'_>,
+        session: Option<nana_ui_core::DragSessionId>,
+    ) -> Result<(), FrameworkError> {
+        if drag.is_files() {
+            self.emit_file_drop(id, crate::FileDropEvent::Left)?;
+        }
         if let Some(session) = session {
             self.emit_drag_drop_event(id, crate::DragDropEvent::Left { session })?;
         }
-        self.world.set_drop_hover(None);
-        Ok(true)
+        Ok(())
     }
 
     fn emit_file_drop(

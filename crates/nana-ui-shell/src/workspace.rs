@@ -1387,6 +1387,7 @@ fn reconcile_children(
 static WORKSPACE_DRAG_OPS: ActiveDragOps = ActiveDragOps {
     pre_gesture: false,
     cancel_on_touch_scroll: false,
+    cancel_on_escape: false,
     update: |cx, document, _, pointer_id, x, y, now| {
         Workspace::update_resize(cx, document, pointer_id, x, y, now)
     },

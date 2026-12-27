@@ -62,16 +62,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.turn_dirty = true;
         self.drain_host_work(event_loop);
-        // Windows' native move/resize loop dispatches proxy messages but never
-        // reaches winit's outer AboutToWait. Serve all windows and hidden GPU
+        // Windows' native move/resize loop, and the one that waits for the
+        // answer to an ending session, dispatch proxy messages but never
+        // reach winit's outer AboutToWait. Serve all windows and hidden GPU
         // outputs with the same demand/deadline policy during that loop.
         #[cfg(target_os = "windows")]
         if !self.shutting_down
             && !event_loop.exiting()
-            && self
-                .window_contexts
-                .values()
-                .any(|host| host.size_move.is_active())
+            && (self.quit.runs_nested()
+                || self
+                    .window_contexts
+                    .values()
+                    .any(|host| host.size_move.is_active()))
         {
             self.about_to_wait(event_loop);
         }
@@ -357,6 +359,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // Pointer moves and wheel deltas merged through this turn route once.
         self.drain_deferred_input(event_loop);
         let now = Instant::now();
+        self.expire_drops(event_loop, now);
         if self
             .host_work_deadline
             .is_some_and(|deadline| now >= deadline)
@@ -403,6 +406,8 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if woke || presented {
             wakeup = self.next_wakeup();
         }
+        // After everything in this turn that can change the program's answer.
+        self.serve_quit(event_loop);
         // Last: routing and the frames above recorded what the IME should
         // show (a frame moves the caret it anchors to).
         self.apply_window_ime();
@@ -432,6 +437,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.passthrough_forward_wakeup(),
             self.surface_handoff_wakeup(),
             self.popup_focus.next(),
+            self.drop_deadline(),
             startup_latch,
         ]
         .into_iter()

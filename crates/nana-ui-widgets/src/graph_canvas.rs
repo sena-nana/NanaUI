@@ -1693,6 +1693,7 @@ static GRAPH_CANVAS_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: false,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: false,
         update: |cx, doc, _, ptr, x, y, _| GraphCanvas::update_pointer(cx, doc, ptr, x, y),
         end: |cx, doc, _, ptr, x, y, _, cancel| {
             GraphCanvas::end_pointer(cx, doc, ptr, x, y, cancel)
@@ -1897,7 +1898,6 @@ impl GraphCanvas {
         else {
             return Ok(false);
         };
-        nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         cx.update_component(entity, |canvas, vcx| {
             if let Some(event) =
                 canvas.pointer_move(pointer_id, local_point(bounds, x, y), GraphPoint::new(x, y))
@@ -1924,6 +1924,7 @@ impl GraphCanvas {
         let Some(entity) = Self::entity(cx, target) else {
             return Ok(false);
         };
+        nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         let bounds = nana_ui_runtime::__framework::world_component_layout_box(cx.world(), target);
         let local = bounds
             .map(|bounds| local_point(bounds, x, y))

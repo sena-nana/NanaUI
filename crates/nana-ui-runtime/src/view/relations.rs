@@ -19,6 +19,7 @@
 //! comparison.
 
 use std::panic::Location;
+use std::sync::Arc;
 
 use super::labelled::relate;
 use super::node::{StructuralBinding, ViewBuilder};
@@ -31,6 +32,7 @@ struct Relations {
     labelled_by: Option<PropSource<Option<StableNodeId>>>,
     locale: Option<PropSource<Option<Locale>>>,
     aria_selected: Option<PropSource<Option<bool>>>,
+    disabled_reason: Option<PropSource<Arc<str>>>,
     hit_test: Option<PropSource<nana_ui_core::HitTestBehavior>>,
 }
 
@@ -43,12 +45,14 @@ impl Relations {
         Option<Option<StableNodeId>>,
         Option<Option<Locale>>,
         Option<Option<bool>>,
+        Option<Arc<str>>,
         Option<nana_ui_core::HitTestBehavior>,
     ) {
         (
             self.labelled_by.as_ref().map(|label| label.get()),
             self.locale.as_ref().map(|locale| locale.get()),
             self.aria_selected.as_ref().map(|selected| selected.get()),
+            self.disabled_reason.as_ref().map(|reason| reason.get()),
             self.hit_test.as_ref().map(|behavior| behavior.get()),
         )
     }
@@ -61,12 +65,14 @@ impl StructuralBinding for Relations {
         node: StableNodeId,
         effect: EffectKey,
     ) -> Result<(), FrameworkError> {
-        let (label, locale, selected, hit_test) = reactive::run_tracked(effect, || self.read());
+        let (label, locale, selected, reason, hit_test) =
+            reactive::run_tracked(effect, || self.read());
         let named = label.map_or(Ok(()), |label| relate(cx, node, label));
         let scoped = locale.map_or(Ok(()), |locale| scope(cx, node, locale));
         let selected = selected.map_or(Ok(()), |selected| select_override(cx, node, selected));
+        let reason = reason.map_or(Ok(()), |reason| disabled_reason(cx, node, reason));
         let hit_test = hit_test.map_or(Ok(()), |behavior| hit_test_override(cx, node, behavior));
-        named.and(scoped).and(selected).and(hit_test)
+        named.and(scoped).and(selected).and(reason).and(hit_test)
     }
 }
 
@@ -83,6 +89,23 @@ fn hit_test_override(
     }
     let mut mutations = MutationQueue::new();
     mutations.set_hit_test_behavior(node, target);
+    cx.commit_mutations(mutations).map(|_| ())
+}
+
+/// Make `node` say `reason` (`El::disabled_reason`).
+fn disabled_reason(
+    cx: &mut AppContext,
+    node: StableNodeId,
+    reason: Arc<str>,
+) -> Result<(), FrameworkError> {
+    let world = cx.world();
+    if !world.contains(node)
+        || world.disabled_reason(node).map_or("", |reason| &**reason) == &*reason
+    {
+        return Ok(());
+    }
+    let mut mutations = MutationQueue::new();
+    mutations.set_disabled_reason(node, Some(reason));
     cx.commit_mutations(mutations).map(|_| ())
 }
 
@@ -118,13 +141,16 @@ fn scope(
 
 /// Keep `node` related as its element declared: named by what `labelled_by`
 /// names, once the view it is in is in the tree and whenever that moves on;
-/// a scope of `locale` and/or `aria_selected` from the commit that creates it.
+/// the rest (`locale`, `aria_selected`, `disabled_reason`, `hit_test`) from the
+/// commit that creates it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bind(
     vb: &mut ViewBuilder<'_, '_, '_>,
     node: StableNodeId,
     labelled_by: Option<PropSource<Option<StableNodeId>>>,
     locale: Option<PropSource<Option<Locale>>>,
     aria_selected: Option<PropSource<Option<bool>>>,
+    disabled_reason: Option<PropSource<Arc<str>>>,
     hit_test: Option<PropSource<nana_ui_core::HitTestBehavior>>,
     site: &'static Location<'static>,
 ) {
@@ -145,6 +171,13 @@ pub(super) fn bind(
         }
         aria_selected => aria_selected,
     };
+    let disabled_reason = match disabled_reason {
+        Some(PropSource::Const(reason)) => {
+            vb.ui.mutations().set_disabled_reason(node, Some(reason));
+            None
+        }
+        disabled_reason => disabled_reason,
+    };
     let hit_test = match hit_test {
         Some(PropSource::Const(behavior)) => {
             vb.ui
@@ -158,18 +191,21 @@ pub(super) fn bind(
         labelled_by,
         locale,
         aria_selected,
+        disabled_reason,
         hit_test,
     };
     if relations.labelled_by.is_none()
         && relations.locale.is_none()
         && relations.aria_selected.is_none()
+        && relations.disabled_reason.is_none()
         && relations.hit_test.is_none()
     {
         return;
     }
     let effect = reactive::create_effect(vb.st.tag, EffectTarget::Structural(node), None, site);
     // What it reads is what it follows.
-    let (_, locale, selected, hit_test) = reactive::run_tracked(effect, || relations.read());
+    let (_, locale, selected, reason, hit_test) =
+        reactive::run_tracked(effect, || relations.read());
     if let Some(locale) = locale {
         vb.ui.mutations().set_locale(node, locale);
     }
@@ -177,6 +213,9 @@ pub(super) fn bind(
         && selected.is_some()
     {
         vb.ui.mutations().set_selected(node, selected);
+    }
+    if let Some(reason) = reason {
+        vb.ui.mutations().set_disabled_reason(node, Some(reason));
     }
     if let Some(behavior) = hit_test {
         vb.ui

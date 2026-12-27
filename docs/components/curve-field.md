@@ -60,7 +60,7 @@ curve(0.001)
 
 ## 可见取值和提交
 
-`CurveInput { point, values }` 是每一次可见取值，含拖拽中的预览。`CurveChanged { point, values }` 是提交：指针抬起且点动了、键盘步进、无障碍的增减或设值，或 `set_curve_point` / `set_curve_values`。`point` 是动的那个点；整组替换时是 `None`。取消的拖拽不提交，并恢复按下前的高度。拖动起止另有 `CurveDragging { dragging }`，键盘和无障碍步进不算拖动。三者与 [RangeSpanField](/components/range-span-field) 的 `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` 一一对应。
+`CurveInput { point, values }` 是每一次可见取值，含拖拽中的预览。`CurveChanged { point, values }` 是提交：指针抬起且点动了、键盘步进、无障碍的增减或设值，或 `set_curve_point` / `set_curve_values`。`point` 是动的那个点；整组替换时是 `None`。拖拽中按 Escape，或指针被系统取消，不提交，并恢复按下前的高度；这一次 Escape 不会传给浮层或应用。拖动起止另有 `CurveDragging { dragging }`，键盘和无障碍步进不算拖动。三者与 [RangeSpanField](/components/range-span-field) 的 `RangeSpanInput` / `RangeSpanChanged` / `RangeSpanDragging` 一一对应。
 
 ## 指针
 

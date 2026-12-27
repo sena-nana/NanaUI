@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use nana_ui_platform::{
     DataFormat, DataTransfer, HostServiceError, TransferCachePolicy, TransferError, TransferImage,
-    TransferOrigin, TransferProvider, format_uri_list, path_to_file_uri,
+    TransferOrigin, TransferProvider, format_uri_list, parse_uri_list, path_to_file_uri,
 };
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
@@ -14,14 +14,14 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::core::PCWSTR;
 
 use super::{
     ClipboardSupport, custom_mime_to_win32_format_name, decode_cf_html, decode_png,
-    decode_utf16_nul, encode_cf_html, encode_png, encode_utf16_nul,
-    win32_format_name_to_custom_mime,
+    decode_utf16_nul, encode_cf_html, encode_hdrop, encode_png, encode_utf16_nul,
+    win32_format_name_to_custom_mime, win32_paths_from_uris,
 };
 
 pub(super) fn support() -> ClipboardSupport {
@@ -556,6 +556,17 @@ pub(super) fn write_transfer(transfer: &DataTransfer) -> Result<(), HostServiceE
                 staged.push((register_format("HTML Format")?, encode_cf_html(html)));
             }
             DataFormat::TextUriList => {
+                let list = std::str::from_utf8(&bytes).map_err(|_| HostServiceError::Failed)?;
+                let paths = win32_paths_from_uris(&parse_uri_list(list));
+                // Explorer and most applications only take files as CF_HDROP.
+                // Reading back prefers the whole list, which also has links.
+                if !paths.is_empty() {
+                    staged.push((u32::from(CF_HDROP.0), encode_hdrop(&paths)));
+                    staged.push((
+                        register_format("Preferred DropEffect")?,
+                        DROPEFFECT_COPY.0.to_le_bytes().to_vec(),
+                    ));
+                }
                 staged.push((register_format("text/uri-list")?, bytes.to_vec()));
             }
             DataFormat::ImagePng => {

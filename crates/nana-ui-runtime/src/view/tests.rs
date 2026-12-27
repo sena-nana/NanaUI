@@ -620,6 +620,81 @@ fn an_activate_handler_reads_the_modifiers_its_click_held() {
     assert_eq!(*heard.lock().unwrap(), [true, false, false]);
 }
 
+/// It waits for bindings and branches alike, keeps the flush pending by
+/// itself, and what it writes shows in the same flush.
+#[test]
+fn after_flush_sees_what_every_earlier_write_changed() {
+    let (mut cx, _, parent) = setup();
+    let set = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let (open, name) = (signal(false), signal(String::from("旧")));
+            set.set(Some((open, name)));
+            column().children((text(name), when(open, || text("里面"))))
+        })
+        .unwrap();
+    let column = view.roots()[0];
+    let (open, name) = set.get().unwrap();
+    let handle = cx.after_flush();
+    assert!(!cx.has_pending_reactive());
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = std::rc::Rc::clone(&seen);
+    open.set(true);
+    name.set("新".into());
+    handle.run(move |cx| {
+        let children = cx.world().node(column).unwrap().children.to_vec();
+        let first = Entity::from_stable_id(children[0]);
+        sink.borrow_mut().push((children.len(), text_of(cx, first)));
+        name.set("更新".into());
+    });
+    cx.flush_reactive().unwrap();
+    assert_eq!(*seen.borrow(), [(2, "新".to_owned())]);
+    let first = cx.world().node(column).unwrap().children[0];
+    let first = Entity::from_stable_id(first);
+    assert_eq!(text_of(&cx, first), "更新");
+    assert!(!cx.has_pending_reactive());
+
+    // Another context's flush leaves it alone; without a write it is due.
+    let sink = std::rc::Rc::clone(&seen);
+    handle.run(move |_| sink.borrow_mut().clear());
+    AppContext::new().flush_reactive().unwrap();
+    assert!(cx.has_pending_reactive() && !seen.borrow().is_empty());
+    cx.flush_reactive().unwrap();
+    assert!(seen.borrow().is_empty());
+}
+
+/// Each callback may write and ask again, as a script's `await nextTick()`
+/// in a loop does: every write shows, over as many flushes as it takes.
+#[test]
+fn after_flush_callbacks_that_follow_each_other_lose_no_write() {
+    fn next(at: usize, rows: std::rc::Rc<Vec<crate::view::Signal<String>>>, handle: AfterFlush) {
+        handle.run(move |_| {
+            let Some(row) = rows.get(at) else { return };
+            row.set("完成".into());
+            next(at + 1, rows, handle);
+        });
+    }
+    let (mut cx, _, parent) = setup();
+    let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = std::rc::Rc::clone(&made);
+    let view = cx
+        .mount_view(parent, move || {
+            let rows: Vec<_> = (0..100).map(|_| signal(String::from("待办"))).collect();
+            sink.borrow_mut().clone_from(&rows);
+            column().children(rows.into_iter().map(text).collect::<Vec<_>>())
+        })
+        .unwrap();
+    next(0, std::rc::Rc::new(made.take()), cx.after_flush());
+    for _ in 0..4 {
+        cx.flush_reactive().unwrap();
+    }
+    assert!(!cx.has_pending_reactive());
+    let column = view.roots()[0];
+    for row in children(&cx, column) {
+        assert_eq!(text_of(&cx, Entity::from_stable_id(row)), "完成");
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct Theme(&'static str);
 
@@ -1699,6 +1774,41 @@ fn a_resource_loads_off_thread_and_refetches_when_its_source_changes() {
 }
 
 #[test]
+fn a_suspense_waits_for_what_loads_by_other_means() {
+    let (mut cx, _, parent) = setup();
+    let made = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let ready = signal(false);
+            made.set(Some(ready));
+            suspense(
+                || text("加载中"),
+                move || {
+                    suspend_while(move || !ready.get());
+                    text("内容")
+                },
+            )
+        })
+        .unwrap();
+    let ready = made.get().unwrap();
+    // The content, which is there from the start, and then the fallback.
+    let shows = |cx: &AppContext| {
+        let shown = children(cx, view.roots()[0]);
+        let fallback = shown.get(1).copied();
+        let shown = fallback.unwrap_or_else(|| children(cx, shown[0])[0]);
+        text_of(cx, Entity::from_stable_id(shown))
+    };
+    cx.flush_reactive().unwrap();
+    assert_eq!(shows(&cx), "加载中");
+    ready.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(shows(&cx), "内容");
+    ready.set(false);
+    cx.flush_reactive().unwrap();
+    assert_eq!(shows(&cx), "加载中", "as often as it loads");
+}
+
+#[test]
 fn suspense_shows_its_fallback_until_the_resources_inside_resolve() {
     let (mut cx, _, parent) = setup();
     let gate = std::rc::Rc::new(std::cell::RefCell::new(None::<std::task::Waker>));
@@ -1827,6 +1937,41 @@ fn dynamic_keeps_at_most_max_views_alive() {
     cx.flush_reactive().unwrap();
     assert_eq!(children(&cx, container)[0], second);
     assert_eq!(text_of(&cx, Entity::from_stable_id(second)), "页 1");
+}
+
+#[test]
+fn dynamic_keeps_alive_only_the_keys_that_are_wanted() {
+    let (mut cx, _, parent) = setup();
+    let made = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view(parent, || {
+            let (current, wanted) = (signal(1u32), signal(1u32));
+            made.set(Some((current, wanted)));
+            let shown = move || {
+                wanted.get();
+                current.get()
+            };
+            dynamic(shown, |tab: &u32| text(format!("页 {tab}")))
+                .keep_alive_if(move |tab| wanted.get_untracked() == *tab)
+        })
+        .unwrap();
+    let (tab, wanted) = made.get().unwrap();
+    let show = |cx: &mut AppContext, page: u32| {
+        tab.set(page);
+        cx.flush_reactive().unwrap();
+        children(cx, parent)[0]
+    };
+    let first = children(&cx, parent)[0];
+    let second = show(&mut cx, 2);
+    assert!(cx.world().contains(first));
+    assert_eq!(show(&mut cx, 1), first, "the one that was kept");
+    assert!(!cx.world().contains(second), "not one to keep");
+    // It waits, and is dropped as soon as it is not wanted any more.
+    show(&mut cx, 2);
+    assert!(cx.world().contains(first));
+    wanted.set(3);
+    cx.flush_reactive().unwrap();
+    assert!(!cx.world().contains(first));
 }
 
 #[test]
@@ -2061,6 +2206,66 @@ const CARD_CLASS: Class = Class::new(&CARD_SHEET, 0);
 const DIM_CLASS: Class = Class::new(&CARD_SHEET, 1);
 
 #[test]
+fn a_class_given_under_two_conditions_applies_while_either_holds() {
+    let (mut cx, _, parent) = setup();
+    let made = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let (own, given) = (signal(false), signal(true));
+            made.set(Some((own, given)));
+            widget(Stack::column(0.0))
+                .class(CARD_CLASS)
+                .class_when(DIM_CLASS, own)
+                .class_when(DIM_CLASS, given)
+        })
+        .unwrap();
+    let (own, given) = made.get().unwrap();
+    let stack = Entity::<Stack>::from_stable_id(view.roots()[0]);
+    let mut opacity = |a: bool, b: bool| {
+        own.set(a);
+        given.set(b);
+        cx.flush_reactive().unwrap();
+        cx.read(stack, |stack| stack.style_ref().layout.opacity)
+            .unwrap()
+    };
+    assert_eq!(opacity(false, true), Some(0.4));
+    assert_eq!(opacity(true, false), Some(0.4));
+    assert_eq!(opacity(false, false), Some(0.8));
+    assert_eq!(opacity(true, true), Some(0.4));
+}
+
+/// What Vue's `<Transition name>` reads of a stylesheet.
+#[test]
+fn a_presence_is_what_its_two_classes_say() {
+    static FROM: StylePatch = StylePatch::new(|layout| layout.opacity = Some(0.25));
+    static ACTIVE: &[Implicit] = &[Implicit::new(
+        crate::AnimatableProperty::Opacity,
+        std::time::Duration::from_millis(70),
+    )];
+    static SHEET: Sheet = Sheet::new(
+        &[SheetRule {
+            classes: &[0],
+            pseudo: 0,
+            patch: &FROM,
+            query: None,
+        }],
+        &[SheetTransition {
+            classes: &[1],
+            pseudo: 0,
+            animate: ACTIVE,
+        }],
+    );
+    let state = Class::new(&SHEET, 0);
+    let presence = Presence::of_classes(state, Some(Class::new(&SHEET, 1)));
+    assert_eq!(presence.duration(), std::time::Duration::from_millis(70));
+    assert!(presence.plays());
+    assert!(
+        !Presence::of_classes(state, None).plays(),
+        "no time to see it"
+    );
+}
+
+#[test]
 fn compiled_styles_compose_once_per_class_set_and_follow_conditional_classes() {
     let (mut cx, _, parent) = setup();
     let dim = std::cell::Cell::new(None);
@@ -2212,6 +2417,68 @@ fn container_classes_give_a_responsive_rule_that_follows_conditional_classes() {
     assert!(rule(&cx, chain).is_none(), "and goes where none applies");
 }
 
+/// `css_with` is Layer 2: over the classes, `@container` ones included, and
+/// under reactive props. What it stops writing goes back to the classes.
+#[test]
+fn a_computed_style_sits_between_the_classes_and_the_props() {
+    let (mut cx, _, parent) = setup();
+    let set = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let dimmed = signal(false);
+            let faded = signal(None::<f32>);
+            let width = signal(10.0_f32);
+            set.set(Some((dimmed, faded, width)));
+            let write = move |layout: &mut nana_ui_core::LayoutStyle| {
+                if let Some(faded) = faded.get() {
+                    layout.opacity = Some(faded);
+                }
+                layout.width = Some(LengthSpec::Px(1.0));
+                layout.height = Some(LengthSpec::Px(2.0));
+            };
+            (
+                widget(Stack::column(0.0))
+                    .width(move || Some(LengthSpec::Px(width.get())))
+                    .css_with(write)
+                    .class(CARD_CLASS)
+                    .class_when(DIM_CLASS, dimmed),
+                widget(Stack::column(0.0))
+                    .class(QUERY_ROW_CLASS)
+                    .class_when(QUERY_DIM_CLASS, dimmed)
+                    .css_with(write),
+                widget(Stack::column(0.0)).css_with(write),
+                widget(Stack::column(0.0)).class(CARD_CLASS).css_with(write),
+            )
+        })
+        .unwrap();
+    let roots = view.roots().to_vec();
+    let (dimmed, faded, width) = set.get().unwrap();
+    let look = |cx: &AppContext, at: usize| {
+        let layout = &cx.world().node_style(roots[at]).unwrap().layout;
+        (layout.opacity, layout.width, layout.height, layout.padding)
+    };
+    let px = |n: f32| Some(LengthSpec::Px(n));
+    assert_eq!(look(&cx, 0), (Some(0.8), px(10.0), px(2.0), px(12.0)));
+    assert_eq!(look(&cx, 2), (None, px(1.0), px(2.0), None));
+    assert_eq!(look(&cx, 3), (Some(0.8), px(1.0), px(2.0), px(12.0)));
+
+    faded.set(Some(0.25));
+    dimmed.set(true);
+    cx.flush_reactive().unwrap();
+    for at in 0..4 {
+        assert_eq!(look(&cx, at).0, Some(0.25), "{at}");
+    }
+    // The dimmed `@container` rule asks for the same field and loses.
+    let rule = cx.world().responsive_rule(roots[1]).cloned();
+    faded.set(None);
+    width.set(20.0);
+    cx.flush_reactive().unwrap();
+    assert_ne!(rule, cx.world().responsive_rule(roots[1]).cloned());
+    assert_eq!(look(&cx, 0), (Some(0.4), px(20.0), px(2.0), px(12.0)));
+    assert_eq!(look(&cx, 2).0, None);
+    assert_eq!(look(&cx, 3).0, Some(0.8));
+}
+
 #[test]
 fn an_implicit_transition_plays_from_the_shown_value_to_the_new_one() {
     use std::time::Duration;
@@ -2246,6 +2513,33 @@ fn an_implicit_transition_plays_from_the_shown_value_to_the_new_one() {
         opacity_at(&cx, node, start + Duration::from_millis(300)),
         0.4
     );
+}
+
+#[test]
+fn a_transition_plays_for_a_computed_style() {
+    use std::time::Duration;
+    let (mut cx, _, parent) = setup();
+    let start = Duration::from_secs(10);
+    cx.advance_animations(start);
+    let faded = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let opacity = signal(0.8_f32);
+            faded.set(Some(opacity));
+            widget(Stack::column(0.0))
+                .css_with(move |layout| layout.opacity = Some(opacity.get()))
+                .animate([Implicit::new(
+                    crate::AnimatableProperty::Opacity,
+                    Duration::from_millis(200),
+                )])
+        })
+        .unwrap();
+    let node = view.roots()[0];
+    faded.get().unwrap().set(0.4);
+    cx.flush_reactive().unwrap();
+    assert_eq!(opacity_at(&cx, node, start), 0.8);
+    let halfway = opacity_at(&cx, node, start + Duration::from_millis(100));
+    assert!(halfway < 0.8 && halfway > 0.4, "{halfway}");
 }
 
 #[test]

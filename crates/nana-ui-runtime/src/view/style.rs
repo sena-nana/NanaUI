@@ -253,14 +253,6 @@ impl SheetQuery {
             intervals,
         }
     }
-
-    /// Whether the query holds for a container measuring `extent` on its
-    /// axis.
-    fn holds_at(&self, extent: f32) -> bool {
-        self.intervals
-            .iter()
-            .any(|&(lo, hi)| lo <= extent && extent < hi)
-    }
 }
 
 /// One compiled rule of a site: the conditional classes it needs (bit `i`
@@ -278,13 +270,21 @@ struct HotSheetMeta {
     classes: &'static [&'static str],
 }
 
-/// Dev-only metadata for one resolved `StyleSite` in hot mode.
-#[derive(Clone, Copy)]
-struct HotSiteMeta {
-    view: &'static str,
-    fixed_names: &'static [&'static str],
-    conditional_names: &'static [&'static str],
+/// Dev-only: what one sheet of a site gives it, so a reload of that sheet
+/// takes the place of just that.
+struct HotSheetPart {
+    /// `None` when the sheet does not reload.
+    view: Option<&'static str>,
+    fixed_names: Vec<&'static str>,
+    /// With the bit of each class.
+    conditional_names: Vec<(u32, &'static str)>,
+    /// The end of the sheet's rules in the site's; they start where those of
+    /// the sheet before end.
+    end: usize,
 }
+
+/// The reloaded rules of a site's sheets, by part.
+type HotSheets = [Option<Arc<HotStyleSheet>>];
 
 /// One element's compiled rules, in cascade order: each patch applies
 /// while every conditional class, interactive pseudo, and `@media` query in
@@ -298,7 +298,8 @@ pub struct StyleSite {
     transitions: &'static [SiteTransition],
     animations: &'static [SiteAnimation],
     used_pseudos: u8,
-    hot: Option<HotSiteMeta>,
+    /// By sheet, in cascade order; empty when none reloads.
+    hot: &'static [HotSheetPart],
     /// What every instance of the site shares.
     composed: Mutex<Option<Composed>>,
 }
@@ -445,51 +446,67 @@ impl Composed {
     }
 }
 
-trait ContainerQuerySpec {
-    fn container_name(&self) -> Option<&str>;
-    fn axis(&self) -> ResponsiveAxis;
-    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_;
-    fn holds_at_extent(&self, extent: f32) -> bool;
+/// A rule's `@container` query, built or hot reloaded.
+#[derive(Clone, Copy)]
+struct Query<'a> {
+    name: Option<&'a str>,
+    axis: ResponsiveAxis,
+    intervals: &'a [(f32, f32)],
 }
 
-impl ContainerQuerySpec for SheetQuery {
-    fn container_name(&self) -> Option<&str> {
-        self.name
-    }
-
-    fn axis(&self) -> ResponsiveAxis {
-        self.axis
-    }
-
-    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
-        self.intervals.iter().copied()
-    }
-
-    fn holds_at_extent(&self, extent: f32) -> bool {
-        self.holds_at(extent)
+impl Query<'_> {
+    fn holds_at(&self, extent: f32) -> bool {
+        self.intervals
+            .iter()
+            .any(|&(lo, hi)| lo <= extent && extent < hi)
     }
 }
 
-impl ContainerQuerySpec for HotSheetQuery {
-    fn container_name(&self) -> Option<&str> {
-        self.name.as_deref()
+impl<'a> From<&'a SheetQuery> for Query<'a> {
+    fn from(query: &'a SheetQuery) -> Self {
+        Self {
+            name: query.name,
+            axis: query.axis,
+            intervals: query.intervals,
+        }
     }
+}
 
-    fn axis(&self) -> ResponsiveAxis {
-        match self.axis {
-            HotSheetAxis::Inline => ResponsiveAxis::Inline,
-            HotSheetAxis::Block => ResponsiveAxis::Block,
-            HotSheetAxis::Width => ResponsiveAxis::Width,
-            HotSheetAxis::Height => ResponsiveAxis::Height,
+impl<'a> From<&'a HotSheetQuery> for Query<'a> {
+    fn from(query: &'a HotSheetQuery) -> Self {
+        Self {
+            name: query.name.as_deref(),
+            axis: match query.axis {
+                HotSheetAxis::Inline => ResponsiveAxis::Inline,
+                HotSheetAxis::Block => ResponsiveAxis::Block,
+                HotSheetAxis::Width => ResponsiveAxis::Width,
+                HotSheetAxis::Height => ResponsiveAxis::Height,
+            },
+            intervals: &query.intervals,
+        }
+    }
+}
+
+/// A rule that applies to an element, as built or as reloaded since.
+#[derive(Clone, Copy)]
+enum Applying<'a> {
+    Built(&'a SiteRule),
+    Hot(&'a HotStyleRule),
+}
+
+impl<'a> Applying<'a> {
+    fn query(self) -> Option<Query<'a>> {
+        match self {
+            Self::Built((_, _, query)) => query.map(Query::from),
+            Self::Hot(rule) => rule.query.as_ref().map(Query::from),
         }
     }
 
-    fn interval_bounds(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
-        self.intervals.iter().copied()
-    }
-
-    fn holds_at_extent(&self, extent: f32) -> bool {
-        self.holds_at(extent)
+    fn apply(self, layout: &mut LayoutStyle) {
+        match self {
+            Self::Built((_, patch, _)) => patch.apply(layout),
+            Self::Hot(rule) => rule.patch.apply(layout),
+        }
     }
 }
 
@@ -499,31 +516,28 @@ impl ContainerQuerySpec for HotSheetQuery {
 /// diagnostic naming where the element's classes were given (`at`), when
 /// they ask more than one container or axis or use more than
 /// [`MAX_RESPONSIVE_BREAKPOINTS`] bounds.
-fn plan_queries<Q: ContainerQuerySpec>(
-    queries: &[&Q],
+fn plan_queries(
+    queries: &[Query<'_>],
     at: &'static Location<'static>,
 ) -> Option<(Option<String>, ResponsiveAxis, Vec<f32>)> {
     let first = *queries.first()?;
     let mut breakpoints: Vec<f32> = queries
         .iter()
-        .flat_map(|query| query.interval_bounds())
+        .flat_map(|query| query.intervals.iter().copied())
         .flat_map(|(lo, hi)| [lo, hi])
         .filter(|bound| bound.is_finite())
         .collect();
     breakpoints.compact_sort_by(f32::total_cmp);
     breakpoints.dedup();
-    let why = if queries.iter().any(|query| {
-        query.container_name() != first.container_name() || query.axis() != first.axis()
-    }) {
+    let why = if queries
+        .iter()
+        .any(|query| query.name != first.name || query.axis != first.axis)
+    {
         "ask more than one container or axis"
     } else if breakpoints.len() > MAX_RESPONSIVE_BREAKPOINTS {
         "use more breakpoints than one responsive rule holds"
     } else {
-        return Some((
-            first.container_name().map(str::to_owned),
-            first.axis(),
-            breakpoints,
-        ));
+        return Some((first.name.map(str::to_owned), first.axis, breakpoints));
     };
     nana_diagnostics::fault!(
         nana_diagnostics::framework::runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
@@ -536,19 +550,14 @@ fn plan_queries<Q: ContainerQuerySpec>(
 
 /// Shared `@container` bucket planner used across compiled, layered, and hot
 /// stylesheets.
-fn build_responsive_rule<R, Q>(
+fn build_responsive_rule(
     base: &Arc<LayoutStyle>,
     authored: &Arc<LayoutStyle>,
     inline: Option<&InlineLayer>,
-    applying: &[R],
-    query_of: impl Fn(&R) -> Option<&Q>,
-    apply_rule: impl Fn(&R, &mut LayoutStyle),
+    applying: &[Applying<'_>],
     at: &'static Location<'static>,
-) -> Option<ResponsiveRule>
-where
-    Q: ContainerQuerySpec,
-{
-    let queries: Vec<&Q> = applying.iter().filter_map(&query_of).collect();
+) -> Option<ResponsiveRule> {
+    let queries: Vec<_> = applying.iter().filter_map(|rule| rule.query()).collect();
     let (name, axis, breakpoints) = plan_queries(&queries, at)?;
     let variants: Vec<Option<StyleVariant>> = (0..=breakpoints.len())
         .map(|bucket| {
@@ -558,8 +567,8 @@ where
                 .map_or(f32::NEG_INFINITY, |below| breakpoints[below]);
             let mut styled = (**base).clone();
             for rule in applying {
-                if query_of(rule).is_none_or(|q| q.holds_at_extent(lower)) {
-                    apply_rule(rule, &mut styled);
+                if rule.query().is_none_or(|query| query.holds_at(lower)) {
+                    rule.apply(&mut styled);
                 }
             }
             if let Some(inline) = inline {
@@ -588,7 +597,7 @@ impl StyleSite {
             transitions: &[],
             animations: &[],
             used_pseudos: 0,
-            hot: None,
+            hot: &[],
             composed: Mutex::new(None),
         }
     }
@@ -606,7 +615,7 @@ impl StyleSite {
             transitions,
             animations,
             used_pseudos,
-            hot: None,
+            hot: &[],
             composed: Mutex::new(None),
         }
     }
@@ -627,7 +636,7 @@ impl StyleSite {
         transitions: &'static [SiteTransition],
         animations: &'static [SiteAnimation],
         used_pseudos: u8,
-        hot: Option<HotSiteMeta>,
+        hot: &'static [HotSheetPart],
     ) -> Self {
         Self {
             rules,
@@ -725,14 +734,14 @@ impl StyleSite {
         out
     }
 
-    fn matching_compiled_rules(&self, active: u64, env: Option<&MediaEnv>) -> Vec<&SiteRule> {
+    fn matching_compiled_rules(&self, active: u64, env: Option<&MediaEnv>) -> Vec<Applying<'_>> {
         self.rules
             .iter()
             .enumerate()
             .filter(|(idx, (needs, _, _))| {
                 needs & !active == 0 && self.rule_media_matches(*idx, env)
             })
-            .map(|(_, rule)| rule)
+            .map(|(_, rule)| Applying::Built(rule))
             .collect()
     }
 
@@ -909,15 +918,7 @@ impl StyleSite {
     ) -> Option<ResponsiveRule> {
         let applying = self.matching_compiled_rules(active, env);
         let authored = self.compose_in(composed, base, active, env);
-        build_responsive_rule(
-            base,
-            &authored,
-            None,
-            &applying,
-            |(_, _, query)| *query,
-            |(_, patch, _), layout| patch.apply(layout),
-            at,
-        )
+        build_responsive_rule(base, &authored, None, &applying, at)
     }
 
     #[cfg(test)]
@@ -938,17 +939,16 @@ impl StyleSite {
             .map_or(0, |composed| composed.by_base.len())
     }
 
-    fn hot_rule_matches(meta: HotSiteMeta, active: u64, rule: &HotStyleRule) -> bool {
+    fn hot_rule_matches(part: &HotSheetPart, active: u64, rule: &HotStyleRule) -> bool {
         let active_pseudo = (active >> PSEUDO_BIT_SHIFT) as u8;
         if rule.pseudo & !active_pseudo != 0 {
             return false;
         }
         rule.classes.iter().all(|class| {
-            meta.fixed_names.contains(&class.as_str())
-                || meta
+            part.fixed_names.contains(&class.as_str())
+                || part
                     .conditional_names
                     .iter()
-                    .enumerate()
                     .any(|(bit, name)| *name == class.as_str() && (active & (1u64 << bit)) != 0)
         })
     }
@@ -966,6 +966,9 @@ impl StyleSite {
         let Some(inline) = inline.filter(|inline| !inline.0.is_empty()) else {
             return self.compose_with_media(base, active, env);
         };
+        if inline.is_computed() {
+            return self.compose_computed(base, active, inline, env);
+        }
         let mut guard = self.composed.lock().unwrap_or_else(PoisonError::into_inner);
         let composed = guard.get_or_insert_with(Composed::default);
         let base = composed.canonical(base);
@@ -987,6 +990,9 @@ impl StyleSite {
         let Some(inline) = inline.filter(|inline| !inline.0.is_empty()) else {
             return self.compose_with_media(base, active, env);
         };
+        if inline.is_computed() {
+            return self.compose_computed(base, active, inline, env);
+        }
         let mut guard = self.composed.lock().unwrap_or_else(PoisonError::into_inner);
         let composed = guard.get_or_insert_with(Composed::default);
         let base = composed.canonical(base);
@@ -994,6 +1000,20 @@ impl StyleSite {
         let layout = self.compose_layered_in(composed, &base, active, &inline, env);
         composed.prune();
         layout
+    }
+
+    /// Compose with a layer that reads as it writes: outside the lock,
+    /// because it is the application's code, and not kept.
+    fn compose_computed(
+        &self,
+        base: &Arc<LayoutStyle>,
+        active: u64,
+        inline: &InlineLayer,
+        env: Option<&MediaEnv>,
+    ) -> Arc<LayoutStyle> {
+        let mut layout = (*self.compose_with_media(base, active, env)).clone();
+        inline.apply(&mut layout);
+        Arc::new(layout)
     }
 
     fn compose_layered_in(
@@ -1061,37 +1081,54 @@ impl StyleSite {
         }
         let applying = self.matching_compiled_rules(active, env);
         let authored = self.compose_layered(base, active, Some(inline), env);
-        build_responsive_rule(
-            base,
-            &authored,
-            Some(inline),
-            &applying,
-            |(_, _, query)| *query,
-            |(_, patch, _), layout| patch.apply(layout),
-            at,
-        )
-        .map(Arc::new)
+        build_responsive_rule(base, &authored, Some(inline), &applying, at).map(Arc::new)
+    }
+
+    /// The rules that apply under `active`: the reloaded ones of `sheets`,
+    /// and the built ones of the site's other sheets.
+    fn matching_hot_rules<'a>(
+        &'a self,
+        active: u64,
+        sheets: &'a HotSheets,
+        env: Option<&MediaEnv>,
+    ) -> Vec<Applying<'a>> {
+        let built = self.rules.iter().map(Applying::Built);
+        let mut applying = Vec::new();
+        let mut start = 0;
+        for (part, sheet) in self.hot.iter().zip(sheets) {
+            let mut add = |at: usize, rule: Applying<'a>| {
+                let matches = match rule {
+                    Applying::Built((needs, _, _)) => needs & !active == 0,
+                    Applying::Hot(rule) => Self::hot_rule_matches(part, active, rule),
+                };
+                if matches && self.rule_media_matches(start + at, env) {
+                    applying.push(rule);
+                }
+            };
+            match sheet {
+                Some(sheet) => {
+                    let rules = sheet.rules.iter().map(Applying::Hot);
+                    rules.enumerate().for_each(|(at, rule)| add(at, rule));
+                }
+                None => {
+                    let rules = built.clone().take(part.end).skip(start);
+                    rules.enumerate().for_each(|(at, rule)| add(at, rule));
+                }
+            }
+            start = part.end;
+        }
+        applying
     }
 
     fn compose_hot(
         &self,
         base: &Arc<LayoutStyle>,
-        active: u64,
-        sheet: &HotStyleSheet,
+        applying: &[Applying<'_>],
         inline: Option<&InlineLayer>,
-        env: Option<&MediaEnv>,
     ) -> Arc<LayoutStyle> {
-        let Some(meta) = self.hot else {
-            return self.compose_layered(base, active, inline, env);
-        };
         let mut layout = (**base).clone();
-        for (idx, rule) in sheet.rules.iter().enumerate() {
-            if rule.query.is_none()
-                && Self::hot_rule_matches(meta, active, rule)
-                && self.rule_media_matches(idx, env)
-            {
-                rule.patch.apply(&mut layout);
-            }
+        for rule in applying.iter().filter(|rule| rule.query().is_none()) {
+            rule.apply(&mut layout);
         }
         if let Some(inline) = inline {
             inline.apply(&mut layout);
@@ -1099,38 +1136,20 @@ impl StyleSite {
         Arc::new(layout)
     }
 
-    fn responsive_hot(
+    /// The layout and the responsive rule with the reloaded rules `sheets`.
+    fn hot(
         &self,
         base: &Arc<LayoutStyle>,
         active: u64,
-        sheet: &HotStyleSheet,
+        sheets: &HotSheets,
         inline: Option<&InlineLayer>,
         env: Option<&MediaEnv>,
         at: &'static Location<'static>,
-    ) -> Option<Arc<ResponsiveRule>> {
-        let Some(meta) = self.hot else {
-            return self.responsive_layered(base, active, inline, env, at);
-        };
-        let applying: Vec<&HotStyleRule> = sheet
-            .rules
-            .iter()
-            .enumerate()
-            .filter(|(idx, rule)| {
-                Self::hot_rule_matches(meta, active, rule) && self.rule_media_matches(*idx, env)
-            })
-            .map(|(_, rule)| rule)
-            .collect();
-        let authored = self.compose_hot(base, active, sheet, inline, env);
-        build_responsive_rule(
-            base,
-            &authored,
-            inline,
-            &applying,
-            |rule| rule.query.as_ref(),
-            |rule, layout| rule.patch.apply(layout),
-            at,
-        )
-        .map(Arc::new)
+    ) -> (Arc<LayoutStyle>, Option<Arc<ResponsiveRule>>) {
+        let applying = self.matching_hot_rules(active, sheets, env);
+        let authored = self.compose_hot(base, &applying, inline);
+        let rule = build_responsive_rule(base, &authored, inline, &applying, at);
+        (authored, rule.map(Arc::new))
     }
 }
 
@@ -1147,11 +1166,19 @@ pub struct Sheet {
     /// Compiled `@font-face` declarations attached to this sheet.
     font_faces: Option<fn() -> Vec<FontFaceRule>>,
     hot: Option<HotSheetMeta>,
-    /// `(fixed classes, conditional classes) -> (site, static animations)`.
+    /// The class sets elements were written with whose first sheet this is.
     resolved: Mutex<Vec<Resolved>>,
 }
 
-type Resolved = (Vec<u16>, Vec<u16>, &'static StyleSite, &'static [Implicit]);
+/// What a set of classes comes to, once for all elements that have it.
+struct Resolved {
+    /// The other sheets, in cascade order.
+    more: Vec<&'static Sheet>,
+    fixed: Vec<Class>,
+    conditional: Vec<Class>,
+    site: &'static StyleSite,
+    animate: &'static [Implicit],
+}
 
 /// One rule: the classes its selector needs, its subject pseudo bitmask,
 /// its patch, and the `@container` query of the block it is in (`None` outside one).
@@ -1257,144 +1284,150 @@ impl Sheet {
         self.font_faces.map_or_else(Vec::new, |build| build())
     }
 
-    /// The rules an element with these classes can match, with the bit of
-    /// each conditional class they need, and the winning transition among
-    /// those its fixed classes match.
+    #[cfg(test)]
     fn resolve(
-        &self,
+        &'static self,
         fixed: &[u16],
         conditional: &[u16],
     ) -> (&'static StyleSite, &'static [Implicit]) {
-        let mut resolved = self.resolved.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, _, site, animate)) = resolved
-            .iter()
-            .find(|(f, c, _, _)| f.as_slice() == fixed && c.as_slice() == conditional)
-        {
-            return (site, animate);
-        }
-        let bit = |class: &u16| {
-            conditional
-                .iter()
-                .position(|c| c == class)
-                .map_or(0, |at| 1u64 << at)
+        let classes = |indices: &[u16]| -> Vec<Class> {
+            let class = |index: &u16| Class::new(self, *index);
+            indices.iter().map(class).collect()
+        };
+        resolve(self, &[], &classes(fixed), &classes(conditional))
+    }
+
+    /// Append the rules of this sheet that an element with these classes can
+    /// match, with the bit of each conditional class they need.
+    fn add_to(&'static self, site: &mut SiteParts, fixed: &[Class], conditional: &[Class]) {
+        let is = |class: &Class, index: u16| *class == Class::new(self, index);
+        let has = |index: &u16| {
+            let mut all = fixed.iter().chain(conditional);
+            all.any(|class| is(class, *index))
         };
         let mask_for = |classes: &[u16], pseudo: u8| -> u64 {
-            let class_bits = classes
+            let bits = classes
                 .iter()
-                .filter(|class| !fixed.contains(class))
-                .fold(0u64, |needs, class| needs | bit(class));
-            class_bits | (u64::from(pseudo) << PSEUDO_BIT_SHIFT)
+                .filter(|index| !fixed.iter().any(|class| is(class, **index)))
+                .filter_map(|index| conditional.iter().position(|class| is(class, *index)))
+                .fold(0u64, |needs, bit| needs | (1u64 << bit));
+            bits | (u64::from(pseudo) << PSEUDO_BIT_SHIFT)
         };
-        let mut used_pseudos = 0u8;
-        let mut rules: Vec<SiteRule> = Vec::new();
-        let mut rule_media_vec: Vec<Option<&'static SheetMediaQuery>> = Vec::new();
-        let mut any_media = false;
-        for (rule_idx, rule) in self.rules.iter().enumerate() {
-            if !rule
-                .classes
-                .iter()
-                .all(|class| fixed.contains(class) || conditional.contains(class))
-            {
+        for (at, rule) in self.rules.iter().enumerate() {
+            if !rule.classes.iter().all(has) {
                 continue;
             }
-            used_pseudos |= rule.pseudo;
-            rules.push((mask_for(rule.classes, rule.pseudo), rule.patch, rule.query));
-            let media = self
-                .rule_media
-                .iter()
-                .find(|(idx, _)| *idx == rule_idx)
-                .map(|(_, mq)| *mq);
-            if media.is_some() {
-                any_media = true;
-            }
-            rule_media_vec.push(media);
+            site.used_pseudos |= rule.pseudo;
+            let needs = mask_for(rule.classes, rule.pseudo);
+            site.rules.push((needs, rule.patch, rule.query));
+            let media = self.rule_media.iter().find(|(rule, _)| *rule == at);
+            site.rule_media.push(media.map(|(_, query)| *query));
         }
-        let site_rule_media: &'static [Option<&'static SheetMediaQuery>] = if any_media {
-            Box::leak(rule_media_vec.into_boxed_slice())
-        } else {
-            &[]
-        };
-        let transitions: Vec<SiteTransition> = self
-            .transitions
-            .iter()
-            .filter(|t| {
-                t.classes
-                    .iter()
-                    .all(|class| fixed.contains(class) || conditional.contains(class))
-            })
-            .map(|t| {
-                used_pseudos |= t.pseudo;
-                (mask_for(t.classes, t.pseudo), t.animate)
-            })
-            .collect();
-        let animations: Vec<SiteAnimation> = self
-            .animations
-            .iter()
-            .filter(|a| {
-                a.classes
-                    .iter()
-                    .all(|class| fixed.contains(class) || conditional.contains(class))
-            })
-            .map(|a| {
-                used_pseudos |= a.pseudo;
-                (mask_for(a.classes, a.pseudo), a.animations)
-            })
-            .collect();
-        let has_dynamic_transitions = transitions.iter().any(|(needs, _)| *needs != 0);
-        let static_animate = if !has_dynamic_transitions && animations.is_empty() {
-            self.transitions
-                .iter()
-                .rfind(|t| t.pseudo == 0 && t.classes.iter().all(|class| fixed.contains(class)))
-                .map_or(&[][..], |t| t.animate)
-        } else {
-            &[][..]
-        };
-        let dynamic_transitions: &'static [SiteTransition] =
-            if has_dynamic_transitions || !animations.is_empty() {
-                Box::leak(transitions.into_boxed_slice())
-            } else {
-                &[]
-            };
-        let dynamic_animations: &'static [SiteAnimation] = if animations.is_empty() {
-            &[]
-        } else {
-            Box::leak(animations.into_boxed_slice())
-        };
-        let hot_site = self.hot.map(|meta| {
-            let name_of = |idx: &u16| meta.classes.get(usize::from(*idx)).copied().unwrap_or("");
-            let fixed_names: &'static [&'static str] = Box::leak(
-                fixed
-                    .iter()
-                    .map(name_of)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            );
-            let conditional_names: &'static [&'static str] = Box::leak(
-                conditional
-                    .iter()
-                    .map(name_of)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            );
-            HotSiteMeta {
-                view: meta.view,
-                fixed_names,
-                conditional_names,
+        for rule in self.transitions {
+            if rule.classes.iter().all(has) {
+                site.used_pseudos |= rule.pseudo;
+                let needs = mask_for(rule.classes, rule.pseudo);
+                site.transitions.push((needs, rule.animate));
             }
+        }
+        for rule in self.animations {
+            if rule.classes.iter().all(has) {
+                site.used_pseudos |= rule.pseudo;
+                let needs = mask_for(rule.classes, rule.pseudo);
+                site.animations.push((needs, rule.animations));
+            }
+        }
+        let name = |class: &Class| {
+            let meta = self.hot.filter(|_| std::ptr::eq(class.sheet, self))?;
+            meta.classes.get(usize::from(class.index)).copied()
+        };
+        let conditional = conditional.iter().zip(0u32..);
+        site.hot.push(HotSheetPart {
+            view: self.hot.map(|meta| meta.view),
+            fixed_names: fixed.iter().filter_map(name).collect(),
+            conditional_names: conditional
+                .filter_map(|(class, bit)| Some((bit, name(class)?)))
+                .collect(),
+            end: site.rules.len(),
         });
-        // One per distinct class set an element is written with: bounded
-        // by the program's source, not by how many nodes it builds.
-        let site: &'static StyleSite = Box::leak(Box::new(StyleSite::with_hot(
-            Box::leak(rules.into_boxed_slice()),
-            site_rule_media,
-            dynamic_transitions,
-            dynamic_animations,
-            used_pseudos,
-            hot_site,
-        )));
-        resolved.push((fixed.to_vec(), conditional.to_vec(), site, static_animate));
-        (site, static_animate)
     }
+}
+
+/// A [`StyleSite`] being put together, sheet by sheet.
+#[derive(Default)]
+struct SiteParts {
+    rules: Vec<SiteRule>,
+    rule_media: Vec<Option<&'static SheetMediaQuery>>,
+    transitions: Vec<SiteTransition>,
+    animations: Vec<SiteAnimation>,
+    used_pseudos: u8,
+    hot: Vec<HotSheetPart>,
+}
+
+/// The site and the static animations of an element with these classes, of
+/// `first` and then `more` in cascade order.
+fn resolve(
+    first: &'static Sheet,
+    more: &[&'static Sheet],
+    fixed: &[Class],
+    conditional: &[Class],
+) -> (&'static StyleSite, &'static [Implicit]) {
+    fn leak<T>(items: Vec<T>) -> &'static [T] {
+        match items.is_empty() {
+            true => &[],
+            false => Box::leak(items.into_boxed_slice()),
+        }
+    }
+    let mut resolved = first
+        .resolved
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = resolved.iter().find(|known| {
+        known.fixed == fixed
+            && known.conditional == conditional
+            && known.more.len() == more.len()
+            && known
+                .more
+                .iter()
+                .zip(more)
+                .all(|(a, b)| std::ptr::eq(*a, *b))
+    }) {
+        return (known.site, known.animate);
+    }
+    let mut parts = SiteParts::default();
+    for sheet in std::iter::once(&first).chain(more) {
+        sheet.add_to(&mut parts, fixed, conditional);
+    }
+    if parts.rule_media.iter().all(Option::is_none) {
+        parts.rule_media.clear();
+    }
+    if parts.hot.iter().all(|part| part.view.is_none()) {
+        parts.hot.clear();
+    }
+    // Transitions that always hold need no binding: the last one counts.
+    let mut animate: &'static [Implicit] = &[];
+    if parts.animations.is_empty() && parts.transitions.iter().all(|(needs, _)| *needs == 0) {
+        animate = parts.transitions.last().map_or(&[], |(_, items)| *items);
+        parts.transitions.clear();
+    }
+    // One per distinct class set an element is written with: bounded
+    // by the program's source, not by how many nodes it builds.
+    let site: &'static StyleSite = Box::leak(Box::new(StyleSite::with_hot(
+        leak(parts.rules),
+        leak(parts.rule_media),
+        leak(parts.transitions),
+        leak(parts.animations),
+        parts.used_pseudos,
+        leak(parts.hot),
+    )));
+    resolved.push(Resolved {
+        more: more.to_vec(),
+        fixed: fixed.to_vec(),
+        conditional: conditional.to_vec(),
+        site,
+        animate,
+    });
+    (site, animate)
 }
 
 /// One class of a [`Sheet`], as `stylesheet!` names it: `styles::card`.
@@ -1404,10 +1437,33 @@ pub struct Class {
     index: u16,
 }
 
+impl PartialEq for Class {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && std::ptr::eq(self.sheet, other.sheet)
+    }
+}
+
 impl Class {
     #[doc(hidden)]
     pub const fn new(sheet: &'static Sheet, index: u16) -> Self {
         Self { sheet, index }
+    }
+
+    /// The style and the transitions of an element with this class only.
+    #[track_caller]
+    pub(crate) fn alone(self) -> (Arc<LayoutStyle>, &'static [Implicit]) {
+        let (site, animate) = resolve(self.sheet, &[], &[self], &[]);
+        let base = Arc::new(LayoutStyle::default());
+        let sheets = site.hot.iter().map(|part| {
+            let signal = part.view.and_then(super::hot::hot_styles_signal)?;
+            signal.get_untracked()
+        });
+        let sheets: Vec<_> = sheets.collect();
+        if sheets.iter().any(Option::is_some) {
+            let at = Location::caller();
+            return (site.hot(&base, 0, &sheets, None, None, at).0, animate);
+        }
+        (site.compose(&base, 0), animate)
     }
 }
 
@@ -1469,6 +1525,8 @@ macro_rules! define_inline_override {
         pub(crate) enum InlineOverride {
             Site(&'static StyleSite),
             Patch(&'static StylePatch),
+            /// [`El::css_with`].
+            Computed(ComputedStyle),
             Gap(nana_ui_core::LengthSpec),
             Padding(Option<nana_ui_core::LengthSpec>),
             Margin(Option<nana_ui_core::LengthSpec>),
@@ -1489,6 +1547,7 @@ macro_rules! define_inline_override {
                         }
                     }
                     Self::Patch(patch) => patch.apply(layout),
+                    Self::Computed(write) => write(layout),
                     Self::Gap(gap) => {
                         layout.gap = Some(*gap);
                         layout.row_gap = None;
@@ -1538,6 +1597,7 @@ macro_rules! define_inline_override {
                 match (self, other) {
                     (Self::Site(a), Self::Site(b)) => std::ptr::eq(*a, *b),
                     (Self::Patch(a), Self::Patch(b)) => std::ptr::eq(*a, *b),
+                    (Self::Computed(a), Self::Computed(b)) => Arc::ptr_eq(a, b),
                     (Self::Gap(a), Self::Gap(b)) => a == b,
                     (Self::Padding(a), Self::Padding(b)) => a == b,
                     (Self::Margin(a), Self::Margin(b)) => a == b,
@@ -1554,6 +1614,9 @@ macro_rules! define_inline_override {
 
 with_inline_layout_props!(define_inline_override);
 
+/// What [`El::css_with`] writes, reading what it follows.
+type ComputedStyle = Arc<dyn Fn(&mut LayoutStyle) + Send + Sync>;
+
 /// Ordered Layer 2 overrides attached to an element.
 #[derive(Default, Clone, PartialEq)]
 pub(crate) struct InlineLayer(Vec<InlineOverride>);
@@ -1567,6 +1630,13 @@ impl InlineLayer {
         for item in &self.0 {
             item.apply(layout);
         }
+    }
+
+    /// Whether what it writes changes, so that no composition with it may be
+    /// kept for the next one.
+    fn is_computed(&self) -> bool {
+        let computed = |item: &InlineOverride| matches!(item, InlineOverride::Computed(_));
+        self.0.iter().any(computed)
     }
 
     /// Apply this Layer 2 stack over `base`, preserving `StyleSite` `Arc`
@@ -1585,32 +1655,55 @@ impl InlineLayer {
 /// apply Layer 2 even without `C: StyledComponent` in its generic bound.
 pub(crate) struct InlineStyles<C> {
     pub(crate) layer: InlineLayer,
-    apply: fn(&mut C, InlineLayer),
+    apply: ApplyInline<C>,
 }
 
+type ApplyInline<C> = fn(&mut C, &mut NodeBindings<C>, InlineLayer, &'static Location<'static>);
+
 impl<C> InlineStyles<C> {
-    pub(crate) fn new(apply: fn(&mut C, InlineLayer)) -> Self {
+    pub(crate) fn new(apply: ApplyInline<C>) -> Self {
         Self {
             layer: InlineLayer::default(),
             apply,
         }
     }
 
-    pub(crate) fn apply_direct(self, component: &mut C) {
-        (self.apply)(component, self.layer);
+    pub(crate) fn apply_direct(
+        self,
+        component: &mut C,
+        bindings: &mut NodeBindings<C>,
+        at: &'static Location<'static>,
+    ) {
+        (self.apply)(component, bindings, self.layer, at);
     }
 }
 
-pub(crate) fn apply_inline_only<C: StyledComponent>(component: &mut C, inline: InlineLayer) {
+pub(crate) fn apply_inline_only<C: StyledComponent>(
+    component: &mut C,
+    bindings: &mut NodeBindings<C>,
+    inline: InlineLayer,
+    at: &'static Location<'static>,
+) {
+    if inline.is_computed() {
+        let base = Arc::clone(&component.node_style().layout);
+        bindings.composed_style = Some(composed_binding(
+            move |_| Some((0, inline.apply_over(&base))),
+            at,
+        ));
+        return;
+    }
     let composed = inline.apply_over(&component.node_style().layout);
     component.node_style_mut().layout = composed;
 }
 
 /// The classes [`El::class`] and [`El::class_when`] gave an element.
 pub(crate) struct Classes<C> {
+    /// The stylesheet of the first class, and the others in the order their
+    /// classes came: the cascade's.
     sheet: &'static Sheet,
-    fixed: Vec<u16>,
-    conditional: Vec<(u16, PropSource<bool>)>,
+    more: Vec<&'static Sheet>,
+    fixed: Vec<Class>,
+    conditional: Vec<(Class, PropSource<bool>)>,
     apply: ApplySite<C>,
     at: &'static Location<'static>,
 }
@@ -1627,9 +1720,9 @@ type ApplySite<C> = fn(
 );
 
 impl<C> Classes<C> {
-    /// The stylesheet these classes belong to.
-    pub(crate) fn sheet(&self) -> &'static Sheet {
-        self.sheet
+    /// The stylesheets these classes belong to.
+    pub(crate) fn sheets(&self) -> impl Iterator<Item = &'static Sheet> {
+        std::iter::once(self.sheet).chain(self.more.iter().copied())
     }
 
     /// Write the element's styles into it (Layer 0 -> Layer 1 -> Layer 2), and
@@ -1642,8 +1735,8 @@ impl<C> Classes<C> {
         media_env: MediaEnv,
         media_signals: &mut Vec<Signal<MediaEnv>>,
     ) -> &'static [Implicit] {
-        let indices: Vec<u16> = self.conditional.iter().map(|(class, _)| *class).collect();
-        let (site, animate) = self.sheet.resolve(&self.fixed, &indices);
+        let conditional: Vec<Class> = self.conditional.iter().map(|(class, _)| *class).collect();
+        let (site, animate) = resolve(self.sheet, &self.more, &self.fixed, &conditional);
         let sources = self
             .conditional
             .into_iter()
@@ -1789,9 +1882,12 @@ fn apply_site<C: StyledComponent + ComponentView>(
     let queried = site.has_queries();
     let has_media = site.has_media();
     let used_pseudos = site.used_pseudos();
-    let hot_styles = site
+    let hot_signals: Vec<_> = site
         .hot
-        .and_then(|meta| super::hot::hot_styles_signal(meta.view));
+        .iter()
+        .map(|part| part.view.and_then(super::hot::hot_styles_signal))
+        .collect();
+    let reloads = hot_signals.iter().any(Option::is_some);
     let motion_mask = if site.has_dynamic_motion() {
         let active_mask = Arc::new(AtomicU64::new(0));
         let mask_clone = Arc::clone(&active_mask);
@@ -1805,7 +1901,8 @@ fn apply_site<C: StyledComponent + ComponentView>(
     } else {
         None
     };
-    if conditions.is_empty() && used_pseudos == 0 && hot_styles.is_none() && !has_media {
+    let computed = inline.as_ref().is_some_and(InlineLayer::is_computed);
+    if conditions.is_empty() && used_pseudos == 0 && !reloads && !has_media && !computed {
         if queried {
             bindings.responsive = Some(ResponsiveBinding::new(site.responsive_layered(
                 base,
@@ -1834,17 +1931,21 @@ fn apply_site<C: StyledComponent + ComponentView>(
         None
     };
     let base = site.shared_base(base);
-    let inline = inline.map(|inline| site.shared_inline(inline));
+    let inline = inline.map(|inline| match computed {
+        true => Arc::new(inline),
+        false => site.shared_inline(inline),
+    });
     // The binding computes the active classes and pseudo bits once per run, for both.
-    let pending = (queried || hot_styles.is_some()).then(|| {
+    let pending = (queried || reloads).then(|| {
         let binding = ResponsiveBinding::default();
         let pending = Arc::clone(&binding.pending);
         bindings.responsive = Some(binding);
         pending
     });
-    // Without `@media` or a hot sheet, base and inline layer are fixed, so
-    // the layout and the responsive rule follow from the mask alone.
-    let by_mask = media_signal.is_none() && hot_styles.is_none();
+    // Without `@media`, a hot sheet or a computed style, base and inline
+    // layer are fixed, so the layout and the responsive rule follow from the
+    // mask alone.
+    let by_mask = media_signal.is_none() && !reloads && !computed;
     let composed = move |last: Option<u64>| {
         let mut active = conditions
             .iter()
@@ -1863,41 +1964,43 @@ fn apply_site<C: StyledComponent + ComponentView>(
             return None;
         }
         let env = media_signal.map(|sig| sig.get());
-        let layout = if let Some(hot_sheet) = hot_styles.and_then(|sig| sig.get()) {
-            if let Some(pending) = &pending {
-                let rule = site.responsive_hot(
-                    &base,
-                    active,
-                    &hot_sheet,
-                    inline.as_deref(),
-                    env.as_ref(),
-                    at,
-                );
-                *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
-            }
-            site.compose_hot(&base, active, &hot_sheet, inline.as_deref(), env.as_ref())
+        let hot_sheets: Vec<_> = hot_signals
+            .iter()
+            .map(|signal| signal.and_then(|signal| signal.get()))
+            .collect();
+        let (layout, rule) = if hot_sheets.iter().any(Option::is_some) {
+            let inline = inline.as_deref();
+            site.hot(&base, active, &hot_sheets, inline, env.as_ref(), at)
         } else {
-            if let Some(pending) = &pending {
-                let rule = if queried {
-                    site.responsive_layered(&base, active, inline.as_deref(), env.as_ref(), at)
-                } else {
-                    None
-                };
-                *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
-            }
-            site.compose_layered_arc(&base, active, inline.as_ref(), env.as_ref())
+            let rule = if queried {
+                site.responsive_layered(&base, active, inline.as_deref(), env.as_ref(), at)
+            } else {
+                None
+            };
+            let layout = site.compose_layered_arc(&base, active, inline.as_ref(), env.as_ref());
+            (layout, rule)
         };
+        if let Some(pending) = &pending {
+            *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(rule);
+        }
         Some((active, layout))
     };
-    bindings.composed_style = Some(DynBinding {
+    bindings.composed_style = Some(composed_binding(composed, at));
+}
+
+fn composed_binding<C: StyledComponent>(
+    f: impl FnMut(Option<u64>) -> Option<(u64, Arc<LayoutStyle>)> + Send + 'static,
+    at: &'static Location<'static>,
+) -> DynBinding<C> {
+    DynBinding {
         prop: Box::new(ComposedStyleProp {
-            f: composed,
+            f,
             last: None,
             pending: None,
         }),
         field: <ComposedLayout as FieldWrite<C, Arc<LayoutStyle>>>::FIELD,
         site: at,
-    });
+    }
 }
 
 /// The responsive rule an element's compiled `@container` rules give it,
@@ -1996,16 +2099,18 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
     /// widget(card).class(styles::card).class_when(styles::done, done)
     /// ```
     ///
-    /// Every class of one element comes from one sheet. Its rules apply
-    /// over the layout the element was built with, in the sheet's cascade
-    /// order; a `transition` on its fixed classes animates what bindings
-    /// change.
+    /// The rules apply over the layout the element was built with, in the
+    /// sheet's cascade order; a `transition` on its fixed classes animates
+    /// what bindings change. Classes may come from several sheets: a sheet
+    /// whose first class came later wins, as a stylesheet that comes later
+    /// in a page does.
     #[track_caller]
     pub fn class(self, class: Class) -> Self {
         self.class_at(class, Location::caller())
     }
 
-    /// `class` while `condition` holds (Vue's `:class="{ done: … }"`).
+    /// `class` while `condition` holds (Vue's `:class="{ done: … }"`). Given
+    /// more than once, a class applies while any of its conditions holds.
     #[track_caller]
     pub fn class_when(self, class: Class, condition: impl IntoProp<bool>) -> Self {
         self.class_when_at(class, condition.into_source(), Location::caller())
@@ -2028,7 +2133,7 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
     }
 
     fn class_at(self, class: Class, at: &'static Location<'static>) -> Self {
-        self.with_classes(class, at, |classes, index| classes.fixed.push(index))
+        self.with_classes(class, at, |classes| classes.fixed.push(class))
     }
 
     fn class_when_at(
@@ -2037,9 +2142,20 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
         condition: PropSource<bool>,
         at: &'static Location<'static>,
     ) -> Self {
-        self.with_classes(class, at, move |classes, index| {
-            if classes.conditional.len() < MAX_CONDITIONAL_CLASSES {
-                classes.conditional.push((index, condition));
+        self.with_classes(class, at, move |classes| {
+            let mut known = classes.conditional.iter_mut();
+            if let Some((_, before)) = known.find(|(known, _)| *known == class) {
+                let first = std::mem::replace(before, PropSource::Const(false));
+                // Both are read, so that both are watched.
+                *before = PropSource::Dyn(Box::new(move || first.get() | condition.get()));
+            } else if classes.conditional.len() < MAX_CONDITIONAL_CLASSES {
+                classes.conditional.push((class, condition));
+            } else {
+                nana_diagnostics::fault!(
+                    nana_diagnostics::framework::runtime::VIEW_CONDITIONAL_CLASS_DROPPED,
+                    limit = MAX_CONDITIONAL_CLASSES as u64;
+                    "a conditional class given at {at} never applies"
+                );
             }
         })
     }
@@ -2048,20 +2164,23 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
         mut self,
         class: Class,
         at: &'static Location<'static>,
-        add: impl FnOnce(&mut Classes<C>, u16),
+        add: impl FnOnce(&mut Classes<C>),
     ) -> Self {
         let classes = self.classes_mut().get_or_insert_with(|| Classes {
             sheet: class.sheet,
+            more: Vec::new(),
             fixed: Vec::new(),
             conditional: Vec::new(),
             apply: apply_site::<C>,
             at,
         });
-        assert!(
-            std::ptr::eq(classes.sheet, class.sheet),
-            "an element's classes come from one stylesheet"
-        );
-        add(classes, class.index);
+        if !classes
+            .sheets()
+            .any(|known| std::ptr::eq(known, class.sheet))
+        {
+            classes.more.push(class.sheet);
+        }
+        add(classes);
         self
     }
 
@@ -2112,6 +2231,25 @@ impl<C: StyledComponent + ComponentView, K> El<C, K> {
     #[track_caller]
     pub fn css(self, style: InlineStyle) -> Self {
         self.css_at(style, Location::caller())
+    }
+
+    /// An inline style worked out at run time (Vue's `:style`): `write` runs
+    /// again when something it read changes, each time over the element's
+    /// style without it, so a field it leaves alone keeps what the classes
+    /// and [`Self::css`] give it.
+    ///
+    /// ```ignore
+    /// row(()).class(styles::bar).css_with(move |layout| {
+    ///     layout.width = Some(LengthSpec::Percent(progress.get()));
+    /// })
+    /// ```
+    ///
+    /// Layer 2 like [`Self::css`], in the order they are given. `write` may
+    /// run more than once per change and should do nothing else. To bind one
+    /// field, `.width(..)` and its like cost less.
+    pub fn css_with(mut self, write: impl Fn(&mut LayoutStyle) + Send + Sync + 'static) -> Self {
+        self.push_inline_override(InlineOverride::Computed(Arc::new(write)));
+        self
     }
 
     fn css_at(mut self, style: InlineStyle, _at: &'static Location<'static>) -> Self {
@@ -3512,7 +3650,7 @@ mod site_tests {
             &[],
             &[(0, &ITEMS_PLAY), (1, &ITEMS_PAUSE), (2, &ITEMS_CLEAR)],
             0,
-            None,
+            &[],
         );
 
         let playing = SITE.animations_for(0);
@@ -3573,6 +3711,7 @@ mod site_tests {
         };
 
         let _ = apply_hot_styles("HotResponsiveMediaUnit", 0x55aa, hot_sheet.clone());
+        let hot_sheets = [Some(Arc::new(hot_sheet))];
         let base = Arc::new(LayoutStyle::default());
         let light_env = MediaEnv {
             color_scheme: nana_ui_core::MediaColorScheme::Light,
@@ -3583,14 +3722,76 @@ mod site_tests {
             ..MediaEnv::default()
         };
         assert!(
-            site.responsive_hot(&base, 0, &hot_sheet, None, Some(&light_env), here())
+            site.hot(&base, 0, &hot_sheets, None, Some(&light_env), here())
+                .1
                 .is_none(),
             "@media dark rule should not produce a responsive bucket in light mode"
         );
         let rule = site
-            .responsive_hot(&base, 0, &hot_sheet, None, Some(&dark_env), here())
+            .hot(&base, 0, &hot_sheets, None, Some(&dark_env), here())
+            .1
             .expect("@media dark rule should produce a responsive bucket in dark mode");
         assert_eq!(rule.bucket_for(200.0), 0);
         assert!(rule.variant(0).is_some());
+    }
+
+    /// A component's root has its own classes and those its parent gives:
+    /// the later sheet wins, each class name is its sheet's, and a reload of
+    /// one leaves the other's rules.
+    #[test]
+    fn classes_of_several_sheets_cascade_in_the_order_given() {
+        use nana_ui_core::HotStylePatch;
+        static OWN: StylePatch = StylePatch::new(|layout| {
+            layout.width = Some(LengthSpec::Px(10.0));
+            layout.height = Some(LengthSpec::Px(10.0));
+        });
+        static GIVEN: StylePatch = StylePatch::new(|layout| {
+            layout.width = Some(LengthSpec::Px(20.0));
+        });
+        const fn rule(classes: &'static [u16], patch: &'static StylePatch) -> SheetRule {
+            SheetRule {
+                classes,
+                pseudo: 0,
+                patch,
+                query: None,
+            }
+        }
+        static OWN_RULES: [SheetRule; 1] = [rule(&[0], &OWN)];
+        static GIVEN_RULES: [SheetRule; 1] = [rule(&[0], &GIVEN)];
+        static A: Sheet = Sheet::with_hot(&OWN_RULES, &[], &[], "SeveralA", &["box"]);
+        static B: Sheet = Sheet::with_hot(&GIVEN_RULES, &[], &[], "SeveralB", &["box"]);
+        let (own, given) = (Class::new(&A, 0), Class::new(&B, 0));
+        let size = |layout: Arc<LayoutStyle>| {
+            let px = |length: &Option<LengthSpec>| match length {
+                Some(LengthSpec::Px(px)) => *px,
+                _ => 0.0,
+            };
+            (px(&layout.width), px(&layout.height))
+        };
+        let base = Arc::new(LayoutStyle::default());
+
+        let (site, _) = resolve(&A, &[&B], &[own], &[given]);
+        assert_eq!(size(site.compose(&base, 0)), (10.0, 10.0));
+        assert_eq!(size(site.compose(&base, 1)), (20.0, 10.0));
+        assert!(std::ptr::eq(site, resolve(&A, &[&B], &[own], &[given]).0));
+        let (other, _) = resolve(&B, &[&A], &[given, own], &[]);
+        assert_eq!(size(other.compose(&base, 0)), (10.0, 10.0));
+
+        let reloaded = HotStyleSheet {
+            rules: vec![HotStyleRule {
+                classes: vec!["box".into()],
+                pseudo: 0,
+                patch: HotStylePatch::from_ops(vec![nana_ui_core::StyleOp::Height(Some(
+                    LengthSpec::Px(64.0),
+                ))]),
+                query: None,
+            }],
+        };
+        let only = |sheets: [Option<HotStyleSheet>; 2]| {
+            let sheets = sheets.map(|sheet| sheet.map(Arc::new));
+            size(site.hot(&base, 1, &sheets, None, None, here()).0)
+        };
+        assert_eq!(only([Some(reloaded.clone()), None]), (20.0, 64.0));
+        assert_eq!(only([None, Some(reloaded)]), (10.0, 64.0));
     }
 }

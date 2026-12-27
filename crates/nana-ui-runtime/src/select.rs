@@ -949,6 +949,7 @@ impl crate::WidgetVisual for SelectVisual {
                 parent: Some(listbox),
                 children: Vec::new(),
                 role: crate::AccessibilityRole::ListBoxOption,
+                secure: false,
                 label: Some(
                     option
                         .accessible_name
@@ -1003,6 +1004,7 @@ impl crate::WidgetVisual for SelectVisual {
             parent: Some(field.id),
             children: rows.iter().map(|row| row.id).collect(),
             role: crate::AccessibilityRole::ListBox,
+            secure: false,
             label: field.label.clone(),
             value: None,
             description: None,

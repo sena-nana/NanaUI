@@ -48,7 +48,8 @@ flowchart LR
   存储用的 `KeyModifiers`。公开的键盘事件只有这一份。`FileDrag(FileDragInput)`
   是从窗口外拖入的文件（悬停、放下、取消）。由路由交给登记的放置目标，发出 `FileDropEvent` 与携带外部只读引用 `DataTransfer`（`text/uri-list`，不自动读取文件内容）的 `DragDropEvent`。
   `RoutedInput::pointer_hit` 是它所在或落下的目标。程序想在整个窗口接收文件。就在
-  `input_event` 里读 `FileDragKind::Drop` 的路径。
+  `input_event` 里读 `FileDragKind::Drop` 的路径。`DataDrag(DataDragInput)` 是从窗口外拖入的其他内容
+  （HTML、PNG、链接、文字）。同样由路由交给列出其格式的目标，以 `DropKind::Data` 的 `DragDropEvent` 到达。
 - **内部类型化拖拽（`DragSource` -> `DropTarget`）**：节点通过 `AppContext::set_drag_source` / `El::drag_source`
   声明内部拖拽源（支持 `DropKind::Custom` 与 `DropEffects` 的 `Copy` / `Move` / `Link`），通过
   `set_drop_target` / `El::drop_target` 声明接受的 `DropKind`、`DataFormat` 与动作集。拖拽超过阈值后由
@@ -109,7 +110,8 @@ flowchart LR
   桌面原生宿主（`nana-window::NativeClipboard`）在 macOS（`NSPasteboard`）、Windows（Win32 Clipboard / `CF_HTML` /
   `CF_HDROP`）与 Linux（Wayland `wl-paste`/`wl-copy` 或 X11 `xclip`；无后端时显式返回 `Unsupported`）上映射多格式与延迟读取，
   整个进程只打开一次。Windows 上剪贴板只有位图（`CF_DIB`、`CF_DIBV5` 或 `CF_BITMAP`，如 Print Screen）而没有 `PNG` 格式时，
-  读取会把未压缩的 24/32 位位图转成 `image/png` 与 `image/rgba8` 条目。在复制/剪切/粘贴快捷键在按键链中原来的位置同步发生：应用
+  读取会把未压缩的 24/32 位位图转成 `image/png` 与 `image/rgba8` 条目。写入的 `text/uri-list` 里有本机文件时，
+  同时写出 `CF_HDROP` 和值为复制的 `Preferred DropEffect`，资源管理器可以直接粘贴；网址只留在 `text/uri-list`。在复制/剪切/粘贴快捷键在按键链中原来的位置同步发生：应用
   的按键策略（`on_key`）和终端先看到按键。宿主不等待忙碌的后端。返回 `HostServiceError::Busy`。
   剪贴板拒绝写入时。剪切不删除文本。
   `clipboard_change_count()` 回答剪贴板的变更序号：任何进程的每次写入都让它前进，读取不变。
@@ -280,7 +282,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 - 顺序：所有窗口共用一条队列，按宿主收到的先后应用，不按窗口分组。
 - 窗口已关闭：消息照样交给 `update`，`window_id()` 仍是原窗口，但它不再有文档（`ApplicationState` 的 `windows` 里没有它）、`window_tag()` 为 `None`、`window()` 的操作返回 `WindowClosed`。宿主不丢弃它，因为「运行已结束」一类消息改的常是共享状态；也不改由别的窗口代收。只关心本窗口界面的消息，应用查不到窗口时忽略即可。
 - 消息之后的 `bind_window` 也只在发出它的窗口下一次 present 后运行；窗口已关闭则不运行。
-- 不属于某个窗口的钩子（`wake`、`notification_event`、`launch_requested`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
+- 不属于某个窗口的钩子（`wake`、`notification_event`、`launch_requested`、`quit_requested`、`web_surface_event`、`startup_changed`）用 id 最小的打开窗口的上下文，`initialize` 返回的消息属于主窗口。由这些上下文发出的消息也归那个窗口。要让别的窗口处理，用它自己的上下文发；要让所有窗口知道，在一次 `update` 里改共享状态并遍历 `windows`。
 - 窗口身份就是 `WindowId`。服务分配的 id 不重复；自选 id 并重开同一 id 的程序，会在新窗口收到旧窗口晚到的消息。
 
 `ApplicationState` 透传下列钩子。`RuntimeApplication<State>` 原样转给 `RuntimeProgram`，所以透明叠加窗口、需要合成器路径的应用不必再手写一层 `RuntimeProgram`：
@@ -296,6 +298,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `animation_frame(&mut self, id, frame, windows, cx)` | `animation_frame`：宿主已把这一帧的采样写进 `id` 的文档，应用读 `frame.events` 里结束或取消的动画 |
 | `next_wakeup(&self)` / `wake(&mut self, now, windows, cx)` | `next_wakeup` / `wake` |
 | `close_requested(&mut self, id, windows, cx)` | `window_event` 的 `CloseRequested`。默认回 `WindowCommand::Close(id)`；回答里不带它，窗口就留着（先确认、收到托盘），决定后再从 `update` 关 |
+| `handles_quit(&self)` / `quit_requested(&mut self, reason, windows, cx)` / `quit_reply(&self)` | `handles_quit` / `quit_requested` / `quit_reply`：系统要应用退出时先问程序，见[系统请求退出](/reference/window#系统请求退出) |
 
 富文本：`nana_ui::runtime::rich` 是值的词汇（`RichText`、`RichSpanStyle`、`RichTextStroke`、`RichTextShadow`、Style Model 的 `PaintColor`）。`RichTextView` 组件或 `MutationQueue::set_rich_text(id, rich)` 把它挂到文本节点上，按改到的层定价：塑形层重新排版，绘制层只重绘，`effect` 不碰文本。见 [RichTextView](/components/rich-text-view) 与 [文本引擎](/reference/text-engine#富文本-span)。编辑用 [RichTextEditor](/components/rich-text-editor)：工具栏调 `RichTextEditor::edit(&mut cx, entity, RichEditCommand)`（或 `RichTextEditor::bind(&mut cx, entity)`），文档经 `RichTextEditorEvent::Changed` 交回应用。逐字特效和打字机揭示用 `MutationQueue::set_glyph_presentation(node, effects, reveal)`（或 `RichTextView::presentation(...)`），只是呈现，不做文本工作，只在播放期间请求帧。
 

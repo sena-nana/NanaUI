@@ -245,6 +245,7 @@ pub(super) struct PendingStartup<Message> {
     /// Kept once made: a fallback attempt shows its splash with it too.
     splash_ready: Option<nana_window::SplashRenderer>,
     attempt: Option<Attempt>,
+    quit: super::quit::QuitFlow,
 }
 
 /// What [`PendingStartup::show_splash`] did.
@@ -274,6 +275,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
             mut options,
             entry,
         } = loading;
+        let quit = super::quit::QuitFlow::observe(&proxy);
         // First: the splash's renderer is made while the window, the surface
         // and the device request are, and the event thread never waits for it.
         let splash_renderer =
@@ -308,6 +310,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
             splash_renderer,
             splash_ready: None,
             attempt: None,
+            quit,
         };
         pending.start(event_loop)?;
         Ok(pending)
@@ -685,6 +688,7 @@ impl<Message: Send + 'static> PendingStartup<Message> {
             },
         )
         .map(|mut ready| {
+            ready.quit = self.quit;
             if let Some(launches) = self.options.launches {
                 ready.receive_launches(launches);
             }

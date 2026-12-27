@@ -28,12 +28,13 @@ use std::sync::Arc;
 
 use crate::{Attr, AttrName, AttrValue, Element, Node};
 use nana_ui_core::{
-    AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationIteration,
+    AnimDirective, AnimatableProperty, AnimationDirection, AnimationFillMode, AnimationIteration,
     AnimationPlayState, ColorFilter, Easing, FontFaceRule, HotSheetAxis, HotSheetQuery,
     HotStylePatch, HotStyleRule, HotStyleSheet, LengthSpec, MAX_CONDITIONAL_CLASSES,
     MediaCondition, MediaQuery, MediaQueryList, MediaType, MotionCurve, MotionValueKind,
     PSEUDO_ACTIVE, PSEUDO_FOCUS, PSEUDO_FOCUS_VISIBLE, PSEUDO_HOVER, PSEUDO_SELECTED, PaintColor,
-    ScrollbarSkin, SizedTransform, StepJump, StyleOp, motion::is_font_variation_settings,
+    PaintTransform, ScrollbarSkin, SizedTransform, StepJump, StyleOp,
+    motion::is_font_variation_settings,
 };
 use nana_ui_css::{
     CascadeKey, Combinator, CompileContext, CompiledAnimation, CompiledTransition, ComplexSelector,
@@ -129,8 +130,62 @@ pub struct CompiledHotStyles {
 /// Result of compiling `stylesheet! { mod name; ... }`.
 pub struct CompiledStylesheet {
     pub tokens: TokenStream,
+    /// The classes `tokens` has a constant for.
+    pub classes: Vec<String>,
     pub warnings: Vec<StyleWarning>,
     pub errors: Vec<StyleWarning>,
+}
+
+/// A stylesheet as data, for a development build that applies it while it
+/// runs: what [`compile_stylesheet`] writes as code.
+pub struct StylesheetData {
+    pub rules: HotStyleSheet,
+    /// In cascade order.
+    pub transitions: Vec<TransitionData>,
+    /// In cascade order.
+    pub animations: Vec<AnimationData>,
+    /// What only a build can apply: the runtime takes these as functions.
+    pub needs_build: Vec<&'static str>,
+    pub warnings: Vec<StyleWarning>,
+    pub errors: Vec<StyleWarning>,
+}
+
+/// One rule's `transition`.
+#[derive(Debug)]
+pub struct TransitionData {
+    pub classes: Vec<String>,
+    pub pseudo: u8,
+    pub items: Vec<TransitionItem>,
+}
+
+/// One rule's `animation`.
+#[derive(Debug)]
+pub struct AnimationData {
+    pub classes: Vec<String>,
+    pub pseudo: u8,
+    pub items: Vec<AnimDirective<AnimationTrack>>,
+}
+
+/// One property of one `@keyframes` rule, as an `animation` plays it.
+#[derive(Debug)]
+pub struct AnimationTrack {
+    pub name: String,
+    pub property: AnimatableProperty,
+    /// Offset, value, and the easing to the next stop.
+    pub stops: Vec<(f32, StopValue, Option<Easing>)>,
+    pub duration_ms: f32,
+    pub delay_ms: f32,
+    pub curve: MotionCurve,
+    pub iterations: AnimationIteration,
+    pub direction: AnimationDirection,
+    pub fill_mode: AnimationFillMode,
+    pub play_state: AnimationPlayState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StopValue {
+    Scalar(f32),
+    Transform(PaintTransform),
 }
 
 /// Result of compiling `css! { ... }`.
@@ -161,12 +216,13 @@ struct Rule {
     is_scrollbar_pseudo: bool,
 }
 
+/// One property a `transition` animates.
 #[derive(Clone, Debug)]
-struct TransitionItem {
-    property: AnimatableProperty,
-    duration_ms: f32,
-    delay_ms: f32,
-    easing: Easing,
+pub struct TransitionItem {
+    pub property: AnimatableProperty,
+    pub duration_ms: f32,
+    pub delay_ms: f32,
+    pub easing: Easing,
 }
 
 #[derive(Clone)]
@@ -3156,6 +3212,86 @@ pub fn compile_stylesheet(
     };
     CompiledStylesheet {
         tokens,
+        classes,
+        warnings: sheet.warnings,
+        errors: sheet.errors,
+    }
+}
+
+/// What [`compile_stylesheet`] compiles, as data instead of code.
+pub fn stylesheet_data(css: &str) -> StylesheetData {
+    let mut sheet = parse_sheet(css, false, BTreeSet::new());
+    sheet.transitions.sort_by_key(|rule| rule.rank);
+    sheet.animations.sort_by_key(|rule| rule.rank);
+    let mut needs_build = BTreeSet::new();
+    if !sheet.media_queries.is_empty() {
+        needs_build.insert("`@media`");
+    }
+    if !sheet.font_faces.is_empty() {
+        needs_build.insert("`@font-face`");
+    }
+    let rules = build_hot_style_sheet(&sheet);
+    let transitions = sheet.transitions.into_iter().map(|rule| TransitionData {
+        classes: rule.classes,
+        pseudo: rule.pseudo,
+        items: rule.items,
+    });
+    let mut animations = Vec::with_capacity(sheet.animations.len());
+    for rule in sheet.animations {
+        let mut items = Vec::with_capacity(rule.items.len());
+        for item in rule.items {
+            items.push(match item {
+                CompiledAnimItem::PlayState(state) => AnimDirective::PlayState(state),
+                CompiledAnimItem::Clear => AnimDirective::Clear,
+                CompiledAnimItem::Track(track) => {
+                    let mut stops = Vec::with_capacity(track.stops.len());
+                    for stop in track.stops {
+                        let value = match stop.value {
+                            CompiledKfValue::Scalar(value) => StopValue::Scalar(value),
+                            CompiledKfValue::Transform(value) if value.relative.is_zero() => {
+                                StopValue::Transform(value.px)
+                            }
+                            CompiledKfValue::Transform(_) => {
+                                needs_build.insert("a relative `transform` in `@keyframes`");
+                                continue;
+                            }
+                            CompiledKfValue::Color(_) => {
+                                needs_build.insert("a colour in `@keyframes`");
+                                continue;
+                            }
+                            CompiledKfValue::Filter(_) => {
+                                needs_build.insert("a `filter` in `@keyframes`");
+                                continue;
+                            }
+                        };
+                        stops.push((stop.offset, value, stop.easing));
+                    }
+                    AnimDirective::Track(AnimationTrack {
+                        name: track.name,
+                        property: track.property,
+                        stops,
+                        duration_ms: track.duration_ms,
+                        delay_ms: track.delay_ms,
+                        curve: track.curve,
+                        iterations: track.iterations,
+                        direction: track.direction,
+                        fill_mode: track.fill_mode,
+                        play_state: track.play_state,
+                    })
+                }
+            });
+        }
+        animations.push(AnimationData {
+            classes: rule.classes,
+            pseudo: rule.pseudo,
+            items,
+        });
+    }
+    StylesheetData {
+        rules,
+        transitions: transitions.collect(),
+        animations,
+        needs_build: needs_build.into_iter().collect(),
         warnings: sheet.warnings,
         errors: sheet.errors,
     }
@@ -3204,6 +3340,35 @@ pub fn compile_inline(declarations: &str, runtime: &TokenStream) -> CompiledInli
         warnings,
         errors,
     }
+}
+
+/// `property: value` as Rust statements on `__nana_layout: &mut LayoutStyle`,
+/// with the runtime's `view::__patch` named `__nana_patch`: for a generator
+/// that puts values known at run time into them. `Err` says why there are
+/// none.
+pub fn compile_declaration(property: &str, value: &str) -> Result<String, String> {
+    let ops = declared_ops(property, value)?;
+    Ok(emit_patch_stmts(&ops, "__nana_patch", false))
+}
+
+/// [`compile_declaration`] as data, for development tools.
+pub fn declaration_patch(property: &str, value: &str) -> Result<HotStylePatch, String> {
+    declared_ops(property, value).map(HotStylePatch::from_ops)
+}
+
+fn declared_ops(property: &str, value: &str) -> Result<Vec<StyleOp>, String> {
+    if value.contains([';', '{', '}']) {
+        return Err(format!("invalid `{property}` value"));
+    }
+    let text = format!("{property}: {value}");
+    let compiled = compile_inline_css(&text, &VarScope::new(), &CompileContext::default());
+    if let Some(found) = compiled.diags.into_iter().next() {
+        return Err(found.message);
+    }
+    if compiled.ops.is_empty() {
+        return Err(format!("`{property}` takes effect in a stylesheet only"));
+    }
+    Ok(compiled.ops)
 }
 
 /// Emit a test verification function that exercises every single `StyleOp`

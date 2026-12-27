@@ -107,6 +107,7 @@ mod tests {
                 .filter_map(StableNodeId::new)
                 .collect(),
             role: AccessibilityRole::Generic,
+            secure: false,
             label: None,
             value: None,
             description: None,

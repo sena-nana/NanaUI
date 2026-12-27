@@ -71,7 +71,7 @@ flowchart LR
 - **构建期 CSS：** `nana-ui-css` 在 `view!`、`css!`、`stylesheet!` 与 `.vue` 构建期运行并编译为 Style Model 补丁；运行时 crate 零 CSS 解析。只有 [`nana-ui-template`](crates/nana-ui-template) 会在运行中的应用里解析 CSS，它装载插件或用户提供的、不含代码的 `.vue` 文件。
 - **宿主所有权边界：** 应用持有 `Window`、`Surface`、`GpuContext` 与 `FrameContext`；普通控件永远拿不到原生句柄（`nana-window` 隔离材质、客户区 chrome 与屏幕吸色）。
 
-应用作者心智模型见 [运行原理](https://sena-nana.github.io/NanaUI/zh/architecture/)，36 个 crate 的分类、依赖层级与端到端数据流见 [模块](https://sena-nana.github.io/NanaUI/zh/learn/)。
+应用作者心智模型见 [运行原理](https://sena-nana.github.io/NanaUI/zh/architecture/)，39 个 crate 的分类、依赖层级与端到端数据流见 [模块](https://sena-nana.github.io/NanaUI/zh/learn/)。
 
 ## 功能
 
@@ -339,10 +339,10 @@ cargo build --profile dist
 
 ## 项目结构
 
-应用通常只直接依赖 `nana-ui`。`crates/` 下全部 36 个 crate（35 个工作区成员 + 独立的 `nana-icons-tabler`）以及内建 `third_party/wgpu` fork 详见 [架构合同](https://sena-nana.github.io/NanaUI/zh/reference/architecture) 与 [模块与分层](https://sena-nana.github.io/NanaUI/zh/learn/modules-and-layers)。
+应用通常只直接依赖 `nana-ui`。`crates/` 下全部 39 个 crate（38 个工作区成员 + 独立的 `nana-icons-tabler`）以及内建 `third_party/wgpu` fork 详见 [架构合同](https://sena-nana.github.io/NanaUI/zh/reference/architecture) 与 [模块与分层](https://sena-nana.github.io/NanaUI/zh/learn/modules-and-layers)。
 
 <details>
-<summary><b>按架构分层查看全部 36 个 crate</b></summary>
+<summary><b>按架构分层查看全部 39 个 crate</b></summary>
 <br>
 
 | 分层 | Crate | 说明 |
@@ -370,6 +370,9 @@ cargo build --profile dist
 | 引擎与平台 | [`nana-diagnostics`](crates/nana-diagnostics) | 帧路径零 I/O 结构化诊断与 `.nlog` 记录器 |
 | 作者工具链 | [`nana-ui-sfc`](crates/nana-ui-sfc) | `.vue` 单文件组件编译器（Rust 脚本） |
 | 作者工具链 | [`nana-ui-template`](crates/nana-ui-template) | 运行时装载不含代码的 `.vue` 模板，能用什么由宿主决定 |
+| 作者工具链 | [`nana-ui-script`](crates/nana-ui-script) | 原型：`.vue` 里的 TypeScript 脚本，由 QuickJS 执行 |
+| 作者工具链 | [`nana-ui-script-build`](crates/nana-ui-script-build) | 原型：为这些脚本在构建期生成控件绑定和字节码 |
+| 作者工具链 | [`nana-ui-script-engine`](crates/nana-ui-script-engine) | 原型：前两者共用的 JS 引擎 |
 | 作者工具链 | [`nana-ui-view-macros`](crates/nana-ui-view-macros) | `view!`、`css!` 与 `stylesheet!` 过程宏 |
 | 作者工具链 | [`nana-ui-view-codegen`](crates/nana-ui-view-codegen) | 共享模板代码生成器（内部） |
 | 作者工具链 | [`nana-ui-view-schema`](crates/nana-ui-view-schema) | 内置控件单一描述表（内部） |

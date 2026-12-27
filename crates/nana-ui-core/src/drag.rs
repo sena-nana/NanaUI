@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use crate::data_transfer::{DataFormat, DataTransfer};
 
-/// Platform file-drag phase. Hosts map window hover/drop/cancel onto this.
+/// Phase of a platform drag, of files or of data. Hosts map window
+/// hover/drop/cancel onto this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileDragKind {
     Hover,
@@ -45,6 +46,10 @@ pub enum DragCancelReason {
 pub enum DropKind {
     /// Paths from the platform's file drag.
     Files,
+    /// Content dragged in from another application that is not files: the
+    /// markup, image bytes, links and text a browser offers for a picture. The
+    /// formats are in the drag's [`DataTransfer`].
+    Data,
     /// An application-defined payload, named by the application.
     Custom(Arc<str>),
 }

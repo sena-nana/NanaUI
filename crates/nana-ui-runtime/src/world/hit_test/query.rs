@@ -31,6 +31,9 @@ impl HitIndex {
     /// way ([`Self::raised`]), so that the hits have to be ranked by paint
     /// order.
     ///
+    /// With `tips`, the entries only a tooltip looks for ([`HitEntry::tip`])
+    /// are hits too.
+    ///
     /// Once stopped, and while the index holds raised entries, the walk looks
     /// on for one that paints over what it left, hit testing nothing: what
     /// opens a stacking context keeps the levels under it, so it is not
@@ -43,6 +46,7 @@ impl HitIndex {
         &self,
         x: f32,
         y: f32,
+        tips: bool,
         emit: &mut impl FnMut(StableNodeId) -> bool,
     ) -> bool {
         // A query `emit` starts from inside this one walks its own buffers.
@@ -65,7 +69,7 @@ impl HitIndex {
                 next,
                 end: roots,
             };
-            self.walk_hits(root, x, y, emit, scratch, &mut walk);
+            self.walk_hits(root, x, y, tips, emit, scratch, &mut walk);
             if walk.ended {
                 break;
             }
@@ -81,6 +85,7 @@ impl HitIndex {
         root: Siblings,
         x: f32,
         y: f32,
+        tips: bool,
         emit: &mut impl FnMut(StableNodeId) -> bool,
         scratch: &mut HitVisitScratch,
         walk: &mut Walk,
@@ -143,7 +148,7 @@ impl HitIndex {
             }
             let node = &self.entries[&done.id].entry;
             if !walk.stopped
-                && node.hittable
+                && (node.hittable || (tips && node.tip))
                 && transformed_contains(node.layout, node.transform, node.persp, done.x, done.y)
                 && painter_accepts(
                     node,

@@ -1764,6 +1764,7 @@ fn reconcile_ids(
 static DOCK_SPLIT_DRAG_OPS: ActiveDragOps = ActiveDragOps {
     pre_gesture: false,
     cancel_on_touch_scroll: false,
+    cancel_on_escape: false,
     update: |cx, doc, _, ptr, x, y, _| Dock::update_split_resize(cx, doc, ptr, x, y),
     end: |cx, doc, _, ptr, _, _, _, cancel| Dock::end_split_resize(cx, doc, ptr, cancel),
 };
@@ -1771,6 +1772,7 @@ static DOCK_SPLIT_DRAG_OPS: ActiveDragOps = ActiveDragOps {
 static DOCK_ITEM_DRAG_OPS: ActiveDragOps = ActiveDragOps {
     pre_gesture: false,
     cancel_on_touch_scroll: false,
+    cancel_on_escape: false,
     update: |cx, doc, _, ptr, x, y, _| Dock::update_item_drag(cx, doc, ptr, x, y),
     end: |cx, doc, _, ptr, x, y, _, cancel| Dock::end_item_drag(cx, doc, ptr, x, y, cancel),
 };

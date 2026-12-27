@@ -3441,6 +3441,34 @@ fn scroll_into_view_reports_a_missing_target() {
     ));
 }
 
+/// Of a node that layout has not seen yet, once it has.
+#[test]
+fn revealing_a_node_scrolls_whatever_it_is_in_and_waits_for_its_layout() {
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let scroll = overflowing_scroll_view(
+        &mut context,
+        document,
+        nana_ui_core::ScrollbarVisibility::Always,
+    );
+    let mut style = NodeStyle::default();
+    Arc::make_mut(&mut style.layout).height = Some(LengthSpec::Px(40.0));
+    let added = Text::new("Row 5").style(style);
+    let added = context.create_component(document, added).unwrap();
+    context.append_child(scroll, added).unwrap();
+    let rows = context.world.node(scroll.id).unwrap().children;
+    let at = |context: &AppContext| context.world.scroll_offset(scroll.id).unwrap().y;
+    context.reveal_node(rows[5]).unwrap();
+    assert_eq!(at(&context), 0.0);
+    let viewport = crate::LayoutViewport::new(200.0, 120.0);
+    context.layout_document(document, viewport).unwrap();
+    assert_eq!(at(&context), 120.0);
+    context.reveal_node(rows[0]).unwrap();
+    assert_eq!(at(&context), 0.0);
+    context.reveal_node(rows[1]).unwrap();
+    assert_eq!(at(&context), 0.0, "it shows already");
+}
+
 #[test]
 fn assemble_confirm_dialog_builds_both_actions_and_routes_confirm_intent() {
     let mut context = AppContext::new();
@@ -3699,6 +3727,99 @@ fn file_drag_resolves_hover_and_drop_onto_the_registered_target() {
         FileDropEvent::Hovered { effect, .. } if *effect == DropEffect::Copy
     ));
     assert!(matches!(&log[1], FileDropEvent::Dropped { .. }));
+}
+
+/// A data drag reaches a target by the formats it lists, never one that only
+/// takes files, and says nothing in file events.
+#[test]
+fn data_drag_drops_its_content_onto_a_target_listing_one_of_its_formats() {
+    use std::sync::{Arc, Mutex};
+
+    use nana_ui_core::{
+        DataFormat, DataTransfer, DropAccepts, DropKind, FileDragKind, TransferOrigin,
+    };
+    use nana_ui_input::{DataDragInput, InputPayload};
+
+    use crate::{DragDropEvent, FileDropEvent};
+
+    let mut context = AppContext::new();
+    let document = DocumentId::new(1).unwrap();
+    let mut panel_style = NodeStyle::default();
+    {
+        let layout = Arc::make_mut(&mut panel_style.layout);
+        layout.width = Some(LengthSpec::Px(200.0));
+        layout.height = Some(LengthSpec::Px(100.0));
+    }
+    let panel = context
+        .create_component(document, Stack::column(0.0).style(panel_style))
+        .unwrap();
+    context
+        .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
+        .unwrap();
+    context
+        .set_drop_target(panel, DropAccepts::files())
+        .unwrap();
+
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&heard);
+    context
+        .on(panel, move |_, event: &DragDropEvent, _| {
+            log.lock().unwrap().push(match event {
+                DragDropEvent::Entered { kind, .. } => format!("entered {kind:?}"),
+                DragDropEvent::Moved { .. } => "moved".into(),
+                DragDropEvent::Left { .. } => "left".into(),
+                DragDropEvent::Dropped {
+                    transfer,
+                    modifiers,
+                    ..
+                } => format!(
+                    "dropped {} {}",
+                    transfer.read_html().unwrap().unwrap(),
+                    modifiers.shift
+                ),
+            });
+        })
+        .unwrap();
+    context
+        .on(panel, move |_, event: &FileDropEvent, _| {
+            panic!("no file was dragged: {event:?}");
+        })
+        .unwrap();
+
+    let mut input = crate::HeadlessInput::bind(&mut context, document);
+    let mut content = DataTransfer::new(TransferOrigin::External);
+    content.set_html("<img>").unwrap();
+    let route = |input: &mut crate::HeadlessInput, context: &mut AppContext, kind| {
+        let payload = InputPayload::DataDrag(DataDragInput {
+            kind,
+            transfer: content.clone(),
+            position: Some((20.0, 20.0)),
+            modifiers: nana_ui_input::InputModifiers::default().with_shift(),
+        });
+        assert!(payload.allocation_bytes() >= "<img>".len());
+        input.route(context, payload).unwrap().handled
+    };
+
+    assert!(!route(&mut input, &mut context, FileDragKind::Hover));
+    assert!(context.drop_hover_accepts().is_none());
+
+    let accepts = DropAccepts::new([DropKind::Files, DropKind::Data])
+        .with_formats([DataFormat::TextHtml, DataFormat::ImagePng]);
+    context.set_drop_target(panel, accepts.clone()).unwrap();
+    assert!(route(&mut input, &mut context, FileDragKind::Hover));
+    assert_eq!(context.drop_hover_accepts(), Some(&accepts));
+    route(&mut input, &mut context, FileDragKind::Hover);
+    // Losing the window ends the hover as it does for files.
+    input
+        .route(&mut context, InputPayload::Focus { focused: false })
+        .unwrap();
+    assert!(context.drop_hover().is_none());
+    assert!(route(&mut input, &mut context, FileDragKind::Drop));
+
+    assert_eq!(
+        *heard.lock().unwrap(),
+        ["entered Data", "moved", "left", "dropped <img> true"]
+    );
 }
 
 #[test]

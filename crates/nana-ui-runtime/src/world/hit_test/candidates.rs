@@ -391,6 +391,7 @@ impl UiWorld {
         index: &HitIndex,
         x: f32,
         y: f32,
+        tips: bool,
         emit: &mut impl FnMut(StableNodeId) -> bool,
     ) -> bool {
         for slot in (0..index.roots.len()).rev() {
@@ -407,7 +408,7 @@ impl UiWorld {
             } else {
                 base
             };
-            if self.visit_presentation_hits(index, id, base, false, None, false, x, y, emit) {
+            if self.visit_presentation_hits(index, id, base, false, None, false, x, y, tips, emit) {
                 return true;
             }
         }
@@ -424,6 +425,7 @@ impl UiWorld {
         parent_backface_hidden: bool,
         x: f32,
         y: f32,
+        tips: bool,
         emit: &mut impl FnMut(StableNodeId) -> bool,
     ) -> bool {
         let Some(indexed) = index.entries.get(&id) else {
@@ -538,6 +540,7 @@ impl UiWorld {
                     self_backface_hidden,
                     x,
                     y,
+                    tips,
                     emit,
                 ) {
                     return true;
@@ -547,7 +550,7 @@ impl UiWorld {
         if !emitted_menu && emit(id) {
             return true;
         }
-        if node.hittable
+        if (node.hittable || (tips && node.tip))
             && !self_backface_hidden
             && transformed_contains(node.layout, own.0, own.1, x, y)
             && painter_accepts(node, node.layout, own.0, own.1, x, y)
@@ -559,11 +562,26 @@ impl UiWorld {
 
     /// Every hit at `(x, y)`, topmost first.
     pub fn hit_test_candidates(&self, document: DocumentId, x: f32, y: f32) -> Vec<StableNodeId> {
+        self.count_hit_query();
+        self.ranked_candidates(document, x, y, false)
+    }
+
+    fn count_hit_query(&self) {
         self.hit_index
             .hit_test_queries
             .set(self.hit_index.hit_test_queries.get() + 1);
+    }
+
+    fn ranked_candidates(
+        &self,
+        document: DocumentId,
+        x: f32,
+        y: f32,
+        tips: bool,
+    ) -> Vec<StableNodeId> {
         let mut candidates = Vec::new();
-        let Some((forest, ranked)) = self.collect_hit_candidates(document, x, y, &mut candidates)
+        let Some((forest, ranked)) =
+            self.collect_hit_candidates(document, x, y, tips, &mut candidates)
         else {
             return candidates;
         };
@@ -586,18 +604,19 @@ impl UiWorld {
         document: DocumentId,
         x: f32,
         y: f32,
+        tips: bool,
         candidates: &mut Vec<StableNodeId>,
     ) -> Option<(&HitIndex, bool)> {
         candidates.clear();
         let forest = self.hit_index.hit_test_index.get(&document)?;
         let mut ranked = if self.has_compositor_transform_overlay_for(document) {
-            self.visit_presentation_roots(forest, x, y, &mut |id| {
+            self.visit_presentation_roots(forest, x, y, tips, &mut |id| {
                 candidates.push(id);
                 false
             });
             true
         } else {
-            forest.visit_roots(x, y, &mut |id| {
+            forest.visit_roots(x, y, tips, &mut |id| {
                 candidates.push(id);
                 false
             })
@@ -662,9 +681,35 @@ impl UiWorld {
     /// discard the full candidate list. Only where a box there paints out of
     /// tree order are the candidates ranked.
     pub fn hit_test(&self, document: DocumentId, x: f32, y: f32) -> Option<StableNodeId> {
-        self.hit_index
-            .hit_test_queries
-            .set(self.hit_index.hit_test_queries.get() + 1);
+        self.count_hit_query();
+        self.topmost_hit(document, x, y, false)
+    }
+
+    /// The box at `(x, y)` that takes no pointer but tells something of its
+    /// own accord ([`Self::tells_tip`]), when nothing that takes the
+    /// pointer or tells of its own lies over it. For a tooltip alone: who
+    /// gets a press, a wheel, a drag or the cursor is [`Self::hit_test`]'s
+    /// to say. A document where no such box has text to tell is not searched.
+    pub(crate) fn tip_test(&self, document: DocumentId, x: f32, y: f32) -> Option<StableNodeId> {
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        if !index
+            .tips
+            .any_told(self.layout_generation(), |id| !self.tip_text(id).is_empty())
+        {
+            return None;
+        }
+        self.count_hit_query();
+        self.topmost_hit(document, x, y, true)
+            .filter(|id| index.entries.get(id).is_some_and(|hit| hit.entry.tip))
+    }
+
+    fn topmost_hit(
+        &self,
+        document: DocumentId,
+        x: f32,
+        y: f32,
+        tips: bool,
+    ) -> Option<StableNodeId> {
         if self.motion.closing_surfaces_count != 0
             || self
                 .hit_index
@@ -675,27 +720,27 @@ impl UiWorld {
                 })
             || self.hanging_surfaces_at(document, x, y).next().is_some()
         {
-            return self.topmost_candidate(document, x, y);
+            return self.topmost_candidate(document, x, y, tips);
         }
         let forest = self.hit_index.hit_test_index.get(&document)?;
         let mut found = None;
         let misplaced = if self.has_compositor_transform_overlay_for(document) {
             // That walk does not look for misplaced boxes.
             !forest.raised.is_empty() || {
-                self.visit_presentation_roots(forest, x, y, &mut |id| {
+                self.visit_presentation_roots(forest, x, y, tips, &mut |id| {
                     found = Some(id);
                     true
                 });
                 false
             }
         } else {
-            forest.visit_roots(x, y, &mut |id| {
+            forest.visit_roots(x, y, tips, &mut |id| {
                 found = Some(id);
                 true
             })
         };
         if misplaced {
-            return self.topmost_candidate(document, x, y);
+            return self.topmost_candidate(document, x, y, tips);
         }
         found
     }
@@ -799,10 +844,19 @@ impl UiWorld {
     /// sorting them: the highest paint key wins, the earliest visited on a
     /// tie (the stable sort's first). Reuses the world's scratch, so a pointer
     /// moving inside a scroll viewport allocates nothing once warm.
-    fn topmost_candidate(&self, document: DocumentId, x: f32, y: f32) -> Option<StableNodeId> {
+    fn topmost_candidate(
+        &self,
+        document: DocumentId,
+        x: f32,
+        y: f32,
+        tips: bool,
+    ) -> Option<StableNodeId> {
         let Ok(mut scratch) = self.hit_index.hit_scratch.try_borrow_mut() else {
             // Only a hit query made from inside another one lands here.
-            return self.hit_test_candidates(document, x, y).into_iter().next();
+            return self
+                .ranked_candidates(document, x, y, tips)
+                .into_iter()
+                .next();
         };
         let HitScratch {
             candidates,
@@ -810,7 +864,7 @@ impl UiWorld {
             current,
             facts,
         } = &mut *scratch;
-        let (forest, ranked) = self.collect_hit_candidates(document, x, y, candidates)?;
+        let (forest, ranked) = self.collect_hit_candidates(document, x, y, tips, candidates)?;
         if !ranked {
             return candidates.first().copied();
         }

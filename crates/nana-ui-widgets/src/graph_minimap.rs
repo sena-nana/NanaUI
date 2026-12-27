@@ -380,6 +380,7 @@ static GRAPH_MINIMAP_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: false,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: false,
         update: |cx, doc, _, ptr, x, y, _| GraphMinimap::update_pointer(cx, doc, ptr, x, y),
         end: |cx, doc, _, ptr, _, _, _, cancel| GraphMinimap::end_pointer(cx, doc, ptr, cancel),
     };
