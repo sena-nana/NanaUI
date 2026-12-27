@@ -318,6 +318,7 @@ static CURVE_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: false,
         cancel_on_touch_scroll: false,
+        cancel_on_escape: true,
         update: |cx, doc, _, ptr, x, y, _| CurveField::update_drag_at(cx, doc, ptr, x, y),
         end: |cx, doc, _, ptr, _, _, _, cancel| CurveField::end_drag(cx, doc, ptr, cancel),
     };

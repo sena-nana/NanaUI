@@ -516,6 +516,40 @@ impl AppContext {
         Ok(handled)
     }
 
+    /// Cancels every drag in `document` that Escape cancels
+    /// ([`ActiveDragOps::cancel_on_escape`](super::hooks::ActiveDragOps::cancel_on_escape)),
+    /// and forgets its press so the release that follows activates nothing.
+    /// `false` when none was held.
+    pub(crate) fn cancel_drags_on_escape(
+        &mut self,
+        document: DocumentId,
+    ) -> Result<bool, FrameworkError> {
+        let mut cancelled = false;
+        while let Some(idx) = self
+            .input
+            .active_drags
+            .iter()
+            .position(|drag| drag.document == document && drag.ops.cancel_on_escape)
+        {
+            let drag = self.input.active_drags.remove(idx);
+            let ended = (drag.ops.end)(
+                self,
+                document,
+                drag.node,
+                drag.pointer_id,
+                0.0,
+                0.0,
+                Duration::ZERO,
+                true,
+            )?;
+            if ended {
+                self.release_pointer(document, drag.pointer_id);
+                cancelled = true;
+            }
+        }
+        Ok(cancelled)
+    }
+
     pub(crate) fn cancel_touch_scroll_drags(
         &mut self,
         document: DocumentId,

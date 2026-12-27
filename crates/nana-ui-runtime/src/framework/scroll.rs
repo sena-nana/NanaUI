@@ -9,6 +9,7 @@ const MAX_WHEEL_REDIRECTS: usize = 16;
 static SCROLLBAR_DRAG_OPS: crate::framework::ActiveDragOps = crate::framework::ActiveDragOps {
     pre_gesture: false,
     cancel_on_touch_scroll: false,
+    cancel_on_escape: false,
     update: |cx, doc, _, ptr, x, y, _| cx.update_scrollbar_drag(doc, ptr, x, y),
     end: |cx, doc, _, ptr, _, _, _, cancel| cx.end_scrollbar_drag(doc, ptr, cancel),
 };

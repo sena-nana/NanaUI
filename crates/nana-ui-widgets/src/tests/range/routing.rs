@@ -166,6 +166,102 @@ fn a_pointer_drag_on_a_range_commits_once_on_release() {
     assert_eq!(context.world().pointer_capture(document, 1), None);
 }
 
+/// Escape ends a live drag the way a cancelled pointer does, and only that:
+/// the rest of the gesture does nothing, and the next Escape is free for
+/// whatever encloses the slider.
+#[test]
+fn escape_ends_a_range_drag_at_the_value_it_started_from() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let range = context
+        .create_component(
+            document,
+            RangeField::new(0.25, 0.0, 1.0, 0.25).value_thumb(true),
+        )
+        .unwrap();
+    let mut layout = MutationQueue::new();
+    layout.write_layout(
+        range.stable_id(),
+        LayoutBox {
+            x: 10.0,
+            y: 10.0,
+            width: 300.0,
+            height: 32.0,
+        },
+    );
+    context.commit_mutations(layout).unwrap();
+    context.rebuild_hit_test(document);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&seen);
+    context
+        .on(range, move |_, event: &nana_ui_runtime::RangeInput, _| {
+            observed.lock().unwrap().push(("input", event.value));
+        })
+        .unwrap();
+    let observed = Arc::clone(&seen);
+    context
+        .on(range, move |_, event: &nana_ui_runtime::RangeChanged, _| {
+            observed.lock().unwrap().push(("changed", event.value));
+        })
+        .unwrap();
+    let observed = Arc::clone(&seen);
+    context
+        .on(
+            range,
+            move |_, event: &nana_ui_runtime::RangeDragging, _| {
+                observed
+                    .lock()
+                    .unwrap()
+                    .push(("dragging", f64::from(u8::from(event.dragging))));
+            },
+        )
+        .unwrap();
+    let track = RangeField::geometry(context.world(), range.stable_id())
+        .expect("range geometry expected")
+        .track;
+    let at = |fraction: f32| track.x + track.width * fraction;
+    let escape = Gesture::from(KeyFixture {
+        pressed: true,
+        key: "Escape".into(),
+        text: None,
+        code: "Escape".into(),
+        repeat: false,
+        modifiers: InputModifiers::default(),
+    });
+    let mut adapter = TestInput::default();
+    for (phase, fraction) in [(PointerPhase::Down, 0.75), (PointerPhase::Move, 1.0)] {
+        adapter
+            .dispatch(&mut context, document, &pointer(phase, at(fraction), 20.0))
+            .unwrap();
+    }
+    assert_eq!(context.read(range, |range| range.value).unwrap(), 1.0);
+    seen.lock().unwrap().clear();
+
+    let first = adapter.dispatch(&mut context, document, &escape).unwrap();
+    assert!(first.prevent_default, "the drag takes the first Escape");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [("input", 0.25), ("dragging", 0.0)],
+        "a preview goes back, nothing is committed"
+    );
+    assert_eq!(context.world().pointer_capture(document, 1), None);
+
+    for (phase, fraction) in [(PointerPhase::Move, 0.5), (PointerPhase::Up, 0.25)] {
+        adapter
+            .dispatch(&mut context, document, &pointer(phase, at(fraction), 20.0))
+            .unwrap();
+    }
+    assert_eq!(context.read(range, |range| range.value).unwrap(), 0.25);
+    assert!(!context.read(range, |range| range.editing).unwrap());
+    assert_eq!(seen.lock().unwrap().len(), 2);
+
+    let second = adapter.dispatch(&mut context, document, &escape).unwrap();
+    assert!(
+        !second.prevent_default,
+        "the next Escape is not the slider's"
+    );
+}
+
 /// A mouse is one pointer for all its buttons: the middle button going down
 /// and up during a left drag neither ends the drag nor commits it.
 #[test]

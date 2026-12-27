@@ -870,7 +870,7 @@ impl AppContext {
         if !stroke.is_text() && self.editor_composing(document) {
             return Ok(CONSUMED);
         }
-        // A list drag holding the pointer takes the first Escape press: the
+        // A drag holding the pointer takes the first Escape press: the
         // gesture is the innermost thing the key can cancel.
         if pressed
             && key == "Escape"
@@ -880,6 +880,7 @@ impl AppContext {
             && !modifiers.meta
             && (self.cancel_internal_drag_on_escape(document)?
                 || self.cancel_focused_text_selection_drag(document)
+                || self.cancel_drags_on_escape(document)?
                 || self.dispatch_pre_barrier_escape(document)?)
         {
             return Ok(CONSUMED);

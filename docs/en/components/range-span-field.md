@@ -76,7 +76,7 @@ Pressing on a capsule and moving no more than a short distance before releasing 
 
 ## Visible values and commits
 
-`RangeSpanInput { low, high }` is every visible value, including the preview during a drag. `RangeSpanChanged { low, high }` is a commit: the pointer released with a thumb moved, a keyboard step, an accessibility increment, decrement or set value, or `set_range_span` / `set_range_span_thumb`. A canceled drag does not commit and restores the pair from before the press. Drag start and end have their own `RangeSpanDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeInput` / `RangeChanged` / `RangeDragging` on [RangeField](/components/range-field).
+`RangeSpanInput { low, high }` is every visible value, including the preview during a drag. `RangeSpanChanged { low, high }` is a commit: the pointer released with a thumb moved, a keyboard step, an accessibility increment, decrement or set value, or `set_range_span` / `set_range_span_thumb`. Pressing Escape during a drag, or the system canceling the pointer, commits nothing and restores the pair from before the press; that Escape reaches neither overlays nor the application. Drag start and end have their own `RangeSpanDragging { dragging }`; keyboard and accessibility steps do not count as dragging. The three correspond one to one with `RangeInput` / `RangeChanged` / `RangeDragging` on [RangeField](/components/range-field).
 
 ## Pointer
 

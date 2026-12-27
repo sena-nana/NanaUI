@@ -76,7 +76,7 @@ Arc::make_mut(&mut field.style.layout).height = Some(LengthSpec::Px(180.0));
 
 ## 可见取值和提交
 
-`RangeSpanInput { low, high }` 是每一次可见取值，含拖拽中的预览。`RangeSpanChanged { low, high }` 是提交：指针抬起且有滑块动了、键盘步进、无障碍的增减或设值，或 `set_range_span` / `set_range_span_thumb`。取消的拖拽不提交，并恢复按下前的一对值。拖动起止另有 `RangeSpanDragging { dragging }`，键盘和无障碍步进不算拖动。三者与 [RangeField](/components/range-field) 的 `RangeInput` / `RangeChanged` / `RangeDragging` 一一对应。
+`RangeSpanInput { low, high }` 是每一次可见取值，含拖拽中的预览。`RangeSpanChanged { low, high }` 是提交：指针抬起且有滑块动了、键盘步进、无障碍的增减或设值，或 `set_range_span` / `set_range_span_thumb`。拖拽中按 Escape，或指针被系统取消，不提交，并恢复按下前的一对值；这一次 Escape 不会传给浮层或应用。拖动起止另有 `RangeSpanDragging { dragging }`，键盘和无障碍步进不算拖动。三者与 [RangeField](/components/range-field) 的 `RangeInput` / `RangeChanged` / `RangeDragging` 一一对应。
 
 ## 指针
 

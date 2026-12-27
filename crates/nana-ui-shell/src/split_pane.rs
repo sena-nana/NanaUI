@@ -338,6 +338,7 @@ pub(crate) fn split_direction(axis: SplitAxis) -> FlexDirection {
 static SPLIT_PANE_DRAG_OPS: ActiveDragOps = ActiveDragOps {
     pre_gesture: false,
     cancel_on_touch_scroll: false,
+    cancel_on_escape: false,
     update: |cx, doc, _, ptr, x, y, _| SplitPane::update_resize(cx, doc, ptr, x, y),
     end: |cx, doc, _, ptr, _, _, _, cancel| SplitPane::end_resize(cx, doc, ptr, cancel),
 };

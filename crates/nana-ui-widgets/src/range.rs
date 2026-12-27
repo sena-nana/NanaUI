@@ -658,6 +658,7 @@ static RANGE_DRAG_OPS: nana_ui_runtime::__framework::ActiveDragOps =
     nana_ui_runtime::__framework::ActiveDragOps {
         pre_gesture: false,
         cancel_on_touch_scroll: true,
+        cancel_on_escape: true,
         update: |cx, doc, _, ptr, x, y, _| {
             let alt = nana_ui_runtime::__framework::cx_pointer_modifiers(cx, doc, ptr).alt;
             RangeField::update_drag_at(cx, doc, ptr, x, y, alt)

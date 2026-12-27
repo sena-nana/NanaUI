@@ -41,7 +41,7 @@ slider(0.0, 100.0, 1.0).label("音量").model(volume)
 
 ## 可见取值和提交
 
-`RangeInput` 是每一次可见取值，含拖拽中的预览，适合实时预览。`RangeChanged` 是提交：指针抬起且值变了、键盘步进、无障碍 `SetValue`、`set_range_value`，或读数滑块的键入与恢复默认。取消的拖拽不提交。键盘和无障碍的每一步都是提交。
+`RangeInput` 是每一次可见取值，含拖拽中的预览，适合实时预览。`RangeChanged` 是提交：指针抬起且值变了、键盘步进、无障碍 `SetValue`、`set_range_value`，或读数滑块的键入与恢复默认。拖拽中按 Escape，或指针被系统取消，拖拽就此结束：回到按下前的值，补发一次 `RangeInput`，不提交，松手也不再有动作。这一次 Escape 不会传给浮层或应用。键盘和无障碍的每一步都是提交。
 
 ## 监听
 

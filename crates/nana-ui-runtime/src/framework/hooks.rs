@@ -32,6 +32,9 @@ pub type NearHit =
 pub struct ActiveDragOps {
     pub pre_gesture: bool,
     pub cancel_on_touch_scroll: bool,
+    /// Escape cancels this drag before anything else hears the key, and the
+    /// rest of the gesture does nothing.
+    pub cancel_on_escape: bool,
     pub update: fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, Duration) -> Handled,
     pub end:
         fn(&mut AppContext, DocumentId, StableNodeId, u64, f32, f32, Duration, bool) -> Handled,
