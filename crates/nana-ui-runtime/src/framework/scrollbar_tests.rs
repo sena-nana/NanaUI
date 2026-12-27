@@ -353,3 +353,31 @@ fn a_recipe_colour_reaches_the_thumb() {
         .as_rgba_array();
     assert_eq!(bar(&context, scroll).unwrap().thumb_background, danger);
 }
+
+/// A view as high as its content has nothing to scroll, whatever the sum of
+/// fractional line heights rounds to, so even a resident bar stays away.
+#[test]
+fn a_view_that_fits_its_fractional_rows_shows_no_bar() {
+    for (count, height, gap) in [(6, 14.769232, 4.0), (7, 13.538462, 2.0), (9, 16.1, 0.3)] {
+        let mut context = AppContext::new();
+        let view = ScrollView::new(ScrollAxes::Vertical)
+            .scrollbars(ScrollbarVisibility::Always)
+            .with_layout(|layout| layout.width = Some(LengthSpec::Px(200.0)));
+        let scroll = context.create_component(document(), view).unwrap();
+        let column = context
+            .create_component(document(), crate::Stack::column(gap))
+            .unwrap();
+        context.append_child(scroll, column).unwrap();
+        for _ in 0..count {
+            let line = context
+                .create_component(
+                    document(),
+                    crate::Stack::column(0.0).height(LengthSpec::Px(height)),
+                )
+                .unwrap();
+            context.append_child(column, line).unwrap();
+        }
+        lay_out(&mut context);
+        assert_eq!(bar(&context, scroll), None, "{count} rows of {height}");
+    }
+}

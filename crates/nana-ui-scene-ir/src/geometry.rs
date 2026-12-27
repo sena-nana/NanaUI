@@ -122,21 +122,31 @@ pub struct ScrollMetrics {
 }
 
 impl ScrollMetrics {
+    /// How far fractional box sizes, added up in one order for a scrollport
+    /// and in another for its content, may differ without anything overflowing.
+    pub const ROUNDING: f32 = 0.01;
+
     /// The scrolling area (CSSOM View) of a scrollport `viewport` whose
     /// descendant boxes span `content` (`[left, top, right, bottom]`, in the
     /// same space; an empty span has `left > right`). Each axis is the
     /// scrollport stretched to the content overflowing past its end edge and
     /// nothing past its start edge — the left / top, or the right / bottom
     /// where `far_start` says the axis starts there. Content on the start
-    /// side is unreachable, as in CSS.
+    /// side is unreachable, as in CSS. Content past the end edge by no more
+    /// than [`Self::ROUNDING`] fits.
     pub fn scrolling_area(viewport: LayoutBox, content: [f32; 4], far_start: [bool; 2]) -> Self {
         let axis = |start: f32, length: f32, low: f32, high: f32, far: bool| {
-            if far {
-                let extent = length.max(start + length - low);
-                (extent, length - extent)
+            let reach = if far {
+                start + length - low
             } else {
-                (length.max(high - start).max(0.0), 0.0)
-            }
+                high - start
+            };
+            let extent = if reach > length + Self::ROUNDING {
+                reach
+            } else {
+                length.max(0.0)
+            };
+            (extent, if far { length - extent } else { 0.0 })
         };
         let (content_width, origin_x) = axis(
             viewport.x,

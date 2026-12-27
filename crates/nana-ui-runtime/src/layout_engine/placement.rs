@@ -2163,7 +2163,9 @@ fn place_node_body<'a>(
         output,
         scope,
     )?;
-    if effective_reserve > 0.0 && children.content_bottom > size.height {
+    if effective_reserve > 0.0
+        && children.content_bottom > size.height + crate::ScrollMetrics::ROUNDING
+    {
         let reserved_width = (content.width - effective_reserve).max(0.0);
         if (reserved_width - layout_content.width).abs() > 0.01 {
             nodes.scratch.give_descend(children.descend);
