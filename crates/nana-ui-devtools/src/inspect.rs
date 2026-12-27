@@ -488,6 +488,12 @@ fn format_opt_motion_value(value: Option<MotionValue>) -> String {
             "matrix({:.2},{:.2},{:.2},{:.2},{:.2},{:.2})",
             transform.a, transform.b, transform.c, transform.d, transform.e, transform.f
         ),
+        // Its lengths have no size here, so they show as written.
+        Some(MotionValue::SizedTransform(sized)) => format!(
+            "{} + {:?}",
+            format_opt_motion_value(Some(MotionValue::Transform(sized.px))),
+            sized.relative
+        ),
         Some(MotionValue::Filter(filter)) => {
             format!("filter(blur={:.2},op={:.2})", filter.0[6], filter.0[5])
         }
@@ -555,9 +561,17 @@ mod tests {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
 
-    use nana_ui_core::LengthSpec;
+    use nana_ui_core::{LengthSpec, SizedTransform};
     use nana_ui_runtime::view::widget;
     use nana_ui_runtime::{LayoutViewport, MeasureTextShaper, Stack};
+
+    #[test]
+    fn a_transform_with_relative_lengths_shows_them() {
+        let half_back = SizedTransform::translate_percent(-50.0, 0.0);
+        let shown = format_opt_motion_value(Some(MotionValue::SizedTransform(half_back)));
+        assert!(shown.starts_with("matrix(1.00,0.00,0.00,1.00,0.00,0.00) + "));
+        assert!(shown.contains("ew: -0.5"), "{shown}");
+    }
 
     thread_local! {
         static COUNTING: Cell<bool> = const { Cell::new(false) };
