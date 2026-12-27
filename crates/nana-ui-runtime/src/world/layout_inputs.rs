@@ -742,6 +742,15 @@ impl UiWorld {
         (overlay.trigger_content != Some(id)).then_some(overlay)
     }
 
+    /// The menus of `document` whose surface hangs off their trigger now.
+    pub(crate) fn open_triggered_menus(
+        &self,
+        document: DocumentId,
+    ) -> impl Iterator<Item = StableNodeId> + '_ {
+        let open = self.overlays_a11y.triggered_overlays.iter().copied();
+        open.filter(move |id| self.document_of(*id) == Some(document) && self.is_mounted(*id))
+    }
+
     pub(crate) fn parent_triggered_overlay_id(&self, id: StableNodeId) -> Option<StableNodeId> {
         if self.overlays_a11y.triggered_overlays.is_empty() {
             return None;

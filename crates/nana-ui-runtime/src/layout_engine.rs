@@ -636,6 +636,16 @@ impl RuntimeLayoutEngine {
         )?;
         if let Some(scope) = scope_ref {
             place_remote_overlays(viewport, &mut nodes, &mut intrinsic, &mut output, scope)?;
+            if place_moved_menus(
+                document,
+                viewport,
+                &mut nodes,
+                &mut intrinsic,
+                &mut output,
+                scope,
+            )? {
+                place_remote_overlays(viewport, &mut nodes, &mut intrinsic, &mut output, scope)?;
+            }
         }
         if !force_full {
             // An affected node that no longer generates a box (hidden, or in

@@ -2957,6 +2957,7 @@ mod block_stretch;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod cold_match;
 mod deep_walk_tests;
+mod hung_from_moved;
 mod line_box_memo;
 mod list_item_tooltip;
 mod mount_under_narrow_row;

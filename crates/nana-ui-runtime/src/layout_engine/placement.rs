@@ -1531,7 +1531,8 @@ fn natural_boundary(id: StableNodeId, style: &LayoutStyle, nodes: &LayoutInputMa
 /// out-of-flow child whose static position reads where this box stands on
 /// the page or in an ancestor, the items of a triggered menu, a modal's
 /// slots and the absolute children the remote-overlay sweep reaches. Any of
-/// those keeps the body.
+/// those keeps the body. An open menu deeper under this box is left to
+/// [`place_moved_menus`].
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn keeps_moved_subtree(
@@ -4706,6 +4707,87 @@ pub(super) fn place_remote_overlays(
             return Ok(());
         }
     }
+}
+
+/// The items of the open triggered menus this pass did not place: they hang
+/// from where the menu stands on the page, and an ancestor that only moved
+/// kept its subtree ([`keeps_moved_subtree`]) without entering it. A menu
+/// inside the items of another one follows it, so ancestors come first.
+/// Returns whether any item moved.
+pub(super) fn place_moved_menus(
+    document: DocumentId,
+    viewport: LayoutViewport,
+    nodes: &mut LayoutInputMap<'_>,
+    intrinsic: &mut PassIntrinsicCache,
+    output: &mut PassOutput,
+    scope: &ScopeContext<'_>,
+) -> Result<bool, UiWorldError> {
+    let world = nodes.world;
+    let mut menus: Vec<(usize, StableNodeId)> = world
+        .open_triggered_menus(document)
+        .map(|id| {
+            let ancestors = std::iter::successors(world.parent_id(id), |id| world.parent_id(*id));
+            (ancestors.count(), id)
+        })
+        .collect();
+    menus.sort_unstable();
+    let mut moved = false;
+    for (_, id) in menus {
+        if output.contains_key(&id) && !moved {
+            continue;
+        }
+        let Some(overlay) = triggered_menu_overlay(world, id) else {
+            continue;
+        };
+        // No box yet (under a deferred boundary), or none at all.
+        let Some(size) = pass_box(id, output, Some(scope))
+            .filter(|menu| menu.width > 0.0 && menu.height > 0.0)
+            .map(|menu| Size::new(menu.width, menu.height))
+        else {
+            continue;
+        };
+        let Some(node) = nodes.get(id)? else {
+            continue;
+        };
+        let style = node.style.to_arc();
+        let (children, writing) = (Arc::clone(node.children), node.writing);
+        let ifc = scope.retained.contexts.get(&id) == Some(&crate::FormattingContextKind::Inline);
+        let direction = used_flow_direction(&style, writing, ifc);
+        let (reversed, _) = flow_axes_reversed(&style, writing, direction, ifc, false);
+        let mut items = collect_positioned_children(&children, nodes, &style)?;
+        sort_by_order(&mut items, nodes);
+        if reversed && !ifc {
+            items.reverse();
+        }
+        let font_px = std::iter::successors(Some(id), |id| world.parent_id(*id))
+            .find_map(|id| nodes.style_ref(id)?.font_size)
+            .unwrap_or(ROOT_FONT_PX);
+        let page = origin_in(None, id, nodes, output, Some(scope));
+        let boxes = |output: &PassOutput| -> Vec<Option<LayoutBox>> {
+            let item = |id: &StableNodeId| pass_box(*id, output, Some(scope));
+            items.iter().map(item).collect()
+        };
+        let before = boxes(output);
+        place_triggered_menu_items(
+            id,
+            overlay,
+            LayoutBox {
+                x: page.x,
+                y: page.y,
+                width: size.width,
+                height: size.height,
+            },
+            &items,
+            viewport,
+            font_px,
+            nodes,
+            intrinsic,
+            output,
+            Some(scope),
+        )?;
+        moved |= boxes(output) != before;
+    }
+    Ok(moved)
 }
 
 /// Whether an absolute child hung from an ancestor or from the initial

@@ -1,0 +1,208 @@
+//! What hangs from a box follows it when an ancestor only moves: the box
+//! itself keeps its place in that ancestor, so nothing at it changed.
+#![cfg(test)]
+
+use std::time::Duration;
+
+use nana_ui_core::LengthSpec;
+
+use super::reflow_oracle::{bundled_face_shaper, product_frame, resize_frame};
+use crate::{
+    ActionMenu, ActionMenuItem, AppContext, DocumentId, Entity, LayoutBox, LayoutViewport,
+    NanaTextEngineShaper, Popover, Select, SelectOption, StableNodeId, Stack,
+};
+
+fn document() -> DocumentId {
+    DocumentId::new(1).unwrap()
+}
+
+/// What `fill` adds stands in a wrapper of its own size at the end of a row across
+/// the window, below a spacer: a narrower window and a taller spacer each
+/// move the wrapper and leave everything in it alone.
+struct Page {
+    cx: AppContext,
+    shaper: NanaTextEngineShaper,
+    spacer: Entity<Stack>,
+    width: f32,
+}
+
+impl Page {
+    fn new(width: f32, fill: impl FnOnce(&mut AppContext, Entity<Stack>)) -> Self {
+        let mut cx = AppContext::new();
+        let page = cx
+            .create_component(document(), Stack::column(0.0).width(LengthSpec::Fill))
+            .unwrap();
+        let spacer = cx
+            .create_component(document(), Stack::column(0.0).height(LengthSpec::Px(10.0)))
+            .unwrap();
+        let row = cx
+            .create_component(document(), Stack::row(0.0).width(LengthSpec::Fill))
+            .unwrap();
+        let rest = cx
+            .create_component(document(), Stack::column(0.0).grow(1.0))
+            .unwrap();
+        let outer = cx.create_component(document(), Stack::row(0.0)).unwrap();
+        let wrapper = cx.create_component(document(), Stack::row(0.0)).unwrap();
+        cx.append_child(page, spacer).unwrap();
+        cx.append_child(page, row).unwrap();
+        cx.append_child(row, rest).unwrap();
+        cx.append_child(row, outer).unwrap();
+        cx.append_child(outer, wrapper).unwrap();
+        fill(&mut cx, wrapper);
+        let mut page = Self {
+            cx,
+            shaper: bundled_face_shaper(),
+            spacer,
+            width,
+        };
+        page.frame();
+        page
+    }
+
+    fn viewport(&self) -> LayoutViewport {
+        LayoutViewport::new(self.width, 600.0)
+    }
+
+    fn frame(&mut self) {
+        let viewport = self.viewport();
+        product_frame(&mut self.cx, document(), viewport, &mut self.shaper);
+    }
+
+    fn resize(&mut self, width: f32) {
+        self.width = width;
+        let viewport = self.viewport();
+        resize_frame(&mut self.cx, document(), viewport, &mut self.shaper);
+    }
+
+    fn push_down(&mut self, height: f32) {
+        self.cx
+            .update_component(self.spacer, |spacer, _| {
+                *spacer = Stack::column(0.0).height(LengthSpec::Px(height));
+            })
+            .unwrap();
+        self.frame();
+    }
+
+    fn at(&self, id: StableNodeId) -> LayoutBox {
+        self.cx.world().layout_box(id).unwrap()
+    }
+}
+
+fn toggle(page: &mut Page, menu: StableNodeId) {
+    page.cx
+        .toggle_action_menu(Entity::from_stable_id(menu))
+        .unwrap();
+    page.frame();
+}
+
+fn menu_page(width: f32) -> (Page, StableNodeId, StableNodeId) {
+    let mut ids = None;
+    let page = Page::new(width, |cx, wrapper| {
+        let menu = cx
+            .create_component(document(), ActionMenu::new().trigger("More"))
+            .unwrap();
+        let item = cx
+            .create_component(document(), ActionMenuItem::new("Rename"))
+            .unwrap();
+        cx.append_child(menu, item).unwrap();
+        cx.append_child(wrapper, menu).unwrap();
+        ids = Some([menu.stable_id(), item.stable_id()]);
+    });
+    let [menu, item] = ids.unwrap();
+    (page, menu, item)
+}
+
+/// Where the item stands in a window that always had this width.
+fn fresh_item(width: f32) -> LayoutBox {
+    let (mut page, menu, item) = menu_page(width);
+    toggle(&mut page, menu);
+    page.at(item)
+}
+
+#[test]
+fn an_open_menu_follows_its_trigger_through_a_resize() {
+    let (mut page, menu, item) = menu_page(1280.0);
+    toggle(&mut page, menu);
+    for width in [560.0, 900.0] {
+        page.resize(width);
+        assert_eq!(page.at(item), fresh_item(width));
+    }
+}
+
+#[test]
+fn a_menu_opens_at_its_trigger_after_a_resize() {
+    // While the exit plays, and once it is over.
+    for wait in [Duration::ZERO, Duration::from_secs(10)] {
+        let (mut page, menu, item) = menu_page(1280.0);
+        toggle(&mut page, menu);
+        toggle(&mut page, menu);
+        page.cx.advance_animations(wait);
+        page.resize(560.0);
+        toggle(&mut page, menu);
+        assert_eq!(page.at(item), fresh_item(560.0));
+    }
+}
+
+#[test]
+fn an_open_menu_follows_its_trigger_when_what_is_above_it_grows() {
+    let (mut page, menu, item) = menu_page(800.0);
+    toggle(&mut page, menu);
+    let before = page.at(item);
+    page.push_down(60.0);
+    let after = page.at(item);
+    assert_eq!((after.x, after.y), (before.x, before.y + 50.0));
+}
+
+#[test]
+fn a_menu_inside_an_open_popover_follows_with_it() {
+    let mut ids = None;
+    let mut page = Page::new(1280.0, |cx, wrapper| {
+        let popover = cx
+            .create_component(document(), Popover::new().trigger("Filter").open(true))
+            .unwrap();
+        let content = cx.create_component(document(), Stack::row(0.0)).unwrap();
+        let menu = cx
+            .create_component(document(), ActionMenu::new().trigger("More"))
+            .unwrap();
+        let item = cx
+            .create_component(document(), ActionMenuItem::new("Rename"))
+            .unwrap();
+        cx.append_child(menu, item).unwrap();
+        cx.append_child(content, menu).unwrap();
+        cx.append_child(popover, content).unwrap();
+        cx.append_child(wrapper, popover).unwrap();
+        ids = Some([menu.stable_id(), item.stable_id()]);
+    });
+    let [menu, item] = ids.unwrap();
+    page.cx.advance_animations(Duration::from_secs(10));
+    toggle(&mut page, menu);
+    let before = [menu, item].map(|id| page.at(id));
+    page.push_down(60.0);
+    for (id, before) in [menu, item].into_iter().zip(before) {
+        assert_eq!(page.at(id).y, before.y + 50.0);
+    }
+}
+
+#[test]
+fn an_open_select_list_follows_its_field() {
+    let mut select = None;
+    let mut page = Page::new(1280.0, |cx, wrapper| {
+        let options = ["One", "Two"].map(|name| SelectOption::new(name, name));
+        let field = cx
+            .create_component(document(), Select::new(Some("One")).options(options))
+            .unwrap();
+        cx.append_child(wrapper, field).unwrap();
+        select = Some(field);
+    });
+    let select = select.unwrap();
+    page.cx.toggle_select(select).unwrap();
+    page.frame();
+    page.resize(560.0);
+    page.push_down(60.0);
+    let list = page.cx.open_select_menu(select.stable_id()).unwrap();
+    let field = page.at(select.stable_id());
+    assert_eq!(
+        (list.surface.x, list.surface.y),
+        (field.x, field.y + field.height)
+    );
+}
