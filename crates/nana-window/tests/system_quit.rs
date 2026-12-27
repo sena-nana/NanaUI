@@ -12,6 +12,7 @@ mod macos {
     use std::path::Path;
     use std::process::Command;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use nana_diagnostics::{DiagnosticsConfig, DiagnosticsPaths, SessionMetadata};
     use nana_window::QuitRequests;
@@ -26,8 +27,10 @@ mod macos {
             quit(Path::new(&dir), std::env::var_os(WATCHED).is_some());
         }
         for watched in [false, true] {
-            let dir = std::env::temp_dir()
-                .join(format!("nana-system-quit-{}-{watched}", std::process::id()));
+            static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+            let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("nana-system-quit-{}-{seq}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let mut child = Command::new(std::env::current_exe().unwrap());
             child.env(DIR, &dir);

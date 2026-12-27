@@ -1,3 +1,5 @@
+#[cfg(all(feature = "headless-host", feature = "components"))]
+mod accessibility_input;
 #[cfg(feature = "runtime-agent")]
 mod agent_protocol;
 #[cfg(feature = "headless-host")]

@@ -326,6 +326,10 @@ pub enum InputPayload {
     DeviceDisconnected,
     SourceConnected,
     SourceDisconnected,
+    /// A screen reader or other assistive technology acted on a control. The
+    /// host sends it once the action has run, so the program can follow up
+    /// as after any other input; routing it does nothing.
+    AccessibilityAction,
 }
 
 /// A platform file drag over the window: files hovering at a point, dropped

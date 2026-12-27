@@ -44,7 +44,7 @@ sequenceDiagram
 | Type | File and line | Purpose |
 | --- | --- | --- |
 | `CanonicalInputEvent` | `crates/nana-ui-input/src/canonical.rs` | Unified event envelope: source ID, device ID, endpoint generation, sequence number, timestamp, and payload |
-| `InputPayload` | `crates/nana-ui-input/src/canonical.rs` | 13 canonical payloads: pointer, wheel, key, committed text, IME composition, file drop, focus, disconnect, and more |
+| `InputPayload` | `crates/nana-ui-input/src/canonical.rs` | canonical payloads: pointer, wheel, key, committed text, IME composition, file drop, focus, assistive actions, disconnect, and more |
 | `CommittedText` | `crates/nana-ui-input/src/canonical.rs` | Committed text payload; carries the sequence number of the key that produced the text (used to suppress character insertion after a shortcut fires) |
 | `CompositionInput` | `crates/nana-ui-input/src/canonical.rs` | IME composition lifecycle payload (`Start` / `Update` / `Commit` / `End` / `DeleteSurrounding`) |
 | `InputSequencer` | `crates/nana-ui-input/src/canonical.rs` | Stamps events with strictly increasing sequence numbers and animation-clock-domain timestamps; manages endpoint generation advancement |

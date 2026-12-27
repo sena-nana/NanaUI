@@ -1365,7 +1365,9 @@ impl RangeSpanField {
                 cx.focus_node_in_place(document, node)?;
             }
         }
-        Self::write_thumb(cx, field, thumb, value, false)
+        nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            Self::write_thumb(cx, field, thumb, value, false)
+        })
     }
 
     pub fn end_drag(
@@ -1399,34 +1401,42 @@ impl RangeSpanField {
             nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         }
         let mut clicked = None;
-        let ended = cx.update_component(field, |field, cx| {
-            if held {
-                cx.mutations().release_pointer(pointer_id, target);
-            }
-            let Some(drag) = field.dragging.take_if(|drag| drag.pointer_id == pointer_id) else {
-                return false;
-            };
-            if !cancel && !drag.moved && field.value_capsule().is_some() {
-                clicked = drag.grabbed;
-            }
-            if (field.low, field.high) != (drag.initial_low, drag.initial_high) {
-                if cancel || field.disabled {
-                    field.low = drag.initial_low;
-                    field.high = drag.initial_high;
-                    cx.emit(RangeSpanInput {
-                        low: field.low,
-                        high: field.high,
-                    });
-                } else {
-                    cx.emit(RangeSpanChanged {
-                        low: field.low,
-                        high: field.high,
-                    });
+        let mut unchanged = false;
+        let ended = nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            cx.update_component(field, |field, cx| {
+                if held {
+                    cx.mutations().release_pointer(pointer_id, target);
                 }
-            }
-            cx.emit(RangeSpanDragging { dragging: false });
-            true
+                let Some(drag) = field.dragging.take_if(|drag| drag.pointer_id == pointer_id)
+                else {
+                    return false;
+                };
+                if !cancel && !drag.moved && field.value_capsule().is_some() {
+                    clicked = drag.grabbed;
+                }
+                if (field.low, field.high) != (drag.initial_low, drag.initial_high) {
+                    if cancel || field.disabled {
+                        field.low = drag.initial_low;
+                        field.high = drag.initial_high;
+                        cx.emit(RangeSpanInput {
+                            low: field.low,
+                            high: field.high,
+                        });
+                    } else {
+                        cx.emit(RangeSpanChanged {
+                            low: field.low,
+                            high: field.high,
+                        });
+                    }
+                }
+                cx.emit(RangeSpanDragging { dragging: false });
+                unchanged = (field.low, field.high) == (drag.initial_low, drag.initial_high);
+                true
+            })
         })?;
+        if unchanged {
+            nana_ui_runtime::__framework::cx_value_drag_ends_unchanged(cx);
+        }
         if let Some(thumb) = clicked {
             Self::begin_edit_focus(cx, field, thumb, false)?;
         }
@@ -2138,6 +2148,7 @@ mod tests {
         let length = bounds.height - 2.0 * inset;
         let at = |ratio: f32| bounds.y + bounds.height - inset - ratio * length;
         let x = bounds.x + 1.0;
+        let drags = crate::tests::unchanged_drags(&mut context);
         let mut input = HeadlessInput::bind(&mut context, document());
         input
             .pointer(&mut context, PointerPhase::Down, x, at(0.9))
@@ -2162,6 +2173,7 @@ mod tests {
                 .any(|event| matches!(event, Seen::Changed(..))),
             "a cancelled drag commits nothing"
         );
+        assert_eq!(drags.load(std::sync::atomic::Ordering::Relaxed), 1);
 
         input
             .pointer(&mut context, PointerPhase::Down, x, at(0.0))

@@ -337,6 +337,8 @@ pub(crate) struct InputState {
     pub(super) gesture_listeners: gestures::GestureListeners,
     /// Active framework-managed pointer drags for `O(1)` Move/Up/Cancel dispatch.
     pub(crate) active_drags: Vec<super::hooks::ActiveDrag>,
+    /// Who hears of the drags of values ([`AppContext::on_value_drag`]).
+    value_drag_observer: Option<ValueDragObserver>,
     /// Pre-capture armed drags (e.g. `ReorderList` press on a child control).
     pub(crate) armed_drags: Vec<super::hooks::ActiveDrag>,
     /// Registered typed drag sources (`DragSource`).
@@ -352,6 +354,26 @@ pub(crate) struct InputState {
     /// Shared lifetimes of transfers emitted by a source, invalidated if source despawns.
     pub(crate) source_transfer_lifetimes:
         HashMap<StableNodeId, Vec<nana_ui_core::TransferLifetime>>,
+}
+
+/// What [`AppContext::on_value_drag`] hears of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueDrag {
+    /// The control dragged sends its events: until [`Self::Sent`] its handlers
+    /// run, and nothing else.
+    Sends,
+    Sent,
+    /// The drag ended with the value it began with: cancelled, or let go
+    /// where it was picked up.
+    EndsUnchanged,
+}
+
+struct ValueDragObserver(Box<dyn FnMut(ValueDrag) + Send>);
+
+impl std::fmt::Debug for ValueDragObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ValueDragObserver")
+    }
 }
 
 impl Default for InputState {
@@ -371,6 +393,7 @@ impl Default for InputState {
             pinches: gestures::Pinches::default(),
             gesture_listeners: gestures::GestureListeners::default(),
             active_drags: Vec::new(),
+            value_drag_observer: None,
             armed_drags: Vec::new(),
             drag_sources: HashMap::new(),
             armed_internal_drags: HashMap::new(),
@@ -514,6 +537,24 @@ impl AppContext {
             }
         }
         Ok(handled)
+    }
+
+    /// Hears of every drag of a slider, a range of two, a curve or an XY pad
+    /// in this context, those a color field is made of included. A host that
+    /// keeps each step a drag previews learns which edits the drag itself
+    /// made, whatever else happens while the pointer is held (a draft
+    /// committed as it loses the focus, an assistive action), and takes those
+    /// back when it changed nothing: a value that was never set is not set
+    /// then. There is one observer: another takes its place. It is called in
+    /// the midst of input handling, so it only notes what it heard.
+    pub fn on_value_drag(&mut self, observer: impl FnMut(ValueDrag) + Send + 'static) {
+        self.input.value_drag_observer = Some(ValueDragObserver(Box::new(observer)));
+    }
+
+    pub(crate) fn note_value_drag(&mut self, drag: ValueDrag) {
+        if let Some(ValueDragObserver(observer)) = &mut self.input.value_drag_observer {
+            observer(drag);
+        }
     }
 
     /// Cancels every drag in `document` that Escape cancels
@@ -1321,6 +1362,7 @@ impl AppContext {
                 }
                 InputDisposition::default()
             }
+            InputPayload::AccessibilityAction => InputDisposition::default(),
         };
 
         if !matches!(event.payload, InputPayload::Pointer(_)) {

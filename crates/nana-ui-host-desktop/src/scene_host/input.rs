@@ -5,6 +5,7 @@ use crate::winit_input::{
     LoweredInput, WinitInputAdapter, apply_pen_frame, is_backend_pen_leave, pen_pointer_id,
     platform_window_event,
 };
+use nana_ui_renderer::__framework::{observe_input, perform_accessibility_action};
 
 impl<Program: RuntimeProgram> WindowManager<Program> {
     /// Refresh the cached display HDR metadata after a window/display event.
@@ -84,21 +85,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         #[cfg(not(target_os = "android"))]
         for request in self.take_accessibility_actions(id) {
             moved_dirty = true;
-            let update = match self
-                .program
-                .accessibility_action(id, request, &self.context_for(id))
-            {
-                Ok(update) => update,
-                Err(error) => {
-                    self.program
-                        .report_host_failure(HostFailure::AccessibilityAction {
-                            window: id,
-                            error: error.to_string(),
-                        });
-                    continue;
-                }
-            };
-            self.apply_update(event_loop, update, None);
+            self.deliver_accessibility_action(event_loop, id, request);
             // An action may close its own window; the event has no target left.
             if event_loop.exiting() || !self.window_contexts.contains_key(&id) {
                 return;
@@ -572,6 +559,56 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.deliver_input(event_loop, id, LoweredInput::event(device, payload, now))
     }
 
+    /// Run an assistive technology's action, then let the program see it as
+    /// it sees any other input.
+    #[cfg(not(target_os = "android"))]
+    fn deliver_accessibility_action(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        request: nana_ui_runtime::AccessibilityActionRequest,
+    ) {
+        // Moves waiting for the end of the turn came first.
+        self.drain_window_input(event_loop, id);
+        if !self.window_contexts.contains_key(&id) {
+            return;
+        }
+        let now = self.driver.clock.runtime_time(Instant::now());
+        let device = self.input_of(id).last_device();
+        let Some(host) = self.window_contexts.get_mut(&id) else {
+            return;
+        };
+        let event = nana_ui_platform::CanonicalInputEvent {
+            metadata: host.input_source.sequencer.stamp(device, now),
+            payload: InputPayload::AccessibilityAction,
+        };
+        let context = self.context_for(id);
+        if let Ok(update) =
+            perform_accessibility_action(&mut self.program, id, request, &event, &context)
+        {
+            self.finish_input(event_loop, id, update);
+        }
+    }
+
+    /// Apply what the program answered to input: the end of
+    /// [`Self::drain_window_input`] and of an accessibility action.
+    fn finish_input(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        mut update: RuntimeProgramUpdate,
+    ) {
+        if self
+            .program
+            .read_document(id, |document| document.context().has_program_messages())
+            .unwrap_or(false)
+        {
+            update = update.merge(RuntimeProgramUpdate::redraw(id));
+        }
+        self.sync_appearance();
+        self.apply_update(event_loop, update, None);
+    }
+
     pub(super) fn deliver_input(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
@@ -794,21 +831,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             }
             disposition.handled |= event_disposition.handled;
             disposition.prevent_default |= event_disposition.prevent_default;
-            let program_input = self.program.input_event(
+            let context = self.context_for(id);
+            let program_input = observe_input(
+                &mut self.program,
                 id,
                 nana_ui_renderer::RoutedInput {
                     event: &routed_event.event,
                     pointer_hit: outcome.pointer_hit,
                     disposition: event_disposition,
                 },
-                &self.context_for(id),
+                &context,
             );
-            if let Err(error) = &program_input {
-                self.program.report_host_failure(HostFailure::InputHandler {
-                    window: id,
-                    error: error.to_string(),
-                });
-            }
             update = update.merge(scene_runtime_input_update(
                 event_disposition,
                 id,
@@ -824,15 +857,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if pointer_moved {
             self.apply_window_cursor(id, Some(event_loop));
         }
-        if self
-            .program
-            .read_document(id, |document| document.context().has_program_messages())
-            .unwrap_or(false)
-        {
-            update = update.merge(RuntimeProgramUpdate::redraw(id));
-        }
-        self.sync_appearance();
-        self.apply_update(event_loop, update, None);
+        self.finish_input(event_loop, id, update);
         if let Some(target) = escape_dismiss {
             self.dismiss_popup(
                 event_loop,

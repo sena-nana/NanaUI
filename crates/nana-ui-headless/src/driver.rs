@@ -16,7 +16,7 @@ use nana_ui_runtime::{
 use crate::nana_text::NanaTextShaper;
 use crate::program::{
     HeadlessProgram, HeadlessProgramContext, HostDocumentAccess, HostFailure, ReportHostFailure,
-    RoutedInput, RuntimeProgramUpdate, capture_input,
+    RoutedInput, RuntimeProgramUpdate, capture_input, observe_input, perform_accessibility_action,
 };
 use crate::runtime_animation::RuntimeAnimationClock;
 use crate::tasks::{TaskPool, spawn_detached_task_workers, spawn_task_workers};
@@ -291,34 +291,26 @@ impl<M: Send + 'static> ProgramDriver<M> {
         let pointer_hit = outcome.pointer_hit;
         let disposition = outcome.disposition();
         let invalidated_work = outcome.invalidated_work;
-        match program.input_event(
-            id,
-            RoutedInput {
-                event,
-                pointer_hit,
-                disposition,
-            },
-            context,
-        ) {
-            Ok(program_update) => Ok((pointer_hit, disposition, invalidated_work, program_update)),
-            Err(error) => {
-                program.report_host_failure(HostFailure::InputHandler {
-                    window: id,
-                    error: error.to_string(),
-                });
-                Err(error)
-            }
-        }
+        let input = RoutedInput {
+            event,
+            pointer_hit,
+            disposition,
+        };
+        let program_update = observe_input(program, id, input, context)?;
+        Ok((pointer_hit, disposition, invalidated_work, program_update))
     }
 
-    pub fn dispatch_accessibility_actions<P: HeadlessProgram<Message = M>>(
+    /// Run `request`, then show the program `event`, its
+    /// `InputPayload::AccessibilityAction`, as after any other input.
+    pub fn dispatch_accessibility_action<P: HeadlessProgram<Message = M>>(
         &mut self,
         program: &mut P,
         id: WindowId,
         request: AccessibilityActionRequest,
+        event: &CanonicalInputEvent,
         context: &HeadlessProgramContext<M>,
     ) -> Result<RuntimeProgramUpdate, FrameworkError> {
-        program.accessibility_action(id, request, context)
+        perform_accessibility_action(program, id, request, event, context)
     }
 
     pub fn sync_accessibility_preferences<P: HeadlessProgram<Message = M>>(

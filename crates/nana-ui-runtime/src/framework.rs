@@ -8,7 +8,7 @@ pub(crate) mod input;
 pub(crate) use input::LINE_SCROLL_EXTENT;
 pub use input::{
     ActiveDragSession, DragSource, HeadlessInput, InputBindError, InputCounters, InputProbe,
-    InputRouteError, InputRouteOutcome, RoutedEvent, TextEditAction,
+    InputRouteError, InputRouteOutcome, RoutedEvent, TextEditAction, ValueDrag,
 };
 pub use input::{DRAG_SLOP, logical_rect, surrounding_window};
 pub(crate) mod hooks;

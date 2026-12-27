@@ -27,7 +27,9 @@ pub use crate::presentation::{
     SURFACE_HANDOFF_OVERLAP, SurfaceHandoff, SurfaceHandoffAction, resolve_window_surface_target,
     window_surface_request,
 };
-pub use crate::runtime_host::{FrameSchedule, capture_input};
+pub use crate::runtime_host::{
+    FrameSchedule, capture_input, observe_input, perform_accessibility_action,
+};
 pub use crate::scene_paint::icon_raster::{rasterize_shapes_rgba, rasterize_svg_rgba};
 pub use crate::scene_paint::url_texture_cache::UrlTextureCache;
 pub use crate::scene_paint::{

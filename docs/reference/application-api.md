@@ -40,7 +40,7 @@ flowchart LR
 
 - **负载**：`Pointer`（含宿主多击计数 `click_count: u8`，可通过 `PointerState::pointer_event_at` 等统一时间源更新）、`PointerEnter` / `PointerLeave`、`Wheel`、`Key`（物理键为 W3C
   `code`。如 `KeyA`。逻辑键为布局解析后的名称）、`Text(CommittedText)`、`Composition`、
-  `Focus` 以及设备与 source 的连接/断开。一次按键和它输入的文本是两个事件。文本带着按键的
+  `Focus`、`AccessibilityAction` 以及设备与 source 的连接/断开。一次按键和它输入的文本是两个事件。文本带着按键的
   sequence：按键被控件处理（快捷键、焦点切换、提交表单、终端已发出字节）时。路由丢弃这段
   文本。不会再插入。IME 组字只经 `Composition`。从不由按键名推导。应用按键策略
   （`AppContext::on_key`）和 keymap（`KeymapLayer::resolve_key`）读的就是这一份
@@ -50,6 +50,10 @@ flowchart LR
   `RoutedInput::pointer_hit` 是它所在或落下的目标。程序想在整个窗口接收文件。就在
   `input_event` 里读 `FileDragKind::Drop` 的路径。`DataDrag(DataDragInput)` 是从窗口外拖入的其他内容
   （HTML、PNG、链接、文字）。同样由路由交给列出其格式的目标，以 `DropKind::Data` 的 `DragDropEvent` 到达。
+- **读屏操作**：读屏等辅助技术对控件的操作（点按、调值、展开、设置焦点等）不经上面的路由，由
+  `RuntimeProgram::accessibility_action` 执行。执行成功后，宿主以 `InputPayload::AccessibilityAction`
+  调用一次 `input_event`，`disposition` 的 `handled` 与 `prevent_default` 为真。应用在 `input_event`
+  里做的收尾（取出控件回调排下的工作等）因此对读屏同样生效，不必另写一处。
 - **内部类型化拖拽（`DragSource` -> `DropTarget`）**：节点通过 `AppContext::set_drag_source` / `El::drag_source`
   声明内部拖拽源（支持 `DropKind::Custom` 与 `DropEffects` 的 `Copy` / `Move` / `Link`），通过
   `set_drop_target` / `El::drop_target` 声明接受的 `DropKind`、`DataFormat` 与动作集。拖拽超过阈值后由
@@ -248,7 +252,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 | `window_event` | 窗口生命周期。系统关闭与标题栏关闭按钮都只发 `CloseRequested`，宿主不自行关窗；返回 `WindowCommand::Close(id)` 或 `exit()` 才关闭。默认实现立即关闭，需要先保存的程序可稍后再返回 |
 | 通过 `WindowHandle::set_menu_bar` 设置菜单 | 原生菜单栏；选中项用 `take_menu_activations()` 每帧 drain，见 [窗口](/reference/window#菜单栏) |
 | `claim_input` | 捕获阶段，Runtime 派发之前。按键、任意按钮的指针按下和滚轮先交给它，参数 `InputProbe` 带 `event`、`pointer_hit` 与 `focused`；返回 `InputClaim::Claim` 则没有控件收到该事件（被认领按下的抬起与取消随之认领），默认 `Pass`。语义见上文「捕获阶段」 |
-| `input_event` | Runtime 派发之后的原始输入，含捕获阶段的结果。参数 `RoutedInput` 同时带 `event`、`pointer_hit`（仅指针与滚轮）和 `disposition`；已消费事件仍派发，应用快捷键应检查 `disposition.prevent_default`，`disposition.claimed` 标出被程序认领的事件 |
+| `input_event` | Runtime 派发之后的原始输入，含捕获阶段的结果。参数 `RoutedInput` 同时带 `event`、`pointer_hit`（仅指针与滚轮）和 `disposition`；已消费事件仍派发，应用快捷键应检查 `disposition.prevent_default`，`disposition.claimed` 标出被程序认领的事件。读屏操作执行后也到这里一次，见上文「读屏操作」 |
 | `next_wakeup` / `wake` | 与重绘无关的定时工作 |
 | `host_failure` | 宿主已从该错误恢复；默认忽略 |
 
@@ -269,7 +273,7 @@ device/surface 丢失后宿主调用 `RuntimeDocument::set_surface_generation`�
 离屏验收要跑的是真实程序，不是摘出来的一份文档。`nana_ui::headless::HeadlessRuntime<P>` 用 `GpuContext` 和主窗口几何 `P::initialize`，再按 Scene 宿主的顺序驱动钩子；程序自己持有文档，宿主经 `with_document` 读写，不把文档搬进会话再搬回来。
 
 - `turn()` 是宿主的一轮（返回 `HeadlessTurn { work: WorkCounters, did_work: bool }`）：窗口请求、排队的消息（`update`）、到期的 `wake` 与动画帧，然后每个可见窗口一帧：`prepare_window_frame`、布局、`window_frame_presented`，有消息后再 `bind_window`（单窗重绘 `present(id)` 返回 `Option<WorkCounters>`）。主窗口在第一帧后 bind 一次，相当于原生宿主里装上程序的那条消息。
-- `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action`、`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒，消息归主窗口；别的窗口的消息用 `context_for(id).dispatch(..)` 发。
+- `input(id, payload, text)` 先走捕获阶段（`claim_input`），再经该窗口自己的输入源路由进文档，然后交给 `input_event`；`accessibility_action` 执行操作后同样交给 `input_event`；`window_event`、`resize` 同理走钩子。`update`、`dispatch`、`wake` 给验收脚本补一条消息或唤醒，消息归主窗口；别的窗口的消息用 `context_for(id).dispatch(..)` 发。
 - 窗口：`WindowService::create_window` 与 `WindowCommand::Open` 建虚拟窗口并调 `initialize_window`，`set_visible`、`set_size` 改它并发对应事件，`Close` 关掉它和子窗口；其余命令只进 `take_window_commands()`。文件对话框立即按 `set_file_dialog` 设的答案回 `FileDialogCompleted`，用一次后恢复为取消。
 - `cursor(id)` 返回该窗口最后向宿主服务请求的 `CursorIcon`（节点的 CSS/自定义光标、缩放手柄或文字光标）；输入还没到达该窗口时为 `None`，无头验收可直接核对用户会看到的光标。
 - `take_report()` 给出合并的重绘目标、是否要求退出，以及消息、wake、输入和窗口事件里要求重绘的次数（帧回调不计；`set_quiet_messages` 可排除逐帧到达的消息）。

@@ -11,7 +11,7 @@ use crate::RangeField;
 use nana_ui_runtime::{
     AccessibilityAction, AccessibilityActionRequest, AccessibilityRole, AppContext, DocumentId,
     Entity, HeadlessInput, IconButton, LayoutBox, LayoutPartKind, LayoutViewport, RangeChanged,
-    RangeInput, RangeValueThumb,
+    RangeInput, RangeValueThumb, ValueDrag,
 };
 
 fn document() -> DocumentId {
@@ -22,6 +22,7 @@ fn document() -> DocumentId {
 enum Heard {
     Input(f64),
     Changed(f64),
+    Drag(ValueDrag),
 }
 
 fn listen(cx: &mut AppContext, range: Entity<RangeField>) -> Arc<Mutex<Vec<Heard>>> {
@@ -357,6 +358,60 @@ fn a_click_on_the_value_thumb_types_enter_commits_and_escape_reverts() {
         .unwrap();
     assert!(!cx.read(range, |range| range.editing).unwrap());
     assert!(value(&cx, range) < 100.0);
+}
+
+/// What is typed is committed by the press and not by its drag, so a host
+/// that takes back what the drag did keeps it.
+#[test]
+fn a_press_on_the_track_commits_what_is_typed_outside_its_drag() {
+    let (mut cx, range) = laid_out(RangeField::new(30.0, 0.0, 100.0, 1.0).value_thumb(true));
+    let heard = listen(&mut cx, range);
+    let drags = Arc::clone(&heard);
+    cx.on_value_drag(move |drag| drags.lock().unwrap().push(Heard::Drag(drag)));
+    let (track, _) = geometry(&cx, range);
+    let (x, y) = (track.x + track.width * 0.9, track.y + track.height / 2.0);
+    let mut input = HeadlessInput::bind(&mut cx, document());
+    let pointer = |phase| InputPayload::Pointer(PointerInput::mouse(phase, x, y));
+
+    cx.focus_node(document(), range.stable_id()).unwrap();
+    let enter = InputPayload::Key(KeyInput {
+        physical: PhysicalKey("Enter".into()),
+        logical: LogicalKey("Enter".into()),
+        state: KeyState::Pressed,
+        repeat: false,
+        modifiers: InputModifiers::empty(),
+    });
+    input.route(&mut cx, enter).unwrap();
+    assert!(cx.read(range, |range| range.editing).unwrap());
+    relayout(&mut cx);
+    let typed = InputPayload::Text(CommittedText {
+        text: "7".to_owned(),
+        key: None,
+    });
+    input.route(&mut cx, typed).unwrap();
+    assert!(take(&heard).is_empty());
+
+    input.route(&mut cx, pointer(PointerPhase::Down)).unwrap();
+    assert_eq!(
+        take(&heard),
+        [
+            Heard::Input(7.0),
+            Heard::Changed(7.0),
+            Heard::Drag(ValueDrag::Sends),
+            Heard::Input(90.0),
+            Heard::Drag(ValueDrag::Sent),
+        ]
+    );
+    input.route(&mut cx, pointer(PointerPhase::Cancel)).unwrap();
+    assert_eq!(
+        take(&heard),
+        [
+            Heard::Drag(ValueDrag::Sends),
+            Heard::Input(7.0),
+            Heard::Drag(ValueDrag::Sent),
+            Heard::Drag(ValueDrag::EndsUnchanged),
+        ]
+    );
 }
 
 #[test]

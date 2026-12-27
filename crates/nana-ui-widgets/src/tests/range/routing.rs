@@ -1,4 +1,5 @@
 use crate::RangeField;
+use crate::tests::unchanged_drags;
 use nana_ui_input::{PointerPhase, PointerType};
 use nana_ui_runtime::__framework::test_input::{Gesture, KeyFixture, PointerFixture, TestInput};
 use nana_ui_runtime::{
@@ -228,6 +229,8 @@ fn escape_ends_a_range_drag_at_the_value_it_started_from() {
         repeat: false,
         modifiers: InputModifiers::default(),
     });
+    let drags = unchanged_drags(&mut context);
+    let told = || drags.swap(0, std::sync::atomic::Ordering::Relaxed);
     let mut adapter = TestInput::default();
     for (phase, fraction) in [(PointerPhase::Down, 0.75), (PointerPhase::Move, 1.0)] {
         adapter
@@ -236,6 +239,7 @@ fn escape_ends_a_range_drag_at_the_value_it_started_from() {
     }
     assert_eq!(context.read(range, |range| range.value).unwrap(), 1.0);
     seen.lock().unwrap().clear();
+    assert_eq!(told(), 0, "it still goes on");
 
     let first = adapter.dispatch(&mut context, document, &escape).unwrap();
     assert!(first.prevent_default, "the drag takes the first Escape");
@@ -260,6 +264,21 @@ fn escape_ends_a_range_drag_at_the_value_it_started_from() {
         !second.prevent_default,
         "the next Escape is not the slider's"
     );
+
+    assert_eq!(told(), 1, "it is told of once");
+    // Let go somewhere else, and let go where it was picked up.
+    for (end, unchanged) in [(1.0, false), (1.0, true)] {
+        for (phase, fraction) in [
+            (PointerPhase::Down, 0.5),
+            (PointerPhase::Move, end),
+            (PointerPhase::Up, end),
+        ] {
+            adapter
+                .dispatch(&mut context, document, &pointer(phase, at(fraction), 20.0))
+                .unwrap();
+        }
+        assert_eq!(told(), usize::from(unchanged));
+    }
 }
 
 /// A mouse is one pointer for all its buttons: the middle button going down

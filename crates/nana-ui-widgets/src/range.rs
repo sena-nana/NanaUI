@@ -2537,7 +2537,9 @@ impl RangeField {
                 range.dragging = Some(drag);
                 raw
             })?;
-        Self::write_value(cx, Entity::from_stable_id(target), value, false)
+        nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            Self::write_value(cx, Entity::from_stable_id(target), value, false)
+        })
     }
 
     pub fn end_drag(
@@ -2569,7 +2571,8 @@ impl RangeField {
         }
         let held = crate::value_input::holds_capture(cx.world(), target, pointer_id);
         let mut clicked_thumb = false;
-        let ended =
+        let mut unchanged = false;
+        let ended = nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
             cx.update_component(Entity::<RangeField>::from_stable_id(target), |range, cx| {
                 if held {
                     cx.mutations().release_pointer(pointer_id, target);
@@ -2586,9 +2589,14 @@ impl RangeField {
                     }
                 }
                 cx.emit(RangeDragging { dragging: false });
+                unchanged = range.value == drag.initial_value;
                 clicked_thumb = !cancel && drag.on_thumb && !drag.moved;
                 true
-            })?;
+            })
+        })?;
+        if unchanged {
+            nana_ui_runtime::__framework::cx_value_drag_ends_unchanged(cx);
+        }
         if clicked_thumb {
             Self::begin_edit_in_place(cx, Entity::from_stable_id(target))?;
         }
