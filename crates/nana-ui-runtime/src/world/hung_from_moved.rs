@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
-use nana_ui_core::LengthSpec;
+use nana_ui_core::{LengthSpec, TooltipConfig, TooltipPlacement};
 
 use super::reflow_oracle::{bundled_face_shaper, product_frame, resize_frame};
 use crate::{
-    ActionMenu, ActionMenuItem, AppContext, DocumentId, Entity, LayoutBox, LayoutViewport,
-    NanaTextEngineShaper, Popover, Select, SelectOption, StableNodeId, Stack,
+    ActionMenu, ActionMenuItem, AppContext, DocumentId, Entity, IconButton, LayoutBox,
+    LayoutViewport, NanaTextEngineShaper, Popover, Select, SelectOption, StableNodeId, Stack,
 };
 
 fn document() -> DocumentId {
@@ -181,6 +181,39 @@ fn a_menu_inside_an_open_popover_follows_with_it() {
     for (id, before) in [menu, item].into_iter().zip(before) {
         assert_eq!(page.at(id).y, before.y + 50.0);
     }
+}
+
+#[test]
+fn a_pinned_tooltip_follows_its_target() {
+    let mut target = None;
+    let config = TooltipConfig {
+        placement: TooltipPlacement::Bottom,
+        delay_ms: 0,
+        ..TooltipConfig::default()
+    };
+    let mut page = Page::new(1280.0, |cx, wrapper| {
+        let button = cx
+            .create_component(
+                document(),
+                IconButton::new(crate::Icons::About, "Save").tooltip("Saves", config),
+            )
+            .unwrap();
+        cx.append_child(wrapper, button).unwrap();
+        target = Some(button);
+    });
+    let target = target.unwrap();
+    let tooltip = page.cx.icon_button_tooltip(target).unwrap().unwrap();
+    assert!(page.cx.pin_tooltip(target.stable_id(), true).unwrap());
+    page.frame();
+    let below = |page: &Page| {
+        let (tip, target) = (page.at(tooltip.stable_id()), page.at(target.stable_id()));
+        (tip.x + tip.width - target.x, tip.y - target.y)
+    };
+    let gap = below(&page);
+    page.push_down(60.0);
+    assert_eq!(below(&page), gap);
+    page.resize(560.0);
+    assert_eq!(below(&page), gap);
 }
 
 #[test]

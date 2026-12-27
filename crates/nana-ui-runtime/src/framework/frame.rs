@@ -787,6 +787,9 @@ impl AppContext {
             self.apply_document_scroll_retention(document, force_full)?;
             // After scroll retention: a clamped offset moves the room too.
             self.refresh_select_menu_rooms(document)?;
+            // A target this pass moved takes its open tooltip along: where
+            // the pass began, only the boxes before it were known.
+            self.position_open_tooltips(document)?;
             self.announce_size_changes(document)?;
             self.play_pending_flips(document);
             self.play_pending_shared_elements(document);
