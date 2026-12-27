@@ -14,10 +14,11 @@ mod macos;
 mod windows;
 
 use std::io::Cursor;
+use std::path::Path;
 
 use nana_ui_platform::{
     ClipboardHost, DataFormat, DataTransfer, HostServiceError, SharedClipboardHost, TransferError,
-    TransferImage, shared_clipboard,
+    TransferImage, file_uri_to_path, shared_clipboard,
 };
 
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
@@ -300,6 +301,51 @@ pub(crate) fn decode_utf16_nul(units: &[u16]) -> String {
     String::from_utf16_lossy(&units[..end])
 }
 
+/// The Win32 paths among `uris`, in order: `file://` URIs naming a drive or a
+/// UNC share. Links and paths of another system are left out.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn win32_paths_from_uris(uris: &[String]) -> Vec<String> {
+    uris.iter()
+        .filter_map(|uri| {
+            let path = file_uri_to_path(uri)?.to_str()?.replace('/', "\\");
+            let after_slash = path.trim_start_matches('\\');
+            let path = if starts_with_drive(after_slash) && path.len() - after_slash.len() <= 1 {
+                after_slash
+            } else {
+                &path
+            };
+            // Explorer takes no verbatim spelling where an ordinary one exists.
+            let path = nana_ui_platform::path::normalize_path(Path::new(path));
+            let path = path.to_str()?;
+            let is_absolute = starts_with_drive(path) || path.starts_with("\\\\");
+            (is_absolute && !path.contains('\0')).then(|| path.to_owned())
+        })
+        .collect()
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn starts_with_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+/// Lay out paths as `CF_HDROP`: a `DROPFILES` header, then each path in
+/// NUL-terminated UTF-16, then one more NUL.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn encode_hdrop(paths: &[String]) -> Vec<u8> {
+    const HEADER_LEN: u32 = 20;
+    let mut out = Vec::new();
+    out.extend_from_slice(&HEADER_LEN.to_le_bytes()); // pFiles
+    out.extend_from_slice(&[0; 12]); // pt, fNC: only meaningful for a drop
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for path in paths {
+        for unit in encode_utf16_nul(path) {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&[0; 2]);
+    out
+}
+
 /// Frame UTF-8 HTML into Windows `CF_HTML` clipboard format.
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn encode_cf_html(html: &str) -> Vec<u8> {
@@ -421,6 +467,54 @@ mod tests {
             win32_format_name_to_custom_mime(&win_name),
             Some(DataFormat::custom("application/x-nana-block").unwrap())
         );
+    }
+
+    #[test]
+    fn hdrop_paths_are_the_local_files_in_ordinary_win32_spelling() {
+        let uris = [
+            "file:///C:/a%20b/%E5%9B%BE.png",
+            "https://nana.example/a.png",
+            "file:////nas/share/c.png",
+            "file:///home/nana/d.png",
+            "file:///C:/bad%00name",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            win32_paths_from_uris(&uris),
+            [r"C:\a b\图.png", r"\\nas\share\c.png"]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hdrop_paths_include_files_on_a_share() {
+        let uris = [
+            "file:///C:/a.png",
+            "file://nas/share/%E5%9B%BE.png",
+            "file://nas/",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            win32_paths_from_uris(&uris),
+            [r"C:\a.png", r"\\nas\share\图.png"]
+        );
+    }
+
+    #[test]
+    fn hdrop_is_a_wide_dropfiles_ending_in_two_nuls() {
+        let paths = [r"C:\a.png".to_owned(), r"D:\图".to_owned()];
+        let raw = encode_hdrop(&paths);
+        let field = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+        assert_eq!(field(0), 20, "the paths follow the header");
+        assert_eq!((field(4), field(8), field(12)), (0, 0, 0));
+        assert_eq!(field(16), 1, "wide");
+        let units: Vec<u16> = raw[20..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
+            .collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "C:\\a.png\0D:\\图\0\0");
     }
 
     #[test]

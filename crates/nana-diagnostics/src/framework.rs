@@ -219,6 +219,15 @@ pub mod runtime {
         Severity::Warn,
         &[F::u64("node"), F::u64("depth")],
     );
+    /// Content of a drag was over the transfer's limit (`max_bytes`): the drop
+    /// goes on without that format.
+    pub static DRAG_CONTENT_TOO_LARGE: EventDescriptor = EventDescriptor::new(
+        D,
+        10,
+        "runtime.input.drag_content_too_large",
+        Severity::Warn,
+        &[F::u64("bytes"), F::u64("max_bytes")],
+    );
 }
 
 pub mod layout {
@@ -782,6 +791,15 @@ pub mod window {
         Severity::Warn,
         &[F::u64("window"), F::bool("unsupported")],
     );
+    /// A drag of files also carried URIs that name no file here, such as links
+    /// or files on a host this platform has no path for. They are left out.
+    pub static DRAG_URIS_SKIPPED: EventDescriptor = EventDescriptor::new(
+        D,
+        6,
+        "window.drag.uris_skipped",
+        Severity::Warn,
+        &[F::u64("skipped"), F::u64("files")],
+    );
 }
 
 pub mod host {
@@ -1128,6 +1146,7 @@ mod tests {
             &runtime::VIEW_CONTAINER_QUERY_UNSUPPORTED,
             &runtime::VIEW_CONDITIONAL_CLASS_DROPPED,
             &runtime::SNIPPET_TRANSFORM_UNAVAILABLE,
+            &runtime::DRAG_CONTENT_TOO_LARGE,
             &text::ATLAS_PAGE_OPENED,
             &text::ATLAS_BUDGET_EXHAUSTED,
             &text::ATLAS_COMPACTED,
@@ -1163,6 +1182,7 @@ mod tests {
             &window::SCALE_FACTOR_CHANGED,
             &window::OCCLUDED,
             &window::COLOR_SAMPLER_FAILED,
+            &window::DRAG_URIS_SKIPPED,
             &host::FAILURE,
             &host::RUN_FAILED,
             &host::EVENT_LOOP_EXITED,

@@ -330,7 +330,34 @@ The column of capsules that rises above an entry point in the Dock combines the 
 
 **Focus policy and 2D directional navigation.** `FocusPolicy` (`None` / `Click` / `Tab` / `Strong` / `Programmatic`) via `El::focus_policy` or `AppContext::set_focus_policy` separates non-focusable, pointer-only, keyboard-only, strong (pointer + keyboard), and programmatic-only targets; nodes without an override default from `InteractionState::focusable` (`Strong` or `None`), and disabled nodes always resolve to `None`. When a container declares `.directional_focus(DirectionalFocusScope::new())` (with `.contain(true)` to confine navigation inside the subtree) or a node sets `.neighbor_up/down/left/right` (`AppContext::set_focus_neighbors`), arrow keys unclaimed by the focused control or a roving focus group follow explicit 4-way neighbors first and fall back to a lazy spatial-grid 2D geometric scorer (filtering disabled, hidden, `inert`, and non-scrollable clipped nodes, scrolling off-viewport targets within the same scroll container into view, and respecting active modal focus traps). Gamepad D-pad and keyboard navigation intents lower into `InputPayload::Navigation` (`NavigationInput` / `NavigationIntent`) and share the same router and focus-policy resolution without leaking device-specific logic into controls.
 
-Platform file drag and drop is lowered by the host into `InputPayload::FileDrag` (`FileDragKind::{Hover, Drop, Cancel}`). It is routed to the drop target by the input router. A node that is hit as a target emits `FileDropEvent::{Hovered, Dropped, Left}` and paints hover chrome. A node that has not registered receives no file drag and drop. Both hover and drop carry `modifiers`. The keyboard still belongs to the drag source while dragging. The host samples the system state on every mapping on Windows (`GetAsyncKeyState`) and macOS (`NSEvent.modifierFlags`). Linux falls back to the last tracked modifiers. The Windows OLE loop also re-sends a position when a key changes. So pressing Ctrl without moving the mouse still produces a new hover. The host accepts Copy. macOS also accepts Link (Copy takes precedence), because AppKit narrows a Finder drag with Control held down to Link. When only Copy is accepted the system refuses that drop. On a failed path read after the drop it emits `Cancel`. A drag never hangs. Losing or closing the window also ends the hover.
+Platform file drag and drop is lowered by the host into `InputPayload::FileDrag` (`FileDragKind::{Hover, Drop, Cancel}`). It is routed to the drop target by the input router. A node that is hit as a target emits `FileDropEvent::{Hovered, Dropped, Left}` and paints hover chrome. A node that has not registered receives no file drag and drop. Both hover and drop carry `modifiers`. The keyboard still belongs to the drag source while dragging. The host samples the system state on every mapping on Windows (`GetAsyncKeyState`) and macOS (`NSEvent.modifierFlags`). Linux falls back to the last tracked modifiers. The Windows OLE loop also re-sends a position when a key changes. So pressing Ctrl without moving the mouse still produces a new hover. The host accepts Copy. macOS also accepts Link (Copy takes precedence), because AppKit narrows a Finder drag with Control held down to Link. When only Copy is accepted the system refuses that drop. On a failed path read after the drop it emits `Cancel`. A source that sends nothing for five seconds after the drop counts as failed. A drag never hangs. Losing or closing the window also ends the hover.
+
+Content that is not files, such as a picture or a link dragged from a browser, comes as `InputPayload::DataDrag` (`DataDragInput`) and `DropKind::Data`. A target takes it when it lists one of the offered formats in `DropAccepts::formats` / `with_formats`; `DropAccepts::new([DropKind::Data])` without formats takes any. The target hears `DragDropEvent` only, never `FileDropEvent`. Until the drop, `transfer` names the formats on offer and reading them fails; the `transfer` of `Dropped` holds what arrived. The host fetches the formats the hovered target lists. One that fails, exceeds `DataTransfer::DEFAULT_MAX_BYTES` (64 MiB) or does not come within five seconds is left out, and when none came the drag ends with `Left`. Files always win: a drag with local files is a file drag and nothing else in it is fetched. Where the source lists links, the drag hovers as files until those links are read. The host offers `text/uri-list`, `text/html`, `image/png` and `text/plain`, each only where the source and winit have it: on Windows winit reads text, PNG and files, so a target there sees no HTML and no separate link format, and a browser's link comes as `text/plain`.
+
+```rust
+let accepts = DropAccepts::new([DropKind::Files, DropKind::Data]).with_formats([
+    DataFormat::ImagePng,
+    DataFormat::TextHtml,
+    DataFormat::TextUriList,
+    DataFormat::TextPlain,
+]);
+let zone = widget(gallery).drop_target(accepts).on_cx(|_, event: &DragDropEvent, cx| {
+    let DragDropEvent::Dropped { kind, transfer, .. } = event else {
+        return;
+    };
+    if *kind == DropKind::Files {
+        let paths = transfer.read_file_paths().ok().flatten().unwrap_or_default();
+        cx.dispatch_program_all(Message::Files(paths));
+        return;
+    }
+    cx.dispatch_program_all(Message::Content {
+        png: transfer.read_png().ok().flatten(),
+        html: transfer.read_html().ok().flatten(),
+        links: transfer.read_uri_list().ok().flatten(),
+        text: transfer.read_text().ok().flatten(),
+    });
+});
+```
 
 The line numbers, diagnostics gutter, minimap and git gutter of `TextArea` are view properties: `line_numbers` / `diagnostics` / `minimap` / `git_gutter`. Buffer revision, LSP and git state are still fed in by the application. When candidates are fed via `TextArea::completions`, accepting a completion with Enter/Tab or by clicking a popup row emits `TextCompletionAccepted { index, item }` on the `TextArea` after the edit commits (including when the text is unchanged).
 

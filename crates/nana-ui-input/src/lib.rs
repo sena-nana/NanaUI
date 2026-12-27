@@ -7,17 +7,19 @@
 //! `nana-ui-platform` re-exports all of it.
 
 mod canonical;
+mod data_drag;
 mod host_services;
 mod input;
 mod lowering;
 
 pub use canonical::{
-    CanonicalInputEvent, CommittedText, CompositionInput, DeviceId, EndpointGeneration,
-    FileDragInput, FocusDirection, InputEndpoint, InputMetadata, InputPayload, InputSequence,
-    InputSequencer, InputSourceId, InputTimestamp, KeyInput, KeyState, LogicalKey, NavigationInput,
-    NavigationIntent, NavigationSource, PhysicalKey, PinchInput, PointerId, PointerInput,
-    WheelInput, WheelUnit,
+    CanonicalInputEvent, CommittedText, CompositionInput, DataDragInput, DeviceId,
+    EndpointGeneration, FileDragInput, FocusDirection, InputEndpoint, InputMetadata, InputPayload,
+    InputSequence, InputSequencer, InputSourceId, InputTimestamp, KeyInput, KeyState, LogicalKey,
+    NavigationInput, NavigationIntent, NavigationSource, PhysicalKey, PinchInput, PointerId,
+    PointerInput, WheelInput, WheelUnit,
 };
+pub use data_drag::DataDragTracker;
 pub use host_services::{
     CursorIcon, HeadlessHostServices, HostServiceError, HostServices, SurroundingText,
     TextInputContext, TextInputPurpose, UnsupportedHostServices,

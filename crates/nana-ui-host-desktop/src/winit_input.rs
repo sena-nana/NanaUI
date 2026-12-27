@@ -5,14 +5,13 @@
 //! from `winit` event types into those backend-neutral structures.
 
 use std::borrow::Cow;
-use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
 pub(crate) use nana_ui_input::held_mouse_button;
 pub(crate) use nana_ui_input::{
-    DragTransferTracker, PRIMARY_MOUSE_BUTTON, PenFramePatch, PointerDescriptor, PointerState,
-    ScreenSpace, shift_wheel_axes,
+    DataDragTracker, DragTransferTracker, PRIMARY_MOUSE_BUTTON, PenFramePatch, PointerDescriptor,
+    PointerState, ScreenSpace, shift_wheel_axes,
 };
 #[cfg(test)]
 pub(crate) use nana_ui_input::{mouse_button_mask, screen_position};
@@ -21,24 +20,18 @@ use nana_ui_platform::{
     LogicalKey, PhysicalKey, PinchInput, PointerId, PointerInput, PointerPhase, PointerType,
     SystemAppearance, WheelInput, WheelUnit, WindowEvent, WindowGeometry, WindowId,
 };
-use winit::data_transfer::{DataTransferId, TypeHint};
+use winit::data_transfer::DataTransferId;
 use winit::dpi::PhysicalPosition;
 use winit::event::{
     ButtonSource, DeviceId as WinitDeviceId, ElementState, MouseButton, MouseScrollDelta,
     PointerKind, PointerSource, TabletToolData, TabletToolKind, TouchPhase,
     WindowEvent as WinitWindowEvent,
 };
-use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, DndAction};
+use winit::event_loop::AsyncRequestSerial;
 use winit::keyboard::{Key, ModifiersState, PhysicalKey as WinitPhysicalKey};
 use winit::window::Theme as WinitTheme;
 
-/// Actions a file drop accepts. AppKit narrows a Control-drag from Finder to
-/// Link and refuses the drop when nothing matches, so macOS takes Link too;
-/// elsewhere Link would only turn Shift-drags into shortcuts.
-#[cfg(target_os = "macos")]
-const FILE_DROP_ACTIONS: &[DndAction] = &[DndAction::Copy, DndAction::Link];
-#[cfg(not(target_os = "macos"))]
-const FILE_DROP_ACTIONS: &[DndAction] = &[DndAction::Copy];
+use crate::external_drag::DataDragTarget;
 
 /// Pinching a touchpad together never reaches a scale of zero.
 const MIN_MAGNIFICATION: f32 = 0.05;
@@ -103,14 +96,18 @@ impl LoweredInput {
     }
 }
 
-/// Per-window adapter pairing backend-neutral [`PointerState`] and
-/// [`DragTransferTracker`] with `winit` event lowering.
+/// Per-window adapter pairing backend-neutral [`PointerState`],
+/// [`DragTransferTracker`] and [`DataDragTracker`] with `winit` event lowering.
 #[derive(Debug, Default)]
 pub(crate) struct WinitInputAdapter {
     pub pointer: PointerState,
     /// The running touchpad pinch's scale since it began.
     magnification: Option<f32>,
     pub drag: DragTransferTracker<DataTransferId, AsyncRequestSerial>,
+    pub data_drag: DataDragTracker<DataTransferId, AsyncRequestSerial>,
+    pub data_drag_target: DataDragTarget,
+    /// When a release still waiting for content is given up.
+    pub drop_deadline: Option<Instant>,
 }
 
 impl WinitInputAdapter {
@@ -173,7 +170,7 @@ impl WinitInputAdapter {
     /// Keys held during an OS drag. The target window gets no modifier
     /// events while the source owns the keyboard, so prefer the system state
     /// and fall back to the last tracked one where it cannot be sampled.
-    fn drag_modifiers(&self) -> InputModifiers {
+    pub(crate) fn drag_modifiers(&self) -> InputModifiers {
         system_keyboard_modifiers()
             .map(system_input_modifiers)
             .unwrap_or(self.pointer.modifiers)
@@ -425,86 +422,6 @@ impl WinitInputAdapter {
             text,
             now,
         })
-    }
-
-    pub(crate) fn handle_file_dnd(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        scale: f32,
-        event: &WinitWindowEvent,
-    ) -> Option<FileDragInput> {
-        match event {
-            WinitWindowEvent::DragEntered {
-                id: transfer,
-                position,
-            } => {
-                if let Some(position) = position {
-                    self.set_cursor_physical(*position, scale);
-                }
-                if !dnd_advertises_files(event_loop, *transfer) {
-                    return None;
-                }
-                let _ = event_loop.set_valid_dnd_actions(*transfer, FILE_DROP_ACTIONS);
-                let serial = event_loop
-                    .fetch_data_transfer(*transfer, &TypeHint::UriList)
-                    .ok();
-                self.drag.begin(*transfer, serial);
-                self.map_file_window_event(event)
-            }
-            WinitWindowEvent::DragPosition { position, .. } => {
-                self.set_cursor_physical(*position, scale);
-                self.map_file_window_event(event)
-            }
-            WinitWindowEvent::DragDropped { id: transfer, .. } => {
-                if self.drag.has_pending_paths() {
-                    return self.map_file_window_event(event);
-                }
-                match event_loop.fetch_data_transfer(*transfer, &TypeHint::UriList) {
-                    Ok(serial) => {
-                        let modifiers = self.drag_modifiers();
-                        self.drag.wait_for_drop_data(*transfer, serial, modifiers);
-                        None
-                    }
-                    Err(_) => self.map_file_window_event(event),
-                }
-            }
-            WinitWindowEvent::DragLeft { .. } => self.map_file_window_event(event),
-            WinitWindowEvent::DataTransferReceived {
-                id: transfer,
-                serial,
-                value,
-            } => {
-                if !self.drag.accepts_serial(*transfer, *serial) {
-                    return None;
-                }
-                match value.try_as_uris() {
-                    Ok(uris) => {
-                        let paths: Vec<std::path::PathBuf> = uris
-                            .iter()
-                            .filter_map(|uri| nana_ui_platform::file_uri_to_path(uri))
-                            .collect();
-                        if paths.is_empty() && !uris.is_empty() {
-                            self.drag.abandon_drop(*transfer)
-                        } else {
-                            let modifiers = self.drag_modifiers();
-                            self.drag
-                                .ingest_paths(*transfer, paths, self.pointer.cursor, modifiers)
-                        }
-                    }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::WouldBlock | io::ErrorKind::Deadlock
-                        ) =>
-                    {
-                        None
-                    }
-                    // A release waiting on these paths would otherwise never end.
-                    Err(_) => self.drag.abandon_drop(*transfer),
-                }
-            }
-            _ => None,
-        }
     }
 
     pub(crate) fn map_file_window_event(
@@ -772,13 +689,6 @@ fn system_keyboard_modifiers() -> Option<nana_window::KeyboardModifiers> {
 #[cfg(test)]
 fn system_keyboard_modifiers() -> Option<nana_window::KeyboardModifiers> {
     tests::SYSTEM_KEYS.with(std::cell::Cell::get)
-}
-
-fn dnd_advertises_files(event_loop: &dyn ActiveEventLoop, transfer: DataTransferId) -> bool {
-    event_loop
-        .data_transfer(transfer)
-        .map(|transfer| transfer.has_type(&TypeHint::UriList))
-        .unwrap_or(true)
 }
 
 #[cfg(test)]

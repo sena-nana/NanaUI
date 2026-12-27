@@ -359,6 +359,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         // Pointer moves and wheel deltas merged through this turn route once.
         self.drain_deferred_input(event_loop);
         let now = Instant::now();
+        self.expire_drops(event_loop, now);
         if self
             .host_work_deadline
             .is_some_and(|deadline| now >= deadline)
@@ -436,6 +437,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.passthrough_forward_wakeup(),
             self.surface_handoff_wakeup(),
             self.popup_focus.next(),
+            self.drop_deadline(),
             startup_latch,
         ]
         .into_iter()

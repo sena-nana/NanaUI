@@ -48,7 +48,8 @@ flowchart LR
   存储用的 `KeyModifiers`。公开的键盘事件只有这一份。`FileDrag(FileDragInput)`
   是从窗口外拖入的文件（悬停、放下、取消）。由路由交给登记的放置目标，发出 `FileDropEvent` 与携带外部只读引用 `DataTransfer`（`text/uri-list`，不自动读取文件内容）的 `DragDropEvent`。
   `RoutedInput::pointer_hit` 是它所在或落下的目标。程序想在整个窗口接收文件。就在
-  `input_event` 里读 `FileDragKind::Drop` 的路径。
+  `input_event` 里读 `FileDragKind::Drop` 的路径。`DataDrag(DataDragInput)` 是从窗口外拖入的其他内容
+  （HTML、PNG、链接、文字）。同样由路由交给列出其格式的目标，以 `DropKind::Data` 的 `DragDropEvent` 到达。
 - **内部类型化拖拽（`DragSource` -> `DropTarget`）**：节点通过 `AppContext::set_drag_source` / `El::drag_source`
   声明内部拖拽源（支持 `DropKind::Custom` 与 `DropEffects` 的 `Copy` / `Move` / `Link`），通过
   `set_drop_target` / `El::drop_target` 声明接受的 `DropKind`、`DataFormat` 与动作集。拖拽超过阈值后由
@@ -109,7 +110,8 @@ flowchart LR
   桌面原生宿主（`nana-window::NativeClipboard`）在 macOS（`NSPasteboard`）、Windows（Win32 Clipboard / `CF_HTML` /
   `CF_HDROP`）与 Linux（Wayland `wl-paste`/`wl-copy` 或 X11 `xclip`；无后端时显式返回 `Unsupported`）上映射多格式与延迟读取，
   整个进程只打开一次。Windows 上剪贴板只有位图（`CF_DIB`、`CF_DIBV5` 或 `CF_BITMAP`，如 Print Screen）而没有 `PNG` 格式时，
-  读取会把未压缩的 24/32 位位图转成 `image/png` 与 `image/rgba8` 条目。在复制/剪切/粘贴快捷键在按键链中原来的位置同步发生：应用
+  读取会把未压缩的 24/32 位位图转成 `image/png` 与 `image/rgba8` 条目。写入的 `text/uri-list` 里有本机文件时，
+  同时写出 `CF_HDROP` 和值为复制的 `Preferred DropEffect`，资源管理器可以直接粘贴；网址只留在 `text/uri-list`。在复制/剪切/粘贴快捷键在按键链中原来的位置同步发生：应用
   的按键策略（`on_key`）和终端先看到按键。宿主不等待忙碌的后端。返回 `HostServiceError::Busy`。
   剪贴板拒绝写入时。剪切不删除文本。
   `clipboard_change_count()` 回答剪贴板的变更序号：任何进程的每次写入都让它前进，读取不变。
