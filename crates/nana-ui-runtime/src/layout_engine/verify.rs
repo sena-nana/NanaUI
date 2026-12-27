@@ -57,10 +57,8 @@ fn same(a: LayoutBox, b: LayoutBox) -> bool {
     if a.width == 0.0 && a.height == 0.0 && b.width == 0.0 && b.height == 0.0 {
         return true;
     }
-    (a.x - b.x).abs() <= EPSILON
-        && (a.y - b.y).abs() <= EPSILON
-        && (a.width - b.width).abs() <= EPSILON
-        && (a.height - b.height).abs() <= EPSILON
+    let near = |a: f32, b: f32| (a - b).abs() <= EPSILON || (a.is_nan() && b.is_nan());
+    near(a.x, b.x) && near(a.y, b.y) && near(a.width, b.width) && near(a.height, b.height)
 }
 
 pub(super) fn retained_matches_full_layout(

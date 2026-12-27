@@ -251,6 +251,20 @@ fn items_that_waited_for_a_later_slice_wait_no_more_once_placed() {
 }
 
 #[test]
+#[should_panic(expected = "InvalidLayout")]
+fn a_menu_at_no_place_at_all_is_an_error() {
+    let (mut page, menu, _) = menu_page(1280.0);
+    toggle(&mut page, menu);
+    let wrapper = page.cx.world().parent_id(menu).unwrap();
+    page.cx
+        .update_component(Entity::<Stack>::from_stable_id(wrapper), |wrapper, _| {
+            wrapper.layout_mut().margin_left = Some(LengthSpec::Px(f32::NAN));
+        })
+        .unwrap();
+    page.frame();
+}
+
+#[test]
 fn a_pinned_tooltip_follows_its_target() {
     let mut target = None;
     let config = TooltipConfig {

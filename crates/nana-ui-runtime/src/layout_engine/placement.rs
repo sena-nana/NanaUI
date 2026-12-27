@@ -4758,7 +4758,11 @@ pub(super) fn place_moved_menus(
             y: page.y,
             ..menu
         };
-        if nodes.menu_triggers.get(&id) == Some(&trigger) {
+        // A place that is not a number never equals itself: the pass reports it.
+        let finite = [trigger.x, trigger.y, trigger.width, trigger.height]
+            .into_iter()
+            .all(f32::is_finite);
+        if !finite || nodes.menu_triggers.get(&id) == Some(&trigger) {
             continue;
         }
         let Some(node) = nodes.get(id)? else {
