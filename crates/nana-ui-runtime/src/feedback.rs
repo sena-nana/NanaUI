@@ -1387,7 +1387,14 @@ impl WidgetVisual for EmptyStateVisual {
             root_paint: crate::RootSurfacePaint::CssOnly,
             ..Default::default()
         };
-        let mut title = widget_text_region(&geom.title, TextHorizontalAlignment::Start, false);
+        // Each wrapped line sits as its block does: centered, or at the start
+        // edge when compact.
+        let align = if self.compact {
+            TextHorizontalAlignment::Start
+        } else {
+            TextHorizontalAlignment::Center
+        };
+        let mut title = widget_text_region(&geom.title, align, false);
         title.wrap = true;
         title.vertical_alignment = TextVerticalAlignment::Top;
         title.line_height = Some(None);
@@ -1409,8 +1416,7 @@ impl WidgetVisual for EmptyStateVisual {
             );
         }
         if let Some(message_region) = &geom.message {
-            let mut message =
-                widget_text_region(message_region, TextHorizontalAlignment::Start, false);
+            let mut message = widget_text_region(message_region, align, false);
             message.wrap = true;
             message.vertical_alignment = TextVerticalAlignment::Top;
             message.line_height = Some(None);
@@ -3404,6 +3410,46 @@ mod tests {
         );
     }
 
+    /// A title or message that wraps keeps every line where its block
+    /// stands, not only the longest.
+    #[test]
+    fn empty_state_wrapped_lines_align_with_their_block() {
+        for (compact, expected) in [
+            (false, TextHorizontalAlignment::Center),
+            (true, TextHorizontalAlignment::Start),
+        ] {
+            let mut context = AppContext::new();
+            let empty = context
+                .create_component(
+                    document(),
+                    EmptyState::new("没有可显示的项目请稍后再试")
+                        .message("较长的说明文字会根据最终内容宽度自动换行")
+                        .compact(compact),
+                )
+                .unwrap();
+            let work = context.take_system_work();
+            context.resolve_styles(&work.style).unwrap();
+            let mut shaper = WrappingShaper;
+            context.shape_text(&work.text, &mut shaper).unwrap();
+            let viewport = crate::LayoutViewport::new(120.0, 400.0);
+            context.layout_document(document(), viewport).unwrap();
+            context
+                .shape_text_for_layout(document(), &mut shaper)
+                .unwrap();
+            context.layout_document(document(), viewport).unwrap();
+            let paint = context.world().widget_paint(empty.stable_id()).unwrap();
+            let lines: Vec<_> = paint
+                .ops
+                .iter()
+                .filter_map(|tagged| match &tagged.op {
+                    WidgetPaintOp::Text(text) => Some((text.wrap, text.horizontal_alignment)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(lines, [(true, expected); 2], "compact: {compact}");
+        }
+    }
+
     #[test]
     fn empty_state_title_only_has_no_synthetic_spacing() {
         let mut context = AppContext::new();
@@ -3458,7 +3504,7 @@ mod tests {
     }
 
     #[test]
-    fn normal_empty_state_centers_shaped_regions_while_preserving_start_aligned_lines() {
+    fn normal_empty_state_centers_shaped_regions() {
         let mut context = AppContext::new();
         let empty = context
             .create_component(
