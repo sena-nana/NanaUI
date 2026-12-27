@@ -2106,13 +2106,10 @@ impl AppContext {
             self.say_in_tooltip(lifecycle.overlay, told)?;
         }
         self.position_tooltip(target, lifecycle.overlay)?;
-        if let Some(lifecycle) = self
-            .component_lifecycle
-            .tooltips_mut()
-            .tooltips
-            .get_mut(&target)
-        {
+        let table = self.component_lifecycle.tooltips_mut();
+        if let Some(lifecycle) = table.tooltips.get_mut(&target) {
             lifecycle.open = true;
+            table.opened.insert(target);
         }
         self.set_tooltip_visible(target, Some(lifecycle.overlay))?;
         Ok(true)
@@ -2610,24 +2607,23 @@ impl AppContext {
         &mut self,
         document: DocumentId,
     ) -> Result<(), FrameworkError> {
-        let targets = self
+        if self
             .component_lifecycle
             .tooltips()
-            .map(|table| {
-                table
-                    .tooltips
-                    .iter()
-                    .filter_map(|(&target, tooltip)| {
-                        (tooltip.open
-                            && self
-                                .world
-                                .node(target)
-                                .is_some_and(|node| node.document == document))
-                        .then_some((target, tooltip.overlay))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            .is_none_or(|table| table.opened.is_empty())
+        {
+            return Ok(());
+        }
+        let world = &self.world;
+        let TooltipTable {
+            tooltips, opened, ..
+        } = self.component_lifecycle.tooltips_mut();
+        opened.retain(|target| tooltips.get(target).is_some_and(|tooltip| tooltip.open));
+        let targets: Vec<_> = opened
+            .iter()
+            .filter(|target| world.document_of(**target) == Some(document))
+            .map(|target| (*target, tooltips[target].overlay))
+            .collect();
         for (target, overlay) in targets {
             self.position_tooltip(target, overlay)?;
         }

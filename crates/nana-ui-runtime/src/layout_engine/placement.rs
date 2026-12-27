@@ -4709,11 +4709,11 @@ pub(super) fn place_remote_overlays(
     }
 }
 
-/// The items of the open triggered menus this pass did not place: they hang
-/// from where the menu stands on the page, and an ancestor that only moved
-/// kept its subtree ([`keeps_moved_subtree`]) without entering it. A menu
-/// inside the items of another one follows it, so ancestors come first.
-/// Returns whether any item moved.
+/// The items of the open triggered menus that now stand elsewhere than this
+/// pass placed them for: they hang from where the menu stands on the page,
+/// and an ancestor that only moved kept its subtree ([`keeps_moved_subtree`])
+/// without entering it. A menu inside the items of another one follows it, so
+/// ancestors come first. Returns whether any menu's items were placed.
 pub(super) fn place_moved_menus(
     document: DocumentId,
     viewport: LayoutViewport,
@@ -4723,29 +4723,46 @@ pub(super) fn place_moved_menus(
     scope: &ScopeContext<'_>,
 ) -> Result<bool, UiWorldError> {
     let world = nodes.world;
-    let mut menus: Vec<(usize, StableNodeId)> = world
+    let mut menus: Vec<(Vec<StableNodeId>, StableNodeId)> = world
         .open_triggered_menus(document)
         .map(|id| {
-            let ancestors = std::iter::successors(world.parent_id(id), |id| world.parent_id(*id));
-            (ancestors.count(), id)
+            let up = std::iter::successors(Some(id), |id| world.parent_id(*id));
+            (up.collect(), id)
         })
         .collect();
-    menus.sort_unstable();
-    let mut moved = false;
-    for (_, id) in menus {
-        if output.contains_key(&id) && !moved {
+    menus.sort_unstable_by_key(|(up, id)| (up.len(), *id));
+    let mut placed = false;
+    let mut placed_again = false;
+    for (up, id) in menus {
+        // Without a box, or below a boundary that waits for a later pass.
+        let waits = |node: &StableNodeId| {
+            let slice = &intrinsic.slice;
+            slice.pending.contains_key(node) || slice.deferred.iter().any(|(id, _)| id == node)
+        };
+        if up.iter().any(|node| {
+            waits(node)
+                || nodes
+                    .style_ref(*node)
+                    .is_some_and(|style| style.omits_box())
+        }) {
             continue;
         }
-        let Some(overlay) = triggered_menu_overlay(world, id) else {
+        let (Some(overlay), Some(menu)) = (
+            triggered_menu_overlay(world, id),
+            pass_box(id, output, Some(scope)),
+        ) else {
             continue;
         };
-        // No box yet (under a deferred boundary), or none at all.
-        let Some(size) = pass_box(id, output, Some(scope))
-            .filter(|menu| menu.width > 0.0 && menu.height > 0.0)
-            .map(|menu| Size::new(menu.width, menu.height))
-        else {
-            continue;
+        let page = origin_in(None, id, nodes, output, Some(scope));
+        let trigger = LayoutBox {
+            x: page.x,
+            y: page.y,
+            ..menu
         };
+        match nodes.menu_triggers.get(&id) {
+            Some(before) if *before == trigger => continue,
+            before => placed_again |= before.is_some(),
+        }
         let Some(node) = nodes.get(id)? else {
             continue;
         };
@@ -4759,24 +4776,14 @@ pub(super) fn place_moved_menus(
         if reversed && !ifc {
             items.reverse();
         }
-        let font_px = std::iter::successors(Some(id), |id| world.parent_id(*id))
-            .find_map(|id| nodes.style_ref(id)?.font_size)
+        let font_px = up
+            .iter()
+            .find_map(|id| nodes.style_ref(*id)?.font_size)
             .unwrap_or(ROOT_FONT_PX);
-        let page = origin_in(None, id, nodes, output, Some(scope));
-        let boxes = |output: &PassOutput| -> Vec<Option<LayoutBox>> {
-            let item = |id: &StableNodeId| pass_box(*id, output, Some(scope));
-            items.iter().map(item).collect()
-        };
-        let before = boxes(output);
         place_triggered_menu_items(
             id,
             overlay,
-            LayoutBox {
-                x: page.x,
-                y: page.y,
-                width: size.width,
-                height: size.height,
-            },
+            trigger,
             &items,
             viewport,
             font_px,
@@ -4785,9 +4792,17 @@ pub(super) fn place_moved_menus(
             output,
             Some(scope),
         )?;
-        moved |= boxes(output) != before;
+        placed = true;
     }
-    Ok(moved)
+    if placed_again {
+        // What the first placement left for a later pass, the second may
+        // have placed.
+        intrinsic.slice.deferred.retain(|(id, _)| {
+            let children = world.child_ids(*id);
+            !children.iter().any(|child| output.contains_key(child))
+        });
+    }
+    Ok(placed)
 }
 
 /// Whether an absolute child hung from an ancestor or from the initial
@@ -5004,6 +5019,7 @@ fn place_triggered_menu_items(
     output: &mut PassOutput,
     scope: Option<&ScopeContext<'_>>,
 ) -> Result<(), UiWorldError> {
+    nodes.menu_triggers.insert(id, trigger);
     let inner_width = (overlay.width - overlay.padding * 2.0).max(0.0);
     let available = Size::new(inner_width, viewport.height);
     let raw_inset = if overlay.viewport_inset.is_finite() {

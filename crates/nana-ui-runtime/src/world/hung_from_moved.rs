@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use nana_ui_core::{LengthSpec, TooltipConfig, TooltipPlacement};
+use nana_ui_core::{DisplaySpec, LengthSpec, TooltipConfig, TooltipPlacement};
 
 use super::reflow_oracle::{bundled_face_shaper, product_frame, resize_frame};
 use crate::{
@@ -153,27 +153,30 @@ fn an_open_menu_follows_its_trigger_when_what_is_above_it_grows() {
     assert_eq!((after.x, after.y), (before.x, before.y + 50.0));
 }
 
+/// A popover with an action menu among its content: popover, menu, item.
+fn add_nested(cx: &mut AppContext, parent: Entity<Stack>) -> [StableNodeId; 3] {
+    let popover = cx
+        .create_component(document(), Popover::new().trigger("Filter").open(true))
+        .unwrap();
+    let content = cx.create_component(document(), Stack::row(0.0)).unwrap();
+    let menu = cx
+        .create_component(document(), ActionMenu::new().trigger("More"))
+        .unwrap();
+    let item = cx
+        .create_component(document(), ActionMenuItem::new("Rename"))
+        .unwrap();
+    cx.append_child(menu, item).unwrap();
+    cx.append_child(content, menu).unwrap();
+    cx.append_child(popover, content).unwrap();
+    cx.append_child(parent, popover).unwrap();
+    [popover.stable_id(), menu.stable_id(), item.stable_id()]
+}
+
 #[test]
 fn a_menu_inside_an_open_popover_follows_with_it() {
     let mut ids = None;
-    let mut page = Page::new(1280.0, |cx, wrapper| {
-        let popover = cx
-            .create_component(document(), Popover::new().trigger("Filter").open(true))
-            .unwrap();
-        let content = cx.create_component(document(), Stack::row(0.0)).unwrap();
-        let menu = cx
-            .create_component(document(), ActionMenu::new().trigger("More"))
-            .unwrap();
-        let item = cx
-            .create_component(document(), ActionMenuItem::new("Rename"))
-            .unwrap();
-        cx.append_child(menu, item).unwrap();
-        cx.append_child(content, menu).unwrap();
-        cx.append_child(popover, content).unwrap();
-        cx.append_child(wrapper, popover).unwrap();
-        ids = Some([menu.stable_id(), item.stable_id()]);
-    });
-    let [menu, item] = ids.unwrap();
+    let mut page = Page::new(1280.0, |cx, wrapper| ids = Some(add_nested(cx, wrapper)));
+    let [_, menu, item] = ids.unwrap();
     page.cx.advance_animations(Duration::from_secs(10));
     toggle(&mut page, menu);
     let before = [menu, item].map(|id| page.at(id));
@@ -181,6 +184,35 @@ fn a_menu_inside_an_open_popover_follows_with_it() {
     for (id, before) in [menu, item].into_iter().zip(before) {
         assert_eq!(page.at(id).y, before.y + 50.0);
     }
+}
+
+#[test]
+fn a_menu_without_a_box_has_no_items() {
+    let (mut page, menu, item) = menu_page(1280.0);
+    toggle(&mut page, menu);
+    let wrapper = page.cx.world().parent_id(menu).unwrap();
+    page.cx
+        .update_component(Entity::<Stack>::from_stable_id(wrapper), |wrapper, _| {
+            wrapper.layout_mut().display = Some(DisplaySpec::None);
+        })
+        .unwrap();
+    page.frame();
+    assert_eq!((page.at(item).width, page.at(item).height), (0.0, 0.0));
+
+    // And with the popover it was in closed for good.
+    let mut ids = None;
+    let mut page = Page::new(1280.0, |cx, wrapper| ids = Some(add_nested(cx, wrapper)));
+    let [popover, menu, item] = ids.unwrap();
+    toggle(&mut page, menu);
+    page.cx
+        .update_component(Entity::<Popover>::from_stable_id(popover), |popover, _| {
+            popover.open = false;
+        })
+        .unwrap();
+    page.frame();
+    page.cx.advance_animations(Duration::from_secs(10));
+    page.frame();
+    assert_eq!((page.at(item).width, page.at(item).height), (0.0, 0.0));
 }
 
 #[test]

@@ -407,6 +407,8 @@ pub(super) struct LayoutInputMap<'a> {
     /// ([`UiWorld::holds_line_box_in`]); exact for the same reason as
     /// [`Self::styles`].
     pub(super) line_boxes: RefCell<crate::NodeMap<bool>>,
+    /// Where on the page each open menu stood when this pass placed its items.
+    pub(super) menu_triggers: crate::NodeMap<LayoutBox>,
     /// Boxes this pass's line-box questions settled by walking.
     pub(super) line_boxes_settled: Cell<usize>,
 }
@@ -531,6 +533,7 @@ impl<'a> LayoutInputMap<'a> {
             measure_plans: Default::default(),
             derived_baselines: HashMap::new(),
             line_boxes: RefCell::default(),
+            menu_triggers: Default::default(),
             line_boxes_settled: Cell::new(0),
         }
     }

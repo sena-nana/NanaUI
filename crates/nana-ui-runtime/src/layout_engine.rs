@@ -636,7 +636,7 @@ impl RuntimeLayoutEngine {
         )?;
         if let Some(scope) = scope_ref {
             place_remote_overlays(viewport, &mut nodes, &mut intrinsic, &mut output, scope)?;
-            if place_moved_menus(
+            while place_moved_menus(
                 document,
                 viewport,
                 &mut nodes,

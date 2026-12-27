@@ -691,6 +691,9 @@ impl<Tag: Send + 'static> DespawnTable for NodePairTable<Tag> {
 pub(crate) struct TooltipTable {
     pub(crate) tooltips: HashMap<StableNodeId, TooltipLifecycle, crate::BuildIdHasher>,
     pub(crate) parts: HashMap<StableNodeId, StableNodeId, crate::BuildIdHasher>,
+    /// Every target whose tooltip is open, and some whose tooltip closed
+    /// since the last layout: placing the open ones drops those.
+    pub(crate) opened: crate::NodeSet,
     /// Targets with cut text and no tooltip of the application's, waiting out
     /// the delay: the tooltip is made when it opens, so a pointer crossing a
     /// list makes none.
