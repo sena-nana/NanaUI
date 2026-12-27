@@ -2569,6 +2569,7 @@ impl RangeField {
         }
         let held = crate::value_input::holds_capture(cx.world(), target, pointer_id);
         let mut clicked_thumb = false;
+        let mut unchanged = false;
         let ended =
             cx.update_component(Entity::<RangeField>::from_stable_id(target), |range, cx| {
                 if held {
@@ -2586,9 +2587,13 @@ impl RangeField {
                     }
                 }
                 cx.emit(RangeDragging { dragging: false });
+                unchanged = range.value == drag.initial_value;
                 clicked_thumb = !cancel && drag.on_thumb && !drag.moved;
                 true
             })?;
+        if unchanged {
+            nana_ui_runtime::__framework::cx_note_unchanged_value_drag(cx);
+        }
         if clicked_thumb {
             Self::begin_edit_in_place(cx, Entity::from_stable_id(target))?;
         }

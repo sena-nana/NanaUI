@@ -239,6 +239,13 @@ pub fn cx_clear_active_drag(
     cx.clear_active_drag(document, pointer_id, node);
 }
 
+/// The value drag that just ended left the value it began with
+/// ([`AppContext::take_unchanged_value_drag`]).
+#[inline]
+pub fn cx_note_unchanged_value_drag(cx: &mut AppContext) {
+    cx.note_unchanged_value_drag();
+}
+
 #[inline]
 pub fn cx_assembled_slot<T: 'static>(cx: &AppContext, id: StableNodeId) -> Option<&T> {
     cx.assembled_slot::<T>(id)

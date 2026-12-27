@@ -1399,6 +1399,7 @@ impl RangeSpanField {
             nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         }
         let mut clicked = None;
+        let mut unchanged = false;
         let ended = cx.update_component(field, |field, cx| {
             if held {
                 cx.mutations().release_pointer(pointer_id, target);
@@ -1425,8 +1426,12 @@ impl RangeSpanField {
                 }
             }
             cx.emit(RangeSpanDragging { dragging: false });
+            unchanged = (field.low, field.high) == (drag.initial_low, drag.initial_high);
             true
         })?;
+        if unchanged {
+            nana_ui_runtime::__framework::cx_note_unchanged_value_drag(cx);
+        }
         if let Some(thumb) = clicked {
             Self::begin_edit_focus(cx, field, thumb, false)?;
         }
@@ -2162,6 +2167,7 @@ mod tests {
                 .any(|event| matches!(event, Seen::Changed(..))),
             "a cancelled drag commits nothing"
         );
+        assert!(context.take_unchanged_value_drag());
 
         input
             .pointer(&mut context, PointerPhase::Down, x, at(0.0))

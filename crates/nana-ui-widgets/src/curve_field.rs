@@ -934,17 +934,20 @@ impl CurveField {
         if let Some(document) = document {
             nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         }
-        cx.update_component(field, |field, cx| {
+        let mut unchanged = false;
+        let ended = cx.update_component(field, |field, cx| {
             if held {
                 cx.mutations().release_pointer(pointer_id, target);
             }
             let Some(drag) = field.dragging.take_if(|drag| drag.pointer_id == pointer_id) else {
                 return false;
             };
-            if field.values != drag.initial {
+            unchanged = field.values == drag.initial;
+            if !unchanged {
                 if cancel || field.disabled || field.values.len() != drag.initial.len() {
                     if field.values.len() == drag.initial.len() {
                         field.values = drag.initial;
+                        unchanged = true;
                     }
                     cx.emit(CurveInput {
                         point: Some(drag.point),
@@ -959,7 +962,11 @@ impl CurveField {
             }
             cx.emit(CurveDragging { dragging: false });
             true
-        })
+        })?;
+        if unchanged {
+            nana_ui_runtime::__framework::cx_note_unchanged_value_drag(cx);
+        }
+        Ok(ended)
     }
 
     pub(crate) fn sync_field(
@@ -1302,6 +1309,7 @@ mod tests {
                 .any(|event| matches!(event, Seen::Changed(..))),
             "a cancelled drag commits nothing"
         );
+        assert!(context.take_unchanged_value_drag());
     }
 
     #[test]

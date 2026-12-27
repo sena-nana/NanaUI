@@ -1260,7 +1260,7 @@ impl XYPad {
             nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
             |pad| pad.dragging.map(|drag| drag.initial),
         )?;
-        cx.update_component(
+        let unchanged = cx.update_component(
             nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
             |pad, cx| {
                 if cancel {
@@ -1277,8 +1277,12 @@ impl XYPad {
                 if held {
                     cx.mutations().release_pointer(pointer_id, target);
                 }
+                initial == Some(pad.value)
             },
         )?;
+        if unchanged {
+            nana_ui_runtime::__framework::cx_note_unchanged_value_drag(cx);
+        }
         Ok(initial.is_some())
     }
 }
@@ -1584,6 +1588,7 @@ mod tests {
         assert!(XYPad::end_drag(&mut context, document(), 1, true).unwrap());
         assert_eq!(context.read(pad, |pad| pad.value).unwrap(), start);
         assert_eq!(*events.lock().unwrap(), [XYPadEvent::Input(start)]);
+        assert!(context.take_unchanged_value_drag());
     }
 
     #[test]

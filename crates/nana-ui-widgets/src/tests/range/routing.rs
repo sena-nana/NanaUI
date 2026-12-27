@@ -236,6 +236,7 @@ fn escape_ends_a_range_drag_at_the_value_it_started_from() {
     }
     assert_eq!(context.read(range, |range| range.value).unwrap(), 1.0);
     seen.lock().unwrap().clear();
+    assert!(!context.take_unchanged_value_drag(), "it still goes on");
 
     let first = adapter.dispatch(&mut context, document, &escape).unwrap();
     assert!(first.prevent_default, "the drag takes the first Escape");
@@ -260,6 +261,22 @@ fn escape_ends_a_range_drag_at_the_value_it_started_from() {
         !second.prevent_default,
         "the next Escape is not the slider's"
     );
+
+    assert!(context.take_unchanged_value_drag());
+    assert!(!context.take_unchanged_value_drag(), "it is told of once");
+    // Let go somewhere else, and let go where it was picked up.
+    for (end, unchanged) in [(1.0, false), (1.0, true)] {
+        for (phase, fraction) in [
+            (PointerPhase::Down, 0.5),
+            (PointerPhase::Move, end),
+            (PointerPhase::Up, end),
+        ] {
+            adapter
+                .dispatch(&mut context, document, &pointer(phase, at(fraction), 20.0))
+                .unwrap();
+        }
+        assert_eq!(context.take_unchanged_value_drag(), unchanged);
+    }
 }
 
 /// A mouse is one pointer for all its buttons: the middle button going down

@@ -337,6 +337,9 @@ pub(crate) struct InputState {
     pub(super) gesture_listeners: gestures::GestureListeners,
     /// Active framework-managed pointer drags for `O(1)` Move/Up/Cancel dispatch.
     pub(crate) active_drags: Vec<super::hooks::ActiveDrag>,
+    /// A value drag ended with the value it began with
+    /// ([`AppContext::take_unchanged_value_drag`]).
+    unchanged_value_drag: bool,
     /// Pre-capture armed drags (e.g. `ReorderList` press on a child control).
     pub(crate) armed_drags: Vec<super::hooks::ActiveDrag>,
     /// Registered typed drag sources (`DragSource`).
@@ -371,6 +374,7 @@ impl Default for InputState {
             pinches: gestures::Pinches::default(),
             gesture_listeners: gestures::GestureListeners::default(),
             active_drags: Vec::new(),
+            unchanged_value_drag: false,
             armed_drags: Vec::new(),
             drag_sources: HashMap::new(),
             armed_internal_drags: HashMap::new(),
@@ -514,6 +518,19 @@ impl AppContext {
             }
         }
         Ok(handled)
+    }
+
+    /// Whether a drag of a slider, a range of two, a curve or an XY pad ended
+    /// with the value it began with since this was last asked: cancelled, or
+    /// let go where it was picked up. The steps on the way were previewed, so
+    /// a host that keeps each one puts back what it had before the press, a
+    /// value that was never set included.
+    pub fn take_unchanged_value_drag(&mut self) -> bool {
+        std::mem::take(&mut self.input.unchanged_value_drag)
+    }
+
+    pub(crate) fn note_unchanged_value_drag(&mut self) {
+        self.input.unchanged_value_drag = true;
     }
 
     /// Cancels every drag in `document` that Escape cancels
