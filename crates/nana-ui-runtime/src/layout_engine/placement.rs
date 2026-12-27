@@ -4732,7 +4732,6 @@ pub(super) fn place_moved_menus(
         .collect();
     menus.sort_unstable_by_key(|(up, id)| (up.len(), *id));
     let mut placed = false;
-    let mut placed_again = false;
     for (up, id) in menus {
         // Without a box, or below a boundary that waits for a later pass.
         let waits = |node: &StableNodeId| {
@@ -4759,9 +4758,8 @@ pub(super) fn place_moved_menus(
             y: page.y,
             ..menu
         };
-        match nodes.menu_triggers.get(&id) {
-            Some(before) if *before == trigger => continue,
-            before => placed_again |= before.is_some(),
+        if nodes.menu_triggers.get(&id) == Some(&trigger) {
+            continue;
         }
         let Some(node) = nodes.get(id)? else {
             continue;
@@ -4794,9 +4792,9 @@ pub(super) fn place_moved_menus(
         )?;
         placed = true;
     }
-    if placed_again {
-        // What the first placement left for a later pass, the second may
-        // have placed.
+    if placed {
+        // What waited for a later pass, from this one or one before, may have
+        // a box now.
         intrinsic.slice.deferred.retain(|(id, _)| {
             let children = world.child_ids(*id);
             !children.iter().any(|child| output.contains_key(child))

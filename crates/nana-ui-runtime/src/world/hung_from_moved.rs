@@ -154,9 +154,9 @@ fn an_open_menu_follows_its_trigger_when_what_is_above_it_grows() {
 }
 
 /// A popover with an action menu among its content: popover, menu, item.
-fn add_nested(cx: &mut AppContext, parent: Entity<Stack>) -> [StableNodeId; 3] {
+fn add_nested(cx: &mut AppContext, parent: Entity<Stack>, open: bool) -> [StableNodeId; 3] {
     let popover = cx
-        .create_component(document(), Popover::new().trigger("Filter").open(true))
+        .create_component(document(), Popover::new().trigger("Filter").open(open))
         .unwrap();
     let content = cx.create_component(document(), Stack::row(0.0)).unwrap();
     let menu = cx
@@ -175,7 +175,9 @@ fn add_nested(cx: &mut AppContext, parent: Entity<Stack>) -> [StableNodeId; 3] {
 #[test]
 fn a_menu_inside_an_open_popover_follows_with_it() {
     let mut ids = None;
-    let mut page = Page::new(1280.0, |cx, wrapper| ids = Some(add_nested(cx, wrapper)));
+    let mut page = Page::new(1280.0, |cx, wrapper| {
+        ids = Some(add_nested(cx, wrapper, true))
+    });
     let [_, menu, item] = ids.unwrap();
     page.cx.advance_animations(Duration::from_secs(10));
     toggle(&mut page, menu);
@@ -201,7 +203,9 @@ fn a_menu_without_a_box_has_no_items() {
 
     // And with the popover it was in closed for good.
     let mut ids = None;
-    let mut page = Page::new(1280.0, |cx, wrapper| ids = Some(add_nested(cx, wrapper)));
+    let mut page = Page::new(1280.0, |cx, wrapper| {
+        ids = Some(add_nested(cx, wrapper, true))
+    });
     let [popover, menu, item] = ids.unwrap();
     toggle(&mut page, menu);
     page.cx
@@ -213,6 +217,37 @@ fn a_menu_without_a_box_has_no_items() {
     page.cx.advance_animations(Duration::from_secs(10));
     page.frame();
     assert_eq!((page.at(item).width, page.at(item).height), (0.0, 0.0));
+}
+
+#[test]
+fn items_that_waited_for_a_later_slice_wait_no_more_once_placed() {
+    let mut ids = Vec::new();
+    let mut page = Page::new(1280.0, |cx, wrapper| {
+        for _ in 0..2 {
+            let row = cx.create_component(document(), Stack::row(0.0)).unwrap();
+            cx.append_child(wrapper, row).unwrap();
+            ids.push(add_nested(cx, row, false));
+        }
+    });
+    page.cx
+        .set_layout_slice_budget(Some(crate::LayoutSliceBudget {
+            placement_nodes: Some(1),
+            time: None,
+        }));
+    let open = |page: &mut Page, popover: StableNodeId| {
+        page.cx
+            .update_component(Entity::<Popover>::from_stable_id(popover), |popover, _| {
+                popover.open = true;
+            })
+            .unwrap();
+    };
+    toggle(&mut page, ids[1][1]);
+    open(&mut page, ids[1][0]);
+    page.frame();
+    open(&mut page, ids[0][0]);
+    page.resize(900.0);
+    let [_, menu, item] = ids[1].map(|id| page.at(id));
+    assert!(item.width > 0.0 && item.y >= menu.y + menu.height);
 }
 
 #[test]
