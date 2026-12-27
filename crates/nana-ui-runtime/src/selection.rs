@@ -424,6 +424,7 @@ impl ComponentView for SegmentedControl {
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         capabilities: Some(install_segmented_capabilities),
         slot_assembler: Some(crate::AppContext::assemble_segmented_control),
+        lifecycle: Some(crate::AppContext::sync_segmented_surface),
         ..crate::TypeBehavior::NONE
     };
 

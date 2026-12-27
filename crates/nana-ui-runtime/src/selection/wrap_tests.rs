@@ -490,3 +490,29 @@ fn high_contrast_outlines_a_borderless_track_and_its_selection() {
     }
     assert!(quads(&cx, options[1].stable_id()).is_empty());
 }
+
+/// A control that changes its size takes its options along, whichever way
+/// the change arrives.
+#[test]
+fn options_take_the_size_their_control_changes_to() {
+    let at = |from: ControlSize, change: fn(&mut AppContext, Entity<SegmentedControl>)| {
+        let (mut cx, doc, control, options) = fixture(&["Light", "Dark"], false);
+        cx.set_segmented_size(control, from).unwrap();
+        layout(&mut cx, doc, 640.0);
+        change(&mut cx, control);
+        layout(&mut cx, doc, 640.0);
+        [bounds(&cx, options[0]), bounds(&cx, options[1])]
+    };
+    let large = at(ControlSize::Large, |_, _| {});
+    let set = at(ControlSize::Small, |cx, control| {
+        cx.set_segmented_size(control, ControlSize::Large).unwrap();
+    });
+    let updated = at(ControlSize::Small, |cx, control| {
+        cx.update_component(control, |control, _| {
+            *control = control.clone().size(ControlSize::Large);
+        })
+        .unwrap();
+    });
+    assert_eq!(set, large);
+    assert_eq!(updated, large);
+}

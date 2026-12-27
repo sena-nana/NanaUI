@@ -632,6 +632,20 @@ impl AppContext {
         self.set_segmented_options(control, options, selected)
     }
 
+    /// An update of the control reaches the options that copied its size,
+    /// chrome, fill, wrap and compact form: updating one takes them over.
+    pub(crate) fn sync_segmented_surface(
+        &mut self,
+        control: Entity<SegmentedControl>,
+    ) -> Result<(), FrameworkError> {
+        for id in self.read(control, |control| control.options.clone())? {
+            if self.world.parent_id(id) == Some(control.id) {
+                self.update_component(Entity::<SegmentedOption>::from_stable_id(id), |_, _| {})?;
+            }
+        }
+        Ok(())
+    }
+
     /// Update the control density and every retained option in one commit.
     pub fn set_segmented_size(
         &mut self,
