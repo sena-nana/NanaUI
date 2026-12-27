@@ -10,9 +10,9 @@ use super::{document_of, reconcile_children};
 use nana_ui_runtime::__framework::hooks::TypeBehavior;
 use nana_ui_runtime::__framework::{
     COMPONENT_FRAME_INTERVAL, component_timer, cx_assembled_slot, cx_pin_tooltip,
-    cx_reactive_flushing, cx_set_assembled_slot, cx_tooltip_pinned, theme_intent,
+    cx_reactive_flushing, cx_set_assembled_slot, cx_settle_width, cx_tooltip_pinned, theme_intent,
     view_components::project_common, world_chrome_text_measure, world_component_layout_box,
-    world_widget_visual_ref,
+    world_settled_width, world_widget_visual_ref,
 };
 use nana_ui_runtime::{
     AccessibilityRole, AccessibilityState, Activate, AnimatableProperty, AnimationDirection,
@@ -403,16 +403,17 @@ impl SettingsRow {
         if self.stacked {
             return true;
         }
-        let Some(bounds) = world_component_layout_box(world, id) else {
+        let Some(width) = world_settled_width(world, id) else {
             return false;
         };
-        if self.stack_below.is_some_and(|threshold| {
-            threshold.is_finite() && threshold > 0.0 && bounds.width < threshold
-        }) {
+        if self
+            .stack_below
+            .is_some_and(|threshold| threshold.is_finite() && threshold > 0.0 && width < threshold)
+        {
             return true;
         }
         if self.auto_stack {
-            return self.content_exceeds_inline_width(id, world, bounds.width, assembled);
+            return self.content_exceeds_inline_width(id, world, width, assembled);
         }
         false
     }
@@ -487,9 +488,10 @@ impl SettingsRow {
             f32::default()
         };
         let required = copy_width + gap + control_width + trailing_width;
-        // Nothing required depends on how the row stands now, so the width
-        // alone decides: a row which was narrow for a moment comes back to
-        // one line as soon as it fits.
+        // How the row stands now asks for nothing more or less, so a row
+        // which was narrow for a moment comes back to one line as soon as
+        // it fits. (Something beside the name that may shrink counts as it
+        // was last drawn.)
         required > available
     }
 
@@ -1838,6 +1840,7 @@ impl SettingsRow {
         id: StableNodeId,
     ) -> Result<(), FrameworkError> {
         let row = Entity::<SettingsRow>::from_stable_id(id);
+        cx_settle_width(cx, id);
         let line_node = Self::line_node(cx, id);
         let is_currently_row = cx
             .world()

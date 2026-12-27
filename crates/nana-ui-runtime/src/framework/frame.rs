@@ -638,6 +638,8 @@ impl AppContext {
                     execution.plan_misses + execution.containers_uncacheable,
                 );
             }
+            self.world
+                .set_open_scrollbar_lanes(self.layout.layout_cache.open_lanes(document));
             completed(1);
             #[cfg(feature = "benchmark")]
             let mut phase = crate::layout_engine::plan_stats::PhaseClock::start();

@@ -46,6 +46,7 @@ pub use text::{
 pub(crate) mod content_parts;
 pub(crate) mod inline_content;
 mod scroll_bounds;
+mod settled_width;
 mod sticky;
 mod style;
 mod style_pairs;

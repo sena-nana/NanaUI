@@ -1681,5 +1681,109 @@ mod tests {
         assert!(!widening[0] && widening[widening.len() - 1]);
     }
 
+    /// In a scroll area that makes room for its bar only while it shows, a
+    /// row whose hint wraps beside the control is taller on one line than on
+    /// two. It takes the arrangement it has beside the bar whether or not
+    /// the bar shows, so the bar and the row do not chase each other, and
+    /// the width it comes from makes no difference to the arrangement.
+    #[test]
+    fn auto_stack_settles_beside_a_bar_that_comes_and_goes() {
+        use nana_ui_core::LengthSpec::{Fill, Percent, Px};
+        use nana_ui_runtime::view::IntoView;
+        let settle = |cx: &mut AppContext, document, rows: &[StableNodeId], width: f32| {
+            let mut last = Vec::new();
+            for pass in 0..10 {
+                lay_out(cx, document, width);
+                let now: Vec<_> = rows
+                    .iter()
+                    .map(|row| {
+                        let line = SettingsRow::line_node(cx, *row);
+                        let direction = cx.world().node_style(line).unwrap().layout.direction;
+                        let bounds = nana_ui_runtime::__framework::world_component_layout_box(
+                            cx.world(),
+                            *row,
+                        )
+                        .unwrap();
+                        (direction, bounds.width, bounds.height)
+                    })
+                    .collect();
+                assert!(pass < 6 || now == last, "{width}: {last:?} then {now:?}");
+                last = now;
+            }
+            last
+        };
+        // A row as wide as the area, and one that shares it with another.
+        for (share, widths) in [(100.0, 300..360), (50.0, 620..690)] {
+            let mut both = [false; 2];
+            for filler in (60..460).step_by(24) {
+                let document = DocumentId::new(1).unwrap();
+                let mut cx = new_context();
+                let view = cx
+                    .mount_view_root(document, move || {
+                        let row = |name: &'static str| {
+                            settings_row(name)
+                                .hint_placement(HintPlacement::Below)
+                                .hint(
+                                    "A hint which is long enough to wrap onto several \
+                                     lines once a wide control leaves the name only a \
+                                     narrow column beside it on the line",
+                                )
+                                .auto_stack(true)
+                                .control(widget(Stack::row(0.0).with_layout(|layout| {
+                                    layout.width = Some(Px(184.0));
+                                    layout.height = Some(Px(24.0));
+                                })))
+                        };
+                        let filler = Stack::row(0.0).with_layout(move |layout| {
+                            layout.height = Some(Px(filler as f32));
+                            layout.flex_shrink = Some(0.0);
+                        });
+                        let scroll =
+                            nana_ui_runtime::ScrollView::new(nana_ui_runtime::ScrollAxes::Vertical)
+                                .style(Stack::fill_column(0.0).node_style())
+                                .clear_scrollbar_lane();
+                        widget(scroll)
+                            .children(widget(Stack::column(4.0).width(Fill)).children((
+                                widget(Stack::column(4.0).width(Percent(share))).children((
+                                    row("Interface language"),
+                                    row("App volume"),
+                                    row("A name long enough to matter"),
+                                )),
+                                widget(filler),
+                            )))
+                            .into_any()
+                    })
+                    .unwrap();
+                cx.flush_reactive().unwrap();
+                let column = children(&cx, view.roots()[0])[0];
+                let rows = children(&cx, children(&cx, column)[0]);
+                lay_out(&mut cx, document, 0.0);
+                let widening: Vec<_> = widths
+                    .clone()
+                    .map(|width| settle(&mut cx, document, &rows, width as f32))
+                    .collect();
+                let mut narrowing: Vec<_> = widths
+                    .clone()
+                    .rev()
+                    .map(|width| settle(&mut cx, document, &rows, width as f32))
+                    .collect();
+                narrowing.reverse();
+                let arranged =
+                    |rows: &[Vec<(Option<nana_ui_runtime::FlexDirection>, f32, f32)>]| {
+                        let rows = rows.iter().flatten().map(|row| row.0);
+                        rows.collect::<Vec<_>>()
+                    };
+                if share == 100.0 {
+                    assert_eq!(arranged(&widening), arranged(&narrowing));
+                }
+                for (direction, ..) in widening.iter().flatten() {
+                    let row = *direction == Some(nana_ui_runtime::FlexDirection::Row);
+                    both[usize::from(row)] = true;
+                }
+            }
+            assert_eq!(both, [true; 2], "neither arrangement goes untried");
+        }
+    }
+
     const ROW_GAP: f32 = nana_ui_core::space::XS;
 }

@@ -3904,7 +3904,9 @@ impl UiWorld {
         } else {
             0.0
         };
-        let compact_width = (content.width - action_band - counter_band).max(0.0);
+        // Narrower by what a scrollbar around the editor would take.
+        let taken = self.component_layout_box(id)?.width - self.settled_width(id)?;
+        let compact_width = (content.width - taken - action_band - counter_band).max(0.0);
         // A fraction below one logical pixel absorbs arithmetic roundoff when
         // the caller sets an exact-fit width from the same shaped advances.
         Some(hard_break || width > compact_width + 0.001)

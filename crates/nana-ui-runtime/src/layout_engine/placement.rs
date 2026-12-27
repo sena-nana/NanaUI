@@ -2162,7 +2162,12 @@ fn place_node_body<'a>(
         output,
         scope,
     )?;
-    if effective_reserve > 0.0 && children.content_bottom > size.height {
+    let clears_lane = effective_reserve > 0.0 && children.content_bottom > size.height;
+    if reserve_budget > 0.0 {
+        let open = if clears_lane { 0.0 } else { effective_reserve };
+        nodes.open_lanes.insert(id, open);
+    }
+    if clears_lane {
         let reserved_width = (content.width - effective_reserve).max(0.0);
         if (reserved_width - layout_content.width).abs() > 0.01 {
             nodes.scratch.give_descend(children.descend);

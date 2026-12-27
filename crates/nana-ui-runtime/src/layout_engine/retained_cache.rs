@@ -400,6 +400,7 @@ impl RetainedLayoutCache {
             cache.used_padding.remove(&id);
             cache.omitted_boxes.remove(&id);
             cache.far_start.remove(&id);
+            cache.open_lanes.remove(&id);
             cache.contexts.remove(&id);
             cache.container_plans.remove(&id);
             cache.remote_overlays.remove(&id);
@@ -465,6 +466,18 @@ impl RetainedLayoutCache {
         self.documents
             .get(&document)
             .map(|cache| &cache.last_frontier)
+    }
+
+    /// The scroll areas of `document` that clear a scrollbar lane, each with
+    /// what its last placement left open.
+    pub(crate) fn open_lanes(
+        &self,
+        document: DocumentId,
+    ) -> impl Iterator<Item = (StableNodeId, f32)> + '_ {
+        let document = self.documents.get(&document);
+        document
+            .into_iter()
+            .flat_map(|cache| cache.open_lanes.iter().map(|(&id, &open)| (id, open)))
     }
 
     /// Which page axes the last placement of `id` laid its children out
@@ -600,6 +613,10 @@ pub(super) struct DocumentLayoutCache {
     pub(super) placements: crate::store::DenseNodeMap<(Point, Size, f32)>,
     pub(crate) used_padding: crate::store::DenseNodeMap<nana_ui_core::PaddingSpec>,
     pub(super) omitted_boxes: crate::NodeSet,
+    /// Per scroll area that clears a scrollbar lane, how much of its
+    /// content's width the last placement left the lane's: zero where the
+    /// content overflows and the lane is cleared.
+    pub(super) open_lanes: crate::NodeMap<f32>,
     /// Per container, the page axes placement starts at the far end.
     pub(super) far_start: crate::store::DenseNodeMap<[bool; 2]>,
     /// Per container, the formatting context its last placement ran.
@@ -678,6 +695,7 @@ pub(super) struct FullLayoutSnapshot {
     pub(super) emitted: Vec<(StableNodeId, LayoutBox)>,
     pub(super) used_padding: crate::store::DenseNodeMap<nana_ui_core::PaddingSpec>,
     pub(super) omitted_boxes: crate::NodeSet,
+    pub(super) open_lanes: crate::NodeMap<f32>,
     pub(super) far_start: crate::store::DenseNodeMap<[bool; 2]>,
     pub(super) contexts: crate::store::DenseNodeMap<crate::FormattingContextKind>,
     pub(super) frames: crate::NodeMap<crate::LayoutFrame>,
@@ -1064,6 +1082,7 @@ impl DocumentLayoutCache {
         self.used_padding.clear();
         self.omitted_boxes.clear();
         self.far_start.clear();
+        self.open_lanes.clear();
         self.contexts.clear();
         self.container_plans.clear();
         self.remote_overlays.clear();

@@ -323,6 +323,7 @@ impl UiWorld {
                     self.forget_replaced(id);
                     self.overlays_a11y.sticky_nodes.remove(id);
                     self.forget_responsive(id);
+                    self.forget_scrollbar_lanes(id);
                     self.forget_i18n(id, snapshot.document);
                     self.clear_overlay_references(id);
                     self.overlays_a11y.overlay_host_nodes.remove(&id);
