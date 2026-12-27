@@ -20,8 +20,8 @@ pub enum QuitReply {
     /// Quit now. The host exits as for `RuntimeProgramUpdate::exit`.
     Proceed,
     /// Work is still being finished. The host keeps the system waiting and
-    /// asks again after every turn, until the program exits or answers
-    /// otherwise.
+    /// asks again after every turn, until the program exits, answers
+    /// otherwise, or the system calls the request off.
     Later {
         /// Shown to the user by a system that names what it waits for
         /// (Windows), in the application's language.

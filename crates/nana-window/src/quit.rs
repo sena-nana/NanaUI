@@ -66,6 +66,8 @@ struct Gate {
     asked: Cell<Option<QuitReason>>,
     /// The system waits for this session end to be answered.
     waiting: Cell<bool>,
+    /// The session goes on after all, and the host does not know yet.
+    called_off: Cell<bool>,
     /// What the application is still doing, or why it refused.
     reason: RefCell<String>,
 }
@@ -89,6 +91,7 @@ impl Gate {
         }
         if ending {
             self.waiting.set(true);
+            self.called_off.set(false);
             Ask::Held
         } else {
             Ask::TakenOver
@@ -112,6 +115,15 @@ impl Gate {
             }
         };
         self.waiting.replace(false).then_some(quits)
+    }
+
+    /// The system no longer waits, because the session goes on.
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    fn call_off(&self) {
+        if self.waiting.replace(false) {
+            self.asked.set(None);
+            self.called_off.set(true);
+        }
     }
 }
 
@@ -186,6 +198,12 @@ impl QuitRequests {
     /// The request that arrived since the last call.
     pub fn take(&self) -> Option<QuitReason> {
         self.shared.gate.asked.take()
+    }
+
+    /// Whether the session end taken last was called off since the last call:
+    /// nothing is left to answer.
+    pub fn take_called_off(&self) -> bool {
+        self.shared.gate.called_off.take()
     }
 
     /// Passes the application's answer on. After `Later`, answer again once
@@ -430,9 +448,7 @@ mod windows {
             return Some(LRESULT(shared.gate.left.get().into()));
         }
         if wparam.0 == 0 {
-            // Called off. The application answers its own request in its own
-            // time; only the system stopped waiting.
-            shared.gate.waiting.set(false);
+            shared.gate.call_off();
             session.ends_at.set(None);
             if let Some(window) = session.window.take() {
                 // SAFETY: as in `show_reason`.
@@ -558,6 +574,26 @@ mod tests {
             assert_eq!(gate.answer(&cancel()), Some(false));
         }
         assert_eq!(*gate.reason.borrow(), "unsaved");
+    }
+
+    #[test]
+    fn a_session_end_called_off_is_dropped_and_can_come_again() {
+        let gate = gate();
+        gate.ask(QuitReason::SessionEnd);
+        gate.call_off();
+        assert_eq!(gate.asked.take(), None, "not taken yet");
+
+        gate.ask(QuitReason::SessionEnd);
+        assert!(!gate.called_off.get(), "it is asked again");
+        gate.asked.take();
+        gate.answer(&later());
+        gate.call_off();
+        assert!(gate.called_off.take());
+
+        assert_eq!(gate.ask(QuitReason::SessionEnd), Ask::Held);
+        gate.answer(&cancel());
+        gate.call_off();
+        assert!(!gate.called_off.get(), "it was answered already");
     }
 
     #[test]

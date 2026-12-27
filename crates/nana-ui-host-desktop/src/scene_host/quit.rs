@@ -10,6 +10,7 @@ pub(super) trait QuitSource {
     /// reach it.
     fn set_handled(&self, handled: bool) -> Option<QuitUnavailable>;
     fn take(&self) -> Option<QuitReason>;
+    fn take_called_off(&self) -> bool;
     fn answer(&self, reply: &QuitReply);
 }
 
@@ -20,6 +21,9 @@ impl QuitSource for QuitRequests {
     }
     fn take(&self) -> Option<QuitReason> {
         QuitRequests::take(self)
+    }
+    fn take_called_off(&self) -> bool {
+        QuitRequests::take_called_off(self)
     }
     fn answer(&self, reply: &QuitReply) {
         QuitRequests::answer(self, reply);
@@ -93,9 +97,13 @@ impl<Source: QuitSource> QuitFlow<Source> {
         Some(reason)
     }
 
-    /// Reads the program's answer to the open request. Returns whether the
+    /// Reads the program's answer to the open request, unless the system called
+    /// that off: a program done with its work then goes on running. Returns whether the
     /// host exits now; [`Self::left`] tells the system once it has.
     fn settle<Program: RuntimeProgram>(&mut self, program: &Program) -> bool {
+        if self.source.as_ref().is_some_and(Source::take_called_off) {
+            self.open = None;
+        }
         let Some(told) = &mut self.open else {
             return false;
         };
@@ -158,6 +166,7 @@ mod tests {
     struct System {
         asks: RefCell<VecDeque<QuitReason>>,
         told: RefCell<Vec<QuitReply>>,
+        called_off: Cell<bool>,
         handled: Cell<bool>,
         replaced: bool,
     }
@@ -170,6 +179,9 @@ mod tests {
         }
         fn take(&self) -> Option<QuitReason> {
             self.asks.borrow_mut().pop_front()
+        }
+        fn take_called_off(&self) -> bool {
+            self.called_off.take()
         }
         fn answer(&self, reply: &QuitReply) {
             self.told.borrow_mut().push(reply.clone());
@@ -287,6 +299,23 @@ mod tests {
 
         program.reply = QuitReply::Proceed;
         ask(&mut flow, QuitReason::User);
+        assert!(flow.settle(&program));
+    }
+
+    #[test]
+    fn a_program_goes_on_when_the_session_end_it_works_on_is_called_off() {
+        let mut program = Saver {
+            reply: later("saving"),
+        };
+        let mut flow = asked(QuitReason::SessionEnd);
+        assert!(!flow.settle(&program));
+        flow.source.as_ref().unwrap().called_off.set(true);
+        program.reply = QuitReply::Proceed;
+        assert!(!flow.settle(&program));
+        assert!(!flow.settle(&program), "nothing is open any more");
+        assert_eq!(told(&flow), [later("saving")]);
+
+        ask(&mut flow, QuitReason::SessionEnd);
         assert!(flow.settle(&program));
     }
 

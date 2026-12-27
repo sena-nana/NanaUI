@@ -396,7 +396,7 @@ A host assembled by hand calls `SingleInstance::claim(directory, &request)`, pas
 
 - `handles_quit()`: whether the program handles quitting itself.
 - `quit_requested(QuitReason, …)`: called once per request. Start quitting here, or ask the user. `QuitReason::User` is the user quitting the application; `QuitReason::SessionEnd` is the session ending, with little time and possibly nobody there.
-- `quit_reply()`: the answer. Read right after the request is delivered and, while it is `Later`, after every host turn until the program exits or answers otherwise.
+- `quit_reply()`: the answer. Read right after the request is delivered and, while it is `Later`, after every host turn until the program exits, answers otherwise, or the system calls the request off.
 
 | `QuitReply` | Meaning |
 | --- | --- |
@@ -404,12 +404,12 @@ A host assembled by hand calls `SingleInstance::claim(directory, &request)`, pas
 | `Later { reason }` | Still finishing; the system waits. When done, the program returns `RuntimeProgramUpdate::exit()` or answers `Proceed` |
 | `Cancel { reason }` | Do not quit. When the session was ending, this also calls off the logout or shutdown where the system allows it. Later requests are still delivered |
 
-Use `Later` only for work that finishes by itself. To wait for the user, answer `Cancel`, and exit from the program once the user has decided. Write `reason` in the application's language: Windows shows it to the user.
+Use `Later` only for work that finishes by itself. Answer `Proceed` when it is done, so that the application goes on running if the shutdown was called off meanwhile; returning `exit()` quits all the same. To wait for the user, answer `Cancel`, and exit from the program once the user has decided. Write `reason` in the application's language: Windows shows it to the user.
 
 | Platform | The user quits | The session ends |
 | --- | --- | --- |
 | macOS | The host takes the request over; the application exits by its own steps and `run` returns as usual. Whoever asked sees the request as cancelled | `Later` keeps the logout or shutdown waiting and `Cancel` calls it off. Once the application has exited, the system ends the process: code after `run` does not execute. During the wait the application does not respond to the user: ⌘Q does nothing, and another quit request does not interrupt it. Only code that calls `terminate:` directly ends the process at once, without asking |
-| Windows | No such request; closing a window goes through `window_close_requested` | `WM_QUERYENDSESSION`. The host waits up to 4 seconds, because the system shows its "preventing shutdown" screen after about 5. If the answer is still `Later`, or is `Cancel`, the application is listed there with `reason`, and the user calls the shutdown off or forces it. An application that answers `Proceed` exits right away and does not come back if the user then calls the shutdown off. When it is forced, or the session is certain to end, little time is left and unwritten work can be lost |
+| Windows | No such request; closing a window goes through `window_close_requested` | `WM_QUERYENDSESSION`. The host waits up to 4 seconds, because the system shows its "preventing shutdown" screen after about 5. If the answer is still `Later`, or is `Cancel`, the application is listed there with `reason`, and the user calls the shutdown off or forces it. When it is called off, the host no longer reads the answer to this request; the application goes on running, and later requests are delivered as usual. An application that answers `Proceed` exits right away and does not come back if the user then calls the shutdown off. When it is forced, or the session is certain to end, little time is left and unwritten work can be lost |
 | Others | Not provided | Not provided |
 
 When the application has set its own `NSApplicationDelegate`, the host neither replaces it nor delivers requests, and records a `host.quit_requests_unavailable` fault once the program's `handles_quit()` returns `true`. Closing the diagnostics session before the system ends the process is then up to the application.

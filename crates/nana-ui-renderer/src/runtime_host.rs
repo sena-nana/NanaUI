@@ -417,7 +417,8 @@ pub trait RuntimeProgram: Sized + 'static {
 
     /// Where the program stands on the open request. Read after
     /// [`Self::quit_requested`] and after every host turn until the program
-    /// exits or answers something other than `Later`.
+    /// exits, answers something other than `Later`, or the system calls the
+    /// request off.
     fn quit_reply(&self) -> nana_ui_platform::QuitReply {
         nana_ui_platform::QuitReply::Proceed
     }
