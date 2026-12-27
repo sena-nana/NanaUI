@@ -1636,5 +1636,50 @@ mod tests {
         assert!((least(true, false) - plain - takes).abs() <= 1.0);
     }
 
+    /// Where a row's control stands follows from the row's width alone, not
+    /// from the widths it had before: widening from nothing, it is on the
+    /// line from the same width as one that narrows.
+    #[test]
+    fn auto_stack_goes_by_the_width_alone() {
+        use nana_ui_runtime::view::IntoView;
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = new_context();
+        let view = cx
+            .mount_view_root(document, || {
+                settings_row("A name long enough to matter")
+                    .hint_placement(HintPlacement::Help)
+                    .hint("How deep it goes")
+                    .auto_stack(true)
+                    .control(widget(nana_ui_runtime::Stack::row(0.0).with_layout(
+                        |layout| {
+                            layout.width = Some(nana_ui_core::LengthSpec::Px(184.0));
+                            layout.height = Some(nana_ui_core::LengthSpec::Px(24.0));
+                        },
+                    )))
+                    .into_any()
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        let row = view.roots()[0];
+        let mut one_line = |width: f32| {
+            for _ in 0..3 {
+                lay_out(&mut cx, document, width);
+                SettingsRow::refresh_layout(&mut cx, row).unwrap();
+            }
+            cx.world().node_style(row).unwrap().layout.direction
+                == Some(nana_ui_runtime::FlexDirection::Row)
+        };
+        // As every row stands before its page has a width.
+        assert!(!one_line(0.0));
+        let widening: Vec<_> = (281..600).map(|width| one_line(width as f32)).collect();
+        let mut narrowing: Vec<_> = (281..600)
+            .rev()
+            .map(|width| one_line(width as f32))
+            .collect();
+        narrowing.reverse();
+        assert_eq!(widening, narrowing);
+        assert!(!widening[0] && widening[widening.len() - 1]);
+    }
+
     const ROW_GAP: f32 = nana_ui_core::space::XS;
 }

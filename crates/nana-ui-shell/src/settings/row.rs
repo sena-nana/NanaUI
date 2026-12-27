@@ -166,7 +166,6 @@ pub(crate) struct SettingsRowAssembled {
     /// Control width observed while laid out inline (used by `auto_stack` so
     /// switching to a stretched stacked column cannot oscillate).
     pub(crate) inline_control_width: Option<f32>,
-    pub(crate) last_auto_stacked: bool,
 }
 
 impl SettingsRow {
@@ -488,12 +487,10 @@ impl SettingsRow {
             f32::default()
         };
         let required = copy_width + gap + control_width + trailing_width;
-        let hysteresis = if assembled.is_some_and(|s| s.last_auto_stacked) {
-            spacing.md
-        } else {
-            f32::default()
-        };
-        required + hysteresis > available
+        // Nothing required depends on how the row stands now, so the width
+        // alone decides: a row which was narrow for a moment comes back to
+        // one line as soon as it fits.
+        required > available
     }
 
     fn effective_style(&self, stacked: bool, main_slot: Option<StableNodeId>) -> NodeStyle {
@@ -1864,7 +1861,7 @@ impl SettingsRow {
             assembled.inline_control_width = Some(w);
             assembled_dirty = true;
         }
-        let (stacked, needs_projection) = cx
+        let needs_projection = cx
             .read(row, |row| {
                 let stacked = row.effective_stacked(id, cx.world(), Some(&assembled));
                 let direction = if stacked {
@@ -1872,17 +1869,11 @@ impl SettingsRow {
                 } else {
                     FlexDirection::Row
                 };
-                let needs = cx
-                    .world()
+                cx.world()
                     .node_style(line_node)
-                    .is_some_and(|style| style.layout.direction != Some(direction));
-                (stacked, needs)
+                    .is_some_and(|style| style.layout.direction != Some(direction))
             })
-            .unwrap_or((false, false));
-        if assembled.last_auto_stacked != stacked {
-            assembled.last_auto_stacked = stacked;
-            assembled_dirty = true;
-        }
+            .unwrap_or(false);
         if assembled_dirty {
             cx_set_assembled_slot(cx, id, assembled);
         }
@@ -2231,7 +2222,6 @@ impl SettingsRow {
                     trailing_slot: trailing_box,
                     last_generates_box: existing_assembled.last_generates_box,
                     inline_control_width: existing_assembled.inline_control_width,
-                    last_auto_stacked: existing_assembled.last_auto_stacked,
                 },
             );
             if label_slot != Some(next_label_slot) || hint_slot != Some(next_hint_slot) {
