@@ -41,7 +41,7 @@ slider(0.0, 100.0, 1.0).label("音量").model(volume)
 
 ## 可见取值和提交
 
-`RangeInput` 是每一次可见取值，含拖拽中的预览，适合实时预览。`RangeChanged` 是提交：指针抬起且值变了、键盘步进、无障碍 `SetValue`、`set_range_value`，或读数滑块的键入与恢复默认。拖拽中按 Escape，或指针被系统取消，拖拽就此结束：回到按下前的值，补发一次 `RangeInput`，不提交，松手也不再有动作。这一次 Escape 不会传给浮层或应用。拖拽结束时的值与按下前相同（取消，或拖回原处松手），`AppContext::take_unchanged_value_drag` 返回一次 `true`：把每次预览都存下来的宿主据此恢复按下前的状态，包括原本没有设过的值；双端滑条、曲线与 XY 面板同样如此。键盘和无障碍的每一步都是提交。
+`RangeInput` 是每一次可见取值，含拖拽中的预览，适合实时预览。`RangeChanged` 是提交：指针抬起且值变了、键盘步进、无障碍 `SetValue`、`set_range_value`，或读数滑块的键入与恢复默认。拖拽中按 Escape，或指针被系统取消，拖拽就此结束：回到按下前的值，补发一次 `RangeInput`，不提交，松手也不再有动作。这一次 Escape 不会传给浮层或应用。把每次预览都存下来的宿主用 `AppContext::on_value_drag` 分清哪些改动是这次拖拽自己写的：控件每次送出事件，前后各收到 `ValueDrag::Sends` 与 `ValueDrag::Sent`，按住期间别处的改动（因失去焦点而提交的键入、读屏操作）不在其间；拖拽结束时的值与按下前相同（取消，或拖回原处松手）时再收到 `ValueDrag::EndsUnchanged`，据此只退回这次拖拽写过的，原本没有设过的值仍是没设过；双端滑条、曲线与 XY 面板同样如此。键盘和无障碍的每一步都是提交。
 
 ## 监听
 

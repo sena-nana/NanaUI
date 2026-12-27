@@ -34,3 +34,18 @@ pub(crate) fn context() -> nana_ui_runtime::AppContext {
     crate::register_builtins(&mut cx);
     cx
 }
+
+/// The drags that ended unchanged from now on, as
+/// [`nana_ui_runtime::AppContext::on_value_drag`] tells.
+pub(crate) fn unchanged_drags(
+    cx: &mut nana_ui_runtime::AppContext,
+) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let drags = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let heard = std::sync::Arc::clone(&drags);
+    cx.on_value_drag(move |drag| {
+        if drag == nana_ui_runtime::ValueDrag::EndsUnchanged {
+            heard.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    drags
+}

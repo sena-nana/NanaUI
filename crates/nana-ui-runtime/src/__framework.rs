@@ -239,11 +239,21 @@ pub fn cx_clear_active_drag(
     cx.clear_active_drag(document, pointer_id, node);
 }
 
-/// The value drag that just ended left the value it began with
-/// ([`AppContext::take_unchanged_value_drag`]).
+/// Runs `send`, in which a drag of a value sends its events
+/// ([`AppContext::on_value_drag`]).
 #[inline]
-pub fn cx_note_unchanged_value_drag(cx: &mut AppContext) {
-    cx.note_unchanged_value_drag();
+pub fn cx_value_drag<R>(cx: &mut AppContext, send: impl FnOnce(&mut AppContext) -> R) -> R {
+    cx.note_value_drag(crate::ValueDrag::Sends);
+    let sent = send(cx);
+    cx.note_value_drag(crate::ValueDrag::Sent);
+    sent
+}
+
+/// The drag of a value that ended left the value it began with
+/// ([`AppContext::on_value_drag`]).
+#[inline]
+pub fn cx_value_drag_ends_unchanged(cx: &mut AppContext) {
+    cx.note_value_drag(crate::ValueDrag::EndsUnchanged);
 }
 
 #[inline]

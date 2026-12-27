@@ -198,7 +198,7 @@ pub use framework::{
     InputBindError, InputCounters, InputProbe, InputRouteError, InputRouteOutcome, NodePointer,
     NodePointerHooks, NodeWheel, OverlayKey, OverlayPointerDecision, OverlayPointerPhase,
     RoutedEvent, RuntimeOverlayKind, ScrollPhysics, Task, TextDeleteKind, TextEditAction,
-    TextEditOrigin, TextFindScope, UiExtension, View, ViewContext,
+    TextEditOrigin, TextFindScope, UiExtension, ValueDrag, View, ViewContext,
 };
 pub use gpu_slots::{
     GPU_VIEW_RENDERER, GpuTextureView, GpuView, GpuViewMode, GpuViewPalette, TextureSlotName,

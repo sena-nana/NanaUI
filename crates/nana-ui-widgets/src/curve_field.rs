@@ -868,7 +868,9 @@ impl CurveField {
             cx.focus_node_in_place(document, node)?;
         }
         if grabbed.is_none() {
-            Self::write_point(cx, field, point, pointer, false)?;
+            nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+                Self::write_point(cx, field, point, pointer, false)
+            })?;
         }
         Ok(true)
     }
@@ -901,7 +903,9 @@ impl CurveField {
         else {
             return Ok(false);
         };
-        Self::write_point(cx, field, point, value, false)
+        nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            Self::write_point(cx, field, point, value, false)
+        })
     }
 
     pub fn end_drag(
@@ -935,36 +939,39 @@ impl CurveField {
             nana_ui_runtime::__framework::cx_clear_active_drag(cx, document, pointer_id, target);
         }
         let mut unchanged = false;
-        let ended = cx.update_component(field, |field, cx| {
-            if held {
-                cx.mutations().release_pointer(pointer_id, target);
-            }
-            let Some(drag) = field.dragging.take_if(|drag| drag.pointer_id == pointer_id) else {
-                return false;
-            };
-            unchanged = field.values == drag.initial;
-            if !unchanged {
-                if cancel || field.disabled || field.values.len() != drag.initial.len() {
-                    if field.values.len() == drag.initial.len() {
-                        field.values = drag.initial;
-                        unchanged = true;
-                    }
-                    cx.emit(CurveInput {
-                        point: Some(drag.point),
-                        values: field.values.clone(),
-                    });
-                } else {
-                    cx.emit(CurveChanged {
-                        point: Some(drag.point),
-                        values: field.values.clone(),
-                    });
+        let ended = nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            cx.update_component(field, |field, cx| {
+                if held {
+                    cx.mutations().release_pointer(pointer_id, target);
                 }
-            }
-            cx.emit(CurveDragging { dragging: false });
-            true
+                let Some(drag) = field.dragging.take_if(|drag| drag.pointer_id == pointer_id)
+                else {
+                    return false;
+                };
+                unchanged = field.values == drag.initial;
+                if !unchanged {
+                    if cancel || field.disabled || field.values.len() != drag.initial.len() {
+                        if field.values.len() == drag.initial.len() {
+                            field.values = drag.initial;
+                            unchanged = true;
+                        }
+                        cx.emit(CurveInput {
+                            point: Some(drag.point),
+                            values: field.values.clone(),
+                        });
+                    } else {
+                        cx.emit(CurveChanged {
+                            point: Some(drag.point),
+                            values: field.values.clone(),
+                        });
+                    }
+                }
+                cx.emit(CurveDragging { dragging: false });
+                true
+            })
         })?;
         if unchanged {
-            nana_ui_runtime::__framework::cx_note_unchanged_value_drag(cx);
+            nana_ui_runtime::__framework::cx_value_drag_ends_unchanged(cx);
         }
         Ok(ended)
     }
@@ -1287,6 +1294,7 @@ mod tests {
             )
         };
         let (x, y) = at(0.7, 0.1);
+        let drags = crate::tests::unchanged_drags(&mut context);
         let mut input = HeadlessInput::bind(&mut context, document());
         input
             .pointer(&mut context, PointerPhase::Down, x, y)
@@ -1309,7 +1317,7 @@ mod tests {
                 .any(|event| matches!(event, Seen::Changed(..))),
             "a cancelled drag commits nothing"
         );
-        assert!(context.take_unchanged_value_drag());
+        assert_eq!(drags.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]

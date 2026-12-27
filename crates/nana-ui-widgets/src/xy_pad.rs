@@ -1194,38 +1194,40 @@ impl XYPad {
         };
         let plot = XYPad::plot_rect(bounds);
         let (x, y) = crate::value_input::layout_point(cx.world(), target, x, y);
-        cx.update_component(
-            nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
-            |pad, cx| {
-                if pad.inactive() {
-                    return false;
-                }
-                if let Some(drag) = pad.dragging.as_mut() {
-                    if shift && drag.axis_lock.is_none() {
-                        let local_x = x - plot.x;
-                        let local_y = y - plot.y;
-                        let dx = (local_x - drag.origin_x).abs() / plot.width.max(1.0);
-                        let dy = (local_y - drag.origin_y).abs() / plot.height.max(1.0);
-                        drag.axis_lock = Some(if dx >= dy {
-                            XYPadAxisLock::Horizontal
-                        } else {
-                            XYPadAxisLock::Vertical
-                        });
-                    } else if !shift {
-                        drag.axis_lock = None;
+        nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            cx.update_component(
+                nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
+                |pad, cx| {
+                    if pad.inactive() {
+                        return false;
                     }
-                } else {
-                    return false;
-                }
-                let locked = pad
-                    .dragging
-                    .and_then(|drag| drag.axis_lock.map(|axis| (axis, pad.value)));
-                let value = pad.value_from_point(x, y, bounds, locked);
-                pad.value = value;
-                cx.emit(XYPadEvent::Input(value));
-                true
-            },
-        )
+                    if let Some(drag) = pad.dragging.as_mut() {
+                        if shift && drag.axis_lock.is_none() {
+                            let local_x = x - plot.x;
+                            let local_y = y - plot.y;
+                            let dx = (local_x - drag.origin_x).abs() / plot.width.max(1.0);
+                            let dy = (local_y - drag.origin_y).abs() / plot.height.max(1.0);
+                            drag.axis_lock = Some(if dx >= dy {
+                                XYPadAxisLock::Horizontal
+                            } else {
+                                XYPadAxisLock::Vertical
+                            });
+                        } else if !shift {
+                            drag.axis_lock = None;
+                        }
+                    } else {
+                        return false;
+                    }
+                    let locked = pad
+                        .dragging
+                        .and_then(|drag| drag.axis_lock.map(|axis| (axis, pad.value)));
+                    let value = pad.value_from_point(x, y, bounds, locked);
+                    pad.value = value;
+                    cx.emit(XYPadEvent::Input(value));
+                    true
+                },
+            )
+        })
     }
 
     pub fn end_drag(
@@ -1260,28 +1262,30 @@ impl XYPad {
             nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
             |pad| pad.dragging.map(|drag| drag.initial),
         )?;
-        let unchanged = cx.update_component(
-            nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
-            |pad, cx| {
-                if cancel {
-                    if let Some(value) = initial
-                        && pad.value != value
-                    {
-                        pad.value = value;
-                        cx.emit(XYPadEvent::Input(value));
+        let unchanged = nana_ui_runtime::__framework::cx_value_drag(cx, |cx| {
+            cx.update_component(
+                nana_ui_runtime::Entity::<XYPad>::from_stable_id(target),
+                |pad, cx| {
+                    if cancel {
+                        if let Some(value) = initial
+                            && pad.value != value
+                        {
+                            pad.value = value;
+                            cx.emit(XYPadEvent::Input(value));
+                        }
+                    } else if initial.is_some() {
+                        cx.emit(XYPadEvent::Change(pad.value));
                     }
-                } else if initial.is_some() {
-                    cx.emit(XYPadEvent::Change(pad.value));
-                }
-                pad.dragging = None;
-                if held {
-                    cx.mutations().release_pointer(pointer_id, target);
-                }
-                initial == Some(pad.value)
-            },
-        )?;
+                    pad.dragging = None;
+                    if held {
+                        cx.mutations().release_pointer(pointer_id, target);
+                    }
+                    initial == Some(pad.value)
+                },
+            )
+        })?;
         if unchanged {
-            nana_ui_runtime::__framework::cx_note_unchanged_value_drag(cx);
+            nana_ui_runtime::__framework::cx_value_drag_ends_unchanged(cx);
         }
         Ok(initial.is_some())
     }
@@ -1581,6 +1585,7 @@ mod tests {
             .unwrap();
         layout(&mut context, pad.stable_id());
         let events = collect_events(&mut context, pad);
+        let drags = crate::tests::unchanged_drags(&mut context);
         assert!(
             XYPad::begin_drag(&mut context, document(), 1, pad.stable_id(), 75.0, 25.0).unwrap()
         );
@@ -1588,7 +1593,7 @@ mod tests {
         assert!(XYPad::end_drag(&mut context, document(), 1, true).unwrap());
         assert_eq!(context.read(pad, |pad| pad.value).unwrap(), start);
         assert_eq!(*events.lock().unwrap(), [XYPadEvent::Input(start)]);
-        assert!(context.take_unchanged_value_drag());
+        assert_eq!(drags.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]
