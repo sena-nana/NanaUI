@@ -753,8 +753,12 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nana_ui_platform::{
+        CanonicalInputEvent, DeviceId, EndpointGeneration, InputPayload, InputSequencer,
+        InputSourceId,
+    };
     use nana_ui_renderer::{CompositionWork, ResolvedWindowPresentation};
-    use nana_ui_runtime::DocumentId;
+    use nana_ui_runtime::{AccessibilityAction, DocumentId, StableNodeId};
 
     const SCENE: SemanticColor = SemanticColor::rgb8(20, 80, 160);
     const PLACEHOLDER: SemanticColor = SemanticColor::rgb8(0, 0, 0);
@@ -772,6 +776,8 @@ mod tests {
         window_events: Vec<WindowEvent>,
         launch_requests: Vec<LaunchRequest>,
         quits: Vec<nana_ui_platform::QuitReason>,
+        /// Hooks an accessibility action reached, in order.
+        assisted: Vec<&'static str>,
     }
 
     impl RuntimeProgram for Built {
@@ -810,6 +816,30 @@ mod tests {
         ) -> RuntimeProgramUpdate {
             self.launch_requests.push(request);
             RuntimeProgramUpdate::present(WindowId::PRIMARY)
+        }
+
+        fn accessibility_action(
+            &mut self,
+            id: WindowId,
+            request: AccessibilityActionRequest,
+            _: &RuntimeProgramContext<u8>,
+        ) -> Result<RuntimeProgramUpdate, FrameworkError> {
+            self.assisted.push("action");
+            if request.action == AccessibilityAction::Collapse {
+                return Err(FrameworkError::InvalidInput);
+            }
+            Ok(RuntimeProgramUpdate::redraw(id))
+        }
+
+        fn input_event(
+            &mut self,
+            _: WindowId,
+            input: RoutedInput<'_>,
+            _: &RuntimeProgramContext<u8>,
+        ) -> Result<RuntimeProgramUpdate, FrameworkError> {
+            assert_eq!(input.event.payload, InputPayload::AccessibilityAction);
+            self.assisted.push("input");
+            Ok(RuntimeProgramUpdate::exit())
         }
 
         fn handles_quit(&self) -> bool {
@@ -901,6 +931,7 @@ mod tests {
                     window_events: Vec::new(),
                     launch_requests: Vec::new(),
                     quits: Vec::new(),
+                    assisted: Vec::new(),
                 },
                 RuntimeProgramUpdate::redraw_all(),
             )
@@ -1043,6 +1074,46 @@ mod tests {
             staged.quit_reply(),
             nana_ui_platform::QuitReply::Cancel { .. }
         ));
+    }
+
+    /// The desktop host ends an assistive technology's action where it ends
+    /// any other input: the program sees it once, after it ran.
+    #[test]
+    fn an_accessibility_action_ends_in_the_programs_input() {
+        let context = context();
+        let (mut staged, _) = Staged::<Booting>::initialize(&context).unwrap();
+        staged.update(0, &context);
+        staged.update(0, &context);
+        let event = CanonicalInputEvent {
+            metadata: InputSequencer::new(InputSourceId(1), EndpointGeneration(1))
+                .stamp(DeviceId(0), Duration::ZERO),
+            payload: InputPayload::AccessibilityAction,
+        };
+        let mut perform = |action| {
+            let request = AccessibilityActionRequest {
+                target: StableNodeId::new(1).unwrap(),
+                action,
+            };
+            let result = nana_ui_renderer::__framework::perform_accessibility_action(
+                &mut staged,
+                WindowId::PRIMARY,
+                request,
+                &event,
+                &context,
+            );
+            let program = staged.program_mut().unwrap();
+            (result, std::mem::take(&mut program.assisted))
+        };
+        let (update, assisted) = perform(AccessibilityAction::Click);
+        assert_eq!(assisted, ["action", "input"]);
+        assert_eq!(
+            update.unwrap(),
+            RuntimeProgramUpdate::redraw(WindowId::PRIMARY).merge(RuntimeProgramUpdate::exit()),
+            "what both hooks asked for is applied"
+        );
+        let (failed, assisted) = perform(AccessibilityAction::Collapse);
+        assert!(failed.is_err());
+        assert_eq!(assisted, ["action"], "nothing happened to follow up");
     }
 
     /// A file the user opened while the application was still starting is

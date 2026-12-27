@@ -645,9 +645,7 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
             InputPayload::PointerLeave { .. } => self.set_pointer(id, None),
             _ => {}
         }
-        let now = self.driver.clock.runtime_time(self.now());
         let mut input = self.bound_input(id)?;
-        input.set_now(now.max(input.now()));
         let pressed = input.stamp(payload);
         let typed = text
             .filter(|text| !text.is_empty() && matches!(pressed.payload, InputPayload::Key(_)))
@@ -687,16 +685,26 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
         result
     }
 
-    /// Perform an accessibility action, as assistive technology would.
+    /// Perform an accessibility action, as assistive technology would, then
+    /// show it to the program as input.
     pub fn accessibility_action(
         &mut self,
         id: WindowId,
         request: AccessibilityActionRequest,
     ) -> Result<(), FrameworkError> {
+        let mut input = self.bound_input(id)?;
+        let event = input.stamp(InputPayload::AccessibilityAction);
+        if let Some(state) = self.windows.get_mut(&id) {
+            state.input = Some(input);
+        }
         let context = self.context_for(id);
-        let update =
-            self.driver
-                .dispatch_accessibility_actions(&mut self.program, id, request, &context)?;
+        let update = self.driver.dispatch_accessibility_action(
+            &mut self.program,
+            id,
+            request,
+            &event,
+            &context,
+        )?;
         let update = self.counted(update);
         let update = update.merge(self.drain_program_messages(id));
         self.apply_update(update);
@@ -889,7 +897,15 @@ impl<P: HeadlessProgram> HeadlessRuntime<P> {
         }
     }
 
+    /// The window's input source, its clock at now. The caller puts it back.
     fn bound_input(&mut self, id: WindowId) -> Result<HeadlessInput, FrameworkError> {
+        let now = self.driver.clock.runtime_time(self.now());
+        let mut input = self.take_bound_input(id)?;
+        input.set_now(now.max(input.now()));
+        Ok(input)
+    }
+
+    fn take_bound_input(&mut self, id: WindowId) -> Result<HeadlessInput, FrameworkError> {
         let state = self
             .windows
             .get_mut(&id)

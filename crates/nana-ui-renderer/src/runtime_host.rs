@@ -8,12 +8,12 @@ use std::time::Instant;
 use nana_ui_core::{CompiledTheme, builtin_theme_arc};
 use nana_ui_headless::program::WindowContextTag;
 use nana_ui_headless::tasks::TaskPool;
-use nana_ui_platform::InputClaim;
 use nana_ui_platform::host::WindowCommand;
 use nana_ui_platform::{
     CanonicalInputEvent, MaterialEffect, MaterialOutcome, SharedStore, SystemAppearance,
     WindowEvent, WindowGeometry, WindowId,
 };
+use nana_ui_platform::{InputClaim, InputDisposition};
 use nana_ui_runtime::{
     AccessibilityActionRequest, AccessibilityUpdate, AnimationFrame, FrameworkError, InputProbe,
     Task,
@@ -723,6 +723,57 @@ pub fn capture_input<P: RuntimeProgram>(
         return InputClaim::Pass;
     };
     program.claim_input(id, probe, context)
+}
+
+/// Show the program one input event after its controls have handled it: the
+/// one place every kind of input ends, assistive technology included.
+pub fn observe_input<P: RuntimeProgram>(
+    program: &mut P,
+    id: WindowId,
+    input: RoutedInput<'_>,
+    context: &RuntimeProgramContext<P::Message>,
+) -> Result<RuntimeProgramUpdate, FrameworkError> {
+    let result = program.input_event(id, input, context);
+    if let Err(error) = &result {
+        program.report_host_failure(HostFailure::InputHandler {
+            window: id,
+            error: error.to_string(),
+        });
+    }
+    result
+}
+
+/// Run an assistive technology's action, then show the program `event`, its
+/// [`InputPayload::AccessibilityAction`], as after any other input. A failed
+/// action is reported and shows the program nothing.
+pub fn perform_accessibility_action<P: RuntimeProgram>(
+    program: &mut P,
+    id: WindowId,
+    request: AccessibilityActionRequest,
+    event: &CanonicalInputEvent,
+    context: &RuntimeProgramContext<P::Message>,
+) -> Result<RuntimeProgramUpdate, FrameworkError> {
+    let update = match program.accessibility_action(id, request, context) {
+        Ok(update) => update,
+        Err(error) => {
+            program.report_host_failure(HostFailure::AccessibilityAction {
+                window: id,
+                error: error.to_string(),
+            });
+            return Err(error);
+        }
+    };
+    let input = RoutedInput {
+        event,
+        pointer_hit: None,
+        disposition: InputDisposition {
+            handled: true,
+            prevent_default: true,
+            claimed: false,
+        },
+    };
+    let observed = observe_input(program, id, input, context).unwrap_or_default();
+    Ok(update.merge(observed))
 }
 
 /// Per-target demand; ordinary controls need no periodic clock.

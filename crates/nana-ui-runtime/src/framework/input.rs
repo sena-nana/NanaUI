@@ -1338,6 +1338,7 @@ impl AppContext {
                 }
                 InputDisposition::default()
             }
+            InputPayload::AccessibilityAction => InputDisposition::default(),
         };
 
         if !matches!(event.payload, InputPayload::Pointer(_)) {

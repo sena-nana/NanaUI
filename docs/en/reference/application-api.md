@@ -40,7 +40,7 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
 
 - **Payloads**: `Pointer` (carrying host multi-click `click_count: u8`, with `PointerState::pointer_event_at` for explicit timestamps), `PointerEnter` / `PointerLeave`, `Wheel`, `Key` (the physical key is the W3C
   `code`, such as `KeyA`; the logical key is the name after layout resolution), `Text(CommittedText)`, `Composition`,
-  `Focus`, and device and source connect/disconnect. A key press and the text it types are two events. The text carries the key's
+  `Focus`, `AccessibilityAction`, and device and source connect/disconnect. A key press and the text it types are two events. The text carries the key's
   sequence: when a control handles the key (shortcut, focus traversal, form submit, terminal already sent bytes), the
   route drops that text. It is not inserted again. IME composition goes only through `Composition`. It is never derived from key names. The application key policy
   (`AppContext::on_key`) and keymap (`KeymapLayer::resolve_key`) read this same
@@ -52,6 +52,11 @@ Host lowering → InputSequencer stamps (source / device / generation / sequence
   `RoutedInput::pointer_hit` is the target it is over or dropped on. A program that wants to accept files on the whole window
   reads the paths of `FileDragKind::Drop` in `input_event`. `DataDrag(DataDragInput)` is other content dragged in from outside
   (HTML, PNG, links, text), routed the same way to targets that list its formats, as `DragDropEvent` with `DropKind::Data`.
+- **Assistive actions**: what a screen reader or other assistive technology does to a control (press, step a value,
+  expand, focus) does not take the route above; `RuntimeProgram::accessibility_action` runs it. Once it has run, the host
+  calls `input_event` once with `InputPayload::AccessibilityAction`, with `handled` and `prevent_default` set in its
+  `disposition`. What an application does in `input_event` after input (draining work its control callbacks queued, for
+  example) therefore covers assistive technology too, with no second place for it.
 - **Internal typed drag sessions (`DragSource` -> `DropTarget`)**: nodes declare an internal drag source via
   `AppContext::set_drag_source` / `El::drag_source` (supporting `DropKind::Custom` and `DropEffects` for `Copy` / `Move` / `Link`),
   and drop targets declare accepted `DropKind`, `DataFormat`, and actions via `set_drop_target` / `El::drop_target`. Once pointer travel
@@ -253,7 +258,7 @@ The application implements this trait, then calls `run_runtime::<App>(WindowDesc
 | `window_event` | Window lifecycle. Both the system close and the title bar close button only send `CloseRequested`; the host does not close the window itself. The window closes only when you return `WindowCommand::Close(id)` or `exit()`. The default implementation closes immediately; programs that must save first can return it later |
 | Set the menu via `WindowHandle::set_menu_bar` | Native menu bar; drain selected items each frame with `take_menu_activations()`; see [Window](window.md#menu-bar) |
 | `claim_input` | The capture phase, before Runtime dispatch. Keys, pointer presses of any button, and wheel deltas are offered first; its `InputProbe` argument carries `event`, `pointer_hit`, and `focused`. Returning `InputClaim::Claim` keeps the event from every control (a claimed press's release and cancel are claimed with it); the default is `Pass`. See "Capture phase" above |
-| `input_event` | Raw input after Runtime dispatch, the capture phase's result included. Its `RoutedInput` argument carries `event`, `pointer_hit` (pointer and wheel only), and `disposition`; consumed events are still delivered, so application shortcuts should check `disposition.prevent_default`, and `disposition.claimed` marks events the program claimed |
+| `input_event` | Raw input after Runtime dispatch, the capture phase's result included. Its `RoutedInput` argument carries `event`, `pointer_hit` (pointer and wheel only), and `disposition`; consumed events are still delivered, so application shortcuts should check `disposition.prevent_default`, and `disposition.claimed` marks events the program claimed. An assistive action arrives here once too, after it has run; see "Assistive actions" above |
 | `next_wakeup` / `wake` | Timed work unrelated to redraw |
 | `host_failure` | The host has recovered from this error; ignored by default |
 
@@ -274,7 +279,7 @@ Some programs cannot be built yet when the host starts: they read settings and o
 Offscreen acceptance has to run the real program, not a document extracted from it. `nana_ui::headless::HeadlessRuntime<P>` calls `P::initialize` with a `GpuContext` and the main window geometry, then drives the hooks in the Scene host's order; the program holds its own documents, and the host reads and writes them through `with_document` instead of moving a document into a session and back.
 
 - `turn()` is one host iteration (returning `HeadlessTurn { work: WorkCounters, did_work: bool }`): window requests, queued messages (`update`), due `wake`s and animation frames, then one frame per visible window: `prepare_window_frame`, layout, `window_frame_presented`, and `bind_window` once there are messages (`present(id)` returns `Option<WorkCounters>` for a single frame). The main window is bound once after the first frame, which corresponds to the message that installs the program in the native host.
-- `input(id, payload, text)` runs the capture phase (`claim_input`), routes into the document through that window's own input source, then hands off to `input_event`; `accessibility_action`, `window_event`, and `resize` likewise go through hooks. `update`, `dispatch`, and `wake` let an acceptance script add a message or a wakeup for the primary window; send a message of another window with `context_for(id).dispatch(..)`.
+- `input(id, payload, text)` runs the capture phase (`claim_input`), routes into the document through that window's own input source, then hands off to `input_event`; `accessibility_action` runs the action, then hands off to `input_event` as well; `window_event` and `resize` likewise go through hooks. `update`, `dispatch`, and `wake` let an acceptance script add a message or a wakeup for the primary window; send a message of another window with `context_for(id).dispatch(..)`.
 - Windows: `WindowService::create_window` and `WindowCommand::Open` create a virtual window and call `initialize_window`; `set_visible` and `set_size` change it and send the matching events; `Close` closes it and its child windows. Other commands only go into `take_window_commands()`. File dialogs immediately answer `FileDialogCompleted` with the answer set by `set_file_dialog`, which reverts to cancel after one use.
 - `cursor(id)` returns the `CursorIcon` the window last requested from its host services (a node's CSS or custom cursor, a resize handle, or a text beam); it is `None` before input reaches that window, letting headless acceptance check the cursor a user would see.
 - `take_report()` reports the merged redraw target, whether exit was requested, and how many times messages, wakes, input, and window events requested a redraw (frame callbacks are not counted; `set_quiet_messages` can exclude messages that arrive every frame).

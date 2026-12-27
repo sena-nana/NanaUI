@@ -44,7 +44,7 @@ sequenceDiagram
 | 类型 | 所在文件与行号 | 作用说明 |
 | --- | --- | --- |
 | `CanonicalInputEvent` | `crates/nana-ui-input/src/canonical.rs` | 统一事件信封：源 ID、设备 ID、端点代际、序列号、时间戳与载荷 |
-| `InputPayload` | `crates/nana-ui-input/src/canonical.rs` | 13 种规范载荷：指针、滚轮、按键、已提交文本、IME 组字、文件拖放、焦点、断连等 |
+| `InputPayload` | `crates/nana-ui-input/src/canonical.rs` | 规范载荷：指针、滚轮、按键、已提交文本、IME 组字、文件拖放、焦点、读屏操作、断连等 |
 | `CommittedText` | `crates/nana-ui-input/src/canonical.rs` | 已提交文本载荷，携带产生该文本的按键序列号（用于抑制快捷键触发后的字符插入） |
 | `CompositionInput` | `crates/nana-ui-input/src/canonical.rs` | IME 组字生命周期载荷（`Start` / `Update` / `Commit` / `End` / `DeleteSurrounding`） |
 | `InputSequencer` | `crates/nana-ui-input/src/canonical.rs` | 为事件盖上严格递增序列号与动画时钟域时间戳，管理端点代际推进 |
