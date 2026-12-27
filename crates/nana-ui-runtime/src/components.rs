@@ -1804,6 +1804,28 @@ impl NodeStyle {
         }
     }
 
+    /// Give the edges that no intent insets yet a panel inset: a component's
+    /// own default, which leaves an inset the author named alone.
+    pub fn default_surface_padding(&mut self, padding: nana_ui_core::SurfacePadding) {
+        if self.layout.theme.padding.is_some() || self.surface_padding_step().is_some() {
+            return;
+        }
+        let mut panel = Self::default();
+        panel.set_surface_padding(Some(padding));
+        let theme = &mut *Arc::make_mut(&mut self.layout).theme;
+        let panel = &panel.layout.theme;
+        for (edge, default) in [
+            (&mut theme.padding_left, &panel.padding_left),
+            (&mut theme.padding_right, &panel.padding_right),
+            (&mut theme.padding_top, &panel.padding_top),
+            (&mut theme.padding_bottom, &panel.padding_bottom),
+        ] {
+            if edge.is_none() {
+                edge.clone_from(default);
+            }
+        }
+    }
+
     /// Name the panel inset.
     pub fn surface_padding(mut self, padding: nana_ui_core::SurfacePadding) -> Self {
         self.set_surface_padding(Some(padding));

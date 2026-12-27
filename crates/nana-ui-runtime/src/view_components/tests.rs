@@ -500,6 +500,46 @@ mod spacing_tests {
     }
 
     #[test]
+    fn card_keeps_the_inset_its_author_named() {
+        let mut context = crate::AppContext::new();
+        let document = crate::DocumentId::new(1).unwrap();
+        let mut padding = |style: NodeStyle| {
+            let card = context
+                .create_component(document, Card::new().style(style))
+                .unwrap();
+            context.world().extract_nodes(&[card.stable_id()])[0]
+                .source_style
+                .layout
+                .resolved_padding()
+        };
+        let small = nana_ui_core::SpacingTokens::DEFAULT.resolve(nana_ui_core::SpacingStep::Sm);
+        let step = nana_ui_core::SpacingStep::Sm;
+        assert_eq!(
+            padding(NodeStyle::default().padding_step(step, step)),
+            PaddingSpec {
+                top: small,
+                right: small,
+                bottom: small,
+                left: small,
+            }
+        );
+        let field = nana_ui_core::ControlPadding::Field;
+        let sides = padding(NodeStyle::default().control_padding_x(field));
+        assert_ne!(sides.left, 16.0);
+        assert_eq!((sides.top, sides.bottom), (14.0, 14.0));
+        let sides_only = nana_ui_core::SurfacePadding::PanelX;
+        assert_eq!(
+            padding(NodeStyle::default().surface_padding(sides_only)),
+            PaddingSpec {
+                top: 0.0,
+                right: 16.0,
+                bottom: 0.0,
+                left: 16.0,
+            }
+        );
+    }
+
+    #[test]
     fn spacing_card_defaults_restore_after_partial_style_removal() {
         let mut context = crate::AppContext::new();
         let document = crate::DocumentId::new(1).unwrap();

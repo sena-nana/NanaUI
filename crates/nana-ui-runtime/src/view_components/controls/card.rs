@@ -163,10 +163,8 @@ impl Card {
         {
             effective_style.set_radius(Some(nana_ui_core::RadiusTier::Md));
         }
-        if effective_style.surface_padding_step().is_none()
-            && effective_style.layout.padding.is_none()
-        {
-            effective_style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
+        if effective_style.layout.padding.is_none() {
+            effective_style.default_surface_padding(nana_ui_core::SurfacePadding::Panel);
         }
         {
             let layout = Arc::make_mut(&mut effective_style.layout);

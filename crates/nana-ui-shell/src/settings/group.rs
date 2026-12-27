@@ -84,9 +84,7 @@ impl SettingsCard {
             style = style.radius(nana_ui_core::RadiusTier::Lg).painter(
                 nana_ui_runtime::view::RaisedSurfacePainter(nana_ui_core::RadiusTier::Lg),
             );
-            if style.surface_padding_step().is_none() {
-                style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
-            }
+            style.default_surface_padding(nana_ui_core::SurfacePadding::Panel);
         }
         Arc::make_mut(&mut style.layout)
             .width
@@ -612,8 +610,8 @@ impl SettingsCollapsibleCard {
         }
         match self.header_chrome {
             CollapsibleHeaderChrome::Plain => {
-                if style.surface_padding_step().is_none() && style.layout.padding.is_none() {
-                    style.set_surface_padding(Some(nana_ui_core::SurfacePadding::Panel));
+                if style.layout.padding.is_none() {
+                    style.default_surface_padding(nana_ui_core::SurfacePadding::Panel);
                 }
             }
             CollapsibleHeaderChrome::Band => {
