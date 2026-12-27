@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use nana_ui_core::{ButtonKind, ControlSize, FlexDirection, LengthSpec};
+use nana_ui_core::{ButtonKind, ControlSize, DisplaySpec, FlexDirection, LengthSpec};
 
 use nana_ui_runtime::__framework::{cx_commit_mutations, view_components::project_common};
 use nana_ui_runtime::scene_contract::TypeBehavior;
@@ -77,6 +77,7 @@ impl FindReplaceBar {
     pub fn new() -> Self {
         let mut style = NodeStyle::default();
         let layout = Arc::make_mut(&mut style.layout);
+        layout.display = Some(DisplaySpec::Flex);
         layout.direction = Some(FlexDirection::Column);
         layout.gap = Some(LengthSpec::Px(nana_ui_core::space::XS));
         layout.width = Some(LengthSpec::Fill);
@@ -560,6 +561,32 @@ mod tests {
         let replacement =
             Entity::<TextInput>::from_stable_id(snapshot.retained.replacement_input.unwrap());
         assert!(context.read(replacement, |input| input.disabled).unwrap());
+    }
+
+    /// The toggle stays as wide as its label at the start of the bar, whether
+    /// the panel under it is open or not; the panel takes the whole width.
+    #[test]
+    fn the_toggle_keeps_its_own_width_in_a_wide_bar() {
+        for expanded in [false, true] {
+            let mut context = AppContext::new();
+            let document = DocumentId::new(1).unwrap();
+            let bar = context
+                .create_component(document, FindReplaceBar::new().expanded(expanded))
+                .unwrap();
+            FindReplaceBar::assemble(&mut context, bar).unwrap();
+            context
+                .layout_document(document, nana_ui_runtime::LayoutViewport::new(600.0, 300.0))
+                .unwrap();
+            let retained = context.read(bar, |bar| bar.retained.clone()).unwrap();
+            let world = context.world();
+            let toggle = world.layout_box(retained.toggle.unwrap()).unwrap();
+            assert_eq!(toggle.x, 0.0, "{toggle:?}");
+            assert!(toggle.width < 300.0, "{toggle:?}");
+            if expanded {
+                let panel = world.layout_box(retained.panel.unwrap()).unwrap();
+                assert_eq!(panel.width, 600.0);
+            }
+        }
     }
 
     #[test]
