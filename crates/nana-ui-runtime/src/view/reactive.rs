@@ -1124,6 +1124,33 @@ pub(crate) fn take_pending(context: u64, out: &mut Vec<(EffectKey, EffectTarget)
     });
 }
 
+/// Move queued structural, fragment and user effects for `context` into `out`,
+/// leaving queued node-binding effects in `pending` for the next round.
+pub(crate) fn take_pending_structural_and_user(
+    context: u64,
+    out: &mut Vec<(EffectKey, EffectTarget)>,
+) {
+    with_rt(|rt| {
+        let Runtime {
+            pending, effects, ..
+        } = rt;
+        pending.retain(|key| {
+            let Some(node) = effects.get_mut(key.index, key.generation) else {
+                return false;
+            };
+            if node.context != context && node.context != 0 {
+                return true;
+            }
+            if matches!(node.target, EffectTarget::Node(_)) {
+                return true;
+            }
+            node.queued = false;
+            out.push((*key, node.target));
+            false
+        });
+    });
+}
+
 pub fn create_scope(parent: Option<ScopeKey>) -> ScopeKey {
     with_rt(|rt| {
         let parent_node = parent.and_then(|parent| rt.scopes.get(parent.index, parent.generation));
