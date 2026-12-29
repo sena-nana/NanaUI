@@ -184,59 +184,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         program_context_with_store(context, Arc::clone(&self.program_store))
     }
 
-    pub(super) fn apply_update(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        update: RuntimeProgramUpdate,
-        painting: Option<WindowId>,
-    ) -> bool {
-        if self.shutting_down {
-            return false;
-        }
-        let mut dirty = update.exit
-            || !update.window_commands.is_empty()
-            || !matches!(update.redraw, RuntimeRedraw::None);
-        if update.exit {
-            self.shutting_down = true;
-            self.close_launches();
-            self.window_requests.take();
-            self.browsers.clear();
-            self.web_surfaces.clear();
-            self.close_all_file_dialogs();
-            self.close_all_color_samplers();
-            let ids = self.known_window_ids();
-            for id in ids {
-                self.close_window(event_loop, id);
-            }
-            if !self.embedded {
-                event_loop.exit();
-            }
-            self.quit.left();
-            return true;
-        }
-        for command in update.window_commands {
-            self.apply_window_command(event_loop, command);
-            if event_loop.exiting() {
-                return true;
-            }
-        }
-        self.reconcile_browser_lifetimes();
-        self.sync_web_surfaces();
-        for id in self.known_window_ids() {
-            self.sync_window_output(id);
-        }
-        for id in windows_to_redraw(update.redraw, &self.known_window_ids()) {
-            if painting == Some(id) {
-                continue;
-            }
-            self.request_redraw(id);
-        }
-        if self.request_reactive_redraws(painting) {
-            dirty = true;
-        }
-        dirty
-    }
-
     pub(super) fn request_reactive_redraws(&mut self, painting: Option<WindowId>) -> bool {
         let mut requested = false;
         for id in self.known_window_ids() {

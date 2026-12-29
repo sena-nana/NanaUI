@@ -287,6 +287,7 @@ jobs:
           lifecycle embedded-window-lifecycle
           lifecycle embedded-window-lifecycle --probe-device-loss
           lifecycle embedded-window-lifecycle --probe-host-stop
+          lifecycle window-event-order
           lifecycle theme-switch-probe
       # The Gallery *pixel* gate cannot run here: it compares exactly against a
       # baseline recorded by one GPU adapter, and no hosted runner matches a

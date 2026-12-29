@@ -109,15 +109,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         request_id: u64,
         error: FileDialogError,
     ) {
-        let update = self.program.window_event(
+        self.emit(
+            event_loop,
             WindowEvent::FileDialogRejected {
                 id,
                 request_id,
                 error,
             },
-            &self.context_for(id),
         );
-        self.apply_update(event_loop, update, None);
     }
 
     fn deliver_file_dialog(
@@ -126,11 +125,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
         result: FileDialogResult,
     ) {
-        let update = self.program.window_event(
-            WindowEvent::FileDialogCompleted { id, result },
-            &self.context_for(id),
-        );
-        self.apply_update(event_loop, update, None);
+        self.emit(event_loop, WindowEvent::FileDialogCompleted { id, result });
     }
 
     pub(super) fn complete_file_dialogs(&mut self, event_loop: &dyn ActiveEventLoop) {

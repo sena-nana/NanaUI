@@ -158,15 +158,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 .get(&id)
                 .is_some_and(|host| host.os_mouse_passthrough)
         };
-        let update = self.program.window_event(
+        self.emit(
+            event_loop,
             WindowEvent::MousePassthroughChanged {
                 id,
                 enabled: applied_enabled,
                 result: result.as_ref().copied().map_err(ToString::to_string),
             },
-            &self.context_for(id),
         );
-        self.apply_update(event_loop, update, None);
         result
     }
 
@@ -281,11 +280,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             passthrough_pointer_change(&mut host.observed_passthrough_pointer, next)
         });
         if let Some(position) = changed {
-            let update = self.program.window_event(
+            self.emit(
+                event_loop,
                 WindowEvent::PassthroughPointerObserved { id, position },
-                &self.context_for(id),
             );
-            self.apply_update(event_loop, update, None);
         }
     }
 
@@ -400,9 +398,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
     ) {
         self.dispatch_forward_leave(event_loop, id);
-        if self.window_contexts.contains_key(&id) {
-            let _ = self.apply_os_mouse_passthrough(event_loop, id, true, false);
-        }
+        self.then(event_loop, move |host, event_loop| {
+            if host.window_contexts.contains_key(&id) {
+                let _ = host.apply_os_mouse_passthrough(event_loop, id, true, false);
+            }
+        });
     }
 
     /// Re-evaluates Forward passthrough once an active press, window move, or
@@ -448,15 +448,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
     ) {
         self.observe_passthrough_pointer(event_loop, id, None);
-        if self
-            .window_contexts
-            .get(&id)
-            .is_some_and(|host| host.host_forwards_pointer() && !host.os_mouse_passthrough)
-        {
-            // The pointer was over content; what it held there ends with it,
-            // as when it moves off to transparent space.
-            self.restore_forward_passthrough(event_loop, id);
-        }
+        self.then(event_loop, move |host, event_loop| {
+            if host
+                .window_contexts
+                .get(&id)
+                .is_some_and(|host| host.host_forwards_pointer() && !host.os_mouse_passthrough)
+            {
+                // The pointer was over content; what it held there ends with
+                // it, as when it moves off to transparent space.
+                host.restore_forward_passthrough(event_loop, id);
+            }
+        });
     }
 }
 

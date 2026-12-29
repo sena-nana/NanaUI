@@ -77,6 +77,8 @@ fn a_stuck_callback_is_reported_with_its_stack_and_its_recovery() {
     );
     {
         let _busy = stall::busy(Callback::WindowEvent);
+        let _delivering = stall::activity(&"Resized");
+        drop(stall::activity(&"SetTitle"));
         let crash = dir.join("crash");
         stall_watchdog_stuck_callback(Instant::now() + Duration::from_secs(10), &|| {
             stall_snapshots(&crash) > 0
@@ -107,7 +109,10 @@ fn a_stuck_callback_is_reported_with_its_stack_and_its_recovery() {
             _ => None,
         })
         .expect("stall fault");
-    assert!(message.contains("inside window_event"), "{message}");
+    assert!(
+        message.contains("inside window_event (Resized) for"),
+        "{message}"
+    );
     let sampled = cfg!(all(
         any(
             windows,

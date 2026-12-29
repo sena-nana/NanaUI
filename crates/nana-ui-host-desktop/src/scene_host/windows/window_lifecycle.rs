@@ -65,11 +65,15 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             self.emit_skip_taskbar_changed(event_loop, id, &result);
         }
-        self.sync_window_mode(event_loop, id);
-        self.apply_window_shadow(id);
-        // The window was created at its solved frame; this settles what the
-        // platform actually gave it and reports the outcome.
-        self.place_popup(event_loop, id);
+        self.then(event_loop, move |host, event_loop| {
+            host.sync_window_mode(event_loop, id);
+            host.apply_window_shadow(id);
+            // The window was created at its solved frame; this settles what
+            // the platform actually gave it and reports the outcome.
+            host.then(event_loop, move |host, event_loop| {
+                host.place_popup(event_loop, id);
+            });
+        });
     }
 
     pub(in crate::scene_host) fn open_window(
@@ -410,11 +414,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return;
         }
         host.reported_hidden = hidden;
-        let update = self.program.window_event(
-            WindowEvent::VisibilityChanged { id, hidden },
-            &self.context_for(id),
-        );
-        self.apply_update(event_loop, update, None);
+        self.emit(event_loop, WindowEvent::VisibilityChanged { id, hidden });
     }
     pub(in crate::scene_host) fn close_window(
         &mut self,
@@ -447,14 +447,41 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .filter_map(|(&child, host)| (host.settings.parent == Some(id)).then_some(child))
             .collect();
         for child in children {
-            self.close_window(event_loop, child);
+            self.then(event_loop, move |host, event_loop| {
+                host.close_window(event_loop, child);
+            });
         }
+        self.then(event_loop, move |host, event_loop| {
+            host.close_window_requests(event_loop, id);
+        });
+        self.then(event_loop, move |host, event_loop| {
+            host.release_window(event_loop, id);
+        });
+        self.then(event_loop, move |host, event_loop| {
+            host.remove_window(event_loop, id);
+        });
+        self.then(event_loop, |host, event_loop| {
+            if host.window_contexts.is_empty() && !host.embedded {
+                host.close_launches();
+                event_loop.exit();
+                host.quit.left();
+            }
+        });
+    }
+
+    /// Closing `id`, after its children: hide it and answer what the program
+    /// still waits for from it.
+    fn close_window_requests(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
         if let Some(window) = self.window(id) {
             window.set_visible(false);
         }
         self.browsers.retain(|(window, _), _| *window != id);
         self.close_file_dialog(event_loop, id);
         self.close_color_sampler(event_loop, id);
+    }
+
+    /// Closing `id`: let go of everything the host keeps for it.
+    fn release_window(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
         self.chrome.remove(&id);
         self.native_content.remove(&id);
         #[cfg(target_os = "macos")]
@@ -500,6 +527,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 self.dispatch_pointer_cancel(event_loop, held.pointer);
             }
         }
+    }
+
+    /// Closing `id`: destroy the window and report it.
+    fn remove_window(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
         // Cleared before `Closed` runs, so a window that callback reopens with the
         // same identity is not treated as closing.
         self.closing_windows.remove(&id);
@@ -528,15 +559,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.last_presentation_work.remove(&id);
             self.retain_active_presentations();
             nana_diagnostics::event!(nana_diagnostics::framework::window::CLOSED, window = id.0);
-            let update = self
-                .program
-                .window_event(WindowEvent::Closed { id }, &self.context_for(id));
-            self.apply_update(event_loop, update, None);
-        }
-        if self.window_contexts.is_empty() && !self.embedded {
-            self.close_launches();
-            event_loop.exit();
-            self.quit.left();
+            self.emit(event_loop, WindowEvent::Closed { id });
         }
     }
     pub(in crate::scene_host) fn focus_window(&self, mut id: WindowId) {
@@ -681,8 +704,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         let event = self
             .open_window(event_loop, id, settings)
             .map_err(WindowError::InitializationFailed)?;
-        let update = self.program.window_event(event, &self.context_for(id));
-        self.apply_update(event_loop, update, None);
+        self.emit(event_loop, event);
         self.finish_ready(event_loop, id);
         // `Ready` has been delivered, so creation itself succeeded; a window its
         // own `Ready` handling closed resolves as closed, not as a failed creation.
@@ -724,6 +746,18 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         } else {
             self.popup_focus.forget(id);
         }
+        self.then(event_loop, move |host, event_loop| {
+            host.apply_window_shown(event_loop, id, visible, focus_on_show);
+        });
+    }
+
+    fn apply_window_shown(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        visible: bool,
+        focus_on_show: bool,
+    ) {
         if let Some(host) = self.window_contexts.get_mut(&id) {
             host.control_visible = visible;
             if !visible {
@@ -741,14 +775,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             self.request_redraw_urgent(id);
         } else {
             self.hide_pointer_presence(event_loop, id);
-            self.reset_forward_passthrough_if_needed(event_loop, id);
+            self.then(event_loop, move |host, event_loop| {
+                host.reset_forward_passthrough_if_needed(event_loop, id);
+            });
         }
-        self.sync_window_visibility(event_loop, id);
+        self.then(event_loop, move |host, event_loop| {
+            host.sync_window_visibility(event_loop, id);
+        });
         if visible {
-            let (observed_display, _) = self.sync_window_mode(event_loop, id);
-            if !observed_display {
-                self.refresh_surface_display(id);
-            }
+            self.then(event_loop, move |host, event_loop| {
+                let (observed_display, _) = host.sync_window_mode(event_loop, id);
+                if !observed_display {
+                    host.refresh_surface_display(id);
+                }
+            });
         }
     }
 }

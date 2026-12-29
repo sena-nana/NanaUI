@@ -82,6 +82,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(super) fn drain_host_work(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.host_work.take_pending();
         self.host_work_deadline = None;
+        self.continue_postponed(event_loop);
         self.drain_window_requests(event_loop);
         self.apply_pending_icons();
         self.process_startup_requests(event_loop);
@@ -294,10 +295,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if let Some(apply) = apply {
                 apply(self, id);
             }
-            let update = self
-                .program
-                .window_event(event(id, value), &self.context_for(id));
-            self.apply_update(event_loop, update, None);
+            self.emit(event_loop, event(id, value));
         }
         true
     }

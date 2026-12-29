@@ -71,6 +71,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if !matches!(&event, WinitWindowEvent::Moved(_)) {
             self.turn_dirty = true;
         }
+        // What the program answered before this event comes first.
+        self.continue_postponed(event_loop);
+        if !self.window_contexts.contains_key(&id) {
+            return;
+        }
         let mut moved_dirty = false;
         #[cfg(not(target_os = "android"))]
         if let Some(window) = self.window(id).cloned()
@@ -285,13 +290,12 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 if !observed_display {
                     self.refresh_surface_display(id);
                 }
-                let forwarded_dirty = self.forward_window_event(event_loop, id, &event);
+                self.forward_window_event(event_loop, id, &event);
                 let popups_moved = self.place_popups_of(event_loop, id);
                 if moved_dirty
                     || !observed_display
                     || mode_changed
                     || maximized_changed
-                    || forwarded_dirty
                     || popups_moved
                 {
                     self.turn_dirty = true;
@@ -463,14 +467,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         event_loop: &dyn ActiveEventLoop,
         id: WindowId,
         event: &WinitWindowEvent,
-    ) -> bool {
+    ) {
         if let Some(window_event) = platform_window_event(event, id, self.geometry_of(id)) {
-            let update = self
-                .program
-                .window_event(window_event, &self.context_for(id));
-            self.apply_update(event_loop, update, None)
-        } else {
-            false
+            self.emit(event_loop, window_event);
         }
     }
     fn handle_external_drag(
@@ -859,15 +858,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         self.finish_input(event_loop, id, update);
         if let Some(target) = escape_dismiss {
-            self.dismiss_popup(
-                event_loop,
-                target,
-                nana_ui_platform::PopupDismissReason::Escape,
-            );
+            self.then(event_loop, move |host, event_loop| {
+                host.dismiss_popup(
+                    event_loop,
+                    target,
+                    nana_ui_platform::PopupDismissReason::Escape,
+                );
+            });
         }
-        if !event_loop.exiting() && self.window_contexts.contains_key(&id) {
-            self.drain_color_pick_requests(event_loop, id);
-        }
+        self.then(event_loop, move |host, event_loop| {
+            if !event_loop.exiting() && host.window_contexts.contains_key(&id) {
+                host.drain_color_pick_requests(event_loop, id);
+            }
+        });
         disposition
     }
 

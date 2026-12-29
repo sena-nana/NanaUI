@@ -113,11 +113,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         id: WindowId,
         inside: bool,
     ) {
-        let update = self.program.window_event(
+        self.emit(
+            event_loop,
             WindowEvent::PointerPresenceChanged { id, inside },
-            &self.context_for(id),
         );
-        self.apply_update(event_loop, update, None);
     }
 }
 

@@ -559,6 +559,14 @@ The main window and additional windows share the registry and the Device/Queue. 
 
 `ApplicationState::window_event` and `RuntimeProgram::window_event` receive framework window events. Pointer and keyboard input arrive as `RoutedInput` through `RuntimeProgram::input_event`, with hit and handling results attached. Keys, pointer presses, and wheel deltas first pass `RuntimeProgram::claim_input` (the capture phase) before dispatch, where the program can claim them from the controls. The same input is never dispatched twice. Scale changes are notified through `Resized` with the new `scale_factor`.
 
+### Order of events and commands
+
+The `window_commands` a program returns from `window_event` and the other hooks run one by one, in order. The events a command causes (`Close` causes `Closed`; `Open` causes `Ready` and the first `ModeChanged`), and the program's answers to them, are handled after that command and before the next one in the same batch. `[Close(a), Open { id: a, .. }]` therefore delivers `Closed` for the old window before the new one opens. A closed window receives none of the events queued for it earlier: `Closed` is its last event.
+
+The host runs these events and commands one at a time. Hooks are never nested, so no number of answers uses up the call stack. When answers keep causing each other more than four deep, the rest continue in later turns and none is dropped. If the program and the host answer each other without end (for example, sending `SetMaximized` on every `Resized`), input, messages and painting go on, but the exchange keeps using some CPU. When several turns in a row leave answers over, the host records a `host.window_events_unsettled` fault whose message lists the latest events and commands with their windows.
+
+`cargo run -p nana-ui --example window-event-order --features hosted,bundled-fonts` checks this order automatically with real windows.
+
 ### Pointer presence
 
 `WindowEvent::PointerPresenceChanged { id, inside }` reports whether a hovering pointer (mouse, pen) is inside the window's client area. It is sent only on change. It is for applications that reveal chrome on pointer movement, so they do not need to poll the cursor. A leave in the input stream is still normalized to `PointerPhase::Cancel`, which is indistinguishable from a gesture cancel, so do not use that to infer presence.

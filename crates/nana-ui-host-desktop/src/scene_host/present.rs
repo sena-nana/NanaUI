@@ -134,7 +134,6 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     pub(super) fn redraw(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
-        use nana_diagnostics::framework::host as stage;
         if self.render_suspended || !self.can_present(id) {
             self.rearm_frame_demand(id);
             return;
@@ -175,6 +174,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_compositor_clock(id);
         let queued = self.drain_program_messages(id);
         self.apply_update(event_loop, queued, Some(id));
+        self.then(event_loop, move |host, event_loop| {
+            host.present_window(event_loop, id, began, frame_started);
+        });
+    }
+
+    /// Draw and present `id`'s frame, once its messages have been applied.
+    fn present_window(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        began: Instant,
+        frame_started: Option<Instant>,
+    ) {
+        use nana_diagnostics::framework::host as stage;
         if event_loop.exiting() || self.render_suspended || !self.can_present(id) {
             self.rearm_frame_demand(id);
             return;
@@ -1301,19 +1314,20 @@ mod surface_recovery_tests {
 
 #[cfg(test)]
 mod present_order_tests {
-    /// `redraw` reserves a frame slot before `acquire_frame`: with every slot
+    /// The method `signature` starts, up to the end of its body.
+    fn source_of(signature: &str) -> &'static str {
+        let source = include_str!("present.rs");
+        let start = source.find(signature).expect(signature);
+        let body = &source[start..];
+        &body[..body.find("\n    }\n").expect("the method ends")]
+    }
+
+    /// `present_window` reserves a frame slot before `acquire_frame`: with every slot
     /// in flight it returns before `get_current_texture`, instead of taking
     /// the drawable and then waiting on the GPU.
     #[test]
     fn redraw_reserves_a_frame_before_acquiring_the_swapchain() {
-        let source = include_str!("present.rs");
-        let start = source.find("pub(super) fn redraw").expect("redraw");
-        let body = &source[start..];
-        let end = body[1..]
-            .find("\n    fn ")
-            .map(|index| index + 1)
-            .unwrap_or(body.len());
-        let body = &body[..end];
+        let body = source_of("fn present_window(");
         let reserve = body
             .find("reserve_scene_host_frame")
             .expect("redraw reserves a frame slot");
@@ -1341,23 +1355,21 @@ mod present_order_tests {
     /// `note_window_presented`, never one taken after the present.
     #[test]
     fn redraw_paces_the_next_frame_from_when_this_one_began() {
-        let source = include_str!("present.rs");
-        let start = source.find("pub(super) fn redraw").expect("redraw");
-        let body = &source[start..];
-        let end = body[1..]
-            .find("\n    fn ")
-            .map(|index| index + 1)
-            .unwrap_or(body.len());
-        let body = &body[..end];
-        let began = body
+        let redraw = source_of("fn redraw(");
+        let began = redraw
             .find("let began = Instant::now();")
             .expect("redraw notes when the frame began");
+        let handed_on = redraw
+            .find("host.present_window(event_loop, id, began, frame_started);")
+            .expect("redraw hands on when the frame began");
+        assert!(began < handed_on);
+        let body = source_of("fn present_window(");
         let prepare = body
             .find("prepare_window_frame")
-            .expect("redraw prepares the frame");
+            .expect("the frame is prepared");
         let presented = body
             .find("self.note_window_presented(id, began);")
             .expect("the present is paced from the frame's start");
-        assert!(began < prepare && prepare < presented);
+        assert!(prepare < presented);
     }
 }
