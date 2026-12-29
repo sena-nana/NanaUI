@@ -978,6 +978,8 @@ fn mount_split_column(
 
 /// Between the parts of a line, its actions included.
 const LINE_GAP: f32 = 8.0;
+/// Between a line's action and the edges of its line.
+const LINE_ACTION_INSET: f32 = 2.0;
 
 #[derive(Clone, Copy)]
 enum DiffLineNumbers {
@@ -1082,15 +1084,7 @@ fn mount_line_actions(
             .accept_label
             .map(str::to_owned)
             .unwrap_or_else(|| line_label(&strings.diff_accept_line, hunk_index, line_index));
-        let btn = ui.child(
-            "line-accept",
-            action_button(
-                Button::new(label)
-                    .kind(ButtonKind::Text)
-                    .size(ControlSize::Small)
-                    .disabled(disabled),
-            ),
-        )?;
+        let btn = ui.child("line-accept", line_action_button(label, disabled))?;
         targets
             .actions
             .push((btn, DiffActionTarget::LineAccept(hunk_index, line_index)));
@@ -1100,15 +1094,7 @@ fn mount_line_actions(
             .reject_label
             .map(str::to_owned)
             .unwrap_or_else(|| line_label(&strings.diff_reject_line, hunk_index, line_index));
-        let btn = ui.child(
-            "line-reject",
-            action_button(
-                Button::new(label)
-                    .kind(ButtonKind::Text)
-                    .size(ControlSize::Small)
-                    .disabled(disabled),
-            ),
-        )?;
+        let btn = ui.child("line-reject", line_action_button(label, disabled))?;
         targets
             .actions
             .push((btn, DiffActionTarget::LineReject(hunk_index, line_index)));
@@ -1119,6 +1105,23 @@ fn mount_line_actions(
 fn action_button(mut button: Button) -> Button {
     let layout = Arc::make_mut(&mut button.style.layout);
     layout.flex_shrink = Some(0.0);
+    button
+}
+
+/// A line's action stands on the tint of its line, so it brings its own fill
+/// and edge.
+fn line_action_button(label: String, disabled: bool) -> Button {
+    let mut button = action_button(
+        Button::tool(label)
+            .kind(ButtonKind::Subtle)
+            .disabled(disabled),
+    );
+    button.style = button
+        .style
+        .border(SemanticColorRole::Border, nana_ui_core::HAIRLINE);
+    let layout = Arc::make_mut(&mut button.style.layout);
+    layout.margin_top = Some(LengthSpec::Px(LINE_ACTION_INSET));
+    layout.margin_bottom = Some(LengthSpec::Px(LINE_ACTION_INSET));
     button
 }
 
