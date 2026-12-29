@@ -109,6 +109,11 @@ impl AppContext {
         Ok(())
     }
 
+    /// See [`crate::UiWorld::settle_width`].
+    pub(crate) fn settle_width(&mut self, id: StableNodeId) -> Option<f32> {
+        self.world.settle_width(id)
+    }
+
     pub(crate) fn refresh_text_area_compact_layout(
         &mut self,
         id: StableNodeId,
@@ -119,6 +124,7 @@ impl AppContext {
         if !self.read(area, TextArea::uses_adaptive_footer)? {
             return Ok(false);
         }
+        self.settle_width(id);
         let Some(expanded) = self.world().text_input_needs_expanded_footer(id) else {
             return Ok(false);
         };

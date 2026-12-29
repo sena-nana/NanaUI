@@ -383,6 +383,7 @@ pub(in crate::world) struct WorldScroll {
     pub(in crate::world) requested: Vec<(StableNodeId, ScrollOffset)>,
     pub(in crate::world) reclamped: HashSet<StableNodeId, BuildIdHasher>,
     pub(in crate::world) resized: HashSet<StableNodeId, BuildIdHasher>,
+    pub(in crate::world) lanes: super::settled_width::ScrollbarLanes,
 }
 
 /// Overlays, sticky/responsive/i18n/replaced indexes, drop targets, and a11y.

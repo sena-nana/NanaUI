@@ -317,20 +317,29 @@ impl RuntimeLayoutEngine {
                             snapshot.emitted.clone(),
                             snapshot.used_padding.clone(),
                             snapshot.omitted_boxes.clone(),
+                            snapshot.open_lanes.clone(),
                             snapshot.far_start.clone(),
                             snapshot.contexts.clone(),
                             snapshot.frames.clone(),
                         )
                     })
             });
-            if let Some((emitted, used_padding, omitted_boxes, far_start, contexts, frames)) =
-                reused
+            if let Some((
+                emitted,
+                used_padding,
+                omitted_boxes,
+                open_lanes,
+                far_start,
+                contexts,
+                frames,
+            )) = reused
             {
                 retained.boxes.clear();
                 retained.boxes.extend(emitted.iter().copied());
                 retained.frames = frames;
                 retained.used_padding = used_padding;
                 retained.omitted_boxes = omitted_boxes;
+                retained.open_lanes = open_lanes;
                 retained.far_start = far_start;
                 retained.contexts = contexts;
                 retained.intrinsics.clear();
@@ -677,6 +686,7 @@ impl RuntimeLayoutEngine {
         }
         retained.line_boxes = nodes.line_boxes.take();
         retained.far_start.absorb(&mut nodes.far_start);
+        retained.open_lanes.extend(nodes.open_lanes.drain());
         retained.contexts.absorb(&mut nodes.contexts);
         retained.inline_objects.extend(nodes.inline_objects.drain());
         for (id, frame) in nodes.frames.drain() {
@@ -862,6 +872,7 @@ impl RuntimeLayoutEngine {
             placements,
             used_padding,
             far_start,
+            open_lanes,
             contexts,
             container_plans,
             measure_plans,
@@ -894,6 +905,7 @@ impl RuntimeLayoutEngine {
                 emitted: emitted.clone(),
                 used_padding: retained.used_padding.clone(),
                 omitted_boxes: retained.omitted_boxes.clone(),
+                open_lanes: retained.open_lanes.clone(),
                 far_start: retained.far_start.clone(),
                 contexts: retained.contexts.clone(),
                 frames: retained.frames.clone(),

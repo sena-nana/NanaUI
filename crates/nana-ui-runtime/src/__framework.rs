@@ -416,6 +416,20 @@ pub fn world_component_layout_box(world: &UiWorld, id: StableNodeId) -> Option<L
     world.component_layout_box(id)
 }
 
+/// The width a node arranges itself by: the one it would have beside a
+/// scrollbar, also while none shows. Read it in place of the layout box's
+/// width wherever the choice changes the node's height.
+#[inline]
+pub fn world_settled_width(world: &UiWorld, id: StableNodeId) -> Option<f32> {
+    world.settled_width(id)
+}
+
+/// [`world_settled_width`] from a node's own `post_layout`.
+#[inline]
+pub fn cx_settle_width(cx: &mut AppContext, id: StableNodeId) -> Option<f32> {
+    cx.settle_width(id)
+}
+
 #[inline]
 pub fn world_canonical_layout_box(world: &UiWorld, id: StableNodeId) -> Option<LayoutBox> {
     world.canonical_layout_box(id)

@@ -368,7 +368,8 @@ impl UiWorld {
     }
 
     /// The content box of `container` as its rules read it: its border box
-    /// less padding and border, and which way it writes.
+    /// ([`Self::settled_width`] wide) less padding and border, and which way
+    /// it writes.
     fn responsive_extents(&self, container: StableNodeId) -> Option<Extents> {
         let record = self.nodes.get(container)?;
         let bounds = self.nodes.local_layout(container);
@@ -377,8 +378,8 @@ impl UiWorld {
         }
         let padding = self.used_layout_padding(container);
         let border = record.resolved_layout.resolved_border_edges();
-        let width =
-            (bounds.width - padding.left - padding.right - border.left - border.right).max(0.0);
+        let width = self.settled_width(container).unwrap_or(bounds.width);
+        let width = (width - padding.left - padding.right - border.left - border.right).max(0.0);
         let height =
             (bounds.height - padding.top - padding.bottom - border.top - border.bottom).max(0.0);
         Some(Extents {
@@ -398,6 +399,7 @@ impl UiWorld {
         containers.sort_unstable();
         let mut cost = Evaluation::default();
         for container in containers {
+            self.settle_width(container);
             let Some(extents) = self.responsive_extents(container) else {
                 continue;
             };

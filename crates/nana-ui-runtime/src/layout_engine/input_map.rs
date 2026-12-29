@@ -386,6 +386,8 @@ pub(super) struct LayoutInputMap<'a> {
     pub(super) omitted_boxes: crate::NodeSet,
     pub(super) unomitted_boxes: crate::NodeSet,
     pub(super) cleared_padding: crate::NodeSet,
+    /// See [`super::retained_cache::DocumentLayoutCache::open_lanes`].
+    pub(super) open_lanes: crate::NodeMap<f32>,
     pub(super) far_start: crate::store::DenseNodeMap<[bool; 2]>,
     /// Formatting context each container measured or placed this pass ran.
     pub(super) contexts: crate::store::DenseNodeMap<crate::FormattingContextKind>,
@@ -527,6 +529,7 @@ impl<'a> LayoutInputMap<'a> {
             omitted_boxes: Default::default(),
             unomitted_boxes: Default::default(),
             cleared_padding: Default::default(),
+            open_lanes: Default::default(),
             far_start: Default::default(),
             contexts: Default::default(),
             container_plans: PassContainerPlans::default(),
