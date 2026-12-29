@@ -1319,7 +1319,8 @@ mod present_order_tests {
         let source = include_str!("present.rs");
         let start = source.find(signature).expect(signature);
         let body = &source[start..];
-        &body[..body.find("\n    }\n").expect("the method ends")]
+        // Without the newline after it: a Windows checkout ends lines in `\r\n`.
+        &body[..body.find("\n    }").expect("the method ends")]
     }
 
     /// `present_window` reserves a frame slot before `acquire_frame`: with every slot
