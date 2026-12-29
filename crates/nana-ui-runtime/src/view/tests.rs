@@ -5446,6 +5446,118 @@ fn shrinking_store_list_unmounts_rows_before_running_row_computeds_watchers_and_
 }
 
 #[test]
+fn watch_effect_shrinking_derived_store_unmounts_rows_before_queued_node_and_nested_watchers() {
+    let (mut cx, _, parent) = setup();
+    let lock_cell = std::cell::Cell::new(None);
+    let source_cell = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view(parent, || {
+            let lock = signal(true);
+            let source = store((1..=2).map(task).collect::<Vec<_>>());
+            let shown = store(Vec::<Task>::new());
+            lock_cell.set(Some(lock));
+            source_cell.set(Some(source));
+            watch_effect(move || {
+                let locked = lock.get();
+                let mut next = source.get();
+                for item in &mut next {
+                    item.done = locked;
+                }
+                reconcile_keyed(
+                    shown,
+                    |t: &Task| t.id,
+                    next,
+                    |_, _| {},
+                    |row, _, next| row.set(next),
+                );
+            });
+            shown.keyed(|t| t.id).each(move |row| {
+                watch_effect(move || {
+                    let _ = lock.get();
+                    let _ = row.title().get();
+                });
+                column().children((
+                    button(row.title()).disabled(move || lock.get()),
+                    text(move || {
+                        let _ = lock.get();
+                        row.title().with(Clone::clone)
+                    }),
+                ))
+            })
+        })
+        .unwrap();
+    let lock = lock_cell.get().unwrap();
+    let source = source_cell.get().unwrap();
+    assert_eq!(children(&cx, parent).len(), 2);
+
+    // Changing `lock` queues the rows' `EffectTarget::Node` bindings in the
+    // same round whose `watch_effect` clears `shown`; the newly queued
+    // `EachBinding` must unmount the rows before those `Node` patches run.
+    lock.set(false);
+    source.set(Vec::new());
+    cx.flush_reactive().unwrap();
+    assert!(children(&cx, parent).is_empty());
+}
+
+#[test]
+fn chained_watch_effects_shrinking_derived_store_unmount_before_queued_node_patches() {
+    let (mut cx, _, parent) = setup();
+    let lock_cell = std::cell::Cell::new(None);
+    let source_cell = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view(parent, || {
+            let lock = signal(true);
+            let source = store((1..=2).map(task).collect::<Vec<_>>());
+            let mid = store(Vec::<Task>::new());
+            let shown = store(Vec::<Task>::new());
+            lock_cell.set(Some(lock));
+            source_cell.set(Some(source));
+            watch_effect(move || {
+                let next = source.get();
+                reconcile_keyed(
+                    mid,
+                    |t: &Task| t.id,
+                    next,
+                    |_, _| {},
+                    |row, _, next| row.set(next),
+                );
+            });
+            watch_effect(move || {
+                let locked = lock.get();
+                let mut next = mid.get();
+                for item in &mut next {
+                    item.done = locked;
+                }
+                reconcile_keyed(
+                    shown,
+                    |t: &Task| t.id,
+                    next,
+                    |_, _| {},
+                    |row, _, next| row.set(next),
+                );
+            });
+            shown.keyed(|t| t.id).each(move |row| {
+                column().children((
+                    button(row.title()).disabled(move || lock.get()),
+                    text(move || {
+                        let _ = lock.get();
+                        row.title().with(Clone::clone)
+                    }),
+                ))
+            })
+        })
+        .unwrap();
+    let lock = lock_cell.get().unwrap();
+    let source = source_cell.get().unwrap();
+    assert_eq!(children(&cx, parent).len(), 2);
+
+    lock.set(false);
+    source.set(Vec::new());
+    cx.flush_reactive().unwrap();
+    assert!(children(&cx, parent).is_empty());
+}
+
+#[test]
 fn store_path_removed_item_panic_reports_caller_location() {
     fn assert_caller_panic(f: impl FnOnce() + std::panic::UnwindSafe) {
         let err = std::panic::catch_unwind(f).unwrap_err();

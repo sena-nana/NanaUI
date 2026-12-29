@@ -697,13 +697,16 @@ impl AppContext {
         let mut queue = std::mem::take(&mut self.reactive.queue);
         let mut patches = std::mem::take(&mut self.reactive.patches);
         let mut structural: Vec<(u32, EffectKey, StructuralWork)> = Vec::new();
+        let mut users: Vec<(u32, EffectKey)> = Vec::new();
+        let mut extra: Vec<(EffectKey, EffectTarget)> = Vec::new();
+        let mut at_depth: Vec<EffectKey> = Vec::new();
         let mut outcome = Ok(());
         let (mut patched, mut commits) = (0, 0);
         // `after_flush` callbacks run on a graph that has settled, so what
         // they write starts another count. Those past the limit stay for the
         // next flush: one that asks again and again must not hold the frame.
         let (mut rounds, mut batches) = (0, 0);
-        loop {
+        'flush: loop {
             queue.clear();
             rx::take_pending(tag, &mut queue);
             if queue.is_empty() {
@@ -727,38 +730,96 @@ impl AppContext {
             #[cfg(not(feature = "reactive-trace"))]
             let round = 0;
             // Rebuild structural blocks outermost-first before confirming user
-            // effects or node computeds inside rows that are about to unmount.
+            // effects or node computeds inside rows that are about to unmount,
+            // and settle any structural/user work they enqueue before patching
+            // queued nodes (e.g. a `watch_effect` shrinking a derived store list).
             structural.clear();
-            structural.extend(queue.iter().filter_map(|&(effect, target)| match target {
-                EffectTarget::Structural(node) => Some((
-                    rx::effect_scope_depth(effect),
-                    effect,
-                    StructuralWork::Node(node),
-                )),
-                EffectTarget::Fragment(frag) => Some((
-                    rx::effect_scope_depth(effect),
-                    effect,
-                    StructuralWork::Fragment(frag),
-                )),
-                _ => None,
-            }));
-            if structural.len() > 1 {
-                structural.compact_sort_by_key(|&(depth, _, _)| depth);
-            }
-            for &(_, effect, work) in &structural {
-                if rx::confirm(effect) {
-                    let step = match work {
-                        StructuralWork::Node(node) => self.run_structural(node, effect),
-                        StructuralWork::Fragment(frag) => self.run_fragment(frag, effect),
-                    };
-                    outcome = outcome.and(step);
+            users.clear();
+            for &(effect, target) in &queue {
+                match target {
+                    EffectTarget::Structural(node) => structural.push((
+                        rx::effect_scope_depth(effect),
+                        effect,
+                        StructuralWork::Node(node),
+                    )),
+                    EffectTarget::Fragment(frag) => structural.push((
+                        rx::effect_scope_depth(effect),
+                        effect,
+                        StructuralWork::Fragment(frag),
+                    )),
+                    EffectTarget::User => {
+                        users.push((rx::effect_scope_depth(effect), effect));
+                    }
+                    EffectTarget::Node(_) => {}
                 }
             }
-            // Rows and branches are placed now.
-            rx::run_mounted(self);
-            for &(effect, target) in &queue {
-                if target == EffectTarget::User && rx::confirm(effect) {
-                    rx::run_user_effect(effect);
+            while !structural.is_empty() || !users.is_empty() {
+                if !structural.is_empty() {
+                    if structural.len() > 1 {
+                        structural.compact_sort_by_key(|&(depth, _, _)| depth);
+                    }
+                    for &(_, effect, work) in &structural {
+                        if rx::confirm(effect) {
+                            let step = match work {
+                                StructuralWork::Node(node) => self.run_structural(node, effect),
+                                StructuralWork::Fragment(frag) => self.run_fragment(frag, effect),
+                            };
+                            outcome = outcome.and(step);
+                        }
+                    }
+                    structural.clear();
+                    // Rows and branches are placed now.
+                    rx::run_mounted(self);
+                } else {
+                    let min_depth = users
+                        .iter()
+                        .map(|&(depth, _)| depth)
+                        .min()
+                        .expect("users is non-empty");
+                    at_depth.clear();
+                    users.retain(|&(depth, effect)| {
+                        if depth == min_depth {
+                            at_depth.push(effect);
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    for effect in at_depth.drain(..) {
+                        if rx::confirm(effect) {
+                            rx::run_user_effect(effect);
+                        }
+                    }
+                }
+                extra.clear();
+                rx::take_pending_structural_and_user(tag, &mut extra);
+                if !extra.is_empty() {
+                    if rounds == MAX_ROUNDS {
+                        nana_diagnostics::fault!(
+                            nana_diagnostics::framework::runtime::REACTIVE_DID_NOT_SETTLE,
+                            rounds = MAX_ROUNDS as u64
+                        );
+                        break 'flush;
+                    }
+                    rounds += 1;
+                    for &(effect, target) in &extra {
+                        match target {
+                            EffectTarget::Structural(node) => structural.push((
+                                rx::effect_scope_depth(effect),
+                                effect,
+                                StructuralWork::Node(node),
+                            )),
+                            EffectTarget::Fragment(frag) => structural.push((
+                                rx::effect_scope_depth(effect),
+                                effect,
+                                StructuralWork::Fragment(frag),
+                            )),
+                            EffectTarget::User => {
+                                users.push((rx::effect_scope_depth(effect), effect));
+                            }
+                            EffectTarget::Node(_) => {}
+                        }
+                    }
                 }
             }
             patches.clear();
