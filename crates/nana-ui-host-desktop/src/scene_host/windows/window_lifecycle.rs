@@ -481,6 +481,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
     }
 
     /// Closing `id`: let go of everything the host keeps for it.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows")),
+        allow(unused_variables)
+    )]
     fn release_window(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId) {
         self.chrome.remove(&id);
         self.native_content.remove(&id);
