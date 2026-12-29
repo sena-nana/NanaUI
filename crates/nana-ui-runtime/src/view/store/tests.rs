@@ -261,6 +261,93 @@ fn a_handle_for_a_colliding_key_not_in_the_list_reaches_no_other_row() {
     assert_eq!(tasks.at(&Clash(2)).title().get_untracked(), "任务 2");
 }
 
+thread_local! {
+    static KEYS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn counted_id(task: &Task) -> u64 {
+    KEYS_READ.set(KEYS_READ.get() + 1);
+    task.id
+}
+
+#[test]
+fn a_key_not_in_the_list_is_looked_for_once_per_write() {
+    let board = store(Board {
+        tasks: (0..100).map(task).collect(),
+    });
+    let tasks = board.tasks().keyed(counted_id);
+    let gone: Vec<_> = (50..100).map(|id| tasks.at(&id)).collect();
+    board.tasks().retain(|task| task.id < 50);
+
+    KEYS_READ.set(0);
+    for row in &gone {
+        assert_eq!(row.title().try_with(String::clone), None);
+    }
+    for id in 200..250 {
+        assert_eq!(tasks.at(&id).try_with(|task| task.id), None);
+    }
+    assert!(
+        KEYS_READ.get() <= 50,
+        "at most one pass over the 50 tasks, not {} keys",
+        KEYS_READ.get()
+    );
+
+    // Every kind of write may bring a key: one of the list, of a value
+    // above it, and of an item's own key.
+    board.tasks().push(task(60));
+    assert_eq!(gone[10].try_with(|task| task.id), Some(60));
+    assert_eq!(gone[20].try_with(|task| task.id), None);
+    board.update(|board| board.tasks.insert(0, task(70)));
+    assert_eq!(gone[20].try_with(|task| task.id), Some(70));
+    assert_eq!(gone[30].try_with(|task| task.id), None);
+    tasks.at(&3).update(|task| task.id = 80);
+    assert_eq!(gone[30].try_with(|task| task.id), Some(80));
+    assert_eq!(tasks.at(&3).try_with(|task| task.id), None);
+}
+
+/// An effect that takes rows out of the list follows the same signal as
+/// every row: the rows gone read once more before they unmount, which must
+/// not index the list once each.
+#[test]
+fn rows_taken_out_during_a_flush_do_not_index_the_list_once_each() {
+    const ROWS: usize = 200;
+    let mut cx = AppContext::new();
+    let parent = cx
+        .create_component(DocumentId::new(1).unwrap(), Stack::column(0.0))
+        .unwrap()
+        .stable_id();
+    let made = std::cell::Cell::new(None);
+    cx.mount_view(parent, || {
+        let folded = crate::view::signal(false);
+        let state = store(Board {
+            tasks: (0..ROWS as u64).map(task).collect(),
+        });
+        made.set(Some(folded));
+        crate::view::watch_effect(move || {
+            if folded.get() {
+                state.tasks().retain(|task| task.id < ROWS as u64 / 2);
+            }
+        });
+        state.tasks().keyed(counted_id).each(move |task| {
+            text(move || {
+                let title = task.title().try_with(String::clone).unwrap_or_default();
+                format!("{title} {}", folded.get())
+            })
+        })
+    })
+    .unwrap();
+    let folded = made.get().unwrap();
+    KEYS_READ.set(0);
+    folded.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(rows(&cx, parent).len(), ROWS / 2);
+    assert!(
+        KEYS_READ.get() < 5 * ROWS,
+        "a few passes over the list, not one per row gone: {} keys",
+        KEYS_READ.get()
+    );
+}
+
 #[derive(Clone, Debug, PartialEq, nana_ui_view_macros::Store)]
 struct ReconcileRow {
     id: u64,

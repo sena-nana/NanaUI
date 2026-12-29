@@ -74,6 +74,9 @@ pub struct Paths {
     released: Vec<SignalKey>,
     /// Reused by every reindex for the row paths it drops.
     gone: Vec<u64>,
+    /// Writes of the store so far: an index made since the last one holds
+    /// every key its list does.
+    writes: u64,
 }
 
 #[derive(Default)]
@@ -85,6 +88,8 @@ struct PathNode {
     deep: Option<SignalKey>,
     /// A keyed list's rows, a `Box<dyn ListIndex<T>>`.
     index: Option<Box<dyn Any>>,
+    /// The [`Paths::writes`] `index` was last made at.
+    indexed_at: Option<u64>,
 }
 
 /// A keyed list's rows by id, behind its item type only: what a `retain`,
@@ -346,12 +351,22 @@ impl Paths {
         if !typed {
             let index: Box<dyn ListIndex<T>> = Box::new(KeyIndex::new(key_of));
             node.index = Some(Box::new(index));
+            node.indexed_at = None;
         }
         node.index
             .as_mut()
             .and_then(|index| index.downcast_mut::<Box<dyn ListIndex<T>>>())
             .and_then(|index| index.as_any().downcast_mut::<KeyIndex<T, K>>())
             .expect("made above")
+    }
+
+    /// Whether nothing was written since the list at `list` was indexed: a
+    /// row its index does not have is not in the list then, and indexing it
+    /// again would find the same.
+    fn indexed(&self, list: u64) -> bool {
+        self.nodes
+            .get(&list)
+            .is_some_and(|node| node.indexed_at == Some(self.writes))
     }
 
     /// The position of row `id` in the list at `list`, indexing the list
@@ -365,6 +380,9 @@ impl Paths {
     ) -> Option<usize> {
         if let Some(at) = self.key_index(list, key_of).fresh(id, items) {
             return Some(at);
+        }
+        if self.indexed(list) {
+            return None;
         }
         // A row looked up and not found keeps its path: its reader waits on
         // that trigger for the row to come back.
@@ -385,7 +403,9 @@ impl Paths {
         if let Some(id) = self.key_index(list, key_of).find(key, hash) {
             return id;
         }
-        self.reindex::<T>(list, items, None, None);
+        if !self.indexed(list) {
+            self.reindex::<T>(list, items, None, None);
+        }
         let index = self.key_index(list, key_of);
         index.find(key, hash).unwrap_or_else(|| index.free_id(hash))
     }
@@ -411,6 +431,7 @@ impl Paths {
             return;
         };
         index.reindex(items, order);
+        node.indexed_at = Some(self.writes);
         let mut children = std::mem::take(&mut node.children);
         let mut gone = std::mem::take(&mut self.gone);
         let index = self.nodes[&list]
@@ -731,6 +752,7 @@ fn write<P: StorePath>(
         let mut paths = cell.paths.borrow_mut();
         match path.locate_mut(&mut value, &mut paths) {
             Some(slot) => {
+                paths.writes += 1;
                 drop(paths);
                 f(slot);
                 true
@@ -782,6 +804,7 @@ pub fn store<T: 'static>(value: T) -> Store<T> {
             nodes: HashMap::new(),
             released: Vec::new(),
             gone: Vec::new(),
+            writes: 0,
         }),
         history: RefCell::new(None),
     });
