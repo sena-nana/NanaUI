@@ -25,15 +25,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 let WindowCommand::Open { settings, .. } = command else {
                     return;
                 };
-                {
-                    let event = self
-                        .open_window(event_loop, id, settings)
-                        .unwrap_or_else(|error| WindowEvent::OpenFailed { id, error });
-                    let update = self.program.window_event(event, &self.context_for(id));
-                    self.program.sync_animation_clock(self.driver.clock.epoch());
-                    self.apply_update(event_loop, update, None);
-                    self.finish_ready(event_loop, id);
-                }
+                let event = self
+                    .open_window(event_loop, id, settings)
+                    .unwrap_or_else(|error| WindowEvent::OpenFailed { id, error });
+                self.emit(event_loop, event);
+                self.then(event_loop, move |host, event_loop| {
+                    host.finish_ready(event_loop, id);
+                });
             }
             RoutedWindowCommand::Focus(id) => {
                 // Hidden by the application: showing it is a visibility
@@ -45,7 +43,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 {
                     self.set_window_shown(event_loop, id, true, true);
                 }
-                self.focus_window(id);
+                self.then(event_loop, move |host, _| host.focus_window(id));
             }
             RoutedWindowCommand::Close(id) => self.close_window(event_loop, id),
             RoutedWindowCommand::SetTitle(id) => {
@@ -96,14 +94,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 if self.sync_geometry(id) {
                     self.request_redraw_urgent(id);
                 }
-                let update = self.program.window_event(
+                self.emit(
+                    event_loop,
                     WindowEvent::Resized {
                         id,
                         geometry: self.geometry_of(id),
                     },
-                    &self.context_for(id),
                 );
-                self.apply_update(event_loop, update, None);
             }
             RoutedWindowCommand::SetAlwaysOnTop(id) => {
                 let WindowCommand::SetAlwaysOnTop { always_on_top, .. } = command else {
@@ -300,15 +297,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .window_contexts
             .get(&id)
             .is_some_and(|host| host.skip_taskbar);
-        let update = self.program.window_event(
+        self.emit(
+            event_loop,
             WindowEvent::SkipTaskbarChanged {
                 id,
                 skip_taskbar,
                 result: result.clone().map_err(|error| error.to_string()),
             },
-            &self.context_for(id),
         );
-        self.apply_update(event_loop, update, None);
     }
 
     pub(in crate::scene_host) fn move_window(&self, id: WindowId, position: (f32, f32)) {

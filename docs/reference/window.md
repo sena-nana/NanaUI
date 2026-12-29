@@ -558,6 +558,14 @@ fn build(&mut self, window: &mut ApplicationWindow, context: &RuntimeProgramCont
 
 `ApplicationState::window_event` 和 `RuntimeProgram::window_event` 接收框架窗口事件。指针、键盘输入通过 `RuntimeProgram::input_event` 的 `RoutedInput` 接收。附带命中与处理结果。按键、指针按下与滚轮在派发之前先经 `RuntimeProgram::claim_input`（捕获阶段），程序可认领它们不让控件收到。同一输入不重复派发。缩放变化通过带新 `scale_factor` 的 `Resized` 通知。
 
+### 事件与命令的先后
+
+程序在 `window_event` 等钩子里返回的 `window_commands` 按顺序逐条执行。一条命令引出的事件（`Close` 引出 `Closed`，`Open` 引出 `Ready` 与首次 `ModeChanged`），以及程序对这些事件的回答，都在这条命令之后、同一批的下一条命令之前处理完。因此 `[Close(a), Open { id: a, .. }]` 会先交付旧窗口的 `Closed`，再打开新窗口。窗口关闭后不再收到此前排队的事件，`Closed` 是它的最后一个事件。
+
+宿主逐个执行这些事件和命令，钩子不会嵌套调用，回答再多也不占用调用栈。连续互相引出的回答超过四层时，其余的留到后面的轮次继续，不会丢弃；程序和宿主一直互相应答（例如收到 `Resized` 就发 `SetMaximized`）时，输入、消息和绘制照常进行，但会持续占用一部分 CPU。连续多轮都没有处理完时，宿主记一条 `host.window_events_unsettled` 故障，消息依次列出最近的事件和命令及其窗口。
+
+`cargo run -p nana-ui --example window-event-order --features hosted,bundled-fonts` 在真实窗口上自动检查这些顺序。
+
 ### 指针在场
 
 `WindowEvent::PointerPresenceChanged { id, inside }` 报告悬停指针（鼠标、笔）是否在该窗口客户区内。只在变化时发送。供按指针显现 chrome 的应用使用。不需要轮询光标。输入流里的离开仍归一化为 `PointerPhase::Cancel`。与手势取消无法区分。所以不要用它推断在场。

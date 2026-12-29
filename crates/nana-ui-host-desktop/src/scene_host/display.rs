@@ -406,16 +406,20 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         self.sync_window_mode(event_loop, id);
         // A mode callback can close or create windows. Read the live tree
         // afterwards, so newly opened auxiliaries and hidden cards agree.
-        let children: Vec<_> = self
-            .window_contexts
-            .iter()
-            .filter_map(|(&child, host)| {
-                (host.settings.parent == Some(id) && host.auxiliary.is_some()).then_some(child)
-            })
-            .collect();
-        for child in children {
-            self.apply_owned_window_level(event_loop, child);
-        }
+        self.then(event_loop, move |host, event_loop| {
+            let children: Vec<_> = host
+                .window_contexts
+                .iter()
+                .filter_map(|(&child, host)| {
+                    (host.settings.parent == Some(id) && host.auxiliary.is_some()).then_some(child)
+                })
+                .collect();
+            for child in children {
+                host.then(event_loop, move |host, event_loop| {
+                    host.apply_owned_window_level(event_loop, child);
+                });
+            }
+        });
     }
 
     /// Observe the window, apply a deferred fullscreen request once the window
@@ -519,11 +523,10 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             let _ = self.sync_window_material(id);
         }
-        let update = self
-            .program
-            .window_event(WindowEvent::ModeChanged { id, mode }, &self.context_for(id));
-        self.apply_update(event_loop, update, None);
-        self.sync_window_visibility(event_loop, id);
+        self.emit(event_loop, WindowEvent::ModeChanged { id, mode });
+        self.then(event_loop, move |host, event_loop| {
+            host.sync_window_visibility(event_loop, id);
+        });
         (observed.display.is_some(), true)
     }
 
@@ -587,10 +590,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 window.set_outer_position(desktop_position(clamped, desktop.scale));
                 if self.sync_geometry(id) {
                     let geometry = self.geometry_of(id);
-                    let update = self
-                        .program
-                        .window_event(WindowEvent::Moved { id, geometry }, &self.context_for(id));
-                    self.apply_update(event_loop, update, None);
+                    self.emit(event_loop, WindowEvent::Moved { id, geometry });
                 }
             }
             self.refresh_surface_display(id);
@@ -610,14 +610,13 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             if monitor_changed {
                 self.refresh_surface_hdr_info(id);
             }
-            let update = self.program.window_event(
+            self.emit(
+                event_loop,
                 WindowEvent::DisplaysChanged {
                     id,
                     displays: current.clone(),
                 },
-                &self.context_for(id),
             );
-            self.apply_update(event_loop, update, None);
         }
         self.place_all_popups(event_loop);
         true

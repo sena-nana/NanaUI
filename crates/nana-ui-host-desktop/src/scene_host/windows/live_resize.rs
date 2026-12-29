@@ -327,10 +327,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 continue;
             }
             let geometry = self.geometry_of(id);
-            let update = self
-                .program
-                .window_event(WindowEvent::Resized { id, geometry }, &self.context_for(id));
-            self.apply_update(event_loop, update, None);
+            self.emit(event_loop, WindowEvent::Resized { id, geometry });
             self.request_redraw_urgent(id);
         }
     }
@@ -467,20 +464,25 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             // Released already: nothing is left to hand over, so the window
             // takes focus as it shows, as at the end of a followed drag.
             self.set_window_shown(event_loop, id, true, held.is_none());
-            self.sync_geometry(id);
-            if let Some((button, live)) = held.zip(live) {
-                self.live_frame_move = Some(FrameMove {
-                    pointer: from,
-                    window: id,
-                    button,
-                    live,
-                });
-            }
-            // The moves that follow keep the message queue busy, and
-            // `WM_PAINT` waits for an empty one: draw the window's first frame
-            // here, or it stays blank until the pointer rests.
-            #[cfg(target_os = "windows")]
-            self.redraw_if_due(event_loop, id);
+            self.then(event_loop, move |host, _event_loop| {
+                if !host.window_contexts.contains_key(&id) {
+                    return;
+                }
+                host.sync_geometry(id);
+                if let Some((button, live)) = held.zip(live) {
+                    host.live_frame_move = Some(FrameMove {
+                        pointer: from,
+                        window: id,
+                        button,
+                        live,
+                    });
+                }
+                // The moves that follow keep the message queue busy, and
+                // `WM_PAINT` waits for an empty one: draw the window's first
+                // frame here, or it stays blank until the pointer rests.
+                #[cfg(target_os = "windows")]
+                host.redraw_if_due(_event_loop, id);
+            });
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {

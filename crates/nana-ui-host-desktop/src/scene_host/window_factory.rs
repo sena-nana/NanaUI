@@ -845,6 +845,8 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
         last_displays,
         scratch_window_ids: Vec::new(),
         turn_dirty: true,
+        turn: turn::Turn::default(),
+        trail: turn::Trail::default(),
         popup_focus: popup::LightDismissTimers::default(),
         startup_messages: std::collections::VecDeque::new(),
     };
@@ -897,14 +899,13 @@ pub(super) fn complete_startup<Program: RuntimeProgram>(
     };
     let policy = ready.program.startup_takeover();
     ready.startup_ui_ready(policy);
-    let update = ready.program.window_event(
+    ready.emit(
+        event_loop,
         WindowEvent::Ready {
             id: WindowId::PRIMARY,
             geometry: ready.geometry_of(WindowId::PRIMARY),
         },
-        &ready.context(),
     );
-    ready.apply_update(event_loop, update, None);
     for message in startup {
         if event_loop.exiting() {
             break;

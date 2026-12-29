@@ -317,6 +317,10 @@ name = "desktop-overlay-probe"
 required-features = ["hosted", "bundled-fonts"]
 
 [[example]]
+name = "window-event-order"
+required-features = ["hosted", "bundled-fonts"]
+
+[[example]]
 name = "auxiliary-window-probe"
 required-features = ["hosted", "bundled-fonts", "reorder-list"]
 

@@ -934,6 +934,18 @@ pub mod host {
     /// carries the reason.
     pub static QUIT_REQUESTS_UNAVAILABLE: EventDescriptor =
         EventDescriptor::new(D, 10, "host.quit_requests_unavailable", Severity::Warn, &[]);
+    /// Fault: for several turns of the event loop the program and the host
+    /// kept answering each other's window events and commands. The rest of
+    /// the application goes on meanwhile. Reported once per exchange;
+    /// `window` is the latest one involved, and the message lists the latest
+    /// events and commands, oldest first, each with its window.
+    pub static WINDOW_EVENTS_UNSETTLED: EventDescriptor = EventDescriptor::new(
+        D,
+        11,
+        "host.window_events_unsettled",
+        Severity::Warn,
+        &[F::u64("window")],
+    );
 }
 
 pub mod persistence {
@@ -1192,6 +1204,7 @@ mod tests {
             &host::SPLASH_LOGO_FAILED,
             &host::TASK_PANICKED,
             &host::QUIT_REQUESTS_UNAVAILABLE,
+            &host::WINDOW_EVENTS_UNSETTLED,
             &persistence::FAILURE,
             &persistence::FLUSH_TIMED_OUT,
             &diagnostics::PANIC,

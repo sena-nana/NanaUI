@@ -23,6 +23,7 @@ mod runner;
 mod schedule;
 mod startup;
 mod tasks;
+mod turn;
 pub(crate) use tasks::TaskPool;
 mod web_surface;
 mod window_factory;
@@ -245,6 +246,8 @@ struct WindowManager<Program: RuntimeProgram> {
     windows: WindowService,
     window_requests: Option<WindowRequestReceiver>,
     next_window_id: u64,
+    turn: turn::Turn<turn::Step<Program>, RuntimeProgramUpdate>,
+    trail: turn::Trail,
     browsers: HashMap<(WindowId, String), browser::HostedBrowser>,
     web_surfaces: HashMap<String, web_surface::HostedWebSurface>,
     graphics: crate::HostedGpuShared,

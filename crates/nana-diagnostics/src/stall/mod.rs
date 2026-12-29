@@ -4,7 +4,8 @@
 //! polls the mark; a callback still running after [`STALL_THRESHOLD`] is a
 //! stall — the platform stops delivering input and paints, and Windows soon
 //! labels the window "Not Responding". The watchdog then records a
-//! [`MAIN_THREAD_STALLED`] fault naming the callback, the share of one core
+//! [`MAIN_THREAD_STALLED`] fault naming the callback and the [`activity`]
+//! inside it, the share of one core
 //! the thread burned meanwhile (a spin and a wait look different), and a
 //! few stack samples of the stuck thread: suspended and copied on Windows
 //! (x64, ARM64) and Apple (Mach), copied by a signal handler on Linux and
@@ -23,7 +24,7 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::marker::PhantomData;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::Field;
@@ -251,6 +252,8 @@ struct Watch {
     /// plus one; 0 while the thread is between callbacks.
     since: AtomicU64,
     callback: AtomicU8,
+    /// The [`activity`] in progress: a `&'static &'static str`, or null.
+    activity: AtomicPtr<&'static str>,
     thread: platform::Thread,
     threshold: Duration,
     poll: Duration,
@@ -301,6 +304,7 @@ fn watch_current_thread_with_timings(
             origin: Instant::now(),
             since: AtomicU64::new(0),
             callback: AtomicU8::new(0),
+            activity: AtomicPtr::new(std::ptr::null_mut()),
             thread: platform::Thread::current(),
             threshold,
             poll,
@@ -365,6 +369,39 @@ impl Drop for BusyScope {
             && let Some(watch) = WATCH.get()
         {
             watch.since.store(0, Ordering::Release);
+        }
+    }
+}
+
+/// Name what the current callback is doing, such as the event it delivers; a
+/// stall report repeats the name. A nested scope names the inner activity
+/// until it drops. On any other thread this does nothing.
+#[must_use = "the activity is named until the scope drops"]
+pub fn activity(name: &'static &'static str) -> ActivityScope {
+    let outer = WATCHED
+        .with(Cell::get)
+        .then(|| WATCH.get())
+        .flatten()
+        .map(|watch| {
+            watch
+                .activity
+                .swap(std::ptr::from_ref(name).cast_mut(), Ordering::Relaxed)
+        });
+    ActivityScope { outer }
+}
+
+/// Returned by [`activity`]; restores the outer activity when dropped.
+pub struct ActivityScope {
+    /// Also binds the scope to its thread.
+    outer: Option<*mut &'static str>,
+}
+
+impl Drop for ActivityScope {
+    fn drop(&mut self) {
+        if let Some(outer) = self.outer
+            && let Some(watch) = WATCH.get()
+        {
+            watch.activity.store(outer, Ordering::Relaxed);
         }
     }
 }
@@ -436,10 +473,12 @@ impl Stall {
         let elapsed = self.elapsed(watch);
         let cpu_permille = self.cpu_permille(watch);
         let callback = Callback::name(watch.callback.load(Ordering::Relaxed));
-        let mut text = format!(
-            "event-loop thread inside {callback} for {:.1}s",
-            elapsed.as_secs_f64()
-        );
+        let mut text = format!("event-loop thread inside {callback}");
+        // SAFETY: null, or a `&'static &'static str` that `activity` stored.
+        if let Some(activity) = unsafe { watch.activity.load(Ordering::Relaxed).as_ref() } {
+            let _ = write!(text, " ({activity})");
+        }
+        let _ = write!(text, " for {:.1}s", elapsed.as_secs_f64());
         if cpu_permille != u64::MAX {
             let _ = write!(
                 text,

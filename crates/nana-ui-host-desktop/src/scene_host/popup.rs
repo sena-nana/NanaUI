@@ -275,11 +275,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return;
         }
         session.reported = Some(result.clone());
-        let update = self.program.window_event(
-            WindowEvent::PopupPlaced { id, result },
-            &self.context_for(id),
-        );
-        self.apply_update(event_loop, update, None);
+        self.emit(event_loop, WindowEvent::PopupPlaced { id, result });
     }
 
     /// Place every popup anchored to `owner` again: the owner moved, resized,
@@ -311,9 +307,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             })
             .map(|(id, _)| *id)
             .collect();
-        for id in popups {
-            self.place_popup(event_loop, id);
-        }
+        self.place_each_popup(event_loop, popups);
         true
     }
 
@@ -325,8 +319,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             .filter(|(_, host)| host.popup.is_some())
             .map(|(id, _)| *id)
             .collect();
+        self.place_each_popup(event_loop, popups);
+    }
+
+    /// Each is placed after the program has answered for the one before,
+    /// which may move or re-anchor it.
+    fn place_each_popup(&mut self, event_loop: &dyn ActiveEventLoop, popups: Vec<WindowId>) {
         for id in popups {
-            self.place_popup(event_loop, id);
+            self.then(event_loop, move |host, event_loop| {
+                host.place_popup(event_loop, id);
+            });
         }
     }
 
@@ -488,19 +490,17 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if mode == PopupLightDismiss::Off {
             return;
         }
-        let update = self.program.window_event(
-            WindowEvent::PopupDismissed { id, reason },
-            &self.context_for(id),
-        );
-        self.apply_update(event_loop, update, None);
-        if event_loop.exiting() || !self.window_contexts.contains_key(&id) {
-            return;
-        }
-        match mode {
-            PopupLightDismiss::Off => {}
-            PopupLightDismiss::Hide => self.set_window_visible(event_loop, id, false),
-            PopupLightDismiss::Close => self.close_window(event_loop, id),
-        }
+        self.emit(event_loop, WindowEvent::PopupDismissed { id, reason });
+        self.then(event_loop, move |host, event_loop| {
+            if event_loop.exiting() || !host.window_contexts.contains_key(&id) {
+                return;
+            }
+            match mode {
+                PopupLightDismiss::Off => {}
+                PopupLightDismiss::Hide => host.set_window_visible(event_loop, id, false),
+                PopupLightDismiss::Close => host.close_window(event_loop, id),
+            }
+        });
     }
 }
 
