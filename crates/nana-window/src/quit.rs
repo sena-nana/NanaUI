@@ -129,6 +129,7 @@ impl Gate {
 
 struct Shared {
     gate: Gate,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
     wake: Arc<dyn Fn() + Send + Sync>,
     #[cfg(target_os = "windows")]
     session: windows::Session,
