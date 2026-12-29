@@ -99,6 +99,10 @@ pub(crate) struct ReactiveHost {
     anchors: HashMap<StableNodeId, ScopeKey, crate::BuildIdHasher>,
     queue: Vec<(EffectKey, EffectTarget)>,
     patches: Vec<(StableNodeId, EffectKey)>,
+    /// User effects still to run in a round, with their scope depth.
+    users: Vec<(u32, EffectKey)>,
+    /// Those of the outermost depth, running now.
+    outermost_users: Vec<EffectKey>,
     flushing: bool,
     /// Removed rows and branches playing their leave, despawned when it
     /// ends.
@@ -144,6 +148,8 @@ impl Default for ReactiveHost {
             anchors: HashMap::default(),
             queue: Vec::new(),
             patches: Vec::new(),
+            users: Vec::new(),
+            outermost_users: Vec::new(),
             flushing: false,
             leaving: HashMap::default(),
             flips: Vec::new(),
@@ -697,9 +703,9 @@ impl AppContext {
         let mut queue = std::mem::take(&mut self.reactive.queue);
         let mut patches = std::mem::take(&mut self.reactive.patches);
         let mut structural: Vec<(u32, EffectKey, StructuralWork)> = Vec::new();
-        let mut users: Vec<(u32, EffectKey)> = Vec::new();
+        let mut users = std::mem::take(&mut self.reactive.users);
+        let mut at_depth = std::mem::take(&mut self.reactive.outermost_users);
         let mut extra: Vec<(EffectKey, EffectTarget)> = Vec::new();
-        let mut at_depth: Vec<EffectKey> = Vec::new();
         let mut outcome = Ok(());
         let (mut patched, mut commits) = (0, 0);
         // `after_flush` callbacks run on a graph that has settled, so what
@@ -840,6 +846,8 @@ impl AppContext {
         rx::record_flush(patched, commits);
         self.reactive.queue = queue;
         self.reactive.patches = patches;
+        self.reactive.users = users;
+        self.reactive.outermost_users = at_depth;
         outcome
     }
 
