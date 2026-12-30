@@ -166,6 +166,20 @@ impl ContextPredicate {
             && (self.any.is_empty() || self.any.iter().any(|tag| context.contains(tag)))
             && self.none.iter().all(|tag| !context.contains(tag))
     }
+
+    /// Whether some context matches both this and `other`: `false` only when
+    /// one asks for a tag the other rules out.
+    pub fn can_overlap(&self, other: &Self) -> bool {
+        let shut_out = |one: &Self, two: &Self| {
+            one.all.iter().any(|tag| two.none.contains(tag))
+                || (!one.any.is_empty()
+                    && one
+                        .any
+                        .iter()
+                        .all(|tag| one.none.contains(tag) || two.none.contains(tag)))
+        };
+        !shut_out(self, other) && !shut_out(other, self)
+    }
 }
 
 #[cfg(test)]

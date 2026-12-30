@@ -14,7 +14,8 @@ pub use nana_ui_runtime::CapturedStroke as KeyStroke;
 pub use nana_ui_runtime::{
     ActionDescriptor, ActionMatch, ActionRegistry, ActionRegistryError, CONTEXT_IME_COMPOSING,
     CONTEXT_MODAL, CONTEXT_SURFACE_INPUT, CONTEXT_TEXT_INPUT, KeyBinding, KeyModifiers, Keymap,
-    KeymapMatch, KeymapState, MenuActionMap, MenuActionMapError,
+    KeymapConflict, KeymapMatch, KeymapState, MenuActionMap, MenuActionMapError, StrokeParseError,
+    format_key_sequence, parse_key_sequence,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

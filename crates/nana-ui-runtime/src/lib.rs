@@ -216,8 +216,9 @@ pub use key_layers::{
     ActionDescriptor, ActionMatch, ActionRegistry, ActionRegistryError, CONTEXT_IME_COMPOSING,
     CONTEXT_MODAL, CONTEXT_SURFACE_INPUT, CONTEXT_TEXT_INPUT, CapturedStroke, KeyBinding,
     KeyCaptureEvent, KeyCaptureLayer, KeyCaptureLayerLayout, KeyCaptureLayerVisual, KeyModifiers,
-    Keymap, KeymapLayer, KeymapLayerLayout, KeymapLayerVisual, KeymapMatch, KeymapState,
-    MenuActionMap, MenuActionMapError,
+    Keymap, KeymapConflict, KeymapLayer, KeymapLayerLayout, KeymapLayerVisual, KeymapMatch,
+    KeymapState, MenuActionMap, MenuActionMapError, StrokeParseError, format_key_sequence,
+    parse_key_sequence,
 };
 pub use layout_engine::{
     LayoutSliceBudget, LayoutViewport, RetainedLayoutCache, RuntimeLayoutEngine, StyleLayoutNode,

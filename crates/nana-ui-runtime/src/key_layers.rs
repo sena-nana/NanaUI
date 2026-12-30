@@ -6,6 +6,9 @@
 //! [`nana_ui_input::KeyInput`]; stored chords copy that event's logical key
 //! and modifier bits. This file stays free of platform types.
 
+mod names;
+mod user_keys;
+
 use nana_ui_core::sort::CompactSort as _;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -23,6 +26,9 @@ use crate::{
     LayoutBox, MutationQueue, NodeKind, NodeStyle, StableNodeId, TextHorizontalAlignment,
     TextValue, UiWorld, WidgetPaintCtx, WidgetPaintOp, WidgetPaintOutput, WidgetQuad, WidgetVisual,
 };
+
+pub use names::{StrokeParseError, format_key_sequence, parse_key_sequence};
+pub use user_keys::KeymapConflict;
 
 /// Focus-scope tag inserted by [`AppContext::document_key_context`](crate::AppContext::document_key_context)
 /// when a blocking modal overlay (`Dialog` / `Drawer`) covers the document.
@@ -52,15 +58,28 @@ pub struct CapturedStroke {
 impl CapturedStroke {
     pub fn new(key: impl Into<Arc<str>>, modifiers: KeyModifiers) -> Self {
         Self {
-            key: normalize_key_name(key.into().as_ref()),
+            key: names::normalize(key.into().as_ref()),
             modifiers,
         }
     }
 
-    /// Converts a canonical [`nana_ui_input::KeyInput`] into a normalized shortcut stroke.
+    /// The stroke of a key event. It names the key rather than what it typed:
+    /// Shift+1 is `Shift+1`, not `Shift+!`, and Option+A is `Alt+A`; a letter
+    /// follows the layout, and a character no shortcut could name (another
+    /// script, a dead key) falls back to the key's place on the keyboard.
+    /// `None` for a modifier alone and for a key the platform did not
+    /// recognise.
     pub fn from_canonical(event: &nana_ui_input::KeyInput) -> Option<Self> {
-        let stroke = Self::new(event.logical.0.as_ref(), event.modifiers);
-        (!stroke.key.is_empty()).then_some(stroke)
+        names::key_of(event).map(|key| Self::new(key, event.modifiers))
+    }
+
+    /// The stroke by the character `event` typed, where that is not the
+    /// key's name: `Shift+?` for the key [`Self::from_canonical`] calls
+    /// `Shift+/`.
+    fn typed(event: &nana_ui_input::KeyInput) -> Option<Self> {
+        let named = Self::from_canonical(event)?;
+        let typed = Self::new(event.logical.0.as_ref(), event.modifiers);
+        (typed != named && typed.key.chars().count() == 1).then_some(typed)
     }
 
     /// Platform-conventional rendering, e.g. `Ctrl+Shift+P` or `⌘P`.
@@ -103,10 +122,16 @@ pub enum KeyCaptureEvent {
 ///
 /// Policy object that also projects a small chrome leaf for snapshots.
 /// Modifier-only presses stay pending; Tab is left to focus traversal.
+/// Escape cancels, Delete and Backspace clear, unless they are what is being
+/// recorded ([`Self::capture_escape`], [`Self::capture_delete`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyCaptureLayer {
     pub recording: bool,
     pub pending_modifiers: KeyModifiers,
+    /// See [`Self::capture_escape`](fn@Self::capture_escape).
+    pub capture_escape: bool,
+    /// See [`Self::capture_delete`](fn@Self::capture_delete).
+    pub capture_delete: bool,
 }
 
 impl Default for KeyCaptureLayer {
@@ -120,7 +145,24 @@ impl KeyCaptureLayer {
         Self {
             recording: false,
             pending_modifiers: KeyModifiers::empty(),
+            capture_escape: false,
+            capture_delete: false,
         }
+    }
+
+    /// Record Escape like any other key instead of cancelling, for an action
+    /// that may be bound to it. The application then offers another way out,
+    /// such as a press elsewhere, through [`Self::set_recording`].
+    pub fn capture_escape(mut self, capture: bool) -> Self {
+        self.capture_escape = capture;
+        self
+    }
+
+    /// Record Delete and Backspace like any other key instead of clearing
+    /// the binding.
+    pub fn capture_delete(mut self, capture: bool) -> Self {
+        self.capture_delete = capture;
+        self
     }
 
     pub fn recording(mut self, recording: bool) -> Self {
@@ -158,12 +200,13 @@ impl KeyCaptureLayer {
         if is_named(event.logical.0.as_ref(), "Tab") {
             return None;
         }
-        if is_named(event.logical.0.as_ref(), "Escape") {
+        if !self.capture_escape && is_named(event.logical.0.as_ref(), "Escape") {
             self.pending_modifiers = KeyModifiers::empty();
             return Some(KeyCaptureEvent::Cancelled);
         }
-        if is_named(event.logical.0.as_ref(), "Delete")
-            || is_named(event.logical.0.as_ref(), "Backspace")
+        if !self.capture_delete
+            && (is_named(event.logical.0.as_ref(), "Delete")
+                || is_named(event.logical.0.as_ref(), "Backspace"))
         {
             self.pending_modifiers = KeyModifiers::empty();
             return Some(KeyCaptureEvent::Cleared);
@@ -714,15 +757,24 @@ impl KeymapMatch {
     }
 }
 
+/// Which keys run which action: the application's defaults, and on top of
+/// them what the user changed ([`Self::set_user_keys`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keymap {
+    defaults: Vec<KeyBinding>,
+    user: Vec<user_keys::UserKeys>,
+    /// The bindings in force, worked out from the two above.
     bindings: Vec<KeyBinding>,
 }
 
 impl Keymap {
+    /// A keymap with these default bindings.
     pub fn new(bindings: impl IntoIterator<Item = KeyBinding>) -> Self {
+        let defaults: Vec<_> = bindings.into_iter().collect();
         Self {
-            bindings: bindings.into_iter().collect(),
+            bindings: defaults.clone(),
+            defaults,
+            user: Vec::new(),
         }
     }
 
@@ -797,8 +849,38 @@ impl Keymap {
             .and_then(|binding| stroke_to_menu_shortcut(&binding.sequence[0]))
     }
 
+    /// Add a default binding; it wins over earlier ones for the same keys.
     pub fn push(&mut self, binding: KeyBinding) {
-        self.bindings.push(binding);
+        self.defaults.push(binding);
+        self.settle();
+    }
+
+    /// [`Self::resolve`] a key press. A binding written with the character a
+    /// key types (`Shift+?`) is found as well as one written with the key
+    /// (`Shift+/`), which goes first.
+    pub fn resolve_key(
+        &self,
+        state: &mut KeymapState,
+        event: &nana_ui_input::KeyInput,
+        context: &KeyContext,
+        registry: &ActionRegistry,
+    ) -> KeymapMatch {
+        if !event.is_pressed() {
+            return KeymapMatch::NoMatch;
+        }
+        let Some(stroke) = CapturedStroke::from_canonical(event) else {
+            return KeymapMatch::NoMatch;
+        };
+        let Some(typed) = CapturedStroke::typed(event) else {
+            return self.resolve(state, stroke, context, registry);
+        };
+        let before = state.clone();
+        let matched = self.resolve(state, stroke, context, registry);
+        if matched != KeymapMatch::NoMatch {
+            return matched;
+        }
+        *state = before;
+        self.resolve(state, typed, context, registry)
     }
 
     pub fn resolve(
@@ -1053,14 +1135,8 @@ impl KeymapLayer {
 
     /// Resolve including chord [`KeymapMatch::Pending`].
     pub fn resolve_key(&mut self, event: &nana_ui_input::KeyInput) -> KeymapMatch {
-        if !event.is_pressed() {
-            return KeymapMatch::NoMatch;
-        }
-        let Some(stroke) = CapturedStroke::from_canonical(event) else {
-            return KeymapMatch::NoMatch;
-        };
         self.keymap
-            .resolve(&mut self.state, stroke, &self.context, &self.registry)
+            .resolve_key(&mut self.state, event, &self.context, &self.registry)
     }
 
     pub fn handle_key(&mut self, event: &nana_ui_input::KeyInput) -> Option<ActionId> {
@@ -1351,15 +1427,6 @@ fn layer_chrome_style() -> NodeStyle {
     style
 }
 
-fn normalize_key_name(value: &str) -> Arc<str> {
-    let value = value.trim();
-    if value.chars().count() == 1 {
-        Arc::from(value.to_lowercase())
-    } else {
-        Arc::from(value)
-    }
-}
-
 fn is_named(key: &str, name: &str) -> bool {
     key.trim().eq_ignore_ascii_case(name)
 }
@@ -1466,6 +1533,67 @@ mod tests {
         );
         assert_eq!(layer.handle_key(&press("Tab", KeyModifiers::empty())), None);
         assert!(!layer.should_consume(&press("Tab", KeyModifiers::empty())));
+    }
+
+    #[test]
+    fn escape_and_delete_can_be_recorded_when_asked_for() {
+        let mut layer = KeyCaptureLayer::new()
+            .capture_escape(true)
+            .capture_delete(true)
+            .recording(true);
+        for key in ["Escape", "Delete", "Backspace"] {
+            assert_eq!(
+                layer.handle_key(&press(key, KeyModifiers::empty())),
+                Some(KeyCaptureEvent::Captured(CapturedStroke::new(
+                    key,
+                    KeyModifiers::empty()
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn a_binding_written_by_character_or_by_key_both_answer_the_key() {
+        let shift = KeyModifiers {
+            shift: true,
+            ..KeyModifiers::empty()
+        };
+        let question = KeyInput::named("Slash", "?", KeyState::Pressed, shift);
+        for written in ["Shift+?", "Shift+/"] {
+            let keymap = Keymap::new([KeyBinding::new(
+                "workspace.palette",
+                written.parse().unwrap(),
+            )]);
+            assert_eq!(
+                keymap.resolve_key(
+                    &mut KeymapState::default(),
+                    &question,
+                    &KeyContext::default(),
+                    &palette_registry(),
+                ),
+                KeymapMatch::Dispatch(ActionId::new("workspace.palette")),
+                "{written}"
+            );
+        }
+        // Holding a modifier down between two strokes does not break them.
+        let keymap = Keymap::new([KeyBinding::sequence(
+            "workspace.palette",
+            parse_key_sequence("Ctrl+K Ctrl+S").unwrap(),
+        )]);
+        let mut state = KeymapState::default();
+        let mut last = KeymapMatch::NoMatch;
+        for key in ["k", "Control", "s"] {
+            last = keymap.resolve_key(
+                &mut state,
+                &press(key, ctrl()),
+                &KeyContext::default(),
+                &palette_registry(),
+            );
+        }
+        assert_eq!(
+            last,
+            KeymapMatch::Dispatch(ActionId::new("workspace.palette"))
+        );
     }
 
     #[test]

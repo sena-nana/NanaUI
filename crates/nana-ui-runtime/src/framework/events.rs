@@ -548,10 +548,7 @@ impl AppContext {
         if !key.is_pressed() {
             return Ok(crate::KeymapMatch::NoMatch);
         }
-        let Some(stroke) = crate::CapturedStroke::from_canonical(key) else {
-            return Ok(crate::KeymapMatch::NoMatch);
-        };
-        let matched = keymap.resolve(state, stroke, context, registry);
+        let matched = keymap.resolve_key(state, key, context, registry);
         if let crate::KeymapMatch::Dispatch(ref action) = matched {
             self.dispatch_registered_action(registry, action, context)?;
         }
