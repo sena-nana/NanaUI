@@ -587,6 +587,7 @@ impl AppContext {
             started.or_else(|| nana_diagnostics::metrics_enabled().then(Instant::now));
         let prev_media_env = self.world.media_env();
         self.dismiss_menus_on_resize(document, viewport)?;
+        self.settle_focus_returns(document)?;
         self.world.set_document_viewport(document, viewport);
         if self.world.media_env() != prev_media_env {
             self.notify_media_env_signals();

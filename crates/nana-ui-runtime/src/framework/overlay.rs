@@ -2048,8 +2048,9 @@ mod tests {
                     .restore_focus,
                 None
             );
+            // With both gone, focus is back at what the lower one opened over.
             context.dismiss_overlay(upper_host).unwrap();
-            assert_eq!(context.world.focused(document), None);
+            assert_eq!(context.world.focused(document), Some(base.stable_id()));
         }
     }
 }

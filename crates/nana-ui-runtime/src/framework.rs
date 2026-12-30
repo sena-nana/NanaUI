@@ -3,6 +3,7 @@
 mod choice;
 mod events;
 pub(crate) use events::ErasedOn;
+mod focus_return;
 mod frame;
 pub(crate) mod input;
 pub(crate) use input::LINE_SCROLL_EXTENT;
@@ -813,6 +814,7 @@ struct ComponentLifecycle {
     overlay_pointer_sequences: HashSet<(DocumentId, u64), crate::BuildIdHasher>,
     overlay_outside_presses: HashMap<(DocumentId, u64), (StableNodeId, u64), crate::BuildIdHasher>,
     next_overlay_activation_token: u64,
+    focus_returns: Vec<focus_return::FocusReturn>,
     wheel_scrolls: HashMap<StableNodeId, smooth_scroll::WheelScroll, crate::BuildIdHasher>,
     /// Where a wheel turn over a node goes on when nothing inside it takes
     /// it, in place of the node's parent ([`AppContext::set_wheel_target`]).

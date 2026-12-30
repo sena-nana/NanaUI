@@ -221,6 +221,7 @@ impl AppContext {
             cx.mutations().request_focus(document, next_focus);
             cx.emit(OverlayChanged { active: None });
         })?;
+        self.move_focus_return(source.id, destination.id, panel.id);
         self.update_component(destination, |_, cx| {
             cx.emit(OverlayChanged {
                 active: Some(panel.id),
@@ -271,6 +272,15 @@ impl AppContext {
             None
         } else {
             previous.restore_focus.or(previous_focus)
+        };
+        // Taken before the change: what it replaces may be what it was opened
+        // from.
+        let focus_trail = match restore_focus {
+            None => Vec::new(),
+            Some(_) if previous.restore_focus.is_some() => self
+                .overlay_focus_trail(host.id)
+                .unwrap_or_else(|| self.focus_trail(restore_focus.expect("matched above"))),
+            Some(focus) => self.focus_trail(focus),
         };
         let next = crate::OverlayHostState {
             active: Some(overlay.id),
@@ -344,6 +354,9 @@ impl AppContext {
                 return Err(error);
             }
         };
+        if final_active == overlay.id {
+            self.remember_focus_return(overlay_node.document, host.id, overlay.id, focus_trail);
+        }
         if !final_kind.blocks_pointer() && final_kind != RuntimeOverlayKind::Panel {
             return Ok(true);
         }
@@ -586,6 +599,12 @@ impl AppContext {
                     next.restore_focus
                         .or(dismiss_restore)
                         .filter(|id| self.overlay_focus_candidate(document, *id))
+                        .or_else(|| {
+                            next.active
+                                .is_none()
+                                .then(|| self.focus_return_fallback(document, host.id))
+                                .flatten()
+                        })
                 })
         });
         let host_id = host.id;
@@ -688,11 +707,14 @@ impl AppContext {
                 .focused(node.document)
                 .is_some_and(|focus| self.overlay_descendant(root, focus))
             {
-                let restore = state.restore_focus.filter(|focus| {
-                    self.overlay_focus_candidate(node.document, *focus)
-                        && self.world.is_overlay_reachable(*focus)
-                        && !self.world.motion_blocks_input(*focus)
-                });
+                let restore = state
+                    .restore_focus
+                    .filter(|focus| {
+                        self.overlay_focus_candidate(node.document, *focus)
+                            && self.world.is_overlay_reachable(*focus)
+                            && !self.world.motion_blocks_input(*focus)
+                    })
+                    .or_else(|| self.focus_return_fallback(node.document, host));
                 mutations.request_focus(node.document, restore);
             }
         }

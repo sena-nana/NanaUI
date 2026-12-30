@@ -64,7 +64,7 @@ let (_, save) = cx.mount_view_root(document_id, || {
 
 `Panel::floating(label, edge)` 给面板换成抬起的悬浮表面：`BorderSoft` 细边、`Lg` 圆角、`Overlay` 层级阴影，并裁切零外内边距的内容。`.resizable(min_width, max_width)` 在内侧边装一条 6 px、`EwResize` 光标的拖动柄；拖动按所在左/右边缘更新宽度并在拖动期间发出 `PanelResized { width }`。`edge(..)`、`kind(..)` 和 `painter(..)` 仍可继续覆盖对应字段。
 
-激活默认聚焦首个有效子控件。恢复固定面板时用 `focus_on_open(false)` 保留当前焦点。关闭时只有焦点仍在面板内才恢复有效入口。隐藏、卸载或失效入口不会被聚焦。`focus_first_in(document, root)` 使用 Runtime 的 Tab 候选规则聚焦子树。需要先返回业务详情的应用用 `close_on_escape(false)` 接管 Escape，再在路由根关闭面板。业务导航、固定偏好和窄窗时收起哪个面板由应用拥有。
+激活默认聚焦首个有效子控件。恢复固定面板时用 `focus_on_open(false)` 保留当前焦点。关闭时只有焦点仍在面板内才恢复有效入口。隐藏、卸载或失效入口不会被聚焦，焦点改去它附近（见下面的焦点归还）。`focus_first_in(document, root)` 使用 Runtime 的 Tab 候选规则聚焦子树。需要先返回业务详情的应用用 `close_on_escape(false)` 接管 Escape，再在路由根关闭面板。业务导航、固定偏好和窄窗时收起哪个面板由应用拥有。
 
 同一 host 只激活一个直接子面板。其余子树保留内容和编辑状态。但不绘制。不命中。不参与 Tab。无需 park。固定/取消固定同一内容时，使用 `transfer_panel(panel, source_host, destination_host)` 原子移交到同文档中的另一 host。保留节点、焦点和动画。不先 dismiss 再 reparent。目标旧面板成为 inactive。两个 host 分别收到 `OverlayChanged`。不发送 `OverlayClosing`。关闭退场中的面板不可转移。
 
@@ -78,6 +78,8 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 - **Enter** 激活焦点所在的动作，没有另一个「默认按钮」的概念：模态打开时焦点落在 `initial_focus` 上（默认 `FirstAction`，确认框里是「取消」，误按 Enter 不会执行破坏性操作）。要 Enter 直接确认，写 `.initial_focus(ModalInitialFocus::Target(确认按钮))`。`Popover` 的触发器上 Enter / 空格开合面板。
 
 `Dialog`、`ConfirmDialog`、`Drawer` 也可以声明开合：`.open(..)` / `.model(信号)`，挂在 `OverlayHost` 下时就是 `activate_overlay` / `dismiss_overlay`，宿主自己做的开合发 `DialogToggled` 并写回 `open`（见 [Dialog](/components/dialog#声明式开合)）。
+
+**焦点归还。** 浮层关上、焦点还在里面时，回到打开它的控件。这个控件不在了、停用了或者藏起来了，就从它原来所在的容器一层层往外找：第一个里面还有能聚焦的控件的容器，取其中选中的那一项，没有选中的就取第一个，绝不取被另一层模态挡住的。从菜单项里打开的对话框回到打开菜单的控件，两层不必在同一个宿主里，先关哪层都一样。焦点回去以后控件才没的（确认删除之后列表重读，那一行没了），下一次布局前按同样的办法重新找；用户把焦点挪走或清掉以后不再管。打开前没有焦点，关上以后也没有。指针右键的行不一定拿焦点，想让焦点回到它，打开以后调 `AppContext::set_overlay_return_focus(host, Some(row))`。
 
 `dismiss_overlay` 先关闭交互并恢复焦点。再保留菜单/对话框绘制到退出动画结束。宿主通过 `OverlayClosing { root }` 同步业务打开状态。通过 `OverlayChanged { active: None }` 处理最终释放。排队的关闭通知应在下一次投影前消费，并核对浮层身份，避免覆盖快速重开。退出期间保留父子关系和 `DesktopShell.overlays` 中的节点。直接 `remove_view` 会立即释放，并跳过退出动画。
 
