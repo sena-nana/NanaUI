@@ -134,17 +134,20 @@ pub(super) fn forward(directory: &Path, message: &[u8], deadline: Instant) -> Ha
     }
 }
 
-/// Every string ended by NUL, which no argument or path can hold: the working
-/// directory (empty when unknown), then the arguments.
+/// The length of what follows, which tells a whole message from one cut off,
+/// then every string ended by NUL, which no argument or path can hold: the
+/// working directory (empty when unknown) and the arguments.
 pub(super) fn encode(request: &LaunchRequest) -> Vec<u8> {
     let directory = request.working_directory.as_deref().map(Path::as_os_str);
-    let mut message = Vec::new();
+    let mut message = vec![0; size_of::<u64>()];
     for part in std::iter::once(directory.unwrap_or_default())
         .chain(request.arguments.iter().map(OsString::as_os_str))
     {
         message.extend_from_slice(part.as_bytes());
         message.push(0);
     }
+    let length = (message.len() - size_of::<u64>()) as u64;
+    message[..size_of::<u64>()].copy_from_slice(&length.to_le_bytes());
     message
 }
 
@@ -152,7 +155,11 @@ fn decode(message: &[u8]) -> Option<LaunchRequest> {
     if message.len() > MAX_REQUEST {
         return None;
     }
-    let mut parts = message
+    let (length, strings) = message.split_first_chunk()?;
+    if u64::from_le_bytes(*length) != strings.len() as u64 {
+        return None;
+    }
+    let mut parts = strings
         .strip_suffix(&[0])?
         .split(|byte| *byte == 0)
         .map(|part| OsString::from_vec(part.to_vec()));
@@ -190,4 +197,24 @@ fn socket_directory() -> Result<PathBuf, String> {
         Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => error.to_string(),
         _ => format!("{} is not private to this user", path.display()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A start that dies while it sends leaves the beginning of its command
+    /// line, which must not be carried out.
+    #[test]
+    fn a_command_line_cut_off_anywhere_is_no_request() {
+        let request = LaunchRequest {
+            arguments: ["--delete", "/a/b", ""].map(OsString::from).to_vec(),
+            working_directory: Some("/work".into()),
+        };
+        let message = encode(&request);
+        assert_eq!(decode(&message), Some(request));
+        for end in 0..message.len() {
+            assert_eq!(decode(&message[..end]), None, "cut at {end}");
+        }
+    }
 }
