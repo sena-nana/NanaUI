@@ -5212,6 +5212,37 @@ fn a_heading_lead_keeps_its_width_before_the_title() {
     assert!((middle(lead) - middle(title)).abs() < 0.5);
 }
 
+/// A row's fixed height holds below the theme's control height and with
+/// content taller than itself, and its inset replaces the theme's.
+#[test]
+fn a_rows_fixed_height_and_inset_replace_the_themes() {
+    let (mut cx, document, parent) = setup();
+    let view = cx
+        .mount_view(parent, || {
+            column().children(
+                [(20.0, 10.0), (52.0, 80.0)]
+                    .map(|(height, content)| {
+                        widget(crate::ListItem::new("").fixed_height(height).inset(14.0))
+                            .content(widget(fixed(None, content)))
+                            .into_any()
+                    })
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .unwrap();
+    cx.layout_document(document, LayoutViewport::new(320.0, 480.0))
+        .unwrap();
+    let rect = |id| cx.world().layout_box(id).unwrap();
+    let rows = children(&cx, view.roots()[0]);
+    for (row, height) in rows.into_iter().zip([20.0, 52.0]) {
+        let content = rect(children(&cx, row)[0]);
+        let row = rect(row);
+        assert_eq!(row.height, height);
+        assert_eq!(content.x - row.x, 14.0 + nana_ui_core::HAIRLINE);
+    }
+}
+
 /// The alignment a row is given wins over the one `auto_height` implies: a
 /// fixed-height row put on its first line is as tall as a centred one and
 /// keeps its slot where the centred one does (so does a one-line

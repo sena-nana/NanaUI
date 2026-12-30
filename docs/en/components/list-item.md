@@ -147,6 +147,8 @@ When the child node in the leading or trailing slot is hidden (`hidden`, or `dis
 
 ## Multi-line rows
 
+For a list whose rows are all the same height, write `ListItem::fixed_height(px)`: the row is that tall whatever is in it, in place of the theme's control height. `ListItem::inset(px)` sets the padding at both ends, in place of the theme's. Write them after `.size(..)`.
+
 For a row with a description under the name, the row start and end should line up with the name line, not be centered on both lines together. `ListItem::trailing_align(TrailingAlign::FirstLine)` does this: the row pads the first line to where a single-line row's line would be (`(band height − line box) / 2 − hairline border` above and below; the band height is the control height of the row's `style.control_height` step, or of `size` when unset, counting the border the same way as a single-line row), and centers the row start and end in this band, so row ends line up when single-line and multi-line rows are mixed. Rows with `auto_height(true)` default to `FirstLine`; all others default to `Center`.
 
 When the row's style already gives vertical padding (`padding_top` / `padding_bottom` on a side, in pixels or a theme step, or `padding`, or `control_padding_y`), that side keeps the author's value, and the first-line padding only fills sides that are not set. The band hangs on the content edge, so the row start and end still line up with the first line; when the padding is thinner than the first-line padding, the band extends past the row's edge.

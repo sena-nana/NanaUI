@@ -793,6 +793,28 @@ impl ListItem {
         self
     }
 
+    /// The row is `height` logical px tall whatever is in it, in place of the
+    /// theme's control height: a list whose rows line up with their content.
+    pub fn fixed_height(mut self, height: f32) -> Self {
+        self.auto_height = false;
+        self.style.set_control_height(None);
+        let layout = Arc::make_mut(&mut self.style.layout);
+        layout.min_height = None;
+        layout.height = Some(nana_ui_core::LengthSpec::Px(height.max(0.0)));
+        self
+    }
+
+    /// What is in the row starts and ends `inset` logical px from its edges,
+    /// in place of the theme's padding.
+    pub fn inset(mut self, inset: f32) -> Self {
+        self.style.set_control_padding_x(None);
+        let inset = Some(nana_ui_core::LengthSpec::Px(inset.max(0.0)));
+        let layout = Arc::make_mut(&mut self.style.layout);
+        layout.padding_left = inset;
+        layout.padding_right = inset;
+        self
+    }
+
     /// Where the leading and trailing slots sit across the row; see
     /// [`TrailingAlign`]. Without this, an [`Self::auto_height`] row puts
     /// them on its first line and any other row centres them.
