@@ -56,11 +56,13 @@ pub struct CapturedStroke {
 }
 
 impl CapturedStroke {
+    /// The stroke of `key` with `modifiers`, in the one form equal strokes
+    /// share: `+`, Shift+`=` and the number pad's plus are `=`, and a symbol
+    /// written with Shift is the key it is on (`Shift+?` is `Shift+/`). For
+    /// the platform's command modifier pass [`KeyModifiers::primary`].
     pub fn new(key: impl Into<Arc<str>>, modifiers: KeyModifiers) -> Self {
-        Self {
-            key: names::normalize(key.into().as_ref()),
-            modifiers,
-        }
+        let (key, modifiers) = names::canonical(key.into().as_ref(), modifiers);
+        Self { key, modifiers }
     }
 
     /// The stroke of a key event. It names the key rather than what it typed:
@@ -73,9 +75,10 @@ impl CapturedStroke {
         names::key_of(event).map(|key| Self::new(key, event.modifiers))
     }
 
-    /// The stroke by the character `event` typed, where that is not the
-    /// key's name: `Shift+?` for the key [`Self::from_canonical`] calls
-    /// `Shift+/`.
+    /// The stroke by the character `event` typed, where the layout has it on
+    /// another key than a US keyboard: `Shift+/` for the question mark a
+    /// German keyboard types with the key [`Self::from_canonical`] calls
+    /// `Shift+-`.
     fn typed(event: &nana_ui_input::KeyInput) -> Option<Self> {
         let named = Self::from_canonical(event)?;
         let typed = Self::new(event.logical.0.as_ref(), event.modifiers);
@@ -855,9 +858,9 @@ impl Keymap {
         self.settle();
     }
 
-    /// [`Self::resolve`] a key press. A binding written with the character a
-    /// key types (`Shift+?`) is found as well as one written with the key
-    /// (`Shift+/`), which goes first.
+    /// [`Self::resolve`] a key press, by the key first and then by the
+    /// character it typed: a binding for `Shift+?` answers wherever the
+    /// layout has the question mark.
     pub fn resolve_key(
         &self,
         state: &mut KeymapState,
@@ -1558,8 +1561,13 @@ mod tests {
             shift: true,
             ..KeyModifiers::empty()
         };
-        let question = KeyInput::named("Slash", "?", KeyState::Pressed, shift);
-        for written in ["Shift+?", "Shift+/"] {
+        // On a US keyboard and on a German one.
+        for (physical, written) in [
+            ("Slash", "Shift+?"),
+            ("Slash", "Shift+/"),
+            ("Minus", "Shift+?"),
+        ] {
+            let question = KeyInput::named(physical, "?", KeyState::Pressed, shift);
             let keymap = Keymap::new([KeyBinding::new(
                 "workspace.palette",
                 written.parse().unwrap(),

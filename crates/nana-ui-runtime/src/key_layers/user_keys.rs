@@ -30,7 +30,8 @@ impl Keymap {
     /// Give `action` the user's own keys: they replace its defaults, keep the
     /// `when` of its first default, and take the keys away from any other
     /// action that has them by default. An empty list leaves the action
-    /// without keys. Keys the user gave two actions go to the one set last.
+    /// without keys. Keys the user gave two actions go to the one set last,
+    /// so set saved ones in the order [`Self::all_user_keys`] gave them.
     ///
     /// Save them with [`format_key_sequence`](super::format_key_sequence);
     /// only what the user changed needs saving, since the defaults of every
@@ -87,7 +88,9 @@ impl Keymap {
     }
 
     /// Every action the user changed, with its keys, in the order they were
-    /// set: what a settings file stores.
+    /// set: what a settings file stores, as a list. The order decides which
+    /// of two actions given the same keys has them, so a file that sorts by
+    /// action would hand them over on the next start.
     pub fn all_user_keys(&self) -> impl Iterator<Item = (&ActionId, &[Vec<CapturedStroke>])> {
         self.user
             .iter()
@@ -320,5 +323,32 @@ mod tests {
         );
         assert!(label(&keymap, "save").is_empty());
         assert_eq!(label(&keymap, "open"), ["F2"]);
+
+        // Saved and read back in order, the same action has the key.
+        let saved: Vec<_> = keymap
+            .all_user_keys()
+            .map(|(action, keys)| (action.clone(), keys.to_vec()))
+            .collect();
+        keymap.clear_all_user_keys();
+        for (action, keys) in saved {
+            keymap.set_user_keys(action, keys);
+        }
+        assert_eq!(label(&keymap, "open"), ["F2"]);
+    }
+
+    #[test]
+    fn a_key_written_by_its_character_and_by_its_place_is_one_key() {
+        for (default, user) in [("Shift+?", "Shift+/"), ("Ctrl+Shift+=", "Ctrl++")] {
+            let mut keymap = Keymap::new([binding("help", default), binding("find", "Ctrl+F")]);
+            assert_eq!(
+                keymap
+                    .holders_of(&keys(user), &ActionId::new("find"))
+                    .count(),
+                1,
+                "{default} holds {user}"
+            );
+            keymap.set_user_keys("find", [keys(user)]);
+            assert!(label(&keymap, "help").is_empty(), "{user} took {default}");
+        }
     }
 }

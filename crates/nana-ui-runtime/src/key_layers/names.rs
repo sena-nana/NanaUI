@@ -27,8 +27,72 @@ const SYMBOLS: [(&str, &str); 11] = [
     ("Slash", "/"),
 ];
 
+/// Symbols a US keyboard types with Shift, and the key each is on. `+` is not
+/// one: it is the equals key with or without Shift.
+const SHIFTED: [(&str, &str); 20] = [
+    ("~", "`"),
+    ("!", "1"),
+    ("@", "2"),
+    ("#", "3"),
+    ("$", "4"),
+    ("%", "5"),
+    ("^", "6"),
+    ("&", "7"),
+    ("*", "8"),
+    ("(", "9"),
+    (")", "0"),
+    ("_", "-"),
+    ("{", "["),
+    ("}", "]"),
+    ("|", "\\"),
+    (":", ";"),
+    ("\"", "'"),
+    ("<", ","),
+    (">", "."),
+    ("?", "/"),
+];
+
+/// Keys with a name of their own, as a key event gives it.
+const NAMED: [&str; 27] = [
+    "Escape",
+    "Enter",
+    "Tab",
+    "Space",
+    "Backspace",
+    "Delete",
+    "Insert",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "ContextMenu",
+    "PrintScreen",
+    "Pause",
+    "MediaPlayPause",
+    "MediaStop",
+    "MediaTrackNext",
+    "MediaTrackPrevious",
+    "AudioVolumeUp",
+    "AudioVolumeDown",
+    "AudioVolumeMute",
+    "BrowserBack",
+    "BrowserForward",
+];
+
 /// Other spellings of a key read as its own name.
-const ALIASES: [(&str, &str); 9] = [
+const ALIASES: [(&str, &str); 17] = [
+    ("+", "="),
+    ("Plus", "="),
+    ("NumpadAdd", "="),
+    ("PgUp", "PageUp"),
+    ("PgDn", "PageDown"),
+    ("PgDown", "PageDown"),
+    ("Menu", "ContextMenu"),
+    ("PrtSc", "PrintScreen"),
     ("Esc", "Escape"),
     ("Up", "ArrowUp"),
     ("Down", "ArrowDown"),
@@ -45,7 +109,7 @@ const ALIASES: [(&str, &str); 9] = [
 ///
 /// 1. The digit row is its digit, also where the layout needs Shift for it.
 /// 2. A key that types a Latin letter is that letter, following the layout.
-/// 3. Without Shift or Alt, an ASCII symbol is the key.
+/// 3. Without Shift or Alt, an ASCII symbol is the key; `+` always is.
 /// 4. What is left (a character a modifier made, a dead key, another script)
 ///    falls back to the hardware position, and to the event's own name where
 ///    the position types nothing.
@@ -60,7 +124,7 @@ pub(super) fn key_of(event: &KeyInput) -> Option<&str> {
     let typed = chars.next().filter(|_| chars.next().is_none());
     let held = event.modifiers.shift || event.modifiers.alt;
     let settled = match typed {
-        Some(typed) => typed.is_ascii_alphabetic() || (typed.is_ascii() && !held),
+        Some(typed) => typed == '+' || typed.is_ascii_alphabetic() || (typed.is_ascii() && !held),
         None => !unrecognised(logical),
     };
     let key = if settled {
@@ -96,20 +160,46 @@ fn names_modifier(key: &str) -> bool {
         )
 }
 
-/// One spelling per key: single characters in lower case, the space bar and
-/// the common short names under their full name.
-pub(super) fn normalize(value: &str) -> Arc<str> {
+/// One stroke per press, however it is written. The equals key is one key
+/// with and without Shift and on the number pad, so `Ctrl+=`, `Ctrl++` and
+/// `Ctrl+Shift+=` are the same; a symbol typed with Shift is the key it is on.
+pub(super) fn canonical(key: &str, mut modifiers: KeyModifiers) -> (Arc<str>, KeyModifiers) {
+    let mut key = normalize(key);
+    if modifiers.shift
+        && let Some((_, unshifted)) = SHIFTED.iter().find(|(symbol, _)| **symbol == *key)
+    {
+        key = Arc::from(*unshifted);
+    }
+    modifiers.shift &= *key != *"=";
+    (key, modifiers)
+}
+
+/// One spelling per key, whatever case and length it is written in: single
+/// characters in lower case, named keys as a key event names them.
+fn normalize(value: &str) -> Arc<str> {
     if value == " " {
         return Arc::from("Space");
     }
     let value = value.trim();
+    if let Some((_, name)) = ALIASES
+        .iter()
+        .chain(&SYMBOLS)
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(value))
+    {
+        return Arc::from(*name);
+    }
     if value.chars().count() == 1 {
         return Arc::from(value.to_lowercase());
     }
-    ALIASES
-        .iter()
-        .find(|(alias, _)| alias.eq_ignore_ascii_case(value))
-        .map_or_else(|| Arc::from(value), |(_, name)| Arc::from(*name))
+    if let Some(name) = NAMED.iter().find(|name| name.eq_ignore_ascii_case(value)) {
+        return Arc::from(*name);
+    }
+    if let Some(number) = value.strip_prefix(['f', 'F'])
+        && number.parse::<u8>().is_ok()
+    {
+        return Arc::from(format!("F{number}"));
+    }
+    Arc::from(value)
 }
 
 /// Why a text is no [`CapturedStroke`].
@@ -133,8 +223,10 @@ impl fmt::Display for StrokeParseError {
 impl std::error::Error for StrokeParseError {}
 
 /// The text to save a stroke as: `Ctrl+Alt+Shift+Meta+Key` with only the held
-/// modifiers, the same on every platform. [`FromStr`] reads it back to an
-/// equal stroke. For text to show, use [`CapturedStroke::display`].
+/// modifiers, the same on every platform, and full key names (`Escape`,
+/// `ArrowUp`). The plus key is the equals key, so `+` only ever separates.
+/// [`FromStr`] reads it back to an equal stroke. For text to show, use
+/// [`CapturedStroke::display`].
 impl fmt::Display for CapturedStroke {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (held, name) in [
@@ -157,7 +249,10 @@ impl fmt::Display for CapturedStroke {
 
 /// Reads what [`Display`](fmt::Display) writes, and what people write:
 /// modifiers in any order and case, `Control`, `Option`, `Cmd`, `Command`,
-/// `Super` and `Win`, and short key names such as `Esc` and `Up`.
+/// `Super` and `Win`, and key names in any case, short (`Esc`, `Up`, `PgUp`)
+/// or long. `Primary` (also `Mod`, `CmdOrCtrl`, `CommandOrControl`) is
+/// Command on macOS and Ctrl elsewhere, as
+/// [`KeyModifiers::primary`] is; it is written back as the one it was read as.
 impl FromStr for CapturedStroke {
     type Err = StrokeParseError;
 
@@ -182,6 +277,11 @@ impl FromStr for CapturedStroke {
                 "alt" | "option" => held.alt = true,
                 "shift" => held.shift = true,
                 "meta" | "cmd" | "command" | "super" | "win" => held.meta = true,
+                "primary" | "mod" | "cmdorctrl" | "commandorcontrol" => {
+                    let primary = KeyModifiers::primary();
+                    held.control |= primary.control;
+                    held.meta |= primary.meta;
+                }
                 _ => return Err(StrokeParseError::UnknownModifier(part.to_owned())),
             }
         }
@@ -254,8 +354,11 @@ mod tests {
             ("Minus", "ß", "c", "Ctrl+-"),
             ("Slash", "-", "c", "Ctrl+-"),
             ("BracketLeft", "Dead", "c", "Ctrl+["),
-            ("Equal", "+", "cs", "Ctrl+Shift+="),
-            ("NumpadAdd", "+", "c", "Ctrl++"),
+            ("Equal", "=", "c", "Ctrl+="),
+            ("Equal", "+", "cs", "Ctrl+="),
+            ("NumpadAdd", "+", "c", "Ctrl+="),
+            // German: a plus key without Shift.
+            ("BracketRight", "+", "c", "Ctrl+="),
             ("Space", " ", "c", "Ctrl+Space"),
             ("Escape", "Escape", "", "Escape"),
             ("F5", "F5", "m", "Meta+F5"),
@@ -279,8 +382,6 @@ mod tests {
     fn saved_text_reads_back_to_the_same_stroke() {
         for text in [
             "Ctrl+Alt+Shift+Meta+K",
-            "Ctrl++",
-            "+",
             "Shift+-",
             "Escape",
             "Ctrl+Space",
@@ -289,10 +390,27 @@ mod tests {
             let stroke: CapturedStroke = text.parse().unwrap();
             assert_eq!(stroke.to_string(), text);
         }
-        assert_eq!(
-            "shift + control + esc".parse::<CapturedStroke>().unwrap(),
-            "Ctrl+Shift+Escape".parse().unwrap()
-        );
+        for (written, saved) in [
+            ("shift + control + esc", "Ctrl+Shift+Escape"),
+            ("ALT+up", "Alt+ArrowUp"),
+            ("ctrl+PGDN", "Ctrl+PageDown"),
+            ("cmd+f5", "Meta+F5"),
+            ("Ctrl+Comma", "Ctrl+,"),
+            ("Ctrl++", "Ctrl+="),
+            ("Ctrl+Shift+=", "Ctrl+="),
+            ("+", "="),
+            ("Shift+?", "Shift+/"),
+        ] {
+            let stroke: CapturedStroke = written.parse().unwrap();
+            assert_eq!(stroke.to_string(), saved, "{written}");
+        }
+        for written in ["Primary+S", "mod+s", "CmdOrCtrl+S"] {
+            assert_eq!(
+                written.parse::<CapturedStroke>().unwrap(),
+                CapturedStroke::new("s", KeyModifiers::primary()),
+                "{written}"
+            );
+        }
         assert_eq!(
             "".parse::<CapturedStroke>(),
             Err(StrokeParseError::MissingKey)
