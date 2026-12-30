@@ -16,9 +16,14 @@
 //! is taken back and the gesture owns both until one lifts, except that a
 //! finger already scrolling or captured by another control keeps what it
 //! does. The finger that stays down afterwards means nothing until it lifts.
+//!
+//! A press as it lands is [`PointerPressed`], and a turn of the wheel is
+//! [`WheelTurned`], asked for before anything scrolls.
 
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nana_ui_input::{
@@ -29,7 +34,7 @@ use super::super::emit_erased;
 use super::super::touch_scroll::TOUCH_SLOP;
 use crate::{
     AppContext, DocumentId, FrameworkError, MutationQueue, PointerDragPhase, PointerDragged,
-    PointerMoved, PointerPinched, StableNodeId,
+    PointerMoved, PointerPinched, PointerPressed, StableNodeId, WheelTurned,
 };
 
 const CONSUMED: InputDisposition = InputDisposition {
@@ -57,6 +62,8 @@ pub(crate) fn drag_slop(pointer_type: PointerType) -> f32 {
 pub(crate) struct GestureListeners {
     pub(crate) moved: bool,
     pub(crate) dragged: bool,
+    pub(crate) pressed: bool,
+    pub(crate) wheel: bool,
 }
 
 /// A primary press on a node listening for [`PointerDragged`].
@@ -114,6 +121,10 @@ impl AppContext {
             self.input.gesture_listeners.moved = true;
         } else if event == TypeId::of::<PointerDragged>() {
             self.input.gesture_listeners.dragged = true;
+        } else if event == TypeId::of::<PointerPressed>() {
+            self.input.gesture_listeners.pressed = true;
+        } else if event == TypeId::of::<WheelTurned>() {
+            self.input.gesture_listeners.wheel = true;
         }
     }
 
@@ -170,6 +181,113 @@ impl AppContext {
         Ok(())
     }
 
+    /// After a primary press was routed: tell the innermost
+    /// [`PointerPressed`] listener holding it, unless a control inside that
+    /// listener keeps the press.
+    pub(super) fn emit_pointer_pressed(
+        &mut self,
+        document: DocumentId,
+        pointer_id: u64,
+        x: f32,
+        y: f32,
+    ) -> Result<(), FrameworkError> {
+        if !self.input.gesture_listeners.pressed || self.press_is_taken(document, pointer_id) {
+            return Ok(());
+        }
+        let mut current = self.world.pointer_press(document, pointer_id);
+        while let Some(id) = current {
+            if self
+                .lifecycle
+                .event_handlers
+                .contains_key(&(id, TypeId::of::<PointerPressed>()))
+            {
+                let Some(pointer) = self.node_pointer(id, pointer_id, x, y, false, 0) else {
+                    return Ok(());
+                };
+                return self.emit_to(
+                    id,
+                    PointerPressed {
+                        x: pointer.x,
+                        y: pointer.y,
+                        click_count: pointer.click_count,
+                        pointer_type: pointer.pointer_type,
+                        modifiers: pointer.modifiers,
+                    },
+                );
+            }
+            if self.activates(id) {
+                return Ok(());
+            }
+            current = self.world.parent_id(id);
+        }
+        Ok(())
+    }
+
+    /// Whether a click on `id` itself does something.
+    fn activates(&self, id: StableNodeId) -> bool {
+        self.view_type_id(id)
+            .is_some_and(|type_id| self.store.activations.contains_key(&type_id))
+            || self
+                .behavior(id)
+                .is_some_and(|behavior| behavior.activate_at.is_some())
+    }
+
+    /// Whether a control took the pointer's press for a gesture of its own.
+    fn press_is_taken(&self, document: DocumentId, pointer_id: u64) -> bool {
+        self.world.pointer_capture(document, pointer_id).is_some()
+            || self
+                .text_edit
+                .document_select_drag
+                .is_some_and(|(drag, ..)| drag == pointer_id)
+    }
+
+    /// Ask the [`WheelTurned`] listeners at and above `target`, innermost
+    /// first, until one takes the turn. Answers whether one did.
+    pub(super) fn emit_wheel_turned(
+        &mut self,
+        target: Option<StableNodeId>,
+        wheel: &nana_ui_input::WheelInput,
+    ) -> Result<bool, FrameworkError> {
+        if !self.input.gesture_listeners.wheel {
+            return Ok(false);
+        }
+        let mut listeners = Vec::new();
+        let mut current = target;
+        while let Some(id) = current {
+            if self
+                .lifecycle
+                .event_handlers
+                .contains_key(&(id, TypeId::of::<WheelTurned>()))
+            {
+                listeners.push(id);
+            }
+            current = self.world.parent_id(id);
+        }
+        let taken = Arc::new(AtomicBool::new(false));
+        for id in listeners {
+            // A handler before this one may have removed the node.
+            let Some((x, y)) = self.node_local(id, wheel.x, wheel.y) else {
+                continue;
+            };
+            self.emit_to(
+                id,
+                WheelTurned {
+                    x,
+                    y,
+                    delta_x: wheel.delta_x,
+                    delta_y: wheel.delta_y,
+                    unit: wheel.unit,
+                    modifiers: wheel.modifiers,
+                    taken: Arc::clone(&taken),
+                },
+            )?;
+            if taken.load(Ordering::Relaxed) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// After a primary press was routed: if it is an ordinary press (no
     /// control captured it or began a text selection with it) inside a node
     /// listening for [`PointerDragged`], the innermost such node may turn it
@@ -184,13 +302,7 @@ impl AppContext {
     ) {
         let key = (document, pointer_id);
         self.input.drags.remove(&key);
-        if !self.input.gesture_listeners.dragged
-            || self.world.pointer_capture(document, pointer_id).is_some()
-            || self
-                .text_edit
-                .document_select_drag
-                .is_some_and(|(drag, ..)| drag == pointer_id)
-        {
+        if !self.input.gesture_listeners.dragged || self.press_is_taken(document, pointer_id) {
             return;
         }
         let Some(pressed) = self.world.pointer_press(document, pointer_id) else {

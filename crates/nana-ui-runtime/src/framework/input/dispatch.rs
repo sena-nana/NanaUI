@@ -707,6 +707,7 @@ impl AppContext {
         {
             self.arm_internal_drag(document, *pointer_id, pointer.pointer_type, *x, *y);
             self.arm_view_drag(document, *pointer_id, pointer.pointer_type, *x, *y);
+            self.emit_pointer_pressed(document, *pointer_id, *x, *y)?;
         }
         let handled = overlay.prevent_default || component_handled;
         Ok(InputDisposition {
@@ -810,6 +811,9 @@ impl AppContext {
                         .unwrap_or(false)
                 })
         {
+            return Ok(CONSUMED);
+        }
+        if self.emit_wheel_turned(overlay.target, wheel)? {
             return Ok(CONSUMED);
         }
         let scrolled = if overlay.prevent_default {

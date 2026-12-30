@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{RovingEdge, ScrollOffset, StableNodeId};
 
@@ -118,6 +119,62 @@ pub struct PointerDragged {
     pub window_x: f32,
     pub window_y: f32,
     pub modifiers: nana_ui_input::InputModifiers,
+}
+
+/// The primary button, or a finger, pressed this node's subtree, at `x` / `y`
+/// in the node's own layout px.
+///
+/// Raised as the press lands, before it is known whether it becomes a drag,
+/// a scroll or a click. Only the innermost node with a handler hears it, and
+/// only a press that is its to have: a control between the pressed node and
+/// this one that activates (a button, a menu trigger) keeps its own, as does
+/// one that took the press for a gesture (a slider, a text caret, a
+/// scrollbar). A press that closed a floating overlay, or that only brought
+/// the window to the front, reaches nothing.
+///
+/// `click_count` counts presses in quick succession at about the same spot,
+/// this one included: 1 for a single press, 2 for the second of a double
+/// click. Both are raised, so a single click's work is undone or held back by
+/// the application when a double click means something else.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerPressed {
+    pub x: f32,
+    pub y: f32,
+    pub click_count: u8,
+    pub pointer_type: nana_ui_input::PointerType,
+    pub modifiers: nana_ui_input::InputModifiers,
+}
+
+/// The wheel turned, or two fingers slid on a touchpad, over this node's
+/// subtree, at `x` / `y` in the node's own layout px.
+///
+/// Nodes with a handler are asked innermost first, before anything scrolls.
+/// One that uses the turn calls [`Self::take`]: no node further out hears it
+/// and nothing scrolls. A turn nobody takes scrolls as if there were no
+/// handler, so a view that zooms only while Control is held takes only those.
+/// A control that uses the wheel itself (a chart, an open menu) comes first
+/// and is not asked for it.
+#[derive(Debug, Clone)]
+pub struct WheelTurned {
+    pub x: f32,
+    pub y: f32,
+    /// In `unit`, as the host reports it: positive when the content would
+    /// move right / down. The system's lines per notch are not applied, they
+    /// are for scrolling.
+    pub delta_x: f32,
+    pub delta_y: f32,
+    /// `Lines` for a wheel's notches, `Pixels` for a touchpad or a precise
+    /// wheel.
+    pub unit: nana_ui_input::WheelUnit,
+    pub modifiers: nana_ui_input::InputModifiers,
+    pub(crate) taken: Arc<AtomicBool>,
+}
+
+impl WheelTurned {
+    /// Uses this turn up: nothing scrolls and no node further out hears it.
+    pub fn take(&self) {
+        self.taken.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Two fingers moving over this node's subtree, or a touchpad pinch over it:
