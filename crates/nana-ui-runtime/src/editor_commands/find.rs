@@ -402,7 +402,8 @@ pub fn select_text_match(
     cx.write_editor_selection(editor.node, TextSelection::new(found.start, found.end))
 }
 
-/// Replace the editor's primary selection when it matches `query`.
+/// Replace the editor's primary selection when it matches `query`, leaving the
+/// caret behind the new text: the next search passes over it.
 pub fn replace_text_match(
     cx: &mut AppContext,
     editor: StableNodeId,
@@ -442,7 +443,7 @@ pub fn replace_text_match(
             next.push_str(&value[range.end..]);
             Some(CursorEdit::Transform {
                 next,
-                selection: TextSelection::new(range.start, range.start + text.len()),
+                selection: TextSelection::caret(range.start + text.len()),
             })
         },
     )

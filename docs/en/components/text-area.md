@@ -77,7 +77,7 @@ after.run(move |cx| {
 });
 ```
 
-`CodeEditor::find_next`, `find_previous`, `replace_match` and `replace_all_matches` act on the editor they are given, which need not have the focus; replacing enters undo as usual. When the selection is not a match, the search starts at its beginning, so finding while typing stays on the same match. An editor with `find` set scrolls its selected match into view even without the focus. When the application does the searching (regular expressions, for example), feed the marks through `match_spans` instead.
+`CodeEditor::find_next`, `find_previous`, `replace_match` and `replace_all_matches` act on the editor they are given, which need not have the focus; replacing enters undo as usual and leaves the caret behind the new text, so finding the next match passes over it. When the selection is not a match, the search starts at its beginning, so finding while typing stays on the same match. An editor with `find` set scrolls its selected match into view even without the focus. When the application does the searching (regular expressions, for example), feed the marks through `match_spans` instead.
 
 ## Code editing and embedding
 

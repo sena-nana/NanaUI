@@ -232,19 +232,19 @@ fn replace_focused_text_match_replaces_only_a_matching_selection() {
     let events = track_text_changed(&mut context, area);
     let options = TextSearchOptions::default();
 
-    // 选中第一个 "ab" 后替换，并选中替换后的文本。
+    // 选中第一个 "ab" 后替换，光标留在替换后的文本后面。
     context
         .update_component(area, |area, _cx| {
             area.state.selection = TextSelection::new(0, 2);
         })
         .unwrap();
     assert!(CodeEditor::replace_match(&mut context, node, "ab", options, "XY", false).unwrap());
-    assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 0, 2));
+    assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 2, 2));
     assert_eq!(*events.lock().unwrap(), vec!["XY ab".to_string()]);
 
-    // 选区不再是匹配（现在是 "XY"），替换拒绝且不发射事件。
+    // 选区不再是匹配，替换拒绝且不发射事件。
     assert!(!CodeEditor::replace_match(&mut context, node, "ab", options, "XY", false).unwrap());
-    assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 0, 2));
+    assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 2, 2));
 
     // 宿主先查找下一个再替换。
     assert!(
@@ -252,7 +252,7 @@ fn replace_focused_text_match_replaces_only_a_matching_selection() {
     );
     assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 3, 5));
     assert!(CodeEditor::replace_match(&mut context, node, "ab", options, "XY", false).unwrap());
-    assert_eq!(textarea_selection(&context, node), ("XY XY".into(), 3, 5));
+    assert_eq!(textarea_selection(&context, node), ("XY XY".into(), 5, 5));
     assert_eq!(events.lock().unwrap().len(), 2);
 }
 
@@ -384,4 +384,46 @@ fn an_editor_without_focus_marks_reports_and_replaces_its_matches() {
         ]
     );
     assert_eq!(context.world().focused(document), Some(field.stable_id()));
+}
+
+/// Replacing and going on to the next match passes over the new text, also
+/// when the query is in it.
+#[test]
+fn replacing_one_after_another_passes_over_a_new_text_with_the_query_in_it() {
+    let (mut context, _, area, node) = editor("foo x foo");
+    let (options, scope) = (TextSearchOptions::default(), TextFindScope::Document);
+    set_selection(&mut context, area, TextSelection::caret(0), Vec::new());
+    for _ in 0..2 {
+        assert!(CodeEditor::find_next(&mut context, node, "foo", options, scope).unwrap());
+        assert!(
+            CodeEditor::replace_match(&mut context, node, "foo", options, "foobar", false).unwrap()
+        );
+    }
+    let state = context.world().text_input(node).unwrap();
+    assert_eq!(state.value, "foobar x foobar");
+}
+
+/// What the search field replaced while it had the focus is one step of the
+/// editor's undo once the user goes back there.
+#[test]
+fn replacing_all_in_an_editor_without_focus_is_one_undo_step() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let field = context
+        .create_component(document, TextInput::new("ab"))
+        .unwrap();
+    let area = context
+        .create_component(document, TextArea::new("ab cd ab"))
+        .unwrap();
+    let node = area.stable_id();
+    context.focus_node(document, field.stable_id()).unwrap();
+    let (options, scope) = (TextSearchOptions::default(), TextFindScope::Document);
+    let replaced =
+        CodeEditor::replace_all_matches(&mut context, node, "ab", options, "X", scope, false);
+    assert_eq!(replaced.unwrap(), 2);
+
+    context.focus_node(document, node).unwrap();
+    assert!(context.undo_focused_text(document).unwrap());
+    assert_eq!(context.world().text_input(node).unwrap().value, "ab cd ab");
+    assert!(!context.undo_focused_text(document).unwrap());
 }

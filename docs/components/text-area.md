@@ -77,7 +77,7 @@ after.run(move |cx| {
 });
 ```
 
-`CodeEditor::find_next`、`find_previous`、`replace_match`、`replace_all_matches` 作用于给定的编辑器，不要求它有焦点，替换照常进撤销。选区不是匹配时从选区开头找起，所以边输入边查找会停在同一处。设了 `find` 的编辑器没有焦点时也会把选中的匹配滚进视野。搜索由应用自己做时（例如正则），改用 `match_spans` 喂标记。
+`CodeEditor::find_next`、`find_previous`、`replace_match`、`replace_all_matches` 作用于给定的编辑器，不要求它有焦点，替换照常进撤销，替换后光标在新文本后面，接着找下一处会越过它。选区不是匹配时从选区开头找起，所以边输入边查找会停在同一处。设了 `find` 的编辑器没有焦点时也会把选中的匹配滚进视野。搜索由应用自己做时（例如正则），改用 `match_spans` 喂标记。
 
 ## 代码编辑与嵌入
 
