@@ -51,6 +51,9 @@ pub struct ScrollView {
     /// Reserve trailing inline space inside the scrollport for the vertical
     /// scrollbar lane only while content overflows vertically.
     pub clear_scrollbar_lane: bool,
+    /// Generic, unless a component lends the port to what it scrolls: a
+    /// submenu's items need a menu around them.
+    pub(crate) role: AccessibilityRole,
     pub style: NodeStyle,
 }
 
@@ -97,6 +100,7 @@ impl ScrollView {
             dragging: None,
             wheel_cross_axis: false,
             clear_scrollbar_lane: false,
+            role: AccessibilityRole::Generic,
             style: NodeStyle::default(),
         }
     }
@@ -315,7 +319,7 @@ impl ScrollView {
                 focusable: false,
             },
             AccessibilityState {
-                role: AccessibilityRole::Generic,
+                role: self.role,
                 label: self.label.clone(),
                 ..AccessibilityState::default()
             },

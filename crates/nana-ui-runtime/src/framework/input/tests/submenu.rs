@@ -212,6 +212,27 @@ fn resting_on_a_row_opens_its_submenu_beside_it() {
     assert!(f.root_open());
 }
 
+/// The items are a menu's, as `menu > menuitem > menu > menuitem`.
+#[test]
+fn a_screen_reader_finds_a_menu_between_a_row_and_its_submenu_s_items() {
+    let mut f = Fixture::at(100.0);
+    let menu_above = |f: &Fixture| {
+        let port = f.cx.world().parent_id(f.inbox).unwrap();
+        let state = f.cx.world().accessibility(port).unwrap();
+        (port, state.role, state.label.clone())
+    };
+    f.hover(f.move_to.stable_id(), 10);
+    let (port, role, label) = menu_above(&f);
+    assert_eq!(role, crate::AccessibilityRole::Menu);
+    assert_eq!(label.as_deref(), Some("Move to"));
+    assert_eq!(f.cx.world().parent_id(port), Some(f.move_to.stable_id()));
+    f.cx.update_component(f.move_to, |menu, _| {
+        menu.popover.trigger = "Send to".into();
+    })
+    .unwrap();
+    assert_eq!(menu_above(&f).2.as_deref(), Some("Send to"));
+}
+
 #[test]
 fn a_submenu_flips_to_the_side_with_room() {
     let mut f = Fixture::at(660.0);

@@ -149,6 +149,7 @@ widget(ActionMenu::new().trigger("Edit")).children((
 - The pointer opens it by coming to rest on the row and closes it by moving to another row of the same menu. While it heads diagonally for the open level, the rows it crosses do not take over; stopping halfway for more than 300 ms hands over to the row under the pointer. A press on the row only opens it, never closes it.
 - With focus on the row, the Right arrow, Enter and Space open it and focus its first item. Inside, the Left arrow and Escape close only that level and give focus back to the row.
 - Choosing an item at any level closes them all. A submenu with `.disabled(true)` does not open, and the arrow keys skip it.
+- A screen reader finds a menu item, a menu of the same name in it, and that menu's items: each open level is a menu called what its row says.
 
 ## Placement
 

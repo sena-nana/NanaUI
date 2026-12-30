@@ -27,25 +27,33 @@ impl AppContext {
         entity: Entity<C>,
     ) -> Result<bool, FrameworkError> {
         let menu_id = entity.id;
-        let (open, has_trigger, trigger_content) =
+        let (open, has_trigger, trigger_content, menu_name) =
             if let Some(menu) = self.view_entity::<crate::ActionMenu>(menu_id) {
                 self.read(menu, |m| {
                     (
                         m.popover.open,
                         popover_has_trigger(&m.popover),
                         m.popover.trigger_content,
+                        m.submenu.then(|| m.submenu_name()),
                     )
                 })?
             } else if let Some(popover) = self.view_entity::<crate::Popover>(menu_id) {
                 self.read(popover, |p| {
-                    (p.open, popover_has_trigger(p), p.trigger_content)
+                    (p.open, popover_has_trigger(p), p.trigger_content, None)
                 })?
             } else if let Some(card) = self.view_entity::<crate::HoverCard>(menu_id) {
-                self.read(card, |h| (h.open, hover_card_has_trigger(h), None))?
+                self.read(card, |h| (h.open, hover_card_has_trigger(h), None, None))?
             } else {
                 return Ok(false);
             };
-        self.assemble_menu_scroll_container(menu_id, open, has_trigger, false, trigger_content)
+        self.assemble_menu_scroll_container(
+            menu_id,
+            open,
+            has_trigger,
+            false,
+            trigger_content,
+            menu_name,
+        )
     }
 
     pub(crate) fn assemble_anchored_menu_scroll(
@@ -54,9 +62,11 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let menu_id = entity.id;
         let open = self.read(entity, |m| m.open)?;
-        self.assemble_menu_scroll_container(menu_id, open, true, true, None)
+        self.assemble_menu_scroll_container(menu_id, open, true, true, None, None)
     }
 
+    /// `menu_name`: the menu is a row of another, and its scroll port is the
+    /// menu, by that name, its items are read under.
     pub(crate) fn assemble_menu_scroll_container(
         &mut self,
         menu_id: StableNodeId,
@@ -64,6 +74,7 @@ impl AppContext {
         supports_scroll: bool,
         fill_parent: bool,
         leading_slot: Option<StableNodeId>,
+        menu_name: Option<Arc<str>>,
     ) -> Result<bool, FrameworkError> {
         let Some(document) = self.world.node(menu_id).map(|node| node.document) else {
             return Ok(false);
@@ -124,6 +135,16 @@ impl AppContext {
                 (created.id, false, open, Vec::new())
             }
         };
+
+        if let Some(name) = menu_name {
+            let port = Entity::<crate::ScrollView>::from_stable_id(scroll_port);
+            if self.read(port, |port| port.label.as_ref() != Some(&name))? {
+                self.update_component(port, |port, _| {
+                    port.role = crate::AccessibilityRole::Menu;
+                    port.label = Some(name);
+                })?;
+            }
+        }
 
         let live_leading = leading_slot.filter(|&id| {
             id != scroll_port

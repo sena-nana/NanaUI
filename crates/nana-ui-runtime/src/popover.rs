@@ -562,6 +562,15 @@ impl ActionMenu {
         menu
     }
 
+    /// What a submenu's row and the menu it opens are called.
+    pub(crate) fn submenu_name(&self) -> Arc<str> {
+        if self.popover.accessible_name.is_empty() {
+            Arc::clone(&self.popover.trigger)
+        } else {
+            Arc::clone(&self.popover.accessible_name)
+        }
+    }
+
     /// Make the surface as wide as its widest item; see
     /// [`Popover::fit_content`].
     pub fn fit_content(mut self, fit: bool) -> Self {
