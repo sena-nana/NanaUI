@@ -138,6 +138,16 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         if let WinitWindowEvent::ModifiersChanged(modifiers) = &event {
             self.input_mut(id).set_modifiers(modifiers.state());
         }
+        if let WinitWindowEvent::KeyboardInput {
+            event,
+            is_synthetic: true,
+            ..
+        } = &event
+            && event.state == winit::event::ElementState::Pressed
+        {
+            self.input_mut(id)
+                .observe_synthetic_key_press(&event.physical_key);
+        }
         if self.forward_os_passthrough_ignores_pointer(id, &event) {
             // Sampling owns the pointer while OS hit-testing is still off.
             // Down must not reach widgets until recover flips hit-testing on.
@@ -415,6 +425,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                     self.refresh_surface_hdr_info(id);
                 }
                 self.sync_window_visibility(event_loop, id);
+                if !*focused {
+                    self.input_mut(id).clear_keys();
+                }
                 if !*focused && !self.focus_went_to_follower(id) {
                     let gesture_was_active = self.forward_gesture_active(id);
                     self.input_mut(id).clear_pointers();
