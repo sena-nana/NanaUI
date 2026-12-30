@@ -236,7 +236,9 @@ impl UiWorld {
     /// than the recorded one is a transition: the record and its generation
     /// move, and the children keep their identity. The next result publish
     /// rebuilds the node's fragments under the new kind. Returns whether a
-    /// recorded context changed or went.
+    /// child holds a result that says how it took part under the previous
+    /// one: an inline whose children were its container's (it had no box, and
+    /// so no context) has such children when it gets its first context.
     pub(crate) fn write_formatting_context(
         &mut self,
         id: StableNodeId,
@@ -254,6 +256,11 @@ impl UiWorld {
             self.bump_last_counters(|counters| counters.record_layout_context_transitions(1));
         }
         previous.is_some()
+            || (self.nodes.has_published_layouts()
+                && self
+                    .child_ids(id)
+                    .iter()
+                    .any(|&child| self.has_local_layout_result(child)))
     }
 
     pub(super) fn layout_node_participation(

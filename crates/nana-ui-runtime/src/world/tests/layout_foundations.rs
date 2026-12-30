@@ -9579,3 +9579,170 @@ mod vertical_align {
         }
     }
 }
+
+/// An inline with a block among its children gives them up to its
+/// container's flow and has no box of its own. The container lays out what
+/// is positioned inside it too, and drops the box the inline had before.
+mod unboxed_inline {
+    use crate::world::reflow_oracle::{
+        Builder, assert_matches_cold, bundled_face_shaper, column, fixed, product_frame, styled,
+    };
+    use crate::{AppContext, DocumentId, LayoutBox, LayoutViewport, MutationQueue, StableNodeId};
+    use nana_ui_core::{DisplaySpec, LayoutStyle, LengthSpec, PositionSpec};
+
+    fn document() -> DocumentId {
+        DocumentId::new(1).unwrap()
+    }
+
+    fn settle(context: &mut AppContext) {
+        product_frame(
+            context,
+            document(),
+            LayoutViewport::new(800.0, 600.0),
+            &mut bundled_face_shaper(),
+        );
+    }
+
+    fn inline() -> LayoutStyle {
+        LayoutStyle {
+            display: Some(DisplaySpec::Inline),
+            ..LayoutStyle::default()
+        }
+    }
+
+    fn positioned(position: PositionSpec, width: f32, height: f32) -> LayoutStyle {
+        LayoutStyle {
+            position,
+            offset_left: Some(LengthSpec::Px(5.0)),
+            offset_top: Some(LengthSpec::Px(10.0)),
+            ..fixed(width, height)
+        }
+    }
+
+    /// A padded container > `outer` > `inner` > a positioned box and a
+    /// block, in that order.
+    fn build([outer, inner, placed, block]: [LayoutStyle; 4]) -> (AppContext, [StableNodeId; 4]) {
+        let (mut b, page) = Builder::page(document(), 1, 400.0);
+        let container = b.element(
+            page,
+            LayoutStyle {
+                position: PositionSpec::Relative,
+                padding: Some(LengthSpec::Px(20.0)),
+                display: None,
+                ..column(Some(300.0))
+            },
+        );
+        let outer = b.element(container, outer);
+        let inner = b.element(outer, inner);
+        let placed = b.element(inner, placed);
+        let block = b.element(inner, block);
+        let mut context = AppContext::new();
+        context.commit_mutations(b.queue).unwrap();
+        settle(&mut context);
+        (context, [outer, inner, placed, block])
+    }
+
+    fn restyle(context: &mut AppContext, node: StableNodeId, layout: LayoutStyle) {
+        let mut queue = MutationQueue::new();
+        queue.set_style(node, styled(layout));
+        context.commit_mutations(queue).unwrap();
+        settle(context);
+    }
+
+    #[test]
+    fn a_positioned_box_beside_a_block_is_laid_out() {
+        for position in [PositionSpec::Absolute, PositionSpec::Fixed] {
+            let page = |width| {
+                build([
+                    inline(),
+                    inline(),
+                    positioned(position, width, 30.0),
+                    fixed(20.0, 20.0),
+                ])
+            };
+            let (mut warm, [.., placed, _]) = page(40.0);
+            assert_eq!(
+                warm.world().layout_box(placed),
+                Some(LayoutBox {
+                    x: 5.0,
+                    y: 10.0,
+                    width: 40.0,
+                    height: 30.0,
+                }),
+                "{position:?}"
+            );
+            assert!(warm.world().layout_result(placed).is_some(), "{position:?}");
+            restyle(&mut warm, placed, positioned(position, 50.0, 30.0));
+            assert_matches_cold(&mut warm, &mut page(50.0).0, document());
+        }
+    }
+
+    /// Each way an inline comes to be unboxed while it holds a box, and back.
+    #[test]
+    fn the_box_it_had_displaces_nothing() {
+        let placed = || positioned(PositionSpec::Absolute, 40.0, 30.0);
+        let block = || fixed(20.0, 20.0);
+        let atom = || LayoutStyle {
+            display: Some(DisplaySpec::InlineFlex),
+            ..block()
+        };
+        let unboxed = || [inline(), inline(), placed(), block()];
+        for (node, before) in [
+            (0, LayoutStyle::default()),
+            (1, LayoutStyle::default()),
+            (3, atom()),
+            (
+                3,
+                LayoutStyle {
+                    hidden: true,
+                    ..block()
+                },
+            ),
+        ] {
+            let boxed = || {
+                let mut styles = unboxed();
+                styles[node] = before.clone();
+                styles
+            };
+            let (mut warm, nodes) = build(boxed());
+            restyle(&mut warm, nodes[node], unboxed()[node].clone());
+            assert_eq!(
+                warm.world()
+                    .layout_box(nodes[3])
+                    .map(|b| (b.x, b.y, b.width, b.height)),
+                Some((20.0, 20.0, 20.0, 20.0)),
+                "node {node}"
+            );
+            assert_matches_cold(&mut warm, &mut build(unboxed()).0, document());
+            restyle(&mut warm, nodes[node], before.clone());
+            assert_matches_cold(&mut warm, &mut build(boxed()).0, document());
+        }
+    }
+
+    /// It has a result all the same, which an edit below it drops.
+    #[test]
+    fn an_edit_inside_it_leaves_it_a_result() {
+        let page = |leaf: LayoutStyle| {
+            let (mut b, page) = Builder::page(document(), 1, 400.0);
+            let container = b.element(page, LayoutStyle::default());
+            let unboxed = b.element(container, inline());
+            let hidden = b.element(
+                unboxed,
+                LayoutStyle {
+                    hidden: true,
+                    ..inline()
+                },
+            );
+            let leaf = b.element(hidden, leaf);
+            b.element(unboxed, fixed(20.0, 20.0));
+            let mut context = AppContext::new();
+            context.commit_mutations(b.queue).unwrap();
+            settle(&mut context);
+            (context, unboxed, leaf)
+        };
+        let (mut warm, unboxed, leaf) = page(positioned(PositionSpec::Absolute, 40.0, 30.0));
+        restyle(&mut warm, leaf, fixed(40.0, 30.0));
+        assert!(warm.world().layout_result(unboxed).is_some());
+        assert_matches_cold(&mut warm, &mut page(fixed(40.0, 30.0)).0, document());
+    }
+}

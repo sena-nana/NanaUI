@@ -385,6 +385,9 @@ pub(super) struct LayoutInputMap<'a> {
     pub(super) used_padding: crate::store::DenseNodeMap<nana_ui_core::PaddingSpec>,
     pub(super) omitted_boxes: crate::NodeSet,
     pub(super) unomitted_boxes: crate::NodeSet,
+    /// The inlines this pass gave no box ([`super::flow::FlowReport::unboxed`]):
+    /// they hold no context and no plan, as a cold layout leaves them.
+    pub(super) unboxed: Vec<StableNodeId>,
     pub(super) cleared_padding: crate::NodeSet,
     /// See [`super::retained_cache::DocumentLayoutCache::open_lanes`].
     pub(super) open_lanes: crate::NodeMap<f32>,
@@ -528,6 +531,7 @@ impl<'a> LayoutInputMap<'a> {
             used_padding: Default::default(),
             omitted_boxes: Default::default(),
             unomitted_boxes: Default::default(),
+            unboxed: Vec::new(),
             cleared_padding: Default::default(),
             open_lanes: Default::default(),
             far_start: Default::default(),

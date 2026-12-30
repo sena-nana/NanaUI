@@ -699,6 +699,12 @@ impl RuntimeLayoutEngine {
         retained.placements.absorb(&mut nodes.placements);
         std::mem::take(&mut nodes.container_plans)
             .merge_into(&mut retained.container_plans, &mut retained.remote_overlays);
+        for id in std::mem::take(&mut nodes.unboxed) {
+            retained.contexts.remove(&id);
+            retained.used_padding.remove(&id);
+            retained.container_plans.remove(&id);
+            retained.remote_overlays.remove(&id);
+        }
         // The measure plans this pass answered from or recorded, by container
         // and the constraint each holds.
         let plan_key = |id: StableNodeId, available: Size| {

@@ -3,6 +3,17 @@
 use super::*;
 use crate::{FormattingContextKind as Context, ParticipationKind as Participation};
 
+/// What a collection of in-flow children found out on the way.
+#[derive(Default)]
+pub(super) struct FlowReport {
+    /// The answer depended on something below the direct children.
+    pub(super) descendant_dependent: bool,
+    /// The inline children, at any depth, whose own children took their
+    /// place in the flow because one of them is a block. The container lays
+    /// out everything directly inside them and gives them no box.
+    pub(super) unboxed: Vec<StableNodeId>,
+}
+
 /// In-flow children, plus whether the answer depended on anything below
 /// the direct children.
 ///
@@ -25,17 +36,11 @@ pub(super) fn collect_flow_children_reporting(
     children: &[StableNodeId],
     nodes: &mut LayoutInputMap<'_>,
     parent_style: &LayoutStyle,
-) -> Result<(Vec<StableNodeId>, bool), UiWorldError> {
+) -> Result<(Vec<StableNodeId>, FlowReport), UiWorldError> {
     let mut out = nodes.scratch.ids();
-    let mut descendant_dependent = false;
-    collect_flow_children_into(
-        children,
-        nodes,
-        parent_style,
-        &mut out,
-        &mut descendant_dependent,
-    )?;
-    Ok((out, descendant_dependent))
+    let mut report = FlowReport::default();
+    collect_flow_children_into(children, nodes, parent_style, &mut out, &mut report)?;
+    Ok((out, report))
 }
 
 pub(super) fn collect_flow_children_into(
@@ -43,7 +48,7 @@ pub(super) fn collect_flow_children_into(
     nodes: &mut LayoutInputMap<'_>,
     parent_style: &LayoutStyle,
     out: &mut Vec<StableNodeId>,
-    descendant_dependent: &mut bool,
+    report: &mut FlowReport,
 ) -> Result<(), UiWorldError> {
     for child in children.iter().copied() {
         let Some(style) = nodes.style_ref(child) else {
@@ -69,19 +74,14 @@ pub(super) fn collect_flow_children_into(
             // Whichever way the test goes, the answer came from the child's
             // subtree, so a plan over this container cannot be re-checked from
             // the direct child list alone.
-            *descendant_dependent = true;
+            report.descendant_dependent = true;
             if inline_contains_block(child, nodes)? {
+                report.unboxed.push(child);
                 let nested = match nodes.get(child)? {
                     Some(node) => (*node.children).clone(),
                     None => continue,
                 };
-                collect_flow_children_into(
-                    &nested,
-                    nodes,
-                    parent_style,
-                    out,
-                    descendant_dependent,
-                )?;
+                collect_flow_children_into(&nested, nodes, parent_style, out, report)?;
                 continue;
             }
         }
@@ -124,14 +124,16 @@ pub(super) fn inline_contains_block(
 
 /// The children placed beside the flow, one by one: positioned ones, and
 /// in a `display: free` container every child with a box (its explicit rect
-/// places it).
+/// places it). Those inside an `unboxed` inline are the container's too:
+/// nothing else lays them out.
 pub(super) fn collect_positioned_children(
     children: &[StableNodeId],
     nodes: &mut LayoutInputMap<'_>,
     parent_style: &LayoutStyle,
+    unboxed: &[StableNodeId],
 ) -> Result<Vec<StableNodeId>, UiWorldError> {
     let mut out = Vec::new();
-    collect_positioned_children_into(children, nodes, parent_style, &mut out)?;
+    collect_positioned_children_into(children, nodes, parent_style, unboxed, &mut out)?;
     Ok(out)
 }
 
@@ -139,6 +141,7 @@ pub(super) fn collect_positioned_children_into(
     children: &[StableNodeId],
     nodes: &mut LayoutInputMap<'_>,
     parent_style: &LayoutStyle,
+    unboxed: &[StableNodeId],
     out: &mut Vec<StableNodeId>,
 ) -> Result<(), UiWorldError> {
     let parent = if parent_style.display == Some(DisplaySpec::Free) {
@@ -156,6 +159,11 @@ pub(super) fn collect_positioned_children_into(
             Participation::Absolute | Participation::Fixed | Participation::FreeItem
         ) {
             out.push(child);
+        } else if unboxed.contains(&child)
+            && let Some(node) = nodes.get(child)?
+        {
+            let nested = Arc::clone(node.children);
+            collect_positioned_children_into(&nested, nodes, parent_style, unboxed, out)?;
         }
     }
     Ok(())

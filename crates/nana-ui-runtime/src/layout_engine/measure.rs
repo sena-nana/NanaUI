@@ -1700,7 +1700,7 @@ fn start_container_frame<'w, 's>(
         }));
     }
 
-    let (mut flow_children, descendant_dependent_flow) =
+    let (mut flow_children, report) =
         collect_flow_children_reporting(&common.child_ids, nodes, style)?;
     let context = establish_context(id, style, &flow_children, nodes);
     nodes.contexts.insert(id, context.kind);
@@ -1749,7 +1749,7 @@ fn start_container_frame<'w, 's>(
     let state = ContainerState {
         common,
         flow_children,
-        descendant_dependent_flow,
+        descendant_dependent_flow: report.descendant_dependent,
         context,
         direction,
         wrap,

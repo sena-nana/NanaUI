@@ -974,6 +974,8 @@ NanaUI 采用纯 `Flex + Grid + Inline + Layers`（及模态槽位 `Overlay`）�
 
 行内子项按 **inline 轴** 排列。`horizontal-tb` 向右。`vertical-rl` 和 `vertical-lr` 向下。非行内的容器兄弟会关掉当前行，并作为 `FlexItem` 独占一行。
 
+这种容器里的 `display: inline` 节点，如果子节点里有块（隔着几层行内节点也算），就把子节点让给容器的流，自己没有盒子：它的盒子是空的，起点在容器原点。直接放在它里面的 `absolute` 和 `fixed` 盒子也由容器放置。行内节点自己定位时，仍是它们的包含块，用的就是这个空盒子；它自己裁剪时，内容也按这个空盒子裁。需要这两种效果时，请改用普通容器。
+
 竖排时，盒子的物理宽高仍是 width 和 height。但 IFC 和 `flex-direction: row` 的主轴跟着 writing-mode 的 inline 轴走。`vertical-rl` 的行从右边起排。
 
 你可以用 `text-align`。`start` 和 `end` 随 `direction`，仅横排。`left` 和 `right` 保持物理边。还有 `center`。`justify` 在行内盒的摆放上按 `start` 处理，同时像 CSS 一样继承给下面的文字，让段落两端对齐（见 [文本引擎](/reference/text-engine#cjk-行决策211)）。

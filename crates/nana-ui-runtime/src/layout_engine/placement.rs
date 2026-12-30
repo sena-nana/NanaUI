@@ -2760,12 +2760,13 @@ fn lay_out_children(
     if had_plan {
         intrinsic.note_plan_miss();
     }
-    let (mut flow, descendant_dependent_flow) =
-        collect_flow_children_reporting(child_ids, nodes, style)?;
+    let (mut flow, flow_report) = collect_flow_children_reporting(child_ids, nodes, style)?;
     if let Some(scope) = scope {
         retire_omitted_children(child_ids, nodes, output, scope);
     }
-    let mut positioned = collect_positioned_children(child_ids, nodes, style)?;
+    write_unboxed_children(&flow_report.unboxed, nodes, output, scope)?;
+    let mut positioned =
+        collect_positioned_children(child_ids, nodes, style, &flow_report.unboxed)?;
     sort_by_order(&mut flow, nodes);
     sort_by_order(&mut positioned, nodes);
     // This container is its children's containing block: their percentage
@@ -2862,14 +2863,14 @@ fn lay_out_children(
     // not model, and `children_layout_style_is_local` rules out the cases
     // where an ancestor could change a child's style without marking the
     // child dirty.
-    // `descendant_dependent_flow` rules out the containers whose flow list is
+    // `descendant_dependent` rules out the containers whose flow list is
     // not decided by the direct children's own styles: an inline-level child
     // is unboxed or not depending on its own subtree, so the plan's
     // `by_child` index cannot answer "is this affected id one of my entries?".
     // Recorded on full passes too, so the first scoped pass after a mount or a
     // viewport change already has a plan to reuse.
     let grid_recordable = grid_2d && !style.is_subgrid_columns() && !style.is_subgrid_rows();
-    let cacheable = !descendant_dependent_flow
+    let cacheable = !flow_report.descendant_dependent
         && (grid_recordable || !grid_2d)
         && !ifc
         && !style.equal_wrap
@@ -3904,6 +3905,38 @@ fn retire_omitted_children(
     }
 }
 
+/// An inline that gives its children up to the flow is placed by nobody
+/// either ([`super::flow::FlowReport::unboxed`]). They are placed from the
+/// container's origin, which is where a box without a size of its own
+/// leaves theirs: the one it had as an ordinary inline or a block would
+/// displace them. The box is written even when the inline had it already:
+/// its result, which its children's boxes extend, is published again only
+/// for a box this pass wrote.
+fn write_unboxed_children(
+    unboxed: &[StableNodeId],
+    nodes: &mut LayoutInputMap<'_>,
+    output: &mut PassOutput,
+    scope: Option<&ScopeContext<'_>>,
+) -> Result<(), UiWorldError> {
+    for &inline in unboxed {
+        nodes.unboxed.push(inline);
+        // Hidden before, it reads its padding from its style; laid out
+        // without a box, it has none.
+        if scope.is_some_and(|scope| scope.retained.omitted_boxes.contains(&inline)) {
+            nodes.unomitted_boxes.insert(inline);
+        }
+        nodes.frames.insert(inline, crate::LayoutFrame::Parent);
+        output.insert(inline, LayoutBox::default());
+        if let Some(scope) = scope
+            && let Some(node) = nodes.get(inline)?
+        {
+            let children = Arc::clone(node.children);
+            retire_omitted_children(&children, nodes, output, scope);
+        }
+    }
+    Ok(())
+}
+
 /// Place one absolute or fixed child against its containing block.
 ///
 /// The full container path and the overlay replay share this so a
@@ -4779,7 +4812,8 @@ pub(super) fn place_moved_menus(
         let ifc = scope.retained.contexts.get(&id) == Some(&crate::FormattingContextKind::Inline);
         let direction = used_flow_direction(&style, writing, ifc);
         let (reversed, _) = flow_axes_reversed(&style, writing, direction, ifc, false);
-        let mut items = collect_positioned_children(&children, nodes, &style)?;
+        let (_, report) = collect_flow_children_reporting(&children, nodes, &style)?;
+        let mut items = collect_positioned_children(&children, nodes, &style, &report.unboxed)?;
         sort_by_order(&mut items, nodes);
         if reversed && !ifc {
             items.reverse();
@@ -4886,7 +4920,7 @@ fn finish_positioned_overlay(
     let mut placed: Vec<PlannedOverlay> = Vec::new();
     if stale {
         intrinsic.note_local_context_fallback();
-        let live = collect_positioned_children(&plan.children, nodes, &plan.style)?;
+        let live = collect_positioned_children(&plan.children, nodes, &plan.style, &[])?;
         for child in live {
             if let Some(entry) = place_positioned_child(
                 child,

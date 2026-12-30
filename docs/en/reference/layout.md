@@ -932,6 +932,8 @@ NanaUI uses a pure `Flex + Grid + Inline + Layers` (plus modal `Overlay`) layout
 
 Inline children are arranged along the **inline axis**. Rightward under `horizontal-tb`. Downward under `vertical-rl` and `vertical-lr`. A non-inline container sibling closes the current line and takes a line of its own as a `FlexItem`.
 
+When a `display: inline` node in such a container has a block among its children (at any depth, through further inlines), it gives its children up to the container's flow and has no box of its own: its box is empty and starts at the container's origin. The container also places the `absolute` and `fixed` boxes directly inside it. If the inline is itself positioned, it is still their containing block, with that empty box, and if it clips, its content is clipped to it; use an ordinary container for either.
+
 In vertical writing a box's physical width and height are still width and height. But the main axis of an IFC and of `flex-direction: row` follows the writing-mode's inline axis. `vertical-rl` lines start at the right.
 
 You can use `text-align`. `start` and `end` follow `direction`, horizontally only. `left` and `right` stay physical. There is also `center`. For placing inline boxes, `justify` is treated as `start`, while inheriting to the text below as in CSS so paragraphs are justified (see [Text engine](/reference/text-engine#cjk-行决策211)).
