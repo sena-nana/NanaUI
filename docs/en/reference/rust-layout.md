@@ -59,6 +59,10 @@ In declarative views, child nodes are attached to a container through `.children
 If the main content area does not expand, or a bottom status bar or input box does not stick to the window's bottom edge, the cause is almost always a container written as the content-shrinking `Stack::column` where `Stack::fill_column` was intended.
 :::
 
+::: tip Taking the width that is left in a row
+For a cell that runs across, write `Stack::fill_row(gap)`; for one that stacks lines (a name over its description), write `Stack::column(gap).grow(1.0).shrink(1.0)`. Both share out the remaining width from a base of 0, so long content never pushes its siblings out of the row. There is no need to add `.width(Px(0.0)).min_width(Px(0.0))`.
+:::
+
 A Rust-preset `Stack` container does not participate in pointer hit testing by default (`pointer_events: false`), so it never intercepts clicks meant for what is below it. `Stack::from_layout`, which takes an already-resolved `LayoutStyle`, is hittable by default.
 
 ## Node style: `NodeStyle` and border rules

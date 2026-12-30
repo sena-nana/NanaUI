@@ -59,6 +59,10 @@ let card = Stack::column(7.0)
 如果发现主内容区没有撑开、或者底部状态栏/输入框没有贴到窗口底边，几乎都是因为本该使用 `Stack::fill_column` 的容器写成了随内容收缩的 `Stack::column`。
 :::
 
+::: tip 一行里占满剩下的宽度
+横排的一格写 `Stack::fill_row(gap)`，竖排的一格（名称下面带说明）写 `Stack::column(gap).grow(1.0).shrink(1.0)`。两种都以 0 为基准分剩余宽度，内容再长也不会挤出同一行的兄弟。不用再写 `.width(Px(0.0)).min_width(Px(0.0))`。
+:::
+
 Rust 预设的 `Stack` 容器默认不参与指针命中测试（`pointer_events: false`），不会拦截下层点击；而承接已解析 `LayoutStyle` 的 `Stack::from_layout` 默认可命中。
 
 ## 节点样式：`NodeStyle` 与边框规则
