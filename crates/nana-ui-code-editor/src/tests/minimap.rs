@@ -275,6 +275,7 @@ fn a_wheel_after_the_caret_reveal_scrolls_from_what_is_drawn() {
 #[test]
 fn the_selected_match_is_shown_in_an_editor_without_focus() {
     let (mut context, document, area, node) = minimap_editor();
+    move_caret(&mut context, area, node, 0);
     context.clear_focus(document).unwrap();
     let options = nana_ui_runtime::TextSearchOptions::default();
     let query = "line27";

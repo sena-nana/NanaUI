@@ -60,6 +60,11 @@ impl AppContext {
     pub(crate) fn sync_text_area(&mut self, area: Entity<TextArea>) -> Result<(), FrameworkError> {
         self.refresh_text_area_action_slot(area)?;
         if let Some(found) = self.read(area, TextArea::found_now)? {
+            if found.report().current.is_none()
+                && self.read(area, |area| area.found.report().current.is_some())?
+            {
+                self.keep_revealed_scroll(area.stable_id())?;
+            }
             self.update_component(area, |area, cx| {
                 if found.report() != area.found.report() {
                     cx.emit(found.report());
@@ -159,20 +164,22 @@ impl AppContext {
             if let Some(refresh) = self.behavior(id).and_then(|b| b.post_layout) {
                 changed |= refresh(self, id)?;
             }
-            self.keep_revealed_scroll(id)?;
         }
         Ok(changed)
     }
 
     /// A text area that scrolled to its caret or match stays there once it no
-    /// longer has to show it. An offset past the end is only drawn clamped.
-    fn keep_revealed_scroll(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
+    /// longer has to show it: called when the focus or the match goes.
+    pub(crate) fn keep_revealed_scroll(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
         if self.view_entity::<TextArea>(id).is_some()
-            && let (Some(drawn), Some(asked)) =
-                (self.world.scroll_offset(id), self.world.scroll_request(id))
-            && drawn != self.world.clamp_scroll_offset(id, asked)
+            && self.world.text_scroll_metrics(id).is_some()
+            && let (Some(frame), Some(asked)) = (
+                self.world.editor_frame_as(id, true),
+                self.world.scroll_request(id),
+            )
+            && frame.scroll_offset() != self.world.clamp_scroll_offset(id, asked)
         {
-            self.note_text_area_scroll(id, drawn)?;
+            self.note_text_area_scroll(id, frame.scroll_offset())?;
         }
         Ok(())
     }

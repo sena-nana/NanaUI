@@ -525,6 +525,7 @@ impl crate::AppContext {
             && let Some(previous) = previous
         {
             self.seal_editor_history(previous);
+            let _ = self.keep_revealed_scroll(previous);
         }
     }
 
