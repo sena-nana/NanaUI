@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nana_ui_core::{
-    DataTransfer, DragCancelReason, DragSessionId, DropAccepts, DropEffect, DropEffects, DropKind,
+    DataTransfer, DragCancelReason, DragSessionId, DropEffect, DropEffects, DropKind,
     TransferLifetime, TransferOrigin,
 };
 use nana_ui_input::{CursorIcon, InputModifiers, PointerType};
@@ -176,8 +176,9 @@ impl AppContext {
         removed
     }
 
-    /// Deepest visible drop target under `(x, y)` accepting `(kind, transfer)`
-    /// with a non-empty negotiated effect.
+    /// Front-most drop target at the window point `(x, y)` accepting
+    /// `(kind, transfer)` with a non-empty negotiated effect, found as
+    /// [`Self::drop_target_at`] finds one.
     #[allow(clippy::too_many_arguments)]
     pub fn drop_target_for_transfer(
         &self,
@@ -189,46 +190,12 @@ impl AppContext {
         allowed_effects: DropEffects,
         requested: Option<DropEffect>,
     ) -> Option<(StableNodeId, DropEffect)> {
-        let depth_of = |mut id: StableNodeId| {
-            let mut depth = 0_u32;
-            while let Some(parent) = self.world.parent_id(id) {
-                depth += 1;
-                id = parent;
-            }
-            depth
-        };
-        self.world
-            .drop_target_ids()
-            .filter(|id| {
-                self.world
-                    .node(*id)
-                    .is_some_and(|node| node.document == document)
-            })
-            .filter(|id| {
-                self.world
-                    .computed_style(*id)
-                    .is_some_and(|style| style.box_visible)
-            })
-            .filter(|id| {
-                self.world
-                    .drop_target(*id)
-                    .is_some_and(|accepts| accepts.accepts_transfer(kind, transfer))
-            })
-            .filter(|id| {
-                self.world.component_layout_box(*id).is_some_and(|bounds| {
-                    x >= bounds.x
-                        && x < bounds.x + bounds.width
-                        && y >= bounds.y
-                        && y < bounds.y + bounds.height
-                })
-            })
-            .filter_map(|id| {
-                let accepts: &DropAccepts = self.world.drop_target(id)?;
-                let effect = accepts.negotiate_effect(allowed_effects, requested)?;
-                Some((id, effect, depth_of(id)))
-            })
-            .max_by_key(|(_, _, depth)| *depth)
-            .map(|(id, effect, _)| (id, effect))
+        self.drop_target_where(document, x, y, |accepts| {
+            accepts
+                .accepts_transfer(kind, transfer)
+                .then(|| accepts.negotiate_effect(allowed_effects, requested))
+                .flatten()
+        })
     }
 
     /// Start an internal drag session programmatically from `source`.
@@ -1244,6 +1211,7 @@ mod tests {
         context
             .layout_document(document, LayoutViewport::new(400.0, 200.0))
             .unwrap();
+        context.rebuild_hit_test(document);
         (root, source, outer, inner)
     }
 
@@ -1637,6 +1605,7 @@ mod tests {
         context
             .layout_document(doc, LayoutViewport::new(300.0, 200.0))
             .unwrap();
+        context.rebuild_hit_test(doc);
         context
             .set_drop_target(target, DropAccepts::files())
             .unwrap();
@@ -1727,9 +1696,11 @@ mod tests {
         context
             .layout_document(doc_a, crate::LayoutViewport::new(300.0, 200.0))
             .unwrap();
+        context.rebuild_hit_test(doc_a);
         context
             .layout_document(doc_b, crate::LayoutViewport::new(300.0, 200.0))
             .unwrap();
+        context.rebuild_hit_test(doc_b);
 
         let target_log = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
         let t_log = Arc::clone(&target_log);

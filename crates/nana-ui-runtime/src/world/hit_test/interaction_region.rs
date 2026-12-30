@@ -546,6 +546,31 @@ fn classify_node(
     })
 }
 
+impl UiWorld {
+    /// The part of `id`'s box that shows in the window: its box through the
+    /// scroll offsets and transforms above it, cut by the clips that reach it
+    /// and by the window. `None` when nothing of it shows.
+    pub(crate) fn node_visible_bounds(&self, id: StableNodeId) -> Option<LayoutBox> {
+        let document = self.document_of(id)?;
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        let viewport = self.document_viewport_of(id)?;
+        let shown = projected_entry_window_rect(
+            self,
+            document,
+            index,
+            id,
+            self.has_compositor_transform_overlay_for(document),
+            RegionBox::from_size(viewport.width, viewport.height)?,
+        )?;
+        Some(LayoutBox {
+            x: shown.x0,
+            y: shown.y0,
+            width: shown.width(),
+            height: shown.height(),
+        })
+    }
+}
+
 fn projected_entry_window_rect(
     world: &UiWorld,
     _document: DocumentId,

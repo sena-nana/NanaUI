@@ -5144,6 +5144,9 @@ mod tests;
 mod retained_interaction_tests;
 
 #[cfg(test)]
+mod drop_target_tests;
+
+#[cfg(test)]
 mod scroll_origin_tests;
 
 #[cfg(test)]

@@ -139,14 +139,21 @@ impl AppContext {
         self.world.clear_drop_target(id)
     }
 
-    /// Innermost node whose box contains `(x, y)` and that accepts `kind`,
-    /// with the effect it declared.
+    /// The node a drop of `kind` at the window point `(x, y)` lands on, with
+    /// the effect it declared: the front-most target there that accepts it.
     ///
     /// A target covers its whole subtree, so a panel registers once instead of
-    /// every descendant. Matching is by layout box rather than by hit-test: a
-    /// drop surface is usually a plain container that takes no pointer events,
-    /// and refusing files over it because it is not clickable would be wrong.
-    /// Hidden overlay branches (`box_visible == false`) are skipped.
+    /// every descendant. A target is where its box shows, through the scroll
+    /// offsets and transforms above it, and the part a scroll view or another
+    /// clip cuts off is no target. It need not take the pointer: a drop
+    /// surface is usually a plain container, and refusing files over it
+    /// because it is not clickable would be wrong. What does take the pointer
+    /// and is painted over a target without being in it (a dialog, a pinned
+    /// header) covers it, though, as it would for a press. Hidden and `inert`
+    /// branches are skipped.
+    ///
+    /// Reads the hit index, as [`Self::pointer_target`] does: a host that lays
+    /// a document out itself calls [`Self::rebuild_hit_test`] first.
     /// Returns `None` when nothing there accepts the payload — reject the drop
     /// then rather than guessing a target.
     pub fn drop_target_at(
@@ -156,45 +163,27 @@ impl AppContext {
         y: f32,
         kind: &nana_ui_core::DropKind,
     ) -> Option<(StableNodeId, nana_ui_core::DropEffect)> {
-        let depth_of = |mut id: StableNodeId| {
-            let mut depth = 0_u32;
-            while let Some(parent) = self.world.parent_id(id) {
-                depth += 1;
-                id = parent;
-            }
-            depth
-        };
-        self.world
+        self.drop_target_where(document, x, y, |accepts| {
+            accepts.accepts(kind).then(|| accepts.declared_effect())
+        })
+    }
+
+    /// The front-most drop target at `(x, y)` that `effect_of` gives an
+    /// effect, by the rules of [`Self::drop_target_at`].
+    pub(super) fn drop_target_where(
+        &self,
+        document: DocumentId,
+        x: f32,
+        y: f32,
+        effect_of: impl Fn(&nana_ui_core::DropAccepts) -> Option<nana_ui_core::DropEffect>,
+    ) -> Option<(StableNodeId, nana_ui_core::DropEffect)> {
+        let effect = |id| self.world.drop_target(id).and_then(&effect_of);
+        let accepting = self
+            .world
             .drop_target_ids()
-            .filter(|id| {
-                self.world
-                    .node(*id)
-                    .is_some_and(|node| node.document == document)
-            })
-            .filter(|id| {
-                self.world
-                    .computed_style(*id)
-                    .is_some_and(|style| style.box_visible)
-            })
-            .filter(|id| {
-                self.world
-                    .drop_target(*id)
-                    .is_some_and(|accepts| accepts.accepts(kind))
-            })
-            .filter(|id| {
-                self.world.component_layout_box(*id).is_some_and(|bounds| {
-                    x >= bounds.x
-                        && x < bounds.x + bounds.width
-                        && y >= bounds.y
-                        && y < bounds.y + bounds.height
-                })
-            })
-            .max_by_key(|id| depth_of(*id))
-            .and_then(|id| {
-                self.world
-                    .drop_target(id)
-                    .map(|accepts| (id, accepts.declared_effect()))
-            })
+            .filter(|id| effect(*id).is_some());
+        let id = self.world.front_most_at(document, accepting, x, y)?;
+        Some((id, effect(id)?))
     }
 
     /// The drop target a platform or internal drag is over, if any.

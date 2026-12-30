@@ -1839,3 +1839,46 @@ fn shared_element_size_modes_morph_without_width_to_scale() {
         other => panic!("expected translate-only Transform, got {other:?}"),
     }
 }
+
+/// Where a drop lands follows a sliding panel and its clip as they show, not
+/// where the slide ends.
+#[test]
+fn front_most_node_follows_a_sliding_clip() {
+    let mut world = UiWorld::new();
+    let mut queue = MutationQueue::new();
+    for (id, size) in [(1, 40.0), (2, 100.0)] {
+        queue.create(
+            node(id),
+            document(1),
+            NodeKind::Element { tag: "div".into() },
+        );
+        queue.write_layout(node(id), box_at(0.0, 0.0, size, size));
+    }
+    queue.insert(node(1), node(2), None);
+    let target = PaintTransform {
+        e: 80.0,
+        ..PaintTransform::default()
+    };
+    let mut style = style_with_transform(target);
+    Arc::make_mut(&mut style.layout).overflow_x = nana_ui_core::OverflowSpec::Hidden;
+    queue.set_style(node(1), style);
+    queue.start_animation(transform_overlay(
+        1,
+        node(1),
+        PaintTransform::default(),
+        target,
+    ));
+    world.commit(queue).unwrap();
+    world
+        .resolve_styles(&world.document_order(document(1)))
+        .unwrap();
+    world.advance_animations(Duration::ZERO);
+    world.rebuild_hit_test(document(1));
+    world.advance_animations(Duration::from_millis(50));
+
+    // Halfway from 0 to 80 the panel shows from 40 to 80.
+    for (x, shown) in [(30.0, None), (60.0, Some(node(2))), (90.0, None)] {
+        let front = world.front_most_at(document(1), [node(1), node(2)].into_iter(), x, 10.0);
+        assert_eq!(front, shown, "at {x}");
+    }
+}

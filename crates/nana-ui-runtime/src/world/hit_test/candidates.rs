@@ -745,7 +745,99 @@ impl UiWorld {
         found
     }
 
+    /// The one of `ids` in front at the window point `(x, y)`, among those
+    /// whose box shows there ([`Self::shows_at`]).
+    ///
+    /// The nodes need not take the pointer themselves, but what does still
+    /// covers them: a node loses the point to a hit painted over it, unless
+    /// that hit is in the node's own subtree.
+    pub(crate) fn front_most_at(
+        &self,
+        document: DocumentId,
+        ids: impl Iterator<Item = StableNodeId>,
+        x: f32,
+        y: f32,
+    ) -> Option<StableNodeId> {
+        let index = self.hit_index.hit_test_index.get(&document)?;
+        let mut facts = PaintFactsMemo::default();
+        let mut key_of = |id| {
+            let mut key = HitPaintKey::default();
+            self.hit_paint_key(index, id, Some((x, y)), &mut facts, &mut key);
+            key
+        };
+        let mut shown: Vec<_> = ids
+            .filter(|id| self.document_of(*id) == Some(document))
+            .filter(|id| self.shows_at(index, *id, x, y))
+            .map(|id| (key_of(id), id))
+            .collect();
+        if shown.is_empty() {
+            return None;
+        }
+        shown.sort_by(|a, b| b.0.cmp(&a.0));
+        let Some(hit) = self.topmost_hit(document, x, y, false) else {
+            return shown.first().map(|(_, id)| *id);
+        };
+        let over: HashSet<_> = std::iter::successors(Some(hit), |id| self.parent_id(*id)).collect();
+        let hit_key = key_of(hit);
+        shown
+            .into_iter()
+            .find(|(key, id)| over.contains(id) || *key > hit_key)
+            .map(|(_, id)| id)
+    }
+
+    /// Whether `id`'s box is at the window point `(x, y)`, where it shows:
+    /// through the scroll offsets and transforms above it and its own, and
+    /// inside every clip that reaches it. Unlike a hit test it does not ask
+    /// whether the node takes the pointer.
+    fn shows_at(&self, index: &HitIndex, id: StableNodeId, x: f32, y: f32) -> bool {
+        let (Some(indexed), Some(layout)) = (index.entries.get(&id), self.component_layout_box(id))
+        else {
+            return false;
+        };
+        self.computed_style(id)
+            .is_some_and(|style| style.box_visible)
+            && !self.is_inert(id)
+            && !self.motion_blocks_input(id)
+            && indexed.entry.layout.width > 0.0
+            && self
+                .pointer_layout_position(id, x, y)
+                .is_some_and(|(x, y)| layout.contains(x, y))
+            && self.point_passes_hit_clips(index, id, x, y)
+    }
+
+    /// [`Self::point_passes_hit_clips`] for one entry while a compositor
+    /// transform runs in its document: the entry's transforms are those of
+    /// the logical layout, so the point goes through the presented ones.
+    fn point_passes_presented_clips(
+        &self,
+        entry: &HitEntry,
+        with_child_clips: bool,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        let id = entry.id;
+        let Some([origin_x, origin_y]) = self.layout_origin(id) else {
+            return false;
+        };
+        let holds = |own: bool, clip: &LayoutBox| {
+            self.layout_projection_transform_from(id, own)
+                .and_then(|(transform, persp)| transformed_point(transform, persp, x, y))
+                .is_some_and(|(x, y)| clip.contains(x - origin_x, y - origin_y))
+        };
+        entry.self_clips.iter().all(|(clip, _)| holds(false, clip))
+            && (!with_child_clips || entry.child_clips.iter().all(|(clip, _)| holds(true, clip)))
+            && (entry.path_clips.is_empty()
+                || self.layout_projection_transform(id).is_some_and(|own| {
+                    let to_page = ([1.0, 0.0, 0.0, 1.0, origin_x, origin_y], [0.0, 0.0]);
+                    let (transform, persp) = then_hit(own, to_page);
+                    path_clips_contain(&entry.path_clips, transform, persp, x, y)
+                }))
+    }
+
     fn point_passes_hit_clips(&self, index: &HitIndex, id: StableNodeId, x: f32, y: f32) -> bool {
+        let presented = self
+            .document_of(id)
+            .is_some_and(|document| self.has_compositor_transform_overlay_for(document));
         let mut cur = Some(id);
         let mut is_self = true;
         while let Some(node_id) = cur {
@@ -754,7 +846,13 @@ impl UiWorld {
             };
             let entry = &indexed.entry;
             let check_child_clips = !is_self && !entry.child_clips.is_empty();
-            if !entry.self_clips.is_empty() || !entry.path_clips.is_empty() || check_child_clips {
+            if entry.self_clips.is_empty() && entry.path_clips.is_empty() && !check_child_clips {
+                // Nothing of this entry's cuts the point.
+            } else if presented {
+                if !self.point_passes_presented_clips(entry, check_child_clips, x, y) {
+                    return false;
+                }
+            } else {
                 let Some((ox, oy)) = index.own_point(node_id, x, y) else {
                     return false;
                 };

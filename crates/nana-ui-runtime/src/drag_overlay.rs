@@ -312,13 +312,24 @@ pub struct DropZoneDecision<T> {
     pub changed: bool,
 }
 
+/// A zone that follows a scene node.
+#[derive(Debug, Clone, Copy)]
+struct NodeZone {
+    /// The zone's place in [`DropZoneRegistry::zones`].
+    index: usize,
+    node: StableNodeId,
+    /// Whether any of the node showed at the last sync. A zone scrolled out
+    /// of its clip stays registered but takes no pointer.
+    shown: bool,
+}
+
 /// Generic drop-zone hit-test registry with dwell / exit-velocity hysteresis
 /// and optimistic [`PendingDrop`] hold tracking.
 #[derive(Debug, Clone)]
 pub struct DropZoneRegistry<T> {
     config: DropZoneConfig,
     zones: Vec<DropZone<T>>,
-    node_bindings: Vec<(usize, StableNodeId)>,
+    node_bindings: Vec<NodeZone>,
     active: Option<T>,
     candidate_enter: Option<(T, Duration)>,
     exit_started_at: Option<Duration>,
@@ -368,8 +379,9 @@ impl<T> DropZoneRegistry<T> {
     }
 
     /// Registers a zone bound to a live scene node [`StableNodeId`]. Call
-    /// [`Self::sync_node_bounds`] before pointer hit-testing to refresh live
-    /// layout coordinates and prune unmounted nodes automatically.
+    /// [`Self::sync_node_bounds`] before pointer hit-testing to refresh where
+    /// it shows and prune unmounted nodes automatically; the zone takes no
+    /// pointer before the first sync.
     pub fn register_node(&mut self, id: T, node: StableNodeId, priority: i32) {
         let index = self.zones.len();
         self.zones.push(DropZone {
@@ -382,23 +394,36 @@ impl<T> DropZoneRegistry<T> {
             },
             priority,
         });
-        self.node_bindings.push((index, node));
+        self.node_bindings.push(NodeZone {
+            index,
+            node,
+            shown: false,
+        });
     }
 
     /// Refreshes bounds for node-bound drop zones from `world` and removes
     /// any zone whose bound node has been unmounted.
+    ///
+    /// The bounds are the part of the node that shows, in window coordinates:
+    /// through scrolling and transforms, cut by the clips above it. A node
+    /// with nothing showing keeps its zone, which takes no pointer until it
+    /// shows again.
     pub fn sync_node_bounds(&mut self, world: &crate::UiWorld)
     where
         T: PartialEq,
     {
         let mut dead_indices = Vec::new();
-        for &(index, node) in &self.node_bindings {
-            if let Some(bounds) = world.layout_box(node) {
-                if let Some(zone) = self.zones.get_mut(index) {
-                    zone.bounds = bounds;
-                }
-            } else {
-                dead_indices.push(index);
+        for binding in &mut self.node_bindings {
+            if !world.contains(binding.node) {
+                dead_indices.push(binding.index);
+                continue;
+            }
+            let bounds = world.node_visible_bounds(binding.node);
+            binding.shown = bounds.is_some();
+            if let Some(bounds) = bounds
+                && let Some(zone) = self.zones.get_mut(binding.index)
+            {
+                zone.bounds = bounds;
             }
         }
         if dead_indices.is_empty() {
@@ -408,12 +433,7 @@ impl<T> DropZoneRegistry<T> {
         dead_indices.dedup();
         for index in dead_indices.into_iter().rev() {
             let removed_id = self.zones.remove(index).id;
-            self.node_bindings.retain(|(idx, _)| *idx != index);
-            for (idx, _) in &mut self.node_bindings {
-                if *idx > index {
-                    *idx -= 1;
-                }
-            }
+            self.unbind(index);
             if self.active.as_ref() == Some(&removed_id) {
                 self.active = None;
                 self.exit_started_at = None;
@@ -428,6 +448,16 @@ impl<T> DropZoneRegistry<T> {
         }
     }
 
+    /// Forgets the node of the zone just removed from `index`.
+    fn unbind(&mut self, index: usize) {
+        self.node_bindings.retain(|binding| binding.index != index);
+        for binding in &mut self.node_bindings {
+            if binding.index > index {
+                binding.index -= 1;
+            }
+        }
+    }
+
     /// Removes all zones matching `id`.
     pub fn unregister(&mut self, id: &T)
     where
@@ -437,12 +467,7 @@ impl<T> DropZoneRegistry<T> {
         while i < self.zones.len() {
             if &self.zones[i].id == id {
                 self.zones.remove(i);
-                self.node_bindings.retain(|(idx, _)| *idx != i);
-                for (idx, _) in &mut self.node_bindings {
-                    if *idx > i {
-                        *idx -= 1;
-                    }
-                }
+                self.unbind(i);
             } else {
                 i += 1;
             }
@@ -591,7 +616,14 @@ impl<T: Clone + PartialEq> DropZoneRegistry<T> {
 
     fn hit_test_with_slop(&self, (x, y): (f32, f32)) -> Option<T> {
         let mut best: Option<&DropZone<T>> = None;
-        for zone in &self.zones {
+        for (index, zone) in self.zones.iter().enumerate() {
+            if self
+                .node_bindings
+                .iter()
+                .any(|binding| binding.index == index && !binding.shown)
+            {
+                continue;
+            }
             let slop = if self.active.as_ref() == Some(&zone.id) {
                 self.config.exit_slop.max(0.0)
             } else {

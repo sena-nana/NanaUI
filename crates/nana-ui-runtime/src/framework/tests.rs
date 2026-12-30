@@ -3590,6 +3590,7 @@ fn a_drop_target_covers_its_subtree_and_only_the_kinds_it_accepts() {
     context
         .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
         .unwrap();
+    context.rebuild_hit_test(document);
 
     // Nothing is registered yet.
     assert!(
@@ -3679,6 +3680,7 @@ fn file_drag_resolves_hover_and_drop_onto_the_registered_target() {
     context
         .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
         .unwrap();
+    context.rebuild_hit_test(document);
     context
         .set_drop_target(panel, DropAccepts::files().effect(DropEffect::Copy))
         .unwrap();
@@ -3756,6 +3758,7 @@ fn data_drag_drops_its_content_onto_a_target_listing_one_of_its_formats() {
     context
         .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
         .unwrap();
+    context.rebuild_hit_test(document);
     context
         .set_drop_target(panel, DropAccepts::files())
         .unwrap();
@@ -3847,6 +3850,7 @@ fn a_drop_elsewhere_tells_the_hovered_target_it_was_left() {
     context
         .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
         .unwrap();
+    context.rebuild_hit_test(document);
     context
         .set_drop_target(panel, DropAccepts::files().effect(DropEffect::Copy))
         .unwrap();
@@ -3909,6 +3913,7 @@ fn file_drag_drop_miss_redraws_so_hover_chrome_clears() {
     context
         .layout_document(document, crate::LayoutViewport::new(400.0, 300.0))
         .unwrap();
+    context.rebuild_hit_test(document);
     context
         .set_drop_target(panel, DropAccepts::files().effect(DropEffect::Copy))
         .unwrap();
