@@ -1196,7 +1196,7 @@ impl AppContext {
         target: StableNodeId,
     ) -> Result<(), FrameworkError> {
         if !self.focus_node(document, target)? && self.world.focused(document) == Some(target) {
-            self.reveal_focused_target(target)?;
+            self.reveal_in_scrollports(target, 0.0)?;
         }
         Ok(())
     }

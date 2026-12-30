@@ -119,7 +119,7 @@ fn command(
                 cx.select_all_focused_text(document)?;
             }
         }
-        "scrollIntoView" => cx.reveal_node(node)?,
+        "scrollIntoView" => cx.reveal_node(node, 0.0)?,
         "scrollTo" => {
             let view = Entity::<ScrollView>::from_stable_id(node);
             if cx.read(view, |_| ()).is_err() {

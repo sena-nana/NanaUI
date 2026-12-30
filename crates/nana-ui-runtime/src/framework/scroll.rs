@@ -306,26 +306,29 @@ impl AppContext {
     /// Bring `target` inside every scrollport it is in, by the smallest
     /// distance, whatever scrolls: a `ScrollView`, or an element with
     /// `overflow`. A node no layout pass has seen yet, such as a row added
-    /// just now, is revealed by the next one.
-    pub fn reveal_node(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
+    /// just now, is revealed by the next one. `margin` as in
+    /// [`Self::scroll_into_view`].
+    pub fn reveal_node(&mut self, target: StableNodeId, margin: f32) -> Result<(), FrameworkError> {
         if self.has_empty_layout_box(target) {
-            if !self.lifecycle.pending_reveals.contains(&target) {
-                self.lifecycle.pending_reveals.push(target);
-            }
+            let pending = &mut self.lifecycle.pending_reveals;
+            pending.retain(|(node, _)| *node != target);
+            pending.push((target, margin));
             return Ok(());
         }
-        self.reveal_focused_target(target)
+        self.reveal_in_scrollports(target, margin)
     }
 
-    /// After focus lands on `target`, bring it inside every ancestor scrollport.
+    /// Bring `target` inside every ancestor scrollport, as when focus lands on
+    /// it.
     ///
     /// A scrollport between the target and an outer one contributes its own
     /// viewport. The outer content holds that viewport, not the unscrolled
     /// layout position of a descendant clipped inside it. Text editors keep
     /// their own caret reveal and are revealed as a whole.
-    pub(crate) fn reveal_focused_target(
+    pub(crate) fn reveal_in_scrollports(
         &mut self,
         target: StableNodeId,
+        margin: f32,
     ) -> Result<(), FrameworkError> {
         let mut revealed = target;
         let mut current = self.world.parent_id(target);
@@ -338,7 +341,7 @@ impl AppContext {
                 revealed = id;
             } else if self.is_scroll_view(id) || self.overflow_scrolls(id) {
                 if !self.has_empty_layout_box(revealed) && revealed != id {
-                    match self.scroll_node_into_view(id, revealed, 0.0) {
+                    match self.scroll_node_into_view(id, revealed, margin) {
                         Ok(_) => {}
                         Err(FrameworkError::MissingView(_)) => {}
                         Err(error) => return Err(error),

@@ -3458,15 +3458,17 @@ fn revealing_a_node_scrolls_whatever_it_is_in_and_waits_for_its_layout() {
     context.append_child(scroll, added).unwrap();
     let rows = context.world.node(scroll.id).unwrap().children;
     let at = |context: &AppContext| context.world.scroll_offset(scroll.id).unwrap().y;
-    context.reveal_node(rows[5]).unwrap();
+    context.reveal_node(rows[5], 0.0).unwrap();
     assert_eq!(at(&context), 0.0);
     let viewport = crate::LayoutViewport::new(200.0, 120.0);
     context.layout_document(document, viewport).unwrap();
     assert_eq!(at(&context), 120.0);
-    context.reveal_node(rows[0]).unwrap();
+    context.reveal_node(rows[0], 0.0).unwrap();
     assert_eq!(at(&context), 0.0);
-    context.reveal_node(rows[1]).unwrap();
+    context.reveal_node(rows[1], 0.0).unwrap();
     assert_eq!(at(&context), 0.0, "it shows already");
+    context.reveal_node(rows[3], 8.0).unwrap();
+    assert_eq!(at(&context), 48.0, "with room under it");
 }
 
 #[test]

@@ -1474,9 +1474,9 @@ struct LifecycleHub {
     draining_focus_within: bool,
     /// ScrollViews to send [`ScrollLaidOut`] after the next layout pass.
     laid_out_notices: HashSet<StableNodeId, crate::BuildIdHasher>,
-    /// Nodes to scroll into view once they have a box; see
-    /// [`AppContext::reveal_node`].
-    pending_reveals: Vec<StableNodeId>,
+    /// Nodes to scroll into view once they have a box, with the margin to
+    /// keep; see [`AppContext::reveal_node`].
+    pending_reveals: Vec<(StableNodeId, f32)>,
     /// Texts listening for [`TextClamped`], with the answer last sent.
     clamp_watchers: HashMap<StableNodeId, Option<bool>, crate::BuildIdHasher>,
     /// Nodes listening for [`SizeChanged`], with the size last sent.
@@ -3797,7 +3797,7 @@ impl AppContext {
     ) -> Result<bool, FrameworkError> {
         let moved = self.focus_node_in_place(document, target)?;
         if moved {
-            self.reveal_focused_target(target)?;
+            self.reveal_in_scrollports(target, 0.0)?;
         }
         Ok(moved)
     }

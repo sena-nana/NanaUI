@@ -295,7 +295,7 @@ pub fn cx_reveal_focused_target(
     cx: &mut AppContext,
     target: StableNodeId,
 ) -> Result<(), FrameworkError> {
-    cx.reveal_focused_target(target)
+    cx.reveal_in_scrollports(target, 0.0)
 }
 
 #[inline]
