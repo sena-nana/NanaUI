@@ -183,6 +183,7 @@ macro_rules! for_each_runtime_core_control {
                 thickness: Option<f32> = set,
                 track: Option<SemanticColorRole> = set,
                 fill: Option<SemanticColorRole> = set,
+                value_motion: Option<MotionRole> = set,
             };
             Spinner => spinner() for Spinner {
                 label: Arc<str> = set,

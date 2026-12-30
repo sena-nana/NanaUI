@@ -31,7 +31,7 @@ use crate::{
 };
 use nana_ui_core::{
     ButtonKind, CardKind, ContentFit, ControlSize, DialogClosePolicy, DialogSize, DrawerSide,
-    ElevationRole, FlexDirection, Icon, LengthSpec, PaintTransform, RadiusTier,
+    ElevationRole, FlexDirection, Icon, LengthSpec, MotionRole, PaintTransform, RadiusTier,
     ScrollbarVisibility, SemanticColorRole, StatusTone, TooltipConfig, ValidationIntent,
 };
 
@@ -2233,6 +2233,8 @@ extended_const_props! {
     Option<NodePainter> => Option<NodePainter>, |v| v;
     NodePainter => Option<NodePainter>, |v| Some(v);
     DrawerSide => DrawerSide, |v| v;
+    MotionRole => Option<MotionRole>, |v| Some(v);
+    Option<MotionRole> => Option<MotionRole>, |v| v;
     NodeStyle => Option<NodeStyle>, |v| Some(v);
     Option<NodeStyle> => Option<NodeStyle>, |v| v;
 }
@@ -2274,7 +2276,8 @@ edited_in_code!(
     DrawerSide,
     ValidationIntent,
     ControlSize,
-    ContentFit
+    ContentFit,
+    Option<MotionRole>
 );
 
 impl FieldText for Vec<SelectOption> {

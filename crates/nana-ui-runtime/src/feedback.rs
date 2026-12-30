@@ -2180,6 +2180,9 @@ pub struct Progress {
     pub track: Option<SemanticColorRole>,
     /// The fill's colour; `None` is the theme's Indicator recipe.
     pub fill: Option<SemanticColorRole>,
+    /// `Some(role)` moves the fill to a new value over that role's duration;
+    /// see [`Self::value_motion`](fn@Self::value_motion).
+    pub value_motion: Option<nana_ui_core::MotionRole>,
     pub style: NodeStyle,
 }
 
@@ -2222,6 +2225,7 @@ impl Progress {
             thickness: None,
             track: None,
             fill: None,
+            value_motion: None,
             style: NodeStyle::default(),
         }
     }
@@ -2252,6 +2256,20 @@ impl Progress {
     /// The track's colour.
     pub fn track(mut self, track: SemanticColorRole) -> Self {
         self.track = Some(track);
+        self
+    }
+
+    /// Moves the fill to each new value over `role`'s duration on the
+    /// theme's standard easing, instead of jumping to it. A value arriving on
+    /// the way redirects the fill from where it is drawn. What assistive
+    /// technology hears is the new value at once.
+    ///
+    /// For an amount that arrives in steps (files copied, storage used). A
+    /// value written every frame (a playback position) leaves it off, which is
+    /// the default: the fill would trail it. The first value a bar shows, a
+    /// hidden bar and reduced motion settle at once.
+    pub fn value_motion(mut self, role: nana_ui_core::MotionRole) -> Self {
+        self.value_motion = Some(role);
         self
     }
 
@@ -2381,6 +2399,31 @@ impl ComponentView for Progress {
                 mutations.stop_animation(spec.id);
             }
         }
+        let value_ratio = self.value_ratio();
+        // Only a bar already showing an amount moves to the next one, from
+        // where it is drawn; `ProgressVisual::replaced_by` starts the track.
+        let shown = world
+            .widget_visual_as::<ProgressVisual>(id)
+            .filter(|shown| shown.mode == ProgressMode::Value);
+        let travel = component_animation_id(component_animation_kinds::PROGRESS_VALUE, id)
+            .filter(|track| world.animation_is_active(*track));
+        let moves = !self.indeterminate
+            && !self.style.layout.hidden
+            && !world.reduced_motion()
+            && self
+                .value_motion
+                .is_some_and(|role| !theme.duration(role).is_zero());
+        let shown_ratio = match shown {
+            Some(shown) if moves && (travel.is_some() || shown.value_ratio != value_ratio) => {
+                shown.shown_ratio
+            }
+            _ => {
+                if let Some(track) = travel {
+                    mutations.stop_animation(track);
+                }
+                value_ratio
+            }
+        };
         let mode = if !self.indeterminate {
             ProgressMode::Value
         } else if !sweeping {
@@ -2424,7 +2467,9 @@ impl ComponentView for Progress {
             "",
             self.effective_style(),
             ProgressVisual {
-                value_ratio: self.value_ratio(),
+                value_ratio,
+                shown_ratio,
+                value_motion: self.value_motion,
                 label: self.label.clone(),
                 cancellable: self.cancellable,
                 mode,
@@ -2450,6 +2495,10 @@ impl ComponentView for Progress {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProgressVisual {
     pub value_ratio: f32,
+    /// How far the fill is drawn: `value_ratio`, or on its way there.
+    pub shown_ratio: f32,
+    /// See [`Progress::value_motion`](fn@Progress::value_motion).
+    pub value_motion: Option<nana_ui_core::MotionRole>,
     pub label: Option<Arc<str>>,
     pub cancellable: bool,
     pub mode: ProgressMode,
@@ -2484,6 +2533,36 @@ impl ProgressVisual {
 }
 
 impl WidgetVisual for ProgressVisual {
+    fn replaced_by(
+        &self,
+        world: &mut UiWorld,
+        id: StableNodeId,
+        next: Option<&crate::WidgetVisualHandle>,
+    ) -> crate::VisualReplace {
+        if let Some(next) = next.and_then(|next| next.downcast_ref::<Self>())
+            && let Some(role) = next.value_motion
+            && next.mode == ProgressMode::Value
+            && self.value_ratio != next.value_ratio
+            && next.shown_ratio != next.value_ratio
+        {
+            let theme = world.node_theme(id);
+            let duration = theme.duration(role);
+            let easing = theme.motion().easing(nana_ui_core::EasingRole::Standard);
+            world.start_component_track(
+                id,
+                component_animation_kinds::PROGRESS_VALUE,
+                duration,
+                easing,
+                crate::AnimatableProperty::Progress,
+                crate::MotionValue::Scalar(next.shown_ratio),
+                crate::MotionValue::Scalar(next.value_ratio),
+                crate::MotionInterrupt::Retarget,
+                None,
+            );
+        }
+        crate::VisualReplace::NONE
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -2505,7 +2584,7 @@ impl WidgetVisual for ProgressVisual {
             ProgressMode::Sweep { phase } => phase,
             _ => 0.0,
         };
-        ![self.value_ratio, phase]
+        ![self.value_ratio, self.shown_ratio, phase]
             .iter()
             .any(|share| !share.is_finite() || !(0.0..=1.0).contains(share))
             && self.thickness.is_finite()
@@ -2521,15 +2600,21 @@ impl WidgetVisual for ProgressVisual {
         kind: u64,
         sample: &crate::AnimationSample,
     ) -> Option<crate::WidgetVisualHandle> {
-        if kind != crate::component_animation_kinds::PROGRESS
-            || !matches!(self.mode, ProgressMode::Sweep { .. })
-        {
-            return None;
-        }
         let mut next = self.clone();
-        next.mode = ProgressMode::Sweep {
-            phase: sample.progress,
-        };
+        match (kind, self.mode) {
+            (crate::component_animation_kinds::PROGRESS, ProgressMode::Sweep { .. }) => {
+                next.mode = ProgressMode::Sweep {
+                    phase: sample.progress,
+                };
+            }
+            (crate::component_animation_kinds::PROGRESS_VALUE, ProgressMode::Value) => {
+                next.shown_ratio = match sample.value {
+                    crate::MotionValue::Scalar(ratio) => ratio.clamp(0.0, 1.0),
+                    _ => self.value_ratio,
+                };
+            }
+            _ => return None,
+        }
         Some(crate::WidgetVisualHandle::new(next))
     }
 
@@ -2573,7 +2658,7 @@ impl WidgetVisual for ProgressVisual {
         let inputs = self.inputs_for(ctx.id, ctx.world);
         let track = progress_track(ctx.content, inputs);
         let corner_radius = (inputs.thickness / 2.0).max(0.0);
-        let ratio = self.value_ratio.clamp(0.0, 1.0);
+        let ratio = self.shown_ratio.clamp(0.0, 1.0);
         let fill = match self.mode {
             ProgressMode::Value => LayoutBox {
                 width: track.width * ratio,
@@ -4804,6 +4889,66 @@ mod tests {
         assert_eq!(progress_mode(&context, id), ProgressMode::Value);
     }
 
+    #[test]
+    fn a_bar_with_value_motion_travels_to_a_new_value_and_can_be_redirected() {
+        let mut context = AppContext::new();
+        let role = nana_ui_core::MotionRole::MenuPop;
+        let progress = context
+            .create_component(document(), Progress::new(0.2, 1.0).value_motion(role))
+            .unwrap();
+        let id = progress.stable_id();
+        layout(&mut context, id, 100.0, 6.0);
+        let width = |context: &AppContext| progress_boxes(context, id).1.width;
+        let write = |context: &mut AppContext, value: f64| {
+            context
+                .update_component(progress, |progress, _| progress.value = value)
+                .unwrap();
+        };
+        assert!((width(&context) - 20.0).abs() < 0.01, "it starts there");
+        assert_eq!(context.next_animation_deadline(), None);
+
+        let pass = context.world().node_theme(id).duration(role);
+        write(&mut context, 0.8);
+        assert!((width(&context) - 20.0).abs() < 0.01);
+        assert_eq!(
+            context.world().accessibility(id).unwrap().numeric_value,
+            Some(0.8),
+            "assistive technology hears the value, not the travel"
+        );
+        context.advance_animations(pass / 2);
+        let half = width(&context);
+        assert!(half > 20.0 && half < 80.0, "{half}");
+        // Redirected from where it is drawn, with no jump.
+        write(&mut context, 0.1);
+        assert!((width(&context) - half).abs() < 0.01);
+        context.advance_animations(pass * 2);
+        assert!((width(&context) - 10.0).abs() < 0.01);
+        assert_eq!(context.next_animation_deadline(), None);
+
+        // Reduced motion ends the travel under way and starts none.
+        write(&mut context, 0.9);
+        context.advance_animations(pass * 2 + pass / 2);
+        context.set_reduced_motion(true);
+        assert!((width(&context) - 90.0).abs() < 0.01);
+        write(&mut context, 0.3);
+        assert!((width(&context) - 30.0).abs() < 0.01);
+        assert_eq!(context.next_animation_deadline(), None);
+    }
+
+    #[test]
+    fn a_bar_without_value_motion_jumps() {
+        let mut context = AppContext::new();
+        let progress = context
+            .create_component(document(), Progress::new(0.2, 1.0))
+            .unwrap();
+        layout(&mut context, progress.stable_id(), 100.0, 6.0);
+        context
+            .update_component(progress, |progress, _| progress.value = 0.8)
+            .unwrap();
+        assert!((progress_boxes(&context, progress.stable_id()).1.width - 80.0).abs() < 0.01);
+        assert_eq!(context.next_animation_deadline(), None);
+    }
+
     /// Parked, a bar's sweep stops with the rest of what the node animates;
     /// mounted again, it sweeps again without the application asking.
     #[test]
@@ -4862,6 +5007,8 @@ mod tests {
                 id,
                 Some(ProgressVisual {
                     value_ratio: 0.0,
+                    shown_ratio: 0.0,
+                    value_motion: None,
                     label: None,
                     cancellable: false,
                     mode: ProgressMode::Sweep { phase },
@@ -4881,6 +5028,8 @@ mod tests {
             id,
             Some(ProgressVisual {
                 value_ratio: 0.0,
+                shown_ratio: 0.0,
+                value_motion: None,
                 label: None,
                 cancellable: false,
                 mode: ProgressMode::Sweep { phase: f32::NAN },

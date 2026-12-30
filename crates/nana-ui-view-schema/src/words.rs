@@ -17,6 +17,10 @@ macro_rules! for_each_word_type {
             nana_ui_core::ContentFit { Fill, Contain, Cover, None, ScaleDown }
             nana_ui_core::ControlSize { Small, Medium, Large }
             nana_ui_core::DrawerSide { Left, Right, Bottom }
+            nana_ui_core::MotionRole {
+                HoverColor, OverlayFade, MenuOpacity, MenuPop, SidebarCollapse, SkeletonPulse,
+                SpinnerRotation, LoadingSpin, Attention
+            }
             nana_ui_core::OverlayMount { NearestModal, TopLayer, Inline }
             nana_ui_core::ScrollbarVisibility { AutoHide, Always, Hidden }
             nana_ui_core::StatusTone { Neutral, Info, Success, Warning, Danger }

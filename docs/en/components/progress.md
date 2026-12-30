@@ -44,7 +44,32 @@ The displayed value is clamped between `0` and `max`. A non-finite `value` count
 
 The accessibility value is the rounded percentage, together with the minimum, the maximum and the current value. The fill ratio is the clamped `value / max`.
 
-`value` can follow a signal. A determinate progress bar shows only the number you write and adds no animation phase of its own.
+`value` can follow a signal, and by default the fill is at the new place at once: a value written every frame, such as a playback position, should not have an animation trailing it.
+
+For an amount that arrives in steps (files copied, storage used) write `value_motion`, a motion role (`MotionRole`). The fill sets out from where it is drawn and reaches the new value over that role's duration on the theme's standard easing; another value arriving on the way redirects it from where it is drawn. The first value shown, a hidden bar and a bar turning determinate again settle at once. So does every bar under reduced motion, and switching the preference on finishes a travel under way. Accessibility always reports the new value, never the travel.
+
+:::api
+
+```rust view
+use nana_ui::runtime::view;
+use nana_ui::theme::MotionRole;
+
+view! {
+    <Progress max={total} value={copied} value_motion={MotionRole::MenuPop} label="Copying" />
+}
+```
+
+```rust rust
+use nana_ui::runtime::view::progress;
+use nana_ui::theme::MotionRole;
+
+progress(total)
+    .value(copied)
+    .value_motion(MotionRole::MenuPop)
+    .label("Copying")
+```
+
+:::
 
 ## Indeterminate progress
 
@@ -118,7 +143,7 @@ Cancellable is not a field. Only `Progress::cancellable(true)` on the component 
 
 ## Properties
 
-The bindable fields are `value`, `label`, `indeterminate`, `thickness`, `track` and `fill`. There is no `model`.
+The bindable fields are `value`, `label`, `indeterminate`, `thickness`, `track`, `fill` and `value_motion`. There is no `model`.
 
 | Property | Type | Description |
 | --- | --- | --- |
@@ -129,6 +154,7 @@ The bindable fields are `value`, `label`, `indeterminate`, `thickness`, `track` 
 | `thickness` | `Option<f32>` | Track thickness. 6 when not written or not positive |
 | `track` | `Option<SemanticColorRole>` | Track color. Subtle when not written |
 | `fill` | `Option<SemanticColorRole>` | Fill color. When not written, the theme's Indicator recipe applies |
+| `value_motion` | `Option<MotionRole>` | The fill travels to a new value over this role's duration. At once when not written, and under reduced motion |
 
 ## Events
 

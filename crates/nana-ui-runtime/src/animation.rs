@@ -97,6 +97,9 @@ pub mod component_animation_kinds {
     /// A reorder list's carried row hidden while the host draws what
     /// follows the pointer ([`crate::ReorderList::hide_carried`]).
     pub const REORDER_HIDE: u64 = 26;
+    /// A determinate progress bar's fill moving to a new value
+    /// ([`crate::Progress::value_motion`]).
+    pub const PROGRESS_VALUE: u64 = 27;
 }
 
 /// Derives the animation ID for one component-owned timeline from the
@@ -119,7 +122,7 @@ pub(crate) fn is_component_animation(id: AnimationId, target: StableNodeId) -> b
 
 /// Returns the [`component_animation_kinds`] tag for `id` on `target`, if any.
 pub(crate) fn component_animation_kind(id: AnimationId, target: StableNodeId) -> Option<u64> {
-    (component_animation_kinds::SKELETON..=component_animation_kinds::REORDER_HIDE)
+    (component_animation_kinds::SKELETON..=component_animation_kinds::PROGRESS_VALUE)
         .find(|&kind| component_animation_id(kind, target) == Some(id))
 }
 

@@ -486,7 +486,8 @@ impl UiWorld {
             | crate::component_animation_kinds::SCROLLBAR_EXPAND_X
             | crate::component_animation_kinds::SCROLLBAR_EXPAND_Y
             | crate::component_animation_kinds::SPINNER
-            | crate::component_animation_kinds::PROGRESS => {
+            | crate::component_animation_kinds::PROGRESS
+            | crate::component_animation_kinds::PROGRESS_VALUE => {
                 if let Some(next) = self
                     .nodes
                     .widget_visual(sample.target)

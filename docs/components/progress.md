@@ -44,7 +44,32 @@ progress(100.0).value(done).label("导出")
 
 无障碍的值是四舍五入后的百分比，同时带上最小、最大和当前数值。填充比例是夹紧后的 `value / max`。
 
-`value` 可以跟着信号变。确定的进度只显示你写进去的数，自己不加动画相位。
+`value` 可以跟着信号变，填充默认立刻到新的位置：播放进度这类每帧都写的值不该再追一段动画。
+
+一步一跳的量（复制到第几个文件、用掉多少空间）写 `value_motion`，值是一个动效角色（`MotionRole`）。填充从画着的位置出发，用这个角色的时长和主题的标准缓动走到新值；路上又来了新值，就从当前画着的位置改道。第一次显示、藏着的进度、从不确定改回确定时直接到位。减弱动态效果打开时也直接到位，切换偏好的那一刻正在走的也立刻走完。无障碍报的始终是新值，不跟着动画变。
+
+:::api
+
+```rust view
+use nana_ui::runtime::view;
+use nana_ui::theme::MotionRole;
+
+view! {
+    <Progress max={total} value={copied} value_motion={MotionRole::MenuPop} label="复制" />
+}
+```
+
+```rust rust
+use nana_ui::runtime::view::progress;
+use nana_ui::theme::MotionRole;
+
+progress(total)
+    .value(copied)
+    .value_motion(MotionRole::MenuPop)
+    .label("复制")
+```
+
+:::
 
 ## 不确定进度
 
@@ -118,7 +143,7 @@ progress(1.0)
 
 ## 属性
 
-可绑的字段是 `value`、`label`、`indeterminate`、`thickness`、`track` 和 `fill`。没有 `model`。
+可绑的字段是 `value`、`label`、`indeterminate`、`thickness`、`track`、`fill` 和 `value_motion`。没有 `model`。
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
@@ -129,6 +154,7 @@ progress(1.0)
 | `thickness` | `Option<f32>` | 轨道厚度。不写或不是正数时是 6 |
 | `track` | `Option<SemanticColorRole>` | 轨道颜色。不写是 Subtle |
 | `fill` | `Option<SemanticColorRole>` | 填充颜色。不写走主题的 Indicator 配方 |
+| `value_motion` | `Option<MotionRole>` | 填充用这个角色的时长走到新值。不写就立刻到位；减弱动态效果时也立刻到位 |
 
 ## 事件
 
