@@ -42,7 +42,6 @@ fn child(cx: &mut AppContext, parent: Entity<Stack>, stack: Stack) -> Entity<Sta
 fn layout(cx: &mut AppContext) {
     cx.layout_document(document(), LayoutViewport::new(400.0, 300.0))
         .unwrap();
-    cx.rebuild_hit_test(document());
 }
 
 fn accept(cx: &mut AppContext, target: Entity<Stack>) {

@@ -1211,7 +1211,6 @@ mod tests {
         context
             .layout_document(document, LayoutViewport::new(400.0, 200.0))
             .unwrap();
-        context.rebuild_hit_test(document);
         (root, source, outer, inner)
     }
 
@@ -1605,7 +1604,6 @@ mod tests {
         context
             .layout_document(doc, LayoutViewport::new(300.0, 200.0))
             .unwrap();
-        context.rebuild_hit_test(doc);
         context
             .set_drop_target(target, DropAccepts::files())
             .unwrap();
@@ -1696,11 +1694,9 @@ mod tests {
         context
             .layout_document(doc_a, crate::LayoutViewport::new(300.0, 200.0))
             .unwrap();
-        context.rebuild_hit_test(doc_a);
         context
             .layout_document(doc_b, crate::LayoutViewport::new(300.0, 200.0))
             .unwrap();
-        context.rebuild_hit_test(doc_b);
 
         let target_log = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
         let t_log = Arc::clone(&target_log);

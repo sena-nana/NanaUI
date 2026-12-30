@@ -152,8 +152,8 @@ impl AppContext {
     /// header) covers it, though, as it would for a press. Hidden and `inert`
     /// branches are skipped.
     ///
-    /// Reads the hit index, as [`Self::pointer_target`] does: a host that lays
-    /// a document out itself calls [`Self::rebuild_hit_test`] first.
+    /// Answers for the last layout, as [`Self::pointer_target`] does; a
+    /// document that was never laid out has no targets.
     /// Returns `None` when nothing there accepts the payload — reject the drop
     /// then rather than guessing a target.
     pub fn drop_target_at(

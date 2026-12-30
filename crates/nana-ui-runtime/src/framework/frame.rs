@@ -231,12 +231,18 @@ impl AppContext {
     /// [`Self::layout_document_for_viewport`]. It is for a layout outside the
     /// frame driver (tests, tools, a first layout) and counts as a
     /// `layout_full_invocations`, not as a `layout_full_document_fallbacks`.
+    ///
+    /// It rebuilds the document's hit index too, so pointers and drops find
+    /// what it laid out. A change made after it reaches neither until the next
+    /// layout, or [`Self::rebuild_hit_test`] for one that needs no layout.
     pub fn layout_document(
         &mut self,
         document: DocumentId,
         viewport: crate::LayoutViewport,
     ) -> Result<crate::CommitReport, FrameworkError> {
-        self.layout_document_impl(document, viewport, &[], true)
+        let report = self.layout_document_impl(document, viewport, &[], true)?;
+        self.rebuild_hit_test(document);
+        Ok(report)
     }
 
     /// Incremental layout driven by typed invalidation seeds. Clean subtrees
