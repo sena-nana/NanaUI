@@ -7,20 +7,23 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::Instant;
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_TIMEOUT, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, FindWindowExW, GetMessageW, GetWindowThreadProcessId,
-    HWND_MESSAGE, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SMTO_ABORTIFHUNG, SendMessageTimeoutW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COPYDATA,
-    WM_DESTROY, WNDCLASSW,
+    HWND_MESSAGE, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassW, SMTO_NORMAL,
+    SendMessageTimeoutW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COPYDATA, WM_DESTROY,
+    WNDCLASSW,
 };
 use windows::core::PCWSTR;
 
-use super::{LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
+use super::{Handover, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
 use crate::win32::wide;
 
 pub(super) const SUPPORTED: bool = true;
@@ -29,7 +32,6 @@ const CLASS: &str = "NanaSingleInstance";
 /// Tells this message from any other `WM_COPYDATA`.
 const REQUEST: usize = 0x4E41_4E41;
 const TAKEN: isize = 1;
-const ANSWER_TIMEOUT_MS: u32 = 2_000;
 
 thread_local! {
     static INBOX: RefCell<Option<LaunchInbox>> = const { RefCell::new(None) };
@@ -170,12 +172,13 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-/// Whether the running instance took `message`.
-pub(super) fn forward(directory: &Path, message: &[u8]) -> bool {
+/// Hand `message` to the running instance and wait until `deadline` for its
+/// answer.
+pub(super) fn forward(directory: &Path, message: &[u8], deadline: Instant) -> Handover {
     let class = wide(CLASS);
     let title = wide(&window_title(directory));
     let Ok(length) = u32::try_from(message.len()) else {
-        return false;
+        return Handover::NotTaken;
     };
     let data = COPYDATASTRUCT {
         dwData: REQUEST,
@@ -190,7 +193,7 @@ pub(super) fn forward(directory: &Path, message: &[u8]) -> bool {
             PCWSTR(class.as_ptr()),
             PCWSTR(title.as_ptr()),
         ) else {
-            return false;
+            return Handover::NotTaken;
         };
         // The user just started this process, so it may take the foreground;
         // pass that on, or the instance's window would only flash in the
@@ -198,17 +201,28 @@ pub(super) fn forward(directory: &Path, message: &[u8]) -> bool {
         let mut process = 0;
         GetWindowThreadProcessId(window, Some(&mut process));
         let _ = AllowSetForegroundWindow(process);
+        let remaining = deadline.saturating_duration_since(Instant::now());
         let mut answer = 0;
+        // Not SMTO_ABORTIFHUNG: an instance that stalls answers once it goes on.
         let sent = SendMessageTimeoutW(
             window,
             WM_COPYDATA,
             WPARAM(0),
             LPARAM((&raw const data) as isize),
-            SMTO_ABORTIFHUNG,
-            ANSWER_TIMEOUT_MS,
+            SMTO_NORMAL,
+            u32::try_from(remaining.as_millis())
+                .unwrap_or(u32::MAX)
+                .max(1),
             Some(&mut answer),
         );
-        sent.0 != 0 && answer as isize == TAKEN
+        // A message whose wait timed out stays queued for the window.
+        if sent.0 == 0 && GetLastError() == ERROR_TIMEOUT {
+            Handover::Unanswered
+        } else if sent.0 != 0 && answer as isize == TAKEN {
+            Handover::Taken
+        } else {
+            Handover::NotTaken
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{Read, Seek, Write};
+use std::io::{ErrorKind, Read, Seek, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{LOCK_FILE, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
+use super::{Handover, LOCK_FILE, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
 
 pub(super) const SUPPORTED: bool = true;
 
-/// Both ends give up on a peer that stalls.
+/// How long the instance waits for a start that stalls.
 const PEER_TIMEOUT: Duration = Duration::from_secs(2);
 const TAKEN: u8 = 1;
 
@@ -101,22 +101,37 @@ fn receive(mut stream: UnixStream, inbox: &LaunchInbox) {
     }
 }
 
-/// Whether the running instance took `message`.
-pub(super) fn forward(directory: &Path, message: &[u8]) -> bool {
+/// Hand `message` to the running instance and wait until `deadline` for its
+/// answer. An instance that refuses closes the connection without one.
+pub(super) fn forward(directory: &Path, message: &[u8], deadline: Instant) -> Handover {
     let Ok(path) = std::fs::read(directory.join(LOCK_FILE)) else {
-        return false;
+        return Handover::NotTaken;
     };
-    let send = || -> std::io::Result<bool> {
+    // Zero would mean no timeout, and is refused.
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    let send = || -> std::io::Result<UnixStream> {
         let mut stream = UnixStream::connect(PathBuf::from(OsString::from_vec(path)))?;
-        stream.set_read_timeout(Some(PEER_TIMEOUT))?;
-        stream.set_write_timeout(Some(PEER_TIMEOUT))?;
+        // Nothing but the end of the message may fail once it is written: the
+        // instance acts on a whole one also when this end is gone.
+        stream.set_read_timeout(Some(remaining))?;
+        stream.set_write_timeout(Some(remaining))?;
         stream.write_all(message)?;
         stream.shutdown(std::net::Shutdown::Write)?;
-        let mut answer = [0];
-        stream.read_exact(&mut answer)?;
-        Ok(answer == [TAKEN])
+        Ok(stream)
     };
-    send().unwrap_or(false)
+    let Ok(mut stream) = send() else {
+        return Handover::NotTaken;
+    };
+    let mut answer = [0];
+    match stream.read_exact(&mut answer) {
+        Ok(()) if answer == [TAKEN] => Handover::Taken,
+        Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            Handover::Unanswered
+        }
+        _ => Handover::NotTaken,
+    }
 }
 
 /// Every string ended by NUL, which no argument or path can hold: the working

@@ -377,7 +377,8 @@ The running instance receives it through `launch_requested(LaunchRequest)`, on b
 - Code before `run` also executes in the second process. Read and write files in the data directory from the program, not before `run`.
 - An instance that is exiting takes no more requests. A process started then waits for it to finish writing and end, and becomes the instance itself. An application that restarts itself starts the new process after `run` returns.
 - A crashed instance leaves nothing behind; the next start runs normally.
-- When another instance is running and does not answer within 10 seconds (one in another login session of the same user, say), `run` returns `HostedRunError::Startup` rather than running a second one.
+- A request is delivered at most once: the new process sends it, then waits for the answer and does not send it again.
+- When another instance is running and does not answer within 10 seconds (one in another login session of the same user, say), `run` returns `HostedRunError::Startup` rather than running a second one. If that instance recovers later, it may still act on the request.
 - When the system refuses the lock or the channel, the application runs without this protection and records a `host.single_instance_unavailable` fault.
 
 | Platform | How a start is handed over | Bringing the window forward |

@@ -42,8 +42,8 @@ mod platform {
         Vec::new()
     }
 
-    pub(super) fn forward(_: &Path, _: &[u8]) -> bool {
-        false
+    pub(super) fn forward(_: &Path, _: &[u8], _: Instant) -> Handover {
+        Handover::NotTaken
     }
 }
 
@@ -78,6 +78,16 @@ impl std::fmt::Display for SingleInstanceError {
 }
 
 impl std::error::Error for SingleInstanceError {}
+
+/// How handing a request to the running instance went.
+enum Handover {
+    Taken,
+    /// It did not get there or was refused, and never will be acted on.
+    NotTaken,
+    /// It was sent, but no answer came in time. The instance may still act on
+    /// it, so it is not sent again.
+    Unanswered,
+}
 
 /// Which instance this process is.
 pub enum InstanceClaim {
@@ -146,8 +156,10 @@ impl SingleInstance {
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => return Err(system(error)),
             }
-            if platform::forward(&directory, &message) {
-                return Ok(InstanceClaim::Forwarded);
+            match platform::forward(&directory, &message, deadline) {
+                Handover::Taken => return Ok(InstanceClaim::Forwarded),
+                Handover::Unanswered => return Err(SingleInstanceError::Unresponsive),
+                Handover::NotTaken => {}
             }
             if Instant::now() >= deadline {
                 return Err(SingleInstanceError::Unresponsive);
@@ -325,6 +337,25 @@ mod tests {
             [request("second"), request("third")]
         );
         assert!(instance.inbox().take().is_empty());
+    }
+
+    /// The running instance takes a request and stalls before it can say so:
+    /// the start waits for the answer instead of handing it over again.
+    #[test]
+    fn a_stalled_instance_gets_a_request_once() {
+        let directory = Directory::new();
+        let instance = primary(&directory);
+        let first = AtomicU32::new(0);
+        instance.inbox().set_wake(move || {
+            if first.fetch_add(1, Ordering::Relaxed) == 0 {
+                std::thread::sleep(Duration::from_millis(3_000));
+            }
+        });
+        assert!(matches!(
+            SingleInstance::claim_within(&directory.0, &request("once"), LONG),
+            Ok(InstanceClaim::Forwarded)
+        ));
+        assert_eq!(instance.inbox().take(), [request("once")]);
     }
 
     #[test]
