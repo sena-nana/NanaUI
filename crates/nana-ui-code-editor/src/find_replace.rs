@@ -12,9 +12,9 @@ use nana_ui_core::{ButtonKind, ControlSize, DisplaySpec, FlexDirection, LengthSp
 use nana_ui_runtime::__framework::{cx_commit_mutations, view_components::project_common};
 use nana_ui_runtime::scene_contract::TypeBehavior;
 use nana_ui_runtime::{
-    AccessibilityRole, AccessibilityState, Activate, AppContext, Button, ComponentView, DocumentId,
-    Entity, FrameworkError, InteractionState, MutationQueue, NodeKind, NodeStyle, StableNodeId,
-    Stack, Text, TextChanged, TextInput, UiWorld,
+    AccessibilityLive, AccessibilityRole, AccessibilityState, Activate, AppContext, Button,
+    ComponentView, DocumentId, Entity, FrameworkError, InteractionState, MutationQueue, NodeKind,
+    NodeStyle, StableNodeId, Stack, Text, TextChanged, TextInput, UiWorld,
 };
 
 /// Requests emitted by [`FindReplaceBar`].
@@ -403,6 +403,10 @@ impl FindReplaceBar {
             visibility.insert(bar.stable_id(), panel.stable_id(), None);
         } else {
             visibility.park_subtree(panel.stable_id());
+        }
+        if feedback_created {
+            // The result count changes while the focus is in the query field.
+            visibility.set_live(feedback.stable_id(), Some(AccessibilityLive::Polite));
         }
         cx_commit_mutations(cx, visibility)?;
         Ok(created

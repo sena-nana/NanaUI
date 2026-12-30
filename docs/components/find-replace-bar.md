@@ -61,6 +61,7 @@ widget(
 - **折叠与展开**：默认折叠（只显示切换按钮）；点击切换按钮或设 `.expanded(true)` 展开查询行与替换行，并发出 `FindReplaceEvent::Expanded(bool)`。
 - **只读模式（`read_only`）**：保持查询输入和「上一个 / 下一个」导航可用，同时禁用替换输入框以及「替换 / 全部替换」按钮。
 - **整体禁用（`disabled`）**：禁用全部输入框和按钮，激活不再发出事件。
+- **结果播报**：`feedback` 变化时，读屏软件会播报它，不打断正在说的内容。
 - **默认文案**：占位符、按钮文字和无障碍名称默认读取 `FrameworkStrings` 的 `find.*` 条目（见 [框架文案](/reference/framework-strings)），也可通过 `.query_placeholder(...)`、`.replacement_placeholder(...)`、`.label(...)` 单独覆盖。
 
 接到 `TextArea` 的写法见 [TextArea](/components/text-area)「查找和替换」：编辑器标出匹配并报告数量，应用只转发事件。

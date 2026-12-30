@@ -61,6 +61,7 @@ When you create it by hand through `create_component`, call `cx.assemble_find_re
 - **Collapse and expand**: collapsed by default (only the toggle button shows). Clicking the toggle button or setting `.expanded(true)` expands the query row and replacement row and emits `FindReplaceEvent::Expanded(bool)`.
 - **Read-only mode (`read_only`)**: keeps the query input and "Previous / Next" navigation available, and disables the replacement input and the "Replace / Replace all" buttons.
 - **Fully disabled (`disabled`)**: disables every input and button; activation no longer emits events.
+- **Announced results**: a screen reader says `feedback` when it changes, without interrupting what it is saying.
 - **Default strings**: placeholders, button text, and accessible names read the `find.*` entries of `FrameworkStrings` by default (see [Framework strings](../reference/framework-strings.md)). You can override them individually with `.query_placeholder(...)`, `.replacement_placeholder(...)`, and `.label(...)`.
 
 To connect it to a `TextArea`, see "Find and replace" in [TextArea](/components/text-area): the editor marks the matches and reports their number, and the application only forwards the events.

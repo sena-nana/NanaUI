@@ -1,7 +1,7 @@
-use crate::CodeEditor;
+use crate::{CodeEditor, FindReplaceBar};
 use nana_ui_runtime::{
-    AppContext, DocumentId, Entity, StableNodeId, TextArea, TextChanged, TextFind, TextFindScope,
-    TextInput, TextMatchesFound, TextSearchOptions, TextSelection,
+    AccessibilityLive, AppContext, DocumentId, Entity, StableNodeId, TextArea, TextChanged,
+    TextFind, TextFindScope, TextInput, TextMatchesFound, TextSearchOptions, TextSelection,
 };
 use std::sync::{Arc, Mutex};
 
@@ -426,4 +426,30 @@ fn replacing_all_in_an_editor_without_focus_is_one_undo_step() {
     assert!(context.undo_focused_text(document).unwrap());
     assert_eq!(context.world().text_input(node).unwrap().value, "ab cd ab");
     assert!(!context.undo_focused_text(document).unwrap());
+}
+
+/// Assistive technology hears the result count while the query is typed.
+#[test]
+fn the_bars_result_count_is_announced() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let bar = context
+        .create_component(
+            document,
+            FindReplaceBar::new().expanded(true).feedback("1 / 3"),
+        )
+        .unwrap();
+    FindReplaceBar::assemble(&mut context, bar).unwrap();
+    let world = context.world();
+    let announced = |id: StableNodeId| {
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            if world.live(id) == Some(AccessibilityLive::Polite) {
+                return world.text(id).map(|text| text.to_string());
+            }
+            pending.extend(world.node(id).unwrap().children.iter().copied());
+        }
+        None
+    };
+    assert_eq!(announced(bar.stable_id()).as_deref(), Some("1 / 3"));
 }
