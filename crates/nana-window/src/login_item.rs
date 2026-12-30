@@ -290,7 +290,7 @@ mod platform {
         service_state(unsafe { msg_send![&*service, status] })
     }
 
-    pub(super) fn set(_item: &LoginItem, enabled: bool) -> Result<(), LoginItemError> {
+    pub(super) fn set(item: &LoginItem, enabled: bool) -> Result<(), LoginItemError> {
         let service = service().ok_or(LoginItemError::Unavailable)?;
         let mut error: Option<Retained<NSError>> = None;
         // SAFETY: both selectors take an NSError out-parameter and answer BOOL.
@@ -301,7 +301,9 @@ mod platform {
                 msg_send![&*service, unregisterAndReturnError: &mut error]
             }
         };
-        if done {
+        // Registering again while the user has yet to allow it may be refused;
+        // it is registered all the same.
+        if done || enabled && state(item) == LoginItemState::NeedsApproval {
             Ok(())
         } else {
             Err(LoginItemError::System(
