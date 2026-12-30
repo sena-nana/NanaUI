@@ -5,6 +5,7 @@
 //! from `winit` event types into those backend-neutral structures.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
@@ -103,11 +104,52 @@ pub(crate) struct WinitInputAdapter {
     pub pointer: PointerState,
     /// The running touchpad pinch's scale since it began.
     magnification: Option<f32>,
+    /// Physical key codes currently held down in this window, used to avoid
+    /// treating Win32 shared-VK sibling presses (e.g. `ControlLeft` then
+    /// `ControlRight`) as auto-repeats.
+    held_physical_keys: HashSet<String>,
     pub drag: DragTransferTracker<DataTransferId, AsyncRequestSerial>,
     pub data_drag: DataDragTracker<DataTransferId, AsyncRequestSerial>,
     pub data_drag_target: DataDragTarget,
     /// When a release still waiting for content is given up.
     pub drop_deadline: Option<Instant>,
+}
+
+/// Returns the sibling W3C physical code that shares a Win32 virtual key in
+/// `WM_KEYDOWN`/`WM_SYSKEYDOWN` (`VK_CONTROL`, `VK_SHIFT`, `VK_MENU`,
+/// `VK_RETURN`, and NumLock-off numpad/navigation keys).
+fn shared_vk_sibling(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "ControlLeft" => "ControlRight",
+        "ControlRight" => "ControlLeft",
+        "ShiftLeft" => "ShiftRight",
+        "ShiftRight" => "ShiftLeft",
+        "AltLeft" => "AltRight",
+        "AltRight" => "AltLeft",
+        "Enter" => "NumpadEnter",
+        "NumpadEnter" => "Enter",
+        "Numpad0" => "Insert",
+        "Insert" => "Numpad0",
+        "Numpad1" => "End",
+        "End" => "Numpad1",
+        "Numpad2" => "ArrowDown",
+        "ArrowDown" => "Numpad2",
+        "Numpad3" => "PageDown",
+        "PageDown" => "Numpad3",
+        "Numpad4" => "ArrowLeft",
+        "ArrowLeft" => "Numpad4",
+        "Numpad6" => "ArrowRight",
+        "ArrowRight" => "Numpad6",
+        "Numpad7" => "Home",
+        "Home" => "Numpad7",
+        "Numpad8" => "ArrowUp",
+        "ArrowUp" => "Numpad8",
+        "Numpad9" => "PageUp",
+        "PageUp" => "Numpad9",
+        "NumpadDecimal" => "Delete",
+        "Delete" => "NumpadDecimal",
+        _ => return None,
+    })
 }
 
 impl WinitInputAdapter {
@@ -133,6 +175,38 @@ impl WinitInputAdapter {
 
     pub(crate) fn clear_pointers(&mut self) {
         self.pointer.clear_buttons();
+    }
+
+    pub(crate) fn clear_keys(&mut self) {
+        self.held_physical_keys.clear();
+    }
+
+    pub(crate) fn observe_synthetic_key_press(&mut self, key: &WinitPhysicalKey) {
+        let code = platform_physical_key(key);
+        if code != "Unidentified" {
+            self.held_physical_keys.insert(code.into_owned());
+        }
+    }
+
+    fn normalize_key_repeat(&mut self, physical: &str, pressed: bool, raw_repeat: bool) -> bool {
+        if !pressed {
+            if physical != "Unidentified" {
+                self.held_physical_keys.remove(physical);
+            }
+            return false;
+        }
+        if physical == "Unidentified" {
+            return raw_repeat;
+        }
+        if !self.held_physical_keys.insert(physical.to_owned()) {
+            return true;
+        }
+        if raw_repeat {
+            !shared_vk_sibling(physical)
+                .is_some_and(|sibling| self.held_physical_keys.contains(sibling))
+        } else {
+            false
+        }
     }
 
     pub(crate) fn cancel_mouse(&mut self, screen_origin: Option<ScreenSpace>) -> PointerInput {
@@ -382,20 +456,25 @@ impl WinitInputAdapter {
                 event,
                 is_synthetic: true,
                 ..
-            } if event.state == ElementState::Pressed => return None,
+            } if event.state == ElementState::Pressed => {
+                self.observe_synthetic_key_press(&event.physical_key);
+                return None;
+            }
             WinitWindowEvent::KeyboardInput {
                 device_id, event, ..
             } => {
                 let pressed = event.state == ElementState::Pressed;
+                let physical = platform_physical_key(&event.physical_key);
+                let repeat = self.normalize_key_repeat(&physical, pressed, event.repeat);
                 let key = KeyInput {
-                    physical: PhysicalKey(platform_physical_key(&event.physical_key)),
+                    physical: PhysicalKey(physical),
                     logical: LogicalKey(platform_input_key(&event.logical_key)),
                     state: if pressed {
                         KeyState::Pressed
                     } else {
                         KeyState::Released
                     },
-                    repeat: event.repeat,
+                    repeat,
                     modifiers,
                 };
                 let text = event
@@ -1617,5 +1696,165 @@ mod tests {
             panic!("expected pointer");
         };
         assert_eq!(pressure, 0.5);
+    }
+
+    #[test]
+    fn shared_vk_sibling_press_with_raw_repeat_is_not_reported_as_repeat() {
+        let key_event = |code: winit::keyboard::KeyCode,
+                         state: ElementState,
+                         repeat: bool,
+                         is_synthetic: bool| {
+            WinitWindowEvent::KeyboardInput {
+                device_id: None,
+                event: winit::event::KeyEvent {
+                    physical_key: WinitPhysicalKey::Code(code),
+                    logical_key: Key::Named(NamedKey::Control),
+                    text: None,
+                    location: winit::keyboard::KeyLocation::Standard,
+                    state,
+                    repeat,
+                    text_with_all_modifiers: None,
+                    key_without_modifiers: Key::Named(NamedKey::Control),
+                },
+                is_synthetic,
+            }
+        };
+        let is_repeat = |payload: Option<InputPayload>| match payload {
+            Some(InputPayload::Key(key)) => key.repeat,
+            other => panic!("expected key payload, got {other:?}"),
+        };
+
+        let mut adapter = WinitInputAdapter::default();
+        assert!(!is_repeat(map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::ControlLeft,
+                ElementState::Pressed,
+                false,
+                false
+            ),
+            1.0,
+            None,
+        )));
+        // Win32 reports KF_REPEAT for ControlRight while ControlLeft is down because both share VK_CONTROL.
+        assert!(!is_repeat(map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::ControlRight,
+                ElementState::Pressed,
+                true,
+                false
+            ),
+            1.0,
+            None,
+        )));
+        // Actual auto-repeat of ControlRight while already held still reports repeat = true.
+        assert!(is_repeat(map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::ControlRight,
+                ElementState::Pressed,
+                true,
+                false
+            ),
+            1.0,
+            None,
+        )));
+        // Releasing and pressing ControlRight again is a fresh press.
+        map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::ControlRight,
+                ElementState::Released,
+                false,
+                false,
+            ),
+            1.0,
+            None,
+        );
+        assert!(!is_repeat(map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::ControlRight,
+                ElementState::Pressed,
+                true,
+                false
+            ),
+            1.0,
+            None,
+        )));
+
+        // Same for ShiftLeft/ShiftRight, AltLeft/AltRight, and Enter/NumpadEnter.
+        for (first, second) in [
+            (
+                winit::keyboard::KeyCode::ShiftLeft,
+                winit::keyboard::KeyCode::ShiftRight,
+            ),
+            (
+                winit::keyboard::KeyCode::AltLeft,
+                winit::keyboard::KeyCode::AltRight,
+            ),
+            (
+                winit::keyboard::KeyCode::Enter,
+                winit::keyboard::KeyCode::NumpadEnter,
+            ),
+        ] {
+            adapter.clear_keys();
+            assert!(!is_repeat(map_input(
+                &mut adapter,
+                &key_event(first, ElementState::Pressed, false, false),
+                1.0,
+                None,
+            )));
+            assert!(!is_repeat(map_input(
+                &mut adapter,
+                &key_event(second, ElementState::Pressed, true, false),
+                1.0,
+                None,
+            )));
+        }
+
+        // Synthetic focus-gain press of ControlLeft is not delivered, yet primes sibling detection.
+        adapter.clear_keys();
+        assert!(
+            map_input(
+                &mut adapter,
+                &key_event(
+                    winit::keyboard::KeyCode::ControlLeft,
+                    ElementState::Pressed,
+                    false,
+                    true
+                ),
+                1.0,
+                None,
+            )
+            .is_none()
+        );
+        assert!(!is_repeat(map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::ControlRight,
+                ElementState::Pressed,
+                true,
+                false
+            ),
+            1.0,
+            None,
+        )));
+
+        // An un-held non-sibling key arriving with repeat = true (e.g. held before focus without
+        // synthetic press) preserves repeat = true, and clear_keys drops held state on blur.
+        adapter.clear_keys();
+        assert!(is_repeat(map_input(
+            &mut adapter,
+            &key_event(
+                winit::keyboard::KeyCode::KeyA,
+                ElementState::Pressed,
+                true,
+                false
+            ),
+            1.0,
+            None,
+        )));
     }
 }

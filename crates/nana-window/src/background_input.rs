@@ -497,7 +497,12 @@ pub fn win32_vk_to_physical_key(vk: u16, scan_code: u16, extended: bool) -> Opti
                 "ShiftLeft"
             }
         }
-        VK_LCONTROL => "ControlLeft",
+        VK_LCONTROL => {
+            if scan_code == 0x21D {
+                return None;
+            }
+            "ControlLeft"
+        }
         VK_RCONTROL => "ControlRight",
         VK_CONTROL => {
             if extended {
@@ -517,16 +522,83 @@ pub fn win32_vk_to_physical_key(vk: u16, scan_code: u16, extended: bool) -> Opti
         }
         VK_LWIN => "MetaLeft",
         VK_RWIN => "MetaRight",
-        VK_UP => "ArrowUp",
-        VK_DOWN => "ArrowDown",
-        VK_LEFT => "ArrowLeft",
-        VK_RIGHT => "ArrowRight",
-        VK_HOME => "Home",
-        VK_END => "End",
-        VK_PRIOR => "PageUp",
-        VK_NEXT => "PageDown",
-        VK_INSERT => "Insert",
-        VK_DELETE => "Delete",
+        VK_UP => {
+            if extended {
+                "ArrowUp"
+            } else {
+                "Numpad8"
+            }
+        }
+        VK_DOWN => {
+            if extended {
+                "ArrowDown"
+            } else {
+                "Numpad2"
+            }
+        }
+        VK_LEFT => {
+            if extended {
+                "ArrowLeft"
+            } else {
+                "Numpad4"
+            }
+        }
+        VK_RIGHT => {
+            if extended {
+                "ArrowRight"
+            } else {
+                "Numpad6"
+            }
+        }
+        VK_HOME => {
+            if extended {
+                "Home"
+            } else {
+                "Numpad7"
+            }
+        }
+        VK_END => {
+            if extended {
+                "End"
+            } else {
+                "Numpad1"
+            }
+        }
+        VK_PRIOR => {
+            if extended {
+                "PageUp"
+            } else {
+                "Numpad9"
+            }
+        }
+        VK_NEXT => {
+            if extended {
+                "PageDown"
+            } else {
+                "Numpad3"
+            }
+        }
+        VK_INSERT => {
+            if extended {
+                "Insert"
+            } else {
+                "Numpad0"
+            }
+        }
+        VK_DELETE => {
+            if extended {
+                "Delete"
+            } else {
+                "NumpadDecimal"
+            }
+        }
+        VK_CLEAR => {
+            if !extended {
+                "Numpad5"
+            } else {
+                return None;
+            }
+        }
         VK_NUMPAD0 => "Numpad0",
         VK_NUMPAD1 => "Numpad1",
         VK_NUMPAD2 => "Numpad2",
@@ -543,11 +615,16 @@ pub fn win32_vk_to_physical_key(vk: u16, scan_code: u16, extended: bool) -> Opti
         VK_DIVIDE => "NumpadDivide",
         VK_DECIMAL => "NumpadDecimal",
         VK_NUMLOCK => "NumLock",
+        VK_SCROLL => "ScrollLock",
+        VK_PAUSE => "Pause",
+        VK_SNAPSHOT => "PrintScreen",
+        VK_APPS => "ContextMenu",
         VK_OEM_MINUS => "Minus",
         VK_OEM_PLUS => "Equal",
         VK_OEM_4 => "BracketLeft",
         VK_OEM_6 => "BracketRight",
         VK_OEM_5 => "Backslash",
+        VK_OEM_102 => "IntlBackslash",
         VK_OEM_1 => "Semicolon",
         VK_OEM_7 => "Quote",
         VK_OEM_3 => "Backquote",
@@ -556,6 +633,89 @@ pub fn win32_vk_to_physical_key(vk: u16, scan_code: u16, extended: bool) -> Opti
         VK_OEM_2 => "Slash",
         _ => return None,
     })
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::win32_vk_to_physical_key;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+    #[test]
+    fn win32_vk_mapping_distinguishes_sided_modifiers_and_numpad_nav_keys() {
+        assert_eq!(
+            win32_vk_to_physical_key(VK_LCONTROL.0, 0x1D, false),
+            Some("ControlLeft")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_RCONTROL.0, 0x1D, true),
+            Some("ControlRight")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_CONTROL.0, 0x1D, false),
+            Some("ControlLeft")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_CONTROL.0, 0x1D, true),
+            Some("ControlRight")
+        );
+        // Synthetic AltGr left-Ctrl prefix uses scan code 0x21D and is ignored.
+        assert_eq!(win32_vk_to_physical_key(VK_LCONTROL.0, 0x21D, false), None);
+
+        assert_eq!(
+            win32_vk_to_physical_key(VK_LSHIFT.0, 0x2A, false),
+            Some("ShiftLeft")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_RSHIFT.0, 0x36, false),
+            Some("ShiftRight")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_LMENU.0, 0x38, false),
+            Some("AltLeft")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_RMENU.0, 0x38, true),
+            Some("AltRight")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_LWIN.0, 0x5B, true),
+            Some("MetaLeft")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_RWIN.0, 0x5C, true),
+            Some("MetaRight")
+        );
+
+        assert_eq!(
+            win32_vk_to_physical_key(VK_RETURN.0, 0x1C, false),
+            Some("Enter")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_RETURN.0, 0x1C, true),
+            Some("NumpadEnter")
+        );
+
+        assert_eq!(
+            win32_vk_to_physical_key(VK_UP.0, 0x48, true),
+            Some("ArrowUp")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_UP.0, 0x48, false),
+            Some("Numpad8")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_INSERT.0, 0x52, true),
+            Some("Insert")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_INSERT.0, 0x52, false),
+            Some("Numpad0")
+        );
+        assert_eq!(
+            win32_vk_to_physical_key(VK_CLEAR.0, 0x4C, false),
+            Some("Numpad5")
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
