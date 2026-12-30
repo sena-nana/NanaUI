@@ -19,7 +19,7 @@ flowchart LR
 
 ## Basic usage
 
-The control builds these buttons itself and reuses them. Changing month only changes the dates on the buttons: nothing is rebuilt and the focus stays where it is.
+The control builds these buttons itself and reuses them. Changing month only changes the dates on the buttons: nothing is rebuilt. The focus stays on a month arrow you use; a focused day that cannot be chosen after the change loses it.
 
 `DatePicker::new(cursor)` shows the month `cursor` falls in.
 

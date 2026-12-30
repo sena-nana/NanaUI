@@ -229,7 +229,7 @@ impl ComponentView for DatePicker {
 impl DatePicker {
     /// Builds (or refreshes) the header and day buttons of a [`DatePicker`].
     ///
-    /// Runs by itself after each write to an assembled picker. Day buttons
+    /// Runs by itself after each write that changes the picker. Day buttons
     /// are reused across months: they show, and report when pressed, the days
     /// of the month on screen. Returns whether it created the children.
     pub fn assemble(
