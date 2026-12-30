@@ -608,7 +608,7 @@ impl UiWorld {
         candidates: &mut Vec<StableNodeId>,
     ) -> Option<(&HitIndex, bool)> {
         candidates.clear();
-        let forest = self.hit_index.hit_test_index.get(&document)?;
+        let forest = self.hit_index_of(document)?;
         let mut ranked = if self.has_compositor_transform_overlay_for(document) {
             self.visit_presentation_roots(forest, x, y, tips, &mut |id| {
                 candidates.push(id);
@@ -691,7 +691,7 @@ impl UiWorld {
     /// gets a press, a wheel, a drag or the cursor is [`Self::hit_test`]'s
     /// to say. A document where no such box has text to tell is not searched.
     pub(crate) fn tip_test(&self, document: DocumentId, x: f32, y: f32) -> Option<StableNodeId> {
-        let index = self.hit_index.hit_test_index.get(&document)?;
+        let index = self.hit_index_of(document)?;
         if !index
             .tips
             .any_told(self.layout_generation(), |id| !self.tip_text(id).is_empty())
@@ -711,18 +711,14 @@ impl UiWorld {
         tips: bool,
     ) -> Option<StableNodeId> {
         if self.motion.closing_surfaces_count != 0
-            || self
-                .hit_index
-                .hit_test_index
-                .get(&document)
-                .is_some_and(|index| {
-                    index.viewport_hit_at(x, y) || self.select_menu_at(index, document, x, y)
-                })
+            || self.hit_index_of(document).is_some_and(|index| {
+                index.viewport_hit_at(x, y) || self.select_menu_at(index, document, x, y)
+            })
             || self.hanging_surfaces_at(document, x, y).next().is_some()
         {
             return self.topmost_candidate(document, x, y, tips);
         }
-        let forest = self.hit_index.hit_test_index.get(&document)?;
+        let forest = self.hit_index_of(document)?;
         let mut found = None;
         let misplaced = if self.has_compositor_transform_overlay_for(document) {
             // That walk does not look for misplaced boxes.
@@ -758,7 +754,7 @@ impl UiWorld {
         x: f32,
         y: f32,
     ) -> Option<StableNodeId> {
-        let index = self.hit_index.hit_test_index.get(&document)?;
+        let index = self.hit_index_of(document)?;
         let mut facts = PaintFactsMemo::default();
         let mut key_of = |id| {
             let mut key = HitPaintKey::default();
@@ -891,7 +887,7 @@ impl UiWorld {
         if self.scroll.containers.is_empty() {
             return None;
         }
-        let index = self.hit_index.hit_test_index.get(&document)?;
+        let index = self.hit_index_of(document)?;
         let mut hit_key: Option<HitPaintKey> = None;
         let mut candidate_key = HitPaintKey::default();
         let mut facts = PaintFactsMemo::default();

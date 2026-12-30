@@ -238,3 +238,31 @@ fn node_zones_follow_scrolling_and_leave_with_the_clip() {
         "a row scrolled away keeps its zone"
     );
 }
+
+#[test]
+fn a_layout_outside_a_frame_builds_the_hit_index_when_a_point_is_asked_about() {
+    let List {
+        mut cx,
+        scroller,
+        rows,
+        ..
+    } = list();
+    let built = |cx: &AppContext| cx.world().holds_hit_index(document());
+    assert!(!built(&cx), "nobody asked yet");
+    assert_eq!(target_at(&cx, 10.0, 10.0), Some(rows[0].stable_id()));
+    assert!(built(&cx));
+
+    // A change needs no rebuild by hand.
+    let mut queue = MutationQueue::new();
+    queue.set_scroll_offset(scroller.stable_id(), ScrollOffset { x: 0.0, y: 60.0 });
+    cx.commit_mutations(queue).unwrap();
+    assert!(!built(&cx));
+    assert_eq!(target_at(&cx, 10.0, 10.0), Some(rows[1].stable_id()));
+
+    // An index the caller builds is kept, and the scroll it already holds is
+    // not applied to it twice.
+    layout(&mut cx);
+    cx.rebuild_hit_test(document());
+    assert!(built(&cx));
+    assert_eq!(target_at(&cx, 10.0, 10.0), Some(rows[1].stable_id()));
+}

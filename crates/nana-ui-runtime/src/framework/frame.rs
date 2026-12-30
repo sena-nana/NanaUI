@@ -232,37 +232,44 @@ impl AppContext {
     /// frame driver (tests, tools, a first layout) and counts as a
     /// `layout_full_invocations`, not as a `layout_full_document_fallbacks`.
     ///
-    /// It rebuilds the document's hit index too, so pointers and drops find
-    /// what it laid out. A change made after it reaches neither until the next
-    /// layout, or [`Self::rebuild_hit_test`] for one that needs no layout.
+    /// Pointers and drops find what it laid out: the first question about a
+    /// point builds the document's hit index, and builds it again after a
+    /// change. A caller that dispatches a lot of input between layouts calls
+    /// [`Self::rebuild_hit_test`] once to hold an index of its own to patch.
     pub fn layout_document(
         &mut self,
         document: DocumentId,
         viewport: crate::LayoutViewport,
     ) -> Result<crate::CommitReport, FrameworkError> {
         let report = self.layout_document_impl(document, viewport, &[], true)?;
-        self.rebuild_hit_test(document);
+        self.world.build_hit_test_on_demand(document);
         Ok(report)
     }
 
     /// Incremental layout driven by typed invalidation seeds. Clean subtrees
     /// reuse the retained cache, so the cost scales with the dependency
     /// frontier rather than the document. [`Self::take_last_layout_scope`]
-    /// reports the recomputed set for scoped text re-shaping.
+    /// reports the recomputed set for scoped text re-shaping. A document with
+    /// no hit index yet has it built when a point is asked about, as after
+    /// [`Self::layout_document`]; one held already is the caller's to patch.
     pub fn layout_document_with_frontier(
         &mut self,
         document: DocumentId,
         viewport: crate::LayoutViewport,
         seeds: &[crate::LayoutFrontierSeed],
     ) -> Result<crate::CommitReport, FrameworkError> {
-        self.layout_document_impl_with_seeds(document, viewport, &[], false, Some(seeds))
+        let report =
+            self.layout_document_impl_with_seeds(document, viewport, &[], false, Some(seeds))?;
+        self.world.offer_hit_test_on_demand(document);
+        Ok(report)
     }
 
     /// Relayout after a viewport change, with `seeds` the frame drained for
     /// its other edits. The roots lay out again against the new viewport,
     /// and of their descendants only the boxes that consume the axis it
     /// moved on, and the `position: fixed` / `vw` / `vh` boxes that resolve
-    /// against it; unchanged subtrees keep the retained cache.
+    /// against it; unchanged subtrees keep the retained cache. The hit index
+    /// is as [`Self::layout_document_with_frontier`] leaves it.
     pub fn layout_document_for_viewport(
         &mut self,
         document: DocumentId,
@@ -279,7 +286,10 @@ impl AppContext {
         };
         typed.extend_from_slice(seeds);
         let dirty = typed.iter().map(|seed| seed.node).collect::<Vec<_>>();
-        self.layout_document_impl_with_seeds(document, viewport, &dirty, false, Some(&typed))
+        let report =
+            self.layout_document_impl_with_seeds(document, viewport, &dirty, false, Some(&typed))?;
+        self.world.offer_hit_test_on_demand(document);
+        Ok(report)
     }
 
     /// Nodes recomputed by the most recent layout pass; drains on read.

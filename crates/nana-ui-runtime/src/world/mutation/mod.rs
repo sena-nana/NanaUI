@@ -57,6 +57,7 @@ impl UiWorld {
         if queue.is_empty() && placements.is_empty() && origin_runs.is_empty() {
             return Ok(report);
         }
+        self.drop_hit_indexes_built_on_demand();
         let mut validated = Ok(());
         // The whole writeback batch is checked before any of it lands: every
         // placement and origin run must name live nodes with legal boxes,

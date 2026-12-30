@@ -64,7 +64,7 @@ pub use theme_inspect::{
 };
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
     fmt,
     mem::size_of,

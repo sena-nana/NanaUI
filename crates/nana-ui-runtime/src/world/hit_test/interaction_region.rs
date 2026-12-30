@@ -298,7 +298,7 @@ fn build_snapshot(
         };
     }
 
-    let index = world.hit_index.hit_test_index.get(&document);
+    let index = world.hit_index_of(document);
     let mut above_resize = Vec::new();
     let mut below_resize = Vec::new();
     let mut source_rect_count = 0usize;
@@ -552,7 +552,7 @@ impl UiWorld {
     /// and by the window. `None` when nothing of it shows.
     pub(crate) fn node_visible_bounds(&self, id: StableNodeId) -> Option<LayoutBox> {
         let document = self.document_of(id)?;
-        let index = self.hit_index.hit_test_index.get(&document)?;
+        let index = self.hit_index_of(document)?;
         let viewport = self.document_viewport_of(id)?;
         let shown = projected_entry_window_rect(
             self,

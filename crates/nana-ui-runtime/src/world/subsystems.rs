@@ -361,6 +361,10 @@ impl Default for WorldText {
 #[derive(Default)]
 pub(in crate::world) struct WorldHitIndex {
     pub(in crate::world) hit_test_index: HashMap<DocumentId, HitIndex, BuildIdHasher>,
+    /// Documents laid out outside a frame, whose index the first question
+    /// about a point builds ([`UiWorld::hit_index_of`]). A document is in
+    /// this or in `hit_test_index`, never in both: only the latter is patched.
+    pub(in crate::world) on_demand: HashMap<DocumentId, OnceCell<HitIndex>, BuildIdHasher>,
     pub(in crate::world) non_scroll_hit_dirty: HashSet<StableNodeId, BuildIdHasher>,
     pub(in crate::world) pointer_events_memo: RefCell<Option<NodeMap<PointerEventsSpec>>>,
     pub(in crate::world) hit_test_queries: Cell<u64>,

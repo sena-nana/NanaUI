@@ -40,6 +40,7 @@ impl UiWorld {
         delta: [f32; 2],
     ) {
         let Some(index) = self.hit_index.hit_test_index.get_mut(&document) else {
+            self.drop_hit_indexes_built_on_demand();
             return;
         };
         index.origin_runs.clear();

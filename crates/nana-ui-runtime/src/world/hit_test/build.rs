@@ -790,21 +790,9 @@ impl UiWorld {
     /// or layout work. Pointer dispatch walks that tree in z/order with clip
     /// early-out instead of flattening and sorting every query.
     pub fn rebuild_hit_test(&mut self, document: DocumentId) {
-        let roots = self.document_roots(document);
-        let seeds = roots
-            .iter()
-            .copied()
-            .map(|id| (id, IDENTITY_AFFINE, None))
-            .collect::<Vec<_>>();
-        let entries = self.build_hit_entries(seeds);
-        let viewport_roots = entries
-            .iter()
-            .filter(|node| node.parent.is_none() && self.parent_id(node.entry.id).is_some())
-            .map(|node| node.entry.id)
-            .collect();
-        self.record_hit_test_nodes_built(entries.len());
-        let mut index = HitIndex::from_entries(entries);
-        index.viewport_roots = viewport_roots;
+        self.hit_index.on_demand.remove(&document);
+        let index = self.build_hit_index(document);
+        self.record_hit_test_nodes_built(index.entries.len());
         self.hit_index.hit_test_index.insert(document, index);
         self.hit_index.region_epoch = self.hit_index.region_epoch.wrapping_add(1);
         // Every entry of the document is built from current geometry.
@@ -820,6 +808,72 @@ impl UiWorld {
         }
         #[cfg(debug_assertions)]
         self.audit_hit_eligibility("rebuild");
+    }
+
+    /// Drop `document`'s index after a layout outside a frame, and build it
+    /// again when a point is asked about. A caller that never asks (a
+    /// measurement, a test of boxes) neither pays for the index nor holds it.
+    pub(crate) fn build_hit_test_on_demand(&mut self, document: DocumentId) {
+        self.hit_index.hit_test_index.remove(&document);
+        self.hit_index
+            .on_demand
+            .insert(document, OnceCell::default());
+        self.hit_index.region_epoch = self.hit_index.region_epoch.wrapping_add(1);
+    }
+
+    /// After an incremental layout, whose caller patches the index it holds:
+    /// one that never built any has it built when a point is asked about.
+    pub(crate) fn offer_hit_test_on_demand(&mut self, document: DocumentId) {
+        if !self.hit_index.hit_test_index.contains_key(&document) {
+            self.hit_index.on_demand.entry(document).or_default();
+        }
+    }
+
+    /// The index to ask about a point of `document`, `None` before its first
+    /// layout or frame.
+    pub(in crate::world) fn hit_index_of(&self, document: DocumentId) -> Option<&HitIndex> {
+        if let Some(index) = self.hit_index.hit_test_index.get(&document) {
+            return Some(index);
+        }
+        let cell = self.hit_index.on_demand.get(&document)?;
+        Some(cell.get_or_init(|| self.build_hit_index(document)))
+    }
+
+    /// Indexes built on demand are not patched: whatever a commit or a scroll
+    /// changes, the next question builds them from it.
+    pub(in crate::world) fn drop_hit_indexes_built_on_demand(&mut self) {
+        for cell in self.hit_index.on_demand.values_mut() {
+            cell.take();
+        }
+    }
+
+    /// Whether an index of `document` is in memory.
+    #[cfg(test)]
+    pub(crate) fn holds_hit_index(&self, document: DocumentId) -> bool {
+        self.hit_index.hit_test_index.contains_key(&document)
+            || self
+                .hit_index
+                .on_demand
+                .get(&document)
+                .is_some_and(|cell| cell.get().is_some())
+    }
+
+    fn build_hit_index(&self, document: DocumentId) -> HitIndex {
+        let roots = self.document_roots(document);
+        let seeds = roots
+            .iter()
+            .copied()
+            .map(|id| (id, IDENTITY_AFFINE, None))
+            .collect::<Vec<_>>();
+        let entries = self.build_hit_entries(seeds);
+        let viewport_roots = entries
+            .iter()
+            .filter(|node| node.parent.is_none() && self.parent_id(node.entry.id).is_some())
+            .map(|node| node.entry.id)
+            .collect();
+        let mut index = HitIndex::from_entries(entries);
+        index.viewport_roots = viewport_roots;
+        index
     }
 }
 
