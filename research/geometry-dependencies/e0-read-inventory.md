@@ -11,7 +11,7 @@
 - 原模型的 8 个单元（Local、Frame、Style、Visual、Children、Scroll、Overlay、Viewport）装不下现有读取。需要补 7 个单元，并把 Children 扩成 Tree、去掉 Overlay（第 2 节）。
 - 只补单元还不够：有 5 类读取改变的是命题本身（第 4 节）。其中两类会让 T1、T3 按原文不成立，必须先改。
 - 修正后，`check_reads.py` 收集到的读取全部有归属。它是近似检查，盲区见第 6 节，因此这个结论的依据是「脚本 + 人工通读」，不是证明。
-- 清点中找到一处真实漏标：`ListItem`（第 5 节）。
+- 清点中找到一处真实漏标：`ListItem`（第 5 节），已修复。
 
 ## 2. 单元表
 
@@ -139,13 +139,18 @@
 | 模态框 `overlay_surfaces.rs:2195` | `title_content` 盒 | 无直接声明，经 `Published` 的 Header part 标脏 | 实测会标脏 |
 | 列表行、状态行的 parts `list_item.rs:408`、`feedback.rs:1902` | 槽位盒 | 经 `Published` | 按代码判断有，未实测 |
 | 空状态 `feedback.rs:1219` | `action` 盒 | 无 | 没找到绘制使用它的地方，未实测 |
-| **列表行 `list_item.rs:474`** | **`content` 槽位盒** | **无** | **漏标，已复现** |
+| **列表行 `list_item.rs:474`** | **`content` 槽位盒** | **无** | **漏标，已复现并修复** |
 
 **`ListItem` 漏标。** 行高固定为 40、带 `content` 槽位时，把槽位高度从 20 改成 30：槽位盒变了，行的 `widget_paint` 也变了，但行没有进 `render_extraction`。
 
 - 现有守卫 `check_records_kept_unmarked` 在这个场景下会断言失败（字段 `widget_paint`）；之前没有测试走到这里。所以它**不能**算作「检查器抓到、守卫抓不到」的 E2 证据。
-- 影响：带 `content` 槽位的行自己没有文字，过期的字段是那段文字的位置，目前没有看到可见后果。没有做渲染对比。
-- 本次没有修。修法是给 `ListItemVisual` 加 `paint_depends_on_child`，或在行没有文字时不输出这一项。
+- 影响是看得见的：行下的图标按这个文字盒对齐。槽位顶端对齐时，图标停在旧位置，差 5px；槽位居中时中心不变，所以不显现。本清单最初写「没有看到可见后果」，那是错的。
+- 漏标有**两层**，只修一层图标仍然不动：
+  1. Runtime：行没有标脏。已补 `ListItemVisual::paint_depends_on_child`。
+  2. Scene：行的记录换了，读它文字盒的子图标没有重建。这一层与列表行无关，凡是文字盒、字号或行高变了而图标没有重新提取的父节点都会遇到。已改为比较 `AdjacentText`，读取与判定用同一个函数。
+- 回归测试：`scene_contracts` 的 `a_rows_icon_follows_the_content_slot_it_stands_beside`，与冷启动的场景比较。
+
+第二层在本清单之外：`UiScene` 自己也保留结果，也跨节点读取，是又一个同类消费者。E0 没有清点它的读取。
 
 它说明 C1 的价值在于：不需要有人先想到这个场景，光比对读取和声明就能指出来。
 

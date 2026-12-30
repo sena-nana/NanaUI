@@ -1,10 +1,12 @@
 //! A list row's note and a select option's hint reach the scene as their own
-//! text, beside the label they go with.
+//! text, beside the label they go with, and a row's icon lines up with that
+//! label's box.
 
 use nana_ui::RuntimeDocument;
-use nana_ui_core::ControlSize;
+use nana_ui_core::{AlignSpec, ControlSize, LengthSpec};
 use nana_ui_runtime::{
-    DocumentId, Entity, LayoutViewport, ListItem, Select, SelectOption, StableNodeId, Stack,
+    DocumentId, Entity, IconVisual, LayoutViewport, ListItem, ListItemSlots, MutationQueue, Select,
+    SelectOption, StableNodeId, Stack,
 };
 use nana_ui_scene::ScenePrimitiveKind;
 
@@ -179,4 +181,85 @@ fn option_rows_refuse_spans_they_cannot_shape() {
     use nana_ui_core::{RichSpanStyle, RichText};
     let _ = SelectOption::new("big", "Big")
         .content(RichText::new("Big").with_span(0..3, RichSpanStyle::new().size(20.0)));
+}
+
+/// A row 40px tall with an icon before a content slot `height` tall.
+fn row_beside_content(height: f32) -> (RuntimeDocument, Entity<Stack>, StableNodeId, StableNodeId) {
+    let mut document = RuntimeDocument::new(DocumentId::new(1).unwrap());
+    let mut row = ListItem::new("Document");
+    row.style.layout_mut().width = Some(LengthSpec::Px(300.0));
+    row.style.layout_mut().height = Some(LengthSpec::Px(40.0));
+    let row = mount(&mut document, row);
+    let id = document.document();
+    let context = document.context_mut();
+    let icon = context
+        .create_detached_component(
+            id,
+            Stack::row(0.0)
+                .width(LengthSpec::Px(16.0))
+                .height(LengthSpec::Px(16.0)),
+        )
+        .unwrap()
+        .stable_id();
+    let mut content = Stack::row(0.0)
+        .width(LengthSpec::Px(100.0))
+        .height(LengthSpec::Px(height));
+    // Centred, a taller slot would keep the line the icon stands on.
+    content.layout_mut().align_self = Some(AlignSpec::Start);
+    let content = context.create_detached_component(id, content).unwrap();
+    context
+        .set_list_item_slots(
+            row,
+            ListItemSlots {
+                leading: Some(icon),
+                content: Some(content.stable_id()),
+                trailing: None,
+            },
+        )
+        .unwrap();
+    let mut queue = MutationQueue::new();
+    queue.set_widget_visual(
+        icon,
+        Some(IconVisual {
+            icon: nana_ui::icons::Icons::Add,
+            size: 16.0,
+            tooltip: None,
+        }),
+    );
+    context.commit_mutations(queue).unwrap();
+    flush(&mut document);
+    (document, content, row.stable_id(), icon)
+}
+
+/// Where the scene paints the icon of `node`.
+fn icon_y(document: &RuntimeDocument, node: StableNodeId) -> f32 {
+    let scene = document.scene();
+    let icon = scene
+        .primitives()
+        .find(|primitive| {
+            primitive.node == node && matches!(primitive.kind, ScenePrimitiveKind::Icon { .. })
+        })
+        .expect("the icon is painted");
+    scene.primitive_layout_bounds(icon).y
+}
+
+/// A row's icon goes by the box of the row's content slot, so a slot that
+/// alone changes its height, in a row that keeps its own, moves the icon.
+#[test]
+fn a_rows_icon_follows_the_content_slot_it_stands_beside() {
+    let (mut document, content, row, icon) = row_beside_content(20.0);
+    let before = icon_y(&document, icon);
+    let row_box = document.context().world().layout_box(row);
+    document
+        .context_mut()
+        .update_component(content, |stack, _| {
+            stack.layout_mut().height = Some(LengthSpec::Px(30.0));
+        })
+        .unwrap();
+    flush(&mut document);
+    assert_eq!(document.context().world().layout_box(row), row_box);
+
+    let (cold, _, _, cold_icon) = row_beside_content(30.0);
+    assert_ne!(icon_y(&cold, cold_icon), before, "the slot's box counts");
+    assert_eq!(icon_y(&document, icon), icon_y(&cold, cold_icon));
 }

@@ -335,6 +335,12 @@ impl crate::WidgetVisual for ListItemVisual {
         Self::lone_trailing_slots(self)
     }
 
+    /// The label's box, which the row's icons line up with, is the content
+    /// slot's; see `paint`.
+    fn paint_depends_on_child(&self, child: StableNodeId) -> bool {
+        self.content == Some(child)
+    }
+
     fn theme_dependency_mask(&self) -> nana_ui_core::ThemeDependencyMask {
         nana_ui_core::ThemeDependencyMask::COLOR_ANY
             .union(nana_ui_core::ThemeDependencyMask::METRICS)

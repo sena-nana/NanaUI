@@ -18,7 +18,7 @@ use nana_ui_scene_ir::{
     ComponentElevation, ExtractedCompositor, ExtractedLayout, ExtractedMove, ExtractedNode,
     LayoutBox, LayoutFrame, NodeKind, PaintPhase, SceneReuseOverlay, ScrollOffset, StableNodeId,
     StickyEdgesSpec, VisualParent, VisualRole, WidgetFloatingOverlay, WidgetModalFrame,
-    forms_stacking_context,
+    WidgetPaintOp, forms_stacking_context,
 };
 
 use super::geometry::AffineTransform;
@@ -56,6 +56,8 @@ impl NodeMetaFlags {
     pub(super) const ATOMIC_INLINE: Self = Self(1 << 25);
     pub(super) const BOX_VISIBLE: Self = Self(1 << 26);
     pub(super) const CUSTOM_PAINT_DEFAULT_OVER_CHILDREN: Self = Self(1 << 27);
+    /// It paints an icon that lines up with the text beside it.
+    pub(super) const ALIGNS_TO_TEXT: Self = Self(1 << 28);
 
     #[inline]
     pub(super) const fn contains(self, other: Self) -> bool {
@@ -289,6 +291,11 @@ impl SceneNodeMeta {
                 .intersects(VisualRole::TITLE_TEXT.union(VisualRole::TEXT_HOST))
         });
         let role_text_host = widget_paint.is_some_and(|w| w.role.contains(VisualRole::TEXT_HOST));
+        let aligns_to_text = widget_paint.is_some_and(|w| {
+            w.ops.iter().any(|tagged| {
+                matches!(&tagged.op, WidgetPaintOp::Icon(icon) if icon.align_to_adjacent_text)
+            })
+        });
         let paints_custom_render = widget_paint.is_some_and(|w| w.paints_custom_render());
 
         let has_extended_color_style = node.style.paint_colors.has_extended_srgb()
@@ -343,6 +350,7 @@ impl SceneNodeMeta {
             role_title_or_text_host,
         );
         flags.set(NodeMetaFlags::ROLE_TEXT_HOST, role_text_host);
+        flags.set(NodeMetaFlags::ALIGNS_TO_TEXT, aligns_to_text);
         flags.set(
             NodeMetaFlags::TEXT_V_CENTER,
             matches!(

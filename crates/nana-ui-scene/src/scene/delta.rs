@@ -1,6 +1,7 @@
 //! Applying an extraction delta: removals, moves, rebases and re-extraction.
 
 use super::change::{self, ChangeSet, ChangeSet as C, reads};
+use super::component_text::AdjacentText;
 use super::*;
 
 /// The changes whose damage no pair of bounds read before and after says:
@@ -1143,6 +1144,16 @@ impl UiScene {
                 pass.kept_unpainted.push(node.id);
             }
             if let Some(old) = previous {
+                // An icon under a node with text is placed by that text, and
+                // is not extracted again with it.
+                if AdjacentText::of(old) != AdjacentText::of(&node) {
+                    pass.changed
+                        .extend(node.children.iter().copied().filter(|child| {
+                            self.nodes.get(child).is_some_and(|child| {
+                                child.flags.contains(NodeMetaFlags::ALIGNS_TO_TEXT)
+                            })
+                        }));
+                }
                 Arc::make_mut(&mut node).slot_count = old.slot_count;
             }
             let stands_elsewhere = previous.is_some_and(|old| old.layout != node.layout);

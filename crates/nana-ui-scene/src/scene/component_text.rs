@@ -70,6 +70,40 @@ pub(super) fn scene_text_spans(
     rich_fill_spans(content, node.rich_text.as_ref(), spans)
 }
 
+/// What an icon that lines up with a node's text reads of that node: the
+/// text's box in the node's record, and the line it stands on.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct AdjacentText {
+    y: f32,
+    height: f32,
+    font_size: f32,
+    line_height: Option<nana_ui_core::LineHeightSpec>,
+    centered: bool,
+}
+
+impl AdjacentText {
+    /// `None` for a node with no text an icon under it could line up with.
+    pub(super) fn of(host: &SceneNodeMeta) -> Option<Self> {
+        if !host.flags.contains(NodeMetaFlags::HAS_TEXT)
+            && !host.flags.contains(NodeMetaFlags::ROLE_TEXT_HOST)
+        {
+            return None;
+        }
+        let text_box = host
+            .widget_meta()
+            .filter(|w| w.role.contains(VisualRole::TEXT_HOST))
+            .and_then(|w| w.node_text_box)
+            .unwrap_or_else(|| UiScene::record_box(host));
+        Some(Self {
+            y: text_box.y,
+            height: text_box.height,
+            font_size: host.font_size,
+            line_height: host.line_height,
+            centered: host.flags.contains(NodeMetaFlags::TEXT_V_CENTER),
+        })
+    }
+}
+
 impl UiScene {
     /// Whether a `#text` child is part of its parent's text, which the
     /// parent paints: the child then paints nothing.
@@ -125,42 +159,35 @@ impl UiScene {
             node
         } else {
             match parent.as_deref() {
-                Some(parent)
-                    if parent.flags.contains(NodeMetaFlags::HAS_TEXT)
-                        || parent.flags.contains(NodeMetaFlags::ROLE_TEXT_HOST) =>
-                {
-                    parent
-                }
-                _ => return (geometric, PlacementRead::None),
+                Some(parent) => parent,
+                None => return (geometric, PlacementRead::None),
             }
         };
-        let mut text_box = host
-            .widget_meta()
-            .filter(|w| w.role.contains(VisualRole::TEXT_HOST))
-            .and_then(|w| w.node_text_box)
-            .unwrap_or_else(|| Self::record_box(host));
+        // A host whose text changes has the icons under it built again
+        // (`replace_records`), by this same reading of it.
+        let Some(mut text) = AdjacentText::of(host) else {
+            return (geometric, PlacementRead::None);
+        };
         let mut read = PlacementRead::None;
         if host.id != node.id {
             if node.layout_frame == LayoutFrame::Parent
                 && !record_on_page(host)
                 && !record_on_page(node)
             {
-                text_box.y -= node.effective_local_layout().y;
+                text.y -= node.effective_local_layout().y;
                 read = PlacementRead::Offset;
             } else {
-                text_box.y +=
-                    self.rebuild_paint_origin(host)[1] - self.rebuild_paint_origin(node)[1];
+                text.y += self.rebuild_paint_origin(host)[1] - self.rebuild_paint_origin(node)[1];
                 read = PlacementRead::Page;
             }
         }
-        let centered = host.flags.contains(NodeMetaFlags::TEXT_V_CENTER);
         (
             icon_y_on_text_glyph_center(
-                text_box.y,
-                text_box.height,
-                host.font_size,
-                host.line_height,
-                centered,
+                text.y,
+                text.height,
+                text.font_size,
+                text.line_height,
+                text.centered,
                 extent,
             ),
             read,
