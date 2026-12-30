@@ -7,7 +7,6 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 use windows::Win32::Foundation::{
     ERROR_TIMEOUT, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
@@ -17,13 +16,13 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, FindWindowExW, GetMessageW, GetWindowThreadProcessId,
-    HWND_MESSAGE, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassW, SMTO_NORMAL,
-    SendMessageTimeoutW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COPYDATA, WM_DESTROY,
-    WNDCLASSW,
+    HWND_MESSAGE, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SMTO_ERRORONEXIT, SendMessageTimeoutW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COPYDATA,
+    WM_DESTROY, WNDCLASSW,
 };
 use windows::core::PCWSTR;
 
-use super::{Handover, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
+use super::{ANSWER, Handover, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
 use crate::win32::wide;
 
 pub(super) const SUPPORTED: bool = true;
@@ -172,9 +171,8 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-/// Hand `message` to the running instance and wait until `deadline` for its
-/// answer.
-pub(super) fn forward(directory: &Path, message: &[u8], deadline: Instant) -> Handover {
+/// Hand `message` to the running instance and wait for its answer.
+pub(super) fn forward(directory: &Path, message: &[u8]) -> Handover {
     let class = wide(CLASS);
     let title = wide(&window_title(directory));
     let Ok(length) = u32::try_from(message.len()) else {
@@ -201,18 +199,16 @@ pub(super) fn forward(directory: &Path, message: &[u8], deadline: Instant) -> Ha
         let mut process = 0;
         GetWindowThreadProcessId(window, Some(&mut process));
         let _ = AllowSetForegroundWindow(process);
-        let remaining = deadline.saturating_duration_since(Instant::now());
         let mut answer = 0;
-        // Not SMTO_ABORTIFHUNG: an instance that stalls answers once it goes on.
+        // Not SMTO_ABORTIFHUNG: an instance that stalls answers once it goes
+        // on. One that ends instead fails at once, not with ERROR_TIMEOUT.
         let sent = SendMessageTimeoutW(
             window,
             WM_COPYDATA,
             WPARAM(0),
             LPARAM((&raw const data) as isize),
-            SMTO_NORMAL,
-            u32::try_from(remaining.as_millis())
-                .unwrap_or(u32::MAX)
-                .max(1),
+            SMTO_ERRORONEXIT,
+            ANSWER.as_millis() as u32,
             Some(&mut answer),
         );
         // A message whose wait timed out stays queued for the window.

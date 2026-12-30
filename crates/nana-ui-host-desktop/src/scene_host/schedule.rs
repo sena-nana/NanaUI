@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::runtime_host::{FrameDemand, FrameSchedule};
+use nana_window::LaunchInbox;
 use std::num::NonZeroU32;
 
 /// Compositor overlay present cadence. Display refresh still caps vsync.
@@ -139,7 +140,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
-    pub(super) fn receive_launches(&mut self, launches: nana_window::LaunchInbox) {
+    pub(super) fn receive_launches(&mut self, launches: LaunchInbox) {
         let wake = Arc::clone(&self.host_work);
         launches.set_wake(move || wake.wake());
         self.launches = Some(launches);
@@ -165,13 +166,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             return;
         }
-        let Some(launches) = &self.launches else {
+        // Left in the inbox, it goes back to the process that sent it.
+        if self.shutting_down || event_loop.exiting() || !self.program.accepts_launches() {
             return;
-        };
-        for request in launches.take() {
-            if self.shutting_down || event_loop.exiting() {
-                return;
-            }
+        }
+        if let Some(request) = self.launches.as_ref().and_then(LaunchInbox::take) {
             let update = self.program.launch_requested(request, &self.context());
             self.apply_update(event_loop, update, None);
         }

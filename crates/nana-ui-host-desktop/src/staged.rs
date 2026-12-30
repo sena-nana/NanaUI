@@ -189,8 +189,6 @@ pub struct Staged<L: Launch> {
     /// The clock the host gave last, for the program once it exists.
     animation_epoch: Option<Instant>,
     missed: MissedWindowState,
-    /// Later starts of the application that arrived while launching.
-    launch_requests: Vec<LaunchRequest>,
     takeover: Takeover,
 }
 
@@ -245,9 +243,6 @@ impl<L: Launch> Staged<L> {
         }
         for event in std::mem::take(&mut self.missed.0) {
             update = update.merge(program.window_event(event, context));
-        }
-        for request in std::mem::take(&mut self.launch_requests) {
-            update = update.merge(program.launch_requested(request, context));
         }
         let immediate = program.startup_takeover() == StartupTakeover::Immediate;
         self.stage = Stage::Running(program);
@@ -372,18 +367,18 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
             .unwrap_or_default()
     }
 
+    fn accepts_launches(&self) -> bool {
+        self.program().is_some()
+    }
+
     fn launch_requested(
         &mut self,
         request: LaunchRequest,
         context: &RuntimeProgramContext<Self::Message>,
     ) -> RuntimeProgramUpdate {
-        match self.program_mut() {
-            Some(program) => program.launch_requested(request, context),
-            None => {
-                self.launch_requests.push(request);
-                RuntimeProgramUpdate::default()
-            }
-        }
+        self.program_mut()
+            .map(|program| program.launch_requested(request, context))
+            .unwrap_or_default()
     }
 
     /// A launch has nothing to save: the system quits it as usual.
@@ -417,7 +412,6 @@ impl<L: Launch> RuntimeProgram for Staged<L> {
                 stage: Stage::Launching(launch),
                 animation_epoch: None,
                 missed: MissedWindowState::default(),
-                launch_requests: Vec::new(),
                 takeover: Takeover {
                     settled: false,
                     retry_at: None,
@@ -1126,12 +1120,11 @@ mod tests {
             arguments: vec!["notes.txt".into()],
             working_directory: None,
         };
-        assert_eq!(
-            staged.launch_requested(request.clone(), &context),
-            RuntimeProgramUpdate::default()
-        );
+        assert!(!staged.accepts_launches());
         staged.update(0, &context);
-        let handed_over = staged.update(0, &context);
+        staged.update(0, &context);
+        assert!(staged.accepts_launches());
+        let handed_over = staged.launch_requested(request.clone(), &context);
         assert_eq!(staged.program().unwrap().launch_requests, [request]);
         assert_eq!(
             handed_over.window_commands,

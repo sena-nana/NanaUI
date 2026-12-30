@@ -5,12 +5,13 @@
 //! nothing to clean up. A later start finds the lock taken, hands its command
 //! line to the holder and exits: over a Unix socket whose path the holder
 //! writes into the lock file, or, on Windows, as `WM_COPYDATA` to a
-//! message-only window. Both are served by a thread of their own, so a busy
-//! event loop still answers.
+//! message-only window. Both are served by a thread of their own, which says
+//! the request is taken once the application has it; a request nobody took
+//! before the exit is refused, and its process becomes the instance.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use nana_ui_platform::LaunchRequest;
@@ -42,15 +43,27 @@ mod platform {
         Vec::new()
     }
 
-    pub(super) fn forward(_: &Path, _: &[u8], _: Instant) -> Handover {
+    pub(super) fn forward(_: &Path, _: &[u8]) -> Handover {
         Handover::NotTaken
     }
 }
 
 const LOCK_FILE: &str = ".instance.lock";
-/// How long a start waits for an instance that holds the lock but does not
-/// answer: one still starting, or one writing its last state on the way out.
+/// How long a start waits for an instance that holds the lock but takes no
+/// requests: one about to listen, or one writing its last state on the way
+/// out.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How long a start then waits for the request it handed over to be taken,
+/// which takes the instance the rest of its own start. An instance that ends
+/// meanwhile is noticed at once.
+#[cfg_attr(
+    not(any(
+        target_os = "windows",
+        all(unix, not(target_os = "android"), not(target_env = "ohos"))
+    )),
+    allow(dead_code)
+)]
+const ANSWER: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_millis(25);
 /// Longer than any command line a system accepts in practice.
 const MAX_REQUEST: usize = 4 * 1024 * 1024;
@@ -110,8 +123,9 @@ impl SingleInstance {
     /// Become the instance that owns `directory` (created if missing), or
     /// hand `request` to the one that does.
     ///
-    /// Blocks while the running instance starts or exits, for up to ten
-    /// seconds. Call it before opening anything under `directory`.
+    /// Blocks while the running instance starts or exits: up to ten seconds
+    /// for one that takes no requests, up to a minute for one that has the
+    /// request but is still starting. Call it before opening anything under `directory`.
     pub fn claim(
         directory: &Path,
         request: &LaunchRequest,
@@ -132,7 +146,7 @@ impl SingleInstance {
         // One directory reached by two spellings is one instance.
         let directory = directory.canonicalize().map_err(system)?;
         let message = platform::encode(request);
-        let deadline = Instant::now() + patience;
+        let mut deadline = Instant::now() + patience;
         loop {
             // Opened anew each time: the holder may have been replaced.
             let mut lock = OpenOptions::new()
@@ -156,11 +170,14 @@ impl SingleInstance {
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => return Err(system(error)),
             }
-            match platform::forward(&directory, &message, deadline) {
+            let sent = Instant::now();
+            match platform::forward(&directory, &message) {
                 Handover::Taken => return Ok(InstanceClaim::Forwarded),
                 Handover::Unanswered => return Err(SingleInstanceError::Unresponsive),
                 Handover::NotTaken => {}
             }
+            // One that ends after it was asked still has its last state to write.
+            deadline += sent.elapsed();
             if Instant::now() >= deadline {
                 return Err(SingleInstanceError::Unresponsive);
             }
@@ -184,64 +201,87 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct Inbox {
-    requests: Vec<LaunchRequest>,
+    /// The one its process waits to see taken.
+    request: Option<LaunchRequest>,
     wake: Option<Wake>,
     closed: bool,
 }
 
-/// Requests handed over by later starts, oldest first. Clones share one queue.
+#[derive(Default)]
+struct Shared {
+    inbox: Mutex<Inbox>,
+    settled: Condvar,
+}
+
+/// Requests handed over by later starts, one after the other. Clones share
+/// one inbox.
 #[derive(Clone, Default)]
-pub struct LaunchInbox(Arc<Mutex<Inbox>>);
+pub struct LaunchInbox(Arc<Shared>);
 
 impl LaunchInbox {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inbox> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.inbox.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `wake` runs on another thread for each request that arrives, and at
-    /// once when some already have.
+    /// once when one already waits.
     pub fn set_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
         let wake: Wake = Arc::new(wake);
         let waiting = {
             let mut inbox = self.lock();
             inbox.wake = Some(Arc::clone(&wake));
-            !inbox.requests.is_empty()
+            inbox.request.is_some()
         };
         if waiting {
             wake();
         }
     }
 
-    pub fn take(&self) -> Vec<LaunchRequest> {
-        std::mem::take(&mut self.lock().requests)
+    /// The request that waits. Its process ends with this, so take it only to
+    /// act on it.
+    pub fn take(&self) -> Option<LaunchRequest> {
+        let request = self.lock().request.take();
+        self.0.settled.notify_all();
+        request
     }
 
-    /// Accept no more: this instance is exiting. A later start then waits for
-    /// it to finish and becomes the instance itself, rather than handing its
-    /// request to a process that will never act on it.
+    /// Accept no more, nor the one that waits: this instance is exiting. The
+    /// later start then waits for it to finish and becomes the instance
+    /// itself, rather than leaving its request with a process that will never
+    /// act on it.
     pub fn close(&self) {
         let mut inbox = self.lock();
         inbox.closed = true;
         inbox.wake = None;
+        drop(inbox);
+        self.0.settled.notify_all();
     }
 
-    /// Whether the request was taken.
+    /// Waits until the request is taken or the inbox closed. Whether it was
+    /// taken.
     fn push(&self, request: LaunchRequest) -> bool {
         let wake = {
             let mut inbox = self.lock();
             if inbox.closed {
                 return false;
             }
-            inbox.requests.push(request);
+            inbox.request = Some(request);
             inbox.wake.clone()
         };
         if let Some(wake) = wake {
             wake();
         }
-        true
+        let mut inbox = self
+            .0
+            .settled
+            .wait_while(self.lock(), |inbox| {
+                inbox.request.is_some() && !inbox.closed
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        inbox.request.take().is_none()
     }
 
-    /// Whether both are the same queue.
+    /// Whether both are the same inbox.
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -250,7 +290,7 @@ impl LaunchInbox {
 impl std::fmt::Debug for LaunchInbox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LaunchInbox")
-            .field("waiting", &self.lock().requests.len())
+            .field("waiting", &self.lock().request.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -271,6 +311,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc;
+    use std::thread::JoinHandle;
 
     use super::*;
 
@@ -311,51 +352,64 @@ mod tests {
         }
     }
 
+    /// Starts with `request(argument)` on a thread of its own.
+    fn start(directory: &Directory, argument: &'static str) -> JoinHandle<Started> {
+        let path = directory.0.clone();
+        std::thread::spawn(move || {
+            match SingleInstance::claim_within(&path, &request(argument), LONG) {
+                Ok(InstanceClaim::Primary(_)) => Started::Primary,
+                Ok(InstanceClaim::Forwarded) => Started::Forwarded,
+                Err(error) => panic!("{error}"),
+            }
+        })
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Started {
+        Primary,
+        Forwarded,
+    }
+
+    /// Says when a request waits in `instance`.
+    fn arrivals(instance: &SingleInstance) -> mpsc::Receiver<()> {
+        let (woken, wakes) = mpsc::channel();
+        instance.inbox().set_wake(move || {
+            let _ = woken.send(());
+        });
+        wakes
+    }
+
     #[test]
     fn a_later_start_hands_its_command_line_to_the_running_instance() {
         let directory = Directory::new();
         let instance = primary(&directory);
         // One that arrives before the host listens wakes it when it does.
-        let forwarded = |argument: &str| {
-            matches!(
-                SingleInstance::claim_within(&directory.0, &request(argument), LONG),
-                Ok(InstanceClaim::Forwarded)
-            )
-        };
-        assert!(forwarded("early"));
-        let (woken, wakes) = mpsc::channel();
-        instance.inbox().set_wake(move || {
-            let _ = woken.send(());
-        });
+        let early = start(&directory, "early");
+        std::thread::sleep(SHORT);
+        assert!(!early.is_finished(), "nobody has it yet");
+        let wakes = arrivals(&instance);
         wakes.recv_timeout(LONG).expect("woken for the early start");
-        assert_eq!(instance.inbox().take(), [request("early")]);
+        assert_eq!(instance.inbox().take(), Some(request("early")));
+        assert_eq!(early.join().unwrap(), Started::Forwarded);
 
-        assert!(forwarded("second") && forwarded("third"));
+        let second = start(&directory, "second");
         wakes.recv_timeout(LONG).expect("woken again");
-        assert_eq!(
-            instance.inbox().take(),
-            [request("second"), request("third")]
-        );
-        assert!(instance.inbox().take().is_empty());
+        assert_eq!(instance.inbox().take(), Some(request("second")));
+        assert_eq!(second.join().unwrap(), Started::Forwarded);
+        assert_eq!(instance.inbox().take(), None);
     }
 
-    /// The running instance takes a request and stalls before it can say so:
-    /// the start waits for the answer instead of handing it over again.
+    /// The instance leaves with a request it never took: the start that sent
+    /// it carries it out.
     #[test]
-    fn a_stalled_instance_gets_a_request_once() {
+    fn a_request_nobody_took_before_the_exit_is_not_lost() {
         let directory = Directory::new();
         let instance = primary(&directory);
-        let first = AtomicU32::new(0);
-        instance.inbox().set_wake(move || {
-            if first.fetch_add(1, Ordering::Relaxed) == 0 {
-                std::thread::sleep(Duration::from_millis(3_000));
-            }
-        });
-        assert!(matches!(
-            SingleInstance::claim_within(&directory.0, &request("once"), LONG),
-            Ok(InstanceClaim::Forwarded)
-        ));
-        assert_eq!(instance.inbox().take(), [request("once")]);
+        let wakes = arrivals(&instance);
+        let next = start(&directory, "next");
+        wakes.recv_timeout(LONG).expect("it arrived");
+        drop(instance);
+        assert_eq!(next.join().unwrap(), Started::Primary);
     }
 
     #[test]
@@ -367,16 +421,10 @@ mod tests {
             SingleInstance::claim_within(&directory.0, &request("too soon"), SHORT).err(),
             Some(SingleInstanceError::Unresponsive)
         );
-        let path = directory.0.clone();
-        let next = std::thread::spawn(move || {
-            matches!(
-                SingleInstance::claim_within(&path, &request("next"), LONG),
-                Ok(InstanceClaim::Primary(_))
-            )
-        });
+        let next = start(&directory, "next");
         std::thread::sleep(SHORT);
         drop(instance);
-        assert!(next.join().unwrap());
+        assert_eq!(next.join().unwrap(), Started::Primary);
     }
 
     #[test]

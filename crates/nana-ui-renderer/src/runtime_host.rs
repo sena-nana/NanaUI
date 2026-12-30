@@ -385,6 +385,13 @@ pub trait RuntimeProgram: Sized + 'static {
         RuntimeProgramUpdate::default()
     }
 
+    /// Whether [`Self::launch_requested`] can act on a request now. While it
+    /// cannot, the later start keeps waiting with it, and carries it out
+    /// itself if this process ends first.
+    fn accepts_launches(&self) -> bool {
+        true
+    }
+
     /// The application was started again and that start handed over to this
     /// one (`NanaApplicationBuilder::single_instance`). Brings the primary
     /// window back by default; a program that opens files or links reads them

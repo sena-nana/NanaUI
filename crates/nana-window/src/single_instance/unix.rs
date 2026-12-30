@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::{Handover, LOCK_FILE, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
+use super::{ANSWER, Handover, LOCK_FILE, LaunchInbox, LaunchRequest, MAX_REQUEST, directory_key};
 
 pub(super) const SUPPORTED: bool = true;
 
@@ -101,22 +101,17 @@ fn receive(mut stream: UnixStream, inbox: &LaunchInbox) {
     }
 }
 
-/// Hand `message` to the running instance and wait until `deadline` for its
-/// answer. An instance that refuses closes the connection without one.
-pub(super) fn forward(directory: &Path, message: &[u8], deadline: Instant) -> Handover {
+/// Hand `message` to the running instance and wait for its answer. An instance that refuses closes the connection without one.
+pub(super) fn forward(directory: &Path, message: &[u8]) -> Handover {
     let Ok(path) = std::fs::read(directory.join(LOCK_FILE)) else {
         return Handover::NotTaken;
     };
-    // Zero would mean no timeout, and is refused.
-    let remaining = deadline
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_millis(1));
     let send = || -> std::io::Result<UnixStream> {
         let mut stream = UnixStream::connect(PathBuf::from(OsString::from_vec(path)))?;
         // Nothing but the end of the message may fail once it is written: the
         // instance acts on a whole one also when this end is gone.
-        stream.set_read_timeout(Some(remaining))?;
-        stream.set_write_timeout(Some(remaining))?;
+        stream.set_read_timeout(Some(ANSWER))?;
+        stream.set_write_timeout(Some(ANSWER))?;
         stream.write_all(message)?;
         stream.shutdown(std::net::Shutdown::Write)?;
         Ok(stream)

@@ -375,10 +375,10 @@ The running instance receives it through `launch_requested(LaunchRequest)`, on b
 
 - The boundary is `ApplicationPaths::data`: two portable copies, or two system users, each run their own instance. An application that keeps its files elsewhere names that directory with `single_instance_in(directory)`.
 - Code before `run` also executes in the second process. Read and write files in the data directory from the program, not before `run`.
-- An instance that is exiting takes no more requests. A process started then waits for it to finish writing and end, and becomes the instance itself. An application that restarts itself starts the new process after `run` returns.
+- An instance that is exiting takes no more requests and gives back one that arrived but was not taken. Their processes wait for it to finish writing and end, and become the instance themselves. An application that restarts itself starts the new process after `run` returns.
 - A crashed instance leaves nothing behind; the next start runs normally.
-- A request is delivered at most once: the new process sends it, then waits for the answer and does not send it again.
-- When another instance is running and does not answer within 10 seconds (one in another login session of the same user, say), `run` returns `HostedRunError::Startup` rather than running a second one. If that instance recovers later, it may still act on the request.
+- A request is delivered at most once: the new process sends it, stays until the instance has taken it, and does not send it again. While the instance is still starting the new process waits with it, for up to 60 seconds.
+- When another instance is running but cannot be reached within 10 seconds (one in another login session of the same user, say), or does not take the request within 60 seconds, `run` returns `HostedRunError::Startup` rather than running a second one. If that instance recovers later, it may still act on the request.
 - When the system refuses the lock or the channel, the application runs without this protection and records a `host.single_instance_unavailable` fault.
 
 | Platform | How a start is handed over | Bringing the window forward |
