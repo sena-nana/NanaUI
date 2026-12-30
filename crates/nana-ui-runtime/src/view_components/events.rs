@@ -68,8 +68,10 @@ pub struct PointerHoverChanged {
 ///
 /// Only nodes with a handler for it receive it, innermost first, the same
 /// nodes [`PointerHoverChanged`] calls hovered; leaving is told by that event
-/// alone. While a node holds the pointer's capture (a drag), the nodes
-/// enclosing it keep hearing moves, and the point may lie outside them.
+/// alone. A move on something that floats over the page (an open menu, a
+/// dialog in an overlay host) goes to nodes inside it only. While a node
+/// holds the pointer's capture (a drag), the nodes enclosing it keep hearing
+/// moves, and the point may lie outside them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerMoved {
     pub x: f32,

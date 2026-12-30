@@ -171,7 +171,7 @@ impl AppContext {
             {
                 listeners.push(id);
             }
-            current = self.world.parent_id(id);
+            current = self.listener_above(id, x, y);
         }
         for id in listeners {
             if let Some((x, y)) = self.node_local(id, x, y) {
@@ -343,7 +343,7 @@ impl AppContext {
                 );
                 return;
             }
-            current = self.world.parent_id(id);
+            current = self.listener_above(id, x, y);
         }
     }
 
@@ -598,8 +598,7 @@ impl AppContext {
             if let Some(index) = self.input.pinches.active_with(document, pointer_id) {
                 self.end_pinch(index, PointerDragPhase::Cancelled, modifiers)?;
             }
-            let hit = self.peek_overlay_pointer_target(document, None, at.0, at.1);
-            let Some(node) = self.pinch_listener(hit, None, at) else {
+            let Some(node) = self.pinch_listener(document, at, None, at) else {
                 return Ok(InputDisposition::default());
             };
             let pinch = Pinch {
@@ -697,10 +696,10 @@ impl AppContext {
         if self.touch_scrolls(document, first) {
             return None;
         }
-        let hit = |at: (f32, f32)| self.peek_overlay_pointer_target(document, None, at.0, at.1);
         let node = self.pinch_listener(
-            hit(second_at),
-            Some(hit(first_at)?),
+            document,
+            second_at,
+            Some(first_at),
             center_and_spread(first_at, second_at).0,
         )?;
         let free = match self.world.pointer_capture(document, first) {
@@ -718,18 +717,23 @@ impl AppContext {
         free.then_some(node)
     }
 
-    /// The innermost node at or above `hit`, and above `also`, that listens
-    /// for a gesture around `at`.
+    /// The innermost node at or above what is hit at `on`, and at `also`,
+    /// that listens for a gesture around `at`. An overlay's fingers are not
+    /// for the page under it.
     fn pinch_listener(
         &self,
-        hit: Option<StableNodeId>,
-        also: Option<StableNodeId>,
+        document: DocumentId,
+        on: (f32, f32),
+        also: Option<(f32, f32)>,
         at: (f32, f32),
     ) -> Option<StableNodeId> {
-        let above = |id: StableNodeId| {
-            std::iter::successors(Some(id), |id: &StableNodeId| self.world.parent_id(*id))
+        let above = |(x, y): (f32, f32)| {
+            std::iter::successors(
+                self.peek_overlay_pointer_target(document, None, x, y),
+                move |id: &StableNodeId| self.listener_above(*id, x, y),
+            )
         };
-        above(hit?).find(|id| {
+        above(on).find(|id| {
             let listens = self
                 .lifecycle
                 .event_handlers

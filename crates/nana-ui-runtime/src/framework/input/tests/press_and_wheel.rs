@@ -297,6 +297,76 @@ fn an_open_menu_keeps_its_turns_and_presses_from_the_listener_around_it() {
     assert_eq!(*heard.lock().unwrap(), ["wheel"]);
 }
 
+/// So with the gestures: a move, a drag or a pinch on an open menu is not on
+/// the listener the menu's trigger sits in.
+#[test]
+fn an_open_menu_keeps_its_gestures_from_the_listener_around_it() {
+    use crate::{PointerDragged, PointerMoved, PointerPinched};
+    let gestures = Arc::<Mutex<Vec<&'static str>>>::default();
+    let mut open = None;
+    let (mut cx, mut input, _) = stage(|cx, stage| {
+        let doc = DocumentId::new(1).unwrap();
+        let menu = cx
+            .create_component(doc, crate::ActionMenu::new().trigger("M").open(true))
+            .unwrap();
+        let item = cx
+            .create_component(doc, crate::ActionMenuItem::new("Row"))
+            .unwrap();
+        cx.append_child(menu, item).unwrap();
+        cx.append_child(stage, menu).unwrap();
+        open = Some(menu);
+        let heard = Arc::clone(&gestures);
+        cx.on(stage, move |_, _: &PointerMoved, _| {
+            heard.lock().unwrap().push("moved")
+        })
+        .unwrap();
+        let heard = Arc::clone(&gestures);
+        cx.on(stage, move |_, _: &PointerDragged, _| {
+            heard.lock().unwrap().push("dragged")
+        })
+        .unwrap();
+        let heard = Arc::clone(&gestures);
+        cx.on(stage, move |_, _: &PointerPinched, _| {
+            heard.lock().unwrap().push("pinched")
+        })
+        .unwrap();
+    });
+    let surface = crate::popover::hanging_surface(cx.world(), open.unwrap().stable_id()).unwrap();
+    let mut gesture = |x: f32, y: f32| {
+        gestures.lock().unwrap().clear();
+        for (phase, by) in [
+            (PointerPhase::Move, 0.0),
+            (PointerPhase::Down, 0.0),
+            (PointerPhase::Move, 20.0),
+            (PointerPhase::Up, 20.0),
+        ] {
+            let pointer = PointerInput::mouse(phase, x + by, y);
+            input
+                .route(&mut cx, InputPayload::Pointer(pointer))
+                .unwrap();
+        }
+        for (phase, scale) in [(PointerPhase::Down, 1.0), (PointerPhase::Up, 2.0)] {
+            let pinch = nana_ui_input::PinchInput {
+                pointer_id: PointerId(1),
+                phase,
+                x,
+                y,
+                scale,
+                modifiers: InputModifiers::empty(),
+            };
+            input.route(&mut cx, InputPayload::Pinch(pinch)).unwrap();
+        }
+        let mut heard = gestures.lock().unwrap().clone();
+        heard.dedup();
+        heard
+    };
+    // The surface's own padding, no row of it.
+    assert_eq!(gesture(surface.x + 60.0, surface.y + 1.0), [""; 0]);
+    // The first press beside the menu only closes it.
+    gesture(560.0, 400.0);
+    assert_eq!(gesture(560.0, 400.0), ["moved", "dragged", "pinched"]);
+}
+
 #[test]
 fn a_press_with_another_job_is_not_the_listeners() {
     // One that places a caret.
