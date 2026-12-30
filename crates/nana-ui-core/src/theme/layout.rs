@@ -162,6 +162,34 @@ impl From<ThemeToken> for ThemeExpr {
         Self::token(token)
     }
 }
+/// A step on one of the theme's scales stands for its token wherever a theme
+/// value is asked for.
+macro_rules! steps_are_tokens {
+    ($($step:ty => $token:ident),+ $(,)?) => {$(
+        impl From<$step> for ThemeToken {
+            fn from(step: $step) -> Self {
+                Self::$token(step)
+            }
+        }
+        impl From<$step> for ThemeExpr {
+            fn from(step: $step) -> Self {
+                Self::token(ThemeToken::$token(step))
+            }
+        }
+    )+};
+}
+steps_are_tokens! {
+    SpacingStep => Space,
+    TypeRole => Type,
+    TextWeight => Weight,
+    LineRole => Line,
+    BorderWidth => Border,
+    RadiusTier => Radius,
+    crate::ControlSize => Control,
+    crate::ControlPadding => ControlPadding,
+    super::SquareSize => Square,
+    super::ShapeRole => Shape,
+}
 /// The layout fields a theme expression can drive, one row each: the
 /// property's name, the field holding its expression, and how the resolved
 /// pixels land in a [`LayoutStyle`]. [`ThemeProperty`], [`ThemeLayout`]'s
@@ -394,6 +422,48 @@ theme_layout_properties! {
     BorderTopRightRadius, border_top_right_radius, over => over.paint.border_radii.is_some() => |layout, value, _expr, _aw, _ah| write_corner_radius(layout, 1, value);
     BorderBottomRightRadius, border_bottom_right_radius, over => over.paint.border_radii.is_some() => |layout, value, _expr, _aw, _ah| write_corner_radius(layout, 2, value);
     BorderBottomLeftRadius, border_bottom_left_radius, over => over.paint.border_radii.is_some() => |layout, value, _expr, _aw, _ah| write_corner_radius(layout, 3, value);
+}
+
+impl ThemeProperty {
+    /// The padding of one side.
+    pub const fn padding(edge: crate::PhysicalEdge) -> Self {
+        match edge {
+            crate::PhysicalEdge::Top => Self::PaddingTop,
+            crate::PhysicalEdge::Right => Self::PaddingRight,
+            crate::PhysicalEdge::Bottom => Self::PaddingBottom,
+            crate::PhysicalEdge::Left => Self::PaddingLeft,
+        }
+    }
+
+    /// The margin of one side.
+    pub const fn margin(edge: crate::PhysicalEdge) -> Self {
+        match edge {
+            crate::PhysicalEdge::Top => Self::MarginTop,
+            crate::PhysicalEdge::Right => Self::MarginRight,
+            crate::PhysicalEdge::Bottom => Self::MarginBottom,
+            crate::PhysicalEdge::Left => Self::MarginLeft,
+        }
+    }
+
+    /// How far a positioned box stands from one side.
+    pub const fn offset(edge: crate::PhysicalEdge) -> Self {
+        match edge {
+            crate::PhysicalEdge::Top => Self::OffsetTop,
+            crate::PhysicalEdge::Right => Self::OffsetRight,
+            crate::PhysicalEdge::Bottom => Self::OffsetBottom,
+            crate::PhysicalEdge::Left => Self::OffsetLeft,
+        }
+    }
+
+    /// The border width of one side.
+    pub const fn border_width(edge: crate::PhysicalEdge) -> Self {
+        match edge {
+            crate::PhysicalEdge::Top => Self::BorderTopWidth,
+            crate::PhysicalEdge::Right => Self::BorderRightWidth,
+            crate::PhysicalEdge::Bottom => Self::BorderBottomWidth,
+            crate::PhysicalEdge::Left => Self::BorderLeftWidth,
+        }
+    }
 }
 
 impl ThemeLayout {

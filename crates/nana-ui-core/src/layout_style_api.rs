@@ -14,6 +14,8 @@ use crate::box_layout::{
     UserSelectSpec, VerticalAlignSpec, VisibilitySpec, WhiteSpaceSpec, WordBreakSpec,
 };
 
+use crate::{PhysicalEdge, ThemeExpr, ThemeProperty};
+
 macro_rules! set_opt {
     ($($name:ident: $ty:ty),+ $(,)?) => {
         $(
@@ -311,6 +313,78 @@ impl LayoutStyle {
         self.max_height = height;
         self
     }
+
+    /// Take `property` from the installed theme: a step
+    /// ([`crate::SpacingStep`], [`crate::RadiusTier`], [`crate::TypeRole`]),
+    /// or a [`ThemeExpr`] such as two hairlines or a step and a few pixels
+    /// more. It resolves with the theme and follows a change of it, over any
+    /// number the field holds.
+    ///
+    /// ```
+    /// use nana_ui_core::{LayoutStyle, RadiusTier, SpacingStep, ThemeProperty};
+    ///
+    /// let mut layout = LayoutStyle::default();
+    /// layout
+    ///     .set_theme(ThemeProperty::Gap, SpacingStep::Sm)
+    ///     .set_theme(ThemeProperty::BorderRadius, RadiusTier::Md);
+    /// ```
+    pub fn set_theme(&mut self, property: ThemeProperty, value: impl Into<ThemeExpr>) -> &mut Self {
+        self.theme.set(property, Some(value.into()));
+        self
+    }
+
+    fn set_theme_edges(
+        &mut self,
+        property: fn(PhysicalEdge) -> ThemeProperty,
+        edges: impl IntoIterator<Item = PhysicalEdge>,
+        value: ThemeExpr,
+    ) -> &mut Self {
+        for edge in edges {
+            self.theme.set(property(edge), Some(value.clone()));
+        }
+        self
+    }
+
+    /// [`Self::set_theme`] for the padding of the given sides, the others
+    /// left as they are:
+    /// `set_theme_padding(PhysicalEdge::HORIZONTAL, SpacingStep::Lg)`.
+    pub fn set_theme_padding(
+        &mut self,
+        edges: impl IntoIterator<Item = PhysicalEdge>,
+        value: impl Into<ThemeExpr>,
+    ) -> &mut Self {
+        self.set_theme_edges(ThemeProperty::padding, edges, value.into())
+    }
+
+    /// [`Self::set_theme`] for the margin of the given sides. A negative one
+    /// is `ThemeExpr::from(step).scaled(-1.0)`.
+    pub fn set_theme_margin(
+        &mut self,
+        edges: impl IntoIterator<Item = PhysicalEdge>,
+        value: impl Into<ThemeExpr>,
+    ) -> &mut Self {
+        self.set_theme_edges(ThemeProperty::margin, edges, value.into())
+    }
+
+    /// [`Self::set_theme`] for how far a positioned box stands from the given
+    /// sides.
+    pub fn set_theme_offset(
+        &mut self,
+        edges: impl IntoIterator<Item = PhysicalEdge>,
+        value: impl Into<ThemeExpr>,
+    ) -> &mut Self {
+        self.set_theme_edges(ThemeProperty::offset, edges, value.into())
+    }
+
+    /// [`Self::set_theme`] for the border width of the given sides:
+    /// `set_theme_border([PhysicalEdge::Bottom], BorderWidth::Hairline)`.
+    pub fn set_theme_border(
+        &mut self,
+        edges: impl IntoIterator<Item = PhysicalEdge>,
+        value: impl Into<ThemeExpr>,
+    ) -> &mut Self {
+        self.set_theme_edges(ThemeProperty::border_width, edges, value.into())
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +418,59 @@ mod tests {
         layout.set_absolute_fill().set_fixed_width(12.0);
         assert_eq!(layout.offset_left, Some(LengthSpec::Px(0.0)));
         assert_eq!(layout.max_width, Some(LengthSpec::Px(12.0)));
+    }
+
+    #[test]
+    fn theme_steps_reach_single_sides_and_follow_the_theme() {
+        use crate::{
+            BorderWidth, CompiledTheme, PhysicalEdge, SpacingStep, ThemeAppearance, ThemeExpr,
+            ThemeProperty, builtin_theme,
+        };
+        let theme: &CompiledTheme = builtin_theme(ThemeAppearance::Dark);
+        let (lg, hairline) = (
+            theme.spacing().resolve(SpacingStep::Lg),
+            theme.border().resolve(BorderWidth::Hairline),
+        );
+        let mut layout = LayoutStyle {
+            padding_top: Some(LengthSpec::Px(3.0)),
+            padding_left: Some(LengthSpec::Px(99.0)),
+            ..LayoutStyle::default()
+        };
+        layout
+            .set_theme(ThemeProperty::Gap, SpacingStep::Lg)
+            .set_theme_padding(PhysicalEdge::HORIZONTAL, SpacingStep::Lg)
+            .set_theme_margin(
+                [PhysicalEdge::Left],
+                ThemeExpr::from(BorderWidth::Hairline).scaled(-1.0),
+            )
+            .set_theme_offset(
+                PhysicalEdge::VERTICAL,
+                ThemeExpr::from(SpacingStep::Lg).offset(1.0),
+            )
+            .set_theme_border([PhysicalEdge::Bottom], BorderWidth::Hairline);
+        let expressions = layout.theme.clone();
+        expressions.apply(&mut layout, theme);
+        let px = |value: f32| Some(LengthSpec::Px(value));
+        assert_eq!(layout.gap, px(lg));
+        assert_eq!(
+            (layout.padding_left, layout.padding_right),
+            (px(lg), px(lg))
+        );
+        assert_eq!(
+            layout.padding_top,
+            px(3.0),
+            "a side not named keeps its own"
+        );
+        assert_eq!(
+            (layout.margin_left, layout.margin_right),
+            (px(-hairline), None)
+        );
+        assert_eq!(
+            (layout.offset_top, layout.offset_bottom, layout.offset_left),
+            (px(lg + 1.0), px(lg + 1.0), None)
+        );
+        assert_eq!(layout.border_sides.bottom_width, Some(hairline));
+        assert_eq!(layout.border_sides.top_width, None);
     }
 
     #[test]

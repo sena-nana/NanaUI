@@ -48,6 +48,13 @@ pub enum PhysicalEdge {
 }
 
 impl PhysicalEdge {
+    /// Every side, clockwise from the top.
+    pub const ALL: [Self; 4] = [Self::Top, Self::Right, Self::Bottom, Self::Left];
+    /// The left and right sides.
+    pub const HORIZONTAL: [Self; 2] = [Self::Left, Self::Right];
+    /// The top and bottom sides.
+    pub const VERTICAL: [Self; 2] = [Self::Top, Self::Bottom];
+
     pub const fn opposite(self) -> Self {
         match self {
             Self::Top => Self::Bottom,

@@ -157,6 +157,17 @@ When two blocks join into one shape, use `corner_radii` to give each corner a ti
 
 Type size, weight and spacing can also be named only by tier: `Text::role(TypeRole::Body)` / `.weight(TextWeight::Semibold)`, `Stack::gap_step(SpacingStep::Md)` / `.padding_step(x, y)` (that is, `NodeStyle::type_role` / `type_weight` / `gap_step` / `padding_step`). Like radius tiers, they resolve when the theme is installed, so a theme that changes the type or spacing scale moves the nodes with it; writing `type_scale::BODY` or `space::MD` spends the value at construction time.
 
+Editing a `LayoutStyle` directly (`with_layout`, `NodeStyle::layout_mut`) takes steps too: `layout.set_theme(ThemeProperty::Gap, SpacingStep::Sm)`. For some sides only, use `set_theme_padding`, `set_theme_margin`, `set_theme_offset` and `set_theme_border`; a side is a `PhysicalEdge`, with `HORIZONTAL`, `VERTICAL` and `ALL` for the usual groups, and sides not named keep what they have:
+
+```rust
+layout
+    .set_theme_padding(PhysicalEdge::HORIZONTAL, SpacingStep::Lg)
+    .set_theme_border([PhysicalEdge::Bottom], BorderWidth::Hairline)
+    .set_theme_margin([PhysicalEdge::Left], ThemeExpr::from(BorderWidth::Hairline).scaled(-1.0));
+```
+
+The value is any step (`SpacingStep`, `RadiusTier`, `TypeRole`, `LineRole`, `BorderWidth`, `ControlSize`, `SquareSize` and so on) or a `ThemeExpr`: `.scaled(2.0)` for a multiple, `.offset(1.0)` for a few pixels more, `.plus(..)` for a sum. It resolves when the theme is installed and wins over a number the field already holds, so there is no pixel value to write beside it.
+
 An application can persist appearance settings into its own `Settings` namespace with `save_to_store` and `restore_from_store`. When the primary region sits flush against an expanded sidebar, the workspace surface squares off the two corners next to the sidebar and keeps the page radius on the other side.
 
 ### Corner shape: `CornerShape`

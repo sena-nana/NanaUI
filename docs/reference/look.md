@@ -156,6 +156,17 @@ let halo = ThemeDefinition::NANA_DARK.with_shape(ShapeRecipe {
 
 字号、字重和间距也可以只说档位：`Text::role(TypeRole::Body)` / `.weight(TextWeight::Semibold)`、`Stack::gap_step(SpacingStep::Md)` / `.padding_step(x, y)`（即 `NodeStyle::type_role` / `type_weight` / `gap_step` / `padding_step`）。它们和圆角档位一样在安装主题时解析，主题换了字号或间距刻度，节点跟着动；写死 `type_scale::BODY` 或 `space::MD` 则在构造时就花掉了。
 
+直接改 `LayoutStyle` 时（`with_layout`、`NodeStyle::layout_mut`）也写档位：`layout.set_theme(ThemeProperty::Gap, SpacingStep::Sm)`。只写某几条边用 `set_theme_padding`、`set_theme_margin`、`set_theme_offset`、`set_theme_border`，边是 `PhysicalEdge`，`HORIZONTAL`、`VERTICAL`、`ALL` 是常用的几组，没写的边不动：
+
+```rust
+layout
+    .set_theme_padding(PhysicalEdge::HORIZONTAL, SpacingStep::Lg)
+    .set_theme_border([PhysicalEdge::Bottom], BorderWidth::Hairline)
+    .set_theme_margin([PhysicalEdge::Left], ThemeExpr::from(BorderWidth::Hairline).scaled(-1.0));
+```
+
+值可以是任何一种档位（`SpacingStep`、`RadiusTier`、`TypeRole`、`LineRole`、`BorderWidth`、`ControlSize`、`SquareSize` 等），也可以是 `ThemeExpr`：`.scaled(2.0)` 取倍数，`.offset(1.0)` 加几个像素，`.plus(..)` 相加。安装主题时解析，盖过字段里原有的数字，不用再写一份像素。
+
 应用可通过 `save_to_store` 与 `restore_from_store` 将外观设置持久化到独立的 `Settings` 命名空间。当主区域紧贴展开的侧栏时，靠近侧栏的那两个角会由工作区表面自动收成直角，另一侧保留页面圆角。
 
 ### 圆角形状：`CornerShape`
