@@ -1464,6 +1464,9 @@ struct LifecycleHub {
     /// Containers whose items the arrow keys walk ([`crate::RovingFocusGroup`]).
     roving_focus_groups:
         HashMap<StableNodeId, roving_focus::RovingGroupEntry, crate::BuildIdHasher>,
+    /// Containers focus does not leave on its way back from an overlay
+    /// ([`AppContext::set_focus_return_region`]).
+    focus_return_regions: HashSet<StableNodeId, crate::BuildIdHasher>,
     event_dependencies:
         HashMap<StableNodeId, HashSet<(StableNodeId, TypeId)>, crate::BuildIdHasher>,
     actions: HashMap<ActionId, RegisteredAction>,

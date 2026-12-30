@@ -14,6 +14,9 @@ pub(super) struct FocusReturn {
     /// `target` as it was when the overlay opened, then what it stood in,
     /// from the inside out.
     trail: Vec<StableNodeId>,
+    /// Nothing in `trail` could take focus last time: it is to have it as
+    /// soon as something can.
+    waiting: bool,
 }
 
 impl AppContext {
@@ -22,8 +25,10 @@ impl AppContext {
     /// opened: a row right-clicked without taking focus, say. `None` leaves
     /// focus unset. Returns `false` when nothing is open in `host`.
     ///
-    /// A node that cannot take focus at that time hands over to what it
-    /// stands in, as any opener does.
+    /// A node that cannot take focus at that time hands over to what is in
+    /// it and what it stands in, as any opener does. To name one only for the
+    /// case that nothing had focus, use
+    /// [`Self::set_default_overlay_return_focus`].
     pub fn set_overlay_return_focus(
         &mut self,
         host: Entity<crate::OverlayHost>,
@@ -57,14 +62,57 @@ impl AppContext {
         Ok(true)
     }
 
-    /// `from` and what it stands in. Inside an overlay the way on is that
-    /// overlay's own: a dialog opened from a menu item goes back to what the
-    /// menu was opened from.
+    /// [`Self::set_overlay_return_focus`] for an overlay that opened while
+    /// nothing had focus: a menu or shortcut pressed on an unfocused page
+    /// brings focus to `node`, or to the selected or first control in it.
+    /// Returns `false`, changing nothing, when the overlay has an opener to
+    /// go back to or nothing is open in `host`.
+    pub fn set_default_overlay_return_focus(
+        &mut self,
+        host: Entity<crate::OverlayHost>,
+        node: StableNodeId,
+    ) -> Result<bool, FrameworkError> {
+        if self.focus_return_of(host.id).is_some() {
+            return Ok(false);
+        }
+        self.set_overlay_return_focus(host, Some(node))
+    }
+
+    /// Make `node` as far out as focus goes on its way back from an overlay
+    /// opened inside it, or, with `false`, no longer so. While nothing in it
+    /// can take focus (its list is being read again, the panel is collapsed),
+    /// focus stays unset until something can, instead of going to the window's
+    /// first control; it is given up once focus is put elsewhere. The
+    /// innermost region around the opener counts, as of when the overlay
+    /// opened. The declaration goes with the node.
+    pub fn set_focus_return_region(
+        &mut self,
+        node: StableNodeId,
+        region: bool,
+    ) -> Result<(), FrameworkError> {
+        if !self.world.contains(node) {
+            return Err(FrameworkError::MissingView(node));
+        }
+        if region {
+            self.lifecycle.focus_return_regions.insert(node);
+        } else {
+            self.lifecycle.focus_return_regions.remove(&node);
+        }
+        Ok(())
+    }
+
+    /// `from` and what it stands in, as far as its region goes. Inside an
+    /// overlay the way on is that overlay's own: a dialog opened from a menu
+    /// item goes back to what the menu was opened from.
     pub(super) fn focus_trail(&self, from: StableNodeId) -> Vec<StableNodeId> {
         let mut trail = Vec::new();
         let mut current = Some(from);
+        let mut bounded = false;
         while let Some(node) = current {
-            trail.push(node);
+            if !bounded {
+                trail.push(node);
+                bounded = self.lifecycle.focus_return_regions.contains(&node);
+            }
             let parent = self.world.parent_id(node);
             if let Some(host) = parent
                 && self.world.overlay_host(host).is_some()
@@ -108,6 +156,7 @@ impl AppContext {
                 overlay: Some((host, surface)),
                 target,
                 trail,
+                waiting: false,
             });
         }
     }
@@ -234,7 +283,8 @@ impl AppContext {
             }
             Some(_) => false,
             // Taken away on purpose while the control could still have it.
-            None if self.overlay_focus_candidate(document, entry.target)
+            None if !entry.waiting
+                && self.overlay_focus_candidate(document, entry.target)
                 && self.world.is_overlay_reachable(entry.target) =>
             {
                 false
@@ -244,6 +294,7 @@ impl AppContext {
                 if let Some(target) = focus {
                     entry.target = target;
                 }
+                entry.waiting = focus.is_none();
                 // Nothing there yet: what comes in its place may.
                 focus.is_some() || entry.trail.iter().any(|node| self.world.contains(*node))
             }
@@ -408,6 +459,107 @@ mod tests {
         ));
         f.cx.dismiss_overlay(f.host).unwrap();
         assert_eq!(f.focused(), Some(opener));
+    }
+
+    impl Fixture {
+        fn hide(&mut self, node: Entity<Stack>, hidden: bool) {
+            self.cx
+                .update_component(node, |stack, _| {
+                    *stack = Stack::column(0.0).with_layout(|layout| layout.hidden = hidden);
+                })
+                .unwrap();
+        }
+
+        fn clear_focus(&mut self) {
+            let mut queue = MutationQueue::new();
+            queue.request_focus(self.document, None);
+            self.cx.commit_mutations(queue).unwrap();
+        }
+    }
+
+    /// The deletion a dialog confirmed reads the list again: it is empty for
+    /// a while, and then has other rows.
+    #[test]
+    fn focus_waits_in_its_region_until_there_is_something_to_focus() {
+        let mut f = fixture();
+        f.cx.set_focus_return_region(f.list.stable_id(), true)
+            .unwrap();
+        f.focus(f.rows[1].stable_id());
+        f.cx.activate_overlay(f.host, f.dialog).unwrap();
+        for row in f.rows.clone() {
+            f.remove(row.stable_id());
+        }
+        f.cx.dismiss_overlay(f.host).unwrap();
+        f.layout();
+        assert_eq!(f.focused(), None, "not the toolbar");
+        f.layout();
+        let row =
+            f.cx.create_component(f.document, Button::new("new"))
+                .unwrap();
+        f.cx.append_child(f.list, row).unwrap();
+        f.layout();
+        assert_eq!(f.focused(), Some(row.stable_id()));
+    }
+
+    /// The opener itself is there all along, in a panel that is collapsed
+    /// when the dialog closes, or only after focus went back.
+    #[test]
+    fn focus_returns_with_the_panel_its_opener_is_in_unless_the_user_moved_on() {
+        for collapsed_after in [false, true] {
+            for moved in [false, true] {
+                let mut f = fixture();
+                let opener = f.rows[1].stable_id();
+                f.cx.set_focus_return_region(f.list.stable_id(), true)
+                    .unwrap();
+                f.focus(opener);
+                f.cx.activate_overlay(f.host, f.dialog).unwrap();
+                if !collapsed_after {
+                    f.hide(f.list, true);
+                }
+                f.cx.dismiss_overlay(f.host).unwrap();
+                f.layout();
+                if collapsed_after {
+                    assert_eq!(f.focused(), Some(opener));
+                    f.hide(f.list, true);
+                    f.layout();
+                }
+                if !collapsed_after {
+                    assert_eq!(f.focused(), None);
+                }
+                let tool = f.cx.world().node(f.page.stable_id()).unwrap().children[0];
+                if moved {
+                    f.focus(tool);
+                    f.layout();
+                }
+                f.hide(f.list, false);
+                f.layout();
+                f.layout();
+                assert_eq!(f.focused(), Some(if moved { tool } else { opener }));
+            }
+        }
+    }
+
+    #[test]
+    fn a_default_opener_stands_in_only_where_nothing_had_focus() {
+        let mut f = fixture();
+        let row = f.rows[2].stable_id();
+        f.focus(row);
+        f.cx.activate_overlay(f.host, f.dialog).unwrap();
+        let list = f.list.stable_id();
+        assert!(!f.cx.set_default_overlay_return_focus(f.host, list).unwrap());
+        f.cx.dismiss_overlay(f.host).unwrap();
+        assert_eq!(f.focused(), Some(row));
+
+        f.layout();
+        f.clear_focus();
+        f.layout();
+        f.cx.set_reduced_motion(true);
+        f.cx.advance_animations(std::time::Duration::from_secs(5));
+        f.cx.activate_overlay(f.host, f.dialog).unwrap();
+        assert!(f.cx.set_default_overlay_return_focus(f.host, list).unwrap());
+        f.cx.dismiss_overlay(f.host).unwrap();
+        f.layout();
+        assert_eq!(f.focused(), Some(f.rows[0].stable_id()));
     }
 
     #[test]

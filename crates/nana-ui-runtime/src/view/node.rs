@@ -1371,6 +1371,20 @@ impl<C: ComponentView, K> El<C, K> {
         self
     }
 
+    /// Keep focus that comes back from an overlay opened inside this element
+    /// within it; see
+    /// [`AppContext::set_focus_return_region`](crate::AppContext::set_focus_return_region).
+    /// Set when the element is built.
+    pub fn focus_return_region(mut self) -> Self {
+        self.events
+            .push(EventInstall::After(Box::new(move |ui, entity| {
+                ui.after_commit(entity, move |cx, entity| {
+                    cx.set_focus_return_region(entity.stable_id(), true)
+                });
+            })));
+        self
+    }
+
     /// Set the node's [`FocusPolicy`](crate::FocusPolicy) when built.
     pub fn focus_policy(mut self, policy: crate::FocusPolicy) -> Self {
         self.events

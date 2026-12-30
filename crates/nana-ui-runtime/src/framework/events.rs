@@ -90,6 +90,7 @@ impl AppContext {
             self.text_histories.forget(*id);
             self.lifecycle.key_handlers.remove(id);
             self.lifecycle.roving_focus_groups.remove(id);
+            self.lifecycle.focus_return_regions.remove(id);
             self.lifecycle.clamp_watchers.remove(id);
             self.lifecycle.size_watchers.remove(id);
         }
