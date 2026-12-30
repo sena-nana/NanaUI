@@ -647,7 +647,8 @@ mod containing_block {
     //! geometry paints and hits, following the menu when the window flips it.
 
     use nana_ui_core::{
-        AnchoredMenuPlacement, DisplaySpec, FlexDirection, LayoutStyle, LengthSpec, PositionSpec,
+        AnchoredMenuPlacement, DisplaySpec, FlexDirection, LayoutStyle, LengthSpec, OverflowSpec,
+        PositionSpec,
     };
 
     use crate::world::reflow_oracle::{
@@ -934,6 +935,11 @@ mod containing_block {
         /// Restyles node `index` in the retained tree, lays it out, and checks
         /// it against the same tree laid out cold.
         fn restyle(&mut self, index: usize, style: LayoutStyle) {
+            self.restyle_only(index, style);
+            self.matches_cold();
+        }
+
+        fn restyle_only(&mut self, index: usize, style: LayoutStyle) {
             self.spec[index].1 = style.clone();
             let mut queue = MutationQueue::new();
             queue.set_style(self.ids[index], styled(style));
@@ -944,7 +950,6 @@ mod containing_block {
                 self.viewport,
                 &mut self.shaper,
             );
-            self.matches_cold();
         }
 
         fn resize(&mut self, width: f32, height: f32) {
@@ -1128,6 +1133,59 @@ mod containing_block {
             tree.restyle(CARD, card(PositionSpec::Static, 360.0));
             tree.restyle(4, chip.clone());
             tree.restyle(CARD, card(PositionSpec::Relative, 300.0));
+        }
+    }
+
+    /// A hidden box has no place: whatever frame its styles give it, it adds
+    /// nothing to its parent's overflow, on the page or from the parent.
+    #[test]
+    fn a_hidden_box_adds_nothing_to_its_parents_overflow() {
+        let hidden = |position| LayoutStyle {
+            position,
+            hidden: true,
+            ..sized(20.0, 300.0)
+        };
+        for clips in [false, true] {
+            let parent = LayoutStyle {
+                overflow_x: if clips {
+                    OverflowSpec::Hidden
+                } else {
+                    OverflowSpec::Visible
+                },
+                overflow_y: if clips {
+                    OverflowSpec::Hidden
+                } else {
+                    OverflowSpec::Visible
+                },
+                ..sized(200.0, 60.0)
+            };
+            let mut tree = Tree::new(vec![
+                (None, sized(200.0, 100.0)),
+                (None, parent),
+                (Some(1), hidden(PositionSpec::Fixed)),
+            ]);
+            let keeps_its_box = |tree: &Tree, step: &str| {
+                let result = tree.context.world().layout_result(tree.ids[1]).unwrap();
+                assert_eq!(result.bounds.y, 100.0);
+                assert_eq!(result.overflow, result.bounds, "clips {clips}: {step}");
+                assert_eq!(result.scroll_extent, result.bounds, "clips {clips}: {step}");
+            };
+            keeps_its_box(&tree, "fixed");
+            for position in [
+                PositionSpec::Static,
+                PositionSpec::Absolute,
+                PositionSpec::Relative,
+                PositionSpec::Fixed,
+            ] {
+                tree.restyle_only(2, hidden(position));
+                keeps_its_box(&tree, "hidden");
+            }
+            // Shown, it reaches out of its parent; hidden again, it does not.
+            tree.restyle_only(2, sized(20.0, 300.0));
+            let result = tree.context.world().layout_result(tree.ids[1]).unwrap();
+            assert_eq!(result.overflow.height, 300.0);
+            tree.restyle_only(2, hidden(PositionSpec::Static));
+            keeps_its_box(&tree, "hidden again");
         }
     }
 

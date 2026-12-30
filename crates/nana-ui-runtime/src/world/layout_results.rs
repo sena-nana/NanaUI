@@ -304,7 +304,7 @@ impl UiWorld {
                 continue;
             };
             let frame = self.nodes.layout_frame(child);
-            if frame == crate::LayoutFrame::Parent {
+            if frame == crate::LayoutFrame::Parent || record.style.layout.omits_box() {
                 continue;
             }
             if joins_every_child || self.clip_parent_of(child) == Some(id) {
@@ -1032,10 +1032,15 @@ impl UiWorld {
         // `absolute` one whose containing block is above it (#201). The
         // range of the boxes under them is the content index's, which
         // follows the same chain. Elsewhere overflow joins every child.
+        // A child that generates no box counts nowhere, as in the content
+        // index: what it still holds is no place it stands at.
         let joins_every_child =
             !node.resolved_layout.clips_overflow() && result.scroll_metrics.is_none();
         for &child in node.hierarchy.children.iter() {
-            if self.nodes.contains(child)
+            if self
+                .nodes
+                .get(child)
+                .is_some_and(|child| !child.style.layout.omits_box())
                 && self.nodes.layout_frame(child) == crate::LayoutFrame::Parent
                 && (joins_every_child || self.clip_parent_of(child) == Some(id))
             {
