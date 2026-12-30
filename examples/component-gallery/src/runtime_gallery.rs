@@ -3,23 +3,25 @@ use std::sync::{Arc, Mutex};
 
 use nana_ui::runtime::view::{
     AppShellElExt, DesktopShellElExt, EntityRef, IntoView, PaneChromeElExt, SidebarFrameElExt,
-    detached, entity_ref, widget, with_refs,
+    callout, detached, entity_ref, on_mount, segmented_option, signal, widget, with_refs,
 };
 use nana_ui::runtime::{
-    Activate, AppShell, AppTitleBar, Avatar, Button, CalendarHeatmap, CalendarHeatmapDatum,
-    CalendarHeatmapEvent, Card, Chart, ChartEvent, Checkbox, Chip, ControlSize, DesktopShell,
-    DiffHunk, DiffLine, DiffView, DockFloatingSurface, DocumentId, DropAccepts, Dropdown,
-    DropdownEvent, DropdownOption, EmptyState, Entity, FileDropEvent, FrameworkError, GraphCanvas,
-    GraphCanvasEvent, GraphMinimap, GraphMinimapEvent, GraphSize, IconButton, InteractiveCard,
-    LabeledValue, LayoutViewport, LengthSpec, LevelMeter, ListItem, ListItemSlots, NativeMarkdown,
-    NodeStyle, OverlayHost, PaneChrome, PaneChromeAction, PaneChromeActionKind, PaneTree,
-    PaneTreeNode, Popover, PopoverClosed, PopoverToggled, PositionSpec, Progress, RangeInput,
-    RichTextEvent, RuntimeDocument, ScrollAxes, ScrollView, SearchDropdown, SearchDropdownEvent,
+    Activate, AppContext, AppShell, AppTitleBar, Avatar, Button, CalendarHeatmap,
+    CalendarHeatmapDatum, CalendarHeatmapEvent, Card, Chart, ChartEvent, Checkbox, Chip,
+    CodeEditor, ControlSize, DesktopShell, DiffHunk, DiffLine, DiffView, DockFloatingSurface,
+    DocumentId, DropAccepts, Dropdown, DropdownEvent, DropdownOption, EmptyState, Entity,
+    FileDropEvent, FindReplaceBar, FindReplaceEvent, FrameworkError, GraphCanvas, GraphCanvasEvent,
+    GraphMinimap, GraphMinimapEvent, GraphSize, IconButton, InteractiveCard, LabeledValue,
+    LayoutViewport, LengthSpec, LevelMeter, ListItem, ListItemSlots, NativeMarkdown, NodeStyle,
+    OverlayHost, PaneChrome, PaneChromeAction, PaneChromeActionKind, PaneTree, PaneTreeNode,
+    Popover, PopoverClosed, PopoverToggled, PositionSpec, Progress, RangeInput, RichTextEvent,
+    RuntimeDocument, ScrollAxes, ScrollView, SearchDropdown, SearchDropdownEvent,
     SearchDropdownOption, SegmentedControl, SegmentedOption, SegmentedSelectionRequested,
     SelectionState, SemanticColorRole, SidebarFooter, SidebarFooterButton, SidebarFrame,
     SidebarRow, SidebarRowIcon, SidebarRowState, SidebarSection, Skeleton, Spinner, StableNodeId,
     StatusBadge, StatusTone, Switch, TabOption, Tabs, TabsEvent, TerminalScreen, TerminalView,
-    Text, TextArea, TextChanged, TextInput, Thumbnail, Toast, ToastTone, ToggleChanged, TreeNode,
+    Text, TextArea, TextChanged, TextFind, TextFindScope, TextInput, TextMatchesFound,
+    TextSearchOptions, Thumbnail, Toast, ToastTone, ToggleChanged, TreeNode,
     TreeSelectionRequested, TreeView, TreeViewEvent, ValidationIntent, ValidationMessage,
     WorkspaceModel, XYPad, XYPadEvent,
 };
@@ -1450,6 +1452,7 @@ fn mount_controls(
                         GalleryMessage::ToggleSwitch(event.checked)
                     })),
                 segmented_row,
+                scrolled_tabs(),
             ),
         );
 
@@ -2066,6 +2069,12 @@ fn mount_feedback(
                 ))
                 .entity_ref(validation),
                 widget(Toast::new(action_status(state), ToastTone::Info)).entity_ref(toast),
+                callout(
+                    Icons::About,
+                    StatusTone::Info,
+                    "新的设置从下一次打开时起生效。",
+                )
+                .title("设置尚未保存"),
             ),
         );
 
@@ -2287,8 +2296,8 @@ fn mount_rich_text(
         );
         let editor_card = showcase(
             "代码编辑器",
-            "行号、小地图、诊断与 Git 标记；与「多行文本」共用内容和可编辑状态。",
-            widget(gallery_code_editor(state)).entity_ref(editor),
+            "行号、小地图、诊断与 Git 标记；查找条标出匹配并逐处跳转、替换。",
+            searched_editor(state, editor),
         );
         let terminal_card = showcase(
             "终端",
@@ -3296,6 +3305,36 @@ fn showcase<B: IntoView>(
     ))
 }
 
+/// More tabs than a narrow card has room for: they stay on one line and the
+/// chosen one scrolls into view.
+fn scrolled_tabs() -> impl IntoView {
+    let chosen = signal(0);
+    let mut strip = ScrollView::new(ScrollAxes::Horizontal).label("设置分类");
+    Arc::make_mut(&mut strip.style.layout).width = Some(LengthSpec::Fill);
+    let tabs = [
+        "常规",
+        "外观",
+        "编辑器",
+        "终端",
+        "快捷键",
+        "通知",
+        "隐私",
+        "关于",
+    ];
+    widget(strip).children(
+        widget(SegmentedControl::new().wrap(false).label("设置分类")).children(
+            tabs.into_iter()
+                .enumerate()
+                .map(|(index, tab)| {
+                    segmented_option(tab)
+                        .selected(move || chosen.get() == index)
+                        .on_select(move || chosen.set(index))
+                })
+                .collect::<Vec<_>>(),
+        ),
+    )
+}
+
 fn click_count_text(state: &GalleryState) -> nana_ui::runtime::Text {
     styled_text(
         format!("主要操作已触发 {} 次", state.primary_clicks),
@@ -3592,6 +3631,76 @@ fn gallery_code_editor(state: &GalleryState) -> TextArea {
             nana_ui::runtime::TextGitMarkKind::Modified,
         )]))
         .disabled(!state.editor_enabled())
+}
+
+fn searched_editor(state: &GalleryState, editor: EntityRef<TextArea>) -> impl IntoView + use<> {
+    let options = TextSearchOptions::default();
+    let query = signal(String::new());
+    let replacement = signal(String::new());
+    let found = signal(TextMatchesFound::default());
+    let after = signal(None);
+    on_mount(move |cx| after.set(Some(cx.after_flush())));
+    let bar = widget(FindReplaceBar::new())
+        .bind(move |bar| {
+            let found = found.get();
+            bar.feedback = match found.current {
+                Some(current) => format!("第 {} / {} 处", current + 1, found.count),
+                None => format!("共 {} 处", found.count),
+            }
+            .into();
+        })
+        .on(move |event: &FindReplaceEvent| {
+            match event {
+                FindReplaceEvent::QueryChanged(text) => query.set(text.clone()),
+                FindReplaceEvent::ReplacementChanged(text) => replacement.set(text.clone()),
+                _ => {}
+            }
+            let event = event.clone();
+            let run = move |cx: &mut AppContext| {
+                let editor = editor.get().expect("mounted").stable_id();
+                let (text, with) = (query.get_untracked(), replacement.get_untracked());
+                let all = TextFindScope::Document;
+                match event {
+                    FindReplaceEvent::QueryChanged(_) | FindReplaceEvent::Next => {
+                        CodeEditor::find_next(cx, editor, &text, options, all)?;
+                    }
+                    FindReplaceEvent::Previous => {
+                        CodeEditor::find_previous(cx, editor, &text, options, all)?;
+                    }
+                    FindReplaceEvent::Replace => {
+                        CodeEditor::replace_match(cx, editor, &text, options, &with, false)?;
+                        CodeEditor::find_next(cx, editor, &text, options, all)?;
+                    }
+                    FindReplaceEvent::ReplaceAll => {
+                        CodeEditor::replace_all_matches(
+                            cx, editor, &text, options, &with, all, false,
+                        )?;
+                    }
+                    FindReplaceEvent::ReplacementChanged(_) | FindReplaceEvent::Expanded(_) => {}
+                }
+                Ok::<_, FrameworkError>(())
+            };
+            if let Some(after) = after.get_untracked() {
+                after.run(move |cx| {
+                    if let Err(error) = run(cx) {
+                        report_failure("find in the code editor", &error);
+                    }
+                });
+            }
+        });
+    (
+        bar,
+        widget(gallery_code_editor(state))
+            .entity_ref(editor)
+            .bind(move |area| {
+                let query = query.get();
+                area.find = (!query.is_empty()).then(|| TextFind {
+                    query: query.into(),
+                    options,
+                });
+            })
+            .on(move |event: &TextMatchesFound| found.set(*event)),
+    )
 }
 
 fn gallery_terminal_view() -> TerminalView {
