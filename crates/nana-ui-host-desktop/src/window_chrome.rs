@@ -806,6 +806,36 @@ mod tests {
         );
         assert!(state.is_maximized());
         assert!(window_chrome_actions(&mut state, &mut context, document, None).is_empty());
+
+        // Pressed and released for real, by way of both paths.
+        let mut state = WindowChromeState::default();
+        let mut tracker = super::TitleBarDragTracker::default();
+        let mut input = nana_ui_runtime::HeadlessInput::bind(&mut context, document);
+        let bounds = context.world().layout_box(maximize).unwrap();
+        let (x, y) = (
+            bounds.x + bounds.width / 2.0,
+            bounds.y + bounds.height / 2.0,
+        );
+        let mut ran = Vec::new();
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let event = InputPayload::Pointer(PointerInput::mouse(phase, x, y));
+            let pointer = super::apply_title_bar_pointer(
+                &mut state,
+                &mut tracker,
+                &context,
+                document,
+                &event,
+            );
+            input.route(&mut context, event).unwrap();
+            ran.extend(window_chrome_actions(
+                &mut state,
+                &mut context,
+                document,
+                pointer,
+            ));
+        }
+        assert_eq!(ran, [toggle]);
+        assert!(state.is_maximized());
     }
 
     #[test]

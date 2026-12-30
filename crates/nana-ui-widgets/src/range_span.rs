@@ -479,10 +479,26 @@ impl RangeSpanField {
         asked
     }
 
-    /// Takes the pair the user moved the thumbs to as what was asked for.
-    fn keep_shown(&mut self) {
-        self.asked.low = self.low;
-        self.asked.high = self.high;
+    /// Moves one thumb the user holds, and takes that as what was asked for.
+    /// The other end keeps what was asked of it, for a range that has room
+    /// for it later, unless the two would cross.
+    fn move_thumb(&mut self, thumb: RangeSpanThumb, value: f64) {
+        let mut asked = self.last_asked();
+        match thumb {
+            RangeSpanThumb::Low => {
+                asked.low = value;
+                if asked.high < value {
+                    asked.high = self.high;
+                }
+            }
+            RangeSpanThumb::High => {
+                asked.high = value;
+                if asked.low > value {
+                    asked.low = self.low;
+                }
+            }
+        }
+        self.show(asked);
     }
 
     /// Works out what the field shows from what was asked for.
@@ -1230,11 +1246,7 @@ impl RangeSpanField {
             if field.value(thumb) == next {
                 return false;
             }
-            match thumb {
-                RangeSpanThumb::Low => field.low = next,
-                RangeSpanThumb::High => field.high = next,
-            }
-            field.keep_shown();
+            field.move_thumb(thumb, next);
             if commit {
                 commit_span(field, cx);
             } else {
@@ -1495,15 +1507,24 @@ impl RangeSpanField {
                 if !cancel && !drag.moved && field.value_capsule().is_some() {
                     clicked = drag.grabbed;
                 }
-                if (field.low, field.high) != (drag.initial_low, drag.initial_high) {
+                let shown = (field.low, field.high);
+                if shown != (drag.initial_low, drag.initial_high) {
                     if cancel || field.disabled {
-                        field.low = drag.initial_low;
-                        field.high = drag.initial_high;
-                        field.keep_shown();
-                        cx.emit(RangeSpanInput {
-                            low: field.low,
-                            high: field.high,
-                        });
+                        // The ends of the range may have moved meanwhile: the
+                        // thumb goes back as far as they let it.
+                        if let Some(thumb) = drag.thumb {
+                            let initial = match thumb {
+                                RangeSpanThumb::Low => drag.initial_low,
+                                RangeSpanThumb::High => drag.initial_high,
+                            };
+                            field.move_thumb(thumb, initial);
+                        }
+                        if (field.low, field.high) != shown {
+                            cx.emit(RangeSpanInput {
+                                low: field.low,
+                                high: field.high,
+                            });
+                        }
                     } else {
                         cx.emit(RangeSpanChanged {
                             low: field.low,

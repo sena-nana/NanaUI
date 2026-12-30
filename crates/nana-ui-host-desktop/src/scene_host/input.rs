@@ -671,6 +671,33 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
     }
 
+    /// [`Self::run_window_chrome`] for every window whose document asked for
+    /// an action while no input was being routed to it. Answers whether one
+    /// did.
+    pub(super) fn run_requested_window_chrome(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        let asked: Vec<WindowId> = self
+            .window_contexts
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.program
+                    .read_document(*id, |document| {
+                        document.context().has_window_chrome_requests()
+                    })
+                    .unwrap_or(false)
+            })
+            .collect();
+        for id in &asked {
+            if event_loop.exiting() {
+                break;
+            }
+            if self.window_contexts.contains_key(id) {
+                self.run_window_chrome(event_loop, *id, None);
+            }
+        }
+        !asked.is_empty()
+    }
+
     /// Push `lowered` (and the text it types) onto the window's endpoint.
     /// A full endpoint drains first; nothing is dropped for capacity.
     fn enqueue_input(

@@ -2410,11 +2410,18 @@ impl ComponentView for Progress {
         let moves = !self.indeterminate
             && !self.style.layout.hidden
             && !world.reduced_motion()
+            && world.is_mounted(id)
             && self
                 .value_motion
                 .is_some_and(|role| !theme.duration(role).is_zero());
         let shown_ratio = match shown {
-            Some(shown) if moves && (travel.is_some() || shown.value_ratio != value_ratio) => {
+            // Drawn at the new amount already, there is nowhere to travel, and
+            // a track still on its way elsewhere has to stop.
+            Some(shown)
+                if moves
+                    && shown.shown_ratio != value_ratio
+                    && (travel.is_some() || shown.value_ratio != value_ratio) =>
+            {
                 shown.shown_ratio
             }
             _ => {
@@ -4933,6 +4940,89 @@ mod tests {
         write(&mut context, 0.3);
         assert!((width(&context) - 30.0).abs() < 0.01);
         assert_eq!(context.next_animation_deadline(), None);
+    }
+
+    #[test]
+    fn a_travel_written_back_before_it_moved_ends_where_it_started() {
+        let mut context = AppContext::new();
+        let role = nana_ui_core::MotionRole::MenuPop;
+        let progress = context
+            .create_component(document(), Progress::new(0.2, 1.0).value_motion(role))
+            .unwrap();
+        let id = progress.stable_id();
+        let pass = context.world().node_theme(id).duration(role);
+        for value in [0.8, 0.2] {
+            context
+                .update_component(progress, |progress, _| progress.value = value)
+                .unwrap();
+        }
+        for step in 1..=4 {
+            context.advance_animations(pass * step);
+        }
+        assert_eq!(progress_shown(&context, id), 0.2);
+        assert_eq!(context.next_animation_deadline(), None);
+    }
+
+    fn progress_shown(context: &AppContext, id: StableNodeId) -> f32 {
+        context
+            .world()
+            .widget_visual_as::<ProgressVisual>(id)
+            .unwrap()
+            .shown_ratio
+    }
+
+    /// Only an amount on screen has a place to travel from: hidden, sweeping
+    /// or not mounted, the next one shows at once.
+    #[test]
+    fn a_bar_that_showed_no_amount_starts_at_its_new_one() {
+        let role = nana_ui_core::MotionRole::MenuPop;
+        type Write = fn(&mut Progress);
+        let hide: (Write, Write) = (
+            |bar| Arc::make_mut(&mut bar.style.layout).hidden = true,
+            |bar| Arc::make_mut(&mut bar.style.layout).hidden = false,
+        );
+        let sweep: (Write, Write) = (
+            |bar| bar.indeterminate = true,
+            |bar| bar.indeterminate = false,
+        );
+        for (away, back) in [hide, sweep] {
+            let mut context = AppContext::new();
+            let progress = context
+                .create_component(document(), Progress::new(0.2, 1.0).value_motion(role))
+                .unwrap();
+            let id = progress.stable_id();
+            context
+                .update_component(progress, |bar, _| away(bar))
+                .unwrap();
+            context
+                .update_component(progress, |bar, _| bar.value = 0.8)
+                .unwrap();
+            context
+                .update_component(progress, |bar, _| back(bar))
+                .unwrap();
+            assert_eq!(progress_shown(&context, id), 0.8);
+        }
+
+        // Never mounted, then parked and mounted again.
+        let mut context = AppContext::new();
+        let host = context
+            .create_component(document(), crate::Stack::column(0.0))
+            .unwrap();
+        let progress = context
+            .create_detached_component(document(), Progress::new(0.2, 1.0).value_motion(role))
+            .unwrap();
+        let id = progress.stable_id();
+        for value in [0.8, 0.4] {
+            context
+                .update_component(progress, |bar, _| bar.value = value)
+                .unwrap();
+            assert_eq!(context.next_animation_deadline(), None);
+            context.append_child(host, progress).unwrap();
+            assert_eq!(progress_shown(&context, id), value as f32);
+            let mut queue = MutationQueue::new();
+            queue.park_subtree(id);
+            context.commit_mutations(queue).unwrap();
+        }
     }
 
     #[test]

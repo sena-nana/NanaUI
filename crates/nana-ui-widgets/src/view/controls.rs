@@ -988,6 +988,100 @@ mod tests {
         assert_eq!(cx.read(range, |range| range.maximum).unwrap(), 200.0);
     }
 
+    /// The range shrinks under a held thumb: cancelling puts it back as far as
+    /// the range now goes, and the pair the application asked for is there
+    /// again once the range has room.
+    #[test]
+    fn a_range_span_cancelled_after_its_ends_moved_stays_in_range() {
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let maximum = signal(100.0_f64);
+        let mounted = cx
+            .mount_view_root(document, move || {
+                range_span(0.0, 100.0, 1.0)
+                    .span((20.0_f64, 80.0_f64))
+                    .maximum(maximum)
+            })
+            .unwrap();
+        let field = mounted.root::<RangeSpanField>().unwrap();
+        cx.layout_document(document, nana_ui_runtime::LayoutViewport::new(300.0, 40.0))
+            .unwrap();
+        let pair = |cx: &AppContext| cx.read(field, |field| (field.low, field.high)).unwrap();
+        let drag = |cx: &mut AppContext, from: f32, to: f32| {
+            RangeSpanField::begin_drag(cx, document, 1, field.stable_id(), from, 10.0).unwrap();
+            RangeSpanField::update_drag(cx, document, 1, to, 10.0).unwrap();
+        };
+        drag(&mut cx, 295.0, 200.0);
+        assert!(pair(&cx).1 < 80.0);
+        maximum.set(50.0);
+        cx.flush_reactive().unwrap();
+        RangeSpanField::end_drag(&mut cx, document, 1, true).unwrap();
+        assert_eq!(pair(&cx), (20.0, 50.0));
+        maximum.set(100.0);
+        cx.flush_reactive().unwrap();
+        assert_eq!(pair(&cx), (20.0, 80.0));
+    }
+
+    #[test]
+    fn moving_one_thumb_keeps_what_was_asked_of_the_other() {
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let maximum = signal(50.0_f64);
+        let mounted = cx
+            .mount_view_root(document, move || {
+                range_span(0.0, 100.0, 1.0)
+                    .span((20.0_f64, 80.0_f64))
+                    .maximum(maximum)
+            })
+            .unwrap();
+        let field = mounted.root::<RangeSpanField>().unwrap();
+        RangeSpanField::set_thumb(&mut cx, field, RangeSpanThumb::Low, 10.0).unwrap();
+        maximum.set(100.0);
+        cx.flush_reactive().unwrap();
+        assert_eq!(
+            cx.read(field, |field| (field.low, field.high)).unwrap(),
+            (10.0, 80.0)
+        );
+    }
+
+    /// A press that takes a slider's thumb is the slider's.
+    #[test]
+    fn a_slider_keeps_its_press_from_a_listener_around_it() {
+        use nana_ui_runtime::view::{column, entity_ref, with_refs};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let heard = std::sync::Arc::new(AtomicU32::new(0));
+        let count = std::sync::Arc::clone(&heard);
+        let (_view, range) = cx
+            .mount_view_root(document, move || {
+                let range = entity_ref::<RangeField>();
+                with_refs(
+                    column()
+                        .children((slider(0.0, 100.0, 1.0).entity_ref(range),))
+                        .on(move |_: &nana_ui_runtime::PointerPressed| {
+                            count.fetch_add(1, Ordering::Relaxed);
+                        }),
+                    range,
+                )
+            })
+            .unwrap();
+        cx.layout_document(document, nana_ui_runtime::LayoutViewport::new(300.0, 40.0))
+            .unwrap();
+        let mut input = nana_ui_runtime::HeadlessInput::bind(&mut cx, document);
+        let bounds = cx.world().layout_box(range.stable_id()).unwrap();
+        let press = nana_ui_input::PointerInput::mouse(
+            nana_ui_input::PointerPhase::Down,
+            bounds.x + bounds.width / 2.0,
+            bounds.y + bounds.height / 2.0,
+        );
+        input
+            .route(&mut cx, nana_ui_input::InputPayload::Pointer(press))
+            .unwrap();
+        assert!(cx.read(range, |range| range.value).unwrap() > 0.0);
+        assert_eq!(heard.load(Ordering::Relaxed), 0);
+    }
+
     #[test]
     fn a_range_span_s_ends_and_pair_land_the_same_in_any_order() {
         for order in ORDERS {

@@ -401,7 +401,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             false
         };
         let (frame_deadline, presented) = self.schedule_presentations(event_loop, now);
-        if woke || presented {
+        // Activations outside input (a message, a timer, a frame) end here.
+        let chrome = self.run_requested_window_chrome(event_loop);
+        if woke || presented || chrome {
             wakeup = self.next_wakeup();
         }
         // After everything in this turn that can change the program's answer.

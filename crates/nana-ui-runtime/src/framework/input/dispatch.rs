@@ -813,6 +813,18 @@ impl AppContext {
         {
             return Ok(CONSUMED);
         }
+        let own_wheel = overlay
+            .target
+            .filter(|_| !overlay.prevent_default)
+            .and_then(|target| {
+                let ops = self.behavior(target)?.pointer_ops?;
+                Some((target, ops.wheel_post_overlay?))
+            });
+        if let Some((target, turn)) = own_wheel
+            && turn(self, document, target, *x, *y, dy, *line_delta)?
+        {
+            return Ok(CONSUMED);
+        }
         if self.emit_wheel_turned(overlay.target, wheel)? {
             return Ok(CONSUMED);
         }
@@ -825,13 +837,8 @@ impl AppContext {
                 .transpose()?
                 .flatten()
                 .is_some()
-        } else if let Some(target) = overlay.target
-            && let Some(wheel) = self
-                .behavior(target)
-                .and_then(|b| b.pointer_ops)
-                .and_then(|p| p.wheel_post_overlay)
-        {
-            wheel(self, document, target, *x, *y, dy, *line_delta)?
+        } else if own_wheel.is_some() {
+            false
         } else {
             let (wheel_hit, isolated_menu) =
                 self.triggered_menu_wheel_context(overlay.target, *x, *y);

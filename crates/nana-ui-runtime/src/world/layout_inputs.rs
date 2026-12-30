@@ -774,10 +774,14 @@ impl UiWorld {
         self.node_style(id)
             .is_some_and(|style| style.layout.position == PositionSpec::Fixed)
             || self.parent_triggered_overlay_id(id).is_some()
-            || at.is_some_and(|(x, y)| {
-                self.overlays_a11y.triggered_overlays.contains(&id)
-                    && self.hanging_surface_contains(id, x, y)
-            })
+            || at.is_some_and(|(x, y)| self.hangs_surface_at(id, x, y))
+    }
+
+    /// Whether `id` is an open triggered menu whose hanging surface is at the
+    /// point, rather than its trigger.
+    pub(crate) fn hangs_surface_at(&self, id: StableNodeId, x: f32, y: f32) -> bool {
+        self.overlays_a11y.triggered_overlays.contains(&id)
+            && self.hanging_surface_contains(id, x, y)
     }
 
     pub(crate) fn resolve_overlay_mount(

@@ -598,13 +598,8 @@ fn projected_entry_window_rect(
             persp,
         )?;
         let mut r = RegionBox::from_layout_box(own)?;
-        for (clip_box, clip_xf) in &entry.self_clips {
-            if let Some(clip) = project_transformed_box(*clip_box, *clip_xf, [0.0, 0.0])
-                && let Some(clip_r) = RegionBox::from_layout_box(clip)
-            {
-                let moved = project_box_through_window(index, id, clip_r)?;
-                r = r.intersect(moved)?;
-            }
+        for (clip_box, _) in &entry.self_clips {
+            r = r.intersect(presented_clip(world, id, false, *clip_box)?)?;
         }
         r
     } else {
@@ -628,15 +623,40 @@ fn projected_entry_window_rect(
             break;
         }
         for (clip_box, clip_xf) in &anc.entry.child_clips {
-            let clip = project_transformed_box(*clip_box, *clip_xf, [0.0, 0.0])?;
-            let clip_r = RegionBox::from_layout_box(clip)?;
-            let clip_win = project_box_through_window(index, anc_id, clip_r)?;
-            rect = rect.intersect(clip_win)?;
+            let clip = if compositor_motion {
+                presented_clip(world, anc_id, true, *clip_box)?
+            } else {
+                let clip = project_transformed_box(*clip_box, *clip_xf, [0.0, 0.0])?;
+                project_box_through_window(index, anc_id, RegionBox::from_layout_box(clip)?)?
+            };
+            rect = rect.intersect(clip)?;
         }
         ancestor = anc.parent;
     }
 
     rect.intersect(viewport)
+}
+
+/// A clip of `id` where it is drawn while a compositor transform runs: the
+/// transforms its entry was indexed with are those of the logical layout.
+/// `own` when the clip moves with `id`'s own transform.
+fn presented_clip(
+    world: &UiWorld,
+    id: StableNodeId,
+    own: bool,
+    clip: LayoutBox,
+) -> Option<RegionBox> {
+    let (transform, persp) = world.layout_projection_transform_from(id, own)?;
+    let origin = world.layout_origin(id)?;
+    RegionBox::from_layout_box(project_transformed_box(
+        LayoutBox {
+            x: clip.x + origin[0],
+            y: clip.y + origin[1],
+            ..clip
+        },
+        transform,
+        persp,
+    )?)
 }
 
 fn project_box_through_window(
@@ -1631,6 +1651,66 @@ mod tests {
         assert_eq!(snap.classify(32.0, 24.0), NativeHitTestClass::Client);
         // Stage interior is Client.
         assert_eq!(snap.classify(400.0, 300.0), NativeHitTestClass::Client);
+    }
+
+    /// While the box above a clip slides, the clip slides with it.
+    #[test]
+    fn a_node_s_visible_bounds_follow_a_clip_that_a_transform_moves() {
+        use std::time::Duration;
+
+        let mut context = crate::AppContext::new();
+        let sized = |width: f32, height: f32| {
+            move |layout: &mut nana_ui_core::LayoutStyle| {
+                layout.width = Some(nana_ui_core::LengthSpec::Px(width));
+                layout.height = Some(nana_ui_core::LengthSpec::Px(height));
+            }
+        };
+        let panel = context
+            .create_component(
+                doc(),
+                crate::Stack::column(0.0).with_layout(sized(100.0, 100.0)),
+            )
+            .unwrap();
+        let scroll = context
+            .create_component(
+                doc(),
+                crate::ScrollView::new(crate::ScrollAxes::Vertical)
+                    .with_layout(sized(100.0, 100.0)),
+            )
+            .unwrap();
+        let content = context
+            .create_component(
+                doc(),
+                crate::Stack::column(0.0).with_layout(sized(100.0, 300.0)),
+            )
+            .unwrap();
+        context.append_child(panel, scroll).unwrap();
+        context.append_child(scroll, content).unwrap();
+        context
+            .layout_document(doc(), crate::LayoutViewport::new(400.0, 400.0))
+            .unwrap();
+        let shown = |context: &crate::AppContext| {
+            context
+                .world()
+                .node_visible_bounds(content.stable_id())
+                .map(|shown| (shown.x, shown.y, shown.width, shown.height))
+        };
+        assert_eq!(shown(&context), Some((0.0, 0.0, 100.0, 100.0)));
+
+        let mut queue = MutationQueue::new();
+        queue
+            .node(panel.stable_id(), Duration::ZERO)
+            .transition()
+            .transform(PaintTransform {
+                e: 200.0,
+                f: 50.0,
+                ..PaintTransform::IDENTITY
+            })
+            .duration(Duration::from_millis(100))
+            .start();
+        context.commit_mutations(queue).unwrap();
+        context.advance_animations(Duration::from_millis(100));
+        assert_eq!(shown(&context), Some((200.0, 50.0, 100.0, 100.0)));
     }
 
     #[test]

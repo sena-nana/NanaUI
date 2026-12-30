@@ -86,7 +86,7 @@ You can also declare it: `.open(..)` with `true` opens it after assembly has bui
 
 ## Busy and body
 
-While `busy` is true the confirmed work is running: Escape, an outside press and the close position cannot dismiss the dialog, its actions do nothing when pressed, the buttons assembly made are disabled (disable the ones you gave yourself), and focus moves from an action to the dialog rather than falling out to the page. Writing `false` restores all of it.
+While `busy` is true the confirmed work is running: Escape, an outside press and the close position cannot dismiss the dialog, its actions do nothing when pressed, the buttons assembly made are disabled and go back to what they were afterwards, one you had disabled included (disable the ones you gave yourself), and focus moves from an action to the dialog rather than falling out to the page. Writing `false` restores all of it.
 
 The title, the message and busy can be bound in a view: `.title(..)`, `.message(..)` (`Arc<str>`) and `.busy(..)`, or `fields::confirm_dialog::*`. Writing the same fields through `update_component` has the buttons follow just the same.
 

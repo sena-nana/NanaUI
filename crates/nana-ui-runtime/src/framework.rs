@@ -1947,6 +1947,11 @@ impl AppContext {
         }
     }
 
+    /// Whether a document asked for window actions nobody has taken yet.
+    pub fn has_window_chrome_requests(&self) -> bool {
+        !self.lifecycle.window_chrome_requests.is_empty()
+    }
+
     /// Takes the window actions `document` asked for
     /// ([`crate::WindowChromeRequested`]) since the last call, oldest first.
     pub fn take_window_chrome_requests(

@@ -161,6 +161,59 @@ fn a_confirm_dialog_s_words_and_busy_reach_the_buttons_it_made() {
     assert!(!disabled(&cx, slots.cancel));
 }
 
+/// A button given in place of one the dialog made is the application's, and
+/// so is the disabled state of one it made.
+#[test]
+fn a_confirm_dialog_leaves_the_application_s_buttons_and_disabled_state_alone() {
+    let mut cx = AppContext::new();
+    let dialog = cx
+        .create_component(document(), ConfirmDialog::new("a", "b"))
+        .unwrap();
+    cx.assemble_confirm_dialog(dialog).unwrap();
+    let made = cx
+        .read(dialog, |dialog| dialog.confirm_slots().cloned())
+        .unwrap()
+        .unwrap();
+    let confirm = Entity::<Button>::from_stable_id(made.confirm);
+    let disabled =
+        |cx: &AppContext, button| cx.read(button, |button: &Button| button.disabled).unwrap();
+    cx.update_component(confirm, |button, _| button.disabled = true)
+        .unwrap();
+    for busy in [false, true, false] {
+        cx.update_component(dialog, |dialog, _| dialog.busy = busy)
+            .unwrap();
+        assert!(disabled(&cx, confirm));
+        let cancel = Entity::from_stable_id(made.cancel);
+        assert_eq!(disabled(&cx, cancel), busy);
+    }
+
+    let cancel = cx
+        .create_detached_component(document(), Button::new("Mine"))
+        .unwrap();
+    let confirm = cx
+        .create_detached_component(document(), crate::IconButton::new(crate::Icons::Close, "x"))
+        .unwrap();
+    cx.set_confirm_slots(
+        dialog,
+        crate::ConfirmSlots {
+            cancel: cancel.stable_id(),
+            confirm: confirm.stable_id(),
+            ..made
+        },
+    )
+    .unwrap();
+    cx.update_component(dialog, |dialog, _| {
+        dialog.title = "t".into();
+        dialog.busy = true;
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read(cancel, |cancel| cancel.label.clone()).unwrap(),
+        "Mine"
+    );
+    assert!(!disabled(&cx, cancel));
+}
+
 #[test]
 fn a_text_input_s_read_only_and_a_thumbnail_s_fit_follow_their_signals() {
     let mut cx = AppContext::new();

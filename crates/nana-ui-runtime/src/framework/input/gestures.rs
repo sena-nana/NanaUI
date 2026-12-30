@@ -218,9 +218,19 @@ impl AppContext {
             if self.activates(id) {
                 return Ok(());
             }
-            current = self.world.parent_id(id);
+            current = self.listener_above(id, x, y);
         }
         Ok(())
+    }
+
+    /// The node to look for a listener at after `id`: its parent, unless `id`
+    /// is an overlay shown at the point. What is over the page is not part of
+    /// the node it hangs from or is hosted in, whose own surface lies under
+    /// it.
+    fn listener_above(&self, id: StableNodeId, x: f32, y: f32) -> Option<StableNodeId> {
+        let parent = self.world.parent_id(id)?;
+        (self.world.overlay_host(parent).is_none() && !self.world.hangs_surface_at(id, x, y))
+            .then_some(parent)
     }
 
     /// Whether a click on `id` itself does something.
@@ -241,8 +251,9 @@ impl AppContext {
                 .is_some_and(|(drag, ..)| drag == pointer_id)
     }
 
-    /// Ask the [`WheelTurned`] listeners at and above `target`, innermost
-    /// first, until one takes the turn. Answers whether one did.
+    /// Ask the [`WheelTurned`] listeners at and above `target`, up to the
+    /// overlay it is in, innermost first, until one takes the turn. Answers
+    /// whether one did.
     pub(super) fn emit_wheel_turned(
         &mut self,
         target: Option<StableNodeId>,
@@ -261,7 +272,7 @@ impl AppContext {
             {
                 listeners.push(id);
             }
-            current = self.world.parent_id(id);
+            current = self.listener_above(id, wheel.x, wheel.y);
         }
         let taken = Arc::new(AtomicBool::new(false));
         for id in listeners {

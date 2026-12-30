@@ -207,3 +207,182 @@ fn a_wheel_turn_scrolls_unless_a_listener_takes_it() {
     assert_eq!(heard, ["inner", "stage"]);
     assert_eq!(f.scrolled(), at);
 }
+
+/// A stage listening for both events, all over the window, that holds what
+/// `inside` builds; answers with the presses and turns it heard.
+fn stage(
+    inside: impl FnOnce(&mut AppContext, crate::Entity<Stack>),
+) -> (AppContext, HeadlessInput, Arc<Mutex<Vec<&'static str>>>) {
+    let mut cx = AppContext::new();
+    let doc = DocumentId::new(1).unwrap();
+    let stage = cx
+        .create_component(
+            doc,
+            Stack::column(0.0).hittable().with_layout(|layout| {
+                layout.width = Some(LengthSpec::Fill);
+                layout.height = Some(LengthSpec::Px(480.0));
+            }),
+        )
+        .unwrap();
+    let heard = Arc::<Mutex<Vec<&'static str>>>::default();
+    let presses = Arc::clone(&heard);
+    let turns = Arc::clone(&heard);
+    cx.on(stage, move |_, _: &PointerPressed, _| {
+        presses.lock().unwrap().push("press")
+    })
+    .unwrap();
+    cx.on(stage, move |_, event: &WheelTurned, _| {
+        turns.lock().unwrap().push("wheel");
+        event.take();
+    })
+    .unwrap();
+    inside(&mut cx, stage);
+    let input = HeadlessInput::bind(&mut cx, doc);
+    cx.layout_document(doc, LayoutViewport::new(640.0, 480.0))
+        .unwrap();
+    (cx, input, heard)
+}
+
+fn turn_at(x: f32, y: f32) -> InputPayload {
+    InputPayload::Wheel(WheelInput {
+        pointer_id: PointerId(1),
+        x,
+        y,
+        delta_x: 0.0,
+        delta_y: -4.0,
+        unit: WheelUnit::Lines,
+        modifiers: InputModifiers::empty(),
+    })
+}
+
+fn down_at(x: f32, y: f32) -> InputPayload {
+    InputPayload::Pointer(PointerInput::mouse(PointerPhase::Down, x, y))
+}
+
+/// What hangs over the page is not part of the node its trigger sits in: the
+/// menu scrolls itself and the stage under it hears nothing.
+#[test]
+fn an_open_menu_keeps_its_turns_and_presses_from_the_listener_around_it() {
+    let mut open = None;
+    let (mut cx, mut input, heard) = stage(|cx, stage| {
+        let doc = DocumentId::new(1).unwrap();
+        let menu = cx
+            .create_component(doc, crate::ActionMenu::new().trigger("M").open(true))
+            .unwrap();
+        for row in 0..28 {
+            let item = cx
+                .create_component(doc, crate::ActionMenuItem::new(format!("Row {row}")))
+                .unwrap();
+            cx.append_child(menu, item).unwrap();
+        }
+        cx.append_child(stage, menu).unwrap();
+        open = Some(menu);
+    });
+    let menu = open.unwrap().stable_id();
+    let surface = crate::popover::hanging_surface(cx.world(), menu).unwrap();
+    let (x, y) = (surface.x + 40.0, surface.y + 40.0);
+    input.route(&mut cx, turn_at(x, y)).unwrap();
+    for ms in [100, 500] {
+        cx.advance_animations(Duration::from_millis(ms));
+    }
+    let port = cx.menu_scroll_port(menu).unwrap();
+    assert!(cx.world().scroll_offset(port).unwrap().y > 0.0);
+    // The surface's own padding, no row of it.
+    input
+        .route(&mut cx, down_at(surface.x + 1.0, surface.y + 1.0))
+        .unwrap();
+    assert!(heard.lock().unwrap().is_empty());
+
+    input.route(&mut cx, turn_at(600.0, 400.0)).unwrap();
+    assert_eq!(*heard.lock().unwrap(), ["wheel"]);
+}
+
+#[test]
+fn a_press_with_another_job_is_not_the_listeners() {
+    // One that places a caret.
+    let mut field = None;
+    let (mut cx, _, heard) = stage(|cx, stage| {
+        let doc = DocumentId::new(1).unwrap();
+        let text = cx
+            .create_component(doc, crate::TextInput::new("some words"))
+            .unwrap();
+        cx.append_child(stage, text).unwrap();
+        field = Some(text);
+    });
+    let bounds = cx.world().layout_box(field.unwrap().stable_id()).unwrap();
+    TestInput::default()
+        .dispatch_with_shaper(
+            &mut cx,
+            DocumentId::new(1).unwrap(),
+            &Gesture::Event(down_at(bounds.x + 20.0, bounds.y + 10.0)),
+            Duration::ZERO,
+            Some(&mut crate::MeasureTextShaper),
+        )
+        .unwrap();
+    assert!(heard.lock().unwrap().is_empty());
+
+    // One that only brings the window to the front.
+    let (mut cx, mut input, heard) = stage(|_, _| {});
+    let waking = PointerInput {
+        activation_click: true,
+        ..PointerInput::mouse(PointerPhase::Down, 50.0, 50.0)
+    };
+    input.route(&mut cx, InputPayload::Pointer(waking)).unwrap();
+    assert!(heard.lock().unwrap().is_empty());
+
+    // One outside an open menu, which closes it.
+    let mut open = None;
+    let (mut cx, mut input, heard) = stage(|cx, stage| {
+        let doc = DocumentId::new(1).unwrap();
+        let host = cx.create_component(doc, crate::OverlayHost::new()).unwrap();
+        cx.append_child(stage, host).unwrap();
+        let menu = cx
+            .create_component(doc, crate::AnchoredActionMenu::new(10.0, 10.0))
+            .unwrap();
+        let item = cx
+            .create_component(doc, crate::ActionMenuItem::new("Row"))
+            .unwrap();
+        cx.append_child(host, menu).unwrap();
+        cx.append_child(menu, item).unwrap();
+        cx.activate_overlay(host, menu).unwrap();
+        open = Some((host, menu));
+    });
+    let (_, menu) = open.unwrap();
+    input.route(&mut cx, down_at(600.0, 400.0)).unwrap();
+    let release = PointerInput::mouse(PointerPhase::Up, 600.0, 400.0);
+    input
+        .route(&mut cx, InputPayload::Pointer(release))
+        .unwrap();
+    assert!(cx.world().surface_closed(menu.stable_id()));
+    assert!(heard.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_listener_may_remove_itself_or_all_around_it() {
+    for all in [false, true] {
+        let mut f = Fixture::new();
+        let doc = DocumentId::new(1).unwrap();
+        let stage = f.cx.world().node(f.scroll).unwrap().children[0];
+        let victim = if all { f.scroll } else { stage };
+        let stage = crate::Entity::<Stack>::from_stable_id(stage);
+        f.cx.on(stage, move |_, _: &WheelTurned, cx| {
+            cx.mutations().despawn_subtree(victim);
+        })
+        .unwrap();
+        f.input.route(&mut f.cx, turn_at(200.0, 50.0)).unwrap();
+        assert!(!f.cx.world().contains(victim));
+        f.cx.layout_document(doc, LayoutViewport::new(300.0, 200.0))
+            .unwrap();
+
+        let mut f = Fixture::new();
+        let stage = f.cx.world().node(f.scroll).unwrap().children[0];
+        let victim = if all { f.scroll } else { stage };
+        let stage = crate::Entity::<Stack>::from_stable_id(stage);
+        f.cx.on(stage, move |_, _: &PointerPressed, cx| {
+            cx.mutations().despawn_subtree(victim);
+        })
+        .unwrap();
+        f.input.route(&mut f.cx, down_at(200.0, 50.0)).unwrap();
+        assert!(!f.cx.world().contains(victim));
+    }
+}

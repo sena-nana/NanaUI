@@ -911,15 +911,13 @@ impl AppContext {
         }
 
         let (cancel_label, confirm_label) = self.confirm_labels(dialog)?;
-        let (danger, busy) = self.read(dialog, |dialog| (dialog.danger, dialog.busy))?;
+        let danger = self.read(dialog, |dialog| dialog.danger)?;
         let cancel = match requested.cancel {
             Some(cancel) => cancel,
             None => self
                 .create_detached_component(
                     document,
-                    crate::Button::new(cancel_label.as_ref())
-                        .kind(nana_ui_core::ButtonKind::Ghost)
-                        .disabled(busy),
+                    crate::Button::new(cancel_label.as_ref()).kind(nana_ui_core::ButtonKind::Ghost),
                 )?
                 .stable_id(),
         };
@@ -928,13 +926,11 @@ impl AppContext {
             None => self
                 .create_detached_component(
                     document,
-                    crate::Button::new(confirm_label.as_ref())
-                        .kind(if danger {
-                            nana_ui_core::ButtonKind::Danger
-                        } else {
-                            nana_ui_core::ButtonKind::Primary
-                        })
-                        .disabled(busy),
+                    crate::Button::new(confirm_label.as_ref()).kind(if danger {
+                        nana_ui_core::ButtonKind::Danger
+                    } else {
+                        nana_ui_core::ButtonKind::Primary
+                    }),
                 )?
                 .stable_id(),
         };
@@ -954,6 +950,7 @@ impl AppContext {
             dialog.made_actions = crate::overlay_surfaces::MadeConfirmActions {
                 cancel: requested.cancel.is_none(),
                 confirm: requested.confirm.is_none(),
+                disabled_before: None,
             };
         })?;
         Ok(true)
@@ -1019,10 +1016,18 @@ impl AppContext {
             self.commit_mutations(mutations)?;
         }
         let (cancel_label, confirm_label) = self.confirm_labels(dialog)?;
-        for (made, button, label) in [
+        // Written as the dialog turns busy and back, not in between: what the
+        // application disabled itself stays so.
+        let turned = busy != made.disabled_before.is_some();
+        let (cancel_was, confirm_was) = made.disabled_before.unwrap_or_default();
+        let mut was = [cancel_was, confirm_was];
+        for (index, (made, button, label)) in [
             (made.cancel, slots.cancel, cancel_label),
             (made.confirm, slots.confirm, confirm_label),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if made && self.world.contains(button) {
                 self.update_component(
                     Entity::<crate::Button>::from_stable_id(button),
@@ -1030,10 +1035,19 @@ impl AppContext {
                         if *button.label != *label {
                             button.label = label.to_string();
                         }
-                        button.disabled = busy;
+                        if turned && busy {
+                            was[index] = std::mem::replace(&mut button.disabled, true);
+                        } else if turned {
+                            button.disabled = was[index];
+                        }
                     },
                 )?;
             }
+        }
+        if turned && (made.cancel || made.confirm) {
+            self.update_component(dialog, |dialog, _| {
+                dialog.made_actions.disabled_before = busy.then_some((was[0], was[1]));
+            })?;
         }
         Ok(false)
     }
@@ -1093,6 +1107,13 @@ impl AppContext {
         let parent = confirm.id;
         self.update_component(confirm, |confirm, cx| {
             *confirm.slots_mut() = modal_slots;
+            // A button put in place of one the dialog made is the
+            // application's own.
+            if let Some(shown) = confirm.confirm_slots() {
+                let kept = (shown.cancel == slots.cancel, shown.confirm == slots.confirm);
+                confirm.made_actions.cancel &= kept.0;
+                confirm.made_actions.confirm &= kept.1;
+            }
             confirm.set_confirm_slots_state(slots);
             for child in removed {
                 cx.mutations().park_subtree(child);
