@@ -19,7 +19,7 @@ flowchart LR
 
 ## Basic usage
 
-`assemble_date_picker` builds these buttons and reuses them; changing month only swaps labels, with no rebuild.
+The control builds these buttons itself and reuses them. Changing month only changes the dates on the buttons: nothing is rebuilt and the focus stays where it is.
 
 `DatePicker::new(cursor)` shows the month `cursor` falls in.
 
@@ -91,13 +91,9 @@ You change `month_label` in `DateCursorMoved`.
 
 ## Assembly
 
-`slot_assembler` calls `assemble_date_picker` when the view is committed.
+The control assembles itself when the view is built. Every later write (`cursor`, `value`, `range`, `month_label`, `disabled`) refreshes the heading and the 6×7 buttons, so a press always reports the day on screen.
 
-`assemble_date_picker` is the `slot_assembler`: it runs when the view is committed and after a reactive patch.
-
-After placing it by hand with `create_component`, call it once yourself.
-
-Changing `cursor` or `month_label` does not re-assemble these 6×7 buttons on every field write.
+After placing it by hand with `create_component`, call `DatePicker::assemble` once yourself.
 
 ## Properties
 

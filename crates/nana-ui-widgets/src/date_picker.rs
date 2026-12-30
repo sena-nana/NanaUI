@@ -38,7 +38,7 @@ pub struct DateCursorMoved {
     pub month: u8,
 }
 
-/// Child nodes [`AppContext::assemble_date_picker`] owns.
+/// Child nodes [`DatePicker::assemble`] owns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DatePickerSlots {
     pub previous: Option<StableNodeId>,
@@ -154,6 +154,17 @@ impl DatePicker {
     }
 }
 
+/// As wide as two digits need, with no padding beside them.
+fn day_button(size: ControlSize) -> Button {
+    let mut button = Button::new("").kind(ButtonKind::Text).size(size);
+    button.style.set_control_padding_x(None);
+    let layout = Arc::make_mut(&mut button.style.layout);
+    layout.width = Some(LengthSpec::Px(28.0));
+    layout.padding_left = Some(LengthSpec::Px(0.0));
+    layout.padding_right = Some(LengthSpec::Px(0.0));
+    button
+}
+
 fn grid_style() -> NodeStyle {
     let mut style = NodeStyle::default();
     let layout = Arc::make_mut(&mut style.layout);
@@ -168,7 +179,7 @@ impl ComponentView for DatePicker {
 
     const BEHAVIOR: nana_ui_runtime::scene_contract::TypeBehavior<Self> =
         nana_ui_runtime::scene_contract::TypeBehavior {
-            slot_assembler: Some(DatePicker::assemble),
+            assembler: Some(DatePicker::assemble),
             ..nana_ui_runtime::scene_contract::TypeBehavior::NONE
         };
 
@@ -218,9 +229,9 @@ impl ComponentView for DatePicker {
 impl DatePicker {
     /// Builds (or refreshes) the header and day buttons of a [`DatePicker`].
     ///
-    /// Idempotent: day buttons are reused across months, only their labels,
-    /// state and handlers' target date change. Returns whether it created the
-    /// children.
+    /// Runs by itself after each write to an assembled picker. Day buttons
+    /// are reused across months: they show, and report when pressed, the days
+    /// of the month on screen. Returns whether it created the children.
     pub fn assemble(
         cx: &mut AppContext,
         picker: Entity<DatePicker>,
@@ -269,6 +280,7 @@ impl DatePicker {
                     return;
                 }
                 picker.shift_month(-1);
+                cx.reassemble();
                 cx.emit(DateCursorMoved {
                     year: picker.cursor.year(),
                     month: picker.cursor.month(),
@@ -279,6 +291,7 @@ impl DatePicker {
                     return;
                 }
                 picker.shift_month(1);
+                cx.reassemble();
                 cx.emit(DateCursorMoved {
                     year: picker.cursor.year(),
                     month: picker.cursor.month(),
@@ -292,11 +305,22 @@ impl DatePicker {
                 let row = cx.create_detached_component(document, Stack::row(space::XXS))?;
                 cx.append_child(body, row)?;
                 for _ in week {
-                    let day = cx.create_detached_component(
-                        document,
-                        Button::new("").kind(ButtonKind::Text).size(snapshot.size),
-                    )?;
+                    let index = days.len();
+                    let day = cx.create_detached_component(document, day_button(snapshot.size))?;
                     cx.append_child(row, day)?;
+                    cx.observe(day, picker, move |picker, _: &Activate, cx| {
+                        let Some(date) = picker.grid().cells().nth(index).map(|cell| cell.date)
+                        else {
+                            return;
+                        };
+                        if !picker.selectable(date) {
+                            return;
+                        }
+                        picker.value = Some(date);
+                        picker.cursor = date;
+                        cx.reassemble();
+                        cx.emit(DateChanged { date });
+                    })?;
                     days.push(day.stable_id());
                 }
             }
@@ -318,6 +342,12 @@ impl DatePicker {
             })?;
         }
 
+        for id in [slots.previous, slots.next].into_iter().flatten() {
+            cx.update_component(Entity::<IconButton>::from_stable_id(id), |button, _| {
+                button.disabled = snapshot.disabled;
+            })?;
+        }
+
         // Refresh every cell for the month now on screen.
         for (cell, id) in grid.cells().zip(slots.days.iter().copied()) {
             let date = cell.date;
@@ -334,22 +364,10 @@ impl DatePicker {
                 } else {
                     ButtonKind::Ghost
                 };
-                let layout = Arc::make_mut(&mut button.style.layout);
-                layout.width = Some(LengthSpec::Px(28.0));
-                if !cell.in_month {
-                    button.style.set_foreground(Some(SemanticColorRole::Faint));
-                }
+                button
+                    .style
+                    .set_foreground((!cell.in_month).then_some(SemanticColorRole::Faint));
             })?;
-            if created {
-                cx.observe(day, picker, move |picker, _: &Activate, cx| {
-                    if !picker.selectable(date) {
-                        return;
-                    }
-                    picker.value = Some(date);
-                    picker.cursor = date;
-                    cx.emit(DateChanged { date });
-                })?;
-            }
         }
         Ok(created)
     }
@@ -358,7 +376,7 @@ impl DatePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nana_ui_runtime::DocumentId;
+    use nana_ui_runtime::{DocumentId, LayoutPartKind, LayoutViewport};
     use std::sync::{Arc as StdArc, Mutex};
 
     fn document() -> DocumentId {
@@ -406,7 +424,6 @@ mod tests {
         // Paging refreshes the same buttons rather than rebuilding the grid.
         cx.update_component(picker, |picker, _| picker.shift_month(1))
             .unwrap();
-        assert!(!DatePicker::assemble(&mut cx, picker).unwrap());
         let after_ids = cx
             .read(picker, |picker| picker.slots().days.clone())
             .unwrap();
@@ -458,6 +475,112 @@ mod tests {
         // Above the maximum: refused.
         cx.activate_node(days[cell_of(25)]).unwrap();
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// The labels, states and target dates of the days follow the month on
+    /// screen, without the application assembling anything.
+    #[test]
+    fn a_day_pressed_after_paging_is_the_day_on_screen() {
+        let mut cx = AppContext::new();
+        let picker = cx
+            .create_component(document(), DatePicker::selected(date(2026, 9, 9)))
+            .unwrap();
+        DatePicker::assemble(&mut cx, picker).unwrap();
+        let slots = cx.read(picker, |picker| picker.slots().clone()).unwrap();
+        let seen = StdArc::new(Mutex::new(Vec::new()));
+        let out = StdArc::clone(&seen);
+        cx.on(picker, move |_picker, event: &DateChanged, _| {
+            out.lock().unwrap().push(event.date)
+        })
+        .unwrap();
+        let day = |cx: &AppContext, index: usize| {
+            cx.read(
+                Entity::<Button>::from_stable_id(slots.days[index]),
+                |button| {
+                    (
+                        button.label.clone(),
+                        button.disabled,
+                        button.kind,
+                        button.style.foreground_role(),
+                    )
+                },
+            )
+            .unwrap()
+        };
+        let october = MonthGrid::new(2026, 10, WeekStart::Monday).unwrap();
+        let cell_of = |wanted: CivilDate| {
+            october
+                .cells()
+                .position(|cell| cell.date == wanted)
+                .unwrap()
+        };
+
+        cx.activate_node(slots.next.unwrap()).unwrap();
+        for (index, cell) in october.cells().enumerate() {
+            let (label, disabled, _, foreground) = day(&cx, index);
+            assert_eq!(label, cell.date.day().to_string());
+            assert_eq!(disabled, !cell.in_month, "{:?}", cell.date);
+            assert_eq!(foreground.is_none(), cell.in_month, "{:?}", cell.date);
+        }
+
+        let fifteenth = cell_of(date(2026, 10, 15));
+        cx.activate_node(slots.days[fifteenth]).unwrap();
+        assert_eq!(&*seen.lock().unwrap(), &[date(2026, 10, 15)]);
+        assert_eq!(day(&cx, fifteenth).2, ButtonKind::Selected);
+    }
+
+    #[test]
+    fn what_the_application_writes_shows_at_once() {
+        let mut cx = AppContext::new();
+        let picker = cx
+            .create_component(document(), DatePicker::new(date(2026, 9, 1)))
+            .unwrap();
+        DatePicker::assemble(&mut cx, picker).unwrap();
+        let slots = cx.read(picker, |picker| picker.slots().clone()).unwrap();
+
+        cx.update_component(picker, |picker, _| {
+            picker.cursor = date(2026, 10, 1);
+            picker.month_label = Arc::from("October 2026");
+            picker.disabled = true;
+        })
+        .unwrap();
+
+        let heading = Entity::<Text>::from_stable_id(slots.heading.unwrap());
+        assert_eq!(
+            cx.read(heading, |text| text.value.clone()).unwrap(),
+            "October 2026"
+        );
+        let first = Entity::<Button>::from_stable_id(slots.days[3]);
+        assert_eq!(
+            cx.read(first, |button| (button.label.clone(), button.disabled))
+                .unwrap(),
+            ("1".into(), true)
+        );
+        let next = Entity::<IconButton>::from_stable_id(slots.next.unwrap());
+        assert!(cx.read(next, |button| button.disabled).unwrap());
+    }
+
+    #[test]
+    fn a_day_has_room_for_two_digits() {
+        let mut cx = AppContext::new();
+        let picker = cx
+            .create_component(document(), DatePicker::new(date(2026, 9, 1)))
+            .unwrap();
+        DatePicker::assemble(&mut cx, picker).unwrap();
+        let days = cx
+            .read(picker, |picker| picker.slots().days.clone())
+            .unwrap();
+        cx.layout_document(document(), LayoutViewport::new(400.0, 400.0))
+            .unwrap();
+        let whole = cx.world().layout_box(days[10]).unwrap();
+        let content = cx
+            .world()
+            .content_part_box(days[10], LayoutPartKind::ComponentContent)
+            .unwrap();
+        assert!(
+            content.width >= whole.width - 2.0,
+            "all but the edge: {content:?} in {whole:?}"
+        );
     }
 
     #[test]

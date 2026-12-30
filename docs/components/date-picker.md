@@ -19,7 +19,7 @@ flowchart LR
 
 ## 基本用法
 
-`assemble_date_picker` 建好这些按钮并复用它们，翻月只换标签，不重建。
+控件自己建好这些按钮并复用它们。翻月只换按钮上的日期，不重建，焦点也留在原处。
 
 `DatePicker::new(cursor)` 显示 `cursor` 所在的月。
 
@@ -91,13 +91,9 @@ widget(
 
 ## 装配
 
-视图提交时由 `slot_assembler` 调用 `assemble_date_picker`。
+视图建好时控件自己装配。之后每次写入（`cursor`、`value`、`range`、`month_label`、`disabled`）都会刷新标题和 6×7 个按钮，按下的总是屏幕上的那一天。
 
-`assemble_date_picker` 是 `slot_assembler`：视图提交时，以及响应式补丁之后，它会跑。
-
-手工 `create_component` 放好之后要自己调一次。
-
-改 `cursor` 或 `month_label` 不会在每次字段写入时自动重装这 6×7 个按钮。
+手工 `create_component` 放好之后，自己调一次 `DatePicker::assemble`。
 
 ## 属性
 
