@@ -202,15 +202,6 @@ pub struct TextMatchesFound {
     pub current: Option<usize>,
 }
 
-impl TextMatchesFound {
-    pub(crate) fn of(spans: &[TextMatchSpan]) -> Self {
-        Self {
-            count: spans.len(),
-            current: spans.iter().position(|span| span.current),
-        }
-    }
-}
-
 /// 编辑器颜色装饰 span（VSCode color decorator 的渲染侧）：宿主给出
 /// 字节区间与 RGBA 颜色，编辑器在该 span 末行行内画一个小色块方块。
 /// 纯装饰：不参与布局测量与指针命中；`offset`/`length` 同诊断 span，

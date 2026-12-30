@@ -72,7 +72,7 @@ impl UiWorld {
         } else {
             Vec::new()
         };
-        let mut adaptive_updates = Vec::new();
+        let mut shaped_editors = Vec::new();
         let mut intrinsic_shaped: Vec<Box<dyn FnOnce(&mut UiWorld, bool) -> bool>> = Vec::new();
         let mut resolved = Vec::new();
         let mut stopped = 0usize;
@@ -272,8 +272,8 @@ impl UiWorld {
                     .text_input_presentation(id)
                     .map(|stored| stored.overlay_metrics.clone())
                     .unwrap_or_default();
-                if presentation.editor.adaptive_footer {
-                    adaptive_updates.push(id);
+                if presentation.multiline {
+                    shaped_editors.push(id);
                 }
                 let presentation = shape_text_input_presentation_in_theme(
                     id,
@@ -322,9 +322,7 @@ impl UiWorld {
             }
             return Err(err);
         }
-        self.text
-            .text_input_adaptive_updates
-            .extend(adaptive_updates);
+        self.text.shaped_editors.extend(shaped_editors);
         let (mut scaled, mut unbreakable_moved, inline_placement_changed) =
             self.apply_plain_resolutions(resolved, backend.epoch, &mut work);
         let mut changed = false;

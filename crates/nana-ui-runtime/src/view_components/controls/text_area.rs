@@ -136,8 +136,8 @@ pub struct TextArea {
     /// The search whose matches the editor marks by itself. Move through and
     /// replace them with `CodeEditor::find_next` and its siblings.
     pub find: Option<crate::TextFind>,
-    /// The marks of `find`.
-    pub(crate) found: Arc<[TextMatchSpan]>,
+    /// What `find` found.
+    pub(crate) found: FoundMatches,
     /// 宿主自己查找得到的匹配高亮 span（普通匹配与当前匹配），设了 `find`
     /// 时不画。宿主在文本变化后负责更新或清除；渲染层只钳制越界偏移。
     pub match_spans: Arc<[TextMatchSpan]>,
@@ -215,6 +215,23 @@ pub struct TextArea {
     pub(crate) style_override: bool,
 }
 
+/// The matches of a [`TextArea::find`] and what they were searched in.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FoundMatches {
+    searched: Option<(crate::TextValue, crate::TextFind)>,
+    spans: Arc<[TextMatchSpan]>,
+    current: Option<usize>,
+}
+
+impl FoundMatches {
+    pub(crate) fn report(&self) -> crate::TextMatchesFound {
+        crate::TextMatchesFound {
+            count: self.spans.len(),
+            current: self.current,
+        }
+    }
+}
+
 impl TextArea {
     pub fn new(value: impl Into<String>) -> Self {
         Self {
@@ -238,7 +255,7 @@ impl TextArea {
             highlight: None,
             diagnostics: Arc::from([]),
             find: None,
-            found: Arc::from([]),
+            found: FoundMatches::default(),
             match_spans: Arc::from([]),
             color_swatches: Arc::from([]),
             atom_spans: Arc::from([]),
@@ -759,20 +776,42 @@ impl TextArea {
 }
 
 impl TextArea {
-    /// The marks `find` has in the text as it is now.
-    pub(crate) fn matches_now(&self) -> Arc<[TextMatchSpan]> {
-        let Some(find) = &self.find else {
-            return Arc::from([]);
+    /// What `find` finds now, when `found` no longer says so. The text is
+    /// searched only when it or the search changed.
+    pub(crate) fn found_now(&self) -> Option<FoundMatches> {
+        let searched = self
+            .find
+            .as_ref()
+            .map(|find| (self.state.value.clone(), find.clone()));
+        let is_searched = searched == self.found.searched;
+        let mut spans = match &searched {
+            _ if is_searched => Arc::clone(&self.found.spans),
+            None => Arc::from([]),
+            Some((value, find)) => crate::find_matches(value, &find.query, find.options)
+                .into_iter()
+                .map(|found| TextMatchSpan::new(found.start, found.len()))
+                .collect(),
         };
         let selected = self.state.selection.ordered();
-        crate::find_matches(&self.state.value, &find.query, find.options)
-            .into_iter()
-            .map(|found| TextMatchSpan {
-                offset: found.start,
-                length: found.len(),
-                current: found == selected,
-            })
-            .collect()
+        let current = spans
+            .binary_search_by_key(&selected.start, |span| span.offset)
+            .ok()
+            .filter(|index| spans[*index].length == selected.len());
+        if is_searched && current == self.found.current {
+            return None;
+        }
+        let marked = Arc::make_mut(&mut spans);
+        if is_searched && let Some(previous) = self.found.current {
+            marked[previous].current = false;
+        }
+        if let Some(current) = current {
+            marked[current].current = true;
+        }
+        Some(FoundMatches {
+            searched,
+            spans,
+            current,
+        })
     }
 }
 
@@ -864,7 +903,7 @@ impl ComponentView for TextArea {
             character_counter: self.character_counter,
             diagnostics: Arc::clone(&self.diagnostics),
             matches: Arc::clone(if self.find.is_some() {
-                &self.found
+                &self.found.spans
             } else {
                 &self.match_spans
             }),
@@ -881,6 +920,7 @@ impl ComponentView for TextArea {
                 suffix: None,
                 resize_vertical: self.supports_vertical_resize(),
                 footer_action: self.trailing_action.is_some(),
+                reveals_selection: self.found.current.is_some(),
                 adaptive_footer: self.uses_adaptive_footer(),
                 expanded_footer: self.uses_expanded_footer(),
                 occurrence_highlight: self.occurrence_highlight,

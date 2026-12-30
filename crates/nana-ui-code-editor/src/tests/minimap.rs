@@ -300,6 +300,52 @@ fn the_selected_match_is_shown_in_an_editor_without_focus() {
     assert_eq!(drawn_scroll_y(&context, node), revealed - 100.0);
 }
 
+/// The view an editor scrolled to by itself stays when what asked for it is
+/// gone: the last match was replaced, the search was cleared, or the focus
+/// went elsewhere.
+#[test]
+fn a_revealed_place_stays_after_its_reason_is_gone() {
+    use nana_ui_runtime::{TextFind, TextFindScope, TextInput, TextSearchOptions};
+    let (mut context, document, area, node) = minimap_editor();
+    let field = context
+        .create_component(document, TextInput::new("line27"))
+        .unwrap();
+    move_caret(&mut context, area, node, 0);
+    context.focus_node(document, field.stable_id()).unwrap();
+    let options = TextSearchOptions::default();
+    let query = "line27";
+    context
+        .update_component(area, |area, _| {
+            area.find = Some(TextFind {
+                query: query.into(),
+                options,
+            });
+        })
+        .unwrap();
+    let scope = TextFindScope::Document;
+    assert!(CodeEditor::find_next(&mut context, node, query, options, scope).unwrap());
+    context.shape_text(&[node], &mut MeasureTextShaper).unwrap();
+    let revealed = drawn_scroll_y(&context, node);
+    assert!(revealed > 100.0, "{revealed}");
+    assert!(CodeEditor::replace_match(&mut context, node, query, options, "end", false).unwrap());
+    context
+        .update_component(area, |area, _| area.find = None)
+        .unwrap();
+    context.shape_text(&[node], &mut MeasureTextShaper).unwrap();
+    assert_eq!(drawn_scroll_y(&context, node), revealed);
+
+    context.focus_node(document, node).unwrap();
+    move_caret(&mut context, area, node, 0);
+    assert_eq!(drawn_scroll_y(&context, node), 0.0);
+    let end = context.world().text_input(node).unwrap().value.len();
+    move_caret(&mut context, area, node, end);
+    let revealed = drawn_scroll_y(&context, node);
+    assert!(revealed > 100.0, "{revealed}");
+    context.focus_node(document, field.stable_id()).unwrap();
+    context.shape_text(&[node], &mut MeasureTextShaper).unwrap();
+    assert_eq!(drawn_scroll_y(&context, node), revealed);
+}
+
 /// Shortening the value leaves the request past the new end; the editor
 /// is drawn clamped, and a wheel moves from there on its first tick.
 #[test]

@@ -59,15 +59,10 @@ impl AppContext {
     /// search follow it.
     pub(crate) fn sync_text_area(&mut self, area: Entity<TextArea>) -> Result<(), FrameworkError> {
         self.refresh_text_area_action_slot(area)?;
-        let found = self.read(area, |area| {
-            let found = area.matches_now();
-            (found != area.found).then_some(found)
-        })?;
-        if let Some(found) = found {
+        if let Some(found) = self.read(area, TextArea::found_now)? {
             self.update_component(area, |area, cx| {
-                let result = crate::TextMatchesFound::of(&found);
-                if result != crate::TextMatchesFound::of(&area.found) {
-                    cx.emit(result);
+                if found.report() != area.found.report() {
+                    cx.emit(found.report());
                 }
                 area.found = found;
             })?;
@@ -157,15 +152,29 @@ impl AppContext {
 
     pub(crate) fn refresh_shaped_text_area_layouts(&mut self) -> Result<bool, FrameworkError> {
         let mut changed = false;
-        let mut ids = self.world.take_text_input_adaptive_updates();
+        let mut ids = self.world.take_shaped_editors();
         ids.sort_unstable();
         ids.dedup();
         for id in ids {
             if let Some(refresh) = self.behavior(id).and_then(|b| b.post_layout) {
                 changed |= refresh(self, id)?;
             }
+            self.keep_revealed_scroll(id)?;
         }
         Ok(changed)
+    }
+
+    /// A text area that scrolled to its caret or match stays there once it no
+    /// longer has to show it. An offset past the end is only drawn clamped.
+    fn keep_revealed_scroll(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
+        if self.view_entity::<TextArea>(id).is_some()
+            && let (Some(drawn), Some(asked)) =
+                (self.world.scroll_offset(id), self.world.scroll_request(id))
+            && drawn != self.world.clamp_scroll_offset(id, asked)
+        {
+            self.note_text_area_scroll(id, drawn)?;
+        }
+        Ok(())
     }
 
     /// Native composition owns its pending text and committed insertion range.

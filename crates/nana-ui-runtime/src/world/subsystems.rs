@@ -323,7 +323,8 @@ pub(in crate::world) struct WorldText {
     pub(in crate::world) default_text_scale: f32,
     pub(in crate::world) document_text_scales: HashMap<DocumentId, f32, BuildIdHasher>,
     pub(in crate::world) text_backend_changed: bool,
-    pub(in crate::world) text_input_adaptive_updates: Vec<StableNodeId>,
+    /// Multiline editors shaped since they were last taken.
+    pub(in crate::world) shaped_editors: Vec<StableNodeId>,
     pub(in crate::world) text_work: nana_text::TextWorkCounters,
     pub(in crate::world) text_frame_work: nana_text::TextWorkCounters,
     pub(in crate::world) pending_edit_work: nana_text::TextWorkCounters,
@@ -345,7 +346,7 @@ impl Default for WorldText {
             default_text_scale: 1.0,
             document_text_scales: HashMap::default(),
             text_backend_changed: false,
-            text_input_adaptive_updates: Vec::new(),
+            shaped_editors: Vec::new(),
             text_work: nana_text::TextWorkCounters::default(),
             text_frame_work: nana_text::TextWorkCounters::default(),
             pending_edit_work: nana_text::TextWorkCounters::default(),

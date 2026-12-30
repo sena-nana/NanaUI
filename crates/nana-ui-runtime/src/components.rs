@@ -2551,6 +2551,9 @@ pub struct TextEditorRenderOptions {
     pub resize_vertical: bool,
     /// A real action occupies the trailing side of the multiline footer.
     pub footer_action: bool,
+    /// The selection scrolls into view as a focused editor's caret does: it
+    /// is the current match while the search field has the focus.
+    pub reveals_selection: bool,
     /// Auto-growing controls may begin with their count/action on the same row.
     pub adaptive_footer: bool,
     /// Count/action occupy a bottom row, leaving the editor its full width.
@@ -2586,6 +2589,7 @@ impl Default for TextEditorRenderOptions {
             suffix: None,
             resize_vertical: false,
             footer_action: false,
+            reveals_selection: false,
             adaptive_footer: false,
             expanded_footer: false,
             occurrence_highlight: false,
