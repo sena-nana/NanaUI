@@ -27,12 +27,12 @@ pub use crate::code_editor::{
     TextAtomChip, TextAtomClosed, TextAtomSpan, TextCodeFold, TextColorSwatchSpan, TextCompletion,
     TextCompletionAccepted, TextCompletionEdit, TextCompletionPopup, TextCompletionPopupMetrics,
     TextCompletionRow, TextCompletionSnapshot, TextDiagnosticHit, TextDiagnosticLabel,
-    TextDiagnosticMark, TextDiagnosticSeverity, TextDiagnosticSpan, TextFoldGeometry,
+    TextDiagnosticMark, TextDiagnosticSeverity, TextDiagnosticSpan, TextFind, TextFoldGeometry,
     TextFoldGutter, TextFoldMark, TextFoldMarker, TextGitGutterGeometry, TextGitGutterMark,
     TextGitMark, TextGitMarkKind, TextHover, TextHoverPopup, TextInlay, TextMatchMark,
-    TextMatchMarker, TextMatchSpan, TextMinimapGeometry, TextOverlayMetrics, TextSignatureHelp,
-    TextSignaturePopup, TextSnippet, TextSnippetSession, TextStickyLineGeometry, TextSwatchMark,
-    TextWhitespaceKind, TextWhitespaceMark,
+    TextMatchMarker, TextMatchSpan, TextMatchesFound, TextMinimapGeometry, TextOverlayMetrics,
+    TextSignatureHelp, TextSignaturePopup, TextSnippet, TextSnippetSession, TextStickyLineGeometry,
+    TextSwatchMark, TextWhitespaceKind, TextWhitespaceMark,
 };
 pub(crate) use crate::code_editor::{TEXT_MINIMAP_BAR_PITCH, TEXT_MINIMAP_STRIP_WIDTH};
 pub use nana_ui_scene_ir::{

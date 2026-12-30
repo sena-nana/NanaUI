@@ -59,6 +59,26 @@ The optional `syntax-highlighting` feature enables a presenter named `"highlight
 
 Editor text goes through `commit_editor_edit`. Typing, deleting and pasting all enter undo through it. Do not write `state.value` yourself; that does not enter undo. Document revisions, conflicts and persistence still belong to the application.
 
+## Find and replace
+
+Set `find` on the `TextArea` component and the editor marks every match by itself, draws the selected one as the current match, and keeps the marks up to date as the text and the selection change. It emits `TextMatchesFound { count, current }` on itself: how many matches there are, and which of them is selected (from 0; `None` when the selection is not a match).
+
+```rust
+use nana_ui::runtime::{CodeEditor, TextFind, TextFindScope, TextMatchesFound, TextSearchOptions};
+
+// In a binding
+area.find = Some(TextFind { query: query.into(), options: TextSearchOptions::default() });
+
+// In the find bar's events: after is the cx.after_flush() kept at mount, editor the editor's node ID
+after.run(move |cx| {
+    let options = TextSearchOptions::default();
+    let _ = CodeEditor::find_next(cx, editor, &query, options, TextFindScope::Document);
+    let _ = CodeEditor::replace_match(cx, editor, &query, options, &replacement, false);
+});
+```
+
+`CodeEditor::find_next`, `find_previous`, `replace_match` and `replace_all_matches` act on the editor they are given, which need not have the focus; replacing enters undo as usual. When the selection is not a match, the search starts at its beginning, so finding while typing stays on the same match. An editor with `find` set scrolls its selected match into view even without the focus. When the application does the searching (regular expressions, for example), feed the marks through `match_spans` instead.
+
 ## Code editing and embedding
 
 `.bare(true)` removes the field surface's fill, border, corners, focus wash, and default padding so it can sit directly inside a custom card. `.code_editor(true)` enables bracket pairing, automatic Enter indentation, Tab / Shift+Tab indent and outdent, and Ctrl/Cmd+/ line-comment toggling with the default `CodeEditing::wgsl()` configuration. For another language, use `.code_editing(Some(CodeEditing::new("//", "    ")))` or the `CodeEditing::for_extension("rs")` preset; pass `None` to disable it. These behaviors operate on committed plain text, syntax color remains the `"highlight"` presenter's job, and soft wrapping is unchanged.

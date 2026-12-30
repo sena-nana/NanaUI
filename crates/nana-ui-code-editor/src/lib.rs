@@ -16,10 +16,10 @@ pub use code_editor::{
     CodeEditing, CodeEditor, CodeEditorBind, CodeEditorOverlayCmd, LineLabel, SnippetSession,
     TextAtomChip, TextAtomClosed, TextAtomSpan, TextCodeFold, TextColorSwatchSpan, TextCompletion,
     TextCompletionAccepted, TextCompletionEdit, TextCompletionPopup, TextCompletionRow,
-    TextCompletionSnapshot, TextDiagnosticSeverity, TextDiagnosticSpan, TextFoldGeometry,
+    TextCompletionSnapshot, TextDiagnosticSeverity, TextDiagnosticSpan, TextFind, TextFoldGeometry,
     TextFoldGutter, TextGitGutterGeometry, TextGitMark, TextGitMarkKind, TextHover, TextHoverPopup,
-    TextInlay, TextMatchMarker, TextMatchSpan, TextMinimapGeometry, TextSignatureHelp,
-    TextSignaturePopup, TextSnippet, TextStickyLineGeometry, TextWhitespaceKind,
+    TextInlay, TextMatchMarker, TextMatchSpan, TextMatchesFound, TextMinimapGeometry,
+    TextSignatureHelp, TextSignaturePopup, TextSnippet, TextStickyLineGeometry, TextWhitespaceKind,
 };
 pub use find_replace::{FindReplaceBar, FindReplaceEvent, TextSearchBar};
 pub use nana_ui_runtime::component_descriptors::ComponentDescriptor;

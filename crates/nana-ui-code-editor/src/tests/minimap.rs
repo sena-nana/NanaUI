@@ -270,6 +270,36 @@ fn a_wheel_after_the_caret_reveal_scrolls_from_what_is_drawn() {
     assert_eq!(drawn_scroll_y(&context, node), revealed - 10.0);
 }
 
+/// Stepping through matches from a search field scrolls the editor, which has
+/// no focus, to the selected one; a wheel still moves it away.
+#[test]
+fn the_selected_match_is_shown_in_an_editor_without_focus() {
+    let (mut context, document, area, node) = minimap_editor();
+    context.clear_focus(document).unwrap();
+    let options = nana_ui_runtime::TextSearchOptions::default();
+    let query = "line27";
+    context
+        .update_component(area, |area, _| {
+            area.find = Some(nana_ui_runtime::TextFind {
+                query: query.into(),
+                options,
+            });
+        })
+        .unwrap();
+    context.shape_text(&[node], &mut MeasureTextShaper).unwrap();
+    assert_eq!(drawn_scroll_y(&context, node), 0.0);
+
+    let scope = nana_ui_runtime::TextFindScope::Document;
+    assert!(CodeEditor::find_next(&mut context, node, query, options, scope).unwrap());
+    context.shape_text(&[node], &mut MeasureTextShaper).unwrap();
+    let revealed = drawn_scroll_y(&context, node);
+    assert!((180.0..=270.0).contains(&revealed), "{revealed}");
+
+    let up = nana_ui_runtime::ScrollOffset { x: 0.0, y: -100.0 };
+    assert!(nana_ui_runtime::__framework::cx_scroll_node_by(&mut context, node, up).unwrap());
+    assert_eq!(drawn_scroll_y(&context, node), revealed - 100.0);
+}
+
 /// Shortening the value leaves the request past the new end; the editor
 /// is drawn clamped, and a wheel moves from there on its first tick.
 #[test]

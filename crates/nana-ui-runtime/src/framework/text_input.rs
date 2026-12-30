@@ -55,6 +55,26 @@ impl AppContext {
         Ok(created)
     }
 
+    /// After each write of a text area: its action slot and the marks of its
+    /// search follow it.
+    pub(crate) fn sync_text_area(&mut self, area: Entity<TextArea>) -> Result<(), FrameworkError> {
+        self.refresh_text_area_action_slot(area)?;
+        let found = self.read(area, |area| {
+            let found = area.matches_now();
+            (found != area.found).then_some(found)
+        })?;
+        if let Some(found) = found {
+            self.update_component(area, |area, cx| {
+                let result = crate::TextMatchesFound::of(&found);
+                if result != crate::TextMatchesFound::of(&area.found) {
+                    cx.emit(result);
+                }
+                area.found = found;
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn refresh_text_area_action_slot(
         &mut self,
         area: Entity<TextArea>,

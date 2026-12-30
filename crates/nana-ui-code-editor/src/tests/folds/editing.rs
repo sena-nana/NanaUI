@@ -170,7 +170,7 @@ fn find_next_match_unfolds_fold_hiding_the_match() {
     // 语义），选区落在匹配上。
     let found = CodeEditor::find_next(
         &mut context,
-        document,
+        node,
         "x();",
         nana_ui_runtime::TextSearchOptions::default(),
         TextFindScope::Document,

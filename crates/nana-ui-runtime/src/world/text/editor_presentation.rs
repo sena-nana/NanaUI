@@ -3934,12 +3934,25 @@ impl UiWorld {
     /// The frame an editor's text space is drawn and hit in.
     ///
     /// Scrolled in line space, turned from the recorded physical offset: a
-    /// focused multiline editor reveals its caret
+    /// focused multiline editor, or one whose current match is selected (the
+    /// search field has the focus then), reveals its caret
     /// from the offset it was left at (unless a minimap navigation pinned the
     /// viewport), a single-line field follows its caret along the line.
     pub(crate) fn editor_frame(&self, id: StableNodeId) -> Option<EditorFrame> {
         let focused = self.input.focused.get(&self.record(id).document) == Some(&id);
         self.editor_frame_as(id, focused)
+    }
+
+    fn current_match_selected(&self, id: StableNodeId) -> bool {
+        let Some(state) = self.nodes.text_input(id) else {
+            return false;
+        };
+        let selected = state.selection.ordered();
+        self.text_input_visual_ref(id).is_some_and(|visual| {
+            visual.matches.iter().any(|span| {
+                span.current && span.offset == selected.start && span.length == selected.len()
+            })
+        })
     }
 
     /// [`Self::editor_frame`] as it is drawn while `focused` holds or not,
@@ -4005,7 +4018,7 @@ impl UiWorld {
             // A minimap navigation pins the viewport: the caret yields to it
             // until the host rewrites the offset or the caret moves.
             let pinned = self.text_viewport_pin(id) == Some(requested);
-            if focused && !pinned {
+            if (focused || self.current_match_selected(id)) && !pinned {
                 if caret_inline < inline {
                     inline = caret_inline;
                 } else if caret_inline + 1.0 > inline + content_inline {

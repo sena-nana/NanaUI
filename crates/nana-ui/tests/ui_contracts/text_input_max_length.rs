@@ -121,7 +121,7 @@ fn maxlength_advanced_replace_rejects_growth_without_changing_selection_and_acce
     assert!(
         !CodeEditor::replace_match(
             &mut cx,
-            doc,
+            input.stable_id(),
             "ab",
             TextSearchOptions::default(),
             "😀ab",
@@ -133,7 +133,7 @@ fn maxlength_advanced_replace_rejects_growth_without_changing_selection_and_acce
     assert_eq!(
         CodeEditor::replace_all_matches(
             &mut cx,
-            doc,
+            input.stable_id(),
             "ab",
             TextSearchOptions::default(),
             "abcdef",
@@ -147,7 +147,7 @@ fn maxlength_advanced_replace_rejects_growth_without_changing_selection_and_acce
     assert_eq!(
         CodeEditor::replace_all_matches(
             &mut cx,
-            doc,
+            input.stable_id(),
             "ab",
             TextSearchOptions::default(),
             "x",

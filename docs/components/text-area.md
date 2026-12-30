@@ -59,6 +59,26 @@ text_area().label("备注").placeholder("可选").model(notes)
 
 编辑器的文本走 `commit_editor_edit`。键入、删除、粘贴都从那里进撤销。不要自己写 `state.value`，那样不会进撤销。文档 revision、冲突和持久化仍归应用。
 
+## 查找和替换
+
+在组件 `TextArea` 上设 `find`，编辑器自己标出每一处匹配，把选中的那一处画成当前匹配，文本和选区变化后自动更新。它向自己发 `TextMatchesFound { count, current }`：匹配总数，以及选中的是第几处（从 0 起，选区不是匹配时为 `None`）。
+
+```rust
+use nana_ui::runtime::{CodeEditor, TextFind, TextFindScope, TextMatchesFound, TextSearchOptions};
+
+// 绑定里
+area.find = Some(TextFind { query: query.into(), options: TextSearchOptions::default() });
+
+// 查找条的事件里：after 是挂载时存下的 cx.after_flush()，editor 是编辑器的节点 ID
+after.run(move |cx| {
+    let options = TextSearchOptions::default();
+    let _ = CodeEditor::find_next(cx, editor, &query, options, TextFindScope::Document);
+    let _ = CodeEditor::replace_match(cx, editor, &query, options, &replacement, false);
+});
+```
+
+`CodeEditor::find_next`、`find_previous`、`replace_match`、`replace_all_matches` 作用于给定的编辑器，不要求它有焦点，替换照常进撤销。选区不是匹配时从选区开头找起，所以边输入边查找会停在同一处。设了 `find` 的编辑器没有焦点时也会把选中的匹配滚进视野。搜索由应用自己做时（例如正则），改用 `match_spans` 喂标记。
+
 ## 代码编辑与嵌入
 
 `.bare(true)` 去掉输入框自己的底色、边框、圆角、聚焦洗色和默认内边距，供直接嵌进自定义卡片。`.code_editor(true)` 打开括号配对、Enter 自动缩进、Tab / Shift+Tab 缩进与反缩进，以及 Ctrl/Cmd+/ 行注释切换；默认配置是 `CodeEditing::wgsl()`。需要别的语言时写 `.code_editing(Some(CodeEditing::new("//", "    ")))`，或用 `CodeEditing::for_extension("rs")` 按扩展名取预设；传 `None` 关闭。代码编辑行为只作用于提交后的纯文本，语法着色仍由 `"highlight"` presenter 负责，软折行保持原样。

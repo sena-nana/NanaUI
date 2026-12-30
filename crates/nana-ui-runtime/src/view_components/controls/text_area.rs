@@ -133,8 +133,13 @@ pub struct TextArea {
     /// 编译诊断 span 标记（错误/警告下划线，可选行尾文案与悬停）。宿主在
     /// 文本变化后负责更新或清除；渲染层只钳制越界偏移。
     pub diagnostics: Arc<[TextDiagnosticSpan]>,
-    /// 查找匹配高亮 span（普通匹配与当前匹配）。宿主在文本变化后负责更新
-    /// 或清除；渲染层只钳制越界偏移。
+    /// The search whose matches the editor marks by itself. Move through and
+    /// replace them with `CodeEditor::find_next` and its siblings.
+    pub find: Option<crate::TextFind>,
+    /// The marks of `find`.
+    pub(crate) found: Arc<[TextMatchSpan]>,
+    /// 宿主自己查找得到的匹配高亮 span（普通匹配与当前匹配），设了 `find`
+    /// 时不画。宿主在文本变化后负责更新或清除；渲染层只钳制越界偏移。
     pub match_spans: Arc<[TextMatchSpan]>,
     /// 颜色装饰 span（见 [`TextColorSwatchSpan`]）。宿主在文本变化后负责
     /// 更新或清除；渲染层只钳制越界偏移，纯装饰不参与命中。
@@ -232,6 +237,8 @@ impl TextArea {
             style: text_field_style(true),
             highlight: None,
             diagnostics: Arc::from([]),
+            find: None,
+            found: Arc::from([]),
             match_spans: Arc::from([]),
             color_swatches: Arc::from([]),
             atom_spans: Arc::from([]),
@@ -534,6 +541,12 @@ impl TextArea {
         self
     }
 
+    /// Mark the matches of `find`; see [`crate::TextFind`].
+    pub fn find(mut self, find: Option<crate::TextFind>) -> Self {
+        self.find = find;
+        self
+    }
+
     /// 设置查找匹配高亮 span（见 [`TextMatchSpan`]）。
     pub fn match_spans(mut self, match_spans: Arc<[TextMatchSpan]>) -> Self {
         self.match_spans = match_spans;
@@ -745,6 +758,24 @@ impl TextArea {
     }
 }
 
+impl TextArea {
+    /// The marks `find` has in the text as it is now.
+    pub(crate) fn matches_now(&self) -> Arc<[TextMatchSpan]> {
+        let Some(find) = &self.find else {
+            return Arc::from([]);
+        };
+        let selected = self.state.selection.ordered();
+        crate::find_matches(&self.state.value, &find.query, find.options)
+            .into_iter()
+            .map(|found| TextMatchSpan {
+                offset: found.start,
+                length: found.len(),
+                current: found == selected,
+            })
+            .collect()
+    }
+}
+
 static TEXT_AREA_POINTER_OPS: crate::framework::PointerOps = crate::framework::PointerOps {
     corner_press: Some(AppContext::begin_text_area_resize),
     cursor_at: Some(AppContext::text_area_cursor_at),
@@ -763,7 +794,7 @@ impl ComponentView for TextArea {
             caps.set_code_editor_ops(&crate::editor_commands::CODE_EDITOR_OPS);
         }),
         slot_assembler: Some(crate::AppContext::assemble_text_area),
-        lifecycle: Some(crate::AppContext::refresh_text_area_action_slot),
+        lifecycle: Some(crate::AppContext::sync_text_area),
         pointer_ops: Some(&TEXT_AREA_POINTER_OPS),
         post_layout: Some(AppContext::refresh_text_area_compact_layout),
         // An unfinished resize drag goes back to the height it started at.
@@ -790,6 +821,7 @@ impl ComponentView for TextArea {
         if self.state.value == next.state.value {
             next.state = self.state.clone();
         }
+        next.found = self.found.clone();
         next.footer_expanded = next.footer_expanded.or(self.footer_expanded);
         if next.resize_vertical {
             next.resized_height = next.resized_height.or(self.resized_height);
@@ -831,7 +863,11 @@ impl ComponentView for TextArea {
             steppers: false,
             character_counter: self.character_counter,
             diagnostics: Arc::clone(&self.diagnostics),
-            matches: Arc::clone(&self.match_spans),
+            matches: Arc::clone(if self.find.is_some() {
+                &self.found
+            } else {
+                &self.match_spans
+            }),
             color_swatches: Arc::clone(&self.color_swatches),
             atoms: Arc::clone(&self.atom_spans),
             line_numbers: self.line_numbers,

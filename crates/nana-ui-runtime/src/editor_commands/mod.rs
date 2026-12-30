@@ -34,10 +34,10 @@ pub use crate::{
     CodeEditing, LineLabel, TextAtomChip, TextAtomClosed, TextAtomSpan, TextCodeFold,
     TextColorSwatchSpan, TextCompletion, TextCompletionAccepted, TextCompletionEdit,
     TextCompletionPopup, TextCompletionRow, TextCompletionSnapshot, TextDiagnosticSeverity,
-    TextDiagnosticSpan, TextFoldGeometry, TextFoldGutter, TextGitGutterGeometry, TextGitMark,
-    TextGitMarkKind, TextHover, TextHoverPopup, TextInlay, TextMatchMarker, TextMatchSpan,
-    TextMinimapGeometry, TextSignatureHelp, TextSignaturePopup, TextSnippet,
-    TextStickyLineGeometry, TextWhitespaceKind,
+    TextDiagnosticSpan, TextFind, TextFoldGeometry, TextFoldGutter, TextGitGutterGeometry,
+    TextGitMark, TextGitMarkKind, TextHover, TextHoverPopup, TextInlay, TextMatchMarker,
+    TextMatchSpan, TextMatchesFound, TextMinimapGeometry, TextSignatureHelp, TextSignaturePopup,
+    TextSnippet, TextStickyLineGeometry, TextWhitespaceKind,
 };
 
 /// Typed IDE/LSP overlay mutation command carried inside
@@ -400,41 +400,40 @@ impl CodeEditor {
         crate::editor_commands::find::shrink_focused_text_selection(cx, document)
     }
 
+    /// Select the next match of `query` in `editor`, focused or not (a search
+    /// field has the focus while it is typed into). A selection that is not a
+    /// match itself is where the search starts.
     pub fn find_next(
         cx: &mut AppContext,
-        document: DocumentId,
+        editor: StableNodeId,
         query: &str,
         options: TextSearchOptions,
         scope: TextFindScope,
     ) -> Result<bool, FrameworkError> {
-        crate::editor_commands::find::find_next_focused_text_match(
-            cx, document, query, options, scope,
-        )
+        crate::editor_commands::find::select_text_match(cx, editor, query, options, scope, true)
     }
 
     pub fn find_previous(
         cx: &mut AppContext,
-        document: DocumentId,
+        editor: StableNodeId,
         query: &str,
         options: TextSearchOptions,
         scope: TextFindScope,
     ) -> Result<bool, FrameworkError> {
-        crate::editor_commands::find::find_previous_focused_text_match(
-            cx, document, query, options, scope,
-        )
+        crate::editor_commands::find::select_text_match(cx, editor, query, options, scope, false)
     }
 
     pub fn replace_match(
         cx: &mut AppContext,
-        document: DocumentId,
+        editor: StableNodeId,
         query: &str,
         options: TextSearchOptions,
         replacement: &str,
         preserve_case: bool,
     ) -> Result<bool, FrameworkError> {
-        crate::editor_commands::find::replace_focused_text_match(
+        crate::editor_commands::find::replace_text_match(
             cx,
-            document,
+            editor,
             query,
             options,
             replacement,
@@ -444,16 +443,16 @@ impl CodeEditor {
 
     pub fn replace_all_matches(
         cx: &mut AppContext,
-        document: DocumentId,
+        editor: StableNodeId,
         query: &str,
         options: TextSearchOptions,
         replacement: &str,
         scope: TextFindScope,
         preserve_case: bool,
     ) -> Result<usize, FrameworkError> {
-        crate::editor_commands::find::replace_all_focused_text_matches(
+        crate::editor_commands::find::replace_all_text_matches(
             cx,
-            document,
+            editor,
             query,
             options,
             replacement,

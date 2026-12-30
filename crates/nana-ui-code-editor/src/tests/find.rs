@@ -1,7 +1,7 @@
 use crate::CodeEditor;
 use nana_ui_runtime::{
-    AppContext, DocumentId, Entity, StableNodeId, TextArea, TextChanged, TextFindScope,
-    TextSearchOptions, TextSelection,
+    AppContext, DocumentId, Entity, StableNodeId, TextArea, TextChanged, TextFind, TextFindScope,
+    TextInput, TextMatchesFound, TextSearchOptions, TextSelection,
 };
 use std::sync::{Arc, Mutex};
 
@@ -41,20 +41,13 @@ fn selection_span(context: &AppContext, node: StableNodeId) -> (usize, usize) {
 fn find_in_selection_scopes_navigation_and_replace_all() {
     //            0123456789...
     let value = "ab cd ab cd ab";
-    let (mut context, document, area, node) = editor(value);
+    let (mut context, _, area, node) = editor(value);
     let options = TextSearchOptions::default();
 
     // 无选区时 Selection 退化为全局（与 Document 一致）。
     set_selection(&mut context, area, TextSelection::caret(0), Vec::new());
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Selection
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", options, TextFindScope::Selection).unwrap()
     );
     assert_eq!(selection_span(&context, node), (0, 2));
 
@@ -62,63 +55,31 @@ fn find_in_selection_scopes_navigation_and_replace_all() {
     // 6..8，不越界到边界外或范围外的命中。
     set_selection(&mut context, area, TextSelection::new(3, 12), Vec::new());
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Selection
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", options, TextFindScope::Selection).unwrap()
     );
     assert_eq!(selection_span(&context, node), (6, 8));
     // 命中已是当前选区：无移动，返回 false 但选区保持。
     assert!(
-        !CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Selection
-        )
-        .unwrap()
+        !CodeEditor::find_next(&mut context, node, "ab", options, TextFindScope::Selection)
+            .unwrap()
     );
     assert_eq!(selection_span(&context, node), (6, 8));
     // 范围内唯一的命中已被选中：再次导航原地不动（返回 false），循环
     // 不越界；上一个同样停在同一命中。
     assert!(
-        !CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Selection
-        )
-        .unwrap()
+        !CodeEditor::find_next(&mut context, node, "ab", options, TextFindScope::Selection)
+            .unwrap()
     );
     assert_eq!(selection_span(&context, node), (6, 8));
     assert!(
-        !CodeEditor::find_previous(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Selection
-        )
-        .unwrap()
+        !CodeEditor::find_previous(&mut context, node, "ab", options, TextFindScope::Selection)
+            .unwrap()
     );
     assert_eq!(selection_span(&context, node), (6, 8));
 
     // Document 范围不受限：从 6..8 起下一个命中是 12..14。
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Document
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", options, TextFindScope::Document).unwrap()
     );
     assert_eq!(selection_span(&context, node), (12, 14));
 
@@ -126,7 +87,7 @@ fn find_in_selection_scopes_navigation_and_replace_all() {
     set_selection(&mut context, area, TextSelection::new(3, 12), Vec::new());
     let replaced = CodeEditor::replace_all_matches(
         &mut context,
-        document,
+        node,
         "cd",
         options,
         "X",
@@ -143,10 +104,10 @@ fn find_in_selection_scopes_navigation_and_replace_all() {
 
 #[test]
 fn replace_all_preserves_case_shapes() {
-    let (mut context, document, _area, node) = editor("foo FOO Foo foo");
+    let (mut context, _, _area, node) = editor("foo FOO Foo foo");
     let replaced = CodeEditor::replace_all_matches(
         &mut context,
-        document,
+        node,
         "foo",
         TextSearchOptions::default(),
         "bar",
@@ -199,28 +160,16 @@ fn find_next_and_previous_select_matches_without_text_changed() {
 
     // 大小写敏感："ab" 只命中 0..2 与 6..8。
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            sensitive,
-            TextFindScope::Document
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", sensitive, TextFindScope::Document)
+            .unwrap()
     );
     assert_eq!(
         textarea_selection(&context, node),
         ("ab AB ab".into(), 0, 2)
     );
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            sensitive,
-            TextFindScope::Document
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", sensitive, TextFindScope::Document)
+            .unwrap()
     );
     assert_eq!(
         textarea_selection(&context, node),
@@ -228,14 +177,8 @@ fn find_next_and_previous_select_matches_without_text_changed() {
     );
     // 越过末尾后环绕。
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            sensitive,
-            TextFindScope::Document
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", sensitive, TextFindScope::Document)
+            .unwrap()
     );
     assert_eq!(
         textarea_selection(&context, node),
@@ -245,7 +188,7 @@ fn find_next_and_previous_select_matches_without_text_changed() {
     assert!(
         CodeEditor::find_next(
             &mut context,
-            document,
+            node,
             "ab",
             TextSearchOptions::default(),
             TextFindScope::Document
@@ -258,14 +201,8 @@ fn find_next_and_previous_select_matches_without_text_changed() {
     );
     // 上一个回到第一个 "ab"。
     assert!(
-        CodeEditor::find_previous(
-            &mut context,
-            document,
-            "ab",
-            sensitive,
-            TextFindScope::Document
-        )
-        .unwrap()
+        CodeEditor::find_previous(&mut context, node, "ab", sensitive, TextFindScope::Document)
+            .unwrap()
     );
     assert_eq!(
         textarea_selection(&context, node),
@@ -275,24 +212,11 @@ fn find_next_and_previous_select_matches_without_text_changed() {
     assert!(events.lock().unwrap().is_empty());
     // 空 query 不命中。
     assert!(
-        !CodeEditor::find_next(
-            &mut context,
-            document,
-            "",
-            sensitive,
-            TextFindScope::Document
-        )
-        .unwrap()
+        !CodeEditor::find_next(&mut context, node, "", sensitive, TextFindScope::Document).unwrap()
     );
     assert!(
-        !CodeEditor::find_previous(
-            &mut context,
-            document,
-            "zz",
-            sensitive,
-            TextFindScope::Document
-        )
-        .unwrap()
+        !CodeEditor::find_previous(&mut context, node, "zz", sensitive, TextFindScope::Document)
+            .unwrap()
     );
 }
 
@@ -314,29 +238,20 @@ fn replace_focused_text_match_replaces_only_a_matching_selection() {
             area.state.selection = TextSelection::new(0, 2);
         })
         .unwrap();
-    assert!(CodeEditor::replace_match(&mut context, document, "ab", options, "XY", false).unwrap());
+    assert!(CodeEditor::replace_match(&mut context, node, "ab", options, "XY", false).unwrap());
     assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 0, 2));
     assert_eq!(*events.lock().unwrap(), vec!["XY ab".to_string()]);
 
     // 选区不再是匹配（现在是 "XY"），替换拒绝且不发射事件。
-    assert!(
-        !CodeEditor::replace_match(&mut context, document, "ab", options, "XY", false).unwrap()
-    );
+    assert!(!CodeEditor::replace_match(&mut context, node, "ab", options, "XY", false).unwrap());
     assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 0, 2));
 
     // 宿主先查找下一个再替换。
     assert!(
-        CodeEditor::find_next(
-            &mut context,
-            document,
-            "ab",
-            options,
-            TextFindScope::Document
-        )
-        .unwrap()
+        CodeEditor::find_next(&mut context, node, "ab", options, TextFindScope::Document).unwrap()
     );
     assert_eq!(textarea_selection(&context, node), ("XY ab".into(), 3, 5));
-    assert!(CodeEditor::replace_match(&mut context, document, "ab", options, "XY", false).unwrap());
+    assert!(CodeEditor::replace_match(&mut context, node, "ab", options, "XY", false).unwrap());
     assert_eq!(textarea_selection(&context, node), ("XY XY".into(), 3, 5));
     assert_eq!(events.lock().unwrap().len(), 2);
 }
@@ -355,7 +270,7 @@ fn replace_all_focused_text_matches_reports_count_and_lands_on_first() {
     assert_eq!(
         CodeEditor::replace_all_matches(
             &mut context,
-            document,
+            node,
             "ab",
             TextSearchOptions {
                 whole_word: true,
@@ -375,7 +290,7 @@ fn replace_all_focused_text_matches_reports_count_and_lands_on_first() {
     assert_eq!(
         CodeEditor::replace_all_matches(
             &mut context,
-            document,
+            node,
             "ab",
             TextSearchOptions::default(),
             "X",
@@ -388,7 +303,7 @@ fn replace_all_focused_text_matches_reports_count_and_lands_on_first() {
     assert_eq!(
         CodeEditor::replace_all_matches(
             &mut context,
-            document,
+            node,
             "",
             TextSearchOptions::default(),
             "X",
@@ -399,4 +314,74 @@ fn replace_all_focused_text_matches_reports_count_and_lands_on_first() {
         0
     );
     assert_eq!(events.lock().unwrap().len(), 1);
+}
+
+/// The search field has the focus while its query is typed: the editor beside
+/// it marks the matches, reports them, and is searched and replaced in.
+#[test]
+fn an_editor_without_focus_marks_reports_and_replaces_its_matches() {
+    let mut context = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let field = context
+        .create_component(document, TextInput::new("a"))
+        .unwrap();
+    let area = context
+        .create_component(document, TextArea::new("b ab a"))
+        .unwrap();
+    let node = area.stable_id();
+    context.focus_node(document, field.stable_id()).unwrap();
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&reports);
+    context
+        .on(area, move |_, found: &TextMatchesFound, _| {
+            sink.lock().unwrap().push((found.count, found.current));
+        })
+        .unwrap();
+    let marks = |context: &AppContext| {
+        let visual = context.world().text_input_visual(node).unwrap();
+        let of = |span: &nana_ui_runtime::TextMatchSpan| (span.offset, span.current);
+        visual.matches.iter().map(of).collect::<Vec<_>>()
+    };
+    let options = TextSearchOptions::default();
+    let find = |context: &mut AppContext, query: &str| {
+        let query = Arc::from(query);
+        context
+            .update_component(area, |area, _| {
+                area.find = Some(TextFind { query, options });
+            })
+            .unwrap();
+    };
+
+    find(&mut context, "a");
+    assert_eq!(marks(&context), [(2, false), (5, false)]);
+    let scope = TextFindScope::Document;
+    assert!(CodeEditor::find_next(&mut context, node, "a", options, scope).unwrap());
+    assert_eq!(marks(&context), [(2, true), (5, false)]);
+
+    find(&mut context, "ab");
+    assert!(CodeEditor::find_next(&mut context, node, "ab", options, scope).unwrap());
+    assert_eq!(
+        marks(&context),
+        [(2, true)],
+        "a longer query stays on its match"
+    );
+    assert!(CodeEditor::replace_match(&mut context, node, "ab", options, "ab ab", false).unwrap());
+    assert_eq!(marks(&context), [(2, false), (5, false)]);
+
+    context
+        .update_component(area, |area, _| area.find = None)
+        .unwrap();
+    assert_eq!(marks(&context), []);
+    assert_eq!(
+        *reports.lock().unwrap(),
+        [
+            (2, None),
+            (2, Some(0)),
+            (1, None),
+            (1, Some(0)),
+            (2, None),
+            (0, None)
+        ]
+    );
+    assert_eq!(context.world().focused(document), Some(field.stable_id()));
 }

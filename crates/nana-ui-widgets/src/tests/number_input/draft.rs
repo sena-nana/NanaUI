@@ -407,7 +407,7 @@ fn find_and_replace_cannot_put_a_control_character_in_a_number_draft() {
     assert!(
         !CodeEditor::replace_match(
             &mut context,
-            document,
+            input.stable_id(),
             "15",
             nana_ui_runtime::TextSearchOptions::default(),
             "15\n",

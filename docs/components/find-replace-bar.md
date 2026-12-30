@@ -63,6 +63,8 @@ widget(
 - **整体禁用（`disabled`）**：禁用全部输入框和按钮，激活不再发出事件。
 - **默认文案**：占位符、按钮文字和无障碍名称默认读取 `FrameworkStrings` 的 `find.*` 条目（见 [框架文案](/reference/framework-strings)），也可通过 `.query_placeholder(...)`、`.replacement_placeholder(...)`、`.label(...)` 单独覆盖。
 
+接到 `TextArea` 的写法见 [TextArea](/components/text-area)「查找和替换」：编辑器标出匹配并报告数量，应用只转发事件。
+
 ## 属性
 
 | 属性 / 方法 | 类型 | 说明 |

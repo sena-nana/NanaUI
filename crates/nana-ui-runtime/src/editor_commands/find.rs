@@ -10,7 +10,8 @@ use crate::text_editing::{
     vertical_caret_focus_logical, word_range_at,
 };
 use crate::{
-    AppContext, DocumentId, FrameworkError, TextContent, TextEditOrigin, TextSelection, TextShaper,
+    AppContext, DocumentId, FrameworkError, StableNodeId, TextContent, TextEditOrigin,
+    TextSelection, TextShaper,
 };
 
 fn find_scope_range(selection: &TextSelection) -> Option<(usize, usize)> {
@@ -367,70 +368,58 @@ pub fn shrink_focused_text_selection(
     }
 }
 
-/// Select the next literal match of `query` in the focused text editor.
-pub fn find_next_focused_text_match(
+/// Select the next (or previous) literal match of `query` in the editor,
+/// wrapping at the ends. A selection that is not a match itself is where the
+/// search starts, so a query that grows letter by letter stays on its match.
+pub fn select_text_match(
     cx: &mut AppContext,
-    document: DocumentId,
+    editor: StableNodeId,
     query: &str,
     options: TextSearchOptions,
     scope: TextFindScope,
+    forward: bool,
 ) -> Result<bool, FrameworkError> {
-    let Some(focused) = cx.focused_text_editor(document) else {
+    let Some(editor) = cx.text_editor(editor) else {
         return Ok(false);
     };
-    if !focused.accepts_selection {
+    if !editor.accepts_selection {
         return Ok(false);
     }
-    let state = cx.editor_state(focused.node)?;
+    let state = cx.editor_state(editor.node)?;
     let matches = find_matches_in_scope(&state.value, query, options, scope, &state.selection);
-    let Some(found) = find_next_match(&matches, state.selection.ordered().end) else {
+    let selected = state.selection.ordered();
+    let found = if !forward {
+        find_previous_match(&matches, selected.start)
+    } else if matches.contains(&selected) {
+        find_next_match(&matches, selected.end)
+    } else {
+        find_next_match(&matches, selected.start)
+    };
+    let Some(found) = found else {
         return Ok(false);
     };
     cx.text_edit_session_mut().caret_goal_x = None;
-    cx.write_editor_selection(focused.node, TextSelection::new(found.start, found.end))
+    cx.write_editor_selection(editor.node, TextSelection::new(found.start, found.end))
 }
 
-/// Select the previous literal match of `query` in the focused text editor.
-pub fn find_previous_focused_text_match(
+/// Replace the editor's primary selection when it matches `query`.
+pub fn replace_text_match(
     cx: &mut AppContext,
-    document: DocumentId,
-    query: &str,
-    options: TextSearchOptions,
-    scope: TextFindScope,
-) -> Result<bool, FrameworkError> {
-    let Some(focused) = cx.focused_text_editor(document) else {
-        return Ok(false);
-    };
-    if !focused.accepts_selection {
-        return Ok(false);
-    }
-    let state = cx.editor_state(focused.node)?;
-    let matches = find_matches_in_scope(&state.value, query, options, scope, &state.selection);
-    let Some(found) = find_previous_match(&matches, state.selection.ordered().start) else {
-        return Ok(false);
-    };
-    cx.text_edit_session_mut().caret_goal_x = None;
-    cx.write_editor_selection(focused.node, TextSelection::new(found.start, found.end))
-}
-
-/// Replace the focused editor's primary selection when it matches `query`.
-pub fn replace_focused_text_match(
-    cx: &mut AppContext,
-    document: DocumentId,
+    editor: StableNodeId,
     query: &str,
     options: TextSearchOptions,
     replacement: &str,
     preserve_case: bool,
 ) -> Result<bool, FrameworkError> {
-    let Some(focused) = cx.focused_text_editor(document) else {
+    let Some(editor) = cx.text_editor(editor) else {
         return Ok(false);
     };
-    if !focused.accepts_input {
+    if !editor.accepts_input {
         return Ok(false);
     }
     cx.text_edit_session_mut().caret_goal_x = None;
     cx.edit_editor_multi(
-        focused.node,
+        editor.node,
         TextEditOrigin::Structural,
         |value, selection, is_primary| {
             if !is_primary {
@@ -459,25 +448,25 @@ pub fn replace_focused_text_match(
     )
 }
 
-/// Replace every literal match of `query` in the focused editor.
-pub fn replace_all_focused_text_matches(
+/// Replace every literal match of `query` in the editor.
+pub fn replace_all_text_matches(
     cx: &mut AppContext,
-    document: DocumentId,
+    editor: StableNodeId,
     query: &str,
     options: TextSearchOptions,
     replacement: &str,
     scope: TextFindScope,
     preserve_case: bool,
 ) -> Result<usize, FrameworkError> {
-    let Some(focused) = cx.focused_text_editor(document) else {
+    let Some(editor) = cx.text_editor(editor) else {
         return Ok(0);
     };
-    if !focused.accepts_input {
+    if !editor.accepts_input {
         return Ok(0);
     }
     cx.text_edit_session_mut().caret_goal_x = None;
     let mut replaced = 0usize;
-    let applied = cx.edit_editor(focused.node, TextEditOrigin::Structural, |state| {
+    let applied = cx.edit_editor(editor.node, TextEditOrigin::Structural, |state| {
         let matches = find_matches_in_scope(&state.value, query, options, scope, &state.selection);
         if matches.is_empty() {
             return None;

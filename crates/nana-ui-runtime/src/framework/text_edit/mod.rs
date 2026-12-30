@@ -21,7 +21,7 @@ pub enum TextDeleteKind {
     LineEnd,
 }
 
-/// Where a find/replace command searches in the focused editor.
+/// Where a find/replace command searches in its editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextFindScope {
     /// The whole editor value (default; historical behavior).
@@ -233,10 +233,17 @@ impl AppContext {
     /// Composite search surfaces (palettes, menus, dropdowns) own their
     /// navigation and are deliberately not plain editors.
     pub fn focused_text_editor(&self, document: DocumentId) -> Option<FocusedTextEditor> {
-        if self.has_focused_ime_composition(document) {
+        self.text_editor(self.focused_plain_editor_node(document)?)
+    }
+
+    /// The plain text editor behind `node`, focused or not; `None` while an
+    /// IME composition is in progress in it.
+    pub(crate) fn text_editor(&self, node: StableNodeId) -> Option<FocusedTextEditor> {
+        if self.node_composing(node) {
             return None;
         }
-        self.focused_plain_editor(document)
+        let hooks = self.plain_editor(node)?;
+        (hooks.info)(self, node, hooks.kind)
     }
 
     /// Whether a plain text editor is focused with an IME composition in

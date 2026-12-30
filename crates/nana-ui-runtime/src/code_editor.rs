@@ -183,6 +183,34 @@ impl TextMatchSpan {
     }
 }
 
+/// A search a [`crate::TextArea`] marks by itself: every match of `query`, the
+/// selected one as the current one, kept up to date as the text and the
+/// selection change. The editor reports [`TextMatchesFound`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFind {
+    /// An empty query matches nothing.
+    pub query: Arc<str>,
+    pub options: crate::TextSearchOptions,
+}
+
+/// Emitted by a [`crate::TextArea`] when its [`TextFind`] has another number
+/// of matches or another current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextMatchesFound {
+    pub count: usize,
+    /// Which match is selected, from 0; `None` when the selection is no match.
+    pub current: Option<usize>,
+}
+
+impl TextMatchesFound {
+    pub(crate) fn of(spans: &[TextMatchSpan]) -> Self {
+        Self {
+            count: spans.len(),
+            current: spans.iter().position(|span| span.current),
+        }
+    }
+}
+
 /// 编辑器颜色装饰 span（VSCode color decorator 的渲染侧）：宿主给出
 /// 字节区间与 RGBA 颜色，编辑器在该 span 末行行内画一个小色块方块。
 /// 纯装饰：不参与布局测量与指针命中；`offset`/`length` 同诊断 span，
