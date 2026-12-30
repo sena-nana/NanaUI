@@ -315,7 +315,7 @@ let theme = ThemeDefinition::NANA_DARK.with_dialog(DialogRecipe {
 
 ## 声明式开合
 
-对话框挂在 `OverlayHost` 下时，`.open(..)` 就是声明式的 `activate_overlay` / `dismiss_overlay`。写成 `true`，等它、它的宿主和插槽都在树上了就打开（插槽由装配放进来的，等装配放好）；写成 `false`，连退场一起关上。它所在的块被停放时（`keep_alive` 的分支切走了），宿主照旧放开它，`open` 也跟着变成 `false`；放回来以后保持关着，要再写一次 `true` 才打开。`ConfirmDialog` 和 `Drawer` 一样。
+对话框挂在 `OverlayHost` 下时，`.open(..)` 就是声明式的 `activate_overlay` / `dismiss_overlay`。写成 `true`，等它、它的宿主和插槽都在树上了就打开（插槽由装配放进来的，等装配放好）；写成 `false`，连退场一起关上。它所在的块被停放时（`keep_alive` 的分支切走了），宿主照旧放开它，`open` 也跟着变成 `false`；放回来以后保持关着，要再写一次 `true` 才打开。`ConfirmDialog`、`Drawer`、`ModalBackdrop`、`CommandPalette`、`ImageViewer` 和 `AnchoredActionMenu` 一样。
 
 宿主自己开合它时，`open` 跟着变，并在它自己身上发 `DialogToggled { open }`：策略允许的关闭手势、`dismiss_overlay`、`activate_overlay`、同一个宿主上另一个浮层顶替了它，或者它被停放。应用自己写 `open` 不发。`.model(信号)` 是双向的：信号开合它，宿主做的开合写回信号。只用 `.open(信号)` 时，框架关掉它以后要在 `DialogToggled` 里把自己的状态写回 `false`，不然信号一直是 `true`，下一次写 `true` 不算变化，就打不开了。
 

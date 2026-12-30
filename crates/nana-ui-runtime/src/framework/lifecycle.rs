@@ -1466,6 +1466,13 @@ impl AppContext {
         if let Some(sync) = self.behavior(id).and_then(|b| b.lifecycle) {
             sync(self, id)?;
         }
+        if let Some(sync) = self
+            .behavior(id)
+            .and_then(|b| b.overlay)
+            .and_then(|o| o.sync_open)
+        {
+            sync(self, id)?;
+        }
         self.sync_hover_card_focus(id);
         if self
             .world
@@ -1662,7 +1669,7 @@ impl AppContext {
             && let Some(sync_modal) = self
                 .behavior(id)
                 .and_then(|b| b.overlay)
-                .and_then(|o| o.sync_modal_open)
+                .and_then(|o| o.sync_open)
         {
             sync_modal(self, id)?;
         }

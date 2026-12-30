@@ -15,8 +15,8 @@
 
 use super::{El, EntityRef, IntoView};
 use crate::{
-    ActionMenu, ConfirmDialog, Dialog, Drawer, FormField, ModalInitialFocus, ModalSurface, Popover,
-    SearchDropdown,
+    ActionMenu, ConfirmDialog, Dialog, Drawer, FormField, ModalInitialFocus, ModalSurface,
+    OpenSurface, Popover, SearchDropdown,
 };
 
 macro_rules! modal_focus {
@@ -39,11 +39,10 @@ macro_rules! modal_focus {
 
 modal_focus!(Dialog, Drawer, ConfirmDialog);
 
-/// A modal surface's `open`: the field `.open(..)` binds on a `Dialog`,
-/// `ConfirmDialog` or `Drawer`.
-pub struct ModalOpen;
+/// A surface's `open`: the field [`El::open`] binds.
+pub struct SurfaceOpen;
 
-impl<C: ModalSurface> super::FieldWrite<C, bool> for ModalOpen {
+impl<C: OpenSurface> super::FieldWrite<C, bool> for SurfaceOpen {
     const FIELD: &'static str = "open";
 
     fn write(target: &mut C, open: bool) {
@@ -55,32 +54,26 @@ impl<C: ModalSurface> super::FieldWrite<C, bool> for ModalOpen {
     }
 }
 
-macro_rules! modal_open {
-    ($($surface:ty),*) => {$(
-        impl<K> El<$surface, K> {
-            /// Open while it is in a tree under an `OverlayHost`, closed
-            /// (exit and all) when this turns false: the declarative form
-            /// of `activate_overlay` / `dismiss_overlay`. See
-            /// [`Dialog::open`](field@crate::Dialog::open).
-            #[track_caller]
-            pub fn open(self, open: impl super::IntoProp<bool>) -> Self {
-                self.prop::<bool, ModalOpen>(open)
-            }
+impl<C: OpenSurface, K> El<C, K> {
+    /// Open while it is in a tree under an `OverlayHost`, closed (exit and
+    /// all) when this turns false: the declarative form of
+    /// `activate_overlay` / `dismiss_overlay`. See
+    /// [`Dialog::open`](field@crate::Dialog::open).
+    #[track_caller]
+    pub fn open(self, open: impl super::IntoProp<bool>) -> Self {
+        self.prop::<bool, SurfaceOpen>(open)
+    }
 
-            /// `v-model` on `open`: shows the signal, and writes back what
-            /// the host does on its own (a close gesture its policy allows,
-            /// another overlay opening in its place), so the signal always
-            /// says whether the surface is open.
-            #[track_caller]
-            pub fn model(self, open: impl super::Writable<bool>) -> Self {
-                self.open(open)
-                    .on(move |toggled: &crate::DialogToggled| open.write_back(toggled.open))
-            }
-        }
-    )*};
+    /// `v-model` on `open`: shows the signal, and writes back what the host
+    /// does on its own (a close gesture the surface allows, another overlay
+    /// opening in its place), so the signal always says whether the surface
+    /// is open.
+    #[track_caller]
+    pub fn model(self, open: impl super::Writable<bool>) -> Self {
+        self.open(open)
+            .on(move |toggled: &crate::DialogToggled| open.write_back(toggled.open))
+    }
 }
-
-modal_open!(Dialog, Drawer, ConfirmDialog);
 
 macro_rules! modal_slots {
     ($($surface:ty),*) => {$(

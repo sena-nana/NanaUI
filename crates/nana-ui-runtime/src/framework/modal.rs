@@ -3,16 +3,16 @@
 use super::*;
 
 impl AppContext {
-    /// Make the host show what a modal surface's `open` says
-    /// (`TypeBehavior::lifecycle`, and on insert): open it once it, its host
-    /// and its slots are in a live tree, close it when `open` turns false.
+    /// Make the host show what a surface's `open` says, after each write and
+    /// on insert: open it once it, its host and its slots are in a live tree,
+    /// close it when `open` turns false.
     /// Until it can open it waits, and the next write, slot assembly or
     /// insert asks again.
-    pub(crate) fn sync_modal_open<C: crate::ModalSurface>(
+    pub(crate) fn sync_open<C: crate::OpenSurface>(
         &mut self,
-        modal: Entity<C>,
+        root: StableNodeId,
     ) -> Result<(), FrameworkError> {
-        let root = modal.stable_id();
+        let surface = Entity::<C>::from_stable_id(root);
         let Some(host) = self
             .world
             .parent_id(root)
@@ -31,7 +31,7 @@ impl AppContext {
             }
             return Ok(());
         }
-        let open = self.read(modal, |modal| modal.is_open())?;
+        let open = self.read(surface, |surface| surface.is_open())?;
         let shown = self
             .world
             .overlay_host(host)
@@ -53,13 +53,13 @@ impl AppContext {
                 .is_some_and(|style| style.layout.omits_box())
             && self.validate_modal_slots_for_activation(root).is_ok();
         if ready {
-            self.activate_overlay(host, modal)?;
+            self.activate_overlay(host, surface)?;
         }
         Ok(())
     }
 
     /// Ask the surfaces that met a view mid-update again
-    /// ([`Self::sync_modal_open`]).
+    /// ([`Self::sync_open`]).
     pub(super) fn drain_modal_syncs(&mut self) -> Result<(), FrameworkError> {
         if self.lifecycle.pending_modal_syncs.is_empty() {
             return Ok(());
@@ -70,7 +70,7 @@ impl AppContext {
                 && let Some(sync_modal) = self
                     .behavior(id)
                     .and_then(|b| b.overlay)
-                    .and_then(|o| o.sync_modal_open)
+                    .and_then(|o| o.sync_open)
             {
                 outcome = outcome.and(sync_modal(self, id));
             }
@@ -78,63 +78,28 @@ impl AppContext {
         outcome
     }
 
-    /// [`Self::sync_modal_open`] for a node whose surface type is not known
-    /// statically: an insert.
-    pub(crate) fn sync_modal_open_at(&mut self, id: StableNodeId) -> Result<(), FrameworkError> {
-        if self.view_is::<crate::Dialog>(id) {
-            self.sync_modal_open(Entity::<crate::Dialog>::from_stable_id(id))
-        } else if self.view_is::<crate::ConfirmDialog>(id) {
-            self.sync_modal_open(Entity::<crate::ConfirmDialog>::from_stable_id(id))
-        } else if self.view_is::<crate::Drawer>(id) {
-            self.sync_modal_open(Entity::<crate::Drawer>::from_stable_id(id))
-        } else if self.view_is::<crate::overlay_surfaces::ModalBackdrop>(id) {
-            self.sync_modal_open(
-                Entity::<crate::overlay_surfaces::ModalBackdrop>::from_stable_id(id),
-            )
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Write `open` back onto a modal surface the host opened or closed (or
+    /// Write `open` back onto a surface the host opened or closed (or
     /// lost, when the surface was parked), so the field says what the host
     /// shows, and tell the surface ([`crate::DialogToggled`]) when that
     /// changed it.
-    pub(crate) fn note_modal_open(
+    pub(crate) fn note_open<C: crate::OpenSurface>(
         &mut self,
         id: StableNodeId,
         open: bool,
     ) -> Result<(), FrameworkError> {
-        fn note<C: crate::ModalSurface>(
-            cx: &mut AppContext,
-            id: StableNodeId,
-            open: bool,
-        ) -> Result<(), FrameworkError> {
-            let modal = Entity::<C>::from_stable_id(id);
-            // A surface out being updated right now is written by that
-            // update; there is nothing here to note.
-            if cx
-                .read(modal, |modal| modal.is_open())
-                .is_ok_and(|shown| shown != open)
-            {
-                cx.update_component(modal, |modal, cx| {
-                    modal.set_open(open);
-                    cx.emit(crate::DialogToggled { open });
-                })?;
-            }
-            Ok(())
+        let surface = Entity::<C>::from_stable_id(id);
+        // A surface out being updated right now is written by that
+        // update; there is nothing here to note.
+        if self
+            .read(surface, |surface| surface.is_open())
+            .is_ok_and(|shown| shown != open)
+        {
+            self.update_component(surface, |surface, cx| {
+                surface.set_open(open);
+                cx.emit(crate::DialogToggled { open });
+            })?;
         }
-        if self.view_is::<crate::Dialog>(id) {
-            note::<crate::Dialog>(self, id, open)
-        } else if self.view_is::<crate::ConfirmDialog>(id) {
-            note::<crate::ConfirmDialog>(self, id, open)
-        } else if self.view_is::<crate::Drawer>(id) {
-            note::<crate::Drawer>(self, id, open)
-        } else if self.view_is::<crate::overlay_surfaces::ModalBackdrop>(id) {
-            note::<crate::overlay_surfaces::ModalBackdrop>(self, id, open)
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
 
     /// Move an open nonmodal panel between hosts without closing, rebuilding,
@@ -261,6 +226,22 @@ impl AppContext {
         if self.runtime_overlay_kind(overlay.id).is_none() {
             return Err(FrameworkError::ViewType(overlay.id));
         }
+        // A closed menu has no box: its `open`, once written, opens it.
+        if self
+            .world
+            .node_style(overlay.id)
+            .is_some_and(|style| style.layout.omits_box())
+            && let Some(note) = self
+                .behavior(overlay.id)
+                .and_then(|b| b.overlay)
+                .and_then(|o| o.note_open)
+        {
+            note(self, overlay.id, true)?;
+            return Ok(self
+                .world
+                .overlay_host(host.id)
+                .is_some_and(|state| state.active == Some(overlay.id)));
+        }
         let activation_focus = self.modal_initial_focus(overlay_node.document, overlay.id)?;
         self.validate_modal_slots_for_activation(overlay.id)?;
         let previous_focus = self.world.focused(overlay_node.document);
@@ -359,14 +340,14 @@ impl AppContext {
             && let Some(note) = self
                 .behavior(replaced)
                 .and_then(|b| b.overlay)
-                .and_then(|o| o.note_modal_open)
+                .and_then(|o| o.note_open)
         {
             note(self, replaced, false)?;
         }
         if let Some(note) = self
             .behavior(final_active)
             .and_then(|b| b.overlay)
-            .and_then(|o| o.note_modal_open)
+            .and_then(|o| o.note_open)
         {
             note(self, final_active, true)?;
         }
@@ -415,11 +396,11 @@ impl AppContext {
                 None,
             )?;
         }
-        // A modal surface's own `open` says the host closed it.
+        // The surface's own `open` says the host closed it.
         if let Some(note) = self
             .behavior(root)
             .and_then(|b| b.overlay)
-            .and_then(|o| o.note_modal_open)
+            .and_then(|o| o.note_open)
         {
             note(self, root, false)?;
         }
@@ -433,14 +414,6 @@ impl AppContext {
             .and_then(|o| o.dismiss_context_menu)
         {
             dismiss(self, root)?;
-        }
-        // So does a menu built from components.
-        if let Some(note) = self
-            .behavior(root)
-            .and_then(|b| b.overlay)
-            .and_then(|o| o.note_anchored_menu_dismissed)
-        {
-            note(self, root)?;
         }
         Ok(true)
     }

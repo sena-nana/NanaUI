@@ -104,7 +104,7 @@ widget(
 
 Escape 走共享的浮层关闭。
 
-打开和收起用宿主上的 `activate_overlay` 与 `dismiss_overlay`，查看器要是 `OverlayHost` 的直接子节点。
+查看器要是 `OverlayHost` 的直接子节点。用 `.open(..)` / `.model(信号)` 声明开合（见 [Dialog](/components/dialog#声明式开合)），或在宿主上调 `activate_overlay` 与 `dismiss_overlay`。关闭钮只发 `ImageViewerEvent::Close`，由你把信号写成 `false`。
 
 ## 属性
 

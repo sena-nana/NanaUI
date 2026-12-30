@@ -44,7 +44,7 @@ let (_, save) = cx.mount_view_root(document_id, || {
 
 `ContextMenu` 同样挂在 `OverlayHost` 下，并用 `activate_overlay` 打开。框架按 Menu 语义负责 Escape 与点击外部收起。应用不再自建点外判定。框架驱动的收起会同步组件自身的 `open`，并发出 `ContextMenuEvent::Dismiss`。与选中项收起走同一条回执。应用不需要事后对账两份状态。
 
-**用组件拼的菜单。** `ContextMenu` 的行是数据（`ContextMenuItem`）。要在菜单里放自己的内容时用 `AnchoredActionMenu`：它是锚在一个点上的菜单面，子节点就是菜单，竖排，可以是任何组件——`ActionMenuItem` 命令、`Divider`、应用自己的一段表头、滚动区、输入框；超出可用视口时同样限高并以框架持有的内部纵向滚动容器承接，滚轮与方向键/Home/End 自适应隔离并滚入视野。它同样挂在 `OverlayHost` 下，用 `activate_overlay` 打开，按 Menu 语义：拿下指针，点外面或 Escape 收起，Tab 留在里面；方向键、Home、End 按顺序走遍它里面每一个可聚焦的东西（不只是 Tab 停靠点），两端回绕，焦点在它里面的输入框时方向键归输入框。选了里面的 `ActionMenuItem` 菜单即收起；`ActionMenuItem::keep_open(true)` 的行不收（进入下一层、切换一个菜单要继续显示的状态）；别的控件（`ListItem`、`Switch`）不收。框架收起它时把 `open` 写成 `false` 并发 `AnchoredMenuDismissed`；应用自己写 `open = false` 不发。`AppContext::dismiss_anchored_menu` 按同一条路收起。子菜单没有内建：一层换一层的做法是把内容做成跟随状态的视图，进入的那一行用 `keep_open`。
+**用组件拼的菜单。** `ContextMenu` 的行是数据（`ContextMenuItem`）。要在菜单里放自己的内容时用 `AnchoredActionMenu`：它是锚在一个点上的菜单面，子节点就是菜单，竖排，可以是任何组件——`ActionMenuItem` 命令、`Divider`、应用自己的一段表头、滚动区、输入框；超出可用视口时同样限高并以框架持有的内部纵向滚动容器承接，滚轮与方向键/Home/End 自适应隔离并滚入视野。它同样挂在 `OverlayHost` 下，用 `.open(..)` / `.model(信号)` 或 `activate_overlay` 打开，按 Menu 语义：拿下指针，点外面或 Escape 收起，Tab 留在里面；方向键、Home、End 按顺序走遍它里面每一个可聚焦的东西（不只是 Tab 停靠点），两端回绕，焦点在它里面的输入框时方向键归输入框。选了里面的 `ActionMenuItem` 菜单即收起；`ActionMenuItem::keep_open(true)` 的行不收（进入下一层、切换一个菜单要继续显示的状态）；别的控件（`ListItem`、`Switch`）不收。`open` 默认是 `false`；宿主开合它时把 `open` 写回并发 `DialogToggled`，应用自己写 `open` 不发。`AppContext::dismiss_anchored_menu` 按同一条路收起。子菜单没有内建：一层换一层的做法是把内容做成跟随状态的视图，进入的那一行用 `keep_open`。
 
 `Toast::place_in(viewport, PopoverAlignment::Center, max_width, PanelInsets { .. })` 用与 `Panel::viewport` 相同的预留合同，把提示钉进空闲区域。`align` 决定它在剩余宽度里的分布。`max_width` 封顶。高度仍由内容决定，并贴住预留的底边。`viewport` 是定位宿主自身的盒子。未放置的 toast 仍然填满所在行。放置过的 toast 保留自己的宽度。空闲区域由应用给出。只有应用知道它开了哪些面板。
 
@@ -77,7 +77,7 @@ inactive overlay 与关闭菜单属于结构性隐藏。`ComputedStyle::box_visi
 - **Escape** 关掉最上层的浮层：对话框、确认框、抽屉按 `close_policy`（默认允许，先发 `DialogCloseRequested { trigger: Escape }`）；`Popover` / `ActionMenu` 按 `close_on_escape`（默认开），关上后焦点若在面板里回到触发器。面板里还有打开的下拉框或补全时，Escape 先关那一层。
 - **Enter** 激活焦点所在的动作，没有另一个「默认按钮」的概念：模态打开时焦点落在 `initial_focus` 上（默认 `FirstAction`，确认框里是「取消」，误按 Enter 不会执行破坏性操作）。要 Enter 直接确认，写 `.initial_focus(ModalInitialFocus::Target(确认按钮))`。`Popover` 的触发器上 Enter / 空格开合面板。
 
-`Dialog`、`ConfirmDialog`、`Drawer` 也可以声明开合：`.open(..)` / `.model(信号)`，挂在 `OverlayHost` 下时就是 `activate_overlay` / `dismiss_overlay`，宿主自己做的开合发 `DialogToggled` 并写回 `open`（见 [Dialog](/components/dialog#声明式开合)）。
+`Dialog`、`ConfirmDialog`、`Drawer`、`ModalBackdrop`、`CommandPalette`、`ImageViewer`、`AnchoredActionMenu` 也可以声明开合：`.open(..)` / `.model(信号)`，挂在 `OverlayHost` 下时就是 `activate_overlay` / `dismiss_overlay`，宿主自己做的开合发 `DialogToggled` 并写回 `open`（见 [Dialog](/components/dialog#声明式开合)）。
 
 `dismiss_overlay` 先关闭交互并恢复焦点。再保留菜单/对话框绘制到退出动画结束。宿主通过 `OverlayClosing { root }` 同步业务打开状态。通过 `OverlayChanged { active: None }` 处理最终释放。排队的关闭通知应在下一次投影前消费，并核对浮层身份，避免覆盖快速重开。退出期间保留父子关系和 `DesktopShell.overlays` 中的节点。直接 `remove_view` 会立即释放，并跳过退出动画。
 

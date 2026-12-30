@@ -178,21 +178,13 @@ impl Dialog {
     }
 }
 
-pub(crate) const MODAL_OVERLAY_BEHAVIOR: crate::framework::OverlayBehavior =
+pub(crate) const fn modal_overlay<T: crate::ModalSurface>() -> crate::framework::OverlayBehavior {
     crate::framework::OverlayBehavior {
-        note_modal_open: Some(AppContext::note_modal_open),
-        sync_modal_open: Some(AppContext::sync_modal_open_at),
         announce_close_request: Some(AppContext::announce_close_request),
         announce_confirm_intent: Some(AppContext::announce_confirm_intent),
-        note_anchored_menu_dismissed: None,
-        dismiss_context_menu: None,
-        note_tooltip: None,
-        open_hover_card: None,
-        close_hover_card: None,
-        modal: None,
-        focus_on_open: None,
-        close_on_escape: None,
-    };
+        ..crate::framework::OverlayBehavior::opens::<T>()
+    }
+}
 
 /// The overlay behaviour of a modal surface with slots: a dialog, a
 /// confirmation, a drawer.
@@ -203,7 +195,7 @@ impl<T: crate::ModalSurface> ModalOverlay<T> {
     pub(crate) const BEHAVIOR: crate::framework::OverlayBehavior =
         crate::framework::OverlayBehavior {
             modal: Some(&Self::OPS),
-            ..MODAL_OVERLAY_BEHAVIOR
+            ..modal_overlay::<T>()
         };
 }
 
@@ -212,7 +204,6 @@ impl ComponentView for Dialog {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         slot_assembler: Some(crate::AppContext::assemble_modal_slots::<Self>),
-        lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
         overlay: Some(&ModalOverlay::<Self>::BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
@@ -249,6 +240,15 @@ impl ComponentView for Dialog {
     }
 }
 
+impl crate::OpenSurface for Dialog {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 impl crate::ModalSurface for Dialog {
     fn slots(&self) -> &crate::ModalSlots {
         &self.slots
@@ -261,12 +261,6 @@ impl crate::ModalSurface for Dialog {
     }
     fn slots_mut(&mut self) -> &mut crate::ModalSlots {
         &mut self.slots
-    }
-    fn is_open(&self) -> bool {
-        self.open
-    }
-    fn set_open(&mut self, open: bool) {
-        self.open = open;
     }
 }
 

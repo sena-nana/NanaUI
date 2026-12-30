@@ -23,7 +23,7 @@ use nana_ui_runtime::scene_contract::{
 };
 use nana_ui_runtime::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, FrameworkError,
-    InteractionState, LayoutBox, MutationQueue, NodeKind, NodeStyle, StableNodeId,
+    InteractionState, LayoutBox, MutationQueue, NodeKind, NodeStyle, OpenSurface, StableNodeId,
     TextHorizontalAlignment, TextInputState, UiWorld,
 };
 
@@ -67,6 +67,9 @@ pub struct CommandPalette {
     /// Items have already been filtered and ranked by the host.
     pub filtered_items: bool,
     pub selected: usize,
+    /// Open while in a tree under an `OverlayHost`; the host's own opening
+    /// and closing is written back. See [`nana_ui_runtime::Dialog::open`].
+    pub open: bool,
     pub state: TextInputState,
     pub style: NodeStyle,
 }
@@ -92,9 +95,15 @@ impl CommandPalette {
             items,
             filtered_items: false,
             selected: 0,
+            open: false,
             state: TextInputState::new(""),
             style: modal_root_style(),
         }
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
     }
 
     pub fn placeholder(mut self, placeholder: impl Into<Arc<str>>) -> Self {
@@ -226,9 +235,18 @@ impl CommandPalette {
     }
 }
 
+impl OpenSurface for CommandPalette {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 static COMMAND_PALETTE_OVERLAY: OverlayBehavior = OverlayBehavior {
     modal: Some(&ModalOps::bare(|_, _, _| true)),
-    ..OverlayBehavior::EMPTY
+    ..OverlayBehavior::opens::<CommandPalette>()
 };
 
 impl EditableText for CommandPalette {

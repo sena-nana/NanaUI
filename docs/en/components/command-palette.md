@@ -1,6 +1,6 @@
 # CommandPalette
 
-`CommandPalette` only presents the actions you supply that are available in the current context. The actual dispatch, and persisting shortcuts, is yours. Its accessible role is dialog, so it goes through `activate_overlay`.
+`CommandPalette` only presents the actions you supply that are available in the current context. The actual dispatch, and persisting shortcuts, is yours. Its accessible role is dialog, and it opens under an `OverlayHost`.
 
 The control table has no `<CommandPalette>`.
 
@@ -78,9 +78,9 @@ Directional navigation emits no event when no item is visible.
 
 ## Opening
 
-When open, the palette is a direct child of `OverlayHost`, opened with `activate_overlay(host, palette)`.
+The palette is a direct child of `OverlayHost`. Declare it with `.open(..)` / `.model(signal)` (see [Dialog](/components/dialog#声明式开合)), or call `activate_overlay(host, palette)`.
 
-Close it with `dismiss_overlay(host)`, or collect it yourself in `Dismiss`.
+Choosing an item does not close it: in `Select`, write the signal to `false` or call `dismiss_overlay(host)`.
 
 `ActionRegistry` registers actions, dynamic availability/labels, and shortcut contexts; call `ActionRegistry::palette_items(query, &context, Some(&keymap))` to produce the item list handed to the palette, and forward palette events to `AppContext::dispatch_palette_event(&registry, &event, &context)` for unified validation and dispatch. The panel itself only displays the list you hand it.
 

@@ -295,26 +295,20 @@ impl crate::ComponentView for ActionMenuItem {
     }
 }
 
-/// An [`AnchoredActionMenu`] was closed by the framework: a press outside
-/// it, Escape, another overlay of its host taking its place, or a command
-/// in it being chosen. Its `open` is already `false`. Not emitted when the
-/// application closes it by writing `open` itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AnchoredMenuDismissed;
-
 /// Viewport-level menu surface pinned to a logical anchor: a pointer menu
 /// built from components. Its children are the menu, laid out in a column,
 /// and may be anything: [`ActionMenuItem`] commands, a `Divider`, a header
 /// of the application's own rows, a scroll view, a text field.
 ///
-/// Under an `OverlayHost` and opened with `AppContext::activate_overlay` it
-/// is a menu overlay like `ContextMenu`: it takes the pointer, a press
+/// Under an `OverlayHost` and opened by its `open`
+/// ([`crate::Dialog::open`]) or `AppContext::activate_overlay` it is a menu
+/// overlay like `ContextMenu`: it takes the pointer, a press
 /// outside it or Escape closes it, Tab stays inside it, and the arrow keys,
 /// Home and End walk its focus stops in order whatever they are. Choosing
 /// an [`ActionMenuItem`] in it closes it, unless the item is
 /// [`ActionMenuItem::keep_open`]; other controls in it leave it open. When
-/// the framework closes it, it writes `open = false` and emits
-/// [`AnchoredMenuDismissed`].
+/// the host opens or closes it, it writes `open` and emits
+/// [`crate::DialogToggled`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnchoredActionMenu {
     pub open: bool,
@@ -338,7 +332,7 @@ impl AnchoredActionMenu {
     }
     pub fn new(x: f32, y: f32) -> Self {
         let mut menu = Self {
-            open: true,
+            open: false,
             x,
             y,
             placement: AnchoredMenuPlacement::BottomStart,
@@ -415,10 +409,18 @@ impl AnchoredActionMenu {
     }
 }
 
+impl crate::OpenSurface for AnchoredActionMenu {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 static ANCHORED_MENU_OVERLAY: crate::framework::OverlayBehavior =
     crate::framework::OverlayBehavior {
-        note_anchored_menu_dismissed: Some(AppContext::note_anchored_menu_dismissed),
-        ..crate::framework::OverlayBehavior::EMPTY
+        ..crate::framework::OverlayBehavior::opens::<AnchoredActionMenu>()
     };
 
 impl crate::ComponentView for AnchoredActionMenu {
@@ -843,7 +845,6 @@ static CONTEXT_MENU_A11Y: crate::framework::A11yBehavior = crate::framework::A11
 
 static CONTEXT_MENU_OVERLAY: crate::framework::OverlayBehavior =
     crate::framework::OverlayBehavior {
-        note_anchored_menu_dismissed: Some(AppContext::note_anchored_menu_dismissed),
         dismiss_context_menu: Some(|cx, id| cx.dismiss_context_menu(Entity::from_stable_id(id))),
         ..crate::framework::OverlayBehavior::EMPTY
     };

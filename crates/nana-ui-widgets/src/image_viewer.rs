@@ -14,8 +14,8 @@ use nana_ui_runtime::scene_contract::{
 };
 use nana_ui_runtime::{
     AccessibilityRole, AccessibilityState, AppContext, ComponentView, Entity, FrameworkError,
-    HostTextureNode, InteractionState, LayoutBox, MutationQueue, NodeKind, NodeStyle, SceneGpuNode,
-    StableNodeId, TextContent, TextHorizontalAlignment, UiWorld,
+    HostTextureNode, InteractionState, LayoutBox, MutationQueue, NodeKind, NodeStyle, OpenSurface,
+    SceneGpuNode, StableNodeId, TextContent, TextHorizontalAlignment, UiWorld,
 };
 use nana_ui_runtime::{Activate, IconButton, Stack, Text};
 
@@ -472,6 +472,9 @@ pub struct ImageViewer {
     /// Accessible name of the next-image control; `None` says the
     /// framework's (`image_viewer.next`).
     pub next_label: Option<Arc<str>>,
+    /// Open while in a tree under an `OverlayHost`; the host's own opening
+    /// and closing is written back. See [`nana_ui_runtime::Dialog::open`].
+    pub open: bool,
     pub style: NodeStyle,
     pub(crate) controls: ImageViewerControls,
 }
@@ -490,9 +493,15 @@ impl ImageViewer {
             close_label: None,
             previous_label: None,
             next_label: None,
+            open: false,
             style: overlay_style(),
             controls: ImageViewerControls::default(),
         }
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
     }
 
     pub fn intrinsic_size(mut self, width: u32, height: u32) -> Self {
@@ -801,12 +810,21 @@ static IMAGE_VIEWER_POINTER_OPS: nana_ui_runtime::__framework::hooks::PointerOps
 
 /// A viewer opened over the page closes on Escape only: a press outside
 /// the image is a press on the viewer.
+impl OpenSurface for ImageViewer {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 static IMAGE_VIEWER_OVERLAY: nana_ui_runtime::__framework::hooks::OverlayBehavior =
     nana_ui_runtime::__framework::hooks::OverlayBehavior {
         modal: Some(&nana_ui_runtime::__framework::hooks::ModalOps::bare(
             |_, _, trigger| matches!(trigger, nana_ui_core::DialogCloseTrigger::Escape),
         )),
-        ..nana_ui_runtime::__framework::hooks::OverlayBehavior::EMPTY
+        ..nana_ui_runtime::__framework::hooks::OverlayBehavior::opens::<ImageViewer>()
     };
 
 impl ComponentView for ImageViewer {

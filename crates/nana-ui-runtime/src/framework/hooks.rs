@@ -845,9 +845,10 @@ impl A11yBehavior {
 /// Per-node overlay/modal/menu/tooltip behavior.
 #[derive(Clone, Copy, Default)]
 pub struct OverlayBehavior {
-    pub note_modal_open:
-        Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
-    pub sync_modal_open: Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
+    /// Write what the host shows into the surface's `open`.
+    pub note_open: Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
+    /// Make the host show what the surface's `open` says.
+    pub sync_open: Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
     pub announce_close_request: Option<
         fn(
             &mut AppContext,
@@ -858,8 +859,6 @@ pub struct OverlayBehavior {
     pub announce_confirm_intent: Option<
         fn(&mut AppContext, StableNodeId, crate::ConfirmIntent) -> Result<(), FrameworkError>,
     >,
-    pub note_anchored_menu_dismissed:
-        Option<fn(&mut AppContext, StableNodeId) -> Result<(), FrameworkError>>,
     pub dismiss_context_menu: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
     pub note_tooltip: Option<fn(&mut AppContext, StableNodeId, bool) -> Result<(), FrameworkError>>,
     pub open_hover_card: Option<fn(&mut AppContext, StableNodeId) -> Handled>,
@@ -926,11 +925,10 @@ pub struct ModalAction {
 
 impl OverlayBehavior {
     pub const EMPTY: Self = Self {
-        note_modal_open: None,
-        sync_modal_open: None,
+        note_open: None,
+        sync_open: None,
         announce_close_request: None,
         announce_confirm_intent: None,
-        note_anchored_menu_dismissed: None,
         dismiss_context_menu: None,
         note_tooltip: None,
         open_hover_card: None,
@@ -939,6 +937,15 @@ impl OverlayBehavior {
         close_on_escape: None,
         modal: None,
     };
+
+    /// A surface whose `open` and its host follow each other.
+    pub const fn opens<T: crate::OpenSurface>() -> Self {
+        Self {
+            note_open: Some(AppContext::note_open::<T>),
+            sync_open: Some(AppContext::sync_open::<T>),
+            ..Self::EMPTY
+        }
+    }
 }
 
 /// Per-node focus change/settle behavior.

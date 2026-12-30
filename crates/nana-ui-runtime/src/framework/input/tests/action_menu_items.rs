@@ -1009,8 +1009,10 @@ fn anchored_action_menu_caps_flips_scrolls_navigates_and_dismisses() {
         .unwrap();
     let dismissed = Arc::new(Mutex::new(0usize));
     let dismissed_seen = Arc::clone(&dismissed);
-    cx.on(menu, move |_m, _: &crate::AnchoredMenuDismissed, _cx| {
-        *dismissed_seen.lock().unwrap() += 1;
+    cx.on(menu, move |_m, toggled: &crate::DialogToggled, _cx| {
+        if !toggled.open {
+            *dismissed_seen.lock().unwrap() += 1;
+        }
     })
     .unwrap();
     let mut items = Vec::new();
@@ -1122,7 +1124,7 @@ fn anchored_action_menu_caps_flips_scrolls_navigates_and_dismisses() {
     assert_eq!(cx.world().scroll_offset(port).unwrap().y, 0.0);
     cx.rebuild_hit_test(doc);
 
-    // Clicking an item closes the owning AnchoredActionMenu and emits AnchoredMenuDismissed.
+    // Clicking an item closes the owning AnchoredActionMenu and emits DialogToggled.
     let click_bounds = cx
         .world()
         .presentation_input_bounds(items[0].stable_id())

@@ -1358,7 +1358,7 @@ mod tests {
         let menu = cx
             .create_component(
                 DocumentId::new(1).unwrap(),
-                AnchoredActionMenu::new(20.0, 20.0),
+                AnchoredActionMenu::new(20.0, 20.0).open(true),
             )
             .unwrap();
         tick(&mut cx, 180);

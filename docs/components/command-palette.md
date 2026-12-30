@@ -1,6 +1,6 @@
 # CommandPalette
 
-`CommandPalette` 只呈现你提供的、当前上下文里可用的动作。真正的 dispatch，以及快捷键的存盘，由你做。无障碍角色是对话框，所以它走 `activate_overlay`。
+`CommandPalette` 只呈现你提供的、当前上下文里可用的动作。真正的 dispatch，以及快捷键的存盘，由你做。无障碍角色是对话框，挂在 `OverlayHost` 下打开。
 
 控件表里没有 `<CommandPalette>`。
 
@@ -78,9 +78,9 @@ widget(CommandPalette::new(
 
 ## 打开
 
-打开时，调色板是 `OverlayHost` 的直接子节点，调用 `activate_overlay(host, palette)`。
+调色板是 `OverlayHost` 的直接子节点，用 `.open(..)` / `.model(信号)` 声明开合（见 [Dialog](/components/dialog#声明式开合)），或调用 `activate_overlay(host, palette)`。
 
-关上用 `dismiss_overlay(host)`，或在 `Dismiss` 里自己收。
+选中一项不会关上它：在 `Select` 里把信号写成 `false`，或调用 `dismiss_overlay(host)`。
 
 `ActionRegistry` 登记动作、动态启用/标签和快捷键上下文；可直接用 `ActionRegistry::palette_items(query, &context, Some(&keymap))` 生成传给调色板的条目列表，选中项事件交由 `AppContext::dispatch_palette_event(&registry, &event, &context)` 统一校验与分发。这份面板本身只负责把交来的列表显示出来。
 

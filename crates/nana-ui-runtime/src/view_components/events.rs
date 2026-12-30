@@ -340,9 +340,9 @@ pub struct DialogCloseRequested {
     pub trigger: nana_ui_core::DialogCloseTrigger,
 }
 
-/// The host opened or closed a modal surface, and its `open` now says so.
-/// Emitted on the `Dialog`, `ConfirmDialog` or `Drawer` itself when the
-/// host made the change, not the application's own write of `open`: a close
+/// The host opened or closed a surface ([`crate::OpenSurface`]), and its
+/// `open` now says so. Emitted on the `Dialog`, `CommandPalette`,
+/// `AnchoredActionMenu` or other surface itself when the host made the change, not the application's own write of `open`: a close
 /// gesture its policy allows, `dismiss_overlay`, `activate_overlay`, another
 /// overlay of the host opening in its place, or the surface being parked. A
 /// view's `.model(signal)` writes it back into the signal.

@@ -2598,7 +2598,7 @@ impl AppContext {
             if let Some(note) = self
                 .behavior(id)
                 .and_then(|b| b.overlay)
-                .and_then(|o| o.note_modal_open)
+                .and_then(|o| o.note_open)
             {
                 suspended = suspended.and(note(self, id, false));
             }
@@ -3508,7 +3508,7 @@ impl AppContext {
     /// Close an open [`crate::AnchoredActionMenu`] as the framework does:
     /// through its overlay host when it is that host's open overlay (focus
     /// goes back where it was), and telling the application with
-    /// [`crate::AnchoredMenuDismissed`]. Returns whether it was open.
+    /// [`crate::DialogToggled`]. Returns whether it was open.
     pub fn dismiss_anchored_menu(
         &mut self,
         entity: Entity<crate::AnchoredActionMenu>,
@@ -3527,32 +3527,8 @@ impl AppContext {
                 return Ok(true);
             }
         }
-        if let Some(note) = self
-            .behavior(entity.id)
-            .and_then(|b| b.overlay)
-            .and_then(|o| o.note_anchored_menu_dismissed)
-        {
-            note(self, entity.id)?;
-        }
+        self.note_open::<crate::AnchoredActionMenu>(entity.id, false)?;
         Ok(true)
-    }
-
-    /// The framework closed the anchored menu `root`: its `open` follows and
-    /// the application hears of it. Nothing for any other view.
-    pub(crate) fn note_anchored_menu_dismissed(
-        &mut self,
-        root: StableNodeId,
-    ) -> Result<(), FrameworkError> {
-        let Some(entity) = self.view_entity::<crate::AnchoredActionMenu>(root) else {
-            return Ok(());
-        };
-        self.update_component(entity, |menu, cx| {
-            if menu.open {
-                menu.open = false;
-                cx.emit(crate::AnchoredMenuDismissed);
-            }
-        })?;
-        Ok(())
     }
 
     pub fn activate_segmented_option(

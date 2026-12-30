@@ -10385,8 +10385,10 @@ fn a_composed_anchored_menu_walks_its_stops_and_closes_on_a_command() {
     let dismissals = Arc::new(Mutex::new(0usize));
     let observed = Arc::clone(&dismissals);
     context
-        .on(menu, move |_menu, _: &crate::AnchoredMenuDismissed, _cx| {
-            *observed.lock().unwrap() += 1;
+        .on(menu, move |_menu, toggled: &crate::DialogToggled, _cx| {
+            if !toggled.open {
+                *observed.lock().unwrap() += 1;
+            }
         })
         .unwrap();
 

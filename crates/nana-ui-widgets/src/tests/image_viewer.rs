@@ -73,3 +73,53 @@ fn arrow_keys_step_through_an_image_viewer_gallery() {
         [ImageViewerEvent::Next, ImageViewerEvent::Previous]
     );
 }
+
+/// A palette and a viewer under one host open by their signals: the viewer
+/// takes the palette's place, and Escape clears its signal.
+#[cfg(feature = "image-viewer")]
+#[test]
+fn a_palette_and_a_viewer_open_by_their_signals_and_hear_the_host() {
+    use crate::CommandPalette;
+    use nana_ui_runtime::OverlayHost;
+    use nana_ui_runtime::view::{entity_ref, signal, widget};
+    let mut cx = crate::tests::context();
+    let document = DocumentId::new(1).unwrap();
+    let parts = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view_root(document, || {
+            let (searching, viewing) = (signal(false), signal(false));
+            let (host, palette, viewer) = (entity_ref(), entity_ref(), entity_ref());
+            parts.set(Some((searching, viewing, host, palette, viewer)));
+            widget(OverlayHost::new()).entity_ref(host).children((
+                widget(CommandPalette::new("命令", []))
+                    .entity_ref(palette)
+                    .model(searching),
+                widget(ImageViewer::new(ImageViewerContent::None))
+                    .entity_ref(viewer)
+                    .model(viewing),
+            ))
+        })
+        .unwrap();
+    let (searching, viewing, host, palette, viewer) = parts.get().unwrap();
+    let active = |cx: &AppContext| {
+        let host = host.get().unwrap().stable_id();
+        cx.world().overlay_host(host).unwrap().active
+    };
+    assert_eq!(active(&cx), None);
+
+    searching.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(active(&cx), palette.get().map(|it| it.stable_id()));
+
+    viewing.set(true);
+    cx.flush_reactive().unwrap();
+    let viewer = viewer.get().map(|it| it.stable_id());
+    assert_eq!(active(&cx), viewer);
+    assert!(!searching.get_untracked(), "the viewer took its place");
+
+    TestInput::default()
+        .dispatch(&mut cx, document, &plain_key("Escape"))
+        .unwrap();
+    cx.flush_reactive().unwrap();
+    assert!(!viewing.get_untracked(), "the host closed it");
+}

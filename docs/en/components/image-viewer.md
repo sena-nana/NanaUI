@@ -104,7 +104,7 @@ The `close` of `ImageViewer::geometry` gives the close button's position, so you
 
 Escape goes through the shared overlay dismissal.
 
-Open and close it with `activate_overlay` and `dismiss_overlay` on the host; the viewer must be a direct child of an `OverlayHost`.
+The viewer must be a direct child of an `OverlayHost`. Declare it with `.open(..)` / `.model(signal)` (see [Dialog](/components/dialog#声明式开合)), or call `activate_overlay` and `dismiss_overlay` on the host. The close button only emits `ImageViewerEvent::Close`; you write the signal to `false`.
 
 ## Properties
 

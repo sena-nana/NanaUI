@@ -3628,6 +3628,53 @@ fn a_dialogs_model_opens_it_and_hears_the_host_close_it() {
     assert!(!cx.world().surface_closed(dialog.stable_id()), "open again");
 }
 
+/// A menu built from components is opened by its signal like a dialog, and a
+/// dialog that opens in its place clears the signal.
+#[test]
+fn an_anchored_menus_model_opens_it_and_hears_another_overlay_replace_it() {
+    use crate::{ActionMenuItem, AnchoredActionMenu, Dialog, OverlayHost};
+    let (mut cx, document, _) = setup();
+    let signals = std::cell::Cell::new(None);
+    let (_view, (host, menu, dialog)) = cx
+        .mount_view_root(document, || {
+            let (shown, asked) = (signal(false), signal(false));
+            signals.set(Some((shown, asked)));
+            let refs = (
+                entity_ref::<OverlayHost>(),
+                entity_ref::<AnchoredActionMenu>(),
+                entity_ref::<Dialog>(),
+            );
+            with_refs(
+                widget(OverlayHost::new()).entity_ref(refs.0).children((
+                    widget(AnchoredActionMenu::new(20.0, 20.0))
+                        .entity_ref(refs.1)
+                        .model(shown)
+                        .children(widget(ActionMenuItem::new("改名"))),
+                    widget(Dialog::new("改名")).entity_ref(refs.2).model(asked),
+                )),
+                refs,
+            )
+        })
+        .unwrap();
+    let (shown, asked) = signals.get().unwrap();
+    let active = |cx: &AppContext| cx.world().overlay_host(host.stable_id()).unwrap().active;
+    assert_eq!(active(&cx), None);
+
+    shown.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(active(&cx), Some(menu.stable_id()));
+
+    asked.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(active(&cx), Some(dialog.stable_id()));
+    assert!(!shown.get_untracked(), "the dialog took its place");
+
+    shown.set(true);
+    cx.flush_reactive().unwrap();
+    assert_eq!(active(&cx), Some(menu.stable_id()));
+    assert!(!asked.get_untracked());
+}
+
 /// A confirm dialog and a drawer declared open open as soon as their slots
 /// are placed: the confirm dialog's buttons are made by its assembler after
 /// it is built, and it waits for them.

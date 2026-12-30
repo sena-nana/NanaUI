@@ -1041,7 +1041,15 @@ impl ModalSlots {
     }
 }
 
-pub trait ModalSurface: ComponentView {
+/// A surface that is its [`crate::OverlayHost`]'s open overlay while its
+/// `open` says so: writing it opens and closes the surface, and what the host
+/// does on its own is written back. See [`crate::Dialog::open`].
+pub trait OpenSurface: ComponentView {
+    fn is_open(&self) -> bool;
+    fn set_open(&mut self, open: bool);
+}
+
+pub trait ModalSurface: OpenSurface {
     fn slots(&self) -> &ModalSlots;
     fn slots_mut(&mut self) -> &mut ModalSlots;
     /// What may close the surface, and where focus lands when it opens.
@@ -1060,10 +1068,6 @@ pub trait ModalSurface: ComponentView {
     fn slots_complete(&self) -> bool {
         true
     }
-    /// Whether the surface wants to be its host's open overlay. See
-    /// [`crate::Dialog::open`].
-    fn is_open(&self) -> bool;
-    fn set_open(&mut self, open: bool);
 }
 
 /// Where a modal dialog card's sections lie, in the card's own coordinates
@@ -1305,6 +1309,15 @@ impl ConfirmDialog {
     }
 }
 
+impl OpenSurface for ConfirmDialog {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 impl ModalSurface for ConfirmDialog {
     fn slots(&self) -> &ModalSlots {
         &self.slots
@@ -1326,12 +1339,6 @@ impl ModalSurface for ConfirmDialog {
     fn slots_mut(&mut self) -> &mut ModalSlots {
         &mut self.slots
     }
-    fn is_open(&self) -> bool {
-        self.open
-    }
-    fn set_open(&mut self, open: bool) {
-        self.open = open;
-    }
 }
 
 impl ComponentView for ConfirmDialog {
@@ -1340,7 +1347,6 @@ impl ComponentView for ConfirmDialog {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         slot_assembler: Some(crate::AppContext::assemble_confirm_dialog),
-        lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
         overlay: Some(&crate::view_components::ModalOverlay::<Self>::BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
@@ -1446,6 +1452,15 @@ impl Drawer {
     }
 }
 
+impl OpenSurface for Drawer {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 impl ModalSurface for Drawer {
     fn slots(&self) -> &ModalSlots {
         &self.slots
@@ -1456,12 +1471,6 @@ impl ModalSurface for Drawer {
     fn slots_mut(&mut self) -> &mut ModalSlots {
         &mut self.slots
     }
-    fn is_open(&self) -> bool {
-        self.open
-    }
-    fn set_open(&mut self, open: bool) {
-        self.open = open;
-    }
 }
 
 impl ComponentView for Drawer {
@@ -1469,7 +1478,6 @@ impl ComponentView for Drawer {
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
         slot_assembler: Some(crate::AppContext::assemble_modal_slots::<Self>),
-        lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
         overlay: Some(&crate::view_components::ModalOverlay::<Self>::BEHAVIOR),
         ..crate::TypeBehavior::NONE
     };
@@ -1645,6 +1653,15 @@ impl ModalBackdrop {
     }
 }
 
+impl OpenSurface for ModalBackdrop {
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+}
+
 impl ModalSurface for ModalBackdrop {
     fn slots(&self) -> &ModalSlots {
         &self.slots
@@ -1657,24 +1674,15 @@ impl ModalSurface for ModalBackdrop {
     fn slots_mut(&mut self) -> &mut ModalSlots {
         &mut self.slots
     }
-
-    fn is_open(&self) -> bool {
-        self.open
-    }
-
-    fn set_open(&mut self, open: bool) {
-        self.open = open;
-    }
 }
 
 impl ComponentView for ModalBackdrop {
     const TYPE_ID: Option<&'static str> = Some("nana.modal-backdrop");
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
-        lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
         // The backdrop takes no close trigger and has no action slots of
         // its own: the application closes it.
-        overlay: Some(&crate::view_components::MODAL_OVERLAY_BEHAVIOR),
+        overlay: Some(&crate::view_components::modal_overlay::<Self>()),
         ..crate::TypeBehavior::NONE
     };
 
