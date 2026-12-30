@@ -466,6 +466,31 @@ The Linux portal returns a URI array and can keep newlines in paths. The zenity 
 
 A path that does not exist returns `RevealError::NotFound` and starts no process. Failing to read metadata or to start the process returns `RevealError::Unavailable(reason)`. Child processes are reaped on a background thread, leaving no zombie processes. Unit tests only cover path classification and the commands built for each platform; they do not start the file manager. Real display needs manual confirmation on the target platform.
 
+`select_in_file_manager(&path)` goes the same way but treats a directory like a file: it is selected in its parent instead of opened. A path with no parent (`/`, a drive root) is still opened. When Linux falls back to `xdg-open`, the parent opens with nothing selected.
+
+## Open files and URLs
+
+`open_path(&path)` opens a file or directory with the system's default application, as a double click in the file manager would. A program **runs**, so check paths from untrusted sources first. `open_url(&url)` opens an absolute URL with the application registered for its scheme: a web page in the default browser, `mailto:` in the mail client. Like the previous section, both are exported by `nana_window` and by `nana_ui` with the `hosted` feature, need no window handle, and return once the request is handed off.
+
+| Platform | Execution |
+| --- | --- |
+| macOS | `/usr/bin/open` |
+| Windows | `AllowSetForegroundWindow(ASFW_ANY)`, then `ShellExecuteW` (`open`, `SW_SHOWNORMAL`) inside an STA COM scope. A file's working directory is the directory that holds it |
+| Linux | `xdg-open` |
+| Others | `OpenError::Unavailable` |
+
+The target is passed whole as one argument and no command shell reads it, so an `&` or `|` in a URL cannot run a second command. `open_url` takes absolute URLs only and hands over their normalized spelling; `file:` URLs and drive paths (`C:\…`) return `OpenError::InvalidUrl`, so a link in a document cannot use it to run a local program. Other schemes go to whatever is registered: an application that shows untrusted links decides which schemes it allows.
+
+| Error | Meaning |
+| --- | --- |
+| `NotFound` | The path does not exist; no process was started |
+| `AccessDenied` | Access to it was denied |
+| `InvalidUrl` | Not a URL `open_url` takes |
+| `NoHandler` | No application is registered to open it; only Windows reports this back |
+| `Unavailable(reason)` | The system's open service could not be started |
+
+On macOS and Linux, failures after `open` / `xdg-open` has started are not reported back. Child processes are reaped on a background thread, leaving no zombie processes. Unit tests cover the arguments, URL screening, Windows error codes, and reaping on Linux without opening an application; real opening needs manual confirmation on the target platform.
+
 ## Icons
 
 Icons on the taskbar, the exe, and the Dock are application identity, not the `Icon` glyphs inside the UI.

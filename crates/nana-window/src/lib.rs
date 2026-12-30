@@ -35,6 +35,7 @@ mod menu;
 #[cfg(target_os = "macos")]
 pub mod native_layer;
 mod notification;
+mod open;
 mod pen;
 mod platform;
 mod quit;
@@ -116,10 +117,11 @@ pub use notification::{
     NotificationError, NotificationEvent, NotificationHost, NotificationOutcome,
     NotificationPermission, NotificationRequest, NotificationSupport, NotificationTimeout,
 };
+pub use open::{OpenError, open_path, open_url};
 pub use pen::{PenFrame, PenInput};
 pub use pointer::pointer_in_client_area;
 pub use quit::{QuitRequests, QuitUnavailable};
-pub use reveal::{RevealError, reveal_in_file_manager};
+pub use reveal::{RevealError, reveal_in_file_manager, select_in_file_manager};
 pub use single_instance::{
     InstanceClaim, LaunchInbox, LaunchRequest, SingleInstance, SingleInstanceError,
 };

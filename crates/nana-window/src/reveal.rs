@@ -4,8 +4,10 @@
 //! another process. The call returns once the request is handed off and never
 //! waits for the file manager itself.
 
-use std::ffi::OsString;
 use std::path::Path;
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use crate::open::LaunchCommand;
 
 /// Why a path could not be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +31,8 @@ impl std::fmt::Display for RevealError {
 impl std::error::Error for RevealError {}
 
 /// Shows `path` in the system file manager: a file is shown selected in its
-/// folder, a folder is opened.
+/// folder, a folder is opened. [`select_in_file_manager`] shows a folder the
+/// way it shows a file.
 ///
 /// | Platform | How |
 /// | --- | --- |
@@ -40,70 +43,80 @@ impl std::error::Error for RevealError {}
 /// Does not block on the file manager. On Linux the D-Bus call and its
 /// fallback run on a worker, so a failure there is not reported back.
 pub fn reveal_in_file_manager(path: &Path) -> Result<(), RevealError> {
-    let target = classify(path)?;
-    launch(path, target)
+    launch(path, classify(path)?)
 }
 
-/// What the path is, decided before anything is launched.
+/// Shows `path` selected in the folder that holds it, a folder as well as a
+/// file. A path nothing holds (`/`, a drive) is opened.
+///
+/// It goes the ways of [`reveal_in_file_manager`]; the `xdg-open` fallback on
+/// Linux opens the containing folder and selects nothing.
+pub fn select_in_file_manager(path: &Path) -> Result<(), RevealError> {
+    classify(path)?;
+    let absolute =
+        std::path::absolute(path).map_err(|error| RevealError::Unavailable(error.to_string()))?;
+    let show = if absolute.parent().is_some() {
+        Show::Select
+    } else {
+        Show::Open
+    };
+    launch(&absolute, show)
+}
+
+/// How the file manager shows a path, decided before anything is launched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Target {
-    File,
-    Folder,
+enum Show {
+    /// Selected in the folder that holds it.
+    Select,
+    /// The folder itself, opened.
+    Open,
 }
 
-fn classify(path: &Path) -> Result<Target, RevealError> {
+/// How [`reveal_in_file_manager`] shows `path`.
+fn classify(path: &Path) -> Result<Show, RevealError> {
     match std::fs::metadata(path) {
-        Ok(metadata) if metadata.is_dir() => Ok(Target::Folder),
-        Ok(_) => Ok(Target::File),
+        Ok(metadata) if metadata.is_dir() => Ok(Show::Open),
+        Ok(_) => Ok(Show::Select),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(RevealError::NotFound),
         Err(error) => Err(RevealError::Unavailable(error.to_string())),
     }
 }
 
-/// The process that shows `path`.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RevealCommand {
-    program: &'static str,
-    /// On Windows these are passed raw: explorer parses its own command line.
-    args: Vec<OsString>,
-}
-
 #[cfg(target_os = "macos")]
-fn reveal_command(path: &Path, target: Target) -> RevealCommand {
+fn reveal_command(path: &Path, show: Show) -> LaunchCommand {
     // A bundle (`.app`, `.bundle`, a document package) is a directory that
     // `open` would launch or hand to an application instead of showing it,
     // so a folder with an extension is selected in its parent instead.
-    let select = target == Target::File || path.extension().is_some();
+    let select = show == Show::Select || path.extension().is_some();
     let mut args = Vec::new();
     if select {
         args.push("-R".into());
     }
     args.push(path.as_os_str().to_owned());
-    RevealCommand {
+    LaunchCommand {
         program: "/usr/bin/open",
         args,
     }
 }
 
 #[cfg(target_os = "windows")]
-fn reveal_command(path: &Path, target: Target) -> RevealCommand {
+fn reveal_command(path: &Path, show: Show) -> LaunchCommand {
     // Use ordinary spelling only when it still names the same file.
     // Windows paths cannot contain `"`, so quoting is enough.
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let path = explorer_path(&absolute);
-    let arg = match target {
-        Target::File => format!("/select,\"{path}\""),
-        Target::Folder => format!("\"{path}\""),
+    let arg = match show {
+        Show::Select => format!("/select,\"{path}\""),
+        Show::Open => format!("\"{path}\""),
     };
-    RevealCommand {
+    LaunchCommand {
         program: "explorer.exe",
         args: vec![arg.into()],
     }
 }
 
 #[cfg(target_os = "windows")]
-fn explorer_path(path: &Path) -> String {
+pub(crate) fn explorer_path(path: &Path) -> String {
     let path = nana_ui_platform::path::normalize_path(path);
     let text = path.to_string_lossy();
     if text.starts_with(r"\\?\") {
@@ -116,56 +129,35 @@ fn explorer_path(path: &Path) -> String {
 /// The fallback when no FileManager1 service answers: `xdg-open` cannot
 /// select, so a file shows its folder.
 #[cfg(target_os = "linux")]
-fn reveal_command(path: &Path, target: Target) -> RevealCommand {
-    let folder = match target {
-        Target::Folder => path,
-        Target::File => match path.parent() {
+fn reveal_command(path: &Path, show: Show) -> LaunchCommand {
+    let folder = match show {
+        Show::Open => path,
+        Show::Select => match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         },
     };
-    RevealCommand {
+    LaunchCommand {
         program: "xdg-open",
         args: vec![folder.as_os_str().to_owned()],
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-fn spawn(command: &RevealCommand) -> Result<(), RevealError> {
-    let mut process = std::process::Command::new(command.program);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        for arg in &command.args {
-            process.raw_arg(arg);
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    process.args(&command.args);
-    process
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let mut child = process
+fn spawn(command: &LaunchCommand) -> Result<(), RevealError> {
+    command
         .spawn()
-        .map_err(|error| RevealError::Unavailable(error.to_string()))?;
-    // The exit status is not the outcome: explorer exits 1 after a successful
-    // `/select`. Reap on a worker so a Unix child does not linger as a zombie.
-    let _ = std::thread::Builder::new()
-        .name("nana-reveal-reap".into())
-        .spawn(move || {
-            let _ = child.wait();
-        });
-    Ok(())
+        .map(|_| ())
+        .map_err(|error| RevealError::Unavailable(error.to_string()))
 }
 
 #[cfg(target_os = "macos")]
-fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
-    spawn(&reveal_command(path, target))
+fn launch(path: &Path, show: Show) -> Result<(), RevealError> {
+    spawn(&reveal_command(path, show))
 }
 
 #[cfg(target_os = "windows")]
-fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
+fn launch(path: &Path, show: Show) -> Result<(), RevealError> {
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -173,49 +165,17 @@ fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
     // Let the already-running Explorer shell take foreground activation when it
     // opens or reuses a window instead of leaving it behind our window.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    if reveal_via_shell(&display, target) {
+    if reveal_via_shell(&display, show) {
         return Ok(());
     }
-    spawn(&reveal_command(path, target))
+    spawn(&reveal_command(path, show))
 }
 
 #[cfg(target_os = "windows")]
-fn reveal_via_shell(display: &str, target: Target) -> bool {
-    use windows::Win32::System::Com::{
-        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-    };
+fn reveal_via_shell(display: &str, show: Show) -> bool {
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-    use windows::Win32::UI::Shell::{
-        ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{PCWSTR, w};
-
-    struct ComApartmentGuard {
-        uninitialize: bool,
-    }
-
-    impl ComApartmentGuard {
-        fn enter() -> Self {
-            // SAFETY: thread-local COM apartment init; only uninitialize when
-            // `CoInitializeEx` succeeded (`S_OK` / `S_FALSE`), never on
-            // `RPC_E_CHANGED_MODE`.
-            let hr =
-                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-            Self {
-                uninitialize: hr.is_ok(),
-            }
-        }
-    }
-
-    impl Drop for ComApartmentGuard {
-        fn drop(&mut self) {
-            if self.uninitialize {
-                // SAFETY: matches a successful `CoInitializeEx` on this thread.
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    use windows::core::PCWSTR;
 
     struct PidlGuard(*mut ITEMIDLIST);
 
@@ -228,24 +188,11 @@ fn reveal_via_shell(display: &str, target: Target) -> bool {
         }
     }
 
-    let _com = ComApartmentGuard::enter();
-    let wide_path = crate::win32::wide(display);
-    match target {
-        Target::Folder => {
-            // SAFETY: `wide_path` is NUL-terminated and stays alive for the call.
-            let result = unsafe {
-                ShellExecuteW(
-                    None,
-                    w!("open"),
-                    PCWSTR(wide_path.as_ptr()),
-                    None,
-                    None,
-                    SW_SHOWNORMAL,
-                )
-            };
-            result.0 as isize > 32
-        }
-        Target::File => {
+    match show {
+        Show::Open => crate::open::shell_open(display, None).is_ok(),
+        Show::Select => {
+            let _com = crate::open::ComApartmentGuard::enter();
+            let wide_path = crate::win32::wide(display);
             // SAFETY: `wide_path` is NUL-terminated; `pidl` is freed by `PidlGuard`.
             let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide_path.as_ptr())) };
             if pidl.is_null() {
@@ -260,17 +207,17 @@ fn reveal_via_shell(display: &str, target: Target) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
+fn launch(path: &Path, show: Show) -> Result<(), RevealError> {
     let absolute =
         std::path::absolute(path).map_err(|error| RevealError::Unavailable(error.to_string()))?;
     let uri = url::Url::from_file_path(&absolute)
         .map_err(|()| RevealError::Unavailable("path has no file URI".into()))?
         .to_string();
-    let fallback = reveal_command(&absolute, target);
+    let fallback = reveal_command(&absolute, show);
     std::thread::Builder::new()
         .name("nana-reveal".into())
         .spawn(move || {
-            let shown = futures_lite::future::block_on(show_with_file_manager(uri, target));
+            let shown = futures_lite::future::block_on(show_with_file_manager(uri, show));
             if shown.is_err() {
                 let _ = spawn(&fallback);
             }
@@ -282,11 +229,11 @@ fn launch(path: &Path, target: Target) -> Result<(), RevealError> {
 /// The freedesktop file manager interface (Nautilus, Dolphin, Nemo, Thunar,
 /// Caja, …): `ShowItems` selects, `ShowFolders` opens.
 #[cfg(target_os = "linux")]
-async fn show_with_file_manager(uri: String, target: Target) -> zbus::Result<()> {
+async fn show_with_file_manager(uri: String, show: Show) -> zbus::Result<()> {
     let connection = crate::session_bus::connection().await?;
-    let method = match target {
-        Target::File => "ShowItems",
-        Target::Folder => "ShowFolders",
+    let method = match show {
+        Show::Select => "ShowItems",
+        Show::Open => "ShowFolders",
     };
     connection
         .call_method(
@@ -301,7 +248,7 @@ async fn show_with_file_manager(uri: String, target: Target) -> zbus::Result<()>
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn launch(_path: &Path, _target: Target) -> Result<(), RevealError> {
+fn launch(_path: &Path, _show: Show) -> Result<(), RevealError> {
     Err(RevealError::Unavailable(
         "no file manager on this target".into(),
     ))
@@ -327,6 +274,7 @@ mod tests {
         let missing = dir.join("absent.txt");
         assert_eq!(classify(&missing), Err(RevealError::NotFound));
         assert_eq!(reveal_in_file_manager(&missing), Err(RevealError::NotFound));
+        assert_eq!(select_in_file_manager(&missing), Err(RevealError::NotFound));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -335,31 +283,35 @@ mod tests {
         let dir = scratch("classify");
         let file = dir.join("model.json");
         std::fs::write(&file, b"{}").expect("scratch file");
-        assert_eq!(classify(&file), Ok(Target::File));
-        assert_eq!(classify(&dir), Ok(Target::Folder));
+        assert_eq!(classify(&file), Ok(Show::Select));
+        assert_eq!(classify(&dir), Ok(Show::Open));
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_selects_files_and_bundles_and_opens_plain_folders() {
-        let file = reveal_command(Path::new("/a/b.json"), Target::File);
+        let file = reveal_command(Path::new("/a/b.json"), Show::Select);
         assert_eq!(file.program, "/usr/bin/open");
         assert_eq!(file.args, ["-R", "/a/b.json"]);
-        let folder = reveal_command(Path::new("/a/models"), Target::Folder);
+        let folder = reveal_command(Path::new("/a/models"), Show::Open);
         assert_eq!(folder.args, ["/a/models"]);
-        let bundle = reveal_command(Path::new("/Applications/Nana.app"), Target::Folder);
+        let bundle = reveal_command(Path::new("/Applications/Nana.app"), Show::Open);
         assert_eq!(bundle.args, ["-R", "/Applications/Nana.app"]);
+        let selected = reveal_command(Path::new("/a/models"), Show::Select);
+        assert_eq!(selected.args, ["-R", "/a/models"]);
     }
 
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_selects_files_with_one_raw_quoted_argument() {
-        let file = reveal_command(Path::new(r"C:\a b\c.json"), Target::File);
+        let file = reveal_command(Path::new(r"C:\a b\c.json"), Show::Select);
         assert_eq!(file.program, "explorer.exe");
         assert_eq!(file.args, [r#"/select,"C:\a b\c.json""#]);
-        let folder = reveal_command(Path::new("C:/a b/models"), Target::Folder);
+        let folder = reveal_command(Path::new("C:/a b/models"), Show::Open);
         assert_eq!(folder.args, [r#""C:\a b\models""#]);
+        let selected = reveal_command(Path::new("C:/a b/models"), Show::Select);
+        assert_eq!(selected.args, [r#"/select,"C:\a b\models""#]);
         assert_eq!(explorer_path(Path::new(r"\\?\C:\x")), r"C:\x");
         assert_eq!(
             explorer_path(Path::new(r"\\?\UNC\srv\share")),
@@ -374,14 +326,16 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_fallback_opens_the_folder_holding_a_file() {
-        let file = reveal_command(Path::new("/a/b.json"), Target::File);
+    fn linux_fallback_opens_the_folder_holding_what_is_selected() {
+        let file = reveal_command(Path::new("/a/b.json"), Show::Select);
         assert_eq!(file.program, "xdg-open");
         assert_eq!(file.args, ["/a"]);
-        let folder = reveal_command(Path::new("/a/models"), Target::Folder);
+        let folder = reveal_command(Path::new("/a/models"), Show::Open);
         assert_eq!(folder.args, ["/a/models"]);
+        let selected = reveal_command(Path::new("/a/models"), Show::Select);
+        assert_eq!(selected.args, ["/a"]);
         assert_eq!(
-            reveal_command(Path::new("b.json"), Target::File).args,
+            reveal_command(Path::new("b.json"), Show::Select).args,
             ["."]
         );
     }

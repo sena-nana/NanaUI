@@ -249,14 +249,14 @@ pub use nana_window::{
     Appearance as WindowAppearance, ClipboardSupport, FallbackColor, InstanceClaim, LaunchInbox,
     LoginItem, LoginItemError, LoginItemState, MaterialEffect, MaterialFallback, MaterialOutcome,
     MaterialStatus, Menu, MenuBar, MenuBarSupport, MenuEntry, MenuShortcut,
-    NativeBackgroundInputMonitor, NativeClipboard, NotificationHost, PlatformMaterialSupport,
-    RevealError, SingleInstance, SingleInstanceError, Tray, TrayAttention, TrayOutcome,
-    TraySupport, apply_hosted_system_material, apply_system_material, clear_system_material,
-    clipboard_support, hosted_platform_material_support, install_menu_bar, install_tray,
-    install_tray_with_outcome, installed_tray, is_application_foreground, login_item_state,
-    menu_bar_support, native_shared_clipboard, platform_material_support, remove_tray,
-    reveal_in_file_manager, set_login_item, set_tray_attention, take_menu_activations,
-    tray_support,
+    NativeBackgroundInputMonitor, NativeClipboard, NotificationHost, OpenError,
+    PlatformMaterialSupport, RevealError, SingleInstance, SingleInstanceError, Tray, TrayAttention,
+    TrayOutcome, TraySupport, apply_hosted_system_material, apply_system_material,
+    clear_system_material, clipboard_support, hosted_platform_material_support, install_menu_bar,
+    install_tray, install_tray_with_outcome, installed_tray, is_application_foreground,
+    login_item_state, menu_bar_support, native_shared_clipboard, open_path, open_url,
+    platform_material_support, remove_tray, reveal_in_file_manager, select_in_file_manager,
+    set_login_item, set_tray_attention, take_menu_activations, tray_support,
 };
 
 // Always-available facade modules and core/platform/runtime re-exports.

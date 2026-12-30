@@ -465,6 +465,31 @@ Linux portal 返回 URI 数组。可保留路径中的换行。zenity fallback �
 
 路径不存在返回 `RevealError::NotFound`，不启动任何进程。读不到元数据或启动进程失败返回 `RevealError::Unavailable(原因)`。子进程在后台线程回收，不留僵尸进程。单元测试只覆盖路径分类和各平台拼出的命令，不启动文件管理器；真实显示需要在目标平台上手动确认。
 
+`select_in_file_manager(&path)` 走同一条路，但目录也和文件一样：在上一级里被选中，不是被打开。没有上一级的路径（`/`、盘符根）照旧打开。Linux 退回 `xdg-open` 时只打开上一级，选不中。
+
+## 打开文件和网址
+
+`open_path(&path)` 用系统默认程序打开一个文件或目录，等同在文件管理器里双击；程序会**被运行**，来历不明的路径先自己检查。`open_url(&url)` 用登记了这个协议的程序打开一个绝对网址：网页进默认浏览器，`mailto:` 进邮件程序。两者和上面一节一样由 `nana_window` 与 `nana_ui` 的 `hosted` 特性导出，不需要窗口句柄，交出去就返回。
+
+| 平台 | 执行方式 |
+| --- | --- |
+| macOS | `/usr/bin/open` |
+| Windows | `AllowSetForegroundWindow(ASFW_ANY)` 后在 STA COM 上下文中调 `ShellExecuteW`（`open`、`SW_SHOWNORMAL`）。文件的工作目录是它所在的目录 |
+| Linux | `xdg-open` |
+| 其它 | `OpenError::Unavailable` |
+
+目标整串作为一个参数传，不经过命令行外壳，所以网址里的 `&`、`|` 不会多执行一条命令。`open_url` 只收绝对网址，交出去的是规范化后的写法；`file:` 和盘符路径（`C:\…`）返回 `OpenError::InvalidUrl`，文档里的链接不能借它运行本机程序。其余协议照登记的程序走，展示不可信链接的应用要自己决定放行哪些协议。
+
+| 错误 | 含义 |
+| --- | --- |
+| `NotFound` | 路径不存在，没有启动任何进程 |
+| `AccessDenied` | 没有访问权限 |
+| `InvalidUrl` | 不是 `open_url` 接受的网址 |
+| `NoHandler` | 没有登记能打开它的程序，只有 Windows 会报回来 |
+| `Unavailable(原因)` | 系统的打开服务起不来 |
+
+macOS 和 Linux 上，`open` / `xdg-open` 启动以后的失败不回传。子进程在后台线程回收，不留僵尸进程。单元测试覆盖参数、网址筛选、Windows 错误码和 Linux 的回收，不真的打开程序；真实打开需要在目标平台上手动确认。
+
 ## 图标
 
 任务栏、exe、Dock 上的图标是应用身份。不是界面里的 `Icon` 字形。
