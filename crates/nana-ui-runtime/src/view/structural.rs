@@ -163,6 +163,14 @@ fn remove(
     leaving: &mut Vec<StableNodeId>,
 ) -> Result<(), FrameworkError> {
     let mut visible = Vec::new();
+    // Closing an overlay tells the application, whose handlers may write
+    // signals the block made: before their scopes go.
+    for built in &removed {
+        cx.flatten_all_live_nodes(&built.items, &mut visible);
+    }
+    for root in visible.drain(..) {
+        cx.close_removed_overlay(root)?;
+    }
     let mut immediate = Vec::new();
     for built in removed {
         teardown_built(cx, built, &mut visible, &mut immediate);

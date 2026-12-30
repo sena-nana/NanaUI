@@ -1977,8 +1977,8 @@ impl AppContext {
         {
             mutations.request_focus(document, None);
         }
+        self.silence(root);
         self.commit_mutations(mutations)?;
-        self.stop_lifecycle_watches(root);
         self.reactive.leaving.insert(
             root,
             Leaving {
@@ -1989,13 +1989,44 @@ impl AppContext {
         Ok(true)
     }
 
-    /// Keep `root`, an overlay removed while it shows, until its exit has
-    /// played, instead of despawning it: a dialog, drawer or anchored menu
-    /// directly under its host, or a host taken away together with the
-    /// overlay open in it. One still open closes as its host closes it (focus
-    /// goes back, the page takes the pointer again); one already closing goes
-    /// on. `false` when there is no exit to wait for, and the caller despawns
-    /// it now.
+    /// Close the overlay still open that `root`, about to be removed, is
+    /// there for, as its host closes it: focus goes back, the page takes the
+    /// pointer again, and the application hears of it. While the scopes the
+    /// overlay was built in are alive, since the handlers use their signals.
+    pub(crate) fn close_removed_overlay(
+        &mut self,
+        root: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        if !self.reactive.leaving.contains_key(&root)
+            && let Some((host, surface)) = self.removed_overlay(root)
+            && !self.world.surface_closed(surface)
+        {
+            self.dismiss_overlay(crate::Entity::from_stable_id(host))?;
+        }
+        Ok(())
+    }
+
+    /// Drop the handlers and watches in the subtree of `root`, which only
+    /// plays its exit now: the scopes they were made in are disposed, and
+    /// what they capture went with those.
+    fn silence(&mut self, root: StableNodeId) {
+        let mut within = HashSet::new();
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            if let Some(node) = self.world.node(id)
+                && within.insert(id)
+            {
+                pending.extend_from_slice(&node.children);
+            }
+        }
+        self.remove_event_handlers_for(&within);
+    }
+
+    /// Keep `root`, an overlay removed while it shows and closed since
+    /// ([`Self::close_removed_overlay`]), until its exit has played, instead
+    /// of despawning it: a dialog, drawer or anchored menu directly under its
+    /// host, or a host taken away together with the overlay in it. `false`
+    /// when there is no exit to wait for, and the caller despawns it now.
     pub(crate) fn begin_surface_leave(
         &mut self,
         root: StableNodeId,
@@ -2006,13 +2037,10 @@ impl AppContext {
         let Some((host, surface)) = self.removed_overlay(root) else {
             return Ok(false);
         };
-        if !self.world.surface_closed(surface) {
-            self.dismiss_overlay(crate::Entity::from_stable_id(host))?;
-        }
         if !self.exit_plays(host, surface) {
             return Ok(false);
         }
-        self.stop_lifecycle_watches(root);
+        self.silence(root);
         self.reactive.leaving.insert(
             root,
             Leaving {

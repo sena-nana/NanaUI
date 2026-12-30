@@ -3702,6 +3702,94 @@ fn a_dialog_built_by_when_plays_its_exit_before_it_is_despawned() {
     }
 }
 
+/// Closing an overlay whose block is removed tells the application, whose
+/// handlers write signals the block made: those are alive until every one of
+/// them ran, and nothing calls the handlers while the exit plays on.
+#[test]
+fn an_overlay_leaving_with_its_block_may_write_the_block_s_signals() {
+    use crate::{
+        AnchoredActionMenu, AnchoredMenuDismissed, Dialog, DialogToggled, FocusWithinChanged,
+        OverlayClosing, OverlayHost,
+    };
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    type Block = fn(Arc<Mutex<Vec<&'static str>>>) -> AnyView;
+    let modelled: Block = |_| {
+        let shown = signal(true);
+        widget(OverlayHost::new())
+            .children((widget(Dialog::new("d")).model(shown).body(text("b")),))
+            .into_any()
+    };
+    let toggled: Block = |heard| {
+        let count = signal(0);
+        widget(OverlayHost::new())
+            .on(move |_: &OverlayClosing| count.update(|count| *count += 1))
+            .children((widget(Dialog::new("d").open(true))
+                .body(button("b"))
+                .on(move |_: &FocusWithinChanged| count.update(|count| *count += 1))
+                .on(move |toggled: &DialogToggled| {
+                    count.update(|count| *count += 1);
+                    if !toggled.open {
+                        heard.lock().unwrap().push("toggled");
+                    }
+                }),))
+            .into_any()
+    };
+    let dismissed: Block = |heard| {
+        let open = signal(true);
+        widget(OverlayHost::new())
+            .children((widget(AnchoredActionMenu::new(10.0, 10.0).open(true))
+                .children((widget(crate::ActionMenuItem::new("i")),))
+                .on(move |_: &AnchoredMenuDismissed| {
+                    open.set(false);
+                    heard.lock().unwrap().push("dismissed");
+                }),))
+            .into_any()
+    };
+    for (name, block) in [
+        ("toggled", toggled),
+        ("model", modelled),
+        ("dismissed", dismissed),
+    ] {
+        let (mut cx, document, _) = setup();
+        let heard = Arc::<Mutex<Vec<&'static str>>>::default();
+        let flag = std::cell::Cell::new(None);
+        let (_view, ()) = cx
+            .mount_view_root(document, || {
+                let shown = signal(true);
+                flag.set(Some(shown));
+                let heard = Arc::clone(&heard);
+                with_refs(
+                    column().children((when(shown, move || block(Arc::clone(&heard))),)),
+                    (),
+                )
+            })
+            .unwrap();
+        let host = cx
+            .world()
+            .document_order(document)
+            .into_iter()
+            .find(|id| cx.world().overlay_host(*id).is_some())
+            .unwrap();
+        if cx.world().overlay_host(host).unwrap().active.is_none() {
+            let menu = Entity::<AnchoredActionMenu>::from_stable_id(children(&cx, host)[0]);
+            cx.activate_overlay(Entity::from_stable_id(host), menu)
+                .unwrap();
+        }
+        cx.advance_animations(Duration::from_secs(2));
+        heard.lock().unwrap().clear();
+        flag.get().unwrap().set(false);
+        cx.flush_reactive().unwrap();
+        assert!(cx.world().contains(host), "{name} plays its exit");
+        cx.advance_animations(Duration::from_secs(4));
+        cx.flush_reactive().unwrap();
+        assert!(!cx.world().contains(host), "{name} has left");
+        if name != "model" {
+            assert_eq!(*heard.lock().unwrap(), [name]);
+        }
+    }
+}
+
 /// A confirm dialog and a drawer declared open open as soon as their slots
 /// are placed: the confirm dialog's buttons are made by its assembler after
 /// it is built, and it waits for them.
