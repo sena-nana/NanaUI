@@ -3712,6 +3712,43 @@ fn a_chosen_option_comes_into_view_in_a_horizontal_strip() {
     assert!(shown(&cx, 5), "the narrower strip still shows it");
 }
 
+/// A tab far along that is chosen from the start is in view at the first
+/// layout.
+#[test]
+fn an_option_chosen_from_the_start_is_in_view_at_the_first_layout() {
+    use crate::{ScrollAxes, ScrollView, SegmentedControl};
+    let (mut cx, document, _) = setup();
+    let parts = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view_root(document, || {
+            let strip = entity_ref::<ScrollView>();
+            parts.set(Some(strip));
+            let tabs = (0..8)
+                .map(|at| {
+                    segmented_option(format!("Settings page {at}"))
+                        .selected(at == 7)
+                        .min_width(LengthSpec::Px(120.0))
+                        .into_any()
+                })
+                .collect::<Vec<_>>();
+            widget(
+                ScrollView::new(ScrollAxes::Horizontal)
+                    .with_layout(|layout| layout.width = Some(LengthSpec::Fill)),
+            )
+            .entity_ref(strip)
+            .children(widget(SegmentedControl::new().wrap(false)).children(tabs))
+        })
+        .unwrap();
+    let strip = parts.get().unwrap().get().unwrap().stable_id();
+    cx.layout_document(document, LayoutViewport::new(400.0, 200.0))
+        .unwrap();
+    let last = children(&cx, children(&cx, strip)[0])[7];
+    let tab = cx.world().layout_box(last).unwrap();
+    let view = cx.world().layout_box(strip).unwrap();
+    let from = view.x + cx.world().scroll_offset(strip).unwrap_or_default().x;
+    assert!(tab.x >= from && tab.right() <= from + view.width);
+}
+
 /// The content of a popover that is only there while it is open goes before
 /// `open` reaches the popover; focus in it comes back to the trigger.
 #[test]
@@ -3740,6 +3777,40 @@ fn focus_in_a_popovers_removed_content_returns_to_its_trigger() {
     cx.flush_reactive().unwrap();
     assert!(!cx.world().contains(item));
     assert_eq!(cx.world().focused(document), trigger.get_untracked());
+}
+
+/// Focus the application moved elsewhere before it closed the popover stays
+/// where it was put.
+#[test]
+fn focus_moved_away_before_a_popover_closes_stays_there() {
+    use crate::Popover;
+    let (mut cx, document, _) = setup();
+    let parts = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view_root(document, || {
+            let (open, item, next) = (signal(true), node_ref(), node_ref());
+            parts.set(Some((open, item, next)));
+            (
+                widget(Popover::new().trigger("日期"))
+                    .bind(move |popover| popover.open = open.get())
+                    .children(when(
+                        move || open.get(),
+                        move || button("今天").node_ref(item),
+                    )),
+                button("保存").node_ref(next),
+            )
+        })
+        .unwrap();
+    let (open, item, next) = parts.get().unwrap();
+    let next = next.get_untracked();
+    assert!(
+        cx.focus_node(document, item.get_untracked().unwrap())
+            .unwrap()
+    );
+    assert!(cx.focus_node(document, next.unwrap()).unwrap());
+    open.set(false);
+    cx.flush_reactive().unwrap();
+    assert_eq!(cx.world().focused(document), next);
 }
 
 /// A menu built from components is opened by its signal like a dialog, and a

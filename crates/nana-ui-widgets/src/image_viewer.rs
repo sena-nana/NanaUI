@@ -808,8 +808,6 @@ static IMAGE_VIEWER_POINTER_OPS: nana_ui_runtime::__framework::hooks::PointerOps
         ..nana_ui_runtime::__framework::hooks::PointerOps::EMPTY
     };
 
-/// A viewer opened over the page closes on Escape only: a press outside
-/// the image is a press on the viewer.
 impl OpenSurface for ImageViewer {
     fn is_open(&self) -> bool {
         self.open
@@ -819,6 +817,8 @@ impl OpenSurface for ImageViewer {
     }
 }
 
+/// A viewer opened over the page closes on Escape only: a press outside
+/// the image is a press on the viewer.
 static IMAGE_VIEWER_OVERLAY: nana_ui_runtime::__framework::hooks::OverlayBehavior =
     nana_ui_runtime::__framework::hooks::OverlayBehavior {
         modal: Some(&nana_ui_runtime::__framework::hooks::ModalOps::bare(

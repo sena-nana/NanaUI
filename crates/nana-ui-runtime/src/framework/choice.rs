@@ -1203,8 +1203,8 @@ impl AppContext {
 
     /// Before a commit that removes the focused node: the open action menu or
     /// popover it is in, which survives the commit, and its place among a
-    /// menu's items, so focus stays with them ([`Self::hand_over_menu_focus`]).
-    pub(crate) fn menu_focus_before_removal(
+    /// menu's items, so focus stays with them ([`Self::hand_over_surface_focus`]).
+    pub(crate) fn surface_focus_before_removal(
         &self,
         focused: &HashMap<DocumentId, StableNodeId>,
         despawned: &HashSet<StableNodeId>,
@@ -1248,7 +1248,7 @@ impl AppContext {
     /// item now at its place (or the last one), or else the trigger, rather
     /// than leaving the surface with no focus at all. This holds as well when
     /// its content goes because it is closing.
-    pub(crate) fn hand_over_menu_focus(
+    pub(crate) fn hand_over_surface_focus(
         &mut self,
         handoffs: Vec<(DocumentId, StableNodeId, Option<usize>)>,
     ) -> Result<(), FrameworkError> {

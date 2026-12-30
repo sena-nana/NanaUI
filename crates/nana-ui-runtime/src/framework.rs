@@ -2472,10 +2472,10 @@ impl AppContext {
             .iter()
             .filter_map(|&id| self.world.document_of(id).map(|document| (document, id)))
             .collect::<HashSet<_>>();
-        let menu_focus = if despawned.is_empty() {
+        let surface_focus = if despawned.is_empty() {
             Vec::new()
         } else {
-            self.menu_focus_before_removal(&previous_focus, &despawned)
+            self.surface_focus_before_removal(&previous_focus, &despawned)
         };
         let mut promoted_auto_slots = Vec::new();
         for mutation in mutations.as_slice() {
@@ -2612,8 +2612,8 @@ impl AppContext {
         self.drain_child_reprojects()?;
         self.drain_scope_reprojects()?;
         self.drain_modal_syncs()?;
-        if !menu_focus.is_empty() {
-            self.hand_over_menu_focus(menu_focus)?;
+        if !surface_focus.is_empty() {
+            self.hand_over_surface_focus(surface_focus)?;
         }
         suspended?;
         for &(pointer_id, target) in &lost_captures {

@@ -3309,7 +3309,7 @@ fn showcase<B: IntoView>(
 /// chosen one scrolls into view.
 fn scrolled_tabs() -> impl IntoView {
     let chosen = signal(0);
-    let mut strip = ScrollView::new(ScrollAxes::Horizontal).label("设置分类");
+    let mut strip = ScrollView::new(ScrollAxes::Horizontal);
     Arc::make_mut(&mut strip.style.layout).width = Some(LengthSpec::Fill);
     let tabs = [
         "常规",
