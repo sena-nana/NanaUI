@@ -43,8 +43,19 @@ struct FragmentEntry {
 }
 
 struct Leaving {
-    animation: AnimationId,
+    until: LeaveEnd,
     moves: Option<(Duration, Easing)>,
+}
+
+/// What a removed root stays for.
+enum LeaveEnd {
+    /// The last animation of its transition's leave.
+    Animation(AnimationId),
+    /// The exit of the overlay it is, or hosts, under `host`.
+    Surface {
+        host: StableNodeId,
+        surface: StableNodeId,
+    },
 }
 
 /// A node that slides when layout moves it ([`crate::view::El::moves`]).
@@ -1968,10 +1979,83 @@ impl AppContext {
         }
         self.commit_mutations(mutations)?;
         self.stop_lifecycle_watches(root);
-        self.reactive
-            .leaving
-            .insert(root, Leaving { animation, moves });
+        self.reactive.leaving.insert(
+            root,
+            Leaving {
+                until: LeaveEnd::Animation(animation),
+                moves,
+            },
+        );
         Ok(true)
+    }
+
+    /// Keep `root`, an overlay removed while it shows, until its exit has
+    /// played, instead of despawning it: a dialog, drawer or anchored menu
+    /// directly under its host, or a host taken away together with the
+    /// overlay open in it. One still open closes as its host closes it (focus
+    /// goes back, the page takes the pointer again); one already closing goes
+    /// on. `false` when there is no exit to wait for, and the caller despawns
+    /// it now.
+    pub(crate) fn begin_surface_leave(
+        &mut self,
+        root: StableNodeId,
+    ) -> Result<bool, FrameworkError> {
+        if self.reactive.leaving.contains_key(&root) {
+            return Ok(true);
+        }
+        let Some((host, surface)) = self.removed_overlay(root) else {
+            return Ok(false);
+        };
+        if !self.world.surface_closed(surface) {
+            self.dismiss_overlay(crate::Entity::from_stable_id(host))?;
+        }
+        if !self.exit_plays(host, surface) {
+            return Ok(false);
+        }
+        self.stop_lifecycle_watches(root);
+        self.reactive.leaving.insert(
+            root,
+            Leaving {
+                until: LeaveEnd::Surface { host, surface },
+                moves: None,
+            },
+        );
+        Ok(true)
+    }
+
+    /// The host and overlay that `root` is there for: `root` itself, or the
+    /// only thing it holds, however deep. A page that merely has a host among
+    /// its content is not one: it goes at once.
+    fn removed_overlay(&self, root: StableNodeId) -> Option<(StableNodeId, StableNodeId)> {
+        if let Some(host) = self.world.parent_id(root)
+            && self
+                .world
+                .overlay_host(host)
+                .is_some_and(|state| state.active == Some(root))
+        {
+            return Some((host, root));
+        }
+        let mut current = root;
+        loop {
+            if let Some(state) = self.world.overlay_host(current) {
+                return state.active.map(|surface| (current, surface));
+            }
+            let node = self.world.node(current)?;
+            let [child] = node.children.as_slice() else {
+                return None;
+            };
+            current = *child;
+        }
+    }
+
+    /// Whether `surface` still shows its exit under `host`: another overlay
+    /// that took its place hides it.
+    fn exit_plays(&self, host: StableNodeId, surface: StableNodeId) -> bool {
+        self.world.surface_closing(surface)
+            && self
+                .world
+                .overlay_host(host)
+                .is_some_and(|state| state.active == Some(surface))
     }
 
     /// Whether `root` is playing its leave.
@@ -2430,18 +2514,27 @@ impl AppContext {
         // The leave replaced whatever its track was playing (an enter still
         // in flight), which reports Cancelled under the same id while the
         // leave runs on: only an end that leaves nothing running counts.
-        let done: Vec<StableNodeId> = events
+        let mut done: Vec<StableNodeId> = events
             .iter()
             .filter(|event| {
-                self.reactive
-                    .leaving
-                    .get(&event.target)
-                    .is_some_and(|leaving| leaving.animation == event.id)
-                    && (event.kind == crate::AnimationEventKind::Finished
-                        || !self.world.animation_is_active(event.id))
+                self.reactive.leaving.get(&event.target).is_some_and(
+                    |leaving| matches!(leaving.until, LeaveEnd::Animation(id) if id == event.id),
+                ) && (event.kind == crate::AnimationEventKind::Finished
+                    || !self.world.animation_is_active(event.id))
             })
             .map(|event| event.target)
             .collect();
+        // Runs after the frame released the surfaces whose exit ended.
+        done.extend(
+            self.reactive
+                .leaving
+                .iter()
+                .filter(|(_, leaving)| match leaving.until {
+                    LeaveEnd::Animation(_) => false,
+                    LeaveEnd::Surface { host, surface } => !self.exit_plays(host, surface),
+                })
+                .map(|(root, _)| *root),
+        );
         if done.is_empty() {
             return;
         }

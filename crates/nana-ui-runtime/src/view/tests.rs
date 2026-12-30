@@ -3628,6 +3628,80 @@ fn a_dialogs_model_opens_it_and_hears_the_host_close_it() {
     assert!(!cx.world().surface_closed(dialog.stable_id()), "open again");
 }
 
+/// Mounted by `when` with `open` already on, a dialog plays its exit when the
+/// block goes, whether or not its host goes with it, and gives focus and the
+/// page back at once.
+#[test]
+fn a_dialog_built_by_when_plays_its_exit_before_it_is_despawned() {
+    use crate::{Button, Dialog, OverlayHost};
+    use std::time::Duration;
+    for host_goes_too in [false, true] {
+        let (mut cx, document, _) = setup();
+        let start = Duration::from_secs(10);
+        cx.advance_animations(start);
+        let flag = std::cell::Cell::new(None);
+        let (_view, (page, opener)) = cx
+            .mount_view_root(document, || {
+                let open = signal(false);
+                flag.set(Some(open));
+                let page = entity_ref::<Stack>();
+                let opener = entity_ref::<Button>();
+                let dialog = || widget(Dialog::new("导出").open(true)).body(text("正文"));
+                let block = if host_goes_too {
+                    when(open, move || {
+                        widget(OverlayHost::new()).children((dialog(),))
+                    })
+                    .into_any()
+                } else {
+                    widget(OverlayHost::new())
+                        .children((when(open, dialog),))
+                        .into_any()
+                };
+                with_refs(
+                    column()
+                        .entity_ref(page)
+                        .children((button("导出").entity_ref(opener), block)),
+                    (page, opener),
+                )
+            })
+            .unwrap();
+        cx.focus_node(document, opener.stable_id()).unwrap();
+        let open = flag.get().unwrap();
+        open.set(true);
+        cx.flush_reactive().unwrap();
+        let host = cx
+            .world()
+            .document_order(document)
+            .into_iter()
+            .find(|id| cx.world().overlay_host(*id).is_some())
+            .unwrap();
+        let dialog = cx.world().overlay_host(host).unwrap().active.unwrap();
+        cx.advance_animations(start + Duration::from_secs(2));
+
+        open.set(false);
+        cx.flush_reactive().unwrap();
+        assert!(cx.world().contains(dialog), "it stays while it leaves");
+        assert!(cx.world().surface_closing(dialog));
+        assert_eq!(cx.world().focused(document), Some(opener.stable_id()));
+
+        cx.advance_animations(start + Duration::from_secs(4));
+        assert!(!cx.world().contains(dialog), "despawned once it has left");
+        assert_eq!(cx.world().contains(host), !host_goes_too);
+        let left = children(&cx, page.stable_id()).len();
+        assert_eq!(left, if host_goes_too { 1 } else { 2 });
+
+        // Built again after that, and gone at once where nothing moves.
+        cx.set_reduced_motion(true);
+        open.set(true);
+        cx.flush_reactive().unwrap();
+        cx.advance_animations(start + Duration::from_secs(6));
+        open.set(false);
+        cx.flush_reactive().unwrap();
+        cx.advance_animations(start + Duration::from_secs(6) + Duration::from_millis(1));
+        assert_eq!(children(&cx, page.stable_id()).len(), left);
+    }
+}
+
 /// A confirm dialog and a drawer declared open open as soon as their slots
 /// are placed: the confirm dialog's buttons are made by its assembler after
 /// it is built, and it waits for them.

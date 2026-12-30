@@ -330,7 +330,22 @@ widget(OverlayHost::new()).children((
 // exporting.set(true) 打开；用户按 Escape 关掉后，exporting 自己变回 false。
 ```
 
-对话框常驻在宿主下、靠 `open` 开合，退场才放得完。把它放进 `when(..)`、关的时候连节点一起拿掉，就没有退场。
+也可以用到才建：把它放进 `when(..)`，写上 `.open(true)`，挂上就打开。块拿掉时框架照关闭处理：焦点还回去、页面马上能点，节点留到退场放完再卸；它已经在退场时接着放完。连 `OverlayHost` 一起放进 `when(..)` 也一样，外面可以再套几层只装着它的容器；要是块里还有别的内容（一整页里带着一个宿主），整块马上卸掉，不等退场。块的作用域在拿掉那一刻就销毁了，退场时内容不再跟着信号变。`Drawer`、`ConfirmDialog` 和 `AnchoredActionMenu` 也是这样。
+
+```rust
+let exporting = signal(false);
+when(exporting, move || {
+    widget(OverlayHost::new()).children((
+        widget(Dialog::new("导出").open(true))
+            .body(text("…"))
+            .on(move |ev: &DialogToggled| {
+                if !ev.open {
+                    exporting.set(false);
+                }
+            }),
+    ))
+})
+```
 
 ## 由应用决定开合
 

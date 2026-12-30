@@ -153,8 +153,9 @@ fn forget_built(cx: &mut AppContext, built: Built) {
     }
 }
 
-/// Dispose the scopes of `removed` and despawn their roots, or, under a
-/// transition with a leave, start it and add the root to `leaving`.
+/// Dispose the scopes of `removed` and despawn their roots. Under a
+/// transition with a leave, start it and add the root to `leaving` instead;
+/// an open overlay goes there as well, until its own exit has played.
 fn remove(
     cx: &mut AppContext,
     removed: Vec<Built>,
@@ -181,6 +182,10 @@ fn remove(
             && let Some(leave) = &transition.leave
             && cx.begin_leave(root, leave, transition.moves)?
         {
+            leaving.push(root);
+            continue;
+        }
+        if cx.begin_surface_leave(root)? {
             leaving.push(root);
             continue;
         }

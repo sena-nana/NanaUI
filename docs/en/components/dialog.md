@@ -330,7 +330,22 @@ widget(OverlayHost::new()).children((
 // exporting.set(true) opens; after the user closes with Escape, exporting turns itself back to false.
 ```
 
-Keep the dialog under the host and drive it with `open`, so the exit animation can finish. Put it in `when(..)` and remove the node on close and there is no exit.
+It can also be built only when needed: put it in `when(..)` with `.open(true)` and it opens as it mounts. When the block goes, the framework closes it as usual: focus goes back, the page takes the pointer at once, and the nodes stay until the exit has played; one already closing plays on. The same holds with the `OverlayHost` itself inside the `when(..)`, also under a few containers that hold nothing else. A block with other content too (a whole page that includes a host) goes at once, without waiting for an exit. The block's scope is disposed the moment it goes, so its content no longer follows signals while it leaves. `Drawer`, `ConfirmDialog` and `AnchoredActionMenu` behave the same way.
+
+```rust
+let exporting = signal(false);
+when(exporting, move || {
+    widget(OverlayHost::new()).children((
+        widget(Dialog::new("Export").open(true))
+            .body(text("…"))
+            .on(move |ev: &DialogToggled| {
+                if !ev.open {
+                    exporting.set(false);
+                }
+            }),
+    ))
+})
+```
 
 ## Letting the application decide open state
 
