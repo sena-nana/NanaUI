@@ -600,6 +600,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         {
             self.finish_input(event_loop, id, update);
         }
+        if self.window_contexts.contains_key(&id) {
+            self.run_window_chrome(event_loop, id, None);
+        }
     }
 
     /// Apply what the program answered to input: the end of
@@ -642,12 +645,30 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         } else {
             self.drain_window_input(event_loop, id)
         };
-        if chrome_action.is_some() && self.window_contexts.contains_key(&id) {
-            let update =
-                self.merge_title_bar_chrome(id, chrome_action, RuntimeProgramUpdate::default());
-            self.apply_update(event_loop, update, None);
+        // A sample still waiting has activated nothing yet.
+        if !deferred && self.window_contexts.contains_key(&id) {
+            self.run_window_chrome(event_loop, id, chrome_action);
         }
         disposition
+    }
+
+    /// Run the window actions the input just routed asked for: the title
+    /// bar's own gesture (`pointer`), or a window button the keyboard or an
+    /// assistive technology activated.
+    fn run_window_chrome(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        id: WindowId,
+        pointer: Option<WindowChromeAction>,
+    ) {
+        for action in self.take_window_chrome_actions(id, pointer) {
+            if !self.window_contexts.contains_key(&id) {
+                return;
+            }
+            let update =
+                self.merge_title_bar_chrome(id, Some(action), RuntimeProgramUpdate::default());
+            self.apply_update(event_loop, update, None);
+        }
     }
 
     /// Push `lowered` (and the text it types) onto the window's endpoint.

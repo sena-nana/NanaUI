@@ -72,7 +72,7 @@ Windows 原生拖动／缩放保留系统标题栏、Aero Snap 和系统边框�
 自绘标题栏通过队列投递启动原生拖动，使当前输入回调先返回，避免整个拖动期间
 占用应用回调。`host_managed_drag(true)` 仍是可选替代行为，不是维持渲染的必要开关。
 
-关闭 / 最小化 / 最大化是窗口动作。控件发出语义（`WindowChromeAction`）。Scene host 去执行。关闭与系统关闭一样只向程序发 `CloseRequested`。由程序决定是否关闭。普通控件拿不到窗口句柄。CSS `-webkit-app-region` / `app-region` 不是拖拽合同：任意盒写 `drag` 也不会变成 caption。
+关闭 / 最小化 / 最大化是窗口动作。控件发出语义（`WindowChromeAction`）。Scene host 去执行。关闭与系统关闭一样只向程序发 `CloseRequested`。由程序决定是否关闭。普通控件拿不到窗口句柄。自绘标题栏的按钮怎么激活都走同一条：指针点击，键盘的 Enter / 空格，读屏的点击动作。按钮激活时发 `WindowChromeRequested(动作)`，宿主在这次输入之后从 `AppContext::take_window_chrome_requests(document)` 取走执行，应用自己的按钮也可以在事件处理里 `cx.emit(WindowChromeRequested(..))`。自己写宿主时，每次输入后用 `window_chrome_actions(state, context, document, pointer)` 把指针手势（`apply_title_bar_pointer`）和这些请求合成要执行的动作，同一次点击不会执行两遍。CSS `-webkit-app-region` / `app-region` 不是拖拽合同：任意盒写 `drag` 也不会变成 caption。
 
 `WindowChromeState` 绑在明确的 `WindowId` 上。单窗口可用默认入口（只认收到的第一扇窗）。多窗口在等待 `WindowService::create_window` 获得 handle 后。用其 `id()` 调用 `for_window` 各建一份。关窗后不会自动接管别的窗口。
 

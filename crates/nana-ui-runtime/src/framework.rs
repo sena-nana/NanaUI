@@ -1493,6 +1493,9 @@ struct LifecycleHub {
     wheel_scroll_lines_override: Option<[f32; 2]>,
     /// `ColorField` nodes waiting for the host to launch a native screen color sampler.
     color_pick_requests: Vec<StableNodeId>,
+    /// Window actions the host has not taken yet
+    /// ([`crate::WindowChromeRequested`]).
+    window_chrome_requests: Vec<(DocumentId, nana_ui_core::WindowChromeAction)>,
     /// Open menu whose `keep_open` command just activated and may switch submenu items.
     pending_keep_open_menu_scroll_reset: Option<StableNodeId>,
 }
@@ -1926,6 +1929,40 @@ impl AppContext {
             .into_iter()
             .filter(|&id| self.color_pick_active(id))
             .collect()
+    }
+
+    /// Keeps a [`crate::WindowChromeRequested`] for the host. An action already
+    /// waiting is one request, so a host that never takes them holds no queue.
+    pub(crate) fn request_window_chrome(
+        &mut self,
+        id: StableNodeId,
+        action: nana_ui_core::WindowChromeAction,
+    ) {
+        let Some(document) = self.world.document_of(id) else {
+            return;
+        };
+        let requests = &mut self.lifecycle.window_chrome_requests;
+        if !requests.contains(&(document, action)) {
+            requests.push((document, action));
+        }
+    }
+
+    /// Takes the window actions `document` asked for
+    /// ([`crate::WindowChromeRequested`]) since the last call, oldest first.
+    pub fn take_window_chrome_requests(
+        &mut self,
+        document: DocumentId,
+    ) -> Vec<nana_ui_core::WindowChromeAction> {
+        let mut taken = Vec::new();
+        self.lifecycle
+            .window_chrome_requests
+            .retain(|(asked_by, action)| {
+                if *asked_by == document {
+                    taken.push(*action);
+                }
+                *asked_by != document
+            });
+        taken
     }
 
     /// Whether the last layout pass dropped lines of this text to honour its

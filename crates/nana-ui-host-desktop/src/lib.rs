@@ -83,7 +83,7 @@ pub use web_surface::{
 pub use window_chrome::{
     TitleBarDragTracker, WindowChrome, WindowChromeAction, WindowChromeEvent, WindowChromeState,
     WindowControlMode, apply_title_bar_pointer, title_bar_hits_window_control,
-    window_commands_for_chrome_action,
+    window_chrome_actions, window_commands_for_chrome_action,
 };
 pub use window_registry::WindowRegistry;
 pub use window_service::{

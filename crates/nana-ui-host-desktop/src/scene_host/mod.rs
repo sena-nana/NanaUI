@@ -87,7 +87,7 @@ use crate::runtime_host::{
 use crate::{
     HostedGpuError, HostedGpuSurface, HostedRunError, TitleBarDragTracker, WindowChromeAction,
     WindowChromeEvent, WindowChromeState, apply_title_bar_pointer,
-    title_bar_hits_window_control as pointer_hits_window_control,
+    title_bar_hits_window_control as pointer_hits_window_control, window_chrome_actions,
     window_commands_for_chrome_action,
 };
 use nana_ui_renderer::__framework::{

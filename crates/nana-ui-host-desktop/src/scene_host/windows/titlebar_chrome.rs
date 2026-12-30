@@ -186,6 +186,29 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             })
             .flatten()
     }
+    /// See [`window_chrome_actions`].
+    pub(in crate::scene_host) fn take_window_chrome_actions(
+        &mut self,
+        id: WindowId,
+        pointer: Option<WindowChromeAction>,
+    ) -> Vec<WindowChromeAction> {
+        let program = &mut self.program;
+        let chrome = &mut self.chrome;
+        program
+            .write_document(id, |document| {
+                let session = chrome
+                    .entry(id)
+                    .or_insert_with(|| WindowChromeSession::new(id));
+                let document_id = document.document();
+                window_chrome_actions(
+                    &mut session.state,
+                    document.context_mut(),
+                    document_id,
+                    pointer,
+                )
+            })
+            .unwrap_or_else(|| pointer.into_iter().collect())
+    }
     pub(in crate::scene_host) fn merge_title_bar_chrome(
         &mut self,
         id: WindowId,

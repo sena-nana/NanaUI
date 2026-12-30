@@ -225,8 +225,8 @@ pub use nana_ui_host_desktop::{
     WebSurfaceNotice, WebSurfaceRequest, WindowChrome, WindowChromeAction, WindowChromeEvent,
     WindowChromeState, WindowControlMode, WindowRegistry, apply_title_bar_pointer,
     default_window_icon, platform_host, run_runtime, run_runtime_with,
-    title_bar_hits_window_control, window_chrome, window_commands_for_chrome_action,
-    window_icon_from_png,
+    title_bar_hits_window_control, window_chrome, window_chrome_actions,
+    window_commands_for_chrome_action, window_icon_from_png,
 };
 #[cfg(all(feature = "hosted", target_os = "macos"))]
 pub use nana_ui_host_desktop::{

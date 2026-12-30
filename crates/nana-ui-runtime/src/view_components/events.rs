@@ -6,6 +6,16 @@ use crate::{RovingEdge, ScrollOffset, StableNodeId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activate;
 
+/// Asks the window host to run a window action: minimize, maximize or
+/// restore, close, or drag the window this node's document is in.
+///
+/// An [`crate::AppContext`] keeps what is emitted until the host takes it
+/// ([`crate::AppContext::take_window_chrome_requests`]), so a control needs no
+/// window handle. The custom buttons of a title bar emit it on [`Activate`];
+/// an application's own button does the same from its handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowChromeRequested(pub nana_ui_core::WindowChromeAction);
+
 /// A request for a node's context menu: a secondary (right) pointer press,
 /// or its keyboard equivalent, delivered to the nearest handler at or above
 /// the target.

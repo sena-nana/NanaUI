@@ -13,10 +13,10 @@ use nana_ui_runtime::__framework::{
     cx_capabilities, world_nodes_of_component, world_widget_visual_ref,
 };
 use nana_ui_runtime::{
-    AccessibilityRole, AccessibilityState, AppContext, ComponentView, DocumentId, Entity,
-    FrameworkError, IconButton, IconVisual, Icons, InteractionState, MutationQueue, NodeKind,
-    NodePainter, NodeStyle, StableNodeId, Text, TextContent, TextHorizontalAlignment,
-    TextVerticalAlignment, UiWorld,
+    AccessibilityRole, AccessibilityState, Activate, AppContext, Button, ComponentView, DocumentId,
+    Entity, FrameworkError, IconButton, IconVisual, Icons, InteractionState, MutationQueue,
+    NodeKind, NodePainter, NodeStyle, StableNodeId, Text, TextContent, TextHorizontalAlignment,
+    TextVerticalAlignment, UiWorld, WindowChromeRequested,
 };
 
 const CENTER_PADDING_X: f32 = nana_ui_core::space::XXL;
@@ -48,6 +48,15 @@ pub enum WindowChromeAction {
 
 impl WindowChromeAction {
     pub const ALL: [Self; 3] = [Self::Minimize, Self::ToggleMaximize, Self::Close];
+
+    /// What the button asks the window host for.
+    fn request(self) -> nana_ui_core::WindowChromeAction {
+        match self {
+            Self::Minimize => nana_ui_core::WindowChromeAction::Minimize,
+            Self::ToggleMaximize => nana_ui_core::WindowChromeAction::ToggleMaximize,
+            Self::Close => nana_ui_core::WindowChromeAction::Close,
+        }
+    }
 
     pub fn icon(self, maximized: bool) -> Icon {
         match self {
@@ -896,6 +905,7 @@ impl AppTitleBar {
                     bar.controls = Some(mounted);
                 })?;
             }
+            bind_window_controls(cx, mounted)?;
         }
 
         let controls = controls.filter(|id| cx.world().contains(*id));
@@ -1247,6 +1257,45 @@ fn ensure_window_controls(
     Ok(controls.stable_id())
 }
 
+/// Has every custom button under `controls` ask the host for its window
+/// action when it is activated: by the keyboard, by an assistive technology,
+/// by a press.
+fn bind_window_controls(
+    context: &mut AppContext,
+    controls: StableNodeId,
+) -> Result<(), FrameworkError> {
+    let buttons = context
+        .read(
+            Entity::<AppTitleBarControls>::from_stable_id(controls),
+            |group| group.control_ids(context.world(), controls),
+        )
+        .unwrap_or_default();
+    for (action, button) in WindowChromeAction::ALL.into_iter().zip(buttons) {
+        let Some(button) = button else {
+            continue;
+        };
+        let request = WindowChromeRequested(action.request());
+        if view_is::<IconButton>(context, button) {
+            ask_on_activate::<IconButton>(context, button, request)?;
+        } else if view_is::<Button>(context, button) {
+            ask_on_activate::<Button>(context, button, request)?;
+        }
+    }
+    Ok(())
+}
+
+fn ask_on_activate<C: ComponentView>(
+    context: &mut AppContext,
+    button: StableNodeId,
+    request: WindowChromeRequested,
+) -> Result<(), FrameworkError> {
+    context.on_keyed(
+        Entity::<C>::from_stable_id(button),
+        "nana-window-chrome",
+        move |_, _: &Activate, cx| cx.emit(request),
+    )
+}
+
 fn project_window_control(
     id: StableNodeId,
     action: WindowChromeAction,
@@ -1448,6 +1497,61 @@ mod tests {
 
     fn icon_of(visual: Option<&IconVisual>) -> Option<Icon> {
         visual.map(|visual| visual.icon)
+    }
+
+    /// The buttons of an assembled bar with custom controls.
+    fn custom_buttons(context: &mut AppContext) -> Vec<StableNodeId> {
+        let bar = context
+            .create_component(document(), AppTitleBar::new("Nana").native_controls(false))
+            .unwrap();
+        AppTitleBar::assemble(context, bar).unwrap();
+        context
+            .layout_document(document(), LayoutViewport::new(640.0, 400.0))
+            .unwrap();
+        let controls = context.read(bar, |bar| bar.controls).unwrap().unwrap();
+        context.world().node(controls).unwrap().children
+    }
+
+    #[test]
+    fn keys_and_assistive_technology_ask_for_the_button_s_window_action() {
+        use nana_ui_core::WindowChromeAction as Asked;
+        use nana_ui_runtime::__framework::test_input::{Gesture, KeyFixture, TestInput};
+        use nana_ui_runtime::{AccessibilityAction, AccessibilityActionRequest};
+
+        let mut context = new_context();
+        let buttons = custom_buttons(&mut context);
+        let mut input = TestInput::default();
+        for (&button, asked) in
+            buttons
+                .iter()
+                .zip([Asked::Minimize, Asked::ToggleMaximize, Asked::Close])
+        {
+            context.focus_node(document(), button).unwrap();
+            for pressed in [true, false] {
+                let enter = Gesture::from(KeyFixture {
+                    pressed,
+                    key: "Enter".into(),
+                    text: None,
+                    code: "Enter".into(),
+                    repeat: false,
+                    modifiers: Default::default(),
+                });
+                input.dispatch(&mut context, document(), &enter).unwrap();
+            }
+            assert_eq!(context.take_window_chrome_requests(document()), [asked]);
+
+            context
+                .apply_accessibility_action(
+                    document(),
+                    AccessibilityActionRequest {
+                        target: button,
+                        action: AccessibilityAction::Click,
+                    },
+                )
+                .unwrap();
+            assert_eq!(context.take_window_chrome_requests(document()), [asked]);
+        }
+        assert!(context.take_window_chrome_requests(document()).is_empty());
     }
 
     #[test]

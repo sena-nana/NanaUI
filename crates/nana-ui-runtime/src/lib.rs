@@ -343,7 +343,7 @@ pub use view_components::{
     ScrollView, ScrollViewportChanged, ScrollbarDragState, ScrollbarVisual, SecondaryPress,
     SizeChanged, Stack, Switch, SwitchVisual, Table, TableCell, TableCellFocused, TableRow, Text,
     TextArea, TextChanged, TextClamped, TextInput, TextSubmitted, ToggleChanged, Tooltip,
-    TrailingAlign, UserScroll,
+    TrailingAlign, UserScroll, WindowChromeRequested,
 };
 /// Scene and painter internal contract shared with `nana-ui-scene`, `nana-ui`,
 /// `nana-ui-devtools`, and host benchmarks/snapshot tools.

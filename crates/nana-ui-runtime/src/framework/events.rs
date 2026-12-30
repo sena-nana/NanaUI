@@ -643,6 +643,9 @@ impl AppContext {
             {
                 self.request_color_pick(emitter);
             }
+            if let Some(crate::WindowChromeRequested(action)) = event.downcast_ref() {
+                self.request_window_chrome(emitter, *action);
+            }
             delivered += 1;
             if delivered > MAX_EVENTS_PER_UPDATE {
                 return Err(FrameworkError::EventOverflow(emitter));

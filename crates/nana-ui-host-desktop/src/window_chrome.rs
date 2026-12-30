@@ -482,6 +482,27 @@ pub fn apply_title_bar_pointer(
     action
 }
 
+/// The window actions to run after an input went through `context`: `pointer`,
+/// what [`apply_title_bar_pointer`] made of it, then what the document asked
+/// for ([`nana_ui_runtime::WindowChromeRequested`]), as a title-bar button
+/// does that the keyboard or an assistive technology activated.
+///
+/// A pressed title-bar button is activated too, so the document's request for
+/// the `pointer` action is that press again and is dropped.
+pub fn window_chrome_actions(
+    state: &mut WindowChromeState,
+    context: &mut AppContext,
+    document: DocumentId,
+    pointer: Option<WindowChromeAction>,
+) -> Vec<WindowChromeAction> {
+    let requested = context.take_window_chrome_requests(document);
+    let requested = requested
+        .into_iter()
+        .filter(|action| Some(*action) != pointer)
+        .filter_map(|action| state.update(WindowChromeEvent::Action(action)));
+    pointer.into_iter().chain(requested).collect()
+}
+
 fn title_bar_drag_enabled(context: &AppContext, bar: nana_ui_runtime::StableNodeId) -> bool {
     if !context.world().is_mounted(bar)
         || context
@@ -734,6 +755,57 @@ mod tests {
                 Some(action)
             );
         }
+    }
+
+    #[test]
+    fn a_title_bar_button_runs_once_however_it_is_activated() {
+        use super::window_chrome_actions;
+        use nana_ui_runtime::{
+            AccessibilityAction, AccessibilityActionRequest, AppContext, DocumentId, LayoutViewport,
+        };
+        use nana_ui_shell::AppTitleBar;
+
+        let document = DocumentId::new(1).unwrap();
+        let mut context = AppContext::new();
+        let bar = context
+            .create_component(document, AppTitleBar::new("Nana").native_controls(false))
+            .unwrap();
+        AppTitleBar::assemble(&mut context, bar).unwrap();
+        context
+            .layout_document(document, LayoutViewport::new(800.0, 400.0))
+            .unwrap();
+        let controls = context.read(bar, |bar| bar.controls).unwrap().unwrap();
+        let maximize = context.world().node(controls).unwrap().children[1];
+        let activate = |context: &mut AppContext| {
+            context
+                .apply_accessibility_action(
+                    document,
+                    AccessibilityActionRequest {
+                        target: maximize,
+                        action: AccessibilityAction::Click,
+                    },
+                )
+                .unwrap();
+        };
+        let toggle = WindowChromeAction::ToggleMaximize;
+        let mut state = WindowChromeState::default();
+
+        activate(&mut context);
+        assert_eq!(
+            window_chrome_actions(&mut state, &mut context, document, None),
+            [toggle]
+        );
+        assert!(state.is_maximized());
+        assert!(window_chrome_actions(&mut state, &mut context, document, None).is_empty());
+
+        // A press runs through the pointer, which already moved the state.
+        activate(&mut context);
+        assert_eq!(
+            window_chrome_actions(&mut state, &mut context, document, Some(toggle)),
+            [toggle]
+        );
+        assert!(state.is_maximized());
+        assert!(window_chrome_actions(&mut state, &mut context, document, None).is_empty());
     }
 
     #[test]
