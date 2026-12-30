@@ -3628,6 +3628,36 @@ fn a_dialogs_model_opens_it_and_hears_the_host_close_it() {
     assert!(!cx.world().surface_closed(dialog.stable_id()), "open again");
 }
 
+/// The content of a popover that is only there while it is open goes before
+/// `open` reaches the popover; focus in it comes back to the trigger.
+#[test]
+fn focus_in_a_popovers_removed_content_returns_to_its_trigger() {
+    use crate::Popover;
+    let (mut cx, document, _) = setup();
+    let parts = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view_root(document, || {
+            let (open, trigger, item) = (signal(true), node_ref(), node_ref());
+            parts.set(Some((open, trigger, item)));
+            widget(Popover::new().trigger("日期"))
+                .node_ref(trigger)
+                .bind(move |popover| popover.open = open.get())
+                .children(when(
+                    move || open.get(),
+                    move || button("今天").node_ref(item),
+                ))
+        })
+        .unwrap();
+    let (open, trigger, item) = parts.get().unwrap();
+    let item = item.get_untracked().unwrap();
+    assert!(cx.focus_node(document, item).unwrap());
+
+    open.set(false);
+    cx.flush_reactive().unwrap();
+    assert!(!cx.world().contains(item));
+    assert_eq!(cx.world().focused(document), trigger.get_untracked());
+}
+
 /// A menu built from components is opened by its signal like a dialog, and a
 /// dialog that opens in its place clears the signal.
 #[test]

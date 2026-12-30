@@ -91,7 +91,7 @@ The surface is viewport-fixed and defaults to `.overlay_mount(OverlayMount::Near
 
 ## Closing
 
-When the panel closes because of the trigger, Escape, a click outside, or your writing `open` as `false`, focus returns to the trigger if it was still on a panel item.
+When the panel closes because of the trigger, Escape, a click outside, or your writing `open` as `false`, focus returns to the trigger if it was still on a panel item. The same holds when the panel's content is taken away with it by a `when(..)`.
 
 `.close_on_escape` and `.close_on_outside` are both on by default.
 

@@ -1201,51 +1201,68 @@ impl AppContext {
         Ok(())
     }
 
-    /// Before a commit that removes the focused node: where focus is in an
-    /// open action menu, which survives the commit, so the item that takes
-    /// its place can take focus ([`Self::hand_over_menu_focus`]).
+    /// Before a commit that removes the focused node: the open action menu or
+    /// popover it is in, which survives the commit, and its place among a
+    /// menu's items, so focus stays with them ([`Self::hand_over_menu_focus`]).
     pub(crate) fn menu_focus_before_removal(
         &self,
         focused: &HashMap<DocumentId, StableNodeId>,
         despawned: &HashSet<StableNodeId>,
-    ) -> Vec<(DocumentId, Entity<ActionMenu>, usize)> {
+    ) -> Vec<(DocumentId, StableNodeId, Option<usize>)> {
         focused
             .iter()
             .filter(|(_, node)| despawned.contains(node))
             .filter_map(|(&document, &node)| {
-                let menu = self.open_action_menu_of(node)?;
-                if despawned.contains(&menu.stable_id()) {
+                let surface = self.open_triggered_surface_of(node)?;
+                if despawned.contains(&surface) {
                     return None;
                 }
-                let index = self
-                    .reachable_action_menu_items(menu)
-                    .iter()
-                    .position(|item| *item == node)?;
-                Some((document, menu, index))
+                let index = self.open_action_menu_of(surface).and_then(|menu| {
+                    self.reachable_action_menu_items(menu)
+                        .iter()
+                        .position(|item| *item == node)
+                });
+                Some((document, surface, index))
             })
             .collect()
     }
 
-    /// After that commit: the focused item went with it, so focus the item
-    /// now at its place (or the last one; the trigger when none is left),
-    /// rather than leaving the open menu with no focus at all.
+    /// The nearest popover or action menu at or above `node`, when it is open.
+    fn open_triggered_surface_of(&self, node: StableNodeId) -> Option<StableNodeId> {
+        let mut current = Some(node);
+        while let Some(id) = current {
+            let open = self.store.views.get(&id).and_then(|view| {
+                view.downcast_ref::<Popover>()
+                    .or_else(|| Some(&view.downcast_ref::<ActionMenu>()?.popover))
+                    .map(|popover| popover.open)
+            });
+            if let Some(open) = open {
+                return open.then_some(id);
+            }
+            current = self.world.parent_id(id);
+        }
+        None
+    }
+
+    /// After that commit: the focused node went with it, so focus the menu
+    /// item now at its place (or the last one), or else the trigger, rather
+    /// than leaving the surface with no focus at all. This holds as well when
+    /// its content goes because it is closing.
     pub(crate) fn hand_over_menu_focus(
         &mut self,
-        handoffs: Vec<(DocumentId, Entity<ActionMenu>, usize)>,
+        handoffs: Vec<(DocumentId, StableNodeId, Option<usize>)>,
     ) -> Result<(), FrameworkError> {
-        for (document, menu, index) in handoffs {
-            if self.world.focused(document).is_some()
-                || !self.world.contains(menu.stable_id())
-                || self.open_action_menu_of(menu.stable_id()) != Some(menu)
-            {
+        for (document, surface, index) in handoffs {
+            if self.world.focused(document).is_some() || !self.world.contains(surface) {
                 continue;
             }
-            let items = self.reachable_action_menu_items(menu);
-            let target = items
-                .get(index)
-                .or(items.last())
-                .copied()
-                .unwrap_or(menu.stable_id());
+            let target = index
+                .zip(self.open_action_menu_of(surface))
+                .and_then(|(index, menu)| {
+                    let items = self.reachable_action_menu_items(menu);
+                    items.get(index).or(items.last()).copied()
+                })
+                .unwrap_or(surface);
             if self.focus_node(document, target).is_err() {
                 self.clear_focus(document)?;
             }

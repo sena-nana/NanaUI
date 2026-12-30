@@ -91,7 +91,7 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 
 ## 关闭
 
-面板因触发器、Escape、点外面或你把 `open` 写成 `false` 而关上时，焦点若还在面板条目上，回到触发器。
+面板因触发器、Escape、点外面或你把 `open` 写成 `false` 而关上时，焦点若还在面板条目上，回到触发器。面板内容随 `when(..)` 一起拿掉时也一样。
 
 `.close_on_escape` 和 `.close_on_outside` 默认都开着。
 
