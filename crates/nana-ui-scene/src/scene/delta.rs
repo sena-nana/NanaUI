@@ -1,7 +1,7 @@
 //! Applying an extraction delta: removals, moves, rebases and re-extraction.
 
 use super::change::{self, ChangeSet, ChangeSet as C, reads};
-use super::component_text::AdjacentText;
+use super::component_text::{AdjacentText, TextOverChildren};
 use super::*;
 
 /// The changes whose damage no pair of bounds read before and after says:
@@ -348,6 +348,7 @@ impl UiScene {
         self.place_records(&mut pass);
         let settled = self.settle_moves(&mut pass, &stood, track_shifts);
         let sticky_rebound = self.bind_sticky(&mut pass);
+        self.settle_inherited(&mut pass);
         let order_rebuilt = pass.seen.intersects(reads::NODE_ORDER);
         if pass.updated_nodes != 0 || pass.removed_nodes != 0 {
             let rebuild = self.rebuild_primitives(
@@ -589,6 +590,11 @@ impl UiScene {
                     pass.seen.insert(C::HIERARCHY);
                 }
                 self.dest_group_candidates -= usize::from(may_be_dest_group(&old));
+                if self.turned_away.remove(&id) == Some(true) {
+                    // One that stays is no longer in what faces away.
+                    pass.changed.extend(old.children.iter().copied());
+                    pass.subtree_rebuild.extend(old.children.iter().copied());
+                }
                 self.origin_bound.remove(&id);
                 self.offset_bound.remove(&id);
                 self.unfollowing.remove(&id);
@@ -1154,6 +1160,21 @@ impl UiScene {
                             })
                         }));
                 }
+                // Text the parent paints is not painted by the child, which
+                // is not extracted again with it either.
+                if TextOverChildren::of(old) != TextOverChildren::of(&node) {
+                    pass.changed
+                        .extend(node.children.iter().copied().filter(|child| {
+                            self.nodes.get(child).is_some_and(|child| {
+                                child.flags.contains(NodeMetaFlags::IS_TEXT_NODE)
+                            })
+                        }));
+                }
+                // What comes out of a box that faces away, or into one, is
+                // built again with what it holds.
+                if old.parent != node.parent && !self.turned_away.is_empty() {
+                    pass.subtree_rebuild.push(node.id);
+                }
                 Arc::make_mut(&mut node).slot_count = old.slot_count;
             }
             let stands_elsewhere = previous.is_some_and(|old| old.layout != node.layout);
@@ -1207,6 +1228,11 @@ impl UiScene {
             }
             #[cfg(debug_assertions)]
             pass.fresh.push(node.id);
+            if node.hides_backface() {
+                self.turned_away.entry(node.id).or_default();
+            } else if self.turned_away.remove(&node.id) == Some(true) {
+                pass.subtree_rebuild.push(node.id);
+            }
             let candidate = may_be_dest_group(&node);
             self.retain_compositor_requests(&node);
             let replaced = self.nodes.insert(node.id, node);
@@ -1421,6 +1447,27 @@ impl UiScene {
             }
         }
         sticky_rebound
+    }
+
+    /// What a kept primitive was built with of the transforms and clips
+    /// above it, where that is not derived again when it is drawn: whether
+    /// a box above faces away, and how much shows of a text whose
+    /// transitions span that. Each is asked again when anything the
+    /// projection tables are made of changed, and only what came to another
+    /// answer is built again.
+    fn settle_inherited(&mut self, pass: &mut DeltaPass) {
+        if !pass.seen.intersects(reads::PROJECTION_TABLES)
+            || (self.turned_away.is_empty() && self.glyph_live.is_empty())
+        {
+            return;
+        }
+        self.rebuild_scratch.begin();
+        let turned = self.take_turned();
+        pass.changed.extend_from_slice(&turned);
+        pass.subtree_rebuild.extend(turned);
+        let texts = self.texts_shown_otherwise();
+        pass.changed.extend(texts);
+        self.rebuild_scratch.end();
     }
 
     /// Puts the node order right, builds the primitives of what changed

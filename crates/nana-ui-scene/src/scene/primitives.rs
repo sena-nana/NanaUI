@@ -17,6 +17,65 @@ impl UiScene {
         }
     }
 
+    /// Where the node being built stands: its transform on the page, its
+    /// box there, and what its ancestors hand it.
+    fn stands_at(&mut self, node: &SceneNodeMeta) -> (AffineTransform, LayoutBox, AncestorState) {
+        let inherited = self.ancestor_state_mut(node);
+        let page_layout = self.rebuild_layout(node);
+        let local = self.rebuild_logical_transform(
+            node,
+            page_layout,
+            inherited.3.blocks_3d,
+            inherited.3.parent_perspective,
+        );
+        (inherited.0.then(local), page_layout, inherited)
+    }
+
+    /// The boxes that turned to face the other way since what they hold was
+    /// built. What is in one is held aside while it faces away, and is built
+    /// again with it.
+    pub(super) fn take_turned(&mut self) -> Vec<StableNodeId> {
+        let ids: Vec<StableNodeId> = self.turned_away.keys().copied().collect();
+        ids.into_iter()
+            .filter(|id| {
+                let node = self
+                    .nodes
+                    .get(id)
+                    .cloned()
+                    .expect("dropped with its record");
+                let (transform, page_layout, _) = self.stands_at(&node);
+                let away = faces_away(&node, transform, page_layout);
+                self.turned_away.insert(*id, away) != Some(away)
+            })
+            .collect()
+    }
+
+    /// The presenting texts whose transition masks span another part of
+    /// them than they were built with, for a clip or a transform above them.
+    pub(super) fn texts_shown_otherwise(&mut self) -> Vec<StableNodeId> {
+        let ids: Vec<StableNodeId> = self.glyph_live.keys().copied().collect();
+        ids.into_iter()
+            .filter(|&id| {
+                let held = self.node_primitives(id).find_map(|(_, held)| {
+                    let own = held.reproject.extra.as_ref()?.own_viewport?;
+                    let ScenePrimitiveKind::Text { presentation, .. } = &held.primitive.kind else {
+                        return None;
+                    };
+                    let viewport = presentation.as_ref()?.transitions.viewport;
+                    Some((held.primitive.bounds, own, viewport))
+                });
+                let (Some((bounds, own, viewport)), Some(node)) =
+                    (held, self.nodes.get(&id).cloned())
+                else {
+                    return false;
+                };
+                let (transform, _, (_, _, clips, _)) = self.stands_at(&node);
+                let origin = self.rebuild_paint_origin(&node);
+                viewport != Some(shown_of_text(bounds, own, transform, origin, &clips))
+            })
+            .collect()
+    }
+
     #[cfg(debug_assertions)]
     pub(super) fn rebuild_node_primitives(
         &mut self,
@@ -84,27 +143,11 @@ impl UiScene {
             return;
         }
         let inside_glyph = self.inside_ancestor_glyph_mut(&node);
-        let (parent_transform, parent_opacity, parent_clips, parent_3d) =
-            self.ancestor_state_mut(&node);
+        let (transform, page_layout, (_, parent_opacity, parent_clips, parent_3d)) =
+            self.stands_at(&node);
         let bounds = scene_rect(Self::record_box(&node));
-        let page_layout = self.rebuild_layout(&node);
-        let local_transform = self.rebuild_logical_transform(
-            &node,
-            page_layout,
-            parent_3d.blocks_3d,
-            parent_3d.parent_perspective,
-        );
-        let transform = parent_transform.then(local_transform);
-        let self_backface_hidden = parent_3d.backface_hidden
-            || node.transforms().is_some_and(|t| {
-                t.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
-                    && nana_ui_core::is_projective_backface(
-                        transform.0,
-                        transform.1,
-                        page_layout.x + page_layout.width * 0.5,
-                        page_layout.y + page_layout.height * 0.5,
-                    )
-            });
+        let self_backface_hidden =
+            parent_3d.backface_hidden || faces_away(&node, transform, page_layout);
         self.current_build_parent_clips = Some((id, parent_clips.len()));
         let opacity = if is_opacity_group(&self.nodes, &node) {
             parent_opacity
@@ -440,26 +483,10 @@ impl UiScene {
             return;
         }
         let inside_glyph = self.inside_ancestor_glyph_mut(&node);
-        let (parent_transform, parent_opacity, parent_clips, parent_3d) =
-            self.ancestor_state_mut(&node);
-        let page_layout = self.rebuild_layout(&node);
-        let local_transform = self.rebuild_logical_transform(
-            &node,
-            page_layout,
-            parent_3d.blocks_3d,
-            parent_3d.parent_perspective,
-        );
-        let transform = parent_transform.then(local_transform);
-        let self_backface_hidden = parent_3d.backface_hidden
-            || node.transforms().is_some_and(|t| {
-                t.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
-                    && nana_ui_core::is_projective_backface(
-                        transform.0,
-                        transform.1,
-                        page_layout.x + page_layout.width * 0.5,
-                        page_layout.y + page_layout.height * 0.5,
-                    )
-            });
+        let (transform, page_layout, (_, parent_opacity, parent_clips, parent_3d)) =
+            self.stands_at(&node);
+        let self_backface_hidden =
+            parent_3d.backface_hidden || faces_away(&node, transform, page_layout);
         let opacity = if is_opacity_group(&self.nodes, &node) {
             parent_opacity
         } else {
@@ -517,26 +544,46 @@ impl UiScene {
             node.group_meta().and_then(|g| g.own_surface_filter)
         };
 
+        // Its own text waits while its parent paints it.
+        let text_is_parents = self.parent_already_paints_text(&node);
+        let waits = |held: &RetainedPrimitive| text_is_parents && held.reproject.is_node_text;
         // Each with its place, which a kept primitive keeps; one coming back
         // from being hidden has none.
-        let mut list: Vec<(Option<PrimitiveHandle>, RetainedPrimitive)> = self
+        let (mut waiting, back): (Vec<_>, Vec<_>) = self
             .suppressed_primitives
             .remove(&id)
             .map_or_else(Vec::new, |s| s.primitives)
             .into_iter()
-            .map(|held| (None, held))
-            .collect();
-        let was_suppressed = !list.is_empty();
+            .partition(waits);
+        let mut list: Vec<(Option<PrimitiveHandle>, RetainedPrimitive)> =
+            back.into_iter().map(|held| (None, held)).collect();
         let existing_keys: Vec<PrimitiveId> =
             self.node_primitives(id).map(|(slot, _)| *slot).collect();
         for slot in existing_keys {
-            if let Some((handle, held)) = self.primitives.lift(&slot) {
+            if self.primitives.get(&slot).is_some_and(waits) {
+                let held = self.primitives.remove(&slot).expect("asked above");
+                self.ordered.remove(&held.key);
+                changes.structure_changed = true;
+                changes.frame_plan_resources_changed |=
+                    super::composition::primitive_has_summary_resource(&held.primitive.kind);
+                waiting.push(held);
+            } else if let Some((handle, held)) = self.primitives.lift(&slot) {
                 list.push((Some(handle), held));
             }
+        }
+        if !waiting.is_empty() {
+            self.glyph_live.remove(&id);
+            self.suppressed_primitives.insert(
+                id,
+                SuppressedNode {
+                    primitives: waiting,
+                },
+            );
         }
         let mut origin_bound = false;
         let mut offset_bound = false;
         for (place, mut held) in list {
+            let was_suppressed = place.is_none();
             let reproject = &held.reproject;
             // Rebase inherited clips prefix.
             let old_prefix = held.inherited_clips.min(held.primitive.clips.len());
@@ -622,6 +669,40 @@ impl UiScene {
                     origin_bound = true;
                     held.primitive.transform = t;
                 }
+                if let Some(own) = extra.own_viewport {
+                    origin_bound = true;
+                    let shown = shown_of_text(
+                        held.primitive.bounds,
+                        own,
+                        transform,
+                        page_origin,
+                        &parent_clips,
+                    );
+                    if let ScenePrimitiveKind::Text {
+                        presentation: Some(presentation),
+                        ..
+                    } = &mut held.primitive.kind
+                        && presentation.transitions.viewport != Some(shown)
+                    {
+                        Arc::make_mut(presentation).transitions.viewport = Some(shown);
+                        if let Some((objects_presentation, objects)) =
+                            self.glyph_objects.get_mut(&id)
+                        {
+                            *objects_presentation = Arc::clone(presentation);
+                            let target = text_target(held.primitive.bounds, Some(shown));
+                            for object in Arc::make_mut(objects) {
+                                object.target = target;
+                            }
+                        }
+                    }
+                }
+            }
+            if let ScenePrimitiveKind::Text {
+                presentation: Some(presentation),
+                ..
+            } = &held.primitive.kind
+            {
+                self.glyph_live.insert(id, presentation.live_until());
             }
             if reproject.is_glyph_object {
                 origin_bound = true;
@@ -1125,6 +1206,7 @@ impl UiScene {
                             align_text_geometric_extent: Some((base.y, icon_bounds.height)),
                             custom_local_affine: None,
                             custom_default_affine: None,
+                            own_viewport: None,
                         }));
                     }
                     // An icon op with no colour takes the node's text colour.
@@ -1202,6 +1284,7 @@ impl UiScene {
                             align_text_geometric_extent: None,
                             custom_local_affine: None,
                             custom_default_affine: None,
+                            own_viewport: None,
                         }));
                         let crisp_x = |v: f32| (page_origin[0] + v).floor() + 0.5 - page_origin[0];
                         let crisp_y = |v: f32| (page_origin[1] + v).floor() + 0.5 - page_origin[1];
@@ -1332,10 +1415,37 @@ impl UiScene {
         node_order: usize,
         changes: &mut DeltaChanges,
     ) {
+        // Text its parent paints is built and held aside: the parent can
+        // stop painting it without this node being extracted again.
+        let waits = self.parent_already_paints_text(node);
+        let target = self.suppressed_build_target;
+        if waits {
+            self.suppressed_build_target = Some(node.id);
+        }
+        self.emitting_node_text = true;
+        self.emit_own_text(node, extracted, env, at, slot, place, node_order, changes);
+        self.emitting_node_text = false;
+        self.suppressed_build_target = target;
+        if waits {
+            self.glyph_live.remove(&node.id);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_own_text(
+        &mut self,
+        node: &SceneNodeMeta,
+        extracted: &ExtractedNode,
+        env: &NodeTextEnv<'_>,
+        at: Option<LayoutBox>,
+        slot: u64,
+        place: &TextPlace,
+        node_order: usize,
+        changes: &mut DeltaChanges,
+    ) {
         let Some(text) = extracted.text.as_ref().filter(|text| {
             // An empty rich editor has no glyphs but still its caret.
-            (!text.value.is_empty() || extracted.rich_editor.is_some())
-                && !self.parent_already_paints_text(node)
+            !text.value.is_empty() || extracted.rich_editor.is_some()
         }) else {
             return;
         };
@@ -1430,54 +1540,30 @@ impl UiScene {
                         extracted.style.writing_mode,
                     )
                 });
+        let mut own_viewport = None;
         if let Some(presentation) = &mut glyph_presentation {
             if (presentation.transitions.entrance.is_some()
                 || presentation.transitions.exit.is_some())
                 && presentation.transitions.viewport.is_none()
             {
-                let mut viewport = text_bounds;
-                let intersect = |viewport: &mut SceneRect, rect: SceneRect| {
-                    let x = viewport.x.max(rect.x);
-                    let y = viewport.y.max(rect.y);
-                    let right = (viewport.x + viewport.width).min(rect.x + rect.width);
-                    let bottom = (viewport.y + viewport.height).min(rect.y + rect.height);
-                    *viewport = SceneRect {
-                        x,
-                        y,
-                        width: (right - x).max(0.),
-                        height: (bottom - y).max(0.),
-                    };
-                };
+                let mut own = text_bounds;
+                for clip in env.overflow.iter().chain(env.clip_path.iter()) {
+                    if let Some(rect) = super::visibility::transform(clip.bounds, clip.transform) {
+                        own = clipped_to(own, rect);
+                    }
+                }
+                own_viewport = Some(own);
                 // Inherited clips are on the page; the text is where
                 // its node stands, which a move changes.
-                let [ox, oy] = self.rebuild_paint_origin(node);
+                let origin = self.rebuild_paint_origin(node);
                 self.origin_bound.insert(id);
-                if let Some(inverse) = invert_affine(
-                    env.transform
-                        .then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy])),
-                ) {
-                    for clip in env.parent_clips.iter() {
-                        if let Some(rect) =
-                            super::visibility::transform(clip.bounds, inverse.then(clip.transform))
-                        {
-                            intersect(&mut viewport, rect);
-                        }
-                    }
-                }
-                for own_clip in env.overflow.iter().chain(env.clip_path.iter()) {
-                    if let Some(rect) =
-                        super::visibility::transform(own_clip.bounds, own_clip.transform)
-                    {
-                        intersect(&mut viewport, rect);
-                    }
-                }
-                Arc::make_mut(presentation).transitions.viewport =
-                    Some(nana_ui_core::LogicalRect::new(
-                        viewport.x - text_bounds.x,
-                        viewport.y - text_bounds.y,
-                        viewport.width,
-                        viewport.height,
-                    ));
+                Arc::make_mut(presentation).transitions.viewport = Some(shown_of_text(
+                    text_bounds,
+                    own,
+                    env.transform,
+                    origin,
+                    env.parent_clips,
+                ));
             }
             self.glyph_live.insert(id, presentation.live_until());
         }
@@ -1584,7 +1670,22 @@ impl UiScene {
             },
         });
         if let Some(glyphs) = glyphs {
-            self.insert_primitive(glyphs, changes);
+            self.insert_primitive_with_reproject(
+                glyphs,
+                PrimitiveReproject {
+                    extra: own_viewport.map(|own| {
+                        Box::new(PrimitiveExtraReproject {
+                            snap_hairline: None,
+                            align_text_geometric_extent: None,
+                            custom_local_affine: None,
+                            custom_default_affine: None,
+                            own_viewport: Some(own),
+                        })
+                    }),
+                    ..PrimitiveReproject::default()
+                },
+                changes,
+            );
         }
         if let (Some(rich), Some(layout)) = (&extracted.rich_text, &extracted.text_layout)
             && !rich.objects().is_empty()
@@ -1620,14 +1721,7 @@ impl UiScene {
                         let placed = layout.layout.objects.get(index)?;
                         Some(crate::scene::GlyphObject {
                             slot: primitive.id.slot,
-                            target: presentation.transitions.viewport.map_or(text_bounds, |r| {
-                                SceneRect {
-                                    x: text_bounds.x + r.x,
-                                    y: text_bounds.y + r.y,
-                                    width: r.width,
-                                    height: r.height,
-                                }
-                            }),
+                            target: text_target(text_bounds, presentation.transitions.viewport),
                             ordinal: content
                                 .get(..placed.offset)
                                 .map_or(0, |before| before.graphemes(true).count())
@@ -1830,6 +1924,72 @@ fn node_content_box(node: &ExtractedNode, bounds: SceneRect) -> SceneRect {
         width: (bounds.width - border * 2.0 - padding.left - padding.right).max(0.0),
         height: (bounds.height - border * 2.0 - padding.top - padding.bottom).max(0.0),
     }
+}
+
+/// Whether `node`, drawn through `transform` at `layout` on the page, shows
+/// a back face it does not paint.
+fn faces_away(node: &SceneNodeMeta, transform: AffineTransform, layout: LayoutBox) -> bool {
+    node.hides_backface()
+        && nana_ui_core::is_projective_backface(
+            transform.0,
+            transform.1,
+            layout.x + layout.width * 0.5,
+            layout.y + layout.height * 0.5,
+        )
+}
+
+/// What `rect` leaves of `of`.
+fn clipped_to(of: SceneRect, rect: SceneRect) -> SceneRect {
+    let x = of.x.max(rect.x);
+    let y = of.y.max(rect.y);
+    let right = (of.x + of.width).min(rect.x + rect.width);
+    let bottom = (of.y + of.height).min(rect.y + rect.height);
+    SceneRect {
+        x,
+        y,
+        width: (right - x).max(0.),
+        height: (bottom - y).max(0.),
+    }
+}
+
+/// What shows of a text, from the corner of its box `bounds`: what its
+/// node's own clips leave of it, `own`, cut by the clips inherited on the
+/// page, for a node drawn through `transform` about `origin`.
+fn shown_of_text(
+    bounds: SceneRect,
+    own: SceneRect,
+    transform: AffineTransform,
+    [ox, oy]: [f32; 2],
+    inherited: &[ClipRegion],
+) -> nana_ui_core::LogicalRect {
+    let mut shown = own;
+    if let Some(inverse) =
+        invert_affine(transform.then(AffineTransform::from_matrix([1.0, 0.0, 0.0, 1.0, ox, oy])))
+    {
+        for clip in inherited {
+            if let Some(rect) =
+                super::visibility::transform(clip.bounds, inverse.then(clip.transform))
+            {
+                shown = clipped_to(shown, rect);
+            }
+        }
+    }
+    nana_ui_core::LogicalRect::new(
+        shown.x - bounds.x,
+        shown.y - bounds.y,
+        shown.width,
+        shown.height,
+    )
+}
+
+/// What the masks of a text in `bounds` span, in its node's coordinates.
+fn text_target(bounds: SceneRect, viewport: Option<nana_ui_core::LogicalRect>) -> SceneRect {
+    viewport.map_or(bounds, |r| SceneRect {
+        x: bounds.x + r.x,
+        y: bounds.y + r.y,
+        width: r.width,
+        height: r.height,
+    })
 }
 
 /// What a node's build knows that placing its text reads.

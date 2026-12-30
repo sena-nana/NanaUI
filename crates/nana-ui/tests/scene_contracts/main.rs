@@ -1,4 +1,5 @@
 mod authored_paint_colors;
+mod built_from_above;
 mod child_placement_records;
 mod compositor_world;
 mod corner_shape;

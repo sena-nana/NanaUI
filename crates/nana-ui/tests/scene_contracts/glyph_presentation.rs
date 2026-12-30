@@ -440,3 +440,70 @@ fn a_sticker_waves_across_its_line_in_every_writing_mode() {
         );
     }
 }
+
+#[test]
+fn a_transition_spans_what_a_clip_above_the_text_leaves_of_it() {
+    // The masks span what shows of the text and its pictures. Only the box
+    // that clips them changes: the text is not extracted again.
+    let steps = [(200.0, 0.0), (10.0, 0.0), (10.0, 8.0), (200.0, 0.0)];
+    let shown = |steps: &[(f32, f32)]| {
+        let value = RichText::builder()
+            .plain("你好呀")
+            .object(RichObject::image(3, "sticker.png", 20.0, 20.0))
+            .build();
+        let (mut runtime, view) = document(value);
+        let mut shaper = NanaTextEngineShaper::new(engine());
+        let clip = StableNodeId::new(2).unwrap();
+        let mut presentation = GlyphPresentation::new(Vec::new(), None);
+        presentation.transitions.exit = Some(PresentationMask {
+            material: MaterialRef::new(MaterialProgram::new(
+                "fn material(i:MaterialInput)->vec4<f32>{return i.color;}",
+            )),
+            space: PresentationMaskSpace::Target,
+            start: Duration::from_secs(1),
+            duration: Duration::from_secs(100),
+        });
+        let mut queue = MutationQueue::new();
+        queue.set_glyph_presentation(view.stable_id(), Some(presentation));
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        for &(height, y) in steps {
+            let mut queue = MutationQueue::new();
+            let layout = LayoutStyle {
+                width: Some(LengthSpec::Px(400.0)),
+                height: Some(LengthSpec::Px(height)),
+                overflow_y: nana_ui_core::OverflowSpec::Scroll,
+                ..LayoutStyle::default()
+            };
+            let style = NodeStyle {
+                layout: Arc::new(layout),
+                ..NodeStyle::default()
+            };
+            queue.set_style(clip, style);
+            queue.set_scroll_offset(clip, nana_ui_runtime::ScrollOffset { x: 0.0, y });
+            runtime.context_mut().commit_mutations(queue).unwrap();
+            at(&mut runtime, &mut shaper, Duration::from_secs(2));
+        }
+        let mut viewport = None;
+        let mut targets = Vec::new();
+        for primitive in runtime.scene().primitives() {
+            match &primitive.kind {
+                ScenePrimitiveKind::Text {
+                    presentation: Some(presentation),
+                    ..
+                } => viewport = presentation.transitions.viewport,
+                ScenePrimitiveKind::Quad { surface, .. } => {
+                    targets.extend(surface.presentation_masks.iter().map(|mask| mask.target));
+                }
+                _ => {}
+            }
+        }
+        (viewport.expect("the text presents"), targets)
+    };
+    for end in 1..=steps.len() {
+        let kept = shown(&steps[..end]);
+        assert_eq!(kept.1.len(), 1, "the picture plays the mask");
+        assert_eq!(kept, shown(&steps[end - 1..end]), "after {end} steps");
+    }
+    let (clipped, _) = shown(&steps[..3]);
+    assert_eq!((clipped.y, clipped.height), (8.0, 10.0));
+}

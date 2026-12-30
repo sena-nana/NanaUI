@@ -778,12 +778,14 @@ impl UiScene {
                         },
                         is_surface_quad: false,
                         is_glyph_object: false,
+                        is_node_text: false,
                         extra: local_affine.map(|aff| {
                             Box::new(PrimitiveExtraReproject {
                                 snap_hairline: None,
                                 align_text_geometric_extent: None,
                                 custom_local_affine: Some(aff),
                                 custom_default_affine: None,
+                                own_viewport: None,
                             })
                         }),
                     },
@@ -852,6 +854,7 @@ impl UiScene {
                             align_text_geometric_extent: None,
                             custom_local_affine: None,
                             custom_default_affine: None,
+                            own_viewport: None,
                         })
                     });
                     slot.custom_default_affine = Some(raw);
@@ -861,7 +864,6 @@ impl UiScene {
                 }
                 held.primitive.opacity *= opacity;
             }
-            return;
         }
         self.primitives.update_node(id, |held| {
             let namespace = (held.primitive.id.slot >> 32) as u32;
@@ -883,6 +885,7 @@ impl UiScene {
                         align_text_geometric_extent: None,
                         custom_local_affine: None,
                         custom_default_affine: None,
+                        own_viewport: None,
                     })
                 });
                 extra_slot.custom_default_affine = Some(raw);

@@ -87,9 +87,10 @@ impl UiScene {
     pub(super) fn insert_primitive_with_reproject(
         &mut self,
         primitive: ScenePrimitive,
-        reproject: PrimitiveReproject,
+        mut reproject: PrimitiveReproject,
         changes: &mut DeltaChanges,
     ) {
+        reproject.is_node_text = self.emitting_node_text;
         // How many of the primitive's clips are its parent's: a reprojection
         // replaces exactly that prefix, so a primitive held while its node is
         // hidden must say so too, or the parent chain it was built under is

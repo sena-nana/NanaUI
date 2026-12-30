@@ -168,6 +168,13 @@ pub struct UiScene {
     ordered: BTreeMap<SceneOrderKey, PrimitiveHandle>,
     suppressed_primitives: NodeMap<SuppressedNode>,
     suppressed_build_target: Option<StableNodeId>,
+    /// The primitives being built are the node's own text
+    /// ([`meta::PrimitiveReproject::is_node_text`]).
+    emitting_node_text: bool,
+    /// The boxes whose back face is not painted, and whether each faced away
+    /// when what it holds was last built: all of it is held aside then, and
+    /// none of it is extracted again when the box turns.
+    turned_away: NodeMap<bool>,
     /// Bumped once per node rebuild and stamped onto every primitive that
     /// rebuild writes. See `rebuild_node_primitives`.
     build: u64,
@@ -263,6 +270,8 @@ impl Default for UiScene {
             ordered: BTreeMap::new(),
             suppressed_primitives: NodeMap::default(),
             suppressed_build_target: None,
+            emitting_node_text: false,
+            turned_away: NodeMap::default(),
             build: next_primitive_revision(),
             compositor_projection_dirty: false,
             compositor: CompositorRegistry::default(),
@@ -311,6 +320,8 @@ impl Clone for UiScene {
             ordered: self.ordered.clone(),
             suppressed_primitives: self.suppressed_primitives.clone(),
             suppressed_build_target: self.suppressed_build_target,
+            emitting_node_text: self.emitting_node_text,
+            turned_away: self.turned_away.clone(),
             build: self.build,
             compositor_projection_dirty: self.compositor_projection_dirty,
             compositor: self.compositor.clone(),

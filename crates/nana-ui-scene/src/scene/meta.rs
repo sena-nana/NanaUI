@@ -592,6 +592,13 @@ impl SceneNodeMeta {
     }
 
     #[inline]
+    pub(super) fn hides_backface(&self) -> bool {
+        self.transforms().is_some_and(|t| {
+            t.transforms.backface_visibility == nana_ui_core::BackfaceVisibility::Hidden
+        })
+    }
+
+    #[inline]
     pub(super) fn transforms(&self) -> Option<&TransformMeta> {
         self.rare.as_ref().and_then(|r| r.transforms.as_ref())
     }
@@ -698,6 +705,10 @@ pub(super) struct PrimitiveExtraReproject {
     pub(super) align_text_geometric_extent: Option<(f32, f32)>,
     pub(super) custom_local_affine: Option<(nana_ui_scene_ir::Affine, [f32; 2])>,
     pub(super) custom_default_affine: Option<(nana_ui_scene_ir::Affine, [f32; 2])>,
+    /// What the node's own clips leave of its text box, of a text whose
+    /// transition masks span what shows of it: what its ancestors' clips
+    /// leave of this is the masks' viewport.
+    pub(super) own_viewport: Option<super::SceneRect>,
 }
 
 /// Compact reprojection instructions attached to every [`super::RetainedPrimitive`]
@@ -710,6 +721,11 @@ pub(super) struct PrimitiveReproject {
     pub(super) z_mode: ZMode,
     pub(super) is_surface_quad: bool,
     pub(super) is_glyph_object: bool,
+    /// Part of the node's own text, which its parent may paint instead
+    /// ([`UiScene::parent_already_paints_text`]): held aside while it does.
+    ///
+    /// [`UiScene::parent_already_paints_text`]: super::UiScene::parent_already_paints_text
+    pub(super) is_node_text: bool,
     pub(super) extra: Option<Box<PrimitiveExtraReproject>>,
 }
 
@@ -724,6 +740,7 @@ impl Default for PrimitiveReproject {
             },
             is_surface_quad: false,
             is_glyph_object: false,
+            is_node_text: false,
             extra: None,
         }
     }
@@ -731,7 +748,7 @@ impl Default for PrimitiveReproject {
 
 /// Suppressed primitives for a `style.visible == true && local_opacity > 0.0` node
 /// currently hidden by ancestor `opacity <= 0.0`, `inside_ancestor_glyph`, or
-/// `self_backface_hidden`.
+/// `self_backface_hidden`, or of its own text while its parent paints that.
 #[derive(Clone, Debug, Default)]
 pub(super) struct SuppressedNode {
     pub(super) primitives: Vec<super::RetainedPrimitive>,

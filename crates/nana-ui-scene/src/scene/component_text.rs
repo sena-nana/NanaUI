@@ -104,6 +104,28 @@ impl AdjacentText {
     }
 }
 
+/// What [`UiScene::parent_already_paints_text`] reads of the parent.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct TextOverChildren {
+    has_text: bool,
+    places_text: bool,
+    /// The text only a child spelling it is part of.
+    titled: Option<u64>,
+}
+
+impl TextOverChildren {
+    pub(super) fn of(parent: &SceneNodeMeta) -> Self {
+        Self {
+            has_text: parent.flags.contains(NodeMetaFlags::HAS_TEXT),
+            places_text: parent.flags.contains(NodeMetaFlags::PLACES_NODE_TEXT),
+            titled: parent
+                .flags
+                .contains(NodeMetaFlags::ROLE_TITLE_OR_TEXT_HOST)
+                .then_some(parent.text_hash),
+        }
+    }
+}
+
 impl UiScene {
     /// Whether a `#text` child is part of its parent's text, which the
     /// parent paints: the child then paints nothing.
@@ -129,18 +151,16 @@ impl UiScene {
         let Some(parent) = node.parent.and_then(|id| self.nodes.get(&id)) else {
             return false;
         };
-        let parent_has_text = parent.flags.contains(NodeMetaFlags::HAS_TEXT);
-        if parent
-            .flags
-            .contains(NodeMetaFlags::ROLE_TITLE_OR_TEXT_HOST)
-        {
-            parent_has_text
-                && node.flags.contains(NodeMetaFlags::HAS_TEXT)
-                && parent.text_hash == node.text_hash
-        } else if !parent.flags.contains(NodeMetaFlags::PLACES_NODE_TEXT) {
-            true
-        } else {
-            parent_has_text
+        // A parent of which this reads another has its `#text` children
+        // built again (`replace_records`).
+        let parent = TextOverChildren::of(parent);
+        match parent.titled {
+            Some(title) => {
+                parent.has_text
+                    && node.flags.contains(NodeMetaFlags::HAS_TEXT)
+                    && title == node.text_hash
+            }
+            None => !parent.places_text || parent.has_text,
         }
     }
 
