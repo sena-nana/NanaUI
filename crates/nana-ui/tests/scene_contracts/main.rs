@@ -25,6 +25,7 @@ mod presented_golden;
 mod quiet_text_beside_labels;
 mod reclassified_paint_order;
 mod reorder_preview_stacking;
+mod reparented_subtree;
 mod retained_text_node;
 mod rich_preedit_pointer;
 mod rich_text_editor;

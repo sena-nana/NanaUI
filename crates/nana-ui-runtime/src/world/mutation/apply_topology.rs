@@ -91,6 +91,11 @@ impl UiWorld {
                     self.record_topology_invalidation(*child);
                 }
                 self.clear_layout_results_subtree(*child);
+                let framed_above = if old_parent != Some(*parent) {
+                    self.boxes_framed_above(*child)
+                } else {
+                    Vec::new()
+                };
                 if let Some(old_parent) = old_parent {
                     self.remove_child(old_parent, *child);
                 }
@@ -107,6 +112,7 @@ impl UiWorld {
                 }
                 self.renumber_children_between(*parent, index, after);
                 self.hierarchy_mut(*child).parent = Some(*parent);
+                self.reframe_boxes_left(*child, framed_above);
                 let below = self.record(*parent).depth.saturating_add(1);
                 self.set_subtree_depth(*child, below);
                 self.link_block_extent_reads(*parent, *child, true);
@@ -429,22 +435,7 @@ impl UiWorld {
                 self.scroll_to_offset(*id, *offset);
             }
             UiMutation::SetScrollMetrics { id, metrics } => {
-                let changed = self.nodes.scroll_metrics(*id).copied() != *metrics;
                 self.store_scroll_metrics(*id, *metrics);
-                if changed {
-                    // Scroll axes are exposed as accessibility semantics,
-                    // even though the layout-facing dirty mask below shares
-                    // its shape with a moved box.
-                    self.invalidation.origin_only_blocked.insert(*id);
-                    self.invalidation.accessibility_cache.get_mut().remove(id);
-                }
-                if changed && self.has_local_layout_result(*id) {
-                    self.mark_moved_by_layout(
-                        *id,
-                        DirtyMask::INPUT | DirtyMask::RENDER | DirtyMask::ACCESSIBILITY,
-                        false,
-                    );
-                }
             }
             UiMutation::SetInteraction { id, interaction } => {
                 self.record_mut(*id).interaction = *interaction;
@@ -1171,21 +1162,43 @@ impl UiWorld {
         }
     }
 
-    /// Store `id`'s scrolling area and clamp its offset into it.
+    /// Store `id`'s scrolling area, mark what reads it, and clamp its offset
+    /// into it. The one writer of the area, whether a host sets it or layout
+    /// measures it.
     pub(super) fn store_scroll_metrics(
         &mut self,
         id: StableNodeId,
         metrics: Option<ScrollMetrics>,
     ) -> bool {
-        if scroll_viewport_size(self.nodes.scroll_metrics(id).copied())
-            != scroll_viewport_size(metrics)
-        {
+        let previous = self.nodes.scroll_metrics(id).copied();
+        if scroll_viewport_size(previous) != scroll_viewport_size(metrics) {
             self.invalidation
                 .counters
                 .pending_drain_counts
                 .scroll_viewport_updates += 1;
         }
         self.nodes.set_scroll_metrics(id, metrics);
+        if previous != metrics {
+            // Scroll axes are exposed as accessibility semantics, even
+            // though the layout-facing dirty mask below shares its shape
+            // with a moved box.
+            self.invalidation.origin_only_blocked.insert(id);
+            self.invalidation.accessibility_cache.get_mut().remove(&id);
+            // The box's own result does not hold the area: it can come out
+            // of layout equal, and then marks nothing, while the area moved.
+            // While layout commits, that result is set aside, not gone.
+            if self
+                .nodes
+                .geometry_entry(id)
+                .is_some_and(|geometry| geometry.published.is_some())
+            {
+                self.mark_moved_by_layout(
+                    id,
+                    DirtyMask::INPUT | DirtyMask::RENDER | DirtyMask::ACCESSIBILITY,
+                    false,
+                );
+            }
+        }
         let current = self.nodes.scroll_offset(id);
         let clamped = self.clamp_scroll_offset(id, current);
         if current == clamped {
@@ -1383,13 +1396,89 @@ impl UiWorld {
             if self.nodes.layout_frame(id) == frame {
                 continue;
             }
-            self.invalidation.origin_only_blocked.insert(id);
-            let [x, y] = self.layout_origin(id).unwrap_or_default();
-            let [frame_x, frame_y] = self.frame_origin_of(self.record(id), frame);
-            self.nodes.set_layout_frame(id, frame);
-            self.nodes.set_local_origin(id, [x - frame_x, y - frame_y]);
-            self.nodes.note_node_space(id);
-            self.defer_scroll_content(id);
+            let origin = self.layout_origin(id).unwrap_or_default();
+            self.reframe_layout(id, frame, origin);
+        }
+    }
+
+    /// Measure `id`'s box from `frame`, where it stands at `origin` on the
+    /// page.
+    fn reframe_layout(&mut self, id: StableNodeId, frame: crate::LayoutFrame, [x, y]: [f32; 2]) {
+        self.invalidation.origin_only_blocked.insert(id);
+        let [frame_x, frame_y] = self.frame_origin_of(self.record(id), frame);
+        self.nodes.set_layout_frame(id, frame);
+        self.nodes.set_local_origin(id, [x - frame_x, y - frame_y]);
+        self.nodes.note_node_space(id);
+        self.defer_scroll_content(id);
+    }
+
+    /// The boxes of `root`'s subtree measured from a block above `root`,
+    /// each with that block and where it stands on the page, parents first.
+    /// Taken before `root` leaves its parent, for [`Self::reframe_boxes_left`].
+    pub(in crate::world) fn boxes_framed_above(
+        &self,
+        root: StableNodeId,
+    ) -> Vec<(StableNodeId, StableNodeId, [f32; 2])> {
+        let record = self.record(root);
+        if record.hierarchy.parent.is_none() {
+            // Nothing above it to be measured from.
+            return Vec::new();
+        }
+        let depth = record.depth;
+        let mut framed = Vec::new();
+        let mut open = vec![root];
+        while let Some(id) = open.pop() {
+            let record = self.record(id);
+            open.extend(record.hierarchy.children.iter().copied());
+            if let crate::LayoutFrame::Block(block) = self.nodes.layout_frame(id)
+                && self
+                    .nodes
+                    .get(block)
+                    .is_none_or(|block| block.depth < depth)
+            {
+                framed.push((id, block, self.layout_origin(id).unwrap_or_default()));
+            }
+        }
+        framed
+    }
+
+    /// `root` has another parent, or none: a box under it measured from a
+    /// block no longer above it is measured from the frame its styles give
+    /// it there. Layout rewrites the frame of a box it lays out, but not one
+    /// of a hidden box, and a frame that is not above its box can come to be
+    /// under it: the walk up the frames would then never end.
+    pub(in crate::world) fn reframe_boxes_left(
+        &mut self,
+        root: StableNodeId,
+        framed_above: Vec<(StableNodeId, StableNodeId, [f32; 2])>,
+    ) {
+        if framed_above.is_empty() {
+            return;
+        }
+        let above: NodeSet =
+            std::iter::successors(self.parent_id(root), |id| self.parent_id(*id)).collect();
+        for (id, block, origin) in framed_above {
+            if !above.contains(&block) {
+                self.reframe_layout(id, self.layout_frame_from_styles(id), origin);
+            }
+        }
+    }
+
+    /// Every box is measured from the page, its parent or a block above it
+    /// ([`Self::reframe_boxes_left`]).
+    #[cfg(debug_assertions)]
+    pub(super) fn audit_layout_frames(&self) {
+        if self.nodes.len() > FRAME_AUDIT_LIMIT {
+            return;
+        }
+        for id in self.nodes.keys() {
+            if let crate::LayoutFrame::Block(block) = self.nodes.layout_frame(id) {
+                assert!(
+                    std::iter::successors(self.parent_id(id), |id| self.parent_id(*id))
+                        .any(|above| above == block),
+                    "{id:?} is measured from {block:?}, which is not above it"
+                );
+            }
         }
     }
 
@@ -1758,3 +1847,7 @@ pub(super) fn patches_nothing(
 ) -> bool {
     layout.transforms.transform == transform && layout.transforms.relative_translation.is_none()
 }
+
+/// The largest world [`UiWorld::audit_layout_frames`] checks.
+#[cfg(debug_assertions)]
+const FRAME_AUDIT_LIMIT: usize = 512;

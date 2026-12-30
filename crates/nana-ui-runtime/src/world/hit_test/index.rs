@@ -805,12 +805,21 @@ impl HitIndex {
         }
     }
 
+    /// Put `entry` in `root`'s place under `parent`, or take `root` out.
+    /// `false` when `parent` is not there to hold it and the caller must
+    /// rebuild the document.
+    #[must_use]
     pub(super) fn replace(
         &mut self,
         root: StableNodeId,
         parent: Option<StableNodeId>,
         entry: Option<HitEntry>,
-    ) {
+    ) -> bool {
+        if let Some(entry) = &entry
+            && !self.withdraw_old_branches(root, parent, entry)
+        {
+            return false;
+        }
         let offset = self.child_shift(parent);
         // A paint/geometry patch normally preserves this root's sibling slot.
         // Do not remove, search or sort its unrelated siblings in that case.
@@ -826,14 +835,13 @@ impl HitIndex {
             self.raised.remove(&root);
             self.tips.remove(&root);
             let old = self.entries.remove(&root).unwrap();
-            self.remove_descendants(old.children, root);
             self.insert_tree(entry.unwrap(), parent, offset, old.sibling_slot);
             self.refresh_bounds(root);
-            return;
+            return true;
         }
         self.remove(root);
         let Some(entry) = entry else {
-            return;
+            return true;
         };
         {
             let id = entry.id;
@@ -862,6 +870,52 @@ impl HitIndex {
             }
         }
         self.reindex_children(parent);
+        true
+    }
+
+    /// Take out what `entry`'s tree replaces before any of it goes in: what
+    /// hangs under `root`, and the branch of every other node of the tree
+    /// that is still held elsewhere, where it hung before it was reparented.
+    /// Writing over such an entry alone would leave the ones under it that
+    /// the new tree does not hold, a hidden child or one that now hangs from
+    /// its clip parent, naming a parent that no longer lists them.
+    ///
+    /// `false` when `parent`, where the tree goes, was itself held in one of
+    /// those branches.
+    fn withdraw_old_branches(
+        &mut self,
+        root: StableNodeId,
+        parent: Option<StableNodeId>,
+        entry: &HitEntry,
+    ) -> bool {
+        if let Some(held) = self.entries.get_mut(&root) {
+            let children = std::mem::take(&mut held.children);
+            self.remove_descendants(children, root);
+        }
+        let mut open: Vec<&HitEntry> = entry.children.iter().collect();
+        while let Some(entry) = open.pop() {
+            open.extend(&entry.children);
+            if self.entries.contains_key(&entry.id) {
+                self.remove(entry.id);
+            }
+        }
+        parent.is_none_or(|parent| self.entries.contains_key(&parent))
+    }
+
+    /// Every entry is listed by the parent it names, in the slot it names.
+    #[cfg(debug_assertions)]
+    pub(super) fn audit_links(&self, site: &str) {
+        for (id, node) in &self.entries {
+            let listed = match node.parent {
+                Some(parent) => self.entries.get(&parent).map(|parent| &parent.children),
+                None => Some(&self.roots),
+            };
+            assert!(
+                listed.is_some_and(|children| children.get(node.sibling_slot) == Some(&Some(*id))),
+                "{site}: {id:?} is held under {:?}, which does not list it",
+                node.parent
+            );
+        }
     }
 }
 

@@ -1169,3 +1169,79 @@ fn a_scroll_views_own_text_is_still_painted_under_its_bars() {
     };
     assert_eq!(content.as_str(), "Scrolled");
 }
+
+/// The scrolled range is the only thing about the view that changes when its
+/// content grows inside a box of a fixed size. What reads the range has to
+/// hear of it, though the view's own layout comes out equal.
+#[test]
+fn a_range_that_grows_back_reaches_the_bands_and_the_scroll_axis() {
+    use nana_ui_core::{DisplaySpec, LayoutStyle, OverflowSpec, ScrollEdgeFade};
+    use nana_ui_runtime::{MutationQueue, NodeKind, NodeStyle};
+    use std::sync::Arc;
+
+    let id = |value| StableNodeId::new(value).unwrap();
+    let document = DocumentId::new(1).unwrap();
+    let (view, grows, tall) = (id(2), id(3), id(4));
+    let style = |height: f32, edit: &dyn Fn(&mut LayoutStyle)| {
+        let mut layout = LayoutStyle {
+            width: Some(LengthSpec::Px(40.0)),
+            height: Some(LengthSpec::Px(height)),
+            flex_shrink: Some(0.0),
+            ..LayoutStyle::default()
+        };
+        edit(&mut layout);
+        NodeStyle {
+            layout: Arc::new(layout),
+            ..NodeStyle::default()
+        }
+    };
+    let mut runtime = RuntimeDocument::new(document);
+    runtime.set_accessibility_enabled(true);
+    let mut commit = |edit: &dyn Fn(&mut MutationQueue)| {
+        let mut queue = MutationQueue::new();
+        edit(&mut queue);
+        runtime.context_mut().commit_mutations(queue).unwrap();
+        let update = runtime
+            .flush_with(|context, work| {
+                if !work.layout_frontier_seeds.is_empty() {
+                    context.layout_document(document, LayoutViewport::new(400.0, 300.0))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let groups = runtime.scene().opacity_groups(grows);
+        let fade = groups[0].edge_fade.expect("the group fades its edges");
+        let axis = update
+            .accessibility
+            .updated
+            .iter()
+            .find(|node| node.id == view)
+            .map(|node| node.scroll_y.map(|axis| axis.maximum));
+        ([fade.top, fade.bottom], axis)
+    };
+    commit(&|queue| {
+        queue.create(id(1), document, NodeKind::Document);
+        for (node, parent) in [(view, id(1)), (grows, view), (tall, view)] {
+            queue.create(node, document, NodeKind::Element { tag: "div".into() });
+            queue.insert(parent, node, None);
+        }
+        queue.set_style(
+            view,
+            style(25.0, &|layout| {
+                layout.overflow_y = OverflowSpec::Scroll;
+                layout.paint.scroll_edge_fade = Some(ScrollEdgeFade::new(8.0, 8.0));
+            }),
+        );
+        queue.set_style(grows, style(10.0, &|_| {}));
+        queue.set_style(tall, style(70.0, &|_| {}));
+    });
+    let hidden = commit(&|queue| {
+        queue.set_style(
+            tall,
+            style(70.0, &|layout| layout.display = Some(DisplaySpec::None)),
+        );
+    });
+    assert_eq!(hidden, ([0.0, 0.0], Some(None)), "nothing left to scroll");
+    let grown = commit(&|queue| queue.set_style(grows, style(60.0, &|_| {})));
+    assert_eq!(grown, ([0.0, 8.0], Some(Some(35.0))));
+}

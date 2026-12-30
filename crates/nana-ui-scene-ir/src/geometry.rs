@@ -674,5 +674,40 @@ fn sticky_axis(
     let max = containing + containing_extent
         - size
         - margin_end.min(containing + containing_extent - origin - size);
-    used.clamp(min, max) - origin
+    // Written out for a box that fills its block: rounding can leave `max` an
+    // ulp below `min`, which `clamp` panics on. It stays at the start.
+    used.min(max).max(min) - origin
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sticky_axis;
+
+    /// The far end of the range is summed another way than the near one, so
+    /// for a box that fills its block it can round to just before it.
+    #[test]
+    fn a_sticky_box_that_fills_its_block_stays_at_its_start() {
+        let start = -14.400_001_f32;
+        let mut crossed = 0;
+        for step in 1..2000 {
+            let size = step as f32 * 0.1;
+            crossed += usize::from(start + size - size < start);
+            let moved = sticky_axis(
+                start,
+                size,
+                0.0,
+                0.0,
+                300.0,
+                start,
+                size,
+                0.0,
+                0.0,
+                Some(0.0),
+                None,
+                false,
+            );
+            assert!(moved.abs() < 1e-3, "{size}: moved by {moved}");
+        }
+        assert!(crossed > 0, "no size rounds the range inside out");
+    }
 }

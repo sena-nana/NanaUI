@@ -267,7 +267,10 @@ impl UiWorld {
             self.note_layout_source_change();
         }
         #[cfg(debug_assertions)]
-        self.audit_hit_eligibility("commit");
+        {
+            self.audit_layout_frames();
+            self.audit_hit_eligibility("commit");
+        }
         #[cfg(any(test, feature = "layout-verify"))]
         self.nodes.check_node_spaces();
         Ok(report)

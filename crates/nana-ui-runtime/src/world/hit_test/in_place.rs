@@ -617,6 +617,7 @@ impl UiWorld {
         let Some(roots) = self.minimal_hit_patch_roots(document, &rest) else {
             return false;
         };
+        self.withdraw_moved_hit_entries(document, &rest, &roots);
         for root in roots {
             if !self.patch_hit_subtree(document, root) {
                 return false;

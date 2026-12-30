@@ -47,6 +47,39 @@ impl UiWorld {
         patched
     }
 
+    /// Take out the entries of `dirty` still held under the parent they had
+    /// before they moved into the branch of one of `roots`. Rebuilding that
+    /// branch replaces what hangs in it, and it need not hold the moved one
+    /// at all: a hidden root holds nothing.
+    pub(in crate::world) fn withdraw_moved_hit_entries(
+        &mut self,
+        document: DocumentId,
+        dirty: &[StableNodeId],
+        roots: &[StableNodeId],
+    ) {
+        let Some(index) = self.hit_index.hit_test_index.get(&document) else {
+            return;
+        };
+        // Escaped boxes and viewport roots hang elsewhere than under their
+        // parent; patching the branch looks for those itself.
+        let moved: Vec<_> =
+            dirty
+                .iter()
+                .copied()
+                .filter(|id| {
+                    index.entries.get(id).is_some_and(|held| {
+                        held.parent.is_some() && held.parent != self.parent_id(*id)
+                    }) && !index.escaped.contains(id)
+                        && roots.binary_search(id).is_err()
+                })
+                .collect();
+        if let Some(index) = self.hit_index.hit_test_index.get_mut(&document) {
+            for id in moved {
+                index.remove(id);
+            }
+        }
+    }
+
     /// Remove the entries of `root`'s branch that hang from a clip parent.
     fn withdraw_escaped_entries_under(&mut self, document: DocumentId, root: StableNodeId) {
         let Some(index) = self.hit_index.hit_test_index.get(&document) else {
@@ -113,7 +146,9 @@ impl UiWorld {
                 .hit_test_index
                 .get_mut(&document)
                 .expect("existing index");
-            index.replace(root, None, entry);
+            if !index.replace(root, None, entry) {
+                return None;
+            }
             if viewport_root {
                 index.viewport_roots.insert(root);
             } else {
@@ -157,7 +192,9 @@ impl UiWorld {
             sort_hit_children(&mut entry);
             self.note_hit_nodes_built(std::slice::from_ref(&entry));
             let forest = self.hit_index.hit_test_index.get_mut(&document)?;
-            forest.replace(root, None, Some(entry));
+            if !forest.replace(root, None, Some(entry)) {
+                return None;
+            }
             return Some(deferred);
         };
 
@@ -188,9 +225,7 @@ impl UiWorld {
             .get(&document)
             .and_then(|forest| forest.live_child_seed(parent, scroll, None))
         else {
-            // Parent is absent from the index. That is correct only when the
-            // parent omits its layout subtree; otherwise the index is stale.
-            return (!self.node_has_hit_box(parent)).then(Vec::new);
+            return self.withdraw_unheld_branch(document, root, parent);
         };
         let siblings = &self.record(parent).hierarchy.children;
         let position = self
@@ -220,8 +255,30 @@ impl UiWorld {
             self.note_hit_nodes_built(std::slice::from_ref(entry));
         }
         let forest = self.hit_index.hit_test_index.get_mut(&document)?;
-        forest.replace(root, Some(parent), entry);
+        if !forest.replace(root, Some(parent), entry) {
+            return None;
+        }
         Some(deferred)
+    }
+
+    /// `root` hangs from `parent`, which the index does not hold. Where
+    /// `parent` omits its layout subtree that is right, and `root` leaves the
+    /// index with it: it can still be held where it hung before it moved
+    /// there. Otherwise the index is stale and the document is rebuilt.
+    fn withdraw_unheld_branch(
+        &mut self,
+        document: DocumentId,
+        root: StableNodeId,
+        parent: StableNodeId,
+    ) -> Option<Vec<StableNodeId>> {
+        if self.node_has_hit_box(parent) {
+            return None;
+        }
+        self.hit_index
+            .hit_test_index
+            .get_mut(&document)?
+            .remove(root);
+        Some(Vec::new())
     }
 
     /// Patch an escaped box's branch where it hangs: under its clip parent
@@ -240,7 +297,7 @@ impl UiWorld {
             .get(&document)
             .and_then(|forest| forest.live_child_seed(anchor, scroll, None))
         else {
-            return (!self.node_has_hit_box(anchor)).then(Vec::new);
+            return self.withdraw_unheld_branch(document, root, anchor);
         };
         let (transform, _) = self.clip_bridge_transform_from(
             root,
@@ -268,7 +325,9 @@ impl UiWorld {
             self.note_hit_nodes_built(std::slice::from_ref(entry));
         }
         let forest = self.hit_index.hit_test_index.get_mut(&document)?;
-        forest.replace(root, Some(anchor), entry);
+        if !forest.replace(root, Some(anchor), entry) {
+            return None;
+        }
         Some(deferred)
     }
 }

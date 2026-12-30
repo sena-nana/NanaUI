@@ -284,8 +284,10 @@ impl UiWorld {
         // parent in the typed frontier so the retained layout cannot preserve
         // the old child placement.
         self.record_child_list_invalidation(parent);
+        let framed_above = self.boxes_framed_above(id);
         self.remove_child(parent, id);
         self.hierarchy_mut(id).parent = None;
+        self.reframe_boxes_left(id, framed_above);
         self.set_subtree_depth(id, 1);
         self.mark_ancestors(
             parent,

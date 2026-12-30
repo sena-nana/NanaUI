@@ -161,6 +161,7 @@ impl UiWorld {
             return;
         }
         for (&document, index) in &self.hit_index.hit_test_index {
+            index.audit_links(site);
             for (&id, indexed) in &index.entries {
                 let entry = &indexed.entry;
                 if !entry.hittable && entry.menu.is_none() {
