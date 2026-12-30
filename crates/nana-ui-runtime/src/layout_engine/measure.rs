@@ -774,7 +774,7 @@ fn block_extent_unread(id: StableNodeId, node: &PassInput, world: &UiWorld) -> b
 ///
 /// One level of the measure recursion, on a stack that cannot run out (see
 /// `recursion`).
-fn child_margin_of(
+pub(super) fn child_margin_of(
     child: StableNodeId,
     child_edge_base: f32,
     child_font_px: f32,
@@ -1023,7 +1023,7 @@ enum FrameOutcome<'s> {
 /// `intrinsic_size_at_main` query), running cleanly on an explicit heap work-stack
 /// rather than unbounded OS call-stack recursion.
 #[allow(clippy::too_many_arguments)]
-fn measure_node<'w, 's>(
+pub(super) fn measure_node<'w, 's>(
     id: StableNodeId,
     forced: Option<Arc<nana_ui_core::LayoutStyle>>,
     available: Size,

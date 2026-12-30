@@ -586,6 +586,7 @@ impl AppContext {
         let diagnostics_clock =
             started.or_else(|| nana_diagnostics::metrics_enabled().then(Instant::now));
         let prev_media_env = self.world.media_env();
+        self.dismiss_menus_on_resize(document, viewport)?;
         self.world.set_document_viewport(document, viewport);
         if self.world.media_env() != prev_media_env {
             self.notify_media_env_signals();
@@ -1098,6 +1099,7 @@ impl AppContext {
                 .get::<super::hooks::MenuBarOps>()
                 .and_then(|ops| (ops.menu_aim_deadline)(self)),
         );
+        merge(self.submenu_aim_deadline());
         merge(self.wheel_scroll_deadline());
         merge(self.menu_wheel_glide_deadline());
         merge(self.touch_scroll_deadline());

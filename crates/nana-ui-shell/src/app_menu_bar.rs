@@ -6,7 +6,7 @@
 //! title switches to it. Submenus open to the side of their row and flip to
 //! the other side when the window is too narrow; a submenu stays open while
 //! the pointer heads for it across its parent's other rows, until the pointer
-//! rests there (see `crate::submenu_aim`). A press-drag from
+//! rests there (see `nana_ui_runtime`'s `submenu_aim`). A press-drag from
 //! a title onto an item chooses it on release. Alt pressed and released alone
 //! or F10 give the bar the keyboard: the arrows walk the titles and the rows,
 //! Enter chooses, Escape closes one level at a time.
@@ -34,6 +34,7 @@ use nana_ui_runtime::__framework::hooks::{
 use nana_ui_runtime::__framework::popover::{
     MENU_MIN_WIDTH, apply_menu_surface_recipe, menu_surface_style_in,
 };
+use nana_ui_runtime::__framework::submenu_aim::SubmenuAim;
 use nana_ui_runtime::__framework::text_width::estimated_text_width;
 use nana_ui_runtime::__framework::theme_intent;
 use nana_ui_runtime::__framework::view_components::project_common;
@@ -51,7 +52,6 @@ use nana_ui_runtime::{
 
 use crate::menu_bar::aim::MenuBarAim;
 use crate::menu_bar::keys::MenuBarKeys;
-use crate::menu_bar::submenu_aim::SubmenuAim;
 
 const CHECK: &str = "✓";
 const SUBMENU: &str = "›";
@@ -1655,7 +1655,7 @@ mod tests {
             ["File", "Recent"],
             "not rested long enough"
         );
-        bar.settle_aim(ms(16) + crate::menu_bar::submenu_aim::AIM_GRACE);
+        bar.settle_aim(ms(16) + nana_ui_runtime::__framework::submenu_aim::AIM_GRACE);
         assert_eq!(bar.open_titles(), ["File"]);
         assert_eq!(bar.highlighted(), Some("Quit"), "the row it rested on");
 

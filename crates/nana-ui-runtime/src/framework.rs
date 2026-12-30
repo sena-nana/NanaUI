@@ -17,6 +17,7 @@ mod lifecycle;
 mod modal;
 mod registry;
 mod roving_focus;
+pub(crate) mod submenu;
 pub(crate) use hooks::ErasedInlineElision;
 #[allow(unused_imports)]
 pub use hooks::{
@@ -3513,7 +3514,7 @@ impl AppContext {
         Ok(activated)
     }
 
-    fn owning_menu_id(&self, item: StableNodeId) -> Option<StableNodeId> {
+    pub(crate) fn owning_menu_id(&self, item: StableNodeId) -> Option<StableNodeId> {
         let mut current = self.world.parent_id(item);
         while let Some(id) = current {
             if self.view_entity::<ActionMenu>(id).is_some()
@@ -3529,10 +3530,12 @@ impl AppContext {
 
     /// Picking a command dismisses the menu that offered it, so the caller does
     /// not have to mirror the open state just to close it again.
+    /// A submenu takes the menus it hangs from along.
     fn close_owning_menu(&mut self, item: StableNodeId) -> Result<(), FrameworkError> {
         let Some(id) = self.owning_menu_id(item) else {
             return Ok(());
         };
+        let nested = self.is_submenu(id);
         if let Some(entity) = self.view_entity::<ActionMenu>(id) {
             if self.read(entity, |menu| menu.popover.open)? {
                 self.toggle_action_menu(entity)?;
@@ -3543,6 +3546,9 @@ impl AppContext {
             }
         } else if let Some(entity) = self.view_entity::<crate::AnchoredActionMenu>(id) {
             self.dismiss_anchored_menu(entity)?;
+        }
+        if nested {
+            self.close_owning_menu(id)?;
         }
         Ok(())
     }

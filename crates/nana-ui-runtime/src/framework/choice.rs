@@ -584,13 +584,24 @@ impl AppContext {
             }
             super::hooks::OverlayDismissPolicy::Any => |_| true,
         };
-        let ids = self.store.views.keys().copied().collect::<Vec<_>>();
+        let mut ids = self.store.views.keys().copied().collect::<Vec<_>>();
+        // Escape goes back one level: a menu waits while a submenu is open
+        // from it.
+        if policy == super::hooks::OverlayDismissPolicy::OnEscape {
+            let holders = self.menus_with_open_submenus();
+            ids.retain(|id| !holders.contains(id));
+        }
         let mut dismissed = false;
         for id in ids {
             if root.is_some_and(|root| !self.overlay_descendant(root, id)) {
                 continue;
             }
-            if inside.is_some_and(|node| self.world.is_descendant_or_self(node, id)) {
+            // A press on the menu a submenu hangs from is no press outside
+            // it: the row it lands on decides.
+            if inside.is_some_and(|node| {
+                self.world.is_descendant_or_self(node, id)
+                    || (self.is_submenu(id) && self.owner_menu_holds(id, node))
+            }) {
                 continue;
             }
             if let Some(entity) = self.view_entity::<Popover>(id) {
@@ -730,6 +741,9 @@ impl AppContext {
         if self.world.hanging_surface_contains(entity.id, x, y) {
             return Ok(false);
         }
+        if self.is_submenu(entity.stable_id()) {
+            return self.press_submenu(entity.stable_id());
+        }
         self.toggle_action_menu(entity)
     }
 
@@ -815,7 +829,8 @@ impl AppContext {
                 self.enter_hover_card(entity.id, self.component_lifecycle.now)?;
             }
         }
-        self.return_focus_to_popover_trigger(entity.stable_id(), open)
+        self.return_focus_to_popover_trigger(entity.stable_id(), open)?;
+        self.settle_submenus_of(entity.stable_id(), open)
     }
 
     pub(crate) fn settle_action_menu(
@@ -823,7 +838,8 @@ impl AppContext {
         entity: Entity<ActionMenu>,
     ) -> Result<(), FrameworkError> {
         let open = self.read(entity, |menu| menu.popover.open)?;
-        self.return_focus_to_popover_trigger(entity.stable_id(), open)
+        self.return_focus_to_popover_trigger(entity.stable_id(), open)?;
+        self.settle_submenus_of(entity.stable_id(), open)
     }
 
     pub fn toggle_action_menu(
@@ -1032,9 +1048,33 @@ impl AppContext {
         None
     }
 
+    /// [`Self::open_action_menu_of`] the menu `node` is in, which for the
+    /// row of a submenu is the menu around it.
+    fn open_menu_with_row(&self, node: StableNodeId) -> Option<Entity<ActionMenu>> {
+        let from = if self.is_submenu(node) {
+            self.world.parent_id(node)?
+        } else {
+            node
+        };
+        self.open_action_menu_of(from)
+    }
+
+    /// Whether `node` is inside a submenu, not merely its row.
+    fn in_submenu(&self, node: StableNodeId) -> bool {
+        let mut current = self.world.parent_id(node);
+        while let Some(id) = current {
+            if self.view_is::<ActionMenu>(id) {
+                return self.is_submenu(id);
+            }
+            current = self.world.parent_id(id);
+        }
+        false
+    }
+
     /// `menu`'s items in order, looking through the containers its children
     /// build (the column of an `each`, the branch of a `when`) but not into
-    /// another menu, popover, or the content that draws its trigger.
+    /// another menu, popover, or the content that draws its trigger. The row
+    /// of an [`ActionMenu::submenu`] is one of them; its own items are not.
     pub fn action_menu_items(&self, menu: Entity<ActionMenu>) -> Vec<StableNodeId> {
         let trigger = self
             .store
@@ -1052,7 +1092,7 @@ impl AppContext {
             if Some(id) == trigger {
                 continue;
             }
-            if self.view_is::<ActionMenuItem>(id) {
+            if self.view_is::<ActionMenuItem>(id) || self.is_submenu(id) {
                 items.push(id);
             } else if !self.view_is::<ActionMenu>(id)
                 && !self.view_is::<Popover>(id)
@@ -1073,12 +1113,12 @@ impl AppContext {
         self.action_menu_items(menu)
             .into_iter()
             .filter(|&item| {
-                let enabled = self
-                    .store
-                    .views
-                    .get(&item)
-                    .and_then(|view| view.downcast_ref::<ActionMenuItem>())
-                    .is_some_and(|item| !item.disabled);
+                let enabled = self.store.views.get(&item).is_some_and(|view| {
+                    view.downcast_ref::<ActionMenuItem>()
+                        .map(|item| item.disabled)
+                        .or_else(|| view.downcast_ref::<ActionMenu>().map(|menu| menu.disabled))
+                        .is_some_and(|disabled| !disabled)
+                });
                 let mut shown = true;
                 let mut current = Some(item);
                 while let Some(id) = current
@@ -1113,7 +1153,7 @@ impl AppContext {
         let Some(focused) = self.world.focused(document) else {
             return Ok(false);
         };
-        let Some(menu) = self.open_action_menu_of(focused) else {
+        let Some(menu) = self.open_menu_with_row(focused) else {
             return Ok(false);
         };
         let items = self.reachable_action_menu_items(menu);
@@ -1125,6 +1165,7 @@ impl AppContext {
             return Ok(false);
         };
         if let Some(next) = crate::wrap_step::wrap_step(items.len(), current, step, |_| true) {
+            self.close_sibling_submenus(items[next])?;
             self.focus_menu_stop(document, items[next])?;
         }
         Ok(true)
@@ -1155,8 +1196,11 @@ impl AppContext {
             return Ok(false);
         }
         let focused = self.world.focused(document);
-        // A field in the menu keeps its own arrows and Home / End.
-        if self.world.focused_text_input(document).is_some() {
+        // A field in the menu keeps its own arrows and Home / End, and an
+        // open submenu walks its own items.
+        if self.world.focused_text_input(document).is_some()
+            || focused.is_some_and(|focused| self.in_submenu(focused))
+        {
             return Ok(false);
         }
         // Every focusable thing in it, not only the Tab stops: rows that
@@ -1175,6 +1219,7 @@ impl AppContext {
                     && !self.world.motion_blocks_input(*stop)
                     && self.world.is_overlay_reachable(*stop)
                     && self.overlay_descendant(overlay.root, *stop)
+                    && !self.in_submenu(*stop)
             })
             .collect();
         if stops.is_empty() {
@@ -1185,12 +1230,13 @@ impl AppContext {
             return Ok(false);
         };
         if let Some(next) = crate::wrap_step::wrap_step(stops.len(), current, step, |_| true) {
+            self.close_sibling_submenus(stops[next])?;
             self.focus_menu_stop(document, stops[next])?;
         }
         Ok(true)
     }
 
-    fn focus_menu_stop(
+    pub(crate) fn focus_menu_stop(
         &mut self,
         document: DocumentId,
         target: StableNodeId,
@@ -1213,7 +1259,7 @@ impl AppContext {
             .iter()
             .filter(|(_, node)| despawned.contains(node))
             .filter_map(|(&document, &node)| {
-                let menu = self.open_action_menu_of(node)?;
+                let menu = self.open_menu_with_row(node)?;
                 if despawned.contains(&menu.stable_id()) {
                     return None;
                 }

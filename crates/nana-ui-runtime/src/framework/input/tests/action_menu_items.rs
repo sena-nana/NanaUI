@@ -251,7 +251,7 @@ fn rows_inserted_and_removed_while_open_keep_focus_and_keys_on_real_commands() {
     assert!(!f.is_open());
 }
 
-fn pointer_gesture(phase: PointerPhase, x: f32, y: f32) -> Gesture {
+pub(super) fn pointer_gesture(phase: PointerPhase, x: f32, y: f32) -> Gesture {
     pointer_fixture! {
         phase,
         pointer_id: 1,
@@ -273,7 +273,7 @@ fn pointer_gesture(phase: PointerPhase, x: f32, y: f32) -> Gesture {
     }
 }
 
-fn wheel_gesture(x: f32, y: f32, delta_y: f32) -> Gesture {
+pub(super) fn wheel_gesture(x: f32, y: f32, delta_y: f32) -> Gesture {
     wheel_fixture! {
         x,
         y,

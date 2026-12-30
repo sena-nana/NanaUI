@@ -2575,9 +2575,11 @@ fn apply_triggered_overlay(
     overlay: crate::TriggeredMenuOverlay,
 ) {
     layout.position = PositionSpec::Fixed;
-    layout.width = Some(LengthSpec::Px(
-        (overlay.width - overlay.padding * 2.0).max(0.0),
-    ));
+    layout.width = Some(if overlay.fit_content {
+        LengthSpec::MaxContent
+    } else {
+        LengthSpec::Px((overlay.width - overlay.padding * 2.0).max(0.0))
+    });
     layout
         .z_index
         .get_or_insert(crate::popover::MENU_OVERLAY_Z_INDEX);

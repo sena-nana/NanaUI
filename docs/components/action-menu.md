@@ -109,9 +109,50 @@ action_menu("预设").children((
 
 `.keep_open(true)` 的条目激活后菜单不关，用在连着勾几项、或在原位换成下一层条目时。
 
+## 子菜单
+
+`ActionMenu::submenu(icon, label)` 是一行会在旁边展开的菜单：把它和条目一起放进 `ActionMenu` 或 `AnchoredActionMenu`，它的子节点就是下一层的条目，可以一层套一层。
+
+:::api
+
+```rust view
+use nana_ui::runtime::view;
+use nana_ui::runtime::{ActionMenu, ActionMenuItem};
+
+view! {
+    <Widget of={ActionMenu::new().trigger("编辑")}>
+        <Widget of={ActionMenuItem::new("复制")} />
+        <Widget of={ActionMenu::submenu(None, "移动到")}>
+            <Widget of={ActionMenuItem::new("收件箱")} />
+            <Widget of={ActionMenuItem::new("归档")} />
+        </Widget>
+    </Widget>
+}
+```
+
+```rust rust
+use nana_ui::runtime::view::widget;
+use nana_ui::runtime::{ActionMenu, ActionMenuItem};
+
+widget(ActionMenu::new().trigger("编辑")).children((
+    widget(ActionMenuItem::new("复制")),
+    widget(ActionMenu::submenu(None, "移动到")).children((
+        widget(ActionMenuItem::new("收件箱")),
+        widget(ActionMenuItem::new("归档")),
+    )),
+))
+```
+
+:::
+
+- 这一行照条目的样子画，行末带一个箭头，展开时保持悬停底色。下一层的第一条和它对齐，右边放不下时翻到左边，宽度随内容。
+- 指针停在这一行就展开，移到同一个菜单的另一行就收起。斜着往展开的那一层移动时，路过的行先不接管；停在半路超过 300 毫秒，指针下的那一行才接管。点这一行只展开，不会收起。
+- 焦点在这一行时，右方向键、Enter、空格展开并把焦点放到第一条；在下一层里，左方向键和 Escape 只收起这一层，焦点回到这一行。
+- 在任何一层选了条目，所有层一起收起。`.disabled(true)` 的子菜单不展开，方向键跳过它。
+
 ## 位置
 
-`.placement` 和 `.width` 传给内部的 popover。
+`.placement` 和 `.width` 传给内部的 popover。`.fit_content(true)` 让菜单和最宽的一条一样宽（图标、标签、行末补充和勾选列都算上），不小于菜单的最小宽度，不超过窗口，这时 `.width` 不起作用；子菜单默认就是这样。
 
 菜单表面和 popover 一样钉在触发器显示出来的位置上，靠近视口边缘时翻面再收进去；条目过多超出可用视口时取空间更大的一侧并限高，由框架持有的内部纵向滚动区承接，方向键与 Home/End 会自动把焦点项滚入视野，滚轮触底也不穿透背景页面，切子菜单整批换项回顶而原位开关保持位置。
 
@@ -133,6 +174,8 @@ action_menu("预设").children((
 | 视图上的 `.trigger(view)` | — | 和 popover 一样，只做显示，里面不要放可按的控件 |
 | `.placement` | — | 传给内部的 popover |
 | `.width` | — | 传给内部的 popover |
+| `.fit_content` | `bool` | 传给内部的 popover：宽度随最宽的条目，默认关 |
+| `ActionMenu::submenu(icon, label)` | — | 放在另一个菜单里、在旁边展开的一层 |
 | `.trigger_style` | `NodeStyle` | 传给内部的 popover：盖在触发器原有样式上，只替换写了的字段，见 [Popover](/components/popover#触发器) |
 | `.trigger_icon_size` | `f32` | 传给内部的 popover：图标触发器的字形边长，触发器的盒子不变 |
 | `.overlay_mount` | `OverlayMount` | 传给内部的 popover，选择浮层视觉挂载范围 |

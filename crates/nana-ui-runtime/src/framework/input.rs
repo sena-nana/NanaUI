@@ -1525,6 +1525,7 @@ impl AppContext {
                 *id != source && other.document == document && other.focused && !other.disconnected
             });
             if !other_focused {
+                self.dismiss_menus_on_blur(document)?;
                 self.dispatch_composition(document, &CompositionInput::End)?;
                 if let Some(state) = self.input.source(source) {
                     state.composition_cancelled = true;

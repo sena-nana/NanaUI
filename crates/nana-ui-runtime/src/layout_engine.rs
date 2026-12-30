@@ -29,6 +29,7 @@ pub(crate) fn dynamic_line_max_states() -> usize {
 }
 mod flow;
 use flow::*;
+mod content_width;
 mod measure;
 use measure::*;
 pub(crate) use measure::{

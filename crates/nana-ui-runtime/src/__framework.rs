@@ -52,6 +52,10 @@ pub mod table_interaction {
     pub use crate::table_interaction::*;
 }
 
+pub mod submenu_aim {
+    pub use crate::submenu_aim::{AIM_GRACE, SubmenuAim};
+}
+
 pub mod popover {
     pub use crate::popover::{
         ACTION_MENU_WIDTH, AnchorOverflow, MENU_MIN_WIDTH, MenuSurfaceGeometry, MenuSurfaceVisual,

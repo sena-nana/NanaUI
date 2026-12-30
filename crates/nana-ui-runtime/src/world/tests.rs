@@ -7832,6 +7832,8 @@ pub(super) fn open_menu_overlay_visual() -> crate::MenuSurfaceVisual {
             trigger_label_gap: None,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             hover_bridge: true,
+            fit_content: false,
+            submenu: false,
             bare_surface: false,
         }),
         query: None,

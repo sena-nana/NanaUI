@@ -4025,6 +4025,21 @@ pub(super) fn place_positioned_child(
     };
     let measured_width = if stretch_width || child_style.shrinks_to_fit_inline() {
         room
+    } else if child_style.width == Some(LengthSpec::MaxContent) {
+        // What fills a box as wide as its content has no width to fill yet:
+        // the box takes what its widest child needs, within the block.
+        super::content_width::needed_width(
+            child,
+            base,
+            None,
+            viewport,
+            child_font_px,
+            nodes,
+            intrinsic,
+            scope,
+        )?
+        .ceil()
+        .min(base.width)
     } else {
         base.width
     };
@@ -5028,8 +5043,6 @@ fn place_triggered_menu_items(
     scope: Option<&ScopeContext<'_>>,
 ) -> Result<(), UiWorldError> {
     nodes.menu_triggers.insert(id, trigger);
-    let inner_width = (overlay.width - overlay.padding * 2.0).max(0.0);
-    let available = Size::new(inner_width, viewport.height);
     let raw_inset = if overlay.viewport_inset.is_finite() {
         overlay.viewport_inset.max(0.0)
     } else {
@@ -5051,6 +5064,38 @@ fn place_triggered_menu_items(
         .world
         .project_placement_bounds(id, trigger)
         .unwrap_or(trigger);
+    // A submenu's first item, not its surface's edge, lines up with its row.
+    let trigger = if overlay.submenu {
+        LayoutBox {
+            y: trigger.y - overlay.padding,
+            height: trigger.height + overlay.padding * 2.0,
+            ..trigger
+        }
+    } else {
+        trigger
+    };
+    let mut overlay = overlay;
+    if overlay.fit_content {
+        let room = Size::new(viewport_box.width, viewport.height);
+        let mut widest = 0.0_f32;
+        for child in items.iter().copied() {
+            widest = widest.max(super::content_width::needed_width(
+                child,
+                room,
+                None,
+                viewport,
+                parent_font_px,
+                nodes,
+                intrinsic,
+                scope,
+            )?);
+        }
+        overlay.width = (widest.ceil() + overlay.padding * 2.0)
+            .max(crate::popover::MENU_MIN_WIDTH)
+            .min(viewport_box.width);
+    }
+    let inner_width = (overlay.width - overlay.padding * 2.0).max(0.0);
+    let available = Size::new(inner_width, viewport.height);
 
     if items.len() == 1
         && nodes

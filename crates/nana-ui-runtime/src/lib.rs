@@ -78,6 +78,7 @@ mod presentation;
 mod profiler;
 mod query;
 mod responsive;
+mod submenu_aim;
 #[cfg(feature = "icu")]
 pub use i18n::IcuFormatter;
 pub use i18n::{
@@ -234,7 +235,8 @@ pub use layout_result::{
 pub use media_time::{MediaPacing, MediaSampleRequest, MediaTimeMapping};
 pub use menus::{
     ActionMenuItem, ActionMenuItemGeometry, ActionMenuItemVisual, AnchoredActionMenu,
-    AnchoredMenuDismissed, ContextMenu, ContextMenuEvent, ContextMenuItem, resolve_anchored_origin,
+    AnchoredMenuDismissed, ContextMenu, ContextMenuEvent, ContextMenuItem, MenuDismissOn,
+    resolve_anchored_origin,
 };
 pub use modifier_hold::{
     ModifierHoldConfig, ModifierHoldState, ModifierHoldTracker, ModifierHoldTransition, ModifierKey,

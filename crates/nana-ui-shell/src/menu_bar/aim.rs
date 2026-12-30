@@ -1,6 +1,7 @@
 //! The timer behind an in-app menu bar's submenu aim: a pointer that rests
 //! inside the triangle on its way to a submenu hands the highlight to the row
-//! under it once the grace period runs out. See [`crate::menu_bar::submenu_aim`].
+//! under it once the grace period runs out. See
+//! [`nana_ui_runtime::__framework::submenu_aim`].
 
 use std::time::Duration;
 

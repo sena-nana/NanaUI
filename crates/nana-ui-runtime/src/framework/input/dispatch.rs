@@ -756,6 +756,9 @@ impl AppContext {
             *y,
         )?;
         *landed = overlay.target;
+        // A menu keeps the wheel from the page behind it; one that goes with
+        // a scroll closes instead of holding it still.
+        self.dismiss_menus_on_scroll(document, overlay.target)?;
         if let Some(target) = overlay.target
             && let Some(hooks) = self.pointer_hooks(target)
             && let Some(pointer) = self.node_pointer(

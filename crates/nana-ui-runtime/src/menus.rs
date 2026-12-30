@@ -323,8 +323,41 @@ pub struct AnchoredActionMenu {
     pub placement: AnchoredMenuPlacement,
     pub width: f32,
     pub height: f32,
+    /// Size the menu to its widest row instead of [`Self::width`]. See
+    /// [`Self::fit_content`](fn@Self::fit_content).
+    pub fit_content: bool,
+    /// What closes the menu besides a press outside it, Escape and a
+    /// choice. See [`Self::dismiss_on`](fn@Self::dismiss_on).
+    pub dismiss_on: MenuDismissOn,
     pub overlay_mount: nana_ui_core::OverlayMount,
     pub style: NodeStyle,
+}
+
+/// What puts an open pointer menu away because its anchor no longer points
+/// at what it was opened on. Nothing does by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct MenuDismissOn {
+    /// Something scrolled that is not in the menu.
+    pub scroll: bool,
+    /// The window changed its logical size.
+    pub resize: bool,
+    /// The window lost the keyboard focus.
+    pub blur: bool,
+}
+
+impl MenuDismissOn {
+    pub const NONE: Self = Self {
+        scroll: false,
+        resize: false,
+        blur: false,
+    };
+    /// As desktop context menus go: scrolling, resizing and leaving the
+    /// window all close it.
+    pub const ALL: Self = Self {
+        scroll: true,
+        resize: true,
+        blur: true,
+    };
 }
 
 impl AnchoredActionMenu {
@@ -344,6 +377,8 @@ impl AnchoredActionMenu {
             placement: AnchoredMenuPlacement::BottomStart,
             width: MENU_WIDTH,
             height: 0.0,
+            fit_content: false,
+            dismiss_on: MenuDismissOn::NONE,
             overlay_mount: nana_ui_core::OverlayMount::NearestModal,
             style: menu_surface_style(MENU_WIDTH, default_menu_padding()),
         };
@@ -353,6 +388,23 @@ impl AnchoredActionMenu {
 
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// Make the menu as wide as its widest row needs (icon, label, hint and
+    /// check column), never narrower than the smallest menu and never wider
+    /// than the window. The width of [`Self::menu_size`] is ignored while
+    /// set.
+    pub fn fit_content(mut self, fit: bool) -> Self {
+        self.fit_content = fit;
+        self
+    }
+
+    /// Close the menu when any of `dismiss_on` happens, as a press outside
+    /// it does: `open` goes `false` and [`AnchoredMenuDismissed`] is
+    /// emitted. A scroll inside the menu does not count.
+    pub fn dismiss_on(mut self, dismiss_on: MenuDismissOn) -> Self {
+        self.dismiss_on = dismiss_on;
         self
     }
 
@@ -430,6 +482,7 @@ impl crate::ComponentView for AnchoredActionMenu {
         }),
         assembler: Some(|cx, id| cx.assemble_anchored_menu_scroll(id)),
         slot_assembler: Some(|cx, id| cx.assemble_anchored_menu_scroll(id)),
+        lifecycle: Some(crate::AppContext::settle_anchored_menu),
         overlay: Some(&ANCHORED_MENU_OVERLAY),
         ..crate::TypeBehavior::NONE
     };
@@ -462,12 +515,19 @@ impl crate::ComponentView for AnchoredActionMenu {
     }
 
     fn project(&self, id: StableNodeId, world: &UiWorld, mutations: &mut MutationQueue) {
+        let fitted = self.fit_content.then(|| {
+            let mut style = self.style.clone();
+            let layout = Arc::make_mut(&mut style.layout);
+            layout.width = Some(LengthSpec::MaxContent);
+            layout.max_width = layout.max_width.or(Some(LengthSpec::Percent(100.0)));
+            style
+        });
         project_anchored_menu(
             id,
             world,
             mutations,
             MenuSurfaceKind::ActionMenu,
-            &self.style,
+            fitted.as_ref().unwrap_or(&self.style),
             self.open,
             self.overlay_mount,
             "menu",
@@ -1261,6 +1321,37 @@ impl crate::WidgetVisual for ActionMenuItemVisual {
         true
     }
 
+    /// The icon, the hint and the check column beside the label, so that a
+    /// menu sized to its content has room for the whole row.
+    fn intrinsic_chrome_content(
+        &self,
+        id: StableNodeId,
+        world: &UiWorld,
+    ) -> crate::WidgetVisualContent {
+        let theme = world.node_theme(id);
+        let gap = theme.spacing().md;
+        let leading = if self.image.is_some() {
+            row_image_size(self.size, theme.typography()) + gap
+        } else if self.icon.is_some() {
+            self.size.text_size_in(theme.typography()) + gap
+        } else {
+            0.0
+        };
+        let hint = self.hint.as_ref().map_or(0.0, |hint| {
+            let text = world
+                .chrome_text_measure(id)
+                .width(hint, theme.typography().hint, None);
+            gap + text + 2.0 * self.hint_fill.map_or(0.0, |_| theme.spacing().sm)
+        });
+        crate::WidgetVisualContent {
+            width: leading
+                + hint
+                + self.check_column_reserve(id, world)
+                + self.trailing_mark_reserve(id, world),
+            ..crate::WidgetVisualContent::default()
+        }
+    }
+
     fn offsets_overflowing_inline_text(&self) -> bool {
         true
     }
@@ -2012,6 +2103,29 @@ fn item_matches_query(item: &ContextMenuItem, query: &str) -> bool {
             .hint
             .as_ref()
             .is_some_and(|hint| hint.to_lowercase().contains(&query))
+}
+
+/// The row a submenu hangs from, drawn like an [`ActionMenuItem`] at the
+/// small step; while its surface is open it keeps the hover wash.
+pub(crate) fn submenu_row_style(
+    menu: &nana_ui_core::MenuRecipe,
+    open: bool,
+    disabled: bool,
+) -> NodeStyle {
+    ActionMenuItem::new("")
+        .active(open)
+        .disabled(disabled)
+        .effective_style(menu)
+}
+
+/// The check column the items beside `id` leave, when one of them is a
+/// check or a radio.
+pub(crate) fn menu_row_check_column(id: StableNodeId, world: &UiWorld) -> f32 {
+    if sibling_reserves_check_column(id, world, crate::MenuItemMark::Command, false) {
+        world.node_theme(id).typography().line
+    } else {
+        0.0
+    }
 }
 
 fn item_style(size: ControlSize) -> NodeStyle {

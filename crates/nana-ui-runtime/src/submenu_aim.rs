@@ -5,22 +5,23 @@
 //! so the row under a pointer that stopped short still takes over.
 //!
 //! Any surface that cascades menus to the side keeps one of these per open
-//! submenu: [`crate::AppMenuBar`] today. A menu that drills in place, like
+//! submenu: an [`crate::ActionMenu::submenu`], and the shell's in-app menu
+//! bar. A menu that drills in place, like
 //! [`crate::ContextMenu`], has no submenu beside it to aim for.
 
 use std::time::Duration;
 
-use nana_ui_runtime::LayoutBox;
+use crate::LayoutBox;
 
 /// How long a pointer may rest inside the triangle before the row under it
 /// takes over.
-pub(crate) const AIM_GRACE: Duration = Duration::from_millis(300);
+pub const AIM_GRACE: Duration = Duration::from_millis(300);
 /// The triangle reaches this far, px, past the submenu's top and bottom and
 /// behind where the pointer left, so a hand that wobbles stays inside.
-pub(crate) const AIM_TOLERANCE: f32 = 4.0;
+pub const AIM_TOLERANCE: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SubmenuAim {
+pub struct SubmenuAim {
     apex: (f32, f32),
     target: LayoutBox,
     /// The nearest the pointer has come to the target's near edge, px.
@@ -30,7 +31,7 @@ pub(crate) struct SubmenuAim {
 
 impl SubmenuAim {
     /// The pointer left the row that opened `target` at `from`.
-    pub(crate) fn begin(from: (f32, f32), target: LayoutBox, now: Duration) -> Self {
+    pub fn begin(from: (f32, f32), target: LayoutBox, now: Duration) -> Self {
         let mut aim = Self {
             apex: from,
             target,
@@ -50,7 +51,7 @@ impl SubmenuAim {
     /// The pointer moved to `at`: answers whether it is still heading for
     /// the target. A move that brings it nearer than ever re-arms the grace
     /// period, so a slow, steady approach is not cut short.
-    pub(crate) fn track(&mut self, at: (f32, f32), now: Duration) -> bool {
+    pub fn track(&mut self, at: (f32, f32), now: Duration) -> bool {
         if now >= self.until || !self.contains(at) {
             return false;
         }
@@ -63,7 +64,7 @@ impl SubmenuAim {
     }
 
     /// When a pointer that rests from now on stops aiming.
-    pub(crate) fn until(&self) -> Duration {
+    pub fn until(&self) -> Duration {
         self.until
     }
 

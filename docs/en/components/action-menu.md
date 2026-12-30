@@ -109,9 +109,50 @@ An item is `ActionMenuItem::new(label)`. For actions registered in `ActionRegist
 
 Activating a `.keep_open(true)` item leaves the menu open, for ticking several in a row or replacing the items in place with the next level.
 
+## Submenus
+
+`ActionMenu::submenu(icon, label)` is a row whose menu opens beside it: put it among the items of an `ActionMenu` or an `AnchoredActionMenu`, and its children are the next level's items. Levels nest.
+
+:::api
+
+```rust view
+use nana_ui::runtime::view;
+use nana_ui::runtime::{ActionMenu, ActionMenuItem};
+
+view! {
+    <Widget of={ActionMenu::new().trigger("Edit")}>
+        <Widget of={ActionMenuItem::new("Copy")} />
+        <Widget of={ActionMenu::submenu(None, "Move to")}>
+            <Widget of={ActionMenuItem::new("Inbox")} />
+            <Widget of={ActionMenuItem::new("Archive")} />
+        </Widget>
+    </Widget>
+}
+```
+
+```rust rust
+use nana_ui::runtime::view::widget;
+use nana_ui::runtime::{ActionMenu, ActionMenuItem};
+
+widget(ActionMenu::new().trigger("Edit")).children((
+    widget(ActionMenuItem::new("Copy")),
+    widget(ActionMenu::submenu(None, "Move to")).children((
+        widget(ActionMenuItem::new("Inbox")),
+        widget(ActionMenuItem::new("Archive")),
+    )),
+))
+```
+
+:::
+
+- The row is drawn as an item is, with a chevron at its end, and keeps the hover fill while its menu is open. The next level's first item lines up with it, the surface flips to the left when there is no room on the right, and its width follows its content.
+- The pointer opens it by coming to rest on the row and closes it by moving to another row of the same menu. While it heads diagonally for the open level, the rows it crosses do not take over; stopping halfway for more than 300 ms hands over to the row under the pointer. A press on the row only opens it, never closes it.
+- With focus on the row, the Right arrow, Enter and Space open it and focus its first item. Inside, the Left arrow and Escape close only that level and give focus back to the row.
+- Choosing an item at any level closes them all. A submenu with `.disabled(true)` does not open, and the arrow keys skip it.
+
 ## Placement
 
-`.placement` and `.width` are passed to the inner popover.
+`.placement` and `.width` are passed to the inner popover. `.fit_content(true)` makes the menu as wide as its widest item (icon, label, hint and check column all counted), never under the least menu width and never over the window; `.width` has no effect then. A submenu does this by default.
 
 As with popover, the menu surface is pinned to where the trigger is shown, and near a viewport edge it flips and then tucks back in. When long item lists exceed available viewport height, the surface chooses the taller side, caps to the viewport, and scrolls inside a framework-managed vertical scroll container: arrow keys / Home / End scroll the focused item into view, wheel events isolate background scrolling even at clamped edges, and `keep_open` submenu replacements reset scroll to the top while in-place toggles keep position.
 
@@ -133,6 +174,8 @@ Clicking the trigger, Escape, clicking outside, or writing `open` as `false` all
 | `.trigger(view)` in views | — | As in popover, display only; do not put pressable controls inside it |
 | `.placement` | — | Passed to the inner popover |
 | `.width` | — | Passed to the inner popover |
+| `.fit_content` | `bool` | Passed to the inner popover: the width follows the widest item. Off by default |
+| `ActionMenu::submenu(icon, label)` | — | A level placed in another menu that opens beside it |
 | `.trigger_style` | `NodeStyle` | Passed to the inner popover: layered over the trigger's existing style, replacing only the fields written; see [Popover](popover.md#trigger) |
 | `.trigger_icon_size` | `f32` | Passed to the inner popover: the glyph side length of an icon trigger; the trigger's box does not change |
 | `.overlay_mount` | `OverlayMount` | Passed to the inner popover to choose the overlay's visual mount scope |

@@ -134,6 +134,9 @@ pub struct Popover {
     /// Minimum margin between the hanging surface and the viewport edges when
     /// anchored (default `0.0`).
     pub viewport_inset: f32,
+    /// Size the hanging surface to its widest item instead of [`Self::width`].
+    /// See [`Self::fit_content`](fn@Self::fit_content).
+    pub fit_content: bool,
 }
 
 impl Popover {
@@ -170,6 +173,7 @@ impl Popover {
             toggle_on_activate: true,
             bare_surface: false,
             viewport_inset: 0.0,
+            fit_content: false,
         }
     }
 
@@ -374,6 +378,14 @@ impl Popover {
         self
     }
 
+    /// Make the hanging surface as wide as its widest item needs (icon,
+    /// label, hint and check column), never narrower than the smallest menu
+    /// and never wider than the window. [`Self::width`] is ignored while set.
+    pub fn fit_content(mut self, fit: bool) -> Self {
+        self.fit_content = fit;
+        self
+    }
+
     /// Keep anchored surfaces at least `inset` px inside the viewport edges.
     pub fn viewport_inset(mut self, inset: f32) -> Self {
         self.viewport_inset = if inset.is_finite() {
@@ -408,7 +420,10 @@ pub(crate) fn install_popover_capabilities(caps: &mut crate::framework::Capabili
     caps.add_outside_press(&POPOVER_OUTSIDE_PRESS);
     caps.add_overlay_escape(AppContext::dismiss_popovers_on_escape);
     caps.set_overlay_scope_dismiss(AppContext::close_open_popovers_within);
+    caps.add_open_menu_navigator(|cx, doc, key, _| cx.navigate_submenu(doc, key));
     caps.add_open_menu_navigator(|cx, doc, key, _| cx.navigate_open_action_menu(doc, key));
+    caps.add_hover_move(AppContext::hover_submenus);
+    caps.add_frame_ticker(AppContext::settle_submenu_aims);
     caps.add_frame_ticker(|cx, _| {
         cx.sweep_hover_cards();
         Vec::new()
@@ -483,6 +498,8 @@ impl crate::ComponentView for Popover {
                 kind: self.trigger_kind,
                 labelled: self.trigger_labelled,
                 trailing_icon: self.trigger_trailing_icon,
+                fit_content: self.fit_content,
+                submenu: false,
             },
             false,
             self.overlay_mount,
@@ -498,6 +515,9 @@ impl crate::ComponentView for Popover {
 pub struct ActionMenu {
     pub popover: Popover,
     pub disabled: bool,
+    /// The trigger is a row of the menu this one is in, and the surface
+    /// opens beside it. See [`Self::submenu`](fn@Self::submenu).
+    pub submenu: bool,
 }
 
 impl ActionMenu {
@@ -513,7 +533,40 @@ impl ActionMenu {
         Self {
             popover,
             disabled: false,
+            submenu: false,
         }
+    }
+
+    /// A menu that opens beside its row in another menu: place it among the
+    /// items of an [`ActionMenu`] or a [`crate::AnchoredActionMenu`]. The
+    /// row draws `icon` and `label` as an [`crate::ActionMenuItem`] does,
+    /// with a chevron at its end. The surface fits its content, lines its
+    /// first item up with the row, and flips to the other side when the
+    /// window has no room.
+    ///
+    /// The pointer opens it by resting on the row and closes it by moving to
+    /// another row of the same menu; on the way across to the open surface
+    /// the rows it passes over do not take it. Right Arrow, Enter and Space
+    /// open it and focus its first item; Left Arrow and Escape close only
+    /// this level and give focus back to the row. Choosing an item closes
+    /// every level.
+    pub fn submenu(icon: Option<Icon>, label: impl Into<Arc<str>>) -> Self {
+        let mut menu = Self::new();
+        menu.submenu = true;
+        menu.popover.trigger = label.into();
+        menu.popover.trigger_icon = icon;
+        menu.popover.trigger_trailing_icon = Some(Icons::ChevronRight);
+        menu.popover.trigger_labelled = true;
+        menu.popover.placement = PopoverPlacement::Right;
+        menu.popover.fit_content = true;
+        menu
+    }
+
+    /// Make the surface as wide as its widest item; see
+    /// [`Popover::fit_content`].
+    pub fn fit_content(mut self, fit: bool) -> Self {
+        self.popover = self.popover.fit_content(fit);
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -658,7 +711,7 @@ impl crate::ComponentView for ActionMenu {
         capabilities: Some(install_popover_capabilities),
         assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
         slot_assembler: Some(crate::AppContext::assemble_triggered_menu_scroll::<Self>),
-        activation: Some(crate::AppContext::toggle_action_menu),
+        activation: Some(crate::AppContext::activate_action_menu),
         activate_at: Some(crate::AppContext::activate_action_menu_at),
         lifecycle: Some(crate::AppContext::settle_action_menu),
         ..crate::TypeBehavior::NONE
@@ -712,6 +765,8 @@ impl crate::ComponentView for ActionMenu {
                 kind: self.popover.trigger_kind,
                 labelled: self.popover.trigger_labelled,
                 trailing_icon: self.popover.trigger_trailing_icon,
+                fit_content: self.popover.fit_content,
+                submenu: self.submenu,
             },
             self.disabled,
             self.popover.overlay_mount,
@@ -722,13 +777,17 @@ impl crate::ComponentView for ActionMenu {
     }
 }
 
-/// How a trigger stands in as a heading's tool: its button kind and whether
-/// it shows its label beside its glyph.
+/// How a trigger stands in as a heading's tool (its button kind and whether
+/// it shows its label beside its glyph) or as a row of another menu.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TriggerTool {
     pub kind: Option<nana_ui_core::ButtonKind>,
     pub labelled: bool,
     pub trailing_icon: Option<Icon>,
+    /// The hanging surface takes its items' width.
+    pub fit_content: bool,
+    /// The trigger is a row of the menu around it.
+    pub submenu: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -778,12 +837,23 @@ pub fn project_menu_surface(
     let node_theme = world.node_theme(id);
     let trigger_icon_size = if labelled {
         Some(trigger_icon_size.unwrap_or_else(|| {
-            nana_ui_core::ControlSize::Medium.text_size_in(node_theme.typography())
+            let size = if tool.submenu {
+                nana_ui_core::ControlSize::Small
+            } else {
+                nana_ui_core::ControlSize::Medium
+            };
+            size.text_size_in(node_theme.typography())
         }))
     } else {
         trigger_icon_size
     };
-    let labelled_gap = labelled.then(|| node_theme.spacing().sm);
+    let labelled_gap = labelled.then(|| {
+        if tool.submenu {
+            node_theme.spacing().md
+        } else {
+            node_theme.spacing().sm
+        }
+    });
     let has_chrome = open || has_trigger;
     if has_chrome {
         let visual = MenuSurfaceVisual {
@@ -809,6 +879,8 @@ pub fn project_menu_surface(
                 hover_bridge,
                 bare_surface,
                 viewport_inset,
+                fit_content: tool.fit_content,
+                submenu: tool.submenu,
             }),
             query: None,
             rows: Arc::from([]),
@@ -838,7 +910,9 @@ pub fn project_menu_surface(
             },
         );
     }
-    let style = if trigger_content.is_some() {
+    let style = if tool.submenu {
+        crate::menus::submenu_row_style(node_theme.recipes().menu(), open, disabled)
+    } else if trigger_content.is_some() {
         trigger_content_style()
     } else {
         triggered_menu_style(
@@ -859,9 +933,15 @@ pub fn project_menu_surface(
             style
         };
         let inset = node_theme.metrics().small_control_padding_x();
+        // A submenu's row leaves the check column its sibling items leave.
+        let column = if tool.submenu {
+            crate::menus::menu_row_check_column(id, world)
+        } else {
+            0.0
+        };
         let layout = Arc::make_mut(&mut style.layout);
         layout.padding_left = Some(LengthSpec::Px(
-            inset + if has_leading { glyph + gap } else { 0.0 },
+            inset + column + if has_leading { glyph + gap } else { 0.0 },
         ));
         layout.padding_right = Some(LengthSpec::Px(
             inset + if has_trailing { glyph + gap } else { 0.0 },
@@ -916,7 +996,13 @@ pub fn project_menu_surface(
             focusable: !disabled && has_trigger,
         },
         AccessibilityState {
-            role: AccessibilityRole::Menu,
+            role: if tool.submenu {
+                AccessibilityRole::MenuItem
+            } else {
+                AccessibilityRole::Menu
+            },
+            has_popup: tool.submenu,
+            expanded: tool.submenu.then_some(open),
             disabled,
             label: Some(if accessible_name.is_empty() {
                 trigger.unwrap_or_else(|| Arc::from(label))
@@ -1825,6 +1911,8 @@ impl MenuSurfaceVisual {
                     }
                 }
                 radii
+            } else if self.overlay.is_some_and(|overlay| overlay.submenu) {
+                [chrome_radii.menu_row; 4]
             } else {
                 [chrome_radii.sm; 4]
             };
@@ -3169,6 +3257,8 @@ mod tests {
                         trigger_label_gap: None,
                         overlay_mount: nana_ui_core::OverlayMount::NearestModal,
                         hover_bridge: false,
+                        fit_content: false,
+                        submenu: false,
                         bare_surface: false,
                         viewport_inset: 0.0,
                     }),

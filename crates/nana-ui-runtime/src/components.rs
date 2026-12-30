@@ -401,6 +401,12 @@ pub struct TriggeredMenuOverlay {
     /// Omit the outer popup card fill, border, and shadow so children can float
     /// directly over the canvas (e.g. standalone pill-capsule lists).
     pub bare_surface: bool,
+    /// Take the items' own width instead of [`Self::width`]
+    /// ([`crate::Popover::fit_content`]).
+    pub fit_content: bool,
+    /// The trigger is a row of another menu ([`crate::ActionMenu::submenu`]):
+    /// the first item lines up with it.
+    pub submenu: bool,
 }
 
 impl From<&NodeStyle> for ExtractedStyle {

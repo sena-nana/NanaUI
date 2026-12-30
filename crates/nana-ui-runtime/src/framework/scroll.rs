@@ -266,6 +266,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         mutations.set_scroll_offset(entity.id, offset);
         self.world.commit(mutations)?;
+        self.dismiss_menus_scrolled(entity.id)?;
         // No subscriber means no callback or observer work. The offset commit
         // already invalidates paint, hit testing and accessibility; skip the
         // empty event transaction. Subscribed callbacks still commit before
@@ -401,6 +402,7 @@ impl AppContext {
         let mut mutations = MutationQueue::new();
         mutations.set_scroll_offset(scroll, next);
         self.world.commit(mutations)?;
+        self.dismiss_menus_scrolled(scroll)?;
         Ok(true)
     }
 
@@ -734,6 +736,7 @@ impl AppContext {
         mutations.set_scroll_offset(id, next);
         self.world.commit(mutations)?;
         self.release_pinned_tooltips_within(id)?;
+        self.dismiss_menus_scrolled(id)?;
         if editor {
             // Pinned to the request, which the caret reveal then yields to.
             let applied = self.world.scroll_request(id).unwrap_or(next);
