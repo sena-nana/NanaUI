@@ -129,7 +129,7 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `.trigger` | — | 写可访问名，也是纯文本触发器显示的字。`new()` 的触发文字是空的 |
 | `.trigger_icon` | — | `(icon, label)` 画成 28×28 的方形按钮，图标居中，`label` 是可访问名 |
 | `.bare_trigger` | — | `true` 去掉静止时的底色和描边。悬停、按下和打开时仍有一层洗色。不传则保持浅底加描边 |
-| `.trigger_style` | `NodeStyle` | 盖在触发器原有样式上，只替换写了的字段；悬停、按下和收紧尺寸都保留，写了的圆角按你写的画。默认 `None` |
+| `.trigger_style` | `Option<NodeStyle>` | 视图上可绑定。盖在触发器原有样式上，只替换写了的字段；悬停、按下和收紧尺寸都保留，写了的圆角按你写的画。默认 `None` |
 | `.trigger_icon_size` | `f32` | 图标触发器的字形边长（逻辑像素），让它和旁边按 `IconButton::icon_size` 设过的工具一样大；触发器的盒子不变。默认 `None`，用标准字形大小 |
 | `.placement` | `nana_ui::runtime::PopoverPlacement` | `Top`、`Bottom`、`Left`、`Right`，默认 `Bottom`。`new()` 位置在下方 |
 | `.alignment` | `PopoverAlignment` | `new()` 对齐居中 |
@@ -139,7 +139,7 @@ Popover::new().trigger_icon(Icon::Add, "更多").trigger_style(round)
 | `.toggle_on_activate` | `bool` | 触发器激活是否切换 `open`，默认 `true`；`false` 用于点击执行主动作的悬停子菜单触发器 |
 | `.bare_surface` | `bool` | `true` 去掉弹出面板自身的外卡底、描边和阴影，保留条目与悬停桥；默认 `false` |
 | `.viewport_inset` | `f32` | 浮层收进视口后距视口各边的最小距离；负值、NaN 和无穷按 0，默认 0。`ActionMenu` 同样转发 |
-| `.width` | — | 有最小宽度 |
+| `.width` | `f32` | 有最小宽度。视图上可绑定 |
 | `.gap` | — | 小于 0 时收成 0 |
 | `.padding` | — | 小于 0 时收成 0 |
 | `.overlay_mount` | `OverlayMount` | 浮层视觉挂载范围：默认 `NearestModal`（页面中挂到根顶层，模态框内挂到最近模态框并避开内部效果）；`TopLayer` 跨出所有模态框；`Inline` 留在祖先链中继承效果 |

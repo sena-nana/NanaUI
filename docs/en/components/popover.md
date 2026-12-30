@@ -129,7 +129,7 @@ Use `Popover` whenever the panel fits inside the window.
 | `.trigger` | — | Writes the accessible name, and the text a plain-text trigger shows. `new()` has empty trigger text |
 | `.trigger_icon` | — | `(icon, label)` draws a 28×28 square button with the icon centered; `label` is the accessible name |
 | `.bare_trigger` | — | `true` removes the background and outline in the resting state. Hover, press and open still add a wash. When not passed, the light background and outline stay |
-| `.trigger_style` | `NodeStyle` | Overlays the trigger's original style, replacing only the fields written; hover, press and size tightening are kept, and a written radius is drawn as written. `None` by default |
+| `.trigger_style` | `Option<NodeStyle>` | Bindable in a view. Overlays the trigger's original style, replacing only the fields written; hover, press and size tightening are kept, and a written radius is drawn as written. `None` by default |
 | `.trigger_icon_size` | `f32` | Glyph edge length (logical pixels) of an icon trigger, so it matches neighbouring tools set through `IconButton::icon_size`; the trigger's box does not change. `None` by default, which uses the standard glyph size |
 | `.placement` | `nana_ui::runtime::PopoverPlacement` | `Top`, `Bottom`, `Left`, `Right`, `Bottom` by default. `new()` opens below |
 | `.alignment` | `PopoverAlignment` | `new()` is center-aligned |
@@ -139,7 +139,7 @@ Use `Popover` whenever the panel fits inside the window.
 | `.toggle_on_activate` | `bool` | Whether trigger activation toggles `open`; `true` by default, `false` for a hover-submenu trigger whose click runs a primary action |
 | `.bare_surface` | `bool` | `true` omits the popup card's own fill, border, and shadow while keeping items and the hover bridge; `false` by default |
 | `.viewport_inset` | `f32` | Minimum distance from every viewport edge after clamping; negative, NaN, and infinite values read as 0, default 0. `ActionMenu` forwards it as well |
-| `.width` | — | Has a minimum width |
+| `.width` | `f32` | Has a minimum width. Bindable in a view |
 | `.gap` | — | Collapses to 0 when below 0 |
 | `.padding` | — | Collapses to 0 when below 0 |
 | `.overlay_mount` | `OverlayMount` | Visual mount scope of the overlay: `NearestModal` by default (root on a normal page, nearest enclosing modal inside a dialog); `TopLayer` above all modals; `Inline` inheriting ancestor effects |

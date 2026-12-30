@@ -34,6 +34,9 @@
 //!   moves, so cancelling the draft shows the application's latest value;
 //! - `clamp`: a range's value, held inside its range (a value the data does
 //!   not have yet, or a non-finite one, lands on the minimum);
+//! - `minimum` / `maximum`: one end of a range or a range span. The value is
+//!   held between the ends again from what was last written, so the ends and
+//!   the value land on the same field in whatever order they arrive;
 //! - `span_low` / `span_high`: one thumb of a range span, held inside its
 //!   range and pushing the other thumb along instead of crossing it, so the
 //!   order two bindings land in does not change the pair;
@@ -44,6 +47,8 @@
 //! - `builder`: through the component's builder method of the same name,
 //!   which keeps what it derives (a colour's hue, saturation and value);
 //! - `tab`: the chosen tab, which also takes the strip's focus;
+//! - `check`: a menu row's on/off mark, `true` ticked; it takes the place of
+//!   the row's `mark`;
 //! - `resource`: an image's host texture slot, ready while it names one.
 //!
 //! An argument's kind is `text` (a string: the attribute, or the element's
@@ -124,6 +129,7 @@ macro_rules! for_each_runtime_core_control {
                 accessible_description: Option<Arc<str>> = set,
                 placeholder: Arc<str> = set,
                 disabled: bool = set,
+                read_only: bool = set,
                 secure: bool = set,
                 invalid: bool = set,
                 blur_on_submit: bool = set,
@@ -184,6 +190,7 @@ macro_rules! for_each_runtime_core_control {
             Divider => divider() for Divider {};
             Thumbnail => thumbnail() for Thumbnail {
                 resource: TextureSlotName = resource,
+                fit: ContentFit = set,
                 aspect: f32 = set,
                 label: Arc<str> = set,
                 decorative: bool = set,
@@ -252,6 +259,8 @@ macro_rules! for_each_runtime_core_control {
                 accessible_name: Arc<str> = set,
                 hint: Option<Arc<str>> = set,
                 mark: MenuItemMark = set,
+                checked: bool = check,
+                keep_open: bool = set,
                 leading_image: Option<TextureSlotName> = set,
                 disabled: bool = set,
                 danger: bool = set,
@@ -359,6 +368,8 @@ macro_rules! for_each_widget_control {
             $($prefix)*
             Slider => slider(min: f64, max: f64, step: f64) for RangeField {
                 value: f64 = clamp,
+                minimum: f64 = minimum,
+                maximum: f64 = maximum,
                 indicator: Option<f64> = set,
                 ticks: Arc<[RangeTick]> = set,
                 label: Option<Arc<str>> = name,
@@ -377,6 +388,8 @@ macro_rules! for_each_widget_control {
                 low: f64 = span_low,
                 high: f64 = span_high,
                 span: (f64, f64) = span,
+                minimum: f64 = minimum,
+                maximum: f64 = maximum,
                 indicator: Option<f64> = set,
                 label: Option<Arc<str>> = set,
                 low_label: Option<Arc<str>> = set,
@@ -492,6 +505,8 @@ macro_rules! for_each_widget_control {
             $($prefix)*
             Slider => slider(min: f64, max: f64, step: f64) for RangeField {
                 value: f64 = clamp,
+                minimum: f64 = minimum,
+                maximum: f64 = maximum,
                 indicator: Option<f64> = set,
                 ticks: Arc<[RangeTick]> = set,
                 label: Option<Arc<str>> = name,
@@ -510,6 +525,8 @@ macro_rules! for_each_widget_control {
                 low: f64 = span_low,
                 high: f64 = span_high,
                 span: (f64, f64) = span,
+                minimum: f64 = minimum,
+                maximum: f64 = maximum,
                 indicator: Option<f64> = set,
                 label: Option<Arc<str>> = set,
                 low_label: Option<Arc<str>> = set,

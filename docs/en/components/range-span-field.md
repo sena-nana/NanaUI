@@ -92,6 +92,8 @@ In a screen reader each thumb is a `Slider` named `low_label` / `high_label`, or
 
 `RangeSpanField::new` repairs inconsistent bounds and steps the way `RangeField::new` does. A non-finite low or high bound becomes the minimum or maximum; both are clamped, snapped to the step, and swapped if reversed. With a short decimal step, values land exactly on the grid (`0.6`, not `0.6000000000000001`).
 
+The ends can change afterwards: `minimum` and `maximum` are bindable fields (the constructor arguments are still written `min` and `max`). The ends and the span may arrive in any order: the field remembers the two numbers the application asked for, clamps them while the range has not caught up, and returns to them once it has; after the user dragged or typed, theirs is the one kept. While a new minimum is past the old maximum the range is empty and both thumbs rest at the minimum until the maximum follows. A non-finite end is ignored. `step` does not change with them.
+
 ## Properties
 
 | Property | Type | Description |
@@ -99,6 +101,7 @@ In a screen reader each thumb is a `Slider` named `low_label` / `high_label`, or
 | `low` / `high` | `f64` | The two thumbs. Writing one side from the template pushes the other along |
 | `span` | `(f64, f64)` | Template field that writes both sides at once and sorts them if reversed. `v-model` binds it, sourced from `RangeSpanInput` |
 | `min` / `max` / `step` | `f64` | The three arguments of `range_span` |
+| `minimum` / `maximum` | `f64` | The two ends, bindable; see above |
 | `indicator` | `Option<f64>` | Live value. No snapping, no response to input; changing only it is one paint update |
 | `orientation` | `RangeSpanOrientation` | `Horizontal` (default) or `Vertical` (minimum at the bottom) |
 | `label` | `Option<Arc<str>>` | Group name, and the name of any thumb without a name of its own |

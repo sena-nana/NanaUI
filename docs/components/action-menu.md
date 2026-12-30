@@ -2,7 +2,7 @@
 
 `ActionMenu` 是绑在触发器上的动作菜单。它里面是一个 `Popover`，对齐改成起始边，宽度、间距和内边距用菜单自己的默认值。开关跟 popover 一样，写在 `open` 上，由控件自己切换。
 
-控件表里没有 `<ActionMenu>`：模板里的控件是叶子，菜单的条目却是它的子节点。条目 `<ActionMenuItem>` 在控件表里（`label`、`accessible_name`、`leading_image`、`disabled`、`danger`、`active`，`@activate`）。Rust 写法有 `action_menu(label)`，触发器文字、可访问名和开关是 `fields::action_menu` 的 `label`、`accessible_name`、`open`；`label` 写成空字符串时菜单关上，触发器也不显示。
+控件表里没有 `<ActionMenu>`：模板里的控件是叶子，菜单的条目却是它的子节点。条目 `<ActionMenuItem>` 在控件表里（`label`、`accessible_name`、`leading_image`、`disabled`、`danger`、`active`、`checked`、`keep_open`，`@activate`）。Rust 写法有 `action_menu(label)`，触发器文字、可访问名和开关是 `fields::action_menu` 的 `label`、`accessible_name`、`open`；`label` 写成空字符串时菜单关上，触发器也不显示。
 
 ## 工作逻辑
 
@@ -105,6 +105,10 @@ action_menu("预设").children((
 
 `.active` 标出当前项。
 
+`.checked(..)` 把条目变成一个开关：前面留一格，`true` 打勾，`false` 空着，读屏报成勾选项。它写的是 `mark`，和 `.mark(MenuItemMark::Radio(..))` 只取后写的那个。
+
+`.keep_open(true)` 的条目激活后菜单不关，用在连着勾几项、或在原位换成下一层条目时。
+
 ## 位置
 
 `.placement` 和 `.width` 传给内部的 popover。
@@ -133,6 +137,7 @@ action_menu("预设").children((
 | `.trigger_icon_size` | `f32` | 传给内部的 popover：图标触发器的字形边长，触发器的盒子不变 |
 | `.overlay_mount` | `OverlayMount` | 传给内部的 popover，选择浮层视觉挂载范围 |
 | `.viewport_inset` | `f32` | 传给内部的 popover，收进视口后距视口各边的最小距离 |
+| `.disabled` | `bool` | 触发器不接收输入。视图上可绑定；禁用时开着的菜单会关上，禁用期间写 `open` 不会打开 |
 | `.open` | — | 直接写出开关。开关跟 popover 一样，由控件自己切换 |
 | `ActionMenuItem::new(label)` | — | 条目 |
 | `.hint` | — | 一行补充，空字符串会被丢掉 |
@@ -142,6 +147,8 @@ action_menu("预设").children((
 | `.danger` | — | `.danger(true)` 走危险色 |
 | `.disabled` | — | 禁掉这一项 |
 | `.active` | — | 标出当前项 |
+| `.checked` | `bool` | 条目是一个开关，`true` 打勾。视图上可绑定，写的是 `mark` |
+| `.keep_open` | `bool` | 激活后菜单不关，默认 `false`。视图上可绑定 |
 
 ## 事件
 

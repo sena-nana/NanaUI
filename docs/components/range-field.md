@@ -129,9 +129,11 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 
 `RangeField::new` 会修不一致的边界：非有限或颠倒的收成 `0.0..=1.0`，非法的 `step` 收成跨度的百分之一，值再夹紧并对齐步进。`slider` 走的就是这个构造。翻页步进默认是 `step` 的十倍，组件上用 `page_step` 改。
 
+两端之后还能变：`minimum` 和 `maximum` 是可绑定的字段（构造参数仍写作 `min`、`max`）。两端和值谁先到都行：值记着应用要的数，范围还没跟上时先夹在能到的地方，跟上以后回到那个数；用户拖动或键入过，就以用户的为准。下限先越过旧的上限时，轨道暂时是空的，值停在下限，等上限到。非有限的一端不采用。`step` 不跟着变。
+
 ## 属性
 
-字段是 `value: f64`、`label: Option<Arc<str>>`、`unit: Option<Arc<str>>`、`disabled: bool`。`model` 绑定 `value`，来源是 `RangeInput`，不是提交。
+字段是 `value: f64`、`minimum: f64`、`maximum: f64`、`label: Option<Arc<str>>`、`unit: Option<Arc<str>>`、`disabled: bool`。`model` 绑定 `value`，来源是 `RangeInput`，不是提交。
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
@@ -140,6 +142,7 @@ RangeField::new(137.0, 0.0, 200.0, 1.0)
 | `disabled` | `bool` | 字段 |
 | `unit` | `Option<Arc<str>>` | 读数后面的单位，读屏跟在值后面读。跟着语言变时在视图里绑定（`.unit(..)`），标签不再在括号里写单位 |
 | `min` / `max` / `step` | `f64` | `slider` 的三个参数。起点就是 `min`，内部是 `RangeField::new(minimum, minimum, maximum, step)` |
+| `minimum` / `maximum` | `f64` | 可绑定的两端，见上 |
 | `show_value` | — | 不在 `<Slider>` 字段表里，`slider` 上也没有同名方法。默认在轨道旁画当前值和单位；`false` 只留轨道，读屏仍能读到数值 |
 | `show_label` | `bool` | `false` 不画标签，轨道占满，标签仍是读屏名称 |
 | `page_step` | — | 翻页步进，默认是 `step` 的十倍 |

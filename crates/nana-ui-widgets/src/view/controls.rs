@@ -25,14 +25,6 @@ use crate::{
     TreeSelectionRequested, TreeView, Video,
 };
 
-fn clamp_to_range(minimum: f64, maximum: f64, value: f64) -> f64 {
-    if value.is_finite() {
-        value.clamp(minimum, maximum.max(minimum))
-    } else {
-        minimum
-    }
-}
-
 macro_rules! controls {
     ($(
         $tag:ident => $function:ident ($($argument:ident: $kind:ident),*) $([$($flag:ident),*])? for $component:ident {
@@ -156,27 +148,35 @@ macro_rules! controls {
     };
     (@write clamp $target:ident, $value:ident, $field:ident) => {{
         if $target.dragging.is_none() && !$target.editing {
-            $target.$field =
-                $target.quantize(clamp_to_range($target.minimum, $target.maximum, $value));
+            $target.place($value);
         }
     }};
     (@differs clamp $target:ident, $value:ident, $field:ident) => {
-        $target.dragging.is_none()
-            && !$target.editing
-            && $target.$field
-                != $target.quantize(clamp_to_range($target.minimum, $target.maximum, *$value))
+        $target.dragging.is_none() && !$target.editing && $target.places(*$value)
+    };
+    (@write minimum $target:ident, $value:ident, $field:ident) => {
+        $target.place_minimum($value)
+    };
+    (@differs minimum $target:ident, $value:ident, $field:ident) => {
+        $target.places_minimum(*$value)
+    };
+    (@write maximum $target:ident, $value:ident, $field:ident) => {
+        $target.place_maximum($value)
+    };
+    (@differs maximum $target:ident, $value:ident, $field:ident) => {
+        $target.places_maximum(*$value)
     };
     (@write span_low $target:ident, $value:ident, $field:ident) => {
         $target.assign(RangeSpanThumb::Low, $value)
     };
     (@differs span_low $target:ident, $value:ident, $field:ident) => {
-        $target.low != $target.assigned(RangeSpanThumb::Low, *$value)
+        $target.assigns(RangeSpanThumb::Low, *$value)
     };
     (@write span_high $target:ident, $value:ident, $field:ident) => {
         $target.assign(RangeSpanThumb::High, $value)
     };
     (@differs span_high $target:ident, $value:ident, $field:ident) => {
-        $target.high != $target.assigned(RangeSpanThumb::High, *$value)
+        $target.assigns(RangeSpanThumb::High, *$value)
     };
     (@write span $target:ident, $value:ident, $field:ident) => {
         $target.set_span($value.0, $value.1)
@@ -184,7 +184,7 @@ macro_rules! controls {
     (@differs span $target:ident, $value:ident, $field:ident) => {{
         let mut next = $target.clone();
         next.set_span($value.0, $value.1);
-        ($target.low, $target.high) != (next.low, next.high)
+        *$target != next
     }};
     (@write curve $target:ident, $value:ident, $field:ident) => {{
         if $target.dragging.is_none() {
@@ -873,6 +873,8 @@ macro_rules! control_fields {
     (@read name $control:ident, $field:ident) => { &$control.$field };
     (@read assign $control:ident, $field:ident) => { $control.$field() };
     (@read clamp $control:ident, $field:ident) => { &$control.$field };
+    (@read minimum $control:ident, $field:ident) => { &$control.$field };
+    (@read maximum $control:ident, $field:ident) => { &$control.$field };
     (@read span_low $control:ident, $field:ident) => { &$control.low };
     (@read span_high $control:ident, $field:ident) => { &$control.high };
     (@read span $control:ident, $field:ident) => { &($control.low, $control.high) };
@@ -886,8 +888,8 @@ nana_ui_view_schema::for_each_widget_control!(control_fields);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::{RangeSpanElExt, chip, range_span};
-    use nana_ui_runtime::view::{icon, inline_pieces};
+    use crate::view::{RangeSpanElExt, SliderElExt, chip, range_span, slider};
+    use nana_ui_runtime::view::{icon, inline_pieces, signal};
     use nana_ui_runtime::{AppContext, DocumentId, Icons};
 
     #[test]
@@ -915,5 +917,113 @@ mod tests {
             cx.read(chip_entity, |c| c.label.to_string()).unwrap(),
             "\u{fffc}Tag"
         );
+    }
+
+    /// Every order three things can arrive in.
+    const ORDERS: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+
+    #[test]
+    fn a_slider_s_ends_and_value_land_the_same_in_any_order() {
+        for order in ORDERS {
+            let mut cx = AppContext::new();
+            let document = DocumentId::new(1).unwrap();
+            let ends = [signal(0.0_f64), signal(100.0_f64), signal(50.0_f64)];
+            let mounted = cx
+                .mount_view_root(document, move || {
+                    slider(0.0, 1.0, 1.0)
+                        .value(ends[2])
+                        .minimum(ends[0])
+                        .maximum(ends[1])
+                })
+                .unwrap();
+            let range = mounted.root::<RangeField>().unwrap();
+            let read = |cx: &AppContext| {
+                cx.read(range, |range| (range.minimum, range.maximum, range.value))
+                    .unwrap()
+            };
+            assert_eq!(read(&cx), (0.0, 100.0, 50.0));
+            // The new minimum is past the old maximum, and the new value past
+            // both; each lands in a flush of its own.
+            for at in order {
+                ends[at].set([200.0, 300.0, 250.0][at]);
+                cx.flush_reactive().unwrap();
+                let (minimum, maximum, value) = read(&cx);
+                assert!(minimum <= value && value <= maximum, "{order:?}");
+            }
+            assert_eq!(read(&cx), (200.0, 300.0, 250.0), "{order:?}");
+        }
+    }
+
+    #[test]
+    fn a_slider_s_value_comes_back_as_its_range_grows_unless_the_user_moved_it() {
+        let mut cx = AppContext::new();
+        let document = DocumentId::new(1).unwrap();
+        let maximum = signal(0.0_f64);
+        let mounted = cx
+            .mount_view_root(document, move || {
+                slider(0.0, 1.0, 1.0).maximum(maximum).value(80.0)
+            })
+            .unwrap();
+        let range = mounted.root::<RangeField>().unwrap();
+        let value = |cx: &AppContext| cx.read(range, |range| range.value).unwrap();
+        // Nothing to run along yet: an empty range draws at its start.
+        assert_eq!(value(&cx), 0.0);
+        assert_eq!(cx.read(range, RangeField::ratio).unwrap(), 0.0);
+        maximum.set(100.0);
+        cx.flush_reactive().unwrap();
+        assert_eq!(value(&cx), 80.0);
+        RangeField::set_value(&mut cx, range, 30.0).unwrap();
+        maximum.set(200.0);
+        cx.flush_reactive().unwrap();
+        assert_eq!(value(&cx), 30.0);
+        maximum.set(f64::NAN);
+        cx.flush_reactive().unwrap();
+        assert_eq!(cx.read(range, |range| range.maximum).unwrap(), 200.0);
+    }
+
+    #[test]
+    fn a_range_span_s_ends_and_pair_land_the_same_in_any_order() {
+        for order in ORDERS {
+            let mut cx = AppContext::new();
+            let document = DocumentId::new(1).unwrap();
+            let ends = [signal(0.0_f64), signal(10.0_f64)];
+            let pair = signal((2.0_f64, 8.0_f64));
+            let mounted = cx
+                .mount_view_root(document, move || {
+                    range_span(0.0, 1.0, 1.0)
+                        .span(pair)
+                        .minimum(ends[0])
+                        .maximum(ends[1])
+                })
+                .unwrap();
+            let field = mounted.root::<RangeSpanField>().unwrap();
+            let read = |cx: &AppContext| {
+                cx.read(field, |field| {
+                    (field.minimum, field.maximum, field.low, field.high)
+                })
+                .unwrap()
+            };
+            assert_eq!(read(&cx), (0.0, 10.0, 2.0, 8.0));
+            for at in order {
+                match at {
+                    2 => pair.set((25.0, 28.0)),
+                    end => ends[end].set([20.0, 30.0][end]),
+                }
+                cx.flush_reactive().unwrap();
+                let (minimum, maximum, low, high) = read(&cx);
+                assert!(
+                    minimum <= low && low <= high && high <= maximum,
+                    "{order:?}"
+                );
+            }
+            assert_eq!(read(&cx), (20.0, 30.0, 25.0, 28.0), "{order:?}");
+        }
     }
 }

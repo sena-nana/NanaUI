@@ -868,6 +868,12 @@ macro_rules! controls {
     (@differs tab $target:ident, $value:ident, $field:ident) => {
         $target.selected.as_ref() != Some($value) || $target.focus.as_ref() != Some($value)
     };
+    (@write check $target:ident, $value:ident, $field:ident) => {
+        $target.mark = MenuItemMark::Check($value)
+    };
+    (@differs check $target:ident, $value:ident, $field:ident) => {
+        $target.mark != MenuItemMark::Check(*$value)
+    };
     (@write resource $target:ident, $value:ident, $field:ident) => {{
         $target.state = if $value.is_empty() {
             ThumbnailState::Empty
@@ -1153,12 +1159,19 @@ menu_fields! {
         |menu| menu.popover.trigger_icon;
     open: bool,
         "Whether the menu is open; it also opens and closes itself.",
-        |target, value| target.popover.open = value,
+        |target, value| target.popover.open = value && !target.disabled,
         |menu| menu.popover.open;
     overlay_mount: nana_ui_core::OverlayMount,
         "Where the floating menu surface mounts visually in the scene tree.",
         |target, value| target.popover.overlay_mount = value,
         |menu| menu.popover.overlay_mount;
+    disabled: bool,
+        "Whether the trigger takes no input. Disabling an open menu closes it.",
+        |target, value| {
+            target.disabled = value;
+            target.popover.open &= !value;
+        },
+        |menu| menu.disabled;
 }
 
 /// An inline icon glyph (`<Icon icon={...}/>`).
@@ -1433,6 +1446,10 @@ pub mod fields {
         pub struct bare_trigger;
         /// Toggle on trigger activation.
         pub struct toggle_on_activate;
+        /// The surface's width.
+        pub struct width;
+        /// The style laid over the trigger's own.
+        pub struct trigger_style;
         /// Semantic foreground role written onto the trigger style.
         pub struct foreground;
         /// Semantic background role written onto the trigger style.
@@ -1453,6 +1470,26 @@ pub mod fields {
         pub struct open;
         /// Where the floating menu surface mounts visually.
         pub struct overlay_mount;
+        /// Whether the trigger takes no input.
+        pub struct disabled;
+    }
+
+    /// [`crate::AnchoredActionMenu`] fields.
+    #[allow(non_camel_case_types)]
+    pub mod anchored_action_menu {
+        /// The surface's width.
+        pub struct width;
+    }
+
+    /// [`crate::ConfirmDialog`] fields.
+    #[allow(non_camel_case_types)]
+    pub mod confirm_dialog {
+        /// What the dialog asks, its heading and accessible name.
+        pub struct title;
+        /// What confirming does, under the title.
+        pub struct message;
+        /// Whether the confirmed work is running.
+        pub struct busy;
     }
 }
 
@@ -1598,6 +1635,12 @@ impl FieldWrite<crate::Popover, bool> for fields::popover::hover_suppressed {
     }
 }
 
+/// A floating menu surface's width from the application: a width that is not a
+/// number is the least one, as [`crate::Popover::width`] keeps it.
+fn popover_width(width: f32) -> f32 {
+    width.max(crate::popover::MENU_MIN_WIDTH)
+}
+
 macro_rules! popover_fields {
     ($(
         $field:ident : $ty:ty, $doc:literal,
@@ -1679,6 +1722,80 @@ popover_fields! {
         "Whether trigger activation toggles `open` (default `true`).",
         |target, value| target.toggle_on_activate = value,
         |p| p.toggle_on_activate;
+    trigger_style: Option<NodeStyle>,
+        "Laid over the trigger's own style, field by field; see [`crate::Popover::trigger_style`]. It replaces what `foreground` and `background` wrote before it.",
+        |target, value| target.trigger_style = value,
+        |p| p.trigger_style;
+}
+
+impl FieldWrite<crate::Popover, f32> for fields::popover::width {
+    const FIELD: &'static str = "Popover.width";
+
+    fn write(target: &mut crate::Popover, value: f32) {
+        target.width = popover_width(value);
+    }
+
+    fn differs(target: &crate::Popover, value: &f32) -> bool {
+        target.width != popover_width(*value)
+    }
+}
+
+impl FieldWrite<crate::AnchoredActionMenu, f32> for fields::anchored_action_menu::width {
+    const FIELD: &'static str = "AnchoredActionMenu.width";
+
+    fn write(target: &mut crate::AnchoredActionMenu, value: f32) {
+        target.width = popover_width(value);
+        Arc::make_mut(&mut target.style.layout).width = Some(LengthSpec::Px(target.width));
+    }
+
+    fn differs(target: &crate::AnchoredActionMenu, value: &f32) -> bool {
+        target.width != popover_width(*value)
+    }
+}
+
+impl<K> El<crate::AnchoredActionMenu, K> {
+    /// The surface's width, at least a menu's least.
+    #[track_caller]
+    pub fn width(self, value: impl IntoProp<f32>) -> Self {
+        self.prop::<f32, fields::anchored_action_menu::width>(value)
+    }
+}
+
+macro_rules! confirm_dialog_fields {
+    ($($field:ident: $ty:ty, $doc:literal;)*) => {
+        $(
+            impl FieldWrite<crate::ConfirmDialog, $ty> for fields::confirm_dialog::$field {
+                const FIELD: &'static str = concat!("ConfirmDialog.", stringify!($field));
+
+                fn write(target: &mut crate::ConfirmDialog, value: $ty) {
+                    target.$field = value;
+                }
+
+                fn differs(target: &crate::ConfirmDialog, value: &$ty) -> bool {
+                    target.$field != *value
+                }
+            }
+        )*
+
+        impl<K> El<crate::ConfirmDialog, K> {
+            $(
+                #[doc = $doc]
+                #[track_caller]
+                pub fn $field(self, value: impl IntoProp<$ty>) -> Self {
+                    self.prop::<$ty, fields::confirm_dialog::$field>(value)
+                }
+            )*
+        }
+    };
+}
+
+confirm_dialog_fields! {
+    title: Arc<str>,
+        "What the dialog asks: its heading and accessible name.";
+    message: Arc<str>,
+        "What confirming does, under the title.";
+    busy: bool,
+        "Whether the confirmed work is running: the dialog cannot be dismissed and its actions take no input until it is `false` again.";
 }
 
 impl FieldWrite<crate::Popover, Option<SemanticColorRole>> for fields::popover::foreground {
@@ -1720,6 +1837,12 @@ impl FieldWrite<crate::Popover, Option<SemanticColorRole>> for fields::popover::
 }
 
 impl<K> El<crate::Popover, K> {
+    /// The surface's width, at least a menu's least.
+    #[track_caller]
+    pub fn width(self, value: impl IntoProp<f32>) -> Self {
+        self.prop::<f32, fields::popover::width>(value)
+    }
+
     #[track_caller]
     pub fn hover_suppressed(self, value: impl IntoProp<bool>) -> Self {
         self.prop::<bool, fields::popover::hover_suppressed>(value)
@@ -2110,6 +2233,8 @@ extended_const_props! {
     Option<NodePainter> => Option<NodePainter>, |v| v;
     NodePainter => Option<NodePainter>, |v| Some(v);
     DrawerSide => DrawerSide, |v| v;
+    NodeStyle => Option<NodeStyle>, |v| Some(v);
+    Option<NodeStyle> => Option<NodeStyle>, |v| v;
 }
 
 macro_rules! edited_in_code {
@@ -2198,6 +2323,9 @@ pub fn inspect_control(view: &dyn Any) -> Option<(&'static str, Vec<(&'static st
         };
         (@read builder $control:ident, $field:ident) => { &$control.$field };
         (@read tab $control:ident, $field:ident) => { &$control.selected };
+        (@read check $control:ident, $field:ident) => {
+            &($control.mark == MenuItemMark::Check(true))
+        };
         (@read resource $control:ident, $field:ident) => { &$control.resource };
     }
     nana_ui_view_schema::for_each_runtime_core_control!(inspectors);

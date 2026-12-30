@@ -38,7 +38,7 @@ thumbnail().resource(cover).aspect(1.5_f32).label("Cover")
 
 `aspect=1.5` in a template expands to `1.5_f32`. When written by hand the field is `f32`, so the literal needs the suffix. Without `aspect` it is 1. The box is the control height times this ratio. An explicit width and height, constraints and corner radius from the style win. Only when no radius is written does it take `Xs`. A non-finite or non-positive `aspect` falls back to 1.
 
-The default fit is `ContentFit::Contain`. For cover cropping use `Thumbnail::fit(ContentFit::Cover)` on the component, not a field. Empty, loading, ready and unavailable share this one set of layout dimensions.
+The default fit is `ContentFit::Contain`. For cover cropping write `fit={ContentFit::Cover}`; it can be bound. Empty, loading, ready and unavailable share this one set of layout dimensions.
 
 ## State
 
@@ -107,6 +107,7 @@ A cover layer that is repeated or decorative can use `Thumbnail::decorative()`, 
 | --- | --- | --- |
 | `resource` | `Arc<str>` | Empty is the empty state and samples nothing. Non-empty after trimming whitespace means Ready at construction, otherwise Empty |
 | `aspect` | `f32` | 1 when not written. `aspect=1.5` in a template expands to `1.5_f32`. Non-finite or non-positive falls back to 1. The box is the control height times this ratio |
+| `fit` | `ContentFit` | How the image fits the box. `Contain` by default |
 | `label` | `Arc<str>` | With a `label` the accessibility node is a named Image. An empty name means no name |
 | `decorative` | `bool` | Still paints and takes part in layout, but is removed from the accessibility tree; for repeated or decorative layers |
 | `pickable` | `bool` | The control takes the pointer itself and reports `@pick` in image coordinates. Off by default, hitting belongs to the parent |

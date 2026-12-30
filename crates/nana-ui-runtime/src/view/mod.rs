@@ -269,4 +269,6 @@ macro_rules! view {
 }
 
 #[cfg(test)]
+mod control_field_tests;
+#[cfg(test)]
 mod tests;

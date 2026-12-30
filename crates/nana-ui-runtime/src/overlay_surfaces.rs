@@ -1141,6 +1141,9 @@ pub struct ConfirmDialog {
     behavior: ModalBehavior,
     slots: ModalSlots,
     confirm_slots: Option<ConfirmSlots>,
+    /// The actions among [`Self::confirm_slots`] the dialog made itself,
+    /// whose label and disabled state it keeps.
+    pub(crate) made_actions: MadeConfirmActions,
     /// Slots given before the first assembly (a view's `.body`, `.cancel`…);
     /// [`AppContext::assemble_confirm_dialog`] makes the buttons missing here.
     requested: RequestedConfirmSlots,
@@ -1148,6 +1151,13 @@ pub struct ConfirmDialog {
     /// [`crate::Dialog::surface_painter`].
     pub surface_painter: Option<crate::NodePainter>,
     pub style: NodeStyle,
+}
+
+/// Which of a dialog's actions it made from its labels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MadeConfirmActions {
+    pub cancel: bool,
+    pub confirm: bool,
 }
 
 /// What a dialog was given before its first assembly.
@@ -1216,6 +1226,7 @@ impl ConfirmDialog {
             behavior: ModalBehavior::default(),
             slots: ModalSlots::default(),
             confirm_slots: None,
+            made_actions: MadeConfirmActions::default(),
             requested: RequestedConfirmSlots::default(),
             surface_painter: None,
             style: modal_root_style(),
@@ -1339,6 +1350,7 @@ impl ComponentView for ConfirmDialog {
         Some(crate::component_descriptors::CONFIRM_DIALOG.type_id);
 
     const BEHAVIOR: crate::TypeBehavior<Self> = crate::TypeBehavior {
+        assembler: Some(crate::AppContext::follow_confirm_dialog),
         slot_assembler: Some(crate::AppContext::assemble_confirm_dialog),
         lifecycle: Some(crate::AppContext::sync_modal_open::<Self>),
         overlay: Some(&crate::view_components::ModalOverlay::<Self>::BEHAVIOR),

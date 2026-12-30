@@ -53,6 +53,7 @@ Submit on Enter with `on:TextSubmitted={|event: &TextSubmitted| …}`. The funct
 | `label` | `Option<Arc<str>>` | Accessible name |
 | `placeholder` | `Arc<str>` | The hint shown while it is empty |
 | `disabled` | `bool` | Cannot be edited |
+| `read_only` | `bool` | Can be read, selected and copied but not changed; still takes focus |
 | `secure` | `bool` | Password masking, off by default; see [Password masking](#password-masking) |
 | `invalid` | `bool` | The value is wrong and a Danger frame is drawn; on a settings row the reason is written in the row's `error` |
 | `character_counter` | `Option<usize>` | Shows the committed character count and the limit inside the box on the right; off by default |

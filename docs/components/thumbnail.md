@@ -38,7 +38,7 @@ thumbnail().resource(cover).aspect(1.5_f32).label("封面")
 
 模板里的 `aspect=1.5` 展开成 `1.5_f32`。手写时字段是 `f32`，字面量要带后缀。没写 `aspect` 时按 1。盒子是控件高度乘这个比。显式样式的宽高、约束和圆角优先。圆角都没写时才取 `Xs`。非有限或非正的 `aspect` 退回 1。
 
-默认适配是 `ContentFit::Contain`。封面裁切用组件上的 `Thumbnail::fit(ContentFit::Cover)`，不是字段。空、加载、就绪、不可用共用这一套布局尺寸。
+默认适配是 `ContentFit::Contain`。封面裁切写 `fit={ContentFit::Cover}`，可以绑定。空、加载、就绪、不可用共用这一套布局尺寸。
 
 ## 状态
 
@@ -107,6 +107,7 @@ thumbnail()
 | --- | --- | --- |
 | `resource` | `Arc<str>` | 空的是空态，不采样。去掉空白后非空，构造时就是 Ready，否则是 Empty |
 | `aspect` | `f32` | 没写时按 1。模板 `aspect=1.5` 展开成 `1.5_f32`。非有限或非正退回 1。盒子是控件高度乘这个比 |
+| `fit` | `ContentFit` | 图片怎么放进盒子。默认 `Contain` |
 | `label` | `Arc<str>` | 有 `label` 时无障碍是有名字的 Image。名字为空则没有 name |
 | `decorative` | `bool` | 仍绘制并参与布局，但从无障碍树中移除；用于重复或装饰层 |
 | `pickable` | `bool` | 控件自己接指针，按图片坐标报 `@pick`。默认关，命中归父级 |

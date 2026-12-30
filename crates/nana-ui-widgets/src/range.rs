@@ -223,6 +223,19 @@ pub struct RangeField {
     pub dragging: Option<RangeDragState>,
     pub style: NodeStyle,
     pub(crate) capsule_width: Option<f32>,
+    pub(crate) asked: AskedRange,
+}
+
+/// The ends and the value as they were last written, before the ends were put
+/// in order and the value held between them. The ends and the value can be
+/// bound apart and arrive in any order, one at a time; what is shown is worked
+/// out from all of them again, so a value past the old maximum comes back once
+/// the new one is in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AskedRange {
+    minimum: f64,
+    maximum: f64,
+    value: f64,
 }
 
 /// The children a range assembles: the reset button and the number field a
@@ -231,6 +244,16 @@ pub struct RangeField {
 pub(crate) struct RangeParts {
     pub(crate) reset: StableNodeId,
     pub(crate) input: StableNodeId,
+}
+
+/// `value` as [`AskedRange`] keeps it: one that is not finite is the minimum,
+/// wherever that moves.
+fn asked_value(value: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        f64::NEG_INFINITY
+    }
 }
 
 /// A pointer drag on a range in progress.
@@ -301,13 +324,8 @@ impl RangeField {
         } else {
             (maximum - minimum) / 100.0
         };
-        let value = if value.is_finite() {
-            value.clamp(minimum, maximum)
-        } else {
-            minimum
-        };
         let mut field = Self {
-            value,
+            value: minimum,
             minimum,
             maximum,
             step,
@@ -336,9 +354,73 @@ impl RangeField {
             dragging: None,
             style: range_field_style(),
             capsule_width: None,
+            asked: AskedRange {
+                minimum,
+                maximum,
+                value: minimum,
+            },
         };
-        field.value = field.quantize(value);
+        field.place(value);
         field
+    }
+
+    /// Shows `value`, and keeps it for when the ends move.
+    pub(crate) fn place(&mut self, value: f64) {
+        self.asked.value = asked_value(value);
+        self.value = self.quantize(self.asked.value);
+    }
+
+    /// Whether [`Self::place`] would change anything.
+    pub(crate) fn places(&self, value: f64) -> bool {
+        self.last_asked().value != asked_value(value)
+    }
+
+    /// Moves the minimum. One past the maximum leaves the range empty at the
+    /// minimum until the maximum follows; a non-finite one is ignored.
+    pub(crate) fn place_minimum(&mut self, minimum: f64) {
+        self.place_ends(AskedRange {
+            minimum,
+            ..self.last_asked()
+        });
+    }
+
+    /// Moves the maximum; see [`Self::place_minimum`].
+    pub(crate) fn place_maximum(&mut self, maximum: f64) {
+        self.place_ends(AskedRange {
+            maximum,
+            ..self.last_asked()
+        });
+    }
+
+    pub(crate) fn places_minimum(&self, minimum: f64) -> bool {
+        minimum.is_finite() && self.last_asked().minimum != minimum
+    }
+
+    pub(crate) fn places_maximum(&self, maximum: f64) -> bool {
+        maximum.is_finite() && self.last_asked().maximum != maximum
+    }
+
+    /// What was last written, by a binding or straight into the fields.
+    fn last_asked(&self) -> AskedRange {
+        let mut asked = self.asked;
+        if self.minimum != asked.minimum || self.maximum != asked.maximum.max(asked.minimum) {
+            asked.minimum = self.minimum;
+            asked.maximum = self.maximum;
+        }
+        if self.value != self.quantize(asked.value) {
+            asked.value = self.value;
+        }
+        asked
+    }
+
+    fn place_ends(&mut self, asked: AskedRange) {
+        if !asked.minimum.is_finite() || !asked.maximum.is_finite() {
+            return;
+        }
+        self.asked = asked;
+        self.minimum = asked.minimum;
+        self.maximum = asked.maximum.max(asked.minimum);
+        self.value = self.quantize(asked.value);
     }
 
     pub fn markers(mut self, markers: impl Into<Arc<[RangeMarker]>>) -> Self {
@@ -533,7 +615,12 @@ impl RangeField {
     }
 
     pub fn ratio(&self) -> f32 {
-        ((self.value - self.minimum) / (self.maximum - self.minimum)) as f32
+        let span = self.maximum - self.minimum;
+        if span > 0.0 {
+            ((self.value - self.minimum) / span) as f32
+        } else {
+            0.0
+        }
     }
     pub fn quantize(&self, value: f64) -> f64 {
         let steps = ((value.clamp(self.minimum, self.maximum) - self.minimum) / self.step).round();
@@ -684,7 +771,7 @@ static RANGE_POINTER_OPS: nana_ui_runtime::__framework::hooks::PointerOps =
             let entity = Entity::<RangeField>::from_stable_id(id);
             let mut range = cx.read(entity, Clone::clone).ok()?;
             if let Some(dragging) = range.dragging {
-                range.value = dragging.initial_value;
+                range.place(dragging.initial_value);
             }
             range.dragging = None;
             range.project(id, cx.world(), mutations);
@@ -2352,7 +2439,7 @@ impl RangeField {
             if range.value == value {
                 return false;
             }
-            range.value = value;
+            range.place(value);
             cx.emit(RangeInput { value });
             if commit {
                 if let Some(drag) = range.dragging.as_mut() {
@@ -2582,7 +2669,7 @@ impl RangeField {
                 };
                 if range.value != drag.initial_value {
                     if cancel || range.disabled {
-                        range.value = drag.initial_value;
+                        range.place(drag.initial_value);
                         cx.emit(RangeInput { value: range.value });
                     } else {
                         cx.emit(RangeChanged { value: range.value });

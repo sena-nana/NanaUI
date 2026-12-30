@@ -53,6 +53,7 @@ text_input().placeholder("新任务").model(draft)
 | `label` | `Option<Arc<str>>` | 可访问名称 |
 | `placeholder` | `Arc<str>` | 空着时的提示 |
 | `disabled` | `bool` | 不能编辑 |
+| `read_only` | `bool` | 只能看、选中和复制，不能改；仍可聚焦 |
 | `secure` | `bool` | 密码遮挡，默认关闭，见[密码遮挡](#密码遮挡) |
 | `invalid` | `bool` | 值不对，描 Danger 框；在设置行里，原因写在行的 `error` |
 | `character_counter` | `Option<usize>` | 在框内右侧显示已提交字数与上限，默认关闭 |

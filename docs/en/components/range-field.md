@@ -129,9 +129,11 @@ When nobody names the slider and it is placed in a settings row, screen readers 
 
 `RangeField::new` repairs inconsistent bounds: non-finite or reversed ones collapse to `0.0..=1.0`, an illegal `step` collapses to one hundredth of the span, and the value is then clamped and snapped to the step. `slider` goes through this constructor. The page step defaults to ten times `step`; change it on the component with `page_step`.
 
+The ends can change afterwards: `minimum` and `maximum` are bindable fields (the constructor arguments are still written `min` and `max`). The ends and the value may arrive in any order: the slider remembers the number the application asked for, clamps it while the range has not caught up, and returns to it once it has; after the user dragged or typed, theirs is the one kept. While a new minimum is past the old maximum the range is empty and the value rests at the minimum until the maximum follows. A non-finite end is ignored. `step` does not change with them.
+
 ## Properties
 
-Fields are `value: f64`, `label: Option<Arc<str>>`, `unit: Option<Arc<str>>`, `disabled: bool`. `model` binds `value`, with `RangeInput` as the source, not a commit.
+Fields are `value: f64`, `minimum: f64`, `maximum: f64`, `label: Option<Arc<str>>`, `unit: Option<Arc<str>>`, `disabled: bool`. `model` binds `value`, with `RangeInput` as the source, not a commit.
 
 | Property | Type | Description |
 | --- | --- | --- |
@@ -140,6 +142,7 @@ Fields are `value: f64`, `label: Option<Arc<str>>`, `unit: Option<Arc<str>>`, `d
 | `disabled` | `bool` | Field |
 | `unit` | `Option<Arc<str>>` | The unit after the readout; screen readers read it after the value. When it follows the language, bind it in the view (`.unit(..)`), and the label no longer writes the unit in parentheses |
 | `min` / `max` / `step` | `f64` | The three arguments of `slider`. The start is `min`; internally it is `RangeField::new(minimum, minimum, maximum, step)` |
+| `minimum` / `maximum` | `f64` | The two ends, bindable; see above |
 | `show_value` | — | Not in `<Slider>`'s field table, and `slider` has no method of that name. By default the current value and unit are drawn beside the track; `false` leaves only the track, and screen readers still read the value |
 | `show_label` | `bool` | `false` draws no label and the track fills the control, while the label remains the screen-reader name |
 | `page_step` | — | Page step, ten times `step` by default |

@@ -92,6 +92,8 @@ Arc::make_mut(&mut field.style.layout).height = Some(LengthSpec::Px(180.0));
 
 `RangeSpanField::new` 像 `RangeField::new` 一样修不一致的边界和步进。非有限的下限、上限落到最小、最大值；两者夹紧、对齐步进，反了就交换。步进是短小数时，值正好落在格子上（`0.6`，不是 `0.6000000000000001`）。
 
+两端之后还能变：`minimum` 和 `maximum` 是可绑定的字段（构造参数仍写作 `min`、`max`）。两端和值谁先到都行：区间记着应用要的两个数，范围还没跟上时先夹在能到的地方，跟上以后回到那两个数；用户拖动或键入过的，以用户的为准。下限先越过旧的上限时，轨道暂时是空的，两个滑块都停在下限，等上限到。非有限的一端不采用。`step` 不跟着变。
+
 ## 属性
 
 | 属性 | 类型 | 说明 |
@@ -99,6 +101,7 @@ Arc::make_mut(&mut field.style.layout).height = Some(LengthSpec::Px(180.0));
 | `low` / `high` | `f64` | 两个滑块。模板写入时一侧会推着另一侧走 |
 | `span` | `(f64, f64)` | 模板字段，一次写两侧，顺序反了会排好。`v-model` 绑它，来源是 `RangeSpanInput` |
 | `min` / `max` / `step` | `f64` | `range_span` 的三个参数 |
+| `minimum` / `maximum` | `f64` | 可绑定的两端，见上 |
 | `indicator` | `Option<f64>` | 实时值。不吸附、不响应输入，只改它是一次绘制更新 |
 | `orientation` | `RangeSpanOrientation` | `Horizontal`（默认）或 `Vertical`（最小值在下） |
 | `label` | `Option<Arc<str>>` | 分组名，也是没有自己名字的滑块的名字 |

@@ -72,7 +72,7 @@ widget(
 
 你已经用 `set_confirm_slots` 装过槽，它不会覆盖。
 
-手工 `create_component` 放好槽之后要自己调一次，字段写入不会每次都重装。
+手工 `create_component` 放好槽之后要自己调一次，之后写字段不会重新放槽，只让装配建好的按钮跟上文案和忙碌。
 
 ## 打开
 
@@ -86,7 +86,9 @@ widget(
 
 ## 忙碌与正文
 
-`busy` 为真时，框架按忙碌处理这次确认。
+`busy` 为真时，确认已经在做：Escape、点外面和关闭位都关不掉它，动作按下没有反应，装配自己建的按钮转成禁用（你给的按钮由你禁用），焦点从动作移到对话框上，不会掉到页面里。写回 `false` 就恢复。
+
+标题、说明和忙碌都能在视图里绑定：`.title(..)`、`.message(..)`（`Arc<str>`）和 `.busy(..)`，对应 `fields::confirm_dialog::*`。直接用 `update_component` 写这几个字段，按钮同样跟着变。
 
 次要动作放进 `.secondary`。
 
@@ -103,7 +105,8 @@ widget(
 | `.size` | `nana_ui::DialogSize` | `Compact`、`Default`、`Medium`、`Wide`、`Workspace`，或 `Width(长度)` / `capped(px, vw)` |
 | `.close_policy` | — | 决定 Escape 和点外面能不能关 |
 | `.initial_focus` | `ModalInitialFocus` | 默认落在第一个动作上 |
-| `busy` | — | 为真时，框架按忙碌处理这次确认 |
+| `.title` / `.message` | `Arc<str>` | 视图上可绑定：标题（也是可访问名）和说明 |
+| `.busy` | `bool` | 视图上可绑定：为真时关不掉、动作不接收按下，见[忙碌与正文](#忙碌与正文) |
 | `set_confirm_slots` | — | 你已经用它装过槽时，`assemble_confirm_dialog` 不会覆盖 |
 
 ## 事件

@@ -72,7 +72,7 @@ When `danger` is true (the field, or `.danger(true)`), the confirm button uses t
 
 If you have already filled the slots with `set_confirm_slots`, it does not overwrite them.
 
-After creating the component by hand with `create_component` and placing your slots, call it once yourself; field writes do not reassemble every time.
+After creating the component by hand with `create_component` and placing your slots, call it once yourself; later field writes do not place slots again; they only have the buttons assembly made follow the labels and busy.
 
 ## Opening
 
@@ -86,7 +86,9 @@ You can also declare it: `.open(..)` with `true` opens it after assembly has bui
 
 ## Busy and body
 
-When `busy` is true, the framework treats this confirmation as busy.
+While `busy` is true the confirmed work is running: Escape, an outside press and the close position cannot dismiss the dialog, its actions do nothing when pressed, the buttons assembly made are disabled (disable the ones you gave yourself), and focus moves from an action to the dialog rather than falling out to the page. Writing `false` restores all of it.
+
+The title, the message and busy can be bound in a view: `.title(..)`, `.message(..)` (`Arc<str>`) and `.busy(..)`, or `fields::confirm_dialog::*`. Writing the same fields through `update_component` has the buttons follow just the same.
 
 Put secondary actions in `.secondary`.
 
@@ -103,7 +105,8 @@ When the body is more than one sentence, put your content in `.body`; assembly d
 | `.size` | `nana_ui::DialogSize` | `Compact`, `Default`, `Medium`, `Wide`, `Workspace`, or `Width(length)` / `capped(px, vw)` |
 | `.close_policy` | — | Decides whether Escape and a click outside can close it |
 | `.initial_focus` | `ModalInitialFocus` | Lands on the first action by default |
-| `busy` | — | When true, the framework treats this confirmation as busy |
+| `.title` / `.message` | `Arc<str>` | Bindable in a view: the heading (also the accessible name) and what confirming does |
+| `.busy` | `bool` | Bindable in a view: while true the dialog cannot be dismissed and its actions take no press; see [Busy](#busy-and-body) |
 | `set_confirm_slots` | — | Once you have filled the slots with it, `assemble_confirm_dialog` does not overwrite them |
 
 ## Events

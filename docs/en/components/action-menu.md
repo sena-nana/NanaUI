@@ -2,7 +2,7 @@
 
 `ActionMenu` is an action menu attached to a trigger. Inside it is a `Popover` with alignment changed to the start edge and with the menu's own defaults for width, gap and padding. Opening and closing work as in popover: the state is written on `open`, and the control toggles it itself.
 
-There is no `<ActionMenu>` in the control table: controls in templates are leaves, but a menu's items are its children. The item `<ActionMenuItem>` is in the control table (`label`, `accessible_name`, `leading_image`, `disabled`, `danger`, `active`, `@activate`). The Rust authoring style has `action_menu(label)`; the trigger text, accessible name and open state are `label`, `accessible_name` and `open` in `fields::action_menu`. When `label` is an empty string the menu closes and the trigger is not shown.
+There is no `<ActionMenu>` in the control table: controls in templates are leaves, but a menu's items are its children. The item `<ActionMenuItem>` is in the control table (`label`, `accessible_name`, `leading_image`, `disabled`, `danger`, `active`, `checked`, `keep_open`, `@activate`). The Rust authoring style has `action_menu(label)`; the trigger text, accessible name and open state are `label`, `accessible_name` and `open` in `fields::action_menu`. When `label` is an empty string the menu closes and the trigger is not shown.
 
 ## How it works
 
@@ -105,6 +105,10 @@ An item is `ActionMenuItem::new(label)`. For actions registered in `ActionRegist
 
 `.active` marks the current item.
 
+`.checked(..)` turns the item into a switch: a column is kept in front of it, ticked for `true` and blank for `false`, and a screen reader hears a check item. It writes `mark`, so of this and `.mark(MenuItemMark::Radio(..))` the later one holds.
+
+Activating a `.keep_open(true)` item leaves the menu open, for ticking several in a row or replacing the items in place with the next level.
+
 ## Placement
 
 `.placement` and `.width` are passed to the inner popover.
@@ -133,6 +137,7 @@ Clicking the trigger, Escape, clicking outside, or writing `open` as `false` all
 | `.trigger_icon_size` | `f32` | Passed to the inner popover: the glyph side length of an icon trigger; the trigger's box does not change |
 | `.overlay_mount` | `OverlayMount` | Passed to the inner popover to choose the overlay's visual mount scope |
 | `.viewport_inset` | `f32` | Passed to the inner popover as the minimum distance from every viewport edge after clamping |
+| `.disabled` | `bool` | The trigger takes no input. Bindable in a view; disabling closes an open menu, and writing `open` meanwhile does not open it |
 | `.open` | — | Writes the open state directly. As in popover, the control toggles it itself |
 | `ActionMenuItem::new(label)` | — | An item |
 | `.hint` | — | One line of supplementary text; an empty string is dropped |
@@ -142,6 +147,8 @@ Clicking the trigger, Escape, clicking outside, or writing `open` as `false` all
 | `.danger` | — | `.danger(true)` uses the danger color |
 | `.disabled` | — | Disables this item |
 | `.active` | — | Marks the current item |
+| `.checked` | `bool` | The item is a switch, ticked for `true`. Bindable in a view; it writes `mark` |
+| `.keep_open` | `bool` | Activating it leaves the menu open, `false` by default. Bindable in a view |
 
 ## Events
 

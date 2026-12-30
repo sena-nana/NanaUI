@@ -897,46 +897,21 @@ impl AppContext {
             .node(dialog.id)
             .ok_or(FrameworkError::MissingView(dialog.id))?
             .document;
-        let strings = self.world.framework_strings().clone();
-        let (confirm_label, cancel_label, danger, busy, existing, requested) =
-            self.read(dialog, |dialog| {
-                (
-                    dialog
-                        .confirm_label
-                        .clone()
-                        .unwrap_or_else(|| Arc::clone(&strings.dialog_confirm)),
-                    dialog
-                        .cancel_label
-                        .clone()
-                        .unwrap_or_else(|| Arc::clone(&strings.dialog_cancel)),
-                    dialog.danger,
-                    dialog.busy,
-                    dialog.confirm_slots().cloned(),
-                    dialog.requested_slots().clone(),
-                )
-            })?;
-
-        if let Some(slots) = existing
-            .filter(|slots| self.world.contains(slots.cancel) && self.world.contains(slots.confirm))
-        {
-            let made = [
-                (requested.cancel.is_none(), slots.cancel, &cancel_label),
-                (requested.confirm.is_none(), slots.confirm, &confirm_label),
-            ];
-            for (made, button, label) in made {
-                if made {
-                    self.update_component(
-                        Entity::<crate::Button>::from_stable_id(button),
-                        |button, _| {
-                            button.label = label.to_string();
-                            button.disabled = busy;
-                        },
-                    )?;
-                }
-            }
+        let (existing, requested) = self.read(dialog, |dialog| {
+            (
+                dialog.confirm_slots().cloned(),
+                dialog.requested_slots().clone(),
+            )
+        })?;
+        if existing.is_some_and(|slots| {
+            self.world.contains(slots.cancel) && self.world.contains(slots.confirm)
+        }) {
+            self.follow_confirm_dialog(dialog)?;
             return Ok(false);
         }
 
+        let (cancel_label, confirm_label) = self.confirm_labels(dialog)?;
+        let (danger, busy) = self.read(dialog, |dialog| (dialog.danger, dialog.busy))?;
         let cancel = match requested.cancel {
             Some(cancel) => cancel,
             None => self
@@ -975,7 +950,92 @@ impl AppContext {
                 confirm,
             },
         )?;
+        self.update_component(dialog, |dialog, _| {
+            dialog.made_actions = crate::overlay_surfaces::MadeConfirmActions {
+                cancel: requested.cancel.is_none(),
+                confirm: requested.confirm.is_none(),
+            };
+        })?;
         Ok(true)
+    }
+
+    /// What the actions a confirm dialog makes say: cancel, then confirm.
+    fn confirm_labels(
+        &self,
+        dialog: Entity<crate::ConfirmDialog>,
+    ) -> Result<(Arc<str>, Arc<str>), FrameworkError> {
+        let strings = self.world.framework_strings();
+        self.read(dialog, |dialog| {
+            (
+                Arc::clone(
+                    dialog
+                        .cancel_label
+                        .as_ref()
+                        .unwrap_or(&strings.dialog_cancel),
+                ),
+                Arc::clone(
+                    dialog
+                        .confirm_label
+                        .as_ref()
+                        .unwrap_or(&strings.dialog_confirm),
+                ),
+            )
+        })
+    }
+
+    /// Has an assembled confirm dialog's actions follow a write to it: the
+    /// ones it made take its labels and are disabled while it is busy, and the
+    /// focus leaves any action for the dialog as it becomes so.
+    pub(crate) fn follow_confirm_dialog(
+        &mut self,
+        dialog: Entity<crate::ConfirmDialog>,
+    ) -> Result<bool, FrameworkError> {
+        let (busy, made, slots) = self.read(dialog, |dialog| {
+            (
+                dialog.busy,
+                dialog.made_actions,
+                dialog.confirm_slots().cloned(),
+            )
+        })?;
+        let Some(slots) = slots else {
+            return Ok(false);
+        };
+        if busy
+            && let Some(document) = self.world.document_of(dialog.id)
+            && self.world.focused(document).is_some_and(|focused| {
+                self.read(dialog, |dialog| {
+                    let slots = dialog.slots();
+                    slots
+                        .close_action
+                        .iter()
+                        .chain(slots.actions.iter())
+                        .any(|action| self.overlay_descendant(*action, focused))
+                })
+                .unwrap_or(false)
+            })
+        {
+            let mut mutations = MutationQueue::new();
+            mutations.request_focus(document, Some(dialog.id));
+            self.commit_mutations(mutations)?;
+        }
+        let (cancel_label, confirm_label) = self.confirm_labels(dialog)?;
+        for (made, button, label) in [
+            (made.cancel, slots.cancel, cancel_label),
+            (made.confirm, slots.confirm, confirm_label),
+        ] {
+            if made && self.world.contains(button) {
+                self.update_component(
+                    Entity::<crate::Button>::from_stable_id(button),
+                    |button, _| {
+                        if *button.label != *label {
+                            button.label = label.to_string();
+                        }
+                        button.disabled = busy;
+                    },
+                )?;
+            }
+        }
+        Ok(false)
     }
 
     pub fn set_confirm_slots(
@@ -1055,32 +1115,9 @@ impl AppContext {
         })? {
             return Ok(false);
         }
-        let node = self
-            .world
-            .node(confirm.id)
-            .ok_or(FrameworkError::MissingView(confirm.id))?;
-        let document = node.document;
-        let action_roots = self.read(confirm, |confirm| {
-            confirm
-                .slots()
-                .close_action
-                .into_iter()
-                .chain(confirm.slots().actions.iter().copied())
-                .collect::<HashSet<_>>()
-        })?;
-        let release_focus = busy
-            && self.world.focused(document).is_some_and(|id| {
-                action_roots
-                    .iter()
-                    .any(|root| self.overlay_descendant(*root, id))
-            });
-        let root = confirm.id;
-        self.update_component(confirm, |confirm, cx| {
+        self.update_component(confirm, |confirm, _| {
             confirm.busy = busy;
             confirm.danger = danger;
-            if release_focus {
-                cx.mutations().request_focus(document, Some(root));
-            }
         })?;
         Ok(true)
     }

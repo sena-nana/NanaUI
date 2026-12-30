@@ -135,6 +135,19 @@ pub struct RangeSpanField {
     pub(crate) editing: Option<RangeSpanThumb>,
     /// The number field typing lays over the thumb, once assembled.
     pub(crate) input: Option<StableNodeId>,
+    pub(crate) asked: AskedSpan,
+}
+
+/// The ends and the pair as they were last written, before the ends were put
+/// in order and the pair held between them; the span's
+/// [`crate::range::AskedRange`]. A pair that is not finite is written as the
+/// infinity of its side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AskedSpan {
+    minimum: f64,
+    maximum: f64,
+    low: f64,
+    high: f64,
 }
 
 /// How large a value thumb is and how its value is written: every thumb of
@@ -231,6 +244,16 @@ pub struct RangeSpanDragging {
     pub dragging: bool,
 }
 
+/// `value` as [`AskedSpan`] keeps it: one that is not finite lies past its
+/// own end, whatever the ends become.
+fn asked_value(thumb: RangeSpanThumb, value: f64) -> f64 {
+    match thumb {
+        _ if value.is_finite() => value,
+        RangeSpanThumb::Low => f64::NEG_INFINITY,
+        RangeSpanThumb::High => f64::INFINITY,
+    }
+}
+
 impl RangeSpanField {
     /// Builds a range span, repairing inconsistent input instead of failing.
     ///
@@ -270,6 +293,12 @@ impl RangeSpanField {
             capsule: None,
             editing: None,
             input: None,
+            asked: AskedSpan {
+                minimum,
+                maximum,
+                low,
+                high,
+            },
         };
         field.set_span(low, high);
         field
@@ -368,50 +397,101 @@ impl RangeSpanField {
 
     /// Sets both thumbs, quantized, in order whichever way they arrive.
     pub fn set_span(&mut self, low: f64, high: f64) {
-        let low = if low.is_finite() {
-            self.quantize(low)
-        } else {
-            self.minimum
-        };
-        let high = if high.is_finite() {
-            self.quantize(high)
-        } else {
-            self.maximum
-        };
-        (self.low, self.high) = if low <= high {
-            (low, high)
-        } else {
-            (high, low)
-        };
-    }
-
-    /// What [`Self::assign`] stores for `thumb`.
-    pub(crate) fn assigned(&self, thumb: RangeSpanThumb, value: f64) -> f64 {
-        if value.is_finite() {
-            self.quantize(value)
-        } else {
-            match thumb {
-                RangeSpanThumb::Low => self.minimum,
-                RangeSpanThumb::High => self.maximum,
-            }
-        }
+        let low = asked_value(RangeSpanThumb::Low, low);
+        let high = asked_value(RangeSpanThumb::High, high);
+        self.show(AskedSpan {
+            low: low.min(high),
+            high: low.max(high),
+            ..self.last_asked()
+        });
     }
 
     /// An application write of one thumb: quantized, and pushing the other
     /// thumb along rather than stopping at it, so writing `low` then `high`
     /// lands on the same pair as writing them the other way round.
     pub(crate) fn assign(&mut self, thumb: RangeSpanThumb, value: f64) {
-        let value = self.assigned(thumb, value);
-        match thumb {
-            RangeSpanThumb::Low => {
-                self.low = value;
-                self.high = self.high.max(value);
-            }
-            RangeSpanThumb::High => {
-                self.high = value;
-                self.low = self.low.min(value);
-            }
+        let value = asked_value(thumb, value);
+        let asked = self.last_asked();
+        self.show(match thumb {
+            RangeSpanThumb::Low => AskedSpan {
+                low: value,
+                high: asked.high.max(value),
+                ..asked
+            },
+            RangeSpanThumb::High => AskedSpan {
+                low: asked.low.min(value),
+                high: value,
+                ..asked
+            },
+        });
+    }
+
+    /// Whether [`Self::assign`] would change anything.
+    pub(crate) fn assigns(&self, thumb: RangeSpanThumb, value: f64) -> bool {
+        let asked = self.last_asked();
+        let current = match thumb {
+            RangeSpanThumb::Low => asked.low,
+            RangeSpanThumb::High => asked.high,
+        };
+        current != asked_value(thumb, value)
+    }
+
+    /// Moves the minimum. One past the maximum leaves the range empty at the
+    /// minimum until the maximum follows; a non-finite one is ignored.
+    pub(crate) fn place_minimum(&mut self, minimum: f64) {
+        if self.places_minimum(minimum) {
+            self.show(AskedSpan {
+                minimum,
+                ..self.last_asked()
+            });
         }
+    }
+
+    /// Moves the maximum; see [`Self::place_minimum`].
+    pub(crate) fn place_maximum(&mut self, maximum: f64) {
+        if self.places_maximum(maximum) {
+            self.show(AskedSpan {
+                maximum,
+                ..self.last_asked()
+            });
+        }
+    }
+
+    pub(crate) fn places_minimum(&self, minimum: f64) -> bool {
+        minimum.is_finite() && self.last_asked().minimum != minimum
+    }
+
+    pub(crate) fn places_maximum(&self, maximum: f64) -> bool {
+        maximum.is_finite() && self.last_asked().maximum != maximum
+    }
+
+    /// What was last written, by a binding or straight into the fields.
+    fn last_asked(&self) -> AskedSpan {
+        let mut asked = self.asked;
+        if self.minimum != asked.minimum || self.maximum != asked.maximum.max(asked.minimum) {
+            asked.minimum = self.minimum;
+            asked.maximum = self.maximum;
+        }
+        if (self.low, self.high) != (self.quantize(asked.low), self.quantize(asked.high)) {
+            asked.low = self.low;
+            asked.high = self.high;
+        }
+        asked
+    }
+
+    /// Takes the pair the user moved the thumbs to as what was asked for.
+    fn keep_shown(&mut self) {
+        self.asked.low = self.low;
+        self.asked.high = self.high;
+    }
+
+    /// Works out what the field shows from what was asked for.
+    fn show(&mut self, asked: AskedSpan) {
+        self.asked = asked;
+        self.minimum = asked.minimum;
+        self.maximum = asked.maximum.max(asked.minimum);
+        self.low = self.quantize(asked.low);
+        self.high = self.quantize(asked.high);
     }
 
     /// See [`range_span_track_inset`]; with value thumbs, half a capsule
@@ -1154,6 +1234,7 @@ impl RangeSpanField {
                 RangeSpanThumb::Low => field.low = next,
                 RangeSpanThumb::High => field.high = next,
             }
+            field.keep_shown();
             if commit {
                 commit_span(field, cx);
             } else {
@@ -1418,6 +1499,7 @@ impl RangeSpanField {
                     if cancel || field.disabled {
                         field.low = drag.initial_low;
                         field.high = drag.initial_high;
+                        field.keep_shown();
                         cx.emit(RangeSpanInput {
                             low: field.low,
                             high: field.high,

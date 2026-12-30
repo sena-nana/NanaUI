@@ -62,7 +62,7 @@ impl RangeField {
                     if range.disabled || range.value == value {
                         return;
                     }
-                    range.value = value;
+                    range.place(value);
                     if let Some(drag) = range.dragging.as_mut() {
                         drag.initial_value = value;
                     }
@@ -77,7 +77,7 @@ impl RangeField {
                     }
                     let value = range.quantize(event.value);
                     if value != range.value {
-                        range.value = value;
+                        range.place(value);
                         cx.emit(RangeInput { value });
                         cx.emit(RangeChanged { value });
                         cx.reassemble();
