@@ -3024,6 +3024,41 @@ fn a_callout_follows_its_text_and_keeps_its_trailing_view() {
     );
 }
 
+/// A callout's title stands above its text, follows its own source and hides
+/// with the callout.
+#[test]
+fn a_callout_with_a_title_puts_it_above_the_text() {
+    let (mut cx, _, parent) = setup();
+    let state = std::cell::Cell::new(None);
+    let view = cx
+        .mount_view(parent, || {
+            let title = signal(String::from("没有保存"));
+            state.set(Some(title));
+            callout(
+                crate::Icons::Add,
+                nana_ui_core::StatusTone::Warning,
+                "别处改过这一部分",
+            )
+            .title(title)
+        })
+        .unwrap();
+    state.get().unwrap().set("保存失败".into());
+    cx.flush_reactive().unwrap();
+    let lead = children(&cx, view.roots()[0])[0];
+    let lines = children(&cx, children(&cx, lead)[1]);
+    let texts = lines
+        .iter()
+        .map(|line| text_of(&cx, Entity::from_stable_id(*line)))
+        .collect::<Vec<_>>();
+    assert_eq!(texts, ["保存失败", "别处改过这一部分"]);
+    let color = |line| cx.world().node_style(line).unwrap().foreground_role();
+    assert_eq!(
+        color(lines[1]),
+        Some(nana_ui_core::SemanticColorRole::Muted)
+    );
+    assert_ne!(color(lines[0]), color(lines[1]));
+}
+
 /// A callout keeps a short trailing button inline, wraps the trailing button
 /// onto the last line when text wraps or the localized trailing button is too
 /// wide, keeps a quiet multi-line icon aligned with the first line, and lays

@@ -36,6 +36,10 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "模型还没有优化，首�
 
 `.quiet()` 不带水平内边距，因为它放进的块已经有内容线（见[版式与组合](/guide/composition#内容线)）。把它放在没有内边距的容器里，它会贴边。
 
+## 标题
+
+`.title(文字)` 在正文上方加一行中等字重的标题，正文改用次要色。说明一件事的结果和处理办法时，标题写结果。
+
 ## 行尾动作与底部动作
 
 `.trailing(view)` 在行尾放一个跳转链接或按钮：单行文字放得下时并排留在行尾；文字折行或行尾动作过宽时，自动折到正文下方最后一行并右对齐。一行提示配较高的按钮时，写 `.css(css! { align-items: center; })` 让它们居中。
@@ -51,6 +55,7 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "模型还没有优化，首�
 | 接口 | 说明 |
 | --- | --- |
 | `callout(icon, tone, text)` | 提示条 |
+| `Callout::title(text)` | 正文上方的标题行 |
 | `Callout::quiet()` | 无底色的一行说明 |
 | `Callout::trailing(view)` | 行尾动作（空间不足时折到最后一行） |
 | `Callout::actions(view)` | 正文下方的独立动作行 |

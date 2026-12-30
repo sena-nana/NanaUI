@@ -36,6 +36,10 @@ callout(Icon::AlertTriangle, StatusTone::Warning, "The model is not optimized ye
 
 `.quiet()` has no horizontal padding because the block it goes into already has a content line (see [Layout and composition](/guide/composition#内容线)). Put it in a container without padding and it hugs the edge.
 
+## Title
+
+`.title(text)` adds a medium-weight line above the text, and the text turns muted. When a note says what happened and what to do about it, the title says what happened.
+
 ## Trailing action and bottom actions
 
 `.trailing(view)` puts a link or button at the end of the row: it stays inline when it fits beside single-line text, and wraps onto the last line (trailing-aligned) when the text wraps or the trailing view is too wide. When a one-line notice is paired with a taller button, write `.css(css! { align-items: center; })` to center them.
@@ -51,6 +55,7 @@ Inline explanation (`.quiet()`) → notice strip (`callout`) → notification (`
 | API | Description |
 | --- | --- |
 | `callout(icon, tone, text)` | Notice strip |
+| `Callout::title(text)` | Title line above the text |
 | `Callout::quiet()` | One line of explanation without a background |
 | `Callout::trailing(view)` | Trailing action (wraps onto the last line when space is tight) |
 | `Callout::actions(view)` | Full-width action row below the text |

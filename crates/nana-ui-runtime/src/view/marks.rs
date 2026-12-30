@@ -220,11 +220,13 @@ pub fn tag(text: impl Into<String>) -> AnyView {
 /// taller trailing button (it aligns to the top for notes that wrap).
 /// Optional [`Callout::trailing`] stays at the end of the line while it fits
 /// beside single-line text and wraps onto the last line otherwise;
+/// [`Callout::title`] names the note on a line above the text;
 /// [`Callout::actions`] places a full-width action row beneath the text.
 pub fn callout(icon: Icon, tone: StatusTone, text: impl IntoProp<String>) -> Callout {
     Callout {
         icon,
         tone,
+        title: None,
         text: text.into_source(),
         quiet: false,
         trailing: None,
@@ -237,6 +239,7 @@ pub fn callout(icon: Icon, tone: StatusTone, text: impl IntoProp<String>) -> Cal
 pub struct Callout {
     icon: Icon,
     tone: StatusTone,
+    title: Option<PropSource<String>>,
     text: PropSource<String>,
     quiet: bool,
     trailing: Option<AnyView>,
@@ -249,6 +252,12 @@ container_styles!([] Callout);
 impl Callout {
     fn container_style_mut(&mut self) -> &mut ContainerStyle {
         &mut self.container
+    }
+
+    /// What the note is about, on a line above its text, which is then muted.
+    pub fn title(mut self, title: impl IntoProp<String>) -> Self {
+        self.title = Some(title.into_source());
+        self
     }
 
     /// No tint and no inset of its own, its text small and muted, the icon
@@ -282,6 +291,7 @@ impl IntoView for Callout {
         let Callout {
             icon,
             tone,
+            title,
             text,
             quiet,
             trailing,
@@ -318,13 +328,17 @@ impl IntoView for Callout {
             let layout = Arc::make_mut(&mut glyph.style.layout);
             layout.flex_shrink = Some(0.0);
         }
-        let copy = if quiet {
-            Text::new("")
-                .role(TypeRole::Meta)
-                .color(SemanticColorRole::Muted)
+        let line = Text::new("").role(if quiet {
+            TypeRole::Meta
         } else {
-            Text::new("").role(TypeRole::Body)
+            TypeRole::Body
+        });
+        let copy = if quiet || title.is_some() {
+            line.clone().color(SemanticColorRole::Muted)
+        } else {
+            line.clone()
         };
+        let title = title.map(|title| widget(line.weight(TextWeight::Medium)).value(title));
         let lead = widget(
             Stack::row(0.0)
                 .gap_step(gap_step)
@@ -342,7 +356,7 @@ impl IntoView for Callout {
                     .shrink(1.0)
                     .with_layout(|l| l.min_width = Some(LengthSpec::Px(0.0))),
             )
-            .children(widget(copy).value(text)),
+            .children((title, widget(copy).value(text))),
         ));
         let trailing = trailing.map(|trailing| {
             widget(
