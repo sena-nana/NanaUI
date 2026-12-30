@@ -647,7 +647,7 @@ mod containing_block {
     //! geometry paints and hits, following the menu when the window flips it.
 
     use nana_ui_core::{
-        AnchoredMenuPlacement, FlexDirection, LayoutStyle, LengthSpec, PositionSpec,
+        AnchoredMenuPlacement, DisplaySpec, FlexDirection, LayoutStyle, LengthSpec, PositionSpec,
     };
 
     use crate::world::reflow_oracle::{
@@ -657,8 +657,8 @@ mod containing_block {
     use crate::world::{DocumentId, StableNodeId};
     use crate::{
         AccessibilityRole, AnchoredActionMenu, AppContext, ComponentView, ContextMenu,
-        ContextMenuItem, Entity, LayoutBox, LayoutViewport, MutationQueue, NanaTextEngineShaper,
-        OverlayHost, resolve_anchored_origin,
+        ContextMenuItem, Entity, InlineContent, InlineFlow, LayoutBox, LayoutViewport,
+        MutationQueue, NanaTextEngineShaper, OverlayHost, resolve_anchored_origin,
     };
 
     /// A window whose overlay layer hosts one open menu, as an application
@@ -1070,6 +1070,117 @@ mod containing_block {
         // And back: the card is its containing block again.
         tree.restyle(CARD, card(PositionSpec::Relative, 360.0));
         assert_hangs_from_card(&tree);
+    }
+
+    /// The static box also holds an inline-level child, so no plan models its
+    /// flow. The badge in it still follows every change of its containing
+    /// block, wherever the change leaves the static box alone.
+    #[test]
+    fn an_absolute_box_beside_inline_content_follows_its_containing_block() {
+        let chip = LayoutStyle {
+            display: Some(DisplaySpec::InlineFlex),
+            ..sized(80.0, 20.0)
+        };
+        let pinned = LayoutStyle {
+            offset_top: Some(LengthSpec::Px(7.0)),
+            offset_left: Some(LengthSpec::Px(3.0)),
+            offset_right: None,
+            ..badge()
+        };
+        // At its static position on both axes.
+        let floating = LayoutStyle {
+            offset_top: None,
+            offset_right: None,
+            ..badge()
+        };
+        for placed in [badge(), pinned, floating] {
+            let mut tree = Tree::new(vec![
+                (None, card(PositionSpec::Relative, 300.0)),
+                (Some(CARD), sized(200.0, 30.0)),
+                (
+                    Some(CARD),
+                    LayoutStyle {
+                        display: None,
+                        direction: None,
+                        ..wrapper(PositionSpec::Static)
+                    },
+                ),
+                (Some(WRAPPER), placed),
+                (Some(WRAPPER), chip.clone()),
+            ]);
+            tree.matches_cold();
+            // It grows, stops being the containing block, and is it again.
+            tree.restyle(CARD, card(PositionSpec::Relative, 360.0));
+            tree.restyle(CARD, card(PositionSpec::Static, 360.0));
+            tree.resize(700.0, 500.0);
+            tree.restyle(CARD, card(PositionSpec::Relative, 360.0));
+            // A box between them moves the static box, not the block.
+            tree.restyle(SPACER, sized(200.0, 50.0));
+            // The box itself changes, then what stands beside it.
+            tree.restyle(
+                BADGE,
+                LayoutStyle {
+                    height: Some(LengthSpec::Px(16.0)),
+                    ..tree.spec[BADGE].1.clone()
+                },
+            );
+            tree.restyle(4, sized(80.0, 24.0));
+            tree.restyle(CARD, card(PositionSpec::Static, 360.0));
+            tree.restyle(4, chip.clone());
+            tree.restyle(CARD, card(PositionSpec::Relative, 300.0));
+        }
+    }
+
+    /// The same in a native paragraph, whose lines are no container's plan.
+    #[test]
+    fn an_absolute_box_in_a_paragraph_follows_its_containing_block() {
+        let build = |around: &LayoutStyle| {
+            let (mut b, page) = Builder::page(Tree::document(), 1, 600.0);
+            let around = b.element(page, around.clone());
+            let placed = b.detached(badge());
+            let atom = b.detached(sized(30.0, 10.0));
+            let mut context = AppContext::new();
+            context.commit_mutations(b.queue).unwrap();
+            let paragraph = context
+                .create_component(
+                    Tree::document(),
+                    InlineFlow::new(InlineContent::builder().text("Lead").child(atom).build())
+                        .width(LengthSpec::Px(200.0)),
+                )
+                .unwrap()
+                .stable_id();
+            let mut queue = MutationQueue::new();
+            queue.insert(around, paragraph, None);
+            queue.insert(paragraph, placed, None);
+            context.commit_mutations(queue).unwrap();
+            product_frame(
+                &mut context,
+                Tree::document(),
+                LayoutViewport::new(800.0, 600.0),
+                &mut bundled_face_shaper(),
+            );
+            assert!(context.world().inline_record(paragraph).is_some());
+            (context, around, placed)
+        };
+        let (mut warm, around, placed) = build(&card(PositionSpec::Relative, 300.0));
+        for (position, width, x) in [
+            (PositionSpec::Relative, 360.0, 180.0),
+            (PositionSpec::Static, 360.0, 400.0),
+            (PositionSpec::Relative, 300.0, 150.0),
+        ] {
+            let style = card(position, width);
+            let mut queue = MutationQueue::new();
+            queue.set_style(around, styled(style.clone()));
+            warm.commit_mutations(queue).unwrap();
+            product_frame(
+                &mut warm,
+                Tree::document(),
+                LayoutViewport::new(800.0, 600.0),
+                &mut bundled_face_shaper(),
+            );
+            assert_eq!(warm.world().layout_box(placed).unwrap().x, x);
+            assert_matches_cold(&mut warm, &mut build(&style).0, Tree::document());
+        }
     }
 
     #[test]

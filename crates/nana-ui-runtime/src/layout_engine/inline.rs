@@ -4,6 +4,7 @@ use super::*;
 
 /// Line construction, BiDi, clusters and ellipsis belong to nana-text.
 /// This adapter only places the same retained atomic nodes its objects name.
+/// Returns what it hung beside the text, as a container plan records it.
 pub(super) fn place_native_inline(
     id: StableNodeId,
     children: &[StableNodeId],
@@ -15,7 +16,7 @@ pub(super) fn place_native_inline(
     cache: &mut PassIntrinsicCache,
     output: &mut PassOutput,
     scope: Option<&ScopeContext<'_>>,
-) -> Result<(), UiWorldError> {
+) -> Result<Vec<PlannedOverlay>, UiWorldError> {
     cache.execution_stats.inline_reflows += 1;
     let layout = nodes
         .world
@@ -53,12 +54,13 @@ pub(super) fn place_native_inline(
     );
     let by_node: HashMap<_, _> = atoms.iter().map(|atom| (atom.node, atom.offset)).collect();
     let mut measured = HashMap::with_capacity(atoms.len());
+    let mut overlay = Vec::new();
     for &child in children {
         if nodes
             .style(child)
             .is_some_and(|style| style.position.is_out_of_flow())
         {
-            super::placement::place_positioned_child(
+            overlay.extend(super::placement::place_positioned_child(
                 child,
                 origin,
                 content,
@@ -69,7 +71,7 @@ pub(super) fn place_native_inline(
                 cache,
                 output,
                 scope,
-            )?;
+            )?);
             continue;
         }
         cache.execution_stats.inline_atomic_measure_requests += 1;
@@ -154,7 +156,7 @@ pub(super) fn place_native_inline(
             .collect::<Vec<_>>()
             .into(),
     );
-    Ok(())
+    Ok(overlay)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -85,6 +85,12 @@ pub(super) struct PlannedOverlay {
 }
 
 impl PlannedOverlay {
+    /// Whether the child hangs from a box above the container, or from the
+    /// initial containing block.
+    pub(super) fn is_remote(&self) -> bool {
+        !self.fixed && !self.in_container
+    }
+
     /// Whether `other` places the child the same way, against the same
     /// containing block.
     pub(super) fn same_placement(&self, other: &Self) -> bool {
@@ -428,6 +434,10 @@ pub(super) struct ContainerPlan {
     pub(super) main_dependent: bool,
     /// Positioned participants of this container. Empty on a flow-only plan.
     pub(super) overlay: Vec<PlannedOverlay>,
+    /// Kept for `overlay` alone, by a container whose flow no plan models
+    /// (an inline formatting context, say): the flow fields hold nothing to
+    /// replay ([`Self::for_overlay`]).
+    pub(super) overlay_only: bool,
     /// Theme scrollbar clearance budget when [`ScrollView::clear_scrollbar_lane`]
     /// is active (`None` otherwise), so edits or theme/size changes re-check
     /// vertical overflow cleanly.
@@ -435,6 +445,56 @@ pub(super) struct ContainerPlan {
 }
 
 impl ContainerPlan {
+    /// What a container that records no plan of its flow keeps while a
+    /// positioned child hangs from a box above it: nothing else would place
+    /// that child again when its containing block becomes another box, moves
+    /// or resizes and this container is not laid out
+    /// ([`super::placement::place_remote_overlays`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn for_overlay(
+        overlay: Vec<PlannedOverlay>,
+        origin: Point,
+        size: Size,
+        containing: Size,
+        parent_font_px: f32,
+        viewport: LayoutViewport,
+        style: Arc<nana_ui_core::LayoutStyle>,
+        children: Arc<Vec<StableNodeId>>,
+        content_origin: Point,
+        content: Size,
+        child_font_px: f32,
+        writing: nana_ui_core::WritingContext,
+    ) -> Option<Self> {
+        overlay.iter().any(PlannedOverlay::is_remote).then(|| Self {
+            origin,
+            size,
+            containing,
+            parent_font_px,
+            viewport,
+            style,
+            children,
+            content,
+            child_font_px,
+            child_available: content,
+            main_direction: FlexDirection::Row,
+            writing,
+            main_reversed: false,
+            cross_reversed: false,
+            content_origin,
+            gap: 0.0,
+            sequential: false,
+            entries: Vec::new(),
+            placed_main: 0.0,
+            by_child: None,
+            grid: None,
+            cross_independent: false,
+            main_dependent: false,
+            overlay,
+            overlay_only: true,
+            scrollbar_reserve_budget: None,
+        })
+    }
+
     /// Everything the container's own placement depends on, other than its
     /// child list, its children and its used border-box size. A mismatch
     /// here means the plan is about a different layout.
@@ -1227,11 +1287,7 @@ impl PassContainerPlans {
             // participants recorded this pass. A repeat edit replaces
             // the previous plan instead of appending another.
             bound_container_plan(plan);
-            if plan
-                .overlay
-                .iter()
-                .any(|entry| !entry.fixed && !entry.in_container)
-            {
+            if plan.overlay.iter().any(PlannedOverlay::is_remote) {
                 remote_overlays.insert(*id);
             } else {
                 remote_overlays.remove(id);

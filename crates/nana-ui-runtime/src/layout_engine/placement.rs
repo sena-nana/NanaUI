@@ -950,6 +950,7 @@ fn replay_child_list_edit(
         cross_independent: plan.cross_independent && !reads_cross,
         main_dependent: plan.main_dependent,
         overlay: plan.overlay.clone(),
+        overlay_only: false,
         scrollbar_reserve_budget: plan.scrollbar_reserve_budget,
     }))
 }
@@ -2078,7 +2079,7 @@ fn place_node_body<'a>(
             .insert(id, crate::FormattingContextKind::Inline);
         nodes.container_plans.retire(id);
         nodes.measure_plans.insert(id, MeasurePlanSlots::default());
-        return place_native_inline(
+        let overlay = place_native_inline(
             id,
             child_ids,
             content_origin,
@@ -2089,9 +2090,26 @@ fn place_node_body<'a>(
             intrinsic,
             output,
             scope,
-        );
+        )?;
+        if let Some(plan) = ContainerPlan::for_overlay(
+            overlay,
+            origin,
+            size,
+            containing,
+            parent_font_px,
+            viewport,
+            style_arc.to_arc(),
+            Arc::clone(child_ids),
+            content_origin,
+            content,
+            child_font_px,
+            writing,
+        ) {
+            nodes.container_plans.rebuild(id, plan);
+        }
+        return Ok(());
     }
-    let had_plan = scope.is_some_and(|scope| scope.retained.container_plans.contains_key(&id));
+    let had_plan = scope.is_some_and(|scope| scope.retained.flow_plan(id).is_some());
     let subgrid = style.is_subgrid_columns() || style.is_subgrid_rows();
     if !subgrid && let Some(scope) = scope {
         // A container whose plan answers gives its children their boxes from
@@ -2253,6 +2271,7 @@ fn place_node_body<'a>(
                 cross_independent,
                 main_dependent,
                 overlay: Vec::new(),
+                overlay_only: false,
                 scrollbar_reserve_budget: (reserve_budget > 0.0).then_some(reserve_budget),
             },
         );
@@ -2299,6 +2318,21 @@ fn place_node_body<'a>(
     }
     if let Some(plan) = nodes.container_plans.rebuilt_mut(&id) {
         plan.overlay = recorded_overlay;
+    } else if let Some(plan) = ContainerPlan::for_overlay(
+        recorded_overlay,
+        origin,
+        size,
+        containing,
+        parent_font_px,
+        viewport,
+        style_arc.to_arc(),
+        Arc::clone(child_ids),
+        content_origin,
+        layout_content,
+        child_font_px,
+        writing,
+    ) {
+        nodes.container_plans.rebuild(id, plan);
     }
     Ok(())
 }
@@ -2468,7 +2502,7 @@ fn place_edited_child_list(
     // A new child list on a sequential container: the children before the
     // edit stay, the ones after it move, and nothing it kept is measured
     // again. See `ChildListEdit`.
-    let Some(plan) = scope.retained.container_plans.get(&id) else {
+    let Some(plan) = scope.retained.flow_plan(id) else {
         return Ok(None);
     };
     if plan.scrollbar_reserve_budget.is_some()
@@ -2555,7 +2589,7 @@ fn place_from_plan(
     output: &mut PassOutput,
     scope: &ScopeContext<'_>,
 ) -> Result<Option<PlanReplay>, UiWorldError> {
-    let Some(plan) = scope.retained.container_plans.get(&id) else {
+    let Some(plan) = scope.retained.flow_plan(id) else {
         return Ok(None);
     };
     if !(Arc::ptr_eq(&plan.children, child_ids)
@@ -2805,7 +2839,7 @@ fn lay_out_children(
     // when the container's main size moves. A line aligned by baselines
     // reads each item's from this pass.
     let kept = scope
-        .and_then(|scope| Some((scope.retained.container_plans.get(&id)?, scope)))
+        .and_then(|scope| Some((scope.retained.flow_plan(id)?, scope)))
         .filter(|(plan, _)| {
             !Arc::ptr_eq(&plan.children, child_ids)
                 && plan.grid.is_none()
@@ -4676,8 +4710,7 @@ pub(super) fn place_remote_overlays(
                 .overlay
                 .iter()
                 .filter(|entry| {
-                    !entry.fixed
-                        && !entry.in_container
+                    entry.is_remote()
                         && !output.contains_key(&entry.child)
                         && remote_block_moved(entry, &plan, viewport, nodes, output, Some(scope))
                 })

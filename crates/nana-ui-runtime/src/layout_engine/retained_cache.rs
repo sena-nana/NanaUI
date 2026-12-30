@@ -980,6 +980,14 @@ impl DocumentLayoutCache {
         self.origin_runs = active;
     }
 
+    /// The plan of `id`'s flow, for a replay to read: not one it keeps for
+    /// its positioned children alone.
+    pub(super) fn flow_plan(&self, id: StableNodeId) -> Option<&ContainerPlan> {
+        self.container_plans
+            .get(&id)
+            .filter(|plan| !plan.overlay_only)
+    }
+
     pub(super) fn used_padding_of(&self, id: StableNodeId) -> Option<nana_ui_core::PaddingSpec> {
         if !self.boxes.contains_key(&id) || self.omitted_boxes.contains(&id) {
             return None;
