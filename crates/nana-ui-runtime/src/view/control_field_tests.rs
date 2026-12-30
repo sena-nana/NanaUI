@@ -128,12 +128,7 @@ fn a_confirm_dialog_s_words_and_busy_reach_the_buttons_it_made() {
         .read(dialog, |dialog| dialog.confirm_slots().cloned())
         .unwrap()
         .unwrap();
-    let disabled = |cx: &AppContext, id| {
-        cx.read(Entity::<Button>::from_stable_id(id), |button| {
-            button.disabled
-        })
-        .unwrap()
-    };
+    let disabled = |cx: &AppContext, id| cx.world().accessibility(id).unwrap().disabled;
     cx.focus_node(document(), slots.cancel).unwrap();
 
     title.set("清空？".into());
@@ -175,8 +170,10 @@ fn a_confirm_dialog_leaves_the_application_s_buttons_and_disabled_state_alone() 
         .unwrap()
         .unwrap();
     let confirm = Entity::<Button>::from_stable_id(made.confirm);
-    let disabled =
-        |cx: &AppContext, button| cx.read(button, |button: &Button| button.disabled).unwrap();
+    let disabled = |cx: &AppContext, button: Entity<Button>| {
+        let state = cx.world().accessibility(button.stable_id()).unwrap();
+        state.disabled
+    };
     cx.update_component(confirm, |button, _| button.disabled = true)
         .unwrap();
     for busy in [false, true, false] {
@@ -185,6 +182,17 @@ fn a_confirm_dialog_leaves_the_application_s_buttons_and_disabled_state_alone() 
         assert!(disabled(&cx, confirm));
         let cancel = Entity::from_stable_id(made.cancel);
         assert_eq!(disabled(&cx, cancel), busy);
+    }
+    // Written while the dialog is busy, either way, it holds afterwards.
+    for allowed in [true, false] {
+        cx.update_component(dialog, |dialog, _| dialog.busy = true)
+            .unwrap();
+        cx.update_component(confirm, |button, _| button.disabled = !allowed)
+            .unwrap();
+        assert!(disabled(&cx, confirm), "nothing to press while busy");
+        cx.update_component(dialog, |dialog, _| dialog.busy = false)
+            .unwrap();
+        assert_eq!(disabled(&cx, confirm), !allowed);
     }
 
     let cancel = cx

@@ -3296,7 +3296,7 @@ impl AppContext {
     /// Dispatch a semantic activation through the component's closure-event
     /// path. Disabled buttons do not emit or mutate retained state.
     pub fn activate_button(&mut self, entity: Entity<Button>) -> Result<bool, FrameworkError> {
-        self.activate_component(entity, |button| button.disabled || button.loading)
+        self.activate_component(entity, Button::inert)
     }
 
     pub fn activate_icon_button(

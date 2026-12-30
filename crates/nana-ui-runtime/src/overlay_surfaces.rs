@@ -1158,9 +1158,6 @@ pub struct ConfirmDialog {
 pub(crate) struct MadeConfirmActions {
     pub cancel: bool,
     pub confirm: bool,
-    /// While the dialog is busy: whether the two were disabled before, which
-    /// is what they go back to.
-    pub disabled_before: Option<(bool, bool)>,
 }
 
 /// What a dialog was given before its first assembly.

@@ -971,7 +971,6 @@ impl AppContext {
             dialog.made_actions = crate::overlay_surfaces::MadeConfirmActions {
                 cancel: requested.cancel.is_none(),
                 confirm: requested.confirm.is_none(),
-                disabled_before: None,
             };
         })?;
         Ok(true)
@@ -1037,18 +1036,10 @@ impl AppContext {
             self.commit_mutations(mutations)?;
         }
         let (cancel_label, confirm_label) = self.confirm_labels(dialog)?;
-        // Written as the dialog turns busy and back, not in between: what the
-        // application disabled itself stays so.
-        let turned = busy != made.disabled_before.is_some();
-        let (cancel_was, confirm_was) = made.disabled_before.unwrap_or_default();
-        let mut was = [cancel_was, confirm_was];
-        for (index, (made, button, label)) in [
+        for (made, button, label) in [
             (made.cancel, slots.cancel, cancel_label),
             (made.confirm, slots.confirm, confirm_label),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
             if made && self.world.contains(button) {
                 self.update_component(
                     Entity::<crate::Button>::from_stable_id(button),
@@ -1056,19 +1047,10 @@ impl AppContext {
                         if *button.label != *label {
                             button.label = label.to_string();
                         }
-                        if turned && busy {
-                            was[index] = std::mem::replace(&mut button.disabled, true);
-                        } else if turned {
-                            button.disabled = was[index];
-                        }
+                        button.held = busy;
                     },
                 )?;
             }
-        }
-        if turned && (made.cancel || made.confirm) {
-            self.update_component(dialog, |dialog, _| {
-                dialog.made_actions.disabled_before = busy.then_some((was[0], was[1]));
-            })?;
         }
         Ok(false)
     }

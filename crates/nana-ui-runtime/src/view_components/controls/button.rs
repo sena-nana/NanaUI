@@ -58,6 +58,9 @@ pub struct Button {
     /// A [`Self::tool`]: its glyph is an icon tool's, drawn at the medium
     /// step, so the thin strokes keep the label's ink.
     pub(crate) tool_glyph: bool,
+    /// Kept from activation by the busy dialog that made it, apart from
+    /// [`Self::disabled`], which stays the application's.
+    pub(crate) held: bool,
 }
 
 /// Font size of a `Card` title.
@@ -158,6 +161,7 @@ impl Button {
             colors_from_style: false,
             style_override: false,
             tool_glyph: false,
+            held: false,
         }
     }
 
@@ -241,6 +245,11 @@ impl Button {
         layout.theme.control_typography(size);
         layout.line_height = Some(nana_ui_core::LineHeightSpec::Absolute(size.line_height()));
         self
+    }
+
+    /// Whether a press does nothing.
+    pub(crate) fn inert(&self) -> bool {
+        self.disabled || self.held || self.loading
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -547,8 +556,8 @@ impl ComponentView for Button {
             mutations,
             &effective_style,
             InteractionState {
-                pointer_events: !self.disabled && !self.loading,
-                focusable: !self.disabled && !self.loading,
+                pointer_events: !self.inert(),
+                focusable: !self.inert(),
             },
             AccessibilityState {
                 role: AccessibilityRole::Button,
@@ -557,7 +566,7 @@ impl ComponentView for Button {
                 } else {
                     Some(label)
                 },
-                disabled: self.disabled || self.loading,
+                disabled: self.inert(),
                 busy: self.loading,
                 invalid: self.invalid,
                 has_popup: self.has_popup,
