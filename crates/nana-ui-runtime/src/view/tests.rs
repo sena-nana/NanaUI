@@ -3663,6 +3663,55 @@ fn a_dialogs_model_opens_it_and_hears_the_host_close_it() {
     assert!(!cx.world().surface_closed(dialog.stable_id()), "open again");
 }
 
+/// Tabs on one line, wider than the strip they are in: a tab the application
+/// chooses comes into view, and stays there when the strip gets narrower.
+#[test]
+fn a_chosen_option_comes_into_view_in_a_horizontal_strip() {
+    use crate::{ScrollAxes, ScrollView, SegmentedControl};
+    let (mut cx, document, _) = setup();
+    let parts = std::cell::Cell::new(None);
+    let _view = cx
+        .mount_view_root(document, || {
+            let (chosen, strip) = (signal(0), entity_ref::<ScrollView>());
+            parts.set(Some((chosen, strip)));
+            let tabs = (0..8)
+                .map(|at| {
+                    segmented_option(format!("Settings page {at}"))
+                        .selected(move || chosen.get() == at)
+                        .min_width(LengthSpec::Px(120.0))
+                        .into_any()
+                })
+                .collect::<Vec<_>>();
+            widget(
+                ScrollView::new(ScrollAxes::Horizontal)
+                    .with_layout(|layout| layout.width = Some(LengthSpec::Fill)),
+            )
+            .entity_ref(strip)
+            .children(widget(SegmentedControl::new().wrap(false)).children(tabs))
+        })
+        .unwrap();
+    let (chosen, strip) = parts.get().unwrap();
+    let strip = strip.get().unwrap().stable_id();
+    let tabs = children(&cx, children(&cx, strip)[0]);
+    let shown = |cx: &AppContext, tab: usize| {
+        let tab = cx.world().layout_box(tabs[tab]).unwrap();
+        let view = cx.world().layout_box(strip).unwrap();
+        let from = view.x + cx.world().scroll_offset(strip).unwrap_or_default().x;
+        tab.x >= from && tab.right() <= from + view.width
+    };
+    cx.layout_document(document, LayoutViewport::new(400.0, 200.0))
+        .unwrap();
+    assert!(!shown(&cx, 7), "the tabs are wider than the strip");
+
+    chosen.set(5);
+    cx.flush_reactive().unwrap();
+    assert!(shown(&cx, 5) && !shown(&cx, 0));
+
+    cx.layout_document(document, LayoutViewport::new(200.0, 200.0))
+        .unwrap();
+    assert!(shown(&cx, 5), "the narrower strip still shows it");
+}
+
 /// The content of a popover that is only there while it is open goes before
 /// `open` reaches the popover; focus in it comes back to the trigger.
 #[test]

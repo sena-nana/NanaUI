@@ -881,6 +881,7 @@ impl AppContext {
             self.update(Entity::<ScrollView>::from_stable_id(id), |_, cx| {
                 cx.emit(ScrollViewportChanged { width, height });
             })?;
+            self.reveal_chosen_options_in(id)?;
         }
         let targets = if force_full {
             self.world

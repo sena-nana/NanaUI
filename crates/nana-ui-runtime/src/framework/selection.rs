@@ -638,7 +638,58 @@ impl AppContext {
             self.install_view(id, option);
         }
         self.store.views.insert(control.id, Box::new(next_control));
+        if let Some(selected) = selected_id {
+            self.reveal_chosen_option(selected)?;
+        }
         Ok(true)
+    }
+
+    /// The option just chosen comes into view in the horizontal strip its
+    /// control is in, when it is in one: tabs wider than their row.
+    fn reveal_chosen_option(&mut self, option: StableNodeId) -> Result<(), FrameworkError> {
+        let mut current = self.world.parent_id(option);
+        while let Some(id) = current {
+            if self.is_scroll_view(id) {
+                if self.scrolls_across_only(id) && !self.has_empty_layout_box(option) {
+                    let margin = self.world.node_theme(id).spacing().md;
+                    self.scroll_node_into_view(id, option, margin)?;
+                }
+                break;
+            }
+            current = self.world.parent_id(id);
+        }
+        Ok(())
+    }
+
+    /// A horizontal strip's width changed: the chosen options of the segmented
+    /// controls in it stay in view.
+    pub(super) fn reveal_chosen_options_in(
+        &mut self,
+        strip: StableNodeId,
+    ) -> Result<(), FrameworkError> {
+        if !self.scrolls_across_only(strip) {
+            return Ok(());
+        }
+        let mut stack = vec![strip];
+        while let Some(id) = stack.pop() {
+            let control = Entity::<SegmentedControl>::from_stable_id(id);
+            if let Ok(selected) = self.read(control, SegmentedControl::selected) {
+                if let Some(selected) = selected {
+                    self.reveal_chosen_option(selected)?;
+                }
+            } else if let Some(node) = self.world.node(id) {
+                stack.extend(node.children);
+            }
+        }
+        Ok(())
+    }
+
+    fn scrolls_across_only(&self, scroll: StableNodeId) -> bool {
+        self.read(
+            Entity::<crate::ScrollView>::from_stable_id(scroll),
+            |view| view.axes == crate::ScrollAxes::Horizontal,
+        )
+        .unwrap_or(false)
     }
 
     /// Register a control's option children as its options, the one whose

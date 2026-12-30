@@ -57,6 +57,8 @@ segmented().label("输入方式").children((
 SegmentedControl::new().size(ControlSize::Small).fill(true)
 ```
 
+选项不换行又比所在的行宽时，写 `.wrap(false)` 并把控件放进横向 `ScrollView`：选中的一项在选择改变、或滚动区宽度改变时自动滚进视野。
+
 语义组件入口接受 `fill` 和 `wrap` 布尔属性，与 Rust 构造器采用同一套布局。没写 `wrap` 时和 `SegmentedControl::new()` 一样默认换行；写 `wrap="false"`（或 `0`、`no`）才保持一行。
 
 ## 紧凑

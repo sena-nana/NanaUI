@@ -372,7 +372,7 @@ impl AppContext {
             .is_some_and(|view| view.is::<TextArea>() || view.is::<TextInput>())
     }
 
-    fn scroll_node_into_view(
+    pub(super) fn scroll_node_into_view(
         &mut self,
         scroll: StableNodeId,
         target: StableNodeId,

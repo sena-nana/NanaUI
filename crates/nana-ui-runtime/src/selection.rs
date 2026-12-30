@@ -278,7 +278,9 @@ impl SegmentedControl {
     /// is divided equally without shortening its labels. On by default: a
     /// control with room keeps its one line and its own width, and one in a
     /// narrow card or column wraps instead of overflowing or clipping its
-    /// labels. `wrap(false)` keeps one line whatever the width.
+    /// labels. `wrap(false)` keeps one line whatever the width: in a
+    /// horizontal `ScrollView`, which then scrolls it, the chosen option
+    /// comes into view when the choice or the strip's width changes.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
         self.refresh_style();

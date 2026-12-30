@@ -57,6 +57,8 @@ A horizontal segmented choice wraps automatically by default (turn it off with `
 SegmentedControl::new().size(ControlSize::Small).fill(true)
 ```
 
+When options stay on one row that is too narrow for them, write `.wrap(false)` and put the control in a horizontal `ScrollView`: the chosen option scrolls into view by itself when the choice changes or the scroll area's width changes.
+
 The semantic component entry point accepts `fill` and `wrap` boolean attributes and uses the same layout as the Rust constructor. Without `wrap`, it wraps by default, like `SegmentedControl::new()`; only `wrap="false"` (or `0`, `no`) keeps it on one row.
 
 ## Compact
