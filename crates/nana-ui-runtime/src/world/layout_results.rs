@@ -724,10 +724,13 @@ impl UiWorld {
                 let sticky_changed = self.overlays_a11y.sticky_nodes.has_dependents(id)
                     && previous
                         .is_none_or(|previous| previous.sticky_boxes() != meta.sticky_boxes());
-                let project = requested_here
-                    && previous.is_none_or(|previous| {
-                        layout_result_projects_new_geometry(previous, &meta)
-                    });
+                // With no result to compare with, nothing says the box is as
+                // its projections hold it. That goes for an ancestor only
+                // published along with what is under it too: this publish
+                // stores a result, so the next one finds nothing changed.
+                let project = previous.is_none_or(|previous| {
+                    requested_here && layout_result_projects_new_geometry(previous, &meta)
+                });
                 let reshaped = project
                     && previous.is_none_or(|previous| layout_result_reshapes(previous, &meta));
                 (part_budget_changed, sticky_changed, project, reshaped)

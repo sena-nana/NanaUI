@@ -624,7 +624,9 @@ fn batch_validation_cost_tracks_the_batch_not_the_retained_world() {
         large_work.render_extraction.len(),
         large_work.input_hit_test.len(),
     );
-    assert_eq!(small_counts, (1, 1, 3, 1));
+    // The text drops the results of the row and of what sizes to it, so
+    // both ancestors are hit-tested again with it.
+    assert_eq!(small_counts, (1, 1, 3, 3));
     assert_eq!(small_counts, large_counts);
     assert_eq!(small_work.validation_nodes_scanned, Some(0));
     assert_eq!(large_work.validation_nodes_scanned, Some(0));

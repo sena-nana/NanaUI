@@ -2,7 +2,7 @@
 //! indexes again: hidden ones, and ones that hang from somewhere else than
 //! the branch being rebuilt. What the Runtime holds for them has to follow
 //! the tree as well, and the document has to end up what one built that way
-//! at once is.
+//! at once is. So does the parent when a child only takes another place in it.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -137,6 +137,12 @@ fn observed(runtime: &RuntimeDocument) -> (Vec<String>, Vec<Option<StableNodeId>
 /// Runs `frames` one by one, then compares with the same tree, styles and
 /// scroll offsets built in one frame.
 fn ends_as_built_at_once(nodes: u64, frames: &[Vec<Edit>]) {
+    let (runtime, fresh) = built_both_ways(nodes, frames);
+    assert_eq!(observed(&runtime), observed(&fresh));
+}
+
+/// The document after `frames` one by one, and the same one built in one.
+fn built_both_ways(nodes: u64, frames: &[Vec<Edit>]) -> (RuntimeDocument, RuntimeDocument) {
     let mut runtime = started(nodes, &frames[0]);
     for edits in &frames[1..] {
         frame(&mut runtime, edits);
@@ -170,7 +176,7 @@ fn ends_as_built_at_once(nodes: u64, frames: &[Vec<Edit>]) {
     if !scrolls.is_empty() {
         frame(&mut fresh, &scrolls);
     }
-    assert_eq!(observed(&runtime), observed(&fresh));
+    (runtime, fresh)
 }
 
 /// A hidden box keeps the frame it was last measured from: an absolute box
@@ -314,4 +320,55 @@ fn a_box_moved_under_a_hidden_one_takes_no_pointer() {
         }
         ends_as_built_at_once(5, &[start, moved]);
     }
+}
+
+/// A box put over its siblings while another one scrolls: the parent, whose
+/// entry orders its children, is published with the scroll and has to be
+/// indexed again all the same.
+#[test]
+fn a_box_brought_to_the_front_beside_a_scroll_takes_the_pointer() {
+    ends_as_built_at_once(
+        9,
+        &[
+            vec![
+                style(9, sized(100.0, 25.0)),
+                Insert(3, 1),
+                Insert(7, 1),
+                Insert(9, 1),
+            ],
+            vec![
+                style(7, placed(PositionSpec::Absolute, 0.0, sized(40.0, 40.0))),
+                Scroll(3, 15.0),
+                Insert(7, 1),
+            ],
+        ],
+    );
+}
+
+/// A box that starts to clip in the frame that changes what is in it cuts
+/// the pointer there too.
+#[test]
+fn a_box_that_starts_to_clip_with_its_child_changed_cuts_the_pointer() {
+    let (runtime, fresh) = built_both_ways(
+        5,
+        &[
+            vec![
+                style(5, placed(PositionSpec::Absolute, 0.0, sized(40.0, 40.0))),
+                style(2, sized(20.0, 90.0)),
+                Insert(4, 1),
+                Insert(5, 4),
+                Insert(2, 1),
+            ],
+            vec![
+                style(5, sized(40.0, 70.0)),
+                style(
+                    4,
+                    clipping(shown_as(DisplaySpec::Inline, sized(40.0, 40.0))),
+                ),
+            ],
+        ],
+    );
+    // Not the boxes: a block turned inline keeps the width it had, which a
+    // document built at once does not give it.
+    assert_eq!(observed(&runtime).1, observed(&fresh).1);
 }
