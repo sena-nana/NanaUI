@@ -27,6 +27,9 @@ pub struct LoginItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginItemState {
     Enabled,
+    /// Registered, but not allowed by the user in the system settings yet
+    /// (macOS); it does not start until then.
+    NeedsApproval,
     Disabled,
     /// This platform, or this way of running the application (outside an
     /// application bundle on macOS), has no login item.
@@ -146,6 +149,17 @@ fn exec_argument(argument: &str) -> String {
     out
 }
 
+/// What an `SMAppServiceStatus` says.
+#[cfg(any(test, target_os = "macos"))]
+fn service_state(status: isize) -> LoginItemState {
+    match status {
+        1 => LoginItemState::Enabled,
+        2 => LoginItemState::NeedsApproval,
+        // Not registered, or not found.
+        _ => LoginItemState::Disabled,
+    }
+}
+
 /// Reads from the system whether `item` starts at sign-in.
 pub fn login_item_state(item: &LoginItem) -> LoginItemState {
     if !valid_id(&item.id) {
@@ -249,14 +263,11 @@ mod platform {
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2_foundation::NSError;
 
-    use super::{LoginItem, LoginItemError, LoginItemState};
+    use super::{LoginItem, LoginItemError, LoginItemState, service_state};
 
     // `SMAppService` lives here; nothing else of the framework is used.
     #[link(name = "ServiceManagement", kind = "framework")]
     unsafe extern "C" {}
-
-    /// `SMAppServiceStatusEnabled`.
-    const STATUS_ENABLED: isize = 1;
 
     /// The main application's login item: macOS 13 and later, and only for a
     /// process that runs from an application bundle.
@@ -276,12 +287,7 @@ mod platform {
             return LoginItemState::Unavailable;
         };
         // SAFETY: `status` is a plain NSInteger property.
-        let status: isize = unsafe { msg_send![&*service, status] };
-        if status == STATUS_ENABLED {
-            LoginItemState::Enabled
-        } else {
-            LoginItemState::Disabled
-        }
+        service_state(unsafe { msg_send![&*service, status] })
     }
 
     pub(super) fn set(_item: &LoginItem, enabled: bool) -> Result<(), LoginItemError> {
@@ -414,6 +420,19 @@ mod tests {
         }
         assert_eq!(exec(r"a\b"), r#"/opt/app "a\\\\b""#);
         assert_eq!(exec("a\tb\nc"), r#"/opt/app "a\tb\nc""#);
+    }
+
+    #[test]
+    fn a_login_item_waiting_for_approval_is_neither_on_nor_off() {
+        assert_eq!(
+            [0, 1, 2, 3].map(service_state),
+            [
+                LoginItemState::Disabled,
+                LoginItemState::Enabled,
+                LoginItemState::NeedsApproval,
+                LoginItemState::Disabled,
+            ]
+        );
     }
 
     #[test]

@@ -364,7 +364,7 @@ On Linux the tray, notifications, system settings, portal dialogs and the file m
 | Platform | Where it is kept |
 | --- | --- |
 | Windows | The current user's `Run` registry key; the value is named `id` |
-| macOS | The main-app login item (`SMAppService`), macOS 13 and later. It registers the running application bundle and ignores the command; outside a bundle it is `Unavailable` |
+| macOS | The main-app login item (`SMAppService`), macOS 13 and later. It registers the running application bundle and ignores the command; outside a bundle it is `Unavailable`; registered but not yet allowed by the user in System Settings it is `NeedsApproval`, and does not start |
 | Linux | `$XDG_CONFIG_HOME/autostart/<id>.desktop` |
 
 ## Single instance

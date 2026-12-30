@@ -363,7 +363,7 @@ Linux 的托盘、通知、系统设置、portal 对话框和文件管理器调�
 | 平台 | 存放位置 |
 | --- | --- |
 | Windows | 当前用户的 `Run` 注册表项，值名是 `id` |
-| macOS | 13 及以上的主应用登录项（`SMAppService`）。登记的是正在运行的应用包，命令不起作用；不从应用包运行时是 `Unavailable` |
+| macOS | 13 及以上的主应用登录项（`SMAppService`）。登记的是正在运行的应用包，命令不起作用；不从应用包运行时是 `Unavailable`；已登记但用户还没在系统设置里允许时是 `NeedsApproval`，这时不会启动 |
 | Linux | `$XDG_CONFIG_HOME/autostart/<id>.desktop` |
 
 ## 单实例
