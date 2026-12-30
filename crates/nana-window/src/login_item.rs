@@ -62,8 +62,8 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// One argument the way the platform's command line reads it back whole.
-#[cfg(any(test, target_os = "windows", target_os = "linux"))]
+/// One argument the way a Windows command line reads it back whole.
+#[cfg(any(test, target_os = "windows"))]
 fn quoted(argument: &str) -> String {
     if !argument.is_empty() && !argument.contains([' ', '\t', '"']) {
         return argument.to_owned();
@@ -96,7 +96,7 @@ fn quoted(argument: &str) -> String {
     out
 }
 
-#[cfg(any(test, target_os = "windows", target_os = "linux"))]
+#[cfg(any(test, target_os = "windows"))]
 fn command_line(item: &LoginItem) -> String {
     let mut line = quoted(&item.program.to_string_lossy());
     for argument in &item.arguments {
@@ -104,6 +104,46 @@ fn command_line(item: &LoginItem) -> String {
         line.push_str(&quoted(argument));
     }
     line
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn exec_value(item: &LoginItem) -> String {
+    let program = item.program.to_string_lossy();
+    std::iter::once(program.as_ref())
+        .chain(item.arguments.iter().map(String::as_str))
+        .map(exec_argument)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One argument in the `Exec` value of a desktop entry. Its quotes know
+/// other special characters than a Windows command line, and the value is a
+/// string with escapes of its own.
+#[cfg(any(test, target_os = "linux"))]
+fn exec_argument(argument: &str) -> String {
+    let reserved = |c: char| c.is_control() || " \"'\\><~|&;$*?#()`".contains(c);
+    let quote = if argument.is_empty() || argument.contains(reserved) {
+        "\""
+    } else {
+        ""
+    };
+    let mut out = String::from(quote);
+    for c in argument.chars() {
+        match c {
+            '%' => out.push_str("%%"),
+            '\\' => out.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                out.push_str(r"\\");
+                out.push(c);
+            }
+            '\n' => out.push_str(r"\n"),
+            '\r' => out.push_str(r"\r"),
+            '\t' => out.push_str(r"\t"),
+            _ => out.push(c),
+        }
+    }
+    out.push_str(quote);
+    out
 }
 
 /// Reads from the system whether `item` starts at sign-in.
@@ -271,7 +311,7 @@ mod platform {
 mod platform {
     use std::path::PathBuf;
 
-    use super::{LoginItem, LoginItemError, LoginItemState, command_line};
+    use super::{LoginItem, LoginItemError, LoginItemState, exec_value};
 
     fn entry(item: &LoginItem) -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -305,7 +345,7 @@ mod platform {
         let name: String = item.name.chars().filter(|c| !c.is_control()).collect();
         let body = format!(
             "[Desktop Entry]\nType=Application\nName={name}\nExec={}\nX-GNOME-Autostart-enabled=true\n",
-            command_line(item).replace('%', "%%"),
+            exec_value(item),
         );
         std::fs::write(&path, body).map_err(failed)
     }
@@ -349,6 +389,31 @@ mod tests {
         );
         assert_eq!(quoted(r#"say "hi""#), r#""say \"hi\"""#);
         assert_eq!(quoted(r"dir with space\"), r#""dir with space\\""#);
+    }
+
+    /// The desktop entry rules: a reserved character quotes the argument, and
+    /// what stays special between quotes takes a backslash, which the string
+    /// value doubles.
+    #[test]
+    fn a_desktop_entry_quotes_every_reserved_character() {
+        let exec = |argument: &str| exec_value(&item("/opt/app", &[argument]));
+        assert_eq!(exec("--quiet=1"), "/opt/app --quiet=1");
+        assert_eq!(exec("50%"), "/opt/app 50%%");
+        assert_eq!(exec(""), r#"/opt/app """#);
+        for reserved in " '()&;<>|~*?#".chars() {
+            assert_eq!(
+                exec(&format!("a{reserved}b")),
+                format!(r#"/opt/app "a{reserved}b""#)
+            );
+        }
+        for escaped in "\"$`".chars() {
+            assert_eq!(
+                exec(&format!("a{escaped}b")),
+                format!(r#"/opt/app "a\\{escaped}b""#)
+            );
+        }
+        assert_eq!(exec(r"a\b"), r#"/opt/app "a\\\\b""#);
+        assert_eq!(exec("a\tb\nc"), r#"/opt/app "a\tb\nc""#);
     }
 
     #[test]
