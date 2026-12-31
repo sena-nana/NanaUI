@@ -529,6 +529,82 @@ fn mixed_scale_displays_share_one_desktop_space() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn constrained_window_across_mixed_dpi_boundary_clamps_with_target_display_ratio() {
+    let display = |id, x, w, h, scale, primary| nana_ui_platform::DisplayInfo {
+        id: nana_ui_platform::DisplayId(id),
+        name: None,
+        physical_position: Some((x, 0)),
+        physical_size: Some((w, h)),
+        scale_factor: scale,
+        refresh_rate_millihertz: None,
+        primary,
+    };
+
+    // Low -> high DPI boundary (1.0 -> 1.5): top-left sits inside Display 0 (near right edge),
+    // while window center lands inside Display 1.
+    let d0 = display(1, 0, 1920, 1080, 1.0, true);
+    let d1 = display(2, 1920, 1920, 1080, 1.5, false);
+    let desktop = Desktop {
+        displays: vec![
+            d0.logical_bounds(1.0).unwrap(),
+            d1.logical_bounds(1.0).unwrap(),
+        ],
+        size_ratios: vec![1.0, 1.5],
+        scale: 1.0,
+    };
+    let mut settings = WindowDescriptor::new("Console");
+    settings.initial_size = (554.0, 560.0);
+    settings.minimum_size = (554.0, 360.0);
+    settings.constrain_to_work_area = true;
+    // Near Display 1 right edge so clamping is required after fitting to Display 1.
+    settings.initial_position = Some((3600.0, 40.0));
+    let attrs_high =
+        scene_window_attributes(&settings, &desktop, WindowSurfaceTarget::NativeWindow);
+    let expected_x = 1920.0 + 1920.0 - 554.0 * 1.5;
+    assert_eq!(
+        attrs_high.position,
+        Some(desktop_position((expected_x, 40.0), 1.0))
+    );
+    assert_eq!(
+        attrs_high.surface_size,
+        Some(winit::dpi::LogicalSize::new(554.0, 560.0).into())
+    );
+
+    // Top-left just inside Display 0 (x = 1850), center lands in Display 1 (1850 + 277 = 2127 > 1920).
+    settings.initial_position = Some((1850.0, 40.0));
+    let attrs_boundary =
+        scene_window_attributes(&settings, &desktop, WindowSurfaceTarget::NativeWindow);
+    assert_eq!(
+        attrs_boundary.position,
+        Some(desktop_position((1920.0, 40.0), 1.0))
+    );
+
+    // High -> low DPI boundary (1.5 -> 1.0): Display 0 is 1.5x, Display 1 is 1.0x.
+    let d0_hi = display(1, 0, 2880, 1620, 1.5, true);
+    let d1_lo = display(2, 2880, 1920, 1080, 1.0, false);
+    let desktop_hi_lo = Desktop {
+        displays: vec![
+            d0_hi.logical_bounds(1.5).unwrap(),
+            d1_lo.logical_bounds(1.5).unwrap(),
+        ],
+        size_ratios: vec![1.0, 1.0 / 1.5],
+        scale: 1.5,
+    };
+    settings.initial_position = Some((2700.0 / 1.5, 40.0));
+    let attrs_lo =
+        scene_window_attributes(&settings, &desktop_hi_lo, WindowSurfaceTarget::NativeWindow);
+    assert_eq!(
+        attrs_lo.position,
+        Some(desktop_position((2880.0 / 1.5, 40.0), 1.5))
+    );
+    assert_eq!(
+        attrs_lo.surface_size,
+        Some(winit::dpi::LogicalSize::new(554.0, 560.0).into())
+    );
+}
+
 #[test]
 fn native_and_transparent_materials_clear_the_surface_to_zero_alpha() {
     let solid = scene_clear_color(ThemeAppearance::Dark, MaterialOutcome::chosen_solid(), None);

@@ -395,6 +395,7 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             return;
         };
         let settings = &host.settings;
+        let constrain_to_work_area = settings.constrain_to_work_area;
         let minimum = settings.content_aspect_ratio.map_or(base_minimum, |ratio| {
             nana_ui_platform::aspect_minimum_size(base_minimum, ratio)
         });
@@ -418,6 +419,19 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         );
         let target = nana_ui_platform::size_within_limits(size, Some(minimum), maximum);
         if (target.0 - size.0).abs() >= 0.5 || (target.1 - size.1).abs() >= 0.5 {
+            if constrain_to_work_area
+                && (target.0 > size.0 + 0.5 || target.1 > size.1 + 0.5)
+                && let Some((x, y)) = geometry.logical_position
+                && !self.last_displays.is_empty()
+            {
+                let desktop = window_factory::desktop_from_infos(&self.last_displays, true);
+                let (clamped, _) = desktop.fit_window((f64::from(x), f64::from(y)), target);
+                if (clamped.0 - f64::from(x)).abs() >= 0.5
+                    || (clamped.1 - f64::from(y)).abs() >= 0.5
+                {
+                    window.set_outer_position(desktop_position(clamped, desktop.scale));
+                }
+            }
             let _ = window
                 .request_surface_size(winit::dpi::LogicalSize::new(target.0, target.1).into());
         }
