@@ -2317,16 +2317,22 @@ impl AppContext {
         }
         if delay == 0 {
             lifecycle.show_at = None;
-            if let Some(open) = self
-                .behavior(target)
-                .and_then(|b| b.overlay)
-                .and_then(|o| o.open_hover_card)
-            {
-                open(self, target)?;
-            }
-            return Ok(());
+            return self.open_hover_surface(target);
         }
         lifecycle.show_at = now.checked_add(Duration::from_millis(delay));
+        Ok(())
+    }
+
+    /// Open a hover-tracked surface through its type's behavior: naming a type
+    /// here would link its projection into programs that never use it.
+    fn open_hover_surface(&mut self, target: StableNodeId) -> Result<(), FrameworkError> {
+        if let Some(open) = self
+            .behavior(target)
+            .and_then(|b| b.overlay)
+            .and_then(|o| o.open_hover_card)
+        {
+            open(self, target)?;
+        }
         Ok(())
     }
 
@@ -2476,7 +2482,7 @@ impl AppContext {
                 .is_none_or(|l| l.show_at.is_none());
             if needs_arm {
                 if delay_ms == 0 {
-                    let _ = self.open_hover_popover(target)?;
+                    self.open_hover_surface(target)?;
                 } else {
                     let lifecycle = self
                         .component_lifecycle

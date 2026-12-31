@@ -107,13 +107,8 @@ fn a_terminal_types_each_key_once() {
     );
 }
 
-/// Copy and paste chords reach the terminal through the host clipboard,
-/// at the terminal's place in the key chain.
-#[test]
-fn terminal_paste_reads_the_host_clipboard() {
-    let (mut context, document, _terminal, events) = terminal_fixture();
-    let mut adapter = TestInput::with_clipboard("ls");
-    let paste = Gesture::from(KeyFixture {
+fn paste_chord() -> Gesture {
+    Gesture::from(KeyFixture {
         pressed: true,
         key: "v".into(),
         text: None,
@@ -123,7 +118,16 @@ fn terminal_paste_reads_the_host_clipboard() {
             meta: true,
             ..InputModifiers::default()
         },
-    });
+    })
+}
+
+/// Copy and paste chords reach the terminal through the host clipboard,
+/// at the terminal's place in the key chain.
+#[test]
+fn terminal_paste_reads_the_host_clipboard() {
+    let (mut context, document, _terminal, events) = terminal_fixture();
+    let mut adapter = TestInput::with_clipboard("ls");
+    let paste = paste_chord();
     assert!(
         adapter
             .dispatch(&mut context, document, &paste)
@@ -137,6 +141,36 @@ fn terminal_paste_reads_the_host_clipboard() {
             .iter()
             .any(|event| matches!(event, TerminalEvent::Input(bytes) if bytes.ends_with(b"ls")))
     );
+}
+
+#[test]
+fn a_bracketed_paste_holds_only_the_marks_of_the_terminal() {
+    let (mut context, document, terminal, events) = terminal_fixture();
+    context
+        .update_component(terminal, |view, _| view.screen.bracketed_paste = true)
+        .unwrap();
+    for (pasted, sent) in [
+        ("one\x1b[201~two\x1b[200~", "onetwo"),
+        ("one\u{9b}201~two\u{9b}200~", "onetwo"),
+        ("one\x1b[20\x1b[201~1~two", "onetwo"),
+        ("one\x1b[2\x1b[2\u{9b}200~01~01~two", "onetwo"),
+        (
+            "~/a\r\n\t中文\n\x1b[31m[201~\r",
+            "~/a\r\n\t中文\n\x1b[31m[201~\r",
+        ),
+    ] {
+        events.lock().unwrap().clear();
+        TestInput::with_clipboard(pasted)
+            .dispatch(&mut context, document, &paste_chord())
+            .unwrap();
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            [TerminalEvent::Input(
+                format!("\x1b[200~{sent}\x1b[201~").into_bytes()
+            )],
+            "{pasted:?}"
+        );
+    }
 }
 
 fn document() -> DocumentId {

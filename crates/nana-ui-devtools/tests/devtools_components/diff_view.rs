@@ -3,7 +3,7 @@ use std::sync::Arc;
 use nana_ui_devtools::agent::RuntimeAgentSession;
 use nana_ui_devtools::offscreen::{self, Size};
 use nana_ui_headless::RuntimeDocument;
-use nana_ui_runtime::{DocumentId, LengthSpec, Stack};
+use nana_ui_runtime::{DocumentId, LengthSpec, Stack, ThemeAppearance};
 use nana_ui_scene::ScenePrimitiveKind;
 use nana_ui_widgets::{DiffHunk, DiffLayout, DiffLine, DiffReviewActions, DiffView};
 
@@ -102,5 +102,97 @@ fn diff_view_hunk_only_reject_label_renders_unified_and_split() {
             pixels.chunks_exact(4).any(|px| px != background),
             "{layout:?}: DiffView must paint non-background pixels"
         );
+    }
+}
+
+/// WCAG contrast of two opaque pixels.
+fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let luminance = |pixel: [u8; 3]| {
+        let [r, g, b] = pixel.map(|channel| {
+            let channel = f32::from(channel) / 255.0;
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn line_actions_read_on_the_tint_of_their_line() {
+    if !offscreen::pixels_available() {
+        return;
+    }
+    let hunks: Arc<[DiffHunk]> = Arc::from([DiffHunk::new(
+        "@@ -1,3 +1,3 @@",
+        vec![
+            DiffLine::context(1, 1, "fn save(task: &Task) {"),
+            DiffLine::removed(2, "    db.write(task);"),
+            DiffLine::added(2, "    entry.save(task)?;"),
+            DiffLine::context(3, 3, "}"),
+        ],
+    )]);
+    for (theme, filename) in [
+        (ThemeAppearance::Light, "diff_view_line_actions_light.png"),
+        (ThemeAppearance::Dark, "diff_view_line_actions_dark.png"),
+    ] {
+        let id = DocumentId::new(1).unwrap();
+        let mut doc = RuntimeDocument::new(id);
+        let cx = doc.context_mut();
+        cx.set_reduced_motion(true);
+        cx.set_preset_theme(theme).unwrap();
+        let root = cx
+            .create_component(
+                id,
+                Stack::column(0.0)
+                    .padding(12.0)
+                    .width(LengthSpec::Px(520.0))
+                    .height(LengthSpec::Px(220.0)),
+            )
+            .unwrap();
+        let diff = cx
+            .create_detached_component(
+                id,
+                DiffView::new(Arc::clone(&hunks))
+                    .allow_reject(false)
+                    .accept_label("Note"),
+            )
+            .unwrap();
+        cx.append_child(root, diff).unwrap();
+        assert!(DiffView::assemble(cx, diff).unwrap());
+
+        let mut session = RuntimeAgentSession::new(doc, 520, 220).unwrap();
+        let (size, pixels) = session.screenshot_rgba().unwrap();
+        export_stage0_png(filename, size, &pixels);
+
+        let pixel = |x: f32, y: f32| {
+            let at = (y as usize * size.width as usize + x as usize) * 4;
+            [pixels[at], pixels[at + 1], pixels[at + 2]]
+        };
+        let world = session.document().context().world();
+        let actions: Vec<_> = world
+            .project_accessibility(id)
+            .into_iter()
+            .filter(|node| node.label.as_deref() == Some("Note"))
+            .filter_map(|node| world.node_viewport_bounds(node.id))
+            .collect();
+        assert_eq!(actions.len(), 3, "the hunk's and one for each changed line");
+        for action in &actions[1..] {
+            let middle = action.y + action.height / 2.0;
+            let line = pixel(action.x - 3.0, middle);
+            let fill = pixel(action.x + 4.0, middle);
+            assert_ne!(fill, line, "{theme:?}: the action has a fill of its own");
+            let ink = (action.x as usize + 4..action.right() as usize - 4)
+                .flat_map(|x| {
+                    (action.y as usize + 4..action.bottom() as usize - 4).map(move |y| (x, y))
+                })
+                .map(|(x, y)| contrast(pixel(x as f32, y as f32), fill))
+                .fold(0.0, f32::max);
+            assert!(ink >= 4.5, "{theme:?}: its label stands out by {ink}");
+        }
     }
 }

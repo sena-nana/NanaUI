@@ -4345,13 +4345,22 @@ mod tests {
 
     #[test]
     fn hover_popover_flick_velocity_suppresses_fast_flick_and_opens_after_settling() {
+        settle_after_a_flick(100);
+    }
+
+    #[test]
+    fn a_hover_popover_without_a_delay_opens_as_the_pointer_settles() {
+        settle_after_a_flick(0);
+    }
+
+    fn settle_after_a_flick(open_delay_ms: u64) {
         let mut cx = AppContext::new();
         let popover = cx
             .create_component(
                 document(),
                 Popover::new()
                     .trigger("Info")
-                    .hover_open_delay(Some(std::time::Duration::from_millis(100)))
+                    .hover_open_delay(Some(std::time::Duration::from_millis(open_delay_ms)))
                     .hover_flick_velocity(Some(500.0)),
             )
             .unwrap();
@@ -4392,6 +4401,7 @@ mod tests {
         )
         .unwrap();
 
+        assert_eq!(cx.read(popover, |p| p.open).unwrap(), open_delay_ms == 0);
         cx.advance_animations(std::time::Duration::from_millis(360));
         assert!(cx.read(popover, |p| p.open).unwrap());
     }

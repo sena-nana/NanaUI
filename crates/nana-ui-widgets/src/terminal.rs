@@ -891,7 +891,7 @@ impl TerminalView {
             cx,
             document,
             if bracketed {
-                format!("\x1b[200~{text}\x1b[201~").into_bytes()
+                format!("\x1b[200~{}\x1b[201~", without_paste_marks(text)).into_bytes()
             } else {
                 text.as_bytes().to_vec()
             },
@@ -991,6 +991,21 @@ impl TerminalView {
         })?;
         Ok(true)
     }
+}
+
+/// `text` without the marks that open and close a bracketed paste, so that
+/// only the terminal's own are sent. Checking what is kept so far also finds a
+/// mark that the removal of another one puts together.
+fn without_paste_marks(text: &str) -> String {
+    const MARKS: [&str; 4] = ["\x1b[200~", "\x1b[201~", "\u{9b}200~", "\u{9b}201~"];
+    let mut kept = String::with_capacity(text.len());
+    for part in text.split_inclusive('~') {
+        kept.push_str(part);
+        if let Some(mark) = MARKS.iter().find(|mark| kept.ends_with(**mark)) {
+            kept.truncate(kept.len() - mark.len());
+        }
+    }
+    kept
 }
 
 /// Author-declared dimensions capped at [`MAX_TERMINAL_CELLS`].
