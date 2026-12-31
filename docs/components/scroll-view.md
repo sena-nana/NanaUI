@@ -132,7 +132,7 @@ ScrollView::new(ScrollAxes::Vertical).edge_fade(14.0, 64.0)
 
 ### 几何
 
-车道是悬停与按下的范围，宽 `thickness`，位于 padding box 边缘（扣掉 border）往内 `track_inset` 处：竖条在右，横条在底，两端各内缩 `track_inset`。两轴都有条时，各自让出拐角，互不重叠。滑块居中于车道，平时宽 `thumb_thickness`，车道激活或拖动时对称地长到 `thumb_active_thickness`；轨道是与激活滑块同宽的胶囊。
+车道是悬停与按下的范围，宽 `thickness`，位于 padding box 边缘（扣掉 border）往内 `track_inset` 处：竖条在右，横条在底，两端各内缩至少 `track_inset`。当滚动容器自身或外层负责裁剪/绘制的祖先在对应边缘具有圆角时，滚动条两端还会按圆角半径与边沿距离自动继续内缩（通过 `scrollbar_corner_end_insets` 与 `scrollbar_layout_with_end_insets` 保持轨道端帽与圆弧同心避让），横向车道位置不变。两轴都有条时，各自让出拐角，互不重叠。滑块居中于车道，平时宽 `thumb_thickness`，车道激活或拖动时对称地长到 `thumb_active_thickness`；轨道是与激活滑块同宽的胶囊。
 
 容器在末端留出不小于 `track_inset + thickness` 的 padding，滚动条就完全落在留白里、不碰内容。框架不替你留这块空。
 

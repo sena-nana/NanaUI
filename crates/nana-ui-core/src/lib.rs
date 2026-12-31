@@ -163,7 +163,8 @@ pub use scheme_pair::{SchemePair, pair_style_ops};
 pub use scrollbar::{
     SCROLLBAR_METRICS, ScrollEdgeFade, ScrollbarAxis, ScrollbarExtent, ScrollbarLayout,
     ScrollbarMetrics, ScrollbarRect, ScrollbarSkin, ScrollbarTrack, ScrollbarVisibility,
-    scrollbar_layout, scrollbar_track,
+    scrollbar_corner_end_insets, scrollbar_layout, scrollbar_layout_with_end_insets,
+    scrollbar_track,
 };
 pub use selection::{SelectionMove, SingleSelection};
 pub use selection_state::{

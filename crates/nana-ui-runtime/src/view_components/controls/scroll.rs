@@ -426,8 +426,24 @@ impl ScrollbarVisual {
                 }
             };
             let grown = self.expand[usize::from(!horizontal)];
-            let layout =
-                nana_ui_core::scrollbar_layout(axis, padding_box, corner, extent, grown, chrome)?;
+            let end_insets = scrollbar_corner_insets(
+                id,
+                world,
+                bounds,
+                source_layout,
+                axis,
+                padding_box,
+                chrome,
+            );
+            let layout = nana_ui_core::scrollbar_layout_with_end_insets(
+                axis,
+                padding_box,
+                corner,
+                end_insets,
+                extent,
+                grown,
+                chrome,
+            )?;
             let paint = recipe.paint(
                 style_model,
                 skin,
@@ -460,6 +476,120 @@ impl ScrollbarVisual {
             vertical,
         })
     }
+}
+
+fn inner_corner_radii(
+    layout: &nana_ui_core::LayoutStyle,
+    width: f32,
+    height: f32,
+    edges: nana_ui_core::PaddingSpec,
+) -> [f32; 4] {
+    let outer = layout.resolved_border_radii(width, height);
+    [
+        (outer[0] - edges.left.max(edges.top)).max(0.0),
+        (outer[1] - edges.right.max(edges.top)).max(0.0),
+        (outer[2] - edges.right.max(edges.bottom)).max(0.0),
+        (outer[3] - edges.left.max(edges.bottom)).max(0.0),
+    ]
+}
+
+fn has_paint_transform(layout: &nana_ui_core::LayoutStyle) -> bool {
+    layout.transforms.transform.is_some()
+        || layout.transforms.relative_translation.is_some()
+        || layout.transforms.transform_3d.is_some()
+}
+
+/// Derive `[start, end]` clearances along `axis` so the bar clears rounded
+/// corners on the scroll container itself or any enclosing rounded clipping /
+/// painted ancestor whose corner meets the bar. Uses only `local_layout_box`
+/// and `frame_node_of` so calling from `local_widget_paint` never reads page
+/// coordinates (`READS_PAGE`).
+fn scrollbar_corner_insets(
+    id: StableNodeId,
+    world: &UiWorld,
+    bounds: crate::LayoutBox,
+    source_layout: &nana_ui_core::LayoutStyle,
+    axis: nana_ui_core::ScrollbarAxis,
+    padding_box: nana_ui_core::ScrollbarRect,
+    chrome: nana_ui_core::ScrollbarMetrics,
+) -> [f32; 2] {
+    let mut end_insets = [0.0_f32; 2];
+    if source_layout
+        .border_radius
+        .is_some_and(|radius| radius > 0.0)
+        || source_layout.paint.border_radii.is_some()
+    {
+        let edges = source_layout.resolved_border_edges();
+        let radii = inner_corner_radii(source_layout, bounds.width, bounds.height, edges);
+        let need = nana_ui_core::scrollbar_corner_end_insets(
+            axis,
+            padding_box,
+            padding_box,
+            radii,
+            chrome,
+        );
+        end_insets[0] = end_insets[0].max(need[0]);
+        end_insets[1] = end_insets[1].max(need[1]);
+    }
+    let mut cur = id;
+    let mut cur_x = bounds.x;
+    let mut cur_y = bounds.y;
+    let mut cur_layout = source_layout;
+    while !has_paint_transform(cur_layout)
+        && let Some(local) = world.local_layout_box(cur)
+        && let Some(next) = world.frame_node_of(cur)
+    {
+        if world.is_document_node(next) {
+            break;
+        }
+        let anc_layout = world.resolved_layout_of(next);
+        if matches!(
+            anc_layout.overflow_x,
+            nana_ui_core::OverflowSpec::Scroll | nana_ui_core::OverflowSpec::Auto
+        ) || matches!(
+            anc_layout.overflow_y,
+            nana_ui_core::OverflowSpec::Scroll | nana_ui_core::OverflowSpec::Auto
+        ) {
+            break;
+        }
+        let Some(anc_local) = world.local_layout_box(next) else {
+            break;
+        };
+        let next_x = cur_x - local.x;
+        let next_y = cur_y - local.y;
+        let has_radius = anc_layout.border_radius.is_some_and(|radius| radius > 0.0)
+            || anc_layout.paint.border_radii.is_some();
+        let clips_or_paints = anc_layout.overflow_x != nana_ui_core::OverflowSpec::Visible
+            || anc_layout.overflow_y != nana_ui_core::OverflowSpec::Visible
+            || anc_layout.paint_colors.background.is_some()
+            || anc_layout.resolved_border_width() > 0.0
+            || anc_layout.paints_any_border()
+            || world.widget_visual_ref(next).is_some();
+        if has_radius && clips_or_paints {
+            let edges = anc_layout.resolved_border_edges();
+            let anc_inner = nana_ui_core::ScrollbarRect {
+                x: next_x + edges.left,
+                y: next_y + edges.top,
+                width: (anc_local.width - edges.left - edges.right).max(0.0),
+                height: (anc_local.height - edges.top - edges.bottom).max(0.0),
+            };
+            let radii = inner_corner_radii(anc_layout, anc_local.width, anc_local.height, edges);
+            let need = nana_ui_core::scrollbar_corner_end_insets(
+                axis,
+                padding_box,
+                anc_inner,
+                radii,
+                chrome,
+            );
+            end_insets[0] = end_insets[0].max(need[0]);
+            end_insets[1] = end_insets[1].max(need[1]);
+        }
+        cur = next;
+        cur_x = next_x;
+        cur_y = next_y;
+        cur_layout = anc_layout;
+    }
+    end_insets
 }
 
 impl ScrollbarVisual {

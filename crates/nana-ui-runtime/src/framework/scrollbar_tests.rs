@@ -381,3 +381,230 @@ fn a_view_that_fits_its_fractional_rows_shows_no_bar() {
         assert_eq!(bar(&context, scroll), None, "{count} rows of {height}");
     }
 }
+
+#[test]
+fn rounded_scroll_view_dodges_own_corners_and_accepts_drag_on_shortened_lane() {
+    let mut context = AppContext::new();
+    let scroll = scroll_view(&mut context, Some(ScrollbarVisibility::Always), |layout| {
+        layout.border_radius = Some(15.0);
+    });
+    let bar = bar(&context, scroll).expect("resident bar");
+    // cap_r = 4.0 -> 15 - 4 = 11.0px inset from top and bottom.
+    assert!((bar.lane.y - 11.0).abs() < 0.01, "lane {:?}", bar.lane);
+    assert!(
+        (bar.lane.y + bar.lane.height - (120.0 - 11.0)).abs() < 0.01,
+        "lane {:?}",
+        bar.lane
+    );
+    assert_eq!(
+        context.scrollbar_axis_at(scroll.stable_id(), bar.lane.x + 2.0, 5.0),
+        None,
+        "point in dodged corner clearance is outside the lane"
+    );
+    assert_eq!(
+        context.scrollbar_axis_at(scroll.stable_id(), bar.lane.x + 2.0, bar.thumb.y + 2.0),
+        Some(ScrollbarAxis::Vertical)
+    );
+    assert!(
+        context
+            .begin_scrollbar_drag(
+                1,
+                scroll.stable_id(),
+                ScrollbarAxis::Vertical,
+                bar.lane.x + 2.0,
+                bar.thumb.y + 2.0,
+            )
+            .unwrap()
+    );
+    assert!(
+        context
+            .update_scrollbar_drag(
+                document(),
+                1,
+                bar.lane.x + 2.0,
+                bar.lane.y + bar.lane.height - 2.0,
+            )
+            .unwrap()
+    );
+    context.end_scrollbar_drag(document(), 1, false).unwrap();
+    let offset = context.world().scroll_offset(scroll.stable_id()).unwrap();
+    assert!(offset.y > 0.0, "dragged offset {offset:?}");
+}
+
+#[test]
+fn scroll_view_inside_rounded_clipping_ancestor_follows_theme_radius_and_paints_locally() {
+    let mut context = AppContext::new();
+    let clip = crate::Stack::column(0.0)
+        .radius(nana_ui_core::RadiusTier::Lg)
+        .with_layout(|l| {
+            l.width = Some(LengthSpec::Px(200.0));
+            l.height = Some(LengthSpec::Px(120.0));
+            l.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+            l.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+        });
+    let host = context.create_component(document(), clip).unwrap();
+    let scroll = context
+        .create_detached_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .with_layout(|l| {
+                    l.width = Some(LengthSpec::Fill);
+                    l.height = Some(LengthSpec::Fill);
+                }),
+        )
+        .unwrap();
+    context.append_child(host, scroll).unwrap();
+    for _ in 0..5 {
+        row(&mut context, scroll, 40.0);
+    }
+    lay_out(&mut context);
+
+    let default_lg = context.world().theme().metrics().radius_lg;
+    let bar_before = bar(&context, scroll).expect("resident bar");
+    let expected_before = (default_lg - 4.0).max(nana_ui_core::SCROLLBAR_METRICS.track_inset);
+    assert!(
+        (bar_before.lane.y - expected_before).abs() < 0.01,
+        "bar {bar_before:?} vs expected {expected_before}"
+    );
+    // Verify extraction (`local_widget_paint` -> `ScrollbarVisual::paint`) succeeds without tripping READS_PAGE.
+    let extracted = context.world().extract_document(document());
+    let scroll_node = extracted
+        .iter()
+        .find(|node| node.id == scroll.stable_id())
+        .expect("extracted scroll node");
+    let paint = scroll_node
+        .widget_paint
+        .as_ref()
+        .expect("scrollbar paint output");
+    assert!(!paint.ops.is_empty());
+
+    // Increase theme radius_lg and confirm the scrollbar dodges further automatically.
+    let mut wide_metrics = context.world().theme().metrics();
+    wide_metrics.radius_lg = 24.0;
+    context
+        .set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_metrics(wide_metrics))
+        .unwrap();
+    lay_out(&mut context);
+    let bar_after = bar(&context, scroll).expect("resident bar after theme change");
+    assert!(
+        (bar_after.lane.y - 20.0).abs() < 0.01,
+        "bar after {bar_after:?}"
+    );
+    assert!(
+        (bar_after.lane.y + bar_after.lane.height - 100.0).abs() < 0.01,
+        "bar after {bar_after:?}"
+    );
+}
+
+#[test]
+fn scroll_view_below_header_in_rounded_card_dodges_only_bottom() {
+    let mut context = AppContext::new();
+    let card = context
+        .create_component(
+            document(),
+            crate::Stack::column(0.0).with_layout(|l| {
+                l.width = Some(LengthSpec::Px(200.0));
+                l.height = Some(LengthSpec::Px(160.0));
+                l.border_radius = Some(15.0);
+                l.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+                l.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+            }),
+        )
+        .unwrap();
+    let header = context
+        .create_detached_component(
+            document(),
+            crate::Stack::column(0.0).with_layout(|l| {
+                l.width = Some(LengthSpec::Fill);
+                l.height = Some(LengthSpec::Px(30.0));
+            }),
+        )
+        .unwrap();
+    let scroll = context
+        .create_detached_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .with_layout(|l| {
+                    l.width = Some(LengthSpec::Fill);
+                    l.height = Some(LengthSpec::Fill);
+                    l.flex_grow = Some(1.0);
+                }),
+        )
+        .unwrap();
+    context.append_child(card, header).unwrap();
+    context.append_child(card, scroll).unwrap();
+    for _ in 0..6 {
+        row(&mut context, scroll, 40.0);
+    }
+    lay_out(&mut context);
+
+    let bar = bar(&context, scroll).expect("resident bar");
+    let inset = nana_ui_core::SCROLLBAR_METRICS.track_inset;
+    // Header is 30px tall (> 15px radius), so top uses plain track_inset.
+    assert!(
+        (bar.lane.y - (30.0 + inset)).abs() < 0.01,
+        "top clears header: {:?}",
+        bar.lane
+    );
+    // Bottom meets card's bottom-right 15px radius, so bottom insets 11px.
+    assert!(
+        (bar.lane.y + bar.lane.height - (160.0 - 11.0)).abs() < 0.01,
+        "bottom dodges card corner: {:?}",
+        bar.lane
+    );
+}
+
+#[test]
+fn left_pane_scroll_view_in_rounded_card_does_not_dodge_outer_right_corners() {
+    let mut context = AppContext::new();
+    let card = context
+        .create_component(
+            document(),
+            crate::Stack::row(0.0).with_layout(|l| {
+                l.width = Some(LengthSpec::Px(300.0));
+                l.height = Some(LengthSpec::Px(120.0));
+                l.border_radius = Some(15.0);
+                l.overflow_x = nana_ui_core::OverflowSpec::Hidden;
+                l.overflow_y = nana_ui_core::OverflowSpec::Hidden;
+            }),
+        )
+        .unwrap();
+    let left_scroll = context
+        .create_detached_component(
+            document(),
+            ScrollView::new(ScrollAxes::Vertical)
+                .scrollbars(ScrollbarVisibility::Always)
+                .with_layout(|l| {
+                    l.width = Some(LengthSpec::Px(120.0));
+                    l.height = Some(LengthSpec::Fill);
+                }),
+        )
+        .unwrap();
+    let right_pane = context
+        .create_detached_component(
+            document(),
+            crate::Stack::column(0.0).with_layout(|l| {
+                l.width = Some(LengthSpec::Fill);
+                l.height = Some(LengthSpec::Fill);
+                l.flex_grow = Some(1.0);
+            }),
+        )
+        .unwrap();
+    context.append_child(card, left_scroll).unwrap();
+    context.append_child(card, right_pane).unwrap();
+    for _ in 0..5 {
+        row(&mut context, left_scroll, 40.0);
+    }
+    lay_out(&mut context);
+
+    let bar = bar(&context, left_scroll).expect("left pane bar");
+    let inset = nana_ui_core::SCROLLBAR_METRICS.track_inset;
+    assert!((bar.lane.y - inset).abs() < 0.01, "lane {:?}", bar.lane);
+    assert!(
+        (bar.lane.y + bar.lane.height - (120.0 - inset)).abs() < 0.01,
+        "lane {:?}",
+        bar.lane
+    );
+}

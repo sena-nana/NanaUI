@@ -132,7 +132,7 @@ To make every scroll area that follows the policy persistent, an application use
 
 ### Geometry
 
-The lane is the hover and press area, `thickness` wide, located `track_inset` inward from the padding box edge (minus the border): the vertical bar on the right, the horizontal bar at the bottom, each inset by `track_inset` at both ends. When both axes have bars, each yields the corner so they do not overlap. The thumb is centered in the lane, normally `thumb_thickness` wide, and grows symmetrically to `thumb_active_thickness` while the lane is active or being dragged; the track is a capsule as wide as the active thumb.
+The lane is the hover and press area, `thickness` wide, located `track_inset` inward from the padding box edge (minus the border): the vertical bar on the right, the horizontal bar at the bottom, each inset by at least `track_inset` at both ends. When the scroll container itself or an enclosing clipping/painted ancestor carries corner radii along that edge, both ends automatically inset further based on the corner radius and edge distance (`scrollbar_corner_end_insets` / `scrollbar_layout_with_end_insets`) so the track caps stay concentrically clear of the rounded corner while the cross-axis lane position stays unchanged. When both axes have bars, each yields the corner so they do not overlap. The thumb is centered in the lane, normally `thumb_thickness` wide, and grows symmetrically to `thumb_active_thickness` while the lane is active or being dragged; the track is a capsule as wide as the active thumb.
 
 If the container leaves padding of at least `track_inset + thickness` at the trailing end, the scrollbar sits entirely in that space and does not touch content. The framework does not reserve this space for you.
 

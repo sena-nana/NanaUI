@@ -66,6 +66,11 @@ impl UiWorld {
         }
     }
 
+    pub(crate) fn frame_node_of(&self, id: StableNodeId) -> Option<StableNodeId> {
+        let record = self.nodes.get(id)?;
+        self.frame_node(id, record)
+    }
+
     /// Where `id`'s border box stands on the page: its local origin and its
     /// frames' summed from the top down, one axis at a time, so a box under
     /// one that moved is the sum a fresh layout gives. O(depth).

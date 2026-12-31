@@ -1764,8 +1764,16 @@ pub(crate) fn context_menu_geometry_in(
     };
     let scrollbar = (max_scroll > 0.0)
         .then(|| {
+            let enclosing = LayoutBox {
+                x: bounds.x + 1.0,
+                y: bounds.y + 1.0,
+                width: (bounds.width - 2.0).max(0.0),
+                height: (bounds.height - 2.0).max(0.0),
+            };
+            let inner_radius = (menu.surface_radius.resolve(metrics) - 1.0).max(0.0);
             crate::select::menu_scrollbar(
                 scrollbar_bounds,
+                Some((enclosing, inner_radius)),
                 natural_list_height,
                 viewport_height,
                 scroll,

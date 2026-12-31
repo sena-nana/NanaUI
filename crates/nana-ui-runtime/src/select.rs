@@ -1657,8 +1657,10 @@ fn select_menu_geometry(
     );
     let scrollbar = (max_scroll > 0.0)
         .then(|| {
+            let inner_radius = (menu.surface_radius.resolve(metrics) - MENU_BORDER).max(0.0);
             menu_scrollbar(
                 rows_viewport,
+                Some((rows_viewport, inner_radius)),
                 natural_height,
                 height,
                 scroll,
@@ -2086,8 +2088,10 @@ pub(crate) fn reveal_menu_row(
 /// its bar shows for as long as the rows overflow, unless the theme hides
 /// scrollbars; a resident policy adds the resting track. The thumb is at its
 /// active thickness while the lane is hot or the thumb is dragged.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn menu_scrollbar(
     rows_viewport: LayoutBox,
+    enclosing: Option<(LayoutBox, f32)>,
     content: f32,
     viewport: f32,
     offset: f32,
@@ -2095,21 +2099,38 @@ pub(crate) fn menu_scrollbar(
     model: nana_ui_core::StyleModelRef,
     recipe: &nana_ui_core::ScrollbarRecipe,
 ) -> Option<crate::ScrollbarBar> {
-    use nana_ui_core::{ScrollbarRect, ScrollbarVisibility};
+    use nana_ui_core::{ScrollbarAxis, ScrollbarRect, ScrollbarVisibility};
     if recipe.visibility == ScrollbarVisibility::Hidden {
         return None;
     }
     let dragging = state.drag.is_some();
     let expand = f32::from(u8::from(state.hot || dragging));
-    let layout = nana_ui_core::scrollbar_layout(
-        nana_ui_core::ScrollbarAxis::Vertical,
-        ScrollbarRect {
-            x: rows_viewport.x,
-            y: rows_viewport.y,
-            width: rows_viewport.width,
-            height: rows_viewport.height,
-        },
+    let padding_box = ScrollbarRect {
+        x: rows_viewport.x,
+        y: rows_viewport.y,
+        width: rows_viewport.width,
+        height: rows_viewport.height,
+    };
+    let end_insets = enclosing.map_or([0.0, 0.0], |(surface, radius)| {
+        let enclosing_box = ScrollbarRect {
+            x: surface.x,
+            y: surface.y,
+            width: surface.width,
+            height: surface.height,
+        };
+        nana_ui_core::scrollbar_corner_end_insets(
+            ScrollbarAxis::Vertical,
+            padding_box,
+            enclosing_box,
+            [radius; 4],
+            model.metrics.scrollbar,
+        )
+    });
+    let layout = nana_ui_core::scrollbar_layout_with_end_insets(
+        ScrollbarAxis::Vertical,
+        padding_box,
         false,
+        end_insets,
         nana_ui_core::ScrollbarExtent {
             viewport,
             content,

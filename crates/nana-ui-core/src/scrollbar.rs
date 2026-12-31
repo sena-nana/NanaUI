@@ -393,20 +393,161 @@ pub struct ScrollbarExtent {
     pub min_offset: f32,
 }
 
+/// Clamp CSS corner radii `[tl, tr, br, bl]` proportionally so adjacent radii
+/// never exceed an edge of `width × height` (CSS Backgrounds & Borders L3).
+fn clamped_corner_radii(radii: [f32; 4], width: f32, height: f32) -> [f32; 4] {
+    let w = finite_non_negative(width);
+    let h = finite_non_negative(height);
+    let [tl, tr, br, bl] = radii.map(finite_non_negative);
+    if w <= 0.0 || h <= 0.0 {
+        return [0.0; 4];
+    }
+    let scale = [
+        (tl + tr).gt(&w).then(|| w / (tl + tr)),
+        (tr + br).gt(&h).then(|| h / (tr + br)),
+        (br + bl).gt(&w).then(|| w / (br + bl)),
+        (bl + tl).gt(&h).then(|| h / (bl + tl)),
+    ]
+    .into_iter()
+    .flatten()
+    .fold(1.0_f32, f32::min);
+    [tl * scale, tr * scale, br * scale, bl * scale]
+}
+
+/// Derive the extra `[start, end]` insets along `axis` needed for a scrollbar's
+/// track capsule to clear the rounded corners `[tl, tr, br, bl]` of an enclosing
+/// inner rectangle `enclosing_box` (both boxes in the same coordinate space).
+///
+/// The clearance keeps the track capsule's semicircular ends (`cap_r =
+/// thumb_active_thickness / 2`) concentric inside each corner arc that reaches
+/// the scrollbar's edge, fading smoothly to `0` once the bar sits at least
+/// `radius - cap_r` inside that edge.
+pub fn scrollbar_corner_end_insets(
+    axis: ScrollbarAxis,
+    padding_box: ScrollbarRect,
+    enclosing_box: ScrollbarRect,
+    enclosing_radii: [f32; 4],
+    metrics: ScrollbarMetrics,
+) -> [f32; 2] {
+    let thickness = finite_non_negative(metrics.thickness);
+    if thickness <= 0.0
+        || ![
+            padding_box.x,
+            padding_box.y,
+            padding_box.width,
+            padding_box.height,
+            enclosing_box.x,
+            enclosing_box.y,
+            enclosing_box.width,
+            enclosing_box.height,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        || padding_box.width <= 0.0
+        || padding_box.height <= 0.0
+        || enclosing_box.width <= 0.0
+        || enclosing_box.height <= 0.0
+    {
+        return [0.0, 0.0];
+    }
+    let rest = finite_non_negative(metrics.thumb_thickness).min(thickness);
+    let active = finite_non_negative(metrics.thumb_active_thickness).clamp(rest, thickness);
+    let cap_r = active / 2.0;
+    let [_, tr, br, bl] =
+        clamped_corner_radii(enclosing_radii, enclosing_box.width, enclosing_box.height);
+    let reach = |radius: f32, side_gap: f32| (radius - cap_r - side_gap).max(0.0);
+    let pad_right = padding_box.x + padding_box.width;
+    let pad_bottom = padding_box.y + padding_box.height;
+    let enc_right = enclosing_box.x + enclosing_box.width;
+    let enc_bottom = enclosing_box.y + enclosing_box.height;
+    match axis {
+        ScrollbarAxis::Vertical => {
+            if pad_bottom <= enclosing_box.y
+                || padding_box.y >= enc_bottom
+                || pad_right <= enclosing_box.x
+                || pad_right > enc_right + 0.5
+            {
+                return [0.0, 0.0];
+            }
+            let side_gap = (enc_right - pad_right).max(0.0);
+            let top_reach = reach(tr, side_gap);
+            let bot_reach = reach(br, side_gap);
+            let start = if top_reach > 0.0 {
+                (enclosing_box.y + top_reach - padding_box.y).max(0.0)
+            } else {
+                0.0
+            };
+            let end = if bot_reach > 0.0 {
+                (pad_bottom - (enc_bottom - bot_reach)).max(0.0)
+            } else {
+                0.0
+            };
+            [start, end]
+        }
+        ScrollbarAxis::Horizontal => {
+            if pad_right <= enclosing_box.x
+                || padding_box.x >= enc_right
+                || pad_bottom <= enclosing_box.y
+                || pad_bottom > enc_bottom + 0.5
+            {
+                return [0.0, 0.0];
+            }
+            let side_gap = (enc_bottom - pad_bottom).max(0.0);
+            let left_reach = reach(bl, side_gap);
+            let right_reach = reach(br, side_gap);
+            let start = if left_reach > 0.0 {
+                (enclosing_box.x + left_reach - padding_box.x).max(0.0)
+            } else {
+                0.0
+            };
+            let end = if right_reach > 0.0 {
+                (pad_right - (enc_right - right_reach)).max(0.0)
+            } else {
+                0.0
+            };
+            [start, end]
+        }
+    }
+}
+
 /// Lay out one axis of a bar inside a container's padding box.
 ///
 /// The vertical lane runs down the physical right edge and the horizontal
 /// lane along the bottom, each `track_inset` inside the padding edge and
-/// inset by the same amount at both ends. `corner` says the other axis has a
-/// bar too: the lane then stops where the other lane starts, so the two never
-/// overlap. `expand` (`0..=1`) moves the thumb from its resting thickness to
-/// its active one, growing evenly about the lane's centre line.
+/// inset by at least `track_inset` at both ends. `corner` says the other axis
+/// has a bar too: the lane then stops where the other lane starts, so the two
+/// never overlap. `expand` (`0..=1`) moves the thumb from its resting thickness
+/// to its active one, growing evenly about the lane's centre line.
 ///
 /// Returns `None` when the axis cannot scroll or the lane has no room.
 pub fn scrollbar_layout(
     axis: ScrollbarAxis,
     padding_box: ScrollbarRect,
     corner: bool,
+    extent: ScrollbarExtent,
+    expand: f32,
+    metrics: ScrollbarMetrics,
+) -> Option<ScrollbarLayout> {
+    scrollbar_layout_with_end_insets(
+        axis,
+        padding_box,
+        corner,
+        [0.0, 0.0],
+        extent,
+        expand,
+        metrics,
+    )
+}
+
+/// Like [`scrollbar_layout`], taking additional `[start, end]` clearances along
+/// the scrolling axis (for example from [`scrollbar_corner_end_insets`]) while
+/// never shrinking either end below `metrics.track_inset` and keeping the
+/// cross-axis lane inset unchanged.
+pub fn scrollbar_layout_with_end_insets(
+    axis: ScrollbarAxis,
+    padding_box: ScrollbarRect,
+    corner: bool,
+    end_insets: [f32; 2],
     extent: ScrollbarExtent,
     expand: f32,
     metrics: ScrollbarMetrics,
@@ -424,20 +565,26 @@ pub fn scrollbar_layout(
         0.0
     };
     let cross = rest + (active - rest) * expand;
-    let corner = if corner { thickness } else { 0.0 };
+    let start_inset = finite_non_negative(end_insets[0]).max(inset);
+    let end_inset = finite_non_negative(end_insets[1]).max(inset);
+    let trailing_inset = if corner {
+        end_inset.max(inset + thickness)
+    } else {
+        end_inset
+    };
     let horizontal = matches!(axis, ScrollbarAxis::Horizontal);
     let (start, span) = if horizontal {
         (padding_box.x, padding_box.width)
     } else {
         (padding_box.y, padding_box.height)
     };
-    let lane_length = span - 2.0 * inset - corner;
+    let lane_length = span - start_inset - trailing_inset;
     let track = scrollbar_track(
         extent.viewport,
         extent.content,
         extent.offset,
         extent.min_offset,
-        start + inset,
+        start + start_inset,
         lane_length,
         metrics,
     )?;
@@ -858,5 +1005,189 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn corner_end_insets_clear_flush_rounded_corners_on_both_axes() {
+        // Square box needs no extra inset.
+        assert_eq!(
+            scrollbar_corner_end_insets(
+                ScrollbarAxis::Vertical,
+                FRAME,
+                FRAME,
+                [0.0; 4],
+                SCROLLBAR_METRICS,
+            ),
+            [0.0, 0.0]
+        );
+        // Active thumb is 8px -> cap_r = 4px.
+        for radius in [8.0_f32, 12.0, 15.0, 24.0] {
+            let expected = radius - 4.0;
+            let v_insets = scrollbar_corner_end_insets(
+                ScrollbarAxis::Vertical,
+                FRAME,
+                FRAME,
+                [radius; 4],
+                SCROLLBAR_METRICS,
+            );
+            assert_eq!(v_insets, [expected, expected]);
+            let v_bar = scrollbar_layout_with_end_insets(
+                ScrollbarAxis::Vertical,
+                FRAME,
+                false,
+                v_insets,
+                extent(120.0, 480.0, 0.0),
+                0.0,
+                SCROLLBAR_METRICS,
+            )
+            .expect("vertical bar");
+            assert_eq!(v_bar.lane.y, FRAME.y + expected);
+            assert_eq!(
+                v_bar.lane.y + v_bar.lane.height,
+                FRAME.y + FRAME.height - expected
+            );
+            // Cross-axis position stays anchored at track_inset from the right edge.
+            assert_eq!(
+                v_bar.lane.x + v_bar.lane.width,
+                FRAME.x + FRAME.width - SCROLLBAR_METRICS.track_inset
+            );
+
+            let h_insets = scrollbar_corner_end_insets(
+                ScrollbarAxis::Horizontal,
+                FRAME,
+                FRAME,
+                [radius; 4],
+                SCROLLBAR_METRICS,
+            );
+            assert_eq!(h_insets, [expected, expected]);
+            let h_bar = scrollbar_layout_with_end_insets(
+                ScrollbarAxis::Horizontal,
+                FRAME,
+                false,
+                h_insets,
+                extent(200.0, 400.0, 0.0),
+                0.0,
+                SCROLLBAR_METRICS,
+            )
+            .expect("horizontal bar");
+            assert_eq!(h_bar.lane.x, FRAME.x + expected);
+            assert_eq!(
+                h_bar.lane.x + h_bar.lane.width,
+                FRAME.x + FRAME.width - expected
+            );
+        }
+    }
+
+    #[test]
+    fn corner_end_insets_taper_across_horizontal_inset_and_vertical_header() {
+        let outer = ScrollbarRect {
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        // Scrollbar inset by 5px from outer's right edge with R=15 (cap_r=4) -> 15 - 4 - 5 = 6px.
+        let slightly_inset = ScrollbarRect {
+            x: 0.0,
+            y: 0.0,
+            width: 295.0,
+            height: 200.0,
+        };
+        assert_eq!(
+            scrollbar_corner_end_insets(
+                ScrollbarAxis::Vertical,
+                slightly_inset,
+                outer,
+                [15.0; 4],
+                SCROLLBAR_METRICS,
+            ),
+            [6.0, 6.0]
+        );
+        // Left-pane sidebar far from outer's right edge receives zero dodge.
+        let left_pane = ScrollbarRect {
+            x: 0.0,
+            y: 0.0,
+            width: 140.0,
+            height: 200.0,
+        };
+        assert_eq!(
+            scrollbar_corner_end_insets(
+                ScrollbarAxis::Vertical,
+                left_pane,
+                outer,
+                [15.0; 4],
+                SCROLLBAR_METRICS,
+            ),
+            [0.0, 0.0]
+        );
+        // ScrollView below a 36px header inside a 15px-rounded card: top clears 0, bottom clears 11.
+        let below_header = ScrollbarRect {
+            x: 0.0,
+            y: 36.0,
+            width: 300.0,
+            height: 164.0,
+        };
+        assert_eq!(
+            scrollbar_corner_end_insets(
+                ScrollbarAxis::Vertical,
+                below_header,
+                outer,
+                [15.0; 4],
+                SCROLLBAR_METRICS,
+            ),
+            [0.0, 11.0]
+        );
+    }
+
+    #[test]
+    fn corner_end_insets_clamp_radii_and_keep_corner_non_overlapping() {
+        // Short 20px-tall box with 20px authored radius clamps to 10px -> inset 6px.
+        let short = ScrollbarRect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 20.0,
+        };
+        assert_eq!(
+            scrollbar_corner_end_insets(
+                ScrollbarAxis::Vertical,
+                short,
+                short,
+                [20.0; 4],
+                SCROLLBAR_METRICS,
+            ),
+            [6.0, 6.0]
+        );
+        // Both axes with corner=true and 20px radius: trailing inset is max(16, 2+12) = 16,
+        // so vertical lane ends above horizontal lane with room to spare.
+        let insets = scrollbar_corner_end_insets(
+            ScrollbarAxis::Vertical,
+            FRAME,
+            FRAME,
+            [20.0; 4],
+            SCROLLBAR_METRICS,
+        );
+        let vertical = scrollbar_layout_with_end_insets(
+            ScrollbarAxis::Vertical,
+            FRAME,
+            true,
+            insets,
+            extent(120.0, 480.0, 0.0),
+            0.0,
+            SCROLLBAR_METRICS,
+        )
+        .expect("vertical bar");
+        let horizontal = scrollbar_layout_with_end_insets(
+            ScrollbarAxis::Horizontal,
+            FRAME,
+            true,
+            insets,
+            extent(200.0, 400.0, 0.0),
+            0.0,
+            SCROLLBAR_METRICS,
+        )
+        .expect("horizontal bar");
+        assert!(vertical.lane.y + vertical.lane.height <= horizontal.lane.y);
+        assert!(horizontal.lane.x + horizontal.lane.width <= vertical.lane.x);
     }
 }
