@@ -13,12 +13,15 @@ mod window_lifecycle;
 pub(super) use live_resize::LiveResizeCoalescer;
 #[cfg(test)]
 pub(super) use live_resize::{
-    LIVE_RESIZE_COMMIT_INTERVAL, LiveResizeStep, uses_continuous_swapchain_latency,
+    LIVE_RESIZE_COMMIT_INTERVAL, LiveResizeStep, should_update_live_geometry,
+    uses_continuous_swapchain_latency,
 };
 #[cfg(test)]
 pub(super) use passthrough::{passthrough_pointer_change, scale_input_region_snapshot};
 pub(super) use titlebar_chrome::place_native_controls;
 pub(super) use window_appearance::{WindowAppearance, set_native_visible};
+#[cfg(test)]
+pub(super) use window_commands::should_apply_window_constraints_now;
 pub(super) use window_commands::{
     content_aspect_ratio, descriptor_skip_taskbar, move_to_desktop_position, window_request_error,
 };

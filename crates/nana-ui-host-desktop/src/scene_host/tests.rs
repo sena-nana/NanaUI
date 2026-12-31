@@ -1834,3 +1834,22 @@ fn effective_window_hidden_tracks_visibility_occlusion_and_minimized() {
     assert!(super::windows::effective_window_hidden(true, false, true));
     assert!(super::windows::effective_window_hidden(true, true, true));
 }
+
+#[test]
+fn minimized_windows_preserve_live_geometry_and_defer_constraints() {
+    assert!(super::windows::should_update_live_geometry(false));
+    assert!(!super::windows::should_update_live_geometry(true));
+
+    assert!(super::windows::should_apply_window_constraints_now(
+        false, false, false
+    ));
+    assert!(!super::windows::should_apply_window_constraints_now(
+        true, false, false
+    ));
+    assert!(!super::windows::should_apply_window_constraints_now(
+        false, true, false
+    ));
+    assert!(!super::windows::should_apply_window_constraints_now(
+        false, false, true
+    ));
+}

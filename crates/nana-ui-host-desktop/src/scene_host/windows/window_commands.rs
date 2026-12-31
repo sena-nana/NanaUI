@@ -6,6 +6,14 @@ pub(in crate::scene_host) fn content_aspect_ratio(settings: &WindowDescriptor) -
     settings.content_aspect_ratio.map(f64::from)
 }
 
+pub(in crate::scene_host) const fn should_apply_window_constraints_now(
+    maximized: bool,
+    covers_display: bool,
+    minimized: bool,
+) -> bool {
+    !maximized && !covers_display && !minimized
+}
+
 impl<Program: RuntimeProgram> WindowManager<Program> {
     pub(in crate::scene_host) fn apply_window_command(
         &mut self,
@@ -410,7 +418,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         );
         // Platforms apply new limits at the next user resize, not to the
         // size the window has now; a windowed window is resized here.
-        if geometry.maximized || covers_display(window.as_ref()) {
+        if !should_apply_window_constraints_now(
+            geometry.maximized,
+            covers_display(window.as_ref()),
+            window.is_minimized() == Some(true),
+        ) {
             return;
         }
         let size = (
@@ -457,7 +469,11 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
             host.aspect_conform_pending = false;
             return;
         };
-        if geometry.maximized || covers_display(host.surface.window().as_ref()) {
+        if !should_apply_window_constraints_now(
+            geometry.maximized,
+            covers_display(host.surface.window().as_ref()),
+            host.surface.window().is_minimized() == Some(true),
+        ) {
             return;
         }
         host.aspect_conform_pending = false;

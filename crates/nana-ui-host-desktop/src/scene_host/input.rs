@@ -343,6 +343,14 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
                 if !self.window_contexts.contains_key(&id) {
                     return;
                 }
+                if matches!(event, WinitWindowEvent::SurfaceResized(_))
+                    && self
+                        .window(id)
+                        .is_some_and(|window| window.is_minimized() == Some(true))
+                {
+                    self.sync_underlays_of(id);
+                    return;
+                }
                 let geometry_changed = self.sync_geometry(id);
                 // Leaving maximized or fullscreen arrives as a resize.
                 self.conform_content_aspect(event_loop, id);

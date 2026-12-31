@@ -117,12 +117,23 @@ pub(in crate::scene_host) fn live_resize_commit_due(
     presented_at.is_none_or(|at| now.saturating_duration_since(at) >= LIVE_RESIZE_COMMIT_INTERVAL)
 }
 
+pub(in crate::scene_host) const fn should_update_live_geometry(minimized: bool) -> bool {
+    !minimized
+}
+
 impl<Program: RuntimeProgram> WindowManager<Program> {
     /// Refreshes the cached window geometry from the live window state and
     /// reports whether it moved.
     pub(in crate::scene_host) fn sync_geometry(&mut self, id: WindowId) -> bool {
         self.sync_auxiliary_window(id);
         self.sync_auxiliaries_of(id);
+        if self
+            .window(id)
+            .is_some_and(|window| !should_update_live_geometry(window.is_minimized() == Some(true)))
+        {
+            self.sync_underlays_of(id);
+            return false;
+        }
         let previous = self.geometry_of(id);
         let cached_scale = cached_reference_scale(&self.last_displays);
         if let Some(host) = self.window_contexts.get_mut(&id) {

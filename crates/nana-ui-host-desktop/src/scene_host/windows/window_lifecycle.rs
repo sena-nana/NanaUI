@@ -415,6 +415,9 @@ impl<Program: RuntimeProgram> WindowManager<Program> {
         }
         host.reported_hidden = hidden;
         self.emit(event_loop, WindowEvent::VisibilityChanged { id, hidden });
+        if !hidden {
+            self.request_redraw_urgent(id);
+        }
     }
     pub(in crate::scene_host) fn close_window(
         &mut self,
