@@ -95,6 +95,8 @@ pub(super) fn create_window_with_surface_retry<S>(
     let mut composed_error = None;
     loop {
         let attributes = build_attributes(attempt.resolved)?;
+        let target_size = attributes.surface_size;
+        let target_position = attributes.position;
         let window: Arc<dyn winit::window::Window> = Arc::from(
             event_loop
                 .create_window(attributes.with_visible(false))
@@ -106,6 +108,24 @@ pub(super) fn create_window_with_surface_retry<S>(
                     }
                 })?,
         );
+        #[cfg(target_os = "windows")]
+        if !settings.maximized
+            && let (Some(target_size), Some(target_position)) = (target_size, target_position)
+        {
+            let monitor_scale = window
+                .current_monitor()
+                .map(|monitor| monitor.scale_factor())
+                .filter(|scale| scale.is_finite() && *scale > 0.0)
+                .unwrap_or_else(|| window.scale_factor());
+            let expected_size = target_size.to_physical::<u32>(monitor_scale);
+            if window.surface_size() != expected_size {
+                let _ = window.request_surface_size(expected_size.into());
+            }
+            let expected_pos = target_position.to_physical::<i32>(monitor_scale);
+            if window.outer_position().ok() != Some(expected_pos) {
+                window.set_outer_position(expected_pos.into());
+            }
+        }
         if arm_early_frameless && !settings.system_caption {
             arm_frameless_guard(window.as_ref(), true);
         }
@@ -1102,6 +1122,32 @@ impl Desktop {
         let (display, ratio) = (&self.displays[index], self.size_ratio_of(Some(index)));
         Some((display.size.0 / ratio, display.size.1 / ratio))
     }
+
+    pub(super) fn fit_window(
+        &self,
+        position: (f64, f64),
+        logical_size: (f64, f64),
+    ) -> ((f64, f64), (f64, f64)) {
+        let initial_ratio = self.size_ratio_at(position);
+        let center = (
+            position.0 + logical_size.0 * initial_ratio * 0.5,
+            position.1 + logical_size.1 * initial_ratio * 0.5,
+        );
+        let Some(index) = self.display_index_at(center) else {
+            return (position, logical_size);
+        };
+        let ratio = self.size_ratio_of(Some(index));
+        let display = self.displays[index];
+        let (clamped_position, fitted_size) = nana_ui_platform::fit_window_to_displays(
+            position,
+            (logical_size.0 * ratio, logical_size.1 * ratio),
+            std::slice::from_ref(&display),
+        );
+        (
+            clamped_position,
+            (fitted_size.0 / ratio, fitted_size.1 / ratio),
+        )
+    }
 }
 
 fn minimum_within(minimum: (f64, f64), size: (f64, f64)) -> (f64, f64) {
@@ -1122,17 +1168,9 @@ pub(super) fn scene_window_attributes(
                 .first()
                 .map_or((0.0, 0.0), |display| display.position)
         });
-        let ratio = desktop.size_ratio_at(position);
-        let (position, size) = nana_ui_platform::fit_window_to_displays(
-            position,
-            (
-                settings.initial_size.0 * ratio,
-                settings.initial_size.1 * ratio,
-            ),
-            displays,
-        );
+        let (position, size) = desktop.fit_window(position, settings.initial_size);
         settings.initial_position = Some(position);
-        settings.initial_size = (size.0 / ratio, size.1 / ratio);
+        settings.initial_size = size;
         settings.minimum_size = minimum_within(settings.minimum_size, settings.initial_size);
     }
     if let Some(ratio) = settings.content_aspect_ratio {
@@ -1213,8 +1251,10 @@ pub(super) fn scene_aux_window_attributes(
     Ok(attributes)
 }
 
-pub(super) fn scene_desktop(event_loop: &dyn ActiveEventLoop, work_area: bool) -> Desktop {
-    let infos = display::display_infos(event_loop);
+pub(super) fn desktop_from_infos(
+    infos: &[nana_ui_platform::DisplayInfo],
+    work_area: bool,
+) -> Desktop {
     let primary = infos
         .iter()
         .find(|display| display.primary)
@@ -1225,7 +1265,8 @@ pub(super) fn scene_desktop(event_loop: &dyn ActiveEventLoop, work_area: bool) -
         primary,
     );
     let (displays, size_ratios) = infos
-        .into_iter()
+        .iter()
+        .cloned()
         .filter_map(|mut display| {
             if work_area
                 && let Some((position, size)) = display
@@ -1246,6 +1287,10 @@ pub(super) fn scene_desktop(event_loop: &dyn ActiveEventLoop, work_area: bool) -
         size_ratios,
         scale,
     }
+}
+
+pub(super) fn scene_desktop(event_loop: &dyn ActiveEventLoop, work_area: bool) -> Desktop {
+    desktop_from_infos(&display::display_infos(event_loop), work_area)
 }
 
 pub(super) fn resolved_scene_icon(per_window: Option<&WindowIcon>) -> Option<WindowIcon> {
