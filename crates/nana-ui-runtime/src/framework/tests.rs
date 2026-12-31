@@ -2558,11 +2558,9 @@ fn segmented_size_disabled_and_sequential_focus_share_one_authority() {
         Some(radius)
     );
     // The pill's corners are concentric with the track's, so its radius is the
-    // track's minus how far the pill sits inside it: the track's padding
-    // *and* its 1px rule. Spelling both terms is the point — this assertion
-    // used to read `radius - space::XXS`, which dropped the rule and left the
-    // pill a pixel rounder than the corner it sits in.
-    let pill_inset = nana_ui_core::space::XXS + nana_ui_core::HAIRLINE;
+    // track's minus how far the pill sits inside it (`space::XXS` padding; the
+    // default track has no border).
+    let pill_inset = nana_ui_core::space::XXS;
     assert_eq!(
         context
             .world()
@@ -2717,7 +2715,7 @@ fn segmented_intrinsic_width_is_stable_across_viewports_sizes_icons_and_empty_gr
         assert_eq!(narrow.height, size.height_in(nana_ui_core::UI_METRICS));
         assert!(icon_bounds.width > plain_bounds.width);
         assert!(
-            (narrow.width - (icon_bounds.width + plain_bounds.width + nana_ui_core::space::MD))
+            (narrow.width - (icon_bounds.width + plain_bounds.width + nana_ui_core::space::SM))
                 .abs()
                 < 0.01
         );
@@ -2740,7 +2738,7 @@ fn segmented_intrinsic_width_is_stable_across_viewports_sizes_icons_and_empty_gr
         .layout_document(document, crate::LayoutViewport::new(640.0, 100.0))
         .unwrap();
     let empty = context.world().layout_box(empty.stable_id()).unwrap();
-    assert_eq!(empty.width, 6.0);
+    assert_eq!(empty.width, nana_ui_core::space::XXS * 2.0);
     assert_eq!(
         empty.height,
         nana_ui_core::ControlSize::Medium.height_in(nana_ui_core::UI_METRICS)
@@ -4677,6 +4675,19 @@ fn segmented_dividers_take_the_border_colour_of_the_theme_they_are_in() {
             })
             .collect::<Vec<_>>()
     };
+    let divided = nana_ui_core::SegmentedRecipe {
+        divider: nana_ui_core::SemanticColorMix::role(nana_ui_core::SemanticColorRole::Border),
+        divider_extent: 0.55,
+        divide_selected: true,
+        ..nana_ui_core::SegmentedRecipe::DEFAULT
+    };
+    let install_divided = |context: &mut AppContext, mode: ThemeAppearance| {
+        context
+            .set_theme_definition(
+                &nana_ui_core::ThemeDefinition::for_appearance(mode).with_segmented(divided),
+            )
+            .unwrap();
+    };
     let border = |context: &AppContext| {
         context
             .world()
@@ -4685,13 +4696,14 @@ fn segmented_dividers_take_the_border_colour_of_the_theme_they_are_in() {
             .as_rgba_array()
     };
 
+    install_divided(&mut context, ThemeAppearance::Dark);
     let dark = border(&context);
     assert_eq!(drawn(&mut context), [dark; 2]);
-    assert!(context.set_preset_theme(ThemeAppearance::Light).unwrap());
+    install_divided(&mut context, ThemeAppearance::Light);
     let light = border(&context);
     assert_ne!(light, dark, "the two themes' borders must differ to tell");
     assert_eq!(drawn(&mut context), [light; 2]);
-    assert!(context.set_preset_theme(ThemeAppearance::Dark).unwrap());
+    install_divided(&mut context, ThemeAppearance::Dark);
     assert_eq!(drawn(&mut context), [dark; 2]);
 }
 
@@ -4763,7 +4775,7 @@ fn an_installed_control_height_reaches_a_segmented_option() {
     assert_eq!(
         height_of(&context),
         Some(px((nana_ui_core::UI_METRICS.control_height
-            - nana_ui_core::space::SM)
+            - nana_ui_core::space::XS)
             .max(0.0),))
     );
     let mut metrics = nana_ui_core::UI_METRICS;
@@ -4780,7 +4792,7 @@ fn an_installed_control_height_reaches_a_segmented_option() {
     );
     assert_eq!(
         height_of(&context),
-        Some(px((44.0 - nana_ui_core::space::SM).max(0.0)))
+        Some(px((44.0 - nana_ui_core::space::XS).max(0.0)))
     );
 }
 
@@ -5206,9 +5218,8 @@ fn extracted_radius(context: &AppContext, id: StableNodeId) -> Option<f32> {
         .border_radius
 }
 
-/// How far a segmented pill sits inside its track, as the built-in theme
-/// spells it: the track's padding and its rule.
-const PILL_INSET: f32 = nana_ui_core::space::XXS + nana_ui_core::HAIRLINE;
+/// How far a segmented pill sits inside its track in the default borderless theme.
+const PILL_INSET: f32 = nana_ui_core::space::XXS;
 
 #[test]
 fn a_shape_recipe_left_alone_keeps_every_control_corner_where_it_was() {
@@ -7283,9 +7294,8 @@ fn component_size_kind_and_fallback_geometry_preserve_design_contracts() {
         assert_eq!(
             background,
             match kind {
-                nana_ui_core::CardKind::Surface | nana_ui_core::CardKind::Raised => {
-                    Some(nana_ui_core::SemanticColorRole::Surface)
-                }
+                nana_ui_core::CardKind::Surface => Some(nana_ui_core::SemanticColorRole::Surface),
+                nana_ui_core::CardKind::Raised => Some(nana_ui_core::SemanticColorRole::Raised),
                 nana_ui_core::CardKind::Selected => {
                     Some(nana_ui_core::SemanticColorRole::Selected)
                 }

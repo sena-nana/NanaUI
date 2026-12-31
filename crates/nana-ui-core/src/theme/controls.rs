@@ -294,22 +294,22 @@ impl SegmentedRecipe {
     pub const DEFAULT: Self = Self {
         fit: SegmentedFit::Inset,
         track_background: SemanticColorMix::role(SemanticColorRole::Background),
-        track_border: Some(SemanticColorRole::Border),
-        divider: SemanticColorMix::role(SemanticColorRole::Border),
-        divider_extent: 0.55,
-        divide_selected: true,
+        track_border: None,
+        divider: SemanticColorMix::alpha(SemanticColorRole::Border, 0.0),
+        divider_extent: 0.0,
+        divide_selected: false,
         font_weight: TextWeight::Medium,
-        selected_font_weight: TextWeight::Medium,
+        selected_font_weight: TextWeight::Semibold,
         foreground: SemanticColorRole::Muted,
         hover_foreground: SemanticColorRole::Text,
-        selected_foreground: SemanticColorRole::Text,
+        selected_foreground: SemanticColorRole::AccentText,
         disabled_foreground: SemanticColorRole::Faint,
         hover_background: SemanticColorMix::role(SemanticColorRole::Hover),
         pressed_background: SemanticColorMix::role(SemanticColorRole::Active),
-        selected_background: SemanticColorMix::role(SemanticColorRole::Selected),
-        selected_hover_background: SemanticColorMix::role(SemanticColorRole::SelectedHover),
-        selected_pressed_background: SemanticColorMix::role(SemanticColorRole::SelectedPressed),
-        focus: FocusMark::Paint,
+        selected_background: SemanticColorMix::role(SemanticColorRole::Accent),
+        selected_hover_background: SemanticColorMix::role(SemanticColorRole::AccentStrong),
+        selected_pressed_background: SemanticColorMix::role(SemanticColorRole::AccentStrong),
+        focus: FocusMark::Ring,
     };
 
     pub(super) const fn mixes(&self) -> [(&'static str, SemanticColorMix); 7] {
@@ -376,43 +376,25 @@ recipe! {
 impl SwitchRecipe {
     pub const DEFAULT: Self = {
         use SemanticColorRole as Role;
-        const TRACK: SemanticColorMix = SemanticColorMix::new(
-            SemanticColorRole::Hover,
-            SemanticColorRole::Background,
-            0.78,
-        );
-        const OFF_THUMB: SemanticColorMix = SemanticColorMix::new(
-            SemanticColorRole::Faint,
-            SemanticColorRole::Background,
-            0.70,
-        );
         Self {
             off: SwitchPaint {
-                track: TRACK,
-                hover_track: TRACK,
-                pressed_track: TRACK,
-                border: Some(SemanticColorMix::role(Role::BorderStrong)),
-                hover_border: Some(SemanticColorMix::new(
-                    Role::Accent,
-                    Role::BorderStrong,
-                    0.42,
-                )),
-                pressed_border: Some(SemanticColorMix::new(
-                    Role::Accent,
-                    Role::BorderStrong,
-                    0.70,
-                )),
-                thumb: OFF_THUMB,
-                hover_thumb: OFF_THUMB,
-                pressed_thumb: OFF_THUMB,
+                track: SemanticColorMix::role(Role::Background),
+                hover_track: SemanticColorMix::role(Role::Hover),
+                pressed_track: SemanticColorMix::role(Role::Active),
+                border: None,
+                hover_border: None,
+                pressed_border: None,
+                thumb: SemanticColorMix::role(Role::Muted),
+                hover_thumb: SemanticColorMix::role(Role::Text),
+                pressed_thumb: SemanticColorMix::role(Role::Text),
             },
             on: SwitchPaint {
                 track: SemanticColorMix::role(Role::Accent),
-                hover_track: SemanticColorMix::role(Role::Accent),
+                hover_track: SemanticColorMix::role(Role::AccentStrong),
                 pressed_track: SemanticColorMix::role(Role::AccentStrong),
-                border: Some(SemanticColorMix::role(Role::Accent)),
-                hover_border: Some(SemanticColorMix::role(Role::AccentStrong)),
-                pressed_border: Some(SemanticColorMix::role(Role::AccentStrong)),
+                border: None,
+                hover_border: None,
+                pressed_border: None,
                 thumb: SemanticColorMix::role(Role::AccentText),
                 hover_thumb: SemanticColorMix::role(Role::AccentText),
                 pressed_thumb: SemanticColorMix::role(Role::AccentText),
@@ -459,12 +441,12 @@ recipe! {
 
 impl RangeRecipe {
     pub const DEFAULT: Self = Self {
-        filled: None,
-        rest: None,
-        thumb: None,
-        hover_thumb: None,
-        pressed_thumb: None,
-        thumb_foreground: SemanticColorRole::AccentText,
+        filled: Some(SemanticColorMix::role(SemanticColorRole::Accent)),
+        rest: Some(SemanticColorMix::role(SemanticColorRole::Border)),
+        thumb: Some(SemanticColorMix::role(SemanticColorRole::Hover)),
+        hover_thumb: Some(SemanticColorMix::role(SemanticColorRole::Active)),
+        pressed_thumb: Some(SemanticColorMix::role(SemanticColorRole::Active)),
+        thumb_foreground: SemanticColorRole::Text,
         disabled_opacity: None,
     };
 }
@@ -577,7 +559,7 @@ recipe! {
 
 impl MenuRecipe {
     pub const DEFAULT: Self = Self {
-        surface_background: SemanticColorRole::Surface,
+        surface_background: SemanticColorRole::Raised,
         surface_border: SemanticColorRole::BorderSoft,
         surface_radius: RadiusTier::Md,
         surface_padding: SpacingStep::Xs,

@@ -157,7 +157,6 @@ fn segmented_equal_wrap_uses_widest_label_and_wraps_at_the_exact_threshold() {
         ControlSize::Small.padding_x_in(cx.world().theme_metrics()) + nana_ui_core::space::XXS;
     let threshold = (13.0 * 7.0 + inset * 2.0) * 3.0
         + SEGMENTED_TRACK_PADDING * 2.0
-        + SEGMENTED_TRACK_BORDER * 2.0
         + nana_ui_core::space::XXS * 2.0;
     layout(&mut cx, doc, threshold);
     assert_equal_lines(&cx, control, &options);
@@ -285,7 +284,7 @@ fn segmented_pill_inset_lands_on_whole_device_pixels_on_every_side() {
                 track.y + track.height - pill.y - pill.height,
                 track.x + track.width - last.x - last.width,
             ];
-            let expected = (3.0 * scale).round();
+            let expected = (nana_ui_core::space::XXS * scale).round();
             for side in sides {
                 let device = side * scale;
                 assert!(

@@ -1272,14 +1272,14 @@ mod switch_recipe_tests {
         };
         layout(&mut context);
         let quads = recipe_quads(&context, id);
-        assert!(quads[0].1.border.is_some());
+        assert!(quads[0].1.border.is_none());
         assert_eq!(quads[1].1.rect.width, quads[1].1.rect.height);
 
         let role = SemanticColorMix::role;
         let recipe = SwitchRecipe {
             off: SwitchPaint {
                 track: role(SemanticColorRole::Hover),
-                border: None,
+                border: Some(role(SemanticColorRole::BorderStrong)),
                 thumb: role(SemanticColorRole::Faint),
                 hover_thumb: role(SemanticColorRole::Muted),
                 pressed_thumb: role(SemanticColorRole::Text),
@@ -1302,7 +1302,7 @@ mod switch_recipe_tests {
                 .unwrap()
         };
         let quads = recipe_quads(&context, id);
-        assert!(quads[0].1.border.is_none());
+        assert!(quads[0].1.border.is_some());
         assert_eq!(fill(&quads, 0), palette.hover.as_rgba_array());
         assert_eq!(fill(&quads, 1), palette.faint.as_rgba_array());
         let thumb = quads[1].1.rect;

@@ -36,7 +36,9 @@ NanaUI 的默认视觉面向桌面生产力软件设计：同时提供深色与�
 
 ## 颜色、高对比度与阴影
 
-界面表面按层级递进：面板是一层基础表面，输入框与未激活项退后一层，悬停（hover）、按下（pressed）与选中（selected）依次抬升；文本相应分为主要（primary）、次要（muted）与弱化（faint）三档。输入框与带框表单控件聚焦时使用中性加重描边（`BorderStrong`）与柔和加深底色，不使用强调色描边；仅小型指示器在键盘导航时保留焦点环；校验错误优先使用危险色（danger）。卡片默认不画描边，需要区分层级时使用阴影；选中态卡片使用柔和的选中底色，不用强调色包边。
+界面表面按层级递进：`Background`（凹槽）低于 `Surface`（基础表面/托盘），`Subtle` 与 `Raised` 浮起于其上（浅色默认托盘配纯白浮起卡片，深色低饱和墨灰逐级提亮），悬停（hover）、按下（pressed）与选中（selected）依次区分；文本相应分为主要（primary）、次要（muted）与弱化（faint）三档，默认浅/深主题的 `Accent` 实心填充与焦点态文本均满足 WCAG 4.5:1，分段、开关与滑条默认配方采用无细碎描边的凹槽与实心强调块组合。聚焦输入框使用中性加重描边（`BorderStrong`）与柔和加深底色；仅指示器保留焦点环，**键盘焦点色全应用保持统一且不随局部 `ColorOverrides` 改变**。校验错误优先使用危险色（danger）。卡片默认不画描边，需要区分层级时使用阴影；选中态卡片使用柔和的选中底色，不用强调色包边。
+
+需要给局部子树（例如按模块划分的面板或卡片）换用强调色与选中浅底时，可使用 `ColorOverrides::accent_tint(solid, soft, ink, appearance)`：它会派生 `Accent`、`AccentStrong`、`AccentOnSoft` 与 `Selected*` 角色，同时保持 `Focus*` 角色不变。行内重命名组件 `InlineEdit` 支持默认的点击文本模式，也可通过 `.edit_button(icon, label)` / `InlineEditTrigger::EditButton` 改为由行尾紧凑图标按钮触发编辑。
 
 CSS 的单层 `box-shadow`（支持 outset 与 inset）与 `text-shadow`（仅 outset）已接入渲染管线：inset 阴影使用内阴影 SDF 绘制；当容器带有子节点时，自动通过目标合成组（dest group）以 overlay 方式叠在内容之上，而不是把外阴影画进盒子里充数。
 

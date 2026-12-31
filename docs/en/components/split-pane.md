@@ -57,13 +57,13 @@ widget(SplitPane::new(&model).surface(nana_ui::runtime::SemanticColorRole::Surfa
 
 In `SplitPaneModel::new(axis, default_size, min_size, max_size)`, `axis` is `nana_ui::SplitAxis::Horizontal` or `Vertical`.
 
-`SplitPane::new(model)` starts with no content, and the view then puts it in with `.first(view)` and `.second(view)`. `SplitPane::from_model(model, first, second)` takes the two node ids directly.
-
-`.apply(mutation)` pushes a `SplitPaneMutation` into the model. Both handle hit testing and the keyboard write into the model. To remember the width the user dragged to, read the model and hand it back on the next `from_model` or `apply`.
+- `.with_other_min_size(min_size)`: declares the flexible pane's minimum extent so narrowing the container temporarily clamps `effective_size(divider_extent)` without overwriting the user's preferred size, restoring it when space returns.
+- `SplitPane::new(model)` starts with no content, and the view then puts it in with `.first(view)` and `.second(view)`. `SplitPane::from_model(model, first, second)` takes the two node ids directly.
+- `.apply(mutation)` pushes a `SplitPaneMutation` into the model. Pressing `Escape` during a drag triggers `SplitPaneMutation::CancelResize` to restore the pre-drag preferred size. To persist the user's chosen width, listen for `SplitResizeCommitted` or read the model and pass it back on the next `from_model` or `apply`.
 
 ## Surface and handle
 
-`.surface(role)` writes the semantic background, which is preserved across re-projection. `.handle` can be replaced with your own handle node; its first child is the 2px indicator bar.
+`.surface(role)` writes the semantic background, which is preserved across re-projection. `.divider_style(SplitDividerStyle::Hairline)` switches to a `HAIRLINE` (1px) divider (`BorderSoft` → hovered `BorderStrong` → dragging `Accent`) while keeping the shared hit band; `.handle` can still be replaced with your own handle node.
 
 ## Assembly
 
@@ -78,13 +78,15 @@ In `SplitPaneModel::new(axis, default_size, min_size, max_size)`, `axis` is `nan
 | `min_size` | — | An argument of `SplitPaneModel::new` |
 | `max_size` | — | An argument of `SplitPaneModel::new` |
 | `.surface` | — | `role`. The semantic background, preserved across re-projection |
+| `.divider_style` | `SplitDividerStyle` | `Standard` (default 8px handle) or `Hairline` (1px divider with 3-state tinting) |
 | `.apply` | `SplitPaneMutation` | Pushes the mutation into the model |
 
 ## Events
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| None | None | Both handle hit testing and the keyboard write into the model |
+| `SplitSizeChanged` (`.on_size_changed`) | `{ size, effective_size }` | Emitted when the visible size changes during drag, keyboard adjustment, or container clamping |
+| `SplitResizeCommitted` (`.on_resize_committed`) | `{ size }` | Emitted when a pointer drag or keyboard resize commits the preferred size (`Escape` cancel does not emit) |
 
 ## Slots
 

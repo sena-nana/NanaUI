@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nana_ui_core::{
-    AlignSpec, FlexDirection, JustifySpec, LengthSpec, OverflowSpec, SemanticColorRole,
+    AlignSpec, CursorSpec, FlexDirection, JustifySpec, LengthSpec, OverflowSpec, SemanticColorRole,
 };
 
 use crate::split_pane_model::{SplitAxis, SplitPaneModel, SplitPaneMutation};
@@ -24,14 +24,40 @@ use nana_ui_widgets::resize_handle::{HANDLE_HIT_SLOP, SPLIT_PANE_RANK};
 pub(crate) const HANDLE_SIZE: f32 = nana_ui_core::space::MD;
 pub(crate) const INDICATOR_SIZE: f32 = nana_ui_core::space::XXS;
 
-/// Two children and an 8px resize handle. Size comes from [`SplitPaneModel`].
+/// Visual style of a [`SplitPane`] divider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitDividerStyle {
+    /// Default 8px hit strip with a 2px centered indicator (`Border` / `BorderStrong`).
+    #[default]
+    Standard,
+    /// Minimal 1px hairline (`BorderSoft` -> `BorderStrong` on hover -> `Accent` while
+    /// dragging) with the shared [`HANDLE_HIT_SLOP`] hit band around it.
+    Hairline,
+}
+
+/// Emitted by [`SplitPane`] when its sized pane width/height changes during a drag,
+/// keyboard adjustment, or container clamping.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplitSizeChanged {
+    pub size: f32,
+    pub effective_size: f32,
+}
+
+/// Emitted by [`SplitPane`] when a resize gesture commits (pointer release or
+/// keyboard adjustment), carrying the persisted preferred size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplitResizeCommitted {
+    pub size: f32,
+}
+
+/// Two children and a resize handle. Size comes from [`SplitPaneModel`].
 ///
 /// Host applies [`SplitPaneMutation`]; this view reflects the model. Application
 /// content stays in the `first` / `second` slots. [`SplitPane::assemble`] wraps
 /// each slot in a split-owned shell so pane geometry has a single writer: host
 /// content (a [`ScrollView`](nana_ui_runtime::ScrollView), for one) keeps projecting its
 /// own node without fighting the split over pane sizing. Assign `handle` to a
-/// host-created node; its optional first child is the 2px indicator. Host paint
+/// host-created node; its optional first child is the divider indicator. Host paint
 /// set through [`SplitPane::surface`] survives re-projection; geometry stays
 /// model-driven.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +68,7 @@ pub struct SplitPane {
     pub first_slot: Option<StableNodeId>,
     pub second_slot: Option<StableNodeId>,
     pub model: SplitPaneModel,
+    pub divider_style: SplitDividerStyle,
     pub style: NodeStyle,
 }
 
@@ -64,6 +91,7 @@ impl SplitPane {
             first_slot: None,
             second_slot: None,
             model: model.clone(),
+            divider_style: SplitDividerStyle::Standard,
             style: NodeStyle::default(),
         }
     }
@@ -76,7 +104,20 @@ impl SplitPane {
             first_slot: None,
             second_slot: None,
             model: model.clone(),
+            divider_style: SplitDividerStyle::Standard,
             style: NodeStyle::default(),
+        }
+    }
+
+    pub fn divider_style(mut self, style: SplitDividerStyle) -> Self {
+        self.divider_style = style;
+        self
+    }
+
+    pub fn divider_extent(&self) -> f32 {
+        match self.divider_style {
+            SplitDividerStyle::Standard => HANDLE_SIZE,
+            SplitDividerStyle::Hairline => nana_ui_core::HAIRLINE,
         }
     }
 
@@ -100,10 +141,23 @@ impl SplitPane {
     }
 
     fn handle_color(&self) -> SemanticColorRole {
-        if self.model.is_active() {
-            SemanticColorRole::BorderStrong
-        } else {
-            SemanticColorRole::Border
+        match self.divider_style {
+            SplitDividerStyle::Standard => {
+                if self.model.is_active() {
+                    SemanticColorRole::BorderStrong
+                } else {
+                    SemanticColorRole::Border
+                }
+            }
+            SplitDividerStyle::Hairline => {
+                if self.model.is_dragging() {
+                    SemanticColorRole::Accent
+                } else if self.model.hovered() || self.model.focused() {
+                    SemanticColorRole::BorderStrong
+                } else {
+                    SemanticColorRole::BorderSoft
+                }
+            }
         }
     }
 
@@ -118,6 +172,9 @@ impl SplitPane {
         layout.align_items = AlignSpec::Stretch;
         layout.width = Some(LengthSpec::Fill);
         layout.height = Some(LengthSpec::Fill);
+        layout.flex_shrink.get_or_insert(1.0);
+        layout.min_width.get_or_insert(LengthSpec::Px(0.0));
+        layout.min_height.get_or_insert(LengthSpec::Px(0.0));
         style
     }
 
@@ -165,7 +222,7 @@ impl SplitPane {
             return;
         }
         let horizontal = self.model.axis() == SplitAxis::Horizontal;
-        let size = self.model.size();
+        let size = self.model.effective_size(self.divider_extent());
         let (min_size, max_size) = self.model.limits();
         let mut style = NodeStyle::default();
         let layout = Arc::make_mut(&mut style.layout);
@@ -230,6 +287,7 @@ impl SplitPane {
             mutations.set_widget_visual_handle(id, None);
         }
         let color = self.handle_color();
+        let extent = self.divider_extent();
         let mut style = NodeStyle::default();
         style.set_background(indicator.is_none().then_some(color));
         let layout = Arc::make_mut(&mut style.layout);
@@ -242,16 +300,21 @@ impl SplitPane {
         layout.justify_content = JustifySpec::Center;
         layout.flex_grow = Some(0.0);
         layout.flex_shrink = Some(0.0);
+        layout.cursor = Some(if horizontal {
+            CursorSpec::EwResize
+        } else {
+            CursorSpec::NsResize
+        });
         if horizontal {
-            layout.width = Some(LengthSpec::Px(HANDLE_SIZE));
-            layout.min_width = Some(LengthSpec::Px(HANDLE_SIZE));
-            layout.max_width = Some(LengthSpec::Px(HANDLE_SIZE));
+            layout.width = Some(LengthSpec::Px(extent));
+            layout.min_width = Some(LengthSpec::Px(extent));
+            layout.max_width = Some(LengthSpec::Px(extent));
             layout.height = Some(LengthSpec::Fill);
         } else {
             layout.width = Some(LengthSpec::Fill);
-            layout.height = Some(LengthSpec::Px(HANDLE_SIZE));
-            layout.min_height = Some(LengthSpec::Px(HANDLE_SIZE));
-            layout.max_height = Some(LengthSpec::Px(HANDLE_SIZE));
+            layout.height = Some(LengthSpec::Px(extent));
+            layout.min_height = Some(LengthSpec::Px(extent));
+            layout.max_height = Some(LengthSpec::Px(extent));
         }
         project_common(
             id,
@@ -295,21 +358,25 @@ impl SplitPane {
         if world_widget_visual_ref(world, id).is_some() {
             mutations.set_widget_visual_handle(id, None);
         }
+        let thickness = match self.divider_style {
+            SplitDividerStyle::Standard => INDICATOR_SIZE,
+            SplitDividerStyle::Hairline => nana_ui_core::HAIRLINE,
+        };
         let mut style = NodeStyle::default();
         style.set_background(Some(color));
         let layout = Arc::make_mut(&mut style.layout);
         layout.flex_grow = Some(0.0);
         layout.flex_shrink = Some(0.0);
         if horizontal {
-            layout.width = Some(LengthSpec::Px(INDICATOR_SIZE));
-            layout.min_width = Some(LengthSpec::Px(INDICATOR_SIZE));
-            layout.max_width = Some(LengthSpec::Px(INDICATOR_SIZE));
+            layout.width = Some(LengthSpec::Px(thickness));
+            layout.min_width = Some(LengthSpec::Px(thickness));
+            layout.max_width = Some(LengthSpec::Px(thickness));
             layout.height = Some(LengthSpec::Fill);
         } else {
             layout.width = Some(LengthSpec::Fill);
-            layout.height = Some(LengthSpec::Px(INDICATOR_SIZE));
-            layout.min_height = Some(LengthSpec::Px(INDICATOR_SIZE));
-            layout.max_height = Some(LengthSpec::Px(INDICATOR_SIZE));
+            layout.height = Some(LengthSpec::Px(thickness));
+            layout.min_height = Some(LengthSpec::Px(thickness));
+            layout.max_height = Some(LengthSpec::Px(thickness));
         }
         project_common(
             id,
@@ -338,9 +405,14 @@ pub(crate) fn split_direction(axis: SplitAxis) -> FlexDirection {
 static SPLIT_PANE_DRAG_OPS: ActiveDragOps = ActiveDragOps {
     pre_gesture: false,
     cancel_on_touch_scroll: false,
-    cancel_on_escape: false,
+    cancel_on_escape: true,
     update: |cx, doc, _, ptr, x, y, _| SplitPane::update_resize(cx, doc, ptr, x, y),
-    end: |cx, doc, _, ptr, _, _, _, cancel| SplitPane::end_resize(cx, doc, ptr, cancel),
+    end: |cx, doc, _, ptr, x, y, _, cancel| {
+        if !cancel {
+            let _ = SplitPane::update_resize(cx, doc, ptr, x, y);
+        }
+        SplitPane::end_resize(cx, doc, ptr, cancel)
+    },
 };
 
 static SPLIT_PANE_HANDLES: ResizeHandleOps = ResizeHandleOps {
@@ -366,6 +438,7 @@ impl ComponentView for SplitPane {
             caps.add_hover_clear(|cx, doc| SplitPane::sync_handle_hover(cx, doc, None));
         }),
         slot_assembler: Some(SplitPane::assemble),
+        post_layout: Some(SplitPane::refresh_container_size),
         ..TypeBehavior::NONE
     };
 
@@ -617,6 +690,46 @@ impl SplitPane {
         cx.read(entity, |pane| pane.handle).ok().flatten()
     }
 
+    fn refresh_container_size(
+        cx: &mut AppContext,
+        id: StableNodeId,
+    ) -> Result<bool, FrameworkError> {
+        let Some(bounds) = world_component_layout_box(cx.world(), id) else {
+            return Ok(false);
+        };
+        let entity = Entity::<SplitPane>::from_stable_id(id);
+        let Ok((axis, divider, current)) = cx.read(entity, |pane| {
+            (
+                pane.model.axis(),
+                pane.divider_extent(),
+                pane.model.container_size(),
+            )
+        }) else {
+            return Ok(false);
+        };
+        let extent = match axis {
+            SplitAxis::Horizontal => bounds.width,
+            SplitAxis::Vertical => bounds.height,
+        };
+        if !extent.is_finite() || extent <= 0.0 || current == Some(extent) {
+            return Ok(false);
+        }
+        cx.update_component(entity, |pane, vcx| {
+            let before = pane.model.effective_size(divider);
+            pane.model.set_container_size(Some(extent));
+            let after = pane.model.effective_size(divider);
+            if (after - before).abs() > f32::EPSILON {
+                vcx.emit(SplitSizeChanged {
+                    size: pane.model.size(),
+                    effective_size: after,
+                });
+                true
+            } else {
+                false
+            }
+        })
+    }
+
     pub fn begin_resize(
         cx: &mut AppContext,
         document: DocumentId,
@@ -629,11 +742,12 @@ impl SplitPane {
             return Ok(false);
         };
         let started = cx.update_component(entity, |pane, vcx| {
+            let divider = pane.divider_extent();
             vcx.mutations().request_focus(document, Some(target));
             vcx.mutations().capture_pointer(pointer_id, target);
             pane.apply(SplitPaneMutation::Focus);
-            pane.apply(SplitPaneMutation::ResizeStart);
-            pane.apply(SplitPaneMutation::ResizeMove { x, y });
+            pane.model.begin_resize(divider);
+            pane.model.move_resize(x, y, divider);
             true
         })?;
         if started {
@@ -661,8 +775,16 @@ impl SplitPane {
         let Some(entity) = Self::split_for_handle(cx, target) else {
             return Ok(false);
         };
-        cx.update_component(entity, |pane, _| {
-            pane.apply(SplitPaneMutation::ResizeMove { x, y })
+        cx.update_component(entity, |pane, vcx| {
+            let divider = pane.divider_extent();
+            let changed = pane.model.move_resize(x, y, divider);
+            if changed {
+                vcx.emit(SplitSizeChanged {
+                    size: pane.model.size(),
+                    effective_size: pane.model.effective_size(divider),
+                });
+            }
+            changed
         })
     }
 
@@ -680,10 +802,25 @@ impl SplitPane {
         };
         cx_clear_active_drag(cx, document, pointer_id, entity.stable_id());
         cx.update_component(entity, |pane, vcx| {
+            let divider = pane.divider_extent();
+            let before_size = pane.model.size();
+            let before = pane.model.effective_size(divider);
             if cancel {
-                pane.apply(SplitPaneMutation::Reset);
+                pane.apply(SplitPaneMutation::CancelResize);
+                let after = pane.model.effective_size(divider);
+                if (pane.model.size() - before_size).abs() > f32::EPSILON
+                    || (after - before).abs() > f32::EPSILON
+                {
+                    vcx.emit(SplitSizeChanged {
+                        size: pane.model.size(),
+                        effective_size: after,
+                    });
+                }
             } else {
                 pane.apply(SplitPaneMutation::ResizeEnd);
+                vcx.emit(SplitResizeCommitted {
+                    size: pane.model.size(),
+                });
             }
             vcx.mutations().release_pointer(pointer_id, target);
             true
@@ -780,8 +917,18 @@ impl SplitPane {
         else {
             return Ok(false);
         };
-        cx.update_component(entity, |pane, _| {
-            pane.apply(SplitPaneMutation::Adjust(direction))
+        cx.update_component(entity, |pane, vcx| {
+            let divider = pane.divider_extent();
+            let changed = pane.model.adjust_clamped(direction, divider);
+            if changed {
+                let size = pane.model.size();
+                vcx.emit(SplitSizeChanged {
+                    size,
+                    effective_size: pane.model.effective_size(divider),
+                });
+                vcx.emit(SplitResizeCommitted { size });
+            }
+            changed
         })
     }
 
@@ -1729,5 +1876,183 @@ mod tests {
         SplitPane::sync_handle_hover(&mut context, document(), Some(handle_b)).unwrap();
         assert!(!context.read(split_a, |pane| pane.model.hovered()).unwrap());
         assert!(context.read(split_b, |pane| pane.model.hovered()).unwrap());
+    }
+
+    #[test]
+    fn hairline_divider_uses_hairline_width_three_state_colors_and_cancel_restores() {
+        let mut context = new_context();
+        let first = slot(&mut context, "first");
+        let second = slot(&mut context, "second");
+        let model = SplitPaneModel::new(SplitAxis::Horizontal, 168.0, 136.0, 320.0)
+            .with_other_min_size(300.0);
+        let split = context
+            .create_component(
+                document(),
+                SplitPane::from_model(&model, first, second)
+                    .divider_style(SplitDividerStyle::Hairline),
+            )
+            .unwrap();
+        SplitPane::assemble(&mut context, split).unwrap();
+        let handle = context
+            .read(split, |pane| pane.handle)
+            .unwrap()
+            .expect("handle");
+        let indicator = context.world().node(handle).unwrap().children[0];
+
+        assert_eq!(
+            context.world().node_style(handle).unwrap().layout.width,
+            Some(LengthSpec::Px(nana_ui_core::HAIRLINE))
+        );
+        assert_eq!(
+            context.world().node_style(handle).unwrap().layout.cursor,
+            Some(CursorSpec::EwResize)
+        );
+        assert_eq!(
+            context
+                .world()
+                .node_style(indicator)
+                .unwrap()
+                .background_role(),
+            Some(SemanticColorRole::BorderSoft)
+        );
+
+        SplitPane::sync_handle_hover(&mut context, document(), Some(handle)).unwrap();
+        assert_eq!(
+            context
+                .world()
+                .node_style(indicator)
+                .unwrap()
+                .background_role(),
+            Some(SemanticColorRole::BorderStrong)
+        );
+
+        context
+            .commit_mutations({
+                let mut mutations = MutationQueue::new();
+                mutations.write_layout(
+                    split.stable_id(),
+                    LayoutBox {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 600.0,
+                        height: 400.0,
+                    },
+                );
+                mutations.write_layout(
+                    handle,
+                    LayoutBox {
+                        x: 168.0,
+                        y: 0.0,
+                        width: nana_ui_core::HAIRLINE,
+                        height: 400.0,
+                    },
+                );
+                mutations
+            })
+            .unwrap();
+        context.rebuild_hit_test(document());
+
+        // Nearby slop around the 1px hairline still resolves the handle.
+        assert_eq!(
+            SplitPane::handle_near(&context, document(), 171.0, 40.0),
+            Some(handle)
+        );
+
+        let committed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
+        let committed_hook = std::sync::Arc::clone(&committed);
+        context
+            .on::<SplitPane, SplitResizeCommitted>(split, move |_, ev, _| {
+                committed_hook.lock().unwrap().push(ev.size);
+            })
+            .unwrap();
+
+        assert!(SplitPane::begin_resize(&mut context, document(), 1, handle, 168.0, 40.0).unwrap());
+        assert_eq!(
+            context
+                .world()
+                .node_style(indicator)
+                .unwrap()
+                .background_role(),
+            Some(SemanticColorRole::Accent)
+        );
+        assert!(SplitPane::update_resize(&mut context, document(), 1, 228.0, 40.0).unwrap());
+        assert_eq!(
+            context.read(split, |pane| pane.model.size()).unwrap(),
+            228.0
+        );
+
+        // Cancel restores pre-drag size and emits no commit event.
+        assert!(SplitPane::end_resize(&mut context, document(), 1, true).unwrap());
+        assert_eq!(
+            context.read(split, |pane| pane.model.size()).unwrap(),
+            168.0
+        );
+        assert!(committed.lock().unwrap().is_empty());
+
+        // Committing emits SplitResizeCommitted.
+        assert!(SplitPane::begin_resize(&mut context, document(), 1, handle, 168.0, 40.0).unwrap());
+        assert!(SplitPane::update_resize(&mut context, document(), 1, 208.0, 40.0).unwrap());
+        assert!(SplitPane::end_resize(&mut context, document(), 1, false).unwrap());
+        assert_eq!(*committed.lock().unwrap(), vec![208.0]);
+
+        // Cancelling a drag started while container-clamped restores preferred
+        // size and emits SplitSizeChanged even if effective_size changes.
+        let mut clamped_model = SplitPaneModel::new(SplitAxis::Horizontal, 280.0, 136.0, 320.0)
+            .with_other_min_size(300.0);
+        clamped_model.set_container_size(Some(500.0));
+        let clamped_first = slot(&mut context, "c1");
+        let clamped_second = slot(&mut context, "c2");
+        let clamped_split = context
+            .create_component(
+                document(),
+                SplitPane::from_model(&clamped_model, clamped_first, clamped_second)
+                    .divider_style(SplitDividerStyle::Hairline),
+            )
+            .unwrap();
+        SplitPane::assemble(&mut context, clamped_split).unwrap();
+        let clamped_handle = context
+            .read(clamped_split, |pane| pane.handle)
+            .unwrap()
+            .expect("handle");
+        let size_events =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::<SplitSizeChanged>::new()));
+        let size_events_hook = std::sync::Arc::clone(&size_events);
+        context
+            .on::<SplitPane, SplitSizeChanged>(clamped_split, move |_, ev, _| {
+                size_events_hook.lock().unwrap().push(*ev);
+            })
+            .unwrap();
+        let clamped_cap = 500.0 - 300.0 - nana_ui_core::HAIRLINE;
+        assert!(
+            SplitPane::begin_resize(
+                &mut context,
+                document(),
+                2,
+                clamped_handle,
+                clamped_cap,
+                40.0
+            )
+            .unwrap()
+        );
+        assert!(
+            SplitPane::update_resize(&mut context, document(), 2, clamped_cap - 20.0, 40.0)
+                .unwrap()
+        );
+        assert_eq!(
+            context
+                .read(clamped_split, |pane| pane.model.size())
+                .unwrap(),
+            clamped_cap - 20.0
+        );
+        assert!(SplitPane::end_resize(&mut context, document(), 2, true).unwrap());
+        assert_eq!(
+            context
+                .read(clamped_split, |pane| pane.model.size())
+                .unwrap(),
+            280.0
+        );
+        let emitted = size_events.lock().unwrap();
+        assert_eq!(emitted.last().unwrap().size, 280.0);
+        assert_eq!(emitted.last().unwrap().effective_size, clamped_cap);
     }
 }

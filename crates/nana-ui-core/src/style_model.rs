@@ -645,6 +645,23 @@ impl SemanticColor {
         [self.r, self.g, self.b, self.a]
     }
 
+    /// Deterministic linear mix between `self` (`t = 0`) and `other` (`t = 1`).
+    pub const fn mix(self, other: Self, t: f32) -> Self {
+        let t = if t < 0.0 {
+            0.0
+        } else if t > 1.0 {
+            1.0
+        } else {
+            t
+        };
+        Self {
+            r: self.r + (other.r - self.r) * t,
+            g: self.g + (other.g - self.g) * t,
+            b: self.b + (other.b - self.b) * t,
+            a: self.a + (other.a - self.a) * t,
+        }
+    }
+
     pub fn to_u8_rgba(self) -> (u8, u8, u8, u8) {
         (
             (self.r * 255.0 + 0.5) as u8,
@@ -664,10 +681,10 @@ pub enum SemanticColorRole {
     Background,
     Surface,
     Subtle,
-    /// A surface one step above [`Self::Surface`]: a card or section that sits
-    /// inside a panel and reads as its own object by its fill rather than an
-    /// outline. Built-in palettes set it to the surface, so a theme that never
-    /// names it looks exactly as before.
+    /// A surface one step above [`Self::Surface`]: a card, floating menu,
+    /// toast or section that sits inside a tray and reads as its own object
+    /// by its fill rather than an outline. Built-in light and dark palettes
+    /// lift it above `Surface`; high-contrast palettes stay flat.
     Raised,
     /// A header band across the top of a panel, section or card: the strip
     /// that carries its title and tools. Built-in palettes set it to the
@@ -936,22 +953,22 @@ const ACCENT_LIGHT: AccentRamp = AccentRamp::LIGHT;
 impl SemanticPalette {
     pub const fn dark() -> Self {
         Self {
-            background: SemanticColor::rgb8(24, 24, 24),
-            surface: SemanticColor::rgb8(32, 32, 32),
-            subtle: SemanticColor::rgb8(28, 28, 28),
-            raised: SemanticColor::rgb8(32, 32, 32),
-            header: SemanticColor::rgb8(28, 28, 28),
-            hover: SemanticColor::rgb8(45, 45, 45),
-            active: SemanticColor::rgb8(53, 53, 53),
-            selected: SemanticColor::rgb8(53, 53, 53),
-            selected_hover: SemanticColor::rgb8(60, 60, 60),
-            selected_pressed: SemanticColor::rgb8(47, 47, 47),
-            border: SemanticColor::rgb8(42, 42, 42),
-            border_soft: SemanticColor::rgb8(35, 35, 35),
-            border_strong: SemanticColor::rgb8(58, 58, 58),
-            text: SemanticColor::rgb8(221, 221, 221),
-            muted: SemanticColor::rgb8(163, 163, 163),
-            faint: SemanticColor::rgb8(90, 90, 90),
+            background: SemanticColor::rgb8(18, 19, 22),
+            surface: SemanticColor::rgb8(26, 28, 32),
+            subtle: SemanticColor::rgb8(38, 41, 48),
+            raised: SemanticColor::rgb8(43, 47, 55),
+            header: SemanticColor::rgb8(38, 41, 48),
+            hover: SemanticColor::rgb8(50, 54, 64),
+            active: SemanticColor::rgb8(62, 67, 79),
+            selected: SemanticColor::rgb8(34, 54, 77),
+            selected_hover: SemanticColor::rgb8(42, 67, 96),
+            selected_pressed: SemanticColor::rgb8(27, 44, 63),
+            border: SemanticColor::rgb8(75, 81, 94),
+            border_soft: SemanticColor::rgb8(52, 56, 66),
+            border_strong: SemanticColor::rgb8(113, 121, 136),
+            text: SemanticColor::rgb8(230, 232, 236),
+            muted: SemanticColor::rgb8(173, 179, 191),
+            faint: SemanticColor::rgb8(146, 153, 167),
             accent: ACCENT_DARK.base,
             accent_strong: ACCENT_DARK.strong,
             accent_soft: ACCENT_DARK.soft(),
@@ -961,10 +978,8 @@ impl SemanticPalette {
             accent_text: ACCENT_DARK.text,
             focus_surface: ACCENT_DARK.focus,
             focus_border: ACCENT_DARK.base,
-            // The resting `#dddddd` lands at 4.27:1 on the 0.50 tint, under the
-            // 4.5:1 WCAG 1.4.3 wants of body text. The two pull against each
-            // other — a lighter fill clears the 3:1 step more easily and makes
-            // the label worse — so the label lifts to white, at 5.80:1.
+            // The resting `#e6e8ec` clears 4.5:1 only lightly on the 0.50
+            // focus tint; white keeps comfortable headroom.
             focus_text: SemanticColor::rgba(1.0, 1.0, 1.0, 1.0),
             highlight: ACCENT_DARK.base,
             highlight_hover: ACCENT_DARK.strong,
@@ -978,22 +993,22 @@ impl SemanticPalette {
 
     pub const fn light() -> Self {
         Self {
-            background: SemanticColor::rgb8(255, 255, 255),
-            surface: SemanticColor::rgb8(243, 244, 246),
-            subtle: SemanticColor::rgb8(247, 248, 250),
-            raised: SemanticColor::rgb8(243, 244, 246),
-            header: SemanticColor::rgb8(247, 248, 250),
-            hover: SemanticColor::rgb8(235, 237, 240),
-            active: SemanticColor::rgb8(223, 226, 231),
-            selected: SemanticColor::rgb8(226, 226, 226),
-            selected_hover: SemanticColor::rgb8(232, 232, 232),
-            selected_pressed: SemanticColor::rgb8(223, 223, 223),
-            border: SemanticColor::rgb8(227, 229, 232),
-            border_soft: SemanticColor::rgb8(238, 240, 243),
-            border_strong: SemanticColor::rgb8(203, 207, 213),
-            text: SemanticColor::rgb8(26, 26, 31),
-            muted: SemanticColor::rgb8(90, 97, 110),
-            faint: SemanticColor::rgb8(156, 163, 175),
+            background: SemanticColor::rgb8(223, 227, 234),
+            surface: SemanticColor::rgb8(235, 237, 242),
+            subtle: SemanticColor::rgb8(255, 255, 255),
+            raised: SemanticColor::rgb8(255, 255, 255),
+            header: SemanticColor::rgb8(255, 255, 255),
+            hover: SemanticColor::rgb8(212, 217, 226),
+            active: SemanticColor::rgb8(197, 204, 216),
+            selected: SemanticColor::rgb8(219, 234, 254),
+            selected_hover: SemanticColor::rgb8(197, 222, 254),
+            selected_pressed: SemanticColor::rgb8(174, 208, 253),
+            border: SemanticColor::rgb8(184, 191, 204),
+            border_soft: SemanticColor::rgb8(213, 217, 226),
+            border_strong: SemanticColor::rgb8(130, 139, 153),
+            text: SemanticColor::rgb8(24, 26, 31),
+            muted: SemanticColor::rgb8(75, 82, 96),
+            faint: SemanticColor::rgb8(100, 108, 122),
             accent: ACCENT_LIGHT.base,
             accent_strong: ACCENT_LIGHT.strong,
             accent_soft: ACCENT_LIGHT.soft(),
@@ -1003,7 +1018,7 @@ impl SemanticPalette {
             accent_text: ACCENT_LIGHT.text,
             focus_surface: ACCENT_LIGHT.focus,
             focus_border: ACCENT_LIGHT.strong,
-            // A 0.90 fill is nearly solid accent, so the label moves onto it.
+            // A 0.95 fill is nearly solid accent, so the label moves onto it.
             focus_text: ACCENT_LIGHT.text,
             highlight: ACCENT_LIGHT.base,
             highlight_hover: ACCENT_LIGHT.strong,
@@ -1403,6 +1418,44 @@ impl ColorOverrides {
         }
         merged
     }
+
+    /// Build subtree colour overrides that tint accent controls (`Accent`,
+    /// `AccentStrong`, `AccentOnSoft`) and soft selection washes (`Selected`,
+    /// `SelectedHover`, `SelectedPressed`) from one `(solid, soft, ink)` triple
+    /// in `appearance`, leaving focus roles (`FocusBorder`, `FocusSurface`,
+    /// `FocusText`) untouched so keyboard focus stays uniform across the app.
+    pub fn accent_tint(
+        solid: SemanticColor,
+        soft: SemanticColor,
+        ink: SemanticColor,
+        appearance: ThemeAppearance,
+    ) -> Self {
+        let dark = matches!(appearance, ThemeAppearance::Dark);
+        let white = SemanticColor::rgba(1.0, 1.0, 1.0, 1.0);
+        let black = SemanticColor::rgba(0.0, 0.0, 0.0, 1.0);
+        let strong = if dark {
+            solid.mix(white, 0.16)
+        } else {
+            solid.mix(black, 0.14)
+        };
+        let soft_hover = if dark {
+            soft.mix(solid, 0.10)
+        } else {
+            soft.mix(solid, 0.08)
+        };
+        let soft_pressed = if dark {
+            soft.mix(black, 0.16)
+        } else {
+            soft.mix(solid, 0.15)
+        };
+        Self::new()
+            .with(SemanticColorRole::Accent, solid)
+            .with(SemanticColorRole::AccentStrong, strong)
+            .with(SemanticColorRole::AccentOnSoft, ink)
+            .with(SemanticColorRole::Selected, soft)
+            .with(SemanticColorRole::SelectedHover, soft_hover)
+            .with(SemanticColorRole::SelectedPressed, soft_pressed)
+    }
 }
 
 impl SemanticPalette {
@@ -1567,8 +1620,9 @@ impl Default for StyleModelRef {
 #[cfg(test)]
 mod tests {
     use super::{
-        OpacityTokens, PAIR_PAGE_SIZE, PaintColor, SemanticColor, SemanticColorRole,
-        SemanticPalette, StyleModelRef, intern_theme_color_pair, oklch_to_srgb, srgb_to_oklch,
+        ColorOverrides, OpacityTokens, PAIR_PAGE_SIZE, PaintColor, SemanticColor,
+        SemanticColorRole, SemanticPalette, StyleModelRef, intern_theme_color_pair, oklch_to_srgb,
+        srgb_to_oklch,
     };
     use crate::theme::ThemeAppearance;
 
@@ -1689,9 +1743,26 @@ mod tests {
 
     #[test]
     fn built_in_palettes_raise_cards_onto_the_surface_until_a_theme_names_it() {
+        fn channel(value: f32) -> f64 {
+            let value = f64::from(value);
+            if value <= 0.040_45 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn luminance(color: SemanticColor) -> f64 {
+            0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+        }
+        for palette in [SemanticPalette::dark(), SemanticPalette::light()] {
+            let raised_role = palette.get_in(SemanticColorRole::Raised, OpacityTokens::DARK);
+            assert_eq!(raised_role, palette.raised);
+            assert!(
+                luminance(raised_role) > luminance(palette.surface),
+                "built-in palette must lift raised above surface"
+            );
+        }
         for palette in [
-            SemanticPalette::dark(),
-            SemanticPalette::light(),
             SemanticPalette::high_contrast(),
             SemanticPalette::high_contrast_light(),
         ] {
@@ -1943,23 +2014,160 @@ mod tests {
                 "{mode:?} focus surface is {ratio:.2}:1 against the resting background, \
                  below the 3:1 WCAG 2.4.11 asks between focused and unfocused"
             );
-            // The label has to survive the fill it sits on: the 4.5:1 WCAG
-            // 1.4.3 wants of body text, or — where the fill is nearly solid
-            // accent and the question stops being about focus — at least what
-            // this palette already asks of text on accent. Dark's tint clears
-            // 4.5:1 outright at 5.80:1. Light's 0.90 fill is the Primary
-            // button's problem wearing a different name: white on light
-            // `accent` is 3.32:1, and focus at 3.54:1 is not the place to fix
-            // the accent ramp. Written this way, focus is never the weakest
-            // accent surface, and it improves for free when that ramp does.
             let label = contrast(palette.focus_text, focused);
             let on_accent = contrast(palette.accent_text, palette.accent);
             assert!(
-                label >= 4.5 || label >= on_accent - 0.01,
-                "{mode:?} focus text is {label:.2}:1 on the focus surface, \
-                 under both 4.5:1 and this palette's {on_accent:.2}:1 for text on accent"
+                on_accent >= 4.5,
+                "{mode:?} accent_text is {on_accent:.2}:1 on accent, below 4.5:1"
+            );
+            assert!(
+                label >= 4.5,
+                "{mode:?} focus text is {label:.2}:1 on the focus surface, below 4.5:1"
             );
         }
+    }
+
+    #[test]
+    fn built_in_palettes_keep_surface_hierarchy_and_wcag_contrast() {
+        fn channel(value: f32) -> f64 {
+            let value = f64::from(value);
+            if value <= 0.040_45 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn luminance(color: SemanticColor) -> f64 {
+            0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+        }
+        fn contrast(a: SemanticColor, b: SemanticColor) -> f64 {
+            let (a, b) = (luminance(a), luminance(b));
+            let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+            (hi + 0.05) / (lo + 0.05)
+        }
+
+        for (mode, p) in [
+            (ThemeAppearance::Dark, SemanticPalette::dark()),
+            (ThemeAppearance::Light, SemanticPalette::light()),
+        ] {
+            assert!(
+                contrast(p.subtle, p.surface) >= 1.14,
+                "{mode:?}: subtle vs surface = {:.2}",
+                contrast(p.subtle, p.surface)
+            );
+            assert!(
+                contrast(p.subtle, p.background) >= 1.24,
+                "{mode:?}: subtle vs background = {:.2}",
+                contrast(p.subtle, p.background)
+            );
+            assert!(
+                contrast(p.raised, p.surface) >= 1.14,
+                "{mode:?}: raised vs surface = {:.2}",
+                contrast(p.raised, p.surface)
+            );
+            assert!(
+                contrast(p.border, p.subtle) >= 1.75,
+                "{mode:?}: border vs subtle = {:.2}",
+                contrast(p.border, p.subtle)
+            );
+            assert!(
+                contrast(p.border_strong, p.subtle) >= 3.0,
+                "{mode:?}: border_strong vs subtle = {:.2}",
+                contrast(p.border_strong, p.subtle)
+            );
+            assert!(
+                contrast(p.faint, p.subtle) >= 4.5,
+                "{mode:?}: faint vs subtle = {:.2}",
+                contrast(p.faint, p.subtle)
+            );
+            assert!(
+                contrast(p.faint, p.background) >= 3.0,
+                "{mode:?}: faint vs background = {:.2}",
+                contrast(p.faint, p.background)
+            );
+            for (bg_name, bg) in [
+                ("subtle", p.subtle),
+                ("surface", p.surface),
+                ("background", p.background),
+                ("hover", p.hover),
+                ("active", p.active),
+            ] {
+                assert!(
+                    contrast(p.text, bg) >= 4.5,
+                    "{mode:?}: text vs {bg_name} = {:.2}",
+                    contrast(p.text, bg)
+                );
+                assert!(
+                    contrast(p.muted, bg) >= 4.5,
+                    "{mode:?}: muted vs {bg_name} = {:.2}",
+                    contrast(p.muted, bg)
+                );
+            }
+            for (sel_name, bg) in [
+                ("selected", p.selected),
+                ("selected_hover", p.selected_hover),
+                ("selected_pressed", p.selected_pressed),
+            ] {
+                assert!(
+                    contrast(p.text, bg) >= 4.5,
+                    "{mode:?}: text vs {sel_name} = {:.2}",
+                    contrast(p.text, bg)
+                );
+                assert!(
+                    contrast(p.accent_on_soft, bg) >= 4.5,
+                    "{mode:?}: accent_on_soft vs {sel_name} = {:.2}",
+                    contrast(p.accent_on_soft, bg)
+                );
+            }
+            assert!(
+                contrast(p.accent_text, p.accent) >= 4.5,
+                "{mode:?}: accent_text vs accent = {:.2}",
+                contrast(p.accent_text, p.accent)
+            );
+            assert!(
+                contrast(p.accent_text, p.accent_strong) >= 4.5,
+                "{mode:?}: accent_text vs accent_strong = {:.2}",
+                contrast(p.accent_text, p.accent_strong)
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_color_mix_and_accent_tint_preserve_focus_roles() {
+        let a = SemanticColor::rgba(0.0, 0.5, 1.0, 1.0);
+        let b = SemanticColor::rgba(1.0, 0.5, 0.0, 0.0);
+        assert_eq!(a.mix(b, -0.5), a);
+        assert_eq!(a.mix(b, 1.5), b);
+        assert_eq!(a.mix(b, 0.5), SemanticColor::rgba(0.5, 0.5, 0.5, 0.5));
+
+        let solid = SemanticColor::rgb8(16, 116, 222);
+        let soft = SemanticColor::rgb8(220, 238, 255);
+        let ink = SemanticColor::rgb8(10, 80, 162);
+        let light = ColorOverrides::accent_tint(solid, soft, ink, ThemeAppearance::Light);
+        assert_eq!(light.get(SemanticColorRole::Accent), Some(solid));
+        assert_eq!(light.get(SemanticColorRole::AccentOnSoft), Some(ink));
+        assert_eq!(light.get(SemanticColorRole::Selected), Some(soft));
+        assert!(light.get(SemanticColorRole::AccentStrong).is_some());
+        assert!(light.get(SemanticColorRole::SelectedHover).is_some());
+        assert!(light.get(SemanticColorRole::SelectedPressed).is_some());
+        assert_eq!(light.get(SemanticColorRole::FocusBorder), None);
+        assert_eq!(light.get(SemanticColorRole::FocusSurface), None);
+        assert_eq!(light.get(SemanticColorRole::FocusText), None);
+
+        let dark = ColorOverrides::accent_tint(solid, soft, ink, ThemeAppearance::Dark);
+        assert!(
+            dark.get(SemanticColorRole::AccentStrong).unwrap().r > solid.r,
+            "dark accent_strong mixes toward white"
+        );
+        assert!(
+            light.get(SemanticColorRole::AccentStrong).unwrap().r < solid.r,
+            "light accent_strong mixes toward black"
+        );
+
+        let outer = ColorOverrides::new().with(SemanticColorRole::FocusBorder, ink);
+        let merged = light.over(&outer);
+        assert_eq!(merged.get(SemanticColorRole::FocusBorder), Some(ink));
+        assert_eq!(merged.get(SemanticColorRole::Accent), Some(solid));
     }
 
     /// Forcing the high-contrast flag replaces a light or dark palette and

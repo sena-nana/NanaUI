@@ -372,11 +372,16 @@ impl SegmentedControl {
             style.set_background(fill.background);
             style.interaction.base.background_mix = fill.background_mix;
         }
-        if style.border_role() == Some(SemanticColorRole::Border) {
+        if style.border_role().is_none() {
             style.set_border(recipe.track_border);
         }
+        let has_border = style.border_role().is_some();
         let layout = Arc::make_mut(&mut style.layout);
-        if recipe.track_border.is_none() {
+        if recipe.track_border.is_some() && has_border {
+            layout.border_width = Some(node_theme.border().hairline);
+            layout.theme.border_width =
+                Some(nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
+        } else if recipe.track_border.is_none() && !has_border {
             layout.border_width = Some(0.0);
             layout.theme.border_width = None;
         }
@@ -1256,8 +1261,6 @@ fn compact_target_height(style: &mut NodeStyle, floor_only: bool) {
 
 /// The segmented track's own inner padding.
 const SEGMENTED_TRACK_PADDING: f32 = nana_ui_core::space::XXS;
-/// The segmented track's rule.
-const SEGMENTED_TRACK_BORDER: f32 = nana_ui_core::HAIRLINE;
 /// How far the selected pill sits inside the track's outer edge.
 ///
 /// Both terms are load-bearing. The pill's corners have to stay concentric
@@ -1333,9 +1336,9 @@ pub(crate) fn selection_chrome_style(
         SelectionChrome::Segmented => (
             nana_ui_core::space::XXS,
             SEGMENTED_TRACK_PADDING,
-            SEGMENTED_TRACK_BORDER,
+            f32::default(),
             Some(SemanticColorRole::Background),
-            Some(SemanticColorRole::Border),
+            None,
         ),
         SelectionChrome::Tabs => (4.0, 0.0, 0.0, None, None),
         SelectionChrome::Radio => (2.0, 0.0, 0.0, None, None),
@@ -1373,8 +1376,6 @@ pub(crate) fn selection_chrome_style(
     }));
     if chrome == SelectionChrome::Segmented {
         layout.theme.padding = Some(crate::theme_intent::space(nana_ui_core::SpacingStep::Xxs));
-        layout.theme.border_width =
-            Some(nana_ui_core::ThemeToken::Border(nana_ui_core::BorderWidth::Hairline).into());
     }
     NodeStyle {
         layout: Arc::new(layout),
@@ -1853,7 +1854,7 @@ mod tests {
                 control.style.shape_role(),
                 Some(nana_ui_core::ShapeRole::Segmented)
             );
-            assert_eq!(control.style.layout.border_width, Some(1.0));
+            assert_eq!(control.style.layout.border_width, Some(0.0));
             assert!(control.style.layout.border_radius.is_none());
             assert_eq!(control.style.layout.width, Some(LengthSpec::Shrink));
         }
@@ -1914,7 +1915,7 @@ mod tests {
                 .world()
                 .widget_visual_as::<SelectionOptionVisual>(segmented.stable_id()),
             Some(SelectionOptionVisual {
-                show_focus_ring: false,
+                show_focus_ring: true,
                 ..
             })
         ));

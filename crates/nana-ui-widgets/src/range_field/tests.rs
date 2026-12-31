@@ -808,7 +808,10 @@ fn the_range_recipe_tells_the_thumb_from_the_track_and_fades_a_disabled_one() {
             .collect::<Vec<_>>()
     };
     let before = fills(&cx);
-    assert_eq!(before[1], before[2], "one colour until a recipe says so");
+    assert_ne!(
+        before[1], before[2],
+        "default range separates its neutral thumb from the accent fill"
+    );
 
     cx.set_theme_definition(&ThemeDefinition::NANA_LIGHT.with_range(RangeRecipe {
         filled: Some(SemanticColorMix::role(Role::Muted)),

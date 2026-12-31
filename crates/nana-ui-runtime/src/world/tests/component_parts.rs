@@ -3121,7 +3121,10 @@ mod part_publication {
         let mut theme =
             nana_ui_core::ThemeDefinition::for_appearance(nana_ui_core::ThemeAppearance::Light);
         theme.tokens.spacing.xs += 3.0;
-        theme.bump()
+        theme.with_segmented(nana_ui_core::SegmentedRecipe {
+            selected_font_weight: nana_ui_core::TextWeight::Medium,
+            ..nana_ui_core::SegmentedRecipe::DEFAULT
+        })
     }
 
     /// Label, icon, size and width changes, and a theme that moves the icon's

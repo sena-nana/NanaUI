@@ -138,8 +138,11 @@ impl Card {
         let mut effective_style = self.style.clone();
         effective_style.text_vertical_alignment = TextVerticalAlignment::Center;
         let (kind_background, kind_border, kind_border_width) = match self.kind {
-            nana_ui_core::CardKind::Surface | nana_ui_core::CardKind::Raised => {
+            nana_ui_core::CardKind::Surface => {
                 (Some(nana_ui_core::SemanticColorRole::Surface), None, 0.0)
+            }
+            nana_ui_core::CardKind::Raised => {
+                (Some(nana_ui_core::SemanticColorRole::Raised), None, 0.0)
             }
             nana_ui_core::CardKind::Outlined => (
                 None,

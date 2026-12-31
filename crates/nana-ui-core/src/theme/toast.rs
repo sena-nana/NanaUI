@@ -281,8 +281,8 @@ impl ToastRecipe {
     /// toasts of a stack.
     pub const DEFAULT: Self = Self {
         radius: RadiusTier::Md,
-        background: SemanticColorRole::Surface,
-        border: Some(SemanticColorRole::Border),
+        background: SemanticColorRole::Raised,
+        border: Some(SemanticColorRole::BorderSoft),
         elevation: None,
         padding: DialogInsets::symmetric(space::LG, space::XL),
         gap: space::MD,
@@ -350,8 +350,8 @@ mod tests {
     fn the_default_recipe_is_the_toast_as_it_always_looked() {
         let recipe = ToastRecipe::DEFAULT;
         assert_eq!(recipe.radius, RadiusTier::Md);
-        assert_eq!(recipe.background, SemanticColorRole::Surface);
-        assert_eq!(recipe.border, Some(SemanticColorRole::Border));
+        assert_eq!(recipe.background, SemanticColorRole::Raised);
+        assert_eq!(recipe.border, Some(SemanticColorRole::BorderSoft));
         assert_eq!(recipe.elevation, None);
         assert_eq!(recipe.padding, DialogInsets::new(10.0, 10.0, 12.0));
         assert_eq!(recipe.padding.top, space::LG);

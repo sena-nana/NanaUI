@@ -18,9 +18,23 @@ use super::reactive::{on_mount, signal};
 use super::structural::when;
 use crate::{
     AccessibilityRole, AccessibilityState, Activate, ComponentView, Entity, FocusWithinChanged,
-    InteractionState, MutationQueue, NodeKind, NodeStyle, StableNodeId, Text, TextChanged,
-    TextInput, TextSubmitted, UiWorld,
+    IconButton, InteractionState, MutationQueue, NodeKind, NodeStyle, StableNodeId, Stack, Text,
+    TextChanged, TextInput, TextSubmitted, UiWorld,
 };
+
+/// How an [`InlineEdit`] enters editing mode from its resting display state.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum InlineEditTrigger {
+    /// Clicking or activating the readout text starts editing (default).
+    #[default]
+    ClickText,
+    /// The readout text is plain non-interactive text; an adjacent compact
+    /// icon button starts editing.
+    EditButton {
+        icon: nana_ui_core::Icon,
+        label: Arc<str>,
+    },
+}
 
 /// Result of completing an inline edit session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,8 +158,14 @@ pub struct InlineEdit {
     disabled: PropSource<bool>,
     editing: Option<super::Signal<bool>>,
     size: ControlSize,
+    trigger: InlineEditTrigger,
+    overhang_edit_button: bool,
+    text_style: Option<Arc<dyn Fn(&mut NodeStyle) + Send + Sync>>,
+    input_style: Option<Arc<dyn Fn(&mut NodeStyle) + Send + Sync>>,
     commit_on_blur: bool,
     allow_empty: bool,
+    on_start: Option<Arc<Mutex<Box<dyn FnMut() + Send + 'static>>>>,
+    on_change: Option<DraftHandler>,
     on_commit: Option<Arc<Mutex<Box<dyn FnMut(String) + Send + 'static>>>>,
     on_cancel: Option<Arc<Mutex<Box<dyn FnMut() + Send + 'static>>>>,
 }
@@ -162,8 +182,14 @@ pub fn inline_edit(value: impl IntoProp<Arc<str>>) -> InlineEdit {
         disabled: PropSource::Const(false),
         editing: None,
         size: ControlSize::Small,
+        trigger: InlineEditTrigger::ClickText,
+        overhang_edit_button: false,
+        text_style: None,
+        input_style: None,
         commit_on_blur: true,
         allow_empty: false,
+        on_start: None,
+        on_change: None,
         on_commit: None,
         on_cancel: None,
     }
@@ -203,6 +229,39 @@ impl InlineEdit {
         self
     }
 
+    /// Choose how resting display transitions into editing mode.
+    pub fn trigger(mut self, trigger: InlineEditTrigger) -> Self {
+        self.trigger = trigger;
+        self
+    }
+
+    /// Convenience for [`Self::trigger`] with [`InlineEditTrigger::EditButton`].
+    pub fn edit_button(self, icon: nana_ui_core::Icon, label: impl Into<Arc<str>>) -> Self {
+        self.trigger(InlineEditTrigger::EditButton {
+            icon,
+            label: label.into(),
+        })
+    }
+
+    /// Hang the trailing edit button vertically by [`super::marks::heading_overhang`]
+    /// so it does not inflate a tight heading line.
+    pub fn overhang_edit_button(mut self, overhang: bool) -> Self {
+        self.overhang_edit_button = overhang;
+        self
+    }
+
+    /// Customize the resting readout text style whenever the display branch mounts.
+    pub fn text_style(mut self, style: impl Fn(&mut NodeStyle) + Send + Sync + 'static) -> Self {
+        self.text_style = Some(Arc::new(style));
+        self
+    }
+
+    /// Customize the mounted edit field style whenever editing starts.
+    pub fn input_style(mut self, style: impl Fn(&mut NodeStyle) + Send + Sync + 'static) -> Self {
+        self.input_style = Some(Arc::new(style));
+        self
+    }
+
     /// Whether blurring the field while dirty commits (`true`, default) or
     /// cancels (`false`).
     pub fn commit_on_blur(mut self, commit: bool) -> Self {
@@ -214,6 +273,18 @@ impl InlineEdit {
     /// `false`, which reverts empty edits).
     pub fn allow_empty(mut self, allow: bool) -> Self {
         self.allow_empty = allow;
+        self
+    }
+
+    /// Called when the user triggers editing from the display branch.
+    pub fn on_start(mut self, handler: impl FnMut() + Send + 'static) -> Self {
+        self.on_start = Some(Arc::new(Mutex::new(Box::new(handler))));
+        self
+    }
+
+    /// Hear each draft as it is typed while editing.
+    pub fn on_change(mut self, handler: impl FnMut(String) + Send + 'static) -> Self {
+        self.on_change = Some(Arc::new(Mutex::new(Box::new(handler))));
         self
     }
 
@@ -487,63 +558,131 @@ impl IntoView for InlineEdit {
         let disabled = Arc::new(Mutex::new(self.disabled));
         let editing = self.editing.unwrap_or_else(|| signal(false));
         let size = self.size;
+        let trigger = self.trigger;
+        let overhang_edit_button = self.overhang_edit_button;
+        let text_style = self.text_style;
+        let input_style = self.input_style;
         let commit_on_blur = self.commit_on_blur;
         let allow_empty = self.allow_empty;
         let accessible_name = self.accessible_name;
+        let on_start = self.on_start;
+        let on_change = self.on_change;
         let on_commit = self.on_commit;
         let on_cancel = self.on_cancel;
 
         let value_display = Arc::clone(&value);
         let placeholder_display = Arc::clone(&placeholder);
         let disabled_display = Arc::clone(&disabled);
+        let display_accessible_name = accessible_name.clone();
         let display_branch = move || {
             let value_text = Arc::clone(&value_display);
             let placeholder_text = Arc::clone(&placeholder_display);
             let disabled_click = Arc::clone(&disabled_display);
-            let label = accessible_name
-                .clone()
-                .unwrap_or_else(|| super::untrack(|| value_display.lock().unwrap().get()));
-            let is_disabled = super::untrack(|| disabled_display.lock().unwrap().get());
-            let mut label_text = Text::new("").role(TypeRole::Body).decorative();
+            let start_cb = on_start.clone();
+            let mut label_text = Text::new("").role(TypeRole::Body);
+            if matches!(trigger, InlineEditTrigger::ClickText) {
+                label_text = label_text.decorative();
+            }
+            if let Some(style_fn) = &text_style {
+                style_fn(&mut label_text.style);
+            }
             {
                 let l = Arc::make_mut(&mut label_text.style.layout);
                 l.min_width = Some(LengthSpec::Px(f32::default()));
+                l.flex_shrink = Some(1.0);
                 l.text_overflow_ellipsis = true;
                 l.white_space = nana_ui_core::WhiteSpaceSpec::Nowrap;
             }
-            widget(InlineEditDisplay::new(label, is_disabled, size))
-                .on(move |_: &Activate| {
-                    if super::untrack(|| disabled_click.lock().unwrap().get()) {
-                        return;
-                    }
-                    editing.set(true);
-                })
-                .children(
-                    widget(label_text).prop::<String, InlineEditTextWrite>(move || {
-                        let current = value_text.lock().unwrap().get();
-                        if current.is_empty() {
-                            placeholder_text.lock().unwrap().get().to_string()
-                        } else {
-                            current.to_string()
+            let text_view = widget(label_text).prop::<String, InlineEditTextWrite>(move || {
+                let current = value_text.lock().unwrap().get();
+                if current.is_empty() {
+                    placeholder_text.lock().unwrap().get().to_string()
+                } else {
+                    current.to_string()
+                }
+            });
+
+            match &trigger {
+                InlineEditTrigger::ClickText => {
+                    let label = display_accessible_name
+                        .clone()
+                        .unwrap_or_else(|| super::untrack(|| value_display.lock().unwrap().get()));
+                    let is_disabled = super::untrack(|| disabled_display.lock().unwrap().get());
+                    widget(InlineEditDisplay::new(label, is_disabled, size))
+                        .on(move |_: &Activate| {
+                            if super::untrack(|| disabled_click.lock().unwrap().get()) {
+                                return;
+                            }
+                            if let Some(cb) = &start_cb
+                                && let Ok(mut f) = cb.lock()
+                            {
+                                f();
+                            }
+                            editing.set(true);
+                        })
+                        .children(text_view)
+                        .into_any()
+                }
+                InlineEditTrigger::EditButton { icon, label } => {
+                    let mut edit_btn = IconButton::tool(*icon, Arc::clone(label));
+                    {
+                        let layout = Arc::make_mut(&mut edit_btn.style.layout);
+                        layout.flex_shrink = Some(f32::default());
+                        if overhang_edit_button {
+                            let overhang = super::marks::heading_overhang().scaled(-1.0);
+                            layout.theme.margin_top = Some(overhang.clone());
+                            layout.theme.margin_bottom = Some(overhang);
                         }
-                    }),
-                )
+                    }
+                    let visible_disabled = Arc::clone(&disabled_display);
+                    let btn_view = widget(edit_btn)
+                        .visible(move || !visible_disabled.lock().unwrap().get())
+                        .on_activate(move || {
+                            if super::untrack(|| disabled_click.lock().unwrap().get()) {
+                                return;
+                            }
+                            if let Some(cb) = &start_cb
+                                && let Ok(mut f) = cb.lock()
+                            {
+                                f();
+                            }
+                            editing.set(true);
+                        });
+                    widget(
+                        Stack::row(nana_ui_core::space::XS)
+                            .align(AlignSpec::Center)
+                            .with_layout(|layout| {
+                                layout.width = Some(LengthSpec::Shrink);
+                                layout.min_width = Some(LengthSpec::Px(f32::default()));
+                                layout.flex_grow = Some(f32::default());
+                                layout.flex_shrink = Some(1.0);
+                            }),
+                    )
+                    .children((text_view, btn_view))
+                    .into_any()
+                }
+            }
         };
 
         let placeholder_edit = Arc::clone(&placeholder);
         let value_edit = Arc::clone(&value);
+        let edit_accessible_name = accessible_name;
         let edit_branch = move || {
             let placeholder_input = Arc::clone(&placeholder_edit);
+            let input_style = input_style.clone();
             InlineEditField {
                 initial: super::untrack(|| value_edit.lock().unwrap().get()),
                 placeholder: (move || placeholder_input.lock().unwrap().get()).into_source(),
-                accessible_name: None,
+                accessible_name: edit_accessible_name.clone().map(PropSource::Const),
                 size,
                 commit_on_blur,
                 allow_empty,
-                input_style: None,
+                input_style: input_style.map(|style_fn| {
+                    Box::new(move |style: &mut NodeStyle| style_fn(style))
+                        as Box<dyn FnOnce(&mut NodeStyle) + 'static>
+                }),
                 editing: Some(editing),
-                on_change: None,
+                on_change: on_change.clone(),
                 on_commit: on_commit.clone(),
                 on_cancel: on_cancel.clone(),
             }
@@ -642,5 +781,99 @@ mod tests {
         cx.clear_focus(document).unwrap();
         cx.flush_reactive().unwrap();
         assert_eq!(*ended.lock().unwrap(), vec![Some("Hero".to_owned())]);
+    }
+
+    #[test]
+    fn edit_button_trigger_ignores_text_clicks_and_cycles_via_trailing_button() {
+        use crate::{AppContext, DocumentId, LayoutViewport, icons::Icons};
+
+        fn collect_subtree(world: &UiWorld, roots: &[StableNodeId]) -> Vec<StableNodeId> {
+            let mut out = Vec::new();
+            let mut stack = roots.to_vec();
+            while let Some(id) = stack.pop() {
+                out.push(id);
+                if let Some(node) = world.node(id) {
+                    stack.extend(node.children.iter().copied());
+                }
+            }
+            out
+        }
+
+        let document = DocumentId::new(1).unwrap();
+        let mut cx = AppContext::new();
+        let value = signal(Arc::<str>::from("Scene A"));
+        let disabled = signal(false);
+        let starts = Arc::new(Mutex::new(0usize));
+        let commits = Arc::new(Mutex::new(Vec::<String>::new()));
+        let starts_hook = Arc::clone(&starts);
+        let commits_hook = Arc::clone(&commits);
+
+        let root = cx
+            .mount_view_root(document, move || {
+                let starts_hook = Arc::clone(&starts_hook);
+                let commits_hook = Arc::clone(&commits_hook);
+                inline_edit(value)
+                    .edit_button(Icons::Settings, "Rename")
+                    .overhang_edit_button(true)
+                    .disabled(disabled)
+                    .on_start(move || *starts_hook.lock().unwrap() += 1)
+                    .on_commit(move |next| {
+                        value.set(Arc::from(next.as_str()));
+                        commits_hook.lock().unwrap().push(next);
+                    })
+            })
+            .unwrap();
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 120.0))
+            .unwrap();
+
+        let text_node = collect_subtree(cx.world(), root.roots())
+            .into_iter()
+            .find(|&id| cx.world().text(id) == Some("Scene A"))
+            .expect("readout text node");
+        // Clicking or activating the readout text does not start editing.
+        assert!(!cx.activate_node(text_node).unwrap());
+        cx.flush_reactive().unwrap();
+        assert_eq!(*starts.lock().unwrap(), 0);
+        assert!(cx.world().focused(document).is_none());
+
+        // Activating the trailing edit button enters edit mode and focuses the input.
+        let edit_btn = collect_subtree(cx.world(), root.roots())
+            .into_iter()
+            .find(|&id| {
+                cx.world()
+                    .accessibility(id)
+                    .is_some_and(|a| a.label.as_deref() == Some("Rename"))
+            })
+            .expect("trailing edit icon button");
+        assert!(cx.activate_node(edit_btn).unwrap());
+        cx.flush_reactive().unwrap();
+        cx.layout_document(document, LayoutViewport::new(320.0, 120.0))
+            .unwrap();
+        assert_eq!(*starts.lock().unwrap(), 1);
+        let focused = cx.world().focused(document).expect("input focused");
+        let input = Entity::<TextInput>::from_stable_id(focused);
+        cx.replace_text_input_selection(input, "Scene B").unwrap();
+        cx.flush_reactive().unwrap();
+        cx.clear_focus(document).unwrap();
+        cx.flush_reactive().unwrap();
+        assert_eq!(*commits.lock().unwrap(), vec!["Scene B".to_owned()]);
+
+        // Disabling hides the edit button so it cannot start another edit.
+        disabled.set(true);
+        cx.flush_reactive().unwrap();
+        let edit_btn_after = collect_subtree(cx.world(), root.roots())
+            .into_iter()
+            .find(|&id| {
+                cx.world()
+                    .accessibility(id)
+                    .is_some_and(|a| a.label.as_deref() == Some("Rename"))
+            })
+            .expect("button node");
+        assert!(
+            cx.world()
+                .node_style(edit_btn_after)
+                .is_some_and(|s| s.layout.hidden)
+        );
     }
 }

@@ -198,6 +198,18 @@ mod tests {
 
         let document = DocumentId::new(1).unwrap();
         let mut cx = AppContext::new();
+        cx.set_theme_definition(&nana_ui_core::ThemeDefinition::NANA_DARK.with_segmented(
+            nana_ui_core::SegmentedRecipe {
+                fit: nana_ui_core::SegmentedFit::Flush,
+                divider: nana_ui_core::SemanticColorMix::role(
+                    nana_ui_core::SemanticColorRole::Border,
+                ),
+                divider_extent: 0.55,
+                divide_selected: true,
+                ..nana_ui_core::SegmentedRecipe::DEFAULT
+            },
+        ))
+        .unwrap();
         let root = cx.create_component(document, Stack::column(0.0)).unwrap();
         let show_a = signal(true);
         let disable_c = signal(true);

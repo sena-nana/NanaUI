@@ -14,13 +14,23 @@
 
 use nana_ui_runtime::view::{El, IntoView};
 
-use crate::{PaneChrome, PaneChromeAction, PaneSection, SplitPane};
+use crate::{
+    PaneChrome, PaneChromeAction, PaneSection, SplitPane, SplitResizeCommitted, SplitSizeChanged,
+};
 
 pub trait SplitPaneElExt<K>: Sized {
     /// The first pane (left, or top).
     fn first(self, view: impl IntoView) -> Self;
     /// The second pane (right, or bottom).
     fn second(self, view: impl IntoView) -> Self;
+    /// Fired when the sized pane changes width/height during a drag, keyboard
+    /// adjustment, or container clamping.
+    fn on_size_changed(self, handler: impl FnMut(&SplitSizeChanged) + Send + 'static) -> Self;
+    /// Fired when a resize gesture commits (pointer release or keyboard adjustment).
+    fn on_resize_committed(
+        self,
+        handler: impl FnMut(&SplitResizeCommitted) + Send + 'static,
+    ) -> Self;
 }
 
 impl<K> SplitPaneElExt<K> for El<SplitPane, K> {
@@ -36,6 +46,17 @@ impl<K> SplitPaneElExt<K> for El<SplitPane, K> {
             pane.second = Some(content);
             pane
         })
+    }
+
+    fn on_size_changed(self, handler: impl FnMut(&SplitSizeChanged) + Send + 'static) -> Self {
+        self.on(handler)
+    }
+
+    fn on_resize_committed(
+        self,
+        handler: impl FnMut(&SplitResizeCommitted) + Send + 'static,
+    ) -> Self {
+        self.on(handler)
     }
 }
 

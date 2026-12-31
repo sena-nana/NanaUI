@@ -425,10 +425,7 @@ mod tests {
         });
         let media_rest = recipe.paint(model(), media_skin, state(0.5, 0.0));
         assert!((media_rest.track.unwrap()[3] - 0.04).abs() < 1e-5);
-        assert_eq!(
-            media_rest.track.unwrap()[0],
-            role(SemanticColorRole::Surface)[0]
-        );
+        assert!((media_rest.track.unwrap()[0] - role(SemanticColorRole::Surface)[0]).abs() < 1e-5);
         assert!((media_rest.track_border.unwrap()[3] - 0.08).abs() < 1e-5);
         assert!((media_rest.thumb_border.unwrap()[3] - 0.35).abs() < 1e-5);
 

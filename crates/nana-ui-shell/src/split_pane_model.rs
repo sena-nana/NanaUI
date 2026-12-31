@@ -16,6 +16,7 @@ pub enum SplitPaneMutation {
     ResizeStart,
     ResizeMove { x: f32, y: f32 },
     ResizeEnd,
+    CancelResize,
     Adjust(f32),
     Focus,
     Blur,
@@ -33,17 +34,21 @@ struct PersistedSplitPane {
     keyboard_step: f32,
     #[serde(default)]
     from_end: bool,
+    #[serde(default)]
+    other_min_size: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ResizeState {
     start_position: Option<f32>,
     start_size: f32,
+    start_preferred_size: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SplitPaneModel {
     persisted: PersistedSplitPane,
+    container_size: Option<f32>,
     resize: Option<ResizeState>,
     focused: bool,
     hovered: bool,
@@ -64,7 +69,9 @@ impl SplitPaneModel {
                 max_size,
                 keyboard_step: 8.0,
                 from_end: false,
+                other_min_size: 0.0,
             },
+            container_size: None,
             resize: None,
             focused: false,
             hovered: false,
@@ -101,6 +108,53 @@ impl SplitPaneModel {
         self.persisted.from_end
     }
 
+    pub fn with_other_min_size(mut self, min_size: f32) -> Self {
+        self.persisted.other_min_size = finite_non_negative(min_size, 0.0);
+        self
+    }
+
+    pub fn other_min_size(&self) -> f32 {
+        self.persisted.other_min_size
+    }
+
+    pub fn container_size(&self) -> Option<f32> {
+        self.container_size
+    }
+
+    pub fn set_container_size(&mut self, size: Option<f32>) -> bool {
+        let next = size.filter(|value| value.is_finite() && *value > 0.0);
+        if self.container_size == next {
+            return false;
+        }
+        self.container_size = next;
+        true
+    }
+
+    fn max_allowed(&self, divider_extent: f32) -> f32 {
+        let divider_extent = finite_non_negative(divider_extent, 0.0);
+        let cap = self
+            .container_size
+            .map_or(self.persisted.max_size, |container| {
+                (container - self.persisted.other_min_size - divider_extent)
+                    .max(self.persisted.min_size)
+            });
+        self.persisted.max_size.min(cap)
+    }
+
+    /// Visible size clamped to the current container without mutating the
+    /// persisted preferred size.
+    pub fn effective_size(&self, divider_extent: f32) -> f32 {
+        clamp_size(
+            self.persisted.size,
+            self.persisted.min_size,
+            self.max_allowed(divider_extent),
+        )
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.resize.is_some()
+    }
+
     pub fn focused(&self) -> bool {
         self.focused
     }
@@ -130,62 +184,24 @@ impl SplitPaneModel {
             max_size,
             keyboard_step: finite_positive(restored.keyboard_step, 8.0),
             from_end: restored.from_end,
+            other_min_size: finite_non_negative(restored.other_min_size, 0.0),
         };
         self.cancel_interaction();
         Ok(())
     }
 
-    pub fn update(&mut self, mutation: SplitPaneMutation) -> bool {
-        match mutation {
-            SplitPaneMutation::SetSize(size) => self.set_size(size),
-            SplitPaneMutation::Reset => {
-                let interaction_changed = self.is_active();
-                self.cancel_interaction();
-                self.set_size(self.default_size()) || interaction_changed
-            }
-            SplitPaneMutation::ResizeStart => {
-                let changed = self.resize.is_none() || !self.focused;
-                self.resize = Some(ResizeState {
-                    start_position: None,
-                    start_size: self.size(),
-                });
-                self.focused = true;
-                changed
-            }
-            SplitPaneMutation::ResizeMove { x, y } => self.resize_move(x, y),
-            SplitPaneMutation::ResizeEnd => {
-                let changed = self.resize.is_some();
-                self.resize = None;
-                changed
-            }
-            SplitPaneMutation::Adjust(direction) => {
-                let direction = if self.from_end() {
-                    -direction
-                } else {
-                    direction
-                };
-                self.set_size(self.size() + direction * self.persisted.keyboard_step)
-            }
-            SplitPaneMutation::Focus => {
-                let changed = !self.focused;
-                self.focused = true;
-                changed
-            }
-            SplitPaneMutation::Blur => {
-                let changed = self.focused || self.resize.is_some();
-                self.focused = false;
-                self.resize = None;
-                changed
-            }
-            SplitPaneMutation::Hover(hovered) => {
-                let changed = self.hovered != hovered;
-                self.hovered = hovered;
-                changed
-            }
-        }
+    pub fn begin_resize(&mut self, divider_extent: f32) -> bool {
+        let changed = self.resize.is_none() || !self.focused;
+        self.resize = Some(ResizeState {
+            start_position: None,
+            start_size: self.effective_size(divider_extent),
+            start_preferred_size: self.size(),
+        });
+        self.focused = true;
+        changed
     }
 
-    fn resize_move(&mut self, x: f32, y: f32) -> bool {
+    pub fn move_resize(&mut self, x: f32, y: f32, divider_extent: f32) -> bool {
         let axis = self.axis();
         let from_end = self.from_end();
         let position = match axis {
@@ -206,7 +222,71 @@ impl SplitPaneModel {
             };
             resize.start_size + (position - start_position) * direction
         };
-        self.set_size(requested_size)
+        let clamped = clamp_size(
+            requested_size,
+            self.persisted.min_size,
+            self.max_allowed(divider_extent),
+        );
+        self.set_size(clamped)
+    }
+
+    pub fn cancel_resize(&mut self) -> bool {
+        let Some(resize) = self.resize.take() else {
+            return false;
+        };
+        self.set_size(resize.start_preferred_size);
+        true
+    }
+
+    pub fn adjust_clamped(&mut self, direction: f32, divider_extent: f32) -> bool {
+        let direction = if self.from_end() {
+            -direction
+        } else {
+            direction
+        };
+        let target = self.effective_size(divider_extent) + direction * self.persisted.keyboard_step;
+        let clamped = clamp_size(
+            target,
+            self.persisted.min_size,
+            self.max_allowed(divider_extent),
+        );
+        self.set_size(clamped)
+    }
+
+    pub fn update(&mut self, mutation: SplitPaneMutation) -> bool {
+        match mutation {
+            SplitPaneMutation::SetSize(size) => self.set_size(size),
+            SplitPaneMutation::Reset => {
+                let interaction_changed = self.is_active();
+                self.cancel_interaction();
+                self.set_size(self.default_size()) || interaction_changed
+            }
+            SplitPaneMutation::ResizeStart => self.begin_resize(0.0),
+            SplitPaneMutation::ResizeMove { x, y } => self.move_resize(x, y, 0.0),
+            SplitPaneMutation::ResizeEnd => {
+                let changed = self.resize.is_some();
+                self.resize = None;
+                changed
+            }
+            SplitPaneMutation::CancelResize => self.cancel_resize(),
+            SplitPaneMutation::Adjust(direction) => self.adjust_clamped(direction, 0.0),
+            SplitPaneMutation::Focus => {
+                let changed = !self.focused;
+                self.focused = true;
+                changed
+            }
+            SplitPaneMutation::Blur => {
+                let changed = self.focused || self.resize.is_some();
+                self.focused = false;
+                self.resize = None;
+                changed
+            }
+            SplitPaneMutation::Hover(hovered) => {
+                let changed = self.hovered != hovered;
+                self.hovered = hovered;
+                changed
+            }
+        }
     }
 
     fn set_size(&mut self, size: f32) -> bool {
@@ -267,5 +347,31 @@ mod tests {
         assert!(model.update(SplitPaneMutation::Focus));
         assert!(model.update(SplitPaneMutation::Reset));
         assert!(!model.is_active());
+    }
+
+    #[test]
+    fn container_clamping_preserves_preferred_size_and_cancel_restores_pre_drag() {
+        let mut model = SplitPaneModel::new(SplitAxis::Horizontal, 168.0, 136.0, 320.0)
+            .with_other_min_size(300.0);
+        model.update(SplitPaneMutation::SetSize(260.0));
+        assert_eq!(model.size(), 260.0);
+
+        // Narrow container clamps effective size without overwriting preferred 260.
+        assert!(model.set_container_size(Some(500.0)));
+        assert_eq!(model.effective_size(1.0), 199.0);
+        assert_eq!(model.size(), 260.0);
+
+        // Widening container restores preferred size.
+        assert!(model.set_container_size(Some(700.0)));
+        assert_eq!(model.effective_size(1.0), 260.0);
+
+        // Dragging and cancelling restores pre-drag preferred size (260), not default (168).
+        model.begin_resize(1.0);
+        model.move_resize(100.0, 0.0, 1.0);
+        model.move_resize(40.0, 0.0, 1.0);
+        assert_eq!(model.size(), 200.0);
+        assert!(model.update(SplitPaneMutation::CancelResize));
+        assert_eq!(model.size(), 260.0);
+        assert!(!model.is_dragging());
     }
 }

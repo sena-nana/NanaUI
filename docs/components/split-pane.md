@@ -57,13 +57,13 @@ widget(SplitPane::new(&model).surface(nana_ui::runtime::SemanticColorRole::Surfa
 
 `SplitPaneModel::new(axis, default_size, min_size, max_size)` 的 `axis` 是 `nana_ui::SplitAxis::Horizontal` 或 `Vertical`。
 
-`SplitPane::new(model)` 先没有内容，视图再用 `.first(view)` 和 `.second(view)` 放进去。`SplitPane::from_model(model, first, second)` 直接带上两个节点 id。
-
-`.apply(mutation)` 把 `SplitPaneMutation` 推进模型。拖动手柄的命中和键盘都写进模型。你要记住用户拖到的宽度，就读模型，再在下次 `from_model` 或 `apply` 时交回去。
+- `.with_other_min_size(min_size)`：声明弹性侧的最小尺寸，容器缩窄时自动将 `effective_size(divider_extent)` 临时夹紧而不覆盖用户偏好尺寸，容器再放宽时自动恢复。
+- `SplitPane::new(model)` 先没有内容，视图再用 `.first(view)` 和 `.second(view)` 放进去。`SplitPane::from_model(model, first, second)` 直接带上两个节点 id。
+- `.apply(mutation)` 把 `SplitPaneMutation` 推进模型。拖动手柄期间按 `Escape` 触发 `SplitPaneMutation::CancelResize` 回到拖前宽度。你要记住用户拖到的宽度，就监听 `SplitResizeCommitted` 或读模型，再在下次 `from_model` 或 `apply` 时交回去。
 
 ## 表面和手柄
 
-`.surface(role)` 写下语义背景，重投影时保留。`.handle` 可以换成你自己的手柄节点，它的第一个子节点是 2px 指示条。
+`.surface(role)` 写下语义背景，重投影时保留。`.divider_style(SplitDividerStyle::Hairline)` 将分割线收紧为 `HAIRLINE`（1px）细线（`BorderSoft` → 悬停 `BorderStrong` → 拖拽 `Accent`），仍保留标准手柄命中带；`.handle` 也可以换成你自己的手柄节点。
 
 ## 装配
 
@@ -78,13 +78,15 @@ widget(SplitPane::new(&model).surface(nana_ui::runtime::SemanticColorRole::Surfa
 | `min_size` | — | `SplitPaneModel::new` 的参数 |
 | `max_size` | — | `SplitPaneModel::new` 的参数 |
 | `.surface` | — | `role`。语义背景，重投影时保留 |
+| `.divider_style` | `SplitDividerStyle` | `Standard`（默认 8px 槽）或 `Hairline`（1px 细线 + 三态着色） |
 | `.apply` | `SplitPaneMutation` | 把 mutation 推进模型 |
 
 ## 事件
 
 | 事件 | 载荷 | 说明 |
 | --- | --- | --- |
-| 无 | 无 | 拖动手柄的命中和键盘都写进模型 |
+| `SplitSizeChanged`（`.on_size_changed`） | `{ size, effective_size }` | 拖拽、键盘调整或容器夹紧导致可见尺寸变化时发出 |
+| `SplitResizeCommitted`（`.on_resize_committed`） | `{ size }` | 指针松手或键盘调整提交偏好尺寸时发出（`Escape` 取消不触发） |
 
 ## 插槽
 

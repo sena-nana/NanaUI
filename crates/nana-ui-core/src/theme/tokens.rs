@@ -73,7 +73,7 @@ pub struct AccentRamp {
 impl AccentRamp {
     pub const DARK: Self = Self {
         base: SemanticColor::rgb8(123, 185, 240),
-        strong: SemanticColor::rgb8(73, 145, 215),
+        strong: SemanticColor::rgb8(148, 200, 246),
         on_soft: SemanticColor::rgb8(123, 185, 240),
         text: SemanticColor::rgb8(13, 22, 34),
         soft_alpha: 0.14,
@@ -83,14 +83,14 @@ impl AccentRamp {
     };
 
     pub const LIGHT: Self = Self {
-        base: SemanticColor::rgb8(73, 145, 215),
-        strong: SemanticColor::rgb8(44, 126, 214),
-        on_soft: SemanticColor::rgb8(0, 85, 159),
+        base: SemanticColor::rgb8(20, 108, 214),
+        strong: SemanticColor::rgb8(13, 89, 184),
+        on_soft: SemanticColor::rgb8(11, 74, 154),
         text: SemanticColor::rgba(1.0, 1.0, 1.0, 1.0),
         soft_alpha: 0.10,
         soft_hover_alpha: 0.20,
         soft_pressed_alpha: 0.23,
-        focus: SemanticColor::rgba8(44, 126, 214, 0.90),
+        focus: SemanticColor::rgba8(13, 89, 184, 0.95),
     };
 
     pub const fn soft(self) -> SemanticColor {

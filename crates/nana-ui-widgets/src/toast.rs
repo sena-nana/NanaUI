@@ -1505,8 +1505,8 @@ mod tests {
         ));
         assert_eq!(context.world().text(id), Some("Saved"));
         let style = context.world().node_style(id).unwrap();
-        assert_eq!(style.background_role(), Some(SemanticColorRole::Surface));
-        assert_eq!(style.border_role(), Some(SemanticColorRole::Border));
+        assert_eq!(style.background_role(), Some(SemanticColorRole::Raised));
+        assert_eq!(style.border_role(), Some(SemanticColorRole::BorderSoft));
         assert_eq!(style.foreground_role(), Some(SemanticColorRole::Text));
         assert_eq!(style.layout.border_width, Some(nana_ui_core::HAIRLINE));
         assert_eq!(
