@@ -43,7 +43,7 @@ fn summary() -> impl IntoView {
 
 `computed` 要求 `T: PartialEq + 'static`。重算结果和上一次相等时，读它的绑定不会再跑。所以 `computed(|| count.get() % 2)` 从 `1` 变到 `3`，显示这个奇偶的地方不动。
 
-`Computed<T>` 也是 `Copy`。读取用 `get` 或 `with`，和信号一样会追踪。它可以再传给属性，也可以再被别的 `computed` 读。闭包里用 `untrack` 包住的读取不算依赖。
+`Computed<T>` 也是 `Copy` 和 `PartialEq`（按句柄身份比较）。读取用 `get` 或 `with`，和信号一样会追踪；需要按需重算但不订阅当前作用域时，用 `get_untracked` 或 `with_untracked`。它可以再传给属性，也可以再被别的 `computed` 读，或用 `Computed::map` 生成派生闭包属性。闭包里用 `untrack` 包住的读取不算依赖。
 
 只是把信号格式化一下、不必单独缓存时，用 `Signal::map`。`text(count.map(|n| format!("共 {n} 项")))` 得到一个闭包属性，每次绑定运行时现算，没有 `PartialEq` 那一层截断。
 

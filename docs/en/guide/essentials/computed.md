@@ -43,7 +43,7 @@ fn summary() -> impl IntoView {
 
 `computed` requires `T: PartialEq + 'static`. When a recomputed result equals the previous one, bindings that read it do not run again. So when `computed(|| count.get() % 2)` goes from `1` to `3`, whatever displays that parity does not move.
 
-`Computed<T>` is also `Copy`. Read it with `get` or `with`, which track just like a signal. It can be passed to a property, and read by another `computed`. A read wrapped in `untrack` inside the closure does not count as a dependency.
+`Computed<T>` is also `Copy` and `PartialEq` (by handle identity). Read it with `get` or `with`, which track just like a signal; use `get_untracked` or `with_untracked` to recompute when dirty without subscribing the caller. It can be passed to a property, read by another `computed`, or adapted into a derived closure property via `Computed::map`. A read wrapped in `untrack` inside the closure does not count as a dependency.
 
 To merely format a signal, without caching it separately, use `Signal::map`. `text(count.map(|n| format!("{n} items")))` gives a closure property computed fresh each time the binding runs, without the `PartialEq` cut-off.
 

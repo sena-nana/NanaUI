@@ -1601,6 +1601,12 @@ impl<T> Clone for Computed<T> {
 
 impl<T> Copy for Computed<T> {}
 
+impl<T> PartialEq for Computed<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
 impl<T: 'static> Computed<T> {
     #[track_caller]
     pub fn get(&self) -> T
@@ -1617,6 +1623,29 @@ impl<T: 'static> Computed<T> {
             .downcast_ref::<RefCell<T>>()
             .expect("computed cell holds its own type");
         f(&cell.borrow())
+    }
+
+    #[track_caller]
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
+        self.with_untracked(T::clone)
+    }
+
+    #[track_caller]
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let cell = read_cell(self.key, Location::caller(), false);
+        let cell = cell
+            .downcast_ref::<RefCell<T>>()
+            .expect("computed cell holds its own type");
+        f(&cell.borrow())
+    }
+
+    /// A closure reading this computed through `f`, for derived props:
+    /// `text(label.map(|s| format!("({s})")))`.
+    pub fn map<U>(self, f: impl Fn(&T) -> U + Send + 'static) -> impl Fn() -> U + Send + 'static {
+        move || self.with(&f)
     }
 }
 
@@ -1967,6 +1996,56 @@ mod tests {
         count.set(8);
         flush_user_effects();
         assert_eq!(runs.get(), 2);
+        dispose_scope(scope);
+    }
+
+    #[test]
+    fn computed_untracked_reads_recompute_without_subscribing() {
+        let runs = Rc::new(Cell::new(0));
+        let (scope, (count, doubled)) = scoped(|| {
+            let count = signal(2u32);
+            let doubled = computed(move || count.get() * 2);
+            let seen = Rc::clone(&runs);
+            watch_effect(move || {
+                let _ = doubled.get_untracked();
+                seen.set(seen.get() + 1);
+            });
+            (count, doubled)
+        });
+        assert_eq!(runs.get(), 1);
+        assert_eq!(doubled.get_untracked(), 4);
+        count.set(5);
+        flush_user_effects();
+        assert_eq!(runs.get(), 1, "untracked read must not subscribe effect");
+        assert_eq!(doubled.with_untracked(|v| *v + 1), 11);
+        assert_eq!(doubled.get_untracked(), 10);
+        dispose_scope(scope);
+    }
+
+    #[test]
+    fn computed_equality_and_map() {
+        let runs = Rc::new(Cell::new(0));
+        let (scope, (count, doubled, other, mapped)) = scoped(|| {
+            let count = signal(3u32);
+            let doubled = computed(move || count.get() * 2);
+            let other = computed(move || count.get() * 2);
+            let mapped = doubled.map(|v| format!("x{v}"));
+            let seen = Rc::clone(&runs);
+            let read_mapped = doubled.map(|v| *v);
+            watch_effect(move || {
+                let _ = read_mapped();
+                seen.set(seen.get() + 1);
+            });
+            (count, doubled, other, mapped)
+        });
+        assert_eq!(doubled, doubled);
+        assert_ne!(doubled, other);
+        assert_eq!(mapped(), "x6");
+        assert_eq!(runs.get(), 1);
+        count.set(4);
+        flush_user_effects();
+        assert_eq!(runs.get(), 2);
+        assert_eq!(mapped(), "x8");
         dispose_scope(scope);
     }
 }
