@@ -679,26 +679,48 @@ pub(crate) async fn request_shared_device(
     .await
 }
 
+const DEFAULT_MAX_NON_SAMPLER_BINDINGS: u32 = 16_384;
+
+fn shared_device_limits(adapter_limits: &wgpu::Limits, use_adapter_limits: bool) -> wgpu::Limits {
+    if use_adapter_limits {
+        adapter_limits.clone()
+    } else {
+        let mut limits = wgpu::Limits::default();
+        // Built-in renderer pipelines do not use TEXTURE_BINDING_ARRAY; 16,384
+        // leaves headroom for ~2,000-4,000 live bind groups while cutting DX12's
+        // GeneralHeap 4x.
+        limits.max_non_sampler_bindings =
+            DEFAULT_MAX_NON_SAMPLER_BINDINGS.min(adapter_limits.max_non_sampler_bindings);
+        limits
+    }
+}
+
+fn shared_device_memory_hints() -> wgpu::MemoryHints {
+    // Suballocate GPU-only resources in 4..=8 MiB blocks (4..=4 MiB host blocks
+    // under wgpu-hal's half-size rule). In gpu-allocator (DX12 and Vulkan),
+    // blocks double per active general block up to the max bound, and resources
+    // larger than 8 MiB cleanly fall back to dedicated blocks without error.
+    // Capping at 8 MiB prevents jumping to 16 MiB blocks when medium targets
+    // overflow an 8 MiB block.
+    wgpu::MemoryHints::Manual {
+        suballocated_device_memory_block_size: (4 << 20)..(8 << 20),
+    }
+}
+
 async fn request_shared_device_with_label(
     adapter: &wgpu::Adapter,
     required_features: wgpu::Features,
     label: &'static str,
     use_adapter_limits: bool,
 ) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
-    let required_limits = if use_adapter_limits {
-        adapter.limits()
-    } else {
-        let mut limits = wgpu::Limits::default();
-        limits.max_non_sampler_bindings = 65_536_u32.min(adapter.limits().max_non_sampler_bindings);
-        limits
-    };
+    let required_limits = shared_device_limits(&adapter.limits(), use_adapter_limits);
     adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some(label),
             required_features: shared_device_features(adapter.features(), required_features)
                 | __framework::precompiled_stage_features(adapter),
             required_limits,
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            memory_hints: shared_device_memory_hints(),
             trace: wgpu::Trace::Off,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
         })
@@ -1195,5 +1217,35 @@ mod tests {
             live_resize_policy_change(PresentMode::Mailbox, 1, PresentMode::Mailbox, 1),
             None
         );
+    }
+
+    #[test]
+    fn shared_device_limits_and_memory_hints_stay_bounded() {
+        let mut high_adapter = wgpu::Limits::default();
+        high_adapter.max_non_sampler_bindings = 1_000_000;
+        assert_eq!(
+            shared_device_limits(&high_adapter, false).max_non_sampler_bindings,
+            16_384
+        );
+        assert_eq!(
+            shared_device_limits(&high_adapter, true).max_non_sampler_bindings,
+            1_000_000
+        );
+
+        let mut low_adapter = wgpu::Limits::default();
+        low_adapter.max_non_sampler_bindings = 8_192;
+        assert_eq!(
+            shared_device_limits(&low_adapter, false).max_non_sampler_bindings,
+            8_192
+        );
+
+        match shared_device_memory_hints() {
+            wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size,
+            } => {
+                assert_eq!(suballocated_device_memory_block_size, (4 << 20)..(8 << 20));
+            }
+            other => panic!("expected Manual memory hints, got {other:?}"),
+        }
     }
 }

@@ -10,14 +10,20 @@ use windows::{
 };
 
 pub(super) enum CompilerContainer {
+    #[cfg_attr(feature = "naga-translation", allow(dead_code))]
+    Disabled,
+    #[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
     Fxc(CompilerFxc),
+    #[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
     DynamicDxc(CompilerDynamicDxc),
-    #[cfg_attr(not(static_dxc), allow(unused))]
+    #[cfg_attr(not(all(static_dxc, feature = "naga-translation")), allow(unused))]
     StaticDxc(CompilerStaticDxc),
 }
 
 pub(super) struct CompilerFxc {
-    fxc: FxcLib,
+    /// NanaUI fork: loaded lazily on first FXC compilation so precompiled-DXIL
+    /// runs never load `d3dcompiler_47.dll`.
+    fxc: once_cell::sync::OnceCell<FxcLib>,
 }
 
 pub(super) struct CompilerDynamicDxc {
@@ -44,9 +50,12 @@ pub(super) enum GetContainerError {
     FailedToLoad(&'static str, libloading::Error),
 }
 
+#[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
 impl CompilerContainer {
-    pub(super) fn new_fxc() -> Result<Self, GetContainerError> {
-        FxcLib::new_dynamic().map(|fxc| Self::Fxc(CompilerFxc { fxc }))
+    pub(super) fn new_fxc() -> Self {
+        Self::Fxc(CompilerFxc {
+            fxc: once_cell::sync::OnceCell::new(),
+        })
     }
 
     pub(super) fn new_dynamic_dxc(dxc_path: PathBuf) -> Result<Self, GetContainerError> {
@@ -99,7 +108,7 @@ impl CompilerContainer {
 
     pub(super) fn max_shader_model(&self) -> Option<wgt::DxcShaderModel> {
         match self {
-            CompilerContainer::Fxc(..) => None,
+            CompilerContainer::Disabled | CompilerContainer::Fxc(..) => None,
             CompilerContainer::DynamicDxc(CompilerDynamicDxc {
                 max_shader_model, ..
             })
@@ -113,6 +122,7 @@ impl CompilerContainer {
     /// only reused with the compiler that produced it.
     pub(super) fn identity(&self) -> &str {
         match self {
+            CompilerContainer::Disabled => "disabled",
             CompilerContainer::Fxc(..) => "fxc d3dcompiler_47",
             CompilerContainer::DynamicDxc(CompilerDynamicDxc { identity, .. })
             | CompilerContainer::StaticDxc(CompilerStaticDxc { identity, .. }) => identity,
@@ -129,15 +139,26 @@ impl CompilerContainer {
         full_stage: &str,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
         match self {
-            CompilerContainer::Fxc(CompilerFxc { fxc }) => compile_fxc(
-                device,
-                source,
-                source_name,
-                raw_ep,
+            CompilerContainer::Disabled => Err(crate::PipelineError::Linkage(
                 stage_bit,
-                full_stage,
-                fxc,
-            ),
+                String::from(
+                    "runtime DX12 shader compilation requires the naga-translation feature",
+                ),
+            )),
+            CompilerContainer::Fxc(CompilerFxc { fxc }) => {
+                let fxc = fxc.get_or_try_init(FxcLib::new_dynamic).map_err(|e| {
+                    crate::PipelineError::Linkage(stage_bit, format!("Failed to load FXC: {e}"))
+                })?;
+                compile_fxc(
+                    device,
+                    source,
+                    source_name,
+                    raw_ep,
+                    stage_bit,
+                    full_stage,
+                    fxc,
+                )
+            }
             CompilerContainer::DynamicDxc(CompilerDynamicDxc { compiler, .. })
             | CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
                 device,
@@ -153,6 +174,7 @@ impl CompilerContainer {
 }
 
 /// `kind`, the DXC version and, where DXC reports it, its commit.
+#[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
 fn dxc_identity(kind: &str, compiler: &Dxc::IDxcCompiler3) -> String {
     let (mut major, mut minor) = (1, 0);
     if let Ok(version_info) = compiler.cast::<Dxc::IDxcVersionInfo>() {
@@ -321,10 +343,12 @@ impl DxcObj for Dxc::IDxcValidator {
 }
 
 #[derive(Debug)]
+#[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
 struct DxcLib {
     lib: crate::dx12::DynLib,
 }
 
+#[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
 impl DxcLib {
     fn new_dynamic(lib_path: PathBuf) -> Result<Self, libloading::Error> {
         unsafe { crate::dx12::DynLib::new(lib_path).map(|lib| Self { lib }) }
@@ -347,6 +371,7 @@ impl DxcLib {
 }
 
 /// Invokes the provided library function to create a DXC object.
+#[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
 unsafe fn dxc_create_instance<T: DxcObj>(
     f: impl Fn(
         *const windows_core::GUID,

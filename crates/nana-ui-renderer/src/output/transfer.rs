@@ -131,8 +131,28 @@ impl OutputTransferCache {
     }
 }
 
+#[cfg(test)]
+fn transfer_layout_key() -> u64 {
+    ResourceTable::new(vec![LogicalBinding::new(
+        0,
+        LogicalBindingType::SampledTexture,
+        &[ShaderStage::Fragment],
+    )])
+    .expect("output transfer resource table")
+    .layout_key()
+}
+
+#[cfg(test)]
+pub(crate) fn precompiled_inputs() -> ((String, u64), (String, u64)) {
+    let layout = transfer_layout_key();
+    (
+        (TRANSFER_WGSL.to_owned(), layout),
+        (STRAIGHT_ALPHA_WGSL.to_owned(), layout),
+    )
+}
+
 impl OutputTransfer {
-    #[cfg(all(test, target_vendor = "apple"))]
+    #[cfg(all(test, any(target_vendor = "apple", target_os = "windows")))]
     pub(crate) fn new(gpu: &GpuContext, format: GpuTextureFormat, op: TransferOp) -> Self {
         Self::try_new(gpu, format, op).expect("output transfer test pipeline")
     }
@@ -228,6 +248,8 @@ impl OutputTransfer {
                 };
                 let shader =
                     crate::scene_paint::wgsl::program!("nana.output.transfer", TRANSFER_WGSL);
+                #[cfg(target_os = "windows")]
+                let shader = crate::scene_paint::precompiled_transfer(shader, device, layout_key);
                 shader.try_cached_pipeline(
                     Some(policy),
                     |_| pipeline_key,
@@ -242,6 +264,10 @@ impl OutputTransfer {
                 let shader = crate::scene_paint::wgsl::program!(
                     "nana-ui.window-output.straight",
                     STRAIGHT_ALPHA_WGSL
+                );
+                #[cfg(target_os = "windows")]
+                let shader = crate::scene_paint::precompiled_window_output_straight(
+                    shader, device, layout_key,
                 );
                 shader.try_cached_pipeline(
                     Some(policy),

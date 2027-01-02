@@ -89,6 +89,11 @@ fn dest_clear_rect_layout_key() -> u64 {
     .layout_key()
 }
 
+#[cfg(any(test, target_os = "windows"))]
+fn dest_blit_precompiled_layout_key() -> u64 {
+    dest_blit_layout_key() ^ dest_clear_rect_layout_key().rotate_left(13)
+}
+
 fn dest_group_layout_key() -> u64 {
     let group = ResourceTable::new(vec![
         LogicalBinding::new(
@@ -134,6 +139,14 @@ fn dest_group_blend_layout_key() -> u64 {
     .expect("dest group blend table")
     .layout_key();
     blend ^ super::motion::motion_layout_key().rotate_left(19)
+}
+
+#[cfg(test)]
+pub(super) fn precompiled_blit_inputs() -> (String, u64) {
+    (
+        super::wgsl::BLIT.to_owned(),
+        dest_blit_precompiled_layout_key(),
+    )
 }
 
 /// What the precompiled group stages must have been compiled from: the
@@ -801,6 +814,12 @@ impl DestPipelines {
         };
         let blit_shader =
             super::wgsl::program!("nana-ui.scene.dest.blit.shader", super::wgsl::BLIT);
+        #[cfg(target_os = "windows")]
+        let blit_shader = blit_shader.precompiled(
+            &super::precompiled::BLIT,
+            super::precompiled::runs_on_device(device),
+            dest_blit_precompiled_layout_key,
+        );
         let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui.scene.dest.blit.pipeline"),
             bind_group_layouts: &[Some(&bind_layout)],
@@ -1184,6 +1203,14 @@ impl DestPipelines {
         device: &wgpu::Device,
         policy: &nana_gpu::GpuDeviceState,
     ) {
+        Self::prewarm_all_for_precompiled_regen(device, policy);
+    }
+
+    #[cfg(all(test, any(target_vendor = "apple", target_os = "windows")))]
+    pub(super) fn prewarm_all_for_precompiled_regen(
+        device: &wgpu::Device,
+        policy: &nana_gpu::GpuDeviceState,
+    ) {
         let format = wgpu::TextureFormat::Rgba16Float;
         let dest = Self::try_new(
             device,
@@ -1195,6 +1222,12 @@ impl DestPipelines {
         .expect("prewarm dest pipelines");
         let _ = try_reading_blend_pipeline(device, format, policy).expect("prewarm reading blend");
         let blit = super::wgsl::program!("nana-ui.scene.dest.blit.shader", super::wgsl::BLIT);
+        #[cfg(target_os = "windows")]
+        let blit = blit.precompiled(
+            &super::precompiled::BLIT,
+            super::precompiled::runs_on_device(device),
+            dest_blit_precompiled_layout_key,
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui.scene.dest.blit.regen.pipeline"),
             bind_group_layouts: &[Some(&dest.bind_layout)],
@@ -1213,7 +1246,7 @@ impl DestPipelines {
                         ("GAMMA_ALPHA", if gamma { 1.0 } else { 0.0 }),
                         ("SRGB_TARGET", if srgb_target { 1.0 } else { 0.0 }),
                     ];
-                    let _ = blit.try_pipeline(
+                    blit.try_pipeline(
                         device,
                         "vs_main",
                         "fs_present",
@@ -1249,7 +1282,8 @@ impl DestPipelines {
                                 cache: None,
                             })
                         },
-                    );
+                    )
+                    .expect("prewarm blit fs_present pipeline");
                 }
             }
         }

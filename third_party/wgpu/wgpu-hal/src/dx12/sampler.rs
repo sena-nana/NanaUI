@@ -107,8 +107,13 @@ impl SamplerHeap {
     ) -> Result<Self, crate::DeviceError> {
         profiling::scope!("SamplerHeap::new");
 
-        // WARP can report this as 2M or more. We clamp it to 64k to be safe.
-        const SAMPLER_HEAP_SIZE_CLAMP: u32 = 64 * 1024;
+        // NanaUI fork: D3D12 root signatures in `dx12::Device::create_pipeline_layout`
+        // bind both standard (`s0..s2047`) and comparison (`s2048..s4095`) sampler tables
+        // with `NumDescriptors = 2048` and `OffsetInDescriptorsFromTableStart = 0`, and
+        // `dx12::Adapter::expose` caps `max_binding_array_sampler_elements_per_shader_stage`
+        // at 2048. Slots beyond 2048 are unreachable from shaders, so clamp the shader-visible
+        // sampler heap to 2048 instead of allocating up to 64k descriptors on Options19 GPUs/WARP.
+        const SAMPLER_HEAP_SIZE_CLAMP: u32 = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
 
         let max_unique_samplers = private_caps
             .max_sampler_descriptor_heap_size

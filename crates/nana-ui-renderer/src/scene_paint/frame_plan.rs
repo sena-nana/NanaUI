@@ -241,7 +241,9 @@ fn ensure_backdrop<'a>(
         None => {
             #[cfg(target_vendor = "apple")]
             let _msl_scope = super::msl_precompiled::ArchiveScope::new();
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(target_os = "windows")]
+            let _dxil_scope = super::precompiled::ArchiveScope::new();
+            #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
             let _naga_scope = super::naga_ir::ArchiveScope::new();
             let built = BackdropPipeline::try_new(device, format, gpu.policy())?;
             backdrop.insert(built)

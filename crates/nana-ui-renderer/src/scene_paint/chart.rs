@@ -267,6 +267,14 @@ fn chart_layout_key() -> u64 {
     chart_resource_table().layout_key() ^ super::motion::motion_layout_key().rotate_left(17)
 }
 
+#[cfg(test)]
+pub(super) fn precompiled_inputs() -> (String, u64) {
+    (
+        super::wgsl::joined(&[super::wgsl::MOTION, super::wgsl::CHART, super::wgsl::COLOR]),
+        chart_layout_key(),
+    )
+}
+
 impl ChartPipeline {
     pub(super) fn try_new(
         device: &wgpu::Device,
@@ -276,9 +284,17 @@ impl ChartPipeline {
     ) -> Result<Self, super::validate::ScenePaintError> {
         #[cfg(target_vendor = "apple")]
         let _msl_scope = super::msl_precompiled::ArchiveScope::new();
+        #[cfg(target_os = "windows")]
+        let _dxil_scope = super::precompiled::ArchiveScope::new();
         let shader = super::wgsl::program_joined!(
             "nana-ui.scene.chart.shader",
             [super::wgsl::MOTION, super::wgsl::CHART, super::wgsl::COLOR]
+        );
+        #[cfg(target_os = "windows")]
+        let shader = shader.precompiled(
+            &super::precompiled::CHART,
+            super::precompiled::runs_on_device(device),
+            chart_layout_key,
         );
         let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let layout = if let Some(policy) = policy {

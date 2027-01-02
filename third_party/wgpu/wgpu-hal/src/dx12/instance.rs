@@ -49,6 +49,9 @@ impl crate::Instance for super::Instance {
         }
 
         // Initialize the shader compiler
+        #[cfg(not(feature = "naga-translation"))]
+        let compiler_container = CompilerContainer::Disabled;
+        #[cfg(feature = "naga-translation")]
         let compiler_container = match desc.backend_options.dx12.shader_compiler.clone() {
             wgt::Dx12Compiler::DynamicDxc { dxc_path } => {
                 CompilerContainer::new_dynamic_dxc(dxc_path.into()).map_err(|e| {
@@ -58,9 +61,7 @@ impl crate::Instance for super::Instance {
             wgt::Dx12Compiler::StaticDxc => CompilerContainer::new_static_dxc().map_err(|e| {
                 crate::InstanceError::with_source(String::from("Failed to load static DXC"), e)
             })?,
-            wgt::Dx12Compiler::Fxc => CompilerContainer::new_fxc().map_err(|e| {
-                crate::InstanceError::with_source(String::from("Failed to load FXC"), e)
-            })?,
+            wgt::Dx12Compiler::Fxc => CompilerContainer::new_fxc(),
             wgt::Dx12Compiler::Auto => {
                 if cfg!(static_dxc) {
                     // Prefer static DXC if its compiled in
@@ -76,16 +77,11 @@ impl crate::Instance for super::Instance {
                     match dynamic {
                         Ok(v) => v,
                         Err(super::shader_compilation::GetContainerError::FailedToLoad(..)) => {
-                            // If it can't be found load FXC
-                            CompilerContainer::new_fxc().map_err(|e| {
-                                crate::InstanceError::with_source(
-                                    String::from("Failed to load FXC"),
-                                    e,
-                                )
-                            })?
+                            // If it can't be found fall back to lazy FXC
+                            CompilerContainer::new_fxc()
                         }
                         Err(e) => {
-                            // If another error occurs when loading static DXC return that error
+                            // If another error occurs when loading dynamic DXC return that error
                             return Err(crate::InstanceError::with_source(
                                 String::from("Failed to load dynamic DXC"),
                                 e,
@@ -97,6 +93,9 @@ impl crate::Instance for super::Instance {
         };
 
         match compiler_container {
+            CompilerContainer::Disabled => {
+                log::debug!("Runtime DX12 shader compilation disabled (no naga-translation)")
+            }
             CompilerContainer::DynamicDxc(..) => {
                 log::debug!("Using dynamic DXC for shader compilation")
             }
@@ -104,7 +103,7 @@ impl crate::Instance for super::Instance {
                 log::debug!("Using static DXC for shader compilation")
             }
             CompilerContainer::Fxc(..) => {
-                log::debug!("Using FXC for shader compilation")
+                log::debug!("Using lazy FXC for shader compilation")
             }
         }
 

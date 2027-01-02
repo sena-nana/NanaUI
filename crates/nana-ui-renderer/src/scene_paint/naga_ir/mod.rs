@@ -28,10 +28,10 @@ static ARCHIVE_HOSTED: super::archive::ZlibArchive = super::archive::ZlibArchive
     "naga IR hosted",
 );
 
-#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+#[cfg_attr(any(target_vendor = "apple", target_os = "windows"), allow(dead_code))]
 pub(crate) struct ArchiveScope;
 
-#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+#[cfg_attr(any(target_vendor = "apple", target_os = "windows"), allow(dead_code))]
 impl ArchiveScope {
     pub(crate) fn new() -> Self {
         ARCHIVE_CORE.enter_scope();
@@ -70,14 +70,14 @@ fn read_stage_bytes(entry: &generated::NagaStage) -> Option<Vec<u8>> {
     lease.as_slice().get(start..end).map(|s| s.to_vec())
 }
 
-#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+#[cfg_attr(any(target_vendor = "apple", target_os = "windows"), allow(dead_code))]
 pub(super) fn has_stage(source_hash: u64, entry: &str) -> bool {
     generated::STAGES
         .iter()
         .any(|s| s.source_hash == source_hash && s.entry == entry)
 }
 
-#[cfg_attr(target_vendor = "apple", allow(dead_code))]
+#[cfg_attr(any(target_vendor = "apple", target_os = "windows"), allow(dead_code))]
 pub(super) fn stage(source_hash: u64, entry: &str) -> Option<wgpu::naga::Module> {
     let stage = generated::STAGES
         .iter()

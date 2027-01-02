@@ -1035,6 +1035,7 @@ impl<T> MultiStageData<T> {
 }
 
 type MultiStageResourceCounters = MultiStageData<ResourceData<ResourceIndex>>;
+#[cfg(feature = "naga-translation")]
 type MultiStageResources = MultiStageData<naga::back::msl::EntryPointResources>;
 
 #[derive(Debug)]
@@ -1052,8 +1053,11 @@ struct ImmediateDataInfo {
 pub struct PipelineLayout {
     bind_group_infos: [Option<BindGroupLayoutInfo>; crate::MAX_BIND_GROUPS],
     immediates_infos: MultiStageData<Option<ImmediateDataInfo>>,
+    sizes_buffers: MultiStageData<Option<ResourceIndex>>,
     total_immediates: u32,
+    #[cfg(feature = "naga-translation")]
     per_stage_map: MultiStageResources,
+    #[cfg(feature = "naga-translation")]
     binding_array_length_map: FastHashMap<naga::ResourceBinding, u32>,
 }
 
@@ -1143,6 +1147,7 @@ static_assertions::assert_impl_all!(PassthroughShader: Send, Sync);
 #[derive(Debug)]
 pub struct ShaderModule {
     source: ShaderModuleSource,
+    #[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
     runtime_checks: wgt::ShaderRuntimeChecks,
 }
 
@@ -1157,15 +1162,15 @@ struct PipelineStageInfo {
     /// The buffer argument table index at which we pass runtime-sized arrays' buffer sizes.
     ///
     /// See `device::CompiledShader::sized_bindings` for more details.
-    sizes_slot: Option<naga::back::msl::Slot>,
+    sizes_slot: Option<ResourceIndex>,
 
     /// Bindings of all WGSL `storage` globals that contain runtime-sized arrays.
     ///
     /// See `device::CompiledShader::sized_bindings` for more details.
     sized_bindings: Vec<(naga::ResourceBinding, u32)>,
 
-    /// Info on all bound vertex buffers.
-    vertex_buffer_mappings: Vec<naga::back::msl::VertexBufferMapping>,
+    /// Metal buffer indices (`MAX_BUFFERS - 1 - slot`) for all bound vertex buffers.
+    vertex_buffer_ids: Vec<u32>,
 
     /// The workgroup size for compute, task or mesh stages
     raw_wg_size: MTLSize,
@@ -1183,7 +1188,7 @@ impl Default for PipelineStageInfo {
             immediates: Default::default(),
             sizes_slot: Default::default(),
             sized_bindings: Default::default(),
-            vertex_buffer_mappings: Default::default(),
+            vertex_buffer_ids: Default::default(),
             raw_wg_size: MTLSize {
                 width: 0,
                 height: 0,
@@ -1199,7 +1204,7 @@ impl PipelineStageInfo {
         self.immediates = None;
         self.sizes_slot = None;
         self.sized_bindings.clear();
-        self.vertex_buffer_mappings.clear();
+        self.vertex_buffer_ids.clear();
         self.library = None;
         self.work_group_memory_sizes.clear();
         self.raw_wg_size = MTLSize {
@@ -1214,9 +1219,9 @@ impl PipelineStageInfo {
         self.sizes_slot = other.sizes_slot;
         self.sized_bindings.clear();
         self.sized_bindings.extend_from_slice(&other.sized_bindings);
-        self.vertex_buffer_mappings.clear();
-        self.vertex_buffer_mappings
-            .extend_from_slice(&other.vertex_buffer_mappings);
+        self.vertex_buffer_ids.clear();
+        self.vertex_buffer_ids
+            .extend_from_slice(&other.vertex_buffer_ids);
         self.library = Some(other.library.as_ref().unwrap().clone());
         self.raw_wg_size = other.raw_wg_size;
         self.work_group_memory_sizes.clear();

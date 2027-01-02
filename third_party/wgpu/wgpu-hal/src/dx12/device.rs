@@ -1,10 +1,7 @@
 use alloc::borrow::ToOwned;
-use alloc::{
-    borrow::Cow,
-    string::{String, ToString as _},
-    sync::Arc,
-    vec::Vec,
-};
+#[cfg(feature = "naga-translation")]
+use alloc::string::String;
+use alloc::{borrow::Cow, string::ToString as _, sync::Arc, vec::Vec};
 use arrayvec::ArrayVec;
 use core::{ffi, num::NonZeroU32, ptr, time::Duration};
 use std::time::Instant;
@@ -29,7 +26,7 @@ use crate::{
     dx12::{
         borrow_optional_interface_temporarily, pipeline_desc::RenderPipelineStateStreamDesc,
         shader_compilation, suballocation, DCompLib, DynamicStorageBufferOffsets, Event,
-        ShaderCacheKey, ShaderCacheValue,
+        ShaderCacheValue,
     },
     AccelerationStructureEntries, TlasInstance,
 };
@@ -279,48 +276,58 @@ impl super::Device {
         fragment_stage: Option<&crate::ProgrammableStage<super::ShaderModule>>,
         cache: Option<&super::PipelineCache>,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
+        if let super::ShaderModuleSource::DxilPassthrough(passthrough) = &stage.module.source {
+            return Ok(super::CompiledShader::Precompiled(
+                passthrough.shader.clone(),
+            ));
+        }
+
         let stage_bit = auxil::map_naga_stage(naga_stage);
 
-        let needs_temp_options = stage.zero_initialize_workgroup_memory
-            != layout.naga_options.zero_initialize_workgroup_memory
-            || stage.module.runtime_checks.bounds_checks != layout.naga_options.restrict_indexing
-            || !stage.module.runtime_checks.task_shader_dispatch_tracking
-            || !stage
-                .module
-                .runtime_checks
-                .mesh_shader_primitive_indices_clamp
-            || stage.module.runtime_checks.force_loop_bounding
-                != layout.naga_options.force_loop_bounding
-            || stage
-                .module
-                .runtime_checks
-                .ray_query_initialization_tracking
-                != layout.naga_options.ray_query_initialization_tracking;
-        let mut temp_options;
-        let naga_options = if needs_temp_options {
-            temp_options = layout.naga_options.clone();
-            temp_options.zero_initialize_workgroup_memory = stage.zero_initialize_workgroup_memory;
-            temp_options.restrict_indexing = stage.module.runtime_checks.bounds_checks;
-            temp_options.force_loop_bounding = stage.module.runtime_checks.force_loop_bounding;
-            if !stage.module.runtime_checks.task_shader_dispatch_tracking {
-                temp_options.task_dispatch_limits = None;
-            }
-            temp_options.mesh_shader_primitive_indices_clamp = stage
-                .module
-                .runtime_checks
-                .mesh_shader_primitive_indices_clamp;
-            temp_options.ray_query_initialization_tracking = stage
-                .module
-                .runtime_checks
-                .ray_query_initialization_tracking;
-            &temp_options
-        } else {
-            &layout.naga_options
-        };
-
-        let key = match &stage.module.source {
+        let (source, entry_point) = match &stage.module.source {
+            #[cfg(feature = "naga-translation")]
             super::ShaderModuleSource::Naga(naga_shader) => {
                 use naga::back::hlsl;
+
+                let needs_temp_options = stage.zero_initialize_workgroup_memory
+                    != layout.naga_options.zero_initialize_workgroup_memory
+                    || stage.module.runtime_checks.bounds_checks
+                        != layout.naga_options.restrict_indexing
+                    || !stage.module.runtime_checks.task_shader_dispatch_tracking
+                    || !stage
+                        .module
+                        .runtime_checks
+                        .mesh_shader_primitive_indices_clamp
+                    || stage.module.runtime_checks.force_loop_bounding
+                        != layout.naga_options.force_loop_bounding
+                    || stage
+                        .module
+                        .runtime_checks
+                        .ray_query_initialization_tracking
+                        != layout.naga_options.ray_query_initialization_tracking;
+                let mut temp_options;
+                let naga_options = if needs_temp_options {
+                    temp_options = layout.naga_options.clone();
+                    temp_options.zero_initialize_workgroup_memory =
+                        stage.zero_initialize_workgroup_memory;
+                    temp_options.restrict_indexing = stage.module.runtime_checks.bounds_checks;
+                    temp_options.force_loop_bounding =
+                        stage.module.runtime_checks.force_loop_bounding;
+                    if !stage.module.runtime_checks.task_shader_dispatch_tracking {
+                        temp_options.task_dispatch_limits = None;
+                    }
+                    temp_options.mesh_shader_primitive_indices_clamp = stage
+                        .module
+                        .runtime_checks
+                        .mesh_shader_primitive_indices_clamp;
+                    temp_options.ray_query_initialization_tracking = stage
+                        .module
+                        .runtime_checks
+                        .ray_query_initialization_tracking;
+                    &temp_options
+                } else {
+                    &layout.naga_options
+                };
 
                 let frag_ep = match fragment_stage {
                     Some(crate::ProgrammableStage {
@@ -380,31 +387,44 @@ impl super::Device {
                     "Naga generated shader for {entry_point:?} at {naga_stage:?}:\n{source}"
                 );
 
-                ShaderCacheKey {
-                    source,
-                    entry_point,
-                    stage: naga_stage,
-                    shader_model: naga_options.shader_model,
-                }
+                (source, entry_point)
             }
-            super::ShaderModuleSource::HlslPassthrough(passthrough) => ShaderCacheKey {
-                source: passthrough.shader.clone(),
-                entry_point: stage.entry_point.to_string(),
-                stage: naga_stage,
-                shader_model: naga_options.shader_model,
-            },
-            super::ShaderModuleSource::DxilPassthrough(passthrough) => {
-                return Ok(super::CompiledShader::Precompiled(
-                    passthrough.shader.clone(),
-                ))
+            #[cfg(not(feature = "naga-translation"))]
+            super::ShaderModuleSource::Naga(_) => {
+                let _ = (layout, fragment_stage);
+                unreachable!("naga-translation feature is disabled")
             }
+            super::ShaderModuleSource::HlslPassthrough(passthrough) => {
+                let _ = (layout, fragment_stage);
+                (passthrough.shader.clone(), stage.entry_point.to_string())
+            }
+            super::ShaderModuleSource::DxilPassthrough(_) => unreachable!(),
         };
 
+        let stage_prefix = match naga_stage {
+            naga::ShaderStage::Vertex => "vs",
+            naga::ShaderStage::Fragment => "ps",
+            naga::ShaderStage::Compute => "cs",
+            naga::ShaderStage::Task => "as",
+            naga::ShaderStage::Mesh => "ms",
+            naga::ShaderStage::RayGeneration
+            | naga::ShaderStage::AnyHit
+            | naga::ShaderStage::ClosestHit
+            | naga::ShaderStage::Miss => "lib",
+        };
         let full_stage = format!(
-            "{}_{}",
-            naga::back::hlsl::shader_stage_to_hlsl_str(naga_stage),
-            key.shader_model.to_str()
+            "{stage_prefix}_{}",
+            self.shared.private_caps.shader_model.to_str()
         );
+        let key = self.persistent_shader_key(&source, &entry_point, &full_stage);
+
+        // NanaUI fork: check an attached pipeline cache first so cached stages
+        // do not also duplicate bytecode in `Device::shader_cache`.
+        if let Some(cache) = cache {
+            if let Some(bytes) = cache.shaders.lock().get(&key) {
+                return Ok(super::CompiledShader::Cached(bytes));
+            }
+        }
 
         {
             let mut shader_cache = self.shader_cache.lock();
@@ -416,10 +436,9 @@ impl super::Device {
                 // NanaUI fork: a stage compiled before this cache existed
                 // still belongs in it.
                 if let Some(cache) = cache {
-                    let persistent_key = self.persistent_shader_key(&key, &full_stage);
                     let mut shaders = cache.shaders.lock();
-                    if shaders.get(&persistent_key).is_none() {
-                        shaders.insert(persistent_key, shader.bytes());
+                    if shaders.get(&key).is_none() {
+                        shaders.insert(key, shader.bytes());
                     }
                 }
                 return Ok(shader);
@@ -427,31 +446,18 @@ impl super::Device {
         }
 
         let source_name = stage.module.raw_name.as_deref();
+        let compiled_shader = self.compiler_container.compile(
+            self,
+            &source,
+            source_name,
+            &entry_point,
+            stage_bit,
+            &full_stage,
+        )?;
 
-        // NanaUI fork: bytecode from the pipeline cache skips the compiler.
-        let persistent_key = cache.map(|_| self.persistent_shader_key(&key, &full_stage));
-        let cached = cache
-            .zip(persistent_key.as_ref())
-            .and_then(|(cache, key)| cache.shaders.lock().get(key));
-        let compiled_shader = match cached {
-            Some(bytes) => super::CompiledShader::Cached(bytes),
-            None => {
-                let compiled = self.compiler_container.compile(
-                    self,
-                    &key.source,
-                    source_name,
-                    &key.entry_point,
-                    stage_bit,
-                    &full_stage,
-                )?;
-                if let Some((cache, key)) = cache.zip(persistent_key) {
-                    cache.shaders.lock().insert(key, compiled.bytes());
-                }
-                compiled
-            }
-        };
-
-        {
+        if let Some(cache) = cache {
+            cache.shaders.lock().insert(key, compiled_shader.bytes());
+        } else {
             let mut shader_cache = self.shader_cache.lock();
             shader_cache.nr_of_shaders_compiled += 1;
             let nr_of_shaders_compiled = shader_cache.nr_of_shaders_compiled;
@@ -461,23 +467,23 @@ impl super::Device {
             };
             shader_cache.entries.insert(key, value);
 
-            // Retain all entries that have been used since we compiled the last 100 shaders.
-            if shader_cache.entries.len() > 200 {
-                shader_cache
-                    .entries
-                    .retain(|_, v| v.last_used >= nr_of_shaders_compiled - 100);
+            // Retain entries used since the last 32 compilations once above 64.
+            if shader_cache.entries.len() > 64 {
+                let cutoff = nr_of_shaders_compiled.saturating_sub(32);
+                shader_cache.entries.retain(|_, v| v.last_used >= cutoff);
             }
         }
 
         Ok(compiled_shader)
     }
 
-    /// NanaUI fork: the [`super::PipelineCache`] key of a stage: everything
-    /// the compiler's output depends on besides the compiler itself, which
-    /// the cache's validation key covers.
+    /// NanaUI fork: the [`super::PipelineCache`] and [`super::ShaderCache`] key
+    /// of a stage: everything the compiler's output depends on besides the
+    /// compiler itself, which the cache's validation key covers.
     fn persistent_shader_key(
         &self,
-        key: &ShaderCacheKey,
+        source: &str,
+        entry_point: &str,
         full_stage: &str,
     ) -> super::pipeline_cache::ShaderKey {
         let caps = &self.shared.private_caps;
@@ -492,12 +498,19 @@ impl super::Device {
         ];
         super::pipeline_cache::ShaderKey(
             super::pipeline_cache::KeyHasher::new()
-                .field(key.source.as_bytes())
-                .field(key.entry_point.as_bytes())
+                .field(source.as_bytes())
+                .field(entry_point.as_bytes())
                 .field(full_stage.as_bytes())
                 .field(&flags)
                 .finish(),
         )
+    }
+
+    /// NanaUI fork: whether the underlying D3D12 device supports Shader Model
+    /// 6.0+ (required to execute precompiled DXIL passthrough stages),
+    /// independent of the runtime HLSL compiler configured on the instance.
+    pub fn supports_dxil_sm6(&self) -> bool {
+        self.shared.private_caps.max_device_shader_model >= super::ShaderModel::V6_0
     }
 
     pub fn raw_device(&self) -> &Direct3D12::ID3D12Device {
@@ -934,7 +947,28 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::PipelineLayoutDescriptor<super::BindGroupLayout>,
     ) -> Result<super::PipelineLayout, crate::DeviceError> {
+        #[cfg(feature = "naga-translation")]
         use naga::back::hlsl;
+
+        #[derive(Clone, Copy, Default)]
+        struct RegisterCursor {
+            space: u8,
+            register: u32,
+        }
+
+        #[cfg(feature = "naga-translation")]
+        impl RegisterCursor {
+            fn to_bind_target(self) -> hlsl::BindTarget {
+                hlsl::BindTarget {
+                    space: self.space,
+                    register: self.register,
+                    binding_array_size: None,
+                    dynamic_storage_buffer_offsets_index: None,
+                    restrict_indexing: false,
+                }
+            }
+        }
+
         // Pipeline layouts are implemented as RootSignature for D3D12.
         //
         // Immediates are implemented as root constants.
@@ -980,13 +1014,17 @@ impl crate::Device for super::Device {
         // Currently impossible because wgpu-core only re-binds the descriptor sets based
         // on Vulkan-like layout compatibility rules.
 
+        #[cfg(feature = "naga-translation")]
         let mut binding_map = hlsl::BindingMap::default();
+        #[cfg(feature = "naga-translation")]
         let mut sampler_buffer_binding_map = hlsl::SamplerIndexBufferBindingMap::default();
+        #[cfg(feature = "naga-translation")]
         let mut external_texture_binding_map = hlsl::ExternalTextureBindingMap::default();
-        let mut bind_cbv = hlsl::BindTarget::default();
-        let mut bind_srv = hlsl::BindTarget::default();
-        let mut bind_uav = hlsl::BindTarget::default();
+        let mut bind_cbv = RegisterCursor::default();
+        let mut bind_srv = RegisterCursor::default();
+        let mut bind_uav = RegisterCursor::default();
         let mut parameters = Vec::new();
+        #[cfg(feature = "naga-translation")]
         let mut immediates_target = None;
         let mut immediates_info = None;
 
@@ -1004,17 +1042,22 @@ impl crate::Device for super::Device {
                 },
                 ShaderVisibility: Direct3D12::D3D12_SHADER_VISIBILITY_ALL,
             });
-            let binding = bind_cbv;
+            #[cfg(feature = "naga-translation")]
+            let binding = bind_cbv.to_bind_target();
             bind_cbv.register += 1;
             immediates_info = Some(super::ImmediatesInfo {
                 root_index: parameter_index as u32,
                 size,
             });
-            immediates_target = Some(binding);
+            #[cfg(feature = "naga-translation")]
+            {
+                immediates_target = Some(binding);
+            }
 
             bind_cbv.space += 1;
         }
 
+        #[cfg(feature = "naga-translation")]
         let mut dynamic_storage_buffer_offsets_targets = alloc::collections::BTreeMap::new();
         let mut total_dynamic_storage_buffers = 0;
 
@@ -1101,37 +1144,39 @@ impl crate::Device for super::Device {
                 if let wgt::BindingType::ExternalTexture = entry.ty {
                     // External textures need 3 SRVs (a texture for each plane)
                     // and 1 CBV for the parameters buffer.
-                    let bind_target = hlsl::ExternalTextureBindTarget {
-                        planes: core::array::from_fn(|_| hlsl::BindTarget {
-                            register: {
-                                let register = bind_srv.register;
-                                bind_srv.register += count;
-                                register
+                    let plane_registers = core::array::from_fn::<u32, 3, _>(|_| {
+                        let register = bind_srv.register;
+                        bind_srv.register += count;
+                        register
+                    });
+                    let params_register = bind_cbv.register;
+                    bind_cbv.register += count;
+                    #[cfg(feature = "naga-translation")]
+                    {
+                        let bind_target = hlsl::ExternalTextureBindTarget {
+                            planes: plane_registers.map(|register| hlsl::BindTarget {
+                                register,
+                                ..bind_srv.to_bind_target()
+                            }),
+                            params: hlsl::BindTarget {
+                                register: params_register,
+                                ..bind_cbv.to_bind_target()
                             },
-                            ..bind_srv
-                        }),
-                        params: hlsl::BindTarget {
-                            register: {
-                                let register = bind_cbv.register;
-                                bind_cbv.register += count;
-                                register
+                        };
+                        external_texture_binding_map.insert(
+                            naga::ResourceBinding {
+                                group: index as u32,
+                                binding: entry.binding,
                             },
-                            ..bind_cbv
-                        },
-                    };
-                    external_texture_binding_map.insert(
-                        naga::ResourceBinding {
-                            group: index as u32,
-                            binding: entry.binding,
-                        },
-                        bind_target,
-                    );
-                    for bt in bind_target.planes {
+                            bind_target,
+                        );
+                    }
+                    for register in plane_registers {
                         ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
                             RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
                             NumDescriptors: count,
-                            BaseShaderRegister: bt.register,
-                            RegisterSpace: bt.space as u32,
+                            BaseShaderRegister: register,
+                            RegisterSpace: bind_srv.space as u32,
                             OffsetInDescriptorsFromTableStart:
                                 Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
                         });
@@ -1139,8 +1184,8 @@ impl crate::Device for super::Device {
                     ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
                         RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_CBV,
                         NumDescriptors: count,
-                        BaseShaderRegister: bind_target.params.register,
-                        RegisterSpace: bind_target.params.space as u32,
+                        BaseShaderRegister: params_register,
+                        RegisterSpace: bind_cbv.space as u32,
                         OffsetInDescriptorsFromTableStart:
                             Direct3D12::D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
                     });
@@ -1180,6 +1225,7 @@ impl crate::Device for super::Device {
                         None
                     };
 
+                    #[cfg(feature = "naga-translation")]
                     binding_map.insert(
                         naga::ResourceBinding {
                             group: index as u32,
@@ -1188,9 +1234,11 @@ impl crate::Device for super::Device {
                         hlsl::BindTarget {
                             binding_array_size,
                             dynamic_storage_buffer_offsets_index,
-                            ..*bt
+                            ..bt.to_bind_target()
                         },
                     );
+                    #[cfg(not(feature = "naga-translation"))]
+                    let _ = dynamic_storage_buffer_offsets_index;
                     ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
                         RangeType: range_ty,
                         NumDescriptors: count,
@@ -1206,6 +1254,7 @@ impl crate::Device for super::Device {
             let mut sampler_index_within_bind_group = 0;
             for entry in bgl.entries.iter() {
                 if let wgt::BindingType::Sampler(_) = entry.ty {
+                    #[cfg(feature = "naga-translation")]
                     binding_map.insert(
                         naga::ResourceBinding {
                             group: index as u32,
@@ -1225,11 +1274,12 @@ impl crate::Device for super::Device {
             }
 
             if sampler_index_within_bind_group != 0 {
+                #[cfg(feature = "naga-translation")]
                 sampler_buffer_binding_map.insert(
                     hlsl::SamplerIndexBufferKey {
                         group: index as u32,
                     },
-                    bind_srv,
+                    bind_srv.to_bind_target(),
                 );
                 ranges.push(Direct3D12::D3D12_DESCRIPTOR_RANGE {
                     RangeType: Direct3D12::D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -1269,6 +1319,7 @@ impl crate::Device for super::Device {
                     _ => continue,
                 };
 
+                #[cfg(feature = "naga-translation")]
                 binding_map.insert(
                     naga::ResourceBinding {
                         group: index as u32,
@@ -1277,7 +1328,7 @@ impl crate::Device for super::Device {
                     hlsl::BindTarget {
                         binding_array_size: entry.count.map(NonZeroU32::get),
                         restrict_indexing: true,
-                        ..bind_cbv
+                        ..bind_cbv.to_bind_target()
                     },
                 );
 
@@ -1311,6 +1362,7 @@ impl crate::Device for super::Device {
                     ShaderVisibility: conv::map_visibility(visibility_view_dynamic_storage),
                 });
 
+                #[cfg(feature = "naga-translation")]
                 let binding = hlsl::OffsetsBindTarget {
                     space: bind_cbv.space,
                     register: bind_cbv.register,
@@ -1319,6 +1371,7 @@ impl crate::Device for super::Device {
 
                 bind_cbv.register += 1;
 
+                #[cfg(feature = "naga-translation")]
                 dynamic_storage_buffer_offsets_targets.insert(index as u32, binding);
                 info.dynamic_storage_buffer_offsets = Some(DynamicStorageBufferOffsets {
                     root_index: parameter_index as u32,
@@ -1331,6 +1384,7 @@ impl crate::Device for super::Device {
             bind_group_infos[index] = Some(info);
         }
 
+        #[cfg(feature = "naga-translation")]
         let sampler_heap_target = hlsl::SamplerHeapBindTargets {
             standard_samplers: hlsl::BindTarget {
                 space: 0,
@@ -1394,7 +1448,7 @@ impl crate::Device for super::Device {
         // Ensure that we didn't reallocate!
         debug_assert_eq!(ranges.len(), total_non_dynamic_entries);
 
-        let (special_constants_root_index, special_constants_binding) = if desc.flags.intersects(
+        let (special_constants_root_index, _special_constants_binding) = if desc.flags.intersects(
             crate::PipelineLayoutFlags::FIRST_VERTEX_INSTANCE
                 | crate::PipelineLayoutFlags::NUM_WORK_GROUPS,
         ) {
@@ -1410,7 +1464,10 @@ impl crate::Device for super::Device {
                 },
                 ShaderVisibility: Direct3D12::D3D12_SHADER_VISIBILITY_ALL, // really needed for VS and CS only,
             });
-            let binding = bind_cbv;
+            #[cfg(feature = "naga-translation")]
+            let binding = Some(bind_cbv.to_bind_target());
+            #[cfg(not(feature = "naga-translation"))]
+            let binding = ();
             // This is the last time we use this, but lets increment
             // it so if we add more later, the value behaves correctly.
 
@@ -1419,9 +1476,13 @@ impl crate::Device for super::Device {
             {
                 bind_cbv.register += 1;
             }
-            (Some(parameter_index as u32), Some(binding))
+            (Some(parameter_index as u32), binding)
         } else {
-            (None, None)
+            #[cfg(feature = "naga-translation")]
+            let binding = None;
+            #[cfg(not(feature = "naga-translation"))]
+            let binding = ();
+            (None, binding)
         };
 
         let blob = self.library.serialize_root_signature(
@@ -1524,11 +1585,12 @@ impl crate::Device for super::Device {
                 sampler_heap_root_index,
             },
             bind_group_infos,
+            #[cfg(feature = "naga-translation")]
             naga_options: hlsl::Options {
-                shader_model: self.shared.private_caps.shader_model,
+                shader_model: self.shared.private_caps.shader_model.to_naga(),
                 binding_map,
                 fake_missing_bindings: false,
-                special_constants_binding,
+                special_constants_binding: _special_constants_binding,
                 immediates_target,
                 dynamic_storage_buffer_offsets_targets,
                 zero_initialize_workgroup_memory: true,

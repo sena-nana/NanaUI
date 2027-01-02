@@ -4,18 +4,19 @@
 //! when its pipelines are created. For the quad family that is over a
 //! second, for mesh and text a few hundred milliseconds each, on every
 //! launch, since DXC keeps nothing between runs, and the first frame waits
-//! for the slowest. The families every application and skin share are
-//! compiled here instead (see `tests::regenerate`) and their stages load as
-//! passthrough DXIL: the driver then only lowers DXIL to its own code, which
-//! it caches across launches.
+//! for the slowest. Every built-in framework shader is compiled here instead
+//! (see `tests::regenerate`) and its stages load as passthrough DXIL: the
+//! driver then only lowers DXIL to its own code, which it caches across
+//! launches.
 //!
 //! Only framework shaders, and only from the binary. A passthrough module is
 //! neither parsed nor validated by naga, so DXIL never comes from a file, a
 //! skin or a plugin, and nothing outside this module creates one. A family
 //! records what its DXIL was compiled from; the stages are used only while
 //! the program and resource layout still match (see [`Family::fresh`]; tests
-//! hold the wgpu version), and when the driver refuses them the family
-//! compiles its program as it always did.
+//! hold the wgpu version), and when the driver refuses them the family falls
+//! back to runtime WGSL when `runtime-wgsl` is enabled or reports
+//! `ShaderUnavailable` otherwise.
 
 #[cfg(any(test, target_os = "windows"))]
 mod generated;
@@ -25,8 +26,13 @@ pub(super) mod tests;
 
 #[cfg(any(test, target_os = "windows"))]
 pub(super) use generated::{
-    GROUP, GROUP_BLEND, HOST_TEXTURE, ICON, MESH, QUAD, TEXT, TEXT_DUAL_SOURCE,
+    BACKDROP_BLUR, BACKDROP_COMPOSITE, BACKDROP_COPY, BLIT, GPU_VIEW, GROUP, GROUP_BLEND,
+    HOST_TEXTURE, ICON, MESH, NATIVE_CONTENT, QUAD, TEXT, TEXT_DUAL_SOURCE, TRANSFER,
+    WINDOW_OUTPUT_STRAIGHT,
 };
+
+#[cfg(all(any(test, target_os = "windows"), any(test, feature = "charts")))]
+pub(super) use generated::CHART;
 
 /// One stage of a family, compiled for shader model 6.0, so any DX12 device
 /// with DXIL support runs it.
@@ -41,11 +47,34 @@ pub(super) struct Stage {
 }
 
 #[cfg(any(test, target_os = "windows"))]
-static COMPRESSED_DXIL: &[u8] = include_bytes!("stages.dxil.zz");
+static COMPRESSED_CORE_DXIL: &[u8] = include_bytes!("stages.dxil.zz");
 
 #[cfg(any(test, target_os = "windows"))]
-static ARCHIVE: super::archive::ZlibArchive =
-    super::archive::ZlibArchive::new(COMPRESSED_DXIL, generated::UNCOMPRESSED_LEN, "DXIL");
+static ARCHIVE_CORE: super::archive::ZlibArchive = super::archive::ZlibArchive::new(
+    COMPRESSED_CORE_DXIL,
+    generated::CORE_UNCOMPRESSED_LEN,
+    "DXIL",
+);
+
+#[cfg(all(any(test, target_os = "windows"), any(test, feature = "charts")))]
+static COMPRESSED_CHARTS_DXIL: &[u8] = include_bytes!("stages_charts.dxil.zz");
+
+#[cfg(all(any(test, target_os = "windows"), any(test, feature = "charts")))]
+static ARCHIVE_CHARTS: super::archive::ZlibArchive = super::archive::ZlibArchive::new(
+    COMPRESSED_CHARTS_DXIL,
+    generated::CHARTS_UNCOMPRESSED_LEN,
+    "DXIL charts",
+);
+
+#[cfg(any(test, target_os = "windows"))]
+fn archive_for(id: u8) -> Option<&'static super::archive::ZlibArchive> {
+    match id {
+        0 => Some(&ARCHIVE_CORE),
+        #[cfg(any(test, feature = "charts"))]
+        1 => Some(&ARCHIVE_CHARTS),
+        _ => None,
+    }
+}
 
 #[cfg(any(test, target_os = "windows"))]
 pub(crate) struct ArchiveScope;
@@ -53,7 +82,9 @@ pub(crate) struct ArchiveScope;
 #[cfg(any(test, target_os = "windows"))]
 impl ArchiveScope {
     pub(crate) fn new() -> Self {
-        ARCHIVE.enter_scope();
+        ARCHIVE_CORE.enter_scope();
+        #[cfg(any(test, feature = "charts"))]
+        ARCHIVE_CHARTS.enter_scope();
         Self
     }
 }
@@ -61,14 +92,25 @@ impl ArchiveScope {
 #[cfg(any(test, target_os = "windows"))]
 impl Drop for ArchiveScope {
     fn drop(&mut self) {
-        ARCHIVE.exit_scope();
+        #[cfg(any(test, feature = "charts"))]
+        ARCHIVE_CHARTS.exit_scope();
+        ARCHIVE_CORE.exit_scope();
     }
 }
 
 #[cfg(test)]
 pub(super) fn archive_resident_bytes() -> usize {
-    ARCHIVE.resident_bytes()
+    let core = ARCHIVE_CORE.resident_bytes();
+    #[cfg(any(test, feature = "charts"))]
+    let charts = ARCHIVE_CHARTS.resident_bytes();
+    #[cfg(not(any(test, feature = "charts")))]
+    let charts = 0;
+    core + charts
 }
+
+#[cfg(all(test, target_os = "windows"))]
+pub(super) static BYPASS_PRECOMPILED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(any(test, target_os = "windows"))]
 pub(super) struct Family {
@@ -77,6 +119,8 @@ pub(super) struct Family {
     pub(super) wgsl: u64,
     /// The family's resource layout key when they were.
     pub(super) layout: u64,
+    /// Archive id: `0` for core (`stages.dxil.zz`), `1` for charts (`stages_charts.dxil.zz`).
+    pub(super) archive: u8,
     pub(super) stages: &'static [Stage],
 }
 
@@ -152,25 +196,31 @@ pub(crate) const fn fnv1a_concat(parts: &[&str]) -> u64 {
     hash
 }
 
-/// Whether `device` runs precompiled stages: DX12 with passthrough shaders.
+/// Whether `device` runs precompiled stages: DX12 with SM 6.0+ DXIL support.
 /// Only Windows has DX12; the platform test lets every other target drop the
 /// DXIL from its binary.
 #[cfg(any(test, target_os = "windows"))]
 pub(super) fn runs_on(gpu: &nana_gpu::GpuContext, device: &wgpu::Device) -> bool {
-    cfg!(target_os = "windows")
-        && gpu.capabilities().backend() == nana_gpu::GpuBackend::Dx12
-        && device
-            .features()
-            .contains(wgpu::Features::PASSTHROUGH_SHADERS)
+    #[cfg(target_os = "windows")]
+    {
+        gpu.capabilities().backend() == nana_gpu::GpuBackend::Dx12 && runs_on_device(device)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (gpu, device);
+        false
+    }
 }
 
 /// [`runs_on`] for a family built where only the device is at hand.
 #[cfg(target_os = "windows")]
 pub(super) fn runs_on_device(device: &wgpu::Device) -> bool {
-    device.adapter_info().backend == wgpu::Backend::Dx12
-        && device
-            .features()
-            .contains(wgpu::Features::PASSTHROUGH_SHADERS)
+    #[cfg(test)]
+    if BYPASS_PRECOMPILED.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    // SAFETY: only inspects whether the active HAL backend is DX12 and reads its hardware SM floor.
+    unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }.is_some_and(|hal| hal.supports_dxil_sm6())
 }
 
 /// Whether `device` draws `fragment` sooner when FXC compiles it than from its
@@ -202,7 +252,8 @@ pub(super) fn pipeline<const N: usize>(
     for (slot, (entry, constants)) in found.iter_mut().zip(stages) {
         *slot = Some(family.stage(entry, constants)?);
     }
-    let lease = ARCHIVE.lease().ok()?;
+    let archive = archive_for(family.archive)?;
+    let lease = archive.lease().ok()?;
     let raw = lease.as_slice();
     let mut slices = [(&[][..]); N];
     for (slot, stage) in slices.iter_mut().zip(found) {

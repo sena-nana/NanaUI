@@ -232,7 +232,11 @@ pub(crate) struct Program {
     source_hash: u64,
     #[cfg(any(test, feature = "runtime-wgsl"))]
     ir: std::cell::OnceCell<Option<naga::Module>>,
-    #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+    #[cfg(any(
+        test,
+        feature = "runtime-wgsl",
+        not(any(target_vendor = "apple", target_os = "windows"))
+    ))]
     stages: std::cell::RefCell<Vec<(String, Stage)>>,
     #[cfg(any(test, feature = "runtime-wgsl"))]
     whole: std::cell::OnceCell<wgpu::ShaderModule>,
@@ -243,7 +247,11 @@ pub(crate) struct Program {
 }
 
 /// One entry point's module, prepared for [`Program::try_pipeline`].
-#[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+#[cfg(any(
+    test,
+    feature = "runtime-wgsl",
+    not(any(target_vendor = "apple", target_os = "windows"))
+))]
 #[derive(Clone)]
 pub(crate) struct Stage {
     pub(crate) module: wgpu::ShaderModule,
@@ -251,7 +259,11 @@ pub(crate) struct Stage {
     overrides: Option<Vec<String>>,
 }
 
-#[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+#[cfg(any(
+    test,
+    feature = "runtime-wgsl",
+    not(any(target_vendor = "apple", target_os = "windows"))
+))]
 impl Stage {
     /// `constants` less those the stage does not use: a cut-down module no
     /// longer declares them, and a pipeline may only set what its module
@@ -284,7 +296,11 @@ impl Program {
             source_hash,
             #[cfg(any(test, feature = "runtime-wgsl"))]
             ir: std::cell::OnceCell::new(),
-            #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+            #[cfg(any(
+                test,
+                feature = "runtime-wgsl",
+                not(any(target_vendor = "apple", target_os = "windows"))
+            ))]
             stages: std::cell::RefCell::new(Vec::new()),
             #[cfg(any(test, feature = "runtime-wgsl"))]
             whole: std::cell::OnceCell::new(),
@@ -299,7 +315,7 @@ impl Program {
             label,
             material: false,
             source_hash,
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
             stages: std::cell::RefCell::new(Vec::new()),
             #[cfg(target_os = "windows")]
             precompiled: std::cell::Cell::new(None),
@@ -471,19 +487,38 @@ impl Program {
             }
         }
 
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(target_os = "windows")]
         {
             if !self.material {
-                #[cfg(target_os = "windows")]
                 let has_dxil = self.precompiled.get().is_some_and(|family| {
                     family.stage(vertex, &[]).is_some()
                         && family.stage(fragment, constants).is_some()
                 });
-                #[cfg(not(target_os = "windows"))]
-                let has_dxil = false;
+                if !has_dxil && !allow_wgsl_fallback {
+                    nana_diagnostics::event!(nana_diagnostics::framework::gpu::SHADER_BUILD_FAILED);
+                    return Err(super::validate::ScenePaintError::ShaderUnavailable {
+                        label: self.label,
+                        detail: format!(
+                            "missing precompiled DXIL stages `{vertex}`/`{fragment}` for `{}` without `runtime-wgsl`",
+                            self.label
+                        ),
+                    });
+                }
+            } else if !allow_wgsl_fallback {
+                nana_diagnostics::event!(nana_diagnostics::framework::gpu::SHADER_BUILD_FAILED);
+                return Err(super::validate::ScenePaintError::ShaderUnavailable {
+                    label: self.label,
+                    detail: String::from(
+                        "runtime material shaders require the `runtime-wgsl` feature",
+                    ),
+                });
+            }
+        }
 
-                if !has_dxil
-                    && !allow_wgsl_fallback
+        #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
+        {
+            if !self.material {
+                if !allow_wgsl_fallback
                     && (!super::naga_ir::has_stage(self.source_hash, vertex)
                         || !super::naga_ir::has_stage(self.source_hash, fragment))
                 {
@@ -607,7 +642,7 @@ impl Program {
     ) -> Result<wgpu::RenderPipeline, super::validate::ScenePaintError> {
         #[cfg(target_os = "windows")]
         if let Some(family) = self.precompiled.get()
-            && !super::precompiled::slower_than_fxc(device, fragment)
+            && !(allow_wgsl_fallback && super::precompiled::slower_than_fxc(device, fragment))
             && family.stage(vertex, &[]).is_some()
             && family.stage(fragment, constants).is_some()
         {
@@ -621,6 +656,18 @@ impl Program {
                 // Refused once, refused for every pipeline of the program.
                 None => {
                     self.precompiled.set(None);
+                    if !allow_wgsl_fallback {
+                        nana_diagnostics::event!(
+                            nana_diagnostics::framework::gpu::SHADER_BUILD_FAILED
+                        );
+                        return Err(super::validate::ScenePaintError::ShaderUnavailable {
+                            label: self.label,
+                            detail: format!(
+                                "precompiled DXIL pipeline `{}` rejected by device without `runtime-wgsl`",
+                                self.label
+                            ),
+                        });
+                    }
                     nana_diagnostics::event!(
                         nana_diagnostics::framework::gpu::SHADER_PRECOMPILED_FALLBACK
                     );
@@ -706,7 +753,7 @@ impl Program {
             }
         }
         #[cfg(not(any(test, feature = "runtime-wgsl")))]
-        #[cfg(target_vendor = "apple")]
+        #[cfg(any(target_vendor = "apple", target_os = "windows"))]
         {
             let _ = (
                 allow_wgsl_fallback,
@@ -720,12 +767,16 @@ impl Program {
             Err(super::validate::ScenePaintError::ShaderUnavailable {
                 label: self.label,
                 detail: format!(
-                    "missing precompiled MSL stage for built-in shader `{}` or runtime material without `runtime-wgsl`",
+                    "missing precompiled stage for built-in shader `{}` or runtime material without `runtime-wgsl`",
                     self.label
                 ),
             })
         }
-        #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+        #[cfg(any(
+            test,
+            feature = "runtime-wgsl",
+            not(any(target_vendor = "apple", target_os = "windows"))
+        ))]
         {
             #[cfg(all(test, target_os = "windows"))]
             super::precompiled::tests::requesting(&self.source, vertex, fragment, constants);
@@ -775,7 +826,11 @@ impl Program {
             .as_ref()
     }
 
-    #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+    #[cfg(any(
+        test,
+        feature = "runtime-wgsl",
+        not(any(target_vendor = "apple", target_os = "windows"))
+    ))]
     fn stage_from_ir(&self, device: &wgpu::Device, ir: wgpu::naga::Module) -> Stage {
         let overrides = ir
             .overrides
@@ -835,7 +890,11 @@ impl Program {
     /// The module for the stage whose entry point is `entry`: precompiled
     /// compacted IR for built-in shaders, or cut from runtime WGSL when
     /// `runtime-wgsl` (or test validation) is enabled.
-    #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+    #[cfg(any(
+        test,
+        feature = "runtime-wgsl",
+        not(any(target_vendor = "apple", target_os = "windows"))
+    ))]
     fn try_stage_with_fallback(
         &self,
         allow_wgsl_fallback: bool,
@@ -845,7 +904,11 @@ impl Program {
         self.try_stage_with_fallback_inner(allow_wgsl_fallback, device, entry, true)
     }
 
-    #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+    #[cfg(any(
+        test,
+        feature = "runtime-wgsl",
+        not(any(target_vendor = "apple", target_os = "windows"))
+    ))]
     fn try_stage_with_fallback_inner(
         &self,
         allow_wgsl_fallback: bool,
@@ -856,13 +919,13 @@ impl Program {
         if let Some((_, stage)) = self.stages.borrow().iter().find(|(name, _)| name == entry) {
             return Ok(stage.clone());
         }
-        #[cfg(any(test, not(target_vendor = "apple")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
         let precompiled = if !self.material {
             super::naga_ir::stage(self.source_hash, entry)
         } else {
             None
         };
-        #[cfg(not(any(test, not(target_vendor = "apple"))))]
+        #[cfg(any(target_vendor = "apple", target_os = "windows"))]
         let precompiled: Option<wgpu::naga::Module> = None;
         let stage = if let Some(ir) = precompiled {
             let built = if scoped {
@@ -944,7 +1007,11 @@ impl Program {
     }
 
     /// `source` as a module, with the runtime checks [`Self`] describes.
-    #[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+    #[cfg(any(
+        test,
+        feature = "runtime-wgsl",
+        not(any(target_vendor = "apple", target_os = "windows"))
+    ))]
     fn module(&self, device: &wgpu::Device, source: wgpu::ShaderSource<'_>) -> wgpu::ShaderModule {
         let descriptor = wgpu::ShaderModuleDescriptor {
             label: Some(self.label),
@@ -966,7 +1033,11 @@ impl Program {
 pub(super) static FORBID_WGSL_FALLBACK: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(any(test, feature = "runtime-wgsl", not(target_vendor = "apple")))]
+#[cfg(any(
+    test,
+    feature = "runtime-wgsl",
+    not(any(target_vendor = "apple", target_os = "windows"))
+))]
 fn build_pipeline_scoped<R>(
     device: &wgpu::Device,
     label: &'static str,

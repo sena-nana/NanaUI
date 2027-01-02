@@ -342,6 +342,17 @@ struct PreparedGpuView {
     drawn: bool,
 }
 
+#[cfg(any(test, target_os = "windows"))]
+fn gpu_view_layout_key() -> u64 {
+    nana_gpu::ResourceTable::empty().layout_key()
+        ^ (std::mem::size_of::<GpuViewInstance>() as u64).rotate_left(7)
+}
+
+#[cfg(test)]
+pub(crate) fn precompiled_inputs() -> (String, u64) {
+    (GPU_VIEW_SHADER.to_owned(), gpu_view_layout_key())
+}
+
 impl PreparedGpuView {
     fn try_new(
         device: &wgpu::Device,
@@ -356,6 +367,9 @@ impl PreparedGpuView {
             .expect("default gpu-view shader interface fits the device");
         let shader =
             crate::scene_paint::wgsl::program!("nana-ui default gpu-view shader", GPU_VIEW_SHADER);
+        #[cfg(target_os = "windows")]
+        let shader =
+            crate::scene_paint::precompiled_gpu_view(shader, device, gpu_view_layout_key());
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui default gpu-view pipeline layout"),
             bind_group_layouts: &[],
@@ -438,6 +452,16 @@ pub(crate) fn prewarm_for_msl_regen(gpu: &nana_gpu::GpuContext) {
         wgpu::TextureFormat::Rgba16Float,
         gpu,
     );
+}
+
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) fn prewarm_for_dxil_regen(gpu: &nana_gpu::GpuContext) {
+    PreparedGpuView::try_new(
+        __framework::device(gpu),
+        wgpu::TextureFormat::Rgba8Unorm,
+        gpu,
+    )
+    .expect("prewarm default gpu-view pipeline");
 }
 
 impl PreparedGpuView {

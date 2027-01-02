@@ -298,16 +298,42 @@ runtime Naga WGSL/IR translation from default Apple builds.
   `NANA_WGPU_MSL_LANG_VERSION="3.0"` env hook during `naga-translation` in
   `load_shader` to pin `naga::back::msl::Options::lang_version` and
   `MTLCompileOptions::setLanguageVersion`).
-- **`wgpu-core`**: `Device::create_shader_module_passthrough` allows Metal
-  passthrough modules without requiring `Features::PASSTHROUGH_SHADERS`,
+- **`wgpu-core`**: `Device::create_shader_module_passthrough` allows Metal and
+  DX12 passthrough modules without requiring `Features::PASSTHROUGH_SHADERS`,
   enabling `wgpu-interop` devices created with default features to adopt
-  precompiled MSL stages.
+  precompiled MSL and DXIL stages.
 - **`naga-translation` feature** (added to `wgpu-hal`, `wgpu-core` and `wgpu`,
   enabled automatically by `wgsl`, `spirv`, `glsl`, `replay` and `naga-ir`):
   gates runtime `ShaderModuleSource::Naga` / `Device::create_shader_module`
-  translation so precompiled-passthrough builds (`default-features = false`
-  with only `metal`) strip runtime Naga validation and translation code under
-  LTO.
+  translation and enables `naga/hlsl-out-if-target-windows` and
+  `naga/msl-out-if-target-apple` only when translation is requested (instead of
+  unconditionally from `dx12`/`metal`), so precompiled-passthrough builds
+  (`default-features = false` with only `metal` or `dx12`) omit runtime Naga
+  validation and backend codegen completely.
+
+### DX12 passthrough, feature hygiene, and runtime memory reductions
+
+- **`wgpu` manifest**: moves `renderdoc` off the unconditional native
+  `wgpu-core` dependency into an opt-in `renderdoc` feature (kept in `default`
+  for upstream compatibility), drops unconditional `naga/termcolor`, and enables
+  `log/release_max_level_warn` to strip `info!`/`debug!`/`trace!` formatting in
+  release/dist builds.
+- **`wgpu-hal` DX12 (`Device::supports_dxil_sm6`)**: adds an internal HAL helper
+  reporting whether the hardware/WARP D3D12 device supports Shader Model 6.0+
+  (independent of the configured HLSL compiler), mirroring `metal::Device::msl_version`.
+- **`wgpu-hal` DX12 lazy compiler & disabled-translation mode**: builds without
+  `naga-translation` use `CompilerContainer::Disabled` and load zero compiler
+  DLLs; builds with `naga-translation` and `Dx12Compiler::Fxc` load
+  `d3dcompiler_47.dll` lazily on first FXC compilation via `OnceCell` so
+  precompiled-DXIL runs never map it.
+- **`wgpu-hal` DX12 `SamplerHeap` clamp**: clamps the global shader-visible
+  sampler heap to `D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE` (`2048`) instead
+  of `64 * 1024`, matching the `NumDescriptors = 2048` root-signature sampler
+  tables and avoiding unreachable descriptor allocation on Options19 GPUs/WARP.
+- **`wgpu-hal` DX12 `Device::shader_cache`**: keys entries by 128-bit
+  `ShaderKey` hash (dropping cloned HLSL source strings), skips duplicating
+  bytecode already stored in an attached `PipelineCache`, and lowers the
+  uncached eviction cap from 200 (retain 100) to 64 (retain 32).
 
 ### DX12 `FLIP_SEQUENTIAL` backbuffer preservation and `Present1` dirty rects
 

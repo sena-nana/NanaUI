@@ -5,7 +5,7 @@
 //! inside the current dest (or opacity-group) pass; groups do not open a pass
 //! per HostTexture slot.
 
-#[cfg(any(test, not(target_vendor = "apple"), target_os = "windows"))]
+#[cfg(any(test, not(target_vendor = "apple")))]
 mod archive;
 mod backdrop;
 mod batch_traits;
@@ -29,7 +29,7 @@ mod mesh;
 pub(crate) mod motion;
 #[cfg(target_vendor = "apple")]
 mod msl_precompiled;
-#[cfg(any(test, not(target_vendor = "apple")))]
+#[cfg(any(test, not(any(target_vendor = "apple", target_os = "windows"))))]
 mod naga_ir;
 mod natural_sizes;
 // Only a Windows build loads the stages. The others compile the module for
@@ -47,6 +47,58 @@ pub(crate) fn precompiled_host_texture(
 ) -> wgsl::Program {
     program.precompiled(
         &precompiled::HOST_TEXTURE,
+        precompiled::runs_on_device(device),
+        || layout,
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn precompiled_gpu_view(
+    program: wgsl::Program,
+    device: &wgpu::Device,
+    layout: u64,
+) -> wgsl::Program {
+    program.precompiled(
+        &precompiled::GPU_VIEW,
+        precompiled::runs_on_device(device),
+        || layout,
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn precompiled_transfer(
+    program: wgsl::Program,
+    device: &wgpu::Device,
+    layout: u64,
+) -> wgsl::Program {
+    program.precompiled(
+        &precompiled::TRANSFER,
+        precompiled::runs_on_device(device),
+        || layout,
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn precompiled_window_output_straight(
+    program: wgsl::Program,
+    device: &wgpu::Device,
+    layout: u64,
+) -> wgsl::Program {
+    program.precompiled(
+        &precompiled::WINDOW_OUTPUT_STRAIGHT,
+        precompiled::runs_on_device(device),
+        || layout,
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn precompiled_native_content(
+    program: wgsl::Program,
+    device: &wgpu::Device,
+    layout: u64,
+) -> wgsl::Program {
+    program.precompiled(
+        &precompiled::NATIVE_CONTENT,
         precompiled::runs_on_device(device),
         || layout,
     )

@@ -66,7 +66,6 @@ dx12 = [
     "dep:range-alloc",
     "dep:windows-core",
     "gpu-allocator/d3d12",
-    "naga/hlsl-out",
     "once_cell/std",
     "windows/Win32_Devices_DeviceAndDriverInstallation",
     "windows/Win32_Devices_Display",
@@ -112,7 +111,6 @@ gles = [
 ]
 internal_error_panic = []
 metal = [
-    "naga/msl-out",
     "dep:arrayvec",
     "dep:block2",
     "dep:bytemuck",
@@ -128,7 +126,10 @@ metal = [
     "dep:smallvec",
     "dep:raw-window-metal",
 ]
-naga-translation = []
+naga-translation = [
+    "naga/hlsl-out-if-target-windows",
+    "naga/msl-out-if-target-apple",
+]
 portable-atomic = [
     "dep:portable-atomic",
     "dep:portable-atomic-util",

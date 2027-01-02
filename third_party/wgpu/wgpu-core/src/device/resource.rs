@@ -2572,7 +2572,7 @@ impl Device {
         descriptor: &pipeline::ShaderModuleDescriptorPassthrough<'a>,
     ) -> Result<Arc<pipeline::ShaderModule>, pipeline::CreateShaderModuleError> {
         self.check_is_valid()?;
-        if self.backend() != wgt::Backend::Metal {
+        if !matches!(self.backend(), wgt::Backend::Metal | wgt::Backend::Dx12) {
             self.require_features(wgt::Features::PASSTHROUGH_SHADERS)?;
         }
 

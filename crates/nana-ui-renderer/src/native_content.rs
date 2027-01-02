@@ -399,6 +399,16 @@ impl SceneGpuRenderer for NativeContentRenderer {
     }
 }
 
+#[cfg(any(test, target_os = "windows"))]
+fn native_content_layout_key() -> u64 {
+    nana_gpu::ResourceTable::empty().layout_key()
+}
+
+#[cfg(test)]
+pub(crate) fn precompiled_inputs() -> (String, u64) {
+    (NATIVE_CONTENT_WGSL.to_owned(), native_content_layout_key())
+}
+
 impl NativeContentRenderer {
     fn try_build_pipeline(
         device: &wgpu::Device,
@@ -406,6 +416,12 @@ impl NativeContentRenderer {
     ) -> Result<wgpu::RenderPipeline, crate::scene_paint::ScenePaintError> {
         let shader =
             crate::scene_paint::wgsl::program!("native content opening", NATIVE_CONTENT_WGSL);
+        #[cfg(target_os = "windows")]
+        let shader = crate::scene_paint::precompiled_native_content(
+            shader,
+            device,
+            native_content_layout_key(),
+        );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("native content opening layout"),
             bind_group_layouts: &[],
@@ -452,6 +468,15 @@ impl NativeContentRenderer {
             nana_gpu::__framework::device(gpu),
             wgpu::TextureFormat::Bgra8UnormSrgb,
         );
+    }
+
+    #[cfg(all(test, target_os = "windows"))]
+    pub(crate) fn prewarm_for_dxil_regen(gpu: &nana_gpu::GpuContext) {
+        Self::try_build_pipeline(
+            nana_gpu::__framework::device(gpu),
+            wgpu::TextureFormat::Rgba8Unorm,
+        )
+        .expect("prewarm native content pipeline");
     }
 }
 

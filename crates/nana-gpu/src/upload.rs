@@ -29,9 +29,12 @@ const ROW_ALIGNMENT: u64 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64;
 /// alignment, and a multiple of every block size.
 const TEXTURE_OFFSET_ALIGNMENT: u64 = 512;
 /// Smallest chunk the ring creates.
-const MIN_CHUNK: u64 = 1 << 20;
+const MIN_CHUNK: u64 = 256 << 10;
 /// Chunks kept pooled at most, in bytes. Chunks returned beyond it are freed.
-const RING_BUDGET: u64 = 32 << 20;
+const RING_BUDGET: u64 = 16 << 20;
+/// Consecutive small (`<= MIN_CHUNK`) flushes before pooled oversized/excess
+/// chunks and spare batches decay automatically.
+const IDLE_TRIM_SUBMISSIONS: u32 = 60;
 /// How long a flush waits for an in-flight chunk before allocating past the
 /// budget instead.
 const RING_WAIT: Duration = Duration::from_millis(250);
@@ -217,6 +220,8 @@ struct RingState {
     /// that carries each once it is known.
     in_flight: std::collections::VecDeque<(u64, Option<wgpu::SubmissionIndex>)>,
     next_chunk: u64,
+    /// Consecutive flushes whose upload size fit within `MIN_CHUNK`.
+    small_submissions: u32,
 }
 
 /// A recorded upload: its command buffer, and the chunk it carries, to name
@@ -338,13 +343,77 @@ impl UploadRing {
         })
     }
 
+    /// Drop pooled chunks larger than `MIN_CHUNK`, keep at most one small
+    /// chunk (`<= MIN_CHUNK`), and drop spare CPU batches beyond one.
+    fn trim_idle_locked(state: &mut RingState) -> (Vec<wgpu::Buffer>, Vec<UploadBatch>) {
+        let mut dropped_buffers = Vec::new();
+        let mut kept_small = false;
+        let mut idx = 0;
+        while idx < state.free.len() {
+            if !kept_small && state.free[idx].size() <= MIN_CHUNK {
+                kept_small = true;
+                idx += 1;
+            } else {
+                let chunk = state.free.swap_remove(idx);
+                state.owned = state.owned.saturating_sub(chunk.size());
+                dropped_buffers.push(chunk);
+            }
+        }
+        let mut dropped_batches = Vec::new();
+        if state.spare.len() > 1 {
+            dropped_batches.extend(state.spare.drain(1..));
+        }
+        if let Some(batch) = state.spare.first_mut()
+            && batch.bytes.capacity() > MIN_CHUNK as usize
+        {
+            batch.bytes.shrink_to(MIN_CHUNK as usize);
+        }
+        (dropped_buffers, dropped_batches)
+    }
+
+    /// Release oversized or excess pooled staging chunks and spare CPU batches
+    /// when the device goes idle.
+    pub(crate) fn trim_idle(&self) {
+        let dropped = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            Self::trim_idle_locked(&mut state)
+        };
+        drop(dropped);
+    }
+
+    /// Track consecutive small uploads so an oversized or excess chunk decays
+    /// automatically after sustained small-frame activity.
+    fn note_upload_size(&self, size: u64) {
+        let dropped = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if size <= MIN_CHUNK {
+                state.small_submissions = state.small_submissions.saturating_add(1);
+                if state.small_submissions >= IDLE_TRIM_SUBMISSIONS {
+                    Some(Self::trim_idle_locked(&mut state))
+                } else {
+                    None
+                }
+            } else {
+                state.small_submissions = 0;
+                None
+            }
+        };
+        drop(dropped);
+    }
+
     /// A chunk that came back mapped. Kept while the pool is within budget,
     /// and always when the pool is empty: a chunk larger than the budget (one
-    /// 4K image) is reused by the next frame instead of reallocated.
+    /// 4K image) is reused by the next frame instead of reallocated, unless
+    /// sustained small uploads have already triggered idle decay.
     fn release(&self, chunk: wgpu::Buffer, mapped: bool) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let pooled: u64 = state.free.iter().map(wgpu::Buffer::size).sum();
-        if mapped && (pooled == 0 || pooled + chunk.size() <= RING_BUDGET) {
+        let within_budget = if state.small_submissions >= IDLE_TRIM_SUBMISSIONS {
+            chunk.size() <= MIN_CHUNK && pooled == 0
+        } else {
+            pooled == 0 || pooled + chunk.size() <= RING_BUDGET
+        };
+        if mapped && within_budget {
             state.free.push(chunk);
         } else {
             state.owned = state.owned.saturating_sub(chunk.size());
@@ -368,6 +437,7 @@ pub(crate) fn record(
     }
     let max_buffer_size = device.limits().max_buffer_size;
     let size = (batch.bytes.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+    ring.note_upload_size(size);
     if size > max_buffer_size {
         // A single ring chunk cannot represent this batch. Queue writes use
         // wgpu's own bounded staging path and, unlike create_buffer, do not
@@ -654,5 +724,106 @@ mod tests {
             "recycled UploadBatch must cap spare byte capacity at 1 MiB, got {}",
             reused.bytes.capacity()
         );
+    }
+
+    #[test]
+    fn small_upload_uses_256_kib_min_chunk_and_16_mib_budget() {
+        assert_eq!(MIN_CHUNK, 256 << 10);
+        assert_eq!(RING_BUDGET, 16 << 20);
+        assert_eq!(bounded_chunk_size(1, 256 << 20), 256 << 10);
+        assert_eq!(bounded_chunk_size(58 << 10, 256 << 20), 256 << 10);
+        assert_eq!(bounded_chunk_size((256 << 10) + 1, 256 << 20), 512 << 10);
+    }
+
+    #[test]
+    fn trim_idle_evicts_oversized_and_excess_chunks_and_spare_batches() {
+        let (_gpu_guard, device) = device();
+        let ring = UploadRing::new();
+        let chunk = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            })
+        };
+
+        // Oversized chunk alone in pool is evicted when idle.
+        {
+            let mut state = ring.state.lock().unwrap();
+            state.owned = RING_BUDGET * 2;
+        }
+        ring.release(chunk(RING_BUDGET * 2), true);
+        ring.trim_idle();
+        assert!(ring.take_free(1).is_none());
+        assert_eq!(ring.state.lock().unwrap().owned, 0);
+
+        // Multiple small + medium chunks collapse down to at most one small chunk.
+        {
+            let mut state = ring.state.lock().unwrap();
+            state.owned = MIN_CHUNK * 2 + (MIN_CHUNK * 4);
+        }
+        ring.release(chunk(MIN_CHUNK), true);
+        ring.release(chunk(MIN_CHUNK), true);
+        ring.release(chunk(MIN_CHUNK * 4), true);
+        for _ in 0..3 {
+            let mut batch = UploadBatch::default();
+            batch.bytes.reserve(1 << 20);
+            ring.recycle(batch);
+        }
+        ring.trim_idle();
+        {
+            let state = ring.state.lock().unwrap();
+            assert_eq!(state.free.len(), 1);
+            assert_eq!(state.free[0].size(), MIN_CHUNK);
+            assert_eq!(state.owned, MIN_CHUNK);
+            assert_eq!(state.spare.len(), 1);
+            assert!(state.spare[0].bytes.capacity() <= MIN_CHUNK as usize);
+        }
+    }
+
+    #[test]
+    fn oversized_chunk_decays_after_idle_small_submissions() {
+        let (_gpu_guard, device) = device();
+        let ring = UploadRing::new();
+        let chunk = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            })
+        };
+
+        {
+            let mut state = ring.state.lock().unwrap();
+            state.owned = RING_BUDGET * 2;
+        }
+        ring.release(chunk(RING_BUDGET * 2), true);
+
+        for _ in 0..(IDLE_TRIM_SUBMISSIONS - 1) {
+            ring.note_upload_size(58 << 10);
+        }
+        let kept = ring
+            .take_free(RING_BUDGET + 1)
+            .expect("oversized chunk stays pooled before threshold");
+        ring.release(kept, true);
+
+        // Reaching IDLE_TRIM_SUBMISSIONS evicts the oversized pooled chunk.
+        ring.note_upload_size(58 << 10);
+        assert!(ring.take_free(1).is_none());
+        assert_eq!(ring.state.lock().unwrap().owned, 0);
+
+        // A late-returning oversized chunk is also dropped while in small-upload mode.
+        ring.state.lock().unwrap().owned = RING_BUDGET * 2;
+        ring.release(chunk(RING_BUDGET * 2), true);
+        assert!(ring.take_free(1).is_none());
+        assert_eq!(ring.state.lock().unwrap().owned, 0);
+
+        // A large upload resets the decay counter.
+        ring.note_upload_size(RING_BUDGET);
+        ring.state.lock().unwrap().owned = RING_BUDGET * 2;
+        ring.release(chunk(RING_BUDGET * 2), true);
+        assert!(ring.take_free(RING_BUDGET + 1).is_some());
     }
 }

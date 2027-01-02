@@ -570,7 +570,7 @@ impl SceneWgpuPainter {
         let _msl_scope = msl_precompiled::ArchiveScope::new();
         #[cfg(target_os = "windows")]
         let _dxil_scope = precompiled::ArchiveScope::new();
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
         let _naga_scope = naga_ir::ArchiveScope::new();
         let precompiled = precompiled::runs_on(gpu, device);
         let (quads, meshes, icons, text, host_textures, dest_pipelines) =
@@ -803,7 +803,7 @@ impl SceneWgpuPainter {
         let _msl_scope = msl_precompiled::ArchiveScope::new();
         #[cfg(target_os = "windows")]
         let _dxil_scope = precompiled::ArchiveScope::new();
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
         let _naga_scope = naga_ir::ArchiveScope::new();
         let precompiled = precompiled::runs_on(gpu, device);
         let (quads, meshes, icons, text, host_textures) = std::thread::scope(|scope| {

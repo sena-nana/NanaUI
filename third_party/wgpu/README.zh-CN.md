@@ -116,8 +116,16 @@ NanaUI 在 Apple 平台上通过 `Device::create_shader_module_passthrough` 直�
 
 - **`wgt::PassthroughShaderEntryPoint::metal_sized_bindings`**（新增字段 `Cow<'a, [(u32, u32, u32)]>`，表示 `(group, binding, array_index)`，并实现 `Default`；对未使用 `..Default::default()` 的结构体字面量属于破坏性变更）。将无界数组存储缓冲区的长度绑定信息（`sized_bindings`）经 `ShaderInput::Msl` 与 `wgpu_hal::metal::PassthroughShader` 传入 Metal 渲染/计算管线的阶段信息中。
 - **`wgpu-hal` Metal**：`ShaderInput::Msl` 编译包裹在 `autoreleasepool` 中，若源码首行包含 `// language: metal<maj>.<min>` 则解析语言版本（上限钳位到 `private_caps.msl_version`，否则回退到 `private_caps.msl_version`）并设置 `MTLCompileOptions::setLanguageVersion` 与 `setPreserveInvariance(true)`；`load_shader` 与 `create_compute_pipeline` 统一使用 `.get(...).unwrap_or(...)` 安全读取透传表。在启用 `naga-translation` 且打开 `wgpu_hal::metal::stage_meta` `debug` 日志时，`load_shader` 输出转译后入口名、工作组大小、尺寸绑定与完整 MSL 源码供离线采集。为了让签入的预编译着色器即使在更新的 Apple OS（macOS 15/26+）上重新生成也仍锚定 NanaUI 的 Metal 3.0 最低基线（macOS 13.0+ / iOS 16.0+），`wgpu_hal::metal::Device` 在不改公开 `wgpu::` API 的前提下增加了两个内部 HAL 辅助方法：`Device::msl_version(&self) -> (u8, u8)` 供运行时在较旧 OS 上明确拒绝预编译 MSL 3.0 阶段；`Device::set_precompile_msl_lang_version(Option<(u8, u8)>)`，并在 `load_shader` 的 `naga-translation` 路径上支持可选的 `NANA_WGPU_MSL_LANG_VERSION="3.0"` 环境变量，把 `naga::back::msl::Options::lang_version` 与 `MTLCompileOptions::setLanguageVersion` 固定到这个版本。
-- **`wgpu-core`**：`Device::create_shader_module_passthrough` 在 Metal 后端免除对 `Features::PASSTHROUGH_SHADERS` 的要求，使通过 `wgpu-interop` 以默认特性创建的外部 Metal 设备也能使用预编译 MSL。
-- **`naga-translation` 特性**（在 `wgpu-hal`、`wgpu-core`、`wgpu` 中新增，由 `wgsl`、`spirv`、`glsl`、`replay` 与 `naga-ir` 自动启用）：门控运行时的 `ShaderModuleSource::Naga` 与 `Device::create_shader_module` 转译路径，使仅开启 `metal` 的无运行时编译器构建在 LTO 下彻底裁剪 Naga 校验与后端转译代码。
+- **`wgpu-core`**：`Device::create_shader_module_passthrough` 在 Metal 与 DX12 后端免除对 `Features::PASSTHROUGH_SHADERS` 的要求，使通过 `wgpu-interop` 以默认特性创建的外部 Metal/DX12 设备也能使用预编译 MSL/DXIL。
+- **`naga-translation` 特性**（在 `wgpu-hal`、`wgpu-core`、`wgpu` 中新增，由 `wgsl`、`spirv`、`glsl`、`replay` 与 `naga-ir` 自动启用）：门控运行时的 `ShaderModuleSource::Naga` 与 `Device::create_shader_module` 转译路径，并将 `naga/hlsl-out-if-target-windows` 与 `naga/msl-out-if-target-apple` 移至该特性下（不再由 `dx12`/`metal` 无条件开启），使仅开启 `metal` 或 `dx12` 的无运行时编译器构建彻底省略 Naga 校验与后端代码生成。
+
+### DX12 透传、特性裁剪与运行时内存优化
+
+- **`wgpu` 清单**：将 `renderdoc` 从原生 `wgpu-core` 依赖的无条件特性移为可选 `renderdoc` 特性（`default` 中保留以兼容上游），移除可选 `naga` 依赖中无条件开启的 `termcolor`，并为 `log` 启用 `release_max_level_warn` 以在 release/dist 构建中裁剪 `info!`/`debug!`/`trace!` 格式化代码。
+- **`wgpu-hal` DX12（`Device::supports_dxil_sm6`）**：新增内部 HAL 辅助方法，独立于实例配置的 HLSL 编译器直接报告底层 D3D12 设备是否支持 Shader Model 6.0+（与 `metal::Device::msl_version` 对应）。
+- **`wgpu-hal` DX12 惰性编译器与无转译模式**：未开启 `naga-translation` 时使用 `CompilerContainer::Disabled`，不加载任何编译器 DLL；开启 `naga-translation` 且选用 `Dx12Compiler::Fxc` 时改为经 `OnceCell` 在首次 FXC 编译时按需加载 `d3dcompiler_47.dll`，全预编译 DXIL 路径不再映射该 DLL。
+- **`wgpu-hal` DX12 `SamplerHeap` 上限**：将全局着色器可见采样器堆上限从 `64 * 1024` 钳位到 `D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE`（`2048`），与根签名中 `NumDescriptors = 2048` 的采样器表一致，避免在支持 Options19 的 GPU 与 WARP 上分配不可达描述符。
+- **`wgpu-hal` DX12 `Device::shader_cache`**：改用 128 位 `ShaderKey` 哈希作键（不再在内存中复制保存完整 HLSL 源码），存在已挂接 `PipelineCache` 时不再重复缓存字节码，并将未挂接缓存时的淘汰上限从 200（保留 100）收紧为 64（保留 32）。
 
 ### DX12 `FLIP_SEQUENTIAL` 后缓冲保留与 `Present1` 脏矩形呈现
 

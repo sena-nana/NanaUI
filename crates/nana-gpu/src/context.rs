@@ -938,6 +938,13 @@ impl GpuContext {
         self.inner.upload_ring.submitted(uploads.chunk, index);
     }
 
+    /// Release oversized or excess pooled staging chunks and spare upload
+    /// batches while keeping at most one small staging chunk for steady-state
+    /// uploads.
+    pub fn trim_staging_memory(&self) {
+        self.inner.upload_ring.trim_idle();
+    }
+
     /// Start recording one host frame ([`FrameLane::Presentation`]). The
     /// returned [`FrameContext`] owns the encoder until it is submitted or
     /// dropped. Producers use [`Self::begin_producer_frame`] instead.

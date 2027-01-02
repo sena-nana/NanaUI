@@ -1,7 +1,10 @@
 //! Common device resources for text and surface fragment adapters.
 use crate::gpu_work::GpuWorkSink;
+#[cfg(feature = "runtime-wgsl")]
 use nana_gpu::{LogicalBinding, LogicalBindingType, ResourceTable, ShaderInterface, ShaderStage};
-use nana_ui_core::{MATERIAL_ABI, MaterialRef};
+#[cfg(feature = "runtime-wgsl")]
+use nana_ui_core::MATERIAL_ABI;
+use nana_ui_core::MaterialRef;
 #[cfg(feature = "runtime-wgsl")]
 use std::sync::OnceLock;
 use std::{
@@ -58,6 +61,7 @@ struct MaterialImage {
 static WHITE: LazyLock<Arc<[u8]>> = LazyLock::new(|| Arc::from([255u8; 4]));
 pub(super) struct MaterialDevice {
     generation: Option<nana_gpu::DeviceGeneration>,
+    #[cfg(feature = "runtime-wgsl")]
     interface: ShaderInterface,
     images: Mutex<HashMap<(usize, u32, u32), Weak<MaterialImage>>>,
     pub layout: wgpu::BindGroupLayout,
@@ -108,21 +112,24 @@ impl MaterialDevice {
         {
             return found;
         }
-        let fragment = &[ShaderStage::Fragment];
-        let table = ResourceTable::new(vec![
-            LogicalBinding::new(
-                0,
-                LogicalBindingType::StorageBuffer { read_only: true },
-                fragment,
-            )
-            .min_size(16),
-            LogicalBinding::new(1, LogicalBindingType::SampledTexture, fragment),
-            LogicalBinding::new(2, LogicalBindingType::SampledTexture, fragment),
-            LogicalBinding::new(3, LogicalBindingType::Sampler, fragment),
-        ])
-        .expect("material resource table");
-        // Use the same logical interface/layout key as other framework shaders.
-        let interface = ShaderInterface::new(table, MATERIAL_ABI);
+        #[cfg(feature = "runtime-wgsl")]
+        let interface = {
+            let fragment = &[ShaderStage::Fragment];
+            let table = ResourceTable::new(vec![
+                LogicalBinding::new(
+                    0,
+                    LogicalBindingType::StorageBuffer { read_only: true },
+                    fragment,
+                )
+                .min_size(16),
+                LogicalBinding::new(1, LogicalBindingType::SampledTexture, fragment),
+                LogicalBinding::new(2, LogicalBindingType::SampledTexture, fragment),
+                LogicalBinding::new(3, LogicalBindingType::Sampler, fragment),
+            ])
+            .expect("material resource table");
+            // Use the same logical interface/layout key as other framework shaders.
+            ShaderInterface::new(table, MATERIAL_ABI)
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nana-ui.material.resources"),
             entries: &[
@@ -148,6 +155,7 @@ impl MaterialDevice {
         });
         let result = Arc::new(Self {
             generation: policy.map(nana_gpu::GpuDeviceState::generation),
+            #[cfg(feature = "runtime-wgsl")]
             interface,
             images: Mutex::new(HashMap::new()),
             layout,
@@ -316,7 +324,6 @@ impl MaterialDevice {
         _wake: Option<&MaterialWaker>,
         _create: impl FnOnce() -> Option<wgpu::RenderPipeline> + Send + 'static,
     ) -> MaterialPipeline {
-        let key = (key.0 ^ self.interface.key(), key.1, key.2, key.3, key.4);
         let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
         pipelines.retain(|_, entry| entry.owners.iter().all(|owner| owner.strong_count() > 0));
         if let std::collections::hash_map::Entry::Vacant(slot) = pipelines.entry(key) {

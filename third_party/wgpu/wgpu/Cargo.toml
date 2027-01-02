@@ -60,6 +60,7 @@ default = [
     "vulkan",
     "wgsl",
     "webgpu",
+    "renderdoc",
 ]
 drm = ["wgpu-core?/drm"]
 dx12 = ["wgpu-core?/dx12"]
@@ -87,6 +88,7 @@ noop = [
     "dep:smallvec",
 ]
 parking_lot = ["dep:parking_lot"]
+renderdoc = ["wgpu-core?/renderdoc"]
 serde = [
     "wgpu-core?/serde",
     "wgpu-types/serde",
@@ -181,12 +183,12 @@ default-features = false
 
 [dependencies.log]
 version = "0.4.29"
+features = ["release_max_level_warn"]
 
 [dependencies.naga]
 package = "nana-naga"
 path = "../naga"
 version = "30.0.1-nana.1"
-features = ["termcolor"]
 optional = true
 
 [dependencies.parking_lot]
@@ -274,10 +276,7 @@ version = "1.14"
 package = "nana-wgpu-core"
 path = "../wgpu-core"
 version = "30.0.1-nana.1"
-features = [
-    "renderdoc",
-    "portable-atomic",
-]
+features = ["portable-atomic"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.wgpu-hal]
 package = "nana-wgpu-hal"

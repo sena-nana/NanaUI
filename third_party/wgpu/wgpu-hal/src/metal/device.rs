@@ -172,6 +172,7 @@ fn bindless_id_table_mut(
     unsafe { core::slice::from_raw_parts_mut(ptr, count as usize) }
 }
 
+#[cfg(feature = "naga-translation")]
 const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexFormat {
     match format {
         wgt::VertexFormat::Uint8 => nt::VertexFormat::Uint8,
@@ -225,11 +226,16 @@ const fn convert_vertex_format_to_naga(format: wgt::VertexFormat) -> nt::VertexF
     }
 }
 
+#[cfg(feature = "naga-translation")]
+type MslVertexBufferMapping = naga::back::msl::VertexBufferMapping;
+#[cfg(not(feature = "naga-translation"))]
+type MslVertexBufferMapping = ();
+
 impl super::Device {
     fn load_shader(
         &self,
         stage: &crate::ProgrammableStage<super::ShaderModule>,
-        vertex_buffer_mappings: &[naga::back::msl::VertexBufferMapping],
+        vertex_buffer_mappings: &[MslVertexBufferMapping],
         layout: &super::PipelineLayout,
         primitive_class: MTLPrimitiveTopologyClass,
         naga_stage: naga::ShaderStage,
@@ -911,6 +917,7 @@ impl crate::Device for super::Device {
             pc_limit: u32,
             sizes_buffer: Option<super::ResourceIndex>,
             need_sizes_buffer: bool,
+            #[cfg(feature = "naga-translation")]
             resources: naga::back::msl::BindingMap,
         }
 
@@ -921,9 +928,11 @@ impl crate::Device for super::Device {
             pc_limit: 0,
             sizes_buffer: None,
             need_sizes_buffer: false,
+            #[cfg(feature = "naga-translation")]
             resources: Default::default(),
         });
         let mut bind_group_infos = [const { None }; crate::MAX_BIND_GROUPS];
+        #[cfg(feature = "naga-translation")]
         let mut binding_array_length_map = naga::FastHashMap::default();
 
         // First, place the immediates
@@ -947,10 +956,12 @@ impl crate::Device for super::Device {
             let base_resource_indices = stage_data.map_ref(|info| info.counters.clone());
 
             for entry in bgl.entries.iter() {
+                #[cfg(feature = "naga-translation")]
                 let br = naga::ResourceBinding {
                     group: group_index as u32,
                     binding: entry.binding,
                 };
+                #[cfg(feature = "naga-translation")]
                 if let Some(count) = entry.count {
                     if matches!(
                         entry.ty,
@@ -980,62 +991,89 @@ impl crate::Device for super::Device {
                         continue;
                     }
 
+                    #[cfg(feature = "naga-translation")]
                     let mut target = naga::back::msl::BindTarget::default();
                     // Bindless path
-                    if let Some(_) = entry.count {
-                        target.buffer = Some(info.counters.buffers as _);
+                    if entry.count.is_some() {
+                        #[cfg(feature = "naga-translation")]
+                        {
+                            target.buffer = Some(info.counters.buffers as _);
+                        }
                         info.counters.buffers += 1;
                     } else {
                         match entry.ty {
                             wgt::BindingType::Buffer { ty, .. } => {
-                                target.buffer = Some(info.counters.buffers as _);
-                                info.counters.buffers += 1;
-                                if let wgt::BufferBindingType::Storage { read_only } = ty {
-                                    target.mutable = !read_only;
+                                #[cfg(feature = "naga-translation")]
+                                {
+                                    target.buffer = Some(info.counters.buffers as _);
+                                    if let wgt::BufferBindingType::Storage { read_only } = ty {
+                                        target.mutable = !read_only;
+                                    }
                                 }
+                                #[cfg(not(feature = "naga-translation"))]
+                                let _ = ty;
+                                info.counters.buffers += 1;
                             }
                             wgt::BindingType::Sampler { .. } => {
-                                target.sampler =
-                                    Some(naga::back::msl::BindSamplerTarget::Resource(
-                                        info.counters.samplers as _,
-                                    ));
+                                #[cfg(feature = "naga-translation")]
+                                {
+                                    target.sampler =
+                                        Some(naga::back::msl::BindSamplerTarget::Resource(
+                                            info.counters.samplers as _,
+                                        ));
+                                }
                                 info.counters.samplers += 1;
                             }
                             wgt::BindingType::Texture { .. } => {
-                                target.texture = Some(info.counters.textures as _);
+                                #[cfg(feature = "naga-translation")]
+                                {
+                                    target.texture = Some(info.counters.textures as _);
+                                }
                                 info.counters.textures += 1;
                             }
                             wgt::BindingType::StorageTexture { access, .. } => {
-                                target.texture = Some(info.counters.textures as _);
+                                #[cfg(feature = "naga-translation")]
+                                {
+                                    target.texture = Some(info.counters.textures as _);
+                                    target.mutable = match access {
+                                        wgt::StorageTextureAccess::ReadOnly => false,
+                                        wgt::StorageTextureAccess::WriteOnly => true,
+                                        wgt::StorageTextureAccess::ReadWrite => true,
+                                        wgt::StorageTextureAccess::Atomic => true,
+                                        wgt::StorageTextureAccess::RasterizerOrdered => true,
+                                    };
+                                }
+                                #[cfg(not(feature = "naga-translation"))]
+                                let _ = access;
                                 info.counters.textures += 1;
-                                target.mutable = match access {
-                                    wgt::StorageTextureAccess::ReadOnly => false,
-                                    wgt::StorageTextureAccess::WriteOnly => true,
-                                    wgt::StorageTextureAccess::ReadWrite => true,
-                                    wgt::StorageTextureAccess::Atomic => true,
-                                    wgt::StorageTextureAccess::RasterizerOrdered => true,
-                                };
                             }
                             wgt::BindingType::AccelerationStructure { .. } => {
-                                target.buffer = Some(info.counters.buffers as _);
+                                #[cfg(feature = "naga-translation")]
+                                {
+                                    target.buffer = Some(info.counters.buffers as _);
+                                }
                                 info.counters.buffers += 1;
                             }
                             wgt::BindingType::ExternalTexture => {
-                                target.external_texture =
-                                    Some(naga::back::msl::BindExternalTextureTarget {
-                                        planes: [
-                                            info.counters.textures as _,
-                                            (info.counters.textures + 1) as _,
-                                            (info.counters.textures + 2) as _,
-                                        ],
-                                        params: info.counters.buffers as _,
-                                    });
+                                #[cfg(feature = "naga-translation")]
+                                {
+                                    target.external_texture =
+                                        Some(naga::back::msl::BindExternalTextureTarget {
+                                            planes: [
+                                                info.counters.textures as _,
+                                                (info.counters.textures + 1) as _,
+                                                (info.counters.textures + 2) as _,
+                                            ],
+                                            params: info.counters.buffers as _,
+                                        });
+                                }
                                 info.counters.textures += 3;
                                 info.counters.buffers += 1;
                             }
                         }
                     }
 
+                    #[cfg(feature = "naga-translation")]
                     info.resources.insert(br, target);
                 }
             }
@@ -1061,7 +1099,9 @@ impl crate::Device for super::Device {
                 buffer_index,
             })
         });
+        let sizes_buffers = stage_data.map_ref(|info| info.sizes_buffer);
 
+        #[cfg(feature = "naga-translation")]
         let per_stage_map = stage_data.map(|info| naga::back::msl::EntryPointResources {
             immediates_buffer: info
                 .pc_buffer
@@ -1077,8 +1117,11 @@ impl crate::Device for super::Device {
         Ok(super::PipelineLayout {
             bind_group_infos,
             immediates_infos,
+            sizes_buffers,
             total_immediates: desc.immediate_size,
+            #[cfg(feature = "naga-translation")]
             per_stage_map,
+            #[cfg(feature = "naga-translation")]
             binding_array_length_map,
         })
     }
@@ -1527,46 +1570,56 @@ impl crate::Device for super::Device {
                     ms_info = None;
 
                     // Collect vertex buffer mappings
-                    let mut vertex_buffer_mappings =
-                        Vec::<naga::back::msl::VertexBufferMapping>::new();
+                    let mut vertex_buffer_ids = Vec::new();
+                    #[cfg(feature = "naga-translation")]
+                    let mut vertex_buffer_mappings = Vec::<MslVertexBufferMapping>::new();
+                    #[cfg(not(feature = "naga-translation"))]
+                    let vertex_buffer_mappings: &[MslVertexBufferMapping] = &[];
                     for (i, vbl) in vertex_buffers.iter().enumerate() {
                         let Some(vbl) = vbl else {
                             continue;
                         };
-                        let mut attributes = Vec::<naga::back::msl::AttributeMapping>::new();
-                        for attribute in vbl.attributes.iter() {
-                            attributes.push(naga::back::msl::AttributeMapping {
-                                shader_location: attribute.shader_location,
-                                offset: attribute.offset as u32,
-                                format: convert_vertex_format_to_naga(attribute.format),
-                            });
-                        }
+                        let id = MAX_BUFFERS - 1 - i as u32;
+                        vertex_buffer_ids.push(id);
+                        #[cfg(feature = "naga-translation")]
+                        {
+                            let mut attributes = Vec::<naga::back::msl::AttributeMapping>::new();
+                            for attribute in vbl.attributes.iter() {
+                                attributes.push(naga::back::msl::AttributeMapping {
+                                    shader_location: attribute.shader_location,
+                                    offset: attribute.offset as u32,
+                                    format: convert_vertex_format_to_naga(attribute.format),
+                                });
+                            }
 
-                        let mapping = naga::back::msl::VertexBufferMapping {
-                            id: MAX_BUFFERS - 1 - i as u32,
-                            stride: if vbl.array_stride > 0 {
-                                vbl.array_stride.try_into().unwrap()
-                            } else {
-                                vbl.attributes
-                                    .iter()
-                                    .map(|attribute| attribute.offset + attribute.format.size())
-                                    .max()
-                                    .unwrap_or(0)
-                                    .try_into()
-                                    .unwrap()
-                            },
-                            step_mode: match (vbl.array_stride == 0, vbl.step_mode) {
-                                (true, _) => naga::back::msl::VertexBufferStepMode::Constant,
-                                (false, wgt::VertexStepMode::Vertex) => {
-                                    naga::back::msl::VertexBufferStepMode::ByVertex
-                                }
-                                (false, wgt::VertexStepMode::Instance) => {
-                                    naga::back::msl::VertexBufferStepMode::ByInstance
-                                }
-                            },
-                            attributes,
-                        };
-                        vertex_buffer_mappings.push(mapping);
+                            let mapping = naga::back::msl::VertexBufferMapping {
+                                id,
+                                stride: if vbl.array_stride > 0 {
+                                    vbl.array_stride.try_into().unwrap()
+                                } else {
+                                    vbl.attributes
+                                        .iter()
+                                        .map(|attribute| attribute.offset + attribute.format.size())
+                                        .max()
+                                        .unwrap_or(0)
+                                        .try_into()
+                                        .unwrap()
+                                },
+                                step_mode: match (vbl.array_stride == 0, vbl.step_mode) {
+                                    (true, _) => naga::back::msl::VertexBufferStepMode::Constant,
+                                    (false, wgt::VertexStepMode::Vertex) => {
+                                        naga::back::msl::VertexBufferStepMode::ByVertex
+                                    }
+                                    (false, wgt::VertexStepMode::Instance) => {
+                                        naga::back::msl::VertexBufferStepMode::ByInstance
+                                    }
+                                },
+                                attributes,
+                            };
+                            vertex_buffer_mappings.push(mapping);
+                        }
+                        #[cfg(not(feature = "naga-translation"))]
+                        let _ = vbl;
                     }
 
                     // Setup vertex shader
@@ -1590,9 +1643,9 @@ impl crate::Device for super::Device {
 
                         vs_info = Some(super::PipelineStageInfo {
                             immediates: desc.layout.immediates_infos.vs,
-                            sizes_slot: desc.layout.per_stage_map.vs.sizes_buffer,
+                            sizes_slot: desc.layout.sizes_buffers.vs,
                             sized_bindings: vs.sized_bindings,
-                            vertex_buffer_mappings,
+                            vertex_buffer_ids,
                             library: Some(vs.library),
                             raw_wg_size: MTLSize {
                                 width: 0,
@@ -1684,9 +1737,9 @@ impl crate::Device for super::Device {
                         }
                         ts_info = Some(super::PipelineStageInfo {
                             immediates: desc.layout.immediates_infos.ts,
-                            sizes_slot: desc.layout.per_stage_map.ts.sizes_buffer,
+                            sizes_slot: desc.layout.sizes_buffers.ts,
                             sized_bindings: ts.sized_bindings,
-                            vertex_buffer_mappings: vec![],
+                            vertex_buffer_ids: vec![],
                             library: Some(ts.library),
                             raw_wg_size: ts.wg_size,
                             work_group_memory_sizes: ts.wg_memory_sizes,
@@ -1713,9 +1766,9 @@ impl crate::Device for super::Device {
                         }
                         ms_info = Some(super::PipelineStageInfo {
                             immediates: desc.layout.immediates_infos.ms,
-                            sizes_slot: desc.layout.per_stage_map.ms.sizes_buffer,
+                            sizes_slot: desc.layout.sizes_buffers.ms,
                             sized_bindings: ms.sized_bindings,
-                            vertex_buffer_mappings: vec![],
+                            vertex_buffer_ids: vec![],
                             library: Some(ms.library),
                             raw_wg_size: ms.wg_size,
                             work_group_memory_sizes: ms.wg_memory_sizes,
@@ -1756,9 +1809,9 @@ impl crate::Device for super::Device {
 
                     Some(super::PipelineStageInfo {
                         immediates: desc.layout.immediates_infos.fs,
-                        sizes_slot: desc.layout.per_stage_map.fs.sizes_buffer,
+                        sizes_slot: desc.layout.sizes_buffers.fs,
                         sized_bindings: fs.sized_bindings,
-                        vertex_buffer_mappings: vec![],
+                        vertex_buffer_ids: vec![],
                         library: Some(fs.library),
                         raw_wg_size: MTLSize {
                             width: 0,
@@ -1972,9 +2025,9 @@ impl crate::Device for super::Device {
             let cs_info = super::PipelineStageInfo {
                 library: Some(cs.library),
                 immediates: desc.layout.immediates_infos.cs,
-                sizes_slot: desc.layout.per_stage_map.cs.sizes_buffer,
+                sizes_slot: desc.layout.sizes_buffers.cs,
                 sized_bindings: cs.sized_bindings,
-                vertex_buffer_mappings: vec![],
+                vertex_buffer_ids: vec![],
                 raw_wg_size: cs.wg_size,
                 work_group_memory_sizes: cs.wg_memory_sizes,
             };

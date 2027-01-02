@@ -57,11 +57,91 @@ fn fullscreen_pipeline_desc(
     })
 }
 
+fn backdrop_texture_uniform_table(min_binding_size: u64) -> nana_gpu::ResourceTable {
+    let stages = &[
+        nana_gpu::ShaderStage::Vertex,
+        nana_gpu::ShaderStage::Fragment,
+    ];
+    nana_gpu::ResourceTable::new(vec![
+        nana_gpu::LogicalBinding::new(0, nana_gpu::LogicalBindingType::SampledTexture, stages),
+        nana_gpu::LogicalBinding::new(1, nana_gpu::LogicalBindingType::Sampler, stages),
+        nana_gpu::LogicalBinding::new(2, nana_gpu::LogicalBindingType::DynamicBufferSlice, stages)
+            .min_size(min_binding_size),
+    ])
+    .expect("backdrop logical table is valid")
+}
+
+fn backdrop_composite_table() -> nana_gpu::ResourceTable {
+    let fragment = &[nana_gpu::ShaderStage::Fragment];
+    let vertex_fragment = &[
+        nana_gpu::ShaderStage::Vertex,
+        nana_gpu::ShaderStage::Fragment,
+    ];
+    nana_gpu::ResourceTable::new(vec![
+        nana_gpu::LogicalBinding::new(0, nana_gpu::LogicalBindingType::SampledTexture, fragment),
+        nana_gpu::LogicalBinding::new(1, nana_gpu::LogicalBindingType::Sampler, fragment),
+        nana_gpu::LogicalBinding::new(
+            2,
+            nana_gpu::LogicalBindingType::DynamicBufferSlice,
+            vertex_fragment,
+        )
+        .min_size(COMPOSITE_UNIFORM_SIZE as u64),
+        nana_gpu::LogicalBinding::new(
+            3,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            fragment,
+        ),
+        nana_gpu::LogicalBinding::new(
+            4,
+            nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
+            fragment,
+        ),
+    ])
+    .expect("backdrop composite logical table is valid")
+}
+
+fn backdrop_copy_layout_key() -> u64 {
+    backdrop_texture_uniform_table(std::mem::size_of::<CopyUniforms>() as u64).layout_key()
+}
+
+fn backdrop_blur_layout_key() -> u64 {
+    backdrop_texture_uniform_table(BLUR_UNIFORM_SLOT_SIZE).layout_key()
+}
+
+fn backdrop_composite_layout_key() -> u64 {
+    backdrop_composite_table().layout_key() ^ super::motion::motion_layout_key().rotate_left(19)
+}
+
+#[cfg(test)]
+pub(super) fn precompiled_inputs() -> [(String, u64); 3] {
+    [
+        (
+            super::wgsl::BACKDROP_COPY.to_owned(),
+            backdrop_copy_layout_key(),
+        ),
+        (
+            super::wgsl::BACKDROP_BLUR.to_owned(),
+            backdrop_blur_layout_key(),
+        ),
+        (
+            super::wgsl::joined(&[
+                super::wgsl::COLOR,
+                super::wgsl::QUAD_PAINT_DATA,
+                super::wgsl::QUAD_PAINT_STOPS,
+                super::wgsl::MOTION,
+                super::wgsl::BACKDROP_COMPOSITE,
+            ]),
+            backdrop_composite_layout_key(),
+        ),
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_cached_fullscreen_pipeline(
     policy: &nana_gpu::GpuDeviceState,
     format: wgpu::TextureFormat,
     material: u64,
+    layout_key: u64,
     shader: &super::wgsl::Program,
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -75,7 +155,7 @@ fn try_cached_fullscreen_pipeline(
             target_format: nana_gpu::__framework::format_from_wgpu(format),
             sample_count: 1,
             shader: 0x6261_636b_6472_6f70,
-            layout: 8,
+            layout: layout_key,
             material,
             primitive: 0,
             blend: 1,
@@ -325,37 +405,7 @@ impl BackdropPipeline {
             Some(policy),
         );
         let composite_bind_layout = if policy.generation().get() != 0 {
-            let fragment = &[nana_gpu::ShaderStage::Fragment];
-            let vertex_fragment = &[
-                nana_gpu::ShaderStage::Vertex,
-                nana_gpu::ShaderStage::Fragment,
-            ];
-            let table = nana_gpu::ResourceTable::new(vec![
-                nana_gpu::LogicalBinding::new(
-                    0,
-                    nana_gpu::LogicalBindingType::SampledTexture,
-                    fragment,
-                ),
-                nana_gpu::LogicalBinding::new(1, nana_gpu::LogicalBindingType::Sampler, fragment),
-                nana_gpu::LogicalBinding::new(
-                    2,
-                    nana_gpu::LogicalBindingType::DynamicBufferSlice,
-                    vertex_fragment,
-                )
-                .min_size(COMPOSITE_UNIFORM_SIZE as u64),
-                nana_gpu::LogicalBinding::new(
-                    3,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    fragment,
-                ),
-                nana_gpu::LogicalBinding::new(
-                    4,
-                    nana_gpu::LogicalBindingType::StorageBuffer { read_only: true },
-                    fragment,
-                ),
-            ])
-            .expect("backdrop composite logical table is valid")
-            .for_generation(policy.generation());
+            let table = backdrop_composite_table().for_generation(policy.generation());
             let logical =
                 nana_gpu::__framework::logical_layout(device, policy.generation(), &table)
                     .expect("backdrop composite logical layout matches the device");
@@ -417,9 +467,21 @@ impl BackdropPipeline {
             "nana-ui.scene.backdrop.copy.shader",
             super::wgsl::BACKDROP_COPY
         );
+        #[cfg(target_os = "windows")]
+        let copy_shader = copy_shader.precompiled(
+            &super::precompiled::BACKDROP_COPY,
+            super::precompiled::runs_on_device(device),
+            backdrop_copy_layout_key,
+        );
         let blur_shader = super::wgsl::program!(
             "nana-ui.scene.backdrop.blur.shader",
             super::wgsl::BACKDROP_BLUR
+        );
+        #[cfg(target_os = "windows")]
+        let blur_shader = blur_shader.precompiled(
+            &super::precompiled::BACKDROP_BLUR,
+            super::precompiled::runs_on_device(device),
+            backdrop_blur_layout_key,
         );
         let composite_shader = super::wgsl::program_joined!(
             "nana-ui.scene.backdrop.composite.shader",
@@ -431,6 +493,12 @@ impl BackdropPipeline {
                 super::wgsl::BACKDROP_COMPOSITE,
             ]
         );
+        #[cfg(target_os = "windows")]
+        let composite_shader = composite_shader.precompiled(
+            &super::precompiled::BACKDROP_COMPOSITE,
+            super::precompiled::runs_on_device(device),
+            backdrop_composite_layout_key,
+        );
         let copy_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nana-ui.scene.backdrop.copy.pipeline"),
             bind_group_layouts: &[Some(&copy_bind_layout)],
@@ -440,6 +508,7 @@ impl BackdropPipeline {
             policy,
             format,
             1,
+            backdrop_copy_layout_key(),
             &copy_shader,
             device,
             &copy_pipeline_layout,
@@ -455,6 +524,7 @@ impl BackdropPipeline {
             policy,
             format,
             2,
+            backdrop_blur_layout_key(),
             &blur_shader,
             device,
             &blur_pipeline_layout,
@@ -472,6 +542,7 @@ impl BackdropPipeline {
             policy,
             format,
             3,
+            backdrop_composite_layout_key(),
             &composite_shader,
             device,
             &composite_pipeline_layout,
@@ -586,26 +657,8 @@ impl BackdropPipeline {
         policy: Option<&nana_gpu::GpuDeviceState>,
     ) -> wgpu::BindGroupLayout {
         if let Some(policy) = policy {
-            let stages = &[
-                nana_gpu::ShaderStage::Vertex,
-                nana_gpu::ShaderStage::Fragment,
-            ];
-            let table = nana_gpu::ResourceTable::new(vec![
-                nana_gpu::LogicalBinding::new(
-                    0,
-                    nana_gpu::LogicalBindingType::SampledTexture,
-                    stages,
-                ),
-                nana_gpu::LogicalBinding::new(1, nana_gpu::LogicalBindingType::Sampler, stages),
-                nana_gpu::LogicalBinding::new(
-                    2,
-                    nana_gpu::LogicalBindingType::DynamicBufferSlice,
-                    stages,
-                )
-                .min_size(min_binding_size.map_or(0, NonZeroU64::get)),
-            ])
-            .expect("backdrop logical table is valid")
-            .for_generation(policy.generation());
+            let table = backdrop_texture_uniform_table(min_binding_size.map_or(0, NonZeroU64::get))
+                .for_generation(policy.generation());
             let logical =
                 nana_gpu::__framework::logical_layout(device, policy.generation(), &table)
                     .expect("backdrop logical layout matches the device");

@@ -725,7 +725,8 @@ struct PrivateCapabilities {
     heap_create_not_zeroed: bool,
     casting_fully_typed_format_supported: bool,
     suballocation_supported: bool,
-    shader_model: naga::back::hlsl::ShaderModel,
+    shader_model: ShaderModel,
+    max_device_shader_model: ShaderModel,
     max_sampler_descriptor_heap_size: u32,
     unrestricted_buffer_texture_copy_pitch_supported: bool,
 }
@@ -824,6 +825,7 @@ pub struct Device {
     compiler_container: Arc<shader_compilation::CompilerContainer>,
     shader_cache: Mutex<ShaderCache>,
     counters: Arc<wgt::HalCounters>,
+    #[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
     limits: wgt::Limits,
 }
 
@@ -1352,6 +1354,7 @@ pub struct PipelineLayout {
     // Storing for each associated bind group, which tables we created
     // in the root signature. This is required for binding descriptor sets.
     bind_group_infos: [Option<BindGroupInfo>; crate::MAX_BIND_GROUPS],
+    #[cfg(feature = "naga-translation")]
     naga_options: naga::back::hlsl::Options,
 }
 
@@ -1361,6 +1364,7 @@ impl crate::DynPipelineLayout for PipelineLayout {}
 pub struct ShaderModule {
     source: ShaderModuleSource,
     raw_name: Option<alloc::ffi::CString>,
+    #[cfg_attr(not(feature = "naga-translation"), allow(dead_code))]
     runtime_checks: wgt::ShaderRuntimeChecks,
 }
 
@@ -1369,15 +1373,7 @@ impl crate::DynShaderModule for ShaderModule {}
 #[derive(Default)]
 pub struct ShaderCache {
     nr_of_shaders_compiled: u32,
-    entries: HashMap<ShaderCacheKey, ShaderCacheValue>,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-pub(super) struct ShaderCacheKey {
-    source: String,
-    entry_point: String,
-    stage: naga::ShaderStage,
-    shader_model: naga::back::hlsl::ShaderModel,
+    entries: HashMap<pipeline_cache::ShaderKey, ShaderCacheValue>,
 }
 
 pub(super) struct ShaderCacheValue {
@@ -2065,4 +2061,39 @@ pub enum ShaderModel {
     V6_7,
     V6_8,
     V6_9,
+}
+
+impl ShaderModel {
+    pub(super) const fn to_str(self) -> &'static str {
+        match self {
+            Self::V5_1 => "5_1",
+            Self::V6_0 => "6_0",
+            Self::V6_1 => "6_1",
+            Self::V6_2 => "6_2",
+            Self::V6_3 => "6_3",
+            Self::V6_4 => "6_4",
+            Self::V6_5 => "6_5",
+            Self::V6_6 => "6_6",
+            Self::V6_7 => "6_7",
+            Self::V6_8 => "6_8",
+            Self::V6_9 => "6_9",
+        }
+    }
+
+    #[cfg(feature = "naga-translation")]
+    pub(super) const fn to_naga(self) -> naga::back::hlsl::ShaderModel {
+        match self {
+            Self::V5_1 => naga::back::hlsl::ShaderModel::V5_1,
+            Self::V6_0 => naga::back::hlsl::ShaderModel::V6_0,
+            Self::V6_1 => naga::back::hlsl::ShaderModel::V6_1,
+            Self::V6_2 => naga::back::hlsl::ShaderModel::V6_2,
+            Self::V6_3 => naga::back::hlsl::ShaderModel::V6_3,
+            Self::V6_4 => naga::back::hlsl::ShaderModel::V6_4,
+            Self::V6_5 => naga::back::hlsl::ShaderModel::V6_5,
+            Self::V6_6 => naga::back::hlsl::ShaderModel::V6_6,
+            Self::V6_7 => naga::back::hlsl::ShaderModel::V6_7,
+            Self::V6_8 => naga::back::hlsl::ShaderModel::V6_8,
+            Self::V6_9 => naga::back::hlsl::ShaderModel::V6_9,
+        }
+    }
 }
