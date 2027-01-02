@@ -38,6 +38,7 @@
 
 mod clock;
 mod crash;
+mod crash_summary;
 mod export;
 mod files;
 pub mod framework;
@@ -58,6 +59,12 @@ mod throttle;
 mod worker;
 
 pub use crash::{CrashKind, LastCrash, install_panic_hook, last_crash, last_crash_in};
+pub use crash_summary::{
+    CrashSummary, StabilityKind, StabilitySnapshot, StabilitySummary, extract_stability_summary,
+    recent_stability_snapshots, recent_stability_snapshots_in, recent_stability_summaries,
+    recent_stability_summaries_in, sanitize_fault_message, sanitize_native_crash_message,
+    sanitize_panic_location, sanitize_panic_message,
+};
 pub use export::{ExportOptions, to_json_lines, to_text};
 pub use files::Sink;
 pub use marker::UncleanExit;

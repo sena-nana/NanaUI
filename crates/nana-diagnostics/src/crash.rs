@@ -28,6 +28,8 @@ use crate::runtime::{Diagnostics, global};
 pub(crate) const PANIC_REASON: &str = "panic";
 pub(crate) const NATIVE_CRASH_REASON: &str = "native-crash";
 pub(crate) const UNCLEAN_EXIT_REASON: &str = "unclean-exit";
+pub(crate) const STALL_REASON: &str = "stall";
+pub(crate) const DEVICE_LOST_REASON: &str = "device-lost";
 
 /// How long a panicking thread waits for the worker's state lock.
 const PANIC_WAIT: Duration = Duration::from_millis(500);
@@ -131,16 +133,27 @@ pub(crate) fn snapshot_kind(name: &str, stem: &str) -> Option<CrashKind> {
     )
 }
 
-/// The crash kind of `name` if it is a crash snapshot of any session of the
-/// (sanitized) app `app`: `{app}-{stamp}-{pid}-{reason}[-{n}].nlog`.
-fn app_snapshot_kind(name: &str, app: &str) -> Option<CrashKind> {
+/// Extract the normalized snapshot reason from a file name belonging to `app`
+/// (already sanitized): `{app}-{stamp}-{pid}-{reason}[-{n}].nlog`.
+pub(crate) fn snapshot_reason<'a>(name: &'a str, app: &str) -> Option<&'a str> {
     if !is_session_file(name, app) {
         return None;
     }
     // `{app}-` and the 16-byte stamp with its `-` were checked above.
     let rest = &name[app.len() + 1 + 17..];
     let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-    kind_of(rest.strip_prefix('-')?.strip_suffix(".nlog")?)
+    let reason = rest.strip_prefix('-')?.strip_suffix(".nlog")?;
+    // `write_new_file` appends `-{n}` when the name is taken.
+    Some(match reason.rsplit_once('-') {
+        Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => reason,
+    })
+}
+
+/// The crash kind of `name` if it is a crash snapshot of any session of the
+/// (sanitized) app `app`: `{app}-{stamp}-{pid}-{reason}[-{n}].nlog`.
+fn app_snapshot_kind(name: &str, app: &str) -> Option<CrashKind> {
+    kind_of(snapshot_reason(name, app)?)
 }
 
 /// The newest panic, native-crash or unclean-exit snapshot of `app_id` in the
